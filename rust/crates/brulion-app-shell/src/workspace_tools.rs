@@ -9,8 +9,9 @@
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 use brulion_canvas::{
-    Canvas, Edge, FILE_TYPE, GROUP_TYPE, LINK_TYPE, Node, TEXT_TYPE, canvas_title, is_canvas_path,
-    read_canvas, write_canvas,
+    Canvas, Edge, FILE_TYPE, GROUP_TYPE, LINK_TYPE, Node, NodePortal, TEXT_TYPE,
+    canvas_interdimensional_edges, canvas_title, is_canvas_path, node_portal, read_canvas,
+    write_canvas,
 };
 use brulion_comments::{Comment, parse_comment, serialize_comment};
 use brulion_dates::{clock_time, format_date_short};
@@ -35,12 +36,13 @@ use crate::planning::PlanningContext;
 use crate::protocol::{
     AgentThread, AgentThreadState, AttachmentFilterKind, AttachmentItem, AttachmentKind,
     AttachmentReference, AttachmentsListParams, AttachmentsListResult, CanvasDocument, CanvasEdge,
-    CanvasListResult, CanvasNode, CanvasSaveParams, CanvasSummaryDto, ConflictEntry,
-    ConflictHunkDto, ConflictHunkKind, ConflictResolutionChoice, ConflictsListResult,
-    ConflictsResolveParams, ConflictsResolveResult, DestinationKind, NavigateTarget,
-    NotificationItem, NotificationKind, NotificationsListResult, ReplaceApplyParams,
-    ReplaceApplyResult, ReplaceFileMatch, ReplacePreviewParams, ReplacePreviewResult,
-    ReplaceSample, RpcError, UiLanguage,
+    CanvasInterdimensionalEdge, CanvasListResult, CanvasNode, CanvasPortalInfo,
+    CanvasPortalPreview, CanvasPortalPreviewEdge, CanvasPortalPreviewNode, CanvasPortalStatus,
+    CanvasSaveParams, CanvasSummaryDto, ConflictEntry, ConflictHunkDto, ConflictHunkKind,
+    ConflictResolutionChoice, ConflictsListResult, ConflictsResolveParams, ConflictsResolveResult,
+    DestinationKind, NavigateTarget, NotificationItem, NotificationKind, NotificationsListResult,
+    ReplaceApplyParams, ReplaceApplyResult, ReplaceFileMatch, ReplacePreviewParams,
+    ReplacePreviewResult, ReplaceSample, RpcError, UiLanguage,
 };
 use crate::vault_ops::{ViewContext, format_updated_at, sync_vault_events};
 
@@ -49,6 +51,9 @@ const OCR_SNIPPET_PREFIX: &str = "shell/ocr/";
 const MAX_CONFLICT_PREVIEW_CHARS: usize = 4_000;
 const MAX_REPLACE_SAMPLES_PER_FILE: usize = 5;
 const MAX_PDF_SCAN_BYTES: u64 = 2 * 1024 * 1024;
+const MAX_PORTAL_PREVIEW_NODES: usize = 64;
+const MAX_PORTAL_PREVIEW_EDGES: usize = 128;
+const MAX_PORTAL_DEPTH: usize = 4;
 
 // ---- JSON Canvas (`canvas.read`, `canvas.save`) -------------------------------------------------
 
@@ -99,27 +104,314 @@ pub fn read_canvas_document(
             title,
             nodes: Vec::new(),
             edges: Vec::new(),
+            interdimensional_edges: Vec::new(),
         });
     };
 
     let parsed = read_canvas(&raw)
         .map_err(|err| RpcError::io(format!("Invalid JSON Canvas '{vault_path}': {err:?}")))?;
 
-    let nodes = parsed
-        .nodes
+    Ok(build_canvas_document(
+        vault,
+        trimmed,
+        &vault_path,
+        title,
+        &parsed,
+    ))
+}
+
+fn preview_node_label(n: &Node) -> String {
+    let raw = if n.is_group() {
+        n.label.as_str()
+    } else if n.is_file() {
+        if !n.file.is_empty() {
+            paths::page_title(&n.file)
+        } else {
+            n.text.as_str()
+        }
+    } else if n.is_link() {
+        n.url.as_str()
+    } else {
+        n.text.as_str()
+    };
+    let line = raw
+        .lines()
+        .map(str::trim)
+        .find(|l| !l.is_empty())
+        .unwrap_or("");
+    let cleaned = line.trim_start_matches('#').trim();
+    let label = if cleaned.is_empty() { line } else { cleaned };
+    label.chars().take(60).collect()
+}
+
+fn find_vault_canvas_case_insensitive(vault: &mut Vault, candidate: &str) -> Option<String> {
+    if vault.exists(candidate) {
+        return Some(candidate.to_owned());
+    }
+    let want = unicode::to_lower(candidate);
+    vault
+        .files()
         .into_iter()
+        .find(|f| unicode::to_lower(&f.path) == want)
+        .map(|f| f.path)
+}
+
+fn resolve_portal_target_path(
+    raw: &str,
+    host_canvas_path: &str,
+    vault: &mut Vault,
+) -> Result<String, CanvasPortalStatus> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty()
+        || trimmed.chars().any(char::is_control)
+        || trimmed.contains("://")
+        || trimmed.starts_with('/')
+        || trimmed.starts_with('\\')
+        || trimmed.as_bytes().get(1) == Some(&b':')
+    {
+        return Err(CanvasPortalStatus::InvalidPath);
+    }
+    let unified = trimmed.replace('\\', "/");
+    for (idx, seg) in unified.split('/').enumerate() {
+        if seg == ".." {
+            return Err(CanvasPortalStatus::InvalidPath);
+        }
+        if seg.starts_with('.') && !(idx == 0 && seg == ".") {
+            return Err(CanvasPortalStatus::InvalidPath);
+        }
+    }
+    let norm = paths::normalize(&unified);
+    if norm.is_empty() || paths::is_ignored(&norm) || !is_canvas_path(&norm) {
+        return Err(CanvasPortalStatus::InvalidPath);
+    }
+    if let Some(found) = find_vault_canvas_case_insensitive(vault, &norm) {
+        return Ok(found);
+    }
+    let host_dir = paths::dirname(host_canvas_path);
+    if !host_dir.is_empty() {
+        let joined = paths::join(host_dir, &norm);
+        if !joined.is_empty()
+            && !paths::is_ignored(&joined)
+            && is_canvas_path(&joined)
+            && let Some(found) = find_vault_canvas_case_insensitive(vault, &joined)
+        {
+            return Ok(found);
+        }
+    }
+    Err(CanvasPortalStatus::Missing)
+}
+
+fn detect_portal_cycle_recursive(
+    vault: &mut Vault,
+    target_path: &str,
+    visited: &mut HashSet<String>,
+    depth: usize,
+) -> bool {
+    let key = unicode::to_lower(target_path);
+    if visited.contains(&key) || depth >= MAX_PORTAL_DEPTH {
+        return true;
+    }
+    let Some(raw) = vault.read_text(target_path) else {
+        return false;
+    };
+    let Ok(parsed) = read_canvas(&raw) else {
+        return false;
+    };
+    visited.insert(key.clone());
+    let mut found_cycle = false;
+    for node in &parsed.nodes {
+        let Some(np) = node_portal(node) else {
+            continue;
+        };
+        if let Ok(next_target) = resolve_portal_target_path(&np.target_file, target_path, vault)
+            && detect_portal_cycle_recursive(vault, &next_target, visited, depth + 1)
+        {
+            found_cycle = true;
+            break;
+        }
+    }
+    visited.remove(&key);
+    found_cycle
+}
+
+fn build_portal_info(
+    vault: &mut Vault,
+    host_canvas_path: &str,
+    portal: &NodePortal,
+) -> CanvasPortalInfo {
+    let target_path = match resolve_portal_target_path(&portal.target_file, host_canvas_path, vault)
+    {
+        Ok(path) => path,
+        Err(status) => {
+            return CanvasPortalInfo {
+                target_path: portal.target_file.clone(),
+                portal_id: portal.portal_id.clone(),
+                status,
+                closed: portal.closed,
+                preview: None,
+            };
+        }
+    };
+
+    let host_key = unicode::to_lower(host_canvas_path);
+    let target_key = unicode::to_lower(&target_path);
+    if target_key == host_key {
+        return CanvasPortalInfo {
+            target_path,
+            portal_id: portal.portal_id.clone(),
+            status: CanvasPortalStatus::Cycle,
+            closed: portal.closed,
+            preview: None,
+        };
+    }
+
+    let Some(raw) = vault.read_text(&target_path) else {
+        return CanvasPortalInfo {
+            target_path,
+            portal_id: portal.portal_id.clone(),
+            status: CanvasPortalStatus::Missing,
+            closed: portal.closed,
+            preview: None,
+        };
+    };
+
+    let Ok(target_canvas) = read_canvas(&raw) else {
+        return CanvasPortalInfo {
+            target_path,
+            portal_id: portal.portal_id.clone(),
+            status: CanvasPortalStatus::InvalidCanvas,
+            closed: portal.closed,
+            preview: None,
+        };
+    };
+
+    let mut visited = HashSet::from([host_key, target_key]);
+    let node_count = target_canvas.nodes.len();
+    let edge_count = target_canvas.edges.len();
+    let truncated = node_count > MAX_PORTAL_PREVIEW_NODES || edge_count > MAX_PORTAL_PREVIEW_EDGES;
+    let mut cycle_detected = false;
+    let mut included_node_ids = HashSet::new();
+    let mut preview_nodes = Vec::with_capacity(node_count.min(MAX_PORTAL_PREVIEW_NODES));
+
+    for n in target_canvas.nodes.iter().take(MAX_PORTAL_PREVIEW_NODES) {
+        let nested_portal = node_portal(n);
+        let is_portal = nested_portal.is_some();
+        let portal_cycle = if let Some(np) = nested_portal {
+            match resolve_portal_target_path(&np.target_file, &target_path, vault) {
+                Ok(nested_target) => {
+                    detect_portal_cycle_recursive(vault, &nested_target, &mut visited, 1)
+                }
+                Err(_) => false,
+            }
+        } else {
+            false
+        };
+        if portal_cycle {
+            cycle_detected = true;
+        }
+        included_node_ids.insert(n.id.clone());
+        preview_nodes.push(CanvasPortalPreviewNode {
+            id: n.id.clone(),
+            kind: (!n.r#type.is_empty()).then(|| n.r#type.clone()),
+            x: n.x,
+            y: n.y,
+            width: n.width,
+            height: n.height,
+            label: preview_node_label(n),
+            color: (!n.color.is_empty()).then(|| n.color.clone()),
+            is_portal,
+            portal_cycle,
+        });
+    }
+
+    // Check remaining nodes past preview truncation for nested cycles too
+    if !cycle_detected && node_count > MAX_PORTAL_PREVIEW_NODES {
+        for n in target_canvas.nodes.iter().skip(MAX_PORTAL_PREVIEW_NODES) {
+            if let Some(np) = node_portal(n)
+                && let Ok(nested_target) =
+                    resolve_portal_target_path(&np.target_file, &target_path, vault)
+                && detect_portal_cycle_recursive(vault, &nested_target, &mut visited, 1)
+            {
+                cycle_detected = true;
+                break;
+            }
+        }
+    }
+
+    let preview_edges: Vec<CanvasPortalPreviewEdge> = target_canvas
+        .edges
+        .iter()
+        .filter(|e| {
+            included_node_ids.contains(&e.from_node) && included_node_ids.contains(&e.to_node)
+        })
+        .take(MAX_PORTAL_PREVIEW_EDGES)
+        .map(|e| CanvasPortalPreviewEdge {
+            id: e.id.clone(),
+            from_node: e.from_node.clone(),
+            to_node: e.to_node.clone(),
+            color: (!e.color.is_empty()).then(|| e.color.clone()),
+            label: (!e.label.is_empty()).then(|| e.label.clone()),
+        })
+        .collect();
+
+    let preview_title = load_canvas_title(vault, &target_path);
+
+    CanvasPortalInfo {
+        target_path: target_path.clone(),
+        portal_id: portal.portal_id.clone(),
+        status: CanvasPortalStatus::Ok,
+        closed: portal.closed,
+        preview: Some(CanvasPortalPreview {
+            path: target_path,
+            title: preview_title,
+            node_count,
+            edge_count,
+            truncated,
+            cycle_detected,
+            nodes: preview_nodes,
+            edges: preview_edges,
+        }),
+    }
+}
+
+fn build_canvas_document(
+    vault: &mut Vault,
+    canvas_id: &str,
+    vault_path: &str,
+    title: String,
+    parsed: &Canvas,
+) -> CanvasDocument {
+    let mut portal_id_to_host_node: HashMap<String, String> = HashMap::new();
+    let host_node_ids: HashSet<String> = parsed.nodes.iter().map(|n| n.id.clone()).collect();
+
+    let nodes: Vec<CanvasNode> = parsed
+        .nodes
+        .iter()
         .map(|n| {
+            let portal_meta = node_portal(n);
+            let portal = portal_meta.as_ref().map(|pm| {
+                portal_id_to_host_node.insert(n.id.clone(), n.id.clone());
+                portal_id_to_host_node.insert(pm.portal_id.clone(), n.id.clone());
+                build_portal_info(vault, vault_path, pm)
+            });
+
             let kind = (!n.r#type.is_empty()).then(|| n.r#type.clone());
             let page_id = if n.is_file() && !n.file.is_empty() {
                 Some(n.file.clone())
             } else {
                 None
             };
-            let text = if n.is_text() {
-                n.text
+            let text = if let Some(p_info) = &portal {
+                p_info
+                    .preview
+                    .as_ref()
+                    .map(|p| p.title.clone())
+                    .unwrap_or_else(|| canvas_title(&p_info.target_path))
+            } else if n.is_text() {
+                n.text.clone()
             } else if n.is_file() {
                 if !n.text.is_empty() {
-                    n.text
+                    n.text.clone()
                 } else {
                     paths::page_title(&n.file).to_string()
                 }
@@ -128,49 +420,108 @@ pub fn read_canvas_document(
             } else if n.is_link() {
                 n.url.clone()
             } else {
-                n.text
+                n.text.clone()
             };
             CanvasNode {
-                id: n.id,
+                id: n.id.clone(),
                 kind,
                 x: n.x,
                 y: n.y,
                 width: n.width,
                 height: n.height,
                 text,
-                color: (!n.color.is_empty()).then_some(n.color),
+                color: (!n.color.is_empty()).then(|| n.color.clone()),
                 page_id,
-                subpath: (!n.subpath.is_empty()).then_some(n.subpath),
-                url: (!n.url.is_empty()).then_some(n.url),
-                label: (!n.label.is_empty()).then_some(n.label),
-                background: (!n.background.is_empty()).then_some(n.background),
-                background_style: (!n.background_style.is_empty()).then_some(n.background_style),
+                subpath: (!n.subpath.is_empty()).then(|| n.subpath.clone()),
+                url: (!n.url.is_empty()).then(|| n.url.clone()),
+                label: (!n.label.is_empty()).then(|| n.label.clone()),
+                background: (!n.background.is_empty()).then(|| n.background.clone()),
+                background_style: (!n.background_style.is_empty())
+                    .then(|| n.background_style.clone()),
+                portal,
             }
         })
         .collect();
 
-    let edges = parsed
+    let edges: Vec<CanvasEdge> = parsed
         .edges
-        .into_iter()
+        .iter()
         .map(|e| CanvasEdge {
-            id: e.id,
-            from_node: e.from_node,
-            to_node: e.to_node,
-            label: (!e.label.is_empty()).then_some(e.label),
-            from_side: (!e.from_side.is_empty()).then_some(e.from_side),
-            to_side: (!e.to_side.is_empty()).then_some(e.to_side),
-            from_end: (!e.from_end.is_empty()).then_some(e.from_end),
-            to_end: (!e.to_end.is_empty()).then_some(e.to_end),
-            color: (!e.color.is_empty()).then_some(e.color),
+            id: e.id.clone(),
+            from_node: e.from_node.clone(),
+            to_node: e.to_node.clone(),
+            label: (!e.label.is_empty()).then(|| e.label.clone()),
+            from_side: (!e.from_side.is_empty()).then(|| e.from_side.clone()),
+            to_side: (!e.to_side.is_empty()).then(|| e.to_side.clone()),
+            from_end: (!e.from_end.is_empty()).then(|| e.from_end.clone()),
+            to_end: (!e.to_end.is_empty()).then(|| e.to_end.clone()),
+            color: (!e.color.is_empty()).then(|| e.color.clone()),
         })
         .collect();
 
-    Ok(CanvasDocument {
-        id: trimmed.to_string(),
+    let interdimensional_edges: Vec<CanvasInterdimensionalEdge> =
+        canvas_interdimensional_edges(parsed)
+            .into_iter()
+            .filter_map(|ie| {
+                let (from_portal_node_id, from_inner_node_id) = match ie.from_portal {
+                    Some((pid, inner)) => {
+                        let host_portal =
+                            portal_id_to_host_node.get(&pid).cloned().or_else(|| {
+                                (!ie.portal_node_id.is_empty()
+                                    && host_node_ids.contains(&ie.portal_node_id))
+                                .then(|| ie.portal_node_id.clone())
+                            })?;
+                        (Some(host_portal), Some(inner))
+                    }
+                    None => {
+                        if !host_node_ids.contains(&ie.from_node) {
+                            return None;
+                        }
+                        (None, None)
+                    }
+                };
+                let (to_portal_node_id, to_inner_node_id) = match ie.to_portal {
+                    Some((pid, inner)) => {
+                        let host_portal =
+                            portal_id_to_host_node.get(&pid).cloned().or_else(|| {
+                                (!ie.portal_node_id.is_empty()
+                                    && host_node_ids.contains(&ie.portal_node_id))
+                                .then(|| ie.portal_node_id.clone())
+                            })?;
+                        (Some(host_portal), Some(inner))
+                    }
+                    None => {
+                        if !host_node_ids.contains(&ie.to_node) {
+                            return None;
+                        }
+                        (None, None)
+                    }
+                };
+                Some(CanvasInterdimensionalEdge {
+                    id: ie.id,
+                    from_node: ie.from_node,
+                    to_node: ie.to_node,
+                    from_portal_node_id,
+                    from_inner_node_id,
+                    to_portal_node_id,
+                    to_inner_node_id,
+                    label: (!ie.label.is_empty()).then_some(ie.label),
+                    from_side: (!ie.from_side.is_empty()).then_some(ie.from_side),
+                    to_side: (!ie.to_side.is_empty()).then_some(ie.to_side),
+                    from_end: (!ie.from_end.is_empty()).then_some(ie.from_end),
+                    to_end: (!ie.to_end.is_empty()).then_some(ie.to_end),
+                    color: (!ie.color.is_empty()).then_some(ie.color),
+                })
+            })
+            .collect();
+
+    CanvasDocument {
+        id: canvas_id.to_string(),
         title,
         nodes,
         edges,
-    })
+        interdimensional_edges,
+    }
 }
 
 /// Persist a [`CanvasDocument`] to a real JSON Canvas 1.0 `.canvas` file in `vault` using
@@ -282,18 +633,52 @@ pub fn save_canvas_document(
                     origin,
                     ..Node::default()
                 },
-                other => Node {
-                    id: n.id.clone(),
-                    r#type: other.to_string(),
-                    x: n.x,
-                    y: n.y,
-                    width: n.width,
-                    height: n.height,
-                    color: n.color.clone().unwrap_or_default(),
-                    text: n.text.clone(),
-                    origin,
-                    ..Node::default()
-                },
+                other => {
+                    let is_custom_portal = prev.as_ref().is_some_and(|p| node_portal(p).is_some());
+                    Node {
+                        id: n.id.clone(),
+                        r#type: other.to_string(),
+                        x: n.x,
+                        y: n.y,
+                        width: n.width,
+                        height: n.height,
+                        color: n.color.clone().unwrap_or_default(),
+                        text: if is_custom_portal {
+                            prev.as_ref().map(|p| p.text.clone()).unwrap_or_default()
+                        } else {
+                            n.text.clone()
+                        },
+                        file: page_id
+                            .map(str::to_owned)
+                            .or_else(|| prev.as_ref().map(|p| p.file.clone()))
+                            .unwrap_or_default(),
+                        subpath: n
+                            .subpath
+                            .clone()
+                            .or_else(|| prev.as_ref().map(|p| p.subpath.clone()))
+                            .unwrap_or_default(),
+                        url: url
+                            .map(str::to_owned)
+                            .or_else(|| prev.as_ref().map(|p| p.url.clone()))
+                            .unwrap_or_default(),
+                        label: n
+                            .label
+                            .clone()
+                            .or_else(|| prev.as_ref().map(|p| p.label.clone()))
+                            .unwrap_or_default(),
+                        background: n
+                            .background
+                            .clone()
+                            .or_else(|| prev.as_ref().map(|p| p.background.clone()))
+                            .unwrap_or_default(),
+                        background_style: n
+                            .background_style
+                            .clone()
+                            .or_else(|| prev.as_ref().map(|p| p.background_style.clone()))
+                            .unwrap_or_default(),
+                        origin,
+                    }
+                }
             }
         })
         .collect();
@@ -359,11 +744,22 @@ pub fn save_canvas_document(
 
     sync_vault_events(vault, index);
 
+    if let Ok(saved_parsed) = read_canvas(&serialized) {
+        return Ok(build_canvas_document(
+            vault,
+            trimmed_id,
+            &vault_path,
+            effective_title,
+            &saved_parsed,
+        ));
+    }
+
     Ok(CanvasDocument {
         id: trimmed_id.to_string(),
         title: effective_title,
         nodes: params.canvas.nodes.clone(),
         edges: params.canvas.edges.clone(),
+        interdimensional_edges: params.canvas.interdimensional_edges.clone(),
     })
 }
 

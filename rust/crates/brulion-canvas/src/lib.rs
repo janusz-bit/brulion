@@ -57,6 +57,7 @@ pub mod geometry;
 pub mod indextext;
 pub mod json;
 pub mod merge;
+pub mod portal;
 pub mod svg;
 
 pub use canvas::{
@@ -84,4 +85,8 @@ pub use indextext::{
     rewrite_canvas,
 };
 pub use merge::{MergeCounts, merge, merge_canvas_files, merge_counts};
+pub use portal::{
+    InterdimensionalEdge, NodePortal, canvas_interdimensional_edges, node_portal,
+    parse_portal_node_ref,
+};
 pub use svg::{NoteText, PictureDataUrl, SvgOptions, outline_path, plain_lines, svg_size, to_svg};

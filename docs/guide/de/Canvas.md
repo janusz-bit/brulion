@@ -44,6 +44,7 @@ Ein Canvas ist eine `.canvas`-Datei im offenen Format **JSON Canvas** — demsel
 - Die **Suche** findet Canvas anhand des Texts ihrer Karten; ein Ergebnis öffnet das Canvas, auf die Karte gezoomt.
 - Wenn du eine Seite oder eine Datei **umbenennst oder verschiebst**, zieht jedes Canvas nach, das sie zeigt oder auf sie verlinkt: Brulion schreibt den Pfad in der Canvas-Datei neu.
 - Aufgaben und Erinnerungen auf einer Canvas-Karte sind dort nur Text: Sie erscheinen nicht unter **Aufgaben** und klingeln nie.
+- **Advanced-Canvas-Portale** aus Obsidian (`portal`, `interdimensionalEdges`) zeigen eine schreibgeschützte Miniaturvorschau des Ziel-Canvas mit Klick zum Öffnen, schützen vor fehlenden oder zyklischen Verweisen und bewahren alle Plugin-Felder beim Speichern verlustfrei.
 
 ## Speichern, Synchronisierung und Export
 - Ein Canvas speichert sich kurz nach jeder Änderung von selbst. Ändert ein anderes Gerät oder Obsidian es, während du es offen hast, werden beide Versionen Karte für Karte zusammengeführt.

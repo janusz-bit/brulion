@@ -462,6 +462,7 @@ fn canvas_save_and_read_round_trip_real_json_canvas_file_in_vault_fs() {
             label: Some("dokumentuje".to_string()),
             ..CanvasEdge::default()
         }],
+        interdimensional_edges: Vec::new(),
     };
 
     let _ = shell.drain_events();

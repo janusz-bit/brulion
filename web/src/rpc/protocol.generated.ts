@@ -506,12 +506,25 @@ export interface BaseGroupDto {
   value: string;
 }
 
+export interface BaseMapConfigDto {
+  defaultCenter?: BaseMapCoordinatesDto;
+  defaultZoom?: number;
+}
+
+export interface BaseMapCoordinatesDto {
+  lat: number;
+  lon: number;
+}
+
 export interface BaseRowDto {
   cells: BaseCellDto[];
+  coordinates?: BaseMapCoordinatesDto;
   cover?: string;
   coverKind?: string;
   date?: string;
   group?: number;
+  markerColor?: string;
+  markerIcon?: string;
   path: string;
   title: string;
 }
@@ -633,6 +646,7 @@ export type CalendarViewMode = 'month' | 'week' | 'day' | 'agenda';
 export interface CanvasDocument {
   edges: CanvasEdge[];
   id: string;
+  interdimensionalEdges?: CanvasInterdimensionalEdge[];
   nodes: CanvasNode[];
   title: string;
 }
@@ -649,6 +663,22 @@ export interface CanvasEdge {
   toSide?: string;
 }
 
+export interface CanvasInterdimensionalEdge {
+  color?: string;
+  fromEnd?: string;
+  fromInnerNodeId?: string;
+  fromNode: string;
+  fromPortalNodeId?: string;
+  fromSide?: string;
+  id: string;
+  label?: string;
+  toEnd?: string;
+  toInnerNodeId?: string;
+  toNode: string;
+  toPortalNodeId?: string;
+  toSide?: string;
+}
+
 export interface CanvasListResult {
   canvases: CanvasSummaryDto[];
 }
@@ -662,6 +692,7 @@ export interface CanvasNode {
   kind?: string;
   label?: string;
   pageId?: string;
+  portal?: CanvasPortalInfo;
   subpath?: string;
   text: string;
   url?: string;
@@ -669,6 +700,48 @@ export interface CanvasNode {
   x: number;
   y: number;
 }
+
+export interface CanvasPortalInfo {
+  closed: boolean;
+  portalId: string;
+  preview?: CanvasPortalPreview;
+  status: CanvasPortalStatus;
+  targetPath: string;
+}
+
+export interface CanvasPortalPreview {
+  cycleDetected: boolean;
+  edgeCount: number;
+  edges?: CanvasPortalPreviewEdge[];
+  nodeCount: number;
+  nodes?: CanvasPortalPreviewNode[];
+  path: string;
+  title: string;
+  truncated: boolean;
+}
+
+export interface CanvasPortalPreviewEdge {
+  color?: string;
+  fromNode: string;
+  id: string;
+  label?: string;
+  toNode: string;
+}
+
+export interface CanvasPortalPreviewNode {
+  color?: string;
+  height: number;
+  id: string;
+  isPortal: boolean;
+  kind?: string;
+  label: string;
+  portalCycle: boolean;
+  width: number;
+  x: number;
+  y: number;
+}
+
+export type CanvasPortalStatus = 'ok' | 'missing' | 'cycle' | 'invalidPath' | 'invalidCanvas';
 
 export interface CanvasReadParams {
   canvasId: string;
@@ -3326,6 +3399,7 @@ export interface RichBaseBlock {
   index: number;
   kind: string;
   limited: boolean;
+  mapConfig?: BaseMapConfigDto;
   notice?: string;
   path?: string;
   problems?: string[];

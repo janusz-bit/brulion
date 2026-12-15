@@ -50,6 +50,7 @@ import { InlineMarkdown } from '@/shell/InlineMarkdown';
 import { useViewport } from '@/shell/useViewport';
 import { useAppStore } from '@/store/appStore';
 import { resolveTokenColorForSvg } from '@/styles/theme';
+import { CanvasPortalCard, projectPortalInnerNodeRect } from './CanvasPortalCard';
 import { DrawingBoard } from './DrawingBoard';
 import '@/styles/views/CanvasView.css';
 
@@ -173,8 +174,8 @@ function sideNormal(side: CanvasSide): { x: number; y: number } {
 }
 
 export function pickAutoSides(
-  from: CanvasNode,
-  to: CanvasNode,
+  from: Pick<CanvasNode, 'x' | 'y' | 'width' | 'height'>,
+  to: Pick<CanvasNode, 'x' | 'y' | 'width' | 'height'>,
   fromSide?: string,
   toSide?: string,
 ): { fromSide: CanvasSide; toSide: CanvasSide } {
@@ -190,7 +191,10 @@ export function pickAutoSides(
   };
 }
 
-function edgeAnchor(node: CanvasNode, side: CanvasSide): { x: number; y: number } {
+function edgeAnchor(
+  node: Pick<CanvasNode, 'x' | 'y' | 'width' | 'height'>,
+  side: CanvasSide,
+): { x: number; y: number } {
   switch (side) {
     case 'top':
       return { x: node.x + node.width / 2, y: node.y };
@@ -231,8 +235,8 @@ export interface ComputedCanvasEdge {
 }
 
 export function computeEdgeBezier(
-  from: CanvasNode,
-  to: CanvasNode,
+  from: Pick<CanvasNode, 'x' | 'y' | 'width' | 'height'>,
+  to: Pick<CanvasNode, 'x' | 'y' | 'width' | 'height'>,
   edge: Pick<CanvasEdge, 'fromSide' | 'toSide' | 'fromEnd' | 'toEnd'>,
   offsetX = 0,
   offsetY = 0,
@@ -686,9 +690,10 @@ export function CanvasView() {
   const fileNodePageIds = useMemo(() => {
     const ids = new Set<string>();
     for (const node of draft.nodes) {
+      if (node.portal) continue;
       if (node.kind === 'file' || node.pageId) {
         const pid = resolveFileNodePageId(node);
-        if (pid) ids.add(pid);
+        if (pid && !/\.canvas$/i.test(pid)) ids.add(pid);
       }
     }
     return Array.from(ids).sort();
@@ -871,6 +876,17 @@ export function CanvasView() {
         ...prev,
         nodes: prev.nodes.filter((n) => !idSet.has(n.id)),
         edges: prev.edges.filter((e) => !idSet.has(e.fromNode) && !idSet.has(e.toNode)),
+        ...(prev.interdimensionalEdges
+          ? {
+              interdimensionalEdges: prev.interdimensionalEdges.filter(
+                (e) =>
+                  !idSet.has(e.fromNode) &&
+                  !idSet.has(e.toNode) &&
+                  (!e.fromPortalNodeId || !idSet.has(e.fromPortalNodeId)) &&
+                  (!e.toPortalNodeId || !idSet.has(e.toPortalNodeId)),
+              ),
+            }
+          : undefined),
       }));
       setSelectedNodeIds([]);
       setEditingNodeId(null);
@@ -1527,6 +1543,39 @@ export function CanvasView() {
     [draft.edges, nodeMap],
   );
 
+  const computedInterdimensionalEdges = useMemo(
+    () =>
+      (draft.interdimensionalEdges ?? [])
+        .map((edge) => {
+          const fromRect = edge.fromPortalNodeId
+            ? (() => {
+                const portalNode = nodeMap.get(edge.fromPortalNodeId);
+                return portalNode
+                  ? projectPortalInnerNodeRect(portalNode, edge.fromInnerNodeId)
+                  : null;
+              })()
+            : nodeMap.get(edge.fromNode) ?? null;
+          const toRect = edge.toPortalNodeId
+            ? (() => {
+                const portalNode = nodeMap.get(edge.toPortalNodeId);
+                return portalNode
+                  ? projectPortalInnerNodeRect(portalNode, edge.toInnerNodeId)
+                  : null;
+              })()
+            : nodeMap.get(edge.toNode) ?? null;
+          if (!fromRect || !toRect) return null;
+          return {
+            edge,
+            geom: computeEdgeBezier(fromRect, toRect, edge),
+            color: resolveCanvasColor(edge.color) ?? 'var(--brulion-agent)',
+          };
+        })
+        .filter((item): item is NonNullable<typeof item> => item !== null),
+    [draft.interdimensionalEdges, nodeMap],
+  );
+
+  const totalEdgeCount = draft.edges.length + computedInterdimensionalEdges.length;
+
   const resolvedCanvasTitle =
     !draft.title || draft.title.trim() === '' || draft.title === 'canvas-main'
       ? t('navCanvas')
@@ -1563,8 +1612,8 @@ export function CanvasView() {
               count: draft.nodes.length,
             })}
             {' · '}
-            {t(`canvasStatsLinks${pluralSuffix(language, draft.edges.length)}`, {
-              count: draft.edges.length,
+            {t(`canvasStatsLinks${pluralSuffix(language, totalEdgeCount)}`, {
+              count: totalEdgeCount,
             })}
           </span>
           <SegmentedControl<BoardMode>
@@ -2185,6 +2234,38 @@ export function CanvasView() {
                     </g>
                   );
                 })}
+                {computedInterdimensionalEdges.map(({ edge, geom, color }) => (
+                  <g
+                    key={`ie-${edge.id}`}
+                    data-edge-id={edge.id}
+                    data-interdimensional="true"
+                    data-testid={`canvas-interdimensional-edge-${edge.id}`}
+                    className="canvas-edge-group canvas-edge-group--interdimensional"
+                  >
+                    <path
+                      d={geom.pathD}
+                      fill="none"
+                      stroke={color}
+                      strokeWidth={2.2}
+                      strokeLinecap="round"
+                      className="canvas-edge-line canvas-edge-line--interdimensional"
+                    />
+                    {geom.toArrowPoints ? (
+                      <polygon
+                        points={geom.toArrowPoints}
+                        fill={color}
+                        className="canvas-edge-arrow"
+                      />
+                    ) : null}
+                    {geom.fromArrowPoints ? (
+                      <polygon
+                        points={geom.fromArrowPoints}
+                        fill={color}
+                        className="canvas-edge-arrow"
+                      />
+                    ) : null}
+                  </g>
+                ))}
               </svg>
 
               {selectionBounds ? (
@@ -2200,15 +2281,18 @@ export function CanvasView() {
                 />
               ) : null}
 
-              {/* Layer 3: Elevated text, file (live Markdown preview), and web link cards */}
+              {/* Layer 3: Elevated text, file (live Markdown preview), portal, and web link cards */}
               {cardNodes.map((node) => {
                 const selected = selectedNodeIds.includes(node.id);
                 const multiSelected = selected && selectedNodeIds.length >= 2;
                 const editing = node.id === editingNodeId;
-                const isLink = node.kind === 'link' || Boolean(node.url);
-                const resolvedPageId = resolveFileNodePageId(node);
+                const portal = node.portal ?? null;
+                const isPortalNode = Boolean(portal);
+                const isLink = !isPortalNode && (node.kind === 'link' || Boolean(node.url));
+                const resolvedPageId = isPortalNode ? null : resolveFileNodePageId(node);
                 const isFileNode =
-                  node.kind === 'file' || (Boolean(resolvedPageId) && !node.text.trim());
+                  !isPortalNode &&
+                  (node.kind === 'file' || (Boolean(resolvedPageId) && !node.text.trim()));
                 const visualColor = nodeColorClass(node.color);
                 const resolvedColor = resolveCanvasColor(node.color);
                 const previewEntry = resolvedPageId ? filePreviews[resolvedPageId] : undefined;
@@ -2237,15 +2321,20 @@ export function CanvasView() {
                     data-selected={selected ? 'true' : 'false'}
                     data-multi={multiSelected ? 'true' : undefined}
                     data-has-color={resolvedColor ? 'true' : undefined}
+                    data-portal={isPortalNode ? 'true' : undefined}
                     className={`canvas-node canvas-node--${visualColor} ${
-                      isFileNode ? 'canvas-node--file' : ''
+                      isPortalNode ? 'canvas-node--portal' : isFileNode ? 'canvas-node--file' : ''
                     } ${selected ? 'canvas-node--selected' : ''}`.trim()}
                     style={{
                       left: node.x,
                       top: node.y,
                       width: node.width,
-                      minHeight: node.height,
-                      ...(isFileNode ? { maxHeight: Math.max(node.height, 260) } : undefined),
+                      ...(isPortalNode
+                        ? { height: node.height }
+                        : {
+                            minHeight: node.height,
+                            ...(isFileNode ? { maxHeight: Math.max(node.height, 260) } : undefined),
+                          }),
                       ...(resolvedColor
                         ? ({ '--canvas-color': resolvedColor } as React.CSSProperties)
                         : undefined),
@@ -2273,7 +2362,17 @@ export function CanvasView() {
                     }}
                     onDoubleClick={(e) => {
                       e.stopPropagation();
+                      if (portal) {
+                        if (portal.status === 'ok' && portal.targetPath) {
+                          void handleSwitchCanvas(portal.targetPath);
+                        }
+                        return;
+                      }
                       if (isFileNode && resolvedPageId) {
+                        if (/\.canvas$/i.test(resolvedPageId)) {
+                          void handleSwitchCanvas(resolvedPageId);
+                          return;
+                        }
                         void openPage(resolvedPageId, {
                           title: draft.title,
                           target: { destination: 'canvas', canvasId: draft.id },
@@ -2287,7 +2386,13 @@ export function CanvasView() {
                   >
                     <div className="canvas-node__bar" aria-hidden="true" />
                     <div className="canvas-node__body">
-                      {editing ? (
+                      {portal ? (
+                        <CanvasPortalCard
+                          node={node}
+                          portal={portal}
+                          onOpenTarget={(targetPath) => void handleSwitchCanvas(targetPath)}
+                        />
+                      ) : editing ? (
                         <textarea
                           className="canvas-node__textarea voice-reading"
                           aria-label={t('editBlockAria')}
@@ -2446,6 +2551,26 @@ export function CanvasView() {
                     >
                       {edge.label}
                     </button>
+                  );
+                })}
+                {computedInterdimensionalEdges.map(({ edge, geom, color }) => {
+                  if (!edge.label || !edge.label.trim()) return null;
+                  return (
+                    <span
+                      key={`ie-lbl-${edge.id}`}
+                      data-testid={`canvas-interdimensional-edge-label-${edge.id}`}
+                      className="canvas-edge-label-pill canvas-edge-label-pill--interdimensional"
+                      aria-label={`${t('canvasInterdimensionalEdgeAria')}: ${edge.label}`}
+                      style={
+                        {
+                          left: geom.midX,
+                          top: geom.midY,
+                          '--canvas-edge-color': color,
+                        } as React.CSSProperties
+                      }
+                    >
+                      {edge.label}
+                    </span>
                   );
                 })}
               </div>

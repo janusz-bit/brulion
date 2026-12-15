@@ -113,3 +113,275 @@
 @media (max-width: 599px) {
   .cvs-selbar { position: sticky; top: var(--brulion-space-2); left: var(--brulion-space-2); transform: none; max-width: calc(100% - 2 * var(--brulion-space-2)); overflow-x: auto; }
 }
+
+/* Advanced Canvas portals & interdimensional edges */
+.canvas-node--portal {
+  background: var(--brulion-bg-elevated);
+  border: 1.5px solid var(--brulion-border-strong);
+}
+
+.canvas-node--portal:not([data-has-color='true']) .canvas-node__bar {
+  background: var(--brulion-agent);
+  height: 3px;
+}
+
+.canvas-node--portal .canvas-node__body {
+  display: flex;
+  flex-direction: column;
+  height: calc(100% - 3px);
+  padding: var(--brulion-space-2);
+  gap: var(--brulion-space-1);
+  overflow: hidden;
+}
+
+.canvas-portal {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
+  gap: var(--brulion-space-1);
+}
+
+.canvas-portal__head {
+  display: flex;
+  align-items: center;
+  gap: var(--brulion-space-2);
+  min-height: 24px;
+  flex-shrink: 0;
+}
+
+.canvas-portal__badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+  padding: 2px 7px;
+  border-radius: var(--brulion-radius-full);
+  background: var(--brulion-agent-bg);
+  color: var(--brulion-agent);
+  font-family: var(--brulion-font-ui);
+  font-size: var(--brulion-text-meta);
+  font-weight: 600;
+}
+
+.canvas-portal__title-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  flex: 1 1 auto;
+  border: none;
+  background: transparent;
+  padding: 2px 4px;
+  border-radius: var(--brulion-radius-xs);
+  color: var(--brulion-fg);
+  font-family: var(--brulion-font-ui);
+  font-size: var(--brulion-text-label);
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+}
+
+.canvas-portal__title-btn:hover {
+  background: var(--brulion-bg-hover);
+  color: var(--brulion-link);
+}
+
+.canvas-portal__title-btn:focus-visible,
+.canvas-portal__closed-btn:focus-visible {
+  outline: 2px solid var(--brulion-focus-ring);
+  outline-offset: 2px;
+}
+
+.canvas-portal__title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.canvas-portal__title--static {
+  font-family: var(--brulion-font-ui);
+  font-size: var(--brulion-text-label);
+  font-weight: 600;
+  color: var(--brulion-fg-muted);
+}
+
+.canvas-portal__open-icon {
+  flex-shrink: 0;
+  color: var(--brulion-fg-muted);
+}
+
+.canvas-portal__title-btn:hover .canvas-portal__open-icon {
+  color: var(--brulion-link);
+}
+
+.canvas-portal__viewport {
+  flex: 1 1 auto;
+  min-height: 44px;
+  border-radius: var(--brulion-radius-sm);
+  background: var(--brulion-bg-sunken);
+  border: 1px solid var(--brulion-border);
+  overflow: hidden;
+}
+
+.canvas-portal-mini {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.canvas-portal-mini__group-rect {
+  fill: var(--brulion-bg-pane);
+  stroke: var(--brulion-border-strong);
+  stroke-width: 2;
+  stroke-dasharray: 6 4;
+}
+
+.canvas-portal-mini__group-label {
+  fill: var(--brulion-fg-muted);
+  font-family: var(--brulion-font-ui);
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.canvas-portal-mini__edge {
+  stroke: var(--brulion-fg-faint);
+  stroke-width: 2.5;
+  stroke-linecap: round;
+}
+
+.canvas-portal-mini__node {
+  fill: var(--brulion-bg-elevated);
+  stroke: var(--brulion-border-strong);
+  stroke-width: 2.5;
+}
+
+.canvas-portal-mini__node--danger {
+  stroke: var(--brulion-danger);
+}
+
+.canvas-portal-mini__node--accent {
+  stroke: var(--brulion-accent);
+}
+
+.canvas-portal-mini__node--warning {
+  stroke: var(--brulion-warning-text);
+}
+
+.canvas-portal-mini__node--success {
+  stroke: var(--brulion-success);
+}
+
+.canvas-portal-mini__node--link {
+  stroke: var(--brulion-syntax-type);
+}
+
+.canvas-portal-mini__node--agent {
+  stroke: var(--brulion-agent);
+}
+
+.canvas-portal-mini__node--portal {
+  stroke-dasharray: 8 4;
+}
+
+.canvas-portal-mini__node--cycle {
+  stroke: var(--brulion-danger);
+}
+
+.canvas-portal-mini__label {
+  fill: var(--brulion-fg);
+  font-family: var(--brulion-font-ui);
+  font-weight: 500;
+}
+
+.canvas-portal__empty,
+.canvas-portal__closed {
+  flex: 1 1 auto;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-direction: column;
+  gap: var(--brulion-space-2);
+  padding: var(--brulion-space-2);
+  border-radius: var(--brulion-radius-sm);
+  background: var(--brulion-bg-sunken);
+  color: var(--brulion-fg-muted);
+  font-size: var(--brulion-text-label);
+  text-align: center;
+}
+
+.canvas-portal__closed-btn {
+  padding: 4px 10px;
+  border-radius: var(--brulion-radius-sm);
+  border: 1px solid var(--brulion-border-strong);
+  background: var(--brulion-bg-elevated2);
+  color: var(--brulion-link);
+  font-family: var(--brulion-font-ui);
+  font-size: var(--brulion-text-label);
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.canvas-portal__closed-btn:hover {
+  background: var(--brulion-bg-hover);
+}
+
+.canvas-portal__fallback {
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: var(--brulion-space-1);
+  padding: var(--brulion-space-2) var(--brulion-space-3);
+  border-radius: var(--brulion-radius-sm);
+  background: var(--brulion-warning-bg);
+  color: var(--brulion-warning-text);
+  font-size: var(--brulion-text-label);
+}
+
+.canvas-portal__fallback--cycle,
+.canvas-portal__fallback--invalidPath,
+.canvas-portal__fallback--invalidCanvas {
+  background: var(--brulion-danger-bg);
+  color: var(--brulion-danger-text);
+}
+
+.canvas-portal__fallback-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 500;
+}
+
+.canvas-portal__fallback-path {
+  color: var(--brulion-fg-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.canvas-portal__footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--brulion-space-2);
+  flex-shrink: 0;
+  color: var(--brulion-fg-muted);
+}
+
+.canvas-portal__cycle-pill {
+  padding: 1px 6px;
+  border-radius: var(--brulion-radius-full);
+  background: var(--brulion-warning-bg);
+  color: var(--brulion-warning-text);
+  font-family: var(--brulion-font-ui);
+  font-size: var(--brulion-text-meta);
+}
+
+.canvas-edge-line--interdimensional {
+  stroke-dasharray: 6 4;
+}
+
+.canvas-edge-label-pill--interdimensional {
+  border-style: dashed;
+}
