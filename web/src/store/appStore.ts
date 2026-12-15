@@ -516,6 +516,8 @@ export interface AppState {
   searchQuery: string;
   searchSemantic: boolean;
   searchResults: SearchResult[];
+  /** Attachments the last `search.query` had not read yet (0: its results are complete). */
+  searchAttachmentsPending: number;
   tags: TagEntry[];
   graph: GraphDataResult;
   commands: CommandEntry[];
@@ -1759,6 +1761,7 @@ function createVaultScopedResetState() {
     calendarRange: null as { start: string; end: string; view: CalendarViewMode } | null,
     searchQuery: '',
     searchResults: [] as SearchResult[],
+    searchAttachmentsPending: 0,
     searchExplain: null as string | null,
     tags: [] as TagEntry[],
     graph: { nodes: [], edges: [] } as GraphDataResult,
@@ -2230,6 +2233,7 @@ const INITIAL_DATA_STATE = {
   searchQuery: '',
   searchSemantic: false,
   searchResults: [] as SearchResult[],
+  searchAttachmentsPending: 0,
   searchExplain: null as string | null,
   tags: [] as TagEntry[],
   graph: { nodes: [], edges: [] } as GraphDataResult,
@@ -4516,7 +4520,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     const nextSemantic = semantic ?? searchSemantic;
     set({ searchQuery: query, searchSemantic: nextSemantic });
     if (query.trim().length === 0) {
-      set({ searchResults: [], searchExplain: null });
+      set({ searchResults: [], searchExplain: null, searchAttachmentsPending: 0 });
       return;
     }
     const res = await client.call('search.query', {
@@ -4526,7 +4530,11 @@ export const useAppStore = create<AppState>((set, get) => ({
       ...(opts?.regex !== undefined ? { regex: opts.regex } : {}),
       ...(opts?.sort ? { sort: opts.sort } : {}),
     });
-    set({ searchResults: res.results, searchExplain: res.explain ?? null });
+    set({
+      searchResults: res.results,
+      searchExplain: res.explain ?? null,
+      searchAttachmentsPending: res.attachmentsPending ?? 0,
+    });
   },
 
   runCommand: async (commandId, argument) => {

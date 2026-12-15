@@ -8,11 +8,13 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
+brulion-app-attachments.workspace = true
 brulion-app-editor.workspace = true
 brulion-app-io.workspace = true
 brulion-app-ui.workspace = true
 brulion-app-widgets.workspace = true
 brulion-applock.workspace = true
+brulion-attachments.workspace = true
 brulion-backup.workspace = true
 brulion-calc.workspace = true
 brulion-canvas.workspace = true

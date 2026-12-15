@@ -43,6 +43,7 @@ use serde::de::DeserializeOwned;
 use serde_json::Value as JsonValue;
 
 use crate::agent_threads::{THREAD_FILE_LIMIT, ThreadBase, ThreadFile, merge_thread};
+use crate::attachment_search::{ATTACHMENT_CACHE_FOLDER, AttachmentTextSearch};
 use crate::device_state::{
     DeviceStateConfig, adopt_notebook_state, remove_state_of_deleted_notebook,
     resolve_device_state_dir, state_of_notebook_to_delete,
@@ -86,7 +87,7 @@ use crate::obsidian_features::{
     link_unlinked_mention, list_bases, list_bookmarks, list_hotkeys, list_snippets,
     list_vault_properties, list_workspaces, manage_vault_properties, merge_pages_in_vault,
     pick_random_page, reset_all_hotkeys, restore_vault_backup, restore_vault_backup_from_file,
-    run_obsidian_search, save_base_or_row_edit, save_base64_attachment, save_bookmarks,
+    run_notebook_search, save_base_or_row_edit, save_base64_attachment, save_bookmarks,
     save_graph_config, save_snippet, save_workspace, set_hotkey, toggle_snippet,
 };
 use crate::planning::{
@@ -328,6 +329,19 @@ struct OpenVault {
     /// (`.brulion/chats/`, `AI/`): the threads are read again once the request is done
     /// (`AppShell::follow_changed_agent_threads`).
     threads_changed: bool,
+    /// The full-text index of the notebook's attachments, made by the first search that looks
+    /// at them (`crate::attachment_search`).
+    attachments: Option<AttachmentTextSearch>,
+}
+
+/// Where the cache of the attachments' text of `vault` is kept: a folder of its device state
+/// folder — `None` when that folder is in the notebook itself (its own `.brulion/state`), where
+/// the cache must not go: it is then kept in memory.
+fn attachment_cache_dir(vault: &Vault) -> Option<String> {
+    let state = vault.device_state_path().trim_end_matches('/');
+    let notebook = format!("{}/", vault.root_path().trim_end_matches('/'));
+    (!state.is_empty() && !format!("{state}/").starts_with(&notebook))
+        .then(|| format!("{state}/{ATTACHMENT_CACHE_FOLDER}"))
 }
 
 impl OpenVault {
@@ -2038,10 +2052,25 @@ impl AppShell {
             "search.query" => {
                 let p: SearchQueryParams = parse_params::<rpc_method::SearchQuery>(method, params)?;
                 let language = self.settings.language;
+                let fs = Arc::clone(&self.fs);
+                let clock = Arc::clone(&self.clock);
+                let has_data_folder = self.device_state.is_some();
                 let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
                 reply::<rpc_method::SearchQuery>(
                     method,
-                    run_obsidian_search(&mut open.vault, &open.index, &p, language),
+                    run_notebook_search(
+                        &mut open.vault,
+                        &open.index,
+                        &mut open.attachments,
+                        |vault| {
+                            let cache_dir = has_data_folder
+                                .then(|| attachment_cache_dir(vault))
+                                .flatten();
+                            AttachmentTextSearch::new(fs, clock, vault, cache_dir)
+                        },
+                        &p,
+                        language,
+                    ),
                 )
             }
             "tags.list" => {
@@ -4151,6 +4180,14 @@ impl AppShell {
             VaultStatsCache::default()
         };
 
+        // The attachments' index stays over a reload of the same notebook: the next search
+        // compares it with the files anyway.
+        let attachments = if same_vault_refresh {
+            self.open.as_mut().and_then(|prev| prev.attachments.take())
+        } else {
+            None
+        };
+
         self.spell
             .load_from_vault(&mut vault, self.settings.language);
         self.open = Some(OpenVault {
@@ -4162,6 +4199,7 @@ impl AppShell {
             index_load,
             index_cache,
             threads_changed: false,
+            attachments,
         });
         self.security
             .on_vault_mounted(self.fs.as_ref(), &state_dir, mono_now, same_vault_refresh);

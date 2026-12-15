@@ -21,6 +21,7 @@
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::f64::consts::PI;
 
+use brulion_attachments::{ATTACHMENT_SCOPES, NOTE_SCOPES, SCOPE_JOURNALS, parse_search_filters};
 use brulion_backup::backup::manifest_of_tail;
 use brulion_backup::{EntryPath, check_entry_path};
 use brulion_dataview::English;
@@ -50,6 +51,7 @@ use jiff::civil::{DateTime, Weekday};
 use jiff::tz::TimeZone;
 use serde_json::{Map as JsonMap, Value as JsonValue};
 
+use crate::attachment_search::{AttachmentTextSearch, SEARCH_INDEX_BUDGET_MS, attachment_result};
 use crate::protocol::{
     BackupsRestoreFromFileParams, BackupsRestoreParams, BackupsRestoreResult, BaseCellDto,
     BaseColumnDto, BaseFileSummaryDto, BaseGroupDto, BaseRowDto, BaseViewTabDto,
@@ -2950,6 +2952,7 @@ pub fn run_obsidian_search(
             total: 0,
             results: Vec::new(),
             explain: None,
+            attachments_pending: None,
         };
     }
 
@@ -3086,6 +3089,7 @@ pub fn run_obsidian_search(
                     tags: note.map(|n| n.tags.clone()).unwrap_or_default(),
                     extra_matches: matching_blocks.saturating_sub(1),
                     line: hit.line,
+                    attachment: None,
                 },
                 mtime,
             ));
@@ -3352,6 +3356,7 @@ pub fn run_obsidian_search(
                     tags: note.map(|n| n.tags.clone()).unwrap_or_default(),
                     extra_matches: matched_lines_count.saturating_sub(1),
                     line: matched_line,
+                    attachment: None,
                 },
                 mtime,
             ));
@@ -3378,7 +3383,127 @@ pub fn run_obsidian_search(
         total,
         results: results.into_iter().map(|(r, _)| r).collect(),
         explain,
+        attachments_pending: None,
     }
+}
+
+/// The most notes looked at when an `in:` filter lets only pages or only journals through (the
+/// filter is applied to the notes found, so the search itself must not stop at the limit).
+const FILTERED_NOTES_LIMIT: usize = 10_000;
+
+/// `search.query`: the notes ([`run_obsidian_search`]) and the attachments' text
+/// ([`AttachmentTextSearch`]), narrowed by the query's `in:` filters
+/// (`brulion_attachments::parse_search_filters`: `in:pdf`, `in:attachments`, `in:notes`,
+/// `w:dziennik`, … — the filter words are taken out of what is searched).
+///
+/// Without a filter the notes are searched exactly as before and the attachments found are
+/// listed after them. Attachments are found by words alone (any case, with or without
+/// diacritics): a query with operators, a regular expression or the case-sensitive option is
+/// about notes and finds no attachment.
+///
+/// `attachments` is the open notebook's index, made by `open_attachments` when the first query
+/// needs it; each query reads files not indexed yet for
+/// [`crate::attachment_search::SEARCH_INDEX_BUDGET_MS`] and reports the rest as
+/// `attachments_pending`.
+pub fn run_notebook_search(
+    vault: &mut Vault,
+    index: &VaultIndex,
+    attachments: &mut Option<AttachmentTextSearch>,
+    open_attachments: impl FnOnce(&Vault) -> AttachmentTextSearch,
+    params: &SearchQueryParams,
+    language: UiLanguage,
+) -> SearchQueryResult {
+    let filters = parse_search_filters(&params.query);
+    let limit = params.limit.unwrap_or(50).max(1);
+    let note_scopes = filters.scopes & NOTE_SCOPES;
+
+    let mut result = if !filters.filtered {
+        run_obsidian_search(vault, index, params, language)
+    } else if note_scopes == 0 {
+        SearchQueryResult {
+            query: params.query.clone(),
+            total: 0,
+            results: Vec::new(),
+            explain: None,
+            attachments_pending: None,
+        }
+    } else {
+        let only_one_kind = note_scopes != NOTE_SCOPES;
+        let note_params = SearchQueryParams {
+            query: filters.text.clone(),
+            limit: if only_one_kind {
+                Some(FILTERED_NOTES_LIMIT)
+            } else {
+                params.limit
+            },
+            ..params.clone()
+        };
+        let mut found = run_obsidian_search(vault, index, &note_params, language);
+        found.query = params.query.clone();
+        if only_one_kind {
+            let journals = note_scopes & SCOPE_JOURNALS != 0;
+            found
+                .results
+                .retain(|r| (r.kind == SearchResultKind::Journal) == journals);
+            found.total = found.results.len();
+            found.results.truncate(limit);
+        }
+        found
+    };
+
+    let text = filters.text.trim();
+    let attachment_scopes = filters.scopes & ATTACHMENT_SCOPES;
+    let words_only = !params.case_sensitive.unwrap_or(false)
+        && !params.regex.unwrap_or(false)
+        && !has_obsidian_search_operators(text);
+    if attachment_scopes == 0 || !words_only || text.is_empty() {
+        return result;
+    }
+
+    let search = attachments.get_or_insert_with(|| open_attachments(vault));
+    search.sync(vault);
+    let pending = search.step(SEARCH_INDEX_BUDGET_MS);
+    let mut hits = search.search(text, limit, attachment_scopes);
+    // As among the notes: a file that only resembles the words (a typo's distance away) is
+    // listed when nothing has them.
+    if !result.results.is_empty() || hits.iter().any(|hit| hit.literal > 0) {
+        hits.retain(|hit| hit.literal > 0);
+    }
+    let config = vault.config().clone();
+    let matched_terms: Vec<String> = text.split_whitespace().map(str::to_owned).collect();
+    let notes = result.results.len();
+    for hit in hits {
+        let (_, folder_name, _) = folder_meta_for_path(&hit.path, &config, language);
+        result
+            .results
+            .push(attachment_result(hit, folder_name, matched_terms.clone()));
+    }
+    let found = result.results.len() - notes;
+    result.total += found;
+    result.attachments_pending = (pending > 0).then_some(pending);
+    if found == 0 {
+        return result;
+    }
+
+    // The notes came sorted; with the attachments among them the order is made again.
+    let mut mtime_of =
+        |r: &SearchResult| std::cmp::Reverse(vault.stat(&r.page_id).map_or(0, |s| s.mtime));
+    match params.sort.as_deref() {
+        Some("nameAsc") => result
+            .results
+            .sort_by(|a, b| compare_names(&a.page_title, &b.page_title)),
+        Some("nameDesc") => result
+            .results
+            .sort_by(|a, b| compare_names(&b.page_title, &a.page_title)),
+        Some("modifiedDesc") => result.results.sort_by_cached_key(&mut mtime_of),
+        Some("modifiedAsc") => {
+            result
+                .results
+                .sort_by_cached_key(|r| std::cmp::Reverse(mtime_of(r)));
+        }
+        _ => {}
+    }
+    result
 }
 
 // ---- Format Converter (`format.convert`) --------------------------------------------------------

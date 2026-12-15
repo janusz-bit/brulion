@@ -107,6 +107,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "brulion-app-attachments"
+version = "0.49.0"
+dependencies = [
+ "brulion-attachments",
+ "brulion-index",
+ "brulion-qt",
+ "brulion-text",
+ "brulion-tr",
+ "brulion-util",
+ "brulion-vault",
+ "log",
+]
+
+[[package]]
 name = "brulion-app-editor"
 version = "0.49.0"
 dependencies = [
@@ -179,11 +193,13 @@ dependencies = [
 name = "brulion-app-shell"
 version = "0.49.0"
 dependencies = [
+ "brulion-app-attachments",
  "brulion-app-editor",
  "brulion-app-io",
  "brulion-app-ui",
  "brulion-app-widgets",
  "brulion-applock",
+ "brulion-attachments",
  "brulion-backup",
  "brulion-calc",
  "brulion-canvas",
@@ -271,6 +287,20 @@ name = "brulion-applock"
 version = "0.49.0"
 dependencies = [
  "brulion-crypto",
+]
+
+[[package]]
+name = "brulion-attachments"
+version = "0.49.0"
+dependencies = [
+ "brulion-index",
+ "brulion-qt",
+ "brulion-qxml",
+ "brulion-text",
+ "brulion-util",
+ "flate2",
+ "sha1",
+ "sha2",
 ]
 
 [[package]]
