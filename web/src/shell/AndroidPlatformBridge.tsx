@@ -32,6 +32,31 @@ import {
   type ShareSaved,
 } from './androidShareSave';
 
+/** How long the startup syncs below wait, so the journal's first frames are not shared with them. */
+const STARTUP_SYNC_DEFER_MS = 400;
+
+/**
+ * Runs `task` once the WebView has had a moment (and an idle slice) after it was asked for —
+ * for the bridge calls that nothing on screen waits for (launcher shortcuts, the widget's
+ * snapshot, the background check's schedule). Returns the cancel for effect cleanup.
+ */
+export function deferStartupSync(task: () => void): () => void {
+  let idle: number | null = null;
+  const timer = window.setTimeout(() => {
+    if (typeof window.requestIdleCallback === 'function') {
+      idle = window.requestIdleCallback(task, { timeout: 1500 });
+    } else {
+      task();
+    }
+  }, STARTUP_SYNC_DEFER_MS);
+  return () => {
+    window.clearTimeout(timer);
+    if (idle !== null && typeof window.cancelIdleCallback === 'function') {
+      window.cancelIdleCallback(idle);
+    }
+  };
+}
+
 function arrayBufferToBase64(buffer: ArrayBuffer): string {
   const bytes = new Uint8Array(buffer);
   const chunkSize = 0x8000;
@@ -216,17 +241,21 @@ export function AndroidPlatformBridge() {
     if (!isAndroid || !settings) return;
     const enabled = settings.androidBackgroundCheckEnabled !== false;
     const intervalMinutes = settings.androidBackgroundCheckMinutes;
-    void scheduleAndroidBackgroundCheck(enabled, intervalMinutes).catch(() => {});
+    return deferStartupSync(() => {
+      void scheduleAndroidBackgroundCheck(enabled, intervalMinutes).catch(() => {});
+    });
   }, [isAndroid, settings, settings?.androidBackgroundCheckEnabled, settings?.androidBackgroundCheckMinutes]);
 
   // 2. Keep dynamic launcher shortcuts synced with localized labels.
   useEffect(() => {
     if (!isAndroid) return;
-    void refreshAndroidShortcuts({
-      noteLabel: t('androidSetTileQuickNote'),
-      taskLabel: t('androidSetTileQuickTask'),
-      todayLabel: t('androidSetShortcutToday'),
-      searchLabel: t('androidSetShortcutSearch'),
+    return deferStartupSync(() => {
+      void refreshAndroidShortcuts({
+        noteLabel: t('androidSetTileQuickNote'),
+        taskLabel: t('androidSetTileQuickTask'),
+        todayLabel: t('androidSetShortcutToday'),
+        searchLabel: t('androidSetShortcutSearch'),
+      });
     });
   }, [isAndroid, language, t]);
 
@@ -255,8 +284,11 @@ export function AndroidPlatformBridge() {
   }, [isAndroid, client, vaultPath, lockStatus.locked]);
 
   useEffect(() => {
-    void publishWidgets();
-  }, [publishWidgets]);
+    if (!isAndroid) return;
+    return deferStartupSync(() => {
+      void publishWidgets();
+    });
+  }, [isAndroid, publishWidgets]);
 
   // 5. Drain Android widget inbox on boot/unlock and live widget-inbox-updated events.
   const drainWidgetInbox = useCallback(

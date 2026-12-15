@@ -21,14 +21,9 @@ import {
 import { hasBlockingOverlay, useOverlay } from '@/shell/overlayStack';
 import { useAppStore } from '@/store/appStore';
 import { applyStoredTypographyPreferences } from './ObsidianSettingsPanels';
-import { AllPagesView } from '@/views/AllPagesView';
 import { BasesView } from '@/views/BasesView';
 import { JournalView } from '@/views/JournalView';
 import { PageView, requestPageTitleFocus } from '@/views/PageView';
-import { SearchView } from '@/views/SearchView';
-import { TagsView } from '@/views/TagsView';
-import { TasksView } from '@/views/TasksView';
-import { CommandPalette } from './CommandPalette';
 import { ViewErrorBoundary } from './ErrorBoundary';
 import { Inspector } from './Inspector';
 import { useAndroidBackSync } from './androidBack';
@@ -47,7 +42,6 @@ import { TabStrip } from './TabStrip';
 import { FolderActionModal } from './FolderActionModal';
 import { TemplatePickerModal } from './TemplatePickerModal';
 import { QuickCaptureModal } from './QuickCaptureWindow';
-import { ChatSidePane } from './ChatSidePane';
 import { LiveDictationBar } from './LiveDictationBar';
 import { MediaFullscreen } from './MediaFullscreen';
 import { MediaNowPlaying } from './MediaNowPlaying';
@@ -64,8 +58,31 @@ import { useNativeAppEvents } from './useNativeAppEvents';
 import { useViewport } from './useViewport';
 import { useWebviewRecoveryNotice } from './useWebviewRecoveryNotice';
 
-// Heavy, infrequently visited views are split into their own chunks so the
-// critical startup path (Journal, Page, Tasks, Search, All pages, Tags) stays lean.
+// Every view but the first one (Journal, and Page — which the page window and the page tree
+// also import) is split into its own chunk so the entry bundle the WebView parses before the
+// first paint stays lean. The chunks of the phone's bottom-bar views are warmed at idle even
+// there (`warm`); the others are warmed one at a time on bigger screens (`scheduleIdlePreload`).
+const TasksView = lazyWithPreload(
+  () => import('@/views/TasksView').then((m) => ({ default: m.TasksView })),
+  { warm: true },
+);
+const SearchView = lazyWithPreload(
+  () => import('@/views/SearchView').then((m) => ({ default: m.SearchView })),
+  { warm: true },
+);
+const AllPagesView = lazyWithPreload(() =>
+  import('@/views/AllPagesView').then((m) => ({ default: m.AllPagesView })),
+);
+const TagsView = lazyWithPreload(() =>
+  import('@/views/TagsView').then((m) => ({ default: m.TagsView })),
+);
+const CommandPalette = lazyWithPreload(
+  () => import('./CommandPalette').then((m) => ({ default: m.CommandPalette })),
+  { warm: true },
+);
+const ChatSidePane = lazyWithPreload(() =>
+  import('./ChatSidePane').then((m) => ({ default: m.ChatSidePane })),
+);
 const SettingsView = lazyWithPreload(() =>
   import('@/views/SettingsView').then((m) => ({ default: m.SettingsView })),
 );
@@ -96,8 +113,9 @@ const WebViewerView = lazyWithPreload(() =>
 const GraphView = lazyWithPreload(() =>
   import('@/views/GraphView').then((m) => ({ default: m.GraphView })),
 );
-const CalendarView = lazyWithPreload(() =>
-  import('@/views/CalendarView').then((m) => ({ default: m.CalendarView })),
+const CalendarView = lazyWithPreload(
+  () => import('@/views/CalendarView').then((m) => ({ default: m.CalendarView })),
+  { warm: true },
 );
 const FlashcardsView = lazyWithPreload(() =>
   import('@/views/FlashcardsView').then((m) => ({ default: m.FlashcardsView })),
@@ -803,11 +821,13 @@ export function AppShell() {
   }, [ready, pinConfigured, isLocked, idleTimeoutMinutes, lockOnBackground, reportLockActivity]);
 
   // Warm deferred view/modal chunks once the shell is interactive so later
-  // navigation feels instant without inflating the startup bundle.
+  // navigation feels instant without inflating the startup bundle: one chunk per idle
+  // slice, and on a phone only the bottom bar's views (parsing competes with scrolling there).
+  const gentlePreload = viewport.usesPill || platform === 'android';
   useEffect(() => {
     if (!ready) return;
-    return scheduleIdlePreload();
-  }, [ready]);
+    return scheduleIdlePreload(1200, { gentle: gentlePreload });
+  }, [ready, gentlePreload]);
 
   const isMobileChrome = viewport.usesPill;
   const isDesktop = viewport.mode === 'desktop';
@@ -1212,7 +1232,7 @@ export function AppShell() {
             </div>
           </div>
         ) : null}
-        {overlay(
+        {renderLazyModal(
           'chat-pane',
           chatSidePaneOpen,
           () => store().setChatSidePaneOpen(false),
@@ -1255,7 +1275,7 @@ export function AppShell() {
         <ShellExtensionSettings />,
       )}
 
-      {overlay('palette', paletteOpen, () => setPaletteOpen(false), <CommandPalette />)}
+      {renderLazyModal('palette', paletteOpen, () => setPaletteOpen(false), <CommandPalette />)}
       {overlay('switcher', switcherOpen, () => setSwitcherOpen(false), <QuickSwitcher />)}
       {renderLazyModal(
         'vault-switcher',

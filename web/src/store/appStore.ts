@@ -1356,6 +1356,14 @@ let calendarLoadSeq = 0;
 let derivedRefreshSeq = 0;
 let androidReminderSyncSeq = 0;
 let canvasLoadSeq = 0;
+let tasksLoadSeq = 0;
+let attachmentsLoadSeq = 0;
+/**
+ * Which `bootstrap()` the notebook's data belongs to. The second phase of a start (the data of
+ * the views that are not the first one) answers after `ready`; an answer that finds a newer start
+ * in charge — or another notebook, or a disposed store — is dropped.
+ */
+let bootstrapGeneration = 0;
 let editorMutationSeq = 0;
 
 interface InFlightEditorCommand {
@@ -1853,6 +1861,163 @@ function createVaultScopedResetState() {
     folderModal: null as FolderModalState,
     userMacros: [] as UserMacroEntry[],
   };
+}
+
+/**
+ * The second phase of `bootstrap()`: the data of every view but the first one, asked for after
+ * the store is `ready` and applied as each answer arrives. An answer is dropped when a newer
+ * `bootstrap()` (or `dispose`) came since, when another notebook was opened, or when the view's
+ * own loader has fetched the same data after this phase started (a navigation to Tasks, the
+ * Calendar or Attachments never has its newer answer overwritten by this older one).
+ */
+async function hydrateBootstrapData(args: {
+  client: BrulionClient;
+  get: () => AppState;
+  set: StoreSetter;
+  generation: number;
+  vaultPath: string;
+  todayIso: string;
+  extensionsKnown: boolean;
+  pageStarts: boolean;
+}): Promise<void> {
+  const { client, get, set, generation, vaultPath, todayIso, extensionsKnown, pageStarts } = args;
+  const current = () =>
+    generation === bootstrapGeneration &&
+    get().client === client &&
+    get().vaultPath === vaultPath;
+  // Applies one answer; a call that failed leaves the default the first phase set.
+  const settle = async <T>(call: Promise<T>, apply: (value: T) => void): Promise<void> => {
+    let value: T;
+    try {
+      value = await call;
+    } catch {
+      return;
+    }
+    if (current()) apply(value);
+  };
+
+  // This read of `canvas-main` supersedes board reads and saves still on their way from before
+  // this start; a board read or save started after it wins over it.
+  const canvasSeq = ++canvasLoadSeq;
+  const tasksSeq = tasksLoadSeq;
+  const attachmentsSeq = attachmentsLoadSeq;
+  const calendarSeq = calendarLoadSeq;
+  const initialCalRange = currentMonthRange();
+
+  // In the order the views are likely to be wanted: the shell answers one call at a time.
+  const jobs: Array<Promise<void>> = [];
+  if (!extensionsKnown) {
+    jobs.push(
+      settle(client.call('extensions.list', {}), (res) => {
+        set({ extensions: res.extensions, extensionOverlay: res.overlay ?? null });
+      }).then(async () => {
+        if (!current()) return;
+        // The disabled ones are known now: a tab or the view shown that belongs to one goes.
+        const loaded = get();
+        if (
+          loaded.tabs.some((tab) => !targetIsEnabled(loaded, tab.target)) ||
+          !targetIsEnabled(loaded, currentTargetFromState(loaded))
+        ) {
+          await reconcileDisabledExtensionState(client, get, set, {
+            alignActiveView: pageStarts,
+          }).catch(() => {});
+        }
+      }),
+    );
+  }
+  jobs.push(
+    settle(client.call('commands.list', {}), (res) => {
+      set({ commands: res.commands, recentCommandIds: res.recentIds });
+    }),
+    settle(client.call('tasks.list', { filter: 'all' }), (res) => {
+      if (tasksSeq !== tasksLoadSeq) return;
+      set({ taskSections: res.sections, taskCounts: res.counts });
+    }),
+    settle(client.call('sync.status', {}), (res) => set({ syncStatus: res })),
+    settle(client.call('agents.list', {}), (res) => {
+      set((state) => ({
+        agentThreads: res.threads,
+        agentDevices: res.devices,
+        waitingAgentsCount: res.waitingCount,
+        runningAgentsCount: res.runningCount,
+        activeThreadId: state.activeThreadId ?? res.threads[0]?.id ?? null,
+      }));
+    }),
+    settle(client.call('tags.list', {}), (res) => set({ tags: res.tags })),
+    settle(client.call('projects.list', {}), (res) => set({ projects: res.projects })),
+    settle(client.call('attachments.list', { kind: 'all' }), (res) => {
+      if (attachmentsSeq !== attachmentsLoadSeq) return;
+      set({ attachments: res.items, attachmentsTotalBytes: res.totalBytes });
+    }),
+    settle(client.call('notifications.list', {}), (res) => {
+      set({ notifications: res.items, notificationsUnreadCount: res.unreadCount });
+    }),
+    settle(client.call('spell.getConfig', {}), (res) => {
+      set({
+        spellEnabled: res.enabled,
+        spellAvailable: res.available,
+        spellDictionaries: res.dictionaries,
+        spellLanguages: res.languages,
+        spellDictionary: res.dictionaryWords,
+      });
+    }),
+    settle(
+      (async () => {
+        const first = await client.call('calendar.range', {
+          start: initialCalRange.start,
+          end: initialCalRange.end,
+          view: 'month',
+        });
+        const todayRange =
+          first.today && (first.today < initialCalRange.start || first.today > initialCalRange.end)
+            ? monthRangeForIsoDate(first.today)
+            : null;
+        if (!todayRange) return { res: first, range: initialCalRange };
+        const res = await client.call('calendar.range', {
+          start: todayRange.start,
+          end: todayRange.end,
+          view: 'month',
+        });
+        return { res, range: todayRange };
+      })(),
+      ({ res, range }) => {
+        set((state) => ({
+          calendarToday: res.today,
+          ...(state.selectedCalendarDate === todayIso ? { selectedCalendarDate: res.today } : {}),
+          ...(state.habitsToday === todayIso ? { habitsToday: res.today } : {}),
+          ...(calendarSeq === calendarLoadSeq
+            ? {
+                calendarItems: res.items,
+                calendarRange: { start: range.start, end: range.end, view: 'month' as const },
+              }
+            : {}),
+        }));
+      },
+    ),
+    settle(client.call('habits.summary', {}), (res) => {
+      set({ habits: res.habits, habitsToday: res.today });
+    }),
+    settle(client.call('flashcards.due', {}), (res) => {
+      set({
+        flashcards: res.cards,
+        flashcardsDecks: res.decks ?? [],
+        flashcardsDueCount: res.dueCount,
+        flashcardsReviewedToday: res.reviewedToday,
+      });
+    }),
+    settle(client.call('conflicts.list', {}), (res) => set({ conflicts: res.conflicts })),
+    settle(client.call('canvas.read', { canvasId: 'canvas-main' }), (res) => {
+      if (canvasSeq === canvasLoadSeq) set({ activeCanvas: res });
+    }),
+    settle(client.call('backups.list', {}), (res) => set({ backupsInfo: res })),
+    settle(client.call('io.formats', {}), (res) => set({ ioFormats: res })),
+    settle(client.call('periodic.list', {}), (res) => set({ periodicNotes: res })),
+    settle(client.call('templates.list', {}), (res) => set({ templates: res.templates })),
+    settle(client.call('hotkeys.list', {}), (res) => set({ hotkeys: res.bindings })),
+    // The heaviest answer, and a view of its own: last.
+    settle(client.call('graph.data', {}), (res) => set({ graph: res })),
+  );
+  await Promise.all(jobs);
 }
 
 async function reloadVaultSecondaryData(
@@ -2374,6 +2539,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     // A page that starts has shown no view yet; a store that is set up again while it shows
     // one (the browser build after a notebook was restored from a file) keeps that view.
     const pageStarts = !get().ready;
+    const myBootstrap = ++bootstrapGeneration;
     get().unsubscribe?.();
     get().nativeCleanup?.();
     if (providedClient) {
@@ -2681,88 +2847,29 @@ export const useAppStore = create<AppState>((set, get) => ({
         return;
       }
 
-      const initialCalRange = currentMonthRange();
-      // This read of `canvas-main` supersedes board reads and saves still on their way from
-      // before this bootstrap; a board read or save started after it wins over it.
-      const canvasSeq = ++canvasLoadSeq;
-
-      const [
-        tree,
-        journal,
-        tasksRes,
-        tabsRes,
-        syncRes,
-        agentsRes,
-        tagsRes,
-        graphRes,
-        calRes,
-        cmdRes,
-        settingsRes,
-        extensionsRes,
-        projectsRes,
-        backupsRes,
-        ioFormatsRes,
-        flashcardsRes,
-        habitsRes,
-        canvasRes,
-        conflictsRes,
-        attachmentsRes,
-        lockRes,
-        notificationsRes,
-        spellConfigRes,
-        layoutRes,
-      ] = await Promise.all([
+      // First phase: only what the first frame — the journal or the tab that was selected, and
+      // the shell around it — is drawn from. Every call here waits behind the one before it in
+      // the shell, so the rest (the data of the other views) is asked for after `ready`.
+      const [tree, journal, tabsRes, settingsRes, lockRes, layoutRes] = await Promise.all([
         client.call('tree.list', {}),
         client.call('journal.list', {}),
-        client.call('tasks.list', { filter: 'all' }),
         client.call('tabs.state', {}),
-        client.call('sync.status', {}),
-        client.call('agents.list', {}).catch(() => ({
-          threads: [],
-          devices: [],
-          waitingCount: 0,
-          runningCount: 0,
-        })),
-        client.call('tags.list', {}),
-        client.call('graph.data', {}),
-        client.call('calendar.range', {
-          start: initialCalRange.start,
-          end: initialCalRange.end,
-          view: 'month',
-        }),
-        client.call('commands.list', {}),
         client.call('settings.get', {}),
-        client.call('extensions.list', {}),
-        client.call('projects.list', {}),
-        client.call('backups.list', {}),
-        client.call('io.formats', {}),
-        client.call('flashcards.due', {}).catch(() => null),
-        client.call('habits.summary', {}).catch(() => null),
-        client.call('canvas.read', { canvasId: 'canvas-main' }),
-        client.call('conflicts.list', {}),
-        client.call('attachments.list', { kind: 'all' }),
         client.call('lock.status', {}),
-        client.call('notifications.list', {}),
-        client.call('spell.getConfig', {}).catch(() => null),
         client.call('layout.get', {}).catch(() => null),
       ]);
-
-      let effectiveCalRes = calRes;
-      let effectiveCalRange = initialCalRange;
-      if (
-        calRes.today &&
-        (calRes.today < initialCalRange.start || calRes.today > initialCalRange.end)
-      ) {
-        const todayRange = monthRangeForIsoDate(calRes.today);
-        if (todayRange) {
-          effectiveCalRes = await client.call('calendar.range', {
-            start: todayRange.start,
-            end: todayRange.end,
-            view: 'month',
-          });
-          effectiveCalRange = todayRange;
-        }
+      // A tab of a user extension is enabled only once the extension list is known; without it
+      // the tab would be taken for a disabled one and closed. Built-in extensions count as
+      // enabled until the list arrives (`isExtensionEnabled`).
+      const extensionsRes = tabsRes.tabs.some((tab) => tab.target.destination === 'extension')
+        ? await client.call('extensions.list', {}).catch(() => null)
+        : null;
+      if (myBootstrap !== bootstrapGeneration) {
+        // A newer start took over while this one was asking: it sets everything up itself.
+        unsubscribe();
+        return;
       }
+      const todayIso = journal.todaySummary.date || currentIsoDate();
 
       const nativeCleanups: Array<() => void> = [subscribeSystemColorScheme()];
       if (isDesktopTauri(boot.platform)) {
@@ -2826,60 +2933,23 @@ export const useAppStore = create<AppState>((set, get) => ({
         totalDaysWithNotes: journal.totalDaysWithNotes,
         todaySummary: journal.todaySummary,
         upcomingReminder: normalizeUpcomingReminderCountdown(journal.todaySummary.nextAlarm),
-        taskSections: tasksRes.sections,
-        taskCounts: tasksRes.counts,
         tabs: tabsRes.tabs,
-        ...(spellConfigRes
-          ? {
-              spellEnabled: spellConfigRes.enabled,
-              spellAvailable: spellConfigRes.available,
-              spellDictionaries: spellConfigRes.dictionaries,
-              spellLanguages: spellConfigRes.languages,
-              spellDictionary: spellConfigRes.dictionaryWords,
-            }
-          : {}),
         activeTabId: tabsRes.activeTabId,
-        syncStatus: syncRes,
-        agentThreads: agentsRes.threads,
-        agentDevices: agentsRes.devices,
-        waitingAgentsCount: agentsRes.waitingCount,
-        runningAgentsCount: agentsRes.runningCount,
-        activeThreadId: agentsRes.threads[0]?.id ?? null,
-        tags: tagsRes.tags,
-        graph: graphRes,
-        calendarItems: effectiveCalRes.items,
-        calendarRange: {
-          start: effectiveCalRange.start,
-          end: effectiveCalRange.end,
-          view: 'month',
-        },
-        calendarToday: effectiveCalRes.today,
-        selectedCalendarDate: effectiveCalRes.today,
-        commands: cmdRes.commands,
-        recentCommandIds: cmdRes.recentIds,
-        settings: settingsRes,
-        extensions: extensionsRes.extensions,
-        extensionOverlay: extensionsRes.overlay ?? null,
-        uiLayout: layoutRes ?? null,
-        ...(layoutRes?.sidebarHidden ? { sidebarOpen: false } : {}),
-        projects: projectsRes.projects,
-        backupsInfo: backupsRes,
-        ioFormats: ioFormatsRes,
-        flashcards: flashcardsRes?.cards ?? [],
-        flashcardsDecks: flashcardsRes?.decks ?? [],
-        flashcardsDueCount: flashcardsRes?.dueCount ?? 0,
-        flashcardsReviewedToday: flashcardsRes?.reviewedToday ?? 0,
-        habits: habitsRes?.habits ?? [],
-        habitsToday: habitsRes?.today ?? effectiveCalRes.today,
-        ...(canvasSeq === canvasLoadSeq ? { activeCanvas: canvasRes } : {}),
-        conflicts: conflictsRes.conflicts,
-        attachments: attachmentsRes.items,
-        attachmentsTotalBytes: attachmentsRes.totalBytes,
+        calendarToday: todayIso,
+        selectedCalendarDate: todayIso,
+        habitsToday: todayIso,
         attachmentsKind: 'all',
         attachmentsQuery: '',
+        settings: settingsRes,
+        ...(extensionsRes
+          ? {
+              extensions: extensionsRes.extensions,
+              extensionOverlay: extensionsRes.overlay ?? null,
+            }
+          : {}),
+        uiLayout: layoutRes ?? null,
+        ...(layoutRes?.sidebarHidden ? { sidebarOpen: false } : {}),
         lockStatus: lockRes,
-        notifications: notificationsRes.items,
-        notificationsUnreadCount: notificationsRes.unreadCount,
       });
 
       // The shell outlives the page. When the page is loaded again within one run of the app
@@ -2926,16 +2996,17 @@ export const useAppStore = create<AppState>((set, get) => ({
 
       applyEditorSettingsToDom(settingsRes);
 
-      void Promise.all([
-        client.call('periodic.list', {}).catch(() => null),
-        client.call('templates.list', {}).catch(() => null),
-        client.call('hotkeys.list', {}).catch(() => null),
-      ]).then(([periodicRes, templatesRes, hotkeysRes]) => {
-        set((state) => ({
-          periodicNotes: periodicRes ?? state.periodicNotes,
-          templates: templatesRes ? templatesRes.templates : state.templates,
-          hotkeys: hotkeysRes ? hotkeysRes.bindings : state.hotkeys,
-        }));
+      // Second phase: the data of the views that are not the first one, asked for now that the
+      // first frame is on its way (and after the restored tab's own calls above).
+      const hydrating = hydrateBootstrapData({
+        client,
+        get,
+        set,
+        generation: myBootstrap,
+        vaultPath: boot.vaultPath,
+        todayIso,
+        extensionsKnown: extensionsRes !== null,
+        pageStarts,
       });
 
       if (resolvedDefaultVaultDir) {
@@ -3016,8 +3087,10 @@ export const useAppStore = create<AppState>((set, get) => ({
           .catch(() => {});
       }
 
-      // Whoever waits for the start gets the tab's view loaded.
+      // Whoever waits for the start gets the tab's view loaded and the rest of the data in. The
+      // app itself did not wait: it has been `ready` since the first phase.
       await restoringView;
+      await hydrating;
     } catch (err) {
       set({
         ready: false,
@@ -3029,6 +3102,7 @@ export const useAppStore = create<AppState>((set, get) => ({
 
   dispose: () => {
     const { unsubscribe, nativeCleanup, client } = get();
+    bootstrapGeneration += 1;
     cleanupActiveAcpThreadStream();
     resetCoreRefreshCoordination();
     clearAllToastTimers();
@@ -4316,6 +4390,7 @@ export const useAppStore = create<AppState>((set, get) => ({
           filter: nextFilter,
           ...(query !== undefined ? { query } : {}),
         };
+    tasksLoadSeq += 1;
     const res = await client.call('tasks.list', mergedParams);
     set({
       taskFilter: nextFilter,
@@ -7179,6 +7254,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     const nextKind = kind ?? attachmentsKind;
     const nextQuery = query ?? attachmentsQuery;
     set({ attachmentsKind: nextKind, attachmentsQuery: nextQuery });
+    attachmentsLoadSeq += 1;
     const res = await client.call('attachments.list', {
       kind: nextKind,
       query: nextQuery,
