@@ -1190,3 +1190,232 @@ fn acp_agent_stdio_initialize_session_and_eof() {
     assert_eq!(lines[0].value("result").get("protocolVersion").to_int(), 1);
     assert!(lines[1].contains_key("error"), "{out}");
 }
+
+fn http_req_loopback(
+    port: u16,
+    method: &str,
+    path: &str,
+    auth: Option<&str>,
+    body: Option<&str>,
+) -> (u16, String) {
+    use std::io::{Read as _, Write as _};
+    use std::net::TcpStream;
+
+    let mut stream = TcpStream::connect(("127.0.0.1", port)).expect("connect loopback");
+    let _ = stream.set_read_timeout(Some(Duration::from_secs(10)));
+    let body_bytes = body.unwrap_or("").as_bytes();
+    let mut req = format!(
+        "{method} {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\nContent-Length: {}\r\n",
+        body_bytes.len()
+    );
+    if body.is_some() {
+        req.push_str("Content-Type: application/json\r\n");
+    }
+    if let Some(a) = auth {
+        req.push_str(&format!("Authorization: {a}\r\n"));
+    }
+    req.push_str("\r\n");
+    stream.write_all(req.as_bytes()).expect("write headers");
+    if !body_bytes.is_empty() {
+        stream.write_all(body_bytes).expect("write body");
+    }
+    let mut resp = String::new();
+    let _ = stream.read_to_string(&mut resp);
+    let status = resp
+        .lines()
+        .next()
+        .and_then(|line| line.split_whitespace().nth(1))
+        .and_then(|code| code.parse::<u16>().ok())
+        .unwrap_or(0);
+    let payload = resp
+        .split_once("\r\n\r\n")
+        .map_or_else(String::new, |(_, b)| b.to_owned());
+    (status, payload)
+}
+
+#[test]
+fn acp_serve_live_remote_pty_terminal_round_trip() {
+    use brulion_qt::base64;
+
+    let tmp = TempDir::new("acp-serve-pty");
+    let vault = tmp.join_str("Notatki");
+    let state_dir = tmp.join_str("state");
+    let state_file = tmp.join_str("state/acp-remote.json");
+    let project_dir = tmp.join_str("demo-proj");
+    let projects_file = tmp.join_str("state/projects.json");
+    fs::create_dir_all(&vault).expect("mkdir vault");
+    fs::create_dir_all(&state_dir).expect("mkdir state");
+    fs::create_dir_all(&project_dir).expect("mkdir project");
+    let project_json = format!(
+        r#"[{{"id":"demo","name":"Demo","path":"{}"}}]"#,
+        project_dir.replace('\\', "\\\\")
+    );
+    write_file(&tmp.join("state/projects.json"), project_json.as_bytes());
+
+    let mut store = HostStateStore::with_std_fs(state_file.as_str());
+    store
+        .update(|s| {
+            s.devices.push(PairedDevice {
+                id: "dev_pty".to_owned(),
+                name: "PTY Client".to_owned(),
+                token_hash: secret_hash("tok-pty-123"),
+                created_ms: Some(1_791_970_000_000),
+                last_used_ms: Some(1_791_970_000_000),
+                scopes: Scopes::ALL,
+            });
+            true
+        })
+        .expect("seed paired device");
+
+    let stop = Arc::new(AtomicBool::new(false));
+    let client_stop = Arc::clone(&stop);
+    let result_slot: Arc<Mutex<Option<Result<String, String>>>> = Arc::new(Mutex::new(None));
+    let result_out = Arc::clone(&result_slot);
+    let client_handle: Arc<Mutex<Option<thread::JoinHandle<()>>>> = Arc::new(Mutex::new(None));
+    let client_handle_in = Arc::clone(&client_handle);
+
+    let ctx = empty_context()
+        .with_stop_signal(stop)
+        .with_on_listening(Box::new(move |port| {
+            let stop_flag = Arc::clone(&client_stop);
+            let slot = Arc::clone(&result_out);
+            let handle = thread::spawn(move || {
+                let auth = Some("Bearer tok-pty-123");
+                let outcome = (|| -> Result<String, String> {
+                    let (st, info_body) =
+                        http_req_loopback(port, "GET", "/acp/v1/info", auth, None);
+                    if st != 200 {
+                        return Err(format!("info status {st}: {info_body}"));
+                    }
+                    if !info_body.contains("\"terminal\"") {
+                        return Err(format!("missing terminal feature in info: {info_body}"));
+                    }
+
+                    let (st, open_body) = http_req_loopback(
+                        port,
+                        "POST",
+                        "/acp/v1/projects/demo/terminals",
+                        auth,
+                        Some(r#"{"columns":90,"rows":25}"#),
+                    );
+                    if st != 201 {
+                        return Err(format!("open status {st}: {open_body}"));
+                    }
+                    let tid = json(&open_body).value("terminal").to_qstring();
+                    if tid.is_empty() {
+                        return Err(format!("empty terminal id: {open_body}"));
+                    }
+
+                    let (st, rsz_body) = http_req_loopback(
+                        port,
+                        "POST",
+                        &format!("/acp/v1/terminals/{tid}/resize"),
+                        auth,
+                        Some(r#"{"columns":100,"rows":30}"#),
+                    );
+                    if st != 204 {
+                        return Err(format!("resize status {st}: {rsz_body}"));
+                    }
+
+                    let cmd_b64 = base64::encode("printf 'zażółć-%s\\n' ok\n".as_bytes());
+                    let (st, in_body) = http_req_loopback(
+                        port,
+                        "POST",
+                        &format!("/acp/v1/terminals/{tid}/input"),
+                        auth,
+                        Some(&format!(r#"{{"data":"{cmd_b64}"}}"#)),
+                    );
+                    if st != 204 {
+                        return Err(format!("input status {st}: {in_body}"));
+                    }
+
+                    let mut offset = 0_i64;
+                    let mut collected = Vec::new();
+                    for _ in 0..20 {
+                        let (st, out_body) = http_req_loopback(
+                            port,
+                            "GET",
+                            &format!("/acp/v1/terminals/{tid}/output?from={offset}&wait=1"),
+                            auth,
+                            None,
+                        );
+                        if st != 200 {
+                            return Err(format!("output status {st}: {out_body}"));
+                        }
+                        let obj = json(&out_body);
+                        let raw = base64::decode_lenient(obj.value("data").to_qstring().as_bytes());
+                        collected.extend_from_slice(&raw);
+                        offset = offset.max(obj.value("next").to_int() as i64);
+                        if String::from_utf8_lossy(&collected).contains("zażółć-ok") {
+                            break;
+                        }
+                    }
+                    let text = String::from_utf8_lossy(&collected).into_owned();
+                    if !text.contains("zażółć-ok") {
+                        return Err(format!("output did not contain zażółć-ok: {text:?}"));
+                    }
+
+                    let (st, del_body) = http_req_loopback(
+                        port,
+                        "DELETE",
+                        &format!("/acp/v1/terminals/{tid}"),
+                        auth,
+                        None,
+                    );
+                    if st != 204 {
+                        return Err(format!("delete status {st}: {del_body}"));
+                    }
+
+                    let (st, after_body) = http_req_loopback(
+                        port,
+                        "GET",
+                        &format!("/acp/v1/terminals/{tid}/output?from=0&wait=0"),
+                        auth,
+                        None,
+                    );
+                    if st != 404 {
+                        return Err(format!("expected 404 after delete, got {st}: {after_body}"));
+                    }
+                    Ok(text)
+                })();
+                *slot.lock().expect("lock result") = Some(outcome);
+                stop_flag.store(true, Ordering::Relaxed);
+            });
+            *client_handle_in.lock().expect("lock handle") = Some(handle);
+        }));
+
+    let (code, out, err) = cli_with(
+        ctx,
+        &[
+            "acp",
+            "serve",
+            "--vault",
+            &vault,
+            "--state-dir",
+            &state_dir,
+            "--state-file",
+            &state_file,
+            "--projects",
+            &projects_file,
+            "--agent",
+            "claude",
+            "--port",
+            "0",
+        ],
+        "",
+    );
+    if let Some(handle) = client_handle.lock().expect("lock join").take() {
+        handle.join().expect("join PTY HTTP client thread");
+    }
+
+    assert_eq!(code, 0, "stdout={out} stderr={err}");
+    let outcome = result_slot
+        .lock()
+        .expect("lock result")
+        .take()
+        .expect("client ran");
+    match outcome {
+        Ok(text) => assert!(text.contains("zażółć-ok"), "{text:?}"),
+        Err(msg) => panic!("live remote PTY test failed: {msg}"),
+    }
+}

@@ -2430,6 +2430,10 @@ impl AcpHost {
             .map(|st| st.state().devices.iter().map(|d| d.id.clone()).collect())
             .unwrap_or_default();
         self.terminals.keep_devices(&paired_ids);
+        if self.options.stream_idle_ms > 0 {
+            self.terminals
+                .evict_idle(self.options.stream_idle_ms as u64);
+        }
         self.devices.keep_devices(&paired_ids);
 
         let stream_ids: Vec<String> = self.streams.keys().cloned().collect();
@@ -3415,6 +3419,19 @@ impl AcpHost {
             return;
         }
         if parts[0] == "terminals" {
+            if parts.len() == 3 {
+                let needed = match parts[2] {
+                    "output" => Some((Scope::See, "see")),
+                    "input" | "resize" => Some((Scope::Steer, "steer")),
+                    _ => None,
+                };
+                if let Some((scope, name)) = needed
+                    && !who.scopes.contains(scope)
+                {
+                    self.send_reply(reply, api_error(403, "scope", name));
+                    return;
+                }
+            }
             self.terminals.request(&who.id, &parts, request, reply);
             return;
         }
@@ -6505,6 +6522,10 @@ impl AcpHost {
         request: &Request,
         reply: Reply,
     ) {
+        if !device.scopes.contains(Scope::Start) {
+            self.send_reply(reply, api_error(403, "scope", "start"));
+            return;
+        }
         let body = parse(&request.body)
             .ok()
             .and_then(|v| v.as_object().cloned())

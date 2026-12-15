@@ -296,19 +296,13 @@ title — every console has one, and cmd.exe adds the command it runs to it.
 
 ### From another device
 
-A thread of another computer's project (docs/CODE.md, continued on a phone through that computer's
-`acp serve --projects`) has its terminals on that computer: TerminalRegistry asks its resolver
-(terminalwiring.cpp: `WorkspaceAgents::remoteTerminalOf()` — that computer's address, this device's
-token there, the project's id there, the thread's worktree) each time it hands a thread out, and
-the thread's new sessions are remote ones (`TerminalSession::setRemote()`, acp::RemoteTerminal):
-the user's shell runs there in the thread's folder, its output read with a long poll, input and
-the size sent (docs/CLI.md "Terminals"). The token never reaches QML; the panel is `available`
-there (`TerminalThread.available`) though the device has no pty (Android). A tab is named after
-the computer; a script's command is typed into the shell; busy only with a command of its own (no
-foreground job seen from here). An older Brulion there (0.33.0 and before, no `terminal` feature)
-answers "not found": the tab says to update Brulion there. A thread without a project whose agent
-is that computer's (docs/CODE.md "On another computer") has its terminals in its folder there
-(`projects/scratch/terminals {thread}`), as its agent works.
+A thread of another computer's Code project (`docs/CODE.md`, continued from a phone or another desktop through that computer's `acp serve --projects`) opens live interactive PTY sessions on that host computer (`docs/CLI.md` "Terminals").
+
+* **Host (`rust/crates/brulion-cli-serve/src/acp/{host.rs,terminals.rs}`, `rust/crates/brulion-cli/src/commands/{serve.rs,serve_runtime.rs}`):**
+  `brulion-cli acp serve` — invoked standalone or by desktop sharing (`acp_share_start`) — wires `StdPtyFactory` into `AcpHost::set_pty_factory(...)` and advertises `"terminal"` in `GET /acp/v1/info`. On Unix, `StdPtyFactory` runs the user's shell inside a real pseudo-terminal (`pty.openpty()`, `TIOCSCTTY`, `TIOCSWINSZ`, `SIGWINCH`, `SIGHUP` on EOF/close, clamped to `1..=500` rows × `1..=1000` cols), falling back to pipes where no Python 3 PTY helper exists or on Windows. It strips AppImage and privileged Brulion daemon environment variables (`BRULION_APP_SOCKET`, `BRULION_APP_TOKEN`, `BRULION_APP_SHARE_TOKEN`, `BRULION_APP_CHAT_TOKEN`, `BRULION_APP_CLIENT`, `BRULION_APP_DEVICE`, `BRULION_OWN_APP_TOKEN`) and serializes PTY writes through a dedicated FIFO writer thread.
+* **Host scopes & cleanup:** `POST projects/<id>/terminals` requires `start` scope and resolves the project (or its validated worktree) on disk; `GET terminals/<t>/output` requires `see`; `POST terminals/<t>/input` and `POST terminals/<t>/resize` require `steer`; `DELETE terminals/<t>` is always allowed for the owning device so cleanup succeeds even if scopes are narrowed. Another device's terminal returns `404`. Unpairing a device closes all of its terminals immediately, and `AcpHost::maintain()` evicts abandoned unpolled terminals via `AcpTerminals::evict_idle(stream_idle_ms)`.
+* **Client runtime (`src-tauri/src/remote_threads.rs`, desktop and Android):** `RemoteTerminalRuntime` runs in Rust on both desktop and Android without desktop-only PTY crates. It exposes `acp_remote_terminal_open`, `acp_remote_terminal_input`, `acp_remote_terminal_resize`, `acp_remote_terminal_snapshot`, and `acp_remote_terminal_close` (documented in `docs/TAURI.md`) and emits `brulion://remote-terminal-output`. Each session feeds incoming host bytes into an in-process `brulion-term::Terminal` emulator, forwards DSR/query replies back, serializes keystrokes/pastes in FIFO order through a bounded async channel (`encode_dom_key_input`), long-polls `GET terminals/<t>/output?from=<offset>&wait=25`, reconnects across transient network/5xx drops with interruptible backoff, surfaces host-restart `404` (`no_terminal`) as `disconnected`, and sends `DELETE terminals/<t>` on explicit close, app exit (`RunEvent::Exit`), or drop. Pairing tokens never leave Rust.
+* **Canvas UI (`web/src/views/RemoteThreadCanvas.tsx`, `web/src/views/m10a/code/terminalShared.tsx`):** Remote Code projects hosted directly by a paired computer show a `Terminal` toggle (`remote-toggle-terminal-btn`) that opens `RemoteTerminalDock` on both desktop and mobile viewports. It shares FIFO keystroke queueing, Polish AltGr/UTF-8 handling, paste support, theme-token ANSI rendering, and grid measurement with `CodeTerminalPanel`, adds mobile quick-keys (`Ctrl+C`, `Tab`, `Esc`, `↑`, `↓`) plus a command input bar, syncs grid dimensions via `ResizeObserver`, and supports Stop / Reconnect / Restart and Maximize / Restore. Closing the dock, switching threads/projects, navigating back, unmounting mid-open, or closing the window always invokes `acp_remote_terminal_close` so the host closes its PTY. An older host without `"terminal"` or a device lacking `start`/`steer` scopes shows a localized (`en`/`pl`/`de`) notice.
 
 ### Threads, tabs and splits (`TerminalRegistry`, `TerminalThread`, `TerminalGroup`)
 
@@ -650,8 +644,7 @@ cells on screen, not what changed.
   the shell runs (the job), unless they break away from jobs; the foreground program's directory
   (`currentDirectory()` is "" there).
 * A split's own direction inside another (a tab is all side by side or all stacked).
-* From another device: its foreground job and directory (busy and links follow OSC 7 only); a terminal that outlives the app there
-  (the device's terminals end with `acp serve` and with unpairing).
+* From another device: foreground job detection and remote-host filesystem path resolution (links follow URLs only); remote PTY sessions over a relayed third device (currently direct paired hosts only); a terminal that outlives `acp serve` or unpairing.
 * Grapheme clusters by default (they are joined only in mode 2027, which a program asks for) and
   the rest of Unicode's cluster rules (Hangul jamo sequences, Indic conjuncts: as wcwidth() counts).
 * Drawn by Atrament: colour emoji (Atrament's colour glyphs come later, docs/ATRAMENT.md D7: Brulion
@@ -715,3 +708,9 @@ cells on screen, not what changed.
   the view and its size, none of the accessibility tree's, the pixels through the scene graph, a drag selecting as before, back to
   QPainter and on again.
 * `tst_qml_compiled`: the panel's QML is compiled to C++ in full.
+* Remote PTY terminal (Rust + Tauri + Web + Desktop E2E):
+  * `rust/crates/brulion-cli-serve/tests/acp_host.rs` (`remote_pty_terminals_scope_reconnect_and_cleanup`): open/input/resize/output/delete lifecycle, `start`/`steer`/`see` scope enforcement, cross-device isolation, reconnect polling, and idle/unpair eviction.
+  * `rust/crates/brulion-cli/tests/commands_serve.rs` (`acp_serve_live_remote_pty_terminal_round_trip`): real `brulion-cli acp serve --projects` process with live OS PTY, Polish UTF-8 round-trip, resize, and `DELETE` cleanup.
+  * `src-tauri/src/remote_threads.rs` (`remote_terminal_*`): Tauri `RemoteTerminalRuntime` loopback HTTP integration tests covering streaming, FIFO UTF-8 input, resize, transient drop reconnect, host-restart disconnect, exit/scope errors, and `close_all` cleanup, plus `documented_events_and_commands_match_the_code`.
+  * `web/src/views/RemoteThreadCanvasTerminal.test.tsx`: `RemoteThreadCanvas` live terminal UI (opening, ANSI & Polish UTF-8 output, FIFO keystroke order, mobile quick-keys & command bar, `ResizeObserver` resize, stop/reconnect, thread-switch and mid-open unmount cleanup, unsupported host errors).
+  * `tests/desktop/remote-terminal.test.mjs`: desktop app E2E driving `RemoteThreadCanvas` against a real `brulion-cli acp serve` PTY (live Polish command execution, stop/reconnect, transient drop recovery, and guaranteed host `DELETE` on leave).

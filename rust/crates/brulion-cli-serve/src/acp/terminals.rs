@@ -69,6 +69,7 @@ struct TerminalEntry {
     exited: bool,
     exit_code: i32,
     waiter: Option<OutputWaiter>,
+    last_seen_ms: u64,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -202,6 +203,7 @@ impl AcpTerminals {
                 );
             }
         };
+        let now = self.clock.monotonic_ms();
         self.terminals.insert(
             id.clone(),
             TerminalEntry {
@@ -211,6 +213,7 @@ impl AcpTerminals {
                 exited: false,
                 exit_code: -1,
                 waiter: None,
+                last_seen_ms: now,
             },
         );
         let mut out = Object::new();
@@ -267,9 +270,11 @@ impl AcpTerminals {
 
     /// Reports that terminal `id`'s PTY process exited with `exit_code`.
     pub fn on_pty_finished(&mut self, id: &str, exit_code: i32) {
+        let now = self.clock.monotonic_ms();
         if let Some(t) = self.terminals.get_mut(id) {
             t.exited = true;
             t.exit_code = exit_code;
+            t.last_seen_ms = now;
         } else {
             return;
         }
@@ -285,6 +290,31 @@ impl AcpTerminals {
             .map(|(id, _)| id.clone())
             .collect();
         for id in to_remove {
+            self.remove(&id);
+        }
+    }
+
+    /// Closes and removes abandoned terminals that have no waiting viewer and have seen no client
+    /// activity for longer than `idle_ms` (or `min(idle_ms, 5 min)` once already exited).
+    pub fn evict_idle(&mut self, idle_ms: u64) {
+        if idle_ms == 0 {
+            return;
+        }
+        let now = self.clock.monotonic_ms();
+        let exited_limit = idle_ms.min(5 * 60 * 1000);
+        let expired: Vec<String> = self
+            .terminals
+            .iter()
+            .filter(|(_, t)| {
+                if t.waiter.is_some() {
+                    return false;
+                }
+                let limit = if t.exited { exited_limit } else { idle_ms };
+                now.saturating_sub(t.last_seen_ms) > limit
+            })
+            .map(|(id, _)| id.clone())
+            .collect();
+        for id in expired {
             self.remove(&id);
         }
     }
@@ -331,7 +361,9 @@ impl AcpTerminals {
         let Some(size) = TerminalSize::from_json(body) else {
             return api_error(400, "bad_size", "The size does not read");
         };
+        let now = self.clock.monotonic_ms();
         if let Some(t) = self.terminals.get_mut(id) {
+            t.last_seen_ms = now;
             t.pty.resize(size.columns, size.rows);
         }
         Response::empty(204)
@@ -348,9 +380,11 @@ impl AcpTerminals {
         if decoded.len() > MAX_TERMINAL_INPUT_BYTES {
             return api_error(400, "bad_input", "The input does not read");
         }
+        let now = self.clock.monotonic_ms();
         let Some(t) = self.terminals.get_mut(id) else {
             return no_terminal();
         };
+        t.last_seen_ms = now;
         if t.exited || !t.pty.write(&decoded) {
             return api_error(409, "terminal_ended", "The terminal's program ended");
         }
@@ -381,6 +415,7 @@ impl AcpTerminals {
                 self.ready.push((reply, no_terminal()));
                 return;
             };
+            t.last_seen_ms = now;
             t.waiter = Some(OutputWaiter {
                 reply,
                 from,

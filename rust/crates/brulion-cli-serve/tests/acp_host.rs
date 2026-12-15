@@ -53,6 +53,10 @@ impl WireResponse {
             .get(&name.to_ascii_lowercase())
             .map_or("", String::as_str)
     }
+
+    fn error_code(&self) -> String {
+        self.json().value("error").get("code").to_qstring()
+    }
 }
 
 fn parse_wire_response(raw: &[u8]) -> Option<WireResponse> {
@@ -2113,4 +2117,325 @@ fn code_mode_projects_terminals_git_and_cancel_while_checkpointing() {
     assert_eq!(delivered[1].value("method").to_qstring(), "session/prompt");
     assert_eq!(delivered[2].value("method").to_qstring(), "session/cancel");
     assert!(!git_state.borrow().checkpoints_taken.is_empty());
+}
+
+#[test]
+fn remote_pty_terminals_scope_reconnect_and_cleanup() {
+    let mut h = HostHarness::new(AcpHostOptions {
+        projects_file: "/projects.json".to_owned(),
+        own_token: "own-secret-tok".to_owned(),
+        stream_idle_ms: 60_000,
+        ..AcpHostOptions::default()
+    });
+    h.mem.borrow_mut().insert_file(
+        "/projects.json",
+        br#"[{"id":"kod","name":"Kod","path":"/repo"}]"#.to_vec(),
+    );
+    h.mem.borrow_mut().insert_dir("/repo");
+    h.mem.borrow_mut().insert_dir("/outside");
+
+    let git_state = Rc::new(RefCell::new(FakeGitState::default()));
+    h.host.set_git(Box::new(FakeGitBackend::new(git_state)));
+    h.start();
+
+    let (tok_a, id_a) = h.pair_device("Laptop A");
+    let (tok_b, id_b) = h.pair_device("Phone B");
+
+    // `own_app` token cannot open remote terminals (403 own_app).
+    let mut open_body = Object::new();
+    open_body.insert("columns", 80_i64);
+    open_body.insert("rows", 24_i64);
+    let own_resp = h.json_req(
+        "POST",
+        "/acp/v1/projects/kod/terminals",
+        Some("own-secret-tok"),
+        Some(&open_body),
+    );
+    assert_eq!(own_resp.status, 403);
+    assert_eq!(own_resp.error_code(), "own_app");
+
+    // Scope checks: `see` alone or `see,steer` cannot open a terminal (requires `start`).
+    assert!(acp_grant("/state/acp-remote.json", &id_a, "see", h.fs.clone()).ok);
+    let r = h.json_req(
+        "POST",
+        "/acp/v1/projects/kod/terminals",
+        Some(&tok_a),
+        Some(&open_body),
+    );
+    assert_eq!(r.status, 403);
+    assert_eq!(r.error_code(), "scope");
+
+    assert!(acp_grant("/state/acp-remote.json", &id_a, "see,steer", h.fs.clone()).ok);
+    let r = h.json_req(
+        "POST",
+        "/acp/v1/projects/kod/terminals",
+        Some(&tok_a),
+        Some(&open_body),
+    );
+    assert_eq!(r.status, 403);
+    assert_eq!(r.error_code(), "scope");
+
+    // Restore full scopes for Device A.
+    assert!(
+        acp_grant(
+            "/state/acp-remote.json",
+            &id_a,
+            "see,steer,start",
+            h.fs.clone()
+        )
+        .ok
+    );
+
+    // Project / worktree boundary checks.
+    let unknown = h.json_req(
+        "POST",
+        "/acp/v1/projects/missing/terminals",
+        Some(&tok_a),
+        Some(&open_body),
+    );
+    assert_eq!(unknown.status, 404);
+    assert_eq!(unknown.error_code(), "unknown_project");
+
+    let mut bad_wt = Object::new();
+    bad_wt.insert("worktree", "../escape");
+    let bad_wt_resp = h.json_req(
+        "POST",
+        "/acp/v1/projects/kod/terminals",
+        Some(&tok_a),
+        Some(&bad_wt),
+    );
+    assert_eq!(bad_wt_resp.status, 400);
+    assert_eq!(bad_wt_resp.error_code(), "bad_worktree");
+
+    let mut outside_wt = Object::new();
+    outside_wt.insert("worktree", "/outside");
+    let outside_resp = h.json_req(
+        "POST",
+        "/acp/v1/projects/kod/terminals",
+        Some(&tok_a),
+        Some(&outside_wt),
+    );
+    assert_eq!(outside_resp.status, 403);
+    assert_eq!(outside_resp.error_code(), "not_a_worktree");
+
+    // Open terminal with full scopes.
+    let opened = h.json_req(
+        "POST",
+        "/acp/v1/projects/kod/terminals",
+        Some(&tok_a),
+        Some(&open_body),
+    );
+    assert_eq!(opened.status, 201);
+    let tid = opened.json().value("terminal").to_qstring();
+    assert_eq!(h.host.terminal_count(), 1);
+
+    // Cross-device isolation: Device B cannot touch Device A's terminal.
+    assert_eq!(
+        h.json_req(
+            "GET",
+            &format!("/acp/v1/terminals/{tid}/output?from=0&wait=0"),
+            Some(&tok_b),
+            None,
+        )
+        .status,
+        404
+    );
+    let mut b_in = Object::new();
+    b_in.insert("data", base64::encode(b"rm -rf /\n"));
+    assert_eq!(
+        h.json_req(
+            "POST",
+            &format!("/acp/v1/terminals/{tid}/input"),
+            Some(&tok_b),
+            Some(&b_in),
+        )
+        .status,
+        404
+    );
+    assert_eq!(
+        h.json_req(
+            "DELETE",
+            &format!("/acp/v1/terminals/{tid}"),
+            Some(&tok_b),
+            None,
+        )
+        .status,
+        404
+    );
+
+    // Polish UTF-8 write + resize.
+    let mut pl_in = Object::new();
+    pl_in.insert(
+        "data",
+        base64::encode("echo zażółć gęślą jaźń\n".as_bytes()),
+    );
+    assert_eq!(
+        h.json_req(
+            "POST",
+            &format!("/acp/v1/terminals/{tid}/input"),
+            Some(&tok_a),
+            Some(&pl_in),
+        )
+        .status,
+        204
+    );
+    assert_eq!(
+        h.pty_log.borrow().inputs[&tid],
+        vec!["echo zażółć gęślą jaźń\n".as_bytes().to_vec()]
+    );
+
+    // Revoke `steer` on Device A -> input & resize rejected (403 scope), output still works (`see`).
+    assert!(
+        acp_revoke(
+            "/state/acp-remote.json",
+            &id_a,
+            false,
+            "steer",
+            h.fs.clone()
+        )
+        .ok
+    );
+    let denied_in = h.json_req(
+        "POST",
+        &format!("/acp/v1/terminals/{tid}/input"),
+        Some(&tok_a),
+        Some(&pl_in),
+    );
+    assert_eq!(denied_in.status, 403);
+    assert_eq!(denied_in.error_code(), "scope");
+
+    let mut rsz = Object::new();
+    rsz.insert("columns", 110_i64);
+    rsz.insert("rows", 35_i64);
+    let denied_rsz = h.json_req(
+        "POST",
+        &format!("/acp/v1/terminals/{tid}/resize"),
+        Some(&tok_a),
+        Some(&rsz),
+    );
+    assert_eq!(denied_rsz.status, 403);
+    assert_eq!(denied_rsz.error_code(), "scope");
+
+    // Revoke `see` too -> output rejected (403 scope), yet owner DELETE still cleans up!
+    assert!(acp_grant("/state/acp-remote.json", &id_a, "", h.fs.clone()).ok);
+    let denied_out = h.json_req(
+        "GET",
+        &format!("/acp/v1/terminals/{tid}/output?from=0&wait=0"),
+        Some(&tok_a),
+        None,
+    );
+    assert_eq!(denied_out.status, 403);
+    assert_eq!(denied_out.error_code(), "scope");
+
+    // Restore scopes to test disconnect/reconnect & exit semantics.
+    assert!(
+        acp_grant(
+            "/state/acp-remote.json",
+            &id_a,
+            "see,steer,start",
+            h.fs.clone()
+        )
+        .ok
+    );
+
+    // Long-poll waiter disconnected before data arrives -> PTY survives and reconnect resumes cleanly.
+    let auth_a = format!("Bearer {tok_a}");
+    let poll_conn = h.open_request(
+        "GET",
+        &format!("/acp/v1/terminals/{tid}/output?from=0&wait=25"),
+        &[("Authorization", &auth_a)],
+        b"",
+    );
+    assert!(h.take_response(poll_conn).is_none());
+    h.host.disconnect(poll_conn);
+    assert_eq!(h.host.terminal_count(), 1);
+
+    let chunk1 = "zażółć ".as_bytes();
+    let chunk2 = "gęślą jaźń\n".as_bytes();
+    h.host.on_pty_data(&tid, chunk1);
+    h.host.on_pty_data(&tid, chunk2);
+
+    let resumed = h.json_req(
+        "GET",
+        &format!("/acp/v1/terminals/{tid}/output?from=0&wait=0"),
+        Some(&tok_a),
+        None,
+    );
+    assert_eq!(resumed.status, 200);
+    let decoded = base64::decode_lenient(resumed.json().value("data").to_qstring().as_bytes());
+    assert_eq!(decoded, "zażółć gęślą jaźń\n".as_bytes());
+    let next_off = resumed.json().value("next").to_int();
+    assert_eq!(next_off as usize, chunk1.len() + chunk2.len());
+    assert!(!resumed.json().value("exited").to_bool());
+
+    // Process exits -> output delivers exited + exitCode, input returns 409 terminal_ended.
+    h.host.on_pty_finished(&tid, 42);
+    let fin = h.json_req(
+        "GET",
+        &format!("/acp/v1/terminals/{tid}/output?from={next_off}&wait=0"),
+        Some(&tok_a),
+        None,
+    );
+    assert_eq!(fin.status, 200);
+    assert!(fin.json().value("exited").to_bool());
+    assert_eq!(fin.json().value("exitCode").to_int(), 42);
+
+    let ended_in = h.json_req(
+        "POST",
+        &format!("/acp/v1/terminals/{tid}/input"),
+        Some(&tok_a),
+        Some(&pl_in),
+    );
+    assert_eq!(ended_in.status, 409);
+    assert_eq!(ended_in.error_code(), "terminal_ended");
+
+    // Owner DELETE succeeds even if scopes were stripped to none!
+    assert!(acp_grant("/state/acp-remote.json", &id_a, "", h.fs.clone()).ok);
+    assert_eq!(
+        h.json_req(
+            "DELETE",
+            &format!("/acp/v1/terminals/{tid}"),
+            Some(&tok_a),
+            None,
+        )
+        .status,
+        204
+    );
+    assert_eq!(h.host.terminal_count(), 0);
+    assert!(h.pty_log.borrow().closed.contains(&tid));
+
+    // Idle eviction: open a terminal on Device B, let `stream_idle_ms` elapse with no viewer.
+    let opened_b = h.json_req(
+        "POST",
+        "/acp/v1/projects/kod/terminals",
+        Some(&tok_b),
+        Some(&open_body),
+    );
+    assert_eq!(opened_b.status, 201);
+    let tid_b = opened_b.json().value("terminal").to_qstring();
+    assert_eq!(h.host.terminal_count(), 1);
+
+    h.clock.advance(61_000);
+    h.host.maintain();
+    assert_eq!(
+        h.host.terminal_count(),
+        0,
+        "abandoned remote terminal should be evicted after idle timeout"
+    );
+    assert!(h.pty_log.borrow().closed.contains(&tid_b));
+
+    // Unpairing a device closes its open terminals on maintain().
+    let opened_b2 = h.json_req(
+        "POST",
+        "/acp/v1/projects/kod/terminals",
+        Some(&tok_b),
+        Some(&open_body),
+    );
+    assert_eq!(opened_b2.status, 201);
+    let tid_b2 = opened_b2.json().value("terminal").to_qstring();
+    assert_eq!(h.host.terminal_count(), 1);
+    assert!(acp_revoke("/state/acp-remote.json", &id_b, false, "", h.fs.clone()).ok);
+    h.host.maintain();
+    assert_eq!(h.host.terminal_count(), 0);
+    assert!(h.pty_log.borrow().closed.contains(&tid_b2));
 }

@@ -21,22 +21,30 @@ use std::net::{SocketAddr, TcpStream};
 use std::os::unix::net::UnixStream;
 use std::path::Path;
 use std::process::{Child, ChildStdin, Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use brulion_acp::OWN_APP_TOKEN_VARIABLE;
+use brulion_app_terminal::shell::{is_appimage_variable, shell_kind, shell_launch};
 use brulion_cli_serve::acp::host::{
     AcpHost, AgentProcess, AgentSpawner, CommandProcess, CommandSpawner, GitBackend, GitBranchList,
     GitChangesReport, GitCommitRequest, GitFileChange, GitFileTexts, GitFileTextsRequest, GitOp,
     GitOutcome, GitPullRequest, GitRepoInfo, GitRestoreReport, GitStatusReport, GitWorktreeList,
 };
+use brulion_cli_serve::acp::terminals::{PtyFactory, PtyProcess};
 use brulion_gitcli::{
     Change, ForkTarget, branch_format, change_of, fork_target, is_safe_relative_path,
     is_valid_branch_name, is_valid_checkpoint_id, looks_binary, parse_branches, parse_numstat,
     parse_pull_request_url, parse_remotes, parse_status, parse_worktrees,
 };
 use brulion_ipc::async_client::ClientAction;
+use brulion_ipc::client::{
+    CHAT_TOKEN_VARIABLE, CLIENT_VARIABLE, DEVICE_VARIABLE, SHARE_TOKEN_VARIABLE, SOCKET_VARIABLE,
+    TOKEN_VARIABLE,
+};
 use brulion_tailscale::Status as TailscaleStatus;
 use brulion_tailscale::local_api::{
     Environment as TsEnv, LocalApi, LocalSocket as TsSocket, ProgramOutput, SocketError,
@@ -364,6 +372,14 @@ pub(crate) enum ProcEvent {
         exit_code: i32,
         crashed: bool,
     },
+    PtyData {
+        terminal_id: String,
+        bytes: Vec<u8>,
+    },
+    PtyFinished {
+        terminal_id: String,
+        exit_code: i32,
+    },
 }
 
 pub(crate) fn drain_proc_events(rx: &mpsc::Receiver<ProcEvent>, host: &mut AcpHost) -> bool {
@@ -398,6 +414,15 @@ pub(crate) fn drain_proc_events(rx: &mpsc::Receiver<ProcEvent>, host: &mut AcpHo
                 crashed,
             } => {
                 host.on_command_exited(&stream_id, &terminal_id, exit_code, crashed);
+            }
+            ProcEvent::PtyData { terminal_id, bytes } => {
+                host.on_pty_data(&terminal_id, &bytes);
+            }
+            ProcEvent::PtyFinished {
+                terminal_id,
+                exit_code,
+            } => {
+                host.on_pty_finished(&terminal_id, exit_code);
             }
         }
     }
@@ -695,6 +720,572 @@ impl CommandSpawner for StdCommandSpawner {
         }
 
         Ok(Box::new(StdCommandProcess { child: child_arc }))
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Interactive remote PTY factory for `POST /acp/v1/projects/<id>/terminals`
+// ---------------------------------------------------------------------------
+
+#[cfg(unix)]
+const PTY_RESIZE_SENTINEL_PREFIX: &str = "\x1b]9999;brulion-resize;";
+#[cfg(unix)]
+const PTY_RESIZE_SENTINEL_SUFFIX: &str = "\x07";
+
+#[cfg(unix)]
+const UNIX_PTY_BRIDGE_PY: &str = r#"
+import fcntl, os, pty, select, signal, struct, subprocess, sys, termios
+
+rows = int(sys.argv[1])
+cols = int(sys.argv[2])
+prog = sys.argv[3]
+args = sys.argv[4:]
+
+master, slave = pty.openpty()
+def set_size(fd, r, c):
+    try:
+        fcntl.ioctl(fd, termios.TIOCSWINSZ, struct.pack("HHHH", r, c, 0, 0))
+    except OSError:
+        pass
+
+def setup_ctty():
+    try:
+        fcntl.ioctl(0, termios.TIOCSCTTY, 0)
+    except OSError:
+        pass
+
+set_size(slave, rows, cols)
+proc = subprocess.Popen(
+    [prog] + args,
+    stdin=slave,
+    stdout=slave,
+    stderr=slave,
+    start_new_session=True,
+    preexec_fn=setup_ctty,
+    close_fds=True,
+)
+os.close(slave)
+
+def hangup_child_group():
+    if proc.poll() is None:
+        try:
+            os.killpg(proc.pid, signal.SIGHUP)
+        except OSError:
+            pass
+
+stop_requested = False
+
+def on_term_signal(_signum, _frame):
+    global stop_requested
+    stop_requested = True
+    hangup_child_group()
+
+for _sig in (signal.SIGTERM, signal.SIGHUP):
+    try:
+        signal.signal(_sig, on_term_signal)
+    except (OSError, ValueError):
+        pass
+
+in_fd = sys.stdin.fileno()
+out_fd = sys.stdout.fileno()
+os.set_blocking(master, False)
+os.set_blocking(in_fd, False)
+
+def write_all(fd, data):
+    view = memoryview(data)
+    written = 0
+    total = len(view)
+    while written < total:
+        try:
+            n = os.write(fd, view[written:])
+            if n <= 0:
+                return False
+            written += n
+        except BlockingIOError:
+            if fd == master and proc.poll() is not None:
+                return False
+            try:
+                _, wready, _ = select.select([], [fd], [], 0.1)
+                if not wready and fd == master and proc.poll() is not None:
+                    return False
+            except (OSError, ValueError):
+                return False
+        except InterruptedError:
+            continue
+        except OSError:
+            return False
+    return True
+
+PREFIX = b"\x1b]9999;brulion-resize;"
+buf = b""
+stdin_open = True
+
+def handle_stdin(chunk):
+    global buf
+    buf += chunk
+    while True:
+        idx = buf.find(PREFIX)
+        if idx < 0:
+            keep = 0
+            for k in range(1, min(len(PREFIX), len(buf)) + 1):
+                if PREFIX.startswith(buf[-k:]):
+                    keep = k
+            send = buf[:-keep] if keep else buf
+            buf = buf[-keep:] if keep else b""
+            if send:
+                write_all(master, send)
+            return
+        if idx > 0:
+            write_all(master, buf[:idx])
+            buf = buf[idx:]
+        bel = buf.find(b"\x07", len(PREFIX))
+        if bel < 0:
+            return
+        payload = buf[len(PREFIX):bel].decode("ascii", "ignore")
+        buf = buf[bel + 1:]
+        parts = payload.split(";")
+        if len(parts) == 2:
+            try:
+                r = max(1, min(500, int(parts[0])))
+                c = max(1, min(1000, int(parts[1])))
+                set_size(master, r, c)
+                try:
+                    os.killpg(proc.pid, signal.SIGWINCH)
+                except OSError:
+                    pass
+            except ValueError:
+                pass
+
+try:
+    while not stop_requested:
+        rlist = [master] + ([in_fd] if stdin_open else [])
+        try:
+            ready, _, _ = select.select(rlist, [], [], 0.1)
+        except InterruptedError:
+            continue
+        except (OSError, ValueError):
+            break
+        if master in ready:
+            try:
+                data = os.read(master, 8192)
+                if not data:
+                    break
+                if not write_all(out_fd, data):
+                    break
+            except BlockingIOError:
+                pass
+            except OSError:
+                break
+        if stdin_open and in_fd in ready:
+            try:
+                chunk = os.read(in_fd, 4096)
+                if not chunk:
+                    stdin_open = False
+                    hangup_child_group()
+                    break
+                else:
+                    handle_stdin(chunk)
+            except BlockingIOError:
+                pass
+            except OSError:
+                stdin_open = False
+                hangup_child_group()
+                break
+        if proc.poll() is not None:
+            for _ in range(16):
+                try:
+                    data = os.read(master, 8192)
+                    if not data:
+                        break
+                    write_all(out_fd, data)
+                except BlockingIOError:
+                    break
+                except OSError:
+                    break
+            break
+finally:
+    hangup_child_group()
+    try:
+        os.close(master)
+    except OSError:
+        pass
+try:
+    rc = proc.wait(timeout=1.0)
+except subprocess.TimeoutExpired:
+    try:
+        os.killpg(proc.pid, signal.SIGTERM)
+    except OSError:
+        pass
+    try:
+        rc = proc.wait(timeout=0.5)
+    except subprocess.TimeoutExpired:
+        try:
+            os.killpg(proc.pid, signal.SIGKILL)
+        except OSError:
+            pass
+        rc = proc.wait()
+sys.exit(rc or 0)
+"#;
+
+fn is_privileged_daemon_env(name: &str) -> bool {
+    matches!(
+        name,
+        SOCKET_VARIABLE
+            | TOKEN_VARIABLE
+            | SHARE_TOKEN_VARIABLE
+            | CHAT_TOKEN_VARIABLE
+            | CLIENT_VARIABLE
+            | DEVICE_VARIABLE
+            | OWN_APP_TOKEN_VARIABLE
+    )
+}
+
+fn default_pty_shell() -> String {
+    #[cfg(unix)]
+    {
+        env::var("SHELL")
+            .ok()
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or_else(|| "/bin/sh".to_owned())
+    }
+    #[cfg(windows)]
+    {
+        env::var("COMSPEC")
+            .ok()
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or_else(|| "powershell.exe".to_owned())
+    }
+}
+
+#[cfg(unix)]
+fn probe_pty_python3() -> Option<&'static str> {
+    ["python3", "/usr/bin/python3"]
+        .into_iter()
+        .find(|&candidate| {
+            Command::new(candidate)
+                .arg("--version")
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status()
+                .is_ok_and(|s| s.success())
+        })
+}
+
+enum PtyWriteMsg {
+    Bytes(Vec<u8>),
+    #[cfg(unix)]
+    Resize {
+        cols: i32,
+        rows: i32,
+    },
+}
+
+struct StdPtyProcess {
+    writer_tx: Option<mpsc::Sender<PtyWriteMsg>>,
+    child: Arc<Mutex<Option<Child>>>,
+    closed: Arc<AtomicBool>,
+    #[cfg(unix)]
+    uses_pty: bool,
+}
+
+impl StdPtyProcess {
+    fn shutdown(&mut self) {
+        self.closed.store(true, Ordering::SeqCst);
+        // Dropping the sender ends the writer thread and closes stdin -> SIGHUP to child group.
+        self.writer_tx.take();
+        let taken = self.child.lock().ok().and_then(|mut g| g.take());
+        if let Some(mut child) = taken {
+            let mut exited = false;
+            for _ in 0..15 {
+                match child.try_wait() {
+                    Ok(Some(_)) => {
+                        exited = true;
+                        break;
+                    }
+                    Ok(None) => thread::sleep(Duration::from_millis(10)),
+                    Err(_) => break,
+                }
+            }
+            if !exited {
+                let _ = child.kill();
+                let _ = child.wait();
+            }
+        }
+    }
+}
+
+impl Drop for StdPtyProcess {
+    fn drop(&mut self) {
+        self.shutdown();
+    }
+}
+
+impl PtyProcess for StdPtyProcess {
+    fn write(&mut self, data: &[u8]) -> bool {
+        if self.closed.load(Ordering::SeqCst) {
+            return false;
+        }
+        if data.is_empty() {
+            return true;
+        }
+        self.writer_tx
+            .as_ref()
+            .is_some_and(|tx| tx.send(PtyWriteMsg::Bytes(data.to_vec())).is_ok())
+    }
+
+    fn resize(&mut self, columns: i32, rows: i32) {
+        #[cfg(unix)]
+        if self.uses_pty
+            && !self.closed.load(Ordering::SeqCst)
+            && let Some(ref tx) = self.writer_tx
+        {
+            let _ = tx.send(PtyWriteMsg::Resize {
+                cols: columns.clamp(1, 1000),
+                rows: rows.clamp(1, 500),
+            });
+        }
+        #[cfg(not(unix))]
+        let _ = (columns, rows);
+    }
+
+    fn close(&mut self) {
+        self.shutdown();
+    }
+}
+
+#[derive(Debug)]
+pub(crate) struct StdPtyFactory {
+    tx: mpsc::Sender<ProcEvent>,
+}
+
+impl StdPtyFactory {
+    pub(crate) fn new(tx: mpsc::Sender<ProcEvent>) -> Self {
+        Self { tx }
+    }
+
+    fn spawn_pipe_fallback(
+        shell: &str,
+        args: &[String],
+        cwd: &str,
+        filtered_env: &[(String, String)],
+    ) -> Result<Child, String> {
+        let mut cmd = Command::new(shell);
+        for arg in args {
+            if arg != "-i" && arg != "-l" {
+                cmd.arg(arg);
+            }
+        }
+        if !cwd.is_empty() && Path::new(cwd).is_dir() {
+            cmd.current_dir(cwd);
+        }
+        cmd.env_clear()
+            .envs(filtered_env.iter().map(|(k, v)| (k.as_str(), v.as_str())))
+            .env("TERM", "xterm-256color")
+            .env("COLORTERM", "truecolor")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .map_err(|e| format!("cannot start {shell}: {e}"))
+    }
+}
+
+impl PtyFactory for StdPtyFactory {
+    fn available(&self) -> bool {
+        true
+    }
+
+    fn spawn(
+        &mut self,
+        id: &str,
+        folder: &str,
+        columns: i32,
+        rows: i32,
+    ) -> Result<Box<dyn PtyProcess>, String> {
+        let cols = columns.clamp(1, 1000);
+        let rows = rows.clamp(1, 500);
+        let shell = default_pty_shell();
+        let kind = shell_kind(&shell);
+        let launch = shell_launch(kind, "");
+
+        let mut filtered_env: Vec<(String, String)> = env::vars()
+            .filter(|(k, v)| {
+                !is_appimage_variable(&format!("{k}={v}"))
+                    && !is_privileged_daemon_env(k)
+                    && !matches!(k.as_str(), "COLUMNS" | "LINES" | "TERMCAP")
+            })
+            .collect();
+        let has_locale = filtered_env
+            .iter()
+            .any(|(k, v)| matches!(k.as_str(), "LC_ALL" | "LC_CTYPE" | "LANG") && !v.is_empty());
+        if !has_locale {
+            filtered_env.push(("LC_CTYPE".to_owned(), "C.UTF-8".to_owned()));
+        }
+
+        #[cfg(unix)]
+        let (mut child, uses_pty) = if let Some(py) = probe_pty_python3() {
+            let mut cmd = Command::new(py);
+            cmd.arg("-u")
+                .arg("-c")
+                .arg(UNIX_PTY_BRIDGE_PY)
+                .arg(rows.to_string())
+                .arg(cols.to_string())
+                .arg(&shell);
+            for arg in &launch.arguments {
+                cmd.arg(arg);
+            }
+            if !folder.is_empty() && Path::new(folder).is_dir() {
+                cmd.current_dir(folder);
+            }
+            cmd.env_clear()
+                .envs(filtered_env.iter().map(|(k, v)| (k.as_str(), v.as_str())))
+                .env("TERM", "xterm-256color")
+                .env("COLORTERM", "truecolor")
+                .env("CLICOLOR", "1")
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped());
+            match cmd.spawn() {
+                Ok(c) => (c, true),
+                Err(_) => (
+                    Self::spawn_pipe_fallback(&shell, &launch.arguments, folder, &filtered_env)?,
+                    false,
+                ),
+            }
+        } else {
+            (
+                Self::spawn_pipe_fallback(&shell, &launch.arguments, folder, &filtered_env)?,
+                false,
+            )
+        };
+        #[cfg(not(unix))]
+        let mut child =
+            Self::spawn_pipe_fallback(&shell, &launch.arguments, folder, &filtered_env)?;
+
+        let stdin = child.stdin.take();
+        let stdout = child.stdout.take();
+        let stderr = child.stderr.take();
+        let child_arc = Arc::new(Mutex::new(Some(child)));
+        let closed = Arc::new(AtomicBool::new(false));
+
+        let (writer_tx, writer_rx) = mpsc::channel::<PtyWriteMsg>();
+        if let Some(mut child_stdin) = stdin {
+            let writer_closed = Arc::clone(&closed);
+            thread::spawn(move || {
+                for msg in writer_rx {
+                    if writer_closed.load(Ordering::SeqCst) {
+                        break;
+                    }
+                    let payload = match msg {
+                        PtyWriteMsg::Bytes(b) => b,
+                        #[cfg(unix)]
+                        PtyWriteMsg::Resize { cols, rows } => format!(
+                            "{PTY_RESIZE_SENTINEL_PREFIX}{rows};{cols}{PTY_RESIZE_SENTINEL_SUFFIX}"
+                        )
+                        .into_bytes(),
+                    };
+                    if child_stdin
+                        .write_all(&payload)
+                        .and_then(|()| child_stdin.flush())
+                        .is_err()
+                    {
+                        break;
+                    }
+                }
+            });
+        }
+
+        if let Some(mut out) = stdout {
+            let tx = self.tx.clone();
+            let tid = id.to_owned();
+            let child_wait = Arc::clone(&child_arc);
+            let out_closed = Arc::clone(&closed);
+            thread::spawn(move || {
+                let mut buf = [0u8; 8192];
+                loop {
+                    match out.read(&mut buf) {
+                        Ok(0) => break,
+                        Ok(n) => {
+                            if tx
+                                .send(ProcEvent::PtyData {
+                                    terminal_id: tid.clone(),
+                                    bytes: buf[..n].to_vec(),
+                                })
+                                .is_err()
+                            {
+                                break;
+                            }
+                        }
+                        Err(_) => break,
+                    }
+                }
+                let mut exit_code = 0_i32;
+                for _ in 0..200 {
+                    let step = {
+                        let mut guard = child_wait.lock().unwrap_or_else(|e| e.into_inner());
+                        match guard.as_mut() {
+                            Some(ch) => match ch.try_wait() {
+                                Ok(Some(status)) => {
+                                    let code = status.code().unwrap_or(-1);
+                                    *guard = None;
+                                    Ok(Some(code))
+                                }
+                                Ok(None) => Ok(None),
+                                Err(_) => Err(()),
+                            },
+                            None => Err(()),
+                        }
+                    };
+                    match step {
+                        Ok(Some(code)) => {
+                            exit_code = code;
+                            break;
+                        }
+                        Ok(None) => thread::sleep(Duration::from_millis(10)),
+                        Err(()) => break,
+                    }
+                }
+                out_closed.store(true, Ordering::SeqCst);
+                let _ = tx.send(ProcEvent::PtyFinished {
+                    terminal_id: tid,
+                    exit_code,
+                });
+            });
+        }
+
+        if let Some(mut err) = stderr {
+            let tx = self.tx.clone();
+            let tid = id.to_owned();
+            thread::spawn(move || {
+                let mut buf = [0u8; 4096];
+                loop {
+                    match err.read(&mut buf) {
+                        Ok(0) => break,
+                        Ok(n) => {
+                            if tx
+                                .send(ProcEvent::PtyData {
+                                    terminal_id: tid.clone(),
+                                    bytes: buf[..n].to_vec(),
+                                })
+                                .is_err()
+                            {
+                                break;
+                            }
+                        }
+                        Err(_) => break,
+                    }
+                }
+            });
+        }
+
+        Ok(Box::new(StdPtyProcess {
+            writer_tx: Some(writer_tx),
+            child: child_arc,
+            closed,
+            #[cfg(unix)]
+            uses_pty,
+        }))
     }
 }
 

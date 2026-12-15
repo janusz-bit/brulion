@@ -8370,6 +8370,40 @@ export interface RemoteProjectChangesDto {
   error?: string;
 }
 
+export type RemoteTerminalState =
+  | 'running'
+  | 'reconnecting'
+  | 'exited'
+  | 'disconnected'
+  | 'failed'
+  | 'closed';
+
+export interface RemoteTerminalSnapshotDto {
+  sessionId: string;
+  remoteTerminalId: string;
+  deviceId: string;
+  project: string;
+  worktree?: string;
+  title: string;
+  cwd: string;
+  cols: number;
+  rows: number;
+  state: RemoteTerminalState;
+  running: boolean;
+  exitCode?: number | null;
+  reconnectAttempt: number;
+  error?: string;
+  errorCode?: string;
+  altScreen: boolean;
+  cursorRow: number;
+  cursorCol: number;
+  cursorVisible: boolean;
+  cursorShape: string;
+  historySize: number;
+  historyRows: PtyRowDto[];
+  screenRows: PtyRowDto[];
+}
+
 export interface AcpThreadSessionDto {
   linked: boolean;
   sessionId?: string;
@@ -8691,6 +8725,130 @@ export async function acpRemoteProjectChanges(
     project,
     ...(worktree ? { worktree } : {}),
   });
+}
+
+function emptyRemoteTerminalSnapshot(
+  sessionId: string,
+  deviceId: string,
+  project: string,
+  cols = 100,
+  rows = 28,
+): RemoteTerminalSnapshotDto {
+  return {
+    sessionId,
+    remoteTerminalId: '',
+    deviceId,
+    project,
+    title: project || 'Terminal',
+    cwd: '',
+    cols,
+    rows,
+    state: 'failed',
+    running: false,
+    exitCode: null,
+    reconnectAttempt: 0,
+    altScreen: false,
+    cursorRow: 0,
+    cursorCol: 0,
+    cursorVisible: false,
+    cursorShape: 'block',
+    historySize: 0,
+    historyRows: [],
+    screenRows: [],
+  };
+}
+
+export async function acpRemoteTerminalOpen(params: {
+  deviceId: string;
+  project: string;
+  worktree?: string;
+  thread?: string;
+  cols?: number;
+  rows?: number;
+  title?: string;
+}): Promise<RemoteTerminalSnapshotDto> {
+  if (!isTauriRuntime()) {
+    return {
+      ...emptyRemoteTerminalSnapshot('', params.deviceId, params.project, params.cols, params.rows),
+      error: 'Remote terminals require the native desktop or Android app',
+      errorCode: 'no_terminals',
+    };
+  }
+  return invoke<RemoteTerminalSnapshotDto>('acp_remote_terminal_open', {
+    deviceId: params.deviceId,
+    project: params.project,
+    ...(params.worktree ? { worktree: params.worktree } : {}),
+    ...(params.thread ? { thread: params.thread } : {}),
+    ...(params.cols != null ? { cols: params.cols } : {}),
+    ...(params.rows != null ? { rows: params.rows } : {}),
+    ...(params.title ? { title: params.title } : {}),
+  });
+}
+
+export async function acpRemoteTerminalInput(params: {
+  sessionId: string;
+  data?: string;
+  keyName?: string;
+  modifiers?: PtyKeyModifiersDto;
+  isPaste?: boolean;
+}): Promise<CodeOkDto> {
+  if (!isTauriRuntime()) {
+    return { ok: false };
+  }
+  return invoke<CodeOkDto>('acp_remote_terminal_input', params);
+}
+
+export async function acpRemoteTerminalResize(
+  sessionId: string,
+  cols: number,
+  rows: number,
+): Promise<RemoteTerminalSnapshotDto> {
+  if (!isTauriRuntime()) {
+    return emptyRemoteTerminalSnapshot(sessionId, '', '', cols, rows);
+  }
+  return invoke<RemoteTerminalSnapshotDto>('acp_remote_terminal_resize', {
+    sessionId,
+    cols,
+    rows,
+  });
+}
+
+export async function acpRemoteTerminalSnapshot(
+  sessionId: string,
+): Promise<RemoteTerminalSnapshotDto> {
+  if (!isTauriRuntime()) {
+    return emptyRemoteTerminalSnapshot(sessionId, '', '');
+  }
+  return invoke<RemoteTerminalSnapshotDto>('acp_remote_terminal_snapshot', { sessionId });
+}
+
+export async function acpRemoteTerminalClose(sessionId: string): Promise<CodeOkDto> {
+  if (!isTauriRuntime()) {
+    return { ok: false };
+  }
+  return invoke<CodeOkDto>('acp_remote_terminal_close', { sessionId });
+}
+
+export function subscribeRemoteTerminalOutput(
+  cb: (snap: RemoteTerminalSnapshotDto) => void,
+): () => void {
+  if (!isTauriRuntime()) return () => {};
+  let unlisten: UnlistenFn | null = null;
+  let cancelled = false;
+  void listen<RemoteTerminalSnapshotDto>('brulion://remote-terminal-output', (ev) => {
+    if (!cancelled && ev.payload) cb(ev.payload);
+  })
+    .then((fn) => {
+      if (cancelled) safeUnlisten(fn);
+      else unlisten = fn;
+    })
+    .catch(() => {});
+  return () => {
+    cancelled = true;
+    const current = unlisten;
+    unlisten = null;
+    safeUnlisten(current);
+  };
 }
 
 export async function semanticModelsStatus(): Promise<SemanticModelsStatusDto> {

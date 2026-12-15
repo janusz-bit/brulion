@@ -1454,3 +1454,220 @@
   justify-content: flex-end;
   gap: 8px;
 }
+
+/* ---------------------------------------------------------------------------------------- */
+/* Live remote PTY terminal dock in RemoteThreadCanvas                                       */
+/* ---------------------------------------------------------------------------------------- */
+
+.remote-terminal-dock {
+  display: flex;
+  flex-direction: column;
+  flex: 0 0 auto;
+  height: 280px;
+  min-height: 190px;
+  max-height: 55vh;
+  margin: 0 12px 8px;
+  border: 1px solid var(--brulion-border-control);
+  border-radius: var(--brulion-radius-md);
+  background: var(--brulion-bg-sunken);
+  overflow: hidden;
+}
+
+.remote-terminal-dock[data-maximized='true'] {
+  position: fixed;
+  inset: var(--brulion-space-3, 12px);
+  z-index: 65;
+  height: auto;
+  max-height: none;
+  margin: 0;
+  box-shadow: var(--brulion-shadow-sheet);
+}
+
+.remote-terminal-dock__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--brulion-border-subtle);
+  background: var(--brulion-bg-elevated);
+  flex-shrink: 0;
+}
+
+.remote-terminal-dock__title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--brulion-fg);
+}
+
+.remote-terminal-dock__title-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.remote-terminal-dock__host {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.remote-terminal-dock__actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.remote-terminal-dock__status {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 10px;
+  border-bottom: 1px solid var(--brulion-border-subtle);
+  background: color-mix(in srgb, var(--brulion-warning-text) 14%, var(--brulion-bg-elevated));
+  color: var(--brulion-warning-text);
+  font-size: 12px;
+  flex-shrink: 0;
+}
+
+.remote-terminal-dock__status > :last-child {
+  margin-left: auto;
+}
+
+.remote-terminal-dock__body {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.remote-terminal-dock__connecting {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  flex: 1 1 auto;
+  padding: 16px;
+}
+
+.remote-terminal-dock__screen {
+  flex: 1 1 auto;
+  min-height: 0;
+  padding: 8px 10px;
+  overflow-y: auto;
+  overflow-x: auto;
+  font-family: var(--brulion-font-mono);
+  font-size: var(--m10a-term-font, 13px);
+  line-height: 1.4;
+  white-space: pre;
+  color: var(--brulion-fg);
+  outline: none;
+}
+
+.remote-terminal-dock__exit {
+  justify-content: space-between;
+  border-top: 1px solid var(--brulion-border-subtle);
+  flex-shrink: 0;
+}
+
+.remote-terminal-dock__controls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px;
+  border-top: 1px solid var(--brulion-border-subtle);
+  background: var(--brulion-bg-elevated);
+  flex-shrink: 0;
+}
+
+.remote-terminal-dock__keys {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.remote-terminal-dock__keys::-webkit-scrollbar {
+  display: none;
+}
+
+.remote-term-key {
+  height: 26px;
+  padding: 0 7px;
+  border: 1px solid var(--brulion-border-control);
+  border-radius: var(--brulion-radius-sm);
+  background: var(--brulion-bg-pane);
+  color: var(--brulion-fg);
+  font-family: var(--brulion-font-mono);
+  font-size: 11px;
+  line-height: 1;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.remote-term-key:hover:not(:disabled) {
+  background: var(--brulion-bg-hover);
+}
+
+.remote-term-key:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.remote-terminal-dock__form {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.remote-terminal-dock__input {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 28px;
+  padding: 0 8px;
+  font-family: var(--brulion-font-mono);
+  font-size: 12.5px;
+}
+
+@media (max-width: 760px) {
+  .remote-terminal-dock {
+    height: 230px;
+    min-height: 175px;
+    max-height: 46vh;
+    margin: 0 8px 6px;
+  }
+
+  .remote-terminal-dock[data-maximized='true'] {
+    inset: 8px 8px calc(76px + env(safe-area-inset-bottom, 0px));
+  }
+
+  .remote-terminal-dock__host {
+    display: none;
+  }
+
+  .remote-terminal-dock__controls {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 5px;
+    padding: 6px 8px;
+  }
+
+  .remote-terminal-dock__keys {
+    width: 100%;
+  }
+
+  .remote-term-key {
+    height: 28px;
+    padding: 0 9px;
+  }
+}

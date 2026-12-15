@@ -1,10 +1,35 @@
-import { Check, GitBranch, Play, RefreshCw, Send, Square, Terminal, X } from 'lucide-react';
-import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
+import {
+  Check,
+  GitBranch,
+  Maximize2,
+  Minimize2,
+  Play,
+  RefreshCw,
+  RotateCcw,
+  Send,
+  Square,
+  Terminal,
+  X,
+} from 'lucide-react';
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type ClipboardEvent as ReactClipboardEvent,
+  type CSSProperties,
+  type FormEvent,
+  type KeyboardEvent as ReactKeyboardEvent,
+} from 'react';
 import { Badge, BrulionIcon, Button, Chip, SegmentedControl, Spinner } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
 import {
   acpRemoteProjectBranches,
   acpRemoteProjectChanges,
+  acpRemoteTerminalClose,
+  acpRemoteTerminalInput,
+  acpRemoteTerminalOpen,
+  acpRemoteTerminalResize,
   acpRemoteThreadAnswer,
   acpRemoteThreadOption,
   acpRemoteThreadRead,
@@ -12,15 +37,27 @@ import {
   acpRemoteThreadSend,
   acpRemoteThreadStart,
   acpRemoteThreadStop,
+  subscribeRemoteTerminalOutput,
+  type PtyLinkDto,
   type RemoteBranchDto,
   type RemoteFileChangeDto,
   type RemoteHostStateDto,
+  type RemoteTerminalSnapshotDto,
+  type RemoteTerminalState,
   type RemoteThreadDetailDto,
   type RemoteThreadMessageDto,
   type RemoteThreadSummaryDto,
 } from '@/rpc';
 import { InlineMarkdown } from '@/shell/InlineMarkdown';
 import { CodeBlockView } from '@/shell/OfmBlocks';
+import {
+  computeTerminalGrid,
+  openSafeTerminalUrl,
+  PASTE_WAIT_MS,
+  renderTerminalRowContent,
+  useTerminalInputQueue,
+  type TerminalInputPayload,
+} from '@/views/m10a/code/terminalShared';
 import { ChatThinking, computeSimpleDiff } from './ChatRichCards';
 
 function RemoteMarkdownBody({ text }: { text: string }) {
@@ -107,6 +144,580 @@ export interface RemoteThreadCanvasProps {
   onNotify: (message: string, tone: 'success' | 'danger' | 'neutral') => void;
 }
 
+type DockTerminalState = 'starting' | 'stopped' | RemoteTerminalState;
+
+interface RemoteTerminalDockProps {
+  host: RemoteHostStateDto;
+  project: string;
+  worktree: string;
+  compact: boolean;
+  onCloseDock: () => void;
+}
+
+function formatRemoteTerminalError(
+  rawError: string | undefined,
+  errorCode: string | undefined,
+  state: DockTerminalState,
+  hostName: string,
+  t: ReturnType<typeof useI18n>['t'],
+): string {
+  const code = (errorCode ?? '').trim().toLowerCase();
+  const raw = (rawError ?? '').trim();
+  if (
+    code === 'no_terminals' ||
+    code === 'not_found' ||
+    raw.startsWith('no_terminals:') ||
+    raw.startsWith('not_found:')
+  ) {
+    return t('agentsRemoteTerminalUnsupported', { device: hostName });
+  }
+  if (code === 'scope' || raw.startsWith('scope:')) {
+    return t('agentsRemoteTerminalScopeDenied', { device: hostName });
+  }
+  if (state === 'stopped') {
+    return t('agentsRemoteTerminalStopped');
+  }
+  if (state === 'disconnected' || code === 'no_terminal') {
+    return t('agentsRemoteTerminalDisconnected', { device: hostName });
+  }
+  return raw || t('agentsRemoteTerminalDisconnected', { device: hostName });
+}
+
+function RemoteTerminalDock({
+  host,
+  project,
+  worktree,
+  compact,
+  onCloseDock,
+}: RemoteTerminalDockProps) {
+  const { t } = useI18n();
+  const [termState, setTermState] = useState<DockTerminalState>('starting');
+  const [snapshot, setSnapshot] = useState<RemoteTerminalSnapshotDto | null>(null);
+  const [exitCode, setExitCode] = useState<number | null>(null);
+  const [reconnectAttempt, setReconnectAttempt] = useState(0);
+  const [errorText, setErrorText] = useState<string | undefined>(undefined);
+  const [errorCode, setErrorCode] = useState<string | undefined>(undefined);
+  const [maximized, setMaximized] = useState(false);
+  const [commandDraft, setCommandDraft] = useState('');
+
+  const sessionIdRef = useRef<string | null>(null);
+  const openGenRef = useRef(0);
+  const mountedRef = useRef(true);
+  const screenRef = useRef<HTMLDivElement | null>(null);
+  const pinnedBottomRef = useRef(true);
+  const lastSizeRef = useRef<{ cols: number; rows: number } | null>(null);
+  const fontSize = compact ? 12 : 13;
+
+  const { send: sendRemoteInput, drop: dropRemoteInput } =
+    useTerminalInputQueue<TerminalInputPayload>((sessionId, input) =>
+      acpRemoteTerminalInput({ ...input, sessionId }),
+    );
+
+  const closeCurrentSession = useCallback(() => {
+    openGenRef.current += 1;
+    const sid = sessionIdRef.current;
+    sessionIdRef.current = null;
+    lastSizeRef.current = null;
+    if (sid) {
+      dropRemoteInput(sid);
+      void acpRemoteTerminalClose(sid).catch(() => {});
+    }
+  }, [dropRemoteInput]);
+
+  const openSession = useCallback(async () => {
+    closeCurrentSession();
+    const gen = openGenRef.current;
+    setTermState('starting');
+    setExitCode(null);
+    setReconnectAttempt(0);
+    setErrorText(undefined);
+    setErrorCode(undefined);
+
+    const rect = screenRef.current?.getBoundingClientRect();
+    const dims =
+      rect && rect.width > 0 && rect.height > 0
+        ? computeTerminalGrid(rect.width, rect.height, fontSize)
+        : compact
+          ? { cols: 48, rows: 14 }
+          : { cols: 100, rows: 24 };
+
+    try {
+      const opened = await acpRemoteTerminalOpen({
+        deviceId: host.deviceId,
+        project,
+        worktree: worktree || undefined,
+        cols: dims.cols,
+        rows: dims.rows,
+        title: `${host.name} · ${project}`,
+      });
+      if (!mountedRef.current || openGenRef.current !== gen) {
+        if (opened?.sessionId) {
+          void acpRemoteTerminalClose(opened.sessionId).catch(() => {});
+        }
+        return;
+      }
+      if (!opened?.sessionId) {
+        setTermState('failed');
+        setErrorText(opened?.error);
+        setErrorCode(opened?.errorCode ?? 'no_terminals');
+        return;
+      }
+      sessionIdRef.current = opened.sessionId;
+      lastSizeRef.current = { cols: opened.cols, rows: opened.rows };
+      setSnapshot(opened);
+      setTermState(opened.state);
+      setExitCode(opened.exitCode ?? null);
+      setReconnectAttempt(opened.reconnectAttempt ?? 0);
+      setErrorText(opened.error);
+      setErrorCode(opened.errorCode);
+    } catch (err) {
+      if (!mountedRef.current || openGenRef.current !== gen) return;
+      const msg = err instanceof Error ? err.message : String(err);
+      const colonIdx = msg.indexOf(':');
+      const inferredCode = colonIdx > 0 && colonIdx <= 24 ? msg.slice(0, colonIdx).trim() : undefined;
+      setTermState('failed');
+      setErrorText(msg);
+      setErrorCode(inferredCode);
+    }
+  }, [closeCurrentSession, compact, fontSize, host.deviceId, host.name, project, worktree]);
+
+  // Open on mount / target change and ALWAYS close the host terminal when leaving!
+  useEffect(() => {
+    mountedRef.current = true;
+    void openSession();
+    const handleBeforeUnload = () => {
+      closeCurrentSession();
+    };
+    window.addEventListener('beforeunload', handleBeforeUnload);
+    return () => {
+      mountedRef.current = false;
+      window.removeEventListener('beforeunload', handleBeforeUnload);
+      closeCurrentSession();
+    };
+  }, [openSession, closeCurrentSession]);
+
+  // Subscribe to streamed remote terminal snapshots from `src-tauri`
+  useEffect(() => {
+    return subscribeRemoteTerminalOutput((snap) => {
+      if (!sessionIdRef.current || snap.sessionId !== sessionIdRef.current) return;
+      setSnapshot(snap);
+      setTermState(snap.state);
+      setExitCode(snap.exitCode ?? null);
+      setReconnectAttempt(snap.reconnectAttempt ?? 0);
+      setErrorText(snap.error);
+      setErrorCode(snap.errorCode);
+    });
+  }, []);
+
+  // Keep host PTY dimensions in sync with container size
+  const syncSize = useCallback(() => {
+    const sid = sessionIdRef.current;
+    const el = screenRef.current;
+    if (!sid || !el || (termState !== 'running' && termState !== 'reconnecting')) return;
+    const rect = el.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return;
+    const dims = computeTerminalGrid(rect.width, rect.height, fontSize);
+    const prev = lastSizeRef.current;
+    if (prev && prev.cols === dims.cols && prev.rows === dims.rows) return;
+    lastSizeRef.current = dims;
+    void acpRemoteTerminalResize(sid, dims.cols, dims.rows)
+      .then((resized) => {
+        if (mountedRef.current && sessionIdRef.current === sid && resized?.sessionId === sid) {
+          setSnapshot(resized);
+        }
+      })
+      .catch(() => {});
+  }, [fontSize, termState]);
+
+  useEffect(() => {
+    const el = screenRef.current;
+    if (!el || typeof ResizeObserver === 'undefined') return;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const schedule = () => {
+      if (timer) clearTimeout(timer);
+      timer = setTimeout(() => {
+        timer = null;
+        syncSize();
+      }, 80);
+    };
+    const observer = new ResizeObserver(schedule);
+    observer.observe(el);
+    syncSize();
+    return () => {
+      observer.disconnect();
+      if (timer) clearTimeout(timer);
+    };
+  }, [syncSize, maximized]);
+
+  // Auto-scroll to latest output while pinned to bottom
+  const rows = snapshot ? [...snapshot.historyRows, ...snapshot.screenRows] : [];
+  useEffect(() => {
+    const el = screenRef.current;
+    if (!el || !pinnedBottomRef.current) return;
+    el.scrollTop = el.scrollHeight;
+  }, [rows.length, snapshot?.cursorRow, snapshot?.cursorCol]);
+
+  const isLive = termState === 'running' || termState === 'reconnecting';
+
+  const handleStop = () => {
+    closeCurrentSession();
+    setTermState('stopped');
+    setErrorText(undefined);
+    setErrorCode(undefined);
+  };
+
+  const handleClose = () => {
+    closeCurrentSession();
+    onCloseDock();
+  };
+
+  const handleKeyDown = (e: ReactKeyboardEvent<HTMLDivElement>) => {
+    const sid = sessionIdRef.current;
+    if (!sid || !isLive) return;
+    if ((e.ctrlKey || e.metaKey) && e.shiftKey) {
+      const k = e.key.toLowerCase();
+      if (k === 'v' && typeof navigator !== 'undefined' && navigator.clipboard?.readText) {
+        e.preventDefault();
+        const pasted = Promise.race([
+          navigator.clipboard
+            .readText()
+            .then((txt): TerminalInputPayload | null => (txt ? { data: txt, isPaste: true } : null)),
+          new Promise<null>((resolve) => setTimeout(() => resolve(null), PASTE_WAIT_MS)),
+        ]);
+        void sendRemoteInput(sid, pasted).catch(() => {});
+        return;
+      }
+      if (k === 'm') {
+        e.preventDefault();
+        setMaximized((v) => !v);
+        return;
+      }
+    }
+    if (e.key === 'Shift' || e.key === 'Control' || e.key === 'Alt' || e.key === 'Meta') return;
+    e.preventDefault();
+
+    const modifiers = {
+      shift: e.shiftKey,
+      ctrl: e.ctrlKey,
+      alt: e.altKey,
+      meta: e.metaKey,
+    };
+    if (e.key.length === 1 && !e.ctrlKey && !e.altKey && !e.metaKey) {
+      void sendRemoteInput(sid, { data: e.key }).catch(() => {});
+    } else {
+      void sendRemoteInput(sid, { keyName: e.key, modifiers }).catch(() => {});
+    }
+  };
+
+  const handlePaste = (e: ReactClipboardEvent<HTMLDivElement>) => {
+    const sid = sessionIdRef.current;
+    if (!sid || !isLive) return;
+    const text = e.clipboardData?.getData('text');
+    if (!text) return;
+    e.preventDefault();
+    void sendRemoteInput(sid, { data: text, isPaste: true }).catch(() => {});
+  };
+
+  const sendQuickKey = (
+    keyName: string,
+    modifiers = { shift: false, ctrl: false, alt: false, meta: false },
+  ) => {
+    const sid = sessionIdRef.current;
+    if (!sid || !isLive) return;
+    void sendRemoteInput(sid, { keyName, modifiers }).catch(() => {});
+    screenRef.current?.focus();
+  };
+
+  const handleCommandSubmit = async (e: FormEvent) => {
+    e.preventDefault();
+    const sid = sessionIdRef.current;
+    if (!sid || !isLive) return;
+    const cmd = commandDraft;
+    setCommandDraft('');
+    try {
+      await sendRemoteInput(sid, { data: `${cmd}\r` });
+    } catch {
+      setCommandDraft(cmd);
+    }
+  };
+
+  const handleOpenLink = (link: PtyLinkDto) => {
+    if (link.kind === 'url') {
+      openSafeTerminalUrl(link.target);
+    }
+  };
+
+  const dotState =
+    termState === 'running'
+      ? 'running'
+      : termState === 'reconnecting' || termState === 'starting'
+        ? 'bell'
+        : termState === 'failed' || termState === 'disconnected'
+          ? 'failed'
+          : 'idle';
+
+  const showExitRow =
+    termState === 'stopped' ||
+    termState === 'exited' ||
+    termState === 'disconnected' ||
+    termState === 'failed' ||
+    termState === 'closed';
+
+  return (
+    <section
+      className="remote-terminal-dock"
+      data-maximized={maximized ? 'true' : undefined}
+      data-testid="remote-terminal-dock"
+      aria-label={t('agentsRemoteTerminalScreenAria', { device: host.name, project })}
+    >
+      <div className="remote-terminal-dock__head">
+        <div className="remote-terminal-dock__title">
+          <span className="cide-term__tab-dot" data-state={dotState} aria-hidden="true" />
+          <Terminal size={13} aria-hidden="true" />
+          <span className="remote-terminal-dock__title-text">
+            {t('agentsRemoteTerminalTitle', { project })}
+          </span>
+          <span className="voice-meta remote-terminal-dock__host">
+            {host.name}
+            {snapshot ? ` · ${snapshot.cols}×${snapshot.rows}` : ''}
+          </span>
+          {termState === 'running' ? (
+            <Badge kind="success">{t('agentsRemoteTerminalStatusConnected')}</Badge>
+          ) : null}
+        </div>
+        <div className="remote-terminal-dock__actions">
+          {isLive ? (
+            <Button
+              type="button"
+              variant="danger"
+              size="sm"
+              data-testid="remote-terminal-stop-btn"
+              icon={<Square size={11} />}
+              onClick={handleStop}
+            >
+              {t('agentsRemoteTerminalStopBtn')}
+            </Button>
+          ) : termState !== 'starting' && !showExitRow ? (
+            <Button
+              type="button"
+              variant="secondary"
+              size="sm"
+              data-testid="remote-terminal-header-reconnect-btn"
+              icon={<RotateCcw size={12} />}
+              onClick={() => void openSession()}
+            >
+              {t('agentsRemoteTerminalReconnectBtn')}
+            </Button>
+          ) : null}
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            aria-label={
+              maximized
+                ? t('agentsRemoteTerminalRestoreAria')
+                : t('agentsRemoteTerminalMaximizeAria')
+            }
+            data-testid="remote-terminal-maximize-btn"
+            icon={maximized ? <Minimize2 size={13} /> : <Maximize2 size={13} />}
+            onClick={() => setMaximized((v) => !v)}
+          />
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            aria-label={t('agentsRemoteTerminalCloseAria')}
+            data-testid="remote-terminal-close-btn"
+            icon={<X size={13} />}
+            onClick={handleClose}
+          />
+        </div>
+      </div>
+
+      {termState === 'reconnecting' ? (
+        <div
+          className="remote-terminal-dock__status"
+          role="status"
+          data-testid="remote-terminal-status"
+        >
+          <Spinner size={12} />
+          <span>
+            {t('agentsRemoteTerminalReconnecting', {
+              device: host.name,
+              attempt: Math.max(1, reconnectAttempt),
+            })}
+          </span>
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            onClick={() => void openSession()}
+          >
+            {t('agentsRemoteTerminalReconnectBtn')}
+          </Button>
+        </div>
+      ) : null}
+
+      <div className="remote-terminal-dock__body">
+        {termState === 'starting' && rows.length === 0 ? (
+          <div className="remote-terminal-dock__connecting" data-testid="remote-terminal-connecting">
+            <Spinner size={15} />
+            <span className="voice-meta">
+              {t('agentsRemoteTerminalConnecting', { device: host.name })}
+            </span>
+          </div>
+        ) : (
+          <div
+            ref={screenRef}
+            className="cide-term__screen remote-terminal-dock__screen"
+            tabIndex={0}
+            role="textbox"
+            aria-multiline="true"
+            aria-label={t('agentsRemoteTerminalScreenAria', { device: host.name, project })}
+            data-cursor="block"
+            data-testid="remote-terminal-output"
+            style={{ '--m10a-term-font': `${fontSize}px` } as CSSProperties}
+            onKeyDown={handleKeyDown}
+            onPaste={handlePaste}
+            onScroll={(e) => {
+              const el = e.currentTarget;
+              pinnedBottomRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 28;
+            }}
+          >
+            {rows.length === 0 ? (
+              <div className="cide-term__row voice-meta">
+                {worktree || project} $
+              </div>
+            ) : (
+              rows.map((row, idx) => {
+                const isCursorRow =
+                  isLive &&
+                  snapshot != null &&
+                  snapshot.cursorVisible &&
+                  row.index === snapshot.cursorRow;
+                return (
+                  <div key={`${row.index}-${idx}`} className="cide-term__row">
+                    {renderTerminalRowContent(
+                      row,
+                      handleOpenLink,
+                      t('codeModeTermOpenLinkHint'),
+                      isCursorRow ? snapshot.cursorCol : null,
+                      false,
+                    )}
+                  </div>
+                );
+              })
+            )}
+          </div>
+        )}
+      </div>
+
+      {showExitRow ? (
+        <div
+          className="cide-term__exit remote-terminal-dock__exit"
+          data-failed={termState === 'failed' || termState === 'disconnected' ? 'true' : undefined}
+          data-testid="remote-terminal-exit-row"
+        >
+          <span className="voice-meta">
+            {termState === 'exited'
+              ? t('codeModeTermExited', { code: exitCode ?? 0 })
+              : formatRemoteTerminalError(errorText, errorCode, termState, host.name, t)}
+          </span>
+          <Button
+            type="button"
+            variant="secondary"
+            size="sm"
+            icon={<RotateCcw size={12} />}
+            data-testid="remote-terminal-reconnect-btn"
+            onClick={() => void openSession()}
+          >
+            {t('agentsRemoteTerminalReconnectBtn')}
+          </Button>
+        </div>
+      ) : null}
+
+      <div className="remote-terminal-dock__controls">
+        <div className="remote-terminal-dock__keys" role="toolbar" aria-label="Terminal keys">
+          <button
+            type="button"
+            className="remote-term-key"
+            disabled={!isLive}
+            data-testid="remote-terminal-key-ctrlc"
+            onClick={() =>
+              sendQuickKey('c', { shift: false, ctrl: true, alt: false, meta: false })
+            }
+          >
+            Ctrl+C
+          </button>
+          <button
+            type="button"
+            className="remote-term-key"
+            disabled={!isLive}
+            data-testid="remote-terminal-key-tab"
+            onClick={() => sendQuickKey('Tab')}
+          >
+            Tab
+          </button>
+          <button
+            type="button"
+            className="remote-term-key"
+            disabled={!isLive}
+            data-testid="remote-terminal-key-esc"
+            onClick={() => sendQuickKey('Escape')}
+          >
+            Esc
+          </button>
+          <button
+            type="button"
+            className="remote-term-key"
+            disabled={!isLive}
+            data-testid="remote-terminal-key-up"
+            aria-label="Up"
+            onClick={() => sendQuickKey('ArrowUp')}
+          >
+            ↑
+          </button>
+          <button
+            type="button"
+            className="remote-term-key"
+            disabled={!isLive}
+            data-testid="remote-terminal-key-down"
+            aria-label="Down"
+            onClick={() => sendQuickKey('ArrowDown')}
+          >
+            ↓
+          </button>
+        </div>
+        <form
+          className="remote-terminal-dock__form"
+          onSubmit={(e) => void handleCommandSubmit(e)}
+        >
+          <input
+            type="text"
+            className="b-input remote-terminal-dock__input"
+            placeholder={t('agentsRemoteTerminalInputPlaceholder', { device: host.name })}
+            aria-label={t('agentsRemoteTerminalInputPlaceholder', { device: host.name })}
+            data-testid="remote-terminal-input"
+            disabled={!isLive}
+            value={commandDraft}
+            onChange={(e) => setCommandDraft(e.target.value)}
+          />
+          <Button
+            type="submit"
+            variant="secondary"
+            size="sm"
+            disabled={!isLive}
+            data-testid="remote-terminal-send-btn"
+            icon={<Send size={11} />}
+          >
+            {t('agentsRemoteTerminalSendBtn')}
+          </Button>
+        </form>
+      </div>
+    </section>
+  );
+}
+
 export function RemoteThreadCanvas({
   host,
   path,
@@ -128,6 +739,7 @@ export function RemoteThreadCanvas({
   const [changesLoading, setChangesLoading] = useState(false);
   const [changes, setChanges] = useState<RemoteFileChangeDto[]>([]);
   const [changesError, setChangesError] = useState<string | null>(null);
+  const [terminalOpen, setTerminalOpen] = useState(false);
 
   const lastRevisionRef = useRef<number>(-1);
   const lastMsgCountRef = useRef<number>(-1);
@@ -212,6 +824,7 @@ export function RemoteThreadCanvas({
     setError(null);
     setChangesOpen(false);
     setChanges([]);
+    setTerminalOpen(false);
 
     const run = async () => {
       await loadSnapshot({ includePage: true, waitSecs: 0 });
@@ -234,6 +847,7 @@ export function RemoteThreadCanvas({
   const project = summary?.project || '';
   const branch = summary?.branch || '';
   const worktree = summary?.worktree || '';
+  const canUseTerminal = Boolean(project) && !host.viaDeviceId;
   const title = summary?.name || path.split('/').pop()?.replace(/\.md$/i, '') || path;
 
   const stateLabel = (() => {
@@ -447,6 +1061,18 @@ export function RemoteThreadCanvas({
             >
               {t('agentsUnifiedToggleDiff')}
               {summary && summary.changed > 0 ? ` (${summary.changed})` : ''}
+            </Button>
+          ) : null}
+          {canUseTerminal ? (
+            <Button
+              type="button"
+              variant={terminalOpen ? 'primary' : 'secondary'}
+              size="sm"
+              data-testid="remote-toggle-terminal-btn"
+              icon={<Terminal size={13} />}
+              onClick={() => setTerminalOpen((v) => !v)}
+            >
+              {t('agentsUnifiedToggleTerminal')}
             </Button>
           ) : null}
           <Button
@@ -732,6 +1358,17 @@ export function RemoteThreadCanvas({
             </label>
           ))}
         </div>
+      ) : null}
+
+      {terminalOpen && canUseTerminal ? (
+        <RemoteTerminalDock
+          key={`${host.deviceId}:${project}:${worktree}`}
+          host={host}
+          project={project}
+          worktree={worktree}
+          compact={compact}
+          onCloseDock={() => setTerminalOpen(false)}
+        />
       ) : null}
 
       <form

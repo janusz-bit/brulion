@@ -30,16 +30,21 @@ import {
   codePtySearch,
   codePtySnapshot,
   codePtySpawn,
-  openExternalUrl,
   subscribeTerminalOutput,
   type PtyLinkDto,
-  type PtyRowDto,
   type PtyScreenSnapshotDto,
   type PtySearchHitDto,
-  type PtySpanDto,
 } from '@/rpc';
 import type { CodeWorkspace } from '@/views/CodeView';
 import { M10aFindBar, M10aInlineConfirm } from '@/views/m10a/shared/M10aPrimitives';
+import {
+  computeTerminalGrid,
+  openSafeTerminalUrl,
+  PASTE_WAIT_MS,
+  renderTerminalRowContent,
+  useTerminalInputQueue,
+  type TerminalInputPayload,
+} from './terminalShared';
 
 type TerminalSplit = 'none' | 'right' | 'down';
 type TerminalCursor = 'block' | 'bar' | 'underline';
@@ -56,161 +61,12 @@ interface TermTab {
   error?: string;
 }
 
-/** How long the keys after a paste wait for the clipboard's answer. */
-const PASTE_WAIT_MS = 5_000;
+type PtyInputPayload = TerminalInputPayload;
 
-type PtyInputPayload = Omit<Parameters<typeof codePtyInput>[0], 'sessionId'>;
-
-interface PtyInputQueue {
-  /** Settles when everything queued so far has been written (or has failed). */
-  tail: Promise<void>;
-  /** The session was closed: what is still queued is dropped, not sent. */
-  closed: boolean;
-}
-
-/**
- * A terminal session's input, written strictly in the order it was given. Each key used to be
- * an invoke of its own, none waiting for the one before, and they overtook one another on the way
- * to the shell ("git status" arrived as "igt status"). Now each write waits for the previous one.
- * `send` takes its place in the queue when called, even when its payload is still on the way (a
- * paste waiting for the clipboard); a failed write rejects its own promise and the queue goes on;
- * `drop` forgets a closed session's queue and what is still in it.
- */
 function usePtyInputQueue() {
-  const queuesRef = useRef(new Map<string, PtyInputQueue>());
-
-  const send = useCallback(
-    (
-      sessionId: string,
-      payload: PtyInputPayload | Promise<PtyInputPayload | null>,
-    ): Promise<void> => {
-      const queues = queuesRef.current;
-      let queue = queues.get(sessionId);
-      if (!queue) {
-        queue = { tail: Promise.resolve(), closed: false };
-        queues.set(sessionId, queue);
-      }
-      const own = queue;
-      const pending = Promise.resolve(payload);
-      // (Handled here too, so a payload that fails before its turn is no unhandled rejection.)
-      pending.catch(() => {});
-      const written = own.tail.then(async () => {
-        if (own.closed) return;
-        const input = await pending;
-        if (!input || own.closed) return;
-        await codePtyInput({ ...input, sessionId });
-      });
-      own.tail = written.catch(() => {});
-      return written;
-    },
-    [],
+  return useTerminalInputQueue<PtyInputPayload>((sessionId, input) =>
+    codePtyInput({ ...input, sessionId }),
   );
-
-  const drop = useCallback((sessionId: string) => {
-    const queue = queuesRef.current.get(sessionId);
-    if (!queue) return;
-    queue.closed = true;
-    queuesRef.current.delete(sessionId);
-  }, []);
-
-  return { send, drop };
-}
-
-const ANSI_NAME_TO_IDX: Record<string, number> = {
-  black: 0,
-  red: 1,
-  green: 2,
-  yellow: 3,
-  blue: 4,
-  magenta: 5,
-  cyan: 6,
-  white: 7,
-  bright_black: 8,
-  bright_red: 9,
-  bright_green: 10,
-  bright_yellow: 11,
-  bright_blue: 12,
-  bright_magenta: 13,
-  bright_cyan: 14,
-  bright_white: 15,
-};
-
-function spanClasses(span: PtySpanDto): string {
-  const cls: string[] = [];
-  if (span.fg && span.fg in ANSI_NAME_TO_IDX) {
-    cls.push(`cide-ansi-fg-${ANSI_NAME_TO_IDX[span.fg]}`);
-  }
-  if (span.bg && span.bg in ANSI_NAME_TO_IDX) {
-    const idx = ANSI_NAME_TO_IDX[span.bg]!;
-    cls.push(`cide-ansi-bg-${idx % 8}`);
-  }
-  if (span.bold) cls.push('cide-ansi-b');
-  if (span.dim) cls.push('cide-ansi-d');
-  if (span.italic) cls.push('cide-ansi-i');
-  if (span.underline) cls.push('cide-ansi-u');
-  if (span.strike) cls.push('cide-ansi-s');
-  if (span.inverse) cls.push('cide-ansi-inv');
-  return cls.join(' ');
-}
-
-function renderRowContent(
-  row: PtyRowDto,
-  onOpenLink: (link: PtyLinkDto) => void,
-  hint: string,
-) {
-  if (row.links && row.links.length > 0) {
-    const text = row.text;
-    const parts: Array<{ key: string; text: string; link?: PtyLinkDto }> = [];
-    let cursor = 0;
-    for (const lnk of row.links) {
-      const start = Math.max(cursor, Math.min(text.length, lnk.startCol));
-      const end = Math.max(start, Math.min(text.length, lnk.endCol));
-      if (start > cursor) {
-        parts.push({ key: `t-${cursor}`, text: text.slice(cursor, start) });
-      }
-      if (end > start) {
-        parts.push({ key: `l-${start}`, text: text.slice(start, end), link: lnk });
-      }
-      cursor = end;
-    }
-    if (cursor < text.length) {
-      parts.push({ key: `t-${cursor}`, text: text.slice(cursor) });
-    }
-    return parts.map((p) =>
-      p.link ? (
-        <span
-          key={p.key}
-          role="link"
-          tabIndex={0}
-          className="cide-term__link"
-          title={hint}
-          onClick={(e) => {
-            if (e.ctrlKey || e.metaKey || p.link!.kind === 'file') {
-              e.stopPropagation();
-              onOpenLink(p.link!);
-            }
-          }}
-        >
-          {p.text}
-        </span>
-      ) : (
-        <span key={p.key}>{p.text}</span>
-      ),
-    );
-  }
-  if (row.spans && row.spans.length > 0) {
-    return row.spans.map((sp, i) => {
-      const c = spanClasses(sp);
-      return c ? (
-        <span key={i} className={c}>
-          {sp.text}
-        </span>
-      ) : (
-        <span key={i}>{sp.text}</span>
-      );
-    });
-  }
-  return row.text || '\u00A0';
 }
 
 export interface EnhancedTerminalProps {
@@ -280,11 +136,7 @@ export function EnhancedCodeTerminalPanel({
       }
       const paneWidth = splitMode === 'right' ? rect.width / 2 : rect.width;
       const paneHeight = splitMode === 'down' ? rect.height / 2 : rect.height;
-      const charW = Math.max(6, fSize * 0.62);
-      const lineH = Math.max(14, fSize * 1.4);
-      const cols = Math.max(20, Math.min(300, Math.floor((paneWidth - 16) / charW)));
-      const rows = Math.max(6, Math.min(120, Math.floor((paneHeight - 16) / lineH)));
-      return { cols, rows };
+      return computeTerminalGrid(paneWidth, paneHeight, fSize);
     },
     [],
   );
@@ -673,14 +525,7 @@ export function EnhancedCodeTerminalPanel({
       onOpenFile?.(link.target, link.line);
       return;
     }
-    try {
-      const parsed = new URL(link.target);
-      if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
-        void openExternalUrl(parsed.toString()).catch(() => {});
-      }
-    } catch {
-      // Ignore malformed/unsupported terminal URLs
-    }
+    openSafeTerminalUrl(link.target);
   };
 
   const handleCommandFormSubmit = async (e: FormEvent) => {
@@ -747,7 +592,7 @@ export function EnhancedCodeTerminalPanel({
             ) : (
               rows.map((row, idx) => (
                 <div key={`${row.index}-${idx}`} className="cide-term__row">
-                  {renderRowContent(row, handleOpenLink, t('codeModeTermOpenLinkHint'))}
+                  {renderTerminalRowContent(row, handleOpenLink, t('codeModeTermOpenLinkHint'))}
                 </div>
               ))
             )}

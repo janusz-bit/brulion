@@ -33,7 +33,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
@@ -45,18 +45,20 @@ use brulion_acp::appchats::{
 use brulion_acp::isotime::iso_ms;
 use brulion_acp::{
     DEVICES_FEATURE, DeviceKind, DevicePublication, INBOX_WAIT_SECONDS, MAX_INBOX_REQUESTS,
-    MAX_INBOX_RESULT_BYTES, MAX_WATCHED, RemoteDevices, Scope, Scopes, connection_name,
-    connection_of, device_kind_name, watched_from,
+    MAX_INBOX_RESULT_BYTES, MAX_TERMINAL_INPUT_BYTES, MAX_WATCHED, RemoteDevices, Scope, Scopes,
+    connection_name, connection_of, device_kind_name, watched_from,
 };
 use brulion_app_shell::{
     AgentMessageRole, AgentMode, AgentThread, AgentThreadState, AgentsListResult, ShellEvent,
 };
 use brulion_chat::{Role as ChatRole, format_message, parse as parse_chat_markdown};
 use brulion_ipc::protocol::control_error;
-use brulion_qt::percent_encoded;
+use brulion_qt::{base64, percent_encoded};
 use brulion_qtjson::{
     JsonFormat, Object as QtObject, Value as QtValue, parse as parse_qt_json, to_json as qt_to_json,
 };
+use brulion_term::keys::encode_paste;
+use brulion_term::{Event as TermEvent, Terminal};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use tauri::{AppHandle, Emitter, Manager, Runtime};
@@ -67,9 +69,12 @@ use crate::acp_agents::{
 };
 use crate::ai::{AiChatMessageInput, AiStreamRuntime, AiStreamSendArgs, ai_send_message_stream};
 use crate::backend::AppBackend;
-use crate::code_mode::CodeModeRuntime;
+use crate::code_mode::{CodeModeRuntime, CodeOkDto};
+use crate::code_pty::{PtyKeyModifiersDto, PtyRowDto, encode_dom_key_input, snapshot_screen};
 use crate::paths::{AiProviderKind, PersistedAcpDevice};
 use crate::rpc::SHELL_EVENT;
+
+pub const EVENT_REMOTE_TERMINAL_OUTPUT: &str = "brulion://remote-terminal-output";
 
 const ACP_PATH_PREFIX: &str = "AI/acp--";
 const THREAD_PATH_PREFIX: &str = "AI/thread--";
@@ -3050,6 +3055,38 @@ async fn http_post_json_bounded(
     Ok((status, out))
 }
 
+async fn http_delete_bounded(
+    client: &tauri_plugin_http::reqwest::Client,
+    url: &str,
+    token: &str,
+    timeout_secs: u64,
+) -> Result<(u16, Vec<u8>), String> {
+    let mut req = client
+        .delete(url)
+        .header("Accept", "application/json")
+        .timeout(Duration::from_secs(timeout_secs));
+    if !token.trim().is_empty() {
+        req = req.header("Authorization", format!("Bearer {}", token.trim()));
+    }
+    let mut resp = req.send().await.map_err(|e| e.without_url().to_string())?;
+    let status = resp.status().as_u16();
+    if (300..400).contains(&status) {
+        return Err(format!("Refused HTTP {status} redirect from remote host"));
+    }
+    let mut out = Vec::new();
+    while let Some(chunk) = resp
+        .chunk()
+        .await
+        .map_err(|e| e.without_url().to_string())?
+    {
+        if out.len().saturating_add(chunk.len()) > REMOTE_HTTP_MAX_BODY_BYTES {
+            return Err("Remote host response exceeded maximum size".to_owned());
+        }
+        out.extend_from_slice(&chunk);
+    }
+    Ok((status, out))
+}
+
 fn parse_remote_chats_bytes(bytes: &[u8]) -> Result<RemoteChats, String> {
     let val = parse_qt_json(bytes).map_err(|_| "Invalid JSON from remote host".to_owned())?;
     let obj = val
@@ -4282,6 +4319,1104 @@ pub async fn acp_remote_project_changes<R: Runtime>(
         truncated,
         error: None,
     })
+}
+
+// ---------------------------------------------------------------------------
+// Live Remote PTY Terminal Streaming (Client Side — Desktop & Android)
+// ---------------------------------------------------------------------------
+
+const REMOTE_TERMINAL_DEFAULT_COLS: u16 = 100;
+const REMOTE_TERMINAL_DEFAULT_ROWS: u16 = 28;
+const REMOTE_TERMINAL_MIN_COLS: u16 = 20;
+const REMOTE_TERMINAL_MAX_COLS: u16 = 300;
+const REMOTE_TERMINAL_MIN_ROWS: u16 = 5;
+const REMOTE_TERMINAL_MAX_ROWS: u16 = 120;
+const REMOTE_TERMINAL_SCROLLBACK_LIMIT: i32 = 5_000;
+const MAX_REMOTE_TERMINAL_SESSIONS: usize = 16;
+const DEFAULT_REMOTE_TERM_POLL_WAIT_SECS: u32 = 15;
+const DEFAULT_REMOTE_TERM_MAX_RECONNECTS: u32 = 12;
+const DEFAULT_REMOTE_TERM_RETRY_DELAYS_MS: &[u64] = &[500, 1_000, 2_000, 4_000, 8_000, 10_000];
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RemoteTerminalSnapshotDto {
+    pub session_id: String,
+    pub remote_terminal_id: String,
+    pub device_id: String,
+    pub project: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub worktree: Option<String>,
+    pub title: String,
+    pub cwd: String,
+    pub cols: u16,
+    pub rows: u16,
+    /// `"running"` | `"reconnecting"` | `"exited"` | `"disconnected"` | `"failed"` | `"closed"`
+    pub state: String,
+    pub running: bool,
+    pub exit_code: Option<i32>,
+    pub reconnect_attempt: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error_code: Option<String>,
+    pub alt_screen: bool,
+    pub cursor_row: usize,
+    pub cursor_col: usize,
+    pub cursor_visible: bool,
+    pub cursor_shape: String,
+    pub history_size: usize,
+    pub history_rows: Vec<PtyRowDto>,
+    pub screen_rows: Vec<PtyRowDto>,
+}
+
+#[derive(Debug, Clone)]
+struct RemoteTerminalLiveState {
+    status: String,
+    running: bool,
+    exit_code: Option<i32>,
+    reconnect_attempt: u32,
+    error: Option<String>,
+    error_code: Option<String>,
+}
+
+enum RemoteTerminalWriteOp {
+    Input {
+        bytes: Vec<u8>,
+        reply: Option<tauri::async_runtime::Sender<Result<(), String>>>,
+    },
+    Resize {
+        cols: u16,
+        rows: u16,
+        reply: Option<tauri::async_runtime::Sender<Result<(), String>>>,
+    },
+}
+
+struct RemoteTerminalHandle {
+    session_id: String,
+    remote_terminal_id: String,
+    device_id: String,
+    host_url: String,
+    host_token: String,
+    project: String,
+    worktree: Option<String>,
+    title: String,
+    cwd: String,
+    closed: Arc<AtomicBool>,
+    wake: Arc<(Mutex<bool>, Condvar)>,
+    live: Arc<Mutex<RemoteTerminalLiveState>>,
+    terminal: Arc<Mutex<Terminal>>,
+    writer_tx: Mutex<Option<tauri::async_runtime::Sender<RemoteTerminalWriteOp>>>,
+    poll_task: Mutex<Option<tauri::async_runtime::JoinHandle<()>>>,
+    writer_task: Mutex<Option<tauri::async_runtime::JoinHandle<()>>>,
+}
+
+impl RemoteTerminalHandle {
+    fn snapshot(&self) -> RemoteTerminalSnapshotDto {
+        let live = self.live.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        let term = self.terminal.lock().unwrap_or_else(|e| e.into_inner());
+        let base = snapshot_screen(
+            &self.session_id,
+            &self.project,
+            &self.title,
+            &self.cwd,
+            true,
+            live.running,
+            live.exit_code,
+            &term,
+        );
+        RemoteTerminalSnapshotDto {
+            session_id: base.session_id,
+            remote_terminal_id: self.remote_terminal_id.clone(),
+            device_id: self.device_id.clone(),
+            project: self.project.clone(),
+            worktree: self.worktree.clone(),
+            title: base.title,
+            cwd: base.cwd,
+            cols: base.cols,
+            rows: base.rows,
+            state: live.status,
+            running: base.running,
+            exit_code: base.exit_code,
+            reconnect_attempt: live.reconnect_attempt,
+            error: live.error,
+            error_code: live.error_code,
+            alt_screen: base.alt_screen,
+            cursor_row: base.cursor_row,
+            cursor_col: base.cursor_col,
+            cursor_visible: base.cursor_visible,
+            cursor_shape: base.cursor_shape,
+            history_size: base.history_size,
+            history_rows: base.history_rows,
+            screen_rows: base.screen_rows,
+        }
+    }
+
+    fn stop_local_tasks(&self) -> bool {
+        let was_closed = self.closed.swap(true, Ordering::SeqCst);
+        {
+            let (lock, cv) = &*self.wake;
+            *lock.lock().unwrap_or_else(|e| e.into_inner()) = true;
+            cv.notify_all();
+        }
+        self.writer_tx
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .take();
+        if let Some(handle) = self
+            .poll_task
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .take()
+        {
+            handle.abort();
+        }
+        if let Some(handle) = self
+            .writer_task
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .take()
+        {
+            handle.abort();
+        }
+        {
+            let mut live = self.live.lock().unwrap_or_else(|e| e.into_inner());
+            live.running = false;
+            if live.status == "running" || live.status == "reconnecting" {
+                live.status = "closed".to_owned();
+            }
+        }
+        !was_closed
+    }
+}
+
+async fn sleep_interruptible(
+    wake: Arc<(Mutex<bool>, Condvar)>,
+    closed: Arc<AtomicBool>,
+    delay: Duration,
+) -> bool {
+    if closed.load(Ordering::SeqCst) {
+        return false;
+    }
+    let closed_bg = Arc::clone(&closed);
+    let _ = tauri::async_runtime::spawn_blocking(move || {
+        let (lock, cv) = &*wake;
+        let guard = lock.lock().unwrap_or_else(|e| e.into_inner());
+        if *guard || closed_bg.load(Ordering::SeqCst) {
+            return;
+        }
+        let _ = cv.wait_timeout_while(guard, delay, |woken| {
+            !*woken && !closed_bg.load(Ordering::SeqCst)
+        });
+    })
+    .await;
+    !closed.load(Ordering::SeqCst)
+}
+
+fn validate_remote_project_id(raw: &str) -> Result<&str, String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Err("project is required".to_owned());
+    }
+    if trimmed == "."
+        || trimmed == ".."
+        || trimmed
+            .chars()
+            .any(|c| matches!(c, '/' | '\\' | '?' | '#') || c.is_control())
+    {
+        return Err(format!("Invalid remote project id '{trimmed}'"));
+    }
+    Ok(trimmed)
+}
+
+fn find_remote_terminal_host<R: Runtime>(
+    app: &AppHandle<R>,
+    device_id: &str,
+) -> Result<PersistedAcpDevice, String> {
+    let (host_id, relay) = split_remote_device_id(device_id)?;
+    if relay.is_some() {
+        return Err(
+            "This device relays through another computer and has no remote terminal".to_owned(),
+        );
+    }
+    if host_id == OWN_HOST_ID {
+        return Err("Use the local terminal for this computer".to_owned());
+    }
+    find_paired_device(app, host_id)
+}
+
+async fn delete_remote_terminal_best_effort(
+    host_url: &str,
+    host_token: &str,
+    remote_terminal_id: &str,
+    timeout_secs: u64,
+) {
+    let Ok(client) = build_no_redirect_http_client(3, timeout_secs) else {
+        return;
+    };
+    let url = endpoint_url(
+        host_url,
+        &format!("terminals/{}", percent_encoded(remote_terminal_id)),
+    );
+    let _ = http_delete_bounded(&client, &url, host_token, timeout_secs).await;
+}
+
+pub struct RemoteTerminalRuntime {
+    next_id: AtomicU64,
+    sessions: Arc<Mutex<HashMap<String, Arc<RemoteTerminalHandle>>>>,
+    poll_wait_secs: u32,
+    retry_delays_ms: Vec<u64>,
+    max_reconnect_attempts: u32,
+}
+
+impl Default for RemoteTerminalRuntime {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl RemoteTerminalRuntime {
+    pub fn new() -> Self {
+        Self {
+            next_id: AtomicU64::new(1),
+            sessions: Arc::new(Mutex::new(HashMap::new())),
+            poll_wait_secs: DEFAULT_REMOTE_TERM_POLL_WAIT_SECS,
+            retry_delays_ms: DEFAULT_REMOTE_TERM_RETRY_DELAYS_MS.to_vec(),
+            max_reconnect_attempts: DEFAULT_REMOTE_TERM_MAX_RECONNECTS,
+        }
+    }
+
+    #[cfg(test)]
+    fn with_timings(
+        poll_wait_secs: u32,
+        retry_delays_ms: Vec<u64>,
+        max_reconnect_attempts: u32,
+    ) -> Self {
+        Self {
+            next_id: AtomicU64::new(1),
+            sessions: Arc::new(Mutex::new(HashMap::new())),
+            poll_wait_secs,
+            retry_delays_ms,
+            max_reconnect_attempts,
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) async fn open_session(
+        &self,
+        dev: PersistedAcpDevice,
+        project: &str,
+        worktree: Option<&str>,
+        thread: Option<&str>,
+        cols: Option<u16>,
+        rows: Option<u16>,
+        title_override: Option<&str>,
+        on_update: Option<Arc<dyn Fn(RemoteTerminalSnapshotDto) + Send + Sync>>,
+    ) -> Result<RemoteTerminalSnapshotDto, String> {
+        let proj = validate_remote_project_id(project)?;
+        {
+            let mut guard = self.sessions.lock().unwrap_or_else(|e| e.into_inner());
+            if guard.len() >= MAX_REMOTE_TERMINAL_SESSIONS {
+                guard.retain(|_, h| h.live.lock().unwrap_or_else(|e| e.into_inner()).running);
+            }
+            if guard.len() >= MAX_REMOTE_TERMINAL_SESSIONS {
+                return Err(format!(
+                    "Maximum number of concurrent remote terminal sessions ({MAX_REMOTE_TERMINAL_SESSIONS}) reached"
+                ));
+            }
+        }
+
+        let cols = cols
+            .unwrap_or(REMOTE_TERMINAL_DEFAULT_COLS)
+            .clamp(REMOTE_TERMINAL_MIN_COLS, REMOTE_TERMINAL_MAX_COLS);
+        let rows = rows
+            .unwrap_or(REMOTE_TERMINAL_DEFAULT_ROWS)
+            .clamp(REMOTE_TERMINAL_MIN_ROWS, REMOTE_TERMINAL_MAX_ROWS);
+
+        let clean_worktree = worktree
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned);
+        let clean_thread = thread
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned);
+
+        let mut body = serde_json::Map::new();
+        body.insert("columns".to_owned(), json!(cols));
+        body.insert("rows".to_owned(), json!(rows));
+        if let Some(ref wt) = clean_worktree {
+            body.insert("worktree".to_owned(), Value::String(wt.clone()));
+        }
+        if let Some(ref th) = clean_thread {
+            body.insert("thread".to_owned(), Value::String(th.clone()));
+        }
+
+        let client = build_no_redirect_http_client(5, DEFAULT_ACTION_TIMEOUT_SECS)?;
+        let open_url = endpoint_url(
+            &dev.url,
+            &format!("projects/{}/terminals", percent_encoded(proj)),
+        );
+        let (status, resp_body) = http_post_json_bounded(
+            &client,
+            &open_url,
+            &dev.token,
+            &Value::Object(body),
+            DEFAULT_ACTION_TIMEOUT_SECS,
+        )
+        .await?;
+        if status != 200 && status != 201 {
+            let (code, msg) = extract_api_error_message(status, &resp_body);
+            if status == 404 && matches!(code.as_str(), "no_terminals" | "not_found") {
+                return Err(format!("no_terminals: {msg}"));
+            }
+            return Err(format!("{code}: {msg}"));
+        }
+        let parsed: Value = serde_json::from_slice(&resp_body)
+            .map_err(|_| "Malformed JSON in remote terminal open response".to_owned())?;
+        let remote_terminal_id = parsed
+            .get("terminal")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .ok_or_else(|| "Remote host returned no terminal id".to_owned())?
+            .to_owned();
+
+        let seq = self.next_id.fetch_add(1, Ordering::SeqCst);
+        let session_id = format!("rpty-{seq}");
+        let title = title_override
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned)
+            .unwrap_or_else(|| {
+                if dev.name.trim().is_empty() {
+                    proj.to_owned()
+                } else {
+                    format!("{} · {proj}", dev.name.trim())
+                }
+            });
+        let cwd = clean_worktree.clone().unwrap_or_else(|| proj.to_owned());
+        let term = Terminal::new(
+            i32::from(cols),
+            i32::from(rows),
+            REMOTE_TERMINAL_SCROLLBACK_LIMIT,
+        );
+
+        let (writer_tx, mut writer_rx) =
+            tauri::async_runtime::channel::<RemoteTerminalWriteOp>(256);
+        let handle = Arc::new(RemoteTerminalHandle {
+            session_id: session_id.clone(),
+            remote_terminal_id: remote_terminal_id.clone(),
+            device_id: dev.id.clone(),
+            host_url: dev.url.clone(),
+            host_token: dev.token.clone(),
+            project: proj.to_owned(),
+            worktree: clean_worktree,
+            title,
+            cwd,
+            closed: Arc::new(AtomicBool::new(false)),
+            wake: Arc::new((Mutex::new(false), Condvar::new())),
+            live: Arc::new(Mutex::new(RemoteTerminalLiveState {
+                status: "running".to_owned(),
+                running: true,
+                exit_code: None,
+                reconnect_attempt: 0,
+                error: None,
+                error_code: None,
+            })),
+            terminal: Arc::new(Mutex::new(term)),
+            writer_tx: Mutex::new(Some(writer_tx)),
+            poll_task: Mutex::new(None),
+            writer_task: Mutex::new(None),
+        });
+
+        // Dedicated FIFO input + resize writer task.
+        let writer_handle = {
+            let h = Arc::clone(&handle);
+            tauri::async_runtime::spawn(async move {
+                let Ok(write_client) =
+                    build_no_redirect_http_client(5, DEFAULT_ACTION_TIMEOUT_SECS)
+                else {
+                    return;
+                };
+                let input_url = endpoint_url(
+                    &h.host_url,
+                    &format!("terminals/{}/input", percent_encoded(&h.remote_terminal_id)),
+                );
+                let resize_url = endpoint_url(
+                    &h.host_url,
+                    &format!(
+                        "terminals/{}/resize",
+                        percent_encoded(&h.remote_terminal_id)
+                    ),
+                );
+                while let Some(op) = writer_rx.recv().await {
+                    if h.closed.load(Ordering::SeqCst) {
+                        break;
+                    }
+                    match op {
+                        RemoteTerminalWriteOp::Input { bytes, reply } => {
+                            let mut outcome: Result<(), String> = Ok(());
+                            for chunk in bytes.chunks(MAX_TERMINAL_INPUT_BYTES) {
+                                if h.closed.load(Ordering::SeqCst) {
+                                    outcome = Err("Remote terminal session closed".to_owned());
+                                    break;
+                                }
+                                let encoded = base64::encode(chunk);
+                                let payload = json!({ "data": encoded });
+                                let mut sent = false;
+                                for attempt in 0..3_u32 {
+                                    match http_post_json_bounded(
+                                        &write_client,
+                                        &input_url,
+                                        &h.host_token,
+                                        &payload,
+                                        DEFAULT_ACTION_TIMEOUT_SECS,
+                                    )
+                                    .await
+                                    {
+                                        Ok((200..=299, _)) => {
+                                            sent = true;
+                                            break;
+                                        }
+                                        Ok((status, body)) if status >= 500 && attempt < 2 => {
+                                            let _ = (status, body);
+                                            if !sleep_interruptible(
+                                                Arc::clone(&h.wake),
+                                                Arc::clone(&h.closed),
+                                                Duration::from_millis(250 * u64::from(attempt + 1)),
+                                            )
+                                            .await
+                                            {
+                                                outcome = Err(
+                                                    "Remote terminal session closed".to_owned()
+                                                );
+                                                break;
+                                            }
+                                        }
+                                        Ok((status, body)) => {
+                                            let (code, msg) =
+                                                extract_api_error_message(status, &body);
+                                            outcome = Err(format!("{code}: {msg}"));
+                                            break;
+                                        }
+                                        Err(err) if attempt < 2 => {
+                                            let _ = err;
+                                            if !sleep_interruptible(
+                                                Arc::clone(&h.wake),
+                                                Arc::clone(&h.closed),
+                                                Duration::from_millis(250 * u64::from(attempt + 1)),
+                                            )
+                                            .await
+                                            {
+                                                outcome = Err(
+                                                    "Remote terminal session closed".to_owned()
+                                                );
+                                                break;
+                                            }
+                                        }
+                                        Err(err) => {
+                                            outcome = Err(err);
+                                            break;
+                                        }
+                                    }
+                                }
+                                if !sent {
+                                    break;
+                                }
+                            }
+                            if let Some(tx) = reply {
+                                let _ = tx.send(outcome).await;
+                            }
+                        }
+                        RemoteTerminalWriteOp::Resize { cols, rows, reply } => {
+                            let payload = json!({ "columns": cols, "rows": rows });
+                            let outcome = match http_post_json_bounded(
+                                &write_client,
+                                &resize_url,
+                                &h.host_token,
+                                &payload,
+                                DEFAULT_ACTION_TIMEOUT_SECS,
+                            )
+                            .await
+                            {
+                                Ok((200..=299, _)) => Ok(()),
+                                Ok((status, body)) => {
+                                    let (code, msg) = extract_api_error_message(status, &body);
+                                    Err(format!("{code}: {msg}"))
+                                }
+                                Err(err) => Err(err),
+                            };
+                            if let Some(tx) = reply {
+                                let _ = tx.send(outcome).await;
+                            }
+                        }
+                    }
+                }
+            })
+        };
+
+        // Long-polling output streaming + automatic reconnect task.
+        let poll_wait_secs = self.poll_wait_secs;
+        let retry_delays_ms = self.retry_delays_ms.clone();
+        let max_reconnect_attempts = self.max_reconnect_attempts;
+        let poll_handle = {
+            let h = Arc::clone(&handle);
+            tauri::async_runtime::spawn(async move {
+                let poll_timeout = u64::from(poll_wait_secs) + 10;
+                let Ok(poll_client) = build_no_redirect_http_client(5, poll_timeout) else {
+                    return;
+                };
+                let mut next_offset: i64 = 0;
+                let mut reconnect_attempts: u32 = 0;
+
+                while !h.closed.load(Ordering::SeqCst) {
+                    let out_url = endpoint_url(
+                        &h.host_url,
+                        &format!(
+                            "terminals/{}/output?from={next_offset}&wait={poll_wait_secs}",
+                            percent_encoded(&h.remote_terminal_id)
+                        ),
+                    );
+                    match http_get_bounded(&poll_client, &out_url, &h.host_token, poll_timeout)
+                        .await
+                    {
+                        Ok((200, body)) => {
+                            if h.closed.load(Ordering::SeqCst) {
+                                break;
+                            }
+                            let Ok(parsed) = serde_json::from_slice::<Value>(&body) else {
+                                // Malformed response: treat as transient server glitch.
+                                reconnect_attempts += 1;
+                                if reconnect_attempts > max_reconnect_attempts {
+                                    {
+                                        let mut live =
+                                            h.live.lock().unwrap_or_else(|e| e.into_inner());
+                                        live.status = "disconnected".to_owned();
+                                        live.running = false;
+                                        live.error =
+                                            Some("Invalid JSON in terminal output".to_owned());
+                                        live.error_code = Some("bad_answer".to_owned());
+                                    }
+                                    if let Some(ref emit) = on_update {
+                                        emit(h.snapshot());
+                                    }
+                                    break;
+                                }
+                                let delay_ms = retry_delays_ms
+                                    .get((reconnect_attempts - 1) as usize)
+                                    .or_else(|| retry_delays_ms.last())
+                                    .copied()
+                                    .unwrap_or(1_000);
+                                if !sleep_interruptible(
+                                    Arc::clone(&h.wake),
+                                    Arc::clone(&h.closed),
+                                    Duration::from_millis(delay_ms),
+                                )
+                                .await
+                                {
+                                    break;
+                                }
+                                continue;
+                            };
+
+                            let was_reconnecting = reconnect_attempts > 0;
+                            reconnect_attempts = 0;
+
+                            let b64 = parsed.get("data").and_then(Value::as_str).unwrap_or("");
+                            let raw_bytes = if b64.is_empty() {
+                                Vec::new()
+                            } else {
+                                base64::decode_lenient(b64.as_bytes())
+                            };
+                            if let Some(n) = parsed.get("next").and_then(Value::as_i64) {
+                                next_offset = next_offset.max(n);
+                            }
+                            let exited = parsed
+                                .get("exited")
+                                .and_then(Value::as_bool)
+                                .unwrap_or(false);
+                            let exit_code = parsed
+                                .get("exitCode")
+                                .and_then(Value::as_i64)
+                                .map(|c| c as i32);
+
+                            let mut reply_bytes = Vec::new();
+                            if !raw_bytes.is_empty() {
+                                let mut term = h.terminal.lock().unwrap_or_else(|e| e.into_inner());
+                                term.feed(&raw_bytes);
+                                for ev in term.take_events() {
+                                    if let TermEvent::Reply(r) = ev {
+                                        reply_bytes.push(r);
+                                    }
+                                }
+                            }
+                            for reply in reply_bytes {
+                                let tx_opt = h
+                                    .writer_tx
+                                    .lock()
+                                    .unwrap_or_else(|e| e.into_inner())
+                                    .clone();
+                                if let Some(tx) = tx_opt {
+                                    let _ = tx.try_send(RemoteTerminalWriteOp::Input {
+                                        bytes: reply,
+                                        reply: None,
+                                    });
+                                }
+                            }
+
+                            if exited {
+                                {
+                                    let mut live = h.live.lock().unwrap_or_else(|e| e.into_inner());
+                                    live.status = "exited".to_owned();
+                                    live.running = false;
+                                    live.exit_code = exit_code.or(Some(0));
+                                    live.reconnect_attempt = 0;
+                                    live.error = None;
+                                    live.error_code = None;
+                                }
+                                if let Some(ref emit) = on_update {
+                                    emit(h.snapshot());
+                                }
+                                // Free the host's terminal slot now that all trailing bytes arrived.
+                                if !h.closed.swap(true, Ordering::SeqCst) {
+                                    delete_remote_terminal_best_effort(
+                                        &h.host_url,
+                                        &h.host_token,
+                                        &h.remote_terminal_id,
+                                        5,
+                                    )
+                                    .await;
+                                }
+                                break;
+                            }
+
+                            if was_reconnecting {
+                                let mut live = h.live.lock().unwrap_or_else(|e| e.into_inner());
+                                live.status = "running".to_owned();
+                                live.running = true;
+                                live.reconnect_attempt = 0;
+                                live.error = None;
+                                live.error_code = None;
+                            }
+
+                            if (!raw_bytes.is_empty() || was_reconnecting)
+                                && let Some(ref emit) = on_update
+                            {
+                                emit(h.snapshot());
+                            }
+                        }
+                        Ok((404, body)) => {
+                            if h.closed.load(Ordering::SeqCst) {
+                                break;
+                            }
+                            let (code, msg) = extract_api_error_message(404, &body);
+                            {
+                                let mut live = h.live.lock().unwrap_or_else(|e| e.into_inner());
+                                live.status = "disconnected".to_owned();
+                                live.running = false;
+                                live.reconnect_attempt = 0;
+                                live.error = Some(msg);
+                                live.error_code = Some(code);
+                            }
+                            if let Some(ref emit) = on_update {
+                                emit(h.snapshot());
+                            }
+                            break;
+                        }
+                        Ok((status, body)) if status == 401 || status == 403 => {
+                            if h.closed.load(Ordering::SeqCst) {
+                                break;
+                            }
+                            let (code, msg) = extract_api_error_message(status, &body);
+                            {
+                                let mut live = h.live.lock().unwrap_or_else(|e| e.into_inner());
+                                live.status = "failed".to_owned();
+                                live.running = false;
+                                live.reconnect_attempt = 0;
+                                live.error = Some(msg);
+                                live.error_code = Some(code);
+                            }
+                            if let Some(ref emit) = on_update {
+                                emit(h.snapshot());
+                            }
+                            break;
+                        }
+                        Ok((status, body)) if status >= 500 => {
+                            if h.closed.load(Ordering::SeqCst) {
+                                break;
+                            }
+                            let (code, msg) = extract_api_error_message(status, &body);
+                            reconnect_attempts += 1;
+                            if reconnect_attempts > max_reconnect_attempts {
+                                {
+                                    let mut live = h.live.lock().unwrap_or_else(|e| e.into_inner());
+                                    live.status = "disconnected".to_owned();
+                                    live.running = false;
+                                    live.reconnect_attempt = reconnect_attempts;
+                                    live.error = Some(msg);
+                                    live.error_code = Some(code);
+                                }
+                                if let Some(ref emit) = on_update {
+                                    emit(h.snapshot());
+                                }
+                                break;
+                            }
+                            {
+                                let mut live = h.live.lock().unwrap_or_else(|e| e.into_inner());
+                                live.status = "reconnecting".to_owned();
+                                live.running = true;
+                                live.reconnect_attempt = reconnect_attempts;
+                                live.error = Some(msg);
+                                live.error_code = Some(code);
+                            }
+                            if let Some(ref emit) = on_update {
+                                emit(h.snapshot());
+                            }
+                            let delay_ms = retry_delays_ms
+                                .get((reconnect_attempts - 1) as usize)
+                                .or_else(|| retry_delays_ms.last())
+                                .copied()
+                                .unwrap_or(1_000);
+                            if !sleep_interruptible(
+                                Arc::clone(&h.wake),
+                                Arc::clone(&h.closed),
+                                Duration::from_millis(delay_ms),
+                            )
+                            .await
+                            {
+                                break;
+                            }
+                        }
+                        Ok((status, body)) => {
+                            if h.closed.load(Ordering::SeqCst) {
+                                break;
+                            }
+                            let (code, msg) = extract_api_error_message(status, &body);
+                            {
+                                let mut live = h.live.lock().unwrap_or_else(|e| e.into_inner());
+                                live.status = "failed".to_owned();
+                                live.running = false;
+                                live.error = Some(msg);
+                                live.error_code = Some(code);
+                            }
+                            if let Some(ref emit) = on_update {
+                                emit(h.snapshot());
+                            }
+                            break;
+                        }
+                        Err(err) => {
+                            if h.closed.load(Ordering::SeqCst) {
+                                break;
+                            }
+                            reconnect_attempts += 1;
+                            if reconnect_attempts > max_reconnect_attempts {
+                                {
+                                    let mut live = h.live.lock().unwrap_or_else(|e| e.into_inner());
+                                    live.status = "disconnected".to_owned();
+                                    live.running = false;
+                                    live.reconnect_attempt = reconnect_attempts;
+                                    live.error = Some(err);
+                                    live.error_code = Some("unreachable".to_owned());
+                                }
+                                if let Some(ref emit) = on_update {
+                                    emit(h.snapshot());
+                                }
+                                break;
+                            }
+                            {
+                                let mut live = h.live.lock().unwrap_or_else(|e| e.into_inner());
+                                live.status = "reconnecting".to_owned();
+                                live.running = true;
+                                live.reconnect_attempt = reconnect_attempts;
+                                live.error = Some(err);
+                                live.error_code = Some("network".to_owned());
+                            }
+                            if let Some(ref emit) = on_update {
+                                emit(h.snapshot());
+                            }
+                            let delay_ms = retry_delays_ms
+                                .get((reconnect_attempts - 1) as usize)
+                                .or_else(|| retry_delays_ms.last())
+                                .copied()
+                                .unwrap_or(1_000);
+                            if !sleep_interruptible(
+                                Arc::clone(&h.wake),
+                                Arc::clone(&h.closed),
+                                Duration::from_millis(delay_ms),
+                            )
+                            .await
+                            {
+                                break;
+                            }
+                        }
+                    }
+                }
+            })
+        };
+
+        *handle.writer_task.lock().unwrap_or_else(|e| e.into_inner()) = Some(writer_handle);
+        *handle.poll_task.lock().unwrap_or_else(|e| e.into_inner()) = Some(poll_handle);
+
+        let snap = handle.snapshot();
+        {
+            let mut guard = self.sessions.lock().unwrap_or_else(|e| e.into_inner());
+            guard.insert(session_id, handle);
+        }
+        Ok(snap)
+    }
+
+    pub(crate) async fn send_input(
+        &self,
+        session_id: &str,
+        data: Option<&str>,
+        key_name: Option<&str>,
+        modifiers: Option<&PtyKeyModifiersDto>,
+        is_paste: bool,
+    ) -> Result<(), String> {
+        let handle = self.get_session(session_id)?;
+        if handle.closed.load(Ordering::SeqCst) {
+            return Err("Remote terminal session is closed".to_owned());
+        }
+        let bytes = if let Some(kname) = key_name.filter(|s| !s.is_empty()) {
+            let term = handle.terminal.lock().unwrap_or_else(|e| e.into_inner());
+            let modes = *term.modes();
+            encode_dom_key_input(kname, data, modifiers, &modes)
+        } else if let Some(raw) = data {
+            if is_paste {
+                let term = handle.terminal.lock().unwrap_or_else(|e| e.into_inner());
+                encode_paste(raw, term.modes().bracketed_paste)
+            } else {
+                raw.as_bytes().to_vec()
+            }
+        } else {
+            Vec::new()
+        };
+        if bytes.is_empty() {
+            return Ok(());
+        }
+        let tx = handle
+            .writer_tx
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+            .ok_or_else(|| "Remote terminal session is closed".to_owned())?;
+        let (reply_tx, mut reply_rx) = tauri::async_runtime::channel::<Result<(), String>>(1);
+        tx.send(RemoteTerminalWriteOp::Input {
+            bytes,
+            reply: Some(reply_tx),
+        })
+        .await
+        .map_err(|_| "Remote terminal writer is closed".to_owned())?;
+        reply_rx
+            .recv()
+            .await
+            .unwrap_or(Err("Remote terminal session closed".to_owned()))
+    }
+
+    pub(crate) async fn resize_session(
+        &self,
+        session_id: &str,
+        cols: u16,
+        rows: u16,
+    ) -> Result<RemoteTerminalSnapshotDto, String> {
+        let handle = self.get_session(session_id)?;
+        let cols = cols.clamp(REMOTE_TERMINAL_MIN_COLS, REMOTE_TERMINAL_MAX_COLS);
+        let rows = rows.clamp(REMOTE_TERMINAL_MIN_ROWS, REMOTE_TERMINAL_MAX_ROWS);
+        {
+            let mut term = handle.terminal.lock().unwrap_or_else(|e| e.into_inner());
+            term.resize(i32::from(cols), i32::from(rows));
+        }
+        let writer_tx = {
+            handle
+                .writer_tx
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .clone()
+        };
+        if !handle.closed.load(Ordering::SeqCst)
+            && let Some(tx) = writer_tx
+        {
+            let (reply_tx, mut reply_rx) = tauri::async_runtime::channel::<Result<(), String>>(1);
+            if tx
+                .send(RemoteTerminalWriteOp::Resize {
+                    cols,
+                    rows,
+                    reply: Some(reply_tx),
+                })
+                .await
+                .is_ok()
+            {
+                let _ = reply_rx.recv().await;
+            }
+        }
+        Ok(handle.snapshot())
+    }
+
+    pub(crate) fn snapshot(&self, session_id: &str) -> Result<RemoteTerminalSnapshotDto, String> {
+        let handle = self.get_session(session_id)?;
+        Ok(handle.snapshot())
+    }
+
+    pub(crate) async fn close_session(&self, session_id: &str) -> bool {
+        let removed = {
+            let mut guard = self.sessions.lock().unwrap_or_else(|e| e.into_inner());
+            guard.remove(session_id)
+        };
+        let Some(handle) = removed else {
+            return false;
+        };
+        let needs_remote_delete = handle.stop_local_tasks();
+        if needs_remote_delete {
+            delete_remote_terminal_best_effort(
+                &handle.host_url,
+                &handle.host_token,
+                &handle.remote_terminal_id,
+                5,
+            )
+            .await;
+        }
+        true
+    }
+
+    /// Stops every open remote PTY session and best-effort sends `DELETE` to each host so no
+    /// remote shell is orphaned when the app exits.
+    pub fn close_all(&self) {
+        let handles: Vec<Arc<RemoteTerminalHandle>> = {
+            let mut guard = self.sessions.lock().unwrap_or_else(|e| e.into_inner());
+            guard.drain().map(|(_, h)| h).collect()
+        };
+        let mut to_delete: Vec<(String, String, String)> = Vec::new();
+        for handle in handles {
+            if handle.stop_local_tasks() {
+                to_delete.push((
+                    handle.host_url.clone(),
+                    handle.host_token.clone(),
+                    handle.remote_terminal_id.clone(),
+                ));
+            }
+        }
+        if to_delete.is_empty() {
+            return;
+        }
+        let join = std::thread::spawn(move || {
+            tauri::async_runtime::block_on(async move {
+                let mut tasks = Vec::with_capacity(to_delete.len());
+                for (url, token, tid) in to_delete {
+                    tasks.push(tauri::async_runtime::spawn(async move {
+                        delete_remote_terminal_best_effort(&url, &token, &tid, 2).await;
+                    }));
+                }
+                for task in tasks {
+                    let _ = task.await;
+                }
+            });
+        });
+        let _ = join.join();
+    }
+
+    fn get_session(&self, session_id: &str) -> Result<Arc<RemoteTerminalHandle>, String> {
+        let guard = self.sessions.lock().unwrap_or_else(|e| e.into_inner());
+        guard
+            .get(session_id)
+            .cloned()
+            .ok_or_else(|| format!("ENOENT: remote terminal session not found: {session_id}"))
+    }
+}
+
+impl Drop for RemoteTerminalRuntime {
+    fn drop(&mut self) {
+        self.close_all();
+    }
+}
+
+/// Opens a live remote PTY terminal session on a paired host (`POST /acp/v1/projects/<id>/terminals`)
+/// and streams decoded `brulion-term` screen snapshots over `brulion://remote-terminal-output`.
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
+pub async fn acp_remote_terminal_open<R: Runtime>(
+    app: AppHandle<R>,
+    device_id: String,
+    project: String,
+    worktree: Option<String>,
+    thread: Option<String>,
+    cols: Option<u16>,
+    rows: Option<u16>,
+    title: Option<String>,
+) -> Result<RemoteTerminalSnapshotDto, String> {
+    let dev = find_remote_terminal_host(&app, &device_id)?;
+    let runtime = app.state::<RemoteTerminalRuntime>();
+    let emit_app = app.clone();
+    let on_update: Arc<dyn Fn(RemoteTerminalSnapshotDto) + Send + Sync> = Arc::new(move |snap| {
+        let _ = emit_app.emit(EVENT_REMOTE_TERMINAL_OUTPUT, snap);
+    });
+    runtime
+        .open_session(
+            dev,
+            &project,
+            worktree.as_deref(),
+            thread.as_deref(),
+            cols,
+            rows,
+            title.as_deref(),
+            Some(on_update),
+        )
+        .await
+}
+
+/// Sends keyboard input, paste, or raw UTF-8 text to a live remote PTY session in FIFO order.
+#[tauri::command]
+pub async fn acp_remote_terminal_input<R: Runtime>(
+    app: AppHandle<R>,
+    session_id: String,
+    data: Option<String>,
+    key_name: Option<String>,
+    modifiers: Option<PtyKeyModifiersDto>,
+    is_paste: Option<bool>,
+) -> Result<CodeOkDto, String> {
+    let runtime = app.state::<RemoteTerminalRuntime>();
+    runtime
+        .send_input(
+            &session_id,
+            data.as_deref(),
+            key_name.as_deref(),
+            modifiers.as_ref(),
+            is_paste.unwrap_or(false),
+        )
+        .await?;
+    Ok(CodeOkDto { ok: true })
+}
+
+/// Resizes a live remote PTY session locally and on the paired host.
+#[tauri::command]
+pub async fn acp_remote_terminal_resize<R: Runtime>(
+    app: AppHandle<R>,
+    session_id: String,
+    cols: u16,
+    rows: u16,
+) -> Result<RemoteTerminalSnapshotDto, String> {
+    let runtime = app.state::<RemoteTerminalRuntime>();
+    runtime.resize_session(&session_id, cols, rows).await
+}
+
+/// Returns the current screen snapshot and status of a live remote PTY session.
+#[tauri::command]
+pub fn acp_remote_terminal_snapshot<R: Runtime>(
+    app: AppHandle<R>,
+    session_id: String,
+) -> Result<RemoteTerminalSnapshotDto, String> {
+    let runtime = app.state::<RemoteTerminalRuntime>();
+    runtime.snapshot(&session_id)
+}
+
+/// Stops streaming and closes a remote PTY session on the paired host (`DELETE /acp/v1/terminals/<t>`).
+#[tauri::command]
+pub async fn acp_remote_terminal_close<R: Runtime>(
+    app: AppHandle<R>,
+    session_id: String,
+) -> Result<CodeOkDto, String> {
+    let runtime = app.state::<RemoteTerminalRuntime>();
+    let _ = runtime.close_session(&session_id).await;
+    Ok(CodeOkDto { ok: true })
 }
 
 // ---------------------------------------------------------------------------
@@ -5567,11 +6702,15 @@ mod tests {
                         };
                         log.lock().unwrap().push(request.clone());
                         let (status, body) = handler(&request);
-                        let body = body.to_string();
-                        let response = format!(
-                            "HTTP/1.1 {status} X\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
-                            body.len()
-                        );
+                        let response = if status == 204 {
+                            "HTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n".to_owned()
+                        } else {
+                            let body = body.to_string();
+                            format!(
+                                "HTTP/1.1 {status} X\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                                body.len()
+                            )
+                        };
                         let _ = stream.write_all(response.as_bytes());
                     });
                 }
@@ -6277,5 +7416,439 @@ mod tests {
             split_remote_device_id("self~dev_phone").unwrap(),
             ("self", Some("dev_phone"))
         );
+    }
+
+    #[test]
+    fn remote_terminal_open_stream_input_resize_and_close_round_trip() {
+        // Output chunks intentionally split a multi-byte Polish UTF-8 character (`ż` = C5 BC)
+        // across two separate HTTP responses, include ANSI color, and send a DSR `6n` query.
+        let full_output: Vec<u8> =
+            b"\x1b[32mza\xc5\xbc\xc3\xb3\xc5\x82\xc4\x87\x1b[0m\x1b[6n\r\n".to_vec();
+        let split_at = 8; // splits right inside `ż` (`\xc5` | `\xbc`)
+        let part1 = full_output[..split_at].to_vec();
+        let part2 = full_output[split_at..].to_vec();
+
+        let step = Arc::new(AtomicU64::new(0));
+        let received_inputs: Arc<Mutex<Vec<Vec<u8>>>> = Arc::default();
+        let received_resizes: Arc<Mutex<Vec<(u64, u64)>>> = Arc::default();
+        let deleted = Arc::new(AtomicBool::new(false));
+
+        let step_h = Arc::clone(&step);
+        let inputs_h = Arc::clone(&received_inputs);
+        let resizes_h = Arc::clone(&received_resizes);
+        let deleted_h = Arc::clone(&deleted);
+
+        let host = FakeHost::start(move |req| {
+            let path = req.target.split('?').next().unwrap_or_default();
+            match (req.method.as_str(), path) {
+                ("POST", "projects/brulion/terminals") => {
+                    assert_eq!(req.auth, "Bearer bat_phone_token");
+                    assert_eq!(req.body["columns"], 90);
+                    assert_eq!(req.body["rows"], 25);
+                    assert_eq!(req.body["worktree"], "/home/jan/brulion");
+                    (201, json!({ "terminal": "t_7" }))
+                }
+                ("GET", "terminals/t_7/output") => {
+                    let s = step_h.fetch_add(1, Ordering::SeqCst);
+                    if s == 0 {
+                        (
+                            200,
+                            json!({
+                                "from": 0,
+                                "data": base64::encode(&part1),
+                                "next": part1.len(),
+                                "exited": false,
+                            }),
+                        )
+                    } else if s == 1 {
+                        (
+                            200,
+                            json!({
+                                "from": part1.len(),
+                                "data": base64::encode(&part2),
+                                "next": part1.len() + part2.len(),
+                                "exited": false,
+                            }),
+                        )
+                    } else {
+                        std::thread::sleep(Duration::from_millis(25));
+                        (
+                            200,
+                            json!({
+                                "from": part1.len() + part2.len(),
+                                "data": "",
+                                "next": part1.len() + part2.len(),
+                                "exited": false,
+                            }),
+                        )
+                    }
+                }
+                ("POST", "terminals/t_7/input") => {
+                    let b64 = req.body["data"].as_str().unwrap_or("");
+                    let raw = base64::decode_lenient(b64.as_bytes());
+                    inputs_h.lock().unwrap().push(raw);
+                    (204, Value::Null)
+                }
+                ("POST", "terminals/t_7/resize") => {
+                    let c = req.body["columns"].as_u64().unwrap_or(0);
+                    let r = req.body["rows"].as_u64().unwrap_or(0);
+                    resizes_h.lock().unwrap().push((c, r));
+                    (204, Value::Null)
+                }
+                ("DELETE", "terminals/t_7") => {
+                    deleted_h.store(true, Ordering::SeqCst);
+                    (204, Value::Null)
+                }
+                _ => (404, api_error_body("not_found", "Not found")),
+            }
+        });
+
+        let runtime = RemoteTerminalRuntime::with_timings(1, vec![20, 40], 3);
+        let dev = host.device("dev_nixos", "nixos");
+        let updates: Arc<Mutex<Vec<RemoteTerminalSnapshotDto>>> = Arc::default();
+        let updates_cb = Arc::clone(&updates);
+
+        let opened = tauri::async_runtime::block_on(runtime.open_session(
+            dev,
+            "brulion",
+            Some("/home/jan/brulion"),
+            None,
+            Some(90),
+            Some(25),
+            None,
+            Some(Arc::new(move |snap| {
+                updates_cb.lock().unwrap().push(snap);
+            })),
+        ))
+        .expect("open remote terminal");
+        assert_eq!(opened.remote_terminal_id, "t_7");
+        assert_eq!(opened.state, "running");
+        assert_eq!(opened.cols, 90);
+        assert_eq!(opened.rows, 25);
+
+        // Wait until split UTF-8 Polish word `zażółć` is cleanly decoded with ANSI green fg.
+        let decoded_snap = wait_for("decoded zażółć snapshot", || {
+            let guard = updates.lock().unwrap();
+            guard
+                .iter()
+                .rev()
+                .find(|s| s.screen_rows.iter().any(|r| r.text.contains("zażółć")))
+                .cloned()
+        });
+        assert!(
+            decoded_snap
+                .screen_rows
+                .iter()
+                .flat_map(|r| r.spans.iter())
+                .any(|sp| sp.text.contains("zażółć") && sp.fg.as_deref() == Some("ansi-2")),
+            "expected green ANSI span for zażółć: {:?}",
+            decoded_snap.screen_rows
+        );
+
+        // Wait for automatic DSR `6n` reply write-back (`\x1b[1;7R`).
+        wait_for("DSR cursor position reply sent to host", || {
+            let guard = received_inputs.lock().unwrap();
+            guard
+                .iter()
+                .any(|b| b.starts_with(b"\x1b[") && b.ends_with(b"R"))
+                .then_some(())
+        });
+
+        // Send Polish AltGr character, Ctrl+C, and paste in strict FIFO order.
+        let altgr = PtyKeyModifiersDto {
+            shift: false,
+            ctrl: true,
+            alt: true,
+            meta: false,
+        };
+        let ctrl_only = PtyKeyModifiersDto {
+            shift: false,
+            ctrl: true,
+            alt: false,
+            meta: false,
+        };
+        tauri::async_runtime::block_on(async {
+            runtime
+                .send_input(&opened.session_id, None, Some("ż"), Some(&altgr), false)
+                .await
+                .expect("send AltGr ż");
+            runtime
+                .send_input(&opened.session_id, Some("gęślą"), None, None, true)
+                .await
+                .expect("send paste");
+            runtime
+                .send_input(&opened.session_id, None, Some("c"), Some(&ctrl_only), false)
+                .await
+                .expect("send Ctrl+C");
+        });
+        let user_inputs: Vec<Vec<u8>> = received_inputs
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|b| !(b.starts_with(b"\x1b[") && b.ends_with(b"R")))
+            .cloned()
+            .collect();
+        assert_eq!(
+            user_inputs,
+            vec![
+                "ż".as_bytes().to_vec(),
+                "gęślą".as_bytes().to_vec(),
+                vec![0x03],
+            ]
+        );
+
+        // Resize updates both local terminal grid and remote host.
+        let resized =
+            tauri::async_runtime::block_on(runtime.resize_session(&opened.session_id, 120, 40))
+                .expect("resize remote terminal");
+        assert_eq!(resized.cols, 120);
+        assert_eq!(resized.rows, 40);
+        assert_eq!(*received_resizes.lock().unwrap(), vec![(120, 40)]);
+
+        // Close sends DELETE and is idempotent.
+        assert!(tauri::async_runtime::block_on(
+            runtime.close_session(&opened.session_id)
+        ));
+        assert!(deleted.load(Ordering::SeqCst));
+        assert!(!tauri::async_runtime::block_on(
+            runtime.close_session(&opened.session_id)
+        ));
+        assert!(runtime.snapshot(&opened.session_id).is_err());
+    }
+
+    #[test]
+    fn remote_terminal_reconnects_after_transient_drop_and_reports_host_restart() {
+        let poll_count = Arc::new(AtomicU64::new(0));
+        let seen_froms: Arc<Mutex<Vec<String>>> = Arc::default();
+        let poll_c = Arc::clone(&poll_count);
+        let froms_h = Arc::clone(&seen_froms);
+
+        let host = FakeHost::start(move |req| {
+            let path = req.target.split('?').next().unwrap_or_default();
+            match (req.method.as_str(), path) {
+                ("POST", "projects/brulion/terminals") => (201, json!({ "terminal": "t_reconn" })),
+                ("GET", "terminals/t_reconn/output") => {
+                    if let Some(q) = req.target.split('?').nth(1) {
+                        froms_h.lock().unwrap().push(q.to_owned());
+                    }
+                    match poll_c.fetch_add(1, Ordering::SeqCst) {
+                        0 => (
+                            200,
+                            json!({
+                                "from": 0,
+                                "data": base64::encode(b"before-drop\r\n"),
+                                "next": 13,
+                                "exited": false,
+                            }),
+                        ),
+                        // Transient 503 outage -> runtime transitions to `reconnecting` and retries.
+                        1 => (
+                            503,
+                            api_error_body("unavailable", "Temporarily unavailable"),
+                        ),
+                        // Recovered -> resumes cleanly from `from=13`.
+                        2 => (
+                            200,
+                            json!({
+                                "from": 13,
+                                "data": base64::encode(b"after-recover\r\n"),
+                                "next": 28,
+                                "exited": false,
+                            }),
+                        ),
+                        // Host restarted -> 404 no_terminal -> runtime transitions to `disconnected`.
+                        _ => (
+                            404,
+                            api_error_body(
+                                "no_terminal",
+                                "No such terminal: its program ended here",
+                            ),
+                        ),
+                    }
+                }
+                ("DELETE", "terminals/t_reconn") => (204, Value::Null),
+                _ => (404, api_error_body("not_found", "Not found")),
+            }
+        });
+
+        let runtime = RemoteTerminalRuntime::with_timings(1, vec![15, 25], 4);
+        let updates: Arc<Mutex<Vec<RemoteTerminalSnapshotDto>>> = Arc::default();
+        let updates_cb = Arc::clone(&updates);
+
+        let opened = tauri::async_runtime::block_on(runtime.open_session(
+            host.device("dev_nixos", "nixos"),
+            "brulion",
+            None,
+            None,
+            Some(80),
+            Some(24),
+            None,
+            Some(Arc::new(move |snap| {
+                updates_cb.lock().unwrap().push(snap);
+            })),
+        ))
+        .expect("open remote terminal");
+
+        // Wait for final `disconnected` transition after recovery + host restart.
+        let final_snap = wait_for("disconnected after host restart", || {
+            let guard = updates.lock().unwrap();
+            guard
+                .iter()
+                .rev()
+                .find(|s| s.state == "disconnected")
+                .cloned()
+        });
+        assert_eq!(final_snap.error_code.as_deref(), Some("no_terminal"));
+        assert!(!final_snap.running);
+        let screen_text: String = final_snap
+            .screen_rows
+            .iter()
+            .map(|r| r.text.as_str())
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(screen_text.contains("before-drop"), "{screen_text}");
+        assert!(screen_text.contains("after-recover"), "{screen_text}");
+
+        // Verify transient `reconnecting` state was observed and resumed at `from=13`.
+        let states: Vec<String> = updates
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|s| s.state.clone())
+            .collect();
+        assert!(states.iter().any(|s| s == "reconnecting"), "{states:?}");
+        let froms = seen_froms.lock().unwrap().clone();
+        assert!(
+            froms.iter().any(|q| q.starts_with("from=13&")),
+            "expected resume from byte offset 13: {froms:?}"
+        );
+        let _ = tauri::async_runtime::block_on(runtime.close_session(&opened.session_id));
+    }
+
+    #[test]
+    fn remote_terminal_handles_exit_scope_errors_validation_and_close_all() {
+        let deleted_ids: Arc<Mutex<Vec<String>>> = Arc::default();
+        let del_h = Arc::clone(&deleted_ids);
+
+        let host = FakeHost::start(move |req| {
+            let path = req.target.split('?').next().unwrap_or_default();
+            match (req.method.as_str(), path) {
+                ("POST", "projects/denied/terminals") => (403, api_error_body("scope", "start")),
+                ("POST", "projects/oldhost/terminals") => (
+                    404,
+                    api_error_body("no_terminals", "This computer runs no terminals"),
+                ),
+                ("POST", "projects/exiting/terminals") => (201, json!({ "terminal": "t_exit" })),
+                ("GET", "terminals/t_exit/output") => (
+                    200,
+                    json!({
+                        "from": 0,
+                        "data": base64::encode(b"done\r\n"),
+                        "next": 6,
+                        "exited": true,
+                        "exitCode": 7,
+                    }),
+                ),
+                ("POST", "projects/live/terminals") => (201, json!({ "terminal": "t_live" })),
+                ("GET", "terminals/t_live/output") => {
+                    std::thread::sleep(Duration::from_millis(30));
+                    (
+                        200,
+                        json!({ "from": 0, "data": "", "next": 0, "exited": false }),
+                    )
+                }
+                ("DELETE", p) if p.starts_with("terminals/") => {
+                    let id = p.trim_start_matches("terminals/").to_owned();
+                    del_h.lock().unwrap().push(id);
+                    (204, Value::Null)
+                }
+                _ => (404, api_error_body("not_found", "Not found")),
+            }
+        });
+
+        // Project path validation rejects traversal and separators.
+        assert!(validate_remote_project_id("").is_err());
+        assert!(validate_remote_project_id("../etc").is_err());
+        assert!(validate_remote_project_id("a/b").is_err());
+        assert_eq!(validate_remote_project_id("brulion").unwrap(), "brulion");
+
+        let runtime = RemoteTerminalRuntime::with_timings(1, vec![15], 2);
+        let dev = host.device("dev_nixos", "nixos");
+
+        // Scope denial & unsupported host errors are surfaced with their code.
+        let scope_err = tauri::async_runtime::block_on(runtime.open_session(
+            dev.clone(),
+            "denied",
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+        ))
+        .unwrap_err();
+        assert!(scope_err.contains("scope"), "{scope_err}");
+
+        let old_err = tauri::async_runtime::block_on(runtime.open_session(
+            dev.clone(),
+            "oldhost",
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+        ))
+        .unwrap_err();
+        assert!(old_err.contains("no_terminals"), "{old_err}");
+
+        // Exiting terminal delivers exitCode and frees the host slot via DELETE.
+        let exit_updates: Arc<Mutex<Vec<RemoteTerminalSnapshotDto>>> = Arc::default();
+        let exit_cb = Arc::clone(&exit_updates);
+        let exiting = tauri::async_runtime::block_on(runtime.open_session(
+            dev.clone(),
+            "exiting",
+            None,
+            None,
+            None,
+            None,
+            None,
+            Some(Arc::new(move |snap| {
+                exit_updates.lock().unwrap().push(snap);
+            })),
+        ))
+        .expect("open exiting terminal");
+        let exited = wait_for("exited snapshot", || {
+            exit_cb
+                .lock()
+                .unwrap()
+                .iter()
+                .rev()
+                .find(|s| s.state == "exited")
+                .cloned()
+        });
+        assert_eq!(exited.exit_code, Some(7));
+        assert!(!exited.running);
+        wait_for("host DELETE sent after exit", || {
+            deleted_ids
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|id| id == "t_exit")
+                .then_some(())
+        });
+
+        // `close_all()` flushes DELETE for every open remote terminal (app shutdown cleanup).
+        let _live = tauri::async_runtime::block_on(
+            runtime.open_session(dev, "live", None, None, None, None, None, None),
+        )
+        .expect("open live terminal");
+        runtime.close_all();
+        assert!(
+            deleted_ids.lock().unwrap().iter().any(|id| id == "t_live"),
+            "expected close_all() to DELETE t_live: {:?}",
+            *deleted_ids.lock().unwrap()
+        );
+        let _ = tauri::async_runtime::block_on(runtime.close_session(&exiting.session_id));
     }
 }

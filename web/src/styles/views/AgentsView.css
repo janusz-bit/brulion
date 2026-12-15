@@ -827,7 +827,8 @@
 .cide-picker__name { color: var(--brulion-fg); font: 400 var(--brulion-text-body) / 1 var(--brulion-font-ui); white-space: nowrap; }
 .cide-picker__name b { font-weight: 700; color: var(--brulion-fg); text-decoration: underline; text-decoration-color: var(--brulion-border-control); text-underline-offset: 3px; }
 .cide-picker__dir { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--brulion-fg-muted); font: 400 var(--brulion-text-margin) / 1 var(--brulion-font-mono); }
-.cide-term {
+.cide-term,
+.remote-terminal-dock {
   --m10a-ansi-0: var(--brulion-fg-faint);
   --m10a-ansi-1: var(--brulion-danger-text);
   --m10a-ansi-2: var(--brulion-success-text);
@@ -844,6 +845,8 @@
   --m10a-ansi-13: var(--brulion-syntax-keyword);
   --m10a-ansi-14: var(--brulion-syntax-type);
   --m10a-ansi-15: var(--brulion-fg);
+}
+.cide-term {
   --m10a-term-font: 13px;
   display: flex;
   flex-direction: column;
