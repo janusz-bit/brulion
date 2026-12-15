@@ -139,6 +139,11 @@ export class Profile {
     if (usesPort) {
       env.BRULION_E2E_CONTROL = this.portFile;
     }
+    // Keep desktop E2E secrets inside the temporary profile (owner-only 0600) instead of
+    // touching or hanging on the host OS keychain (e.g. macOS `security` on headless CI).
+    if (!env.BRULION_KEYCHAIN_BACKEND) {
+      env.BRULION_KEYCHAIN_BACKEND = 'file';
+    }
     return Object.assign(env, this.extraEnv);
   }
 
