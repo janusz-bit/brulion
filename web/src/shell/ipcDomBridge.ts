@@ -454,6 +454,12 @@ export interface UiItem {
   obscured?: boolean;
   checked?: boolean;
   secret?: boolean;
+  /**
+   * The selection of a `<textarea>` or a text `<input>` (a caret: `start === end`), in UTF-16 code
+   * units of its value as the DOM counts them. None for other items, for input types without a text
+   * selection (checkbox, number, …) and for a secret field (its caret would tell the length).
+   */
+  selection?: { start: number; end: number };
 }
 
 function checkedOf(el: Element): boolean | undefined {
@@ -474,6 +480,20 @@ function isEnabled(el: Element): boolean {
     return false;
   }
   return el.closest('[aria-disabled="true"], fieldset[disabled]') === null;
+}
+
+function selectionOf(el: Element): { start: number; end: number } | undefined {
+  if (!(el instanceof HTMLTextAreaElement || el instanceof HTMLInputElement)) {
+    return undefined;
+  }
+  try {
+    // Null for input types without a text selection; older engines throw there instead.
+    const start = el.selectionStart;
+    const end = el.selectionEnd;
+    return start === null || end === null ? undefined : { start, end };
+  } catch {
+    return undefined;
+  }
 }
 
 function describe(el: Element): UiItem {
@@ -505,6 +525,11 @@ function describe(el: Element): UiItem {
   }
   if (isSecret(el)) {
     item.secret = true;
+  } else {
+    const selection = selectionOf(el);
+    if (selection) {
+      item.selection = selection;
+    }
   }
   return item;
 }
