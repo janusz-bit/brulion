@@ -350,6 +350,7 @@ pub fn run() {
                 remote_threads::acp_remote_thread_resume,
                 remote_threads::acp_remote_project_branches,
                 remote_threads::acp_remote_project_changes,
+                remote_threads::acp_device_publish_status,
                 media_semantic::pdf_inspect,
                 media_semantic::pdf_add_annotation,
                 media_semantic::media_inspect,
@@ -674,6 +675,8 @@ fn finish_setup<R: tauri::Runtime>(
         log::warn!("cannot allow gym photo cache assets: {e}");
     }
     app.manage(gym_photo_cache_runtime);
+    // A phone publishes its own conversations to the computers it is paired with.
+    remote_threads::start_device_publisher(app);
     timeline.mark("services");
     startup_guard.mark_ready();
     timeline.mark("queued-commands");

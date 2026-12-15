@@ -2719,6 +2719,18 @@ impl AcpAgentsRuntime {
     pub(crate) fn paired_devices_raw(&self) -> Vec<PersistedAcpDevice> {
         self.load_persisted_state().acp_devices
     }
+
+    /// The app's own `acp serve` while it runs: its loopback address and the token that server
+    /// knows the app by (`BRULION_ACP_OWN_TOKEN`). The app asks it, as any other host, for the
+    /// devices that publish through it (`GET devices`, `chats…?device=`).
+    pub(crate) fn own_share_host(&self) -> Option<(String, String)> {
+        let host = self.share_host.lock().unwrap_or_else(|e| e.into_inner());
+        if !host.running {
+            return None;
+        }
+        let token = host.own_token.clone().filter(|t| !t.is_empty())?;
+        Some((format!("http://127.0.0.1:{}", host.port), token))
+    }
 }
 
 #[cfg_attr(
