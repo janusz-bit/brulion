@@ -1,0 +1,7 @@
+Neu in 0.50.0:
+• Zweiwege-Agenten, Remote-PTY-Terminal & Bildanhänge
+• Canvas-Portale, Bases-Karte, Touch-Auswahl & Blockkommentare
+• Volltextsuche in Anhängen, Offline-Trainingskatalog & Bildverdeckung
+• Worker-Start, WASM-Quarantäne-Snapshots & Code-Korrekturen
+
+Vollständige Versionshinweise: https://github.com/janusz-bit/brulion/releases/tag/v0.50.0
