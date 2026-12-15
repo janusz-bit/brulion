@@ -13,12 +13,14 @@ use crate::i18n::{
     STATE_KEYS, WRITTEN_EN, date_of, days_text, fmt_s, fmt_ss, fold, interval_text, minutes_of,
     now_minutes, stamp_of, ui,
 };
-use crate::parser::{Card, Line, NoteRow};
+use crate::occlusion::{Mask, with_masks};
+use crate::parser::{Card, Line, NoteRow, split_content_lines, to_iso};
 use crate::settings::{Settings, at_of, grade_of, number_param, settings_of};
 use crate::storage::{
     Store, counts_of, grade_card, in_deck, note_counts, note_queue, note_review, queue_of,
-    resolve_card_ref, resolve_state_ref, stats_of, write_note_state,
+    resolve_card_ref, resolve_state_ref, stats_of, tracked_item_of, write_note_state,
 };
+use crate::tracked::{Review as TrackedReview, utc_ms_of_iso};
 
 fn round4(x: f64) -> f64 {
     (x * 10000.0 + 0.5).floor() / 10000.0
@@ -61,7 +63,81 @@ fn card_json(st: &Settings, c: &Card, state_ref: &str, now: i64) -> Map<String, 
     o.insert("context".into(), json!(&*c.context));
     o.insert("ref".into(), json!(state_ref));
     o.insert("memory".into(), memory_json(st, &c.memory, now));
+    if let Some(occ) = c.occlusion.as_deref() {
+        o.insert(
+            "occlusion".into(),
+            json!({
+                "image": occ.image,
+                "imageLine": occ.image_line,
+                "group": occ.group,
+                "caption": occ.caption,
+                "masks": occ.masks.iter().map(mask_json).collect::<Vec<_>>(),
+            }),
+        );
+    }
     o
+}
+
+fn mask_json(m: &Mask) -> Value {
+    json!({
+        "group": m.group,
+        "x": m.x,
+        "y": m.y,
+        "width": m.width,
+        "height": m.height,
+        "label": m.label,
+        "hint": m.hint,
+    })
+}
+
+fn mask_of_json(v: &Value) -> Option<Mask> {
+    let n = |k: &str| {
+        v.get(k)
+            .and_then(value_to_f64)
+            .map(|x| x.max(0.0).round() as u32)
+    };
+    let t = |k: &str| v.get(k).and_then(Value::as_str).unwrap_or("").to_string();
+    Some(Mask {
+        group: n("group")?,
+        x: n("x")?,
+        y: n("y")?,
+        width: n("width")?,
+        height: n("height")?,
+        label: t("label"),
+        hint: t("hint"),
+    })
+}
+
+/// `card occlusion`: replaces the masks of the picture on line `line` (1-based) of `page` with
+/// `masks` (objects of `group`, `x`, `y`, `width`, `height` in hundredths of a per cent, `label`,
+/// `hint`), the rest of the note byte for byte (`docs/SYNTAX.md` §15 "Picture occlusion cards").
+pub fn cmd_occlusion(args: &Map<String, Value>) -> Result<Value, String> {
+    let page = str_or_display(args.get("page"));
+    let image = str_or_display(args.get("image"));
+    let line = args
+        .get("line")
+        .and_then(value_to_f64)
+        .map_or(0, |x| x.max(0.0).floor() as usize);
+    let masks: Option<Vec<Mask>> = args
+        .get("masks")
+        .and_then(Value::as_array)
+        .map(|a| a.iter().map(mask_of_json).collect())
+        .unwrap_or(Some(Vec::new()));
+    let (Some(masks), true) = (masks, line > 0) else {
+        return Ok(json!({"error": "bad_argument", "message": "masks, line"}));
+    };
+    let Some(text) = brulion::read(&page)? else {
+        return Ok(json!({"error": "page_not_found", "message": page}));
+    };
+    let next = match with_masks(&text, line - 1, &image, &masks) {
+        Ok(t) => t,
+        Err(e) => return Ok(json!({"error": "stale", "message": e})),
+    };
+    let changed = next != text;
+    if changed {
+        brulion::write(&page, &next)?;
+    }
+    Ok(json!({"page": page, "line": line, "masks": masks.len(), "changed": changed}))
 }
 
 fn note_json(st: &Settings, r: &NoteRow, today: i64, histogram: &HashMap<i64, i64>) -> Value {
@@ -240,8 +316,16 @@ pub fn cmd_grade(store: &mut Store, args: &Map<String, Value>) -> Result<Value, 
     };
     let now = at_of(args)?;
     let before = c.memory.clone();
+    // The recall fork's item of the card, found in the note as it is before the grade.
+    let tracked_item = match st.tracked.as_deref() {
+        Some(store) => {
+            let text = brulion::read(&c.page)?.unwrap_or_default();
+            tracked_item_of(store, &c, &split_content_lines(&text))
+        }
+        None => None,
+    };
     let (after, _steps) = grade_card(&st, &c, g, now)?;
-    Ok(json!({
+    let mut out = json!({
         "id": &*c.id,
         "grade": WRITTEN_EN.grades[(g - 1) as usize],
         "before": memory_json(&st, &before, now),
@@ -251,7 +335,30 @@ pub fn cmd_grade(store: &mut Store, args: &Map<String, Value>) -> Result<Value, 
         "page": &*c.page,
         "path": &*c.path,
         "line": c.line,
-    }))
+    });
+    if let (Some(store), Some(item)) = (st.tracked.as_deref(), tracked_item) {
+        let now_ms = utc_ms_of_iso(&to_iso(now)?).unwrap_or(0);
+        let due_ms = utc_ms_of_iso(&to_iso(after.due)?).unwrap_or(now_ms);
+        let review = TrackedReview {
+            grade: g as u8,
+            stability: after.s,
+            difficulty: after.d,
+            state: after.state.clamp(1, 3) as u8,
+            was_review: before.state == 2,
+            interval_days: after.ivl.max(0) as u32,
+            elapsed_days: before
+                .last
+                .map_or(0, |last| (now - last).div_euclid(1440).max(0))
+                as u32,
+            now_ms,
+            due_ms,
+            sm2_ease: 130.0 + (10.0 - after.d.clamp(1.0, 10.0)) / 9.0 * 170.0,
+        };
+        if let Some(o) = out.as_object_mut() {
+            o.insert("trackedFiles".into(), json!(store.reviewed(item, &review)));
+        }
+    }
+    Ok(out)
 }
 
 pub fn cmd_notes(store: &mut Store, args: &Map<String, Value>) -> Result<Value, String> {

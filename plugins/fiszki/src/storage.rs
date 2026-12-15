@@ -15,12 +15,13 @@ use crate::notegraph::{GraphHost, Links, NoteGraph, add_ease, collect_links};
 use crate::parser::{
     Card, Heading, LOGSEQ_KEYS, Line, MAX_CARDS, NEW_SEGMENT, NOTE_KEYS, NoteRow, NoteState,
     cards_of_found, clean_side, comment_of, context_of, find_cards, folder_of, format_fsrs,
-    front_of, hex_rc, in_folders, indent_of, is_bullet_line, is_card_tag, is_display_math_open,
-    is_fence, is_log_page, logseq_clozes, logseq_memory, logseq_properties, parts_of,
-    split_content_lines, state_of, strip_trailing_tags, tag_in, tags_of, with_comment,
-    without_comment,
+    from_iso, front_of, hex_rc, in_folders, indent_of, is_bullet_line, is_card_tag,
+    is_display_math_open, is_fence, is_log_page, logseq_clozes, logseq_memory, logseq_properties,
+    parts_of, split_content_lines, split_trailing_block_id, state_of, strip_trailing_tags, tag_in,
+    tags_of, with_comment, without_comment,
 };
 use crate::settings::Settings;
+use crate::tracked::{CardKey, ItemState, Store as TrackedStore, iso_of_utc_ms};
 
 const MAX_PAGES: usize = 5000;
 const LEARN_AHEAD: i64 = 20;
@@ -348,6 +349,9 @@ impl CardsStore {
             }
         }
         self.page_cache = kept;
+        if let Some(store) = st.tracked.as_deref() {
+            apply_tracked(st, store, &self.page_cache, &mut page_cards_out);
+        }
 
         if !logseq_out.is_empty() {
             page_cards_out.extend(logseq_out);
@@ -941,6 +945,7 @@ fn collect_logseq_cards(
             logseq: true,
             block_ref: Some(block_ref),
             props: Some(props),
+            occlusion: None,
         }));
     }
     Ok(())
@@ -1595,6 +1600,83 @@ pub fn next_note<'a>(
     }
     let idx = (fnv1a32(&format!("{today}:{steps}")) as usize) % list.len();
     list.get(idx)
+}
+
+// ---- The recall fork's tracked_files.json -------------------------------------------------------
+
+/// The item of the recall fork's store that is `c`'s side, `lines` its page's lines.
+pub fn tracked_item_of(store: &TrackedStore, c: &Card, lines: &[&str]) -> Option<usize> {
+    if c.logseq || c.line == 0 || c.last_line > lines.len() || c.line > c.last_line {
+        return None;
+    }
+    let raw = lines[c.line - 1..c.last_line].join("\n");
+    let last = without_comment(lines[c.last_line - 1]);
+    let block_id =
+        split_trailing_block_id(&last).map(|(_, id)| trim(id).trim_start_matches('^').to_string());
+    let key = CardKey {
+        path: &c.path,
+        line: c.line - 1,
+        text: &raw,
+        block_id: block_id.as_deref(),
+    };
+    store
+        .card_items(&key)
+        .get(c.sibling.saturating_sub(1))
+        .copied()
+}
+
+/// An item's state as the plugin's memory (local minutes through the host).
+pub fn tracked_memory(st: &Settings, item: &ItemState) -> Option<Memory> {
+    let due = from_iso(&iso_of_utc_ms(item.due_ms))?;
+    let last = from_iso(&iso_of_utc_ms(item.last_ms));
+    let ivl = i64::from(item.interval_days);
+    let (s, d) = match (item.stability, item.difficulty) {
+        (Some(s), Some(d)) => (s, d),
+        _ => st
+            .weights
+            .memory_from_sm2(item.ease.unwrap_or(250.0) / 100.0, ivl.max(1) as f64),
+    };
+    Some(Memory {
+        state: 2,
+        step: 0,
+        s,
+        d,
+        due,
+        last,
+        reps: i64::from(item.reps.max(1)),
+        lapses: 0,
+        ivl,
+    })
+}
+
+/// Gives each card the recall fork's state of it when that was reviewed later than its note's.
+fn apply_tracked(
+    st: &Settings,
+    store: &TrackedStore,
+    pages: &HashMap<String, PageCacheEntry>,
+    cards: &mut [Rc<Card>],
+) {
+    let mut lines_of: HashMap<&str, Vec<&str>> = HashMap::new();
+    for c in cards.iter_mut() {
+        if c.logseq {
+            continue;
+        }
+        let Some(page) = pages.get(&*c.path) else {
+            continue;
+        };
+        let lines = lines_of
+            .entry(page.text.as_str())
+            .or_insert_with(|| split_content_lines(&page.text));
+        let Some(item) = tracked_item_of(store, c, lines) else {
+            continue;
+        };
+        let Some(m) = store.state(item).and_then(|s| tracked_memory(st, &s)) else {
+            continue;
+        };
+        if c.memory.state == 0 || c.memory.last.unwrap_or(i64::MIN) < m.last.unwrap_or(i64::MIN) {
+            Rc::make_mut(c).memory = m;
+        }
+    }
 }
 
 // ---- Writing card & note state, review logs, and undo ------------------------------------------

@@ -164,6 +164,7 @@ rpc_methods! {
     "flashcards.getSettings" => FlashcardsGetSettings(NoParams) -> FlashcardsSettingsDto;
     "flashcards.saveSettings" => FlashcardsSaveSettings(FlashcardsSaveSettingsParams) -> FlashcardsSettingsDto;
     "flashcards.fitFsrs" => FlashcardsFitFsrs(FlashcardsFitParams) -> FlashcardsFitResult;
+    "flashcards.saveOcclusion" => FlashcardsSaveOcclusion(FlashcardsSaveOcclusionParams) -> FlashcardsSaveOcclusionResult;
     "habits.summary" => HabitsSummary(NoParams) -> HabitsSummaryResult;
     "habits.toggle" => HabitsToggle(HabitsToggleParams) -> HabitsToggleResult;
     "habits.create" => HabitsCreate(HabitsCreateParams) -> HabitsToggleResult;

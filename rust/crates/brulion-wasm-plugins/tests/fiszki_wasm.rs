@@ -9,7 +9,8 @@
 //! - Logseq `#card` blocks (`{{cloze ...}}`, cues, properties, external Logseq updates)
 //! - Byte-for-byte state persistence (CRLF, BOM, no trailing newline, block id, comment line, code fence), review logs (PL/EN/DE), and undo/reset
 //! - Whole-note reviews (`#review`, `osrSchedule` with load balancing, YAML frontmatter preservation, queue, `openRandomNote`, view actions, chunking)
-//! - Commands (`count`, `list`, `show`, `grade`, `notes`, `review-note`, `schedule-note`, `stats`, `schedule`)
+//! - Commands (`count`, `list`, `show`, `grade`, `notes`, `review-note`, `schedule-note`, `stats`, `schedule`, `occlusion`)
+//! - Picture occlusion cards (`%%occlusion …%%`) and the recall fork's `tracked_files.json` state
 
 #![allow(clippy::useless_vec, clippy::type_complexity)]
 
@@ -362,6 +363,7 @@ fn manifest_and_viewtree() {
             "grade",
             "list",
             "notes",
+            "occlusion",
             "review-note",
             "schedule",
             "schedule-note",
@@ -1865,4 +1867,163 @@ fn hiszpanski_note_inline_code_math_html_comments_and_nested_decks() {
                 .to_string()
         )
     );
+}
+
+// ---- Picture occlusion cards & the recall fork's tracked_files.json ---------------------------
+
+const SERCE: &str = "#fiszki\r\n\r\nSerce — budowa\r\n![[Serce.png]]\r\n%%occlusion 2 50 50 10 10;;Lewa komora;;pompuje%%\r\n%%occlusion 1 10 10 20 10;;Aorta%%\r\n\r\nżółw::turtle\r\n";
+
+#[test]
+fn picture_occlusion_cards_schedule_one_per_group_and_masks_are_edited_byte_for_byte() {
+    let c = open(&[("Anatomia.md", SERCE)]);
+    let cards = c.all_cards();
+    let occl: Vec<&Variant> = cards
+        .iter()
+        .filter(|x| t(x, "kind") == "occlusion")
+        .collect();
+    assert_eq!(
+        occl.len(),
+        2,
+        "{:?}",
+        cards.iter().map(short_of).collect::<Vec<_>>()
+    );
+    assert_eq!(
+        t(occl[0], "question"),
+        "Serce — budowa\n\n![[Serce.png]]\n\n*Obszar 1*"
+    );
+    assert_eq!(t(occl[0], "answer"), "Aorta");
+    assert_eq!(
+        t(occl[1], "question"),
+        "Serce — budowa\n\n![[Serce.png]]\n\n*Obszar 2* (pompuje)"
+    );
+    let o = occl[1].get("occlusion");
+    assert_eq!(t(&o, "image"), "Serce.png");
+    assert_eq!(o.get("imageLine").to_i64(), 3);
+    assert_eq!(o.get("group").to_i64(), 2);
+    assert_eq!(o.get("masks").to_list().len(), 2);
+    assert_eq!(at(&o.get("masks").to_list(), 0).get("x").to_i64(), 5000);
+
+    // Grading group 2 (the second segment) writes the comment on the paragraph's last line.
+    let r = c.command(
+        "grade",
+        &params([("id", occl[1].get("id")), ("grade", vtext("good"))]),
+    );
+    assert!(t(&r, "error").is_empty(), "{}", t(&r, "message"));
+    let after = c.on_disk("Anatomia.md");
+    let comment_line = after
+        .split("\r\n")
+        .find(|l| {
+            l.starts_with("%%occlusion 1 10 10 20 10;;Aorta%% <!--SR:!2000-01-01,1,250!fsrs,")
+        })
+        .unwrap_or_else(|| panic!("{after}"));
+    assert!(comment_line.ends_with("-->"));
+    assert!(after.starts_with("#fiszki\r\n\r\nSerce — budowa\r\n![[Serce.png]]\r\n%%occlusion 2 50 50 10 10;;Lewa komora;;pompuje%%\r\n"));
+    assert!(after.ends_with("\r\n\r\nżółw::turtle\r\n"));
+
+    // `occlusion`: masks moved and one added; the comment moves to the new last mask line.
+    let masks = Variant::List(vec![
+        Variant::Map(params([
+            ("group", Variant::Int(2)),
+            ("x", Variant::Int(5000)),
+            ("y", Variant::Int(5000)),
+            ("width", Variant::Int(1000)),
+            ("height", Variant::Int(1000)),
+            ("label", vtext("Lewa komora")),
+            ("hint", vtext("pompuje")),
+        ])),
+        Variant::Map(params([
+            ("group", Variant::Int(1)),
+            ("x", Variant::Int(1250)),
+            ("y", Variant::Int(1000)),
+            ("width", Variant::Int(2000)),
+            ("height", Variant::Int(1000)),
+            ("label", vtext("Aorta")),
+        ])),
+    ]);
+    let r = c.command(
+        "occlusion",
+        &params([
+            ("page", vtext("Anatomia")),
+            ("image", vtext("Serce.png")),
+            ("line", Variant::Int(4)),
+            ("masks", masks),
+        ]),
+    );
+    assert!(r.get("changed").to_bool(), "{r:?}");
+    let edited = c.on_disk("Anatomia.md");
+    let expected = after.replace(
+        "%%occlusion 1 10 10 20 10;;Aorta%% <!--SR:",
+        "%%occlusion 1 12.5 10 20 10;;Aorta%% <!--SR:",
+    );
+    assert_eq!(edited, expected);
+    // A stale line is refused.
+    let r = c.command(
+        "occlusion",
+        &params([
+            ("page", vtext("Anatomia")),
+            ("image", vtext("Serce.png")),
+            ("line", Variant::Int(2)),
+            ("masks", Variant::List(Vec::new())),
+        ]),
+    );
+    assert_eq!(t(&r, "error"), "stale");
+    assert_eq!(c.on_disk("Anatomia.md"), expected);
+}
+
+const TRACKED: &str = r##"{
+  "items": [
+    {"nextReview": 1798617600000, "ID": 7, "fileIndex": 0, "itemType": "card", "deckName": "fiszki", "timesReviewed": 4, "timesCorrect": 4, "errorStreak": 0,
+     "data": {"dueAt": "2026-12-30T08:00:00.000Z", "stability": 20.5, "difficulty": 4.1, "state": 2, "scheduledDays": 20, "learningStep": 0, "reps": 4, "lapses": 0, "lastReviewAt": "2026-11-19T08:00:00.000Z", "własne": [1.50, "ą"]}}
+  ],
+  "trackedFiles": [{"path": "Hiszpański — słówka.md", "items": {}, "tags": ["#fiszki"], "cardItems": [{"lineNo": 2, "cardTextHash": "000000", "itemIds": [7]}]}],
+  "mtime": 0
+}"##;
+
+#[test]
+fn the_recall_forks_tracked_files_given_as_an_option_schedule_and_update_a_card() {
+    let c = open(&[(
+        "Hiszpański — słówka.md",
+        "#fiszki\n\nel perro::pies\nel gato::kot\n",
+    )]);
+    let opts = params([("trackedFiles", vtext(TRACKED))]);
+    let cards = c.cards(&opts);
+    let perro = cards
+        .iter()
+        .find(|x| t(x, "question") == "el perro")
+        .unwrap()
+        .clone();
+    let m = perro.get("memory");
+    assert_eq!(t(&m, "state"), "review", "{m:?}");
+    check_close(m.get("stability").to_f64(), 20.5, 1e-6, "stability");
+    let gato = cards
+        .iter()
+        .find(|x| t(x, "question") == "el gato")
+        .unwrap();
+    assert_eq!(t(&gato.get("memory"), "state"), "new");
+    // Without the option the card is new.
+    let plain = c.card_where("el perro");
+    assert_eq!(t(&plain.get("memory"), "state"), "new");
+
+    let mut args = opts.clone();
+    args.insert("id".into(), perro.get("id"));
+    args.insert("grade".into(), vtext("good"));
+    let r = c.command("grade", &args);
+    let updated = t(&r, "trackedFiles");
+    assert!(
+        updated.contains("\"timesReviewed\": 5, \"timesCorrect\": 5, \"errorStreak\": 0"),
+        "{updated}"
+    );
+    assert!(updated.contains("\"reps\": 5"));
+    assert!(updated.contains("\"własne\": [1.50, \"ą\"]"));
+    assert!(!updated.contains("\"nextReview\": 1798617600000"));
+    assert!(updated.ends_with("\"mtime\": 0\n}"));
+    // A malformed store is ignored.
+    let broken = params([("trackedFiles", vtext("{\"items\": ["))]);
+    let r = c.command("grade", &{
+        let mut a = broken.clone();
+        a.insert("id".into(), c.card_where("el gato").get("id"));
+        a.insert("grade".into(), vtext("good"));
+        a
+    });
+    assert!(t(&r, "trackedFiles").is_empty());
 }

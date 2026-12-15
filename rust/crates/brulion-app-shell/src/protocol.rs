@@ -3456,6 +3456,54 @@ pub struct FlashcardItem {
     pub interval_previews: Vec<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub state: Option<String>,
+    /// A picture occlusion card's picture and masks (`docs/SYNTAX.md` §15 "Picture occlusion
+    /// cards"); `None` for every other card.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub occlusion: Option<FlashcardOcclusion>,
+}
+
+/// One mask of a picture occlusion card: its group (a card each), its rectangle in hundredths of a
+/// per cent of the picture's width and height (`0..=10000`), its label (the answer) and hint.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct FlashcardOcclusionMask {
+    pub group: u32,
+    pub x: u32,
+    pub y: u32,
+    pub width: u32,
+    pub height: u32,
+    #[serde(default)]
+    pub label: String,
+    #[serde(default)]
+    pub hint: String,
+}
+
+/// The picture of a picture occlusion card: the picture's link as written, the 0-based line it is
+/// on, the group this card asks, every mask of the picture and the caption above it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct FlashcardOcclusion {
+    pub image: String,
+    pub image_line: usize,
+    pub group: u32,
+    pub masks: Vec<FlashcardOcclusionMask>,
+    /// The paragraph's other lines (Markdown), shown above the picture.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub caption: String,
+}
+
+/// A picture alone on its line in a deck note, which masks can be drawn over (with the masks it
+/// has).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct FlashcardOcclusionImage {
+    pub page_id: String,
+    pub image: String,
+    pub image_line: usize,
+    pub masks: Vec<FlashcardOcclusionMask>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -3467,6 +3515,33 @@ pub struct FlashcardsDueResult {
     pub cards: Vec<FlashcardItem>,
     #[serde(default)]
     pub decks: Vec<FlashcardDeckSummary>,
+    /// The pictures of the deck notes masks can be drawn over (the picture occlusion editor).
+    #[serde(default)]
+    pub occlusion_images: Vec<FlashcardOcclusionImage>,
+}
+
+/// `flashcards.saveOcclusion`: the masks of the picture on line `image_line` of a note, written
+/// back into its Markdown (`image` must still be the picture there).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct FlashcardsSaveOcclusionParams {
+    pub page_id: String,
+    pub image: String,
+    pub image_line: usize,
+    pub masks: Vec<FlashcardOcclusionMask>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct FlashcardsSaveOcclusionResult {
+    pub page_id: String,
+    pub image_line: usize,
+    /// The masks written.
+    pub masks: usize,
+    /// Whether the note changed.
+    pub changed: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

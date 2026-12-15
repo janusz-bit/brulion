@@ -1,8 +1,9 @@
 //! Brulion's built-in Flashcards (FSRS-6) plugin compiled to WebAssembly.
 //!
 //! Supports Obsidian Spaced Repetition cards (`::`, `:::`, `?`, `??`, clozes `==...==`, `**...**`,
-//! `{{...}}`, Anki `{{c1::...}}`, custom cloze patterns), Logseq `#card` blocks, and whole-note
-//! reviews (`#review` / SM-2 with load balancing).
+//! `{{...}}`, Anki `{{c1::...}}`, custom cloze patterns), picture occlusion cards
+//! (`%%occlusion …%%` masks over a picture), Logseq `#card` blocks, whole-note reviews (`#review` /
+//! SM-2 with load balancing) and the recall fork's `tracked_files.json` state.
 
 #![deny(unsafe_code)]
 
@@ -10,9 +11,11 @@ mod commands;
 mod fsrs;
 mod i18n;
 mod notegraph;
+mod occlusion;
 mod parser;
 mod settings;
 mod storage;
+mod tracked;
 mod views;
 
 use brulion_plugin_sdk::prelude::*;
@@ -79,7 +82,8 @@ impl Plugin for FiszkiPlugin {
                 { "name": "review-note", "palette": false },
                 { "name": "schedule-note", "palette": false },
                 { "name": "stats", "palette": false },
-                { "name": "schedule", "palette": false }
+                { "name": "schedule", "palette": false },
+                { "name": "occlusion", "palette": false }
             ]
         })
     }
@@ -120,6 +124,7 @@ impl Plugin for FiszkiPlugin {
             ("command", "schedule-note", _) => commands::cmd_schedule_note(&args_of(&req.params)),
             ("command", "stats", _) => commands::cmd_stats(&mut self.store, &args_of(&req.params)),
             ("command", "schedule", _) => commands::cmd_schedule(&args_of(&req.params)),
+            ("command", "occlusion", _) => commands::cmd_occlusion(&args_of(&req.params)),
             _ => Err(format!(
                 "unknown call: {}/{}/{}",
                 req.kind, req.name, req.action

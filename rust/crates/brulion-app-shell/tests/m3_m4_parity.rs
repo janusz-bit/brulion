@@ -37,10 +37,10 @@ fn new_shell(fs: &MemFs, config: ShellConfig) -> AppShell {
 }
 
 #[test]
-fn rpc_catalog_has_221_unique_methods_and_all_new_destinations_serialize_in_camel_case() {
-    assert_eq!(RPC_METHODS.len(), 221);
+fn rpc_catalog_has_222_unique_methods_and_all_new_destinations_serialize_in_camel_case() {
+    assert_eq!(RPC_METHODS.len(), 222);
     let unique: HashSet<&str> = RPC_METHODS.iter().copied().collect();
-    assert_eq!(unique.len(), 221);
+    assert_eq!(unique.len(), 222);
 
     for required in [
         "folder.create",
@@ -115,6 +115,7 @@ fn rpc_catalog_has_221_unique_methods_and_all_new_destinations_serialize_in_came
         "flashcards.getSettings",
         "flashcards.saveSettings",
         "flashcards.fitFsrs",
+        "flashcards.saveOcclusion",
         "gym.summary",
         "gym.logSet",
         "gym.startPlan",
