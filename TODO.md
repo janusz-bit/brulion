@@ -320,18 +320,6 @@ empty and all open PRs merge.
   * **Tests:** Vitest tests in `web/src/shell/ipcDomBridge.test.tsx` and a desktop E2E test in
     `tests/desktop/` reading `focusedItem.selection`.
 
-* **Share one inline token regex between `InlineMarkdown.tsx` and `clickCaretOffset.ts`** *(proposed
-  by Fable 5.2 in PR #341, 2026-12-14)*
-  * **Scope:** `web/src/shell/InlineMarkdown.tsx`, `web/src/shell/clickCaretOffset.ts`,
-    `web/src/shell/clickCaretOffset.test.tsx`, `web/src/shell/BlockItemCaret.test.tsx`
-  * **Problem:** `web/src/shell/clickCaretOffset.ts` duplicates `InlineMarkdown.tsx`'s inline token
-    regex (`INLINE_TOKEN_RE`) with a source-text comparison test keeping them in sync.
-  * **Done when:** `InlineMarkdown.tsx` exports the shared inline token expression (or source
-    offset metadata) used directly by `clickCaretOffset.ts`, removing the duplicated regex and
-    text-comparison test.
-  * **Tests:** `npm --prefix web run check` with `web/src/shell/clickCaretOffset.test.tsx` and
-    `web/src/shell/BlockItemCaret.test.tsx` green.
-
 * **Document `--remap-path-prefix` for user-built WASM plugins in `docs/WASM-PLUGINS.md`**
   *(proposed by Opus 5.5 in PR #381, verified 2026-12-14)*
   * **Scope:** `docs/WASM-PLUGINS.md`, `plugins/example-hello/` (only if adding `.cargo/config.toml`
