@@ -71,25 +71,6 @@ empty and all open PRs merge.
   * **Tests:** `brulion-cli-serve` tests (accepted and refused uploads), `src-tauri` request-shape
     tests, and Vitest for the composer and the transcript.
 
-* **Load the full exercise catalog (and its photos) in the browser build's Gym view** *(proposed by
-  Opus 5.5 while adding exercise photos and videos, 2026-12-14)*
-  * **Scope:** `rust/crates/brulion-app-shell/src/{gym.rs,methods.rs}`,
-    `web/src/rpc/protocol.generated.ts`, `src-tauri/src/extensions_vm.rs`,
-    `web/src/views/GymView.tsx`, `web/src/rpc/nativeBridge.ts`, `docs/TAURI.md`, `docs/WASM.md`,
-    `tests/web/wasm-app.e2e.mjs`
-  * **Problem:** `web/src/views/GymView.tsx` enriches the Catalog tab with the 879-exercise
-    `exercises.json` only through `extVmExercisesSearch` (`web/src/rpc/nativeBridge.ts`), which
-    returns nothing outside Tauri, so the browser WASM build lists only the 16 built-in exercises of
-    `rust/crates/brulion-app-shell/src/gym.rs` (`builtin_catalog`) — without instructions and with
-    photos for just those 16.
-  * **Done when:** The catalog search runs in `brulion-app-shell` (one RPC method over the bundled
-    `exercises.json` and instructions, shared by Tauri and `src-wasm`), the Gym view uses it on
-    every platform, `ext_vm_exercises_search` either delegates to it or goes, and
-    `protocol.generated.ts` and docs/TAURI.md / docs/WASM.md follow.
-  * **Tests:** `brulion-app-shell` tests (Polish diacritics, aliases, filters, `pictures`),
-    Vitest for the catalog with the WASM transport, and Playwright (`tests/web/wasm-app.e2e.mjs`)
-    searching the catalog in the browser build.
-
 * **Add touch range selection and Copy/Paste/Clear bar to Bases table** *(proposed by Fable 5.2 in
   PR #314, 2026-12-14)*
   * **Scope:** `web/src/views/BasesView.tsx`, `web/src/i18n/{en,pl,de}.ts`,
