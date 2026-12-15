@@ -514,6 +514,12 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
   const [targetDeviceId, setTargetDeviceId] = useState<string | null>(null);
   const [legacyActiveProjectId, setLegacyActiveProjectId] = useState<string | null>(null);
   const codeWs = useCodeWorkspace();
+  const {
+    activeProjectId: codeActiveProjectId,
+    activeTab: codeActiveTab,
+    refreshGitStatus: refreshCodeGitStatus,
+  } = codeWs;
+  const acpTurnEndedByEventRef = useRef(false);
 
   useEffect(() => {
     if (!pendingAgentPrompt) return;
@@ -735,7 +741,17 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
     void subscribeAcpEvents((ev: AcpEventDto) => {
       if (!active || ev.sessionId !== acpSessionId) return;
       if (ev.status) {
+        if (ev.status === 'working' || ev.status === 'waiting_approval') {
+          acpTurnEndedByEventRef.current = false;
+        }
         setAcpSessionStatus(ev.status);
+      }
+      if (
+        ev.kind === 'done' ||
+        ev.kind === 'error' ||
+        (ev.kind === 'status' && (ev.status === 'ready' || ev.status === 'stopped'))
+      ) {
+        acpTurnEndedByEventRef.current = true;
       }
       if (ev.kind === 'error' && ev.error) {
         setAcpSessionError(ev.error);
@@ -808,6 +824,101 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
     }, 1200);
     return () => window.clearInterval(timer);
   }, [nativeTauri, acpSessionId, acpSessionStatus, syncAcpSession]);
+
+  // Reload git status (and open diff) whenever the Changes panel is opened or returned to.
+  const prevDiffOpenRef = useRef(diffOpen);
+  const prevMainViewRef = useRef(mainView);
+  useEffect(() => {
+    const wasDiffOpen = prevDiffOpenRef.current;
+    const wasMainView = prevMainViewRef.current;
+    prevDiffOpenRef.current = diffOpen;
+    prevMainViewRef.current = mainView;
+    if (!nativeTauri || !codeActiveProjectId) return;
+    const openedChangesPanel =
+      mainView === 'thread' && diffOpen && (!wasDiffOpen || wasMainView !== 'thread');
+    const openedCodeChangesTab =
+      mainView === 'code' && wasMainView !== 'code' && codeActiveTab === 'changes';
+    if (openedChangesPanel || openedCodeChangesTab) {
+      void refreshCodeGitStatus({ silent: false });
+    }
+  }, [
+    nativeTauri,
+    diffOpen,
+    mainView,
+    codeActiveProjectId,
+    codeActiveTab,
+    refreshCodeGitStatus,
+  ]);
+
+  // Fallback git-status refresh when an ACP session settles via polling without an ACP event.
+  const prevAcpSessionStatusRef = useRef(acpSessionStatus);
+  useEffect(() => {
+    const prev = prevAcpSessionStatusRef.current;
+    prevAcpSessionStatusRef.current = acpSessionStatus;
+    if (!nativeTauri || !codeActiveProjectId) return;
+    const wasActive = prev === 'working' || prev === 'waiting_approval';
+    const isSettled =
+      acpSessionStatus === 'ready' ||
+      acpSessionStatus === 'error' ||
+      acpSessionStatus === 'stopped';
+    if (wasActive && isSettled) {
+      if (acpTurnEndedByEventRef.current) {
+        acpTurnEndedByEventRef.current = false;
+        return;
+      }
+      void refreshCodeGitStatus({ silent: true });
+    } else if (acpSessionStatus === 'working' || acpSessionStatus === 'waiting_approval') {
+      acpTurnEndedByEventRef.current = false;
+    }
+  }, [nativeTauri, codeActiveProjectId, acpSessionStatus, refreshCodeGitStatus]);
+
+  // Refresh git status when a built-in/store agent turn finishes on the active project.
+  const prevActiveAiStreamIdRef = useRef<string | null>(activeAiStream?.streamId ?? null);
+  const prevThreadTurnMetaRef = useRef<
+    Map<string, { state: AgentThread['state']; assistantCount: number }> | null
+  >(null);
+  useEffect(() => {
+    const prevStreamId = prevActiveAiStreamIdRef.current;
+    const nextStreamId = activeAiStream?.streamId ?? null;
+    prevActiveAiStreamIdRef.current = nextStreamId;
+
+    const nextMeta = new Map<string, { state: AgentThread['state']; assistantCount: number }>();
+    for (const th of threads) {
+      nextMeta.set(th.id, {
+        state: th.state,
+        assistantCount: th.messages.reduce(
+          (count, msg) => (msg.role === 'assistant' ? count + 1 : count),
+          0,
+        ),
+      });
+    }
+
+    const prevMeta = prevThreadTurnMetaRef.current;
+    prevThreadTurnMetaRef.current = nextMeta;
+
+    if (!nativeTauri || !codeActiveProjectId) return;
+
+    let turnEnded = Boolean(prevStreamId && !nextStreamId);
+    if (!turnEnded && prevMeta) {
+      for (const th of threads) {
+        const prev = prevMeta.get(th.id);
+        if (!prev) continue;
+        const next = nextMeta.get(th.id)!;
+        const settledFromActive =
+          (prev.state === 'working' || prev.state === 'waiting') &&
+          (next.state === 'idle' || next.state === 'failed');
+        const projectReplyLanded =
+          !threadHasVaultAccess(th) && next.assistantCount > prev.assistantCount;
+        if (settledFromActive || projectReplyLanded) {
+          turnEnded = true;
+          break;
+        }
+      }
+    }
+    if (turnEnded) {
+      void refreshCodeGitStatus({ silent: true });
+    }
+  }, [nativeTauri, codeActiveProjectId, activeAiStream?.streamId, threads, refreshCodeGitStatus]);
 
   // Live 1s countdown ticker for active ephemeral Secret Drops
   useEffect(() => {

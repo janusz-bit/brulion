@@ -30,6 +30,8 @@ import {
   isTauriRuntime,
   normalizeCodePreviewUrl,
   pickVaultDirectory,
+  subscribeAcpEvents,
+  type AcpEventDto,
   type CodeFileContentDto,
   type CodeFileEntryDto,
   type CodeHighlightedFileDto,
@@ -372,31 +374,13 @@ export function useCodeWorkspace() {
     }
   }, []);
 
-  const loadProjectGitAndCheckpoints = useCallback(async (projectId: string) => {
-    if (!projectId) {
-      setGitStatus(DEFAULT_GIT_STATUS);
-      setCheckpoints([]);
-      return;
-    }
-    setGitLoading(true);
-    setGitError('');
-    try {
-      const status = await codeGitStatus(projectId);
-      setGitStatus(status);
-      if (status.isGitRepo) {
-        const cp = await codeGitCheckpoint(projectId, { action: 'list' });
-        setCheckpoints(cp.checkpoints);
-      } else {
-        setCheckpoints([]);
-      }
-    } catch (err) {
-      setGitStatus(DEFAULT_GIT_STATUS);
-      setGitError(formatError(err));
-    } finally {
-      setGitLoading(false);
-    }
-  }, []);
-
+  const gitStatusSeqRef = useRef(0);
+  const activeProjectIdRef = useRef(activeProjectId);
+  activeProjectIdRef.current = activeProjectId;
+  const selectedDiffTargetRef = useRef(selectedDiffTarget);
+  selectedDiffTargetRef.current = selectedDiffTarget;
+  const baseBranchRef = useRef(baseBranch);
+  baseBranchRef.current = baseBranch;
   const fileSearchSeqRef = useRef(0);
   const diffReqSeqRef = useRef(0);
   const fileOpenSeqRef = useRef(0);
@@ -404,12 +388,193 @@ export function useCodeWorkspace() {
 
   useEffect(() => {
     return () => {
+      gitStatusSeqRef.current += 1;
+      fileSearchSeqRef.current += 1;
+      diffReqSeqRef.current += 1;
+      fileOpenSeqRef.current += 1;
       if (fileSearchTimerRef.current) {
         clearTimeout(fileSearchTimerRef.current);
         fileSearchTimerRef.current = null;
       }
     };
   }, []);
+
+  const syncProjectSummaryFromGitStatus = useCallback(
+    (projectId: string, status: GitStatusDto) => {
+      const uniqueDirtyCount = status.isGitRepo
+        ? new Set([
+            ...status.staged.map((e) => e.path),
+            ...status.unstaged.map((e) => e.path),
+            ...status.untracked.map((e) => e.path),
+          ]).size
+        : 0;
+      setProjects((prev) => {
+        let changed = false;
+        const next = prev.map((p) => {
+          if (p.id !== projectId) return p;
+          const nextBranch = status.branch || p.currentBranch;
+          if (
+            p.isGitRepo === status.isGitRepo &&
+            p.currentBranch === nextBranch &&
+            p.dirtyCount === uniqueDirtyCount
+          ) {
+            return p;
+          }
+          changed = true;
+          return {
+            ...p,
+            isGitRepo: status.isGitRepo,
+            currentBranch: nextBranch,
+            dirtyCount: uniqueDirtyCount,
+          };
+        });
+        return changed ? next : prev;
+      });
+    },
+    [],
+  );
+
+  const commitDirectGitStatus = useCallback(
+    (projectId: string, status: GitStatusDto) => {
+      if (activeProjectIdRef.current !== projectId) return;
+      gitStatusSeqRef.current += 1;
+      setGitStatus(status);
+      setGitLoading(false);
+      syncProjectSummaryFromGitStatus(projectId, status);
+    },
+    [syncProjectSummaryFromGitStatus],
+  );
+
+  const syncSelectedDiffAfterGitStatus = useCallback(
+    (projectId: string, status: GitStatusDto, refreshExisting: boolean) => {
+      const target = selectedDiffTargetRef.current;
+      if (!target) return;
+      const stillDirty =
+        status.isGitRepo &&
+        (target.staged
+          ? status.staged.some((e) => e.path === target.filePath)
+          : status.unstaged.some((e) => e.path === target.filePath) ||
+            status.untracked.some((e) => e.path === target.filePath));
+      if (!stillDirty) {
+        diffReqSeqRef.current += 1;
+        setSelectedDiffTarget(null);
+        setActiveDiff(null);
+        setDiffBaseDto(null);
+        setDiffLoading(false);
+        return;
+      }
+      if (!refreshExisting) return;
+      const diffSeq = ++diffReqSeqRef.current;
+      void codeGitDiff(projectId, target.filePath, target.staged)
+        .then((diff) => {
+          if (diffReqSeqRef.current !== diffSeq || activeProjectIdRef.current !== projectId) {
+            return;
+          }
+          setActiveDiff(diff);
+          void codeGitDiffBase({
+            projectId,
+            filePath: target.filePath,
+            baseRef: baseBranchRef.current ?? undefined,
+            staged: target.staged,
+          })
+            .then((res) => {
+              if (diffReqSeqRef.current === diffSeq && activeProjectIdRef.current === projectId) {
+                setDiffBaseDto(res);
+              }
+            })
+            .catch(() => {
+              if (diffReqSeqRef.current === diffSeq && activeProjectIdRef.current === projectId) {
+                setDiffBaseDto(null);
+              }
+            });
+        })
+        .catch(() => {
+          // Keep the previously loaded diff on transient background refresh errors.
+        });
+    },
+    [],
+  );
+
+  const loadProjectGitAndCheckpoints = useCallback(
+    async (
+      projectId: string,
+      options?: {
+        silent?: boolean;
+        includeCheckpoints?: boolean;
+        refreshSelectedDiff?: boolean;
+        preserveOnError?: boolean;
+      },
+    ) => {
+      const seq = ++gitStatusSeqRef.current;
+      if (!projectId) {
+        setGitStatus(DEFAULT_GIT_STATUS);
+        setCheckpoints([]);
+        setGitError('');
+        setGitLoading(false);
+        return;
+      }
+      const silent = options?.silent ?? false;
+      const includeCheckpoints = options?.includeCheckpoints ?? true;
+      const refreshSelectedDiff = options?.refreshSelectedDiff ?? false;
+      const preserveOnError = options?.preserveOnError ?? silent;
+      if (!silent) {
+        setGitLoading(true);
+      }
+      setGitError('');
+      try {
+        const status = await codeGitStatus(projectId);
+        if (gitStatusSeqRef.current !== seq || activeProjectIdRef.current !== projectId) {
+          return;
+        }
+        setGitStatus(status);
+        setGitLoading(false);
+        syncProjectSummaryFromGitStatus(projectId, status);
+        syncSelectedDiffAfterGitStatus(projectId, status, refreshSelectedDiff);
+        if (includeCheckpoints) {
+          if (status.isGitRepo) {
+            try {
+              const cp = await codeGitCheckpoint(projectId, { action: 'list' });
+              if (gitStatusSeqRef.current !== seq || activeProjectIdRef.current !== projectId) {
+                return;
+              }
+              setCheckpoints(cp.checkpoints);
+            } catch {
+              // Keep already-loaded git status even if checkpoint listing fails.
+            }
+          } else {
+            setCheckpoints([]);
+          }
+        }
+      } catch (err) {
+        if (gitStatusSeqRef.current !== seq || activeProjectIdRef.current !== projectId) {
+          return;
+        }
+        if (!preserveOnError) {
+          setGitStatus(DEFAULT_GIT_STATUS);
+        }
+        setGitError(formatError(err));
+      } finally {
+        if (gitStatusSeqRef.current === seq) {
+          setGitLoading(false);
+        }
+      }
+    },
+    [syncProjectSummaryFromGitStatus, syncSelectedDiffAfterGitStatus],
+  );
+
+  const refreshGitStatus = useCallback(
+    async (options?: { silent?: boolean; projectId?: string }) => {
+      const targetProjectId = options?.projectId ?? activeProjectIdRef.current;
+      if (!targetProjectId) return;
+      await loadProjectGitAndCheckpoints(targetProjectId, {
+        silent: options?.silent ?? true,
+        includeCheckpoints: false,
+        refreshSelectedDiff: true,
+        preserveOnError: true,
+      });
+    },
+    [loadProjectGitAndCheckpoints],
+  );
 
   const loadProjectFiles = useCallback(async (projectId: string, query: string) => {
     const seq = ++fileSearchSeqRef.current;
@@ -473,13 +638,19 @@ export function useCodeWorkspace() {
       clearTimeout(fileSearchTimerRef.current);
       fileSearchTimerRef.current = null;
     }
+    diffReqSeqRef.current += 1;
     setSelectedDiffTarget(null);
     setActiveDiff(null);
+    setDiffBaseDto(null);
+    setDiffLoading(false);
     setOpenedFile(null);
     setFileQuery('');
     setTermEntries([]);
     if (!activeProjectId) {
+      gitStatusSeqRef.current += 1;
       setGitStatus(DEFAULT_GIT_STATUS);
+      setGitLoading(false);
+      setGitError('');
       setCheckpoints([]);
       setFileList([]);
       setFileTotalCount(0);
@@ -490,6 +661,49 @@ export function useCodeWorkspace() {
     void loadProjectFiles(activeProjectId, '');
     void loadProjectScripts(activeProjectId);
   }, [activeProjectId, loadProjectGitAndCheckpoints, loadProjectFiles, loadProjectScripts]);
+
+  const prevActiveTabRef = useRef<CodeTabId>(activeTab);
+  useEffect(() => {
+    const prev = prevActiveTabRef.current;
+    prevActiveTabRef.current = activeTab;
+    if (prev !== 'changes' && activeTab === 'changes' && activeProjectId) {
+      void refreshGitStatus({ silent: false });
+    }
+  }, [activeTab, activeProjectId, refreshGitStatus]);
+
+  const hasActiveProject = Boolean(activeProjectId);
+  useEffect(() => {
+    if (!isTauriRuntime() || !hasActiveProject) return;
+    let active = true;
+    let unsub: (() => void) | null = null;
+    const activeTurns = new Set<string>();
+    void subscribeAcpEvents((ev: AcpEventDto) => {
+      if (!active) return;
+      if (ev.status === 'working' || ev.status === 'waiting_approval') {
+        activeTurns.add(ev.sessionId);
+        return;
+      }
+      const turnEnded =
+        ev.kind === 'done' ||
+        ev.kind === 'error' ||
+        (ev.kind === 'status' &&
+          (ev.status === 'ready' || ev.status === 'stopped') &&
+          (activeTurns.has(ev.sessionId) || /cancel/i.test(ev.message ?? '')));
+      if (!turnEnded) return;
+      activeTurns.delete(ev.sessionId);
+      void refreshGitStatus({ silent: true });
+    }).then((fn) => {
+      if (active) {
+        unsub = fn;
+      } else {
+        fn();
+      }
+    });
+    return () => {
+      active = false;
+      unsub?.();
+    };
+  }, [hasActiveProject, refreshGitStatus]);
 
   const handleOpenDiff = useCallback(
     async (filePath: string, staged: boolean) => {
@@ -553,7 +767,7 @@ export function useCodeWorkspace() {
     setGitError('');
     try {
       const res = await codeGitRemoteOp({ projectId: activeProjectId, op });
-      if (res.status) setGitStatus(res.status);
+      if (res.status) commitDirectGitStatus(activeProjectId, res.status);
       const toastKey =
         op === 'fetch'
           ? 'codeModeFetchDoneToast'
@@ -586,7 +800,7 @@ export function useCodeWorkspace() {
         reverse,
         cached,
       });
-      setGitStatus(nextStatus);
+      commitDirectGitStatus(activeProjectId, nextStatus);
       await loadProjects(activeProjectId);
       if (selectedDiffTarget) {
         await handleOpenDiff(selectedDiffTarget.filePath, selectedDiffTarget.staged);
@@ -715,7 +929,7 @@ export function useCodeWorkspace() {
     setGitBusy(true);
     try {
       const nextStatus = await codeGitStage(activeProjectId, paths, unstage);
-      setGitStatus(nextStatus);
+      commitDirectGitStatus(activeProjectId, nextStatus);
       await loadProjects(activeProjectId);
       if (selectedDiffTarget && paths.includes(selectedDiffTarget.filePath)) {
         await handleOpenDiff(selectedDiffTarget.filePath, !unstage);
@@ -1059,6 +1273,7 @@ export function useCodeWorkspace() {
     pendingScript,
     setPendingScript,
     loadProjectGitAndCheckpoints,
+    refreshGitStatus,
   };
 }
 
