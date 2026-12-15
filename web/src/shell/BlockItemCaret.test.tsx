@@ -134,6 +134,21 @@ describe('BlockItem: a click on the rendered text places the caret there', () =>
     }
   });
 
+  it('inside nested formatting and in later tokens on the same line', () => {
+    const text = 'To **bardzo *ważna* żółć** oraz ~~stare~~ i `kod` dalej';
+    const cases: Array<[string, number]> = [
+      ['waż', text.indexOf('ważna') + 3],
+      [' żół', text.indexOf(' żółć') + 4],
+      ['sta', text.indexOf('stare') + 3],
+      ['dalej', text.length],
+    ];
+    for (const [needle, expected] of cases) {
+      render(<Outliner item={block(text)} />);
+      expect(caretOf(clickAfter(needle)), needle).toEqual([expected, expected]);
+      cleanup();
+    }
+  });
+
   it('in a task drawn without its date and priority tokens: counting them in the source', () => {
     const text = 'Kupić mleko 📅 2026-12-20 ⏫ i chleb żytni';
     const task = block(text, { isTask: true, done: false, due: 'jutro', priority: 'a' });

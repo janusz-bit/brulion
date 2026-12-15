@@ -1,18 +1,23 @@
 import { cleanup, render } from '@testing-library/react';
-import { readFileSync } from 'node:fs';
-import { resolve } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { stripRenderedTaskMetadata } from './BlockItem';
+import * as clickCaretOffset from './clickCaretOffset';
 import {
   alignRendered,
   caretPointFromClientPoint,
-  INLINE_TOKEN_RE,
   projectInline,
   sourceOffsetAtPoint,
   sourceOffsetForCaretPoint,
   type CaretPoint,
 } from './clickCaretOffset';
-import { InlineMarkdown, type ClozeKinds, type InlineCalcResult } from './InlineMarkdown';
+import * as inlineMarkdown from './InlineMarkdown';
+import {
+  createInlineTokenRegex,
+  INLINE_MAX_DEPTH,
+  InlineMarkdown,
+  type ClozeKinds,
+  type InlineCalcResult,
+} from './InlineMarkdown';
 
 afterEach(() => {
   cleanup();
@@ -357,10 +362,66 @@ describe('click caret offset: any text', () => {
     }
   });
 
-  it("reads tokens with the renderer's own grammar", () => {
-    // The renderer's token expression is not exported; a change to it is to be made here too.
-    const renderer = readFileSync(resolve(__dirname, 'InlineMarkdown.tsx'), 'utf8');
-    expect(renderer).toContain(`/${INLINE_TOKEN_RE.source}/${INLINE_TOKEN_RE.flags}`);
+  it('shares one inline token regex factory from InlineMarkdown instead of duplicating it', () => {
+    expect('INLINE_TOKEN_RE' in clickCaretOffset).toBe(false);
+    expect(typeof createInlineTokenRegex).toBe('function');
+
+    const factorySpy = vi.spyOn(inlineMarkdown, 'createInlineTokenRegex');
+    const source = 'Przed **zewnętrzne *środkowe* dalej** i **żółw**';
+    const projection = projectInline(source);
+    expect(projection.text).toBe('Przed zewnętrzne środkowe dalej i żółw');
+    // Outer text + **zewnętrzne *środkowe* dalej** + *środkowe* + **żółw** = 4 fresh instances.
+    expect(factorySpy).toHaveBeenCalledTimes(4);
+    const returned = factorySpy.mock.results.map((r) => r.value);
+    expect(new Set(returned).size).toBe(4);
+  });
+
+  it('returns fresh stateless RegExp instances with no lastIndex leakage across calls', () => {
+    const first = createInlineTokenRegex();
+    const second = createInlineTokenRegex();
+    expect(first).not.toBe(second);
+    expect(first.flags).toBe('gu');
+    expect(first.lastIndex).toBe(0);
+    expect(second.lastIndex).toBe(0);
+
+    // Interleaved exec() calls on two instances keep independent cursors.
+    const textA = '**żółć** i *gęślą* oraz `kod`';
+    const textB = '[[Nocny 2|alias]] i #dom/żółw';
+    expect(first.exec(textA)?.[0]).toBe('**żółć**');
+    expect(first.lastIndex).toBeGreaterThan(0);
+    expect(second.exec(textB)?.[0]).toBe('[[Nocny 2|alias]]');
+    expect(first.exec(textA)?.[0]).toBe('*gęślą*');
+    expect(second.exec(textB)?.[0]).toBe(' #dom/żółw');
+    expect(first.exec(textA)?.[0]).toBe('`kod`');
+
+    // Mutating lastIndex on a previously obtained instance never leaks into future calls,
+    // projectInline(), or InlineMarkdown rendering.
+    first.lastIndex = 999;
+    const third = createInlineTokenRegex();
+    expect(third.lastIndex).toBe(0);
+    expect(third.exec(textA)?.[0]).toBe('**żółć**');
+
+    const nestedSource =
+      'Start **zewnętrzne *środkowe ==cytrynowe ~~skreślone~~==* dalej** i <mark data-color="green"><u>pod **żółw**</u></mark> [[Strona|łącze]] $x^2$ {{c1::gęślą::ptak}} koniec';
+    const drawn = draw(nestedSource, { clozes: { highlights: true, bold: false, curly: true } });
+    expect(drawn.after('skreś')).toBe(end(nestedSource, '~~skreś'));
+    expect(drawn.after(' dal')).toBe(end(nestedSource, ' dal'));
+    expect(drawn.after(' dalej')).toBe(end(nestedSource, ' dalej**'));
+    expect(drawn.after('żół')).toBe(end(nestedSource, '**żół'));
+    expect(drawn.after('żółw')).toBe(end(nestedSource, '**żółw**</u></mark>'));
+    expect(drawn.after('łącze')).toBe(end(nestedSource, '|łącze]]'));
+    expect(drawn.after('gęś')).toBe(end(nestedSource, '{{c1::gęś'));
+    expect(drawn.after('koniec')).toBe(nestedSource.length);
+  });
+
+  it('stops recursing past INLINE_MAX_DEPTH identically in InlineMarkdown and projectInline', () => {
+    expect(INLINE_MAX_DEPTH).toBe(5);
+    const deep = '<mark>***__==~~*`żółć`*~~==__***</mark> dalej';
+    const drawn = draw(deep);
+    expect(drawn.root.textContent).toBe('`żółć` dalej');
+    expect(projectInline(deep).text).toBe('`żółć` dalej');
+    expect(drawn.after('`żół')).toBe(end(deep, '`żół'));
+    expect(drawn.after('dalej')).toBe(deep.length);
   });
 
   it('gives the offsets of the projection from the base it is told', () => {

@@ -12,13 +12,16 @@
  * 2. `alignRendered` lines the text actually drawn up with that projection. They are the same
  *    string for ordinary text; they differ where the renderer shows something else than the source
  *    (a calculation's result, a formula, a stripped task date, a comment), and there the alignment
- *    keeps every other character in its place. A difference between this module's grammar and the
- *    renderer's therefore costs precision around that token, never a wrong block-wide answer.
+ *    keeps every other character in its place. A difference between this module's projection and
+ *    the renderer's output therefore costs precision around that token, never a wrong block-wide
+ *    answer.
  * 3. `mapRenderedCaret` turns the caret's place between two drawn characters into a source offset.
  *
  * Offsets are UTF-16 code units throughout: what DOM text nodes, JavaScript strings and a
  * textarea's `selectionStart` all count in.
  */
+
+import { createInlineTokenRegex, INLINE_MAX_DEPTH } from './InlineMarkdown';
 
 /** The text a piece of Markdown is expected to draw, with each drawn character's source offsets. */
 export interface InlineProjection {
@@ -45,17 +48,6 @@ export interface CaretPoint {
 
 /** Which neighbour a caret between two drawn characters belongs to. */
 export type CaretSide = 'before' | 'after';
-
-/**
- * The inline token grammar of `parseInlineNodes` (`InlineMarkdown.tsx`), kept the same so tokens
- * start and end where the renderer's do (a test compares the two). Groups: 1–2 an allowlisted
- * HTML tag and its content, 3–4 the character before a `#tag` and the tag.
- */
-export const INLINE_TOKEN_RE =
-  /(?:\\[\\`*_{}[\]()#+\-.!~=$<>|]|`[^`\n]+`|\{=[^}\n]+\}|\$\$[^$\n]+?\$\$|\$(?!\s)(?:[^$\n\\]|\\.)+?(?<!\s)\$|!\[\[[^\]\n]+\]\]|\[\[[^\]\n]+\]\]|!\(\([^)\n]+\)\)|\(\([^)\n]+\)\)|\{\{[^}\n]+\}\}|!\[[^\]\n]*\]\([^\s)]+\)|\[(?:\d{1,2}:)?\d{2}:\d{2}\]|\[[^\]\n]+\]\([^\s)]+\)|\[[^\]\n]+\]\[[^\]\n]+\]|\[\^[^\s\]^:]+\](?!:)|\^\[[^\]\n]+\]|<mark(?:\s+[^>\n]*)?>[\s\S]*?<\/mark>|<br\s*\/?>|<(u|sub|sup|kbd|s|del|ins|small)>([^<\n]*?)<\/\1>|https?:\/\/[^\s<>]+|\bwww\.[^\s<>]+|\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b|\*\*\*[^\n]+?\*\*\*|___[^\n]+?___|\*\*[^\n]+?\*\*|__[^\n]+?__|==[^=\n]+?==|~~[^\n]+?~~|\*[^*\s](?:[^*\n]*?[^*\s])?\*|(?<![\p{L}\p{N}])_[^_\s](?:[^_\n]*?[^_\s])?_(?![\p{L}\p{N}])|(^|[\s([,])(#\[\[[^\]\n]+\]\]|#[\p{L}\p{N}_/-]+))/gu;
-
-/** Deeper nesting is drawn as typed, as the renderer does. */
-const MAX_DEPTH = 5;
 
 interface ProjectionBuilder {
   chars: string[];
@@ -101,11 +93,11 @@ function trimRange(text: string, from: number, to: number): [number, number] {
 
 function projectInto(out: ProjectionBuilder, text: string, base: number, depth: number): void {
   if (!text) return;
-  if (depth > MAX_DEPTH) {
+  if (depth > INLINE_MAX_DEPTH) {
     emitPlain(out, text, 0, text.length, base);
     return;
   }
-  const tokenRe = new RegExp(INLINE_TOKEN_RE.source, INLINE_TOKEN_RE.flags);
+  const tokenRe = createInlineTokenRegex();
   let lastIndex = 0;
   let match: RegExpExecArray | null = tokenRe.exec(text);
   while (match !== null) {
