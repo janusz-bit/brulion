@@ -82,6 +82,44 @@ function writeComment(panel: HTMLElement, body: string) {
   fireEvent.click(within(panel).getByTestId('comment-submit-btn'));
 }
 
+
+/** Shows the open page in Reading mode. */
+async function showReading(pageView: HTMLElement) {
+  fireEvent.click(within(pageView).getByRole('tab', { name: 'Reading' }));
+  return within(pageView).findByTestId('page-reading-view');
+}
+
+/** Selects `words` in Reading mode, as a mouse would, and presses "Comment" on the toolbar. */
+async function commentOnReadingSelection(reading: HTMLElement, words: string) {
+  const walker = document.createTreeWalker(reading, NodeFilter.SHOW_TEXT);
+  let node: Node | null = walker.nextNode();
+  while (node && !(node.textContent ?? '').includes(words)) node = walker.nextNode();
+  expect(node).not.toBeNull();
+  const start = node!.textContent!.indexOf(words);
+  const range = document.createRange();
+  range.setStart(node!, start);
+  range.setEnd(node!, start + words.length);
+  const selection = window.getSelection()!;
+  selection.removeAllRanges();
+  selection.addRange(range);
+  fireEvent.mouseUp(node!.parentElement!);
+  fireEvent.click(await within(reading).findByTestId('selection-toolbar-comment'));
+  return screen.findByTestId('comments-panel');
+}
+
+/** Records the elements scrolled into view (jsdom has no `scrollIntoView`). */
+function recordScrolls() {
+  const scrolled: Element[] = [];
+  Object.defineProperty(Element.prototype, 'scrollIntoView', {
+    configurable: true,
+    writable: true,
+    value(this: Element) {
+      scrolled.push(this);
+    },
+  });
+  return scrolled;
+}
+
 beforeEach(() => {
   window.localStorage.clear();
   useAppStore.getState().dispose();
@@ -89,6 +127,8 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.restoreAllMocks();
+  delete (Element.prototype as { scrollIntoView?: unknown }).scrollIntoView;
+  window.getSelection()?.removeAllRanges();
   useAppStore.getState().dispose();
 });
 
@@ -388,5 +428,129 @@ describe('comments on a block: outliner badge and Comments panel', () => {
     const otherPanel = await screen.findByTestId('comments-panel');
     expect(within(otherPanel).queryByTestId('comments-block-filter')).toBeNull();
     expect(within(otherPanel).queryByTestId('comment-target-block')).toBeNull();
+  });
+});
+
+describe('comments on a block: Reading mode, the block menu, and going to the block', () => {
+  it('"Comment on selection" in Reading mode names the block and gives it an id when sent', async () => {
+    const page = await openNocnyPage(1280);
+    expect(page.blockId()).toBeNull();
+    const reading = await showReading(page.pageView);
+
+    const panel = await commentOnReadingSelection(reading, 'Literata');
+    await waitFor(() => {
+      expect(within(panel).getByTestId('comment-quote-input')).toHaveValue('Literata');
+    });
+    // The comment is the selected block's, not the page's.
+    expect(within(panel).getByTestId('comment-target-block-label')).toHaveTextContent(BLOCK_WORDS);
+    expect(page.blockId()).toBeNull();
+    expect(page.callsOf('editor.command').some((p) => p.command.type === 'ensureBlockId')).toBe(
+      false,
+    );
+
+    writeComment(panel, 'Literata w czytaniu — zażółć gęślą jaźń');
+    await waitFor(() => expect(page.callsOf('comments.add')).toHaveLength(1));
+    const blockId = page.blockId();
+    expect(blockId).toBeTruthy();
+    expect(page.callsOf('comments.add')[0]).toEqual({
+      pageId: PAGE,
+      body: 'Literata w czytaniu — zażółć gęślą jaźń',
+      quote: 'Literata',
+      blockId,
+    });
+  });
+
+  it('a selection over a block that already has an id names that id and writes nothing', async () => {
+    const page = await openNocnyPage(1280);
+    const reading = await showReading(page.pageView);
+    const panel = await commentOnReadingSelection(reading, 'Prawdziwa czerń');
+    expect(within(panel).getByTestId('comment-target-block-label')).toHaveTextContent(
+      SEEDED_BLOCK_WORDS,
+    );
+    writeComment(panel, 'Czerń zostaje');
+    await waitFor(() => expect(page.callsOf('comments.add')).toHaveLength(1));
+    expect(page.callsOf('comments.add')[0]).toMatchObject({ blockId: SEEDED_BLOCK_ID });
+    expect(page.callsOf('editor.command').some((p) => p.command.type === 'ensureBlockId')).toBe(
+      false,
+    );
+  });
+
+  it('the block menu\'s "Comment on block" opens Comments about that block, no text selected', async () => {
+    const page = await openNocnyPage(1280);
+    fireEvent.click(within(page.row()).getByTestId(`block-actions-${BLOCK}`));
+    const menu = await screen.findByTestId('block-menu');
+    const action = within(menu).getByTestId('block-menu-comment');
+    expect(action).toHaveTextContent('Comment on block');
+    fireEvent.click(action);
+
+    const panel = await screen.findByTestId('comments-panel');
+    await waitFor(() => {
+      expect(within(panel).getByTestId('comment-target-block-label')).toHaveTextContent(
+        BLOCK_WORDS,
+      );
+    });
+    expect(screen.queryByTestId('block-menu')).toBeNull();
+    expect(within(panel).getByTestId('comment-quote-input')).toHaveValue('');
+    expect(page.blockId()).toBeNull();
+
+    writeComment(panel, 'Cały blok: ąćęłńóśźż');
+    await waitFor(() => expect(page.badge()).not.toBeNull());
+    const blockId = page.blockId();
+    expect(blockId).toBeTruthy();
+    expect(page.callsOf('comments.add').at(-1)).toEqual({
+      pageId: PAGE,
+      body: 'Cały blok: ąćęłńóśźż',
+      blockId,
+    });
+  });
+
+  it('a thread\'s block name scrolls the outline to the block as well as filtering', async () => {
+    const scrolled = recordScrolls();
+    const page = await openNocnyPage(1280);
+    act(() => useAppStore.getState().setInspectorTab('comments'));
+    const panel = await screen.findByTestId('comments-panel');
+    fireEvent.click(await within(panel).findByTestId(`comment-block-${SEEDED_BLOCK_COMMENT}`));
+
+    expect(await within(panel).findByTestId('comments-block-filter')).toBeInTheDocument();
+    await waitFor(() => {
+      expect(scrolled.some((el) => page.row(SEEDED_BLOCK).contains(el))).toBe(true);
+    });
+  });
+
+  it('a thread\'s block name scrolls Reading mode to the block and marks it', async () => {
+    const scrolled = recordScrolls();
+    const page = await openNocnyPage(1280);
+    const reading = await showReading(page.pageView);
+    act(() => useAppStore.getState().setInspectorTab('comments'));
+    const panel = await screen.findByTestId('comments-panel');
+    fireEvent.click(await within(panel).findByTestId(`comment-block-${SEEDED_BLOCK_COMMENT}`));
+
+    expect(await within(panel).findByTestId('comments-block-filter')).toBeInTheDocument();
+    await waitFor(() => expect(scrolled).toHaveLength(1));
+    const target = scrolled[0]!;
+    expect(reading.contains(target)).toBe(true);
+    expect(target).toHaveTextContent(SEEDED_BLOCK_WORDS);
+    expect(target).toHaveClass('reading-block--revealed');
+  });
+
+  it('on a phone a thread\'s block name closes the sheet over the note and scrolls to the block', async () => {
+    const scrolled = recordScrolls();
+    const page = await openNocnyPage(390);
+    act(() => {
+      useAppStore.getState().setInspectorTab('comments');
+      useAppStore.getState().setMobileInspectorOpen(true);
+    });
+    const panel = await screen.findByTestId('comments-panel');
+    fireEvent.click(await within(panel).findByTestId(`comment-block-${SEEDED_BLOCK_COMMENT}`));
+
+    await waitFor(() => expect(useAppStore.getState().mobileInspectorOpen).toBe(false));
+    expect(useAppStore.getState().commentsBlockFilter).toEqual({
+      pageId: PAGE,
+      blockId: SEEDED_BLOCK_ID,
+    });
+    await waitFor(() => {
+      expect(scrolled.some((el) => el.closest(`[data-block-id="${SEEDED_BLOCK}"]`))).toBe(true);
+    });
+    expect(page.row(SEEDED_BLOCK)).toBeInTheDocument();
   });
 });

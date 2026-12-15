@@ -2128,6 +2128,41 @@ export function BlockOutliner({
     ],
   );
 
+  // The Comments panel: the side panel on a wide window, the sheet under the pill on a phone.
+  const showCommentsPanel = useCallback(() => {
+    setInspectorTab('comments');
+    if (viewport.usesPill) {
+      setMobileInspectorOpen(true);
+    } else if (!inspectorOpen) {
+      toggleInspector();
+    }
+  }, [setInspectorTab, viewport.usesPill, setMobileInspectorOpen, inspectorOpen, toggleInspector]);
+
+  const handleCommentSelection = useCallback(
+    (selectedText: string, editorBlockId: string) => {
+      // The comment is about the block the text was selected in. Its `^id` is written into the
+      // note only when the comment is sent (`CommentsPanel`).
+      const block = blocks.find((b) => b.id === editorBlockId);
+      setPendingCommentBlock(
+        block ? { pageId, editorBlockId, blockId: block.blockId ?? null } : null,
+      );
+      if (onCommentSelection) {
+        onCommentSelection(selectedText);
+        return;
+      }
+      setPendingCommentQuote(selectedText);
+      showCommentsPanel();
+    },
+    [
+      blocks,
+      pageId,
+      onCommentSelection,
+      setPendingCommentBlock,
+      setPendingCommentQuote,
+      showCommentsPanel,
+    ],
+  );
+
   // ── BlockMenu action execution ─────────────────────────────────────────────
   const ensureExplicitBlockId = useCallback(
     async (targetPageId: string, targetBlockId: string): Promise<string | null> => {
@@ -2189,6 +2224,11 @@ export function BlockOutliner({
         }
         case 'copy-text': {
           await copyAndToast(block.text);
+          break;
+        }
+        case 'comment': {
+          // A comment about the whole block: no quote. Its `^id` is written when it is sent.
+          handleCommentSelection('', block.id);
           break;
         }
         case 'qr': {
@@ -2285,6 +2325,7 @@ export function BlockOutliner({
       indentSelectedBlocks,
       outdentSelectedBlocks,
       deleteSelectedBlocks,
+      handleCommentSelection,
     ],
   );
 
@@ -2980,41 +3021,6 @@ export function BlockOutliner({
       }
     },
     [onEncryptSelection, requestInlineEncrypt, pageId, activeDestination, openPage],
-  );
-
-  // The Comments panel: the side panel on a wide window, the sheet under the pill on a phone.
-  const showCommentsPanel = useCallback(() => {
-    setInspectorTab('comments');
-    if (viewport.usesPill) {
-      setMobileInspectorOpen(true);
-    } else if (!inspectorOpen) {
-      toggleInspector();
-    }
-  }, [setInspectorTab, viewport.usesPill, setMobileInspectorOpen, inspectorOpen, toggleInspector]);
-
-  const handleCommentSelection = useCallback(
-    (selectedText: string, editorBlockId: string) => {
-      // The comment is about the block the text was selected in. Its `^id` is written into the
-      // note only when the comment is sent (`CommentsPanel`).
-      const block = blocks.find((b) => b.id === editorBlockId);
-      setPendingCommentBlock(
-        block ? { pageId, editorBlockId, blockId: block.blockId ?? null } : null,
-      );
-      if (onCommentSelection) {
-        onCommentSelection(selectedText);
-        return;
-      }
-      setPendingCommentQuote(selectedText);
-      showCommentsPanel();
-    },
-    [
-      blocks,
-      pageId,
-      onCommentSelection,
-      setPendingCommentBlock,
-      setPendingCommentQuote,
-      showCommentsPanel,
-    ],
   );
 
   // A block's threads are those whose comment file names the block's `^id`.

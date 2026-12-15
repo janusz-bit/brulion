@@ -8,6 +8,7 @@ import {
   IndentIncrease,
   Link,
   Link2,
+  MessageSquare,
   PenTool,
   QrCode,
   Sparkles,
@@ -35,6 +36,7 @@ export type BlockMenuAction =
   | 'copy-heading-link'
   | 'copy-embed'
   | 'copy-text'
+  | 'comment'
   | 'qr'
   | 'ai-writing'
   | 'insert-image'
@@ -142,6 +144,12 @@ export function BlockMenu({
           group: 'copy',
           label: t('blockMenuCopyText'),
           icon: <Copy size={16} />,
+        },
+        {
+          id: 'comment',
+          group: 'tools',
+          label: t('blockMenuComment'),
+          icon: <MessageSquare size={16} />,
         },
         {
           id: 'qr',

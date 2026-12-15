@@ -8696,15 +8696,22 @@ an author (none: "Brulion"), the quoted text, the comment.
   block — folded away, or gone from the note) with **Show all**, which lists every thread of the
   page again. Without the filter a block's thread carries the block's name over its text; pressing
   it sets the same filter. The filter is one page's (`appStore.commentsBlockFilter`): another
-  page shows all of its comments.
-* **Writing one.** "Comment on selection" in a block of the outliner fills the quote and makes
-  the comment the block's: the form says "On the block" with the block's words and an **×**
+  page shows all of its comments. Pressing a thread's block name, or the block's name in the
+  filter row, also brings the block into view in the note: the outline's jump to its line (which
+  unfolds its parents and leaves a zoom that hides it, then marks the row), or Reading mode's
+  element of the block (`data-reading-block`), centred and marked for a moment
+  (`.reading-block--revealed`). On a phone the inspector's sheet, which covers the note, closes;
+  the filter stays.
+* **Writing one.** "Comment on selection" in a block of the outliner or of Reading mode fills the
+  quote and makes the comment the block's; the block menu's **Comment on block** does the same
+  with no quote, nothing selected: the form says "On the block" with the block's words and an **×**
   ("Comment on the whole page instead"). Under a block's filter a new comment is that block's by
   default. A block without an id gets one (`editor.command` `ensureBlockId`) **when the comment is
   sent** — a comment given up leaves the note as it was. If the block is gone by then the comment
   is not sent and a toast says so; it is never moved to the page silently. An answer is about its
-  thread's block. A selection in the reading or the source view names no block: such a comment is
-  the page's.
+  thread's block. In Reading mode the block is the one the selection starts in, when it is one
+  block's text (lines shown together — a fence, a table, a callout — and rich blocks name none);
+  a selection in the source view names no block: such a comment is the page's.
 
 `comments.list|add|resolve|delete` (docs/TAURI.md "The RPC contract": `blockId` on
 `CommentsAddParams` and `CommentItemDto`) run over `brulion-comments::CommentStore`, which writes
@@ -8713,7 +8720,8 @@ is renamed or moved. The command line: `brulion-cli comment list|add [--block ID
 Tests: `brulion-comments` (`tests/comments.rs`: the file, the store, extra keys in one write),
 `brulion-app-shell` (`tests/editor_extras.rs`: the RPC round trip with Polish text and escaped
 quotes, the single write, a refused block id), `web/src/shell/BlockComments.test.tsx` (the badge,
-the filter, the block of a selection, a phone) and `tests/desktop/block-comments.test.mjs` (the
+the filter, the block of a selection in the outline and in Reading mode, the block menu, going to
+the block, a phone) and `tests/desktop/block-comments.test.mjs` (the
 real app and the files).
 
 ## Notebooks in a Git repository

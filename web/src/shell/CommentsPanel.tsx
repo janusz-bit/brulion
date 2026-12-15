@@ -40,6 +40,37 @@ function blockLabel(
   return words || untitled;
 }
 
+/** How long a block brought into view stays marked (as a block moved in the outline). */
+const REVEAL_MARK_MS = 1500;
+
+/**
+ * Brings a block of the open page into view in the main pane: Reading mode's element for it, or
+ * the outline's row. In the outline a block with a known line goes through the outline's own
+ * jump, which also unfolds its parents and leaves a zoom that hides it.
+ */
+function revealBlock(pageId: string, block: EditorBlock) {
+  const root = document.querySelector<HTMLElement>('[data-testid="page-view"]');
+  if (!root) return;
+  const id = CSS.escape(block.id);
+  const reading = root.querySelector<HTMLElement>(`[data-reading-block="${id}"]`);
+  if (reading) {
+    reading.scrollIntoView?.({ block: 'center', behavior: 'smooth' });
+    reading.classList.add('reading-block--revealed');
+    window.setTimeout(() => reading.classList.remove('reading-block--revealed'), REVEAL_MARK_MS);
+    return;
+  }
+  // Reading mode without the block's own element (a rich block): nothing to scroll to.
+  if (root.querySelector('[data-testid="page-reading-view"]')) return;
+  if (!root.querySelector('[data-block-id]')) return;
+  if (typeof block.line === 'number' && Number.isFinite(block.line)) {
+    useAppStore.setState({ pendingJumpLine: { pageId, line: block.line } });
+    return;
+  }
+  root
+    .querySelector<HTMLElement>(`[data-block-id="${id}"]`)
+    ?.scrollIntoView?.({ block: 'center', behavior: 'smooth' });
+}
+
 export function CommentsPanel() {
   const { t } = useI18n();
   const activePage = useAppStore((s) => s.activePage);
@@ -54,6 +85,8 @@ export function CommentsPanel() {
   const commentsBlockFilter = useAppStore((s) => s.commentsBlockFilter);
   const setCommentsBlockFilter = useAppStore((s) => s.setCommentsBlockFilter);
   const runEditorCommand = useAppStore((s) => s.runEditorCommand);
+  const mobileInspectorOpen = useAppStore((s) => s.mobileInspectorOpen);
+  const setMobileInspectorOpen = useAppStore((s) => s.setMobileInspectorOpen);
   const pushToast = useAppStore((s) => s.pushToast);
 
   const [authorDraft, setAuthorDraft] = useState('');
@@ -88,9 +121,10 @@ export function CommentsPanel() {
     setFilterTargetDismissed(false);
   }, [filterBlockId]);
 
-  // "Comment on selection": the quote, and the block it was selected in when the outliner named
-  // one (the reading and the source view name none). Another block's comments shown until then
-  // give way to all, so the new comment is in the list once it is sent.
+  // "Comment on selection": the quote, and the block it was selected in when the outline or
+  // Reading mode named one (the source view names none; the block menu's "Comment on block" names
+  // the block with no quote). Another block's comments shown until then give way to all, so the
+  // new comment is in the list once it is sent.
   useEffect(() => {
     if (pendingCommentQuote === null && pendingCommentBlock === null) return;
     if (pendingCommentQuote !== null) setQuoteDraft(pendingCommentQuote);
@@ -142,6 +176,17 @@ export function CommentsPanel() {
     (activeFilter && !filterTargetDismissed
       ? { editorBlockId: null, blockId: activeFilter.blockId }
       : null);
+
+  /**
+   * A block's name was pressed: the note shows the block, the panel its threads alone. On a phone
+   * the sheet covers the note, so it closes; the filter stays for when it is opened again.
+   */
+  const goToBlock = (blockId: string, filter: boolean) => {
+    if (filter) setCommentsBlockFilter({ pageId: activePage.id, blockId });
+    if (mobileInspectorOpen) setMobileInspectorOpen(false);
+    const block = activePage.blocks.find((b) => b.blockId === blockId);
+    if (block) revealBlock(activePage.id, block);
+  };
 
   const clearTarget = () => {
     setSelectionTarget(null);
@@ -268,13 +313,18 @@ export function CommentsPanel() {
         <div className="comments-panel__filter" data-testid="comments-block-filter">
           <span className="comments-panel__filter-text">
             <span className="comments-panel__filter-kind">{t('commentsBlockFilterLabel')}</span>
-            <span
-              className="comments-panel__block-name"
+            <button
+              type="button"
+              className="comments-panel__block-name comments-panel__block-link"
               data-testid="comments-block-filter-label"
+              aria-label={t('commentsGoToBlockAria', {
+                block: labelOf({ editorBlockId: null, blockId: activeFilter.blockId }),
+              })}
               title={labelOf({ editorBlockId: null, blockId: activeFilter.blockId })}
+              onClick={() => goToBlock(activeFilter.blockId, false)}
             >
               {labelOf({ editorBlockId: null, blockId: activeFilter.blockId })}
-            </span>
+            </button>
           </span>
           <button
             type="button"
@@ -393,9 +443,7 @@ export function CommentsPanel() {
                       data-testid={`comment-block-${root.id}`}
                       aria-label={t('commentsBlockLabelAria', { block: rootBlockLabel })}
                       title={rootBlockLabel}
-                      onClick={() =>
-                        setCommentsBlockFilter({ pageId: activePage.id, blockId: rootBlockId })
-                      }
+                      onClick={() => goToBlock(rootBlockId, true)}
                     >
                       <CornerDownRight size={13} aria-hidden="true" />
                       <span className="comments-panel__block-name">{rootBlockLabel}</span>
