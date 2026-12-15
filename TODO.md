@@ -1,23 +1,28 @@
 # To do
 
 Actionable engineering backlog for Brulion (100% pure-Rust backend + Tauri v2 + React/TypeScript +
-WebAssembly). Currently running in **bug-fix-only mode**: the parallel hourly orchestrator works
-through `## Backlog` (bug fixes only) and stops automatically once `## Backlog` is empty and all
-open PRs merge. Feature and enhancement items are preserved under `## Deferred Features`.
+WebAssembly). Currently running in **full backlog mode** (bugs, features, performance, tests, and
+docs; `maxConcurrent = 9` on the x86_64 workstation): the parallel hourly orchestrator works through
+`## Backlog` across mutually disjoint write scopes and stops automatically once `## Backlog` is
+empty and all open PRs merge.
 
 ## Rules for AI agents
 
-* **Bug-fix-only mode (active):** Only dispatch or add verified bugs, regressions, crashes,
-  data-loss/sync/concurrency races, security/privacy flaws, or broken packaging/CI defects under
-  `## Backlog`. Do not add new features or speculative enhancements while bug-fix-only mode is
-  active.
-* **Parallel orchestrator ownership:** When running as a parallel worker (`maxConcurrent > 1`), do
-  **not** edit `TODO.md` or `docs/MANUAL_CHECKS.md` in your PR; put
-  `Implements TODO: <exact item title>` at the top of the PR body and list any verified out-of-scope
-  bug follow-ups under `## Follow-up TODO Proposals`. The orchestrator updates `TODO.md` centrally
-  after PRs merge.
-* **Respect settled decisions:** Read `docs/DECISIONS.md` first. Never propose dropped or paused
-  directions (C++/Qt/QML/CMake, `atrament-rs`, model fine-tuning, PR #55 Nix compiler flags).
+* **Follow-up bar (keep the backlog converging / anti-Hydra):** During an active orchestrator loop,
+  only propose code-verified out-of-scope **P0/P1 defects** (crash, data loss/corruption,
+  sync/concurrency race, security/privacy flaw, or broken build/CI/packaging) for `## Backlog` —
+  always with `**Scope:**`, `file:line`, acceptance criteria, automated tests, and source
+  attribution. Do not pad `## Backlog` with cosmetic polish, refactors, or speculative enhancements
+  (park genuine future ideas in a paused `## Deferred Features` section when applicable). Deduplicate
+  against existing entries before adding.
+* **Parallel orchestrator ownership (`maxConcurrent > 1`):** When running as a parallel worker, do
+  **not** edit `TODO.md` or `docs/MANUAL_CHECKS.md` in your PR (otherwise parallel PRs conflict on
+  every merge); put `Implements TODO: <exact item title>` at the top of the PR body and list only
+  verified out-of-scope **P0/P1 defects** under `## Follow-up TODO Proposals` (or `None verified.`).
+  The orchestrator updates `TODO.md` centrally in batches after PRs merge.
+* **Respect settled decisions:** Read `docs/DECISIONS.md` and `CLAUDE.md` first. Never propose
+  dropped, paused, or rejected directions (C++/Qt/QML/CMake, `atrament-rs`, model fine-tuning, PR
+  #55 Nix compiler flags).
 * **Keep this list 100% agent-executable:** Put physical-device checks, store submissions,
   code-signing, and real third-party account checks in `docs/MANUAL_CHECKS.md` instead.
 
@@ -25,6 +30,10 @@ open PRs merge. Feature and enhancement items are preserved under `## Deferred F
 
 * **Unify remaining German "Lernkarten" wording and built-in assistant titles across web, plugins,
   and demo vault** *(proposed by Fable 5.2 in PR #305, 2026-12-14)*
+  * **Scope:** `web/src/i18n/de.ts`, `plugins/fiszki/`,
+    `rust/crates/brulion-wasm-plugins/builtin/{fiszki.wasm,SOURCE_SHA256}`,
+    `rust/crates/brulion-extensions/builtin/fiszki.luau`, `src-tauri/src/extensions_vm.rs`,
+    `rust/crates/brulion-app-settings/`, `rust/crates/brulion-app-shell/src/extensions_m9b.rs`
   * **Problem:** Several files outside PR #305 still say "Karteikarten" instead of "Lernkarten"
     (`web/src/i18n/de.ts`, `plugins/fiszki/src/i18n.rs:354-379`,
     `rust/crates/brulion-extensions/builtin/fiszki.luau:344-369`,
@@ -39,13 +48,12 @@ open PRs merge. Feature and enhancement items are preserved under `## Deferred F
   * **Tests:** `cargo test` in `rust/`, `src-tauri/`, and `plugins/` (including
     `brulion-wasm-plugins` `builtin_freshness`), plus `npm --prefix web run check`.
 
-## Deferred Features (paused — bug-fix-only mode)
-
-Feature, enhancement, performance-optimization, and non-bug polish items intentionally paused
-while the orchestrator finishes bug fixes under `## Backlog` and terminates.
-
 * **Restore full-text search across attachments (PDF, DOCX, PPTX, ODT, EPUB)** *(proposed by Opus
   5.5)*
+  * **Scope:** `rust/crates/brulion-app-shell/{Cargo.toml,src/obsidian_features.rs,src/methods.rs}`,
+    workspace `Cargo.lock` files (`rust/`, `src-tauri/`, `src-wasm/`),
+    `web/src/rpc/protocol.generated.ts`, `web/src/views/SearchView.tsx`,
+    `web/src/i18n/{en,pl,de}.ts`, `tests/desktop/finding.test.mjs`
   * **Problem:** `search.query` (`rust/crates/brulion-app-shell/src/obsidian_features.rs:2940`) only
     returns `'page' | 'block' | 'task' | 'journal'` hits (`web/src/rpc/protocol.generated.ts:3274`);
     `brulion-app-attachments` is not wired into `brulion-app-shell`, so attachment text search is
@@ -60,6 +68,10 @@ while the orchestrator finishes bug fixes under `## Backlog` and terminates.
 
 * **Flashcards: support recall-fork `tracked_files.json` FSRS state and picture occlusion cards**
   *(existing TODO, verified by Opus 5.5 & Sonnet 5.5)*
+  * **Scope:** `plugins/fiszki/`,
+    `rust/crates/brulion-wasm-plugins/builtin/{fiszki.wasm,SOURCE_SHA256}`,
+    `rust/crates/brulion-app-shell/src/study.rs`, `web/src/views/FlashcardsView.tsx`,
+    `web/src/i18n/{en,pl,de}.ts`, `docs/SYNTAX.md`, `docs/UI.md`, `docs/guide/{en,pl,de}/`
   * **Problem:** Neither external FSRS state from Obsidian Spaced Repetition's recall fork
     (`tracked_files.json`) nor picture occlusion flashcards exist yet in `plugins/fiszki`,
     `brulion-app-shell/src/study.rs`, or `web/src/views/FlashcardsView.tsx`.
@@ -72,6 +84,9 @@ while the orchestrator finishes bug fixes under `## Backlog` and terminates.
 
 * **Obsidian compatibility: render Advanced Canvas portals and Bases map view** *(existing TODO,
   verified by Opus 5.5)*
+  * **Scope:** `rust/crates/brulion-canvas/`, `rust/crates/brulion-views/src/bases.rs`,
+    `rust/crates/brulion-app-shell/`, `web/src/rpc/protocol.generated.ts`,
+    `web/src/views/CanvasView.tsx`, `web/src/views/BasesView.tsx`, `web/src/i18n/{en,pl,de}.ts`
   * **Problem:** `CanvasView.tsx` preserves Advanced Canvas portal nodes (`brulion-canvas`) without
     rendering the target canvas preview/portal card or `interdimensionalEdges`, and Bases `map` view
     (`rust/crates/brulion-views/src/bases.rs:222`, `web/src/views/BasesView.tsx`) currently falls
@@ -86,6 +101,9 @@ while the orchestrator finishes bug fixes under `## Backlog` and terminates.
 
 * **Publish phone/mobile local threads back to desktop (`POST /devices/publish` & `GET
   /devices/inbox`)** *(proposed by Gemini 4 Neon in PR #277, 2026-12-14)*
+  * **Scope:** `rust/crates/brulion-cli-serve/src/acp/devices.rs`,
+    `src-tauri/src/remote_threads.rs`, `web/src/views/AgentsView.tsx`,
+    `web/src/i18n/{en,pl,de}.ts`, `docs/CODE.md`, `tests/desktop/remote-threads.test.mjs`
   * **Problem:** `rust/crates/brulion-cli-serve/src/acp/devices.rs` already implements
     `POST devices/publish` and `GET devices/inbox?wait=`, while `src-tauri/src/remote_threads.rs`
     and `web/src/views/AgentsView.tsx` only pull and steer desktop threads from mobile; the phone
@@ -99,6 +117,9 @@ while the orchestrator finishes bug fixes under `## Backlog` and terminates.
 
 * **Add live remote PTY terminal support in `RemoteThreadCanvas`** *(proposed by Gemini 4 Neon in
   PR #277, 2026-12-14)*
+  * **Scope:** `rust/crates/brulion-cli-serve/src/acp/host.rs`, `src-tauri/src/remote_threads.rs`,
+    `web/src/views/RemoteThreadCanvas.tsx`, `web/src/i18n/{en,pl,de}.ts`, `docs/CODE-TERMINAL.md`,
+    `tests/desktop/`
   * **Problem:** `web/src/views/RemoteThreadCanvas.tsx` shows a remote project's branches and
     changed files but cannot open or stream a remote PTY terminal session over
     `src-tauri/src/remote_threads.rs` and `rust/crates/brulion-cli-serve/src/acp/host.rs`.
@@ -110,6 +131,8 @@ while the orchestrator finishes bug fixes under `## Backlog` and terminates.
 
 * **Support image attachments in remote `POST /acp/v1/chats/send`** *(proposed by Gemini 4 Neon in
   PR #277, 2026-12-14)*
+  * **Scope:** `rust/crates/brulion-cli-serve/src/acp/host.rs`, `src-tauri/src/remote_threads.rs`,
+    `web/src/views/RemoteThreadCanvas.tsx`, `web/src/i18n/{en,pl,de}.ts`
   * **Problem:** `web/src/views/RemoteThreadCanvas.tsx` and `src-tauri/src/remote_threads.rs`
     (`chats/send`) send plain text prompts only, without forwarding attached images or screenshots
     to `rust/crates/brulion-cli-serve/src/acp/host.rs`.
@@ -121,6 +144,10 @@ while the orchestrator finishes bug fixes under `## Backlog` and terminates.
 
 * **Load the full exercise catalog (and its photos) in the browser build's Gym view** *(proposed by
   Opus 5.5 while adding exercise photos and videos, 2026-12-14)*
+  * **Scope:** `rust/crates/brulion-app-shell/src/{gym.rs,methods.rs}`,
+    `web/src/rpc/protocol.generated.ts`, `src-tauri/src/extensions_vm.rs`,
+    `web/src/views/GymView.tsx`, `web/src/rpc/nativeBridge.ts`, `docs/TAURI.md`, `docs/WASM.md`,
+    `tests/web/wasm-app.e2e.mjs`
   * **Problem:** `web/src/views/GymView.tsx` enriches the Catalog tab with the 879-exercise
     `exercises.json` only through `extVmExercisesSearch` (`web/src/rpc/nativeBridge.ts`), which
     returns nothing outside Tauri, so the browser WASM build lists only the 16 built-in exercises of
@@ -136,6 +163,9 @@ while the orchestrator finishes bug fixes under `## Backlog` and terminates.
 
 * **Keep free-exercise-db exercise photos on the device for offline use** *(proposed by Opus 5.5
   while adding exercise photos and videos, 2026-12-14)*
+  * **Scope:** `src-tauri/src/` (device-state photo cache + command),
+    `web/src/views/GymExerciseMedia.tsx`, `web/src/views/Settings*.tsx`,
+    `web/src/i18n/{en,pl,de}.ts`, `docs/guide/{en,pl,de}/`, `tests/desktop/gym-media.test.mjs`
   * **Problem:** The Gym view's catalog photos (`pictures` from `gym.summary` /
     `ext_vm_exercises_search`) load from `raw.githubusercontent.com` each time and rely on the
     WebView's HTTP cache; offline, a photo never seen (or evicted) shows only the "Photo
@@ -149,6 +179,9 @@ while the orchestrator finishes bug fixes under `## Backlog` and terminates.
 
 * **Open a notebook on worker threads (L1): read, decode and parse notes beside the merge**
   *(proposed by Fable 5.2 while wiring the index cache, 2026-12-14)*
+  * **Scope:** `rust/crates/brulion-app-shell/src/{index_cache.rs,shell.rs}`,
+    `rust/crates/brulion-app-shell/tests/index_cache.rs`, `src-tauri/src/backend.rs`,
+    `docs/PERFORMANCE.md`
   * **Problem:** `brulion-app-shell`'s `load_index` (`src/index_cache.rs`) runs
     `brulion_notebook::IndexLoader` with `WorkerPool::default()`, i.e. on the one thread that opens
     the notebook. In a release build of 3,000 notes of 20 blocks the per-note work the loader can
@@ -170,6 +203,8 @@ while the orchestrator finishes bug fixes under `## Backlog` and terminates.
 
 * **Android E2E: the index cache is written when the app goes to the background and used by the
   next cold start** *(proposed by Fable 5.2 while wiring the index cache, 2026-12-14)*
+  * **Scope:** `tests/android/brulion.e2e.test.mjs`, `tests/android/summary.mjs`, `docs/TAURI.md`
+    ("Android end-to-end tests"; label PR `e2e-android`)
   * **Problem:** On Android the notebook's index cache is saved when the activity pauses
     (`WindowEvent::Suspended` in `src-tauri/src/lib.rs` → `index_cache::save_now`), since the
     system may end a paused app at any time. Rust tests cover the shell's and the host's parts
@@ -179,15 +214,18 @@ while the orchestrator finishes bug fixes under `## Backlog` and terminates.
   * **Done when:** The Android lane gives the app a notebook of at least 200 notes before a
     start, reads that start's `startup: index:` line (`cache absent`; from logcat or, where the
     line does not reach it, from the app's diagnostics log through the WebView), sends the app to
-    the background (`input keyevent KEYCODE_HOME`) and finds `index-cache.bin` in the notebook's
-    `.brulion/state`, then force-stops and starts the app and reads
-    `… from the index cache, 0 parsed (cache used` — with the cold-start time of both starts in
-    the job summary (`tests/android/summary.mjs`).
+    the background (`input keyevent KEYCODE_HOME`) and finds `index-cache.bin` in the app's private
+    device state folder (`<app data>/vaults/<id>` per PR #465), then force-stops and starts the app
+    and reads `… from the index cache, 0 parsed (cache used` — with the cold-start time of both
+    starts in the job summary (`tests/android/summary.mjs`).
   * **Tests:** The new steps in `tests/android/brulion.e2e.test.mjs`, run by the `e2e-android`
     label on the pull request; docs/TAURI.md "Android end-to-end tests" lists them.
 
 * **Browser build: list, download and delete quarantined snapshots in Backups** *(proposed by
   Fable 5.2 while guarding the stored snapshot, 2026-12-14)*
+  * **Scope:** `web/src/rpc/wasmPersistence.ts`, `web/src/views/BackupsView.tsx`,
+    `web/src/views/BackupsBrowserWasm.test.tsx`, `web/src/i18n/{en,pl,de}.ts`, `docs/WASM.md`,
+    `tests/web/wasm-app.e2e.mjs`
   * **Problem:** "Start fresh" in the recovery dialog keeps the stored snapshot under
     `brulion:wasm:snapshot:v1:quarantine:<ISO time>` (`SnapshotStorage.quarantine`,
     `web/src/rpc/wasmPersistence.ts`), in IndexedDB or `localStorage`. Nothing in the app shows
@@ -204,6 +242,8 @@ while the orchestrator finishes bug fixes under `## Backlog` and terminates.
 
 * **Block comments polish: reading-view selection, block menu action, scroll-to-block, and guide
   (`en`/`pl`/`de`)** *(proposed by Fable 5.2 in PR #294, 2026-12-14)*
+  * **Scope:** `web/src/views/PageView.tsx`, `web/src/shell/BlockComments.test.tsx`,
+    `web/src/i18n/{en,pl,de}.ts`, `docs/guide/{en,pl,de}/`, `tests/desktop/block-comments.test.mjs`
   * **Problem:** `handleSelectionComment` in `web/src/views/PageView.tsx` passes only the quote text
     in reading/source view (creating a page comment instead of targeting the block), `BlockMenu` has
     no "Comment on block" action without selecting text, clicking a comment thread's block label
@@ -219,6 +259,8 @@ while the orchestrator finishes bug fixes under `## Backlog` and terminates.
 
 * **Port the six UX-bench agent scenarios to the Agents view, fix `app chat start --project`, and
   wire `tst_ux_bench.sh` into CI** *(proposed by Opus 5.5 in PR #316, 2026-12-14)*
+  * **Scope:** `src-tauri/src/{ipc_server.rs,remote_threads.rs}`, `scripts/ux-bench/brulion.mjs`,
+    `tests/scripts/tst_ux_bench.sh`, `.github/workflows/`, `tests/desktop/`
   * **Problem:** The six agent scenarios in `scripts/ux-bench/brulion.mjs` are currently skipped
     because `brulion-cli app chat start --project` returns `ok` without creating a visible thread in
     the Agents view (`chat list` stays empty), and `tests/scripts/tst_ux_bench.sh` is not yet wired
@@ -231,6 +273,9 @@ while the orchestrator finishes bug fixes under `## Backlog` and terminates.
 
 * **Batch multi-cell Bases writes in one `bases.saveCells` RPC and wire `onCellsSave` to embedded
   bases** *(proposed by Fable 5.2 in PR #314, 2026-12-14)*
+  * **Scope:** `rust/crates/brulion-app-shell/src/{shell.rs,methods.rs}`,
+    `web/src/rpc/protocol.generated.ts`, `web/src/views/BasesView.tsx`,
+    `web/src/shell/{RichPageBlocks.tsx,InlineRichBlock.tsx}`
   * **Problem:** Multi-cell paste/cut/clear/undo in Bases still issues N separate `bases.save` RPC
     calls (`rust/crates/brulion-app-shell/src/shell.rs`), each rewriting a note and emitting
     `VaultChanged`; embedded bases in `web/src/shell/RichPageBlocks.tsx` and
@@ -245,6 +290,8 @@ while the orchestrator finishes bug fixes under `## Backlog` and terminates.
 
 * **Document Bases table keyboard grid in guides (`en`/`pl`/`de`), `ShortcutsModal.tsx`, and
   `DESIGN.md`** *(proposed by Fable 5.2 in PR #314, 2026-12-14)*
+  * **Scope:** `docs/guide/{en,pl,de}/`, `web/src/shell/ShortcutsModal.tsx`,
+    `web/src/i18n/{en,pl,de}.ts`, `DESIGN.md`
   * **Problem:** The Bases pages in `docs/guide/{en,pl,de}/`, `web/src/shell/ShortcutsModal.tsx`,
     and `DESIGN.md` do not document the new Bases table keyboard grid shortcuts (`Arrow`/`Tab`/
     `Home`/`End`/`F2`/`Shift+Arrow`/`Ctrl+A`/`Ctrl+C`/`V`/`X`/`Delete`/`Ctrl+Z`) or cursor/range
@@ -255,6 +302,8 @@ while the orchestrator finishes bug fixes under `## Backlog` and terminates.
 
 * **Add touch range selection and Copy/Paste/Clear bar to Bases table** *(proposed by Fable 5.2 in
   PR #314, 2026-12-14)*
+  * **Scope:** `web/src/views/BasesView.tsx`, `web/src/i18n/{en,pl,de}.ts`,
+    `tests/web/wasm-app.e2e.mjs`
   * **Problem:** On touch devices, tapping a Bases table cell moves the cursor or enters edit mode,
     while selecting a rectangular range requires a hardware `Shift` key.
   * **Done when:** Long-press / drag selection handles let touch users select a rectangular cell
@@ -266,6 +315,7 @@ while the orchestrator finishes bug fixes under `## Backlog` and terminates.
 * **Extend `documented_events_and_commands_match_the_code` in `src-tauri/src/lib.rs` to cover all
   registered Tauri commands and events** *(proposed by Gemini 4 Neon in PR #361, verified
   2026-12-14)*
+  * **Scope:** `src-tauri/src/lib.rs`, `docs/TAURI.md`
   * **Problem:** `documented_events_and_commands_match_the_code` (`src-tauri/src/lib.rs:968`) only
     checks an older subset of Tauri commands and events against `docs/TAURI.md`, omitting newer
     registered commands (`code_pty_*`, `code_git_remote_op`..`code_open_preview_window`,
@@ -279,6 +329,8 @@ while the orchestrator finishes bug fixes under `## Backlog` and terminates.
 
 * **Report the focused editor's selection in the remote control's item description** *(proposed by
   Fable 5.2 in PR #341, 2026-12-14)*
+  * **Scope:** `web/src/shell/ipcDomBridge.ts`, `web/src/shell/ipcDomBridge.test.tsx`,
+    `docs/CLI.md`, `tests/desktop/`
   * **Problem:** `describe()` in `web/src/shell/ipcDomBridge.ts` reports an item's text and
     geometry but omits `selectionStart`/`selectionEnd`, so `tests/desktop/` can only infer the
     editor caret position indirectly by typing a marker character.
@@ -290,6 +342,8 @@ while the orchestrator finishes bug fixes under `## Backlog` and terminates.
 
 * **Share one inline token regex between `InlineMarkdown.tsx` and `clickCaretOffset.ts`** *(proposed
   by Fable 5.2 in PR #341, 2026-12-14)*
+  * **Scope:** `web/src/shell/InlineMarkdown.tsx`, `web/src/shell/clickCaretOffset.ts`,
+    `web/src/shell/clickCaretOffset.test.tsx`, `web/src/shell/BlockItemCaret.test.tsx`
   * **Problem:** `web/src/shell/clickCaretOffset.ts` duplicates `InlineMarkdown.tsx`'s inline token
     regex (`INLINE_TOKEN_RE`) with a source-text comparison test keeping them in sync.
   * **Done when:** `InlineMarkdown.tsx` exports the shared inline token expression (or source
@@ -300,6 +354,8 @@ while the orchestrator finishes bug fixes under `## Backlog` and terminates.
 
 * **Document `--remap-path-prefix` for user-built WASM plugins in `docs/WASM-PLUGINS.md`**
   *(proposed by Opus 5.5 in PR #381, verified 2026-12-14)*
+  * **Scope:** `docs/WASM-PLUGINS.md`, `plugins/example-hello/` (only if adding `.cargo/config.toml`
+    — rebuild `builtin/SOURCE_SHA256` if `plugins/` changes)
   * **Problem:** The user plugin build step in `docs/WASM-PLUGINS.md:208` runs plain
     `cargo build --release --target wasm32-unknown-unknown` without `--remap-path-prefix`, so a
     plugin shared with others embeds the author's local home/checkout/Cargo paths in panic strings.
@@ -311,6 +367,8 @@ while the orchestrator finishes bug fixes under `## Backlog` and terminates.
 
 * **Teach `brulion-sync`'s `syncthing_live_conflict_merge_drawings_and_notes` about `.canvas`
   conflicts** *(proposed by Fable 5.2 in PR #373, verified 2026-12-14)*
+  * **Scope:** `rust/crates/brulion-sync/tests/syncthing_live.rs`,
+    `scripts/syncthing-conflict-test.sh`
   * **Problem:** `syncthing_live_conflict_merge_drawings_and_notes`
     (`rust/crates/brulion-sync/tests/syncthing_live.rs:516`) asserts exactly three conflicts and
     treats every non-drawing conflict as a Markdown note, forcing `scripts/syncthing-conflict-test.sh:495`
