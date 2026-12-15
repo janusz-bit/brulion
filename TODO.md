@@ -177,30 +177,6 @@ empty and all open PRs merge.
   * **Tests:** Rust tests for the store (pinned-URL check, size cap, eviction, corrupt file
     ignored), Vitest for offline display from the cache, and desktop E2E with the network off.
 
-* **Open a notebook on worker threads (L1): read, decode and parse notes beside the merge**
-  *(proposed by Fable 5.2 while wiring the index cache, 2026-12-14)*
-  * **Scope:** `rust/crates/brulion-app-shell/src/{index_cache.rs,shell.rs}`,
-    `rust/crates/brulion-app-shell/tests/index_cache.rs`, `src-tauri/src/backend.rs`,
-    `docs/PERFORMANCE.md`
-  * **Problem:** `brulion-app-shell`'s `load_index` (`src/index_cache.rs`) runs
-    `brulion_notebook::IndexLoader` with `WorkerPool::default()`, i.e. on the one thread that opens
-    the notebook. In a release build of 3,000 notes of 20 blocks the per-note work the loader can
-    hand to workers (read and hash the file, decode the cache record or parse, prepare the entry)
-    is about 150 ms of a 190 ms open from the index cache and 190 ms of a 235 ms open without one
-    (docs/PERFORMANCE.md "Cold start: the index cache"); every app update invalidates the cache,
-    so the first start after it parses everything. `IndexLoader` already runs that work on a
-    pool's threads and merges on the owner's (docs/PERFORMANCE.md L1: 2.7× with 4 workers in the
-    C++), but no host lends the shell threads for it.
-  * **Done when:** `ShellConfig` takes a `WorkerPool` for loading (a field beside
-    `IndexCacheConfig::workers`), `src-tauri` lends `clamp(cores − 1, 1, 4)` threads on desktop and
-    Android, `mount_vault` loads with them (`IndexLoader::finish` waits for the workers), the
-    full-text documents the workers prepare are adopted so `warm_search_index` has nothing left,
-    and the browser build (no threads) is unchanged.
-  * **Tests:** `brulion-app-shell`: the same answers (`tests/index_cache.rs`' `answers`) from a
-    threaded and an inline load, with and without a cache, including a note changed while it
-    loads; `src-tauri`: a notebook opened with the pool; the cold and warm open measured before
-    and after with `scripts/bench-notebook.py` (release build), recorded in docs/PERFORMANCE.md.
-
 * **Browser build: list, download and delete quarantined snapshots in Backups** *(proposed by
   Fable 5.2 while guarding the stored snapshot, 2026-12-14)*
   * **Scope:** `web/src/rpc/wasmPersistence.ts`, `web/src/views/BackupsView.tsx`,
