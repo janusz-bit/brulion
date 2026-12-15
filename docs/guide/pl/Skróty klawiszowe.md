@@ -91,6 +91,30 @@ Nowy skrót działa od razu w całej aplikacji: paleta i podpowiedzi przy przyci
 | Alt+← / Alt+→ | przeniesienie kolumny |
 | Esc | wyjście z komórki i cofnięcie wpisanego w niej tekstu |
 
+## Tabela bazy
+Tabela bazy z Obsidiana, gdy jedna z jej komórek ma fokus (na macOS: Cmd zamiast Ctrl).
+
+| Skrót | Działanie |
+|---|---|
+| ↑ / ↓ / ← / → | komórka wyżej / niżej / z lewej / z prawej |
+| Tab / Shift+Tab | następna albo poprzednia komórka, potem następny albo poprzedni wiersz (za ostatnią albo przed pierwszą komórką tabeli: wyjście z tabeli) |
+| Home / End | pierwsza / ostatnia komórka wiersza |
+| Ctrl+Home / Ctrl+End | pierwsza / ostatnia komórka tabeli |
+| Shift+strzałki, Shift+Home / End, Ctrl+Shift+Home / End | zaznaczenie prostokąta komórek (także Shift+kliknięcie) |
+| Ctrl+A | zaznaczenie wszystkich komórek |
+| Enter | edycja komórki; pole wyboru: zaznaczenie albo odznaczenie; link w pierwszej kolumnie: otwarcie notatki wiersza |
+| F2 | edycja komórki |
+| dowolny znak | edycja komórki: to, co wpiszesz, zastępuje jej wartość |
+| Spacja | zaznaczenie albo odznaczenie pola wyboru |
+| Delete / Backspace | wyczyszczenie zaznaczonych komórek |
+| Ctrl+C / Ctrl+X | skopiowanie / wycięcie zaznaczonych komórek (tekst rozdzielany tabulatorami, jak w arkuszach kalkulacyjnych) |
+| Ctrl+V | wklejenie od lewej górnej komórki zaznaczenia |
+| Ctrl+Z | cofnięcie ostatniego kroku (wklejenie, wycięcie albo Delete na wielu komórkach to jeden krok) |
+| Ctrl+Y albo Ctrl+Shift+Z | ponowienie |
+| Esc | z zaznaczenia z powrotem do jednej komórki z kursorem |
+
+W polu komórki: Enter zapisuje, Tab / Shift+Tab zapisują i przechodzą do następnej / poprzedniej komórki, Esc porzuca to, co wpisano. Więcej: [[Zapytania#Tabela bazy z klawiatury|Tabela bazy z klawiatury]].
+
 ## Panel Właściwości
 | Skrót | Działanie |
 |---|---|
