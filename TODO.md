@@ -46,20 +46,6 @@ empty and all open PRs merge.
     (including Polish diacritics), Vitest tests for `SearchView`, and a desktop E2E test in
     `tests/desktop/finding.test.mjs`.
 
-* **P1: Preserve terminal keystroke order in `CodeTerminalPanel` and `code_pty`** *(proposed by
-  Fable 5.2 in PR #482, verified 2026-12-15)*
-  * **Scope:** `web/src/views/m10a/code/CodeTerminalPanel.tsx`, `src-tauri/src/code_pty.rs`,
-    `tests/desktop/code-terminal-order.test.mjs`
-  * **Problem:** `CodeTerminalPanel.tsx:600-602` sends every keydown as an un-awaited
-    `void codePtyInput(...)` invoke and `src-tauri/src/code_pty.rs:1289` is an `async` Tauri
-    command, so concurrent invokes race and deliver keystrokes out of order (observed in UX-bench:
-    `git status` arrived as `igt status`).
-  * **Done when:** Keystrokes for a PTY session are serialized strictly in press order (single
-    per-session queue/ordering guarantee without dropping rapid bursts or pastes).
-  * **Tests:** Vitest ordering test for `CodeTerminalPanel` (with staggered mock `codePtyInput`
-    latencies) and a desktop E2E test in `tests/desktop/` typing a 40-character command in one
-    `app type` call and asserting exact output order in the terminal.
-
 * **P1: Route project thread composer messages to its linked live ACP agent session** *(proposed by
   Fable 5.2 in PR #482, verified 2026-12-15)*
   * **Scope:** `web/src/store/appStore.ts`, `web/src/views/AgentsView.tsx`,
