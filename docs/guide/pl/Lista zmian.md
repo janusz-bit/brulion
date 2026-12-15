@@ -7,6 +7,25 @@ brulion: document
 
 Tu znajdziesz zmiany w każdej wersji Brulionu, od najnowszej. Pełne opisy wydań z plikami do pobrania są na GitHubie: https://github.com/janusz-bit/brulion/releases
 
+## 0.50.0 — 15 grudnia 2026
+
+**Agenci między urządzeniami i tryb Kod**
+- **Wątki z telefonu widoczne na komputerze** — Brulion na telefonie publikuje swoje lokalne wątki (`POST /devices/publish`) i odpowiada na przekazane żądania (`GET /devices/inbox?wait=`), dzięki czemu sparowany komputer wyświetla, śledzi i steruje wątkami telefonu na żywo, a żądania zakończone przekroczeniem czasu (`504`) są czysto usuwane ze skrzynki.
+- **Zdalny interaktywny terminal PTY** — zdalne projekty trybu Kod otwierają żywy terminal PTY wewnątrz `RemoteThreadCanvas` na komputerze i telefonie (kolejkowanie wejścia UTF-8, zmiana rozmiaru, zatrzymywanie, automatyczne ponowne łączenie, mobilne przyciski skrótów, `StdPtyFactory` bez `unsafe` w `brulion-cli acp serve` oraz automatyczne zamykanie sesji po wyjściu).
+- **Załączniki graficzne w zdalnych wątkach** — kompozytor zdalnego wątku załącza obrazy PNG, JPEG, WebP i GIF (wybierak, wklejanie ze schowka, przeciąganie; potrójna walidacja sygnatury bajtów, rozszerzenia i limitu rozmiaru ze zlokalizowanymi komunikatami odmowy po polsku, angielsku i niemiecku), wysyła je przez `POST /acp/v1/chats/send` do agentów ACP i wyświetla w transkrypcie przez ściśle ograniczony `GET chats/picture`.
+- **Niezawodność trybu Kod** — zachowano dokładną kolejność klawiszy w lokalnym terminalu PTY dzięki kolejkom FIFO i nieblokującemu wątkowi zapisu, skierowano wiadomości kompozytora projektu do podpiętych aktywnych sesji ACP, dodano odświeżanie statusu Git w panelu Zmiany po otwarciu i po zakończeniu tury agenta, naprawiono `brulion-cli app chat start --project` oraz dodano raportowanie zaznaczenia (`selection`) w `brulion-cli app`.
+
+**Zgodność z Obsidianem, Bazy i komentarze do bloków**
+- **Portale Advanced Canvas i widok mapy Baz** — natywne renderowanie portali Advanced Canvas oraz widoku mapy w Bazach Obsidiana.
+- **Zaznaczanie zakresu dotykiem i zbiorczy zapis w Bazach** — dodano dotykowe zaznaczanie prostokątnego zakresu komórek z narożnymi uchwytami, pływający pasek Kopiuj / Wklej / Wyczyść (`en`/`pl`/`de`), zbiorczy zapis wielu komórek jednym wywołaniem RPC (`bases.saveCells`) podpięty także do widoków osadzonych oraz pełną dokumentację siatki klawiaturowej Baz w poradnikach, liście skrótów i `DESIGN.md`.
+- **Szlify komentarzy do bloków** — dodano komentowanie bloku z zaznaczenia w trybie czytania i z menu bloku (nadające `` `^id` `` dopiero przy wysłaniu), przewijanie i podświetlanie bloku po kliknięciu odznaki wątku oraz sekcję w dokumentacji po polsku, angielsku i niemiecku.
+
+**Szukanie, Siłownia, Fiszki, przeglądarkowy WASM i wydajność**
+- **Pełnotekstowe szukanie w załącznikach** — przywrócono przeszukiwanie treści plików PDF, DOCX, PPTX, ODT i EPUB.
+- **Zdjęcia Siłowni offline i pełny katalog na każdej platformie** — zapisywanie zdjęć z `free-exercise-db` lokalnie na urządzeniu (z czyszczeniem pamięci podręcznej w Ustawieniach) oraz udostępnienie pełnego katalogu 879 ćwiczeń przez RPC `gym.exercises` w `brulion-app-shell` na desktopie, Androidzie i w wersji przeglądarkowej WASM.
+- **Zgodność Fiszek** — dodano odczyt stanu FSRS z `tracked_files.json` oraz obsługę kart z zakrywaniem fragmentów obrazów (picture occlusion).
+- **Start na wątkach roboczych, kopie z kwarantanny WASM i tłumaczenia** — otwieranie notatników na wątkach roboczych w `brulion-app-shell` (L1), lista, pobieranie, przywracanie i usuwanie migawek z kwarantanny w Kopiach zapasowych wersji przeglądarkowej, ujednolicenie niemieckiej nazwy „Lernkarten” i nazw wbudowanych rozszerzeń, współdzielona fabryka wyrażenia regularnego tokenów między `InlineMarkdown` i `clickCaretOffset` oraz dynamiczny test zgodności komend/zdarzeń Tauri z `docs/TAURI.md` i instrukcja `--remap-path-prefix` dla wtyczek WASM.
+
 ## 0.49.0 — 15 grudnia 2026
 
 **Wydajność, stan urządzenia i prywatność**

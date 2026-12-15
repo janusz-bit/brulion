@@ -1,0 +1,7 @@
+Nowości w 0.50.0:
+• Dwukierunkowi agenci, zdalny terminal PTY i wysyłanie obrazów
+• Portale Canvas, mapa Baz, zaznaczanie dotykiem i komentarze do bloków
+• Szukanie w załącznikach, katalog Siłowni offline i zakrywanie na obrazach
+• Start na wątkach roboczych, kopie z kwarantanny WASM i poprawki trybu Kod
+
+Pełny opis: https://github.com/janusz-bit/brulion/releases/tag/v0.50.0

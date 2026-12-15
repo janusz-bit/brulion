@@ -7,6 +7,25 @@ brulion: document
 
 Hier findest du, was sich in jeder Version von Brulion geändert hat, die neueste zuerst. Die vollständigen Versionshinweise mit Downloads stehen auf GitHub: https://github.com/janusz-bit/brulion/releases
 
+## 0.50.0 — 15. Dezember 2026
+
+**Geräteübergreifende Agenten & Code-Modus**
+- **Vom Telefon veröffentlichte Threads auf dem Desktop** — das mobile Brulion veröffentlicht seine lokalen Threads (`POST /devices/publish`) und beantwortet weitergeleitete Anfragen (`GET /devices/inbox?wait=`), sodass gekoppelte Computer Telefon-Threads live auflisten, verfolgen und steuern können, während abgelaufene `504`-Anfragen sauber aus dem Posteingang entfernt werden.
+- **Interaktives Remote-PTY-Terminal** — entfernte Code-Projekte öffnen in `RemoteThreadCanvas` auf Desktop und Smartphone ein interaktives PTY-Terminal (geordnete UTF-8-Eingabe, Größenanpassung, Stoppen, automatische Wiederverbindung, mobile Schnelltasten, `StdPtyFactory` ohne `unsafe` in `brulion-cli acp serve` und automatisches Aufräumen beim Verlassen).
+- **Bildanhänge in entfernten Threads** — der Remote-Composer hängt PNG-, JPEG-, WebP- und GIF-Bilder an (Auswahl, Einfügen, Drag-and-Drop; dreifach nach Byte-Signatur, Endung und Größenlimit mit lokalisierten Ablehnungen auf Deutsch, Englisch und Polnisch geprüft), überträgt sie über `POST /acp/v1/chats/send` an ACP-Agenten und zeigt sie über das streng begrenzte `GET chats/picture` im Verlauf an.
+- **Zuverlässigkeit im Code-Modus** — bewahrt die Tastenreihenfolge im lokalen PTY-Terminal über FIFO-Warteschlangen und einen nicht blockierenden Schreib-Thread, leitet Projekt-Composer-Nachrichten an verknüpfte aktive ACP-Sitzungen weiter, lädt den Git-Status im Änderungen-Panel beim Öffnen und nach Agenten-Zügen neu, lässt `brulion-cli app chat start --project` einen echten Agenten-Thread anlegen und meldet die Textauswahl (`selection`) in `brulion-cli app`.
+
+**Obsidian-Kompatibilität, Bases & Blockkommentare**
+- **Advanced-Canvas-Portale und Bases-Kartenansicht** — native Darstellung von Obsidian-Advanced-Canvas-Portalen und der Bases-Kartenansicht.
+- **Touch-Bereichsauswahl und gebündeltes Speichern in Bases** — Touch-Bereichsauswahl mit Eckgriffen, schwebende Kopieren/Einfügen/Leeren-Leiste (`en`/`pl`/`de`), gebündeltes Schreiben mehrerer Zellen per RPC `bases.saveCells` auch in eingebetteten Ansichten sowie vollständige Tastaturgitter-Dokumentation in den Handbüchern, der Kürzelliste und `DESIGN.md`.
+- **Feinschliff für Blockkommentare** — Kommentieren von Blöcken aus der Textauswahl im Lesemodus und über das Blockmenü (vergibt `` `^id` `` erst beim Absenden), Scrollen und Hervorheben des Zielblocks beim Klick auf das Blockabzeichen sowie ein neuer Abschnitt im Handbuch auf Deutsch, Englisch und Polnisch.
+
+**Suche, Training, Lernkarten, Browser-WASM & Leistung**
+- **Volltextsuche in Anhängen** — stellt die Textsuche in PDF-, DOCX-, PPTX-, ODT- und EPUB-Anhängen wieder her.
+- **Offline-Trainingsfotos und vollständiger Katalog auf jeder Plattform** — speichert `free-exercise-db`-Fotos lokal für das Offline-Training (mit Cache-Leeren in den Einstellungen) und stellt den kompletten Katalog mit 879 Übungen über `gym.exercises` in `brulion-app-shell` auf Desktop, Android und Browser-WASM bereit.
+- **Lernkarten-Kompatibilität** — unterstützt den FSRS-Zustand aus `tracked_files.json` sowie Bildverdeckungskarten (Picture Occlusion).
+- **Worker-Start, WASM-Quarantäne-Snapshots & Lokalisierung** — öffnet Notizbücher in `brulion-app-shell` auf Hintergrund-Worker-Threads (L1), ergänzt Auflisten, Herunterladen, Wiederherstellen und Löschen von Quarantäne-Snapshots in den Browser-WASM-Sicherungen, vereinheitlicht „Lernkarten“ und integrierte Erweiterungsnamen im Deutschen, teilt die Inline-Token-Regex-Factory zwischen `InlineMarkdown` und `clickCaretOffset` und ergänzt dynamische Tauri-Befehls-/Ereignis-Vertragstests sowie `--remap-path-prefix`-Hinweise für eigene WASM-Plugins.
+
 ## 0.49.0 — 15. Dezember 2026
 
 **Leistung, Gerätezustand & Datenschutz**

@@ -7,6 +7,25 @@ brulion: document
 
 Here you'll find what changed in every version of Brulion, newest first. Full release notes with downloads are on GitHub: https://github.com/janusz-bit/brulion/releases
 
+## 0.50.0 — December 15, 2026
+
+**Cross-Device Agents & Code Mode**
+- **Phone-published threads back to desktop** — mobile Brulion publishes its local threads (`POST /devices/publish`) and answers relayed requests (`GET /devices/inbox?wait=`) so paired desktop computers list, follow, and steer phone threads live, while timed-out `504` requests are cleared from the inbox cleanly.
+- **Live interactive remote PTY terminal** — remote Code projects open an interactive PTY terminal inside `RemoteThreadCanvas` on both desktop and mobile (ordered UTF-8 input, resize, stop, automatic reconnect, mobile quick-keys, zero-`unsafe` `StdPtyFactory` in `brulion-cli acp serve`, and automatic host cleanup when leaving).
+- **Image attachments in remote threads** — remote thread composers attach PNG, JPEG, WebP, and GIF images (via picker, paste, or drag-and-drop; triple-validated by byte signature, extension, and size cap with localized `en`/`pl`/`de` refusals), send them over `POST /acp/v1/chats/send` to ACP agents, and render them in the remote transcript via strictly scoped `GET chats/picture`.
+- **Code mode reliability** — preserved local PTY terminal keystroke order via per-session FIFO queues and a non-blocking backend writer thread, routed project thread composer prompts to linked live ACP sessions, reloaded the Changes panel git status on open and after agent turns, made `brulion-cli app chat start --project` create a live Agents thread, and reported focused editor `selection` offsets in `brulion-cli app`.
+
+**Obsidian Compatibility, Bases & Block Comments**
+- **Advanced Canvas portals and Bases map view** — rendered Obsidian Advanced Canvas portals and Bases map views natively.
+- **Touch range selection and batched writes in Bases** — added long-press/drag touch range selection with corner handles, a floating Copy / Paste / Clear bar (`en`/`pl`/`de`), single-RPC multi-cell writes (`bases.saveCells`) wired to embedded hosts, and full Bases keyboard-grid documentation in the guides, shortcuts list, and `DESIGN.md`.
+- **Block comments polish** — enabled commenting on a block from Reading mode selection and from the block menu (creating a `` `^id` `` only on submit), scrolling to and highlighting the target block when clicking a thread's block badge, and added a guide section in English, Polish, and German.
+
+**Search, Gym, Flashcards, Browser WASM & Performance**
+- **Attachment full-text search** — restored searching text inside PDF, DOCX, PPTX, ODT, and EPUB attachments.
+- **Offline Gym photos and full cross-platform catalog** — cached `free-exercise-db` photos on device for offline workouts (with a Settings cache-clear action) and exposed the full 879-exercise catalog through `gym.exercises` in `brulion-app-shell` across desktop, Android, and browser WASM.
+- **Flashcards compatibility** — added `tracked_files.json` FSRS state compatibility and picture occlusion card support.
+- **Worker-thread startup, quarantined WASM snapshots & localization** — opened notebooks on background worker threads in `brulion-app-shell` (L1), added listing, download, restore, and deletion of quarantined snapshots in Browser WASM Backups, unified German `"Lernkarten"` and built-in extension naming, shared the inline token regex factory between `InlineMarkdown` and `clickCaretOffset`, and added dynamic Tauri command/event documentation contract checks and `--remap-path-prefix` guidance for user WASM plugins.
+
 ## 0.49.0 — December 15, 2026
 
 **Performance, Device State & Privacy**
