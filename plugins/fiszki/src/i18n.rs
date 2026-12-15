@@ -351,11 +351,11 @@ pub const UI_DE: UiStrings = UiStrings {
     group_pages: "Seiten",
     group_folders: "Ordner",
     decks_by: "Stapel nach",
-    page_tabs: "Ansichten der Karteikarten",
+    page_tabs: "Ansichten der Lernkarten",
     page_summary: "Karten aus deinen Notizen, wiederholt kurz bevor du sie vergessen würdest",
     to_study_now: &["%d Karte jetzt zu lernen", "%d Karten jetzt zu lernen"],
     top_folder: "Oberster Ordner",
-    title: "Karteikarten",
+    title: "Lernkarten",
     all_cards: "Alle Karten",
     due: "Fällig",
     new: "Neu",
@@ -376,7 +376,7 @@ pub const UI_DE: UiStrings = UiStrings {
     by_folder: "Stapel nach Ordnern",
     root: "(oberster Ordner)",
     deck_counts: "%d fällig · %d neu · %d insgesamt",
-    no_cards: "Noch keine Karteikarten",
+    no_cards: "Noch keine Lernkarten",
     no_cards_text: "Versieh eine Notiz mit dem Tag #flashcards und schreib „Frage::Antwort“ hinein, eine Frage, eine Zeile „?“ und die Antwort oder Lückentexte ==wie hier==. Blöcke mit dem Tag #card (Logseq) sind auch Karten.",
     none_in_deck: "Dieser Stapel hat keine Karten",
     done_title: "Für heute alles erledigt",
@@ -754,5 +754,22 @@ pub fn format_note_number(x: f64) -> String {
         let sign = if tenths < 0 { "-" } else { "" };
         let abs = tenths.unsigned_abs();
         format!("{sign}{}.{}", abs / 10, abs % 10)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The German flashcards are "Lernkarten", as the app's sidebar and settings call them — the
+    /// plugin's name, its page's header and its empty state say the same word.
+    #[test]
+    fn german_flashcards_are_lernkarten() {
+        assert_eq!(UI_DE.title, "Lernkarten");
+        assert_eq!(UI_DE.page_tabs, "Ansichten der Lernkarten");
+        assert_eq!(UI_DE.no_cards, "Noch keine Lernkarten");
+        // The other languages keep their one word each.
+        assert_eq!(UI_EN.title, "Flashcards");
+        assert_eq!(UI_PL.title, "Fiszki");
     }
 }

@@ -236,7 +236,7 @@ fn sample(language: &str) -> Sample {
                 "Tags",
                 "Aufgaben",
                 "Erinnerungen und Alarme",
-                "Karteikarten",
+                "Lernkarten",
                 "Rechnungen",
                 "Tabellen mit Formeln",
                 "Abfragen",
@@ -370,6 +370,22 @@ fn files_across_languages() {
             assert!(content.ends_with('\n'), "{language}/{path}");
         }
     }
+}
+
+/// The German sample notebook names the flashcards as the interface does: its pages send the
+/// reader to "Lernkarten" in the sidebar, so no page says "Karteikarten".
+#[test]
+fn german_sample_says_lernkarten() {
+    let names = sample("de");
+    let files = files_by_path(NOW, "de");
+    for (path, content) in &files {
+        assert!(!content.contains("Karteikarte"), "de/{path}");
+    }
+    let welcome = &files[demo_welcome_page("de")];
+    assert!(welcome.contains("\n## Lernkarten\n"), "{welcome}");
+    assert!(welcome.contains("Öffne **Lernkarten** in der Seitenleiste"));
+    let deck = &files[names.deck];
+    assert!(deck.contains("ist eine Lernkarte — öffne **Lernkarten** in der Seitenleiste"));
 }
 
 #[test]
