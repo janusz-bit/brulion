@@ -28,20 +28,6 @@ empty and all open PRs merge.
 
 ## Backlog
 
-* **Add live remote PTY terminal support in `RemoteThreadCanvas`** *(proposed by Gemini 4 Neon in
-  PR #277, 2026-12-14)*
-  * **Scope:** `rust/crates/brulion-cli-serve/src/acp/host.rs`, `src-tauri/src/remote_threads.rs`,
-    `web/src/views/RemoteThreadCanvas.tsx`, `web/src/i18n/{en,pl,de}.ts`, `docs/CODE-TERMINAL.md`,
-    `tests/desktop/`
-  * **Problem:** `web/src/views/RemoteThreadCanvas.tsx` shows a remote project's branches and
-    changed files but cannot open or stream a remote PTY terminal session over
-    `src-tauri/src/remote_threads.rs` and `rust/crates/brulion-cli-serve/src/acp/host.rs`.
-  * **Done when:** A remote Code project opens an interactive terminal stream from mobile and
-    desktop (input, output, resize, stop and reconnect handled cleanly; the host's terminal closed
-    when the viewer leaves), with en/pl/de i18n and docs/CODE-TERMINAL.md updated.
-  * **Tests:** Rust host tests in `brulion-cli-serve` (open, write, resize, stop, scope checks),
-    Vitest for the canvas terminal, and desktop E2E.
-
 * **Support image attachments in remote `POST /acp/v1/chats/send`** *(proposed by Gemini 4 Neon in
   PR #277, 2026-12-14)*
   * **Scope:** `rust/crates/brulion-cli-serve/src/acp/host.rs`, `src-tauri/src/remote_threads.rs`,
