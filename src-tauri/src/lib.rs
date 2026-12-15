@@ -29,6 +29,7 @@ pub mod diagnostics;
 #[cfg(feature = "e2e")]
 pub mod e2e_control;
 pub mod extensions_vm;
+pub mod gym_photo_cache;
 pub mod index_cache;
 pub mod integrations;
 pub mod io_publish;
@@ -423,6 +424,9 @@ pub fn run() {
                 scan_pdf::pdf_render_page,
                 scan_pdf::pdf_search_text,
                 scan_pdf::pdf_add_visual_annotation,
+                gym_photo_cache::gym_photo_cache_resolve,
+                gym_photo_cache::gym_photo_cache_status,
+                gym_photo_cache::gym_photo_cache_clear,
             ],
         )))
         .setup(move |app| {
@@ -491,6 +495,17 @@ pub fn run() {
             // On a computer the device state of a notebook lives where `brulion-cli` keeps it;
             // on Android it lives in Tauri's private `app_data_dir` (`<app data>/vaults/<id>`).
             let device_state = backend::device_state_config(&ipc_data_dir, app_data_dir.as_deref());
+            let gym_photo_cache_fallback = app
+                .path()
+                .app_cache_dir()
+                .or_else(|_| app.path().app_data_dir())
+                .ok();
+            let gym_photo_cache_runtime = gym_photo_cache::GymPhotoCacheRuntime::new(
+                gym_photo_cache::cache_dir_for_device_state(
+                    device_state.as_ref(),
+                    gym_photo_cache_fallback.as_deref(),
+                ),
+            );
             let docs_base_dir = app
                 .path()
                 .app_data_dir()
@@ -540,6 +555,7 @@ pub fn run() {
                                 services: services_runtime,
                                 code_mode: code_mode_runtime,
                                 acp: acp_runtime,
+                                gym_photo_cache: gym_photo_cache_runtime,
                             },
                             reminders_store_dir,
                             &ipc_runtime,
@@ -602,6 +618,7 @@ struct SetupRuntimes {
     services: services::ServicesRuntime,
     code_mode: code_mode::CodeModeRuntime,
     acp: acp_agents::AcpAgentsRuntime,
+    gym_photo_cache: gym_photo_cache::GymPhotoCacheRuntime,
 }
 
 /// The second half of `.setup(...)`, on the main thread once the notebook is open: manages every
@@ -624,6 +641,7 @@ fn finish_setup<R: tauri::Runtime>(
         services: services_runtime,
         code_mode: code_mode_runtime,
         acp: acp_runtime,
+        gym_photo_cache: gym_photo_cache_runtime,
     } = runtimes;
     app.state::<tray::CloseToTray>()
         .set_enabled(backend.close_to_tray());
@@ -652,6 +670,10 @@ fn finish_setup<R: tauri::Runtime>(
     app.manage(services_runtime);
     app.manage(code_mode_runtime);
     app.manage(acp_runtime);
+    if let Err(e) = gym_photo_cache_runtime.allow_asset_scope(app) {
+        log::warn!("cannot allow gym photo cache assets: {e}");
+    }
+    app.manage(gym_photo_cache_runtime);
     timeline.mark("services");
     startup_guard.mark_ready();
     timeline.mark("queued-commands");

@@ -65,7 +65,7 @@ miesnie-pomocnicze:: łydki, pośladki, dwugłowe uda, dolna część pleców
 sprzet:: sztanga
 ```
 
-Zdjęć nie ma w aplikacji: pochodzą z internetu (free-exercise-db na GitHubie) i po pokazaniu zostają w pamięci podręcznej urządzenia. Jak obrazy z internetu w notatkach słuchają ustawienia **Pokazuj obrazy z sieci** (Ustawienia → Edytor): gdy jest wyłączone, czekają, aż stukniesz **Wczytaj zdjęcia**.
+Zdjęć nie ma w aplikacji: pochodzą z przypiętej wersji bazy free-exercise-db na GitHubie po `https://`, a po pierwszym pokazaniu zostają zapisane na tym urządzeniu do podglądu offline — w folderze stanu urządzenia aplikacji na komputerze i Androidzie (poza notatnikiem, bez synchronizacji, z limitem 100 MB i usuwaniem najdawniej używanych) albo w pamięci podręcznej przeglądarki (Cache Storage) w wersji webowej. Jak obrazy z internetu w notatkach słuchają ustawienia **Pokazuj obrazy z sieci** (**Ustawienia → Edytor**): gdy jest wyłączone, czekają, aż stukniesz **Wczytaj zdjęcia**. Zajmowane miejsce sprawdzisz i wyczyścisz w **Ustawienia → Edytor → Zapisane zdjęcia ćwiczeń**.
 
 Mięśnie ze strony ćwiczenia (`miesnie::`, `miesnie-pomocnicze::`) liczą się w objętości przed katalogiem — tak przypiszesz mięśnie własnemu ćwiczeniu. **Siłownia: ćwiczenie z katalogu** w palecie pyta o nazwę i od razu zakłada stronę.
 

@@ -67,7 +67,7 @@ secondary-muscles:: calves, glutes, hamstrings, lower back
 equipment:: barbell
 ```
 
-Die Bilder sind nicht Teil der App: Sie kommen aus dem Internet (free-exercise-db auf GitHub) und bleiben, einmal angezeigt, im Cache dieses Geräts. Wie Bilder aus dem Internet in Notizen folgen sie **Bilder aus dem Web anzeigen** unter Einstellungen → Editor: Ist es aus, warten sie, bis du auf **Fotos laden** tippst.
+Die Bilder sind nicht Teil der App: Sie stammen aus dem festgelegten free-exercise-db-Stand auf GitHub über `https://` und werden nach dem ersten Anzeigen für die Offline-Nutzung auf diesem Gerät gespeichert — im Gerätestatus-Ordner der App auf Desktop und Android (außerhalb deines Notizbuchs, nie synchronisiert, auf 100 MB begrenzt mit Verdrängung der am längsten ungenutzten Bilder) oder im Cache Storage des Browsers in der Web-Ausgabe. Wie Bilder aus dem Internet in Notizen folgen sie **Bilder aus dem Web anzeigen** unter **Einstellungen → Editor**: Ist es aus, warten sie, bis du auf **Fotos laden** tippst. Den belegten Speicher siehst und leerst du unter **Einstellungen → Editor → Gespeicherte Übungsfotos**.
 
 Die Muskeln auf der Seite einer Übung (`muscles::`, `secondary-muscles::`) zählen im Volumen vor denen des Katalogs — so bekommt deine eigene Übung ihre Muskeln. **Training: Übung aus dem Katalog** in der Palette fragt nach einem Namen und erstellt die Seite sofort.
 

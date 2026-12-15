@@ -1,6 +1,15 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { GymMediaDto, GymSummaryResult } from '@/rpc';
+import {
+  gymPhotoCacheClear,
+  gymPhotoCacheResolve,
+  gymPhotoCacheStatus,
+  resetGymPhotoCacheMemory,
+  safePinnedExercisePhotoUrl,
+  type BrulionClient,
+  type GymMediaDto,
+  type GymSummaryResult,
+} from '@/rpc';
 import { mockAppSettings } from '@/rpc/transports/mock';
 import { useAppStore } from '@/store/appStore';
 import {
@@ -11,6 +20,7 @@ import {
   safeNotebookPath,
 } from './GymExerciseMedia';
 import { GymView } from './GymView';
+import { SettingsEditorSection } from './SettingsEditorSection';
 
 const BASE =
   'https://raw.githubusercontent.com/yuhonas/free-exercise-db/f00c92c7dcf1216a928a52c3706c7ce8e2f71ed5/exercises/';
@@ -112,6 +122,24 @@ describe('GymExerciseMedia helpers', () => {
     }
   });
 
+  it('accepts pinned free-exercise-db https frame URLs only', () => {
+    expect(safePinnedExercisePhotoUrl(START)).toBe(START);
+    expect(safePinnedExercisePhotoUrl(END)).toBe(END);
+    for (const bad of [
+      'http://raw.githubusercontent.com/yuhonas/free-exercise-db/f00c92c7dcf1216a928a52c3706c7ce8e2f71ed5/exercises/Barbell_Squat/0.jpg',
+      'https://raw.githubusercontent.com/yuhonas/free-exercise-db/main/exercises/Barbell_Squat/0.jpg',
+      'https://example.com/Barbell_Squat/0.jpg',
+      `${BASE}../Barbell_Squat/0.jpg`,
+      `${BASE}Barbell_Squat/0.jpg?raw=1`,
+      `${BASE}Barbell_Squat/0.jpg#top`,
+      `${BASE}Barbell_Squat/8.jpg`,
+      `${BASE}Barbell_Squat/0.png`,
+      `${BASE}Barbell_Squat%2F0.jpg`,
+    ]) {
+      expect(safePinnedExercisePhotoUrl(bad)).toBeNull();
+    }
+  });
+
   it('finds an exercise note by name, alias or catalog id, ignoring case and diacritics', () => {
     expect(foldName('  PRZYSIAD  ze  Sztangą ')).toBe('przysiad ze sztanga');
     expect(foldName('Łydki ąćęłńóśźż')).toBe('lydki acelnoszz');
@@ -153,6 +181,7 @@ describe('GymView exercise photos and videos', () => {
   });
 
   afterEach(() => {
+    resetGymPhotoCacheMemory();
     useAppStore.setState(initialState, true);
     vi.useRealTimers();
     vi.restoreAllMocks();
@@ -363,5 +392,308 @@ describe('GymView exercise photos and videos', () => {
 
     fireEvent.click(toggle);
     expect(screen.queryByTestId('gym-exercise-media-ex-squat')).toBeNull();
+  });
+
+  it('serves cached exercise photos offline via the Tauri asset protocol and rejects unpinned URLs', async () => {
+    const cachedStartPath = '/home/user/.local/share/Brulion/Brulion/vaults/gym-photos/start.jpg';
+    const cachedEndPath = '/home/user/.local/share/Brulion/Brulion/vaults/gym-photos/end.jpg';
+    const invoke = vi.fn(async (cmd: string, args?: Record<string, unknown>) => {
+      if (cmd === 'gym_photo_cache_resolve') {
+        if (args?.url === START) {
+          return { cached: true, filePath: cachedStartPath, fromCache: true, sizeBytes: 1024 };
+        }
+        if (args?.url === END) {
+          return { cached: true, filePath: cachedEndPath, fromCache: true, sizeBytes: 1536 };
+        }
+        return { cached: false, fromCache: false, sizeBytes: 0, error: 'offline' };
+      }
+      if (cmd === 'gym_photo_cache_status') {
+        return { count: 2, totalBytes: 2560, maxBytes: 100 * 1024 * 1024, cacheDir: '/cache' };
+      }
+      return undefined;
+    });
+    const convertFileSrc = vi.fn((p: string) => `asset://localhost/${encodeURIComponent(p)}`);
+    const prevTauri = (window as unknown as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__;
+    (window as unknown as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__ = {
+      invoke,
+      convertFileSrc,
+    };
+    try {
+      const gallery = await openCatalogDetail();
+      await waitFor(() => {
+        expect(within(gallery).getByTestId('gym-catalog-media-back-squat-frame-img')).toHaveAttribute(
+          'src',
+          `asset://localhost/${encodeURIComponent(cachedStartPath)}`,
+        );
+      });
+      expect(invoke).toHaveBeenCalledWith(
+        'gym_photo_cache_resolve',
+        { url: START, allowNetwork: true },
+        undefined,
+      );
+
+      // Opening the lightbox uses the cached asset:// URL too (not raw https://).
+      fireEvent.click(within(gallery).getByTestId('gym-catalog-media-back-squat-frame-open'));
+      const box = await screen.findByTestId('gym-catalog-media-back-squat-lightbox');
+      expect(within(box).getByTestId('gym-catalog-media-back-squat-lightbox-img')).toHaveAttribute(
+        'src',
+        `asset://localhost/${encodeURIComponent(cachedStartPath)}`,
+      );
+      fireEvent.click(within(box).getByTestId('gym-catalog-media-back-squat-lightbox-close'));
+    } finally {
+      if (prevTauri === undefined) {
+        delete (window as unknown as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__;
+      } else {
+        (window as unknown as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__ = prevTauri;
+      }
+    }
+  });
+
+  it('serves cached exercise photos offline from browser Cache Storage when fetch fails', async () => {
+    // Minimal valid 1×1 PNG (67 bytes, has PNG signature, IHDR, IEND).
+    const pngBytes = Uint8Array.from(
+      atob(
+        'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==',
+      ),
+      (c) => c.charCodeAt(0),
+    );
+    const entries = new Map<string, Response>([
+      [
+        START,
+        new Response(pngBytes, {
+          status: 200,
+          headers: {
+            'Content-Type': 'image/png',
+            'X-Brulion-Size': String(pngBytes.byteLength),
+            'X-Brulion-Used': String(Date.now()),
+          },
+        }),
+      ],
+    ]);
+    const fakeCache = {
+      match: vi.fn(async (req: string | Request) => {
+        const key = typeof req === 'string' ? req : req.url;
+        const found = entries.get(key);
+        return found ? found.clone() : undefined;
+      }),
+      put: vi.fn(async (req: string | Request, res: Response) => {
+        const key = typeof req === 'string' ? req : req.url;
+        entries.set(key, res.clone());
+      }),
+      delete: vi.fn(async (req: string | Request) => {
+        const key = typeof req === 'string' ? req : req.url;
+        return entries.delete(key);
+      }),
+      keys: vi.fn(async () => Array.from(entries.keys()).map((url) => ({ url }) as Request)),
+    };
+    const fakeCaches = {
+      open: vi.fn(async () => fakeCache),
+      delete: vi.fn(async () => {
+        entries.clear();
+        return true;
+      }),
+      has: vi.fn(async () => entries.size > 0),
+    };
+    const prevCaches = (globalThis as { caches?: unknown }).caches;
+    const prevFetch = globalThis.fetch;
+    const prevCreateObjectUrl = URL.createObjectURL;
+    const prevRevokeObjectUrl = URL.revokeObjectURL;
+    Object.defineProperty(globalThis, 'caches', {
+      value: fakeCaches,
+      configurable: true,
+      writable: true,
+    });
+    const fetchSpy = vi.fn(async () => {
+      throw new TypeError('offline');
+    });
+    globalThis.fetch = fetchSpy as unknown as typeof fetch;
+    URL.createObjectURL = vi.fn(() => 'blob:https://brulion.local/cached-start');
+    URL.revokeObjectURL = vi.fn();
+
+    try {
+      const gallery = await openCatalogDetail();
+      await waitFor(() => {
+        expect(within(gallery).getByTestId('gym-catalog-media-back-squat-frame-img')).toHaveAttribute(
+          'src',
+          'blob:https://brulion.local/cached-start',
+        );
+      });
+      // START was served directly from Cache Storage without calling fetch for START.
+      expect(fetchSpy).not.toHaveBeenCalledWith(START, expect.anything());
+    } finally {
+      if (prevCaches === undefined) {
+        delete (globalThis as { caches?: unknown }).caches;
+      } else {
+        Object.defineProperty(globalThis, 'caches', {
+          value: prevCaches,
+          configurable: true,
+          writable: true,
+        });
+      }
+      globalThis.fetch = prevFetch;
+      URL.createObjectURL = prevCreateObjectUrl;
+      URL.revokeObjectURL = prevRevokeObjectUrl;
+    }
+  });
+
+  it('shows cached exercise photo stats in Settings → Editor and clears the cache', async () => {
+    let cachedCount = 2;
+    let cachedBytes = 64 * 1024;
+    const invoke = vi.fn(async (cmd: string) => {
+      if (cmd === 'gym_photo_cache_status') {
+        return {
+          count: cachedCount,
+          totalBytes: cachedBytes,
+          maxBytes: 100 * 1024 * 1024,
+          cacheDir: '/device/vaults/gym-photos',
+        };
+      }
+      if (cmd === 'gym_photo_cache_clear') {
+        const removedFiles = cachedCount;
+        const freedBytes = cachedBytes;
+        cachedCount = 0;
+        cachedBytes = 0;
+        return { removedFiles, freedBytes };
+      }
+      return undefined;
+    });
+    const prevTauri = (window as unknown as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__;
+    (window as unknown as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__ = {
+      invoke,
+      convertFileSrc: (p: string) => `asset://localhost/${encodeURIComponent(p)}`,
+    };
+    const fakeClient = {
+      call: vi.fn(() => Promise.resolve({ enabled: false, languages: ['en'], dictionaryWords: [] })),
+      on: vi.fn(() => () => {}),
+      dispose: vi.fn(),
+    } as unknown as BrulionClient;
+    useAppStore.setState({ client: fakeClient });
+
+    try {
+      await act(async () => {
+        render(<SettingsEditorSection />);
+      });
+      const status = await screen.findByTestId('settings-gym-photo-cache-status');
+      await waitFor(() => {
+        expect(status.textContent).toMatch(/2/);
+      });
+      const clearBtn = screen.getByTestId('settings-gym-photo-cache-clear');
+      expect(clearBtn).not.toBeDisabled();
+      await act(async () => {
+        fireEvent.click(clearBtn);
+      });
+      await waitFor(() => {
+        expect(invoke).toHaveBeenCalledWith('gym_photo_cache_clear', {}, undefined);
+      });
+      await waitFor(() => {
+        expect(clearBtn).toBeDisabled();
+        expect(status).toHaveTextContent('Cached exercise photos cleared.');
+      });
+    } finally {
+      if (prevTauri === undefined) {
+        delete (window as unknown as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__;
+      } else {
+        (window as unknown as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__ = prevTauri;
+      }
+    }
+  });
+
+  it('enforces pinned URLs, corrupt-entry cleanup, LRU eviction, and clear in browser Cache Storage', async () => {
+    const pngBytes = Uint8Array.from(
+      atob(
+        'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==',
+      ),
+      (c) => c.charCodeAt(0),
+    );
+    const entries = new Map<string, Response>();
+    const fakeCache = {
+      match: vi.fn(async (req: string | Request) => {
+        const key = typeof req === 'string' ? req : req.url;
+        const found = entries.get(key);
+        return found ? found.clone() : undefined;
+      }),
+      put: vi.fn(async (req: string | Request, res: Response) => {
+        const key = typeof req === 'string' ? req : req.url;
+        entries.set(key, res.clone());
+      }),
+      delete: vi.fn(async (req: string | Request) => {
+        const key = typeof req === 'string' ? req : req.url;
+        return entries.delete(key);
+      }),
+      keys: vi.fn(async () => Array.from(entries.keys()).map((url) => ({ url }) as Request)),
+    };
+    const fakeCaches = {
+      open: vi.fn(async () => fakeCache),
+      delete: vi.fn(async () => {
+        entries.clear();
+        return true;
+      }),
+      has: vi.fn(async () => entries.size > 0),
+    };
+    const prevCaches = (globalThis as { caches?: unknown }).caches;
+    const prevFetch = globalThis.fetch;
+    const prevCreateObjectUrl = URL.createObjectURL;
+    const prevRevokeObjectUrl = URL.revokeObjectURL;
+    Object.defineProperty(globalThis, 'caches', {
+      value: fakeCaches,
+      configurable: true,
+      writable: true,
+    });
+    let seq = 0;
+    URL.createObjectURL = vi.fn(() => `blob:https://brulion.local/photo-${++seq}`);
+    URL.revokeObjectURL = vi.fn();
+    globalThis.fetch = vi.fn(async () => new Response(pngBytes, { status: 200 })) as unknown as typeof fetch;
+
+    try {
+      // Unpinned URL is rejected before touching cache or network.
+      const rejected = await gymPhotoCacheResolve('https://example.com/evil.jpg', true);
+      expect(rejected.ok).toBe(false);
+      expect(globalThis.fetch).not.toHaveBeenCalled();
+
+      // Corrupt entry in Cache Storage is ignored and deleted; offline probe returns not ok.
+      entries.set(
+        START,
+        new Response('<html>corrupt</html>', {
+          status: 200,
+          headers: { 'Content-Type': 'text/html' },
+        }),
+      );
+      const corruptMiss = await gymPhotoCacheResolve(START, false);
+      expect(corruptMiss.ok).toBe(false);
+      expect(entries.has(START)).toBe(false);
+
+      // Online fetch caches START and END; small cap (100 bytes) evicts START when END (67 bytes) is stored.
+      const res0 = await gymPhotoCacheResolve(START, true, 100);
+      expect(res0.ok).toBe(true);
+      expect(res0.fromCache).toBe(false);
+      expect(entries.has(START)).toBe(true);
+
+      const res1 = await gymPhotoCacheResolve(END, true, 100);
+      expect(res1.ok).toBe(true);
+      expect(entries.has(END)).toBe(true);
+      expect(entries.has(START)).toBe(false);
+
+      const stat = await gymPhotoCacheStatus();
+      expect(stat.count).toBe(1);
+      expect(stat.totalBytes).toBe(pngBytes.byteLength);
+
+      const cleared = await gymPhotoCacheClear();
+      expect(cleared.removedFiles).toBe(1);
+      expect(cleared.freedBytes).toBe(pngBytes.byteLength);
+      expect((await gymPhotoCacheStatus()).count).toBe(0);
+    } finally {
+      if (prevCaches === undefined) {
+        delete (globalThis as { caches?: unknown }).caches;
+      } else {
+        Object.defineProperty(globalThis, 'caches', {
+          value: prevCaches,
+          configurable: true,
+          writable: true,
+        });
+      }
+      globalThis.fetch = prevFetch;
+      URL.createObjectURL = prevCreateObjectUrl;
+      URL.revokeObjectURL = prevRevokeObjectUrl;
+    }
   });
 });

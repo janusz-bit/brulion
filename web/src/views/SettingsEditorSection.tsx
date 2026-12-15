@@ -2,7 +2,14 @@ import { Check, Minus, Plus } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Button, Chip, SegmentedControl } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
-import type { AppSettingsSnapshot, BrulionClient, SpellConfigResult } from '@/rpc';
+import {
+  gymPhotoCacheClear,
+  gymPhotoCacheStatus,
+  type AppSettingsSnapshot,
+  type BrulionClient,
+  type GymPhotoCacheStatusDto,
+  type SpellConfigResult,
+} from '@/rpc';
 import { useAppStore } from '@/store/appStore';
 import { FontPickerDialog } from './SettingsM7Dialogs';
 import {
@@ -30,6 +37,12 @@ function withLanguage(languages: string[], code: string, on: boolean): string[] 
   return languages.includes(code) ? languages : [...languages, code];
 }
 
+function formatPhotoCacheBytes(bytes: number): string {
+  if (bytes >= 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+  if (bytes >= 1024) return `${Math.round(bytes / 1024)} kB`;
+  return bytes > 0 ? `${bytes} B` : '0 kB';
+}
+
 export function SettingsEditorSection({
   isRowHighlighted,
 }: {
@@ -52,6 +65,9 @@ export function SettingsEditorSection({
   const [spellLanguages, setSpellLanguages] = useState<string[]>(SPELL_DEFAULTS.languages);
   const [spellDictionary, setSpellDictionary] = useState<string[]>(SPELL_DEFAULTS.dictionaryWords);
   const [spellMinWarn, setSpellMinWarn] = useState(false);
+  const [photoCacheStatus, setPhotoCacheStatus] = useState<GymPhotoCacheStatusDto | null>(null);
+  const [clearingPhotoCache, setClearingPhotoCache] = useState(false);
+  const [photoCacheCleared, setPhotoCacheCleared] = useState(false);
   /** The engine's last answer: what the next spellcheck change is worked out from. */
   const spellKnownRef = useRef<SpellSettings>(SPELL_DEFAULTS);
   /** Settles once the spellcheck requests on their way have; `null` while none is. */
@@ -120,6 +136,38 @@ export function SettingsEditorSection({
       spellQueueRef.current = null;
     };
   }, [client, queueSpell]);
+
+  useEffect(() => {
+    let active = true;
+    void gymPhotoCacheStatus()
+      .then((next) => {
+        if (active) setPhotoCacheStatus(next);
+      })
+      .catch(() => {
+        if (active) {
+          setPhotoCacheStatus({ count: 0, totalBytes: 0, maxBytes: 0, cacheDir: '' });
+        }
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const handleClearPhotoCache = useCallback(async () => {
+    if (clearingPhotoCache) return;
+    setClearingPhotoCache(true);
+    try {
+      await gymPhotoCacheClear();
+      const next = await gymPhotoCacheStatus();
+      if (!isMounted()) return;
+      setPhotoCacheStatus(next);
+      setPhotoCacheCleared(true);
+    } catch {
+      // Keep current count on failure.
+    } finally {
+      if (isMounted()) setClearingPhotoCache(false);
+    }
+  }, [clearingPhotoCache, isMounted]);
 
   const savePatch = useCallback(
     (patch: Partial<AppSettingsSnapshot>) => runPatch(patch, updateSettings),
@@ -561,6 +609,52 @@ export function SettingsEditorSection({
             testId="settings-editor-webPicturesShown"
             onChange={(next) => void savePatch({ webPicturesShown: next })}
           />
+          <div className="sheet-divider" />
+          <div
+            className={`sheet-row sp-row settings-row--stack-mobile ${
+              isRowHighlighted?.('editor', 'editor-gym-photo-cache')
+                ? 'settings-row--search-match'
+                : ''
+            }`.trim()}
+            data-testid="settings-gym-photo-cache-row"
+          >
+            <div>
+              <div className="settings-field-title">{t('editorSetGymPhotoCacheTitle')}</div>
+              <div className="settings-field-desc">{t('editorSetGymPhotoCacheDesc')}</div>
+              <div
+                className="settings-field-desc"
+                role="status"
+                aria-live="polite"
+                data-testid="settings-gym-photo-cache-status"
+              >
+                {photoCacheCleared
+                  ? t('editorSetGymPhotoCacheCleared')
+                  : photoCacheStatus === null || photoCacheStatus.count === 0
+                    ? t('editorSetGymPhotoCacheEmpty')
+                    : t('editorSetGymPhotoCacheUsage', {
+                        count: photoCacheStatus.count,
+                        size: formatPhotoCacheBytes(photoCacheStatus.totalBytes),
+                      })}
+              </div>
+            </div>
+            <div className="sp-row__control">
+              <Button
+                type="button"
+                variant="secondary"
+                size="sm"
+                loading={clearingPhotoCache}
+                disabled={
+                  clearingPhotoCache ||
+                  photoCacheStatus === null ||
+                  photoCacheStatus.count === 0
+                }
+                data-testid="settings-gym-photo-cache-clear"
+                onClick={() => void handleClearPhotoCache()}
+              >
+                {t('editorSetGymPhotoCacheClear')}
+              </Button>
+            </div>
+          </div>
         </SettingsCard>
 
         {/* 3. Spellcheck */}
