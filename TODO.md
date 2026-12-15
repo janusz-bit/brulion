@@ -28,24 +28,6 @@ empty and all open PRs merge.
 
 ## Backlog
 
-* **Restore full-text search across attachments (PDF, DOCX, PPTX, ODT, EPUB)** *(proposed by Opus
-  5.5)*
-  * **Scope:** `rust/crates/brulion-app-shell/{Cargo.toml,src/obsidian_features.rs,src/methods.rs}`,
-    workspace `Cargo.lock` files (`rust/`, `src-tauri/`, `src-wasm/`),
-    `web/src/rpc/protocol.generated.ts`, `web/src/views/SearchView.tsx`,
-    `web/src/i18n/{en,pl,de}.ts`, `tests/desktop/finding.test.mjs`
-  * **Problem:** `search.query` (`rust/crates/brulion-app-shell/src/obsidian_features.rs:2940`) only
-    returns `'page' | 'block' | 'task' | 'journal'` hits (`web/src/rpc/protocol.generated.ts:3274`);
-    `brulion-app-attachments` is not wired into `brulion-app-shell`, so attachment text search is
-    missing from whole-notebook search.
-  * **Done when:** `search.query` indexes and searches attachment text (PDF, DOCX, PPTX, ODT, EPUB)
-    with page numbers, supports `in:` filters (`brulion-attachments/src/filters.rs`), caches
-    extracted text under the app cache directory, returns `kind: 'attachment'` hits (regenerating
-    `protocol.generated.ts`), and clicking a PDF hit opens the PDF viewer at that page.
-  * **Tests:** `brulion-app-shell` tests against `tests/data/office` and `tests/data/pdf` fixtures
-    (including Polish diacritics), Vitest tests for `SearchView`, and a desktop E2E test in
-    `tests/desktop/finding.test.mjs`.
-
 * **P1: Route project thread composer messages to its linked live ACP agent session** *(proposed by
   Fable 5.2 in PR #482, verified 2026-12-15)*
   * **Scope:** `web/src/store/appStore.ts`, `web/src/views/AgentsView.tsx`,
