@@ -559,6 +559,42 @@ where it applies selected, error (Crimson text + icon under the field), empty.
   selected one (the hover fill, coral ink) — disabled, it "looks disabled".
 - **Fields:** Layer 3, no border at rest, the focus ring on focus, the error line below; search
   fields as capsules with the key cap at their end on desktop.
+- **Bases table (a keyboard grid):** an Obsidian base's table is one grid (`role="grid"`, one Tab
+  stop: the cursor's cell, the first cell before there is one) of the rows as drawn by the shown
+  columns; group headings and the summary row are not cells of it, and a collapsed group's rows
+  are left out. Its marks have one job each:
+  - the **cell cursor** is the focus ring — 2 px Focus Blue, drawn *inside* the cell
+    (`outline-offset: -2px`), the one place the ring is not outside, because the table's scroll
+    container would clip it. It shows while the cell has the focus (`:focus`, after a click as
+    after a key): a grid's cursor says where the next key lands;
+  - a **range** — the rectangle between the selection's anchor and the cursor, more than one cell
+    — is filled with Selection, each cell `aria-selected`; one cell alone gets no fill, the cursor
+    says it;
+  - a cell **being edited** is a field in place (`bg-sunken`, a 1-px coral border, radius xs, the
+    cell's own type), a date column's a date field;
+  - while a write is on its way the cell's text is ink muted (no spinner in a cell); a cell whose
+    write was refused is framed 1 px inside in Crimson, and a danger toast says how many cells
+    were not changed;
+  - at rest 8 × 12 px of padding and a hairline (`border-subtle`) under each row; an editable
+    cell's text is a button with the hover fill, a read-only cell (a formula, a file's field, the
+    first column's link) has none and is `aria-readonly`.
+
+  It is driven as a spreadsheet is. Arrows move the cursor and stop at the edges; Home / End go to
+  the row's ends, Ctrl+Home / End to the grid's; Tab / Shift+Tab go to the next / previous cell
+  across rows and, past the grid's last / first cell, out of the table (never a keyboard trap).
+  Shift with a movement key, or Shift+click, stretches the range from its anchor; Ctrl+A takes
+  every cell; Esc goes back to the cursor's one cell. Enter or F2 edits, and so does typing a
+  character, which replaces the value (a date field opens on its date); Enter or Space ticks a
+  checkbox, Enter on the first column's link opens the row's note. In the field Enter saves in
+  place, Tab / Shift+Tab save and move on, Esc drops the draft, a blur saves. Delete / Backspace
+  empties the range's editable cells. Copy and cut put the range on the clipboard as tab-separated
+  text; a paste starts at the range's top-left cell, fills the range with a single value, repeats
+  a block over a range that is a whole multiple of it, stops at the grid's edge, skips read-only
+  cells and leaves the pasted rectangle selected. Every write — one cell or a pasted block — is
+  **one step** of Ctrl+Z (Ctrl+Y or Ctrl+Shift+Z redoes; 100 steps while the base is shown), and a
+  step of more than one cell raises a toast ("Pasted cells: 12") with **Undo**. Cmd stands for
+  Ctrl on macOS. What happened (copied, pasted, cleared, undone, redone, with the count) goes to a
+  polite live region, and the grid's description names the keys for a screen reader.
 - **Chips and tags:** capsules; due (Layer 3, ink muted, calendar icon), reminder / alarm (amber,
   alarm-clock / bell icon), overdue (crimson), scheduled, recurrence (repeat icon), done (Layer 3,
   faint, check), tag (violet pill, Inter 500 at 0.82 em inside Literata).

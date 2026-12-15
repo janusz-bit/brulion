@@ -57,6 +57,29 @@ const SHORTCUT_CATEGORIES: ShortcutCategory[] = [
     ],
   },
   {
+    // The Bases table as a keyboard grid: the keys `BasesView.tsx` answers while a cell has the
+    // focus (`handleGridKeyDown`, the cell editor, the clipboard events). Ctrl is Cmd on macOS.
+    id: 'bases-table',
+    titleKey: 'shortcutsCatBasesTable',
+    items: [
+      { id: 'bases-move', keys: ['↑ ↓ ← →'], labelKey: 'shortcutBasesMove' },
+      { id: 'bases-tab', keys: ['Tab'], labelKey: 'shortcutBasesTab' },
+      { id: 'bases-row-ends', keys: ['Home / End'], labelKey: 'shortcutBasesRowEnds' },
+      { id: 'bases-table-ends', keys: ['Ctrl', 'Home / End'], labelKey: 'shortcutBasesTableEnds' },
+      { id: 'bases-select-range', keys: ['Shift', '↑ ↓ ← →'], labelKey: 'shortcutBasesSelectRange' },
+      { id: 'bases-select-all', keys: ['Ctrl', 'A'], labelKey: 'shortcutBasesSelectAll' },
+      { id: 'bases-edit', keys: ['Enter / F2'], labelKey: 'shortcutBasesEdit' },
+      { id: 'bases-toggle', keys: ['Space'], labelKey: 'shortcutBasesToggle' },
+      { id: 'bases-escape', keys: ['Esc'], labelKey: 'shortcutBasesEscape' },
+      { id: 'bases-clear', keys: ['Delete / Backspace'], labelKey: 'shortcutBasesClear' },
+      { id: 'bases-copy', keys: ['Ctrl', 'C'], labelKey: 'shortcutBasesCopy' },
+      { id: 'bases-cut', keys: ['Ctrl', 'X'], labelKey: 'shortcutBasesCut' },
+      { id: 'bases-paste', keys: ['Ctrl', 'V'], labelKey: 'shortcutBasesPaste' },
+      { id: 'bases-undo', keys: ['Ctrl', 'Z'], labelKey: 'shortcutBasesUndo' },
+      { id: 'bases-redo', keys: ['Ctrl', 'Y'], labelKey: 'shortcutBasesRedo' },
+    ],
+  },
+  {
     id: 'flashcards',
     titleKey: 'shortcutsCatFlashcards',
     items: [

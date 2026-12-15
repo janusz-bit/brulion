@@ -91,6 +91,30 @@ Ein neues Tastenkürzel gilt sofort in der ganzen App: Die Palette und die Toolt
 | Alt+← / Alt+→ | die Spalte verschieben |
 | Esc | die Zelle verlassen und den darin getippten Text rückgängig machen |
 
+## Datenbank-Tabelle
+Die Tabelle einer Datenbank aus Obsidian, solange eine ihrer Zellen den Fokus hat (unter macOS: Cmd statt Ctrl).
+
+| Tastenkürzel | Aktion |
+|---|---|
+| ↑ / ↓ / ← / → | die Zelle darüber / darunter / links / rechts |
+| Tab / Shift+Tab | nächste oder vorherige Zelle, dann die nächste oder vorherige Zeile (nach der letzten oder vor der ersten Zelle der Tabelle: die Tabelle verlassen) |
+| Home / End | erste / letzte Zelle der Zeile |
+| Ctrl+Home / Ctrl+End | erste / letzte Zelle der Tabelle |
+| Shift+Pfeiltasten, Shift+Home / End, Ctrl+Shift+Home / End | ein Rechteck aus Zellen auswählen (auch Shift+Klick) |
+| Ctrl+A | alle Zellen auswählen |
+| Enter | die Zelle bearbeiten; ein Kontrollkästchen: aktivieren oder deaktivieren; der Link der ersten Spalte: die Notiz der Zeile öffnen |
+| F2 | die Zelle bearbeiten |
+| ein beliebiges Zeichen | die Zelle bearbeiten: was du tippst, ersetzt ihren Wert |
+| Leertaste | ein Kontrollkästchen aktivieren oder deaktivieren |
+| Delete / Backspace | die ausgewählten Zellen leeren |
+| Ctrl+C / Ctrl+X | die ausgewählten Zellen kopieren / ausschneiden (tabulatorgetrennter Text, wie ihn Tabellenkalkulationen verwenden) |
+| Ctrl+V | ab der linken oberen Zelle der Auswahl einfügen |
+| Ctrl+Z | den letzten Schritt rückgängig machen (ein Einfügen, ein Ausschneiden oder Delete über viele Zellen ist ein Schritt) |
+| Ctrl+Y oder Ctrl+Shift+Z | wiederholen |
+| Esc | von einer Auswahl zurück zu der einen Zelle mit dem Cursor |
+
+Im Feld der Zelle: Enter speichert, Tab / Shift+Tab speichern und gehen zur nächsten / vorherigen Zelle, Esc verwirft das Getippte. Mehr: [[Abfragen#Datenbank-Tabelle mit der Tastatur|Datenbank-Tabelle mit der Tastatur]].
+
 ## Eigenschaftenbereich
 | Tastenkürzel | Aktion |
 |---|---|

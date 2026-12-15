@@ -91,6 +91,30 @@ A new shortcut works right away across the whole app: the palette and the button
 | Alt+← / Alt+→ | move the column |
 | Esc | leave the cell and undo the text typed in it |
 
+## Base table
+The table of an Obsidian base, while one of its cells has the focus (on macOS: Cmd in place of Ctrl).
+
+| Shortcut | Action |
+|---|---|
+| ↑ / ↓ / ← / → | the cell above / below / to the left / to the right |
+| Tab / Shift+Tab | next or previous cell, then the next or previous row (past the table's last or first cell: leave the table) |
+| Home / End | first / last cell of the row |
+| Ctrl+Home / Ctrl+End | first / last cell of the table |
+| Shift+arrows, Shift+Home / End, Ctrl+Shift+Home / End | select a rectangle of cells (also Shift+click) |
+| Ctrl+A | select all cells |
+| Enter | edit the cell; a checkbox: tick or untick it; the first column's link: open the row's note |
+| F2 | edit the cell |
+| any character | edit the cell: what you type replaces its value |
+| Space | tick or untick a checkbox |
+| Delete / Backspace | empty the selected cells |
+| Ctrl+C / Ctrl+X | copy / cut the selected cells (tab-separated text, as spreadsheets use) |
+| Ctrl+V | paste from the selection's top-left cell |
+| Ctrl+Z | undo the last step (a paste, a cut or a Delete over many cells is one step) |
+| Ctrl+Y or Ctrl+Shift+Z | redo |
+| Esc | from a selection back to the cursor's one cell |
+
+In the cell's field: Enter saves, Tab / Shift+Tab save and go to the next / previous cell, Esc drops what you typed. More: [[Queries#Base tables from the keyboard|Base tables from the keyboard]].
+
 ## Properties panel
 | Shortcut | Action |
 |---|---|
