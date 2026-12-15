@@ -1,4 +1,12 @@
-import { useState, type ReactNode } from 'react';
+import {
+  useEffect,
+  useRef,
+  useState,
+  type KeyboardEvent as ReactKeyboardEvent,
+  type PointerEvent as ReactPointerEvent,
+  type ReactNode,
+} from 'react';
+import { createPortal } from 'react-dom';
 import {
   AlertCircle,
   AlertTriangle,
@@ -465,67 +473,477 @@ export interface ImageLightboxProps {
   onClose: () => void;
 }
 
+/** The zoom's limits: half of the fitted picture to five times it. */
+export const LIGHTBOX_MIN_ZOOM = 0.5;
+export const LIGHTBOX_MAX_ZOOM = 5;
+/** What a double click or a double tap on a fitted picture zooms to. */
+export const LIGHTBOX_TOGGLE_ZOOM = 2.5;
+const LIGHTBOX_ZOOM_STEP = 0.25;
+/** A press that moved less than this is a click or a tap, not a drag. */
+const LIGHTBOX_DRAG_SLOP_PX = 6;
+const LIGHTBOX_DOUBLE_TAP_MS = 320;
+const LIGHTBOX_DOUBLE_TAP_SLOP_PX = 32;
+
+/** The picture's zoom and its offset in px from the stage's centre. */
+export interface LightboxView {
+  zoom: number;
+  x: number;
+  y: number;
+}
+
+/** The stage's size and the picture's fitted size (its layout size at zoom 1), in px. */
+export interface LightboxBounds {
+  stageW: number;
+  stageH: number;
+  imageW: number;
+  imageH: number;
+}
+
+const LIGHTBOX_FIT_VIEW: LightboxView = { zoom: 1, x: 0, y: 0 };
+
+function clampLightboxZoom(zoom: number): number {
+  if (!Number.isFinite(zoom)) return 1;
+  const clamped = Math.min(LIGHTBOX_MAX_ZOOM, Math.max(LIGHTBOX_MIN_ZOOM, zoom));
+  return Math.round(clamped * 1000) / 1000;
+}
+
+function clampSymmetric(value: number, limit: number): number {
+  // `+ 0` turns a negative zero into zero, which would print as "-0px".
+  return Math.min(limit, Math.max(-limit, Number.isFinite(value) ? value : 0)) + 0;
+}
+
+/**
+ * Keeps the zoom within its limits and the offset within what the zoomed picture overflows the
+ * stage by, so no edge of it can be dragged past the stage's middle. A picture that is not zoomed
+ * in sits in the centre.
+ */
+export function clampLightboxView(view: LightboxView, bounds: LightboxBounds): LightboxView {
+  const zoom = clampLightboxZoom(view.zoom);
+  if (zoom <= 1) return { zoom, x: 0, y: 0 };
+  const maxX = Math.max(0, (bounds.imageW * zoom - bounds.stageW) / 2);
+  const maxY = Math.max(0, (bounds.imageH * zoom - bounds.stageH) / 2);
+  return { zoom, x: clampSymmetric(view.x, maxX), y: clampSymmetric(view.y, maxY) };
+}
+
+/**
+ * Zooms to `nextZoom` keeping the picture's point under `focal` (px from the stage's centre) where
+ * it is on the screen, as far as the offset's limits allow.
+ */
+export function zoomLightboxViewAt(
+  view: LightboxView,
+  nextZoom: number,
+  focal: { x: number; y: number },
+  bounds: LightboxBounds,
+): LightboxView {
+  const zoom = clampLightboxZoom(nextZoom);
+  const ratio = view.zoom > 0 ? zoom / view.zoom : 1;
+  return clampLightboxView(
+    {
+      zoom,
+      x: focal.x - (focal.x - view.x) * ratio,
+      y: focal.y - (focal.y - view.y) * ratio,
+    },
+    bounds,
+  );
+}
+
+/**
+ * The pictures a view shows (`img.ofm-embed__img` under `root`, in reading order) as a gallery
+ * opened at the tapped one; the tapped picture alone when the view does not hold it.
+ */
+export function collectLightboxGallery(
+  root: ParentNode | null | undefined,
+  tapped: LightboxImageItem,
+  tappedElement?: Element | null,
+): { images: LightboxImageItem[]; index: number } {
+  const images: LightboxImageItem[] = [];
+  let index = -1;
+  for (const node of root?.querySelectorAll('img.ofm-embed__img') ?? []) {
+    const src = node.getAttribute('src');
+    if (!src) continue;
+    if (node === tappedElement && src === tapped.src) index = images.length;
+    images.push({ src, alt: node.getAttribute('alt') ?? '' });
+  }
+  if (index < 0) index = images.findIndex((i) => i.src === tapped.src && i.alt === tapped.alt);
+  if (index < 0) index = images.findIndex((i) => i.src === tapped.src);
+  if (index < 0) return { images: [tapped], index: 0 };
+  return { images, index };
+}
+
+interface LightboxGesture {
+  /** The pointers that are down on the stage, by id, at their last position. */
+  pointers: Map<number, { x: number; y: number }>;
+  mode: 'idle' | 'press' | 'drag' | 'pinch';
+  startX: number;
+  startY: number;
+  startView: LightboxView;
+  startDist: number;
+  startMid: { x: number; y: number };
+  /** The press began on the picture. */
+  onImage: boolean;
+  /** The press became a drag or a pinch: the click that follows it closes nothing. */
+  moved: boolean;
+  lastTap: { time: number; x: number; y: number } | null;
+  lastToggleAt: number;
+}
+
 export function ImageLightbox({ images, initialIndex, onClose }: ImageLightboxProps) {
   const { t } = useI18n();
   const [index, setIndex] = useState(() =>
     Math.max(0, Math.min(initialIndex, Math.max(0, images.length - 1))),
   );
-  const [zoom, setZoom] = useState(1);
-  const current = images[index];
+  const [view, setView] = useState<LightboxView>(LIGHTBOX_FIT_VIEW);
+  // A zoom by a button, a key, the wheel or a double tap glides; a drag or a pinch follows the
+  // fingers at once, and so does the next picture of the gallery.
+  const [smooth, setSmooth] = useState(false);
+  const [dragging, setDragging] = useState(false);
+  const rootRef = useRef<HTMLDivElement | null>(null);
+  const stageRef = useRef<HTMLDivElement | null>(null);
+  const imgRef = useRef<HTMLImageElement | null>(null);
+  const viewRef = useRef<LightboxView>(LIGHTBOX_FIT_VIEW);
+  const gestureRef = useRef<LightboxGesture>({
+    pointers: new Map(),
+    mode: 'idle',
+    startX: 0,
+    startY: 0,
+    startView: LIGHTBOX_FIT_VIEW,
+    startDist: 1,
+    startMid: { x: 0, y: 0 },
+    onImage: false,
+    moved: false,
+    lastTap: null,
+    lastToggleAt: -Infinity,
+  });
+  const current = images[Math.min(index, images.length - 1)];
+  const hasImage = Boolean(current);
+  const many = images.length > 1;
 
-  useAndroidBackHandler(Boolean(current), BACK_PRIORITY.MODAL, () => {
+  useAndroidBackHandler(hasImage, BACK_PRIORITY.MODAL, () => {
     onClose();
     return true;
   });
 
+  /** The stage's centre on the screen, its size and the picture's fitted size. */
+  const measure = (): LightboxBounds & { cx: number; cy: number } => {
+    const rect = stageRef.current?.getBoundingClientRect();
+    const img = imgRef.current;
+    return {
+      stageW: rect?.width ?? 0,
+      stageH: rect?.height ?? 0,
+      imageW: img?.offsetWidth ?? 0,
+      imageH: img?.offsetHeight ?? 0,
+      cx: rect ? rect.left + rect.width / 2 : 0,
+      cy: rect ? rect.top + rect.height / 2 : 0,
+    };
+  };
+
+  const commit = (next: LightboxView, animate: boolean) => {
+    viewRef.current = next;
+    setView(next);
+    setSmooth(animate);
+  };
+
+  const zoomAt = (nextZoom: number, clientX: number, clientY: number, animate: boolean) => {
+    const m = measure();
+    commit(
+      zoomLightboxViewAt(viewRef.current, nextZoom, { x: clientX - m.cx, y: clientY - m.cy }, m),
+      animate,
+    );
+  };
+
+  /** One step in or out on the 25 % grid, about the stage's centre. */
+  const zoomStep = (direction: 1 | -1) => {
+    const steps = viewRef.current.zoom / LIGHTBOX_ZOOM_STEP;
+    const next =
+      direction > 0 ? Math.floor(steps + 1e-6) + 1 : Math.ceil(steps - 1e-6) - 1;
+    const m = measure();
+    commit(
+      zoomLightboxViewAt(viewRef.current, next * LIGHTBOX_ZOOM_STEP, { x: 0, y: 0 }, m),
+      true,
+    );
+  };
+
+  const resetView = (animate: boolean) => commit(LIGHTBOX_FIT_VIEW, animate);
+
+  const toggleZoomAt = (clientX: number, clientY: number) => {
+    if (viewRef.current.zoom !== 1) resetView(true);
+    else zoomAt(LIGHTBOX_TOGGLE_ZOOM, clientX, clientY, true);
+  };
+
+  const go = (delta: number) => {
+    const g = gestureRef.current;
+    g.pointers.clear();
+    g.mode = 'idle';
+    g.lastTap = null;
+    setDragging(false);
+    resetView(false);
+    setIndex((i) => (Math.min(i, images.length - 1) + delta + images.length) % images.length);
+  };
+
+  // The wheel and a resize are heard on the elements themselves: React's wheel listener is
+  // passive, and a passive one cannot keep Ctrl + wheel (a touchpad's pinch) from zooming the
+  // whole page.
+  const nativeRef = useRef({ wheel: (_event: WheelEvent) => {}, resize: () => {} });
+  nativeRef.current = {
+    wheel: (event) => {
+      event.preventDefault();
+      const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? 400 : 1;
+      const raw = -event.deltaY * unit * (event.ctrlKey ? 0.01 : 0.002);
+      const exponent = Math.max(-0.5, Math.min(0.5, raw));
+      if (!exponent) return;
+      zoomAt(
+        viewRef.current.zoom * Math.exp(exponent),
+        event.clientX,
+        event.clientY,
+        Math.abs(exponent) >= 0.08,
+      );
+    },
+    resize: () => commit(clampLightboxView(viewRef.current, measure()), false),
+  };
+
+  useEffect(() => {
+    if (!hasImage) return;
+    const stage = stageRef.current;
+    const onWheel = (event: WheelEvent) => nativeRef.current.wheel(event);
+    const onResize = () => nativeRef.current.resize();
+    stage?.addEventListener('wheel', onWheel, { passive: false });
+    window.addEventListener('resize', onResize);
+    return () => {
+      stage?.removeEventListener('wheel', onWheel);
+      window.removeEventListener('resize', onResize);
+    };
+  }, [hasImage]);
+
+  // The keys work as soon as the picture is up; what had the focus gets it back, unless that is a
+  // field (on a phone its keyboard would come up over the note).
+  useEffect(() => {
+    if (!hasImage) return;
+    const previous = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    rootRef.current?.focus({ preventScroll: true });
+    return () => {
+      if (
+        previous &&
+        previous.isConnected &&
+        previous !== document.body &&
+        !previous.matches('input, textarea, select, [contenteditable]')
+      ) {
+        previous.focus({ preventScroll: true });
+      }
+    };
+  }, [hasImage]);
+
   if (!current) return null;
 
-  const prev = () => {
-    setZoom(1);
-    setIndex((i) => (i - 1 + images.length) % images.length);
-  };
-  const next = () => {
-    setZoom(1);
-    setIndex((i) => (i + 1) % images.length);
+  const beginPinch = () => {
+    const g = gestureRef.current;
+    const [a, b] = [...g.pointers.values()];
+    if (!a || !b) return;
+    const m = measure();
+    g.mode = 'pinch';
+    g.moved = true;
+    g.lastTap = null;
+    g.startDist = Math.max(1, Math.hypot(a.x - b.x, a.y - b.y));
+    g.startMid = { x: (a.x + b.x) / 2 - m.cx, y: (a.y + b.y) / 2 - m.cy };
+    g.startView = viewRef.current;
+    setDragging(true);
   };
 
-  return (
+  const handlePointerDown = (event: ReactPointerEvent<HTMLDivElement>) => {
+    const g = gestureRef.current;
+    const target = event.target as Element;
+    if (target.closest('button')) return;
+    if (event.pointerType === 'mouse' && event.button !== 0) return;
+    // The first pointer of its kind is down, so none before it still is: one whose release was
+    // never heard (lifted outside the window) must not turn this press into a pinch.
+    if (event.isPrimary) g.pointers.clear();
+    if (g.pointers.size >= 2 && !g.pointers.has(event.pointerId)) return;
+    g.pointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
+    if (g.pointers.size === 1) {
+      g.mode = 'press';
+      g.moved = false;
+      g.onImage = target === imgRef.current;
+      g.startX = event.clientX;
+      g.startY = event.clientY;
+      g.startView = viewRef.current;
+    } else {
+      beginPinch();
+    }
+  };
+
+  const handlePointerMove = (event: ReactPointerEvent<HTMLDivElement>) => {
+    const g = gestureRef.current;
+    const pointer = g.pointers.get(event.pointerId);
+    if (!pointer) return;
+    pointer.x = event.clientX;
+    pointer.y = event.clientY;
+
+    if (g.mode === 'pinch') {
+      // Two fingers: their distance zooms, their midpoint carries the picture along. Always
+      // worked out from where the pinch began, so nothing adds up into a drift.
+      const [a, b] = [...g.pointers.values()];
+      if (!a || !b) return;
+      const m = measure();
+      const zoom = clampLightboxZoom(
+        (g.startView.zoom * Math.hypot(a.x - b.x, a.y - b.y)) / g.startDist,
+      );
+      const ratio = zoom / g.startView.zoom;
+      const midX = (a.x + b.x) / 2 - m.cx;
+      const midY = (a.y + b.y) / 2 - m.cy;
+      commit(
+        clampLightboxView(
+          {
+            zoom,
+            x: midX - (g.startMid.x - g.startView.x) * ratio,
+            y: midY - (g.startMid.y - g.startView.y) * ratio,
+          },
+          m,
+        ),
+        false,
+      );
+      return;
+    }
+
+    const dx = event.clientX - g.startX;
+    const dy = event.clientY - g.startY;
+    if (g.mode === 'press') {
+      if (Math.hypot(dx, dy) < LIGHTBOX_DRAG_SLOP_PX) return;
+      g.mode = 'drag';
+      g.moved = true;
+      g.lastTap = null;
+      // Captured only now: a plain click keeps its own target, a drag goes on over the toolbar.
+      try {
+        event.currentTarget.setPointerCapture?.(event.pointerId);
+      } catch {
+        // The pointer is already gone; the drag ends with its `pointerup` either way.
+      }
+      setDragging(true);
+    }
+    if (g.mode === 'drag' && g.startView.zoom > 1) {
+      commit(
+        clampLightboxView(
+          { zoom: g.startView.zoom, x: g.startView.x + dx, y: g.startView.y + dy },
+          measure(),
+        ),
+        false,
+      );
+    }
+  };
+
+  const handlePointerEnd = (event: ReactPointerEvent<HTMLDivElement>, cancelled: boolean) => {
+    const g = gestureRef.current;
+    if (!g.pointers.delete(event.pointerId)) return;
+    const [rest] = [...g.pointers.values()];
+    if (rest) {
+      // One finger of a pinch lifted: the other goes on dragging from where the picture is now.
+      g.mode = 'drag';
+      g.startX = rest.x;
+      g.startY = rest.y;
+      g.startView = viewRef.current;
+      return;
+    }
+    const wasTap = g.mode === 'press' && !cancelled;
+    g.mode = 'idle';
+    setDragging(false);
+    // A mouse's double click arrives as `dblclick`; a finger's second tap is found here, as a
+    // WebView does not promise a `dblclick` for it.
+    if (!wasTap || !g.onImage || event.pointerType === 'mouse') return;
+    const last = g.lastTap;
+    if (
+      last &&
+      event.timeStamp - last.time <= LIGHTBOX_DOUBLE_TAP_MS &&
+      Math.hypot(event.clientX - last.x, event.clientY - last.y) <= LIGHTBOX_DOUBLE_TAP_SLOP_PX
+    ) {
+      g.lastTap = null;
+      g.lastToggleAt = event.timeStamp;
+      toggleZoomAt(event.clientX, event.clientY);
+    } else {
+      g.lastTap = { time: event.timeStamp, x: event.clientX, y: event.clientY };
+    }
+  };
+
+  const handleKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
+    if (event.key === 'Tab') {
+      // The focus stays among the viewer's buttons.
+      const buttons = Array.from(rootRef.current?.querySelectorAll<HTMLElement>('button') ?? []);
+      const first = buttons[0];
+      const last = buttons[buttons.length - 1];
+      const active = document.activeElement;
+      if (event.shiftKey && (active === first || active === rootRef.current)) {
+        event.preventDefault();
+        last?.focus();
+      } else if (!event.shiftKey && active === last) {
+        event.preventDefault();
+        first?.focus();
+      }
+      return;
+    }
+    if (event.ctrlKey || event.metaKey || event.altKey) return;
+    if (event.key === 'Escape') onClose();
+    else if (event.key === 'ArrowLeft' && many) go(-1);
+    else if (event.key === 'ArrowRight' && many) go(1);
+    else if (event.key === '+' || event.key === '=') zoomStep(1);
+    else if (event.key === '-' || event.key === '_') zoomStep(-1);
+    else if (event.key === '0') resetView(true);
+    else return;
+    // Handled here: the view under the viewer (a drawer that also closes on Escape) hears nothing.
+    event.preventDefault();
+    event.stopPropagation();
+  };
+
+  const percent = Math.round(view.zoom * 100);
+  const canZoomOut = view.zoom > LIGHTBOX_MIN_ZOOM;
+  const canZoomIn = view.zoom < LIGHTBOX_MAX_ZOOM;
+
+  // On the body: `position: fixed` covers the window only when no ancestor is transformed or
+  // contained, which a view cannot promise.
+  return createPortal(
     <div
-      className="ofm-lightbox"
+      ref={rootRef}
+      className="ofm-lightbox ofm-lightbox--viewer"
       data-testid="ofm-image-lightbox"
       role="dialog"
       aria-modal="true"
       aria-label={current.alt || t('a11yImageViewer')}
-      onClick={onClose}
-      onKeyDown={(e) => {
-        if (e.key === 'Escape') onClose();
-        else if (e.key === 'ArrowLeft' && images.length > 1) prev();
-        else if (e.key === 'ArrowRight' && images.length > 1) next();
-        else if (e.key === '+' || e.key === '=') setZoom((z) => Math.min(4, +(z + 0.25).toFixed(2)));
-        else if (e.key === '-') setZoom((z) => Math.max(0.5, +(z - 0.25).toFixed(2)));
-      }}
       tabIndex={-1}
+      onKeyDown={handleKeyDown}
+      // A portal's events still bubble to the view that opened it: a click in the viewer is not a
+      // click on the note under it.
+      onClick={(e) => e.stopPropagation()}
+      onDoubleClick={(e) => e.stopPropagation()}
+      onPointerDown={(e) => e.stopPropagation()}
+      onMouseDown={(e) => e.stopPropagation()}
     >
-      <div className="ofm-lightbox__toolbar" onClick={(e) => e.stopPropagation()}>
+      <div className="ofm-lightbox__toolbar">
         <span className="ofm-lightbox__caption">
-          {current.alt || 'Image'}
-          {images.length > 1 ? ` (${index + 1}/${images.length})` : ''}
+          {current.alt || t('a11yImageViewer')}
+          {many ? ` (${index + 1}/${images.length})` : ''}
         </span>
         <div className="ofm-lightbox__actions">
           <button
             type="button"
             className="ofm-lightbox__btn"
-            onClick={() => setZoom((z) => Math.max(0.5, +(z - 0.25).toFixed(2)))}
+            onClick={() => zoomStep(-1)}
             aria-label={t('canvasZoomOut')}
+            aria-disabled={canZoomOut ? undefined : true}
           >
             <ZoomOut size={16} />
           </button>
-          <span className="ofm-lightbox__zoom">{Math.round(zoom * 100)}%</span>
+          <button
+            type="button"
+            className="ofm-lightbox__btn ofm-lightbox__zoom"
+            data-testid="ofm-lightbox-zoom-value"
+            onClick={() => resetView(true)}
+            aria-label={t('drawingZoomValueAria', { percent })}
+            title={t('drawingZoomReset')}
+          >
+            {percent}%
+          </button>
           <button
             type="button"
             className="ofm-lightbox__btn"
-            onClick={() => setZoom((z) => Math.min(4, +(z + 0.25).toFixed(2)))}
+            onClick={() => zoomStep(1)}
             aria-label={t('canvasZoomIn')}
+            aria-disabled={canZoomIn ? undefined : true}
           >
             <ZoomIn size={16} />
           </button>
@@ -540,35 +958,65 @@ export function ImageLightbox({ images, initialIndex, onClose }: ImageLightboxPr
         </div>
       </div>
 
-      <div className="ofm-lightbox__stage" onClick={(e) => e.stopPropagation()}>
-        {images.length > 1 ? (
+      <div
+        ref={stageRef}
+        className="ofm-lightbox__stage"
+        data-testid="ofm-lightbox-stage"
+        data-zoomed={view.zoom > 1 ? 'true' : undefined}
+        data-dragging={dragging ? 'true' : undefined}
+        onPointerDown={handlePointerDown}
+        onPointerMove={handlePointerMove}
+        onPointerUp={(e) => handlePointerEnd(e, false)}
+        onPointerCancel={(e) => handlePointerEnd(e, true)}
+        onClick={(e) => {
+          const g = gestureRef.current;
+          if (g.moved) {
+            // The click that ends a drag or a pinch.
+            g.moved = false;
+            return;
+          }
+          if (e.target === e.currentTarget) onClose();
+        }}
+        onDoubleClick={(e) => {
+          if (e.target !== imgRef.current) return;
+          // A double tap was already answered from its pointer events.
+          if (e.timeStamp - gestureRef.current.lastToggleAt < 600) return;
+          toggleZoomAt(e.clientX, e.clientY);
+        }}
+      >
+        <img
+          key={index}
+          ref={imgRef}
+          src={current.src}
+          alt={current.alt}
+          className={`ofm-lightbox__img${smooth ? ' ofm-lightbox__img--smooth' : ''}`}
+          draggable={false}
+          onLoad={() => nativeRef.current.resize()}
+          style={{ transform: `translate3d(${view.x}px, ${view.y}px, 0) scale(${view.zoom})` }}
+        />
+        {many ? (
           <button
             type="button"
             className="ofm-lightbox__nav ofm-lightbox__nav--prev"
-            onClick={prev}
+            onClick={() => go(-1)}
             aria-label={t('a11yPrevImage')}
           >
             <ChevronLeft size={22} />
           </button>
         ) : null}
-        <img
-          src={current.src}
-          alt={current.alt}
-          className="ofm-lightbox__img"
-          style={{ transform: `scale(${zoom})` }}
-        />
-        {images.length > 1 ? (
+        {many ? (
           <button
             type="button"
             className="ofm-lightbox__nav ofm-lightbox__nav--next"
-            onClick={next}
+            onClick={() => go(1)}
             aria-label={t('a11yNextImage')}
           >
             <ChevronRight size={22} />
           </button>
         ) : null}
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 }
 

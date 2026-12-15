@@ -715,17 +715,42 @@
   flex-direction: column;
   background: var(--brulion-scrim-drawer);
 }
+/* The image viewer: the picture is moved by its transform alone, so nothing here scrolls, and no
+   touch on it reaches the page (a pinch zooms the picture, never the window). */
+.ofm-lightbox--viewer {
+  /* The stage ends above a phone's gesture bar, so the picture stays centred in what is seen. */
+  padding-bottom: max(env(safe-area-inset-bottom, 0px), var(--brulion-safe-bottom));
+  touch-action: none;
+  overscroll-behavior: contain;
+  user-select: none;
+  -webkit-user-select: none;
+}
+:root[data-input-modality='keyboard'] .ofm-lightbox--viewer:focus-visible {
+  outline: none;
+}
 .ofm-lightbox__toolbar {
+  position: relative;
+  z-index: 2;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 12px 18px;
+  gap: 12px;
+  padding: 12px max(18px, env(safe-area-inset-right, 0px)) 12px
+    max(18px, env(safe-area-inset-left, 0px));
+  padding-top: calc(12px + max(env(safe-area-inset-top, 0px), var(--brulion-safe-top)));
   color: var(--brulion-fg);
   background: var(--brulion-bg-pane);
   border-bottom: 1px solid var(--brulion-border);
 }
+.ofm-lightbox__caption {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .ofm-lightbox__actions {
   display: flex;
+  flex: none;
   align-items: center;
   gap: 8px;
 }
@@ -741,19 +766,59 @@
   padding: 6px;
   cursor: pointer;
 }
+.ofm-lightbox__btn:hover,
+.ofm-lightbox__stage .ofm-lightbox__nav:hover {
+  background: var(--brulion-bg-elevated2);
+}
+.ofm-lightbox__btn[aria-disabled='true'] {
+  color: var(--brulion-fg-faint);
+  cursor: default;
+}
+.ofm-lightbox__zoom {
+  min-width: 56px;
+  padding: 6px 8px;
+  font-size: var(--brulion-text-label);
+  font-variant-numeric: tabular-nums;
+  line-height: 16px;
+}
 .ofm-lightbox__stage {
   flex: 1;
+  min-height: 0;
   position: relative;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  overflow: auto;
-  padding: 24px;
+  z-index: 1;
+  overflow: hidden;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
 }
+/* Centred by its auto margins in the stage less an even gutter (the offset's limits count from
+   the stage's centre): its layout box is the fitted picture, which the zoom and the offset then
+   only transform. */
 .ofm-lightbox__img {
-  max-width: 90vw;
-  max-height: 82vh;
-  transition: transform 0.15s ease;
+  position: absolute;
+  inset: 24px;
+  z-index: 1;
+  margin: auto;
+  max-width: calc(100% - 48px);
+  max-height: calc(100% - 48px);
+  transform-origin: center;
+  will-change: transform;
+  cursor: zoom-in;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-user-drag: none;
+}
+.ofm-lightbox__img--smooth {
+  transition: transform var(--brulion-duration) var(--brulion-ease-enter);
+}
+.ofm-lightbox__stage[data-zoomed='true'],
+.ofm-lightbox__stage[data-zoomed='true'] .ofm-lightbox__img {
+  cursor: grab;
+}
+.ofm-lightbox__stage[data-dragging='true'],
+.ofm-lightbox__stage[data-dragging='true'] .ofm-lightbox__img {
+  cursor: grabbing;
 }
 .ofm-lightbox__nav {
   position: absolute;
@@ -762,6 +827,56 @@
 }
 .ofm-lightbox__nav--prev { left: 16px; }
 .ofm-lightbox__nav--next { right: 16px; }
+/* Over the picture however far it is zoomed, clear of a phone's cut-out in landscape. */
+.ofm-lightbox__stage .ofm-lightbox__nav {
+  z-index: 2;
+}
+.ofm-lightbox__stage .ofm-lightbox__nav--prev {
+  left: max(16px, env(safe-area-inset-left, 0px));
+}
+.ofm-lightbox__stage .ofm-lightbox__nav--next {
+  right: max(16px, env(safe-area-inset-right, 0px));
+}
+@media (pointer: coarse) {
+  .ofm-lightbox__toolbar .ofm-lightbox__btn,
+  .ofm-lightbox__stage .ofm-lightbox__nav {
+    min-width: 44px;
+    min-height: 44px;
+  }
+}
+@media (max-width: 600px) {
+  .ofm-lightbox__toolbar {
+    gap: 8px;
+    padding-bottom: 8px;
+    padding-left: max(12px, env(safe-area-inset-left, 0px));
+    padding-right: max(12px, env(safe-area-inset-right, 0px));
+    padding-top: calc(8px + max(env(safe-area-inset-top, 0px), var(--brulion-safe-top)));
+  }
+  .ofm-lightbox__actions {
+    gap: 4px;
+  }
+  .ofm-lightbox__img {
+    inset: 8px;
+    max-width: calc(100% - 16px);
+    max-height: calc(100% - 16px);
+  }
+  .ofm-lightbox__stage .ofm-lightbox__nav--prev {
+    left: max(8px, env(safe-area-inset-left, 0px));
+  }
+  .ofm-lightbox__stage .ofm-lightbox__nav--next {
+    right: max(8px, env(safe-area-inset-right, 0px));
+  }
+}
+
+/* The picture in the attachments' drawer: a button that opens it in the viewer. */
+.attachment-lightbox__open {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  max-width: 100%;
+  border-radius: var(--brulion-radius-sm);
+  cursor: zoom-in;
+}
 
 .reading-ordered-item {
   display: flex;
