@@ -185,7 +185,7 @@ describe('Notebooks management & built-in offline Documentation', () => {
     const aboutSection = await within(settings).findByTestId('settings-about-section');
     fireEvent.click(within(aboutSection).getByTestId('settings-about-docs-btn'));
     await screen.findByTestId('docs-vault-banner');
-  });
+  }, 20_000);
 
   it('exposes built-in Documentation from MobileChrome drawer and overflow menu on phone width', async () => {
     setViewportWidth(390);

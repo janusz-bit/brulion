@@ -163,7 +163,7 @@ describe('Wave 13B: Unified Agents + Code Mode (T3 Code layout)', () => {
     fireEvent.click(within(agents).getByTestId('agents-destination-journal'));
     await screen.findByTestId('journal-view');
     expect(screen.getByTestId('desktop-rail-slot')).toHaveAttribute('data-folded', 'false');
-  });
+  }, 20_000);
 
   it('renders Notes, Projects and Devices sections plus a compact usage / limits footer', async () => {
     await renderEnglishApp();

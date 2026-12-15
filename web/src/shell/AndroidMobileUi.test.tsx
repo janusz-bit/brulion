@@ -492,7 +492,8 @@ describe('Android / Mobile UI polish inspired by Brulion v0.38.3', () => {
       useAppStore.getState().setPaletteOpen(true);
     });
     expect(screen.getByTestId('mobile-drawer')).toBeInTheDocument();
-    expect(screen.getByRole('dialog', { name: 'Paleta poleceń' })).toBeInTheDocument();
+    // The palette's chunk loads on first use.
+    expect(await screen.findByRole('dialog', { name: 'Paleta poleceń' })).toBeInTheDocument();
 
     // 1st Back: closes Command Palette modal (priority 90)
     act(() => {
