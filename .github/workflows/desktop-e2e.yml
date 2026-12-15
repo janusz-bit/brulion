@@ -20,6 +20,9 @@ on:
       - web/index.html
       - web/vite.config.ts
       - tests/desktop/**
+      # (tests/desktop/ux-bench-chat-start.test.mjs runs the benchmark's scripted agent in its project.)
+      - scripts/ux-bench/fake-agent.mjs
+      - scripts/ux-bench/sample-repo/**
       - scripts/desktop-test.sh
       - scripts/rust-setup.sh
       - rust/rust-toolchain.toml
@@ -33,6 +36,9 @@ on:
       - web/index.html
       - web/vite.config.ts
       - tests/desktop/**
+      # (tests/desktop/ux-bench-chat-start.test.mjs runs the benchmark's scripted agent in its project.)
+      - scripts/ux-bench/fake-agent.mjs
+      - scripts/ux-bench/sample-repo/**
       - scripts/desktop-test.sh
       - scripts/rust-setup.sh
       - rust/rust-toolchain.toml

@@ -49,8 +49,12 @@ out="$(cd "$out" && pwd)"
 # One clock for the whole round (the notes' "today", Obsidian's shifted clock).
 export UXB_NOW="${UXB_NOW:-$(date +%F) 10:00}"
 
-# Tools from the repository's nixpkgs.
-nixbuild() { nix build --no-link --print-out-paths --inputs-from "path:$repo" "$@"; }
+# Tools from the repository's nixpkgs: its flake.lock, read through git where the repository is a
+# checkout — as a plain path Nix first copies the whole folder into its store, the build
+# directories (tens of gigabytes after a build) with it.
+inputs="path:$repo"
+git -C "$repo" rev-parse --is-inside-work-tree > /dev/null 2>&1 && inputs="git+file://$repo"
+nixbuild() { nix build --no-link --print-out-paths --inputs-from "$inputs" "$@"; }
 node="$(nixbuild nixpkgs#nodejs_22)/bin/node"
 magick="$(nixbuild nixpkgs#imagemagick | head -1)/bin/magick"
 font="$(nixbuild nixpkgs#dejavu_fonts | head -1)/share/fonts/truetype/DejaVuSans.ttf"
@@ -68,7 +72,7 @@ done
 export UXB_TOOL_PATH="$tool_path"
 
 if [[ ",$apps," == *,obsidian,* ]]; then
-  obsidian="$(NIXPKGS_ALLOW_UNFREE=1 nix build --impure --no-link --print-out-paths --inputs-from "path:$repo" nixpkgs#obsidian)/bin/obsidian"
+  obsidian="$(NIXPKGS_ALLOW_UNFREE=1 nix build --impure --no-link --print-out-paths --inputs-from "$inputs" nixpkgs#obsidian)/bin/obsidian"
   xvfb_run="$(nixbuild nixpkgs#xvfb-run)/bin/xvfb-run"
 fi
 if [[ ",$apps," == *,t3code,* ]]; then

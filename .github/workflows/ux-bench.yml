@@ -1,0 +1,49 @@
+# The UX benchmark's harness (scripts/ux-bench/, docs/UX-BENCHMARK.md), checked without starting
+# an app (tests/scripts/tst_ux_bench.sh): every script parses, the drivers name nothing of the
+# removed Qt app, the six agent scenarios are played (not left out), the scripted ACP agent
+# answers a session on its own, and the sample notebook is written whole from the Rust core's
+# texts. A round itself (scripts/ux-bench/run-round.sh) needs the built app and judges and is run
+# by hand; `brulion-cli app chat start --project`, which its agent scenarios start from, is
+# tested against the real app in desktop-e2e.yml (tests/desktop/ux-bench-chat-start.test.mjs).
+# Only changes to the harness, its test and what the test reads start it.
+name: UX Bench
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - scripts/ux-bench/**
+      - tests/scripts/tst_ux_bench.sh
+      - rust/crates/brulion-app-settings/src/demovault.rs
+      - rust/crates/brulion-app-settings/src/demovault_content.rs
+      - .github/workflows/ux-bench.yml
+  pull_request:
+    paths:
+      - scripts/ux-bench/**
+      - tests/scripts/tst_ux_bench.sh
+      - rust/crates/brulion-app-settings/src/demovault.rs
+      - rust/crates/brulion-app-settings/src/demovault_content.rs
+      - .github/workflows/ux-bench.yml
+  workflow_dispatch:
+
+concurrency:
+  group: ux-bench-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  harness:
+    name: UX benchmark harness (tst_ux_bench.sh)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+
+      - name: Test the harness
+        run: bash tests/scripts/tst_ux_bench.sh
