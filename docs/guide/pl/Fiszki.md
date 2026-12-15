@@ -25,6 +25,18 @@ Wiersz w rodzaju `stolica:: Warszawa` — jedno słowo, `::` i spacja, nie punkt
 
 W **Logsequ** fiszka to blok z tagiem `#card`: blok jest pytaniem, a bloki pod nim odpowiedzią. `{{cloze Paryż}}` w nim jest ukryte, gdy padnie pytanie, a `{{cloze Paryż \\ miasto}}` pokazuje podpowiedź `(miasto)`. Fiszki z Logseqa działają w Brulionie bez zmian.
 
+## Fiszki z obrazem
+Obraz też może być fiszką: zakryj jego części i pytaj, co jest pod nimi — części serca, miasta na mapie, kości dłoni. Wstaw obraz w osobnym wierszu notatki z talią (`![[Serce.png]]`), otwórz **Fiszki → Obrazy**, wybierz go i przeciągnij po nim, żeby narysować maskę na każdej części. Każdej masce nadaj **etykietę** — odpowiedź — i, jeśli chcesz, **podpowiedź**; maski jednej **grupy** są pytane razem, a każda grupa to osobna fiszka. **Zapisz maski** wpisuje je do notatki pod obrazem:
+
+```markdown
+Serce — budowa
+![[Serce.png]]
+%%occlusion 1 10 10 20 10;;Aorta;;tętnica%%
+%%occlusion 2 50 50 10 10;;Lewa komora%%
+```
+
+Każdy wiersz `%%occlusion …%%` to jedna maska: jej grupa, potem gdzie jest i jaka jest duża, w procentach obrazu, potem etykieta i podpowiedź. To komentarz Obsidiana, więc Obsidian pokazuje sam obraz. W sesji maski fiszki zakrywają obraz — maski innych grup są tylko obrysowane — a **Pokaż odpowiedź** odsłania je z etykietami. **Powiększ obraz** go powiększa; **Edytuj maski** otwiera go znów w edytorze.
+
 ## Ustawienia fiszek
 Wtyczka Spaced Repetition pozwala zmienić sposób zapisu fiszek i Brulion ma te same ustawienia. Są zapisane w notatniku (w jego `.brulion/config.json`), więc każde urządzenie czyta Twoje notatki tak samo — **Ustawienia → Rozszerzenia → Fiszki**:
 
@@ -83,6 +95,8 @@ Każda ocena to też wiersz dziennika powtórek, jednej strony na miesiąc: `Fis
 Gdy już trochę powtarzasz (co najmniej 64 powtórki w odstępie dnia lub więcej), **Ustawienia → Rozszerzenia → Fiszki → Dopasuj do moich powtórek** dopasowuje FSRS do Twojej pamięci: czyta dziennik powtórek i szuka parametrów, które najlepiej przewidują, co zapamiętałeś, a co zapomniałeś. Zostają w notatniku, więc każde urządzenie planuje potem z nimi; **Użyj domyślnych** wraca do parametrów samego FSRS.
 
 Powtórka zmienia jeden wiersz, więc dwa urządzenia, które powtarzają różne fiszki jednej notatki, scalają się czysto przez Nextcloud, a gdy powtórzysz tę samą fiszkę na obu, zostaje późniejsza powtórka. Z Syncthingiem dzieje się to samo, gdy scalisz kopię konfliktu w centrum synchronizacji.
+
+Jeśli korzystasz z odmiany **recall** wtyczki Spaced Repetition i trzyma ona stan w `tracked_files.json` (w `.obsidian/plugins/obsidian-spaced-repetition-recall/` albo tam, gdzie wskazują jej ustawienia), Brulion czyta i ten stan, i zapisuje w nim każdą powtórkę, nie zmieniając niczego innego w pliku — możesz więc uczyć się dalej w obu aplikacjach.
 
 > [!tip] Z wiersza poleceń
 > `brulion-cli card due` wypisuje fiszki do nauki, a `brulion-cli card review <id> dobrze` ocenia jedną — tak może Cię przepytać agent AI; podobnie `brulion-cli card notes --due` i `brulion-cli card review-note <strona> dobrze` dla notatek do powtórki; zobacz [[Wiersz poleceń i agenci AI]].

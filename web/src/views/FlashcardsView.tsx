@@ -1,7 +1,9 @@
 import {
+  ArrowLeft,
   Check,
   CheckCircle2,
   FileText,
+  Image as ImageIcon,
   Keyboard,
   Layers,
   RotateCcw,
@@ -11,14 +13,28 @@ import {
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Badge, Button, Chip, EmptyState, Kbd, SegmentedControl } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
-import type { FlashcardRating } from '@/rpc';
+import type { FlashcardOcclusionImage, FlashcardOcclusionMask, FlashcardRating } from '@/rpc';
 import { InlineMarkdown } from '@/shell/InlineMarkdown';
 import { resolveNoteAssetUrl } from '@/shell/assetUrls';
 import { useAppStore } from '@/store/appStore';
+import {
+  EditMasksButton,
+  OcclusionEditor,
+  OcclusionPicture,
+  occlusionImageTarget,
+} from './FlashcardsOcclusion';
 import { FlashcardsSettingsModal } from './FlashcardsSettingsModal';
 import '@/styles/views/FlashcardsView.css';
 
-type FlashcardsTab = 'review' | 'stats';
+type FlashcardsTab = 'review' | 'stats' | 'pictures';
+
+/** A picture of a deck note open in the occlusion editor. */
+interface EditedPicture {
+  pageId: string;
+  image: string;
+  imageLine: number;
+  masks: FlashcardOcclusionMask[];
+}
 
 interface DiffToken {
   text: string;
@@ -149,6 +165,8 @@ export function FlashcardsView() {
   const followLink = useAppStore((s) => s.followLink);
   const navigate = useAppStore((s) => s.navigate);
   const pushToast = useAppStore((s) => s.pushToast);
+  const client = useAppStore((s) => s.client);
+  const loadFlashcards = useAppStore((s) => s.loadFlashcards);
 
   const flashcardsExtension = useMemo(
     () =>
@@ -176,6 +194,51 @@ export function FlashcardsView() {
   const [submittedTyped, setSubmittedTyped] = useState<string | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settingsFocusFsrs, setSettingsFocusFsrs] = useState(false);
+  const [pictures, setPictures] = useState<FlashcardOcclusionImage[] | null>(null);
+  const [editing, setEditing] = useState<EditedPicture | null>(null);
+
+  // The pictures of deck notes masks can be drawn over (`flashcards.due`'s `occlusionImages`).
+  const loadPictures = useCallback(async () => {
+    if (!client) return;
+    try {
+      const res = await client.call('flashcards.due', {});
+      setPictures(res.occlusionImages ?? []);
+    } catch {
+      setPictures([]);
+    }
+  }, [client]);
+
+  useEffect(() => {
+    if (!pluginDisabled && activeTab === 'pictures') void loadPictures();
+  }, [pluginDisabled, activeTab, loadPictures]);
+
+  const saveMasks = useCallback(
+    async (picture: EditedPicture, masks: FlashcardOcclusionMask[]) => {
+      if (!client) return;
+      try {
+        await client.call('flashcards.saveOcclusion', {
+          pageId: picture.pageId,
+          image: picture.image,
+          imageLine: picture.imageLine,
+          masks,
+        });
+        pushToast({
+          id: `flashcard-occlusion-saved-${Date.now()}`,
+          message: t('flashcardsOcclusionSaved'),
+          tone: 'success',
+        });
+        setEditing(null);
+        await Promise.all([loadFlashcards(), loadPictures()]);
+      } catch (err) {
+        pushToast({
+          id: `flashcard-occlusion-err-${Date.now()}`,
+          message: err instanceof Error ? err.message : String(err),
+          tone: 'danger',
+        });
+      }
+    },
+    [client, pushToast, t, loadFlashcards, loadPictures],
+  );
 
   const typedInputRef = useRef<HTMLInputElement | HTMLTextAreaElement | null>(null);
   const firstRateBtnRef = useRef<HTMLButtonElement | null>(null);
@@ -372,7 +435,7 @@ export function FlashcardsView() {
       }
       if (!event.shiftKey && (event.key === 's' || event.key === 'S')) {
         event.preventDefault();
-        setActiveTab((prev) => (prev === 'review' ? 'stats' : 'review'));
+        setActiveTab((prev) => (prev === 'stats' ? 'review' : 'stats'));
         return;
       }
       if (event.key === ',') {
@@ -527,6 +590,7 @@ export function FlashcardsView() {
             options={[
               { value: 'review', label: t('flashcardsTabReview') },
               { value: 'stats', label: t('flashcardsTabStats') },
+              { value: 'pictures', label: t('flashcardsTabPictures') },
             ]}
           />
           <Button
@@ -641,6 +705,20 @@ export function FlashcardsView() {
                     <Chip kind="tag">{activeCard.deck}</Chip>
                     <Badge>{t('flashcardsReps', { count: activeCard.reps })}</Badge>
                     <Badge>{t('flashcardsIntervalDays', { count: activeCard.intervalDays })}</Badge>
+                    {activeCard.occlusion ? (
+                      <EditMasksButton
+                        onClick={() => {
+                          const occ = activeCard.occlusion!;
+                          setEditing({
+                            pageId: activeCard.pageId,
+                            image: occ.image,
+                            imageLine: occ.imageLine,
+                            masks: occ.masks,
+                          });
+                          setActiveTab('pictures');
+                        }}
+                      />
+                    ) : null}
                   </div>
                   <button
                     type="button"
@@ -663,11 +741,28 @@ export function FlashcardsView() {
                     className="flashcard-card__text voice-reading"
                     data-testid="flashcard-front"
                   >
-                    <InlineMarkdown
-                      text={activeCard.front}
-                      onOpenLink={openCardLink}
-                      resolveAssetUrl={resolveCardAssetUrl}
-                    />
+                    {activeCard.occlusion ? (
+                      <>
+                        {activeCard.occlusion.caption ? (
+                          <InlineMarkdown
+                            text={activeCard.occlusion.caption}
+                            onOpenLink={openCardLink}
+                            resolveAssetUrl={resolveCardAssetUrl}
+                          />
+                        ) : null}
+                        <OcclusionPicture
+                          occlusion={activeCard.occlusion}
+                          src={resolveCardAssetUrl(occlusionImageTarget(activeCard.occlusion.image))}
+                          revealed={flipped}
+                        />
+                      </>
+                    ) : (
+                      <InlineMarkdown
+                        text={activeCard.front}
+                        onOpenLink={openCardLink}
+                        resolveAssetUrl={resolveCardAssetUrl}
+                      />
+                    )}
                   </div>
                 </div>
 
@@ -868,6 +963,78 @@ export function FlashcardsView() {
                     </button>
                   ))}
                 </div>
+              )}
+            </section>
+          )}
+        </div>
+      ) : activeTab === 'pictures' ? (
+        <div role="tabpanel" aria-label={t('flashcardsTabPictures')} data-testid="flashcards-pictures">
+          {editing ? (
+            <>
+              <Button
+                variant="ghost"
+                size="sm"
+                icon={<ArrowLeft size={14} />}
+                data-testid="occlusion-back"
+                onClick={() => setEditing(null)}
+              >
+                {t('flashcardsOcclusionBack')}
+              </Button>
+              <OcclusionEditor
+                key={`${editing.pageId}:${editing.imageLine}:${editing.image}`}
+                image={editing.image}
+                src={resolveCardAssetUrl(occlusionImageTarget(editing.image))}
+                masks={editing.masks}
+                onSave={(masks) => saveMasks(editing, masks)}
+                onClose={() => setEditing(null)}
+              />
+            </>
+          ) : (
+            <section className="occlusion-pictures">
+              <h2 className="flashcards-empty__title">{t('flashcardsPicturesTitle')}</h2>
+              <p className="flashcards-empty__desc">{t('flashcardsPicturesDesc')}</p>
+              {pictures && pictures.length === 0 ? (
+                <div className="flashcards-empty" data-testid="occlusion-pictures-empty">
+                  <ImageIcon size={32} className="flashcards-empty__icon" aria-hidden="true" />
+                  <h3 className="flashcards-empty__title">{t('flashcardsPicturesEmptyTitle')}</h3>
+                  <p className="flashcards-empty__desc">{t('flashcardsPicturesEmptyDesc')}</p>
+                </div>
+              ) : (
+                <ul className="occlusion-pictures__list" data-testid="occlusion-pictures-list">
+                  {(pictures ?? []).map((pic) => {
+                    const url = resolveCardAssetUrl(occlusionImageTarget(pic.image));
+                    return (
+                      <li key={`${pic.pageId}:${pic.imageLine}:${pic.image}`}>
+                        <button
+                          type="button"
+                          className="occlusion-pictures__item"
+                          data-testid="occlusion-picture"
+                          onClick={() =>
+                            setEditing({
+                              pageId: pic.pageId,
+                              image: pic.image,
+                              imageLine: pic.imageLine,
+                              masks: pic.masks,
+                            })
+                          }
+                        >
+                          <span className="occlusion-pictures__thumb" aria-hidden="true">
+                            {url ? <img src={url} alt="" draggable={false} /> : <ImageIcon size={18} />}
+                          </span>
+                          <span className="occlusion-pictures__text">
+                            <span className="occlusion-pictures__name">{pic.image}</span>
+                            <span className="voice-meta">
+                              {pageTitleMap.get(pic.pageId) ?? pic.pageId}
+                            </span>
+                          </span>
+                          <span className="voice-meta occlusion-pictures__count">
+                            {t('flashcardsPicturesMasks', { count: pic.masks.length })}
+                          </span>
+                        </button>
+                      </li>
+                    );
+                  })}
+                </ul>
               )}
             </section>
           )}

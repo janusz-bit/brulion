@@ -25,6 +25,18 @@ Eine Zeile wie `Hauptstadt:: Berlin` — ein Wort, `::` und ein Leerzeichen, kei
 
 In **Logseq** ist eine Karte ein Block mit dem Tag `#card`: Der Block ist die Frage, die Blöcke darunter sind die Antwort. `{{cloze Paris}}` darin ist verdeckt, während du abgefragt wirst, und `{{cloze Paris \\ Stadt}}` zeigt den Hinweis `(Stadt)`. Logseq-Karten funktionieren in Brulion so, wie sie sind.
 
+## Bildkarten
+Auch ein Bild kann eine Lernkarte sein: verdecke Teile davon und frage, was darunter ist — die Teile eines Herzens, die Städte einer Karte, die Knochen einer Hand. Setze das Bild in eine eigene Zeile einer Stapelnotiz (`![[Herz.png]]`), öffne **Lernkarten → Bilder**, wähle es und ziehe darüber, um auf jeden Teil eine Maske zu zeichnen. Gib jeder Maske eine **Beschriftung** — die Antwort — und, wenn du willst, einen **Hinweis**; Masken einer **Gruppe** werden zusammen abgefragt, und jede Gruppe ist eine eigene Lernkarte. **Masken speichern** schreibt sie unter das Bild in die Notiz:
+
+```markdown
+Herz — seine Teile
+![[Herz.png]]
+%%occlusion 1 10 10 20 10;;Aorta;;Schlagader%%
+%%occlusion 2 50 50 10 10;;Linke Kammer%%
+```
+
+Jede Zeile `%%occlusion …%%` ist eine Maske: ihre Gruppe, dann wo sie liegt und wie groß sie ist, in Prozent des Bildes, dann Beschriftung und Hinweis. Es ist ein Obsidian-Kommentar, also zeigt Obsidian nur das Bild. In der Lernsitzung verdecken die Masken der Lernkarte das Bild — die der anderen Gruppen sind nur umrandet —, und **Antwort zeigen** deckt sie mit ihren Beschriftungen auf. **Bild vergrößern** vergrößert es; **Masken bearbeiten** öffnet es wieder im Editor.
+
 ## Einstellungen der Karten
 Im Plugin Spaced Repetition kannst du ändern, wie Karten geschrieben werden, und in Brulion auch, mit denselben Einstellungen. Sie werden im Notizbuch gespeichert (in seiner `.brulion/config.json`), sodass jedes Gerät deine Notizen gleich liest — **Einstellungen → Erweiterungen → Lernkarten**:
 
@@ -83,6 +95,8 @@ Jede Bewertung ist außerdem eine Zeile eines Wiederholungsprotokolls, eine Seit
 Wenn du eine Weile wiederholt hast (mindestens 64 Wiederholungen im Abstand von einem Tag oder mehr), passt **Einstellungen → Erweiterungen → Lernkarten → An meine Wiederholungen anpassen** FSRS an dein eigenes Gedächtnis an: Es liest das Wiederholungsprotokoll und sucht die Parameter, die am besten vorhersagen, woran du dich erinnert und was du vergessen hast. Sie werden im Notizbuch gespeichert, sodass danach jedes Gerät mit ihnen plant; **Standardwerte verwenden** kehrt zu denen von FSRS zurück.
 
 Weil eine Wiederholung eine einzige Zeile ändert, werden zwei Geräte, die verschiedene Karten einer Notiz wiederholen, über Nextcloud sauber zusammengeführt, und wenn du dieselbe Karte auf beiden wiederholst, bleibt die spätere Wiederholung. Mit Syncthing geschieht dasselbe, wenn du die Konfliktkopie in der Synchronisierungszentrale zusammenführst.
+
+Wenn du die **recall**-Variante des Spaced-Repetition-Plugins benutzt und sie ihren Stand in `tracked_files.json` hält (in `.obsidian/plugins/obsidian-spaced-repetition-recall/` oder dort, wo ihre Einstellungen es sagen), liest Brulion auch diesen Stand und schreibt jede Wiederholung hinein, ohne sonst etwas an der Datei zu ändern — so kannst du in beiden Apps weiterlernen.
 
 > [!tip] Über die Befehlszeile
 > `brulion-cli card due` listet die Karten auf, die jetzt dran sind, und `brulion-cli card review <id> good` bewertet eine — so kann dich ein KI-Agent abfragen; für Notizen zum Wiederholen tun das `brulion-cli card notes --due` und `brulion-cli card review-note <page> good`; siehe [[Befehlszeile und KI-Agenten]].

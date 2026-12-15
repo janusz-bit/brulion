@@ -116,7 +116,8 @@ use crate::protocol::{
     EncryptionUnlockNoteParams, EncryptionUnlockNoteResult, ExtensionAppOverlayDto,
     ExtensionIdParams, ExtensionSaveSourceParams, ExtensionsListResult, ExtensionsRunCommandParams,
     ExtensionsRunCommandResult, ExtensionsToggleParams, ExtensionsToggleResult,
-    FlashcardReviewParams, FlashcardsFitParams, FlashcardsSaveSettingsParams, FolderCreateParams,
+    FlashcardReviewParams, FlashcardsFitParams, FlashcardsSaveOcclusionParams,
+    FlashcardsSaveOcclusionResult, FlashcardsSaveSettingsParams, FolderCreateParams,
     FolderCreateResult, FormatConvertParams, GraphDataParams, GraphSaveConfigParams,
     GymLogSetParams, GymLogWeightParams, GymStartPlanParams, GymSummaryParams,
     GymToggleExerciseParams, HabitsCreateParams, HabitsDeleteParams, HabitsLogParams,
@@ -170,8 +171,8 @@ use crate::settings_parity_m7::{
 };
 use crate::study::{
     build_flashcards_due, build_flashcards_stats, build_habits_summary, create_habit, delete_habit,
-    fit_flashcards_fsrs, get_flashcards_settings, log_habit, review_flashcard,
-    save_flashcards_settings, toggle_habit, update_habit,
+    fit_flashcards_fsrs, get_flashcards_settings, log_habit, note_with_occlusion_masks,
+    review_flashcard, save_flashcards_settings, toggle_habit, update_habit, utc_offset_ms,
 };
 use crate::theme::{
     build_theme_response, compute_css_variables_full, normalize_dark_surface,
@@ -2476,30 +2477,40 @@ impl AppShell {
                 },
             ),
             "flashcards.due" => {
-                let today = self.clock.now_local().date();
+                let now_local = self.clock.now_local();
+                let offset = utc_offset_ms(now_local, self.clock.now_utc_ms());
                 let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
                 reply::<rpc_method::FlashcardsDue>(
                     method,
-                    build_flashcards_due(&mut open.vault, &open.index, today),
+                    build_flashcards_due(&mut open.vault, &open.index, now_local.date(), offset),
                 )
             }
             "flashcards.review" => {
                 let p: FlashcardReviewParams =
                     parse_params::<rpc_method::FlashcardsReview>(method, params)?;
                 let now_local = self.clock.now_local();
+                let now_utc_ms = self.clock.now_utc_ms();
                 let language = self.settings.language;
                 let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
                 reply::<rpc_method::FlashcardsReview>(
                     method,
-                    review_flashcard(&mut open.vault, &open.index, &p, now_local, language)?,
+                    review_flashcard(
+                        &mut open.vault,
+                        &open.index,
+                        &p,
+                        now_local,
+                        now_utc_ms,
+                        language,
+                    )?,
                 )
             }
             "flashcards.stats" => {
-                let today = self.clock.now_local().date();
+                let now_local = self.clock.now_local();
+                let offset = utc_offset_ms(now_local, self.clock.now_utc_ms());
                 let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
                 reply::<rpc_method::FlashcardsStats>(
                     method,
-                    build_flashcards_stats(&mut open.vault, &open.index, today),
+                    build_flashcards_stats(&mut open.vault, &open.index, now_local.date(), offset),
                 )
             }
             "flashcards.getSettings" => {
@@ -2526,6 +2537,31 @@ impl AppShell {
                 reply::<rpc_method::FlashcardsFitFsrs>(
                     method,
                     fit_flashcards_fsrs(&mut open.vault, &p, language)?,
+                )
+            }
+            "flashcards.saveOcclusion" => {
+                let p: FlashcardsSaveOcclusionParams =
+                    parse_params::<rpc_method::FlashcardsSaveOcclusion>(method, params)?;
+                let norm = normalize_page_id(&p.page_id)?;
+                let (current, _) = self.page_text_for_write(&norm)?;
+                let next = note_with_occlusion_masks(&current, &p)?;
+                let changed = next != current;
+                if changed {
+                    self.page_write(&PageWriteParams {
+                        page_id: norm.clone(),
+                        content: next,
+                        title: None,
+                        base_content: Some(current),
+                    })?;
+                }
+                reply::<rpc_method::FlashcardsSaveOcclusion>(
+                    method,
+                    FlashcardsSaveOcclusionResult {
+                        page_id: norm,
+                        image_line: p.image_line,
+                        masks: p.masks.len(),
+                        changed,
+                    },
                 )
             }
             "habits.summary" => {

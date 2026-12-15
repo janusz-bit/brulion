@@ -1772,9 +1772,68 @@ export interface FlashcardItem {
   id: string;
   intervalDays: number;
   intervalPreviews: number[];
+  /**
+   * A picture occlusion card's picture and masks (`docs/SYNTAX.md` §15 "Picture occlusion
+   * cards"); `None` for every other card.
+   */
+  occlusion?: FlashcardOcclusion;
   pageId: string;
   reps: number;
   state?: string;
+}
+
+/**
+ * The picture of a picture occlusion card: the picture's link as written, the 0-based line it is
+ * on, the group this card asks, every mask of the picture and the caption above it.
+ */
+export interface FlashcardOcclusion {
+  /** The paragraph's other lines (Markdown), shown above the picture. */
+  caption?: string;
+  group: number;
+  image: string;
+  imageLine: number;
+  masks: FlashcardOcclusionMask[];
+}
+
+/**
+ * A picture alone on its line in a deck note, which masks can be drawn over (with the masks it
+ * has).
+ */
+export interface FlashcardOcclusionImage {
+  image: string;
+  imageLine: number;
+  masks: FlashcardOcclusionMask[];
+  pageId: string;
+}
+
+/**
+ * One mask of a picture occlusion card: its group (a card each), its rectangle in hundredths of a
+ * per cent of the picture's width and height (`0..=10000`), its label (the answer) and hint.
+ */
+export interface FlashcardOcclusionMask {
+  group: number;
+  height: number;
+  hint: string;
+  label: string;
+  width: number;
+  x: number;
+  y: number;
+}
+
+/**
+ * One mask of a picture occlusion card: its group (a card each), its rectangle in hundredths of a
+ * per cent of the picture's width and height (`0..=10000`), its label (the answer) and hint.
+ *
+ * What Rust reads as `FlashcardOcclusionMask` (keys with a default may be left out).
+ */
+export interface FlashcardOcclusionMaskInput {
+  group: number;
+  height: number;
+  hint?: string;
+  label?: string;
+  width: number;
+  x: number;
+  y: number;
 }
 
 export interface FlashcardReviewParams {
@@ -1792,6 +1851,8 @@ export interface FlashcardsDueResult {
   cards: FlashcardItem[];
   decks: FlashcardDeckSummary[];
   dueCount: number;
+  /** The pictures of the deck notes masks can be drawn over (the picture occlusion editor). */
+  occlusionImages: FlashcardOcclusionImage[];
   reviewedToday: number;
 }
 
@@ -1812,6 +1873,26 @@ export interface FlashcardsFitResult {
   saved: boolean;
   summary: string;
   weights: number[];
+}
+
+/**
+ * `flashcards.saveOcclusion`: the masks of the picture on line `image_line` of a note, written
+ * back into its Markdown (`image` must still be the picture there).
+ */
+export interface FlashcardsSaveOcclusionParams {
+  image: string;
+  imageLine: number;
+  masks: FlashcardOcclusionMaskInput[];
+  pageId: string;
+}
+
+export interface FlashcardsSaveOcclusionResult {
+  /** Whether the note changed. */
+  changed: boolean;
+  imageLine: number;
+  /** The masks written. */
+  masks: number;
+  pageId: string;
 }
 
 export interface FlashcardsSaveSettingsParams {
@@ -4454,6 +4535,7 @@ export interface RpcMethods {
   'flashcards.fitFsrs': { params: FlashcardsFitParams; result: FlashcardsFitResult };
   'flashcards.getSettings': { params: NoParams; result: FlashcardsSettingsDto };
   'flashcards.review': { params: FlashcardReviewParams; result: FlashcardReviewResult };
+  'flashcards.saveOcclusion': { params: FlashcardsSaveOcclusionParams; result: FlashcardsSaveOcclusionResult };
   'flashcards.saveSettings': { params: FlashcardsSaveSettingsParams; result: FlashcardsSettingsDto };
   'flashcards.stats': { params: NoParams; result: FlashcardsStatsResult };
   'folder.create': { params: FolderCreateParams; result: FolderCreateResult };
@@ -4679,6 +4761,7 @@ export const RPC_METHOD_NAMES = [
   'flashcards.fitFsrs',
   'flashcards.getSettings',
   'flashcards.review',
+  'flashcards.saveOcclusion',
   'flashcards.saveSettings',
   'flashcards.stats',
   'folder.create',

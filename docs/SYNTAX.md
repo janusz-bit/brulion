@@ -3080,6 +3080,7 @@ The plugin's parser: a **paragraph** is a run of lines up to a blank line; a fen
 | `Najwyższe są ==Rysy== w ==Tatrach==.` | one per deletion (`==…==`), the paragraph as its text: the asked deletion shown as `[…]`, the others as their words |
 | `==1;;Kopernik;;astronom== … ==2;;Toruń==` | numbered deletions: one card per number, the deletions of one number asked together; `;;hint` shows instead of `[…]` |
 | `{{c1::żółw::zwierzę}}`, `{{1::żółw}}` | Anki's numbered clozes (the plugin reads them with the pattern `{{c[123::]answer[::hint]}}` added to its settings); their `::` is no card separator |
+| `![[Serce.png]]` / `%%occlusion 1 10 10 20 10;;Aorta%%` | a picture occlusion card: one card per group of masks over the picture (below, "Picture occlusion cards") |
 
 * `::` counts where its first occurrence is not in inline code (the plugin's test: an odd number of
   backticks before it and after it). A list item, a quote or a task is a card as any line
@@ -3147,6 +3148,54 @@ children the answer (a lone child without its bullet). `{{cloze answer}}` in the
 the question's side — every cloze of the block at once (one card), `{{cloze answer \\ cue}}` showing
 `(cue)` — and highlighted on the answer's. Its `key:: value` properties are no part of either side.
 The lines of a `#card` block are never also read as cards of a deck note.
+
+### Picture occlusion cards
+
+A picture with parts of it hidden: each **mask** — a rectangle over the picture — hides a part,
+and a card asks what is under the masks of one **group**. In a deck note, a paragraph whose first
+picture line is a picture of the notebook embedded alone on its line — `![[Serce.png]]`,
+`![[Serce.png|300]]`, `![serce](Obrazy/Serce.png)`, `![serce](<Obrazy/Żółw morski.png>)`, a picture
+file (`png`, `jpg`, `jpeg`, `gif`, `webp`, `svg`, `bmp`, `avif`) in the notebook, never a web address
+or a `data:` one — followed in its paragraph by **mask lines** is a picture occlusion card:
+
+```markdown
+#fiszki
+
+Serce — budowa
+![[Serce.png]]
+%%occlusion 1 10 10 20 10;;Aorta;;tętnica%%
+%%occlusion 2 50 50 10 10;;Lewa komora%%
+%%occlusion 2 60 50 5 5;;Lewa komora%%
+```
+
+* **A mask line** is `%%occlusion <group> <x> <y> <width> <height>[;;<label>[;;<hint>]]%%` alone on its
+  line (spaces around it; a scheduling comment may follow it): the group a whole number 1–100, the
+  four numbers **per cent** of the picture's width and height (0–100, a dot and up to two decimals:
+  `12.5`; a rectangle past the picture's edge is cut at it), the label the answer (plain text) and
+  the hint shown on the hidden mask. It is an Obsidian comment (`%%…%%`), so Obsidian, the Spaced
+  Repetition plugin and any Markdown viewer show the picture alone. A line that is not one exactly
+  (a group 0, a fifth number missing, `1,5`, a list marker before it, text after it) is a line of
+  text.
+* **The cards**: one per group, the groups in ascending order (the scheduling comment's segments in
+  that order, as a cloze's deletions); the question is the picture with the group's masks opaque (its
+  hint on them, else `?`) and the other groups' masks outlined only ("hide one, guess one"), the
+  answer the same masks open with their labels (the labels of the group joined by `, `). The
+  paragraph's other lines are the caption above the picture (a flashcard tag at its start is the
+  card's deck, as for any card). A picture without masks, masks without a picture before them: no
+  card. In the Flashcards view a card's id is its note, its picture and its group — not the masks'
+  places, so moving a mask keeps its card's statistics (its state is in the comment either way).
+* **The state** is the plugin's scheduling comment at the end of the paragraph's last line (§15 "The
+  state, next to each card"): `%%occlusion 2 60 50 5 5;;Lewa komora%% <!--SR:!2000-01-01,1,250!fsrs,…-->`.
+* **Drawn masks are written back** (the Flashcards view's editor, `flashcards.saveOcclusion`; the
+  plugin's command `occlusion`): the picture's mask lines are replaced by the new ones where the first
+  one was (else after the picture), a mask that equals the one in its place keeping its line as
+  written (`10.50` stays), the scheduling comment moving to the new last mask line (and going with the
+  last mask); every other byte of the note — its other lines, CRLF line endings, a BOM, a missing last
+  line break — stays. A label or a hint is kept on one line, `;;` and `%%` in it written as `;` and
+  `%`. The picture must still be on the line it was read from, else nothing is written ("The picture is
+  no longer on that line of the note").
+* **Safe**: the masks are numbers and the labels text; the picture is drawn as a picture
+  (`<img>`, an SVG's scripts never run), nothing of the note is HTML.
 
 ### Notes to review
 
@@ -3265,6 +3314,48 @@ deletions reviewed on different devices both stay; an SM-2 segment's review is i
 interval), Logseq's properties as a whole run (the side of the later `card-last-reviewed`). The
 same new card reviewed on both devices — two comments or property runs added at one place — keeps
 the later one.
+
+### The recall fork's `tracked_files.json`
+
+Obsidian Spaced Repetition's **recall fork** (open-spaced-repetition/obsidian-spaced-repetition-recall)
+can keep its state in a file instead of the notes: `tracked_files.json`. Brulion reads it and
+updates it, so a notebook reviewed in Obsidian with that fork and in Brulion goes on from either.
+
+* **Where**: as the fork's `getStorePath` says — its `data.json` (`.obsidian/plugins/obsidian-spaced-repetition-recall/data.json`,
+  then `.obsidian/plugins/obsidian-spaced-repetition/data.json`), `settings.dataLocation`: "In Vault
+  Folder" → `tracked_files.json` at the notebook's root; "In the folder specified below" →
+  `customFolder` (a `.json` path as it is, else `<folder>/tracked_files.json`; a path with `..` is
+  none); else (in the plugin's folder, the fork's default "Save On Note File" too) the plugin's
+  folder's `tracked_files.json`. The first of those that is the fork's store is read; then
+  `tracked_files.json` at the root. A file that is no JSON, or no object with the arrays `items` and
+  `trackedFiles`, is none (the cards then are as their notes say; nothing is written to it).
+* **A card's entry**: the `trackedFiles` entry whose `path` is the note's path (exactly, letter case
+  and diacritics as written), then in its `cardItems` the one with the card's block id (`blockID`),
+  else whose `cardTextHash` holds the card's text hash — the fork's `BlockUtils.getTxtHash`: cyrb53 of
+  the card's lines without `<!--SR:…-->` and trailing white space, its first 6 hex digits —, else
+  whose `lineNo` is the card's first line (0-based). Its `itemIds` are the card's sides in order (a
+  `:::` card's two, a cloze's deletions, an occlusion card's groups); each names an `items` entry by
+  its `ID`.
+* **Read**: an item whose `data` has `state` is FSRS (ts-fsrs's card: `stability`, `difficulty`,
+  `state` — 0 new —, `reps`, `scheduledDays` and the dates `dueAt`, `lastReviewAt`; its earlier
+  spelling `scheduled_days`, `due`, `last_review` too; else `nextReview`, ms since 1970 UTC); another
+  is SM-2 (`ease` — 2.5 or 250 —, `lastInterval` in days, `iteration`) read as FSRS memory as an SM-2
+  comment is. The state taken is the latest of the app's, the note's comment and the store's (by the
+  day of the last review).
+* **Written** after a review in the Flashcards view (`flashcards.review`) of a card the store
+  tracks: only the values of the item's own keys that are there change — `nextReview` (the due time in ms),
+  `timesReviewed` + 1, `timesCorrect` + 1 and `errorStreak` 0 (Again: `errorStreak` + 1), and in
+  `data` `stability`, `difficulty`, `state` (2, or 1 / 3 after Again), `reps` + 1, `lapses` + 1 after
+  Again on a review card, `scheduledDays` / `scheduled_days`, `elapsedDays` / `elapsed_days`,
+  `learningStep` / `learning_steps` 0, `dueAt` / `due`, `lastReviewAt` / `last_review` (JavaScript's
+  `toISOString`, UTC) and `scheduleStatus`; an SM-2 item's `lastInterval`, `iteration` + 1 and `ease`
+  (in its own scale). The file is not written anew: those values' bytes are replaced and every other
+  byte — unknown keys and entries, their order, number spellings (`1.50`), escapes (`\u017c`), the
+  indentation — stays. It is written through a temporary file replaced at once. A card the fork does
+  not track gets no entry (the fork adds its own when it next sees the card).
+* **The built-in plugin** (`brulion-cli card …`) reads notes only: it is given the file's text as the
+  option `trackedFiles`, schedules with it the same way, and `card grade` gives the updated text back
+  as `trackedFiles`.
 
 ### Scheduling (FSRS-6)
 

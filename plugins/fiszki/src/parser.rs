@@ -16,6 +16,8 @@ use crate::i18n::{
 };
 use crate::settings::{InlineSep, Settings};
 
+use crate::occlusion::{Mask, groups as occlusion_groups, image_of_line, mask_of_line};
+
 pub const NEW_SEGMENT: &str = "2000-01-01,1,250";
 pub const LOGSEQ_KEYS: [&str; 7] = [
     "card-last-interval",
@@ -92,6 +94,20 @@ pub struct Card {
     pub logseq: bool,
     pub block_ref: Option<String>,
     pub props: Option<HashMap<String, String>>,
+    /// A picture occlusion card's picture and masks.
+    pub occlusion: Option<Rc<CardOcclusion>>,
+}
+
+/// The picture of a picture occlusion card (`crate::occlusion`).
+#[derive(Debug, Clone, PartialEq)]
+pub struct CardOcclusion {
+    pub image: String,
+    /// 0-based line of the picture.
+    pub image_line: usize,
+    /// The group this card asks.
+    pub group: u32,
+    pub masks: Vec<Mask>,
+    pub caption: String,
 }
 
 /// Splits raw note text identically to `NotebookHost::lines` (CRLF, LF, CR; drops trailing empty
@@ -329,7 +345,7 @@ pub fn without_comment(line: &str) -> String {
 }
 
 /// Splits trailing ` ^block-id ` (with optional trailing spaces) from `line`.
-fn split_trailing_block_id(line: &str) -> Option<(&str, &str)> {
+pub fn split_trailing_block_id(line: &str) -> Option<(&str, &str)> {
     let bytes = line.as_bytes();
     let end_non_ws = trim_end(line).len();
     let mut id_start = end_non_ws;
@@ -997,6 +1013,13 @@ pub fn find_cards(st: &Settings, lines: &[&str], from: usize, skip: &HashSet<usi
             first = i;
         }
         count += 1;
+        if mask_of_line(line).is_some() {
+            if matches!(kind, None | Some("cloze")) {
+                kind = Some("occlusion");
+            }
+            i += 1;
+            continue;
+        }
         if let Some((sep_idx, inline)) = inline_separator_unchecked(st, line) {
             let mut last = i;
             if i < n && lines[i].starts_with("<!--SR:") {
@@ -1539,6 +1562,7 @@ pub fn cards_of_found(
                     logseq: false,
                     block_ref: None,
                     props: None,
+                    occlusion: None,
                 }));
                 return;
             }
@@ -1583,6 +1607,7 @@ pub fn cards_of_found(
                     logseq: false,
                     block_ref: None,
                     props: None,
+                    occlusion: None,
                 }));
             }
             return;
@@ -1598,7 +1623,82 @@ pub fn cards_of_found(
     }
 
     let mut sides: Vec<(String, String)> = Vec::new();
-    if f.kind == "multiline" || f.kind == "multireversed" {
+    let mut occlusions: Vec<Rc<CardOcclusion>> = Vec::new();
+    if f.kind == "occlusion" {
+        let in_card: Vec<usize> = (f.first..=last_clamped)
+            .filter(|&i| !(own && i == state_line))
+            .collect();
+        if let Some((image_line, image)) = in_card
+            .iter()
+            .find_map(|&i| image_of_line(lines[i - 1]).map(|img| (i, img)))
+        {
+            let masks: Vec<Mask> = in_card
+                .iter()
+                .filter(|&&i| i > image_line)
+                .filter_map(|&i| mask_of_line(lines[i - 1]))
+                .collect();
+            let mut caption: Vec<String> = in_card
+                .iter()
+                .filter(|&&i| i != image_line && mask_of_line(lines[i - 1]).is_none())
+                .map(|&i| lines[i - 1].to_string())
+                .collect();
+            if let Some(first) = caption.first()
+                && let Some(lead) = trim(first).strip_prefix('#')
+            {
+                let end = lead
+                    .as_bytes()
+                    .iter()
+                    .position(|&b| is_lua_space(b) || b == b'#')
+                    .unwrap_or(lead.len());
+                let tag = lower(&lead[..end]);
+                if !tag.is_empty() && is_card_tag(st, &tag) {
+                    if !folder_deck {
+                        decks = Rc::new(vec![tag]);
+                    }
+                    caption[0] = trim(&lead[end..]).to_string();
+                }
+            }
+            let caption = clean_side(st, &caption);
+            let picture = trim(lines[image_line - 1]).to_string();
+            let region = crate::i18n::ui().occlusion_region;
+            for group in occlusion_groups(&masks) {
+                let of_group: Vec<&Mask> = masks.iter().filter(|m| m.group == group).collect();
+                let labels: Vec<&str> = of_group
+                    .iter()
+                    .filter(|m| !m.label.is_empty())
+                    .map(|m| m.label.as_str())
+                    .collect();
+                let hints: Vec<&str> = of_group
+                    .iter()
+                    .filter(|m| !m.hint.is_empty())
+                    .map(|m| m.hint.as_str())
+                    .collect();
+                let mut q = String::new();
+                if !caption.is_empty() {
+                    q.push_str(&caption);
+                    q.push_str("\n\n");
+                }
+                q.push_str(&picture);
+                q.push_str(&format!("\n\n*{region} {group}*"));
+                if !hints.is_empty() {
+                    q.push_str(&format!(" ({})", hints.join(", ")));
+                }
+                let a = if labels.is_empty() {
+                    format!("{region} {group}")
+                } else {
+                    labels.join(", ")
+                };
+                sides.push((q, a));
+                occlusions.push(Rc::new(CardOcclusion {
+                    image: image.clone(),
+                    image_line: image_line - 1,
+                    group,
+                    masks: masks.clone(),
+                    caption: caption.clone(),
+                }));
+            }
+        }
+    } else if f.kind == "multiline" || f.kind == "multireversed" {
         let mark = if f.kind == "multireversed" {
             st.multi_rev.as_str()
         } else {
@@ -1697,6 +1797,7 @@ pub fn cards_of_found(
             logseq: false,
             block_ref: None,
             props: None,
+            occlusion: occlusions.get(idx).cloned(),
         }));
     }
 }
@@ -2190,6 +2291,7 @@ mod tests {
             max_note_interval: 36525,
             load_balance: true,
             weights: FsrsWeights::default(),
+            tracked: None,
         }
     }
 

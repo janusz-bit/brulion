@@ -30,6 +30,7 @@ import type {
   EditorBlock,
   ExtensionSummary,
   FlashcardItem,
+  FlashcardOcclusionImage,
   FlashcardsSettingsDto,
   GraphConfigDto,
   GraphEdge,
@@ -3010,6 +3011,9 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
     };
   };
 
+  const occlusionImages: FlashcardOcclusionImage[] = [
+    { pageId: 'page-nocny2', image: 'serce.png', imageLine: 4, masks: [] },
+  ];
   let dueFlashcards: FlashcardItem[] = [
     {
       id: 'fc-1',
@@ -6738,6 +6742,28 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
           reviewedToday: flashcardsReviewedToday,
           cards: dueFlashcards.map((card) => ({ ...card })),
           decks: [],
+          occlusionImages: occlusionImages.map((img) => ({
+            ...img,
+            masks: img.masks.map((m) => ({ ...m })),
+          })),
+        });
+      }
+
+      case 'flashcards.saveOcclusion': {
+        const p = params as RpcParams<'flashcards.saveOcclusion'>;
+        const masks = p.masks.map((m) => ({ ...m, label: m.label ?? '', hint: m.hint ?? '' }));
+        const at = occlusionImages.findIndex(
+          (img) => img.pageId === p.pageId && img.imageLine === p.imageLine && img.image === p.image,
+        );
+        if (at < 0) {
+          throw new Error(`The picture is no longer on that line of the note: ${p.image}`);
+        }
+        occlusionImages[at] = { ...occlusionImages[at]!, masks };
+        return reply<'flashcards.saveOcclusion'>({
+          pageId: p.pageId,
+          imageLine: p.imageLine,
+          masks: masks.length,
+          changed: true,
         });
       }
 

@@ -1,7 +1,10 @@
+use std::rc::Rc;
+
 use brulion_plugin_sdk::{Map, Value};
 
-use crate::fsrs::{FsrsWeights, value_to_f64};
+use crate::fsrs::{FsrsWeights, fnv1a32, value_to_f64};
 use crate::i18n::{grade_word, is_lua_space, lower, minutes_of, now_minutes, trim};
+use crate::tracked::Store;
 
 #[derive(Debug, Clone)]
 pub struct InlineSep {
@@ -47,6 +50,9 @@ pub struct Settings {
     pub max_note_interval: i64,
     pub load_balance: bool,
     pub weights: FsrsWeights,
+    /// The recall fork's `tracked_files.json` (the option `trackedFiles`: its text), if given and
+    /// readable.
+    pub tracked: Option<Rc<Store>>,
 }
 
 #[derive(Clone, Copy)]
@@ -211,6 +217,12 @@ pub fn settings_of(args: &Map<String, Value>) -> Settings {
     let note_tags_to_ignore = tag_list(args.get("noteTagsToIgnore"));
     let folders_to_ignore = word_list(args.get("foldersToIgnore"), SplitMode::CommaOrNewline);
     let raw_cloze_patterns = word_list(args.get("clozePatterns"), SplitMode::Newline);
+    let tracked_text = args
+        .get("trackedFiles")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string();
+    let tracked = Store::parse(&tracked_text).map(Rc::new);
 
     let parse_key = [
         clean.join(","),
@@ -226,6 +238,7 @@ pub fn settings_of(args: &Map<String, Value>) -> Settings {
         tags_to_ignore.join(","),
         raw_cloze_patterns.join("\t"),
         folders_to_ignore.join(","),
+        format!("{:x}", fnv1a32(&tracked_text)),
     ]
     .join("\n");
 
@@ -267,6 +280,7 @@ pub fn settings_of(args: &Map<String, Value>) -> Settings {
         type_answer: flag_setting(args, "typeAnswer", false),
         clozes_as_inputs: flag_setting(args, "clozesAsInputs", false),
         weights,
+        tracked,
     }
 }
 

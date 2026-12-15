@@ -307,3 +307,298 @@
   flex-wrap: wrap;
   gap: var(--brulion-space-2);
 }
+/* Picture occlusion cards (docs/SYNTAX.md §15 "Picture occlusion cards"): masks are placed in
+   per cents of the picture, so they stay on their places at any width the picture is drawn. */
+.occlusion-review {
+  display: flex;
+  flex-direction: column;
+  gap: var(--brulion-space-2);
+  margin-top: var(--brulion-space-3);
+}
+.occlusion-review__tools {
+  display: flex;
+  justify-content: flex-end;
+}
+.occlusion-scroll {
+  max-width: 100%;
+  overflow: auto;
+  border-radius: var(--brulion-radius-md);
+  background: var(--brulion-bg-sunken);
+}
+.occlusion-stage {
+  position: relative;
+  width: 100%;
+  line-height: 0;
+  touch-action: none;
+  user-select: none;
+}
+.occlusion-review[data-zoomed='true'] .occlusion-stage {
+  width: 200%;
+}
+.occlusion-stage__img {
+  display: block;
+  width: 100%;
+  height: auto;
+  max-width: none;
+  pointer-events: none;
+}
+.occlusion-mask {
+  position: absolute;
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: var(--brulion-radius-xs);
+  line-height: 1.2;
+  font-family: var(--brulion-font-ui);
+  font-size: var(--brulion-text-label);
+  overflow: hidden;
+}
+/* The card's own region: the one warm light on the picture. */
+.occlusion-mask--active {
+  background: var(--brulion-accent-solid);
+  color: var(--brulion-accent-on);
+  border: 2px solid var(--brulion-accent);
+  box-shadow: var(--brulion-shadow);
+}
+/* The other groups' regions: outlined, the picture beneath them visible. */
+.occlusion-mask--sibling {
+  background: transparent;
+  border: 1.5px dashed var(--brulion-border-strong);
+}
+.occlusion-mask--revealed {
+  background: transparent;
+  border: 2px solid var(--brulion-accent);
+  align-items: flex-end;
+  overflow: visible;
+  transition: background var(--brulion-duration-fast) var(--brulion-ease-exit);
+}
+.occlusion-mask__text {
+  padding: 0 4px;
+  text-align: center;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-weight: 600;
+}
+.occlusion-mask__label {
+  transform: translateY(calc(100% + 2px));
+  padding: 2px 6px;
+  border-radius: var(--brulion-radius-sm);
+  background: var(--brulion-bg-elevated);
+  color: var(--brulion-fg);
+  box-shadow: var(--brulion-shadow);
+  white-space: nowrap;
+}
+.occlusion-missing {
+  display: flex;
+  align-items: center;
+  gap: var(--brulion-space-2);
+  padding: var(--brulion-space-3);
+  border-radius: var(--brulion-radius-md);
+  background: var(--brulion-warning-bg);
+  color: var(--brulion-warning-text);
+  font-size: var(--brulion-text-label);
+  line-height: 1.4;
+}
+.occlusion-pictures__list {
+  display: flex;
+  flex-direction: column;
+  margin: var(--brulion-space-4) 0 0;
+  padding: 0;
+  list-style: none;
+}
+.occlusion-pictures__list > li + li {
+  border-top: 1px solid var(--brulion-border-subtle);
+}
+.occlusion-pictures__item {
+  display: flex;
+  align-items: center;
+  gap: var(--brulion-space-3);
+  width: 100%;
+  padding: var(--brulion-space-2) var(--brulion-space-2);
+  border: 0;
+  border-radius: var(--brulion-radius-sm);
+  background: transparent;
+  color: var(--brulion-fg);
+  text-align: left;
+  cursor: pointer;
+}
+.occlusion-pictures__item:hover {
+  background: var(--brulion-bg-hover);
+}
+.occlusion-pictures__thumb {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 48px;
+  height: 36px;
+  border-radius: var(--brulion-radius-xs);
+  background: var(--brulion-bg-well);
+  color: var(--brulion-fg-muted);
+  overflow: hidden;
+}
+.occlusion-pictures__thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.occlusion-pictures__text {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  gap: 2px;
+}
+.occlusion-pictures__name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.occlusion-pictures__count {
+  flex: none;
+}
+.occlusion-editor {
+  display: flex;
+  flex-direction: column;
+  gap: var(--brulion-space-3);
+  margin-top: var(--brulion-space-3);
+}
+.occlusion-editor__title {
+  margin: 0;
+  font-size: var(--brulion-text-title);
+}
+.occlusion-editor__hint {
+  margin: var(--brulion-space-1) 0 0;
+  color: var(--brulion-fg-muted);
+  font-size: var(--brulion-text-label);
+}
+.occlusion-editor__body {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(240px, 1fr);
+  gap: var(--brulion-space-4);
+  align-items: start;
+}
+.occlusion-stage--editing {
+  cursor: crosshair;
+}
+.occlusion-mask--edit {
+  background: var(--brulion-accent-bg);
+  border: 2px solid var(--brulion-accent);
+  cursor: move;
+  align-items: flex-start;
+  justify-content: flex-start;
+  overflow: visible;
+}
+.occlusion-mask--selected {
+  outline: 2px solid var(--brulion-focus);
+  outline-offset: 1px;
+}
+.occlusion-mask__group {
+  margin: 2px;
+  padding: 0 5px;
+  border-radius: var(--brulion-radius-full);
+  background: var(--brulion-accent-solid);
+  color: var(--brulion-accent-on);
+  font-family: var(--brulion-font-mono);
+  font-variant-numeric: tabular-nums;
+}
+.occlusion-mask__handle {
+  position: absolute;
+  right: -7px;
+  bottom: -7px;
+  width: 14px;
+  height: 14px;
+  border: 2px solid var(--brulion-accent-on);
+  border-radius: var(--brulion-radius-full);
+  background: var(--brulion-accent-solid);
+  cursor: nwse-resize;
+}
+.occlusion-editor__side {
+  display: flex;
+  flex-direction: column;
+  gap: var(--brulion-space-3);
+}
+.occlusion-editor__empty {
+  margin: 0;
+  color: var(--brulion-fg-muted);
+  font-size: var(--brulion-text-label);
+}
+.occlusion-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--brulion-space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  max-height: 60vh;
+  overflow: auto;
+}
+.occlusion-list__item {
+  display: flex;
+  flex-direction: column;
+  gap: var(--brulion-space-2);
+  padding: var(--brulion-space-2) var(--brulion-space-3);
+  border: 1px solid var(--brulion-border-subtle);
+  border-radius: var(--brulion-radius-md);
+}
+.occlusion-list__item--selected {
+  border-color: var(--brulion-accent);
+}
+.occlusion-list__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--brulion-space-2);
+}
+.occlusion-list__select {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--brulion-fg);
+  font-size: var(--brulion-text-label);
+  font-weight: 600;
+  cursor: pointer;
+}
+.occlusion-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  color: var(--brulion-fg-muted);
+  font-size: var(--brulion-text-label);
+}
+.occlusion-stepper {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.occlusion-stepper input {
+  width: 4.5em;
+  text-align: center;
+  font-family: var(--brulion-font-mono);
+}
+.occlusion-stepper button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border: 1px solid var(--brulion-border-control);
+  border-radius: var(--brulion-radius-sm);
+  background: var(--brulion-bg-elevated);
+  color: var(--brulion-fg);
+  cursor: pointer;
+}
+.occlusion-editor__actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--brulion-space-2);
+}
+@media (max-width: 720px) {
+  .occlusion-editor__body {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .occlusion-list {
+    max-height: none;
+  }
+}

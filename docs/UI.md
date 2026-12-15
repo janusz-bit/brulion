@@ -1241,6 +1241,36 @@ page; the icon `layers`): cards written in notes and scheduled with FSRS (docs/S
   card's line), the card's state and when it is due, and a menu (Start over, Open the page, Decks).
   Done: "All done for today" with the next due day, Study ahead (the next day's reviews), N more new
   cards, back to the decks.
+* **Picture occlusion cards** (`web/src/views/FlashcardsOcclusion.tsx`, the rules in
+  `web/src/styles/views/FlashcardsView.css`; docs/SYNTAX.md §15 "Picture occlusion cards"): a card
+  with `occlusion` shows its caption (Markdown) and, in place of its Markdown front, the picture
+  (`resolveNoteAssetUrl`, a `%XX` in a Markdown link decoded) on `--brulion-bg-sunken`, its masks
+  placed in per cents of the picture so they stay on it at any width. The card's group: opaque
+  `--brulion-accent-solid` with a 2-px `--brulion-accent` border and `--brulion-shadow`, its hint (else
+  `?`) in `--brulion-accent-on` — the one warm light on the picture; the other groups: a 1.5-px dashed
+  `--brulion-border-strong` outline, the picture visible under it. **Show answer** opens the card's
+  masks (transparent, the accent border kept) with each label in a chip under it, and the answer
+  under the line as for any card. **Zoom in** / **Fit the picture** (ghost, above the picture) draws it
+  at twice the card's width in a scroll box (the phone pans it). A picture not in the notebook: a
+  warning note "This picture is not in the notebook: …". **Edit masks** (ghost, pencil) beside the
+  card's counters opens its picture in the editor.
+* **Pictures** (the third tab, `flashcards-tab-pictures`): every picture alone on its line in a deck
+  note (`flashcards.due`'s `occlusionImages`) as a flat list — a 48 × 36 thumbnail, the picture's
+  name, its note, "Masks: N" — thin dividers between the rows; none: an empty state saying how to
+  embed one. A row opens the **mask editor** (`OcclusionEditor`): **Back to pictures**, the title
+  "Masks over …" and how to draw, then the picture (crosshair) — drag on it to draw a mask (a drag under
+  1 % a side draws none), drag a mask to move it, its round corner handle to resize it; arrow keys
+  move the selected one (Shift: 5 %), Delete removes it, Escape deselects — each mask
+  `--brulion-accent-bg` with an accent border and its group number in a coral mono pill, the selected
+  one with the focus ring. Beside it (under it below 720 px): **Add mask**, then a card per mask —
+  "Mask 1 · group 2", a group stepper (1–100; a new mask takes the next free group: a card of its
+  own), **Label (the answer)**, **Hint**, a delete button —, and **Cancel** · **Save masks** (primary,
+  enabled once something changed). Saving calls `flashcards.saveOcclusion` (the note's mask lines
+  rewritten, every other byte kept), toasts "Masks saved in the note", reloads the cards and goes back
+  to the list; a picture that moved meanwhile is refused with the error as a toast.
+* **The recall fork's `tracked_files.json`** (docs/SYNTAX.md §15): when the notebook has it, the
+  view's cards are scheduled from it as well and a grade updates the card's item in it; nothing in the
+  view changes for it.
 * **Statistics**: tiles (due, reviewed today, retention of the last 30 days — success when within 5
   points of the desired one —, all; new, learning, young, mature), a bar chart of the grades per day
   (recalled, forgotten) and one of the cards due in the next 30 days, Study and Decks.

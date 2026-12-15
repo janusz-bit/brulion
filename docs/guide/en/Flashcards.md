@@ -25,6 +25,18 @@ A line like `capital:: Warsaw` — one word, `::` and a space, not a list item �
 
 In **Logseq** a card is a block tagged `#card`: the block is the question and the blocks under it the answer. `{{cloze Paris}}` in it is hidden while you are asked, and `{{cloze Paris \\ city}}` shows the hint `(city)`. Logseq cards work in Brulion as they are.
 
+## Picture cards
+A picture can be a card too: hide parts of it and ask what is under them — the parts of a heart, the cities on a map, the bones of a hand. Put the picture on a line of its own in a deck note (`![[Heart.png]]`), open **Flashcards → Pictures**, pick it and drag over it to draw a mask over each part. Give each mask a **label** — the answer — and, if you like, a **hint**; masks of one **group** are asked together, and each group is a card of its own. **Save masks** writes them into the note under the picture:
+
+```markdown
+Heart — its parts
+![[Heart.png]]
+%%occlusion 1 10 10 20 10;;Aorta;;artery%%
+%%occlusion 2 50 50 10 10;;Left ventricle%%
+```
+
+Each `%%occlusion …%%` line is one mask: its group, then where it is and how big, in per cent of the picture, then the label and the hint. It is an Obsidian comment, so Obsidian shows the picture alone. During a session the card's own masks cover the picture — the other groups' are only outlined — and **Show answer** uncovers them with their labels. **Zoom in** enlarges the picture; **Edit masks** opens it in the editor again.
+
 ## Settings of the cards
 The Spaced Repetition plugin lets you change how cards are written, and so does Brulion, with the same settings. They are kept in the notebook (its `.brulion/config.json`), so every device reads your notes alike — **Settings → Extensions → Flashcards**:
 
@@ -83,6 +95,8 @@ Every grade is also a line of a review log, one page a month: `Fiszki/Powtórki 
 Once you have reviewed for a while (at least 64 reviews a day or more apart), **Settings → Extensions → Flashcards → Fit to my reviews** fits FSRS to your own memory: it reads the review log and finds the parameters that best predict what you remembered and what you forgot. They are kept in the notebook, so every device then schedules with them; **Use the defaults** goes back to FSRS's own.
 
 Because a review changes one line, two devices that review different cards of one note merge cleanly through Nextcloud, and when you review the same card on both, the later review stays. With Syncthing the same happens when you merge the conflict copy in the sync center.
+
+If you used the **recall** fork of the Spaced Repetition plugin and it keeps its state in `tracked_files.json` (in `.obsidian/plugins/obsidian-spaced-repetition-recall/`, or where its settings put it), Brulion reads that state too and writes each review into it, changing nothing else of the file — so you can go on in either app.
 
 > [!tip] From the command line
 > `brulion-cli card due` lists the cards to study now and `brulion-cli card review <id> good` grades one — an AI agent can quiz you this way; so `brulion-cli card notes --due` and `brulion-cli card review-note <page> good` do for notes to review; see [[Command line and AI agents]].
