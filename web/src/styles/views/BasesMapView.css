@@ -1,0 +1,405 @@
+/*
+ * BasesMapView: offline-safe interactive SVG map for Obsidian Bases (`type: map`).
+ * Follows DESIGN.md ("Nocny 2" & "Papier 2"): surfaces part by shade, tokens only,
+ * Flat-Until-Floating shadow on the pin popup only, coral as the one warm light.
+ */
+
+.base-map {
+  display: flex;
+  flex-direction: column;
+  gap: var(--brulion-space-2);
+  padding: var(--brulion-space-2);
+}
+
+.base-map__toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--brulion-space-2);
+  flex-wrap: wrap;
+}
+
+.base-map__controls {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--brulion-space-1);
+  flex-wrap: wrap;
+}
+
+.base-map__zoom-label {
+  min-width: 44px;
+  text-align: center;
+  font-family: var(--brulion-font-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: var(--brulion-text-label);
+  color: var(--brulion-fg-muted);
+}
+
+.base-map__count {
+  font-family: var(--brulion-font-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: var(--brulion-text-label);
+  color: var(--brulion-fg-muted);
+}
+
+.base-map__stage {
+  position: relative;
+  width: 100%;
+  height: clamp(290px, 42vh, 360px);
+  min-height: 260px;
+  border-radius: var(--brulion-radius-md);
+  background: var(--brulion-bg-sunken);
+  overflow: hidden;
+  touch-action: none;
+  user-select: none;
+  cursor: grab;
+}
+
+.base-map__stage[data-dragging='true'] {
+  cursor: grabbing;
+}
+
+.base-map__svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.base-map__ocean {
+  fill: var(--brulion-bg-sunken);
+}
+
+.base-map__graticule {
+  fill: none;
+  stroke: var(--brulion-border);
+  stroke-width: 1;
+  opacity: 0.7;
+}
+
+.base-map__graticule--major {
+  stroke: var(--brulion-border-strong);
+  opacity: 0.75;
+}
+
+.base-map__land {
+  fill: var(--brulion-bg-elevated);
+  stroke: var(--brulion-border-strong);
+  stroke-width: 1;
+  stroke-linejoin: round;
+}
+
+.base-map__pin {
+  cursor: pointer;
+  outline: none;
+}
+
+.base-map__pin-halo {
+  fill: var(--brulion-focus-ring);
+  opacity: 0;
+  transition: opacity var(--brulion-duration-fast) var(--brulion-ease-enter);
+}
+
+.base-map__pin[data-selected='true'] .base-map__pin-halo,
+.base-map__pin:focus-visible .base-map__pin-halo {
+  opacity: 0.35;
+}
+
+.base-map__pin-drop {
+  fill: var(--map-pin-color, var(--brulion-accent));
+  stroke: var(--brulion-bg);
+  stroke-width: 1.75;
+  transition: transform var(--brulion-duration-fast) var(--brulion-ease-enter);
+}
+
+.base-map__pin:hover .base-map__pin-drop,
+.base-map__pin[data-selected='true'] .base-map__pin-drop {
+  stroke: var(--brulion-fg);
+}
+
+.base-map__pin-dot {
+  fill: var(--brulion-accent-on);
+}
+
+.base-map__pin-label-bg {
+  fill: var(--brulion-bg-elevated);
+  stroke: var(--brulion-border-strong);
+  stroke-width: 0.85;
+  opacity: 0.92;
+}
+
+.base-map__pin-label {
+  fill: var(--brulion-fg);
+  font-family: var(--brulion-font-ui);
+  font-weight: 500;
+  pointer-events: none;
+}
+
+.base-map__popup {
+  position: absolute;
+  left: var(--brulion-space-3);
+  bottom: var(--brulion-space-3);
+  z-index: 4;
+  width: min(320px, calc(100% - 2 * var(--brulion-space-3)));
+  max-height: calc(100% - 2 * var(--brulion-space-3));
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: var(--brulion-space-2);
+  padding: var(--brulion-space-3);
+  border-radius: var(--brulion-radius-lg);
+  background: var(--brulion-bg-elevated);
+  border: 1px solid var(--brulion-border);
+  box-shadow: var(--brulion-shadow-float);
+  color: var(--brulion-fg);
+  cursor: default;
+}
+
+.base-map__popup-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--brulion-space-2);
+}
+
+.base-map__popup-title-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.base-map__popup-title {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--brulion-space-1);
+  background: none;
+  border: none;
+  padding: 0;
+  color: var(--brulion-fg);
+  font-family: var(--brulion-font-ui);
+  font-size: var(--brulion-text-body);
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+}
+
+.base-map__popup-title:hover {
+  color: var(--brulion-link);
+}
+
+.base-map__popup-title:focus-visible,
+.base-map__popup-close:focus-visible,
+.base-map__popup-open:focus-visible,
+.base-map__chip:focus-visible {
+  outline: 2px solid var(--brulion-focus-ring);
+  outline-offset: 2px;
+}
+
+.base-map__popup-coords {
+  font-family: var(--brulion-font-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: var(--brulion-text-label);
+  color: var(--brulion-fg-muted);
+}
+
+.base-map__popup-badge {
+  display: inline-flex;
+  align-items: center;
+  width: fit-content;
+  padding: 1px 7px;
+  border-radius: var(--brulion-radius-full);
+  background: var(--brulion-bg-elevated2);
+  color: var(--brulion-fg-muted);
+  font-size: var(--brulion-text-label);
+  font-weight: 500;
+}
+
+.base-map__popup-close {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border-radius: var(--brulion-radius-sm);
+  border: none;
+  background: transparent;
+  color: var(--brulion-fg-muted);
+  cursor: pointer;
+}
+
+.base-map__popup-close:hover {
+  background: var(--brulion-bg-hover);
+  color: var(--brulion-fg);
+}
+
+.base-map__popup-props {
+  display: flex;
+  flex-direction: column;
+  gap: var(--brulion-space-1);
+  margin: 0;
+}
+
+.base-map__popup-prop {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--brulion-space-2);
+  font-size: var(--brulion-text-label);
+  line-height: 1.4;
+}
+
+.base-map__popup-prop dt {
+  color: var(--brulion-fg-muted);
+  flex-shrink: 0;
+}
+
+.base-map__popup-prop dd {
+  margin: 0;
+  color: var(--brulion-fg);
+  text-align: right;
+  word-break: break-word;
+}
+
+.base-map__popup-foot {
+  display: flex;
+  justify-content: flex-end;
+  padding-top: var(--brulion-space-1);
+  border-top: 1px solid var(--brulion-border);
+}
+
+.base-map__popup-open {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--brulion-space-1);
+  padding: var(--brulion-space-1) var(--brulion-space-3);
+  border-radius: var(--brulion-radius-sm);
+  border: none;
+  background: var(--brulion-bg-elevated2);
+  color: var(--brulion-link);
+  font-family: var(--brulion-font-ui);
+  font-size: var(--brulion-text-label);
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.base-map__popup-open:hover {
+  background: var(--brulion-bg-hover);
+  color: var(--brulion-link-hover);
+}
+
+.base-map__empty {
+  position: absolute;
+  inset: var(--brulion-space-4);
+  margin: auto;
+  width: min(380px, calc(100% - 2 * var(--brulion-space-4)));
+  height: fit-content;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: var(--brulion-space-2);
+  padding: var(--brulion-space-4);
+  border-radius: var(--brulion-radius-lg);
+  background: var(--brulion-bg-elevated);
+  border: 1px solid var(--brulion-border);
+  box-shadow: var(--brulion-shadow-float);
+  color: var(--brulion-fg);
+}
+
+.base-map__empty-icon {
+  color: var(--brulion-fg-muted);
+}
+
+.base-map__empty-title {
+  margin: 0;
+  font-size: var(--brulion-text-body);
+  font-weight: 600;
+  color: var(--brulion-fg);
+}
+
+.base-map__empty-hint {
+  margin: 0;
+  font-size: var(--brulion-text-label);
+  color: var(--brulion-fg-muted);
+  line-height: 1.45;
+}
+
+.base-map__strip {
+  display: flex;
+  align-items: center;
+  gap: var(--brulion-space-1);
+  overflow-x: auto;
+  padding-bottom: 2px;
+}
+
+.base-map__chip {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: var(--brulion-radius-full);
+  border: 1px solid var(--brulion-border);
+  background: var(--brulion-bg-elevated);
+  color: var(--brulion-fg-muted);
+  font-family: var(--brulion-font-ui);
+  font-size: var(--brulion-text-label);
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.base-map__chip:hover {
+  background: var(--brulion-bg-hover);
+  color: var(--brulion-fg);
+}
+
+.base-map__chip[data-selected='true'] {
+  background: var(--brulion-accent-bg);
+  border-color: var(--brulion-accent);
+  color: var(--brulion-fg);
+}
+
+.base-map__chip-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: var(--brulion-radius-full);
+  background: var(--map-pin-color, var(--brulion-accent));
+  flex-shrink: 0;
+}
+
+@media (max-width: 600px) {
+  .base-map {
+    gap: 6px;
+    padding: 6px;
+  }
+
+  .base-map__toolbar {
+    gap: 6px;
+  }
+
+  .base-map__controls {
+    gap: 4px;
+  }
+
+  .base-map__controls .rbv-quiet-pill {
+    padding: 3px 8px;
+    font-size: 11px;
+  }
+
+  .base-map__zoom-label {
+    min-width: 36px;
+    font-size: 11px;
+  }
+
+  .base-map__stage {
+    height: 310px;
+    min-height: 220px;
+  }
+
+  .base-map__popup {
+    left: var(--brulion-space-2);
+    right: var(--brulion-space-2);
+    bottom: var(--brulion-space-2);
+    width: auto;
+  }
+}

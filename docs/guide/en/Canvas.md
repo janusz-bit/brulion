@@ -44,6 +44,7 @@ A canvas is a `.canvas` file in the open **JSON Canvas** format — the same one
 - **Search** finds canvases by the text of their cards; a result opens the canvas zoomed to the card.
 - When you **rename or move** a page or a file, every canvas that shows it or links to it follows: Brulion rewrites the path in the canvas file.
 - Tasks and reminders written on a canvas card are just text there: they don't appear in **Tasks** and never ring.
+- **Advanced Canvas portals** from Obsidian (`portal`, `interdimensionalEdges`) render as read-only miniature previews of the target canvas with click-through to open it, guard against missing or cyclic targets, and round-trip all plugin fields losslessly on save.
 
 ## Saving, sync and export
 - A canvas saves itself a moment after each change. When another device or Obsidian changes it while you have it open, both versions are merged card by card.

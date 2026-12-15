@@ -45,6 +45,7 @@
 pub mod bases;
 pub mod cells;
 pub mod edits;
+pub mod map;
 pub mod messages;
 pub mod queryview;
 pub mod summary;
@@ -57,6 +58,12 @@ pub use bases::{
 pub use edits::{
     EditField, EditOutcome, RowEdit, apply_row_edit, column_names, date_edit, move_edit,
     new_page_content, new_task_lines, query_list, set_query_option,
+};
+pub use map::{
+    BaseMapConfig, Coordinates, DEFAULT_COORDINATE_KEYS, DEFAULT_LAT_KEYS, DEFAULT_LON_KEYS,
+    extract_default_coordinates, parse_coordinate_scalar, parse_coordinates_dv_value,
+    parse_coordinates_str, parse_coordinates_yaml_value, parse_default_zoom,
+    parse_single_coord_dv_value, sanitize_marker_color, sanitize_marker_icon,
 };
 pub use queryview::build_query_view;
 pub use summary::{summarize, summary_label};

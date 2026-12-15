@@ -1111,7 +1111,7 @@ pub struct RichTransclusion {
     pub found: bool,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct PageRichBlocksResult {
@@ -3908,6 +3908,105 @@ pub struct HabitsLogParams {
     pub value: Option<f64>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub enum CanvasPortalStatus {
+    Ok,
+    Missing,
+    Cycle,
+    InvalidPath,
+    InvalidCanvas,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct CanvasPortalPreviewNode {
+    pub id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kind: Option<String>,
+    pub x: f64,
+    pub y: f64,
+    pub width: f64,
+    pub height: f64,
+    pub label: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub color: Option<String>,
+    pub is_portal: bool,
+    pub portal_cycle: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct CanvasPortalPreviewEdge {
+    pub id: String,
+    pub from_node: String,
+    pub to_node: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub color: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct CanvasPortalPreview {
+    pub path: String,
+    pub title: String,
+    pub node_count: usize,
+    pub edge_count: usize,
+    pub truncated: bool,
+    pub cycle_detected: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub nodes: Vec<CanvasPortalPreviewNode>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub edges: Vec<CanvasPortalPreviewEdge>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct CanvasPortalInfo {
+    pub target_path: String,
+    pub portal_id: String,
+    pub status: CanvasPortalStatus,
+    pub closed: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub preview: Option<CanvasPortalPreview>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct CanvasInterdimensionalEdge {
+    pub id: String,
+    pub from_node: String,
+    pub to_node: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from_portal_node_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from_inner_node_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub to_portal_node_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub to_inner_node_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from_side: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub to_side: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from_end: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub to_end: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub color: Option<String>,
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
@@ -3934,6 +4033,8 @@ pub struct CanvasNode {
     pub background: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub background_style: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub portal: Option<CanvasPortalInfo>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -3965,6 +4066,8 @@ pub struct CanvasDocument {
     pub title: String,
     pub nodes: Vec<CanvasNode>,
     pub edges: Vec<CanvasEdge>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub interdimensional_edges: Vec<CanvasInterdimensionalEdge>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -5354,7 +5457,25 @@ pub struct BaseCellDto {
     pub page_id: Option<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct BaseMapCoordinatesDto {
+    pub lat: f64,
+    pub lon: f64,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct BaseMapConfigDto {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub default_zoom: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub default_center: Option<BaseMapCoordinatesDto>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct BaseRowDto {
@@ -5369,6 +5490,12 @@ pub struct BaseRowDto {
     pub date: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub group: Option<usize>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub coordinates: Option<BaseMapCoordinatesDto>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub marker_icon: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub marker_color: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -5393,7 +5520,7 @@ pub struct BaseViewTabDto {
     pub kind: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct RichBaseBlock {
@@ -5416,6 +5543,8 @@ pub struct RichBaseBlock {
     pub notice: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub problems: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub map_config: Option<BaseMapConfigDto>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -5453,7 +5582,7 @@ pub struct BasesEvaluateParams {
     pub month: Option<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct BasesEvaluateResult {
@@ -6761,7 +6890,7 @@ pub struct TableMutateParams {
     pub op: TableOp,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct TableMutateResult {

@@ -44,6 +44,7 @@ Tablica to plik `.canvas` w otwartym formacie **JSON Canvas** — tym samym, kt�
 - **Wyszukiwanie** znajduje tablice po tekście ich kart; wynik otwiera tablicę powiększoną na karcie.
 - Gdy **zmienisz nazwę albo przeniesiesz** stronę lub plik, każda tablica, która go pokazuje albo do niego linkuje, nadąża: Brulion zmienia ścieżkę w pliku tablicy.
 - Zadania i przypomnienia napisane na karcie tablicy są tam tylko tekstem: nie pojawiają się w **Zadaniach** i nigdy nie dzwonią.
+- **Portale Advanced Canvas** z Obsidiana (`portal`, `interdimensionalEdges`) pokazują miniaturowy podgląd docelowej tablicy (tylko do odczytu) z otwieraniem kliknięciem, chronią przed brakującymi albo cyklicznymi odwołaniami i zachowują bezstratnie wszystkie pola wtyczki przy zapisie.
 
 ## Zapis, synchronizacja i eksport
 - Tablica zapisuje się sama chwilę po każdej zmianie. Gdy inne urządzenie albo Obsidian zmieni ją, kiedy jest otwarta, obie wersje łączą się karta po karcie.

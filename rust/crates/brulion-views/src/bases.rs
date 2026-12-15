@@ -27,6 +27,11 @@ use brulion_util::strings::{utf16_cmp, utf16_len};
 use regex::Regex;
 
 use crate::cells::CellReader;
+use crate::map::{
+    BaseMapConfig, Coordinates, extract_default_coordinates, parse_coordinates_dv_value,
+    parse_coordinates_yaml_value, parse_default_zoom, parse_single_coord_dv_value,
+    sanitize_marker_color, sanitize_marker_icon,
+};
 use crate::messages;
 use crate::queryview::date_from_iso;
 use crate::summary::{summarize, summary_label};
@@ -84,7 +89,10 @@ pub struct BaseView {
     pub summaries: Vec<(String, String)>,
     /// Cards / kanban: the image property.
     pub image: String,
-    /// What Brulion shows differently (a map as a table, …), translated.
+    /// Map view configuration (`coordinates`, `lat`/`lon`, `markerIcon`, `markerColor`,
+    /// `defaultZoom`, `defaultCenter`).
+    pub map: BaseMapConfig,
+    /// What Brulion shows differently (a plugin's view type, …), translated.
     pub notice: String,
 }
 
@@ -218,12 +226,9 @@ fn kind_of(kind: &str, notice: &mut String, tr: &dyn Translate) -> ViewKind {
         "list" => ViewKind::List,
         "kanban" | "board" => ViewKind::Board,
         "calendar" => ViewKind::Calendar,
+        "map" => ViewKind::Map,
         _ => {
-            *notice = if t == "map" {
-                messages::map_as_table(tr)
-            } else {
-                messages::unknown_view_type(tr, kind)
-            };
+            *notice = messages::unknown_view_type(tr, kind);
             ViewKind::Table
         }
     }
@@ -242,6 +247,44 @@ fn read_sort(v: &Value) -> Option<BaseSort> {
         }
     };
     (!s.property.is_empty()).then_some(s)
+}
+
+fn first_nonempty_key(v: &BTreeMap<String, Value>, keys: &[&str]) -> String {
+    for &key in keys {
+        let val = text(get(v, key));
+        if !val.is_empty() {
+            return val;
+        }
+    }
+    String::new()
+}
+
+fn first_present_value<'a>(v: &'a BTreeMap<String, Value>, keys: &[&str]) -> Option<&'a Value> {
+    for &key in keys {
+        if let Some(val) = v.get(key)
+            && !val.is_null()
+        {
+            return Some(val);
+        }
+    }
+    None
+}
+
+fn read_map_config(v: &BTreeMap<String, Value>) -> BaseMapConfig {
+    BaseMapConfig {
+        coordinates: first_nonempty_key(
+            v,
+            &["coordinates", "coordinate", "coords", "latlng", "location"],
+        ),
+        lat: first_nonempty_key(v, &["latitude", "lat"]),
+        lon: first_nonempty_key(v, &["longitude", "lng", "lon"]),
+        marker_icon: first_nonempty_key(v, &["markerIcon", "marker_icon"]),
+        marker_color: first_nonempty_key(v, &["markerColor", "marker_color"]),
+        default_zoom: first_present_value(v, &["defaultZoom", "default_zoom"])
+            .and_then(parse_default_zoom),
+        default_center: first_present_value(v, &["defaultCenter", "default_center"])
+            .and_then(parse_coordinates_yaml_value),
+    }
 }
 
 /// Formulas in an order that computes every formula after those it reads; a cycle's members out.
@@ -582,6 +625,66 @@ impl<'a> Runner<'a> {
                 self.cells.cover(row);
             }
         }
+        self.resolve_map_row(row, c);
+    }
+
+    fn resolve_map_row(&mut self, row: &mut Row, c: &mut Candidate) {
+        let Some(note) = self.index.note(&row.path) else {
+            return;
+        };
+        let map = &self.view.map;
+        let has_explicit =
+            !map.coordinates.is_empty() || (!map.lat.is_empty() && !map.lon.is_empty());
+
+        let mut coords: Option<Coordinates> = None;
+
+        if self.out.kind == ViewKind::Map || has_explicit {
+            if !map.coordinates.is_empty() {
+                let expr = property_expression(&base_property(&map.coordinates));
+                let val = self.eval(&expr, c);
+                let ctx = self.cells.evaluator().context();
+                coords = parse_coordinates_dv_value(&val, ctx);
+            }
+            if coords.is_none() && !map.lat.is_empty() && !map.lon.is_empty() {
+                let lat_expr = property_expression(&base_property(&map.lat));
+                let lon_expr = property_expression(&base_property(&map.lon));
+                let lat_val = self.eval(&lat_expr, c);
+                let lon_val = self.eval(&lon_expr, c);
+                if let (Some(lat), Some(lon)) = (
+                    parse_single_coord_dv_value(&lat_val, true),
+                    parse_single_coord_dv_value(&lon_val, false),
+                ) {
+                    coords = Coordinates::new(lat, lon);
+                }
+            }
+        }
+
+        if coords.is_none() && !has_explicit {
+            coords = extract_default_coordinates(&note.frontmatter, &note.properties);
+        }
+
+        row.coordinates = coords;
+
+        if self.out.kind == ViewKind::Map {
+            if !map.marker_icon.is_empty() {
+                let expr = property_expression(&base_property(&map.marker_icon));
+                let val = self.eval(&expr, c);
+                if !val.is_null() {
+                    row.marker_icon = sanitize_marker_icon(&self.plain(&val));
+                }
+            }
+            if !map.marker_color.is_empty() {
+                if map.marker_color.trim().starts_with('#') {
+                    row.marker_color = sanitize_marker_color(&map.marker_color);
+                } else {
+                    let expr = property_expression(&base_property(&map.marker_color));
+                    let val = self.eval(&expr, c);
+                    if !val.is_null() {
+                        row.marker_color = sanitize_marker_color(&self.plain(&val));
+                    }
+                }
+            }
+        }
     }
 
     fn compare(&mut self, a: &DvValue, b: &DvValue) -> Ordering {
@@ -874,6 +977,10 @@ impl<'a> Runner<'a> {
         self.out.kind = self.view.kind;
         self.out.rows_type = QueryType::Pages;
         self.out.notice = self.view.notice.clone();
+        if self.out.kind == ViewKind::Map {
+            self.out.map_default_zoom = self.view.map.default_zoom;
+            self.out.map_default_center = self.view.map.default_center;
+        }
         if self.out.kind == ViewKind::Board && self.view.group_by.is_none() {
             self.out.kind = ViewKind::Table;
             self.out.notice = messages::board_needs_group(&*tr);
@@ -1425,6 +1532,7 @@ pub fn parse_base(yaml: &str, tr: &dyn Translate) -> Result<Base, String> {
             view.summaries.push((property.clone(), text(name)));
         }
         view.image = text(get(v, "image"));
+        view.map = read_map_config(v);
         base.views.push(view);
     }
     if base.views.is_empty() {

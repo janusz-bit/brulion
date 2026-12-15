@@ -16,6 +16,7 @@ import {
   Layers,
   LayoutGrid,
   List,
+  MapPin,
   Plus,
   Save,
   Search,
@@ -39,6 +40,7 @@ import { normalizeRpcError, type BaseFileSummaryDto, type BaseRowDto, type RichB
 import { useAppStore } from '@/store/appStore';
 import { findDropTargetAtPoint, usePointerDrag } from '@/utils/pointerDnd';
 import { PointerDragGhost } from '@/utils/PointerDragGhost';
+import { BasesMapView } from './BasesMapView';
 import {
   checkboxValueFromText,
   clampGridPos,
@@ -82,7 +84,7 @@ export interface BaseBlockRendererProps {
   onOpenPage?: (pageId: string) => void;
 }
 
-const VIEW_KINDS = ['table', 'board', 'gallery', 'calendar', 'list'] as const;
+const VIEW_KINDS = ['table', 'board', 'gallery', 'calendar', 'list', 'map'] as const;
 type BaseViewKind = (typeof VIEW_KINDS)[number];
 
 /** A cell of the table's grid: where it is drawn, and the row and column it belongs to — the
@@ -1624,6 +1626,8 @@ export function BaseBlockRenderer({
         return <List size={13} aria-hidden="true" />;
       case 'calendar':
         return <CalendarIcon size={13} aria-hidden="true" />;
+      case 'map':
+        return <MapPin size={13} aria-hidden="true" />;
       default:
         return <Table2 size={13} aria-hidden="true" />;
     }
@@ -1639,6 +1643,8 @@ export function BaseBlockRenderer({
         return t('baseViewTabCalendar');
       case 'list':
         return t('baseViewTabList');
+      case 'map':
+        return t('baseViewTabMap');
       default:
         return t('baseViewTabTable');
     }
@@ -2539,6 +2545,14 @@ export function BaseBlockRenderer({
           })}
           <PointerDragGhost drag={calDnd.activeDrag} targetHint={calDnd.overTarget} />
         </div>
+      ) : effectiveKind === 'map' ? (
+        <BasesMapView
+          rows={sortedRows}
+          columns={block.columns}
+          mapConfig={block.mapConfig}
+          localizeColumnLabel={localizeColumnLabel}
+          onOpenPage={onOpenPage}
+        />
       ) : (
         <div className="base-table-wrap" data-testid="base-table-view">
           <div className="rbv-sr-only" id={`base-grid-hint-${block.index}`}>

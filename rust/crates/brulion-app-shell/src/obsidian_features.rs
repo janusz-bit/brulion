@@ -54,18 +54,18 @@ use serde_json::{Map as JsonMap, Value as JsonValue};
 use crate::attachment_search::{AttachmentTextSearch, SEARCH_INDEX_BUDGET_MS, attachment_result};
 use crate::protocol::{
     BackupsRestoreFromFileParams, BackupsRestoreParams, BackupsRestoreResult, BaseCellDto,
-    BaseColumnDto, BaseFileSummaryDto, BaseGroupDto, BaseRowDto, BaseViewTabDto,
-    BasesEvaluateParams, BasesEvaluateResult, BasesListResult, BasesSaveParams, BasesSaveResult,
-    BookmarkItemDto, BookmarksListResult, BookmarksSaveParams, CssSnippetDto, FormatConvertParams,
-    FormatConvertResult, GraphColorGroupDto, GraphConfigDto, GraphDataParams, GraphDataResult,
-    GraphEdge, GraphNode, HotkeyBindingDto, HotkeysListResult, HotkeysSetParams, PageExtractParams,
-    PageLinkMentionParams, PageLinkMentionResult, PageMergeParams, PageRandomParams,
-    PageRandomResult, PageSaveAttachmentParams, PageSaveAttachmentResult, PropertiesListResult,
-    PropertiesManageParams, PropertiesManageResult, RichBaseBlock, RpcError, SearchQueryParams,
-    SearchQueryResult, SearchResult, SearchResultKind, SnippetsDeleteParams, SnippetsListResult,
-    SnippetsSaveParams, SnippetsToggleParams, TemplatesInsertParams, TemplatesInsertResult,
-    UiLanguage, VaultPropertySummaryDto, WorkspaceLayoutDto, WorkspacesListResult,
-    WorkspacesSaveParams,
+    BaseColumnDto, BaseFileSummaryDto, BaseGroupDto, BaseMapConfigDto, BaseMapCoordinatesDto,
+    BaseRowDto, BaseViewTabDto, BasesEvaluateParams, BasesEvaluateResult, BasesListResult,
+    BasesSaveParams, BasesSaveResult, BookmarkItemDto, BookmarksListResult, BookmarksSaveParams,
+    CssSnippetDto, FormatConvertParams, FormatConvertResult, GraphColorGroupDto, GraphConfigDto,
+    GraphDataParams, GraphDataResult, GraphEdge, GraphNode, HotkeyBindingDto, HotkeysListResult,
+    HotkeysSetParams, PageExtractParams, PageLinkMentionParams, PageLinkMentionResult,
+    PageMergeParams, PageRandomParams, PageRandomResult, PageSaveAttachmentParams,
+    PageSaveAttachmentResult, PropertiesListResult, PropertiesManageParams, PropertiesManageResult,
+    RichBaseBlock, RpcError, SearchQueryParams, SearchQueryResult, SearchResult, SearchResultKind,
+    SnippetsDeleteParams, SnippetsListResult, SnippetsSaveParams, SnippetsToggleParams,
+    TemplatesInsertParams, TemplatesInsertResult, UiLanguage, VaultPropertySummaryDto,
+    WorkspaceLayoutDto, WorkspacesListResult, WorkspacesSaveParams,
 };
 use crate::utf16::byte_to_utf16_offset;
 use crate::vault_ops::{ViewContext, folder_meta_for_path, format_updated_at, sync_vault_events};
@@ -191,6 +191,7 @@ pub fn evaluate_base_yaml(
                 group_property: None,
                 notice: None,
                 problems: vec![err],
+                map_config: None,
             };
         }
     };
@@ -253,6 +254,7 @@ pub fn evaluate_base_yaml(
                 group_property: None,
                 notice: None,
                 problems,
+                map_config: None,
             };
         }
     };
@@ -307,6 +309,12 @@ pub fn evaluate_base_yaml(
                 cover_kind: (!r.cover_kind.is_empty()).then_some(r.cover_kind),
                 date: r.date.map(iso_date),
                 group: r.group,
+                coordinates: r.coordinates.map(|c| BaseMapCoordinatesDto {
+                    lat: c.lat,
+                    lon: c.lon,
+                }),
+                marker_icon: (!r.marker_icon.is_empty()).then_some(r.marker_icon),
+                marker_color: (!r.marker_color.is_empty()).then_some(r.marker_color),
             }
         })
         .collect();
@@ -324,6 +332,19 @@ pub fn evaluate_base_yaml(
         })
         .collect();
 
+    let map_config =
+        if evaluated.map_default_zoom.is_some() || evaluated.map_default_center.is_some() {
+            Some(BaseMapConfigDto {
+                default_zoom: evaluated.map_default_zoom,
+                default_center: evaluated.map_default_center.map(|c| BaseMapCoordinatesDto {
+                    lat: c.lat,
+                    lon: c.lon,
+                }),
+            })
+        } else {
+            None
+        };
+
     RichBaseBlock {
         index: block_index,
         start_line,
@@ -340,6 +361,7 @@ pub fn evaluate_base_yaml(
         group_property: (!evaluated.group_property.is_empty()).then_some(evaluated.group_property),
         notice: (!evaluated.notice.is_empty()).then_some(evaluated.notice),
         problems,
+        map_config,
     }
 }
 

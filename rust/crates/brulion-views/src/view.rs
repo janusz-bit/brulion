@@ -12,6 +12,8 @@ use brulion_markdown::types::Task;
 use jiff::civil::{Date, DateTime, Weekday};
 use jiff::tz::TimeZone;
 
+use crate::map::Coordinates;
+
 /// How the rows are laid out.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum ViewKind {
@@ -21,9 +23,10 @@ pub enum ViewKind {
     Board,
     Gallery,
     Calendar,
+    Map,
 }
 
-/// "list", "table", "board", "gallery", "calendar".
+/// "list", "table", "board", "gallery", "calendar", "map".
 pub fn view_kind_name(kind: ViewKind) -> &'static str {
     match kind {
         ViewKind::List => "list",
@@ -31,6 +34,7 @@ pub fn view_kind_name(kind: ViewKind) -> &'static str {
         ViewKind::Board => "board",
         ViewKind::Gallery => "gallery",
         ViewKind::Calendar => "calendar",
+        ViewKind::Map => "map",
     }
 }
 
@@ -135,6 +139,12 @@ pub struct Row {
     pub date: Option<Date>,
     /// Its group (`ViewResult::groups`), `None` when ungrouped.
     pub group: Option<usize>,
+    /// Map view: validated geographic coordinates extracted for this row (`None` if absent/invalid).
+    pub coordinates: Option<Coordinates>,
+    /// Map view: optional marker icon label/name (plain sanitized text).
+    pub marker_icon: String,
+    /// Map view: optional validated marker color (`#rrggbb` or semantic preset).
+    pub marker_color: String,
 }
 
 /// A group of rows: a board's column, a grouped table's section.
@@ -199,6 +209,10 @@ pub struct ViewResult {
     pub new_row: NewRow,
     /// More rows match than are shown.
     pub limited: bool,
+    /// Map view: optional initial zoom level from `defaultZoom`.
+    pub map_default_zoom: Option<f64>,
+    /// Map view: optional initial center from `defaultCenter`.
+    pub map_default_center: Option<Coordinates>,
 }
 
 /// Extra context for building a view.

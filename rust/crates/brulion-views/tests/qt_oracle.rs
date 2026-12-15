@@ -434,9 +434,10 @@ fn session(script: &str) -> String {
 }
 
 /// Legacy Qt 6 `QVariant::toList()` iterated a scalar `QString` `order:` value as individual
-/// `QChar`s (splitting `"status"` into `["s","t","a","t","u","s"]`). Rust intentionally fixes
-/// scalar `order:` to keep the column name intact as a single entry; accept that exact
-/// divergence in the frozen C++ oracle fixture while still checking every other field byte-for-byte.
+/// `QChar`s (splitting `"status"` into `["s","t","a","t","u","s"]`), and legacy C++ fell back
+/// `type: map` views to `ViewKind::Table` with `"Map views are shown as a table: Brulion has no
+/// maps."`. Rust intentionally fixes both; accept those exact divergences in the frozen C++ oracle
+/// fixture while still checking every other field byte-for-byte.
 fn matches_ignoring_legacy_scalar_order_split(cpp: &str, rust: &str) -> bool {
     if cpp == rust {
         return true;
@@ -447,20 +448,45 @@ fn matches_ignoring_legacy_scalar_order_split(cpp: &str, rust: &str) -> bool {
         return false;
     }
     let sep = J.to_string();
+    const LEGACY_MAP_NOTICE: &str = "Map views are shown as a table: Brulion has no maps.";
     for (cl, rl) in cpp_lines.iter().zip(rust_lines.iter()) {
         if cl == rl {
             continue;
+        }
+        if cl.starts_with('K') && rl.starts_with('K') {
+            let cf: Vec<&str> = cl.split(F).collect();
+            let rf: Vec<&str> = rl.split(F).collect();
+            if cf.len() != rf.len() || cf.len() < 5 {
+                return false;
+            }
+            if cf[0] == "Ktable"
+                && rf[0] == "Kmap"
+                && cf[4] == LEGACY_MAP_NOTICE
+                && rf[4].is_empty()
+                && cf
+                    .iter()
+                    .enumerate()
+                    .all(|(i, v)| i == 0 || i == 4 || *v == rf[i])
+            {
+                continue;
+            }
+            return false;
         }
         if !cl.starts_with('V') || !rl.starts_with('V') {
             return false;
         }
         let cf: Vec<&str> = cl.split(F).collect();
         let rf: Vec<&str> = rl.split(F).collect();
-        if cf.len() != rf.len() || cf.len() < 5 {
+        if cf.len() != rf.len() || cf.len() < 12 {
             return false;
         }
+        let is_legacy_map_view =
+            cf[1] == "table" && rf[1] == "map" && cf[11] == LEGACY_MAP_NOTICE && rf[11].is_empty();
         for idx in 0..cf.len() {
             if cf[idx] == rf[idx] {
+                continue;
+            }
+            if is_legacy_map_view && (idx == 1 || idx == 11) {
                 continue;
             }
             if idx == 4 && !rf[idx].contains(J) {

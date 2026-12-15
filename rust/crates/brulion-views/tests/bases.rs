@@ -112,8 +112,8 @@ fn reads_the_base() {
     assert_eq!(b.views[1].kind, ViewKind::Gallery);
     assert_eq!(b.views[2].kind, ViewKind::Board);
     assert_eq!(b.views[3].kind, ViewKind::List);
-    assert_eq!(b.views[4].kind, ViewKind::Table);
-    assert!(b.views[4].notice.contains("Map"));
+    assert_eq!(b.views[4].kind, ViewKind::Map);
+    assert!(b.views[4].notice.is_empty());
     assert_eq!(b.views[0].name, "Wszystkie");
     assert_eq!(b.views[0].sort.len(), 1);
     assert!(b.views[0].sort[0].descending);
@@ -224,10 +224,10 @@ fn list_with_its_own_filter_and_limit() {
     assert_eq!(v.kind, ViewKind::List);
     assert_eq!(paths(&v), s(&["Książki/Quo vadis.md"]));
     assert_eq!(v.total, 1);
-    // The map: a table with a note.
+    // The map view is now a real ViewKind::Map without a table fallback notice.
     let map = run(&index, &books(), 4, BASE);
-    assert_eq!(map.kind, ViewKind::Table);
-    assert!(!map.notice.is_empty());
+    assert_eq!(map.kind, ViewKind::Map);
+    assert!(map.notice.is_empty());
 }
 
 #[test]
