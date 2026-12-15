@@ -5,6 +5,7 @@ import { useI18n } from '@/i18n/useI18n';
 import {
   acpDevicesManage,
   acpDiscoverAgents,
+  acpDevicePublishStatus,
   acpRemoteOverview,
   acpSessionCancel,
   acpSessionPoll,
@@ -35,6 +36,9 @@ import {
   type AgentLimitsStatusDto,
   type AgentThread,
   type AgentUsageSummaryDto,
+  DEFAULT_DEVICE_PUBLISH_STATUS,
+  type DevicePublishLinkDto,
+  type DevicePublishStatusDto,
   type RemoteHostStateDto,
   type RemoteThreadSummaryDto,
   type SecretDropInfoDto,
@@ -96,9 +100,33 @@ interface SidebarProject {
 interface SidebarDevice {
   id: string;
   name: string;
-  icon: 'laptop' | 'smartphone' | 'monitor' | 'server';
+  icon: 'laptop' | 'smartphone' | 'monitor' | 'server' | 'globe';
   online: boolean;
   detail: string;
+  /**
+   * Set for a device that publishes its threads through a paired computer (a phone, the
+   * browser): how its host reaches it, and the line that says so under its row.
+   */
+  published?: {
+    connection: 'online' | 'asleep' | 'offline';
+    note: string;
+  };
+}
+
+/** "14:02" for a moment of today, "12 Dec, 14:02" for an older one; "" for no valid time. */
+function formatLastSeen(iso: string | undefined, language: string): string {
+  if (!iso) return '';
+  const at = new Date(iso);
+  if (Number.isNaN(at.getTime())) return '';
+  const today = at.toDateString() === new Date().toDateString();
+  return today
+    ? at.toLocaleTimeString(language, { hour: '2-digit', minute: '2-digit' })
+    : at.toLocaleString(language, {
+        day: 'numeric',
+        month: 'short',
+        hour: '2-digit',
+        minute: '2-digit',
+      });
 }
 
 function formatTokenCount(n: number): string {
@@ -379,7 +407,7 @@ export interface AgentsViewProps {
 }
 
 export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsViewProps) {
-  const { t } = useI18n();
+  const { t, language } = useI18n();
   const threads = useAppStore((s) => s.agentThreads);
   const devices = useAppStore((s) => s.agentDevices);
   const activeThreadId = useAppStore((s) => s.activeThreadId);
@@ -507,10 +535,21 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
   // Cross-device live remote threads & remote projects state
   const [remoteHosts, setRemoteHosts] = useState<RemoteHostStateDto[]>([]);
   const [remoteRefreshing, setRemoteRefreshing] = useState(false);
+  // Whether this device publishes its own threads to the computers it is paired with (a phone).
+  const [publishStatus, setPublishStatus] = useState<DevicePublishStatusDto>(
+    DEFAULT_DEVICE_PUBLISH_STATUS,
+  );
   const [activeRemoteThread, setActiveRemoteThread] = useState<{
     deviceId: string;
     path: string;
   } | null>(null);
+  // What the open remote thread's canvas starts from: the thread's row as it was when opened.
+  // The canvas keeps the thread current itself (its long poll); the row of every later look at
+  // the devices is a new object, which would restart the canvas — its transcript cleared and
+  // read again — every 8 s.
+  const [openedRemoteSummary, setOpenedRemoteSummary] = useState<RemoteThreadSummaryDto | null>(
+    null,
+  );
   const [newRemoteDraft, setNewRemoteDraft] = useState<{
     deviceId: string;
     project?: string;
@@ -637,6 +676,7 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
     } finally {
       setDevicesBusy(false);
     }
+    setPublishStatus(await acpDevicePublishStatus());
   }, [nativeTauri]);
 
   const refreshRemoteOverview = useCallback(async () => {
@@ -658,10 +698,8 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
 
   useEffect(() => {
     if (!nativeTauri) return;
-    if (devicesState.devices.length === 0) {
-      setRemoteHosts([]);
-      return;
-    }
+    // Also with no computer paired here: a phone paired with this computer publishes its
+    // threads through this app's own agent sharing, and they are listed the same way.
     void refreshRemoteOverview();
     const timer = window.setInterval(() => {
       void refreshRemoteOverview();
@@ -718,6 +756,16 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
     refreshSecretDrops,
     refreshRemoteDevices,
   ]);
+
+  // How publishing this device's threads goes changes on its own (a computer reached again, a
+  // pairing ended there): shown as it is while the devices are looked at.
+  useEffect(() => {
+    if (!nativeTauri || activeTab !== 'security') return;
+    const timer = window.setInterval(() => {
+      void acpDevicePublishStatus().then(setPublishStatus);
+    }, 5000);
+    return () => window.clearInterval(timer);
+  }, [nativeTauri, activeTab]);
 
   // Wave 13B: compact usage / limits footer reads the real provider limit windows on mount.
   useEffect(() => {
@@ -1659,7 +1707,63 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
               : dev.host,
         };
       }),
+    // Devices that publish their threads through a paired computer or through this one (a
+    // phone, the browser): each listed with how its host reaches it.
+    ...remoteHosts
+      .filter((rh) => Boolean(rh.viaDeviceId) && !storeDeviceIds.has(rh.deviceId))
+      .map((rh) => {
+        const running = rh.chats.filter(
+          (c) => c.state === 'running' || c.state === 'queued',
+        ).length;
+        const waiting = rh.chats.filter((c) => c.state === 'asking').length;
+        const connection: 'online' | 'asleep' | 'offline' =
+          rh.connection === 'online' || rh.connection === 'asleep' ? rh.connection : 'offline';
+        const via =
+          rh.viaDeviceId === 'self'
+            ? t('agentsPublishedViaThis')
+            : t('agentsPublishedVia', { host: rh.viaName || rh.host });
+        const lastSeen = connection === 'online' ? '' : formatLastSeen(rh.lastSeen, language);
+        const note = lastSeen ? `${via} · ${t('agentsPublishedLastSeen', { time: lastSeen })}` : via;
+        return {
+          id: rh.deviceId,
+          name: rh.name,
+          icon: (rh.kind === 'computer'
+            ? 'laptop'
+            : rh.kind === 'browser'
+              ? 'globe'
+              : 'smartphone') as SidebarDevice['icon'],
+          online: connection === 'online',
+          detail:
+            running > 0 || waiting > 0
+              ? t('agentsUnifiedDeviceActivity', { running, waiting })
+              : note,
+          published: { connection, note },
+        };
+      }),
   ];
+  const deviceStatusLabel = (dev: SidebarDevice) =>
+    dev.online
+      ? t('agentsDeviceOnline')
+      : dev.published?.connection === 'asleep'
+        ? t('agentsDeviceAsleep')
+        : t('agentsDeviceOffline');
+  const publishLinks = new Map<string, DevicePublishLinkDto>(
+    publishStatus.enabled ? publishStatus.links.map((link) => [link.deviceId, link]) : [],
+  );
+  const publishStateLabel = (link: DevicePublishLinkDto) => {
+    switch (link.state) {
+      case 'publishing':
+        return t('acpPublishStatePublishing');
+      case 'oldHost':
+        return t('acpPublishStateOldHost');
+      case 'unpaired':
+        return t('acpPublishStateUnpaired');
+      case 'offline':
+        return t('acpPublishStateOffline');
+      default:
+        return t('acpPublishStateConnecting');
+    }
+  };
   const targetDevice = sidebarDevices.find((dev) => dev.id === targetDeviceId) ?? null;
 
   const remoteProjectsList = remoteHosts.flatMap((host) =>
@@ -1689,12 +1793,20 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
   const newRemoteHost = newRemoteDraft ? (remoteHostMap.get(newRemoteDraft.deviceId) ?? null) : null;
 
   const openRemoteThread = (deviceId: string, path: string) => {
+    setOpenedRemoteSummary(
+      remoteHostMap.get(deviceId)?.chats.find((c) => c.path === path) ?? null,
+    );
     setActiveRemoteThread({ deviceId, path });
     setNewRemoteDraft(null);
     setMainView('thread');
     setActiveTab('chat');
     setMobileThreadsOpen(false);
   };
+
+  // A published device takes a new thread only when it lets this device start one and its host
+  // still reaches it; a computer's own app as before.
+  const canStartOn = (host: RemoteHostStateDto) =>
+    !host.viaDeviceId || (host.canStart !== false && host.connection !== 'offline');
 
   const openNewRemoteThread = (deviceId: string, project?: string) => {
     setNewRemoteDraft({ deviceId, ...(project ? { project } : {}) });
@@ -2016,6 +2128,56 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
   const formatProjectLabel = (project: string) =>
     // 'Notatki' is the legacy default project name stored on older note threads.
     project === 'notes' || project === 'Notatki' ? t('agentsUnifiedSectionNotes') : project;
+
+  // A device's row in the Devices list (`prefix`: the sidebar's or the phone sheet's test ids).
+  // A computer is chosen with it as the place its agents run; a device that publishes through a
+  // computer runs none of that computer's agents, so its row is not a choice: it is listed with
+  // how it is reached, its threads under it.
+  const renderDeviceRow = (dev: SidebarDevice, prefix: string, onSelect: () => void) => {
+    const selected = dev.id === targetDeviceId;
+    const content = (
+      <>
+        <BrulionIcon name={dev.icon} size={14} />
+        <span className="agents-unified-device-row__name">{dev.name}</span>
+        <span className="agents-unified-device-row__status">
+          <span
+            className={`status-dot ${dev.online ? '' : 'status-dot--offline'}`.trim()}
+            aria-hidden="true"
+          />
+          <span>{deviceStatusLabel(dev)}</span>
+        </span>
+      </>
+    );
+    if (!dev.published) {
+      return (
+        <button
+          type="button"
+          className={`agents-unified-device-row ${selected ? 'agents-unified-device-row--active' : ''}`.trim()}
+          data-testid={`${prefix}-device-${dev.id}`}
+          aria-pressed={selected}
+          title={dev.detail || undefined}
+          onClick={onSelect}
+        >
+          {content}
+        </button>
+      );
+    }
+    return (
+      <>
+        <div
+          className="agents-unified-device-row"
+          style={{ cursor: 'default' }}
+          data-testid={`${prefix}-device-${dev.id}`}
+          title={dev.detail || undefined}
+        >
+          {content}
+        </div>
+        <p className="agents-unified-empty" data-testid={`${prefix}-published-via-${dev.id}`}>
+          {dev.published.note}
+        </p>
+      </>
+    );
+  };
 
   const renderRemoteThreadRow = (
     host: RemoteHostStateDto,
@@ -2422,7 +2584,7 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
               count={sidebarDevices.filter((dev) => dev.online).length}
               action={
                 <div style={{ display: 'flex', alignItems: 'center', gap: 2 }}>
-                  {nativeTauri && devicesState.devices.length > 0 ? (
+                  {nativeTauri && (devicesState.devices.length > 0 || remoteHosts.length > 0) ? (
                     <button
                       type="button"
                       className="agents-unified-icon-btn"
@@ -2461,28 +2623,12 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
                 <p className="agents-unified-empty">{t('agentsUnifiedDevicesEmpty')}</p>
               ) : (
                 sidebarDevices.map((dev) => {
-                  const selected = dev.id === targetDeviceId;
                   const remoteHost = remoteHostMap.get(dev.id) ?? null;
                   return (
                     <div key={dev.id} className="agents-device-group">
-                      <button
-                        type="button"
-                        className={`agents-unified-device-row ${selected ? 'agents-unified-device-row--active' : ''}`.trim()}
-                        data-testid={`agents-device-${dev.id}`}
-                        aria-pressed={selected}
-                        title={dev.detail || undefined}
-                        onClick={() => setTargetDeviceId((prev) => (prev === dev.id ? null : dev.id))}
-                      >
-                        <BrulionIcon name={dev.icon} size={14} />
-                        <span className="agents-unified-device-row__name">{dev.name}</span>
-                        <span className="agents-unified-device-row__status">
-                          <span
-                            className={`status-dot ${dev.online ? '' : 'status-dot--offline'}`.trim()}
-                            aria-hidden="true"
-                          />
-                          <span>{dev.online ? t('agentsDeviceOnline') : t('agentsDeviceOffline')}</span>
-                        </span>
-                      </button>
+                      {renderDeviceRow(dev, 'agents', () =>
+                        setTargetDeviceId((prev) => (prev === dev.id ? null : dev.id)),
+                      )}
                       {remoteHost && remoteHost.online ? (
                         <div
                           className="agents-remote-device-threads"
@@ -2506,15 +2652,17 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
                                   renderRemoteThreadRow(remoteHost, chat, idx),
                                 )
                               )}
-                              <button
-                                type="button"
-                                className="agents-unified-new-row"
-                                data-testid={`agents-remote-new-${dev.id}`}
-                                onClick={() => openNewRemoteThread(dev.id)}
-                              >
-                                <BrulionIcon name="plus" size={12} />
-                                <span>{t('agentsRemoteNewThread', { device: remoteHost.name })}</span>
-                              </button>
+                              {canStartOn(remoteHost) ? (
+                                <button
+                                  type="button"
+                                  className="agents-unified-new-row"
+                                  data-testid={`agents-remote-new-${dev.id}`}
+                                  onClick={() => openNewRemoteThread(dev.id)}
+                                >
+                                  <BrulionIcon name="plus" size={12} />
+                                  <span>{t('agentsRemoteNewThread', { device: remoteHost.name })}</span>
+                                </button>
+                              ) : null}
                             </>
                           )}
                         </div>
@@ -2778,6 +2926,7 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
             onCancel={() => setNewRemoteDraft(null)}
             onStarted={(deviceId, path) => {
               setNewRemoteDraft(null);
+              setOpenedRemoteSummary(null);
               setActiveRemoteThread({ deviceId, path });
               void refreshRemoteOverview();
             }}
@@ -2793,7 +2942,7 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
           <RemoteThreadCanvas
             host={activeRemoteHost}
             path={activeRemoteThread.path}
-            initialSummary={activeRemoteSummary}
+            initialSummary={openedRemoteSummary}
             compact={compact}
             onBack={() => setActiveRemoteThread(null)}
             onRefreshOverview={() => void refreshRemoteOverview()}
@@ -4216,6 +4365,16 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
                         {dev.url}
                         {dev.agents.length > 0 ? ` · ${dev.agents.join(', ')}` : ''}
                       </div>
+                      {publishLinks.has(dev.id) ? (
+                        <div
+                          className="voice-meta"
+                          style={{ color: 'var(--brulion-fg-muted)' }}
+                          data-testid={`acp-device-publish-${dev.id}`}
+                          data-publish-state={publishLinks.get(dev.id)?.state}
+                        >
+                          {publishStateLabel(publishLinks.get(dev.id) as DevicePublishLinkDto)}
+                        </div>
+                      ) : null}
                     </div>
                   ))}
                 </div>
@@ -4418,34 +4577,15 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
                   </div>
                   <div className="agents-mobile-threads-sheet__card">
                     {sidebarDevices.map((dev) => {
-                      const selected = dev.id === targetDeviceId;
                       const remoteHost = remoteHostMap.get(dev.id) ?? null;
                       return (
                         <div key={dev.id} className="agents-device-group">
-                          <button
-                            type="button"
-                            className={`agents-unified-device-row ${selected ? 'agents-unified-device-row--active' : ''}`.trim()}
-                            data-testid={`agents-mobile-device-${dev.id}`}
-                            aria-pressed={selected}
-                            onClick={() => {
-                              setTargetDeviceId((prev) => (prev === dev.id ? null : dev.id));
-                              if (!remoteHost?.online) {
-                                setMobileThreadsOpen(false);
-                              }
-                            }}
-                          >
-                            <BrulionIcon name={dev.icon} size={14} />
-                            <span className="agents-unified-device-row__name">{dev.name}</span>
-                            <span className="agents-unified-device-row__status">
-                              <span
-                                className={`status-dot ${dev.online ? '' : 'status-dot--offline'}`.trim()}
-                                aria-hidden="true"
-                              />
-                              <span>
-                                {dev.online ? t('agentsDeviceOnline') : t('agentsDeviceOffline')}
-                              </span>
-                            </span>
-                          </button>
+                          {renderDeviceRow(dev, 'agents-mobile', () => {
+                            setTargetDeviceId((prev) => (prev === dev.id ? null : dev.id));
+                            if (!remoteHost?.online) {
+                              setMobileThreadsOpen(false);
+                            }
+                          })}
                           {remoteHost && remoteHost.online ? (
                             <div
                               className="agents-remote-device-threads"
@@ -4460,17 +4600,19 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
                                   {remoteHost.chats.map((chat, idx) =>
                                     renderRemoteThreadRow(remoteHost, chat, idx),
                                   )}
-                                  <button
-                                    type="button"
-                                    className="agents-unified-new-row"
-                                    data-testid={`agents-mobile-remote-new-${dev.id}`}
-                                    onClick={() => openNewRemoteThread(dev.id)}
-                                  >
-                                    <BrulionIcon name="plus" size={13} />
-                                    <span>
-                                      {t('agentsRemoteNewThread', { device: remoteHost.name })}
-                                    </span>
-                                  </button>
+                                  {canStartOn(remoteHost) ? (
+                                    <button
+                                      type="button"
+                                      className="agents-unified-new-row"
+                                      data-testid={`agents-mobile-remote-new-${dev.id}`}
+                                      onClick={() => openNewRemoteThread(dev.id)}
+                                    >
+                                      <BrulionIcon name="plus" size={13} />
+                                      <span>
+                                        {t('agentsRemoteNewThread', { device: remoteHost.name })}
+                                      </span>
+                                    </button>
+                                  ) : null}
                                 </>
                               )}
                             </div>

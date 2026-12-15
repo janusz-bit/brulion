@@ -738,6 +738,90 @@ list, a v0.35.0 host, asleep and offline, notifications on the device in use, no
 to end the desktop app's live threads (`tests/desktop/remote-threads.test.mjs`), then the Android
 emulator.
 
+## Threads a phone publishes
+
+Points 3. and 4. of the design above as the app has them (`src-tauri/src/remote_threads.rs`,
+`web/src/views/AgentsView.tsx`): a phone's own threads reach the computer, which lists them, follows
+them live and steers them — the other direction of "The computer's own turns on the phone".
+
+```text
+phone                         host (acp serve of a paired computer)        desktop app / another device
+  POST devices/publish  ───▶  keeps the last publication (memory, disk)
+                        ◀───  {watch: [paths others follow]}
+  GET devices/inbox?wait=25 ─▶ (waits)                                ◀──  GET devices
+                                                                      ◀──  GET chats?device=<id>&since=&wait=&path=
+                        ◀───  {requests: [{id, endpoint, body}], watch} ◀── POST chats/send {device: <id>, …}
+  runs the request as its own user's
+  POST devices/done {id, ok, result | code, message} ─▶  the asker's request answered (504 `device_asleep` after 25 s)
+```
+
+* **The phone publishes** (`start_device_publisher`, while the app runs): to every host it is
+  paired with (`acp_devices_manage`'s devices), `POST devices/publish` with what `chatLive` lists of
+  its own app (`host_chat_live`: its saved threads and the turns that run, `revision`, `chats`,
+  `agents`), `kind: "phone"`, `active: true`, `allow: {"*": [see, steer, start]}` — every device
+  paired with that host, within what the host lets each do (its `scopes` there) — and `details`:
+  the full state (`RemoteChatDetail`: the answer as it is written, tool calls, plan, the question
+  with its options) of the threads another device follows now, the `watch` of the host's last
+  answer. Again whenever its conversations change (the revision `chatLive` long-polls on, looked at
+  twice a second; two publications at least 500 ms apart) or what is followed does, and every 60 s
+  (the host's `lastSeen`: under two minutes old is online, then asleep for a day, then offline).
+  A computer publishes only with `BRULION_DEVICE_PUBLISH=1` in its environment (it serves
+  instead; the switch is for the desktop app's end-to-end test and a computer that does not serve).
+* **Its inbox** (`GET devices/inbox?wait=25`, one long poll after another once a publication was
+  taken): the `chats/…` requests other devices send with `device=<its id>` — `chats/send`, `start`,
+  `stop`, `answer`, `option`, `resume` — run by the same handlers `acp serve` reaches in the desktop
+  app (`host_chat_send` …), without the asker's `from`, and each answered with `POST devices/done`:
+  `ok` with the thread's `path` and the request's flag (`stopped`, `answered`, `resumed` — never the
+  whole thread: 16 KiB at most pass), or `ok: false` with the handler's `code` and `message`
+  (`busy`, `not_found`, `no_question` …; an endpoint this version does not know: `not_found`),
+  which the asker gets as 409. What the request did is published at once.
+* **Refused**: a host that answers 401 — the phone was unpaired there, or its pairing ran out — is
+  asked nothing more (no publication, no inbox) until the phone is paired with it again (another
+  token); a host without the endpoints (404, an older one) is tried again every 10 minutes; one not
+  reached every 15 s. The paired hosts are read again every 10 s, so a computer paired now gets
+  its first publication within that. `acp_device_publish_status` tells it per host (`publishing`,
+  `oldHost`, `unpaired`, `offline`), shown under each paired computer in Agents → Secrets and
+  devices.
+* **The host** (`brulion-cli-serve`'s `acp/devices.rs`) keeps the last publication, lists the device
+  in `GET devices`, answers `GET chats?device=` from it and queues what is asked of it. A request
+  whose 25 s ran out is answered 504 `device_asleep` **and leaves the device's inbox**: a phone
+  that wakes up hours later is not handed a message its sender was told did not arrive.
+* **The computer lists them** (`acp_remote_overview`): after each paired host that names the
+  feature `devices`, and for the app's own `acp serve` while it shares agents (its loopback address
+  with the app's own token, `AcpAgentsRuntime::own_share_host`), the devices of `GET devices` — not
+  the host itself, not the asking device (`you`), not one it may not see — each with `GET
+  chats?device=<id>`: a `RemoteHostStateDto` whose `deviceId` is `<host>~<device>` (`self~<device>`
+  through the app's own server), with `viaDeviceId`, `viaName`, `kind`, `connection` (online |
+  asleep | offline, the host's `lastSeen` and the device's `active`), `lastSeen`, `canSteer`,
+  `canStart`. Agents → Devices shows such a device as a row of its own — its kind's icon, "online",
+  "asleep" or "offline", "Publishes its threads through nixos · last seen 14:02" — with its threads
+  under it (running, "Needs answer", failed) and "New thread on …" when it may start one there;
+  the list is read again every 8 s while the view is open, also when no computer is paired here.
+* **Followed live and steered**: a thread's row opens `RemoteThreadCanvas` as a computer's does.
+  Every `acp_remote_thread_*` command takes the `<host>~<device>` id and names the device to the
+  host (`device=` in the query of `GET chats`, `device` in the body of `chats/…`), so the canvas
+  long-polls `GET chats?device=…&since=&wait=&path=` (which also makes the phone publish that
+  thread's details) and its composer, Stop, answers and options go to the phone's inbox. A phone
+  asleep answers nothing: the host's "The device did not answer: it may be asleep" is shown.
+  The open canvas starts from the thread's row as it was when opened and keeps itself current
+  from then on: the list's own look every 8 s does not restart it (its transcript was cleared and
+  read again with each look before).
+  The thread's messages are this computer's own copy of it (`.brulion/chats/<id>.json`, which the
+  notebook's sync brings: a host has no page of a device, `GET chats/page?device=` is 404); without
+  a copy yet the canvas shows the live state alone.
+* **Not there**: `active: false` when the phone's app goes to the background and `lastActive` (the
+  host tells asleep from `lastSeen`); a switch per device for what others may do (`allow` is every
+  paired device, the host's scopes the limit); publishing from the browser build; Android keeping
+  the publisher alive in the background while a turn runs.
+* **Tests**: `src-tauri` (`remote_threads.rs`, a fake host over TCP: the publication and its
+  details, the inbox's long poll and each request's answer, a host that unpaired the phone or let
+  its pairing run out, an older host; the devices a host lists and a published thread followed and
+  steered through it), `brulion-cli-serve` (`tests/acp_devices.rs`: a request that timed out never
+  reaches the device later), Vitest (`AgentsView.publishedDevices.test.tsx`: the list, the look
+  every 8 s, a thread followed and steered, asleep, the phone's own status) and the desktop app end
+  to end (`tests/desktop/remote-threads.test.mjs`: the real app publishes to a fake host, answers
+  its inbox and lists a phone that host relays).
+
 ## The view
 
 `web/src/views/CodeView.tsx` (route `code`: the project's workspace, its Changes panel
@@ -853,7 +937,8 @@ thread's files opening the viewer at their line (`CodeView.openFileInViewer(path
 * The user's devices: whether a device's agent is signed out there; a new thread of one of a
   phone's projects (a phone has none) or the assistant chosen on a device whose default partner is
   another (chats/start names no partner for it); tried on a real phone in a real tailnet and with
-  the browser build ("The user's devices and their threads" above).
+  the browser build ("The user's devices and their threads" above); what "Threads a phone
+  publishes" lists under "Not there".
 * Multi-repository projects and custom worktree layouts: T3 Code 0.1.10 (its t3.json schema:
   `$schema`, `iconPath`, `defaultThreadEnvMode`, `worktreeSubmodules`, `scripts`; nothing in its
   settings either) has no such fields to follow — left until it has.

@@ -13,6 +13,13 @@
 //!    queue / steer / stop / resume messages, answer pending approvals or questions, change agent
 //!    options, and start new threads (Notes or Code project, local or new git worktree) on a remote
 //!    computer — mirroring T3 Code's cross-device workflow.
+//! 3. **A device that cannot serve** (a phone; `start_device_publisher`): publishes its own
+//!    conversations to every host it is paired with (`POST devices/publish`), takes what other
+//!    devices ask of it from its inbox there (`GET devices/inbox?wait=`, a long poll), runs it with
+//!    the `host_chat_*` handlers as if its own user had asked, and says so (`POST devices/done`).
+//!    A client lists such devices through their host (`GET devices`, `chats…?device=<id>`): a
+//!    device id `<host>~<device>` names one, `self~<device>` one that publishes through this app's
+//!    own `acp serve`.
 
 #![forbid(unsafe_code)]
 #![cfg_attr(
@@ -26,8 +33,9 @@
 
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
-use std::sync::Mutex;
-use std::time::Duration;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Condvar, Mutex};
+use std::time::{Duration, Instant};
 
 use brulion_acp::appchats::{
     MAX_LIVE_TEXT_CHARS, MAX_LIVE_THOUGHTS_CHARS, MAX_REMOTE_CHATS, MAX_REMOTE_PAGE_BYTES,
@@ -35,13 +43,20 @@ use brulion_acp::appchats::{
     RemoteChatQuestion, RemoteChatStep, RemoteChatTool, RemoteChats, is_remote_chat_path, keep_end,
 };
 use brulion_acp::isotime::iso_ms;
+use brulion_acp::{
+    DEVICES_FEATURE, DeviceKind, DevicePublication, INBOX_WAIT_SECONDS, MAX_INBOX_REQUESTS,
+    MAX_INBOX_RESULT_BYTES, MAX_WATCHED, RemoteDevices, Scope, Scopes, connection_name,
+    connection_of, device_kind_name, watched_from,
+};
 use brulion_app_shell::{
     AgentMessageRole, AgentMode, AgentThread, AgentThreadState, AgentsListResult, ShellEvent,
 };
 use brulion_chat::{Role as ChatRole, format_message, parse as parse_chat_markdown};
 use brulion_ipc::protocol::control_error;
 use brulion_qt::percent_encoded;
-use brulion_qtjson::{JsonFormat, Value as QtValue, parse as parse_qt_json, to_json as qt_to_json};
+use brulion_qtjson::{
+    JsonFormat, Object as QtObject, Value as QtValue, parse as parse_qt_json, to_json as qt_to_json,
+};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use tauri::{AppHandle, Emitter, Manager, Runtime};
@@ -2657,6 +2672,27 @@ pub struct RemoteHostStateDto {
     pub projects: Vec<RemoteProjectDto>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
+    /// A device that publishes through a host (a phone, the browser), not a host itself: the id
+    /// of that host among the paired ones — "self" for this app's own `acp serve` — and its name.
+    /// Its `device_id` is `<host>~<device>`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub via_device_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub via_name: Option<String>,
+    /// What a published device is: "phone", "browser" or "computer".
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kind: Option<String>,
+    /// A published device's connection as its host knows it: "online", "asleep" or "offline".
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub connection: Option<String>,
+    /// When the host last heard of a published device (ISO 8601, UTC).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_seen: Option<String>,
+    /// What this device may do on a published device's threads (its host's and its own rules).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub can_steer: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub can_start: Option<bool>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -2768,6 +2804,150 @@ fn find_paired_device<R: Runtime>(
         .into_iter()
         .find(|d| d.id == trimmed)
         .ok_or_else(|| format!("Paired device '{trimmed}' not found"))
+}
+
+/// Separates the id of a paired host from the id of a device that publishes through it, in the
+/// one id the interface knows such a device by (`dev_1_ab12~dev_phone`).
+const RELAYED_ID_SEPARATOR: char = '~';
+/// The id of this app's own `acp serve` among the hosts it asks.
+const OWN_HOST_ID: &str = "self";
+
+/// Whom a remote request goes to: a host's own app, or a device that publishes through it (the
+/// host relays what is asked of that one: `device=<id>`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct RemoteTarget {
+    host: PersistedAcpDevice,
+    relay: Option<String>,
+}
+
+impl RemoteTarget {
+    /// The id the interface knows the target by.
+    fn device_id(&self) -> String {
+        match &self.relay {
+            Some(device) => relayed_device_id(&self.host.id, device),
+            None => self.host.id.clone(),
+        }
+    }
+
+    /// `GET chats…` of the target: the published device named in the query.
+    fn chats_endpoint(&self, mut endpoint: String) -> String {
+        if let Some(device) = &self.relay {
+            endpoint.push(if endpoint.contains('?') { '&' } else { '?' });
+            endpoint.push_str("device=");
+            endpoint.push_str(&percent_encoded(device));
+        }
+        endpoint
+    }
+
+    /// `POST chats/…` of the target: the published device named in the body.
+    fn name_in(&self, body: &mut serde_json::Map<String, Value>) {
+        if let Some(device) = &self.relay {
+            body.insert("device".to_owned(), Value::String(device.clone()));
+        }
+    }
+
+    fn named(&self, mut body: Value) -> Value {
+        if let Some(map) = body.as_object_mut() {
+            self.name_in(map);
+        }
+        body
+    }
+}
+
+fn relayed_device_id(host_id: &str, device_id: &str) -> String {
+    format!("{host_id}{RELAYED_ID_SEPARATOR}{device_id}")
+}
+
+/// A device's id as a host gives it: letters, digits, "_" and "-", 64 at most.
+fn is_published_device_id(id: &str) -> bool {
+    !id.is_empty()
+        && id.len() <= 64
+        && id
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+}
+
+/// `<host>` or `<host>~<device>`: the paired host's id and the device that publishes through it.
+fn split_remote_device_id(raw: &str) -> Result<(&str, Option<&str>), String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Err("deviceId is required".to_owned());
+    }
+    match trimmed.split_once(RELAYED_ID_SEPARATOR) {
+        None => Ok((trimmed, None)),
+        Some((host, device)) => {
+            if host.is_empty() || !is_published_device_id(device) {
+                return Err(format!("Invalid device id '{trimmed}'"));
+            }
+            Ok((host, Some(device)))
+        }
+    }
+}
+
+/// This app's own `acp serve` as one of the hosts it asks (its loopback address, the app's token
+/// there).
+fn own_host_device(url: String, token: String) -> PersistedAcpDevice {
+    PersistedAcpDevice {
+        id: OWN_HOST_ID.to_owned(),
+        name: String::new(),
+        host: "127.0.0.1".to_owned(),
+        url,
+        token,
+        tailnet_trusted: false,
+        trust_reason: String::new(),
+        device_kind: device_kind_name(DeviceKind::Computer).to_owned(),
+        agents: Vec::new(),
+        paired_at: String::new(),
+    }
+}
+
+fn find_remote_target<R: Runtime>(
+    app: &AppHandle<R>,
+    device_id: &str,
+) -> Result<RemoteTarget, String> {
+    let (host_id, relay) = split_remote_device_id(device_id)?;
+    let host = if host_id == OWN_HOST_ID {
+        let (url, token) = app
+            .state::<AcpAgentsRuntime>()
+            .own_share_host()
+            .ok_or_else(|| "This computer does not share its agents now".to_owned())?;
+        own_host_device(url, token)
+    } else {
+        find_paired_device(app, host_id)?
+    };
+    Ok(RemoteTarget {
+        host,
+        relay: relay.map(str::to_owned),
+    })
+}
+
+/// The messages of this device's own copy of a conversation (`.brulion/chats/<id>.json`, which
+/// the notebook's sync brings from the device that runs it).
+fn local_thread_messages<R: Runtime>(
+    app: &AppHandle<R>,
+    path: &str,
+) -> Option<Vec<RemoteThreadMessageDto>> {
+    let Some(ChatTarget::SavedThread(id)) = parse_chat_target(path) else {
+        return None;
+    };
+    let thread = load_saved_threads(app)
+        .into_iter()
+        .find(|t| t.id == id || saved_thread_path(&t.id).eq_ignore_ascii_case(path))?;
+    Some(
+        thread
+            .messages
+            .iter()
+            .map(|m| RemoteThreadMessageDto {
+                id: m.id.clone(),
+                role: match m.role {
+                    AgentMessageRole::User => "user".to_owned(),
+                    AgentMessageRole::Assistant => "assistant".to_owned(),
+                },
+                text: m.text.clone(),
+                timestamp: m.timestamp.clone(),
+            })
+            .collect(),
+    )
 }
 
 fn endpoint_url(base: &str, endpoint: &str) -> String {
@@ -2916,6 +3096,13 @@ async fn fetch_single_host_overview(
         agents: Vec::new(),
         projects: Vec::new(),
         error: None,
+        via_device_id: None,
+        via_name: None,
+        kind: None,
+        connection: None,
+        last_seen: None,
+        can_steer: None,
+        can_start: None,
     };
 
     let client = match build_no_redirect_http_client(4, DEFAULT_OVERVIEW_TIMEOUT_SECS) {
@@ -3071,6 +3258,174 @@ async fn fetch_single_host_overview(
     }
 
     state
+}
+
+/// The conversation the interface shows in full: of a host's own app, or of a device that
+/// publishes through a host.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct RemoteWatch {
+    host_id: String,
+    relay: Option<String>,
+    path: String,
+}
+
+impl RemoteWatch {
+    fn new(device_id: Option<&str>, path: Option<&str>) -> Option<Self> {
+        let path = path.map(str::trim).filter(|p| is_remote_chat_path(p))?;
+        let (host_id, relay) = split_remote_device_id(device_id?).ok()?;
+        Some(Self {
+            host_id: host_id.to_owned(),
+            relay: relay.map(str::to_owned),
+            path: path.to_owned(),
+        })
+    }
+
+    /// The watched conversation of `host_id`'s own app.
+    fn on_host(&self, host_id: &str) -> Option<String> {
+        (self.host_id == host_id && self.relay.is_none()).then(|| self.path.clone())
+    }
+
+    /// The watched conversation of a device that publishes through `host_id`: `(device, path)`.
+    fn published_on(&self, host_id: &str) -> Option<(String, String)> {
+        if self.host_id != host_id {
+            return None;
+        }
+        self.relay
+            .as_ref()
+            .map(|device| (device.clone(), self.path.clone()))
+    }
+}
+
+/// A paired host and, after it, the devices that publish through it (a host that lists them:
+/// GET info's feature `devices`).
+async fn fetch_host_with_published(
+    dev: PersistedAcpDevice,
+    watch: Option<RemoteWatch>,
+) -> Vec<RemoteHostStateDto> {
+    let host_watch = watch.as_ref().and_then(|w| w.on_host(&dev.id));
+    let state = fetch_single_host_overview(dev.clone(), host_watch).await;
+    let lists_devices = state.online && state.features.iter().any(|f| f == DEVICES_FEATURE);
+    let mut out = vec![state];
+    if lists_devices {
+        let followed = watch.as_ref().and_then(|w| w.published_on(&dev.id));
+        out.extend(fetch_published_devices(&dev, followed).await);
+    }
+    out
+}
+
+/// The devices that publish through `host` (`GET devices`), each with its conversations as the
+/// host keeps them (`GET chats?device=<id>`): not the host itself, not this device (the host's
+/// `you`), not one this device may not see. `followed`: the device and conversation shown in
+/// full here, whose details that device then publishes.
+async fn fetch_published_devices(
+    host: &PersistedAcpDevice,
+    followed: Option<(String, String)>,
+) -> Vec<RemoteHostStateDto> {
+    let Ok(client) = build_no_redirect_http_client(4, DEFAULT_OVERVIEW_TIMEOUT_SECS) else {
+        return Vec::new();
+    };
+    let devices_url = endpoint_url(&host.url, "devices");
+    let Ok((200, body)) = http_get_bounded(
+        &client,
+        &devices_url,
+        &host.token,
+        DEFAULT_OVERVIEW_TIMEOUT_SECS,
+    )
+    .await
+    else {
+        return Vec::new();
+    };
+    let Ok(QtValue::Object(listed)) = parse_qt_json(&body) else {
+        return Vec::new();
+    };
+    let listed = RemoteDevices::from_json(&listed);
+    let now = current_utc_ms();
+
+    let mut out = Vec::new();
+    for device in listed.devices {
+        if device.id == "host" || device.id == listed.you || !device.scopes.contains(Scope::See) {
+            continue;
+        }
+        let target = RemoteTarget {
+            host: host.clone(),
+            relay: Some(device.id.clone()),
+        };
+        let mut state = RemoteHostStateDto {
+            device_id: target.device_id(),
+            name: if device.name.is_empty() {
+                device.id.clone()
+            } else {
+                device.name.clone()
+            },
+            host: host.host.clone(),
+            url: String::new(),
+            online: false,
+            app_available: true,
+            features: device.features.clone(),
+            revision: 0,
+            chats: Vec::new(),
+            detail: None,
+            agents: Vec::new(),
+            projects: Vec::new(),
+            error: None,
+            via_device_id: Some(host.id.clone()),
+            via_name: Some(host.name.clone()),
+            kind: Some(device_kind_name(device.kind).to_owned()),
+            connection: Some(
+                connection_name(connection_of(device.last_seen, device.active, now)).to_owned(),
+            ),
+            last_seen: device.last_seen.map(iso_ms),
+            can_steer: Some(device.scopes.contains(Scope::Steer)),
+            can_start: Some(device.scopes.contains(Scope::Start)),
+        };
+
+        let mut chats_ep = "chats?since=-1&wait=0".to_owned();
+        if let Some((_, path)) = followed.as_ref().filter(|(id, _)| *id == device.id) {
+            chats_ep.push_str("&path=");
+            chats_ep.push_str(&percent_encoded(path));
+        }
+        let chats_url = endpoint_url(&host.url, &target.chats_endpoint(chats_ep));
+        match http_get_bounded(
+            &client,
+            &chats_url,
+            &host.token,
+            DEFAULT_OVERVIEW_TIMEOUT_SECS,
+        )
+        .await
+        {
+            Ok((200, body)) => match parse_remote_chats_bytes(&body) {
+                Ok(rc) => {
+                    state.online = true;
+                    state.revision = rc.revision;
+                    state.chats = rc
+                        .chats
+                        .into_iter()
+                        .map(RemoteThreadSummaryDto::from)
+                        .collect();
+                    state.detail = rc.detail.map(RemoteThreadDetailDto::from);
+                    state.agents = rc
+                        .agents
+                        .into_iter()
+                        .map(|a| RemoteChatPartnerDto {
+                            id: a.id,
+                            name: a.name,
+                            running: a.running,
+                        })
+                        .collect();
+                }
+                Err(err) => state.error = Some(err),
+            },
+            // Unpaired on the host, or not allowed any more, between the two answers.
+            Ok((403 | 404, _)) => continue,
+            Ok((status, body)) => {
+                let (_code, msg) = extract_api_error_message(status, &body);
+                state.error = Some(msg);
+            }
+            Err(err) => state.error = Some(err),
+        }
+        out.push(state);
+    }
+    out
 }
 
 /// Live ACP session metadata linked to a local Agents view thread (`acp_thread_session`).
@@ -3362,22 +3717,33 @@ pub async fn acp_remote_overview<R: Runtime>(
     watch_device_id: Option<String>,
     watch_path: Option<String>,
 ) -> Result<RemoteOverviewDto, String> {
-    let devices = app.state::<AcpAgentsRuntime>().paired_devices_raw();
-    let mut handles = Vec::with_capacity(devices.len());
+    let (devices, own_host) = {
+        let acp = app.state::<AcpAgentsRuntime>();
+        (
+            acp.paired_devices_raw(),
+            acp.own_share_host()
+                .map(|(url, token)| own_host_device(url, token)),
+        )
+    };
+    let watch = RemoteWatch::new(watch_device_id.as_deref(), watch_path.as_deref());
+    let mut handles = Vec::with_capacity(devices.len() + 1);
     for dev in devices {
-        let wp = if watch_device_id.as_deref() == Some(dev.id.as_str()) {
-            watch_path.clone()
-        } else {
-            None
-        };
-        handles.push(tauri::async_runtime::spawn(fetch_single_host_overview(
-            dev, wp,
+        handles.push(tauri::async_runtime::spawn(fetch_host_with_published(
+            dev,
+            watch.clone(),
         )));
+    }
+    // What publishes through this app's own `acp serve` (a phone paired with this computer).
+    if let Some(own) = own_host {
+        handles.push(tauri::async_runtime::spawn(async move {
+            let followed = watch.as_ref().and_then(|w| w.published_on(&own.id));
+            fetch_published_devices(&own, followed).await
+        }));
     }
     let mut out = Vec::with_capacity(handles.len());
     for handle in handles {
-        if let Ok(item) = handle.await {
-            out.push(item);
+        if let Ok(items) = handle.await {
+            out.extend(items);
         }
     }
     Ok(RemoteOverviewDto { devices: out })
@@ -3394,20 +3760,48 @@ pub async fn acp_remote_thread_read<R: Runtime>(
     wait_secs: Option<u32>,
     include_page: Option<bool>,
 ) -> Result<RemoteThreadSnapshotDto, String> {
-    let dev = find_paired_device(&app, &device_id)?;
+    let target = find_remote_target(&app, &device_id)?;
     let trimmed_path = path.trim();
     if !is_remote_chat_path(trimmed_path) {
         return Err("Invalid remote thread path".to_owned());
     }
+    // A published device's page comes with the notebook's sync: this device's own copy of it.
+    let local_page = if target.relay.is_some() && include_page.unwrap_or(true) {
+        local_thread_messages(&app, trimmed_path)
+    } else {
+        None
+    };
+    read_remote_thread(
+        &target,
+        trimmed_path,
+        since,
+        wait_secs,
+        include_page,
+        local_page,
+    )
+    .await
+}
+
+/// What `acp_remote_thread_read` answers, for a host's own thread or for one of a device that
+/// publishes through it (`local_page`: this device's synced copy of such a thread's messages).
+async fn read_remote_thread(
+    target: &RemoteTarget,
+    trimmed_path: &str,
+    since: Option<i64>,
+    wait_secs: Option<u32>,
+    include_page: Option<bool>,
+    local_page: Option<Vec<RemoteThreadMessageDto>>,
+) -> Result<RemoteThreadSnapshotDto, String> {
+    let dev = &target.host;
     let wait = wait_secs.unwrap_or(0).min(MAX_LONG_POLL_SECS);
     let since_val = since.unwrap_or(-1);
     let total_timeout = u64::from(wait) + 10;
     let client = build_no_redirect_http_client(5, total_timeout)?;
 
-    let chats_ep = format!(
+    let chats_ep = target.chats_endpoint(format!(
         "chats?since={since_val}&wait={wait}&path={}",
         percent_encoded(trimmed_path)
-    );
+    ));
     let chats_url = endpoint_url(&dev.url, &chats_ep);
     let (status, body) = http_get_bounded(&client, &chats_url, &dev.token, total_timeout).await?;
     if status != 200 {
@@ -3424,7 +3818,12 @@ pub async fn acp_remote_thread_read<R: Runtime>(
 
     let mut messages = Vec::new();
     let mut page_loaded = false;
-    if include_page.unwrap_or(true) {
+    if target.relay.is_some() {
+        if let Some(local) = local_page {
+            messages = local;
+            page_loaded = true;
+        }
+    } else if include_page.unwrap_or(true) {
         let page_ep = format!("chats/page?path={}", percent_encoded(trimmed_path));
         let page_url = endpoint_url(&dev.url, &page_ep);
         if let Ok((200, page_body)) =
@@ -3438,7 +3837,7 @@ pub async fn acp_remote_thread_read<R: Runtime>(
     }
 
     Ok(RemoteThreadSnapshotDto {
-        device_id: dev.id,
+        device_id: target.device_id(),
         path: trimmed_path.to_owned(),
         revision: rc.revision,
         chat,
@@ -3458,7 +3857,8 @@ pub async fn acp_remote_thread_send<R: Runtime>(
     text: String,
     mode: Option<String>,
 ) -> Result<RemoteActionResultDto, String> {
-    let dev = find_paired_device(&app, &device_id)?;
+    let target = find_remote_target(&app, &device_id)?;
+    let dev = &target.host;
     let trimmed_path = path.trim();
     if !is_remote_chat_path(trimmed_path) {
         return Err("Invalid remote thread path".to_owned());
@@ -3477,6 +3877,7 @@ pub async fn acp_remote_thread_send<R: Runtime>(
     {
         body.insert("mode".to_owned(), Value::String(m.to_owned()));
     }
+    target.name_in(&mut body);
     let url = endpoint_url(&dev.url, "chats/send");
     let (status, resp_body) = http_post_json_bounded(
         &client,
@@ -3512,7 +3913,8 @@ pub async fn acp_remote_thread_start<R: Runtime>(
     branch: Option<String>,
     create_worktree: Option<bool>,
 ) -> Result<RemoteStartResultDto, String> {
-    let dev = find_paired_device(&app, &device_id)?;
+    let target = find_remote_target(&app, &device_id)?;
+    let dev = &target.host;
     if text.trim().is_empty() {
         return Err("First message text cannot be empty".to_owned());
     }
@@ -3577,6 +3979,7 @@ pub async fn acp_remote_thread_start<R: Runtime>(
     if let Some(ref br) = eff_branch {
         body.insert("branch".to_owned(), Value::String(br.clone()));
     }
+    target.name_in(&mut body);
 
     let url = endpoint_url(&dev.url, "chats/start");
     let (status, resp_body) =
@@ -3611,7 +4014,8 @@ pub async fn acp_remote_thread_stop<R: Runtime>(
     device_id: String,
     path: String,
 ) -> Result<RemoteActionResultDto, String> {
-    let dev = find_paired_device(&app, &device_id)?;
+    let target = find_remote_target(&app, &device_id)?;
+    let dev = &target.host;
     let trimmed_path = path.trim();
     if !is_remote_chat_path(trimmed_path) {
         return Err("Invalid remote thread path".to_owned());
@@ -3622,7 +4026,7 @@ pub async fn acp_remote_thread_stop<R: Runtime>(
         &client,
         &url,
         &dev.token,
-        &json!({ "path": trimmed_path }),
+        &target.named(json!({ "path": trimmed_path })),
         DEFAULT_ACTION_TIMEOUT_SECS,
     )
     .await?;
@@ -3649,7 +4053,8 @@ pub async fn acp_remote_thread_answer<R: Runtime>(
     path: String,
     option: String,
 ) -> Result<RemoteActionResultDto, String> {
-    let dev = find_paired_device(&app, &device_id)?;
+    let target = find_remote_target(&app, &device_id)?;
+    let dev = &target.host;
     let trimmed_path = path.trim();
     if !is_remote_chat_path(trimmed_path) {
         return Err("Invalid remote thread path".to_owned());
@@ -3664,7 +4069,7 @@ pub async fn acp_remote_thread_answer<R: Runtime>(
         &client,
         &url,
         &dev.token,
-        &json!({ "path": trimmed_path, "option": trimmed_opt }),
+        &target.named(json!({ "path": trimmed_path, "option": trimmed_opt })),
         DEFAULT_ACTION_TIMEOUT_SECS,
     )
     .await?;
@@ -3690,7 +4095,8 @@ pub async fn acp_remote_thread_option<R: Runtime>(
     option: String,
     value: String,
 ) -> Result<RemoteActionResultDto, String> {
-    let dev = find_paired_device(&app, &device_id)?;
+    let target = find_remote_target(&app, &device_id)?;
+    let dev = &target.host;
     let trimmed_path = path.trim();
     if !is_remote_chat_path(trimmed_path) {
         return Err("Invalid remote thread path".to_owned());
@@ -3701,7 +4107,7 @@ pub async fn acp_remote_thread_option<R: Runtime>(
         &client,
         &url,
         &dev.token,
-        &json!({ "path": trimmed_path, "option": option.trim(), "value": value }),
+        &target.named(json!({ "path": trimmed_path, "option": option.trim(), "value": value })),
         DEFAULT_ACTION_TIMEOUT_SECS,
     )
     .await?;
@@ -3724,7 +4130,8 @@ pub async fn acp_remote_thread_resume<R: Runtime>(
     device_id: String,
     path: String,
 ) -> Result<RemoteActionResultDto, String> {
-    let dev = find_paired_device(&app, &device_id)?;
+    let target = find_remote_target(&app, &device_id)?;
+    let dev = &target.host;
     let trimmed_path = path.trim();
     if !is_remote_chat_path(trimmed_path) {
         return Err("Invalid remote thread path".to_owned());
@@ -3735,7 +4142,7 @@ pub async fn acp_remote_thread_resume<R: Runtime>(
         &client,
         &url,
         &dev.token,
-        &json!({ "path": trimmed_path }),
+        &target.named(json!({ "path": trimmed_path })),
         DEFAULT_ACTION_TIMEOUT_SECS,
     )
     .await?;
@@ -3874,6 +4281,785 @@ pub async fn acp_remote_project_changes<R: Runtime>(
         changes,
         truncated,
         error: None,
+    })
+}
+
+// ---------------------------------------------------------------------------
+// Publishing this device's conversations to its hosts (a phone: `POST devices/publish`,
+// `GET devices/inbox?wait=`, `POST devices/done`)
+// ---------------------------------------------------------------------------
+
+/// Set to `1`, a computer publishes its conversations to the hosts it is paired with as a phone
+/// always does (the desktop app's end-to-end tests; a computer that does not serve itself).
+const DEVICE_PUBLISH_VARIABLE: &str = "BRULION_DEVICE_PUBLISH";
+
+/// When the publisher does what (docs/CODE.md "The user's devices and their threads", 3. and 4.).
+#[derive(Debug, Clone, Copy)]
+struct PublisherTimings {
+    /// Two publications are at least this far apart ("at most twice a second").
+    min_interval: Duration,
+    /// Published again after this long with nothing changed (the host's `lastSeen`).
+    republish: Duration,
+    /// A host that was not reached, or failed, is tried again after this.
+    retry: Duration,
+    /// A host without the endpoints (an older one: 404) is tried again after this.
+    retry_old: Duration,
+    /// The inbox's long poll (`wait=`).
+    inbox_wait_secs: u32,
+    /// How often the conversations' revision is looked at.
+    tick: Duration,
+    /// How often the paired hosts are read again (the app's state file, their tokens).
+    hosts_refresh: Duration,
+}
+
+impl Default for PublisherTimings {
+    fn default() -> Self {
+        Self {
+            min_interval: Duration::from_millis(500),
+            republish: Duration::from_secs(60),
+            retry: Duration::from_secs(15),
+            retry_old: Duration::from_secs(10 * 60),
+            inbox_wait_secs: INBOX_WAIT_SECONDS.max(0) as u32,
+            tick: Duration::from_millis(500),
+            hosts_refresh: Duration::from_secs(10),
+        }
+    }
+}
+
+/// What the publisher needs of the app: the hosts it is paired with, its conversations as
+/// `chatLive` gives them, and the handlers of what another device asks (`chatSend` …).
+trait PublisherApp: Send + Sync + 'static {
+    fn hosts(&self) -> Vec<PersistedAcpDevice>;
+    fn revision(&self) -> u64;
+    fn live(&self, watch_path: Option<&str>) -> Value;
+    fn call(&self, method: &str, params: &Value) -> Result<Value, (String, String)>;
+}
+
+struct TauriPublisherApp<R: Runtime> {
+    app: AppHandle<R>,
+}
+
+impl<R: Runtime> PublisherApp for TauriPublisherApp<R> {
+    fn hosts(&self) -> Vec<PersistedAcpDevice> {
+        self.app
+            .try_state::<AcpAgentsRuntime>()
+            .map(|acp| acp.paired_devices_raw())
+            .unwrap_or_default()
+    }
+
+    fn revision(&self) -> u64 {
+        chat_live_revision()
+    }
+
+    fn live(&self, watch_path: Option<&str>) -> Value {
+        host_chat_live(&self.app, watch_path)
+    }
+
+    fn call(&self, method: &str, params: &Value) -> Result<Value, (String, String)> {
+        match method {
+            "chatSend" => host_chat_send(&self.app, params),
+            "chatStart" => host_chat_start(&self.app, params),
+            "chatStop" => host_chat_stop(&self.app, params),
+            "chatAnswer" => host_chat_answer(&self.app, params),
+            "chatOption" => host_chat_option(&self.app, params),
+            "chatResume" => host_chat_resume(&self.app, params),
+            _ => Err((
+                control_error::NOT_FOUND.to_owned(),
+                "No such request here".to_owned(),
+            )),
+        }
+    }
+}
+
+fn serde_to_qt_object(value: &Value) -> Option<QtObject> {
+    let bytes = serde_json::to_vec(value).ok()?;
+    match parse_qt_json(&bytes) {
+        Ok(QtValue::Object(o)) => Some(o),
+        _ => None,
+    }
+}
+
+/// What this device publishes: its conversations (`chatLive`'s list), the full state of those
+/// another device follows now (`watch`, as the host said last), and who may do what on them —
+/// every device paired with that host, within what the host itself lets each do.
+fn build_device_publication(
+    app: &dyn PublisherApp,
+    kind: DeviceKind,
+    watch: &[String],
+) -> DevicePublication {
+    let mut publication = DevicePublication {
+        kind,
+        ..DevicePublication::default()
+    };
+    publication.allow.insert("*".to_owned(), Scopes::ALL);
+    if let Some(chats) =
+        serde_to_qt_object(&app.live(None)).and_then(|o| RemoteChats::from_json(&o))
+    {
+        publication.chats = chats;
+        publication.chats.detail = None;
+    }
+    for path in watch.iter().take(MAX_WATCHED) {
+        let detail = serde_to_qt_object(&app.live(Some(path)))
+            .and_then(|o| RemoteChats::from_json(&o))
+            .and_then(|chats| chats.detail)
+            .filter(|detail| detail.path.eq_ignore_ascii_case(path));
+        if let Some(detail) = detail
+            && !publication
+                .details
+                .iter()
+                .any(|d| d.path.eq_ignore_ascii_case(&detail.path))
+        {
+            publication.details.push(detail);
+        }
+    }
+    publication
+}
+
+/// What a host said to a request of the publisher.
+#[derive(Debug, Clone, PartialEq)]
+enum HostAnswer {
+    /// 200: its JSON object.
+    Ok(QtObject),
+    /// 404: a host that does not list devices (an older one).
+    Old,
+    /// 401: this device is not paired there (any more), or its pairing ran out.
+    Unpaired(String),
+    /// Not reached, or anything else.
+    Failed(String),
+}
+
+fn host_answer(result: Result<(u16, Vec<u8>), String>) -> HostAnswer {
+    match result {
+        Ok((200, body)) => match parse_qt_json(&body) {
+            Ok(QtValue::Object(o)) => HostAnswer::Ok(o),
+            _ => HostAnswer::Failed("Invalid JSON from remote host".to_owned()),
+        },
+        Ok((401, body)) => HostAnswer::Unpaired(extract_api_error_message(401, &body).1),
+        Ok((404, _)) => HostAnswer::Old,
+        Ok((status, body)) => HostAnswer::Failed(extract_api_error_message(status, &body).1),
+        Err(err) => HostAnswer::Failed(err),
+    }
+}
+
+/// `POST devices/publish`.
+async fn publish_to_host(
+    client: &tauri_plugin_http::reqwest::Client,
+    host: &PersistedAcpDevice,
+    publication: &DevicePublication,
+) -> HostAnswer {
+    let body = qt_to_serde(&QtValue::Object(publication.to_json()));
+    let url = endpoint_url(&host.url, "devices/publish");
+    host_answer(
+        http_post_json_bounded(
+            client,
+            &url,
+            &host.token,
+            &body,
+            DEFAULT_ACTION_TIMEOUT_SECS,
+        )
+        .await,
+    )
+}
+
+/// `GET devices/inbox?wait=`: a long poll, answered at once when another device asks something
+/// of this one or opens one of its conversations.
+async fn poll_host_inbox(
+    client: &tauri_plugin_http::reqwest::Client,
+    host: &PersistedAcpDevice,
+    wait_secs: u32,
+) -> HostAnswer {
+    let url = endpoint_url(&host.url, &format!("devices/inbox?wait={wait_secs}"));
+    host_answer(http_get_bounded(client, &url, &host.token, u64::from(wait_secs) + 10).await)
+}
+
+/// One thing another device asks of this one, as the host's inbox hands it over.
+#[derive(Debug, Clone, PartialEq)]
+struct InboxItem {
+    id: String,
+    endpoint: String,
+    body: Value,
+}
+
+/// The requests of an inbox answer: each with an id (so that every one of them is answered,
+/// also one this version does not know), [`MAX_INBOX_REQUESTS`] at most.
+fn inbox_items(answer: &QtObject) -> Vec<InboxItem> {
+    let mut out = Vec::new();
+    for item in answer.value("requests").items() {
+        if out.len() >= MAX_INBOX_REQUESTS {
+            break;
+        }
+        let item = item.to_object();
+        let id = item.value("id").to_qstring();
+        if !is_published_device_id(&id) {
+            continue;
+        }
+        out.push(InboxItem {
+            id,
+            endpoint: item.value("endpoint").to_qstring(),
+            body: qt_to_serde(item.value("body")),
+        });
+    }
+    out
+}
+
+/// The app's handler of a `chats/…` request another device sends through the host.
+fn inbox_method(endpoint: &str) -> Option<&'static str> {
+    match endpoint {
+        "chats/send" => Some("chatSend"),
+        "chats/start" => Some("chatStart"),
+        "chats/stop" => Some("chatStop"),
+        "chats/answer" => Some("chatAnswer"),
+        "chats/option" => Some("chatOption"),
+        "chats/resume" => Some("chatResume"),
+        _ => None,
+    }
+}
+
+/// What this device says to a request (`POST devices/done`).
+#[derive(Debug, Clone, PartialEq)]
+struct InboxAnswer {
+    ok: bool,
+    code: String,
+    message: String,
+    result: Value,
+}
+
+impl InboxAnswer {
+    fn refused(code: &str, message: &str) -> Self {
+        Self {
+            ok: false,
+            code: code.to_owned(),
+            message: message.to_owned(),
+            result: Value::Null,
+        }
+    }
+}
+
+/// Runs what another device asked as if this device's own user had (the same handlers the
+/// desktop app's `acp serve` reaches over its socket), and words the answer as a host words its
+/// own app's: the conversation's `path` and the request's flag — never the whole thread.
+fn answer_inbox_request(app: &dyn PublisherApp, item: &InboxItem) -> InboxAnswer {
+    let Some(method) = inbox_method(&item.endpoint) else {
+        return InboxAnswer::refused("not_found", "No such request here");
+    };
+    let mut params = item.body.clone();
+    let Some(map) = params.as_object_mut() else {
+        return InboxAnswer::refused("bad_request", "A JSON object is needed");
+    };
+    // Who asked is the host's to know (it checked what that device may do); the handlers take
+    // neither that nor the device's own id.
+    map.remove("from");
+    map.remove("device");
+    match app.call(method, &params) {
+        Ok(answered) => {
+            let mut result = serde_json::Map::new();
+            for key in ["path", "stopped", "answered", "resumed"] {
+                if let Some(value) = answered.get(key)
+                    && (value.is_string() || value.is_boolean())
+                {
+                    result.insert(key.to_owned(), value.clone());
+                }
+            }
+            InboxAnswer {
+                ok: true,
+                code: String::new(),
+                message: String::new(),
+                result: Value::Object(result),
+            }
+        }
+        Err((code, message)) => InboxAnswer::refused(&code, &message),
+    }
+}
+
+/// `POST devices/done {id, ok, code?, message?, result?}`.
+async fn report_inbox_done(
+    client: &tauri_plugin_http::reqwest::Client,
+    host: &PersistedAcpDevice,
+    id: &str,
+    answer: &InboxAnswer,
+) -> HostAnswer {
+    let mut body = serde_json::Map::new();
+    body.insert("id".to_owned(), Value::String(id.to_owned()));
+    body.insert("ok".to_owned(), Value::Bool(answer.ok));
+    if !answer.ok {
+        body.insert("code".to_owned(), Value::String(answer.code.clone()));
+        body.insert("message".to_owned(), Value::String(answer.message.clone()));
+    } else if answer.result.as_object().is_some_and(|o| !o.is_empty())
+        && serde_json::to_vec(&answer.result).is_ok_and(|b| b.len() <= MAX_INBOX_RESULT_BYTES)
+    {
+        body.insert("result".to_owned(), answer.result.clone());
+    }
+    let url = endpoint_url(&host.url, "devices/done");
+    host_answer(
+        http_post_json_bounded(
+            client,
+            &url,
+            &host.token,
+            &Value::Object(body),
+            DEFAULT_ACTION_TIMEOUT_SECS,
+        )
+        .await,
+    )
+}
+
+/// How publishing to one host goes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum PublishState {
+    Connecting,
+    Publishing,
+    /// The host has no such endpoints (an older one).
+    OldHost,
+    /// The host refused this device: unpaired there, or its pairing ran out. Nothing more is
+    /// sent to it until the device is paired again.
+    Unpaired,
+    /// Not reached; tried again.
+    Offline,
+}
+
+impl PublishState {
+    fn name(&self) -> &'static str {
+        match self {
+            PublishState::Connecting => "connecting",
+            PublishState::Publishing => "publishing",
+            PublishState::OldHost => "oldHost",
+            PublishState::Unpaired => "unpaired",
+            PublishState::Offline => "offline",
+        }
+    }
+}
+
+#[derive(Debug)]
+struct PublishStatus {
+    state: PublishState,
+    last_published_ms: Option<i64>,
+    error: Option<String>,
+}
+
+#[derive(Debug, Default)]
+struct LinkSignal {
+    /// Something changed that the host does not know yet.
+    dirty: bool,
+    stop: bool,
+}
+
+/// This device's connection to one host it publishes to.
+struct PublishLink {
+    host: PersistedAcpDevice,
+    signal: Mutex<LinkSignal>,
+    wake: Condvar,
+    /// The conversations another device follows now, as the host said last.
+    watch: Mutex<Vec<String>>,
+    status: Mutex<PublishStatus>,
+    inbox_running: AtomicBool,
+}
+
+impl PublishLink {
+    fn new(host: PersistedAcpDevice) -> Self {
+        Self {
+            host,
+            signal: Mutex::new(LinkSignal::default()),
+            wake: Condvar::new(),
+            watch: Mutex::new(Vec::new()),
+            status: Mutex::new(PublishStatus {
+                state: PublishState::Connecting,
+                last_published_ms: None,
+                error: None,
+            }),
+            inbox_running: AtomicBool::new(false),
+        }
+    }
+
+    fn stop(&self) {
+        self.signal.lock().unwrap_or_else(|e| e.into_inner()).stop = true;
+        self.wake.notify_all();
+    }
+
+    fn stopped(&self) -> bool {
+        self.signal.lock().unwrap_or_else(|e| e.into_inner()).stop
+    }
+
+    fn mark_dirty(&self) {
+        self.signal.lock().unwrap_or_else(|e| e.into_inner()).dirty = true;
+        self.wake.notify_all();
+    }
+
+    fn take_dirty(&self) {
+        self.signal.lock().unwrap_or_else(|e| e.into_inner()).dirty = false;
+    }
+
+    /// Waits until something changed, at most `timeout`; `false` once the link is stopped.
+    fn wait_changed(&self, timeout: Duration) -> bool {
+        self.wait(timeout, true)
+    }
+
+    /// Waits `timeout` whatever changes meanwhile; `false` once the link is stopped.
+    fn pause(&self, timeout: Duration) -> bool {
+        self.wait(timeout, false)
+    }
+
+    fn wait(&self, timeout: Duration, until_dirty: bool) -> bool {
+        let deadline = Instant::now() + timeout;
+        let mut signal = self.signal.lock().unwrap_or_else(|e| e.into_inner());
+        loop {
+            if signal.stop {
+                return false;
+            }
+            if until_dirty && signal.dirty {
+                return true;
+            }
+            let now = Instant::now();
+            if now >= deadline {
+                return true;
+            }
+            signal = self
+                .wake
+                .wait_timeout(signal, deadline - now)
+                .unwrap_or_else(|e| e.into_inner())
+                .0;
+        }
+    }
+
+    fn watch(&self) -> Vec<String> {
+        self.watch.lock().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+
+    /// `true` when the host's `watch` is another than before (the details to publish change).
+    fn set_watch(&self, watch: Vec<String>) -> bool {
+        let mut current = self.watch.lock().unwrap_or_else(|e| e.into_inner());
+        if *current == watch {
+            return false;
+        }
+        *current = watch;
+        true
+    }
+
+    fn set_state(&self, state: PublishState, error: Option<String>) {
+        let mut status = self.status.lock().unwrap_or_else(|e| e.into_inner());
+        if state == PublishState::Publishing {
+            status.last_published_ms = Some(current_utc_ms());
+        }
+        status.state = state;
+        status.error = error;
+    }
+
+    #[cfg(test)]
+    fn state(&self) -> PublishState {
+        self.status
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .state
+            .clone()
+    }
+
+    fn dto(&self) -> DevicePublishLinkDto {
+        let status = self.status.lock().unwrap_or_else(|e| e.into_inner());
+        DevicePublishLinkDto {
+            device_id: self.host.id.clone(),
+            name: self.host.name.clone(),
+            state: status.state.name().to_owned(),
+            watched: self.watch().len() as u32,
+            last_published: status.last_published_ms.map(iso_ms),
+            error: status.error.clone(),
+        }
+    }
+}
+
+/// Keeps one host's copy of this device's conversations current: publishes them, again whenever
+/// they or what others follow change (at most every [`PublisherTimings::min_interval`]) and every
+/// [`PublisherTimings::republish`]; starts the inbox's loop once the host took a publication.
+fn run_publish_loop(
+    app: Arc<dyn PublisherApp>,
+    link: Arc<PublishLink>,
+    kind: DeviceKind,
+    timings: PublisherTimings,
+) {
+    let Ok(client) = build_no_redirect_http_client(5, DEFAULT_ACTION_TIMEOUT_SECS) else {
+        link.set_state(PublishState::Offline, None);
+        return;
+    };
+    let mut published_at: Option<Instant> = None;
+    while !link.stopped() {
+        if let Some(at) = published_at {
+            let since = at.elapsed();
+            if since < timings.min_interval && !link.pause(timings.min_interval - since) {
+                break;
+            }
+        }
+        link.take_dirty();
+        let publication = build_device_publication(app.as_ref(), kind, &link.watch());
+        let answer =
+            tauri::async_runtime::block_on(publish_to_host(&client, &link.host, &publication));
+        published_at = Some(Instant::now());
+        if link.stopped() {
+            break;
+        }
+        let go_on = match answer {
+            HostAnswer::Ok(said) => {
+                link.set_state(PublishState::Publishing, None);
+                if link.set_watch(watched_from(&said)) {
+                    // Someone opened (or left) a conversation: its details go out at once.
+                    link.mark_dirty();
+                }
+                if !link.inbox_running.swap(true, Ordering::SeqCst) {
+                    let (inbox_app, inbox_link) = (app.clone(), link.clone());
+                    let spawned = std::thread::Builder::new()
+                        .name("brulion-device-inbox".to_owned())
+                        .spawn(move || run_inbox_loop(inbox_app, inbox_link, timings));
+                    if spawned.is_err() {
+                        link.inbox_running.store(false, Ordering::SeqCst);
+                    }
+                }
+                link.wait_changed(timings.republish)
+            }
+            HostAnswer::Old => {
+                link.set_state(PublishState::OldHost, None);
+                link.pause(timings.retry_old)
+            }
+            HostAnswer::Unpaired(why) => {
+                link.set_state(PublishState::Unpaired, Some(why));
+                link.stop();
+                false
+            }
+            HostAnswer::Failed(why) => {
+                link.set_state(PublishState::Offline, Some(why));
+                link.pause(timings.retry)
+            }
+        };
+        if !go_on {
+            break;
+        }
+    }
+}
+
+/// Takes what other devices ask of this one from the host's inbox, one long poll after another,
+/// runs each request and tells the host what came of it.
+fn run_inbox_loop(app: Arc<dyn PublisherApp>, link: Arc<PublishLink>, timings: PublisherTimings) {
+    let wait_secs = timings.inbox_wait_secs;
+    let Ok(client) = build_no_redirect_http_client(5, u64::from(wait_secs) + 15) else {
+        link.inbox_running.store(false, Ordering::SeqCst);
+        return;
+    };
+    while !link.stopped() {
+        let asked_at = Instant::now();
+        let answer =
+            tauri::async_runtime::block_on(poll_host_inbox(&client, &link.host, wait_secs));
+        if link.stopped() {
+            break;
+        }
+        let go_on = match answer {
+            HostAnswer::Ok(said) => {
+                if link.set_watch(watched_from(&said)) {
+                    link.mark_dirty();
+                }
+                let items = inbox_items(&said);
+                let idle = items.is_empty();
+                for item in items {
+                    let done = answer_inbox_request(app.as_ref(), &item);
+                    let _ = tauri::async_runtime::block_on(report_inbox_done(
+                        &client, &link.host, &item.id, &done,
+                    ));
+                    // What it did shows in this device's conversations: published at once.
+                    link.mark_dirty();
+                }
+                // A host that answers an empty poll at once is not asked in a tight loop.
+                if idle && asked_at.elapsed() < Duration::from_millis(250) {
+                    link.pause(Duration::from_millis(250))
+                } else {
+                    true
+                }
+            }
+            HostAnswer::Unpaired(why) => {
+                link.set_state(PublishState::Unpaired, Some(why));
+                link.stop();
+                false
+            }
+            HostAnswer::Old => link.pause(timings.retry_old),
+            HostAnswer::Failed(_) => link.pause(timings.retry.min(Duration::from_secs(5))),
+        };
+        if !go_on {
+            break;
+        }
+    }
+    link.inbox_running.store(false, Ordering::SeqCst);
+}
+
+/// What the publisher's threads share with the app.
+#[derive(Default)]
+struct PublisherShared {
+    enabled: AtomicBool,
+    stop: AtomicBool,
+    kind: Mutex<Option<DeviceKind>>,
+    links: Mutex<Vec<Arc<PublishLink>>>,
+}
+
+impl PublisherShared {
+    fn links(&self) -> Vec<Arc<PublishLink>> {
+        self.links.lock().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+}
+
+fn same_pairing(a: &PersistedAcpDevice, b: &PersistedAcpDevice) -> bool {
+    a.id == b.id && a.url == b.url && a.token == b.token
+}
+
+/// One link per paired host: a host unpaired here (or paired anew: another token) loses its
+/// link, a new one gets a link and its first publication.
+fn reconcile_publish_links(
+    app: &Arc<dyn PublisherApp>,
+    shared: &PublisherShared,
+    kind: DeviceKind,
+    timings: PublisherTimings,
+) {
+    let hosts: Vec<PersistedAcpDevice> = app
+        .hosts()
+        .into_iter()
+        .filter(|h| !h.url.trim().is_empty() && !h.token.trim().is_empty())
+        .collect();
+    let mut links = shared.links.lock().unwrap_or_else(|e| e.into_inner());
+    links.retain(|link| {
+        let kept = hosts.iter().any(|h| same_pairing(h, &link.host));
+        if !kept {
+            link.stop();
+        }
+        kept
+    });
+    for host in hosts {
+        if links.iter().any(|link| same_pairing(&host, &link.host)) {
+            continue;
+        }
+        let link = Arc::new(PublishLink::new(host));
+        let (loop_app, loop_link) = (app.clone(), link.clone());
+        let spawned = std::thread::Builder::new()
+            .name("brulion-device-publish".to_owned())
+            .spawn(move || run_publish_loop(loop_app, loop_link, kind, timings));
+        if spawned.is_ok() {
+            links.push(link);
+        }
+    }
+}
+
+/// The publisher's own loop: follows the paired hosts and tells every link when this device's
+/// conversations changed.
+fn run_device_publisher(
+    app: Arc<dyn PublisherApp>,
+    shared: Arc<PublisherShared>,
+    kind: DeviceKind,
+    timings: PublisherTimings,
+) {
+    let mut revision = app.revision();
+    let mut hosts_read: Option<Instant> = None;
+    while !shared.stop.load(Ordering::SeqCst) {
+        if hosts_read.is_none_or(|at| at.elapsed() >= timings.hosts_refresh) {
+            hosts_read = Some(Instant::now());
+            reconcile_publish_links(&app, &shared, kind, timings);
+        }
+        let links = shared.links();
+        let now = app.revision();
+        if now != revision {
+            revision = now;
+            for link in &links {
+                link.mark_dirty();
+            }
+        }
+        // With no host to publish to there is nothing to follow closely.
+        std::thread::sleep(if links.is_empty() {
+            timings.hosts_refresh.min(Duration::from_secs(2))
+        } else {
+            timings.tick
+        });
+    }
+    for link in shared.links() {
+        link.stop();
+    }
+}
+
+/// The app's device publisher (`start_device_publisher`), for `acp_device_publish_status`.
+#[derive(Default)]
+pub struct DevicePublisherRuntime {
+    shared: Arc<PublisherShared>,
+}
+
+/// Whether this app publishes its conversations to the hosts it is paired with: a phone always
+/// (it cannot serve), a computer only when asked to ([`DEVICE_PUBLISH_VARIABLE`]).
+fn device_publish_kind() -> Option<DeviceKind> {
+    if cfg!(any(target_os = "android", target_os = "ios")) {
+        return Some(DeviceKind::Phone);
+    }
+    std::env::var(DEVICE_PUBLISH_VARIABLE)
+        .is_ok_and(|v| v.trim() == "1")
+        .then_some(DeviceKind::Computer)
+}
+
+/// Starts publishing this device's conversations to every host it is paired with, for as long as
+/// the app runs (a phone; see [`device_publish_kind`]). Called once the app's runtimes are
+/// managed.
+pub(crate) fn start_device_publisher<R: Runtime>(app: &AppHandle<R>) {
+    let shared = Arc::new(PublisherShared::default());
+    app.manage(DevicePublisherRuntime {
+        shared: shared.clone(),
+    });
+    let Some(kind) = device_publish_kind() else {
+        return;
+    };
+    shared.enabled.store(true, Ordering::SeqCst);
+    *shared.kind.lock().unwrap_or_else(|e| e.into_inner()) = Some(kind);
+    let publisher_app: Arc<dyn PublisherApp> = Arc::new(TauriPublisherApp { app: app.clone() });
+    let spawned = std::thread::Builder::new()
+        .name("brulion-device-publisher".to_owned())
+        .spawn(move || {
+            run_device_publisher(publisher_app, shared, kind, PublisherTimings::default());
+        });
+    if let Err(e) = spawned {
+        log::warn!("cannot start the device publisher: {e}");
+    }
+}
+
+/// How publishing this device's conversations to one paired host goes.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DevicePublishLinkDto {
+    /// The paired host's id (`acp_devices_manage`'s).
+    pub device_id: String,
+    pub name: String,
+    /// "connecting" | "publishing" | "oldHost" | "unpaired" | "offline".
+    pub state: String,
+    /// How many of this device's conversations another device follows there now.
+    pub watched: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_published: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DevicePublishStatusDto {
+    /// Whether this device publishes its conversations (a phone; a computer serves instead).
+    pub enabled: bool,
+    /// What it publishes as: "phone" or "computer" ("" when it does not publish).
+    pub kind: String,
+    pub links: Vec<DevicePublishLinkDto>,
+}
+
+/// Whether this device publishes its own conversations to the hosts it is paired with, and how
+/// that goes per host (`POST /acp/v1/devices/publish`, `GET /acp/v1/devices/inbox`).
+#[tauri::command]
+pub async fn acp_device_publish_status<R: Runtime>(
+    app: AppHandle<R>,
+) -> Result<DevicePublishStatusDto, String> {
+    let Some(runtime) = app.try_state::<DevicePublisherRuntime>() else {
+        return Ok(DevicePublishStatusDto {
+            enabled: false,
+            kind: String::new(),
+            links: Vec::new(),
+        });
+    };
+    let shared = &runtime.shared;
+    let kind = *shared.kind.lock().unwrap_or_else(|e| e.into_inner());
+    Ok(DevicePublishStatusDto {
+        enabled: shared.enabled.load(Ordering::SeqCst),
+        kind: kind.map(device_kind_name).unwrap_or_default().to_owned(),
+        links: shared.links().iter().map(|link| link.dto()).collect(),
     })
 }
 
@@ -4290,5 +5476,806 @@ mod tests {
         assert_eq!(overview.projects[0].id, "brulion");
         assert_eq!(overview.agents.len(), 1);
         assert_eq!(overview.agents[0].id, "acp:claude");
+    }
+
+    // ---- A fake host: the device publisher (a phone's side) and the devices a host lists ----
+
+    use std::io::{Read, Write};
+    use std::net::{TcpListener, TcpStream};
+    use std::sync::atomic::AtomicU64;
+
+    const THREAD_PATH: &str = "AI/thread--zakupy.md";
+
+    #[derive(Debug, Clone)]
+    struct HostRequest {
+        method: String,
+        /// The path with its query, without the `/acp/v1/` in front.
+        target: String,
+        auth: String,
+        body: Value,
+    }
+
+    fn read_host_request(stream: &mut TcpStream) -> Option<HostRequest> {
+        let mut buf: Vec<u8> = Vec::new();
+        let mut chunk = [0u8; 8192];
+        let head_end = loop {
+            if let Some(pos) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
+                break pos;
+            }
+            let n = stream.read(&mut chunk).ok()?;
+            if n == 0 {
+                return None;
+            }
+            buf.extend_from_slice(&chunk[..n]);
+        };
+        let head = String::from_utf8_lossy(&buf[..head_end]).into_owned();
+        let mut lines = head.lines();
+        let mut first = lines.next()?.split(' ');
+        let method = first.next()?.to_owned();
+        let target = first.next()?.trim_start_matches("/acp/v1/").to_owned();
+        let mut auth = String::new();
+        let mut length = 0usize;
+        for line in lines {
+            let Some((name, value)) = line.split_once(':') else {
+                continue;
+            };
+            match name.trim().to_ascii_lowercase().as_str() {
+                "authorization" => auth = value.trim().to_owned(),
+                "content-length" => length = value.trim().parse().unwrap_or(0),
+                _ => {}
+            }
+        }
+        while buf.len() < head_end + 4 + length {
+            let n = stream.read(&mut chunk).ok()?;
+            if n == 0 {
+                break;
+            }
+            buf.extend_from_slice(&chunk[..n]);
+        }
+        let body = serde_json::from_slice(&buf[head_end + 4..]).unwrap_or(Value::Null);
+        Some(HostRequest {
+            method,
+            target,
+            auth,
+            body,
+        })
+    }
+
+    /// An `acp serve` of a test: answers each request with what `handler` says (which may take
+    /// its time, as a long poll does) and remembers what it was asked.
+    struct FakeHost {
+        url: String,
+        log: Arc<Mutex<Vec<HostRequest>>>,
+    }
+
+    impl FakeHost {
+        fn start(handler: impl Fn(&HostRequest) -> (u16, Value) + Send + Sync + 'static) -> Self {
+            let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+            let url = format!("http://127.0.0.1:{}", listener.local_addr().unwrap().port());
+            let log: Arc<Mutex<Vec<HostRequest>>> = Arc::default();
+            let handler = Arc::new(handler);
+            let server_log = log.clone();
+            std::thread::spawn(move || {
+                for stream in listener.incoming() {
+                    let Ok(mut stream) = stream else {
+                        continue;
+                    };
+                    let (log, handler) = (server_log.clone(), handler.clone());
+                    std::thread::spawn(move || {
+                        let Some(request) = read_host_request(&mut stream) else {
+                            return;
+                        };
+                        log.lock().unwrap().push(request.clone());
+                        let (status, body) = handler(&request);
+                        let body = body.to_string();
+                        let response = format!(
+                            "HTTP/1.1 {status} X\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                            body.len()
+                        );
+                        let _ = stream.write_all(response.as_bytes());
+                    });
+                }
+            });
+            Self { url, log }
+        }
+
+        fn device(&self, id: &str, name: &str) -> PersistedAcpDevice {
+            PersistedAcpDevice {
+                id: id.to_owned(),
+                name: name.to_owned(),
+                host: "127.0.0.1".to_owned(),
+                url: self.url.clone(),
+                token: "bat_phone_token".to_owned(),
+                tailnet_trusted: false,
+                trust_reason: String::new(),
+                device_kind: "computer".to_owned(),
+                agents: Vec::new(),
+                paired_at: "2026-12-15T10:00:00Z".to_owned(),
+            }
+        }
+
+        /// What was asked so far of `endpoint` (its query aside), in order.
+        fn asked(&self, method: &str, endpoint: &str) -> Vec<HostRequest> {
+            self.log
+                .lock()
+                .unwrap()
+                .iter()
+                .filter(|r| {
+                    r.method == method && r.target.split('?').next().unwrap_or_default() == endpoint
+                })
+                .cloned()
+                .collect()
+        }
+    }
+
+    fn api_error_body(code: &str, message: &str) -> Value {
+        json!({ "error": { "code": code, "message": message } })
+    }
+
+    fn wait_for<T>(what: &str, mut check: impl FnMut() -> Option<T>) -> T {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            if let Some(value) = check() {
+                return value;
+            }
+            assert!(Instant::now() < deadline, "not within 10 s: {what}");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    /// A phone's app: one running conversation, and what it was asked to do.
+    #[derive(Default)]
+    struct FakePhoneApp {
+        hosts: Mutex<Vec<PersistedAcpDevice>>,
+        revision: AtomicU64,
+        calls: Mutex<Vec<(String, Value)>>,
+    }
+
+    impl PublisherApp for FakePhoneApp {
+        fn hosts(&self) -> Vec<PersistedAcpDevice> {
+            self.hosts.lock().unwrap().clone()
+        }
+
+        fn revision(&self) -> u64 {
+            self.revision.load(Ordering::SeqCst)
+        }
+
+        fn live(&self, watch_path: Option<&str>) -> Value {
+            let mut live = json!({
+                "revision": self.revision(),
+                "chats": [{
+                    "path": THREAD_PATH,
+                    "name": "Zakupy na święta — żółć",
+                    "partner": "",
+                    "partnerName": "Assistant",
+                    "state": "running",
+                    "status": "Pisze listę",
+                    "messages": 3,
+                }],
+                "agents": [{ "id": "", "name": "Assistant", "running": 1 }],
+            });
+            if watch_path == Some(THREAD_PATH) {
+                live["detail"] = json!({
+                    "path": THREAD_PATH,
+                    "state": "running",
+                    "partial": "Mąka, jajka, masło…",
+                    "messages": 3,
+                });
+            }
+            live
+        }
+
+        fn call(&self, method: &str, params: &Value) -> Result<Value, (String, String)> {
+            self.calls
+                .lock()
+                .unwrap()
+                .push((method.to_owned(), params.clone()));
+            match method {
+                "chatSend" if params["text"] == "zajęty" => Err((
+                    "busy".to_owned(),
+                    "A turn is already running in this conversation".to_owned(),
+                )),
+                // (the real handler answers with the whole thread as well)
+                "chatSend" => Ok(json!({
+                    "path": params["path"],
+                    "thread": { "id": "zakupy", "messages": ["x".repeat(64 * 1024)] },
+                })),
+                "chatStop" => Ok(json!({ "path": params["path"], "stopped": true })),
+                _ => Err(("not_found".to_owned(), "No such request here".to_owned())),
+            }
+        }
+    }
+
+    fn test_timings() -> PublisherTimings {
+        PublisherTimings {
+            min_interval: Duration::from_millis(20),
+            republish: Duration::from_secs(60),
+            retry: Duration::from_millis(50),
+            retry_old: Duration::from_secs(60),
+            inbox_wait_secs: 1,
+            tick: Duration::from_millis(10),
+            hosts_refresh: Duration::from_millis(50),
+        }
+    }
+
+    /// The publisher of `app`, running until the value returned is dropped.
+    struct RunningPublisher {
+        shared: Arc<PublisherShared>,
+    }
+
+    impl RunningPublisher {
+        fn start(app: &Arc<FakePhoneApp>, timings: PublisherTimings) -> Self {
+            let shared = Arc::new(PublisherShared::default());
+            let (publisher_app, publisher_shared): (Arc<dyn PublisherApp>, _) =
+                (app.clone(), shared.clone());
+            std::thread::spawn(move || {
+                run_device_publisher(publisher_app, publisher_shared, DeviceKind::Phone, timings);
+            });
+            Self { shared }
+        }
+
+        fn state_of(&self, host_id: &str) -> Option<PublishState> {
+            self.shared
+                .links()
+                .iter()
+                .find(|l| l.host.id == host_id)
+                .map(|l| l.state())
+        }
+    }
+
+    impl Drop for RunningPublisher {
+        fn drop(&mut self) {
+            self.shared.stop.store(true, Ordering::SeqCst);
+        }
+    }
+
+    #[test]
+    fn a_phone_publishes_its_threads_and_the_details_of_those_followed() {
+        // The host says another device follows the conversation from its second answer on.
+        let host = FakeHost::start(|request| match request.target.as_str() {
+            "devices/publish" => (200, json!({ "watch": [THREAD_PATH] })),
+            t if t.starts_with("devices/inbox") => {
+                std::thread::sleep(Duration::from_millis(300));
+                (200, json!({ "requests": [], "watch": [THREAD_PATH] }))
+            }
+            _ => (404, api_error_body("not_found", "Not found")),
+        });
+        let app = Arc::new(FakePhoneApp::default());
+        app.revision.store(7, Ordering::SeqCst);
+        *app.hosts.lock().unwrap() = vec![host.device("dev_nixos", "nixos")];
+        let publisher = RunningPublisher::start(&app, test_timings());
+
+        let first = wait_for("the first publication", || {
+            host.asked("POST", "devices/publish").into_iter().next()
+        });
+        assert_eq!(first.auth, "Bearer bat_phone_token");
+        assert_eq!(first.body["revision"], 7);
+        assert_eq!(first.body["kind"], "phone");
+        assert_eq!(first.body["active"], true);
+        assert_eq!(first.body["chats"][0]["path"], THREAD_PATH);
+        assert_eq!(first.body["chats"][0]["name"], "Zakupy na święta — żółć");
+        assert_eq!(first.body["chats"][0]["state"], "running");
+        assert_eq!(first.body["agents"][0]["name"], "Assistant");
+        assert_eq!(
+            first.body["allow"]["*"],
+            json!(["see", "steer", "start"]),
+            "every device paired with the host, within what the host lets it do"
+        );
+        assert!(
+            first.body.get("details").is_none(),
+            "nobody follows a conversation yet: {}",
+            first.body
+        );
+        assert!(
+            first.body.get("detail").is_none(),
+            "a publication carries `details`, not chatLive's `detail`"
+        );
+
+        // The host's answer named the conversation someone follows: its details go out at once.
+        let second = wait_for("the publication with details", || {
+            host.asked("POST", "devices/publish").into_iter().nth(1)
+        });
+        assert_eq!(second.body["details"][0]["path"], THREAD_PATH);
+        assert_eq!(second.body["details"][0]["partial"], "Mąka, jajka, masło…");
+        assert_eq!(
+            publisher.state_of("dev_nixos"),
+            Some(PublishState::Publishing)
+        );
+
+        // Nothing changed: nothing more is published (the next one is a minute away) …
+        std::thread::sleep(Duration::from_millis(200));
+        assert_eq!(host.asked("POST", "devices/publish").len(), 2);
+        // … until the conversations change.
+        app.revision.store(8, Ordering::SeqCst);
+        let third = wait_for("the publication after a change", || {
+            host.asked("POST", "devices/publish").into_iter().nth(2)
+        });
+        assert_eq!(third.body["revision"], 8);
+
+        // The inbox is a long poll with the device's token.
+        let poll = wait_for("an inbox poll", || {
+            host.asked("GET", "devices/inbox").into_iter().next()
+        });
+        assert_eq!(poll.target, "devices/inbox?wait=1");
+        assert_eq!(poll.auth, "Bearer bat_phone_token");
+    }
+
+    #[test]
+    fn a_phone_runs_what_its_inbox_brings_and_reports_each_request() {
+        let polls = Arc::new(AtomicU64::new(0));
+        let host_polls = polls.clone();
+        let host = FakeHost::start(move |request| match request.target.as_str() {
+            "devices/publish" => (200, json!({ "watch": [] })),
+            "devices/done" => (200, json!({})),
+            t if t.starts_with("devices/inbox") => {
+                // A long poll: the first one is answered when a computer asks something.
+                std::thread::sleep(Duration::from_millis(250));
+                if host_polls.fetch_add(1, Ordering::SeqCst) > 0 {
+                    return (200, json!({ "requests": [], "watch": [] }));
+                }
+                (
+                    200,
+                    json!({
+                        "watch": [],
+                        "requests": [
+                            {
+                                "id": "req_1",
+                                "endpoint": "chats/send",
+                                "body": { "path": THREAD_PATH, "text": "Dopisz mąkę i jajka", "mode": "queue", "from": "dev_computer" },
+                            },
+                            {
+                                "id": "req_2",
+                                "endpoint": "chats/send",
+                                "body": { "path": THREAD_PATH, "text": "zajęty", "from": "dev_computer" },
+                            },
+                            {
+                                "id": "req_3",
+                                "endpoint": "chats/stop",
+                                "body": { "path": THREAD_PATH, "from": "dev_computer" },
+                            },
+                            { "id": "req_4", "endpoint": "chats/erase", "body": {} },
+                        ],
+                    }),
+                )
+            }
+            _ => (404, api_error_body("not_found", "Not found")),
+        });
+        let app = Arc::new(FakePhoneApp::default());
+        *app.hosts.lock().unwrap() = vec![host.device("dev_nixos", "nixos")];
+        let _publisher = RunningPublisher::start(&app, test_timings());
+
+        let done = wait_for("every request answered", || {
+            let done = host.asked("POST", "devices/done");
+            (done.len() == 4).then_some(done)
+        });
+        // Each request ran as the phone's own user's would: the handler of its endpoint, with
+        // the body the computer sent — without who sent it.
+        let calls = app.calls.lock().unwrap().clone();
+        assert_eq!(
+            calls,
+            vec![
+                (
+                    "chatSend".to_owned(),
+                    json!({ "path": THREAD_PATH, "text": "Dopisz mąkę i jajka", "mode": "queue" })
+                ),
+                (
+                    "chatSend".to_owned(),
+                    json!({ "path": THREAD_PATH, "text": "zajęty" })
+                ),
+                ("chatStop".to_owned(), json!({ "path": THREAD_PATH })),
+            ]
+        );
+        // The host hears what came of each: done with the conversation's path (not the whole
+        // thread the handler answered with), refused in the handler's words, or no such request.
+        assert_eq!(
+            done[0].body,
+            json!({ "id": "req_1", "ok": true, "result": { "path": THREAD_PATH } })
+        );
+        assert_eq!(done[0].auth, "Bearer bat_phone_token");
+        assert_eq!(
+            done[1].body,
+            json!({
+                "id": "req_2",
+                "ok": false,
+                "code": "busy",
+                "message": "A turn is already running in this conversation",
+            })
+        );
+        assert_eq!(
+            done[2].body,
+            json!({ "id": "req_3", "ok": true, "result": { "path": THREAD_PATH, "stopped": true } })
+        );
+        assert_eq!(
+            done[3].body,
+            json!({ "id": "req_4", "ok": false, "code": "not_found", "message": "No such request here" })
+        );
+
+        // What the phone did shows in its conversations: published again, and the inbox asked
+        // again after the answer.
+        wait_for("a publication after the requests", || {
+            (host.asked("POST", "devices/publish").len() >= 2).then_some(())
+        });
+        wait_for("the next inbox poll", || {
+            (host.asked("GET", "devices/inbox").len() >= 2).then_some(())
+        });
+    }
+
+    #[test]
+    fn a_host_that_unpaired_the_device_or_let_its_pairing_run_out_is_asked_no_more() {
+        // Unpaired (or the token ran out) before the first publication.
+        let refusing = FakeHost::start(|_| {
+            (
+                401,
+                api_error_body("unauthorized", "This device is not paired (any more)"),
+            )
+        });
+        // Unpaired while the phone waits at its inbox.
+        let unpairing = FakeHost::start(|request| match request.target.as_str() {
+            "devices/publish" => (200, json!({ "watch": [] })),
+            _ => (
+                401,
+                api_error_body("unpaired", "This device is not paired any more"),
+            ),
+        });
+        let app = Arc::new(FakePhoneApp::default());
+        *app.hosts.lock().unwrap() = vec![
+            refusing.device("dev_refusing", "stary"),
+            unpairing.device("dev_unpairing", "nixos"),
+        ];
+        let publisher = RunningPublisher::start(&app, test_timings());
+
+        wait_for("both hosts refused the phone", || {
+            (publisher.state_of("dev_refusing") == Some(PublishState::Unpaired)
+                && publisher.state_of("dev_unpairing") == Some(PublishState::Unpaired))
+            .then_some(())
+        });
+        assert_eq!(refusing.asked("POST", "devices/publish").len(), 1);
+        assert_eq!(
+            refusing.asked("GET", "devices/inbox").len(),
+            0,
+            "no inbox without a publication the host took"
+        );
+        let status = publisher
+            .shared
+            .links()
+            .iter()
+            .find(|l| l.host.id == "dev_unpairing")
+            .map(|l| l.dto())
+            .unwrap();
+        assert_eq!(status.state, "unpaired");
+        assert_eq!(
+            status.error.as_deref(),
+            Some("This device is not paired any more")
+        );
+
+        // The conversations change, time passes: neither host hears of the phone again.
+        let (published, polled) = (
+            unpairing.asked("POST", "devices/publish").len(),
+            unpairing.asked("GET", "devices/inbox").len(),
+        );
+        app.revision.store(5, Ordering::SeqCst);
+        std::thread::sleep(Duration::from_millis(400));
+        assert_eq!(refusing.asked("POST", "devices/publish").len(), 1);
+        assert_eq!(unpairing.asked("POST", "devices/publish").len(), published);
+        assert_eq!(unpairing.asked("GET", "devices/inbox").len(), polled);
+        assert_eq!(app.calls.lock().unwrap().len(), 0);
+
+        // Paired again (another token): published anew.
+        let mut again = refusing.device("dev_refusing", "stary");
+        again.token = "bat_new_token".to_owned();
+        *app.hosts.lock().unwrap() = vec![again];
+        wait_for("the publication with the new pairing", || {
+            refusing
+                .asked("POST", "devices/publish")
+                .iter()
+                .any(|r| r.auth == "Bearer bat_new_token")
+                .then_some(())
+        });
+        assert_eq!(publisher.shared.links().len(), 1);
+    }
+
+    #[test]
+    fn an_older_host_and_one_not_reached_are_tried_again_without_an_inbox() {
+        let old = FakeHost::start(|_| (404, api_error_body("not_found", "Not found")));
+        let failing = FakeHost::start(|_| (500, api_error_body("failed", "Disk full")));
+        let app = Arc::new(FakePhoneApp::default());
+        *app.hosts.lock().unwrap() = vec![
+            old.device("dev_old", "stary"),
+            failing.device("dev_failing", "pełny"),
+        ];
+        let publisher = RunningPublisher::start(&app, test_timings());
+
+        wait_for("the failing host is tried again", || {
+            (failing.asked("POST", "devices/publish").len() >= 3).then_some(())
+        });
+        assert_eq!(
+            publisher.state_of("dev_failing"),
+            Some(PublishState::Offline)
+        );
+        assert_eq!(publisher.state_of("dev_old"), Some(PublishState::OldHost));
+        // An older host is asked again much later (10 minutes), not with every change.
+        app.revision.store(9, Ordering::SeqCst);
+        std::thread::sleep(Duration::from_millis(150));
+        assert_eq!(old.asked("POST", "devices/publish").len(), 1);
+        assert_eq!(old.asked("GET", "devices/inbox").len(), 0);
+        assert_eq!(failing.asked("GET", "devices/inbox").len(), 0);
+    }
+
+    #[test]
+    fn a_host_lists_the_devices_that_publish_through_it_with_their_threads() {
+        let now = iso_ms(current_utc_ms());
+        let devices = json!({
+            "you": "dev_me",
+            "devices": [
+                { "id": "host", "name": "nixos", "kind": "computer", "scopes": ["see", "steer", "start"] },
+                { "id": "dev_me", "name": "Ten laptop", "kind": "computer", "lastSeen": now, "scopes": ["see", "steer", "start"] },
+                { "id": "dev_phone", "name": "Pixel Żanety", "kind": "phone", "active": true, "lastSeen": now, "features": ["chats"], "scopes": ["see", "steer"] },
+                { "id": "dev_tablet", "name": "Tablet", "kind": "phone", "active": false, "lastSeen": now, "scopes": ["see", "steer", "start"] },
+                { "id": "dev_hidden", "name": "Cudzy", "kind": "browser", "lastSeen": now, "scopes": [] },
+                { "id": "dev_gone", "name": "Odparowany", "kind": "phone", "lastSeen": now, "scopes": ["see"] },
+            ],
+        });
+        let host = FakeHost::start(move |request| {
+            let target = request.target.as_str();
+            if target == "info" {
+                return (
+                    200,
+                    json!({ "protocol": 1, "host": "nixos", "features": ["chats", "devices"], "agents": [] }),
+                );
+            }
+            if target == "devices" {
+                return (200, devices.clone());
+            }
+            if target == "projects" {
+                return (200, json!({ "projects": [] }));
+            }
+            if target.starts_with("chats?") && target.contains("device=dev_phone") {
+                let mut chats = json!({
+                    "revision": 12,
+                    "chats": [{
+                        "path": THREAD_PATH,
+                        "name": "Zakupy na święta — żółć",
+                        "partnerName": "Assistant",
+                        "state": "asking",
+                        "question": "Dopisać masło?",
+                        "messages": 4,
+                    }],
+                    "agents": [{ "id": "", "name": "Assistant", "running": 0 }],
+                });
+                if target.contains("path=AI%2Fthread--zakupy.md") {
+                    chats["detail"] = json!({
+                        "path": THREAD_PATH,
+                        "state": "asking",
+                        "question": { "text": "Dopisać masło?", "options": ["Tak", "Nie"] },
+                        "messages": 4,
+                    });
+                }
+                return (200, chats);
+            }
+            if target.starts_with("chats?") && target.contains("device=dev_tablet") {
+                return (200, json!({ "revision": 1, "chats": [] }));
+            }
+            if target.starts_with("chats?") && target.contains("device=dev_gone") {
+                return (
+                    404,
+                    api_error_body("no_device", "No such device publishes here"),
+                );
+            }
+            if target.starts_with("chats?") {
+                return (200, json!({ "revision": 3, "chats": [] }));
+            }
+            (404, api_error_body("not_found", "Not found"))
+        });
+        let dev = host.device("dev_nixos", "nixos");
+        let watch = RemoteWatch::new(Some("dev_nixos~dev_phone"), Some(THREAD_PATH));
+        assert_eq!(
+            watch.as_ref().and_then(|w| w.published_on("dev_nixos")),
+            Some(("dev_phone".to_owned(), THREAD_PATH.to_owned()))
+        );
+        let listed = tauri::async_runtime::block_on(fetch_host_with_published(dev, watch));
+
+        let ids: Vec<&str> = listed.iter().map(|d| d.device_id.as_str()).collect();
+        assert_eq!(
+            ids,
+            vec!["dev_nixos", "dev_nixos~dev_phone", "dev_nixos~dev_tablet"],
+            "the host, then what publishes through it: not the host again, not this device \
+             (`you`), not one it may not see, not one unpaired meanwhile"
+        );
+        assert!(listed[0].via_device_id.is_none());
+        assert!(
+            listed[0].detail.is_none(),
+            "the host's own app is not watched"
+        );
+
+        let phone = &listed[1];
+        assert_eq!(phone.name, "Pixel Żanety");
+        assert_eq!(phone.via_device_id.as_deref(), Some("dev_nixos"));
+        assert_eq!(phone.via_name.as_deref(), Some("nixos"));
+        assert_eq!(phone.kind.as_deref(), Some("phone"));
+        assert_eq!(phone.connection.as_deref(), Some("online"));
+        assert_eq!(phone.last_seen.as_deref(), Some(now.as_str()));
+        assert_eq!(phone.can_steer, Some(true));
+        assert_eq!(phone.can_start, Some(false));
+        assert!(phone.online && phone.app_available);
+        assert_eq!(phone.revision, 12);
+        assert_eq!(phone.chats.len(), 1);
+        assert_eq!(phone.chats[0].name, "Zakupy na święta — żółć");
+        assert_eq!(phone.chats[0].state, "asking");
+        assert_eq!(phone.agents[0].name, "Assistant");
+        let detail = phone.detail.as_ref().expect("the followed thread's detail");
+        assert_eq!(
+            detail.question.as_ref().map(|q| q.options.clone()),
+            Some(vec!["Tak".to_owned(), "Nie".to_owned()])
+        );
+        // The host was asked for that device's conversations, the followed one named.
+        let asked = host.asked("GET", "chats");
+        assert!(
+            asked.iter().any(|r| r.target
+                == "chats?since=-1&wait=0&path=AI%2Fthread--zakupy.md&device=dev_phone"),
+            "{asked:?}"
+        );
+
+        let tablet = &listed[2];
+        assert_eq!(
+            tablet.connection.as_deref(),
+            Some("asleep"),
+            "it went to the background"
+        );
+        assert_eq!(tablet.can_start, Some(true));
+        assert!(tablet.chats.is_empty());
+    }
+
+    #[test]
+    fn a_published_thread_is_followed_and_steered_through_its_host() {
+        let host = FakeHost::start(|request| {
+            let target = request.target.as_str();
+            if target.starts_with("chats?") {
+                // A long poll of the phone's conversation, answered when the phone publishes.
+                std::thread::sleep(Duration::from_millis(100));
+                return (
+                    200,
+                    json!({
+                        "revision": 13,
+                        "chats": [{ "path": THREAD_PATH, "name": "Zakupy", "state": "running", "messages": 5 }],
+                        "detail": { "path": THREAD_PATH, "state": "running", "partial": "Dopisuję masło…", "messages": 5 },
+                    }),
+                );
+            }
+            if target.starts_with("chats/page") {
+                return (
+                    404,
+                    api_error_body(
+                        "not_found",
+                        "A device's page comes with the notebook's sync",
+                    ),
+                );
+            }
+            if target == "chats/stop" {
+                return (
+                    504,
+                    api_error_body(
+                        "device_asleep",
+                        "The device did not answer: it may be asleep",
+                    ),
+                );
+            }
+            (200, json!({ "done": true, "path": THREAD_PATH }))
+        });
+        let (host_id, relay) = split_remote_device_id(" dev_nixos~dev_phone ").unwrap();
+        assert_eq!((host_id, relay), ("dev_nixos", Some("dev_phone")));
+        let target = RemoteTarget {
+            host: host.device(host_id, "nixos"),
+            relay: relay.map(str::to_owned),
+        };
+        assert_eq!(target.device_id(), "dev_nixos~dev_phone");
+
+        // Following: the host's long poll for that device; the page is this device's own copy
+        // (the notebook's sync), never asked of the host.
+        let local = vec![RemoteThreadMessageDto {
+            id: "m1".to_owned(),
+            role: "user".to_owned(),
+            text: "Zrób listę zakupów na święta".to_owned(),
+            timestamp: "10:15".to_owned(),
+        }];
+        let snapshot = tauri::async_runtime::block_on(read_remote_thread(
+            &target,
+            THREAD_PATH,
+            Some(12),
+            Some(5),
+            Some(true),
+            Some(local.clone()),
+        ))
+        .unwrap();
+        assert_eq!(snapshot.device_id, "dev_nixos~dev_phone");
+        assert_eq!(snapshot.revision, 13);
+        assert_eq!(
+            snapshot.detail.as_ref().map(|d| d.partial.as_str()),
+            Some("Dopisuję masło…")
+        );
+        assert_eq!(snapshot.chat.as_ref().map(|c| c.messages), Some(5));
+        assert!(snapshot.page_loaded);
+        assert_eq!(snapshot.messages, local);
+        assert_eq!(
+            host.asked("GET", "chats")[0].target,
+            "chats?since=12&wait=5&path=AI%2Fthread--zakupy.md&device=dev_phone"
+        );
+        assert!(host.asked("GET", "chats/page").is_empty());
+
+        // Without a copy here the thread is followed all the same, its page not loaded.
+        let bare = tauri::async_runtime::block_on(read_remote_thread(
+            &target,
+            THREAD_PATH,
+            None,
+            None,
+            Some(true),
+            None,
+        ))
+        .unwrap();
+        assert!(!bare.page_loaded && bare.messages.is_empty());
+        assert!(host.asked("GET", "chats/page").is_empty());
+
+        // Steering names the device: the host hands the request to its inbox.
+        let client = build_no_redirect_http_client(5, 10).unwrap();
+        let mut body = serde_json::Map::new();
+        body.insert("path".to_owned(), json!(THREAD_PATH));
+        body.insert("text".to_owned(), json!("Jeszcze masło"));
+        target.name_in(&mut body);
+        let (status, _) = tauri::async_runtime::block_on(http_post_json_bounded(
+            &client,
+            &endpoint_url(&target.host.url, "chats/send"),
+            &target.host.token,
+            &Value::Object(body),
+            10,
+        ))
+        .unwrap();
+        assert_eq!(status, 200);
+        assert_eq!(
+            host.asked("POST", "chats/send")[0].body,
+            json!({ "path": THREAD_PATH, "text": "Jeszcze masło", "device": "dev_phone" })
+        );
+        // A phone asleep: the host's words reach the user.
+        let (status, refused) = tauri::async_runtime::block_on(http_post_json_bounded(
+            &client,
+            &endpoint_url(&target.host.url, "chats/stop"),
+            &target.host.token,
+            &target.named(json!({ "path": THREAD_PATH })),
+            10,
+        ))
+        .unwrap();
+        assert_eq!(
+            host.asked("POST", "chats/stop")[0].body,
+            json!({ "path": THREAD_PATH, "device": "dev_phone" })
+        );
+        assert_eq!(
+            extract_api_error_message(status, &refused),
+            (
+                "device_asleep".to_owned(),
+                "The device did not answer: it may be asleep".to_owned()
+            )
+        );
+
+        // A host's own thread is asked as before: no device named.
+        let own = RemoteTarget {
+            host: target.host.clone(),
+            relay: None,
+        };
+        assert_eq!(own.device_id(), "dev_nixos");
+        assert_eq!(
+            own.named(json!({ "path": THREAD_PATH })),
+            json!({ "path": THREAD_PATH })
+        );
+        assert_eq!(
+            own.chats_endpoint("chats?since=-1".to_owned()),
+            "chats?since=-1"
+        );
+        // Ids that are no device's are refused before anything is sent.
+        assert!(split_remote_device_id("dev_nixos~").is_err());
+        assert!(split_remote_device_id("~dev_phone").is_err());
+        assert!(split_remote_device_id("dev_nixos~dev phone&x=1").is_err());
+        assert!(split_remote_device_id("  ").is_err());
+        assert_eq!(
+            split_remote_device_id("self~dev_phone").unwrap(),
+            ("self", Some("dev_phone"))
+        );
     }
 }

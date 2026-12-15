@@ -8286,6 +8286,22 @@ export interface RemoteHostStateDto {
   agents: RemoteChatPartnerDto[];
   projects: RemoteProjectDto[];
   error?: string;
+  /**
+   * Set for a device that publishes its threads through a host (a phone, the browser), not for a
+   * host itself: that host's id among the paired ones — `self` for this app's own `acp serve` —
+   * and its name. Such a device's `deviceId` is `<host>~<device>`.
+   */
+  viaDeviceId?: string;
+  viaName?: string;
+  /** What a published device is. */
+  kind?: 'phone' | 'browser' | 'computer' | string;
+  /** A published device's connection as its host knows it. */
+  connection?: 'online' | 'asleep' | 'offline' | string;
+  /** When the host last heard of a published device (ISO 8601, UTC). */
+  lastSeen?: string;
+  /** What this device may do on a published device's threads. */
+  canSteer?: boolean;
+  canStart?: boolean;
 }
 
 export interface RemoteOverviewDto {
@@ -8482,6 +8498,49 @@ export async function acpRemoteOverview(options?: {
     };
   } catch {
     return { devices: [] };
+  }
+}
+
+/** How publishing this device's own threads to one paired host goes. */
+export interface DevicePublishLinkDto {
+  /** The paired host's id (`acp_devices_manage`'s). */
+  deviceId: string;
+  name: string;
+  state: 'connecting' | 'publishing' | 'oldHost' | 'unpaired' | 'offline' | string;
+  /** How many of this device's threads another device follows there now. */
+  watched: number;
+  lastPublished?: string;
+  error?: string;
+}
+
+export interface DevicePublishStatusDto {
+  /** Whether this device publishes its threads (a phone; a computer serves instead). */
+  enabled: boolean;
+  kind: 'phone' | 'computer' | '' | string;
+  links: DevicePublishLinkDto[];
+}
+
+export const DEFAULT_DEVICE_PUBLISH_STATUS: DevicePublishStatusDto = {
+  enabled: false,
+  kind: '',
+  links: [],
+};
+
+/**
+ * Whether this device publishes its own threads to the hosts it is paired with
+ * (`POST /acp/v1/devices/publish`, `GET /acp/v1/devices/inbox`), and how that goes per host.
+ */
+export async function acpDevicePublishStatus(): Promise<DevicePublishStatusDto> {
+  if (!isTauriRuntime()) return DEFAULT_DEVICE_PUBLISH_STATUS;
+  try {
+    const res = await invoke<Partial<DevicePublishStatusDto>>('acp_device_publish_status');
+    return {
+      enabled: res?.enabled === true,
+      kind: typeof res?.kind === 'string' ? res.kind : '',
+      links: Array.isArray(res?.links) ? res.links : [],
+    };
+  } catch {
+    return DEFAULT_DEVICE_PUBLISH_STATUS;
   }
 }
 

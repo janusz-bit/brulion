@@ -4,7 +4,9 @@
 //! (`POST devices/publish`), other paired devices list them (`GET devices`), read/follow their
 //! conversations (`GET chats?device=…`), and send steering/start requests (`POST chats/…`) that
 //! wait in the publishing device's inbox (`GET devices/inbox?wait=`) until answered via
-//! `POST devices/done` (or `504 device_asleep` on timeout).
+//! `POST devices/done` (or `504 device_asleep` on timeout — such a request leaves the inbox with
+//! its answer: a device that wakes up later is never handed what its asker was told did not
+//! arrive).
 //!
 //! Pure R7 state machine over [`FsHandle`] and [`ClockHandle`]: no sockets and no timers.
 
@@ -491,6 +493,9 @@ impl AcpDevices {
             .map(|(id, _)| id.clone())
             .collect();
         for req in expired_relays {
+            // The asker hears that the device did not answer (and may send the message another
+            // way): the device must not run the request when it wakes up hours later.
+            self.forget_queued(&req);
             self.finish(
                 &req,
                 api_error(
@@ -601,6 +606,16 @@ impl AcpDevices {
         for waiter in waiters {
             let body = chats_for(&d.last, &waiter.path);
             self.ready.push((waiter.reply, Response::json(200, &body)));
+        }
+    }
+
+    /// Takes a request that still waits for its device out of that device's inbox.
+    fn forget_queued(&mut self, request_id: &str) {
+        let Some(device) = self.pending.get(request_id).map(|p| p.device.clone()) else {
+            return;
+        };
+        if let Some(d) = self.devices.get_mut(&device) {
+            d.queued.retain(|queued| queued.id != request_id);
         }
     }
 
