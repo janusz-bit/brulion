@@ -5,7 +5,8 @@
 #
 # Real two-instance Syncthing conflict-merge integration test (via PATH or
 # `nix build nixpkgs#syncthing`) with pure-Rust `brulion-sync` + `brulion-drawing` +
-# `brulion-cli-rs`, and `brulion-app-io`'s `ConflictResolver` over a real vault and its History.
+# `brulion-canvas` + `brulion-cli-rs`, and `brulion-app-io`'s `ConflictResolver` over a real vault
+# and its History.
 #
 # Starts two isolated Syncthing daemons over 127.0.0.1 (no discovery, no relays, no NAT, isolated
 # HOME/XDG dirs), syncs a Brulion SVG drawing, an Obsidian `.excalidraw.md` drawing, a Polish
@@ -13,10 +14,11 @@
 # peers, edits all four files on both sides — through the real vault, so each device's on-disk
 # History (in its own state folder, never synced) records the version both started from — and
 # resumes until real `*.sync-conflict-*` copies appear on both devices. Then, on both devices A
-# and B, it verifies `SyncthingClient` against the live REST API, merges the drawing and note
-# conflicts with `brulion-sync` + `brulion-drawing` + `brulion-cli-rs`, and resolves all four
-# with `ConflictResolver`: it has to pick the common version out of History by itself, merge the
-# drawings, the canvas and the note keeping both devices' edits, and move the copies to `.trash/`.
+# and B, it verifies `SyncthingClient` against the live REST API, merges the drawing, canvas and
+# note conflicts with `brulion-sync` + `brulion-drawing` + `brulion-canvas` + `brulion-cli-rs`, and
+# resolves all four with `ConflictResolver`: it has to pick the common version out of History by
+# itself, merge the drawings, the canvas and the note keeping both devices' edits, and move the
+# copies to `.trash/`.
 #
 # Usage:
 #   scripts/syncthing-conflict-test.sh
@@ -489,13 +491,10 @@ for d in a b; do
   label="$(tr 'a-b' 'A-B' <<< "$d")"
   echo "==> Merging real Syncthing conflicts on device $label:"
   (cd "$work/vault-$d" && find . -type f -not -path './.st*' | sort | sed 's/^/    /')
-  # brulion-sync's test knows the drawings and the note: it gets the folder without the canvas.
-  rm -rf "$work/sync-view"
-  cp -a "$work/vault-$d" "$work/sync-view"
-  rm -rf "$work/sync-view/Tablice"
   run_live_test brulion-sync syncthing_live syncthing_live_conflict_merge_drawings_and_notes \
-    BRULION_SYNCTHING_CONFLICT_DIR="$work/sync-view" \
+    BRULION_SYNCTHING_CONFLICT_DIR="$work/vault-$d" \
     BRULION_SYNCTHING_NOTE_BASE_FILE="$work/note-base.md" \
+    BRULION_SYNCTHING_CANVAS_BASE_FILE="$work/canvas-base.canvas" \
     BRULION_CLI_BIN="$cli_bin"
 
   echo "==> Resolving all four conflicts on device $label with ConflictResolver and its History"
