@@ -794,6 +794,23 @@ function renderCloze(
   );
 }
 
+/** Maximum inline nesting depth before remaining text is emitted verbatim. */
+export const INLINE_MAX_DEPTH = 5;
+
+/**
+ * Returns a fresh global Unicode `RegExp` matching one inline Markdown token at a time.
+ *
+ * Returning a fresh instance on every call ensures recursive and interleaved tokenizers
+ * (`parseInlineNodes` and `projectInline`) cannot clobber each other's `lastIndex`.
+ *
+ * Capturing groups:
+ * - 1–2: an allowlisted inline HTML tag name and its inner content
+ * - 3–4: the leading boundary character before a `#tag` and the `#tag` token itself
+ */
+export function createInlineTokenRegex(): RegExp {
+  return /(?:\\[\\`*_{}[\]()#+\-.!~=$<>|]|`[^`\n]+`|\{=[^}\n]+\}|\$\$[^$\n]+?\$\$|\$(?!\s)(?:[^$\n\\]|\\.)+?(?<!\s)\$|!\[\[[^\]\n]+\]\]|\[\[[^\]\n]+\]\]|!\(\([^)\n]+\)\)|\(\([^)\n]+\)\)|\{\{[^}\n]+\}\}|!\[[^\]\n]*\]\([^\s)]+\)|\[(?:\d{1,2}:)?\d{2}:\d{2}\]|\[[^\]\n]+\]\([^\s)]+\)|\[[^\]\n]+\]\[[^\]\n]+\]|\[\^[^\s\]^:]+\](?!:)|\^\[[^\]\n]+\]|<mark(?:\s+[^>\n]*)?>[\s\S]*?<\/mark>|<br\s*\/?>|<(u|sub|sup|kbd|s|del|ins|small)>([^<\n]*?)<\/\1>|https?:\/\/[^\s<>]+|\bwww\.[^\s<>]+|\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b|\*\*\*[^\n]+?\*\*\*|___[^\n]+?___|\*\*[^\n]+?\*\*|__[^\n]+?__|==[^=\n]+?==|~~[^\n]+?~~|\*[^*\s](?:[^*\n]*?[^*\s])?\*|(?<![\p{L}\p{N}])_[^_\s](?:[^_\n]*?[^_\s])?_(?![\p{L}\p{N}])|(^|[\s([,])(#\[\[[^\]\n]+\]\]|#[\p{L}\p{N}_/-]+))/gu;
+}
+
 /**
  * Pure React Obsidian Flavored Markdown inline renderer (zero dangerouslySetInnerHTML).
  * Supports:
@@ -815,10 +832,9 @@ function parseInlineNodes(
   keyPrefix: string,
 ): ReactNode[] {
   if (!text) return [];
-  if (depth > 5) return [text];
+  if (depth > INLINE_MAX_DEPTH) return [text];
 
-  const tokenRegex =
-    /(?:\\[\\`*_{}[\]()#+\-.!~=$<>|]|`[^`\n]+`|\{=[^}\n]+\}|\$\$[^$\n]+?\$\$|\$(?!\s)(?:[^$\n\\]|\\.)+?(?<!\s)\$|!\[\[[^\]\n]+\]\]|\[\[[^\]\n]+\]\]|!\(\([^)\n]+\)\)|\(\([^)\n]+\)\)|\{\{[^}\n]+\}\}|!\[[^\]\n]*\]\([^\s)]+\)|\[(?:\d{1,2}:)?\d{2}:\d{2}\]|\[[^\]\n]+\]\([^\s)]+\)|\[[^\]\n]+\]\[[^\]\n]+\]|\[\^[^\s\]^:]+\](?!:)|\^\[[^\]\n]+\]|<mark(?:\s+[^>\n]*)?>[\s\S]*?<\/mark>|<br\s*\/?>|<(u|sub|sup|kbd|s|del|ins|small)>([^<\n]*?)<\/\1>|https?:\/\/[^\s<>]+|\bwww\.[^\s<>]+|\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b|\*\*\*[^\n]+?\*\*\*|___[^\n]+?___|\*\*[^\n]+?\*\*|__[^\n]+?__|==[^=\n]+?==|~~[^\n]+?~~|\*[^*\s](?:[^*\n]*?[^*\s])?\*|(?<![\p{L}\p{N}])_[^_\s](?:[^_\n]*?[^_\s])?_(?![\p{L}\p{N}])|(^|[\s([,])(#\[\[[^\]\n]+\]\]|#[\p{L}\p{N}_/-]+))/gu;
+  const tokenRegex = createInlineTokenRegex();
 
   const nodes: ReactNode[] = [];
   let lastIndex = 0;
