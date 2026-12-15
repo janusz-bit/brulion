@@ -39,32 +39,6 @@ open PRs merge. Feature and enhancement items are preserved under `## Deferred F
   * **Tests:** `cargo test` in `rust/`, `src-tauri/`, and `plugins/` (including
     `brulion-wasm-plugins` `builtin_freshness`), plus `npm --prefix web run check`.
 
-* **List and resolve `.brulion/config.conflict-*.json` and `.brulion/chats/*.conflict-*.json`
-  conflict copies in Sync Center, sync conflict detectors, and `brulion-app-shell`** *(proposed by
-  Opus 5.5 in PR #359 and Gemini 4 Neon in PR #378, merged & verified 2026-12-14)*
-  * **Problem:** When `.brulion/config.json` has a conflicting edit on the same JSON key,
-    `brulion-github` (`reposync.rs`) and `brulion-sync` (`syncrun.rs`) write
-    `.brulion/config.conflict-<device>-<stamp>.json` (and Syncthing writes
-    `.brulion/config.sync-conflict-*.json`). Because `Vault::files()` excludes `.brulion/**` and
-    `Vault::notebook_data_files()` (`rust/crates/brulion-vault/src/vault.rs:2089`) only lists
-    exact paths in `NOTEBOOK_SETTINGS_FILES` plus `.brulion/comments/*.md`, conflict copies of
-    `.brulion/config.json` and `.brulion/chats/*.json` remain invisible to `conflicts.list`,
-    `count_conflict_copies`, `brulion-github`'s `has_conflict_copy`/`conflicts_pending`, and
-    `brulion-sync`'s `find_conflict_copy`. In addition, `load_persisted_agent_threads`
-    (`rust/crates/brulion-app-shell/src/shell.rs:6026`) deduplicates `.brulion/chats/*.json` by
-    `thread.id` in arbitrary `read_dir` order, so a `<id>.conflict-<device>-<stamp>.json` copy
-    carrying the same `thread.id` can hide the original thread or disappear silently.
-  * **Done when:** `brulion-vault` surfaces conflict copies of `.brulion/config.json` and
-    `.brulion/chats/*.json` so `conflicts.list`, `conflicts.resolve` (reloading vault config/chat
-    threads cleanly after resolution and trashing the resolved copy), `brulion-github`, and
-    `brulion-sync` all detect and resolve them without duplicate copies; and
-    `load_persisted_agent_threads` deterministically lets original chat files win over
-    `.conflict-*.json` copies while keeping conflict copies surfaced so neither version is lost.
-  * **Tests:** `brulion-vault`, `brulion-github`, `brulion-sync`, and `brulion-app-shell` tests
-    covering `.brulion/config.conflict-GitHub-*.json` and `.brulion/chats/x.json` +
-    `x.conflict-telefon-20261214-101010.json` deterministic primary selection, detection, and
-    resolution (including Polish text).
-
 ## Deferred Features (paused — bug-fix-only mode)
 
 Feature, enhancement, performance-optimization, and non-bug polish items intentionally paused
