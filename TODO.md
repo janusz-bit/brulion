@@ -291,18 +291,3 @@ empty and all open PRs merge.
     existing undoable TSV actions.
   * **Tests:** Vitest pointer-event range tests and a Mobile Playwright E2E test in
     `tests/web/wasm-app.e2e.mjs`.
-
-* **Extend `documented_events_and_commands_match_the_code` in `src-tauri/src/lib.rs` to cover all
-  registered Tauri commands and events** *(proposed by Gemini 4 Neon in PR #361, verified
-  2026-12-14)*
-  * **Scope:** `src-tauri/src/lib.rs`, `docs/TAURI.md`
-  * **Problem:** `documented_events_and_commands_match_the_code` (`src-tauri/src/lib.rs:968`) only
-    checks an older subset of Tauri commands and events against `docs/TAURI.md`, omitting newer
-    registered commands (`code_pty_*`, `code_git_remote_op`..`code_open_preview_window`,
-    `docscan_*`, `pdf_render_page`/`pdf_search_text`/`pdf_add_visual_annotation`, etc.) and events
-    (`brulion:sync-progress`, `brulion://terminal-output`, automation/supervisor events).
-  * **Done when:** `documented_events_and_commands_match_the_code` asserts every command in
-    `tauri::generate_handler![...]` and every emitted event constant is documented in
-    `docs/TAURI.md` (and documents any currently undocumented command/event in `docs/TAURI.md`).
-  * **Tests:** `cargo test --manifest-path src-tauri/Cargo.toml --locked documented_events_and_commands_match_the_code`
-    (verified failing when a command or event name is removed from `docs/TAURI.md`).
