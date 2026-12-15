@@ -6,11 +6,13 @@ import {
   acpDevicesManage,
   acpDiscoverAgents,
   acpRemoteOverview,
+  acpSessionCancel,
   acpSessionPoll,
   acpSessionRespondPermission,
   acpSessionSend,
   acpSessionStart,
   acpSessionStop,
+  acpThreadSession,
   agentLimitsStatus,
   agentUsageSummary,
   DEFAULT_ACP_DEVICES_MANAGE,
@@ -463,6 +465,17 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
   const [acpResolvingPermId, setAcpResolvingPermId] = useState<string | null>(null);
   const [acpSetupExpanded, setAcpSetupExpanded] = useState(false);
   const [acpToolOpenOverrides, setAcpToolOpenOverrides] = useState<Record<string, boolean>>({});
+  const [threadAcpSession, setThreadAcpSession] = useState<{
+    threadId: string;
+    sessionId: string;
+    agentName: string;
+    status: string;
+    streamingText: string;
+    streamingThoughts: string;
+    pendingApprovals: AcpApprovalRequestDto[];
+    activity: AcpActivityDto | null;
+    error: string | null;
+  } | null>(null);
 
   // Wave 12B: Usage & Subscription Limits state
   const [usageDays, setUsageDays] = useState<number>(30);
@@ -1000,17 +1013,278 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
   const activeThread =
     filteredThreads.find((th) => th.id === activeThreadId) ?? filteredThreads[0] ?? null;
 
+  const activeThreadIdForAcp = activeThread?.id ?? null;
+  const activeThreadProjectForAcp = activeThread?.project;
+  const activeThreadModeForAcp = activeThread?.mode;
+  const activeThreadModelForAcp = activeThread?.model;
+  const activeStreamAcpSessionId =
+    activeThread && activeAiStream?.threadId === activeThread.id
+      ? (activeAiStream.acpSessionId ?? null)
+      : null;
+
+  const refreshLinkedThreadAcpSession = useCallback(
+    async (
+      threadId: string,
+      opts?: { project?: string; mode?: string; model?: string; sync?: boolean },
+    ) => {
+      if (!nativeTauri || !threadId) return;
+      const res = await acpThreadSession({
+        threadId,
+        ...(opts?.project ? { project: opts.project } : {}),
+        ...(opts?.mode ? { mode: opts.mode } : {}),
+        ...(opts?.model ? { model: opts.model } : {}),
+        ...(typeof opts?.sync === 'boolean' ? { sync: opts.sync } : {}),
+      });
+      if (res.linked && res.sessionId) {
+        const sid = res.sessionId;
+        setThreadAcpSession({
+          threadId,
+          sessionId: sid,
+          agentName: res.agentName || opts?.model || res.agentId || 'ACP',
+          status: res.status || 'ready',
+          streamingText: res.streamingText || '',
+          streamingThoughts: res.streamingThoughts || '',
+          pendingApprovals: res.pendingApprovals,
+          activity: res.activity ?? null,
+          error: res.error ?? null,
+        });
+      } else {
+        setThreadAcpSession((prev) => (prev?.threadId === threadId ? null : prev));
+      }
+    },
+    [nativeTauri],
+  );
+
+  useEffect(() => {
+    if (!nativeTauri || !activeThreadIdForAcp) {
+      setThreadAcpSession(null);
+      return;
+    }
+    let cancelled = false;
+    void acpThreadSession({
+      threadId: activeThreadIdForAcp,
+      ...(activeThreadProjectForAcp ? { project: activeThreadProjectForAcp } : {}),
+      ...(activeThreadModeForAcp ? { mode: activeThreadModeForAcp } : {}),
+      ...(activeThreadModelForAcp ? { model: activeThreadModelForAcp } : {}),
+    }).then((res) => {
+      if (cancelled) return;
+      if (res.linked && res.sessionId) {
+        setThreadAcpSession({
+          threadId: activeThreadIdForAcp,
+          sessionId: res.sessionId,
+          agentName: res.agentName || activeThreadModelForAcp || res.agentId || 'ACP',
+          status: res.status || 'ready',
+          streamingText: res.streamingText || '',
+          streamingThoughts: res.streamingThoughts || '',
+          pendingApprovals: res.pendingApprovals,
+          activity: res.activity ?? null,
+          error: res.error ?? null,
+        });
+      } else {
+        setThreadAcpSession((prev) => (prev?.threadId === activeThreadIdForAcp ? null : prev));
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    nativeTauri,
+    activeThreadIdForAcp,
+    activeThreadProjectForAcp,
+    activeThreadModeForAcp,
+    activeThreadModelForAcp,
+    activeStreamAcpSessionId,
+  ]);
+
+  const linkedThreadAcpSession =
+    activeThread && threadAcpSession?.threadId === activeThread.id ? threadAcpSession : null;
+  const linkedThreadAcpSessionId =
+    activeStreamAcpSessionId ?? linkedThreadAcpSession?.sessionId ?? null;
+
+  useEffect(() => {
+    if (!nativeTauri || !activeThreadIdForAcp || !linkedThreadAcpSessionId) return;
+    let active = true;
+    let unsub: (() => void) | null = null;
+    void subscribeAcpEvents((ev: AcpEventDto) => {
+      if (!active || ev.sessionId !== linkedThreadAcpSessionId) return;
+      setThreadAcpSession((prev) => {
+        const base =
+          prev && prev.threadId === activeThreadIdForAcp && prev.sessionId === linkedThreadAcpSessionId
+            ? prev
+            : {
+                threadId: activeThreadIdForAcp,
+                sessionId: linkedThreadAcpSessionId,
+                agentName: activeThreadModelForAcp || 'ACP',
+                status: 'ready',
+                streamingText: '',
+                streamingThoughts: '',
+                pendingApprovals: [],
+                activity: null,
+                error: null,
+              };
+        if (ev.kind === 'delta') {
+          return {
+            ...base,
+            status: 'working',
+            streamingText: typeof ev.text === 'string' ? ev.text : base.streamingText + (ev.delta ?? ''),
+            streamingThoughts:
+              typeof ev.thoughts === 'string' ? ev.thoughts : base.streamingThoughts,
+          };
+        }
+        if (ev.kind === 'activity' && ev.activity) {
+          return {
+            ...base,
+            status: base.pendingApprovals.length > 0 ? 'waiting_approval' : 'working',
+            activity: ev.activity,
+          };
+        }
+        if (ev.kind === 'toolApproval' && ev.approval) {
+          const approval = ev.approval;
+          return {
+            ...base,
+            status: 'waiting_approval',
+            pendingApprovals: base.pendingApprovals.some((p) => p.requestId === approval.requestId)
+              ? base.pendingApprovals
+              : [...base.pendingApprovals, approval],
+          };
+        }
+        if (ev.kind === 'done') {
+          return {
+            ...base,
+            status: 'ready',
+            streamingText: '',
+            streamingThoughts: '',
+            pendingApprovals: [],
+            activity: null,
+            error: null,
+          };
+        }
+        if (ev.kind === 'error') {
+          return {
+            ...base,
+            status: 'error',
+            pendingApprovals: [],
+            error: ev.error ?? base.error,
+          };
+        }
+        if (ev.kind === 'status' && ev.status) {
+          if (ev.status === 'stopped') {
+            return null;
+          }
+          return {
+            ...base,
+            status: ev.status,
+            ...(ev.status === 'ready'
+              ? { streamingText: '', streamingThoughts: '', pendingApprovals: [] }
+              : {}),
+          };
+        }
+        return base;
+      });
+      if (ev.kind === 'done' && activeStreamAcpSessionId !== linkedThreadAcpSessionId) {
+        void refreshLinkedThreadAcpSession(activeThreadIdForAcp, {
+          project: activeThreadProjectForAcp,
+          mode: activeThreadModeForAcp,
+          model: activeThreadModelForAcp,
+          sync: true,
+        });
+      }
+    }).then((fn) => {
+      if (active) {
+        unsub = fn;
+      } else {
+        fn();
+      }
+    });
+    return () => {
+      active = false;
+      unsub?.();
+    };
+  }, [
+    nativeTauri,
+    activeThreadIdForAcp,
+    activeThreadProjectForAcp,
+    activeThreadModeForAcp,
+    activeThreadModelForAcp,
+    linkedThreadAcpSessionId,
+    activeStreamAcpSessionId,
+    refreshLinkedThreadAcpSession,
+  ]);
+
+  const isLinkedAcpBusy = Boolean(
+    linkedThreadAcpSession &&
+      (linkedThreadAcpSession.status === 'working' ||
+        linkedThreadAcpSession.status === 'starting' ||
+        linkedThreadAcpSession.status === 'waiting_approval'),
+  );
+  const isActiveThreadBusy = Boolean(
+    activeThread &&
+      (activeThread.state === 'working' ||
+        activeAiStream?.threadId === activeThread.id ||
+        isLinkedAcpBusy),
+  );
+
+  const handleCancelActiveThreadTurn = async () => {
+    if (!activeThread) return;
+    if (activeAiStream?.threadId === activeThread.id) {
+      await cancelActiveAiStream();
+      return;
+    }
+    if (linkedThreadAcpSessionId && isLinkedAcpBusy) {
+      try {
+        await acpSessionCancel(linkedThreadAcpSessionId);
+      } catch {
+        // ignore cancellation race
+      }
+    }
+  };
+
+  const handleRespondThreadAcpPermission = async (
+    sessionId: string,
+    requestId: string,
+    approved: boolean,
+    optionId?: string,
+  ) => {
+    if (!sessionId || acpResolvingPermId) return;
+    setAcpResolvingPermId(requestId);
+    try {
+      const res = await acpSessionRespondPermission(sessionId, requestId, approved, optionId);
+      if (res.ok) {
+        setThreadAcpSession((prev) => {
+          if (!prev || prev.sessionId !== sessionId) return prev;
+          const remaining = prev.pendingApprovals.filter((item) => item.requestId !== requestId);
+          return {
+            ...prev,
+            pendingApprovals: remaining,
+            status: remaining.length > 0 ? 'waiting_approval' : 'working',
+          };
+        });
+        if (activeThreadIdForAcp) {
+          void refreshLinkedThreadAcpSession(activeThreadIdForAcp, {
+            project: activeThreadProjectForAcp,
+            mode: activeThreadModeForAcp,
+            model: activeThreadModelForAcp,
+          });
+        }
+      }
+    } catch (err) {
+      pushToast({
+        id: `acp-thread-perm-err-${Date.now()}`,
+        message: err instanceof Error ? err.message : String(err),
+        tone: 'danger',
+      });
+    } finally {
+      setAcpResolvingPermId(null);
+    }
+  };
+
   const configuredModel =
     aiConfig.provider !== 'none' ? (aiConfig.effectiveModel || aiConfig.model || '').trim() : '';
   const defaultThreadModel = configuredModel || 'Claude Sonnet';
 
   const handleSend = async (event: FormEvent) => {
     event.preventDefault();
-    if (
-      !draft.trim() ||
-      activeThread?.state === 'working' ||
-      (activeThread && activeAiStream?.threadId === activeThread.id)
-    ) {
+    if (!draft.trim() || isActiveThreadBusy) {
       return;
     }
     const submittedText = draft;
@@ -1020,7 +1294,9 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
         threadId: activeThread?.id,
         message: submittedText,
         project: activeThread?.project ?? activeProjectFilter ?? t('agentsUnifiedSectionNotes'),
-        model: selectedModel ?? (configuredModel || activeThread?.model || 'Claude Sonnet'),
+        model:
+          selectedModel ??
+          (linkedThreadAcpSession?.agentName || configuredModel || activeThread?.model || 'Claude Sonnet'),
         mode: activeThread?.mode ?? 'notes',
       });
     } catch (err) {
@@ -1443,7 +1719,9 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
           : '')
       : '';
 
-  const effectiveModel = selectedModel ?? (configuredModel || activeThread?.model || 'Claude Sonnet');
+  const effectiveModel =
+    selectedModel ??
+    (linkedThreadAcpSession?.agentName || configuredModel || activeThread?.model || 'Claude Sonnet');
   const modelOptions = buildModelOptions({
     aiConfig: aiConfig.provider !== 'none' ? aiConfig : null,
     threadModels: threads.map((th) => th.model),
@@ -1527,6 +1805,13 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
     mainView === 'thread' && activeTab === 'chat' && activeThread
       ? (activeThread.messages.find((msg) => msg.approval && !msg.approval.resolved)?.approval ?? null)
       : null;
+  const pendingLinkedAcpApproval =
+    mainView === 'thread' &&
+    activeTab === 'chat' &&
+    !acpResolvingPermId &&
+    linkedThreadAcpSession
+      ? (linkedThreadAcpSession.pendingApprovals[0] ?? null)
+      : null;
   const pendingAcpApproval =
     mainView === 'thread' && activeTab === 'acp' && !acpResolvingPermId ? (acpApprovals[0] ?? null) : null;
 
@@ -1538,28 +1823,195 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
     });
   };
 
-  const decideAcpApproval = (approval: AcpApprovalRequestDto, decision: ApprovalDecision) => {
+  const decideAcpApprovalWith = (
+    approval: AcpApprovalRequestDto,
+    decision: ApprovalDecision,
+    respond: (requestId: string, approved: boolean, optionId?: string) => Promise<void>,
+  ) => {
     if (decision === 'reject') {
-      void handleRespondAcpPermission(approval.requestId, false);
+      void respond(approval.requestId, false);
       return;
     }
     if (decision === 'always') {
       const always = approval.options.find((opt) => /always/i.test(opt.kind) || /always/i.test(opt.id));
       if (always) {
-        void handleRespondAcpPermission(approval.requestId, true, always.id);
+        void respond(approval.requestId, true, always.id);
         return;
       }
     }
-    void handleRespondAcpPermission(approval.requestId, true);
+    void respond(approval.requestId, true);
+  };
+
+  const decideAcpApproval = (approval: AcpApprovalRequestDto, decision: ApprovalDecision) => {
+    decideAcpApprovalWith(approval, decision, handleRespondAcpPermission);
+  };
+
+  const decideLinkedAcpApproval = (
+    sessionId: string,
+    approval: AcpApprovalRequestDto,
+    decision: ApprovalDecision,
+  ) => {
+    decideAcpApprovalWith(approval, decision, (reqId, approved, optionId) =>
+      handleRespondThreadAcpPermission(sessionId, reqId, approved, optionId),
+    );
   };
 
   useApprovalKeyShortcuts(
     pendingThreadApproval
       ? (key: ApprovalShortcutKey) => decideThreadApproval(pendingThreadApproval.id, decisionForShortcut(key))
-      : pendingAcpApproval
-        ? (key: ApprovalShortcutKey) => decideAcpApproval(pendingAcpApproval, decisionForShortcut(key))
-        : null,
+      : pendingLinkedAcpApproval && linkedThreadAcpSession
+        ? (key: ApprovalShortcutKey) =>
+            decideLinkedAcpApproval(
+              linkedThreadAcpSession.sessionId,
+              pendingLinkedAcpApproval,
+              decisionForShortcut(key),
+            )
+        : pendingAcpApproval
+          ? (key: ApprovalShortcutKey) => decideAcpApproval(pendingAcpApproval, decisionForShortcut(key))
+          : null,
   );
+
+  const renderAcpApprovalCard = (
+    approval: AcpApprovalRequestDto,
+    onRespond: (requestId: string, approved: boolean, optionId?: string) => void,
+    onDecide: (approvalItem: AcpApprovalRequestDto, decision: ApprovalDecision) => void,
+  ) => {
+    const parsedDetails = approval.details ? parseAcpApprovalDetails(approval.details) : null;
+    return (
+      <div
+        key={approval.requestId}
+        className="agent-approval"
+        data-testid="acp-approval-card"
+      >
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontWeight: 600 }}>
+          <BrulionIcon name="shield-check" size={16} style={{ color: 'var(--brulion-accent)' }} />
+          <span>{t('acpApprovalCardTitle')}: {approval.title}</span>
+          {approval.kind ? <Chip kind="neutral">{approval.kind}</Chip> : null}
+        </div>
+        {parsedDetails ? (
+          parsedDetails.kind === 'plain' ? (
+            <code className="agent-approval__cmd">{parsedDetails.raw}</code>
+          ) : (
+            <div className="acp-approval-details" data-testid="acp-approval-details">
+              {parsedDetails.description ? (
+                <p
+                  className="acp-approval-details__desc"
+                  data-testid="acp-approval-description"
+                >
+                  {parsedDetails.description}
+                </p>
+              ) : null}
+              {parsedDetails.path ? (
+                <code
+                  className="agent-approval__cmd"
+                  data-testid="acp-approval-path"
+                >
+                  {parsedDetails.path}
+                </code>
+              ) : null}
+              {parsedDetails.command ? (
+                <code
+                  className="agent-approval__cmd"
+                  data-testid="acp-approval-command"
+                >
+                  {parsedDetails.command}
+                </code>
+              ) : null}
+              {parsedDetails.argsText ? (
+                <pre
+                  className="acp-approval-details__args"
+                  data-testid="acp-approval-args"
+                >
+                  {parsedDetails.argsText}
+                </pre>
+              ) : null}
+              {parsedDetails.prettyJson ? (
+                <details
+                  className="acp-approval-raw"
+                  data-testid="acp-approval-raw-json"
+                >
+                  <summary className="acp-approval-raw__summary">
+                    {t('acpApprovalRawJson')}
+                  </summary>
+                  <pre className="acp-approval-raw__pre">
+                    {parsedDetails.prettyJson}
+                  </pre>
+                </details>
+              ) : null}
+            </div>
+          )
+        ) : null}
+        {approval.plan ? (
+          <div className="acp-approval-plan" data-testid="acp-approval-plan">
+            <AcpMarkdownBody text={approval.plan} />
+          </div>
+        ) : null}
+        {approval.diffs.length > 0 ? (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+            {approval.diffs.map((diff) => {
+              const diffLines = computeSimpleDiff(diff.oldText, diff.newText);
+              return (
+                <div key={diff.path} data-testid="acp-approval-diff">
+                  <code className="agent-approval__cmd">{diff.path}</code>
+                  {diffLines.length > 0 ? (
+                    <pre className="chat-diff" role="group" tabIndex={0}>
+                      {diffLines.slice(0, 40).map((line, lIdx) => (
+                        <div
+                          key={`${diff.path}-l-${lIdx}`}
+                          className="chat-diff__line"
+                          data-kind={line.kind}
+                          data-sign={line.sign}
+                        >
+                          <span>{line.text}</span>
+                        </div>
+                      ))}
+                    </pre>
+                  ) : null}
+                </div>
+              );
+            })}
+          </div>
+        ) : null}
+        <div className="agent-approval__actions">
+          <Button
+            type="button"
+            variant="primary"
+            size="sm"
+            loading={acpResolvingPermId === approval.requestId}
+            data-testid="acp-approval-approve-btn"
+            onClick={() => onRespond(approval.requestId, true)}
+          >
+            {t('acpApprovalApproveBtn')} <Kbd>1</Kbd>
+          </Button>
+          {approval.options.some((opt) => /always/i.test(opt.kind) || /always/i.test(opt.id)) ? (
+            <Button
+              type="button"
+              variant="secondary"
+              size="sm"
+              loading={acpResolvingPermId === approval.requestId}
+              data-testid="acp-approval-always-btn"
+              onClick={() => onDecide(approval, 'always')}
+            >
+              {t('agentsAlwaysAllow')} <Kbd>2</Kbd>
+            </Button>
+          ) : null}
+          <Button
+            type="button"
+            variant="danger"
+            size="sm"
+            loading={acpResolvingPermId === approval.requestId}
+            data-testid="acp-approval-reject-btn"
+            onClick={() => onRespond(approval.requestId, false)}
+          >
+            {t('acpApprovalRejectBtn')} <Kbd>3</Kbd>
+          </Button>
+        </div>
+        <div className="agents-unified-approval__hint voice-meta">
+          {t('agentsUnifiedApprovalKeysHint')}
+        </div>
+      </div>
+    );
+  };
 
   const formatProjectLabel = (project: string) =>
     // 'Notatki' is the legacy default project name stored on older note threads.
@@ -2413,9 +2865,12 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
               aria-live="polite"
               aria-relevant="additions"
               onKeyDown={(e) => {
-                if (e.key === 'Escape' && activeAiStream?.threadId === activeThread.id) {
+                if (
+                  e.key === 'Escape' &&
+                  (activeAiStream?.threadId === activeThread.id || isLinkedAcpBusy)
+                ) {
                   e.preventDefault();
-                  void cancelActiveAiStream();
+                  void handleCancelActiveThreadTurn();
                 }
               }}
             >
@@ -2634,34 +3089,95 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
                     />
                   ) : null}
                 </article>
+              ) : isLinkedAcpBusy && linkedThreadAcpSession ? (
+                <article
+                  className="agent-msg-assistant chat-msg"
+                  data-testid="chat-msg-acp-live"
+                  data-streaming="true"
+                  aria-busy="true"
+                >
+                  <span className="sp-sr" role="status">
+                    {t('aiChatStreamingAria')}
+                  </span>
+                  <ChatThinking thinking={linkedThreadAcpSession.streamingThoughts} streaming={true} />
+                  {linkedThreadAcpSession.activity && linkedThreadAcpSession.activity.plan.length > 0 ? (
+                    <AgentsPlanChecklist
+                      steps={linkedThreadAcpSession.activity.plan.map((entry, idx) => ({
+                        id: `thread-acp-plan-${idx}`,
+                        label: entry.content,
+                        status:
+                          entry.status === 'completed' || entry.status === 'done'
+                            ? 'done'
+                            : entry.status === 'in_progress' || entry.status === 'active'
+                              ? 'active'
+                              : entry.status === 'failed' || entry.status === 'error'
+                                ? 'failed'
+                                : 'pending',
+                      }))}
+                    />
+                  ) : null}
+                  {linkedThreadAcpSession.streamingText ? (
+                    <div className="chat-msg__body">
+                      {linkedThreadAcpSession.streamingText}
+                      <span className="chat-caret" data-testid="chat-caret" aria-hidden="true" />
+                    </div>
+                  ) : (
+                    <div className="agent-msg-working" data-testid="agent-working-indicator" role="status">
+                      <Spinner size={14} />
+                      <span>{t('agentsAiWorkingLabel')}</span>
+                    </div>
+                  )}
+                </article>
               ) : activeThread.state === 'working' ? (
                 <div className="agent-msg-working" data-testid="agent-working-indicator" role="status">
                   <Spinner size={14} />
                   <span>{t('agentsAiWorkingLabel')}</span>
                 </div>
               ) : null}
+
+              {linkedThreadAcpSession && linkedThreadAcpSession.pendingApprovals.length > 0
+                ? linkedThreadAcpSession.pendingApprovals.map((approval) =>
+                    renderAcpApprovalCard(
+                      approval,
+                      (reqId, approved, optionId) =>
+                        void handleRespondThreadAcpPermission(
+                          linkedThreadAcpSession.sessionId,
+                          reqId,
+                          approved,
+                          optionId,
+                        ),
+                      (approvalItem, decision) =>
+                        decideLinkedAcpApproval(
+                          linkedThreadAcpSession.sessionId,
+                          approvalItem,
+                          decision,
+                        ),
+                    ),
+                  )
+                : null}
             </div>
 
             <form className="agents-composer-wrap" onSubmit={(e) => void handleSend(e)}>
               <div className="agents-composer">
                 <textarea
                   className="agents-composer__input"
+                  data-testid="chat-composer-input"
                   placeholder={t('agentsComposerPlaceholder')}
                   aria-label={t('agentsComposerPlaceholder')}
                   value={draft}
                   onChange={(e) => setDraft(e.target.value)}
                   onKeyDown={(e) => {
-                    if (e.key === 'Escape' && activeAiStream?.threadId === activeThread.id) {
+                    if (
+                      e.key === 'Escape' &&
+                      (activeAiStream?.threadId === activeThread.id || isLinkedAcpBusy)
+                    ) {
                       e.preventDefault();
-                      void cancelActiveAiStream();
+                      void handleCancelActiveThreadTurn();
                       return;
                     }
                     if (e.key === 'Enter' && !e.shiftKey) {
                       e.preventDefault();
-                      if (
-                        activeAiStream?.threadId !== activeThread.id &&
-                        activeThread.state !== 'working'
-                      ) {
+                      if (!isActiveThreadBusy) {
                         void handleSend(e);
                       }
                     }
@@ -2692,7 +3208,7 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
                       <Mic size={14} />
                     </button>
                   </div>
-                  {activeAiStream?.threadId === activeThread.id ? (
+                  {activeAiStream?.threadId === activeThread.id || isLinkedAcpBusy ? (
                     <Button
                       type="button"
                       variant="secondary"
@@ -2700,7 +3216,7 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
                       className="chat-stop-btn"
                       aria-label={t('aiChatStop')}
                       data-testid="chat-stop"
-                      onClick={() => void cancelActiveAiStream()}
+                      onClick={() => void handleCancelActiveThreadTurn()}
                     >
                       <span className="chat-stop-btn__glyph" aria-hidden="true" />
                       <span className="chat-stop-btn__label">{t('aiChatStop')}</span>
@@ -2710,7 +3226,7 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
                       type="submit"
                       variant={draft.trim() ? 'primary' : 'secondary'}
                       size="sm"
-                      disabled={!draft.trim() || activeThread.state === 'working'}
+                      disabled={!draft.trim() || isActiveThreadBusy}
                       loading={activeThread.state === 'working'}
                       data-testid="chat-send"
                       icon={<BrulionIcon name="corner-down-left" size={14} />}
@@ -2962,145 +3478,14 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
                     ) : null}
                   </div>
 
-                  {acpApprovals.map((approval) => {
-                    const parsedDetails = approval.details
-                      ? parseAcpApprovalDetails(approval.details)
-                      : null;
-                    return (
-                      <div
-                        key={approval.requestId}
-                        className="agent-approval"
-                        data-testid="acp-approval-card"
-                      >
-                        <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontWeight: 600 }}>
-                          <BrulionIcon name="shield-check" size={16} style={{ color: 'var(--brulion-accent)' }} />
-                          <span>{t('acpApprovalCardTitle')}: {approval.title}</span>
-                          {approval.kind ? <Chip kind="neutral">{approval.kind}</Chip> : null}
-                        </div>
-                        {parsedDetails ? (
-                          parsedDetails.kind === 'plain' ? (
-                            <code className="agent-approval__cmd">{parsedDetails.raw}</code>
-                          ) : (
-                            <div className="acp-approval-details" data-testid="acp-approval-details">
-                              {parsedDetails.description ? (
-                                <p
-                                  className="acp-approval-details__desc"
-                                  data-testid="acp-approval-description"
-                                >
-                                  {parsedDetails.description}
-                                </p>
-                              ) : null}
-                              {parsedDetails.path ? (
-                                <code
-                                  className="agent-approval__cmd"
-                                  data-testid="acp-approval-path"
-                                >
-                                  {parsedDetails.path}
-                                </code>
-                              ) : null}
-                              {parsedDetails.command ? (
-                                <code
-                                  className="agent-approval__cmd"
-                                  data-testid="acp-approval-command"
-                                >
-                                  {parsedDetails.command}
-                                </code>
-                              ) : null}
-                              {parsedDetails.argsText ? (
-                                <pre
-                                  className="acp-approval-details__args"
-                                  data-testid="acp-approval-args"
-                                >
-                                  {parsedDetails.argsText}
-                                </pre>
-                              ) : null}
-                              {parsedDetails.prettyJson ? (
-                                <details
-                                  className="acp-approval-raw"
-                                  data-testid="acp-approval-raw-json"
-                                >
-                                  <summary className="acp-approval-raw__summary">
-                                    {t('acpApprovalRawJson')}
-                                  </summary>
-                                  <pre className="acp-approval-raw__pre">
-                                    {parsedDetails.prettyJson}
-                                  </pre>
-                                </details>
-                              ) : null}
-                            </div>
-                          )
-                        ) : null}
-                        {approval.plan ? (
-                          <div className="acp-approval-plan" data-testid="acp-approval-plan">
-                            <AcpMarkdownBody text={approval.plan} />
-                          </div>
-                        ) : null}
-                        {approval.diffs.length > 0 ? (
-                          <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-                            {approval.diffs.map((diff) => {
-                              const diffLines = computeSimpleDiff(diff.oldText, diff.newText);
-                              return (
-                                <div key={diff.path} data-testid="acp-approval-diff">
-                                  <code className="agent-approval__cmd">{diff.path}</code>
-                                  {diffLines.length > 0 ? (
-                                    <pre className="chat-diff" role="group" tabIndex={0}>
-                                      {diffLines.slice(0, 40).map((line, lIdx) => (
-                                        <div
-                                          key={`${diff.path}-l-${lIdx}`}
-                                          className="chat-diff__line"
-                                          data-kind={line.kind}
-                                          data-sign={line.sign}
-                                        >
-                                          <span>{line.text}</span>
-                                        </div>
-                                      ))}
-                                    </pre>
-                                  ) : null}
-                                </div>
-                              );
-                            })}
-                          </div>
-                        ) : null}
-                        <div className="agent-approval__actions">
-                          <Button
-                            type="button"
-                            variant="primary"
-                            size="sm"
-                            loading={acpResolvingPermId === approval.requestId}
-                            data-testid="acp-approval-approve-btn"
-                            onClick={() => void handleRespondAcpPermission(approval.requestId, true)}
-                          >
-                            {t('acpApprovalApproveBtn')} <Kbd>1</Kbd>
-                          </Button>
-                          {approval.options.some((opt) => /always/i.test(opt.kind) || /always/i.test(opt.id)) ? (
-                            <Button
-                              type="button"
-                              variant="secondary"
-                              size="sm"
-                              loading={acpResolvingPermId === approval.requestId}
-                              data-testid="acp-approval-always-btn"
-                              onClick={() => decideAcpApproval(approval, 'always')}
-                            >
-                              {t('agentsAlwaysAllow')} <Kbd>2</Kbd>
-                            </Button>
-                          ) : null}
-                          <Button
-                            type="button"
-                            variant="danger"
-                            size="sm"
-                            loading={acpResolvingPermId === approval.requestId}
-                            data-testid="acp-approval-reject-btn"
-                            onClick={() => void handleRespondAcpPermission(approval.requestId, false)}
-                          >
-                            {t('acpApprovalRejectBtn')} <Kbd>3</Kbd>
-                          </Button>
-                        </div>
-                        <div className="agents-unified-approval__hint voice-meta">
-                          {t('agentsUnifiedApprovalKeysHint')}
-                        </div>
-                      </div>
-                    );
-                  })}
+                  {acpApprovals.map((approval) =>
+                    renderAcpApprovalCard(
+                      approval,
+                      (reqId, approved, optionId) =>
+                        void handleRespondAcpPermission(reqId, approved, optionId),
+                      decideAcpApproval,
+                    ),
+                  )}
 
                   {acpActivity && acpActivity.plan.length > 0 ? (
                     <AgentsPlanChecklist

@@ -337,6 +337,8 @@ pub fn run() {
                 acp_agents::acp_share_create_pairing_code,
                 acp_agents::acp_share_revoke_device,
                 acp_agents::acp_share_update_scopes,
+                remote_threads::acp_thread_session,
+                remote_threads::acp_thread_send,
                 remote_threads::acp_remote_overview,
                 remote_threads::acp_remote_thread_read,
                 remote_threads::acp_remote_thread_send,

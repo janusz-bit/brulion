@@ -47,8 +47,8 @@ use serde_json::{Value, json};
 use tauri::{AppHandle, Emitter, Manager, Runtime};
 
 use crate::acp_agents::{
-    AcpAgentsRuntime, AcpLiveSessionSnapshot, AcpMessageDto, build_no_redirect_http_client,
-    bump_chat_live_revision, chat_live_revision,
+    AcpActivityDto, AcpAgentsRuntime, AcpApprovalRequestDto, AcpLiveSessionSnapshot, AcpMessageDto,
+    build_no_redirect_http_client, bump_chat_live_revision, chat_live_revision,
 };
 use crate::ai::{AiChatMessageInput, AiStreamRuntime, AiStreamSendArgs, ai_send_message_stream};
 use crate::backend::AppBackend;
@@ -246,7 +246,12 @@ struct AcpThreadLink {
 
 /// Managed state: the threads of the conversations with AI agents ([`AcpThreadLink`]).
 #[derive(Default)]
-pub(crate) struct AcpThreadLinks(Mutex<Vec<AcpThreadLink>>);
+pub(crate) struct AcpThreadLinks {
+    links: Mutex<Vec<AcpThreadLink>>,
+    /// Serializes [`mirror_acp_session`] so synchronous flushes and the background watcher never
+    /// mirror the same message into a thread twice.
+    mirror_lock: Mutex<()>,
+}
 
 /// The app's [`AcpThreadLinks`], made at their first use.
 fn acp_thread_links<R: Runtime>(app: &AppHandle<R>) -> tauri::State<'_, AcpThreadLinks> {
@@ -257,14 +262,26 @@ fn acp_thread_links<R: Runtime>(app: &AppHandle<R>) -> tauri::State<'_, AcpThrea
     app.state::<AcpThreadLinks>()
 }
 
-/// The thread that keeps the conversation of the ACP session `session_id`, if `chatStart` made one.
+/// The thread that keeps the conversation of the ACP session `session_id`, if one is linked.
 fn linked_thread_id<R: Runtime>(app: &AppHandle<R>, session_id: &str) -> Option<String> {
     let links = app.try_state::<AcpThreadLinks>()?;
-    let guard = links.0.lock().unwrap_or_else(|e| e.into_inner());
+    let guard = links.links.lock().unwrap_or_else(|e| e.into_inner());
     guard
         .iter()
+        .rev()
         .find(|l| l.session_id == session_id)
         .map(|l| l.thread_id.clone())
+}
+
+/// The latest ACP session linked to the saved thread `thread_id`, if any.
+fn linked_session_id_for_thread<R: Runtime>(app: &AppHandle<R>, thread_id: &str) -> Option<String> {
+    let links = app.try_state::<AcpThreadLinks>()?;
+    let guard = links.links.lock().unwrap_or_else(|e| e.into_inner());
+    guard
+        .iter()
+        .rev()
+        .find(|l| l.thread_id == thread_id)
+        .map(|l| l.session_id.clone())
 }
 
 /// Thread id → the ACP session whose conversation it keeps.
@@ -272,11 +289,277 @@ fn linked_sessions_by_thread<R: Runtime>(app: &AppHandle<R>) -> HashMap<String, 
     let Some(links) = app.try_state::<AcpThreadLinks>() else {
         return HashMap::new();
     };
-    let guard = links.0.lock().unwrap_or_else(|e| e.into_inner());
+    let guard = links.links.lock().unwrap_or_else(|e| e.into_inner());
     guard
         .iter()
         .map(|l| (l.thread_id.clone(), l.session_id.clone()))
         .collect()
+}
+
+fn snapshot_thread_links<R: Runtime>(app: &AppHandle<R>) -> Vec<(String, String)> {
+    let Some(links) = app.try_state::<AcpThreadLinks>() else {
+        return Vec::new();
+    };
+    let guard = links.links.lock().unwrap_or_else(|e| e.into_inner());
+    guard
+        .iter()
+        .map(|l| (l.thread_id.clone(), l.session_id.clone()))
+        .collect()
+}
+
+fn register_acp_thread_link<R: Runtime>(
+    app: &AppHandle<R>,
+    session_id: &str,
+    thread_id: &str,
+    initial_mirrored: HashSet<String>,
+) {
+    let links = acp_thread_links(app);
+    let mut guard = links.links.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(existing) = guard
+        .iter_mut()
+        .rev()
+        .find(|l| l.session_id == session_id && l.thread_id == thread_id)
+    {
+        existing.mirrored.extend(initial_mirrored);
+        existing.failure_noted = false;
+        return;
+    }
+    if guard.len() >= MAX_ACP_THREAD_LINKS {
+        let excess = guard.len() + 1 - MAX_ACP_THREAD_LINKS;
+        guard.drain(..excess);
+    }
+    guard.push(AcpThreadLink {
+        session_id: session_id.to_owned(),
+        thread_id: thread_id.to_owned(),
+        mirrored: initial_mirrored,
+        failure_noted: false,
+        watched: false,
+    });
+}
+
+fn reset_acp_link_failure<R: Runtime>(app: &AppHandle<R>, session_id: &str) {
+    if let Some(links) = app.try_state::<AcpThreadLinks>() {
+        let mut guard = links.links.lock().unwrap_or_else(|e| e.into_inner());
+        for link in guard.iter_mut() {
+            if link.session_id == session_id {
+                link.failure_noted = false;
+            }
+        }
+    }
+}
+
+fn working_dir_matches_project(working_dir: &str, project_root: &str) -> bool {
+    let cwd = working_dir.trim();
+    let root = project_root.trim();
+    if cwd.is_empty() || root.is_empty() {
+        return false;
+    }
+    let cwd_path = Path::new(cwd);
+    let root_path = Path::new(root);
+    if cwd_path == root_path || cwd_path.starts_with(root_path) {
+        return true;
+    }
+    if let (Ok(canon_cwd), Ok(canon_root)) = (
+        std::fs::canonicalize(cwd_path),
+        std::fs::canonicalize(root_path),
+    ) {
+        return canon_cwd == canon_root || canon_cwd.starts_with(&canon_root);
+    }
+    false
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct ResolvedLiveAcpSession {
+    session_id: String,
+    already_linked: bool,
+}
+
+fn session_matches_model_hint(session: &AcpLiveSessionSnapshot, model_hint: &str) -> bool {
+    let trimmed = model_hint.trim();
+    if trimmed.is_empty() {
+        return false;
+    }
+    let bare = trimmed.strip_prefix("acp:").unwrap_or(trimmed);
+    session.agent_name.eq_ignore_ascii_case(trimmed)
+        || session.agent_name.eq_ignore_ascii_case(bare)
+        || session.agent_id.eq_ignore_ascii_case(bare)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn select_live_acp_session_for_thread(
+    live_sessions: &[AcpLiveSessionSnapshot],
+    links: &[(String, String)],
+    saved_thread_ids: &HashSet<String>,
+    thread_id: Option<&str>,
+    project: &str,
+    mode: &str,
+    model: &str,
+    resolved_project: Option<(&str, &str, &str)>,
+) -> Option<ResolvedLiveAcpSession> {
+    let active_sessions: Vec<&AcpLiveSessionSnapshot> = live_sessions
+        .iter()
+        .filter(|s| s.status != "stopped")
+        .collect();
+    if active_sessions.is_empty() {
+        return None;
+    }
+
+    let trimmed_tid = thread_id.map(str::trim).filter(|s| !s.is_empty());
+
+    // 1. Direct link in AcpThreadLinks (latest link for this thread wins).
+    if let Some(tid) = trimmed_tid
+        && let Some((_, sid)) = links.iter().rev().find(|(t, _)| t == tid)
+        && active_sessions.iter().any(|s| s.session_id == *sid)
+    {
+        return Some(ResolvedLiveAcpSession {
+            session_id: sid.clone(),
+            already_linked: true,
+        });
+    }
+
+    // 2. Only project threads (never unlinked Notes threads) may bind to an unlinked live ACP
+    //    session running in the same Code project.
+    if mode.eq_ignore_ascii_case("notes") || is_notes_project_label(project) {
+        return None;
+    }
+
+    let project_trimmed = project.trim();
+    let mut candidates: Vec<&AcpLiveSessionSnapshot> = active_sessions
+        .into_iter()
+        .filter(|session| {
+            // Never hijack a session that is already linked to another existing saved thread.
+            let claimed_by_other = links.iter().any(|(other_tid, linked_sid)| {
+                linked_sid == &session.session_id
+                    && trimmed_tid != Some(other_tid.as_str())
+                    && saved_thread_ids.contains(other_tid)
+            });
+            if claimed_by_other {
+                return false;
+            }
+            let session_proj = session.project.trim();
+            let matches_project_label = !session_proj.is_empty()
+                && (session_proj.eq_ignore_ascii_case(project_trimmed)
+                    || resolved_project.is_some_and(|(slug, name, _)| {
+                        session_proj.eq_ignore_ascii_case(slug)
+                            || session_proj.eq_ignore_ascii_case(name)
+                    }));
+            let matches_project_dir = resolved_project.is_some_and(|(_, _, path)| {
+                working_dir_matches_project(&session.working_dir, path)
+            });
+            matches_project_label || matches_project_dir
+        })
+        .collect();
+
+    if candidates.is_empty() {
+        return None;
+    }
+
+    candidates.sort_by(|a, b| {
+        let a_model = session_matches_model_hint(a, model);
+        let b_model = session_matches_model_hint(b, model);
+        let a_ts = a
+            .messages
+            .last()
+            .map(|m| m.timestamp_ms)
+            .or(a.ended_at_ms)
+            .unwrap_or(0);
+        let b_ts = b
+            .messages
+            .last()
+            .map(|m| m.timestamp_ms)
+            .or(b.ended_at_ms)
+            .unwrap_or(0);
+        b_model
+            .cmp(&a_model)
+            .then_with(|| b_ts.cmp(&a_ts))
+            .then_with(|| b.session_id.cmp(&a.session_id))
+    });
+
+    Some(ResolvedLiveAcpSession {
+        session_id: candidates[0].session_id.clone(),
+        already_linked: false,
+    })
+}
+
+fn resolve_live_acp_session_for_thread<R: Runtime>(
+    app: &AppHandle<R>,
+    thread_id: Option<&str>,
+    project_hint: Option<&str>,
+    mode_hint: Option<&str>,
+    model_hint: Option<&str>,
+) -> Option<ResolvedLiveAcpSession> {
+    let acp = app.try_state::<AcpAgentsRuntime>()?;
+    let live_sessions = acp.all_sessions_live();
+    if live_sessions.is_empty() {
+        return None;
+    }
+    let links = snapshot_thread_links(app);
+    let saved_threads = load_saved_threads(app);
+    let saved_thread_ids: HashSet<String> = saved_threads.iter().map(|t| t.id.clone()).collect();
+    let trimmed_tid = thread_id.map(str::trim).filter(|s| !s.is_empty());
+    let saved = trimmed_tid.and_then(|tid| saved_threads.iter().find(|t| t.id == tid));
+
+    let effective_mode = saved
+        .map(|t| match t.mode {
+            AgentMode::Notes => "notes",
+            AgentMode::Plan => "plan",
+            AgentMode::Build => "build",
+        })
+        .or_else(|| mode_hint.map(str::trim).filter(|s| !s.is_empty()))
+        .unwrap_or("notes");
+
+    let effective_project = saved
+        .map(|t| t.project.as_str())
+        .filter(|s| !s.trim().is_empty())
+        .or_else(|| project_hint.map(str::trim).filter(|s| !s.is_empty()))
+        .unwrap_or("");
+
+    let effective_model = model_hint
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .or_else(|| {
+            saved
+                .map(|t| t.model.as_str())
+                .filter(|s| !s.trim().is_empty())
+        })
+        .unwrap_or("");
+
+    let resolved_proj = if !is_notes_project_label(effective_project) {
+        resolve_code_project(app, effective_project)
+    } else {
+        None
+    };
+    let resolved_proj_ref = resolved_proj
+        .as_ref()
+        .map(|(slug, name, path)| (slug.as_str(), name.as_str(), path.as_str()));
+
+    select_live_acp_session_for_thread(
+        &live_sessions,
+        &links,
+        &saved_thread_ids,
+        trimmed_tid,
+        effective_project,
+        effective_mode,
+        effective_model,
+        resolved_proj_ref,
+    )
+}
+
+fn resolve_live_acp_session_for_chat_ref<R: Runtime>(
+    app: &AppHandle<R>,
+    raw_ref: &str,
+) -> Option<AcpLiveSessionSnapshot> {
+    let acp = app.try_state::<AcpAgentsRuntime>()?;
+    let sessions = acp.all_sessions_live();
+    match parse_chat_target(raw_ref)? {
+        ChatTarget::AcpSession(sid) => sessions.into_iter().find(|s| s.session_id == sid),
+        ChatTarget::SavedThread(tid) => {
+            let sid = linked_session_id_for_thread(app, &tid)?;
+            sessions
+                .into_iter()
+                .find(|s| s.session_id == sid && s.status != "stopped")
+        }
+    }
 }
 
 /// Tells the window that `thread` changed: `agents.recordTurn` emits nothing, so without this
@@ -363,21 +646,7 @@ fn link_acp_session_to_thread<R: Runtime>(
             "Failed to allocate conversation thread".to_owned(),
         ));
     }
-    {
-        let links = acp_thread_links(app);
-        let mut guard = links.0.lock().unwrap_or_else(|e| e.into_inner());
-        if guard.len() >= MAX_ACP_THREAD_LINKS {
-            let excess = guard.len() + 1 - MAX_ACP_THREAD_LINKS;
-            guard.drain(..excess);
-        }
-        guard.push(AcpThreadLink {
-            session_id: session_id.to_owned(),
-            thread_id,
-            mirrored: HashSet::new(),
-            failure_noted: false,
-            watched: false,
-        });
-    }
+    register_acp_thread_link(app, session_id, &thread_id, HashSet::new());
     ensure_acp_thread_mirror(app, session_id);
     Ok(thread)
 }
@@ -386,11 +655,13 @@ fn link_acp_session_to_thread<R: Runtime>(
 /// when there is nothing left to follow: no thread is kept for it (any more), or it has ended.
 fn mirror_acp_session<R: Runtime>(app: &AppHandle<R>, session_id: &str) -> bool {
     let links = acp_thread_links(app);
+    let _mirror_guard = links.mirror_lock.lock().unwrap_or_else(|e| e.into_inner());
     let Some(link) = links
-        .0
+        .links
         .lock()
         .unwrap_or_else(|e| e.into_inner())
         .iter()
+        .rev()
         .find(|l| l.session_id == session_id)
         .cloned()
     else {
@@ -416,7 +687,7 @@ fn mirror_acp_session<R: Runtime>(app: &AppHandle<R>, session_id: &str) -> bool 
             .any(|t| t.id == link.thread_id)
         {
             links
-                .0
+                .links
                 .lock()
                 .unwrap_or_else(|e| e.into_inner())
                 .retain(|l| l.session_id != session_id);
@@ -439,8 +710,8 @@ fn mirror_acp_session<R: Runtime>(app: &AppHandle<R>, session_id: &str) -> bool 
                 return true;
             }
         }
-        let mut guard = links.0.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some(l) = guard.iter_mut().find(|l| l.session_id == session_id) {
+        let mut guard = links.links.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(l) = guard.iter_mut().rev().find(|l| l.session_id == session_id) {
             l.mirrored.insert(message.id.clone());
         }
     }
@@ -456,8 +727,8 @@ fn mirror_acp_session<R: Runtime>(app: &AppHandle<R>, session_id: &str) -> bool 
         {
             return true;
         }
-        let mut guard = links.0.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some(l) = guard.iter_mut().find(|l| l.session_id == session_id) {
+        let mut guard = links.links.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(l) = guard.iter_mut().rev().find(|l| l.session_id == session_id) {
             l.failure_noted = true;
         }
     }
@@ -472,8 +743,8 @@ fn mirror_acp_session<R: Runtime>(app: &AppHandle<R>, session_id: &str) -> bool 
 fn ensure_acp_thread_mirror<R: Runtime>(app: &AppHandle<R>, session_id: &str) {
     {
         let links = acp_thread_links(app);
-        let mut guard = links.0.lock().unwrap_or_else(|e| e.into_inner());
-        let Some(link) = guard.iter_mut().find(|l| l.session_id == session_id) else {
+        let mut guard = links.links.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(link) = guard.iter_mut().rev().find(|l| l.session_id == session_id) else {
             return;
         };
         if link.watched {
@@ -496,8 +767,8 @@ fn ensure_acp_thread_mirror<R: Runtime>(app: &AppHandle<R>, session_id: &str) {
             std::thread::sleep(ACP_THREAD_MIRROR_POLL);
         }
         let links = acp_thread_links(&app);
-        let mut guard = links.0.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some(link) = guard.iter_mut().find(|l| l.session_id == session_id) {
+        let mut guard = links.links.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(link) = guard.iter_mut().rev().find(|l| l.session_id == session_id) {
             link.watched = false;
         }
     });
@@ -1163,13 +1434,7 @@ pub(crate) fn host_chat_wait_outcome<R: Runtime>(
     app: &AppHandle<R>,
     raw: &str,
 ) -> Result<Option<Value>, (String, String)> {
-    if let Some(ChatTarget::AcpSession(sid)) = parse_chat_target(raw)
-        && let Some(session) = app.try_state::<AcpAgentsRuntime>().and_then(|acp| {
-            acp.all_sessions_live()
-                .into_iter()
-                .find(|s| s.session_id == sid)
-        })
-    {
+    if let Some(session) = resolve_live_acp_session_for_chat_ref(app, raw) {
         let state = acp_session_state(&session);
         if state == "running" {
             return Ok(None);
@@ -1320,13 +1585,16 @@ pub(crate) fn host_chat_read<R: Runtime>(
         }));
     }
 
-    let threads = load_saved_threads(app);
     let target_id = match parse_chat_target(raw) {
         Some(ChatTarget::SavedThread(id)) => id,
         // A conversation with an AI agent whose session is gone: the thread that kept it.
         Some(ChatTarget::AcpSession(id)) => linked_thread_id(app, &id).unwrap_or(id),
         None => raw.to_owned(),
     };
+    if let Some(sid) = linked_session_id_for_thread(app, &target_id) {
+        let _ = mirror_acp_session(app, &sid);
+    }
+    let threads = load_saved_threads(app);
     if let Some(thread) = threads
         .into_iter()
         .find(|t| t.id == target_id || saved_thread_path(&t.id).eq_ignore_ascii_case(raw))
@@ -1778,13 +2046,10 @@ pub(crate) fn host_chat_send<R: Runtime>(
             }
         });
 
-    if let Some(ChatTarget::AcpSession(sid)) = parse_chat_target(raw_path)
+    if let Some(session) = resolve_live_acp_session_for_chat_ref(app, raw_path)
         && let Some(acp) = app.try_state::<AcpAgentsRuntime>()
-        && let Some(session) = acp
-            .all_sessions_live()
-            .into_iter()
-            .find(|s| s.session_id == sid)
     {
+        let sid = session.session_id;
         let running = matches!(
             session.status.as_str(),
             "working" | "starting" | "waiting_approval"
@@ -1797,9 +2062,11 @@ pub(crate) fn host_chat_send<R: Runtime>(
             ));
         }
         let eff_mode = if mode == "now" { "" } else { mode };
+        reset_acp_link_failure(app, &sid);
         acp.session_send_with_mode(&sid, text, eff_mode)
             .map_err(|e| (control_error::FAILED.to_owned(), e))?;
-        // (Its thread, if it has one, gets this turn too — also after a turn that failed.)
+        // Mirror the just-recorded user prompt immediately and ensure the watcher follows the reply.
+        let _ = mirror_acp_session(app, &sid);
         ensure_acp_thread_mirror(app, &sid);
         return Ok(json!({ "path": acp_session_path(&sid) }));
     }
@@ -1884,9 +2151,10 @@ pub(crate) fn host_chat_stop<R: Runtime>(
             )
         })?;
 
-    if let Some(ChatTarget::AcpSession(sid)) = parse_chat_target(raw_path)
+    if let Some(session) = resolve_live_acp_session_for_chat_ref(app, raw_path)
         && let Some(acp) = app.try_state::<AcpAgentsRuntime>()
     {
+        let sid = session.session_id;
         let stopped = acp
             .session_cancel(&sid)
             .map_err(|e| (control_error::FAILED.to_owned(), e))?;
@@ -1938,9 +2206,10 @@ pub(crate) fn host_chat_answer<R: Runtime>(
             )
         })?;
 
-    if let Some(ChatTarget::AcpSession(sid)) = parse_chat_target(raw_path)
+    if let Some(session) = resolve_live_acp_session_for_chat_ref(app, raw_path)
         && let Some(acp) = app.try_state::<AcpAgentsRuntime>()
     {
+        let sid = session.session_id;
         let answered = acp
             .session_answer_by_option(&sid, option)
             .map_err(|e| (control_error::FAILED.to_owned(), e))?;
@@ -2088,9 +2357,10 @@ pub(crate) fn host_chat_resume<R: Runtime>(
             )
         })?;
 
-    if let Some(ChatTarget::AcpSession(sid)) = parse_chat_target(raw_path)
+    if let Some(session) = resolve_live_acp_session_for_chat_ref(app, raw_path)
         && let Some(acp) = app.try_state::<AcpAgentsRuntime>()
     {
+        let sid = session.session_id;
         let resumed = acp
             .session_resume_queue(&sid)
             .map_err(|e| (control_error::FAILED.to_owned(), e))?;
@@ -2803,6 +3073,283 @@ async fn fetch_single_host_overview(
     state
 }
 
+/// Live ACP session metadata linked to a local Agents view thread (`acp_thread_session`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AcpThreadSessionDto {
+    pub linked: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub path: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thread_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent_name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub status: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub streaming_text: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub streaming_thoughts: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub pending_approvals: Vec<AcpApprovalRequestDto>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub activity: Option<AcpActivityDto>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+}
+
+impl AcpThreadSessionDto {
+    fn unlinked() -> Self {
+        Self {
+            linked: false,
+            session_id: None,
+            path: None,
+            thread_id: None,
+            agent_id: None,
+            agent_name: None,
+            status: None,
+            streaming_text: None,
+            streaming_thoughts: None,
+            pending_approvals: Vec::new(),
+            activity: None,
+            error: None,
+        }
+    }
+}
+
+/// Result of routing a thread composer prompt to a linked live ACP session (`acp_thread_send`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AcpThreadSendResultDto {
+    pub routed: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub path: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thread_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent_name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub status: Option<String>,
+}
+
+impl AcpThreadSendResultDto {
+    fn unrouted() -> Self {
+        Self {
+            routed: false,
+            session_id: None,
+            path: None,
+            thread_id: None,
+            agent_id: None,
+            agent_name: None,
+            status: None,
+        }
+    }
+}
+
+/// Resolves whether a local Agents thread is linked to (or matches) a live ACP coding session,
+/// returning its live streaming/approval snapshot and optionally flushing completed messages into
+/// the thread.
+#[tauri::command]
+pub async fn acp_thread_session<R: Runtime>(
+    app: AppHandle<R>,
+    thread_id: String,
+    project: Option<String>,
+    mode: Option<String>,
+    model: Option<String>,
+    sync: Option<bool>,
+) -> Result<AcpThreadSessionDto, String> {
+    let app_for_work = app.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let trimmed_tid = thread_id.trim();
+        if trimmed_tid.is_empty() {
+            return Ok(AcpThreadSessionDto::unlinked());
+        }
+        let Some(resolved) = resolve_live_acp_session_for_thread(
+            &app_for_work,
+            Some(trimmed_tid),
+            project.as_deref(),
+            mode.as_deref(),
+            model.as_deref(),
+        ) else {
+            return Ok(AcpThreadSessionDto::unlinked());
+        };
+        if sync.unwrap_or(false) && resolved.already_linked {
+            let _ = mirror_acp_session(&app_for_work, &resolved.session_id);
+        }
+        let Some(session) = app_for_work
+            .try_state::<AcpAgentsRuntime>()
+            .and_then(|acp| {
+                acp.all_sessions_live()
+                    .into_iter()
+                    .find(|s| s.session_id == resolved.session_id && s.status != "stopped")
+            })
+        else {
+            return Ok(AcpThreadSessionDto::unlinked());
+        };
+        let streaming = session
+            .messages
+            .iter()
+            .rev()
+            .find(|m| m.role == "assistant" && m.status.as_deref() == Some("streaming"));
+        let streaming_text = streaming.map(|m| m.text.clone()).filter(|t| !t.is_empty());
+        let streaming_thoughts = streaming
+            .and_then(|m| m.thoughts.clone())
+            .filter(|t| !t.is_empty());
+        Ok(AcpThreadSessionDto {
+            linked: true,
+            path: Some(acp_session_path(&session.session_id)),
+            session_id: Some(session.session_id),
+            thread_id: Some(trimmed_tid.to_owned()),
+            agent_id: Some(session.agent_id),
+            agent_name: Some(session.agent_name),
+            status: Some(session.status),
+            streaming_text,
+            streaming_thoughts,
+            pending_approvals: session.pending_approvals,
+            activity: session.activity,
+            error: session.error,
+        })
+    })
+    .await
+    .map_err(|e| format!("ACP thread session lookup failed: {e}"))?
+}
+
+/// Forwards a thread composer message to the thread's linked live ACP agent session (or an
+/// unlinked live ACP session matching the same Code project) and mirrors turns back into the
+/// thread. Returns `{ routed: false }` when no live ACP session applies so callers can fall back
+/// to the built-in AI provider or `agents.send`.
+#[tauri::command]
+pub async fn acp_thread_send<R: Runtime>(
+    app: AppHandle<R>,
+    thread_id: Option<String>,
+    prompt: String,
+    project: Option<String>,
+    mode: Option<String>,
+    model: Option<String>,
+) -> Result<AcpThreadSendResultDto, String> {
+    let app_for_work = app.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let trimmed_prompt = prompt.trim();
+        if trimmed_prompt.is_empty() {
+            return Ok(AcpThreadSendResultDto::unrouted());
+        }
+        let Some(resolved) = resolve_live_acp_session_for_thread(
+            &app_for_work,
+            thread_id.as_deref(),
+            project.as_deref(),
+            mode.as_deref(),
+            model.as_deref(),
+        ) else {
+            return Ok(AcpThreadSendResultDto::unrouted());
+        };
+        let Some(acp) = app_for_work.try_state::<AcpAgentsRuntime>() else {
+            return Ok(AcpThreadSendResultDto::unrouted());
+        };
+        let Some(session) = acp
+            .all_sessions_live()
+            .into_iter()
+            .find(|s| s.session_id == resolved.session_id)
+        else {
+            return Ok(AcpThreadSendResultDto::unrouted());
+        };
+        if session.status == "stopped" {
+            return Ok(AcpThreadSendResultDto::unrouted());
+        }
+        if matches!(
+            session.status.as_str(),
+            "working" | "starting" | "waiting_approval"
+        ) {
+            return Err("A turn is already running in this ACP session".to_owned());
+        }
+
+        let target_thread_id = if let Some(tid) = thread_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            && load_saved_threads(&app_for_work)
+                .iter()
+                .any(|t| t.id == tid)
+        {
+            tid.to_owned()
+        } else {
+            let mut create_params = serde_json::Map::new();
+            create_params.insert(
+                "title".to_owned(),
+                Value::String(first_line_trimmed(trimmed_prompt, 64)),
+            );
+            create_params.insert(
+                "model".to_owned(),
+                Value::String(session.agent_name.clone()),
+            );
+            let proj_label = project
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .or_else(|| {
+                    (!session.project.trim().is_empty()).then_some(session.project.as_str())
+                });
+            if let Some(p) = proj_label {
+                create_params.insert("project".to_owned(), Value::String(p.to_owned()));
+            }
+            let effective_mode = mode
+                .as_deref()
+                .map(str::trim)
+                .filter(|m| matches!(*m, "notes" | "plan" | "build"))
+                .unwrap_or("build");
+            create_params.insert("mode".to_owned(), Value::String(effective_mode.to_owned()));
+            let created =
+                record_turn(&app_for_work, Value::Object(create_params)).map_err(|(_, msg)| msg)?;
+            let created_id = created
+                .get("thread")
+                .and_then(|t| t.get("id"))
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_owned();
+            if created_id.is_empty() {
+                return Err("Failed to allocate conversation thread".to_owned());
+            }
+            created_id
+        };
+
+        if !resolved.already_linked {
+            let existing_ids: HashSet<String> =
+                session.messages.iter().map(|m| m.id.clone()).collect();
+            register_acp_thread_link(
+                &app_for_work,
+                &session.session_id,
+                &target_thread_id,
+                existing_ids,
+            );
+        } else {
+            reset_acp_link_failure(&app_for_work, &session.session_id);
+        }
+
+        acp.session_send_with_mode(&session.session_id, trimmed_prompt.to_owned(), "")?;
+        let _ = mirror_acp_session(&app_for_work, &session.session_id);
+        ensure_acp_thread_mirror(&app_for_work, &session.session_id);
+
+        Ok(AcpThreadSendResultDto {
+            routed: true,
+            path: Some(acp_session_path(&session.session_id)),
+            session_id: Some(session.session_id),
+            thread_id: Some(target_thread_id),
+            agent_id: Some(session.agent_id),
+            agent_name: Some(session.agent_name),
+            status: Some("working".to_owned()),
+        })
+    })
+    .await
+    .map_err(|e| format!("ACP thread send task failed: {e}"))?
+}
+
 // ---------------------------------------------------------------------------
 // Public Tauri Commands (Phone / Client Side)
 // ---------------------------------------------------------------------------
@@ -3333,7 +3880,241 @@ pub async fn acp_remote_project_changes<R: Runtime>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::acp_agents::{AcpApprovalRequestDto, AcpMessageDto, AcpPermissionOptionDto};
+    use crate::acp_agents::AcpPermissionOptionDto;
+
+    fn make_live_session(
+        session_id: &str,
+        agent_id: &str,
+        agent_name: &str,
+        project: &str,
+        working_dir: &str,
+        status: &str,
+    ) -> AcpLiveSessionSnapshot {
+        AcpLiveSessionSnapshot {
+            session_id: session_id.to_owned(),
+            agent_id: agent_id.to_owned(),
+            agent_name: agent_name.to_owned(),
+            working_dir: working_dir.to_owned(),
+            project: project.to_owned(),
+            branch: "main".to_owned(),
+            status: status.to_owned(),
+            messages: Vec::new(),
+            pending_approvals: Vec::new(),
+            session_info: None,
+            activity: None,
+            error: None,
+            ended_at_ms: None,
+            queued_prompts: Vec::new(),
+            queue_held: false,
+        }
+    }
+
+    #[test]
+    fn select_live_acp_session_routes_linked_and_matching_project_threads_without_affecting_notes()
+    {
+        let s1 = make_live_session(
+            "acp_1",
+            "bench",
+            "Bench Agent",
+            "pantry",
+            "/repo/pantry",
+            "ready",
+        );
+        let s2 = make_live_session(
+            "acp_2",
+            "claude",
+            "Claude Code",
+            "pantry",
+            "/repo/pantry",
+            "ready",
+        );
+        let s_stopped = make_live_session(
+            "acp_dead",
+            "bench",
+            "Bench Agent",
+            "pantry",
+            "/repo/pantry",
+            "stopped",
+        );
+        let s_other = make_live_session(
+            "acp_other",
+            "bench",
+            "Bench Agent",
+            "żółć",
+            "/repo/żółć",
+            "ready",
+        );
+
+        let sessions = vec![s1, s2, s_stopped, s_other];
+        let links = vec![
+            ("thread-linked-1".to_owned(), "acp_1".to_owned()),
+            ("thread-dead".to_owned(), "acp_dead".to_owned()),
+            ("thread-notes-acp".to_owned(), "acp_other".to_owned()),
+        ];
+        let saved: HashSet<String> = [
+            "thread-linked-1",
+            "thread-dead",
+            "thread-notes-acp",
+            "thread-project-unlinked",
+            "thread-notes-plain",
+        ]
+        .into_iter()
+        .map(str::to_owned)
+        .collect();
+
+        // 1. Direct AcpThreadLink resolves directly to its pinned session (even when another session exists).
+        assert_eq!(
+            select_live_acp_session_for_thread(
+                &sessions,
+                &links,
+                &saved,
+                Some("thread-linked-1"),
+                "pantry",
+                "build",
+                "Claude Code",
+                Some(("pantry", "pantry", "/repo/pantry")),
+            ),
+            Some(ResolvedLiveAcpSession {
+                session_id: "acp_1".to_owned(),
+                already_linked: true,
+            })
+        );
+
+        // 2. Unlinked project thread matches an unlinked live session for the same project and never
+        //    hijacks `acp_1` (already linked to `thread-linked-1`).
+        assert_eq!(
+            select_live_acp_session_for_thread(
+                &sessions,
+                &links,
+                &saved,
+                Some("thread-project-unlinked"),
+                "pantry",
+                "build",
+                "Bench Agent",
+                Some(("pantry", "pantry", "/repo/pantry")),
+            ),
+            Some(ResolvedLiveAcpSession {
+                session_id: "acp_2".to_owned(),
+                already_linked: false,
+            })
+        );
+
+        // 3. Stopped linked session is not selected; if an unlinked live session exists for the same
+        //    project, it can take over, otherwise None.
+        assert_eq!(
+            select_live_acp_session_for_thread(
+                &sessions,
+                &links,
+                &saved,
+                Some("thread-dead"),
+                "pantry",
+                "build",
+                "Bench Agent",
+                Some(("pantry", "pantry", "/repo/pantry")),
+            ),
+            Some(ResolvedLiveAcpSession {
+                session_id: "acp_2".to_owned(),
+                already_linked: false,
+            })
+        );
+
+        // 4. Plain unlinked Notes thread NEVER binds to a project's live ACP session.
+        assert_eq!(
+            select_live_acp_session_for_thread(
+                &sessions,
+                &links,
+                &saved,
+                Some("thread-notes-plain"),
+                "Notes",
+                "notes",
+                "Bench Agent",
+                None,
+            ),
+            None
+        );
+
+        // 5. A Notes thread EXPLICITLY linked in AcpThreadLinks (e.g. `chat start --partner acp:...`)
+        //    DOES route to its explicitly linked session (preserving Polish project/session names).
+        assert_eq!(
+            select_live_acp_session_for_thread(
+                &sessions,
+                &links,
+                &saved,
+                Some("thread-notes-acp"),
+                "Notes",
+                "notes",
+                "Bench Agent",
+                None,
+            ),
+            Some(ResolvedLiveAcpSession {
+                session_id: "acp_other".to_owned(),
+                already_linked: true,
+            })
+        );
+
+        // 6. Project thread for an unrelated project does NOT match pantry sessions.
+        assert_eq!(
+            select_live_acp_session_for_thread(
+                &sessions,
+                &links,
+                &saved,
+                Some("thread-project-unlinked"),
+                "unrelated",
+                "build",
+                "Bench Agent",
+                Some(("unrelated", "unrelated", "/repo/unrelated")),
+            ),
+            None
+        );
+
+        // 7. Matching by working_dir inside project root works even if `session.project` is empty,
+        //    and avoids sibling prefix collisions (`/repo/pantry2` must not match `/repo/pantry`).
+        let s_cwd = make_live_session(
+            "acp_cwd",
+            "bench",
+            "Bench Agent",
+            "",
+            "/repo/pantry/subdir",
+            "ready",
+        );
+        let s_sibling = make_live_session(
+            "acp_sibling",
+            "bench",
+            "Bench Agent",
+            "",
+            "/repo/pantry2",
+            "ready",
+        );
+        assert_eq!(
+            select_live_acp_session_for_thread(
+                &[s_sibling],
+                &[],
+                &saved,
+                Some("thread-project-unlinked"),
+                "pantry",
+                "build",
+                "",
+                Some(("pantry", "pantry", "/repo/pantry")),
+            ),
+            None
+        );
+        assert_eq!(
+            select_live_acp_session_for_thread(
+                &[s_cwd],
+                &[],
+                &saved,
+                Some("thread-project-unlinked"),
+                "pantry",
+                "build",
+                "",
+                Some(("pantry", "pantry", "/repo/pantry")),
+            ),
+            Some(ResolvedLiveAcpSession {
+                session_id: "acp_cwd".to_owned(),
+                already_linked: false,
+            })
+        );
+    }
 
     #[test]
     fn remote_chat_paths_pass_acp_validation_and_round_trip() {
