@@ -28,21 +28,6 @@ empty and all open PRs merge.
 
 ## Backlog
 
-* **P1: Route project thread composer messages to its linked live ACP agent session** *(proposed by
-  Fable 5.2 in PR #482, verified 2026-12-15)*
-  * **Scope:** `web/src/store/appStore.ts`, `web/src/views/AgentsView.tsx`,
-    `src-tauri/src/remote_threads.rs`, `tests/desktop/agents-thread-composer-acp.test.mjs`
-  * **Problem:** Sending a message from a thread composer (`web/src/store/appStore.ts:4922,5340`)
-    always targets the built-in AI provider or falls back to `agents.send` (which replies
-    "Recorded message in … (no external AI provider configured)" at
-    `rust/crates/brulion-app-shell/src/shell.rs`), even when the thread is linked to a live ACP
-    agent session (e.g., created by `app chat start --project`).
-  * **Done when:** Sending a message in a project thread linked to an ACP agent session forwards
-    the prompt to that ACP session (`threadPath` ↔ `path` from `chatStart` / `chatLive`) and
-    streams/records the agent's reply in the thread.
-  * **Tests:** Vitest routing tests for `sendAgentMessage` and a desktop E2E test with the scripted
-    ACP agent replying to a follow-up typed into the thread's composer.
-
 * **Flashcards: support recall-fork `tracked_files.json` FSRS state and picture occlusion cards**
   *(existing TODO, verified by Opus 5.5 & Sonnet 5.5)*
   * **Scope:** `plugins/fiszki/`,
