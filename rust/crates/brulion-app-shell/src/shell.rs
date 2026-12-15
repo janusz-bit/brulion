@@ -25,10 +25,10 @@ use brulion_markdown::{
     set_task_status,
 };
 use brulion_notebook::{
-    CaptureKind, LoaderStats, PathProblemKind, Relocation, append_block, build_capture_line,
-    build_index, capture_kind_name, create_folder, create_page, delete_path, dialect_config,
-    ensure_journal, journal_file_for, move_path, new_page_path, parse_item_ref, rename_page,
-    resolve as resolve_item_ref,
+    CaptureKind, LoaderStats, PathProblemKind, Relocation, WorkerPool, append_block,
+    build_capture_line, build_index, capture_kind_name, create_folder, create_page, delete_path,
+    dialect_config, ensure_journal, journal_file_for, move_path, new_page_path, parse_item_ref,
+    rename_page, resolve as resolve_item_ref,
 };
 use brulion_util::paths;
 use brulion_vault::config::{CHATS_FOLDER, VaultConfig, is_chat_data_file};
@@ -232,6 +232,13 @@ pub struct ShellConfig {
     /// ([`AppShell::index_cache_step`], [`AppShell::save_index_cache`]). `None` (the default)
     /// keeps none and reads none: the browser build and tests.
     pub index_cache: Option<IndexCacheConfig>,
+    /// The threads that read, decode and parse the notes when a notebook opens
+    /// (`brulion_notebook::IndexLoader`, docs/PERFORMANCE.md "Cold start on worker threads"):
+    /// the open waits for them (`IndexLoader::finish`) while this thread merges what they
+    /// prepared, and the full-text documents they prepare are adopted with the notes, so
+    /// [`AppShell::warm_search_index`] has nothing left. The default has none: everything runs
+    /// on the thread that opens the notebook (the browser build, tests).
+    pub index_load_workers: WorkerPool,
     /// The host's data folder for the device state of its notebooks (version history, the local
     /// store, the App Lock's file, the index cache): `<app data>/vaults/<vault id>`, the folder
     /// `brulion-cli` uses for the same notebook, so the two share it. A notebook's own
@@ -261,6 +268,7 @@ impl fmt::Debug for ShellConfig {
             .field("spell_enabled", &self.spell_enabled)
             .field("spell_languages", &self.spell_languages)
             .field("index_cache", &self.index_cache)
+            .field("index_load_workers", &self.index_load_workers)
             .field("device_state", &self.device_state)
             .finish()
     }
@@ -284,6 +292,7 @@ impl Default for ShellConfig {
             spell_enabled: None,
             spell_languages: None,
             index_cache: None,
+            index_load_workers: WorkerPool::default(),
             device_state: None,
         }
     }
@@ -371,6 +380,7 @@ pub struct AppShell {
     id_counter: u64,
     state_revision: u64,
     index_cache: Option<IndexCacheConfig>,
+    index_load_workers: WorkerPool,
     device_state: Option<DeviceStateConfig>,
     /// Cumulative number of `brulion_stats::count_markdown` invocations performed by
     /// `stats.summary` across the shell's lifetime (used by tests/diagnostics to verify
@@ -557,6 +567,7 @@ impl AppShell {
             id_counter: 1,
             state_revision: 0,
             index_cache: config.index_cache,
+            index_load_workers: config.index_load_workers,
             device_state: config.device_state,
             stats_markdown_count_calls: 0,
         };
@@ -4068,6 +4079,7 @@ impl AppShell {
             self.index_cache
                 .as_ref()
                 .map(|config| (config, cache_path.as_str())),
+            &self.index_load_workers,
         );
         let index_cache = self.index_cache.as_ref().map(|config| {
             IndexCacheState::new(
@@ -4080,10 +4092,11 @@ impl AppShell {
                 carried_save,
             )
         });
-        // The full-text index is not built here: it was about a quarter of opening a notebook
-        // (a cold start waits for this). The cache's full-text section is taken as it is; a
-        // search builds what is missing on the spot, and the host builds the rest in small steps
-        // once the app is up (`warm_search_index`).
+        // Without the host's threads the full-text index is not built here: it was about a
+        // quarter of opening a notebook (a cold start waits for this). The cache's full-text
+        // section is taken as it is; a search builds what is missing on the spot, and the host
+        // builds the rest in small steps once the app is up (`warm_search_index`). With them the
+        // workers prepared the documents beside the notes and they were adopted with them.
 
         let favorites = load_favorites(&vault);
         let root_path = vault.root_path().to_string();

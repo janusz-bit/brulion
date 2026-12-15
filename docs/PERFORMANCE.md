@@ -5237,9 +5237,68 @@ the text and the key the loader has, so a note from the cache holds its text onc
 one does.
 
 What is left is per-note work on one thread (read, hash, decode or parse, the entry): about
-150 ms of the 188 and 190 ms of the 235. `IndexLoader` can run it on a host's threads (L1); the
-app shell does not lend it any yet (TODO.md). A change by another program no longer loads the
-whole notebook again: see the next section.
+150 ms of the 188 and 190 ms of the 235. `IndexLoader` can run it on a host's threads (L1); since
+2026-12-15 the app lends it some ("Cold start on worker threads" below). A change by another
+program no longer loads the whole notebook again: see the next section.
+
+### Cold start on worker threads (L1 in the Rust shell, 2026-12-15)
+
+`ShellConfig::index_load_workers` (a `WorkerPool`, beside `IndexCacheConfig::workers`) lends the
+threads that open a notebook: `load_index` (`brulion-app-shell/src/index_cache.rs`) hands it to
+`brulion_notebook::IndexLoader`, whose workers read and hash each note, take it from the index
+cache or parse it and prepare its index entry and full-text document, while the thread that opens
+the notebook merges; `IndexLoader::finish` waits for them and takes the notes none of them
+started itself. The documents are adopted with the notes (`VaultIndex::adopt_search`), on the
+cache's full-text section when it has one, so `AppShell::warm_search_index` has nothing left and
+the `brulion-search-warmup` thread no longer holds the backend in 8 ms steps after a first start.
+Every open uses it — the start, another notebook, a reload after a `rescan`.
+
+`src-tauri` (desktop and Android, `backend.rs` `index_load_workers()`) lends
+clamp(cores − 1, 1, 4) threads, each job on a `brulion-index-load` thread that ends with it (one
+that cannot be started leaves its notes to the opening thread). The browser build lends none and
+loads as before, everything on its one thread, the full-text index built after the start. The
+`startup: index:` line says how many threads loaded the notebook and, without a cache, `full-text
+index built with the notes`.
+
+One gap stays: a cache whose full-text section was written before the section was complete (the
+app sent to the background within seconds of a first start) has notes the section holds no
+document of; the workers make documents only for notes they parse or for a cache without a
+section, so those are left for the warm-up, as on one thread
+(`tests/index_cache.rs` `a_threaded_open_of_a_cache_saved_before_the_full_text_index_was_built`).
+
+**Measured** (release build of `rust/`, `AppShell::new` to the open notebook; the notebook of
+`scripts/bench-notebook.py`, 3,000 notes of 20 blocks, read into memory first — `MemFs`, no
+disk; each kind of open interleaved with the others, 15 rounds after one to warm up, median
+[range]; `tests/index_cache.rs` `open_on_load_threads_measured`, an ignored test:
+`BRULION_BENCH_ROUNDS=15 BRULION_BENCH_NOTEBOOK=<folder> cargo test --release --locked -p
+brulion-app-shell --test index_cache -- --ignored --nocapture open_on_load_threads_measured`).
+"Before" is the open on one thread, the path `main` takes and the browser build still takes. The
+machine (x86_64, 16 threads) was shared with other builds — load average 20–29 —, so every time is
+2–3× that of the quiet machine of the section above; the ratios are what to read. Two runs:
+
+| | before (one thread) | 1 worker | 2 workers | 4 workers (the desktop app) |
+| --- | --- | --- | --- | --- |
+| no cache: the open | 755 / 798 ms | 874 / 1,008 ms | 689 / 822 ms | **549 / 636 ms** |
+| no cache: full-text index built after the open | 517 / 557 ms | 0 | 0 | **0** |
+| no cache: both | 1,272 / 1,355 ms | 874 / 1,008 ms | 689 / 822 ms | **549 / 636 ms (−57 % / −53 %)** |
+| from the cache: the open | 606 / 618 ms | 461 / 484 ms | 357 / 392 ms | **287 / 326 ms (−53 % / −47 %)** |
+
+Ranges, first run, no cache: 711–878, 820–1,143, 624–882, 490–684 ms, full-text after 471–634 ms;
+from the cache: 551–669, 417–554, 299–507, 238–440 ms. (The second run: no cache 759–892,
+900–1,821, 695–1,504, 581–1,194 ms; from the cache 598–783, 438–652, 344–585, 278–600 ms.)
+
+* Without a cache — the first start after every app update — the open with four workers is
+  27–20 % shorter although it now also prepares all 3,000 full-text documents, which one thread
+  built after the open (another 517–557 ms holding the backend in steps): of the two together
+  four workers leave 43–47 %.
+* From the cache the open halves. With one worker the open is already shorter than on one
+  thread: `finish` reads and parses alongside it (two threads in all).
+* One worker without a cache is slower than one thread: it prepares the documents too, which
+  the open on one thread leaves for later.
+* What four workers do not take is the merge on the opening thread (the entries into the
+  index, the links resolved at the end, the vault's bookkeeping of each read) and the rest of
+  an open (the folder's scan, the settings, spelling) — as in the C++ (2.7× with four, above).
+
 
 ### Another program's change: one note, not the notebook (2026-12-14)
 

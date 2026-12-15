@@ -22,7 +22,7 @@ use brulion_app_shell::{
     NotificationKind, PlatformKind, QuickCaptureResult, RecentVault, ResolvedOpenRef, RpcError,
     ShellConfig, ShellEvent, SyncStateKind, SyncStatus, ThemeResponse, UiLanguage,
     UpcomingReminder, VaultChangeReason, VaultDeleteResult, VaultDocsResult, VaultStatus,
-    is_docs_vault_path,
+    WorkerJob, WorkerPool, is_docs_vault_path,
 };
 use brulion_extensions::appapi::ThemeLayer;
 use brulion_host::Clock;
@@ -67,6 +67,37 @@ impl Clock for SystemHostClock {
     fn monotonic_ms(&self) -> u64 {
         u64::try_from(self.started.elapsed().as_millis()).unwrap_or(u64::MAX)
     }
+}
+
+/// The most threads opening a notebook borrows: with four the C++ loader was 2.7× as fast as on
+/// one, the merge on the opening thread being what is left (docs/PERFORMANCE.md L1).
+const MAX_INDEX_LOAD_WORKERS: usize = 4;
+
+/// How many threads read, decode and parse the notes when a notebook opens on a device with
+/// `cores` of them: one fewer (the opening thread merges what they prepare), at least one, at
+/// most [`MAX_INDEX_LOAD_WORKERS`].
+fn index_load_worker_count(cores: usize) -> usize {
+    cores.saturating_sub(1).clamp(1, MAX_INDEX_LOAD_WORKERS)
+}
+
+/// Runs one worker of an open (its loop over the notes) on a `brulion-index-load` thread that ends
+/// with it. A thread that cannot be started leaves its job undone — the opening thread reads and
+/// parses the notes no worker took (`IndexLoader::finish`); running the job there instead would
+/// wait for room only the merge after it makes.
+fn run_on_index_load_thread(job: WorkerJob) {
+    let spawned = std::thread::Builder::new()
+        .name("brulion-index-load".to_owned())
+        .spawn(job);
+    if let Err(e) = spawned {
+        log::warn!("cannot start an index load thread ({e}); the open reads those notes itself");
+    }
+}
+
+/// The threads the app lends the shell to open a notebook (desktop and Android;
+/// `ShellConfig::index_load_workers`, docs/PERFORMANCE.md "Cold start on worker threads").
+pub(crate) fn index_load_workers() -> WorkerPool {
+    let cores = std::thread::available_parallelism().map_or(1, std::num::NonZeroUsize::get);
+    WorkerPool::new(index_load_worker_count(cores), run_on_index_load_thread)
 }
 
 /// Resolves desktop Hunspell dictionary search directories (empty on Android/iOS, where the
@@ -434,6 +465,7 @@ impl AppBackend {
             spell_enabled: persisted.spell.as_ref().and_then(|s| s.enabled),
             spell_languages: persisted.spell.as_ref().and_then(|s| s.languages.clone()),
             index_cache: crate::index_cache::shell_config(),
+            index_load_workers: index_load_workers(),
             device_state,
             ..ShellConfig::default()
         };
@@ -601,12 +633,14 @@ impl AppBackend {
         let notes = stats.total.saturating_sub(stats.attachments);
         let full_text = if stats.search_from_cache {
             "from the cache"
+        } else if stats.workers > 0 {
+            "built with the notes"
         } else {
             "built later"
         };
         Some(format!(
-            "{notes} notes, {} from the index cache, {} parsed (cache {}; full-text index {full_text}) in {} ms",
-            stats.from_cache, stats.parsed, stats.cache, stats.elapsed_ms
+            "{notes} notes, {} from the index cache, {} parsed (cache {}; full-text index {full_text}) in {} ms, {} worker thread(s)",
+            stats.from_cache, stats.parsed, stats.cache, stats.elapsed_ms, stats.workers
         ))
     }
 
@@ -5457,6 +5491,79 @@ mod tests {
             .iter()
             .map(|r| r["pageId"].as_str().unwrap().to_owned())
             .collect()
+    }
+
+    #[test]
+    fn an_open_borrows_one_thread_fewer_than_the_cores_and_at_most_four() {
+        assert_eq!(index_load_worker_count(0), 1);
+        assert_eq!(index_load_worker_count(1), 1);
+        assert_eq!(index_load_worker_count(2), 1);
+        assert_eq!(index_load_worker_count(3), 2);
+        assert_eq!(index_load_worker_count(5), 4);
+        assert_eq!(index_load_worker_count(64), 4);
+        assert_eq!(index_load_workers().threads, {
+            let cores = std::thread::available_parallelism().map_or(1, std::num::NonZeroUsize::get);
+            index_load_worker_count(cores)
+        });
+    }
+
+    /// The app opens a notebook on its load threads: every note is parsed there, its full-text
+    /// document comes with it (nothing is left for the warm-up), and Search answers as after an
+    /// open on one thread.
+    #[test]
+    fn a_notebook_opens_on_the_load_threads() {
+        const NOTES: usize = 60;
+        let (_dir, vault_dir, mut backend) = backend_with_notes(NOTES);
+        let stats = backend.index_load_stats().expect("notebook open").clone();
+        assert_eq!(stats.workers, index_load_workers().threads, "{stats:?}");
+        assert!(stats.workers >= 1);
+        assert_eq!((stats.parsed, stats.from_cache), (NOTES, 0), "{stats:?}");
+        assert_eq!(
+            backend
+                .active_index()
+                .expect("notebook open")
+                .pending_search_documents(),
+            0,
+            "the workers' full-text documents were adopted"
+        );
+        assert!(!backend.warm_search_index(1_000), "nothing left to build");
+        let summary = backend.index_load_summary().expect("summary");
+        assert!(
+            summary.contains("full-text index built with the notes)")
+                && summary.ends_with(&format!(", {} worker thread(s)", stats.workers)),
+            "{summary}"
+        );
+
+        // One thread, the same notebook: the same answers.
+        let mut inline = AppBackend::with_shell_config(
+            Arc::new(StdFs::new()),
+            Arc::new(SystemHostClock::new()),
+            ShellConfig {
+                vault_path: Some(vault_dir.to_string_lossy().into_owned()),
+                ..ShellConfig::default()
+            },
+            None,
+        );
+        assert_eq!(inline.index_load_stats().expect("open").workers, 0);
+        for query in [
+            "znacznik017",
+            "żółw",
+            "Notatka 42",
+            "#pilne",
+            "nie ma takiego słowa",
+        ] {
+            assert_eq!(
+                found_pages(&mut backend, query),
+                found_pages(&mut inline, query),
+                "{query}"
+            );
+        }
+        assert_eq!(
+            found_pages(&mut backend, "znacznik017")
+                .first()
+                .map(String::as_str),
+            Some("Notatka 17 żółw.md")
+        );
     }
 
     #[test]
