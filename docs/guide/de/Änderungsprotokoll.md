@@ -7,6 +7,21 @@ brulion: document
 
 Hier findest du, was sich in jeder Version von Brulion geändert hat, die neueste zuerst. Die vollständigen Versionshinweise mit Downloads stehen auf GitHub: https://github.com/janusz-bit/brulion/releases
 
+## 0.49.0 — 15. Dezember 2026
+
+**Leistung, Gerätezustand & Datenschutz**
+- **Schnellerer Kaltstart und dauerhafter Index-Cache** — Notizbücher öffnen parallel zur WebView aus einem dauerhaften `index-cache.bin` (nur geänderte Notizen werden neu geparst), mit verzögert geladenen Wörterbüchern, Browser-Parität und CSS-Teilen, inkrementellen Wortzählungen und dateiweiser Überwachung externer Änderungen.
+- **Einheitlicher privater Gerätezustand und Datenschutz-Standards** — Desktop-App und `brulion-cli` teilen einen benutzerexklusiven Gerätezustandsordner (`<app data>/vaults/<id>`) mit zeitzonenbewusster Cache-Identität und nahtloser Migration aus dem alten `.brulion/state`; Android verschiebt den Gerätezustand aus synchronisierten Ordnern in den privaten App-Speicher und schließt `vaults`, `.brulion-keystore` sowie `models` von Android Auto Backup und Geräteübertragung aus; neue Profile lassen Webbilder standardmäßig aus (auch in Erweiterungsansichten).
+
+**Funktionen & Ansichten**
+- **Geräteübergreifende Agenten und Code-Modus** — Live-Sichtbarkeit, Streaming und Fernsteuerung von Agenten-Threads über Geräte hinweg, synchronisierte `.brulion/chats/`-Threads, Loopback-Freigabeport unter Windows, isolierte Tailscale-Abfrage und IPC-isolierte `previewUrl`-Fenster im Code-Modus.
+- **Bases-Tastaturgitter, Touch-Drag-and-Drop, Blockkommentare & Trainingsmedien** — vollständige Tastaturnavigation, Bereichsauswahl, TSV-Kopieren/Einfügen, Löschen und Rückgängig in Bases-Tabellen; Touch-Drag-and-Drop per Pointer Events in Bases und Kalender; Blockkommentare mit Abzeichen, einem Schreibvorgang pro Kommentar und Sicherungs-/GitHub-/WebDAV-Sync; Übungsfotos und Demovideos in Trainingskatalog und laufenden Einheiten.
+- **Lernkarten, Todoist & vollständiges Deutsch** — Cloze-Darstellung in Blöcken, Überschriften, Callout-Titeln, Fußnotendefinitionen, Lesemodus und Seitengliederung mit PageRank-Gewichtung über `brulion.links`; Todoist-Import für erledigte Aufgaben, archivierte Projekte und Kommentare mit lokalisierten `brulion-tr`-Warnungen live in jedem Host; vollständige Deutsch-Unterstützung in Abfragen, Daten, Prioritäten, Gewohnheiten, Web Clipper und Store-Texten.
+
+**Zuverlässigkeit, Synchronisierung & Pakete**
+- **Konfliktlösung und sicheres Speichern** — `ConflictResolver` in `brulion-app-shell` für Zeichnungen, Whiteboards, Markdown, `.brulion/comments/`, `.brulion/config.json` und `.brulion/chats/*.json` (mit deterministischer Priorität für Original-Chats); Compare-and-Swap-Schreibschutz für ganze Notizen (`page.write`, KI-Übernahme, Android-Teilen), Schutz ungesicherter Canvas-Änderungen vor Hintergrund-Neuladen, React-Error-Boundaries, Medienschutz (`.webm`-Videoeinbettung und WebKitGTK-Plugin-Prüfung) sowie Editor-Korrekturen (Klick-zu-Cursor-Position, SlashMenu-Klicks, Tastendruck-Puffer beim Blockteilen, Anhängezeilen-Autovervollständigung & `Alt+Enter`, Eingaberegeln-Timing).
+- **Browser-WASM, Wörterbücher & F-Droid** — die Browser-WASM-Ausgabe schützt ungelesene/beschädigte Snapshots, erzwingt Ein-Tab-Besitz, behebt WebDAV-Sync, versioniert WASM-Dateien per Build-ID und zeigt bei Speicherfehlern einen lokalisierten Hinweis mit Wiederholen und JSON-Export; Desktop-Pakete bündeln Hunspell-Wörterbücher für `en_US`, `pl_PL` und `de_DE` (mit Live-Neuladen des persönlichen Wörterbuchs); wiederhergestelltes eigenes F-Droid-Repository auf GitHub Pages mit separaten `versionCode`s je ABI (`arm64-v8a` + `armeabi-v7a`), Google-Play-Härtung und reproduzierbare integrierte `.wasm`-Plugins.
+
 ## 0.48.0 — 13. Dezember 2026
 
 **Schnellnotiz, Erinnerungen & Aufgaben**

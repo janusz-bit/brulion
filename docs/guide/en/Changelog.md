@@ -7,6 +7,21 @@ brulion: document
 
 Here you'll find what changed in every version of Brulion, newest first. Full release notes with downloads are on GitHub: https://github.com/janusz-bit/brulion/releases
 
+## 0.49.0 — December 15, 2026
+
+**Performance, Device State & Privacy**
+- **Faster cold start and persistent index cache** — notebooks open beside the WebView from a persistent `index-cache.bin` (parsing only changed notes), with lazy dictionaries, lazy browser parity and CSS chunks, incremental vault word counts, and path-by-path external file watching.
+- **Unified private device state and privacy defaults** — desktop app and `brulion-cli` share one owner-only device state folder (`<app data>/vaults/<id>`) with matching timezone-aware cache identity and seamless migration from legacy `.brulion/state`; Android moves device state out of synced folders into private app storage and excludes `vaults`, `.brulion-keystore`, and `models` from Android Auto Backup and device-to-device transfer; fresh profiles default `webPicturesShown` to off (including in extension views).
+
+**Features & Views**
+- **Cross-device agents and Code mode** — live cross-device agent thread visibility, streaming, and remote steering, synced `.brulion/chats/` threads, loopback grant serving on Windows, isolated Tailscale probing, and IPC-isolated in-app `previewUrl` windows in Code mode.
+- **Bases keyboard grid, touch drag-and-drop, block comments & Gym media** — full keyboard navigation, range selection, TSV copy/paste, Delete, and one-step Undo in Bases tables; Pointer Events touch drag-and-drop in Bases and Calendar; block comments with block badges, single-write saves, and backup/GitHub/WebDAV sync; exercise photos and demonstration videos in Gym catalog and active workouts.
+- **Flashcards, Todoist & German parity** — cloze rendering in plain blocks, headings, callout titles, footnote definitions, reading view, and page outline with PageRank ease weighting via `brulion.links`; Todoist import of completed tasks, archived projects, and task comments with localized `brulion-tr` warnings wired live in every host; full German support in queries, dates, priorities, habits, Web Clipper, and store texts.
+
+**Reliability, Sync & Packaging**
+- **Conflict resolution and safe saves** — `ConflictResolver` wired into `brulion-app-shell` for drawings, canvases, Markdown, `.brulion/comments/`, `.brulion/config.json`, and `.brulion/chats/*.json` (with deterministic primary thread selection); whole-note compare-and-swap guards (`page.write`, AI Apply, Android share), Canvas background-reload protection, React error boundaries, media playback safety gates (`.webm` video embeds and WebKitGTK plugin checks), and editor fixes (click-to-caret placement, SlashMenu clicks, split-block keystroke buffer, append-row autocomplete & `Alt+Enter`, input rules timing).
+- **Browser WASM, dictionaries & F-Droid** — browser WASM protects unread/damaged snapshots, enforces single-tab ownership, fixes WebDAV sync, versions WASM assets by build ID, and shows a localized save-failure notice with Retry and JSON export; desktop packages bundle `en_US`, `pl_PL`, and `de_DE` Hunspell dictionaries (reloading personal dictionaries live); restored Brulion's F-Droid repository on GitHub Pages with per-ABI Android `versionCode`s (`arm64-v8a` + `armeabi-v7a`), Google Play build hardening, and reproducible built-in `.wasm` plugins.
+
 ## 0.48.0 — December 13, 2026
 
 **Capture, reminders & tasks**
