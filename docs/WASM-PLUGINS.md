@@ -202,13 +202,61 @@ in `plugins/example-hello`.
    brulion_plugin_sdk::export_plugin!(MyPlugin);
    ```
 
-4. **Compile to `.wasm`** (and optionally shrink with `wasm-opt`):
+4. **Compile to `.wasm` with remapped paths** (and optionally shrink with `wasm-opt`):
+
+   A plain `cargo build --release --target wasm32-unknown-unknown` embeds your local `CARGO_HOME`,
+   home directory, and path-dependency locations in panic strings — leaking local paths when you
+   share the `.wasm` and making builds non-reproducible across machines. Pass `--remap-path-prefix`
+   through `CARGO_ENCODED_RUSTFLAGS` (matching `scripts/build-wasm-plugins.sh`) so spaces in paths
+   are handled cleanly and any ambient `RUSTFLAGS` or `build.rustflags` are kept out of the build.
+   Because `rustc` applies the **last** matching `--remap-path-prefix`, order prefixes from
+   broadest (`$HOME`, when distinct) to project directory to `CARGO_HOME`:
 
    ```bash
-   cargo build --release --target wasm32-unknown-unknown
-   # Optional size optimization (from Binaryen):
+   project_dir=$(pwd -P)
+   home_dir=${HOME:-}
+   home_dir=${home_dir%/}
+   cargo_home=${CARGO_HOME:-$home_dir/.cargo}
+   [[ $cargo_home == /* ]] || cargo_home="$project_dir/$cargo_home"
+
+   rustflags=()
+   if [[ -n "$home_dir" && "$home_dir" != "$project_dir" && "$home_dir" != "$cargo_home" ]]; then
+     rustflags+=("--remap-path-prefix=$home_dir=/user")
+   fi
+   rustflags+=(
+     "--remap-path-prefix=$project_dir=/plugin"
+     "--remap-path-prefix=$cargo_home=/cargo"
+   )
+
+   env -u RUSTFLAGS \
+     CARGO_ENCODED_RUSTFLAGS="$(IFS=$'\x1f'; printf '%s' "${rustflags[*]}")" \
+     cargo build --release --target wasm32-unknown-unknown
+
+   # Verify no local project, CARGO_HOME, or HOME paths remain in the binary:
+   (
+     wasm=target/wasm32-unknown-unknown/release/my_plugin.wasm
+     for p in "$project_dir" "$cargo_home" "$home_dir"; do
+       [[ ${#p} -gt 2 ]] || continue
+       if LC_ALL=C grep -aqF -- "$p" "$wasm"; then
+         echo "Local path still present in $wasm: $p" >&2
+         exit 1
+       fi
+     done
+   )
+
+   # Optional size optimization (from Binaryen; omit for reproducible builds unless pinned):
    wasm-opt -Os target/wasm32-unknown-unknown/release/my_plugin.wasm -o my_plugin.wasm
    ```
+
+   For a standalone plugin outside the `plugins/` workspace with a local path dependency (such as
+   `brulion-plugin-sdk = { path = "../brulion-plugin-sdk" }`), `$home_dir=/user` already strips
+   your home prefix; if the dependency lives outside `$HOME` or you want identical bytes across
+   checkouts, add `"--remap-path-prefix=$(cd ../brulion-plugin-sdk && pwd -P)=/sdk"` before the
+   `$cargo_home` entry (and include that path in the verification `for` loop). To test with the
+   bundled example inside `plugins/`, pass `--locked -p example-hello` to `cargo build` and inspect
+   `target/wasm32-unknown-unknown/release/example_hello.wasm`. See
+   [Rebuilding the Built-in WASM Plugins](#rebuilding-the-built-in-wasm-plugins) for how Brulion
+   builds and verifies its reproducible built-in `.wasm` modules.
 
 5. **Pack the `.wasm` into a Markdown plugin note in your notebook's special folder**:
 
