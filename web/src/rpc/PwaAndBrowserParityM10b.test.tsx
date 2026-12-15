@@ -196,7 +196,7 @@ describe('Milestone 10B: PWA Assets, Runtime, Browser Feature Parity & UI', () =
       const url = String(input);
       if (init?.method === 'PROPFIND') {
         return new Response(
-          '<d:multistatus><d:response><d:href>/dav/Brulion/RemoteOnly.md</d:href></d:response></d:multistatus>',
+          '<d:multistatus><d:response><d:href>/Brulion/RemoteOnly.md</d:href></d:response></d:multistatus>',
           { status: 207 },
         );
       }
@@ -228,7 +228,11 @@ describe('Milestone 10B: PWA Assets, Runtime, Browser Feature Parity & UI', () =
     expect(runRes.ok).toBe(true);
     expect(runRes.state).toBe('synced');
     expect(runRes.uploaded).toBeGreaterThan(0);
-    expect(runRes.downloaded).toBe(1);
+    // The mock notebook's page ids are not vault paths, so it cannot hold `RemoteOnly.md` at that
+    // exact path: the sync reports it instead of creating it somewhere else
+    // (browserWebdavSync.test.ts covers downloads into a path-based notebook).
+    expect(runRes.downloaded).toBe(0);
+    expect(runRes.skippedPaths).toContain('RemoteOnly.md');
     expect(fetchSpy).toHaveBeenCalled();
 
     // CORS network error produces actionable CORS guidance

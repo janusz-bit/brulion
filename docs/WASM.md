@@ -237,6 +237,64 @@ refusal rare and tells the user which tab to use:
 After a takeover two tabs that edited different notes hold both edits: the second tab's notebook
 is the first tab's saved one plus its own changes.
 
+## Browser WebDAV sync
+
+The browser edition syncs with WebDAV / Nextcloud on its own, over `fetch`: `web/src/rpc/browserWebdavSync.ts`
+(the engine, loaded lazily with `browserParity.ts`) and `browserSyncMerge.ts` (three-way merge).
+It reads and writes the notebook through the JSON-RPC (`tree.list`, `page.read`, `page.write`,
+`page.create`, `page.move`, `page.delete`), never `MemFs` directly, so the index stays in step. The
+server must allow the app's origin (CORS: the methods `PROPFIND`, `GET`, `PUT`, `MKCOL`,
+`DELETE`, the headers `Authorization`, `Depth`, `Content-Type`, `If-Match`, `If-None-Match`, and
+`Access-Control-Expose-Headers: ETag`).
+
+- **Exact paths.** A server path is the vault path: `Projekty/Plan.md`, `journals/2026_12_14.md`,
+  `Głęboki/Poziom 2/Zażółć gęślą jaźń.md` (URL-encoded on the wire). A remote note is created with
+  `page.create` in its folder (`folderId: "<folder>/"`: the trailing slash keeps a folder named
+  like an alias, `pages`, literal) and moved there when the notebook put it in its folder for new
+  pages. When the notebook would store it under another name (a sanitised `#` or `:`, a letter
+  case twin of an existing note, an ignored folder), it is not created at all: the path is
+  reported (`skippedPaths`) and remembered until the server's version changes.
+- **The whole tree.** Every folder is listed (`PROPFIND Depth: 1`, breadth first). A folder that
+  answers anything but `207` (or `2xx`), an `href` outside the sync folder, or more than 10 000
+  folders (a server-side loop) fails the run before anything is written or deleted: a missing
+  subtree is never read as deleted files. A sync folder missing on the server is created
+  (`MKCOL`). Hidden paths (a segment starting with `.`: `.trash/`, `.brulion/`) are not synced.
+- **Conditional uploads.** A file new to the server goes up with `If-None-Match: *`, an update with
+  `If-Match: <etag>`; parent folders are made with `MKCOL`. `412 Precondition Failed` fetches the
+  server's version and merges (or makes a conflict copy) instead of overwriting; a file still
+  racing after two retries is left for the next run.
+- **The last sync's listing.** `localStorage` `brulion:browser-sync-state:<vault>::<url>` keeps,
+  per file, the content hash both sides had, the server's version (ETag, or last-modified + size),
+  and the text for merges (files up to 256 KiB, 2 MiB in total; dropped first when the quota is
+  short). The first browser sync's `brulion:browser-sync-etags` is adopted on the first run.
+- **Deletions** propagate both ways: a file in the listing that is gone on one side and unchanged
+  on the other is deleted there (`page.delete` moves it to `.trash/`; `DELETE` carries
+  `If-Match`). A file changed on the side where it still exists is kept and synced back. The
+  native mass-deletion rule (`brulion-sync`: at least 2 files and all of them, or at least 10 and
+  more than 25 %) holds every deletion back: the result has `needsConfirmation` and
+  `pendingDeletions`, the list stays in `localStorage` `brulion:browser-sync-pending` (read by
+  `syncGetPendingDeletions` without loading the sync chunk), and the deletion guard dialog
+  (`SyncDeletionGuardModal`) answers through `syncResolveDeletionGuard`: "Allow" runs again with
+  those deletions confirmed, "Keep & re-upload" runs again putting the deleted files back,
+  "Cancel" leaves the sync paused. `syncCancel` stops a running sync between two requests (the
+  request in flight is aborted); what finished is kept in the listing.
+- **Both sides changed** (since the last sync, on a first sync with different contents, or after a
+  `412`): a line-based three-way merge against the last synced text when the edits touch
+  different lines; otherwise the local version stays at the path and the server's version is kept
+  as `Name.conflict-web-<yyyyMMdd-HHmmss>.md` next to it, uploaded too (the native engine's
+  conflict copy name, so `conflicts.list` and the Sync Center offer it for merging). An existing
+  copy with the same text is reused, so later runs do not report the conflict again.
+- **Not synced in the browser:** attachments and other non-Markdown files, encrypted notes
+  (`.mdenc`), and `.markdown` files that exist only on the server. They are listed in the result
+  (`skipped`, `skippedPaths`, and the message), not silently ignored. End-to-end encrypted sync
+  (`e2eEnabled`) is refused outright: the browser never uploads plaintext there.
+- **Idempotent.** A run with nothing changed sends only `PROPFIND`s: no `PUT`, `DELETE`, `MKCOL`
+  or notebook writes, and all counters are 0.
+
+Tests: `web/src/rpc/browserWebdavSync.test.ts` (an in-memory WebDAV server and a path-based
+notebook, `web/src/test/fakeWebdav.ts`), `browserSyncMerge.test.ts`, and the Playwright test
+`tests/web/webdav-sync.e2e.mjs` (below).
+
 ## `wasm32-unknown-unknown` Target Configuration
 
 - **`getrandom 0.3`**: Enabled with `features = ["wasm_js"]` under
@@ -325,6 +383,13 @@ The suite starts an ephemeral local HTTP server (`127.0.0.1:0`) serving `$BRULIO
 5. **Two tabs** — a second page of the same browser context is paused with the notice, takes over,
    and edits another note; both notes are in the stored snapshot and on screen after a reload, and
    the paused tab's own changes never reach the storage.
+
+`tests/web/webdav-sync.e2e.mjs` (same config, `desktop` project) starts an in-process WebDAV server
+(PROPFIND / GET / PUT / MKCOL / DELETE with ETags, preconditions, Basic auth and CORS) next to the
+site, configures the browser sync, and presses "Sync now" three times: the server's notes in
+nested folders, a journal and Polish names arrive at exactly their paths while the notebook's own
+notes go up with `If-None-Match: *`; the second run sends no `PUT`/`DELETE`/`MKCOL` and changes
+nothing; a note deleted on the server is then deleted in the notebook.
 
 Running locally via `scripts/web-test.sh` (which also handles NixOS `nix-ld` browser libraries
 automatically):

@@ -4,11 +4,12 @@
 //
 // Run (after `scripts/wasm-web-pack.sh`):
 //   (cd tests/web && BRULION_WASM_SITE="$PWD/../../dist-wasm-web/site" npx playwright test -c wasm-app.config.mjs)
+// webdav-sync.e2e.mjs: the browser WebDAV sync against an in-process WebDAV server.
 import { defineConfig } from '@playwright/test';
 
 export default defineConfig({
   testDir: '.',
-  testMatch: 'wasm-app.e2e.mjs',
+  testMatch: ['wasm-app.e2e.mjs', 'webdav-sync.e2e.mjs'],
   workers: 1,
   fullyParallel: false,
   timeout: 60_000,

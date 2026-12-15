@@ -18,6 +18,7 @@ import type {
   ReminderSoundMode,
 } from './protocol';
 import { loadBrowserParity } from './browserClient';
+import { readBrowserPendingDeletions } from './browserSyncKeys';
 import { isTauriRuntime } from './transports/tauri';
 import { isWasmRuntime } from './transports/wasm';
 import {
@@ -299,6 +300,9 @@ export interface SyncRunResult {
   recoveryKey?: string;
   needsConfirmation?: boolean;
   pendingDeletions?: SyncDeletionItemDto[];
+  /** Browser sync: files it does not sync there (attachments, encrypted notes, unstorable names). */
+  skipped?: number;
+  skippedPaths?: string[];
 }
 
 export const DEFAULT_SYNC_CONFIG: SyncConfigDto = {
@@ -2036,7 +2040,12 @@ export async function runNativeSync(): Promise<SyncRunResult> {
  * Requests cooperative cancellation of an active native sync pass (`sync_cancel`).
  */
 export async function syncCancel(): Promise<boolean> {
-  if (!isTauriRuntime()) return false;
+  if (!isTauriRuntime()) {
+    if (isWasmRuntime()) {
+      return (await loadBrowserParity()).browserCancelWebdavSync();
+    }
+    return false;
+  }
   try {
     return Boolean(await invoke<boolean>('sync_cancel'));
   } catch {
@@ -2048,7 +2057,10 @@ export async function syncCancel(): Promise<boolean> {
  * Returns pending deletions held back by the mass-deletion safety guard (`sync_get_pending_deletions`).
  */
 export async function syncGetPendingDeletions(): Promise<SyncDeletionItemDto[]> {
-  if (!isTauriRuntime()) return [];
+  if (!isTauriRuntime()) {
+    // The browser sync keeps them in localStorage: read without loading the parity chunk.
+    return isWasmRuntime() ? readBrowserPendingDeletions() : [];
+  }
   try {
     const raw = await invoke<SyncDeletionItemDto[]>('sync_get_pending_deletions');
     if (!Array.isArray(raw)) return [];
@@ -2070,6 +2082,9 @@ export async function syncResolveDeletionGuard(
   decision: 'allow' | 'keep' | 'cancel',
 ): Promise<SyncRunResult> {
   if (!isTauriRuntime()) {
+    if (isWasmRuntime()) {
+      return (await loadBrowserParity()).browserResolveDeletionGuard(decision);
+    }
     return {
       ok: true,
       state: 'local',
