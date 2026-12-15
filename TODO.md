@@ -142,23 +142,6 @@ empty and all open PRs merge.
     `tests/desktop/block-comments.test.mjs`, and before/after desktop+mobile screenshots via
     `scripts/app-control.sh`.
 
-* **Batch multi-cell Bases writes in one `bases.saveCells` RPC and wire `onCellsSave` to embedded
-  bases** *(proposed by Fable 5.2 in PR #314, 2026-12-14)*
-  * **Scope:** `rust/crates/brulion-app-shell/src/{shell.rs,methods.rs}`,
-    `web/src/rpc/protocol.generated.ts`, `web/src/views/BasesView.tsx`,
-    `web/src/shell/{RichPageBlocks.tsx,InlineRichBlock.tsx}`
-  * **Problem:** Multi-cell paste/cut/clear/undo in Bases still issues N separate `bases.save` RPC
-    calls (`rust/crates/brulion-app-shell/src/shell.rs`), each rewriting a note and emitting
-    `VaultChanged`; embedded bases in `web/src/shell/RichPageBlocks.tsx` and
-    `web/src/shell/InlineRichBlock.tsx` (`handleBaseCellSave`) also reload rich blocks after every
-    cell because they only pass `onCellSave`.
-  * **Done when:** A `bases.saveCells` RPC method (regenerating `protocol.generated.ts`) writes each
-    affected note once, emits one `VaultChanged`, and returns refused cells; BasesView and both
-    embedded base hosts use `onCellsSave`.
-  * **Tests:** Rust batch tests in `brulion-app-shell` (multiple cells per note, refused cells,
-    Polish diacritics) and Vitest call-count tests for `BasesView`, `RichPageBlocks`, and
-    `InlineRichBlock`.
-
 * **Add touch range selection and Copy/Paste/Clear bar to Bases table** *(proposed by Fable 5.2 in
   PR #314, 2026-12-14)*
   * **Scope:** `web/src/views/BasesView.tsx`, `web/src/i18n/{en,pl,de}.ts`,
