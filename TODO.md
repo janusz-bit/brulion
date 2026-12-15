@@ -28,22 +28,6 @@ empty and all open PRs merge.
 
 ## Backlog
 
-* **Flashcards: support recall-fork `tracked_files.json` FSRS state and picture occlusion cards**
-  *(existing TODO, verified by Opus 5.5 & Sonnet 5.5)*
-  * **Scope:** `plugins/fiszki/`,
-    `rust/crates/brulion-wasm-plugins/builtin/{fiszki.wasm,SOURCE_SHA256}`,
-    `rust/crates/brulion-app-shell/src/study.rs`, `web/src/views/FlashcardsView.tsx`,
-    `web/src/i18n/{en,pl,de}.ts`, `docs/SYNTAX.md`, `docs/UI.md`, `docs/guide/{en,pl,de}/`
-  * **Problem:** Neither external FSRS state from Obsidian Spaced Repetition's recall fork
-    (`tracked_files.json`) nor picture occlusion flashcards exist yet in `plugins/fiszki`,
-    `brulion-app-shell/src/study.rs`, or `web/src/views/FlashcardsView.tsx`.
-  * **Done when:** Brulion reads and updates `tracked_files.json` FSRS state without corrupting
-    unknown fields, supports defining and reviewing picture occlusion masks over embedded images in
-    Flashcards sessions, and documents both in `docs/SYNTAX.md` §15 and `docs/UI.md` + guides
-    (`en`, `pl`, `de`).
-  * **Tests:** Rust/WASM plugin unit tests for `tracked_files.json` round-trip and occlusion card
-    parsing/scheduling, Vitest tests for occlusion mask reveal in review sessions, and screenshots.
-
 * **Obsidian compatibility: render Advanced Canvas portals and Bases map view** *(existing TODO,
   verified by Opus 5.5)*
   * **Scope:** `rust/crates/brulion-canvas/`, `rust/crates/brulion-views/src/bases.rs`,
