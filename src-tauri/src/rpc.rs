@@ -45,8 +45,8 @@ mod tests {
     }
 
     #[test]
-    fn rpc_methods_catalog_reexports_all_222_methods() {
-        assert_eq!(RPC_METHODS.len(), 222);
+    fn rpc_methods_catalog_reexports_all_223_methods() {
+        assert_eq!(RPC_METHODS.len(), 223);
         assert!(RPC_METHODS.contains(&"reminders.snooze"));
         assert!(RPC_METHODS.contains(&"reminders.dismissMissed"));
         assert!(RPC_METHODS.contains(&"folder.create"));
@@ -97,6 +97,7 @@ mod tests {
             "bases.list",
             "bases.evaluate",
             "bases.save",
+            "bases.saveCells",
             "properties.list",
             "properties.manage",
             "bookmarks.list",

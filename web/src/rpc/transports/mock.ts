@@ -8413,6 +8413,75 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
         return reply<'bases.save'>({ ok: true, path: target, message: 'Base saved' });
       }
 
+      case 'bases.saveCells': {
+        const p = params as RpcParams<'bases.saveCells'>;
+        const modifiedPageIds = new Set<string>();
+        const results = p.cells.map((cell, index) => {
+          const rowPageId = cell.rowPageId.trim();
+          const cleanKey = cell.property.trim().replace(/^note\./, '').trim();
+          if (!rowPageId) {
+            return {
+              index,
+              rowPageId: cell.rowPageId,
+              property: cell.property,
+              ok: false,
+              error: 'Row page ID is required',
+            };
+          }
+          if (!cleanKey) {
+            return {
+              index,
+              rowPageId: cell.rowPageId,
+              property: cell.property,
+              ok: false,
+              error: 'Property name is required',
+            };
+          }
+          const page = pages.get(rowPageId);
+          if (!page) {
+            return {
+              index,
+              rowPageId: cell.rowPageId,
+              property: cell.property,
+              ok: false,
+              error: `Page not found: ${rowPageId}`,
+            };
+          }
+          const prevProps = page.properties;
+          const nextProps = prevProps.filter((pr) => pr.key.toLowerCase() !== cleanKey.toLowerCase());
+          const nextValue = cell.value !== undefined && cell.value.trim() !== '' ? cell.value : undefined;
+          if (nextValue !== undefined) {
+            nextProps.push({ key: cleanKey, value: nextValue });
+          }
+          const changed =
+            prevProps.length !== nextProps.length ||
+            prevProps.some((pr, i) => pr.key !== nextProps[i]?.key || pr.value !== nextProps[i]?.value);
+          if (changed) {
+            page.properties = nextProps;
+            modifiedPageIds.add(page.id);
+          }
+          return {
+            index,
+            rowPageId: cell.rowPageId,
+            property: cell.property,
+            ok: true,
+          };
+        });
+        const savedCount = results.filter((r) => r.ok).length;
+        const refusedCount = results.length - savedCount;
+        const modifiedPages = modifiedPageIds.size;
+        if (modifiedPages > 0) {
+          emit({ type: 'vault.changed', vaultPath, reason: 'pages' });
+        }
+        return reply<'bases.saveCells'>({
+          ok: refusedCount === 0,
+          results,
+          savedCount,
+          refusedCount,
+          modifiedPages,
+        });
+      }
+
       case 'properties.list': {
         return reply<'properties.list'>({ properties: buildMockPropertySummaries() });
       }

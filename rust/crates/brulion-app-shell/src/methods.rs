@@ -230,6 +230,7 @@ rpc_methods! {
     "bases.list" => BasesList(NoParams) -> BasesListResult;
     "bases.evaluate" => BasesEvaluate(BasesEvaluateParams) -> BasesEvaluateResult;
     "bases.save" => BasesSave(BasesSaveParams) -> BasesSaveResult;
+    "bases.saveCells" => BasesSaveCells(BasesSaveCellsParams) -> BasesSaveCellsResult;
     "properties.list" => PropertiesList(NoParams) -> PropertiesListResult;
     "properties.manage" => PropertiesManage(PropertiesManageParams) -> PropertiesManageResult;
     "bookmarks.list" => BookmarksList(NoParams) -> BookmarksListResult;

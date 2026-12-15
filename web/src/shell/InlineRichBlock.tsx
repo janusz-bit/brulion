@@ -29,7 +29,7 @@ import type {
   RichTransclusion,
 } from '@/rpc';
 import { useAppStore } from '@/store/appStore';
-import { BaseBlockRenderer } from '@/views/BasesView';
+import { BaseBlockRenderer, type BaseCellChange } from '@/views/BasesView';
 import { InlineMarkdown } from './InlineMarkdown';
 import { InteractiveTableBlock } from './InteractiveTableBlock';
 import { MathRenderer } from './MathRenderer';
@@ -552,6 +552,39 @@ export function InlineRichBlock({
     }
   };
 
+  const handleBaseCellsSave = async (changes: BaseCellChange[]): Promise<boolean[]> => {
+    if (!client || changes.length === 0) return changes.map(() => false);
+    let written: boolean[];
+    try {
+      const saved = await client.call('bases.saveCells', {
+        cells: changes.map((change) => ({
+          rowPageId: change.rowPageId,
+          property: change.property,
+          value: change.value,
+          ...(change.valueType ? { valueType: change.valueType } : {}),
+        })),
+      });
+      written = changes.map((_, idx) => saved.results[idx]?.ok ?? false);
+    } catch {
+      return changes.map(() => false);
+    }
+    if (written.some(Boolean)) {
+      try {
+        if (onRichBlocksReload) {
+          await onRichBlocksReload();
+        } else {
+          const targetPageId = pageId ?? useAppStore.getState().activePageId;
+          if (targetPageId) {
+            await loadPageRichBlocks(targetPageId);
+          }
+        }
+      } catch {
+        // Reload failure must not mark already-saved cells as refused.
+      }
+    }
+    return written;
+  };
+
   const handleCardKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
     if (e.target !== e.currentTarget) {
       if (e.key === 'Escape') {
@@ -841,6 +874,7 @@ export function InlineRichBlock({
               <BaseBlockRenderer
                 block={detected.baseBlock}
                 onCellSave={handleBaseCellSave}
+                onCellsSave={handleBaseCellsSave}
                 onOpenPage={onOpenPage}
               />
             ) : (

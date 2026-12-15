@@ -672,7 +672,7 @@ describe('Bases table keyboard grid', () => {
     expect(screen.getAllByRole('gridcell').filter((el) => el.tabIndex === 0)).toHaveLength(1);
   });
 
-  it('BasesView writes a paste as one batch: every cell saved, the base evaluated once', async () => {
+  it('BasesView writes paste, cut, clear, and undo as one bases.saveCells RPC and one bases.evaluate', async () => {
     const baseTransport = createMockTransport({ language: 'pl' });
     const calls: Array<{ method: string; params: unknown }> = [];
     let block = makeBlock();
@@ -687,6 +687,36 @@ describe('Bases table keyboard grid', () => {
         }
         if (method === 'bases.evaluate') {
           return { path: 'Projekty.base', yaml: 'views:\n  - type: table\n', result: block } as unknown as RpcResult<M>;
+        }
+        if (method === 'bases.saveCells') {
+          const p = params as RpcParams<'bases.saveCells'>;
+          const modified = new Set<string>();
+          const results = p.cells.map((c, index) => {
+            if (c.value === 'odmowa') {
+              return {
+                index,
+                rowPageId: c.rowPageId,
+                property: c.property,
+                ok: false,
+                error: 'refused',
+              };
+            }
+            block = applySave(block, {
+              rowPageId: c.rowPageId,
+              property: c.property,
+              value: c.value ?? '',
+            });
+            modified.add(c.rowPageId);
+            return { index, rowPageId: c.rowPageId, property: c.property, ok: true };
+          });
+          const savedCount = results.filter((r) => r.ok).length;
+          return {
+            ok: savedCount === results.length,
+            results,
+            savedCount,
+            refusedCount: results.length - savedCount,
+            modifiedPages: modified.size,
+          } as unknown as RpcResult<M>;
         }
         if (method === 'bases.save') {
           const p = params as RpcParams<'bases.save'>;
@@ -711,30 +741,69 @@ describe('Bases table keyboard grid', () => {
     render(<BasesView />);
     await screen.findByRole('grid');
 
+    // 1. Multi-cell paste (4 cells, 1 refused): 1 bases.saveCells RPC, 0 bases.save RPCs, 1 evaluate.
     focusCell(ROW_A, 'note.status');
     calls.length = 0;
     pasteIntoFocus('Ćma\tŁoś\nodmowa\tŹrebię');
     await waitFor(() => expect(cell(ROW_B, 'note.priority')).toHaveTextContent('Źrebię'));
-    const saved = calls.filter((c) => c.method === 'bases.save');
-    expect(saved.map((c) => (c.params as RpcParams<'bases.save'>).value)).toEqual([
-      'Ćma',
-      'Łoś',
-      'odmowa',
-      'Źrebię',
-    ]);
+    expect(calls.filter((c) => c.method === 'bases.save')).toHaveLength(0);
+    const pasteBatch = calls.filter((c) => c.method === 'bases.saveCells');
+    expect(pasteBatch).toHaveLength(1);
+    expect(
+      (pasteBatch[0]?.params as RpcParams<'bases.saveCells'> | undefined)?.cells.map((c) => c.value),
+    ).toEqual(['Ćma', 'Łoś', 'odmowa', 'Źrebię']);
     expect(calls.filter((c) => c.method === 'bases.evaluate')).toHaveLength(1);
     expect(cell(ROW_A, 'note.status')).toHaveTextContent('Ćma');
     // The refused cell keeps its value, is marked, and stays out of the undo.
     expect(cell(ROW_B, 'note.status')).toHaveTextContent('Gotowe');
     expect(cell(ROW_B, 'note.status')).toHaveClass('bv-cell--error');
 
+    // 2. Undo (3 cells): 1 bases.saveCells RPC, 0 bases.save RPCs, 1 evaluate.
     calls.length = 0;
     await waitFor(() => expect(document.activeElement).toBe(cell(ROW_A, 'note.status')));
     press('z', { ctrlKey: true });
     await waitFor(() => expect(cell(ROW_A, 'note.status')).toHaveTextContent('W trakcie'));
-    expect(calls.filter((c) => c.method === 'bases.save')).toHaveLength(3);
+    expect(calls.filter((c) => c.method === 'bases.save')).toHaveLength(0);
+    const undoBatch = calls.filter((c) => c.method === 'bases.saveCells');
+    expect(undoBatch).toHaveLength(1);
+    expect((undoBatch[0]?.params as RpcParams<'bases.saveCells'> | undefined)?.cells).toHaveLength(3);
     expect(calls.filter((c) => c.method === 'bases.evaluate')).toHaveLength(1);
     expect(cell(ROW_A, 'note.priority')).toHaveTextContent('Wysoki');
     expect(cell(ROW_B, 'note.priority')).toHaveTextContent('Średni');
+
+    // 3. Multi-cell clear (Delete over 2x2 selection): 1 bases.saveCells RPC, 0 bases.save RPCs.
+    focusCell(ROW_A, 'note.status');
+    press('Escape');
+    press('ArrowRight', { shiftKey: true });
+    press('ArrowDown', { shiftKey: true });
+    calls.length = 0;
+    press('Delete');
+    await waitFor(() => expect(cell(ROW_B, 'note.priority')).toHaveTextContent('—'));
+    expect(calls.filter((c) => c.method === 'bases.save')).toHaveLength(0);
+    const clearBatch = calls.filter((c) => c.method === 'bases.saveCells');
+    expect(clearBatch).toHaveLength(1);
+    expect((clearBatch[0]?.params as RpcParams<'bases.saveCells'> | undefined)?.cells).toHaveLength(4);
+    expect(calls.filter((c) => c.method === 'bases.evaluate')).toHaveLength(1);
+
+    // 4. Undo clear, then multi-cell cut (Ctrl+X / cut event): 1 bases.saveCells RPC, 0 bases.save RPCs.
+    press('z', { ctrlKey: true });
+    await waitFor(() => expect(cell(ROW_A, 'note.status')).toHaveTextContent('W trakcie'));
+    focusCell(ROW_A, 'note.status');
+    press('Escape');
+    press('ArrowRight', { shiftKey: true });
+    press('ArrowDown', { shiftKey: true });
+    calls.length = 0;
+    fireEvent.cut(document.activeElement ?? document.body, {
+      clipboardData: {
+        setData: () => {},
+        getData: () => '',
+      },
+    });
+    await waitFor(() => expect(cell(ROW_A, 'note.status')).toHaveTextContent('—'));
+    expect(calls.filter((c) => c.method === 'bases.save')).toHaveLength(0);
+    const cutBatch = calls.filter((c) => c.method === 'bases.saveCells');
+    expect(cutBatch).toHaveLength(1);
+    expect((cutBatch[0]?.params as RpcParams<'bases.saveCells'> | undefined)?.cells).toHaveLength(4);
+    expect(calls.filter((c) => c.method === 'bases.evaluate')).toHaveLength(1);
   });
 });

@@ -54,18 +54,19 @@ use serde_json::{Map as JsonMap, Value as JsonValue};
 use crate::attachment_search::{AttachmentTextSearch, SEARCH_INDEX_BUDGET_MS, attachment_result};
 use crate::protocol::{
     BackupsRestoreFromFileParams, BackupsRestoreParams, BackupsRestoreResult, BaseCellDto,
-    BaseColumnDto, BaseFileSummaryDto, BaseGroupDto, BaseMapConfigDto, BaseMapCoordinatesDto,
-    BaseRowDto, BaseViewTabDto, BasesEvaluateParams, BasesEvaluateResult, BasesListResult,
-    BasesSaveParams, BasesSaveResult, BookmarkItemDto, BookmarksListResult, BookmarksSaveParams,
-    CssSnippetDto, FormatConvertParams, FormatConvertResult, GraphColorGroupDto, GraphConfigDto,
-    GraphDataParams, GraphDataResult, GraphEdge, GraphNode, HotkeyBindingDto, HotkeysListResult,
-    HotkeysSetParams, PageExtractParams, PageLinkMentionParams, PageLinkMentionResult,
-    PageMergeParams, PageRandomParams, PageRandomResult, PageSaveAttachmentParams,
-    PageSaveAttachmentResult, PropertiesListResult, PropertiesManageParams, PropertiesManageResult,
-    RichBaseBlock, RpcError, SearchQueryParams, SearchQueryResult, SearchResult, SearchResultKind,
-    SnippetsDeleteParams, SnippetsListResult, SnippetsSaveParams, SnippetsToggleParams,
-    TemplatesInsertParams, TemplatesInsertResult, UiLanguage, VaultPropertySummaryDto,
-    WorkspaceLayoutDto, WorkspacesListResult, WorkspacesSaveParams,
+    BaseCellSaveOutcomeDto, BaseColumnDto, BaseFileSummaryDto, BaseGroupDto, BaseMapConfigDto,
+    BaseMapCoordinatesDto, BaseRowDto, BaseViewTabDto, BasesEvaluateParams, BasesEvaluateResult,
+    BasesListResult, BasesSaveCellsParams, BasesSaveCellsResult, BasesSaveParams, BasesSaveResult,
+    BookmarkItemDto, BookmarksListResult, BookmarksSaveParams, CssSnippetDto, FormatConvertParams,
+    FormatConvertResult, GraphColorGroupDto, GraphConfigDto, GraphDataParams, GraphDataResult,
+    GraphEdge, GraphNode, HotkeyBindingDto, HotkeysListResult, HotkeysSetParams, PageExtractParams,
+    PageLinkMentionParams, PageLinkMentionResult, PageMergeParams, PageRandomParams,
+    PageRandomResult, PageSaveAttachmentParams, PageSaveAttachmentResult, PropertiesListResult,
+    PropertiesManageParams, PropertiesManageResult, RichBaseBlock, RpcError, SearchQueryParams,
+    SearchQueryResult, SearchResult, SearchResultKind, SnippetsDeleteParams, SnippetsListResult,
+    SnippetsSaveParams, SnippetsToggleParams, TemplatesInsertParams, TemplatesInsertResult,
+    UiLanguage, VaultPropertySummaryDto, WorkspaceLayoutDto, WorkspacesListResult,
+    WorkspacesSaveParams,
 };
 use crate::utf16::byte_to_utf16_offset;
 use crate::vault_ops::{ViewContext, folder_meta_for_path, format_updated_at, sync_vault_events};
@@ -479,6 +480,34 @@ pub fn evaluate_base_request(
     })
 }
 
+fn build_row_property_edit(
+    property: &str,
+    value: Option<&str>,
+    value_type: Option<&str>,
+) -> Option<RowEdit> {
+    let trimmed = property.trim();
+    let key = trimmed.strip_prefix("note.").unwrap_or(trimmed).trim();
+    if key.is_empty() {
+        return None;
+    }
+    let val_str = value.unwrap_or("");
+    let type_name = value_type.unwrap_or("").to_string();
+    let md_val = if val_str.trim().is_empty() {
+        MdValue::Null
+    } else {
+        MdValue::String(val_str.to_string())
+    };
+    Some(RowEdit {
+        field: EditField::Property,
+        key: key.to_string(),
+        value: md_val,
+        type_name,
+        block_row: false,
+        line: 0,
+        own_end_line: 0,
+    })
+}
+
 pub fn save_base_or_row_edit(
     vault: &mut Vault,
     index: &mut VaultIndex,
@@ -498,28 +527,15 @@ pub fn save_base_or_row_edit(
             .map(str::trim)
             .filter(|s| !s.is_empty()),
     ) {
+        let edit = build_row_property_edit(
+            property,
+            params.value.as_deref(),
+            params.value_type.as_deref(),
+        )
+        .ok_or_else(|| RpcError::invalid_params("Property name is required"))?;
         let content = vault
             .read_text(page_id)
             .ok_or_else(|| RpcError::not_found(format!("Page not found: {page_id}")))?;
-        let val_str = params.value.as_deref().unwrap_or("");
-        let type_name = params.value_type.as_deref().unwrap_or("").to_string();
-        let md_val = if val_str.trim().is_empty() {
-            MdValue::Null
-        } else {
-            MdValue::String(val_str.to_string())
-        };
-        let edit = RowEdit {
-            field: EditField::Property,
-            key: property
-                .strip_prefix("note.")
-                .unwrap_or(property)
-                .to_string(),
-            value: md_val,
-            type_name,
-            block_row: false,
-            line: 0,
-            own_end_line: 0,
-        };
         let outcome = apply_row_edit(&content, &edit, today, &English);
         if !outcome.error.is_empty() {
             return Err(RpcError::invalid_params(outcome.error));
@@ -568,6 +584,193 @@ pub fn save_base_or_row_edit(
         path: Some(full),
         message: Some("Base saved".to_string()),
     })
+}
+
+/// Apply a batch of Bases cell property edits, grouping multiple edits targeting the same note so
+/// each affected note is read and written once. Refused cells are reported in-place without
+/// aborting valid cells on the same or other notes. Returns the RPC result plus `(norm_path,
+/// updated_content)` pairs for every note actually written so the caller can sync open editor
+/// sessions and emit one `VaultChanged` event.
+pub fn save_base_cells(
+    vault: &mut Vault,
+    params: &BasesSaveCellsParams,
+    today: Date,
+) -> (BasesSaveCellsResult, Vec<(String, String)>) {
+    let mut results: Vec<Option<BaseCellSaveOutcomeDto>> = vec![None; params.cells.len()];
+
+    // Group edits by normalized page path, preserving first-seen page order and input order
+    // within each page.
+    let mut page_order: Vec<String> = Vec::new();
+    let mut grouped: BTreeMap<String, Vec<usize>> = BTreeMap::new();
+
+    for (idx, cell) in params.cells.iter().enumerate() {
+        let norm_page_id = paths::normalize(cell.row_page_id.trim());
+        if norm_page_id.is_empty() {
+            results[idx] = Some(BaseCellSaveOutcomeDto {
+                index: idx,
+                row_page_id: cell.row_page_id.clone(),
+                property: cell.property.clone(),
+                ok: false,
+                error: Some("Row page ID is required".to_string()),
+            });
+            continue;
+        }
+        if paths::is_ignored(&norm_page_id) {
+            results[idx] = Some(BaseCellSaveOutcomeDto {
+                index: idx,
+                row_page_id: cell.row_page_id.clone(),
+                property: cell.property.clone(),
+                ok: false,
+                error: Some(format!("Invalid page path: {norm_page_id}")),
+            });
+            continue;
+        }
+        if is_encrypted_note_path(&norm_page_id) {
+            results[idx] = Some(BaseCellSaveOutcomeDto {
+                index: idx,
+                row_page_id: cell.row_page_id.clone(),
+                property: cell.property.clone(),
+                ok: false,
+                error: Some("Encrypted note cannot be edited via Bases".to_string()),
+            });
+            continue;
+        }
+        if build_row_property_edit(
+            &cell.property,
+            cell.value.as_deref(),
+            cell.value_type.as_deref(),
+        )
+        .is_none()
+        {
+            results[idx] = Some(BaseCellSaveOutcomeDto {
+                index: idx,
+                row_page_id: cell.row_page_id.clone(),
+                property: cell.property.clone(),
+                ok: false,
+                error: Some("Property name is required".to_string()),
+            });
+            continue;
+        }
+        let entry = grouped.entry(norm_page_id.clone()).or_insert_with(|| {
+            page_order.push(norm_page_id);
+            Vec::new()
+        });
+        entry.push(idx);
+    }
+
+    let mut written_pages: Vec<(String, String)> = Vec::new();
+
+    for norm_page_id in page_order {
+        let Some(indices) = grouped.remove(&norm_page_id) else {
+            continue;
+        };
+        let Some(original_content) = vault.read_text(&norm_page_id) else {
+            let err = format!("Page not found: {norm_page_id}");
+            for idx in indices {
+                let cell = &params.cells[idx];
+                results[idx] = Some(BaseCellSaveOutcomeDto {
+                    index: idx,
+                    row_page_id: cell.row_page_id.clone(),
+                    property: cell.property.clone(),
+                    ok: false,
+                    error: Some(err.clone()),
+                });
+            }
+            continue;
+        };
+
+        let mut current_content = original_content.clone();
+        let mut accepted_indices: Vec<usize> = Vec::with_capacity(indices.len());
+
+        for idx in indices {
+            let cell = &params.cells[idx];
+            let Some(edit) = build_row_property_edit(
+                &cell.property,
+                cell.value.as_deref(),
+                cell.value_type.as_deref(),
+            ) else {
+                results[idx] = Some(BaseCellSaveOutcomeDto {
+                    index: idx,
+                    row_page_id: cell.row_page_id.clone(),
+                    property: cell.property.clone(),
+                    ok: false,
+                    error: Some("Property name is required".to_string()),
+                });
+                continue;
+            };
+            let outcome = apply_row_edit(&current_content, &edit, today, &English);
+            if !outcome.error.is_empty() {
+                results[idx] = Some(BaseCellSaveOutcomeDto {
+                    index: idx,
+                    row_page_id: cell.row_page_id.clone(),
+                    property: cell.property.clone(),
+                    ok: false,
+                    error: Some(outcome.error),
+                });
+            } else {
+                if outcome.changed {
+                    current_content = outcome.content;
+                }
+                accepted_indices.push(idx);
+                results[idx] = Some(BaseCellSaveOutcomeDto {
+                    index: idx,
+                    row_page_id: cell.row_page_id.clone(),
+                    property: cell.property.clone(),
+                    ok: true,
+                    error: None,
+                });
+            }
+        }
+
+        if current_content != original_content {
+            if vault.write_text(&norm_page_id, &current_content, ChangeSource::User) {
+                written_pages.push((norm_page_id, current_content));
+            } else {
+                let io_err = vault.error_string().to_string();
+                for idx in accepted_indices {
+                    let cell = &params.cells[idx];
+                    results[idx] = Some(BaseCellSaveOutcomeDto {
+                        index: idx,
+                        row_page_id: cell.row_page_id.clone(),
+                        property: cell.property.clone(),
+                        ok: false,
+                        error: Some(io_err.clone()),
+                    });
+                }
+            }
+        }
+    }
+
+    let final_results: Vec<BaseCellSaveOutcomeDto> = results
+        .into_iter()
+        .enumerate()
+        .map(|(idx, item)| {
+            item.unwrap_or_else(|| {
+                let cell = &params.cells[idx];
+                BaseCellSaveOutcomeDto {
+                    index: idx,
+                    row_page_id: cell.row_page_id.clone(),
+                    property: cell.property.clone(),
+                    ok: false,
+                    error: Some("Internal batch error".to_string()),
+                }
+            })
+        })
+        .collect();
+    let saved_count = final_results.iter().filter(|r| r.ok).count();
+    let refused_count = final_results.len() - saved_count;
+    let modified_pages = written_pages.len();
+
+    (
+        BasesSaveCellsResult {
+            ok: refused_count == 0,
+            results: final_results,
+            saved_count,
+            refused_count,
+            modified_pages,
+        },
+        written_pages,
+    )
 }
 
 // ---- Global Vault Properties View & `.brulion/types.json` --------------------------------------
