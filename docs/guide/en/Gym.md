@@ -65,7 +65,7 @@ secondary-muscles:: calves, glutes, hamstrings, lower back
 equipment:: barbell
 ```
 
-The pictures are not part of the app: they come from the internet (free-exercise-db on GitHub) and stay in this device's cache once shown. Like pictures from the internet in notes, they follow **Show pictures from the web** in Settings → Editor: with it off, they wait until you tap **Load photos**.
+The pictures are not part of the app: they come from the pinned free-exercise-db commit on GitHub over `https://` and, once shown, are kept on this device for offline use — in the app's device state folder on desktop and Android (outside your notebook, never synced, bounded to 100 MB with least-recently-used eviction) or in the browser's Cache Storage in the web edition. Like pictures from the internet in notes, they follow **Show pictures from the web** in **Settings → Editor**: with it off, they wait until you tap **Load photos**. You can see how much space cached exercise photos take and clear them in **Settings → Editor → Cached exercise photos**.
 
 The muscles of an exercise's page (`muscles::`, `secondary-muscles::`) count in the volume before the catalog's — that is how your own exercise gets its muscles. **Gym: exercise from the catalog** in the palette asks for a name and creates the page at once.
 

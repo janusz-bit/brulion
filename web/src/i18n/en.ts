@@ -5569,4 +5569,10 @@ export const en: TranslationDict = {
   renderErrorDialogTitle: "This window could not be shown",
   renderErrorViewBody: "The rest of Brulion keeps working, and what you typed is saved.",
   renderErrorTryAgain: "Try again",
+  editorSetGymPhotoCacheTitle: "Cached exercise photos",
+  editorSetGymPhotoCacheDesc: "Exercise photos stay on this device for offline use and are never synced.",
+  editorSetGymPhotoCacheEmpty: "No cached photos yet",
+  editorSetGymPhotoCacheUsage: "{count} cached · {size}",
+  editorSetGymPhotoCacheCleared: "Cached exercise photos cleared.",
+  editorSetGymPhotoCacheClear: "Clear cache",
 };

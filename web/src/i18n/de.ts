@@ -5580,4 +5580,10 @@ export const de: TranslationDict = {
   renderErrorDialogTitle: "Dieses Fenster konnte nicht angezeigt werden",
   renderErrorViewBody: "Der Rest von Brulion funktioniert weiter, und deine Eingaben sind gespeichert.",
   renderErrorTryAgain: "Erneut versuchen",
+  editorSetGymPhotoCacheTitle: "Gespeicherte Übungsfotos",
+  editorSetGymPhotoCacheDesc: "Übungsfotos bleiben für die Offline-Nutzung auf diesem Gerät und werden nie synchronisiert.",
+  editorSetGymPhotoCacheEmpty: "Noch keine gespeicherten Fotos",
+  editorSetGymPhotoCacheUsage: "Gespeichert: {count} · {size}",
+  editorSetGymPhotoCacheCleared: "Gespeicherte Übungsfotos geleert.",
+  editorSetGymPhotoCacheClear: "Cache leeren",
 };

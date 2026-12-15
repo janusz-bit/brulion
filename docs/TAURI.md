@@ -252,6 +252,9 @@ and the `brulion-android` plugin).
 | `pdf_render_page` | `{ relativePath, page, scale? }` | `PdfRenderedPageDto`; renders a vault PDF page (high-res raster PNG via `pdftoppm`/`mutool` or embedded JPEG + extracted selectable text spans, outline, and annotations) |
 | `pdf_search_text` | `{ relativePath, query, caseSensitive? }` | `PdfSearchResultDto`; diacritics- and case-insensitive full-PDF text search via `brulion-app-pdf::search::find_pdf_text` + `brulion-attachments::excerpt` |
 | `pdf_add_visual_annotation` | `{ relativePath, page, kind, text, author?, left, top, width, height, color? }` | `PdfAddAnnotationResultDto`; persists a visual `highlight` or `note` annotation at exact normalized coordinates via `brulion-pdfoutline` |
+| `gym_photo_cache_resolve` | `{ url, allowNetwork? }` | `GymPhotoCacheResolveDto` (`{ cached, filePath?, fromCache, sizeBytes, error? }`); strictly validates `url` against the pinned `free-exercise-db` commit (`https://raw.githubusercontent.com/yuhonas/free-exercise-db/f00c92c7dcf1216a928a52c3706c7ce8e2f71ed5/exercises/<folder>/<0..=7>.jpg`), serves valid cached images from `<app data>/vaults/gym-photos` via non-recursive read-only asset-protocol scoping (`convertFileSrc`), ignores/removes corrupt or symlinked cache files, and on a miss downloads (no redirects, 5 MiB cap, raster signature + trailer check), stores atomically, and enforces the 100 MiB LRU size cap |
+| `gym_photo_cache_status` | – | `GymPhotoCacheStatusDto` (`{ count, totalBytes, maxBytes, cacheDir }`); reports cached exercise photo count and byte usage in `<app data>/vaults/gym-photos` for Settings → Editor |
+| `gym_photo_cache_clear` | – | `GymPhotoCacheClearDto` (`{ removedFiles, freedBytes }`); removes all cached exercise photos from `<app data>/vaults/gym-photos` without recursing or following symlinks |
 
 ### Shell Events
 

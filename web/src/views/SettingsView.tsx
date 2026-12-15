@@ -2706,6 +2706,14 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
         keywords: 'editor images compress jpg webp quality max width media zdjecia kompresja bilder',
       },
       {
+        id: 'editor-gym-photo-cache',
+        section: 'editor',
+        title: t('editorSetGymPhotoCacheTitle'),
+        description: t('editorSetGymPhotoCacheDesc'),
+        keywords:
+          'gym exercise photo cache offline clear silownia cwiczenia zdjecia pamiec podreczna wyczysc training ubungen fotos cache leeren',
+      },
+      {
         id: 'editor-spellcheck',
         section: 'editor',
         title: t('editorSetSpellTitle'),

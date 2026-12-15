@@ -2,7 +2,14 @@ import { ChevronLeft, ChevronRight, ExternalLink, FileX, Film, ImageOff, Pause, 
 import { useEffect, useMemo, useState } from 'react';
 import { Button, Modal, SegmentedControl } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
-import { openExternalUrl, type GymMediaDto } from '@/rpc';
+import {
+  evictGymPhotoMemoryUrl,
+  gymPhotoCacheResolve,
+  isGymPhotoCacheAvailable,
+  openExternalUrl,
+  safePinnedExercisePhotoUrl,
+  type GymMediaDto,
+} from '@/rpc';
 import { resolveNoteAssetUrl } from '@/shell/assetUrls';
 import { canPlayEmbeddedMedia } from '@/shell/MediaEmbedTiles';
 import { useAppStore } from '@/store/appStore';
@@ -75,6 +82,7 @@ export function findExerciseNoteMedia(
 }
 
 interface LightboxItem {
+  key: string;
   src: string;
   alt: string;
 }
@@ -120,17 +128,49 @@ export function ExerciseMedia({
   const webAllowed = webPicturesShown || webConsent;
 
   const frames = useMemo(
-    () => pictures.map(safeHttpsUrl).filter((u): u is string => u !== null).slice(0, 8),
+    () =>
+      pictures
+        .map(safePinnedExercisePhotoUrl)
+        .filter((u): u is string => u !== null)
+        .slice(0, 8),
     [pictures],
   );
+  const framesKey = frames.join('\n');
+  const usePhotoCache = isGymPhotoCacheAvailable();
   const [frame, setFrame] = useState(0);
   const [animating, setAnimating] = useState(false);
   const [failed, setFailed] = useState<Set<string>>(() => new Set());
+  const [resolvedFrames, setResolvedFrames] = useState<Record<string, string>>({});
   const [lightbox, setLightbox] = useState<number | null>(null);
   const [playing, setPlaying] = useState<Set<string>>(() => new Set());
   // A WebView without a media backend gets no `<video>` at all: loading a file there ends the
   // page's process (`canPlayEmbeddedMedia`). Its videos are listed as ones that cannot be played.
   const canPlay = canPlayEmbeddedMedia();
+
+  useEffect(() => {
+    if (!webAllowed || !usePhotoCache || frames.length === 0) return;
+    let cancelled = false;
+    for (const rawUrl of frames) {
+      void gymPhotoCacheResolve(rawUrl, true).then((res) => {
+        if (cancelled) return;
+        if (res.ok && res.src) {
+          setResolvedFrames((prev) =>
+            prev[rawUrl] === res.src ? prev : { ...prev, [rawUrl]: res.src! },
+          );
+        } else {
+          setFailed((prev) => {
+            if (prev.has(rawUrl)) return prev;
+            const next = new Set(prev);
+            next.add(rawUrl);
+            return next;
+          });
+        }
+      });
+    }
+    return () => {
+      cancelled = true;
+    };
+  }, [webAllowed, usePhotoCache, framesKey]);
 
   useEffect(() => {
     if (!animating || frames.length < 2) return;
@@ -169,28 +209,38 @@ export function ExerciseMedia({
   const lightboxItems: LightboxItem[] = useMemo(() => {
     const out: LightboxItem[] = [];
     if (webAllowed) {
-      frames.forEach((src, idx) => {
-        if (!failed.has(src)) {
-          out.push({ src, alt: `${name}: ${frameLabelOf(t, frames.length, idx)}` });
+      frames.forEach((rawUrl, idx) => {
+        const displaySrc = usePhotoCache ? resolvedFrames[rawUrl] : rawUrl;
+        if (displaySrc && !failed.has(rawUrl)) {
+          out.push({
+            key: rawUrl,
+            src: displaySrc,
+            alt: `${name}: ${frameLabelOf(t, frames.length, idx)}`,
+          });
         }
       });
     }
     for (const { item, url } of noteItems) {
       if (item.kind !== 'image' || !url || failed.has(url)) continue;
       if (item.remote && !webAllowed) continue;
-      out.push({ src: url, alt: `${name}: ${item.label}` });
+      out.push({ key: url, src: url, alt: `${name}: ${item.label}` });
     }
     return out;
-  }, [frames, noteItems, failed, webAllowed, name, t]);
+  }, [frames, resolvedFrames, usePhotoCache, noteItems, failed, webAllowed, name, t]);
 
-  const openLightboxAt = (src: string) => {
-    const idx = lightboxItems.findIndex((i) => i.src === src);
+  const openLightboxAt = (key: string) => {
+    const idx = lightboxItems.findIndex((i) => i.key === key);
     if (idx >= 0) setLightbox(idx);
   };
 
   if (frames.length === 0 && noteItems.length === 0) return null;
 
   const currentFrame = frames[Math.min(frame, frames.length - 1)];
+  const currentDisplaySrc = currentFrame
+    ? usePhotoCache
+      ? resolvedFrames[currentFrame]
+      : currentFrame
+    : undefined;
   const currentFailed = currentFrame ? failed.has(currentFrame) : false;
   const allFramesFailed = frames.length > 0 && frames.every((f) => failed.has(f));
   const shown = lightbox !== null ? lightboxItems[lightbox] : undefined;
@@ -218,7 +268,7 @@ export function ExerciseMedia({
 
       {frames.length > 0 && webAllowed ? (
         <figure className="gym-media__frames" data-testid={`${testIdPrefix}-frames`}>
-          {currentFrame && !currentFailed ? (
+          {currentFrame && currentDisplaySrc && !currentFailed ? (
             <button
               type="button"
               className="gym-media__frame-btn"
@@ -228,15 +278,24 @@ export function ExerciseMedia({
             >
               <img
                 className="gym-media__frame-img"
-                src={currentFrame}
+                src={currentDisplaySrc}
                 alt={`${name}: ${frameLabel(frame)}`}
                 loading="lazy"
                 decoding="async"
                 referrerPolicy="no-referrer"
                 data-testid={`${testIdPrefix}-frame-img`}
-                onError={() => markFailed(currentFrame)}
+                onError={() => {
+                  evictGymPhotoMemoryUrl(currentFrame);
+                  markFailed(currentFrame);
+                }}
               />
             </button>
+          ) : currentFrame && !currentFailed ? (
+            <div
+              className="gym-media__fallback"
+              aria-busy="true"
+              data-testid={`${testIdPrefix}-loading`}
+            />
           ) : (
             <div
               className="gym-media__fallback"
@@ -488,9 +547,36 @@ export interface ExerciseThumbProps {
 export function ExerciseThumb({ pictures = [], media = [] }: ExerciseThumbProps) {
   const webPicturesShown = useAppStore((s) => s.settings?.webPicturesShown === true);
   const [failed, setFailed] = useState(false);
-  const first = pictures.map(safeHttpsUrl).find((u): u is string => u !== null);
+  const usePhotoCache = isGymPhotoCacheAvailable();
+  const first = pictures
+    .map(safePinnedExercisePhotoUrl)
+    .find((u): u is string => u !== null);
+  const [resolvedSrc, setResolvedSrc] = useState<string | null>(null);
   const hasVideo = media.some((m) => m.kind === 'video' && !m.missing);
-  if (!first || !webPicturesShown || failed) {
+
+  useEffect(() => {
+    setFailed(false);
+    if (!first || !webPicturesShown || !usePhotoCache) {
+      setResolvedSrc(null);
+      return;
+    }
+    let cancelled = false;
+    void gymPhotoCacheResolve(first, true).then((res) => {
+      if (cancelled) return;
+      if (res.ok && res.src) {
+        setResolvedSrc(res.src);
+      } else {
+        setResolvedSrc(null);
+        setFailed(true);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [first, webPicturesShown, usePhotoCache]);
+
+  const displaySrc = usePhotoCache ? resolvedSrc : first;
+  if (!first || !webPicturesShown || failed || !displaySrc) {
     return hasVideo ? (
       <span className="gym-media-thumb gym-media-thumb--icon" aria-hidden="true">
         <Film size={16} />
@@ -500,12 +586,15 @@ export function ExerciseThumb({ pictures = [], media = [] }: ExerciseThumbProps)
   return (
     <span className="gym-media-thumb" aria-hidden="true">
       <img
-        src={first}
+        src={displaySrc}
         alt=""
         loading="lazy"
         decoding="async"
         referrerPolicy="no-referrer"
-        onError={() => setFailed(true)}
+        onError={() => {
+          evictGymPhotoMemoryUrl(first);
+          setFailed(true);
+        }}
       />
     </span>
   );

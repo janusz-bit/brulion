@@ -5599,6 +5599,12 @@ export const pl = {
   renderErrorDialogTitle: "Nie udało się pokazać tego okna",
   renderErrorViewBody: "Reszta Brulionu działa dalej, a to, co wpisano, jest zapisane.",
   renderErrorTryAgain: "Spróbuj ponownie",
+  editorSetGymPhotoCacheTitle: "Zapisane zdjęcia ćwiczeń",
+  editorSetGymPhotoCacheDesc: "Zdjęcia ćwiczeń zostają na tym urządzeniu do podglądu offline i nie są synchronizowane.",
+  editorSetGymPhotoCacheEmpty: "Brak zapisanych zdjęć",
+  editorSetGymPhotoCacheUsage: "Zapisane: {count} · {size}",
+  editorSetGymPhotoCacheCleared: "Wyczyszczono zapisane zdjęcia ćwiczeń.",
+  editorSetGymPhotoCacheClear: "Wyczyść pamięć",
 } as const;
 
 export type TranslationKey = keyof typeof pl;
