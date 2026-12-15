@@ -4847,6 +4847,14 @@ export async function acpSessionRespondPermission(
   return { ok: Boolean(res?.ok) };
 }
 
+export async function acpSessionCancel(sessionId: string): Promise<AcpOkDto> {
+  if (!isTauriRuntime()) {
+    return { ok: false };
+  }
+  const res = await invoke<Partial<AcpOkDto>>('acp_session_cancel', { sessionId });
+  return { ok: Boolean(res?.ok) };
+}
+
 export async function acpSessionStop(sessionId: string): Promise<AcpOkDto> {
   if (!isTauriRuntime()) {
     return { ok: false };
@@ -8344,6 +8352,117 @@ export interface RemoteProjectChangesDto {
   changes: RemoteFileChangeDto[];
   truncated: boolean;
   error?: string;
+}
+
+export interface AcpThreadSessionDto {
+  linked: boolean;
+  sessionId?: string;
+  path?: string;
+  threadId?: string;
+  agentId?: string;
+  agentName?: string;
+  status?: string;
+  streamingText?: string;
+  streamingThoughts?: string;
+  pendingApprovals: AcpApprovalRequestDto[];
+  activity?: AcpActivityDto;
+  error?: string;
+}
+
+export interface AcpThreadSendResultDto {
+  routed: boolean;
+  sessionId?: string;
+  path?: string;
+  threadId?: string;
+  agentId?: string;
+  agentName?: string;
+  status?: string;
+}
+
+export async function acpThreadSession(args: {
+  threadId: string;
+  project?: string;
+  mode?: string;
+  model?: string;
+  sync?: boolean;
+}): Promise<AcpThreadSessionDto> {
+  if (!isTauriRuntime() || !args.threadId.trim()) {
+    return { linked: false, pendingApprovals: [] };
+  }
+  try {
+    const res = await invoke<Partial<AcpThreadSessionDto> | null | undefined>(
+      'acp_thread_session',
+      {
+        threadId: args.threadId,
+        ...(args.project ? { project: args.project } : {}),
+        ...(args.mode ? { mode: args.mode } : {}),
+        ...(args.model ? { model: args.model } : {}),
+        ...(typeof args.sync === 'boolean' ? { sync: args.sync } : {}),
+      },
+    );
+    if (!res || res.linked !== true || typeof res.sessionId !== 'string' || !res.sessionId) {
+      return { linked: false, pendingApprovals: [] };
+    }
+    return {
+      linked: true,
+      sessionId: res.sessionId,
+      ...(typeof res.path === 'string' && res.path.length > 0 ? { path: res.path } : {}),
+      ...(typeof res.threadId === 'string' && res.threadId.length > 0
+        ? { threadId: res.threadId }
+        : { threadId: args.threadId }),
+      ...(typeof res.agentId === 'string' && res.agentId.length > 0 ? { agentId: res.agentId } : {}),
+      ...(typeof res.agentName === 'string' && res.agentName.length > 0
+        ? { agentName: res.agentName }
+        : {}),
+      ...(typeof res.status === 'string' && res.status.length > 0 ? { status: res.status } : {}),
+      ...(typeof res.streamingText === 'string' && res.streamingText.length > 0
+        ? { streamingText: res.streamingText }
+        : {}),
+      ...(typeof res.streamingThoughts === 'string' && res.streamingThoughts.length > 0
+        ? { streamingThoughts: res.streamingThoughts }
+        : {}),
+      pendingApprovals: Array.isArray(res.pendingApprovals) ? res.pendingApprovals : [],
+      ...(res.activity ? { activity: res.activity } : {}),
+      ...(typeof res.error === 'string' && res.error.length > 0 ? { error: res.error } : {}),
+    };
+  } catch {
+    return { linked: false, pendingApprovals: [] };
+  }
+}
+
+export async function acpThreadSend(args: {
+  threadId?: string;
+  prompt: string;
+  project?: string;
+  mode?: string;
+  model?: string;
+}): Promise<AcpThreadSendResultDto> {
+  if (!isTauriRuntime() || !args.prompt.trim()) {
+    return { routed: false };
+  }
+  const res = await invoke<Partial<AcpThreadSendResultDto> | null | undefined>('acp_thread_send', {
+    ...(args.threadId ? { threadId: args.threadId } : {}),
+    prompt: args.prompt,
+    ...(args.project ? { project: args.project } : {}),
+    ...(args.mode ? { mode: args.mode } : {}),
+    ...(args.model ? { model: args.model } : {}),
+  });
+  if (!res || res.routed !== true || typeof res.sessionId !== 'string' || !res.sessionId) {
+    return { routed: false };
+  }
+  return {
+    routed: true,
+    sessionId: res.sessionId,
+    ...(typeof res.path === 'string' && res.path.length > 0 ? { path: res.path } : {}),
+    ...(typeof res.threadId === 'string' && res.threadId.length > 0
+      ? { threadId: res.threadId }
+      : {}),
+    ...(typeof res.agentId === 'string' && res.agentId.length > 0 ? { agentId: res.agentId } : {}),
+    ...(typeof res.agentName === 'string' && res.agentName.length > 0
+      ? { agentName: res.agentName }
+      : {}),
+    ...(typeof res.status === 'string' && res.status.length > 0 ? { status: res.status } : {}),
+  };
 }
 
 export const DEFAULT_REMOTE_OVERVIEW: RemoteOverviewDto = { devices: [] };
