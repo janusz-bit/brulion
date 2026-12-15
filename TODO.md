@@ -2,8 +2,8 @@
 
 Actionable engineering backlog for Brulion (100% pure-Rust backend + Tauri v2 + React/TypeScript +
 WebAssembly). Currently running in **full backlog mode** (bugs, features, performance, tests, and
-docs; `maxConcurrent = 9` on the x86_64 workstation): the parallel hourly orchestrator works through
-`## Backlog` across mutually disjoint write scopes and stops automatically once `## Backlog` is
+docs; `maxConcurrent = 8` on the x86_64 workstation): the parallel hourly orchestrator works through
+`## Backlog` across mutually disjoint core write scopes and stops automatically once `## Backlog` is
 empty and all open PRs merge.
 
 ## Rules for AI agents
@@ -27,23 +27,6 @@ empty and all open PRs merge.
   code-signing, and real third-party account checks in `docs/MANUAL_CHECKS.md` instead.
 
 ## Backlog
-
-* **Obsidian compatibility: render Advanced Canvas portals and Bases map view** *(existing TODO,
-  verified by Opus 5.5)*
-  * **Scope:** `rust/crates/brulion-canvas/`, `rust/crates/brulion-views/src/bases.rs`,
-    `rust/crates/brulion-app-shell/`, `web/src/rpc/protocol.generated.ts`,
-    `web/src/views/CanvasView.tsx`, `web/src/views/BasesView.tsx`, `web/src/i18n/{en,pl,de}.ts`
-  * **Problem:** `CanvasView.tsx` preserves Advanced Canvas portal nodes (`brulion-canvas`) without
-    rendering the target canvas preview/portal card or `interdimensionalEdges`, and Bases `map` view
-    (`rust/crates/brulion-views/src/bases.rs:222`, `web/src/views/BasesView.tsx`) currently falls
-    back to a plain table.
-  * **Done when:** `CanvasView.tsx` renders portal cards (showing a live read-only mini preview of
-    the referenced `.canvas` and clicking through to open it, plus `interdimensionalEdges`), and
-    Bases `map` view renders geographic coordinates from configured latitude/longitude properties on
-    an offline-safe interactive canvas/SVG map view with pin popups (no mandatory third-party
-    tracking tiles).
-  * **Tests:** Rust tests in `brulion-canvas` and `brulion-views` for portal/coordinate extraction,
-    Vitest tests for `CanvasView` and `BasesView` map rendering, and before/after screenshots.
 
 * **Publish phone/mobile local threads back to desktop (`POST /devices/publish` & `GET
   /devices/inbox`)** *(proposed by Gemini 4 Neon in PR #277, 2026-12-14)*
