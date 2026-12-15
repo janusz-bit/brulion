@@ -68,6 +68,17 @@ afterEach(async (t) => {
     if (live) {
       fs.writeFileSync(path.join(folder, `${name}.chatLive.json`), JSON.stringify(live, null, 2));
     }
+    const acpDiag = {};
+    for (const objectName of [
+      'acp-session-error',
+      'acp-start-session-btn',
+      'acp-stop-session-btn',
+      'acp-working-dir-input',
+      'acp-prompt-input',
+    ]) {
+      acpDiag[objectName] = await app.find({ objectName }).catch(() => []);
+    }
+    fs.writeFileSync(path.join(folder, `${name}.acp.json`), JSON.stringify(acpDiag, null, 2));
     await app.screenshot(path.join(path.resolve(folder), `${name}.png`));
   } catch {
     // Ignore screenshot failures if the app exited.
@@ -126,31 +137,30 @@ async function ensureApp() {
   return app;
 }
 
+async function waitForUnobscured(runningApp, objectName, { enabled = false, timeoutMs = 15_000 } = {}) {
+  return until(
+    async () => {
+      const [item] = await runningApp.find({ objectName });
+      if (!item?.visible || item.obscured) return null;
+      if (enabled && !item.enabled) return null;
+      return item;
+    },
+    `${objectName} is ${enabled ? 'enabled and ' : ''}unobscured`,
+    timeoutMs,
+  );
+}
+
 async function clickComposerAndSend(runningApp, prompt) {
   await runningApp.waitFor({ objectName: 'chat-composer-input' }, 15_000);
   // Wait for transient status toasts at the bottom-right to clear if they overlap the composer.
-  await until(
-    async () => {
-      const [input] = await runningApp.find({ objectName: 'chat-composer-input' });
-      return input?.visible && !input.obscured ? input : null;
-    },
-    'chat-composer-input is unobscured',
-    15_000,
-  );
+  await waitForUnobscured(runningApp, 'chat-composer-input');
   await runningApp.click({ objectName: 'chat-composer-input' });
   await runningApp.key('Ctrl+A');
   await runningApp.key('Backspace');
   await runningApp.type(prompt);
   const [inputAfter] = await runningApp.find({ objectName: 'chat-composer-input' });
   assert.equal(inputAfter?.text, prompt, 'composer input should receive typed prompt');
-  await until(
-    async () => {
-      const [btn] = await runningApp.find({ objectName: 'chat-send' });
-      return btn?.visible && btn.enabled && !btn.obscured ? btn : null;
-    },
-    'chat-send is enabled and unobscured',
-    15_000,
-  );
+  await waitForUnobscured(runningApp, 'chat-send', { enabled: true });
   await runningApp.click({ objectName: 'chat-send' });
 }
 
@@ -223,17 +233,34 @@ test('project thread composer routes to a live ACP session started in the ACP Ag
   assert.ok(acpTabMatches.length > 0, 'Agenci ACP tab not found inside agents-tabs-bar');
   await runningApp.click({ handle: acpTabMatches[0].handle });
   await runningApp.waitFor({ objectName: 'acp-agents-panel' }, 15_000);
+  // Wait for initial ACP discovery to settle into either the active-session bar or the agent tiles.
+  await until(
+    async () =>
+      (await runningApp.exists({ objectName: 'acp-stop-session-btn' })) ||
+      (await runningApp.exists({ objectName: 'acp-agent-tile-bench' })),
+    'ACP panel finishes initial discovery',
+    15_000,
+  );
   // Stop any previously discovered active session first so this session is unlinked in AcpThreadLinks.
   if (await runningApp.exists({ objectName: 'acp-stop-session-btn' })) {
     await runningApp.click({ objectName: 'acp-stop-session-btn' });
     await runningApp.waitFor({ objectName: 'acp-start-session-btn' }, 15_000);
   }
   await runningApp.waitFor({ objectName: 'acp-agent-tile-bench' }, 15_000);
+  await waitForUnobscured(runningApp, 'acp-agent-tile-bench');
   await runningApp.click({ objectName: 'acp-agent-tile-bench' });
+  await waitForUnobscured(runningApp, 'acp-working-dir-input');
   await runningApp.click({ objectName: 'acp-working-dir-input' });
   await runningApp.key('Ctrl+A');
   await runningApp.key('Backspace');
   await runningApp.type(repoDir);
+  const [workingDirAfter] = await runningApp.find({ objectName: 'acp-working-dir-input' });
+  assert.equal(workingDirAfter?.text, repoDir, 'working dir input should hold repoDir');
+  // Wait for the "Stopped ACP session..." bottom-right toast to clear before clicking Start so it
+  // cannot intercept the click on shorter desktop viewports (e.g. Windows CI 1028x749), even when
+  // scrolling brings the Start button into the bottom-right corner.
+  await runningApp.waitFor({ text: 'Zatrzymano sesję ACP', gone: true }, 15_000);
+  await waitForUnobscured(runningApp, 'acp-start-session-btn', { enabled: true });
   await runningApp.click({ objectName: 'acp-start-session-btn' });
   await runningApp.waitFor({ objectName: 'acp-prompt-input' }, 30_000);
 
