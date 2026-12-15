@@ -26,8 +26,9 @@ use brulion_notebook::build_index;
 use brulion_vault::{ChangeSource, Vault, VaultClock, VaultFs};
 use brulion_wasm_plugins::{
     WasmEngine, WasmInspectSummary, WasmLimits, WasmPayloadSource, WasmPlugin, WasmiEngine,
-    WasmiModule, builtin_wasm_plugin, compile_module, inspect_wasm_compiled, is_wasm_plugin_page,
-    new_wasmi_engine, read_wasm_plugin_page, variant_to_json, wasm_plugin_hash,
+    WasmiModule, builtin_wasm_plugin, compile_module, inspect_wasm_compiled, is_wasm_plugin_folder,
+    is_wasm_plugin_page, new_wasmi_engine, read_wasm_plugin_page, variant_to_json,
+    wasm_plugin_hash,
 };
 use jiff::tz::TimeZone;
 use serde_json::{Value as JsonValue, json};
@@ -60,13 +61,24 @@ impl VaultClock for OverlayVaultClock {
     }
 }
 
+/// Cached list of indexed WASM plugin note paths inside special folders (`Plugins/`, `Wtyczki/`,
+/// `Erweiterungen/`) for a specific mounted vault index snapshot.
+struct WasmPluginCandidatesCache {
+    vault_root: String,
+    index_serial: u64,
+    index_version: i64,
+    paths: Vec<String>,
+}
+
 /// `Send + Sync` extension runtime cache owned directly by `AppShell`.
 pub struct ExtensionRuntimeState {
     wasmi_engine: WasmiEngine,
     module_cache: HashMap<(String, String), WasmiModule>,
     inspect_cache: HashMap<(String, String, String), WasmInspectSummary>,
     host_overlay: Option<ExtensionAppOverlayDto>,
+    wasm_plugin_candidates: Option<WasmPluginCandidatesCache>,
     revision: u64,
+    overlay_vault_scans: u64,
 }
 
 impl Default for ExtensionRuntimeState {
@@ -82,8 +94,18 @@ impl ExtensionRuntimeState {
             module_cache: HashMap::new(),
             inspect_cache: HashMap::new(),
             host_overlay: None,
+            wasm_plugin_candidates: None,
             revision: 1,
+            overlay_vault_scans: 0,
         }
+    }
+
+    pub fn compiled_module_count(&self) -> usize {
+        self.module_cache.len()
+    }
+
+    pub fn overlay_vault_scans(&self) -> u64 {
+        self.overlay_vault_scans
     }
 
     pub fn revision(&self) -> u64 {
@@ -102,6 +124,7 @@ impl ExtensionRuntimeState {
     pub fn clear_vault_caches(&mut self) {
         self.inspect_cache.clear();
         self.host_overlay = None;
+        self.wasm_plugin_candidates = None;
         self.bump_revision();
     }
 
@@ -160,6 +183,7 @@ impl ExtensionRuntimeState {
     }
 
     /// Inspect commands & views for a built-in WASM plugin (cached by plugin ID + language).
+    #[cfg(test)]
     pub fn inspect_builtin_wasm(
         &mut self,
         builtin_id: &str,
@@ -170,6 +194,56 @@ impl ExtensionRuntimeState {
         let hash = format!("builtin:{builtin_id}:{}", wp.bytes.len());
         self.inspect_wasm_cached(builtin_id, &title, &hash, &wp.permissions, &wp.bytes, lang)
             .ok()
+    }
+
+    /// Resolve the list of indexed WASM plugin note paths inside `Plugins/` / `Wtyczki/` /
+    /// `Erweiterungen/`, caching per mounted vault index `(root, serial, version)` and advancing
+    /// incrementally via `VaultIndex::changes_since` when only non-plugin notes changed.
+    fn cached_wasm_plugin_paths(&mut self, root: &str, idx: &VaultIndex) -> Vec<String> {
+        let serial = idx.serial();
+        let version = idx.version();
+        if let Some(cache) = self.wasm_plugin_candidates.as_mut()
+            && cache.vault_root == root
+            && cache.index_serial == serial
+        {
+            if cache.index_version == version {
+                return cache.paths.clone();
+            }
+            let changes = idx.changes_since(cache.index_version);
+            if changes.complete
+                && !changes
+                    .notes
+                    .iter()
+                    .any(|p| is_wasm_plugin_folder(p.as_ref()))
+            {
+                cache.index_version = version;
+                return cache.paths.clone();
+            }
+        }
+
+        self.overlay_vault_scans += 1;
+        let mut found = Vec::new();
+        for path in idx.paths().iter() {
+            let rel = path.as_ref();
+            if !is_wasm_plugin_folder(rel) {
+                continue;
+            }
+            let Some(note) = idx.note(rel) else {
+                continue;
+            };
+            let content_arc = idx.content(rel);
+            let content = content_arc.as_deref().unwrap_or("");
+            if is_wasm_plugin_page(rel, note, content) {
+                found.push(rel.to_string());
+            }
+        }
+        self.wasm_plugin_candidates = Some(WasmPluginCandidatesCache {
+            vault_root: root.to_string(),
+            index_serial: serial,
+            index_version: version,
+            paths: found.clone(),
+        });
+        found
     }
 
     /// Collect the merged `ExtensionAppOverlayDto` from all enabled AND approved user WASM plugins
@@ -191,17 +265,10 @@ impl ExtensionRuntimeState {
         };
 
         if let (Some(root), Some(idx)) = (vault_root, index) {
+            let candidate_paths = self.cached_wasm_plugin_paths(root, idx);
             let mut vault_ref = vault;
-            for path in idx.paths().iter() {
-                let rel = path.as_ref();
-                let Some(note) = idx.note(rel) else {
-                    continue;
-                };
-                let content_arc = idx.content(rel);
-                let content = content_arc.as_deref().unwrap_or("");
-                if !is_wasm_plugin_page(rel, note, content) {
-                    continue;
-                }
+            for rel in &candidate_paths {
+                let rel = rel.as_str();
                 let ext_id = format!("wasm:{rel}");
                 if !is_extension_enabled_for_vault(enabled_map, Some(root), &ext_id, Some(idx)) {
                     continue;
@@ -209,6 +276,11 @@ impl ExtensionRuntimeState {
                 if !is_extension_approved(fs, root, rel, Some(idx)) {
                     continue;
                 }
+                let Some(note) = idx.note(rel) else {
+                    continue;
+                };
+                let content_arc = idx.content(rel);
+                let content = content_arc.as_deref().unwrap_or("");
                 let wp = read_wasm_plugin_page(rel, note, content);
                 let (bytes, hash) = match &wp.payload {
                     WasmPayloadSource::Embedded { bytes, .. } => (bytes.clone(), wp.hash.clone()),
@@ -1397,5 +1469,28 @@ mod tests {
             journal.contains("Spacer"),
             "expected habit check written to journal, got: {journal}"
         );
+    }
+
+    #[test]
+    fn builtin_extension_views_matches_live_wasm_manifests_across_languages() {
+        use crate::ext_registry::builtin_extension_views;
+        use brulion_extensions::builtin::builtin_extensions;
+
+        let mut runtime = ExtensionRuntimeState::new();
+        for lang in [UiLanguage::En, UiLanguage::Pl, UiLanguage::De] {
+            for builtin in builtin_extensions() {
+                let id = builtin.extension.id;
+                let expected = runtime
+                    .inspect_builtin_wasm(&id, lang)
+                    .as_ref()
+                    .map(summary_views_to_refs)
+                    .filter(|v| !v.is_empty());
+                let actual = builtin_extension_views(&id, lang);
+                assert_eq!(
+                    actual, expected,
+                    "static builtin_extension_views drifted from live WASM manifest for `{id}` ({lang:?})"
+                );
+            }
+        }
     }
 }

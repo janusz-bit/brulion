@@ -670,6 +670,18 @@ impl AppShell {
         self.stats_markdown_count_calls
     }
 
+    /// Number of compiled `wasmi` modules currently held in the extension runtime cache
+    /// (diagnostic counter for cold-start tests verifying zero startup WASM compilation).
+    pub fn compiled_wasm_module_count(&self) -> usize {
+        self.ext_runtime.compiled_module_count()
+    }
+
+    /// Cumulative number of full-vault scans performed by `ExtensionRuntimeState::collect_overlay`
+    /// (diagnostic counter for cold-start tests verifying cached overlay lookups).
+    pub fn overlay_vault_scans(&self) -> u64 {
+        self.ext_runtime.overlay_vault_scans()
+    }
+
     /// Open an existing vault folder through `VaultFs` and build a live [`VaultIndex`].
     pub fn open_vault(&mut self, path: &str) -> Result<VaultStatus, RpcError> {
         let clean = clean_root_path(path)?;

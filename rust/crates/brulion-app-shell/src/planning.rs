@@ -115,68 +115,83 @@ pub fn build_journal_list(
     let journals = index.journals();
     let total_days_with_notes = journals.len();
 
-    // `VaultIndex::journals()` is sorted newest-first (`journal_cmp`).
-    let mut days: Vec<JournalDay> = Vec::new();
-    let mut has_today = false;
+    // `VaultIndex::journals()` is sorted newest-first (`journal_cmp`). Only read and parse at most
+    // `limit` eligible days from disk, interleaving unwritten synthetic `today` at its exact
+    // chronological slot (after any future-dated notes and before past notes).
+    let mut days: Vec<JournalDay> = Vec::with_capacity(limit.min(journals.len() + 1));
 
-    for j in journals.iter() {
-        if let Some(cutoff) = before
-            && j.date >= cutoff
-        {
-            continue;
-        }
-        if j.date == today {
-            has_today = true;
-        }
-        let path = j.path.as_ref();
-        let content = vault.read_text(path).unwrap_or_default();
-        let session = sessions
-            .entry(path.to_string())
-            .or_insert_with(|| PageEditorSession::from_source(&content));
-        session.sync_from_source(&content);
-        let blocks = session.to_editor_blocks(index.note(path), today, ctx.language);
-        days.push(JournalDay {
-            date: iso_date(j.date),
-            page_id: path.to_string(),
-            heading: long_date(j.date, locale),
-            short_date: format_date_short(j.date, locale, Some(i32::from(today.year()))),
-            is_today: j.date == today,
-            blocks,
-        });
-    }
+    if limit > 0 {
+        let mut need_synthetic_today =
+            before.is_none_or(|cutoff| today < cutoff) && !journals.iter().any(|j| j.date == today);
 
-    // Always expose today's entry at the top of the unfiltered journal stream even before its first
-    // edit writes the daily note file to disk: the day shows what it starts with (the journal
-    // template, or nothing), and that first edit writes it (`crate::unwritten`).
-    if !has_today && before.is_none_or(|cutoff| today < cutoff) {
-        let today_path = journal_file_for(vault, today);
-        let now = Now::new(ctx.now_local, ctx.tz.clone());
-        let blocks = match unwritten.start_text(vault, &today_path, &now, locale) {
-            Some(start) => {
-                let session = sessions
-                    .entry(today_path.clone())
-                    .or_insert_with(|| PageEditorSession::from_source(&start));
-                session.sync_from_source(&start);
-                session.to_editor_blocks(None, today, ctx.language)
+        let push_synthetic_today =
+            |days: &mut Vec<JournalDay>,
+             vault: &mut Vault,
+             sessions: &mut HashMap<String, PageEditorSession>,
+             unwritten: &mut UnwrittenNotes| {
+                // Always expose today's entry in the unfiltered journal stream even before its first
+                // edit writes the daily note file to disk: the day shows what it starts with (the
+                // journal template, or nothing), and that first edit writes it (`crate::unwritten`).
+                let today_path = journal_file_for(vault, today);
+                let now = Now::new(ctx.now_local, ctx.tz.clone());
+                let blocks = match unwritten.start_text(vault, &today_path, &now, locale) {
+                    Some(start) => {
+                        let session = sessions
+                            .entry(today_path.clone())
+                            .or_insert_with(|| PageEditorSession::from_source(&start));
+                        session.sync_from_source(&start);
+                        session.to_editor_blocks(None, today, ctx.language)
+                    }
+                    // The note is there and the index has not listed it yet: shown once it has.
+                    None => Vec::new(),
+                };
+                days.push(JournalDay {
+                    date: iso_date(today),
+                    page_id: today_path,
+                    heading: long_date(today, locale),
+                    short_date: format_date_short(today, locale, Some(i32::from(today.year()))),
+                    is_today: true,
+                    blocks,
+                });
+            };
+
+        for j in journals.iter() {
+            if days.len() >= limit {
+                break;
             }
-            // The note is there and the index has not listed it yet: shown once it has.
-            None => Vec::new(),
-        };
-        days.insert(
-            0,
-            JournalDay {
-                date: iso_date(today),
-                page_id: today_path,
-                heading: long_date(today, locale),
-                short_date: format_date_short(today, locale, Some(i32::from(today.year()))),
-                is_today: true,
+            if let Some(cutoff) = before
+                && j.date >= cutoff
+            {
+                continue;
+            }
+            if need_synthetic_today && j.date < today {
+                push_synthetic_today(&mut days, vault, sessions, unwritten);
+                need_synthetic_today = false;
+                if days.len() >= limit {
+                    break;
+                }
+            }
+            let path = j.path.as_ref();
+            let content = vault.read_text(path).unwrap_or_default();
+            let session = sessions
+                .entry(path.to_string())
+                .or_insert_with(|| PageEditorSession::from_source(&content));
+            session.sync_from_source(&content);
+            let blocks = session.to_editor_blocks(index.note(path), today, ctx.language);
+            days.push(JournalDay {
+                date: iso_date(j.date),
+                page_id: path.to_string(),
+                heading: long_date(j.date, locale),
+                short_date: format_date_short(j.date, locale, Some(i32::from(today.year()))),
+                is_today: j.date == today,
                 blocks,
-            },
-        );
-    }
+            });
+        }
 
-    days.sort_by(|a, b| b.date.cmp(&a.date));
-    days.truncate(limit);
+        if need_synthetic_today && days.len() < limit {
+            push_synthetic_today(&mut days, vault, sessions, unwritten);
+        }
+    }
 
     let all_tasks = collect_task_items(index, today, ctx.language, Some((ctx.now_local, &ctx.tz)));
     let counts = compute_task_counts(&all_tasks);

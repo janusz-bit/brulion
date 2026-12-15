@@ -5,7 +5,9 @@ use std::collections::HashMap;
 
 use brulion_index::VaultIndex;
 
-use crate::protocol::{DestinationKind, PlatformKind, RpcError, UiLanguage, UiLayoutSnapshot};
+use crate::protocol::{
+    DestinationKind, ExtensionViewRef, PlatformKind, RpcError, UiLanguage, UiLayoutSnapshot,
+};
 
 /// Built-in extension ownership descriptor.
 #[derive(Debug, Clone, Copy)]
@@ -259,6 +261,67 @@ pub fn builtin_extension_title(ext_id: &str, lang: UiLanguage) -> String {
         ("asystent", UiLanguage::De) => "KI-Assistent".to_string(),
         (other, _) => other.to_string(),
     }
+}
+
+/// Zero-cost static views metadata for built-in WASM extensions, matching each plugin's compiled
+/// manifest (`plugins/{silownia,nawyki,fiszki,asystent}`) in `WasmEngine::views()` sorted order.
+///
+/// Kept verified against live `inspect_builtin_wasm` output across `en`/`pl`/`de` by unit tests so
+/// `extensions.list` returns exact built-in metadata with zero `wasmi` compilation on cold start.
+pub fn builtin_extension_views(ext_id: &str, lang: UiLanguage) -> Option<Vec<ExtensionViewRef>> {
+    let view = |id: &str, title: &str, icon: Option<&str>| ExtensionViewRef {
+        id: id.to_string(),
+        title: title.to_string(),
+        icon: icon.map(str::to_string),
+    };
+    let views = match canonical_extension_id(ext_id) {
+        "silownia" => {
+            let (catalog, volume, weight) = match lang {
+                UiLanguage::Pl => (
+                    "Siłownia: katalog ćwiczeń",
+                    "Siłownia: objętość tygodniowa",
+                    "Siłownia: masa ciała",
+                ),
+                UiLanguage::En => (
+                    "Gym: exercise catalog",
+                    "Gym: weekly volume",
+                    "Gym: body weight",
+                ),
+                UiLanguage::De => (
+                    "Training: Übungskatalog",
+                    "Training: Wochenvolumen",
+                    "Training: Körpergewicht",
+                ),
+            };
+            vec![
+                view("catalog", catalog, Some("search")),
+                view("exercise", "exercise", None),
+                view("progress", "progress", None),
+                view("today", "today", None),
+                view("volume", volume, Some("chart-column")),
+                view("weight", weight, Some("weight")),
+            ]
+        }
+        "nawyki" => {
+            let dzien = match lang {
+                UiLanguage::Pl => "Nawyki dnia",
+                UiLanguage::En => "The day's habits",
+                UiLanguage::De => "Gewohnheiten des Tages",
+            };
+            vec![
+                view("dzien", dzien, Some("flame")),
+                view("month", "month", Some("flame")),
+            ]
+        }
+        "fiszki" => vec![
+            view("decks", "decks", Some("layers")),
+            view("notes", "notes", Some("file-text")),
+            view("review", "review", Some("layers")),
+            view("stats", "stats", Some("chart-column")),
+        ],
+        _ => Vec::new(),
+    };
+    (!views.is_empty()).then_some(views)
 }
 
 /// Structured `extension_disabled` RPC error when a caller invokes an RPC belonging to a disabled

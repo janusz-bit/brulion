@@ -23,14 +23,16 @@ use brulion_text::fold_key;
 use brulion_util::paths;
 use brulion_vault::{Vault, VaultFs};
 use brulion_wasm_plugins::{
-    WasmPayloadSource, is_wasm_plugin_page, read_wasm_plugin_page, wasm_plugin_hash,
+    WasmPayloadSource, is_wasm_plugin_folder, is_wasm_plugin_page, read_wasm_plugin_page,
+    wasm_plugin_hash,
 };
 use jiff::civil::DateTime;
 use jiff::tz::TimeZone;
 
 use crate::ext_overlay::{ExtensionRuntimeState, summary_commands_to_refs, summary_views_to_refs};
 use crate::ext_registry::{
-    builtin_extension_title, is_extension_enabled_for_vault, required_extension_for_command,
+    builtin_extension_title, builtin_extension_views, is_extension_enabled_for_vault,
+    required_extension_for_command,
 };
 use crate::extensions_m9b::is_extension_approved;
 use crate::protocol::{
@@ -703,12 +705,8 @@ pub fn build_extensions_list(
         seen.insert(id.clone());
         let name = builtin_extension_title(&id, language);
         let description = builtin_description(&id, language);
-        let wasm_summary = ext_runtime.inspect_builtin_wasm(&id, language);
         let commands = builtin_commands(&id, language);
-        let views = wasm_summary
-            .as_ref()
-            .map(summary_views_to_refs)
-            .filter(|v| !v.is_empty());
+        let views = builtin_extension_views(&id, language);
         let enabled = is_extension_enabled_for_vault(enabled_map, vault_root, &id, index);
         let customized = customized_builtins.contains(&id);
         extensions.push(ExtensionSummary {
@@ -732,89 +730,91 @@ pub fn build_extensions_list(
             let Some(note) = idx.note(rel) else {
                 continue;
             };
-            let content_arc = idx.content(rel);
-            let content = content_arc.as_deref().unwrap_or("");
-            if is_wasm_plugin_page(rel, note, content) {
-                let wp = read_wasm_plugin_page(rel, note, content);
-                let id = format!("wasm:{rel}");
-                if !seen.insert(id.clone()) {
+            if is_wasm_plugin_folder(rel) {
+                let content_arc = idx.content(rel);
+                let content = content_arc.as_deref().unwrap_or("");
+                if is_wasm_plugin_page(rel, note, content) {
+                    let wp = read_wasm_plugin_page(rel, note, content);
+                    let id = format!("wasm:{rel}");
+                    if !seen.insert(id.clone()) {
+                        continue;
+                    }
+                    let enabled =
+                        is_extension_enabled_for_vault(enabled_map, vault_root, &id, Some(idx));
+                    let trusted = vault_root
+                        .is_some_and(|root| is_extension_approved(fs, root, rel, Some(idx)));
+                    let description = if wp.description.is_empty() {
+                        tr_lang(
+                            language,
+                            "Wtyczka WebAssembly z folderu Wtyczki/ (WASM)",
+                            "WebAssembly plugin note from Plugins/ (WASM)",
+                            "WebAssembly-Plugin-Notiz aus Erweiterungen/ (WASM)",
+                        )
+                    } else {
+                        wp.description
+                    };
+                    // Never instantiate unapproved or disabled user WASM bytecode during listing.
+                    let summary = if enabled && trusted {
+                        let (bytes_opt, hash) = match &wp.payload {
+                            WasmPayloadSource::Embedded { bytes, .. } => {
+                                (Some(bytes.clone()), wp.hash.clone())
+                            }
+                            WasmPayloadSource::CompanionFile(companion) => {
+                                let maybe = vault
+                                    .as_mut()
+                                    .and_then(|v| v.read_binary(companion))
+                                    .or_else(|| {
+                                        let root = vault_root?;
+                                        let full =
+                                            format!("{}/{}", root.trim_end_matches('/'), companion);
+                                        fs.read(&full, 16 * 1024 * 1024).ok().flatten()
+                                    });
+                                match maybe {
+                                    Some(b) => {
+                                        let h = wasm_plugin_hash(&b, &wp.permissions);
+                                        (Some(b), h)
+                                    }
+                                    None => (None, String::new()),
+                                }
+                            }
+                            WasmPayloadSource::Missing => (None, String::new()),
+                        };
+                        bytes_opt.and_then(|bytes| {
+                            ext_runtime
+                                .inspect_wasm_cached(
+                                    &id,
+                                    &wp.title,
+                                    &hash,
+                                    &wp.permissions,
+                                    &bytes,
+                                    language,
+                                )
+                                .ok()
+                        })
+                    } else {
+                        None
+                    };
+                    let commands = summary
+                        .as_ref()
+                        .map(summary_commands_to_refs)
+                        .unwrap_or_default();
+                    let views = summary
+                        .as_ref()
+                        .map(summary_views_to_refs)
+                        .filter(|v| !v.is_empty());
+                    extensions.push(ExtensionSummary {
+                        id,
+                        name: wp.title,
+                        description,
+                        enabled,
+                        built_in: false,
+                        trusted,
+                        customized: None,
+                        commands,
+                        views,
+                    });
                     continue;
                 }
-                let enabled =
-                    is_extension_enabled_for_vault(enabled_map, vault_root, &id, Some(idx));
-                let trusted =
-                    vault_root.is_some_and(|root| is_extension_approved(fs, root, rel, Some(idx)));
-                let description = if wp.description.is_empty() {
-                    tr_lang(
-                        language,
-                        "Wtyczka WebAssembly z folderu Wtyczki/ (WASM)",
-                        "WebAssembly plugin note from Plugins/ (WASM)",
-                        "WebAssembly-Plugin-Notiz aus Erweiterungen/ (WASM)",
-                    )
-                } else {
-                    wp.description
-                };
-                // Never instantiate unapproved or disabled user WASM bytecode during listing.
-                let summary = if enabled && trusted {
-                    let (bytes_opt, hash) = match &wp.payload {
-                        WasmPayloadSource::Embedded { bytes, .. } => {
-                            (Some(bytes.clone()), wp.hash.clone())
-                        }
-                        WasmPayloadSource::CompanionFile(companion) => {
-                            let maybe = vault
-                                .as_mut()
-                                .and_then(|v| v.read_binary(companion))
-                                .or_else(|| {
-                                    let root = vault_root?;
-                                    let full =
-                                        format!("{}/{}", root.trim_end_matches('/'), companion);
-                                    fs.read(&full, 16 * 1024 * 1024).ok().flatten()
-                                });
-                            match maybe {
-                                Some(b) => {
-                                    let h = wasm_plugin_hash(&b, &wp.permissions);
-                                    (Some(b), h)
-                                }
-                                None => (None, String::new()),
-                            }
-                        }
-                        WasmPayloadSource::Missing => (None, String::new()),
-                    };
-                    bytes_opt.and_then(|bytes| {
-                        ext_runtime
-                            .inspect_wasm_cached(
-                                &id,
-                                &wp.title,
-                                &hash,
-                                &wp.permissions,
-                                &bytes,
-                                language,
-                            )
-                            .ok()
-                    })
-                } else {
-                    None
-                };
-                let commands = summary
-                    .as_ref()
-                    .map(summary_commands_to_refs)
-                    .unwrap_or_default();
-                let views = summary
-                    .as_ref()
-                    .map(summary_views_to_refs)
-                    .filter(|v| !v.is_empty());
-                extensions.push(ExtensionSummary {
-                    id,
-                    name: wp.title,
-                    description,
-                    enabled,
-                    built_in: false,
-                    trusted,
-                    customized: None,
-                    commands,
-                    views,
-                });
-                continue;
             }
             let is_ext_tag = note
                 .tags
