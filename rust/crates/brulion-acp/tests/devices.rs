@@ -101,6 +101,7 @@ fn the_scope_a_request_needs() {
     let rows = [
         ("its conversations", "chats", Some(Scope::See)),
         ("a page", "chats/page", Some(Scope::See)),
+        ("a picture", "chats/picture", Some(Scope::See)),
         ("a new thread", "chats/start", Some(Scope::Start)),
         ("an answer", "chats/answer", Some(Scope::Steer)),
         ("a message", "chats/send", Some(Scope::Steer)),

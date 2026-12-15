@@ -208,7 +208,7 @@ pub fn scopes_from(names: &[String]) -> Result<Scopes, String> {
 /// The scope a request needs: GET chats and chats/page See, chats/start Start, the other chats/…
 /// Steer; `None` for anything else.
 pub fn scope_for(endpoint: &str) -> Option<Scope> {
-    if endpoint == "chats" || endpoint == "chats/page" {
+    if endpoint == "chats" || endpoint == "chats/page" || endpoint == "chats/picture" {
         return Some(Scope::See);
     }
     if endpoint == "chats/start" {

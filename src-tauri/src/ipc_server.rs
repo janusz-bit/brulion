@@ -4886,6 +4886,300 @@ done
         }
     }
 
+    const PNG_BYTES: &[u8] = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR";
+    const JPEG_BYTES: &[u8] = b"\xff\xd8\xff\xe0\0\x10JFIF\0\x01";
+
+    fn picture_param(name: &str, bytes: &[u8]) -> serde_json::Value {
+        serde_json::json!({ "name": name, "data": brulion_qt::base64::encode(bytes) })
+    }
+
+    /// Opens a new notebook (a folder of `dir`) in the stage's app.
+    fn open_notebook(stage: &Stage, dir: &std::path::Path) {
+        let state = stage.handle.state::<Mutex<AppBackend>>();
+        let mut backend = state.lock().unwrap();
+        backend
+            .dispatch(
+                "vault.create",
+                serde_json::json!({ "name": "Notes", "path": dir.join("Notes") }),
+            )
+            .expect("vault.create");
+        let _ = backend.drain_events();
+    }
+
+    /// The pictures sent to conversations that the notebook [`open_notebook`] made keeps among
+    /// its attachments, as the notebook names them.
+    fn kept_chat_pictures(dir: &std::path::Path) -> Vec<String> {
+        let Ok(entries) = std::fs::read_dir(dir.join("Notes").join("assets")) else {
+            return Vec::new();
+        };
+        let mut kept: Vec<String> = entries
+            .filter_map(Result::ok)
+            .map(|e| format!("assets/{}", e.file_name().to_string_lossy()))
+            .filter(|p| brulion_acp::is_chat_picture_path(p))
+            .collect();
+        kept.sort();
+        kept
+    }
+
+    #[test]
+    fn chat_send_keeps_a_messages_pictures_in_the_notebook_and_names_them_in_the_message() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut stage = Stage::new(Box::new(|_| None));
+        open_notebook(&stage, dir.path());
+        let started = stage.call("chatStart", serde_json::json!({ "text": "Zakupy" }));
+        assert!(started.ok, "chatStart failed: {}", started.message);
+        let path = started.result["path"].as_str().expect("path").to_owned();
+        let messages = |stage: &mut Stage| {
+            let read = stage.call("chatRead", serde_json::json!({ "path": path }));
+            assert!(read.ok, "chatRead failed: {}", read.message);
+            (
+                read.result["messages"].as_array().cloned().unwrap(),
+                read.result["text"].as_str().unwrap_or_default().to_owned(),
+            )
+        };
+        let (before, _) = messages(&mut stage);
+        assert!(kept_chat_pictures(dir.path()).is_empty());
+
+        // A message with two pictures: each is kept among the attachments under a name of its
+        // own, and the message names them after its text, a line each.
+        let sent = stage.call(
+            "chatSend",
+            serde_json::json!({
+                "path": path,
+                "text": "Co tu widać?",
+                "pictures": [
+                    picture_param("Paragon żabki.jpg", JPEG_BYTES),
+                    // (Called a PNG, a JPEG by its bytes: kept as what it is.)
+                    picture_param("zrzut ekranu.png", JPEG_BYTES),
+                ],
+            }),
+        );
+        assert!(sent.ok, "chatSend failed: {}", sent.message);
+        let kept = kept_chat_pictures(dir.path());
+        assert_eq!(kept.len(), 2, "{kept:?}");
+        let (after, text) = messages(&mut stage);
+        let message = after
+            .iter()
+            .rev()
+            .find(|m| m["role"] == "user")
+            .and_then(|m| m["text"].as_str())
+            .expect("the user's message")
+            .to_owned();
+        let (said, pictures) = brulion_acp::split_chat_pictures(&message);
+        assert_eq!(said, "Co tu widać?");
+        assert_eq!(pictures.len(), 2, "{message}");
+        assert_eq!(
+            pictures
+                .iter()
+                .map(|p| brulion_acp::chat_picture_display_name(p))
+                .collect::<Vec<_>>(),
+            ["Paragon żabki.jpg", "zrzut ekranu.jpg"]
+        );
+        for picture in &pictures {
+            assert!(kept.contains(picture), "{picture} is not among {kept:?}");
+            // The page another device reads (`chats/page`) names it too.
+            assert!(text.contains(&format!("![[{picture}]]")), "{text}");
+        }
+
+        // A picture alone is a message.
+        let sent = stage.call(
+            "chatSend",
+            serde_json::json!({ "path": path, "text": "", "pictures": [picture_param("ekran.png", PNG_BYTES)] }),
+        );
+        assert!(sent.ok, "chatSend failed: {}", sent.message);
+        assert_eq!(kept_chat_pictures(dir.path()).len(), 3);
+        let (with_picture_alone, _) = messages(&mut stage);
+        let alone = with_picture_alone
+            .iter()
+            .rev()
+            .find(|m| m["role"] == "user")
+            .and_then(|m| m["text"].as_str())
+            .unwrap()
+            .to_owned();
+        let (said, pictures) = brulion_acp::split_chat_pictures(&alone);
+        assert_eq!((said.as_str(), pictures.len()), ("", 1), "{alone}");
+
+        // What is no picture is refused whole: no message, nothing kept.
+        let count = with_picture_alone.len();
+        let svg = b"<svg xmlns=\"http://www.w3.org/2000/svg\"><script>alert(1)</script></svg>";
+        for (what, pictures) in [
+            (
+                "a drawing called a picture",
+                serde_json::json!([picture_param("a.png", svg)]),
+            ),
+            (
+                "a drawing",
+                serde_json::json!([picture_param("a.svg", svg)]),
+            ),
+            (
+                "a picture and a page",
+                serde_json::json!([
+                    picture_param("a.png", PNG_BYTES),
+                    picture_param("b.jpg", b"<!DOCTYPE html><script>alert(1)</script>"),
+                ]),
+            ),
+            ("no list", serde_json::json!("a.png")),
+            (
+                "too many",
+                serde_json::Value::Array(
+                    (0..9)
+                        .map(|i| picture_param(&format!("a{i}.png"), PNG_BYTES))
+                        .collect(),
+                ),
+            ),
+        ] {
+            let refused = stage.call(
+                "chatSend",
+                serde_json::json!({ "path": path, "text": "Co tu widać?", "pictures": pictures }),
+            );
+            assert!(!refused.ok, "{what}");
+            assert_eq!(refused.code, "bad_pictures", "{what}: {}", refused.message);
+        }
+        let refused = stage.call("chatSend", serde_json::json!({ "path": path, "text": " " }));
+        assert_eq!(refused.code, control_error::BAD_PARAMS);
+        // A conversation that is not there keeps no picture either.
+        let refused = stage.call(
+            "chatSend",
+            serde_json::json!({
+                "path": "AI/thread--nie-ma.md",
+                "text": "",
+                "pictures": [picture_param("a.png", PNG_BYTES)],
+            }),
+        );
+        assert_eq!(refused.code, control_error::NOT_FOUND);
+        assert_eq!(messages(&mut stage).0.len(), count);
+        assert_eq!(kept_chat_pictures(dir.path()).len(), 3);
+        assert!(before.len() < count);
+
+        // A conversation's first message takes none — said, not dropped: no thread is made.
+        let threads = |stage: &mut Stage| {
+            stage.call("chats", serde_json::json!({})).result["threads"]
+                .as_array()
+                .map_or(0, Vec::len)
+        };
+        let threads_before = threads(&mut stage);
+        let refused = stage.call(
+            "chatStart",
+            serde_json::json!({ "text": "Jak na zdjęciu", "pictures": [picture_param("a.png", PNG_BYTES)] }),
+        );
+        assert!(!refused.ok);
+        assert_eq!(refused.code, "bad_pictures", "{}", refused.message);
+        assert_eq!(threads(&mut stage), threads_before);
+        assert_eq!(kept_chat_pictures(dir.path()).len(), 3);
+    }
+
+    /// [`SCRIPTED_AGENT`] that takes pictures, writes every prompt it gets into `prompts.log`
+    /// beside itself and takes a second over a prompt that says "powoli".
+    const PICTURE_AGENT: &str = r#"#!/bin/sh
+log="$(dirname "$0")/prompts.log"
+while IFS= read -r line; do
+  id=$(printf '%s\n' "$line" | sed -n 's/^{"id": *\([0-9][0-9]*\).*/\1/p')
+  case "$line" in
+    *'"initialize"'*)
+      printf '{"jsonrpc":"2.0","id":%s,"result":{"protocolVersion":1,"agentCapabilities":{"promptCapabilities":{"image":true}},"authMethods":[]}}\n' "$id" ;;
+    *'"session/new"'*)
+      printf '{"jsonrpc":"2.0","id":%s,"result":{"sessionId":"s1"}}\n' "$id" ;;
+    *'"session/prompt"'*)
+      printf '%s\n' "$line" >> "$log"
+      case "$line" in *powoli*) sleep 1 ;; esac
+      printf '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s1","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"Widzę."}}}}\n'
+      printf '{"jsonrpc":"2.0","id":%s,"result":{"stopReason":"end_turn"}}\n' "$id" ;;
+    *'"method"'*)
+      [ -z "$id" ] || printf '{"jsonrpc":"2.0","id":%s,"error":{"code":-32601,"message":"method not found"}}\n' "$id" ;;
+  esac
+done
+"#;
+
+    #[test]
+    fn chat_send_gives_an_agent_the_pictures_with_the_prompt_also_from_the_queue() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut stage = stage_with_project_and_agent(dir.path());
+        open_notebook(&stage, dir.path());
+        std::fs::write(dir.path().join("agent.sh"), PICTURE_AGENT).unwrap();
+        let prompts = |dir: &std::path::Path| -> Vec<serde_json::Value> {
+            std::fs::read_to_string(dir.join("prompts.log"))
+                .unwrap_or_default()
+                .lines()
+                .map(|l| serde_json::from_str::<serde_json::Value>(l).unwrap())
+                .map(|v| v["params"]["prompt"].clone())
+                .collect()
+        };
+        let wait_prompts = |dir: &std::path::Path, count: usize| {
+            let deadline = Instant::now() + Duration::from_secs(15);
+            loop {
+                let got = prompts(dir);
+                if got.len() >= count {
+                    return got;
+                }
+                assert!(Instant::now() < deadline, "{count} prompts, got {got:?}");
+                std::thread::sleep(Duration::from_millis(20));
+            }
+        };
+
+        let started = stage.call(
+            "chatStart",
+            serde_json::json!({ "text": "Zakupy", "project": "Spiżarnia", "partner": "acp:skrypt" }),
+        );
+        assert!(started.ok, "chatStart failed: {}", started.message);
+        let path = started.result["path"].as_str().expect("path").to_owned();
+        let waited = stage.call("chatWait", serde_json::json!({ "path": path, "ms": 9000 }));
+        assert!(waited.ok, "chatWait failed: {}", waited.message);
+        assert_eq!(wait_prompts(dir.path(), 1).len(), 1);
+
+        // A message with a picture, said slowly: the agent gets its text — which names the
+        // picture as the notebook keeps it — and the picture itself.
+        let sent = stage.call(
+            "chatSend",
+            serde_json::json!({
+                "path": path,
+                "text": "Co tu widać? powoli",
+                "pictures": [picture_param("Paragon żabki.jpg", JPEG_BYTES)],
+            }),
+        );
+        assert!(sent.ok, "chatSend failed: {}", sent.message);
+        // While it answers, another one waits its turn with a picture of its own.
+        let queued = stage.call(
+            "chatSend",
+            serde_json::json!({
+                "path": path,
+                "text": "",
+                "mode": "queue",
+                "pictures": [picture_param("ekran.png", PNG_BYTES)],
+            }),
+        );
+        assert!(queued.ok, "chatSend (queue) failed: {}", queued.message);
+
+        let got = wait_prompts(dir.path(), 3);
+        let kept = kept_chat_pictures(dir.path());
+        assert_eq!(kept.len(), 2, "{kept:?}");
+        let first = got[1].as_array().expect("blocks");
+        assert_eq!(first.len(), 2, "{first:?}");
+        assert_eq!(first[0]["type"], "text");
+        let (said, named) =
+            brulion_acp::split_chat_pictures(first[0]["text"].as_str().unwrap_or_default());
+        assert_eq!(said, "Co tu widać? powoli");
+        assert_eq!(named.len(), 1);
+        assert!(kept.contains(&named[0]), "{named:?} not among {kept:?}");
+        assert_eq!(first[1]["type"], "image");
+        assert_eq!(first[1]["mimeType"], "image/jpeg");
+        assert_eq!(
+            first[1]["data"],
+            brulion_qt::base64::encode(JPEG_BYTES).as_str()
+        );
+        // The one from the queue: its picture went with it.
+        let second = got[2].as_array().expect("blocks");
+        assert_eq!(second.len(), 2, "{second:?}");
+        let (said, named) =
+            brulion_acp::split_chat_pictures(second[0]["text"].as_str().unwrap_or_default());
+        assert_eq!((said.as_str(), named.len()), ("", 1));
+        assert_eq!(second[1]["type"], "image");
+        assert_eq!(second[1]["mimeType"], "image/png");
+        assert_eq!(
+            second[1]["data"],
+            brulion_qt::base64::encode(PNG_BYTES).as_str()
+        );
+    }
+
     #[test]
     fn chat_start_refuses_an_agent_in_a_project_nobody_registered() {
         let dir = tempfile::tempdir().unwrap();

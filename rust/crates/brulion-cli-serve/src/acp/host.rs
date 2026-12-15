@@ -16,14 +16,15 @@ use brulion_acp::{
     CHATS_FEATURE, CODE_FEATURE, CodeSession, DEVICES_FEATURE, GitKind, HostProject,
     INVALID_PARAMS, MAX_APP_PNG_BYTES, MAX_LINE_BYTES, MAX_REMOTE_BRANCHES, MAX_REMOTE_CHANGES,
     MAX_REMOTE_GIT_BODY_BYTES, MAX_REMOTE_PAGE_BYTES, MAX_REMOTE_PATH_CHARS,
-    MAX_REMOTE_PICTURES_BYTES, MAX_WORKTREE_TITLE_CHARS, METHOD_NOT_FOUND, REMOTE_API_PREFIX,
-    REMOTE_PROTOCOL, REMOTE_WAIT_SECONDS, RESOURCE_NOT_FOUND, RemoteBranch, RemoteChats,
-    RemoteCheckpoint, RemoteDevice, RemoteGitRequest, RemoteGitResult, RemoteTerminalOpen,
-    SCRATCH_FEATURE, SCRATCH_PROJECT, Scope, Scopes, TERMINAL_FEATURE, TURN_META_KEY,
-    checkpoint_notification, default_scratch_root, default_worktrees_root, is_remote_chat_path,
-    normalize_pairing_code, parse_host_projects, pictures_json, pull_request_number,
-    remote_branches_json, remote_pictures_from_json, scope_for, scope_names, scopes_from,
-    take_app_session, take_code_session, worktree_place,
+    MAX_REMOTE_PICTURE_BYTES, MAX_REMOTE_PICTURES_BYTES, MAX_WORKTREE_TITLE_CHARS,
+    METHOD_NOT_FOUND, REMOTE_API_PREFIX, REMOTE_PROTOCOL, REMOTE_WAIT_SECONDS, RESOURCE_NOT_FOUND,
+    RemoteBranch, RemoteChats, RemoteCheckpoint, RemoteDevice, RemoteGitRequest, RemoteGitResult,
+    RemoteTerminalOpen, SCRATCH_FEATURE, SCRATCH_PROJECT, Scope, Scopes, TERMINAL_FEATURE,
+    TURN_META_KEY, checkpoint_notification, default_scratch_root, default_worktrees_root,
+    is_chat_picture_path, is_remote_chat_path, normalize_pairing_code, parse_host_projects,
+    pictures_json, pull_request_number, remote_branches_json, remote_picture_mime,
+    remote_pictures_from_json, scope_for, scope_names, scopes_from, take_app_session,
+    take_code_session, worktree_place,
 };
 use brulion_crypto::sha256;
 use brulion_gitcli::{
@@ -4697,13 +4698,13 @@ impl AcpHost {
                 .chats(&asker, target, since, wait, &path, reply);
             return;
         }
-        if parts.len() == 2 && parts[1] == "page" {
+        if parts.len() == 2 && (parts[1] == "page" || parts[1] == "picture") {
             self.send_reply(
                 reply,
                 api_error(
                     404,
                     "not_found",
-                    "A device's page comes with the notebook's sync",
+                    "A device's page and its pictures come with the notebook's sync",
                 ),
             );
             return;
@@ -4712,6 +4713,23 @@ impl AcpHost {
             .ok()
             .and_then(|v| v.as_object().cloned())
             .unwrap_or_default();
+        // (A device takes what is asked of it from its inbox, a few kilobytes a request.)
+        if !matches!(body.value("pictures"), Value::Undefined | Value::Null)
+            && body
+                .value("pictures")
+                .as_array()
+                .is_none_or(|l| !l.is_empty())
+        {
+            self.send_reply(
+                reply,
+                api_error(
+                    400,
+                    "bad_pictures",
+                    "A device that publishes its conversations here takes no pictures",
+                ),
+            );
+            return;
+        }
         self.devices
             .relay(&asker, target, &parts.join("/"), &body, reply);
     }
@@ -4796,6 +4814,49 @@ impl AcpHost {
                 &format!("No such conversation here: {vault_path}"),
             ),
         );
+    }
+
+    /// `GET chats/picture?name=`: the bytes of a picture sent to a conversation
+    /// ([`is_chat_picture_path`]: nothing else of the notebook is given), said to be the format
+    /// they are.
+    fn chat_picture(&self, request: &Request) -> Response {
+        let no_picture = || api_error(404, "not_found", "No such picture of a conversation here");
+        let name = query_value(request, "name").unwrap_or_default();
+        if !is_chat_picture_path(&name) || is_encrypted_note_path(&name) {
+            return no_picture();
+        }
+        let vault_path = self.notebook_path(&name);
+        if !is_chat_picture_path(&vault_path) {
+            return no_picture();
+        }
+        let full = dir_file_path(&self.root, &vault_path);
+        let fs = self.fs.borrow();
+        let Some(size) = fs.file_size(&full) else {
+            return no_picture();
+        };
+        if size > MAX_REMOTE_PICTURE_BYTES as u64 {
+            return api_error(
+                413,
+                "too_large",
+                &format!("The picture is larger than {MAX_REMOTE_PICTURE_BYTES} bytes"),
+            );
+        }
+        let Ok(bytes) = fs.read(&full) else {
+            return no_picture();
+        };
+        // (A picture by its bytes: a file only called one is not given.)
+        let Some(mime) = remote_picture_mime(&bytes) else {
+            return no_picture();
+        };
+        let mut resp = Response {
+            status: 200,
+            body: bytes,
+            ..Response::default()
+        };
+        resp.headers.set("Content-Type", mime);
+        resp.headers.set("X-Content-Type-Options", "nosniff");
+        resp.headers.set("Cache-Control", "private, max-age=86400");
+        resp
     }
 
     fn chat_timeout_ms(&self) -> u64 {
@@ -4927,6 +4988,11 @@ impl AcpHost {
         }
         if parts.len() == 2 && parts[1] == "page" {
             self.handle_chat_page(request, reply);
+            return;
+        }
+        if parts.len() == 2 && parts[1] == "picture" {
+            let resp = self.chat_picture(request);
+            self.send_reply(reply, resp);
             return;
         }
         if parts.len() == 1 {
@@ -7808,7 +7874,7 @@ fn chats_headers(parts: &[&str], method: &str, max_body: &mut i64) -> Option<Res
     const ACTIONS: &[&str] = &["send", "start", "stop", "answer", "option", "resume"];
     let what = if parts.len() == 2 { parts[1] } else { "" };
     let action = ACTIONS.contains(&what);
-    if parts.len() > 2 || (parts.len() == 2 && what != "page" && !action) {
+    if parts.len() > 2 || (parts.len() == 2 && what != "page" && what != "picture" && !action) {
         return Some(api_error(404, "not_found", "Not found"));
     }
     if method != if action { "POST" } else { "GET" } {

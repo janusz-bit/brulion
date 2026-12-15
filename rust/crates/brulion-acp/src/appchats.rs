@@ -7,6 +7,7 @@
 //! ```text
 //! GET  chats?since=R&wait=S&path=P → RemoteChats: {revision, chats: [RemoteChat], detail?}
 //! GET  chats/page?path=P           → {path, text}
+//! GET  chats/picture?name=N        → the bytes of a picture sent to a conversation
 //! POST chats/send   {path, text, mode: "" | "queue" | "steer", pictures?} → {path}
 //! POST chats/start  {project, text, partner?, worktree?, branch?, pictures?} → {path}
 //! POST chats/stop   {path}         → {stopped}
@@ -17,6 +18,12 @@
 //!
 //! Pure: the types, their JSON (each side bounds what it takes), the device's requests over the
 //! host's `Http` as remote.rs's.
+//!
+//! A message's `pictures` are PNG, JPEG, WebP or GIF files by their bytes
+//! ([`remote_pictures_from_json`]); the app that runs the conversation keeps each among its
+//! notebook's attachments under a name of its own ([`chat_picture_file_name`]) and names it in
+//! the message ([`with_chat_pictures`]), so the page carries them and `chats/picture` gives
+//! exactly those ([`is_chat_picture_path`]).
 
 use brulion_host::{Http, HttpCallback};
 use brulion_qt::{base64, percent_encoded, simplified};
@@ -738,8 +745,11 @@ fn picture_from_json(value: &Value) -> Result<RemotePicture, String> {
             .next()
             .unwrap_or_default(),
     );
-    if !value.is_object() || name.is_empty() || !brulion_util::paths::is_picture_path(name) {
-        return Err("each picture is {name, data}: a picture's file name".to_owned());
+    if !value.is_object() || name.is_empty() || !is_remote_picture_name(name) {
+        return Err(
+            "each picture is {name, data}: the file name of a PNG, JPEG, WebP or GIF picture"
+                .to_owned(),
+        );
     }
     // (Base64 of MAX_REMOTE_PICTURE_BYTES at most: refused before it is decoded.)
     let too_long = match data.as_str() {
@@ -752,17 +762,198 @@ fn picture_from_json(value: &Value) -> Result<RemotePicture, String> {
         ));
     }
     let decoded = base64::decode_strict(data.to_qstring().as_bytes());
-    match decoded {
-        Some(bytes) if !bytes.is_empty() && bytes.len() <= MAX_REMOTE_PICTURE_BYTES => {
-            Ok(RemotePicture {
-                name: name.to_owned(),
-                data: bytes,
-            })
-        }
-        _ => Err(format!(
+    let Some(bytes) = decoded.filter(|b| !b.is_empty() && b.len() <= MAX_REMOTE_PICTURE_BYTES)
+    else {
+        return Err(format!(
             "a picture's data is base64 of its bytes, {MAX_REMOTE_PICTURE_BYTES} at most"
-        )),
+        ));
+    };
+    // (A picture by its bytes, whatever its name says: a page or a drawing called "a.png" is none.)
+    let Some(format) = picture_format(&bytes) else {
+        return Err("a picture is a PNG, JPEG, WebP or GIF file".to_owned());
+    };
+    Ok(RemotePicture {
+        name: named_after_format(name, format),
+        data: bytes,
+    })
+}
+
+/// A format of a message's pictures: the extensions of its files (the first one written for a
+/// name that says another format) and its MIME type.
+struct PictureFormat {
+    extensions: &'static [&'static str],
+    mime: &'static str,
+}
+
+const PICTURE_FORMATS: [PictureFormat; 4] = [
+    PictureFormat {
+        extensions: &[".png"],
+        mime: "image/png",
+    },
+    PictureFormat {
+        extensions: &[".jpg", ".jpeg"],
+        mime: "image/jpeg",
+    },
+    PictureFormat {
+        extensions: &[".gif"],
+        mime: "image/gif",
+    },
+    PictureFormat {
+        extensions: &[".webp"],
+        mime: "image/webp",
+    },
+];
+
+/// The format the bytes are of, by their signature (`None`: none a message takes).
+fn picture_format(data: &[u8]) -> Option<&'static PictureFormat> {
+    let at = |offset: usize, signature: &[u8]| {
+        data.get(offset..offset + signature.len()) == Some(signature)
+    };
+    let index = if at(0, b"\x89PNG\r\n\x1a\n") {
+        0
+    } else if at(0, b"\xff\xd8\xff") {
+        1
+    } else if at(0, b"GIF87a") || at(0, b"GIF89a") {
+        2
+    } else if at(0, b"RIFF") && at(8, b"WEBP") {
+        3
+    } else {
+        return None;
+    };
+    Some(&PICTURE_FORMATS[index])
+}
+
+/// Whether the file name is one of a picture a message takes (PNG, JPEG, WebP, GIF; any case).
+fn is_remote_picture_name(name: &str) -> bool {
+    let ext = brulion_util::paths::extension(name);
+    PICTURE_FORMATS
+        .iter()
+        .any(|f| f.extensions.contains(&ext.as_str()))
+}
+
+/// `name` as it is when its extension says `format`, else with the format's own extension.
+fn named_after_format(name: &str, format: &PictureFormat) -> String {
+    let ext = brulion_util::paths::extension(name);
+    if format.extensions.contains(&ext.as_str()) {
+        return name.to_owned();
     }
+    let stem = &name[..name.len() - ext.len()];
+    format!("{stem}{}", format.extensions[0])
+}
+
+/// The MIME type of a picture a message takes, by its bytes ("image/png", "image/jpeg",
+/// "image/gif", "image/webp"); `None` for anything else — an SVG drawing, a page, a BMP ….
+pub fn remote_picture_mime(data: &[u8]) -> Option<&'static str> {
+    picture_format(data).map(|f| f.mime)
+}
+
+/// The hexadecimal digits of a conversation's picture's token ([`chat_picture_file_name`]).
+pub const CHAT_PICTURE_TOKEN_CHARS: usize = 16;
+const CHAT_PICTURE_PREFIX: &str = "chat-";
+
+/// The file name a picture sent to a conversation is stored under among the notebook's
+/// attachments: "chat-<token>-<name>", `token` being [`CHAT_PICTURE_TOKEN_CHARS`] random
+/// hexadecimal digits (lower case) — who knows the name has read the conversation — and `name`
+/// the picture's own, without what a file's name may not hold.
+pub fn chat_picture_file_name(token: &str, name: &str) -> String {
+    let ext = brulion_util::paths::extension(name);
+    // (A conversation's page writes a reminder — "⏰ …", "(@…)" — as code: a name that looks like
+    // one would not come back from the page as it went in.)
+    let own: String = name[..name.len() - ext.len()]
+        .chars()
+        .filter(|c| !matches!(c, '⏰' | '@' | '`'))
+        .collect();
+    let clean = brulion_util::paths::sanitize_file_name(&own);
+    let stem = clean.trim_matches(|c: char| c == '.' || c.is_whitespace());
+    let stem = if stem.is_empty() { "picture" } else { stem };
+    format!(
+        "{CHAT_PICTURE_PREFIX}{token}-{}{ext}",
+        stem.replace("..", ".")
+    )
+}
+
+/// Whether `path` — a file in the notebook, as the notebook names it — is a picture sent to a
+/// conversation: a name of [`chat_picture_file_name`] with a picture's extension, in folders that
+/// are not hidden. Only such a file is given to a device that reads a conversation.
+pub fn is_chat_picture_path(path: &str) -> bool {
+    if path.is_empty()
+        || path
+            .chars()
+            .any(|c| c.is_control() || matches!(c, '\\' | '[' | ']' | '|'))
+        || path
+            .split('/')
+            .any(|part| part.is_empty() || part.starts_with('.'))
+    {
+        return false;
+    }
+    let name = brulion_util::paths::basename(path);
+    let Some(rest) = name.strip_prefix(CHAT_PICTURE_PREFIX) else {
+        return false;
+    };
+    let Some((token, own)) = rest.split_once('-') else {
+        return false;
+    };
+    token.len() == CHAT_PICTURE_TOKEN_CHARS
+        && token
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+        && is_remote_picture_name(own)
+        && own.len() > brulion_util::paths::extension(own).len()
+}
+
+/// A conversation's picture as its message shows it: on a line of its own.
+pub fn chat_picture_embed(path: &str) -> String {
+    format!("![[{path}]]")
+}
+
+/// The picture of a line that is [`chat_picture_embed`] and nothing else.
+fn chat_picture_of_line(line: &str) -> Option<&str> {
+    let path = line.trim().strip_prefix("![[")?.strip_suffix("]]")?;
+    is_chat_picture_path(path).then_some(path)
+}
+
+/// A message's text with its pictures after it, each on a line of its own.
+pub fn with_chat_pictures<S: AsRef<str>>(text: &str, pictures: &[S]) -> String {
+    let mut out = text.trim().to_owned();
+    for (i, path) in pictures.iter().enumerate() {
+        if i > 0 {
+            out.push('\n');
+        } else if !out.is_empty() {
+            out.push_str("\n\n");
+        }
+        out.push_str(&chat_picture_embed(path.as_ref()));
+    }
+    out
+}
+
+/// A message's text without its pictures' lines, and the pictures in their order
+/// ([`with_chat_pictures`] undone). A text without any stays as it is, byte for byte.
+pub fn split_chat_pictures(text: &str) -> (String, Vec<String>) {
+    let mut pictures = Vec::new();
+    let mut rest = String::with_capacity(text.len());
+    for line in text.split_inclusive('\n') {
+        match chat_picture_of_line(line) {
+            Some(path) => pictures.push(path.to_owned()),
+            None => rest.push_str(line),
+        }
+    }
+    if pictures.is_empty() {
+        return (text.to_owned(), pictures);
+    }
+    rest.truncate(rest.trim_end().len());
+    (rest, pictures)
+}
+
+/// A conversation's picture's own name ("assets/chat-<token>-photo.jpg" → "photo.jpg"); any other
+/// file's name as it is.
+pub fn chat_picture_display_name(path: &str) -> String {
+    let name = brulion_util::paths::basename(path);
+    if is_chat_picture_path(path)
+        && let Some((_, own)) = name[CHAT_PICTURE_PREFIX.len()..].split_once('-')
+    {
+        return own.to_owned();
+    }
+    name.to_owned()
 }
 
 /// Each picture of the list (all taken, [`MAX_REMOTE_PICTURES_BYTES`] at most in all).
@@ -783,8 +974,9 @@ fn pictures_of(list: &[Value]) -> Result<Vec<RemotePicture>, String> {
 }
 
 /// chats/send's and chats/start's `pictures` read where they come in: `Err` (why) for anything but
-/// a list of at most [`MAX_REMOTE_PICTURES`] pictures — each a file name of a picture's extension
-/// (its folders dropped) and bytes in base64, [`MAX_REMOTE_PICTURE_BYTES`] at most,
+/// a list of at most [`MAX_REMOTE_PICTURES`] pictures — each the file name of a PNG, JPEG, WebP or
+/// GIF picture (its folders dropped) and the bytes of one in base64 (told by their signature, the
+/// name's extension set to theirs), [`MAX_REMOTE_PICTURE_BYTES`] at most,
 /// [`MAX_REMOTE_PICTURES_BYTES`] in all. Undefined or null: none.
 pub fn remote_pictures_from_json(value: &Value) -> Result<Vec<RemotePicture>, String> {
     if value.is_undefined() || value.is_null() {

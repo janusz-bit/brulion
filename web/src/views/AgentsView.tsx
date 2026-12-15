@@ -71,6 +71,8 @@ import {
 } from './CodeView';
 import { AcpSharePanel, AcpTargetPicker } from './AcpSharePanel';
 import { RemoteNewThreadComposer, RemoteThreadCanvas } from './RemoteThreadCanvas';
+import { OwnMessagePictures } from './RemoteThreadPictures';
+import { splitChatPictures } from './remotePictures';
 import {
   ChatChanges,
   ChatDrawingPreview,
@@ -3035,9 +3037,14 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
                   (th) =>
                     th.parentThreadId === activeThread.id && th.forkFromMessageId === msg.id,
                 );
+                // (Pictures another device sent with the message: shown, not named.)
+                const own = msg.role === 'user' ? splitChatPictures(msg.text) : null;
                 return msg.role === 'user' ? (
                   <div key={msg.id} className="agent-msg-user">
-                    {msg.text}
+                    {own && own.pictures.length > 0 ? (
+                      <OwnMessagePictures pictures={own.pictures} />
+                    ) : null}
+                    {own ? own.text : msg.text}
                   </div>
                 ) : (
                   <article
@@ -3758,15 +3765,22 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
                         {t('acpPromptPlaceholder')}
                       </div>
                     ) : (
-                      acpMessages.map((msg) => (
-                        <div
-                          key={msg.id}
-                          className={msg.role === 'user' ? 'agent-msg-user' : 'agent-msg-assistant'}
-                        >
-                          {msg.thoughts ? <div className="acp-thoughts">{msg.thoughts}</div> : null}
-                          <AcpMarkdownBody text={msg.text} />
-                        </div>
-                      ))
+                      acpMessages.map((msg) => {
+                        // (Pictures another device sent with the message: shown, not named.)
+                        const own = msg.role === 'user' ? splitChatPictures(msg.text) : null;
+                        return (
+                          <div
+                            key={msg.id}
+                            className={msg.role === 'user' ? 'agent-msg-user' : 'agent-msg-assistant'}
+                          >
+                            {msg.thoughts ? <div className="acp-thoughts">{msg.thoughts}</div> : null}
+                            {own && own.pictures.length > 0 ? (
+                              <OwnMessagePictures pictures={own.pictures} />
+                            ) : null}
+                            <AcpMarkdownBody text={own ? own.text : msg.text} />
+                          </div>
+                        );
+                      })
                     )}
                   </div>
 

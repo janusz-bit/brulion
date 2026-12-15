@@ -1405,6 +1405,124 @@
   margin-left: auto;
 }
 
+/* Pictures of a remote thread: attached in the composer, shown in the transcript */
+
+.remote-attach-btn {
+  position: relative;
+  flex: none;
+}
+
+/* (A 32px icon button with a touch target of 44px: DESIGN.md.) */
+.remote-attach-btn::before {
+  content: '';
+  position: absolute;
+  inset: -6px;
+}
+
+.remote-composer-pictures {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.remote-composer-picture {
+  position: relative;
+  width: 64px;
+  height: 64px;
+  border-radius: var(--brulion-radius-md);
+  border: 1px solid var(--brulion-border);
+  background: var(--brulion-bg-pane);
+}
+
+.remote-composer-picture img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+  border-radius: inherit;
+}
+
+.remote-composer-picture__remove {
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  width: 20px;
+  height: 20px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: none;
+  border-radius: 50%;
+  background: var(--brulion-bg-elevated);
+  color: var(--brulion-fg);
+  cursor: pointer;
+}
+
+/* (A touch target of 44px around the 20px button.) */
+.remote-composer-picture__remove::before {
+  content: '';
+  position: absolute;
+  inset: -12px;
+}
+
+.remote-composer-picture__remove:focus-visible {
+  outline: 2px solid var(--brulion-accent);
+  outline-offset: 1px;
+}
+
+.remote-composer-picture__remove:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.remote-composer-picture-error {
+  padding: 6px 10px;
+  border-radius: var(--brulion-radius-sm);
+  background: var(--brulion-danger-bg);
+  color: var(--brulion-danger-text);
+  font-size: var(--brulion-text-label);
+}
+
+.chat-pictures {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.chat-pictures:not(:last-child) {
+  margin-bottom: 8px;
+}
+
+.chat-picture {
+  display: block;
+  max-width: min(100%, 320px);
+  max-height: 240px;
+  border-radius: var(--brulion-radius-md);
+  object-fit: contain;
+  background: var(--brulion-bg-pane);
+}
+
+.chat-picture--placeholder {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  padding: 8px 12px;
+  border: 1px solid var(--brulion-border);
+  color: var(--brulion-fg-muted);
+  font-size: var(--brulion-text-label);
+}
+
+.chat-picture__name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 @media (max-width: 640px) {
 
   .remote-composer-actions {

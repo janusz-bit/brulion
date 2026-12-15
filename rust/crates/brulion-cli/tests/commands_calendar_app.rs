@@ -2269,7 +2269,7 @@ fn app_chat_commands_and_chat_grant() {
 
     // Pictures sent as base64; missing file refused locally (exit 2).
     let photo = sandbox.root.join("zdjęcie łąki.png");
-    write_bytes(&photo, b"\x89PNG\r\n");
+    write_bytes(&photo, b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR");
     let photo_str = photo.to_string_lossy().into_owned();
     let r = sandbox.cli(&[
         "app",
@@ -2308,6 +2308,24 @@ fn app_chat_commands_and_chat_grant() {
             .error_code(),
         "bad_pictures"
     );
+    // A file that is only called a picture is refused here too: the app hears nothing of it.
+    let drawing = sandbox.root.join("rysunek.png");
+    write_bytes(
+        &drawing,
+        b"<svg xmlns=\"http://www.w3.org/2000/svg\"><script>alert(1)</script></svg>",
+    );
+    let asked = control.requests().len();
+    let r = sandbox.cli(&[
+        "app",
+        "chat",
+        "send",
+        "AI/Plan",
+        "x",
+        "--pictures",
+        &drawing.to_string_lossy(),
+    ]);
+    assert_eq!((r.code, r.error_code()), (2, "bad_pictures".to_owned()));
+    assert_eq!(control.requests().len(), asked);
 
     // Chat schedules & notify & chat-only grant.
     let chat_token = &tokens[0];

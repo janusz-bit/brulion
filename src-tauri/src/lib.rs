@@ -344,6 +344,7 @@ pub fn run() {
                 remote_threads::acp_remote_overview,
                 remote_threads::acp_remote_thread_read,
                 remote_threads::acp_remote_thread_send,
+                remote_threads::acp_remote_thread_picture,
                 remote_threads::acp_remote_thread_start,
                 remote_threads::acp_remote_thread_stop,
                 remote_threads::acp_remote_thread_answer,
