@@ -1685,6 +1685,25 @@ brulion-cli app wait --idle                      # nothing moving, nothing loadi
 * **Dragging** presses at the start, moves in steps and releases at the end (sliders, splitters,
   the drawing board); an item marked `draggable` is moved with the drag-and-drop events instead
   (`dragstart` … `drop`), as the outliner's blocks and the board's cards expect.
+* **Typing waits for the page where a key needs it.** `app type` presses its keys one after
+  another. A key the page left alone (an ordinary character in a field, the palette, a search
+  field) goes in at once, as fast typing does (the page gets a turn every few keys). A key the
+  page **took** (`preventDefault()` on its `keydown` — the block editor closing a bracket `[[`,
+  `(`, a quote or a backtick, Enter making a new block) is waited for before the next one: React's
+  commit and one frame (the caret put between the pair), and when the key asked the backend for
+  something (Enter in a block), its answers and the page settled — at most 2 s, after which the
+  rest of that command's keys get their frame only. Also after the last key, so the next command
+  types where this one left the caret. So one `app type "Zakupy [[Rec"` gives what the same keys
+  typed by hand give: `Zakupy [[Rec]]`.
+* **Where the caret is.** An item that is a `<textarea>` or a text `<input>` (text, search, url,
+  tel, … — not a checkbox, a number or a date, which have no text selection) carries
+  `selection: {start, end}`: its selection (a caret when `start` equals `end`; `start` is the
+  smaller end whichever way it was stretched) in UTF-16 code units of its value, as the page
+  counts them — an emoji such as 🙂 is two, a Polish letter (`ż`, `ę`) one. `state`'s
+  `focusedItem` and the `focusedItem` that `type` and `key` answer give the caret of the field
+  being typed into; `find` gives it for a field without the focus too (where its caret was left).
+  A password field and anything inside `data-secret` have none (their caret would tell the
+  length). A `contenteditable` item has none either.
 * **One at a time, settled.** Gestures (clicks, drags, keys, typing, `set-property`) are played
   one after another, each started and answered once the page has stopped changing (no change of
   the page and no transition running for 100 ms, at most 2 s) — so the next command sees a
@@ -1724,7 +1743,7 @@ mistyped parameters `bad_params` (with `param`) before the app runs anything.
 | Method | Parameters | Result |
 |---|---|---|
 | `hello` | `client` (a name for the live changes), `token` (a grant's) | `{protocol, app, version, platform, methods, client, granted}`; a token that is no grant: `unauthorized` |
-| `state` | | `{status, ready, vault: {path, name, documentation}, currentRoute, canGoBack, focusedItem, openPopups: [{type, objectName, handle, text}], lastToasts: [{text, kind, at}], window: {width, height, visible, active, devicePixelRatio}, theme: {dark, accent}, touchUi, language, version, platform}` — an item is `{handle, type, tag, objectName, text, geometry: {x, y, width, height}, visible, enabled, focus, onScreen, obscured?, checked?, secret?}`; what the window shows (from `currentRoute` to `touchUi`) is left out while the page is still loading |
+| `state` | | `{status, ready, vault: {path, name, documentation}, currentRoute, canGoBack, focusedItem, openPopups: [{type, objectName, handle, text}], lastToasts: [{text, kind, at}], window: {width, height, visible, active, devicePixelRatio}, theme: {dark, accent}, touchUi, language, version, platform}` — an item is `{handle, type, tag, objectName, text, geometry: {x, y, width, height}, visible, enabled, focus, onScreen, obscured?, checked?, secret?, selection?: {start, end}}` (`selection`: a text field's, in UTF-16 units); what the window shows (from `currentRoute` to `touchUi`) is left out while the page is still loading |
 | `navigate` | `route` (a view name or a route object, docs/UI.md "Navigation"), `side` | `{route, sidePanelRoute}` |
 | `open` | `ref`, `line` (0-based), `blockId`, `heading`, `side` | `{route, currentRoute}` |
 | `commands` / `command` | — / `id` | `{commands}` / `{id, route}` |

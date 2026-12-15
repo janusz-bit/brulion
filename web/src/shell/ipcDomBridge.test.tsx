@@ -1043,6 +1043,54 @@ describe('what the window shows (state)', () => {
   });
 });
 
+describe('the selection of a text field', () => {
+  it('gives the focused field its selection in UTF-16 units, in state and find', async () => {
+    mount(`
+      <textarea data-testid="note">Zażółć 🙂 gęślą</textarea>
+      <input data-testid="title" value="Jaźń" />
+    `);
+    const note = byId<HTMLTextAreaElement>('note');
+    note.focus();
+    // After "Zażółć 🙂 " (the emoji is two UTF-16 units) up to the end of "gęś".
+    note.setSelectionRange(10, 13);
+    const state = await ok<{ focusedItem: UiItem }>('uiState');
+    expect(state.focusedItem).toMatchObject({ objectName: 'note', selection: { start: 10, end: 13 } });
+    expect(note.value.slice(10, 13)).toBe('gęś');
+
+    // find describes a field without the focus too: its caret is where it was left.
+    const title = byId<HTMLInputElement>('title');
+    title.setSelectionRange(2, 2);
+    const found = await ok<{ items: UiItem[] }>('find', { objectName: 'title' });
+    expect(found.items[0]).toMatchObject({ focus: false, selection: { start: 2, end: 2 } });
+  });
+
+  it('follows the caret as type and key move it', async () => {
+    mount(`<textarea data-testid="note">ąę</textarea>`);
+    const note = byId<HTMLTextAreaElement>('note');
+    note.focus();
+    note.setSelectionRange(1, 1);
+    const typed = await ok<{ focusedItem: UiItem }>('type', { text: 'ż🙂' });
+    expect(note.value).toBe('ąż🙂ę');
+    expect(typed.focusedItem.selection).toEqual({ start: 4, end: 4 });
+    const moved = await ok<{ focusedItem: UiItem }>('key', { sequence: 'Home' });
+    expect(moved.focusedItem.selection).toEqual({ start: 0, end: 0 });
+  });
+
+  it('gives none for what has no text selection, nor for a password', async () => {
+    mount(`
+      <input type="checkbox" data-testid="done" />
+      <input type="number" data-testid="count" value="12" />
+      <input type="password" data-testid="pin" value="tajne-hasło" />
+      <button data-testid="save">Zapisz</button>
+      <div contenteditable="true" data-testid="rich">żółw</div>
+    `);
+    for (const objectName of ['done', 'count', 'pin', 'save', 'rich']) {
+      const item = (await ok<{ items: UiItem[] }>('find', { objectName })).items[0]!;
+      expect(item, objectName).not.toHaveProperty('selection');
+    }
+  });
+});
+
 describe('one gesture at a time', () => {
   it('plays gestures in the order asked and drops the one whose client left', async () => {
     mount(`<input data-testid="a" /><input data-testid="b" />`);
