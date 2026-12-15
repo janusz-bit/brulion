@@ -1,0 +1,7 @@
+What's new in 0.49.0:
+• Faster cold start, index cache & shared device state
+• Cross-device agents, Bases grid, block comments & Gym media
+• Sync conflict resolution, safer saves & browser reliability
+• Bundled dictionaries, German parity, F-Droid & packaging
+
+Full release notes: https://github.com/janusz-bit/brulion/releases/tag/v0.49.0
