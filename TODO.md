@@ -90,41 +90,6 @@ empty and all open PRs merge.
     Vitest for the catalog with the WASM transport, and Playwright (`tests/web/wasm-app.e2e.mjs`)
     searching the catalog in the browser build.
 
-* **Keep free-exercise-db exercise photos on the device for offline use** *(proposed by Opus 5.5
-  while adding exercise photos and videos, 2026-12-14)*
-  * **Scope:** `src-tauri/src/` (device-state photo cache + command),
-    `web/src/views/GymExerciseMedia.tsx`, `web/src/views/Settings*.tsx`,
-    `web/src/i18n/{en,pl,de}.ts`, `docs/guide/{en,pl,de}/`, `tests/desktop/gym-media.test.mjs`
-  * **Problem:** The Gym view's catalog photos (`pictures` from `gym.summary` /
-    `ext_vm_exercises_search`) load from `raw.githubusercontent.com` each time and rely on the
-    WebView's HTTP cache; offline, a photo never seen (or evicted) shows only the "Photo
-    unavailable" tile (`web/src/views/GymExerciseMedia.tsx`).
-  * **Done when:** A photo, once shown, is stored in the device's state folder (not the notebook,
-    not synced; bounded size with LRU eviction) and served from there through the asset protocol
-    (Tauri) or Cache Storage (browser), still only `https://` frames of the pinned free-exercise-db
-    commit; a setting clears it; docs/guide "Gym" says so.
-  * **Tests:** Rust tests for the store (pinned-URL check, size cap, eviction, corrupt file
-    ignored), Vitest for offline display from the cache, and desktop E2E with the network off.
-
-* **Browser build: list, download and delete quarantined snapshots in Backups** *(proposed by
-  Fable 5.2 while guarding the stored snapshot, 2026-12-14)*
-  * **Scope:** `web/src/rpc/wasmPersistence.ts`, `web/src/views/BackupsView.tsx`,
-    `web/src/views/BackupsBrowserWasm.test.tsx`, `web/src/i18n/{en,pl,de}.ts`, `docs/WASM.md`,
-    `tests/web/wasm-app.e2e.mjs`
-  * **Problem:** "Start fresh" in the recovery dialog keeps the stored snapshot under
-    `brulion:wasm:snapshot:v1:quarantine:<ISO time>` (`SnapshotStorage.quarantine`,
-    `web/src/rpc/wasmPersistence.ts`), in IndexedDB or `localStorage`. Nothing in the app shows
-    these copies: they are reached only with the browser's developer tools, and each one is a
-    whole notebook that stays in the browser's storage for good.
-  * **Done when:** `SnapshotStorage` lists, reads and removes quarantined snapshots (both
-    stores); the browser build's Backups view (`web/src/views/BackupsView.tsx`) shows them with
-    their date and size, "Download", "Restore" (through the existing snapshot import, which keeps
-    the current notebook when the shell rejects the file) and "Delete" behind a confirmation;
-    en/pl/de; docs/WASM.md names the place.
-  * **Tests:** Vitest for the storage functions (IndexedDB and `localStorage`) and the view
-    (`web/src/views/BackupsBrowserWasm.test.tsx`); Playwright: start fresh over a seeded
-    unsupported snapshot, then find, download and delete it in Backups.
-
 * **Block comments polish: reading-view selection, block menu action, scroll-to-block, and guide
   (`en`/`pl`/`de`)** *(proposed by Fable 5.2 in PR #294, 2026-12-14)*
   * **Scope:** `web/src/views/PageView.tsx`, `web/src/shell/BlockComments.test.tsx`,
