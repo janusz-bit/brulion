@@ -3592,6 +3592,17 @@ export const pl = {
   baseGridNothingToPaste: 'Nie ma tu czego wkleić: tych komórek nie można edytować albo mają już te wartości',
   baseGridSaveFailed: 'Nie udało się zmienić komórek: {count}',
   baseGridUndo: 'Cofnij',
+  // Bases table: touch range selection and its Copy / Paste / Clear bar
+  baseGridTouchHint:
+    'Na ekranie dotykowym przytrzymaj komórkę, by ją zaznaczyć, a potem przeciągnij palec lub uchwyty w rogach, by zaznaczyć zakres.',
+  baseGridBarAria: 'Zaznaczone komórki',
+  baseGridBarCount: 'Zaznaczono: {count}',
+  baseGridBarCopy: 'Kopiuj',
+  baseGridBarPaste: 'Wklej',
+  baseGridBarClear: 'Wyczyść',
+  baseGridBarDone: 'Zakończ zaznaczanie',
+  baseGridClipboardUnavailable:
+    'Nie można tu odczytać schowka: najpierw skopiuj komórki z tej tabeli albo wklej klawiaturą',
   typedPropTypeText: 'Tekst',
   typedPropTypeNumber: 'Liczba',
   typedPropTypeCheckbox: 'Pole wyboru',

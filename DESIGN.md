@@ -577,7 +577,17 @@ where it applies selected, error (Crimson text + icon under the field), empty.
     were not changed;
   - at rest 8 × 12 px of padding and a hairline (`border-subtle`) under each row; an editable
     cell's text is a button with the hover fill, a read-only cell (a formula, a file's field, the
-    first column's link) has none and is `aria-readonly`.
+    first column's link) has none and is `aria-readonly`;
+  - **by pointer:** a finger held still on a cell (the long press) selects it and, dragged on,
+    the rectangle (a finger that moves first scrolls; a quick tap still edits); a mouse or pen
+    drags a range straight away. A touch selection is filled with Selection even as one cell and
+    has a **handle** inside its top-left and bottom-right corners — a 14 px Focus Blue dot ringed in
+    the page's ground, a 44 px target — that drags its corner. A range drawn by a pointer brings
+    the **action bar**: a floating Layer 3 pill (Float shadow, radius full) of ghost buttons — the
+    count in ink muted, Copy, Paste, Clear (faint and disabled with nothing editable), and × to
+    end the selection —, at the top of the phone's screen (its bottom keeps the one pill), across
+    its width with each button an icon over its label, and at the bottom of the window on desktop. Its actions are the keys' own steps (one undo each);
+    Paste falls back to the table's last copy where the clipboard cannot be read.
 
   It is driven as a spreadsheet is. Arrows move the cursor and stop at the edges; Home / End go to
   the row's ends, Ctrl+Home / End to the grid's; Tab / Shift+Tab go to the next / previous cell
