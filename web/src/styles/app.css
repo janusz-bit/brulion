@@ -10747,6 +10747,160 @@ input[type='checkbox'].b-switch:focus-visible {
   background: var(--brulion-selection);
 }
 
+/* Touch range selection: a held finger selects (no system callout or text selection on a cell),
+   a handle in the range's top-left and bottom-right corners moves that corner — a Focus Blue dot
+   with a 44 px target that takes the finger at once (`touch-action: none`), the page still
+   scrolls under a finger that moves before the long press. */
+.base-table td.bv-grid-cell {
+  position: relative;
+  -webkit-touch-callout: none;
+}
+
+.base-table--ranging,
+.base-table--ranging * {
+  cursor: cell;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.bv-grid-handle {
+  position: absolute;
+  z-index: 2;
+  width: 14px;
+  height: 14px;
+  border-radius: var(--brulion-radius-full);
+  background: var(--brulion-focus);
+  box-shadow: 0 0 0 2px var(--brulion-bg);
+  touch-action: none;
+  cursor: grab;
+}
+
+.bv-grid-handle::before {
+  content: '';
+  position: absolute;
+  inset: -15px;
+  border-radius: var(--brulion-radius-full);
+}
+
+/* The dots sit inside their corner cells: the table's scroll container clips what is outside,
+   and a finger on a clipped half would land beside the table. */
+.bv-grid-handle--start {
+  top: 1px;
+  left: 1px;
+}
+
+.bv-grid-handle--end {
+  right: 1px;
+  bottom: 1px;
+}
+
+/* The pointer selection's action bar: a floating Layer 3 pill (Float shadow) of ghost buttons —
+   at the bottom of the window above the status bar on desktop, at the top on the phone, whose
+   bottom keeps its one bar (the pill). */
+.bv-grid-bar {
+  position: fixed;
+  z-index: 90;
+  left: 50%;
+  bottom: calc(var(--brulion-statusbar-height) + var(--brulion-space-4) + var(--brulion-safe-bottom));
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: var(--brulion-space-1);
+  max-width: calc(100vw - 2 * var(--brulion-space-4));
+  padding: var(--brulion-space-1) var(--brulion-space-2);
+  border-radius: var(--brulion-radius-full);
+  background: var(--brulion-bg-elevated);
+  color: var(--brulion-fg);
+  box-shadow: var(--brulion-shadow-float);
+  font-family: var(--brulion-font-ui);
+  font-size: var(--brulion-text-label);
+}
+
+/* On the phone the bar spans the screen's width, its buttons an icon over a short label, so that
+   all of them fit the narrowest phone. */
+:root[data-mobile-shell='true'] .bv-grid-bar {
+  top: calc(var(--brulion-safe-top) + var(--brulion-space-3));
+  bottom: auto;
+  left: calc(var(--brulion-safe-left) + var(--brulion-space-3));
+  right: calc(var(--brulion-safe-right) + var(--brulion-space-3));
+  transform: none;
+  max-width: none;
+  justify-content: space-between;
+  border-radius: var(--brulion-radius-xl);
+}
+
+.bv-grid-bar__count {
+  padding: 0 var(--brulion-space-2);
+  color: var(--brulion-fg-muted);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.bv-grid-bar__btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--brulion-space-1);
+  min-height: 36px;
+  padding: 0 var(--brulion-space-3);
+  border: none;
+  border-radius: var(--brulion-radius-full);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.bv-grid-bar__btn--icon {
+  padding: 0;
+  width: 36px;
+  color: var(--brulion-fg-muted);
+}
+
+.bv-grid-bar__btn:hover:not(:disabled) {
+  background: var(--brulion-bg-hover);
+}
+
+.bv-grid-bar__btn:active:not(:disabled) {
+  background: var(--brulion-bg-pressed);
+}
+
+.bv-grid-bar__btn:focus-visible {
+  outline: 2px solid var(--brulion-focus);
+  outline-offset: 2px;
+}
+
+.bv-grid-bar__btn:disabled {
+  color: var(--brulion-fg-faint);
+  cursor: default;
+}
+
+:root[data-mobile-shell='true'] .bv-grid-bar__btn {
+  flex-direction: column;
+  gap: 2px;
+  min-height: 48px;
+  min-width: 44px;
+  padding: 0 var(--brulion-space-2);
+  border-radius: var(--brulion-radius-lg);
+  font-size: var(--brulion-text-meta);
+}
+
+:root[data-mobile-shell='true'] .bv-grid-bar__btn--icon {
+  width: 44px;
+  padding: 0;
+}
+
+@media (pointer: coarse) {
+  .bv-grid-bar__btn {
+    min-height: 44px;
+  }
+
+  .bv-grid-bar__btn--icon {
+    width: 44px;
+  }
+}
+
 /* ── Browser WASM snapshot save-failure notice (non-blocking floating banner) ─────────────────── */
 .wp-save-banner-wrap {
   position: fixed;

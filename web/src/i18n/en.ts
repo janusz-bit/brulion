@@ -3565,6 +3565,17 @@ export const en: TranslationDict = {
   baseGridNothingToPaste: 'Nothing to paste here: these cells are not editable or already hold these values',
   baseGridSaveFailed: 'Could not change cells: {count}',
   baseGridUndo: 'Undo',
+  // Bases table: touch range selection and its Copy / Paste / Clear bar
+  baseGridTouchHint:
+    'On a touch screen, hold a cell to select it, then drag or move the corner handles to select a range.',
+  baseGridBarAria: 'Selected cells',
+  baseGridBarCount: 'Selected: {count}',
+  baseGridBarCopy: 'Copy',
+  baseGridBarPaste: 'Paste',
+  baseGridBarClear: 'Clear',
+  baseGridBarDone: 'Done selecting',
+  baseGridClipboardUnavailable:
+    'The clipboard cannot be read here: copy cells in this table first, or paste with the keyboard',
   typedPropTypeText: 'Text',
   typedPropTypeNumber: 'Number',
   typedPropTypeCheckbox: 'Checkbox',

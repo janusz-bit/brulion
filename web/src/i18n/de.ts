@@ -3572,6 +3572,17 @@ export const de: TranslationDict = {
   baseGridNothingToPaste: 'Hier gibt es nichts einzufügen: Diese Zellen sind nicht bearbeitbar oder enthalten diese Werte bereits',
   baseGridSaveFailed: 'Zellen konnten nicht geändert werden: {count}',
   baseGridUndo: 'Rückgängig',
+  // Bases table: touch range selection and its Copy / Paste / Clear bar
+  baseGridTouchHint:
+    'Halte auf einem Touchscreen eine Zelle gedrückt, um sie auszuwählen, und ziehe dann den Finger oder die Eckgriffe, um einen Bereich auszuwählen.',
+  baseGridBarAria: 'Ausgewählte Zellen',
+  baseGridBarCount: 'Ausgewählt: {count}',
+  baseGridBarCopy: 'Kopieren',
+  baseGridBarPaste: 'Einfügen',
+  baseGridBarClear: 'Leeren',
+  baseGridBarDone: 'Auswahl beenden',
+  baseGridClipboardUnavailable:
+    'Die Zwischenablage kann hier nicht gelesen werden: Kopiere zuerst Zellen aus dieser Tabelle oder füge mit der Tastatur ein',
   typedPropTypeText: 'Text',
   typedPropTypeNumber: 'Zahl',
   typedPropTypeCheckbox: 'Kontrollkästchen',

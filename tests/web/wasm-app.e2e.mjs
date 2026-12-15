@@ -1818,6 +1818,182 @@ test('Bases table is a keyboard grid: cell cursor, Shift+Arrow range, TSV copy a
   errors.assertClean();
 });
 
+test('Bases table on touch: long-press range, corner handles, and the Copy / Paste / Clear bar as undoable steps', async ({
+  page,
+  context,
+}, testInfo) => {
+  test.skip(testInfo.project.name !== 'mobile', 'touch range selection is driven with a finger');
+  const errors = attachErrorCollectors(page);
+  await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+
+  await page.goto(`${baseUrl}/`, { waitUntil: 'domcontentloaded' });
+  await waitForWasmAppBoot(page);
+
+  const ids = await page.evaluate(async () => {
+    const rpc = async (method, params) =>
+      JSON.parse(await window.__BRULION_WASM__.rpc(method, JSON.stringify(params)));
+    const rows = [
+      ['Dotyk A', 'W trakcie', 'Wysoki'],
+      ['Dotyk B', 'Gotowe', 'Średni'],
+      ['Dotyk C', 'Wstrzymane — żółć', 'Niski'],
+    ];
+    const created = [];
+    for (const [title, status, priority] of rows) {
+      const page = await rpc('page.create', { title });
+      created.push(page.id);
+      await rpc('page.setProperty', { pageId: page.id, key: 'tags', value: 'dotyk', valueType: 'tags' });
+      await rpc('bases.save', { rowPageId: page.id, property: 'status', value: status });
+      await rpc('bases.save', { rowPageId: page.id, property: 'priorytet', value: priority });
+    }
+    await rpc('bases.save', {
+      path: 'Dotyk.base',
+      yaml: [
+        'filters:',
+        '  and:',
+        '    - file.hasTag("dotyk")',
+        'views:',
+        '  - type: table',
+        '    name: Tabela',
+        '    order:',
+        '      - file.name',
+        '      - note.status',
+        '      - note.priorytet',
+        '',
+      ].join('\n'),
+    });
+    return created;
+  });
+
+  await navigateViaChrome(page, true, {
+    id: 'bases',
+    label: 'Bazy',
+    viewTestId: 'bases-view',
+    mobileVia: 'drawer',
+  });
+  const basesView = page.getByTestId('bases-view');
+  await basesView.locator('select.bases-select').selectOption('Dotyk.base');
+  const grid = basesView.getByRole('grid');
+  await expect(grid).toBeVisible();
+  await basesView.getByTestId('base-sort-select').selectOption('0');
+  await expect(grid.locator('tbody tr[data-testid^="base-table-row-"]')).toHaveCount(3);
+
+  const cellAt = (row, col) => grid.locator(`[data-grid-row="${row}"][data-grid-col="${col}"]`);
+  const selected = grid.locator('[role="gridcell"][aria-selected="true"]');
+  const bar = page.getByTestId('base-grid-bar');
+  const rowTexts = async () =>
+    grid.locator('tbody tr[data-testid^="base-table-row-"]').evaluateAll((trs) =>
+      trs.map((tr) => Array.from(tr.querySelectorAll('td')).map((td) => td.textContent.trim())),
+    );
+  const original = [
+    ['Dotyk A', 'W trakcie', 'Wysoki'],
+    ['Dotyk B', 'Gotowe', 'Średni'],
+    ['Dotyk C', 'Wstrzymane — żółć', 'Niski'],
+  ];
+  expect(await rowTexts()).toEqual(original);
+  const centerOf = async (locator) => {
+    const box = await locator.boundingBox();
+    expect(box).not.toBeNull();
+    return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+  };
+  const readNote = (id) =>
+    page.evaluate(async (pageId) => {
+      const res = JSON.parse(
+        await window.__BRULION_WASM__.rpc('page.read', JSON.stringify({ pageId })),
+      );
+      return res.content;
+    }, id);
+  const pickRange = async (from, to) => {
+    await scrollCenter(grid);
+    await pointerDragBetween(page, true, await centerOf(cellAt(...from)), await centerOf(cellAt(...to)));
+  };
+
+  // A quick swipe is a scroll: nothing is selected and no bar comes.
+  const swipeFrom = await centerOf(cellAt(1, 1));
+  const cdp = await page.context().newCDPSession(page);
+  try {
+    await cdp.send('Input.dispatchTouchEvent', {
+      type: 'touchStart',
+      touchPoints: [{ x: swipeFrom.x, y: swipeFrom.y, radiusX: 6, radiusY: 6, force: 1, id: 3 }],
+    });
+    await page.waitForTimeout(40);
+    await cdp.send('Input.dispatchTouchEvent', {
+      type: 'touchMove',
+      touchPoints: [{ x: swipeFrom.x, y: swipeFrom.y - 40, radiusX: 6, radiusY: 6, force: 1, id: 3 }],
+    });
+    await page.waitForTimeout(420);
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+  } finally {
+    await cdp.detach();
+  }
+  await expect(bar).toHaveCount(0);
+  await expect(grid.getByTestId('base-grid-handle-start')).toHaveCount(0);
+
+  // A long press on Status of A, dragged to Priority of B: a 2 × 2 range with its handles and
+  // the bar at the top of the phone's screen; the release opens no editor.
+  await pickRange([0, 1], [1, 2]);
+  await expect(selected).toHaveCount(4);
+  await expect(bar).toBeVisible();
+  await expect(page.getByTestId('base-grid-bar-count')).toHaveText('Zaznaczono: 4');
+  await expect(cellAt(0, 1).getByTestId('base-grid-handle-start')).toBeVisible();
+  await expect(cellAt(1, 2).getByTestId('base-grid-handle-end')).toBeVisible();
+  await expect(grid.getByTestId('base-cell-input')).toHaveCount(0);
+  const barBox = await bar.boundingBox();
+  expect(barBox.y).toBeLessThan(page.viewportSize().height / 2);
+
+  // The end handle answers the finger at once: dragged down a row, the range takes all three.
+  const endHandle = await centerOf(cellAt(1, 2).getByTestId('base-grid-handle-end'));
+  await pointerDragBetween(page, true, endHandle, await centerOf(cellAt(2, 2)), { holdMs: 60 });
+  await expect(selected).toHaveCount(6);
+  await expect(page.getByTestId('base-grid-bar-count')).toHaveText('Zaznaczono: 6');
+
+  // Copy puts the range on the clipboard as tab-separated text.
+  await page.getByTestId('base-grid-bar-copy').tap();
+  await expect
+    .poll(() => page.evaluate(() => navigator.clipboard.readText()))
+    .toBe('W trakcie\tWysoki\nGotowe\tŚredni\nWstrzymane — żółć\tNiski');
+
+  // Clear empties the six cells in one step, and the toast's Undo brings all of them back.
+  await page.getByTestId('base-grid-bar-clear').tap();
+  await expect
+    .poll(rowTexts)
+    .toEqual([
+      ['Dotyk A', '—', '—'],
+      ['Dotyk B', '—', '—'],
+      ['Dotyk C', '—', '—'],
+    ]);
+  await expect.poll(() => readNote(ids[1])).not.toContain('Gotowe');
+  const undo = page.locator('.b-toast-stack button', { hasText: 'Cofnij' }).last();
+  await expect(undo).toBeVisible();
+  await undo.tap();
+  await expect.poll(rowTexts).toEqual(original);
+  await expect.poll(() => readNote(ids[1])).toContain('Gotowe');
+
+  // Paste from the bar writes the clipboard's block from the range's top-left cell.
+  await page.evaluate(() => navigator.clipboard.writeText('Nowy\tPilny\r\nŚwieży\tŻaden\r\n'));
+  await pickRange([0, 1], [1, 2]);
+  await expect(bar).toBeVisible();
+  await page.getByTestId('base-grid-bar-paste').tap();
+  await expect
+    .poll(rowTexts)
+    .toEqual([
+      ['Dotyk A', 'Nowy', 'Pilny'],
+      ['Dotyk B', 'Świeży', 'Żaden'],
+      ['Dotyk C', 'Wstrzymane — żółć', 'Niski'],
+    ]);
+  await expect.poll(() => readNote(ids[0])).toContain('Pilny');
+
+  // Done ends the selection: the bar and the handles go.
+  await page.getByTestId('base-grid-bar-done').tap();
+  await expect(bar).toHaveCount(0);
+  await expect(grid.getByTestId('base-grid-handle-start')).toHaveCount(0);
+
+  // A quick tap still edits the cell.
+  await cellAt(2, 1).locator('button').tap();
+  await expect(grid.getByTestId('base-cell-input')).toHaveValue('Wstrzymane — żółć');
+
+  errors.assertClean();
+});
+
 async function pointerDragBetween(page, isMobile, fromPoint, toPoint, { holdMs = 420 } = {}) {
   if (isMobile) {
     const cdp = await page.context().newCDPSession(page);

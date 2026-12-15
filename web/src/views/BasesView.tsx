@@ -9,8 +9,11 @@ import {
   ChevronDown,
   ChevronLeft,
   ChevronRight,
+  ClipboardPaste,
   Code2,
   Columns3,
+  Copy,
+  Eraser,
   FileText,
   Kanban,
   Layers,
@@ -33,7 +36,9 @@ import {
   useState,
   type KeyboardEvent,
   type MouseEvent as ReactMouseEvent,
+  type PointerEvent as ReactPointerEvent,
 } from 'react';
+import { createPortal } from 'react-dom';
 import { Button, Chip } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
 import { normalizeRpcError, type BaseFileSummaryDto, type BaseRowDto, type RichBaseBlock } from '@/rpc';
@@ -115,6 +120,31 @@ interface CellEdit {
 
 const NO_CELL_KEYS: ReadonlySet<string> = new Set();
 const GRID_UNDO_LIMIT = 100;
+
+/** Who drew the table's selection with a pointer (see `gridPointerSource`). */
+type GridPointerSource = 'touch' | 'pointer';
+
+/** A drag that draws the selection: from a cell, or a corner handle of a touch selection. */
+interface GridRangeDragItem {
+  /** The corner that stays. */
+  anchor: GridPos;
+  /** The corner under the pointer when the drag began. */
+  cursor: GridPos;
+  pointerType: string;
+  /** The cell under the pointer when it went down (`row:col`). A handle sits on a corner and
+   * may be over the neighbouring cell: until the pointer leaves that cell, the range stays. */
+  startKey?: string | null;
+  moved?: boolean;
+}
+
+/** How long after a pointer range the mouse events and the click a browser sends for it are
+ * taken as part of it, not as a new press (a new `pointerdown` on a cell ends it sooner). */
+const GRID_RANGE_CLICK_GUARD_MS = 400;
+
+function parseGridCellKey(key: string): GridPos | null {
+  const [row, col] = key.split(':').map(Number);
+  return Number.isInteger(row) && Number.isInteger(col) ? { row: row!, col: col! } : null;
+}
 
 function cellStateKey(rowPath: string, property: string): string {
   return `${rowPath}:${property}`;
@@ -406,6 +436,14 @@ export function BaseBlockRenderer({
   const [gridCursor, setGridCursor] = useState<GridCellRef | null>(null);
   const [gridAnchor, setGridAnchor] = useState<GridCellRef | null>(null);
   const [gridLiveMsg, setGridLiveMsg] = useState('');
+  // Who made the selection when a pointer made it: a finger (`touch`: corner handles and the
+  // action bar) or a mouse or pen (`pointer`: the action bar once it is a range). Keys clear it.
+  const [gridPointerSource, setGridPointerSource] = useState<GridPointerSource | null>(null);
+  // What the action bar copied last, for a paste where the system clipboard cannot be read.
+  const gridCopiedTextRef = useRef<string | null>(null);
+  // When a pointer range ended: the mouse events a browser sends after it are not a new press.
+  const gridRangeEndedAtRef = useRef(0);
+  const gridBarRef = useRef<HTMLDivElement | null>(null);
   const [, setGridFocusTick] = useState(0);
   const tableRef = useRef<HTMLTableElement | null>(null);
   const focusCursorRef = useRef(false);
@@ -740,9 +778,28 @@ export function BaseBlockRenderer({
     const ref = makeGridRef(pos);
     if (!ref) return;
     setGridCursor(ref);
-    if (!opts.extend) setGridAnchor(ref);
-    else if (!gridAnchor) setGridAnchor(cursorPos ? makeGridRef(cursorPos) : ref);
+    if (!opts.extend) {
+      setGridAnchor(ref);
+      setGridPointerSource(null);
+    } else if (!gridAnchor) setGridAnchor(cursorPos ? makeGridRef(cursorPos) : ref);
     if (opts.focus !== false) focusCursorRef.current = true;
+  };
+
+  /** Moves the selection's free corner to the cell under the pointer (`row:col`). */
+  function followGridPointer(item: GridRangeDragItem, key: string) {
+    if (!item.moved && key === item.startKey) return;
+    item.moved = true;
+    const pos = parseGridCellKey(key);
+    if (pos) setGridRangeCorners(item.anchor, pos);
+  }
+
+  /** Sets both corners of the selection, as a pointer drew them. */
+  const setGridRangeCorners = (anchor: GridPos, cursor: GridPos) => {
+    const anchorRef = makeGridRef(anchor);
+    const cursorRef = makeGridRef(cursor);
+    if (!anchorRef || !cursorRef) return;
+    setGridAnchor(anchorRef);
+    setGridCursor(cursorRef);
   };
 
   // The focus follows the cursor: after a key moved it, an edit closed, or a save redrew the rows.
@@ -771,6 +828,7 @@ export function BaseBlockRenderer({
   useEffect(() => {
     undoStackRef.current = [];
     redoStackRef.current = [];
+    setGridPointerSource(null);
     boardUndoStackRef.current = [];
     calUndoStackRef.current = [];
     setGrabbedCard(null);
@@ -1201,16 +1259,175 @@ export function BaseBlockRenderer({
     }
   };
 
+  const gridRangeJustEnded = () =>
+    Date.now() - gridRangeEndedAtRef.current < GRID_RANGE_CLICK_GUARD_MS;
+
   const handleGridCellMouseDown = (e: ReactMouseEvent<HTMLTableCellElement>, pos: GridPos) => {
     if (e.button !== 0 || isTextEntryTarget(e.target)) return;
+    // The mouse events a browser sends for the finger that has just drawn a range are not a
+    // press of their own: they must not drop the range.
+    if (gridRangeDrag.isDragging || gridRangeJustEnded()) {
+      e.preventDefault();
+      return;
+    }
     if (e.shiftKey && cursorPos) {
       // Shift+click stretches the selection; the click must not start an edit or a text
       // selection.
       e.preventDefault();
       placeGridCursor(pos, { extend: true });
+      setGridPointerSource((prev) => prev ?? 'pointer');
       return;
     }
     placeGridCursor(pos, { focus: false });
+  };
+
+  // ── Pointer ranges: a long press (touch) or a drag (mouse, pen) across cells, and the corner
+  // handles of a touch selection. The finger's selection keeps the page scrolling: only a finger
+  // held still selects, and a handle takes the finger at once (`touch-action: none`).
+  const gridCellAtPoint = (x: number, y: number): string | null =>
+    findDropTargetAtPoint(
+      x,
+      y,
+      'td[data-grid-row]',
+      (el) => `${el.dataset.gridRow}:${el.dataset.gridCol}`,
+      tableRef.current,
+    );
+
+  const gridRangeDragOptions = {
+    disabled: !hasGrid || editingCell !== null,
+    resolveDropTarget: (x: number, y: number) => gridCellAtPoint(x, y),
+    onDragStart: (item: GridRangeDragItem) => {
+      window.getSelection?.()?.removeAllRanges();
+      setGridRangeCorners(item.anchor, item.cursor);
+      setGridPointerSource(item.pointerType === 'touch' ? 'touch' : 'pointer');
+    },
+    onDrop: (item: GridRangeDragItem, target: string) => {
+      gridRangeEndedAtRef.current = Date.now();
+      followGridPointer(item, target);
+      focusCursorRef.current = true;
+      setGridFocusTick((n) => n + 1);
+    },
+    onCancel: () => {
+      gridRangeEndedAtRef.current = Date.now();
+    },
+  };
+  const gridCellDrag = usePointerDrag<GridRangeDragItem, string>({
+    ...gridRangeDragOptions,
+    shouldIgnoreStart: (event) =>
+      event.shiftKey ||
+      (event.target instanceof Element && Boolean(event.target.closest('.bv-grid-handle'))),
+  });
+  const gridHandleDrag = usePointerDrag<GridRangeDragItem, string>({
+    ...gridRangeDragOptions,
+    touchDelayMs: 0,
+    dragThresholdPx: 0,
+  });
+  const gridRangeDrag = gridCellDrag.isDragging ? gridCellDrag : gridHandleDrag;
+  const gridRangeDragItem = gridRangeDrag.activeDrag?.item ?? null;
+  const gridRangeOver = gridRangeDrag.overTarget;
+  // The corner under the pointer follows it while the drag lasts.
+  const followGridPointerRef = useRef(followGridPointer);
+  followGridPointerRef.current = followGridPointer;
+  useEffect(() => {
+    if (gridRangeDragItem && gridRangeOver) followGridPointerRef.current(gridRangeDragItem, gridRangeOver);
+  }, [gridRangeDragItem, gridRangeOver]);
+
+  const handleGridCellPointerDown = (e: ReactPointerEvent<HTMLTableCellElement>, pos: GridPos) => {
+    // A new press is never a part of the range drawn before it.
+    gridRangeEndedAtRef.current = 0;
+    gridCellDrag.startPointerDrag(
+      e,
+      { anchor: pos, cursor: pos, pointerType: e.pointerType || 'mouse', startKey: null },
+      { label: '' },
+    );
+  };
+
+  const handleGridHandlePointerDown = (
+    e: ReactPointerEvent<HTMLSpanElement>,
+    corner: 'start' | 'end',
+  ) => {
+    e.stopPropagation();
+    if (!gridSelection) return;
+    const topLeft = { row: gridSelection.top, col: gridSelection.left };
+    const bottomRight = { row: gridSelection.bottom, col: gridSelection.right };
+    gridHandleDrag.startPointerDrag(
+      e,
+      {
+        anchor: corner === 'start' ? bottomRight : topLeft,
+        cursor: corner === 'start' ? topLeft : bottomRight,
+        pointerType: e.pointerType || 'mouse',
+        startKey: gridCellAtPoint(e.clientX, e.clientY),
+      },
+      { label: '' },
+    );
+  };
+
+  const showGridHandles = gridPointerSource === 'touch' && gridSelection !== null && !editingCell;
+  const showGridBar =
+    hasGrid &&
+    gridSelection !== null &&
+    !editingCell &&
+    (gridPointerSource === 'touch' || (gridPointerSource === 'pointer' && gridSelectionIsRange));
+  const gridSelectionHasWritable =
+    showGridBar && gridSelectionCells().some((pos) => gridCellAt(pos)?.writable);
+
+  // A press anywhere but the table and its bar ends the pointer selection's bar.
+  useEffect(() => {
+    if (!gridPointerSource) return;
+    const onPointerDown = (event: Event) => {
+      const target = event.target;
+      if (!(target instanceof Node)) return;
+      if (tableRef.current?.contains(target) || gridBarRef.current?.contains(target)) return;
+      setGridPointerSource(null);
+    };
+    document.addEventListener('pointerdown', onPointerDown, true);
+    return () => document.removeEventListener('pointerdown', onPointerDown, true);
+  }, [gridPointerSource]);
+
+  const announceGridCopy = (count: number) => {
+    const message = t('baseGridCopied', { count });
+    setGridLiveMsg(message);
+    pushToast({ id: `base-grid-copied-${Date.now()}`, message });
+  };
+
+  const copyGridSelectionFromBar = async () => {
+    const text = gridSelectionText();
+    if (text === null || !gridSelection) return;
+    const count = gridRangeCellCount(gridSelection);
+    gridCopiedTextRef.current = text;
+    try {
+      await navigator.clipboard?.writeText(text);
+    } catch {
+      // The table keeps the copy for its own paste.
+    }
+    announceGridCopy(count);
+  };
+
+  // The paste reads the clipboard first: the selection it lands on is the one of that moment.
+  const pasteIntoGridRef = useRef(pasteIntoGrid);
+  pasteIntoGridRef.current = pasteIntoGrid;
+  const pasteIntoGridFromBar = async () => {
+    let text = '';
+    try {
+      text = (await navigator.clipboard?.readText?.()) ?? '';
+    } catch {
+      text = '';
+    }
+    if (!text) text = gridCopiedTextRef.current ?? '';
+    if (!text) {
+      pushToast({
+        id: `base-grid-clipboard-${Date.now()}`,
+        message: t('baseGridClipboardUnavailable'),
+        tone: 'danger',
+      });
+      return;
+    }
+    pasteIntoGridRef.current(text);
+  };
+
+  const endGridPointerSelection = () => {
+    setGridPointerSource(null);
+    if (cursorPos) placeGridCursor(cursorPos);
   };
 
   const handleAddCardSubmit = async (groupValue: string) => {
@@ -2556,8 +2773,63 @@ export function BaseBlockRenderer({
       ) : (
         <div className="base-table-wrap" data-testid="base-table-view">
           <div className="rbv-sr-only" id={`base-grid-hint-${block.index}`}>
-            {t('baseGridHint')}
+            {t('baseGridHint')} {t('baseGridTouchHint')}
           </div>
+          {showGridBar && gridSelection
+            ? createPortal(
+                <div
+                  ref={gridBarRef}
+                  className="bv-grid-bar"
+                  role="toolbar"
+                  aria-label={t('baseGridBarAria')}
+                  data-testid="base-grid-bar"
+                  onMouseDown={(e) => e.preventDefault()}
+                >
+                  <span className="bv-grid-bar__count" data-testid="base-grid-bar-count">
+                    {t('baseGridBarCount', { count: gridRangeCellCount(gridSelection) })}
+                  </span>
+                  <button
+                    type="button"
+                    className="bv-grid-bar__btn"
+                    data-testid="base-grid-bar-copy"
+                    onClick={() => void copyGridSelectionFromBar()}
+                  >
+                    <Copy size={16} aria-hidden="true" />
+                    <span>{t('baseGridBarCopy')}</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="bv-grid-bar__btn"
+                    data-testid="base-grid-bar-paste"
+                    onClick={() => void pasteIntoGridFromBar()}
+                  >
+                    <ClipboardPaste size={16} aria-hidden="true" />
+                    <span>{t('baseGridBarPaste')}</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="bv-grid-bar__btn"
+                    data-testid="base-grid-bar-clear"
+                    disabled={!gridSelectionHasWritable}
+                    onClick={clearGridSelection}
+                  >
+                    <Eraser size={16} aria-hidden="true" />
+                    <span>{t('baseGridBarClear')}</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="bv-grid-bar__btn bv-grid-bar__btn--icon"
+                    data-testid="base-grid-bar-done"
+                    aria-label={t('baseGridBarDone')}
+                    title={t('baseGridBarDone')}
+                    onClick={endGridPointerSelection}
+                  >
+                    <X size={16} aria-hidden="true" />
+                  </button>
+                </div>,
+                document.body,
+              )
+            : null}
           <div className="rbv-sr-only" aria-live="polite" data-testid="base-grid-live">
             {gridLiveMsg}
           </div>
@@ -2566,7 +2838,7 @@ export function BaseBlockRenderer({
           ) : (
             <table
               ref={tableRef}
-              className="base-table"
+              className={`base-table${gridRangeDrag.isDragging ? ' base-table--ranging' : ''}`}
               role="grid"
               aria-label={displayBlockTitle}
               aria-describedby={`base-grid-hint-${block.index}`}
@@ -2636,7 +2908,9 @@ export function BaseBlockRenderer({
                           gridSelection !== null && gridRangeContains(gridSelection, pos);
                         const tdClass = [
                           'bv-grid-cell',
-                          isSelected && gridSelectionIsRange ? 'bv-grid-cell--selected' : '',
+                          isSelected && (gridSelectionIsRange || showGridHandles)
+                            ? 'bv-grid-cell--selected'
+                            : '',
                           isNum ? 'base-table__col--num' : '',
                           savingKeys.has(stateKey) ? 'bv-cell--saving' : '',
                           cellErrorKeys.has(stateKey) ? 'bv-cell--error' : '',
@@ -2658,6 +2932,7 @@ export function BaseBlockRenderer({
                             data-cursor={isCursor ? 'true' : undefined}
                             data-testid={`base-cell-${row.path}-${col.id}`}
                             onMouseDown={(e) => handleGridCellMouseDown(e, pos)}
+                            onPointerDown={(e) => handleGridCellPointerDown(e, pos)}
                             onFocus={(e) => {
                               if (e.target === e.currentTarget && !isCursor) {
                                 placeGridCursor(pos, { focus: false });
@@ -2717,7 +2992,7 @@ export function BaseBlockRenderer({
                                 tabIndex={-1}
                                 className="base-list__link"
                                 onClick={(e) => {
-                                  if (e.shiftKey) return;
+                                  if (e.shiftKey || gridRangeJustEnded()) return;
                                   onOpenPage?.(cell!.pageId!);
                                 }}
                               >
@@ -2730,7 +3005,7 @@ export function BaseBlockRenderer({
                                 className="base-table__cell-btn"
                                 title={t('basesEditCellHint')}
                                 onClick={(e) => {
-                                  if (e.shiftKey) return;
+                                  if (e.shiftKey || gridRangeJustEnded()) return;
                                   startCellEdit(pos);
                                 }}
                               >
@@ -2739,6 +3014,34 @@ export function BaseBlockRenderer({
                             ) : (
                               <span>{cell?.text ?? ''}</span>
                             )}
+                            {showGridHandles &&
+                            gridSelection.top === gridRow &&
+                            gridSelection.left === gridCol ? (
+                              <span
+                                className="bv-grid-handle bv-grid-handle--start"
+                                data-testid="base-grid-handle-start"
+                                aria-hidden="true"
+                                onPointerDown={(e) => handleGridHandlePointerDown(e, 'start')}
+                                onMouseDown={(e) => {
+                                  e.preventDefault();
+                                  e.stopPropagation();
+                                }}
+                              />
+                            ) : null}
+                            {showGridHandles &&
+                            gridSelection.bottom === gridRow &&
+                            gridSelection.right === gridCol ? (
+                              <span
+                                className="bv-grid-handle bv-grid-handle--end"
+                                data-testid="base-grid-handle-end"
+                                aria-hidden="true"
+                                onPointerDown={(e) => handleGridHandlePointerDown(e, 'end')}
+                                onMouseDown={(e) => {
+                                  e.preventDefault();
+                                  e.stopPropagation();
+                                }}
+                              />
+                            ) : null}
                           </td>
                         );
                       })}
