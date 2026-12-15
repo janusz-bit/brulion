@@ -1094,6 +1094,40 @@ struct PendingChatLive {
     deadline: Instant,
 }
 
+/// How long `chatWait` waits for a turn's end when the request names no time, and at most
+/// (as `brulion_app_chats::control`'s `DEFAULT_CHAT_WAIT_MS` and `MAX_CHAT_WAIT_MS`).
+#[cfg(any(
+    all(unix, not(any(target_os = "android", target_os = "ios"))),
+    windows,
+    test,
+    feature = "e2e"
+))]
+const CHAT_WAIT_DEFAULT_MS: u64 = 120_000;
+#[cfg(any(
+    all(unix, not(any(target_os = "android", target_os = "ios"))),
+    windows,
+    test,
+    feature = "e2e"
+))]
+const CHAT_WAIT_MAX_MS: u64 = 600_000;
+
+/// A `chatWait` request held until the turn of its conversation has ended or its deadline.
+#[cfg(any(
+    all(unix, not(any(target_os = "android", target_os = "ios"))),
+    windows,
+    test,
+    feature = "e2e"
+))]
+struct PendingChatWait {
+    line: usize,
+    reply: ControlReply,
+    path: String,
+    /// The `chat_live_revision()` the conversation was last looked at with.
+    seen: u64,
+    waited: Duration,
+    deadline: Instant,
+}
+
 /// The control protocol's transports and the requests the window has not answered yet. One turn
 /// ([`ControlPump::tick`]) never waits for the window: a request for it is passed on and
 /// answered in a later turn, so a `waitFor` of two minutes does not hold up a `state`.
@@ -1107,6 +1141,7 @@ pub(crate) struct ControlPump {
     lines: Vec<ControlLine>,
     pending: HashMap<u64, PendingUi>,
     pending_chat_live: Vec<PendingChatLive>,
+    pending_chat_wait: Vec<PendingChatWait>,
     /// Tests: the longest the window is waited for, whatever the method allows.
     max_wait: Option<Duration>,
 }
@@ -1123,6 +1158,7 @@ impl ControlPump {
             lines: Vec::new(),
             pending: HashMap::new(),
             pending_chat_live: Vec::new(),
+            pending_chat_wait: Vec::new(),
             max_wait: None,
         }
     }
@@ -1191,6 +1227,30 @@ impl ControlPump {
                             });
                         }
                     }
+                    Dispatched::ChatWait { path, timeout } => {
+                        // (Read before the look: a change during it is seen in the next turn.)
+                        let seen = crate::acp_agents::chat_live_revision();
+                        match crate::remote_threads::host_chat_wait_outcome(app, &path) {
+                            Ok(Some(outcome)) => {
+                                let _ = self.lines[index]
+                                    .transport
+                                    .answer_ok(&reply, &serde_to_qt(&outcome));
+                            }
+                            Ok(None) => {
+                                let waited =
+                                    self.max_wait.map_or(timeout, |most| timeout.min(most));
+                                self.pending_chat_wait.push(PendingChatWait {
+                                    line: index,
+                                    reply,
+                                    path,
+                                    seen,
+                                    waited,
+                                    deadline: Instant::now() + waited,
+                                });
+                            }
+                            Err(failure) => self.answer_fail(index, &reply, &failure.into()),
+                        }
+                    }
                     Dispatched::Window(call) => {
                         match emit_ui_request(app, shared, call.method, &call.params) {
                             Ok(req_id) => {
@@ -1241,6 +1301,48 @@ impl ControlPump {
                 }
             } else {
                 self.pending_chat_live.push(item);
+            }
+        }
+
+        let waiting_turns = std::mem::take(&mut self.pending_chat_wait);
+        for mut item in waiting_turns {
+            let connected = self
+                .lines
+                .get(item.line)
+                .is_some_and(|l| l.listening && l.transport.is_connected(&item.reply));
+            if !connected {
+                continue;
+            }
+            // The conversation is looked at again only when one of them changed, and once more
+            // at the deadline.
+            let revision = crate::acp_agents::chat_live_revision();
+            let late = now >= item.deadline;
+            if revision == item.seen && !late {
+                self.pending_chat_wait.push(item);
+                continue;
+            }
+            item.seen = revision;
+            match crate::remote_threads::host_chat_wait_outcome(app, &item.path) {
+                Ok(Some(outcome)) => {
+                    if let Some(line) = self.lines.get_mut(item.line) {
+                        let _ = line
+                            .transport
+                            .answer_ok(&item.reply, &serde_to_qt(&outcome));
+                    }
+                }
+                Ok(None) if late => {
+                    let failure = MethodFailure::new(
+                        control_error::TIMEOUT,
+                        format!(
+                            "The turn of {} did not end within {} ms",
+                            item.path,
+                            item.waited.as_millis()
+                        ),
+                    );
+                    self.answer_fail(item.line, &item.reply, &failure);
+                }
+                Ok(None) => self.pending_chat_wait.push(item),
+                Err(failure) => self.answer_fail(item.line, &item.reply, &failure.into()),
             }
         }
 
@@ -1367,6 +1469,8 @@ impl ControlPump {
         }
         self.pending.retain(|_, waiting| waiting.line != index);
         self.pending_chat_live
+            .retain(|waiting| waiting.line != index);
+        self.pending_chat_wait
             .retain(|waiting| waiting.line != index);
     }
 
@@ -2477,8 +2581,8 @@ struct UiCall {
     then: UiThen,
 }
 
-/// What a control request leads to: its answer at once, a long-poll `chatLive`, or a request for
-/// the window.
+/// What a control request leads to: its answer at once, a long-poll `chatLive`, a `chatWait`
+/// for the end of a conversation's turn, or a request for the window.
 #[derive(Debug)]
 enum Dispatched {
     Ready(Result<serde_json::Value, MethodFailure>),
@@ -2486,6 +2590,10 @@ enum Dispatched {
         since: i64,
         timeout: Duration,
         path: Option<String>,
+    },
+    ChatWait {
+        path: String,
+        timeout: Duration,
     },
     Window(UiCall),
 }
@@ -2891,6 +2999,30 @@ fn dispatch_control_method<R: Runtime>(
             since,
             timeout: Duration::from_millis(timeout_ms),
             path,
+        };
+    }
+    if method == "chatWait" {
+        let Some(path) = params
+            .get("path")
+            .or_else(|| params.get("threadId"))
+            .and_then(serde_json::Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        else {
+            return Dispatched::Ready(Err(MethodFailure::new(
+                control_error::BAD_PARAMS,
+                "path is required",
+            )));
+        };
+        let timeout_ms = params
+            .get("ms")
+            .or_else(|| params.get("timeout"))
+            .and_then(serde_json::Value::as_u64)
+            .unwrap_or(CHAT_WAIT_DEFAULT_MS)
+            .min(CHAT_WAIT_MAX_MS);
+        return Dispatched::ChatWait {
+            path: path.to_owned(),
+            timeout: Duration::from_millis(timeout_ms),
         };
     }
     if method == "state" {
@@ -3485,7 +3617,7 @@ fn dispatch_sync_method<R: Runtime>(
         }
 
         // Chat / Agent methods backed by `brulion-app-shell` + live ACP / AI runtime (`remote_threads`).
-        "chats" => dispatch_backend_rpc(app, "agents.list", serde_json::json!({})),
+        "chats" => crate::remote_threads::host_chat_list(app, params),
         "chatRead" => crate::remote_threads::host_chat_read(app, params),
         "chatStart" => crate::remote_threads::host_chat_start(app, params),
         "chatSend" => crate::remote_threads::host_chat_send(app, params),
@@ -3502,7 +3634,7 @@ fn dispatch_sync_method<R: Runtime>(
                 .filter(|s| !s.is_empty());
             Ok(crate::remote_threads::host_chat_live(app, path))
         }
-        "chatWait" | "chatRequestSecret" | "chatNotify" | "chatHook" => {
+        "chatRequestSecret" | "chatNotify" | "chatHook" => {
             let _ = app.emit(
                 IPC_ACTION_EVENT,
                 serde_json::json!({ "action": method, "params": params }),
@@ -4571,6 +4703,258 @@ mod tests {
         );
         let stopped = stage.call("chatStop", serde_json::json!({ "path": canonical_path }));
         assert!(stopped.ok, "chatStop failed: {}", stopped.message);
+    }
+
+    /// A stand-in for an AI agent: a shell script that speaks just enough of the Agent Client
+    /// Protocol. It answers `initialize` and `session/new`, and a prompt with one chunk and the
+    /// end of its turn — but a prompt that says "czekaj" never.
+    const SCRIPTED_AGENT: &str = r#"#!/bin/sh
+while IFS= read -r line; do
+  id=$(printf '%s\n' "$line" | sed -n 's/^{"id": *\([0-9][0-9]*\).*/\1/p')
+  case "$line" in
+    *'"initialize"'*)
+      printf '{"jsonrpc":"2.0","id":%s,"result":{"protocolVersion":1,"agentCapabilities":{},"authMethods":[]}}\n' "$id" ;;
+    *'"session/new"'*)
+      printf '{"jsonrpc":"2.0","id":%s,"result":{"sessionId":"s1"}}\n' "$id" ;;
+    *'"session/prompt"'*)
+      case "$line" in *czekaj*) continue ;; esac
+      printf '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s1","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"Zażółć gęślą jaźń: gotowe."}}}}\n'
+      printf '{"jsonrpc":"2.0","id":%s,"result":{"stopReason":"end_turn"}}\n' "$id" ;;
+    *'"method"'*)
+      [ -z "$id" ] || printf '{"jsonrpc":"2.0","id":%s,"error":{"code":-32601,"message":"method not found"}}\n' "$id" ;;
+  esac
+done
+"#;
+
+    /// A stage whose app has the Code project "Spiżarnia" (a folder of `dir`) and the scripted
+    /// agent `acp:skrypt`.
+    fn stage_with_project_and_agent(dir: &std::path::Path) -> Stage {
+        use std::os::unix::fs::PermissionsExt;
+
+        let agent = dir.join("agent.sh");
+        std::fs::write(&agent, SCRIPTED_AGENT).unwrap();
+        std::fs::set_permissions(&agent, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let project = dir.join("spiżarnia");
+        std::fs::create_dir(&project).unwrap();
+        let state = dir.join("shell-state.json");
+        std::fs::write(
+            &state,
+            serde_json::json!({
+                "acpAgents": [{ "id": "skrypt", "name": "Skrypt", "command": agent, "args": [] }],
+            })
+            .to_string(),
+        )
+        .unwrap();
+
+        let stage = Stage::new(Box::new(|_| None));
+        stage
+            .handle
+            .manage(crate::acp_agents::AcpAgentsRuntime::with_paths(
+                Some(state),
+                Some(dir.join("secret-drops")),
+                None,
+            ));
+        stage
+            .handle
+            .manage(crate::code_mode::CodeModeRuntime::from_persisted(
+                None,
+                crate::paths::PersistedCodeModeState {
+                    code_projects: vec![crate::paths::PersistedCodeProject {
+                        id: "proj_1".to_owned(),
+                        name: "Spiżarnia".to_owned(),
+                        root_path: project.to_string_lossy().into_owned(),
+                        added_at: "2026-12-15 10:00".to_owned(),
+                    }],
+                },
+            ));
+        stage
+    }
+
+    /// The conversations `chats` lists that are named `name`.
+    fn conversations_named(stage: &mut Stage, name: &str) -> Vec<serde_json::Value> {
+        let listed = stage.call("chats", serde_json::json!({}));
+        assert!(listed.ok, "chats failed: {}", listed.message);
+        let all = listed.result["conversations"]
+            .as_array()
+            .expect("conversations array");
+        assert_eq!(listed.result["total"], all.len());
+        all.iter().filter(|c| c["name"] == name).cloned().collect()
+    }
+
+    #[test]
+    fn chat_start_in_a_project_with_an_agent_makes_a_listed_thread_that_gets_the_answer() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut stage = stage_with_project_and_agent(dir.path());
+        let text = "Zażółć gęślą jaźń — dodaj łyżkę";
+
+        let started = stage.call(
+            "chatStart",
+            serde_json::json!({ "text": text, "project": "Spiżarnia", "partner": "acp:skrypt" }),
+        );
+        assert!(started.ok, "chatStart failed: {}", started.message);
+        let path = started.result["path"].as_str().expect("path").to_owned();
+        assert!(path.starts_with("AI/acp--"), "{path}");
+        assert!(brulion_acp::is_remote_chat_path(&path), "{path}");
+        let thread_id = started.result["thread"]["id"]
+            .as_str()
+            .expect("the thread of the Agents view")
+            .to_owned();
+        assert_eq!(started.result["thread"]["title"], text);
+        assert_eq!(started.result["thread"]["project"], "Spiżarnia");
+        assert_eq!(started.result["thread"]["mode"], "build");
+        let thread_path = started.result["threadPath"]
+            .as_str()
+            .expect("threadPath")
+            .to_owned();
+        assert!(thread_path.starts_with("AI/thread--"), "{thread_path}");
+
+        // `agents.list` — what the Agents view's sidebar shows — has the thread, and the
+        // conversation is listed once, by the path `chatStart` gave.
+        let listed = stage.call("chats", serde_json::json!({}));
+        assert!(listed.ok, "chats failed: {}", listed.message);
+        assert!(
+            listed.result["threads"]
+                .as_array()
+                .expect("threads array")
+                .iter()
+                .any(|t| t["id"] == thread_id.as_str() && t["title"] == text),
+            "no thread {thread_id} in {}",
+            listed.result["threads"]
+        );
+        let mine = conversations_named(&mut stage, text);
+        assert_eq!(mine.len(), 1, "listed once: {mine:?}");
+        assert_eq!(mine[0]["path"], path.as_str());
+        assert_eq!(mine[0]["partner"], "acp:skrypt");
+        // (The thread names who answers as the conversation does.)
+        assert_eq!(started.result["thread"]["model"], mine[0]["partnerName"]);
+        assert_ne!(mine[0]["partnerName"], "");
+        assert_eq!(
+            mine[0]["project"],
+            brulion_acp::project_slug("Spiżarnia").as_str()
+        );
+
+        // `chatWait` answers when the agent's turn has ended, with what it said.
+        let waited = stage.call("chatWait", serde_json::json!({ "path": path, "ms": 9000 }));
+        assert!(waited.ok, "chatWait failed: {}", waited.message);
+        assert_eq!(waited.result["state"], "idle");
+        assert_eq!(waited.result["answer"], "Zażółć gęślą jaźń: gotowe.");
+
+        // The turn is written into the thread: the user's message and the answer.
+        let deadline = Instant::now() + Duration::from_secs(10);
+        let messages = loop {
+            let read = stage.call("chatRead", serde_json::json!({ "path": thread_path }));
+            assert!(read.ok, "chatRead failed: {}", read.message);
+            let messages = read.result["messages"].as_array().cloned().unwrap();
+            if messages.len() >= 2 {
+                break messages;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "the turn is not in the thread: {messages:?}"
+            );
+            std::thread::sleep(Duration::from_millis(20));
+        };
+        assert_eq!(messages.len(), 2, "{messages:?}");
+        assert_eq!(messages[0]["role"], "user");
+        assert_eq!(messages[0]["text"], text);
+        assert_eq!(messages[1]["role"], "assistant");
+        assert_eq!(messages[1]["text"], "Zażółć gęślą jaźń: gotowe.");
+        // Still one conversation, not its session and its thread.
+        assert_eq!(conversations_named(&mut stage, text).len(), 1);
+
+        // A second message goes through the session and into the thread as well.
+        let sent = stage.call(
+            "chatSend",
+            serde_json::json!({ "path": path, "text": "A teraz szklankę" }),
+        );
+        assert!(sent.ok, "chatSend failed: {}", sent.message);
+        let waited = stage.call("chatWait", serde_json::json!({ "path": path, "ms": 9000 }));
+        assert!(waited.ok, "chatWait failed: {}", waited.message);
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            let read = stage.call("chatRead", serde_json::json!({ "path": thread_path }));
+            let messages = read.result["messages"].as_array().cloned().unwrap();
+            if messages.len() == 4 {
+                assert_eq!(messages[2]["text"], "A teraz szklankę");
+                break;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "the second turn is not in the thread: {messages:?}"
+            );
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    #[test]
+    fn chat_start_refuses_an_agent_in_a_project_nobody_registered() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut stage = stage_with_project_and_agent(dir.path());
+        let refused = stage.call(
+            "chatStart",
+            serde_json::json!({ "text": "Policz", "project": "nie-ma", "partner": "acp:skrypt" }),
+        );
+        assert!(!refused.ok);
+        assert_eq!(refused.code, control_error::NOT_FOUND);
+        let listed = stage.call("chats", serde_json::json!({}));
+        assert_eq!(listed.result["threads"], serde_json::json!([]));
+        assert_eq!(listed.result["conversations"], serde_json::json!([]));
+        assert_eq!(listed.result["total"], 0);
+    }
+
+    #[test]
+    fn chat_wait_times_out_while_the_turn_runs_and_refuses_what_it_cannot_wait_for() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut stage = stage_with_project_and_agent(dir.path());
+
+        let missing = stage.call("chatWait", serde_json::json!({ "ms": 100 }));
+        assert!(!missing.ok);
+        assert_eq!(missing.code, control_error::BAD_PARAMS);
+        let unknown = stage.call(
+            "chatWait",
+            serde_json::json!({ "path": "AI/thread--nie-ma.md", "ms": 100 }),
+        );
+        assert!(!unknown.ok);
+        assert_eq!(unknown.code, control_error::NOT_FOUND);
+
+        // The scripted agent never ends a turn that says "czekaj".
+        let started = stage.call(
+            "chatStart",
+            serde_json::json!({ "text": "czekaj", "project": "Spiżarnia", "partner": "acp:skrypt" }),
+        );
+        assert!(started.ok, "chatStart failed: {}", started.message);
+        let path = started.result["path"].as_str().expect("path").to_owned();
+        let asked = Instant::now();
+        let late = stage.call("chatWait", serde_json::json!({ "path": path, "ms": 300 }));
+        assert!(!late.ok);
+        assert_eq!(late.code, control_error::TIMEOUT);
+        assert!(
+            asked.elapsed() >= Duration::from_millis(300),
+            "{:?}",
+            asked.elapsed()
+        );
+        let mine = conversations_named(&mut stage, "czekaj");
+        assert_eq!(mine.len(), 1, "{mine:?}");
+        assert_eq!(mine[0]["state"], "running");
+
+        // A conversation without an agent has no turn to wait for: its answer at once.
+        let plain = stage.call(
+            "chatStart",
+            serde_json::json!({ "text": "Podsumuj notatki" }),
+        );
+        assert!(plain.ok, "chatStart failed: {}", plain.message);
+        let waited = stage.call(
+            "chatWait",
+            serde_json::json!({ "path": plain.result["path"], "ms": 5000 }),
+        );
+        assert!(waited.ok, "chatWait failed: {}", waited.message);
+        assert_eq!(waited.result["state"], "idle");
+        assert!(
+            !waited.result["answer"]
+                .as_str()
+                .unwrap_or_default()
+                .is_empty()
+        );
     }
 
     #[test]

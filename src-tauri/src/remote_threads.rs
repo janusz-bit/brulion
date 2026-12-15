@@ -24,7 +24,7 @@
     allow(dead_code)
 )]
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::sync::Mutex;
 use std::time::Duration;
@@ -36,7 +36,7 @@ use brulion_acp::appchats::{
 };
 use brulion_acp::isotime::iso_ms;
 use brulion_app_shell::{
-    AgentMessageRole, AgentMode, AgentThread, AgentThreadState, AgentsListResult,
+    AgentMessageRole, AgentMode, AgentThread, AgentThreadState, AgentsListResult, ShellEvent,
 };
 use brulion_chat::{Role as ChatRole, format_message, parse as parse_chat_markdown};
 use brulion_ipc::protocol::control_error;
@@ -47,7 +47,7 @@ use serde_json::{Value, json};
 use tauri::{AppHandle, Emitter, Manager, Runtime};
 
 use crate::acp_agents::{
-    AcpAgentsRuntime, AcpLiveSessionSnapshot, build_no_redirect_http_client,
+    AcpAgentsRuntime, AcpLiveSessionSnapshot, AcpMessageDto, build_no_redirect_http_client,
     bump_chat_live_revision, chat_live_revision,
 };
 use crate::ai::{AiChatMessageInput, AiStreamRuntime, AiStreamSendArgs, ai_send_message_stream};
@@ -62,6 +62,10 @@ const REMOTE_HTTP_MAX_BODY_BYTES: usize = MAX_REMOTE_PAGE_BYTES + 256 * 1024;
 const DEFAULT_OVERVIEW_TIMEOUT_SECS: u64 = 6;
 const DEFAULT_ACTION_TIMEOUT_SECS: u64 = 30;
 const MAX_LONG_POLL_SECS: u32 = 20;
+/// How often a conversation with an AI agent is looked at for messages its thread lacks.
+const ACP_THREAD_MIRROR_POLL: Duration = Duration::from_millis(200);
+/// The conversations with AI agents whose threads are remembered (the oldest forgotten first).
+const MAX_ACP_THREAD_LINKS: usize = 256;
 
 // ---------------------------------------------------------------------------
 // Path encoding & Qt JSON bridge
@@ -201,6 +205,302 @@ fn resolve_project_slug_for_thread<R: Runtime>(app: &AppHandle<R>, thread: &Agen
         }
     }
     thread.project.trim().to_owned()
+}
+
+/// A Code project as `chatStart` names it — its id on this computer, its slug or its name: the
+/// slug the conversations carry (`RemoteChat::project`), its name (a thread's `project`) and its
+/// folder.
+fn resolve_code_project<R: Runtime>(
+    app: &AppHandle<R>,
+    query: &str,
+) -> Option<(String, String, String)> {
+    let cm = app.try_state::<CodeModeRuntime>()?;
+    let (name, path) = cm.find_project_by_slug_or_id(query)?;
+    let slug = cm
+        .host_projects()
+        .into_iter()
+        .find(|hp| hp.name == name && hp.path == path)
+        .map_or_else(|| brulion_acp::project_slug(&name), |hp| hp.id);
+    Some((slug, name, path))
+}
+
+// ---------------------------------------------------------------------------
+// The Agents view's threads of conversations with an AI agent
+// ---------------------------------------------------------------------------
+
+/// A conversation `chatStart` began with an AI agent — a live ACP session — and the thread of
+/// the Agents view that keeps it. The session answers and is what `chatLive` follows; the thread
+/// is what the sidebar and `agents.list` show, with every message of the session written into
+/// it once it is whole, and what stays when the session is gone.
+#[derive(Debug, Clone)]
+struct AcpThreadLink {
+    session_id: String,
+    thread_id: String,
+    /// The session's messages the thread holds already (their ids).
+    mirrored: HashSet<String>,
+    /// The session's failure is written into the thread.
+    failure_noted: bool,
+    /// A [`spawn_acp_thread_mirror`] thread follows the session.
+    watched: bool,
+}
+
+/// Managed state: the threads of the conversations with AI agents ([`AcpThreadLink`]).
+#[derive(Default)]
+pub(crate) struct AcpThreadLinks(Mutex<Vec<AcpThreadLink>>);
+
+/// The app's [`AcpThreadLinks`], made at their first use.
+fn acp_thread_links<R: Runtime>(app: &AppHandle<R>) -> tauri::State<'_, AcpThreadLinks> {
+    if app.try_state::<AcpThreadLinks>().is_none() {
+        // (Another thread may have been first: then this one's is dropped.)
+        app.manage(AcpThreadLinks::default());
+    }
+    app.state::<AcpThreadLinks>()
+}
+
+/// The thread that keeps the conversation of the ACP session `session_id`, if `chatStart` made one.
+fn linked_thread_id<R: Runtime>(app: &AppHandle<R>, session_id: &str) -> Option<String> {
+    let links = app.try_state::<AcpThreadLinks>()?;
+    let guard = links.0.lock().unwrap_or_else(|e| e.into_inner());
+    guard
+        .iter()
+        .find(|l| l.session_id == session_id)
+        .map(|l| l.thread_id.clone())
+}
+
+/// Thread id → the ACP session whose conversation it keeps.
+fn linked_sessions_by_thread<R: Runtime>(app: &AppHandle<R>) -> HashMap<String, String> {
+    let Some(links) = app.try_state::<AcpThreadLinks>() else {
+        return HashMap::new();
+    };
+    let guard = links.0.lock().unwrap_or_else(|e| e.into_inner());
+    guard
+        .iter()
+        .map(|l| (l.thread_id.clone(), l.session_id.clone()))
+        .collect()
+}
+
+/// Tells the window that `thread` changed: `agents.recordTurn` emits nothing, so without this
+/// the Agents view would show a thread written here only after its next reload.
+fn notify_thread_changed<R: Runtime>(app: &AppHandle<R>, thread: &Value) {
+    let Ok(thread) = serde_json::from_value::<AgentThread>(thread.clone()) else {
+        return;
+    };
+    let (waiting_count, running_count) = app
+        .try_state::<Mutex<AppBackend>>()
+        .and_then(|state| {
+            let mut backend = state.lock().unwrap_or_else(|e| e.into_inner());
+            backend.dispatch("agents.list", json!({})).ok()
+        })
+        .and_then(|val| serde_json::from_value::<AgentsListResult>(val).ok())
+        .map_or((0, 0), |list| (list.waiting_count, list.running_count));
+    let _ = app.emit(
+        SHELL_EVENT,
+        ShellEvent::AgentStatus {
+            thread_id: thread.id,
+            state: thread.state,
+            waiting_count,
+            running_count,
+        },
+    );
+}
+
+/// `agents.recordTurn`, then the window and whoever follows `chatLive` are told.
+fn record_turn<R: Runtime>(app: &AppHandle<R>, params: Value) -> Result<Value, (String, String)> {
+    let recorded = dispatch_backend_json(app, "agents.recordTurn", params)?;
+    if let Some(thread) = recorded.get("thread") {
+        notify_thread_changed(app, thread);
+    }
+    bump_chat_live_revision();
+    Ok(recorded)
+}
+
+/// The messages of `session` its thread lacks, in their order: whole ones only — an answer still
+/// being written, and everything after it, waits for its end.
+fn messages_to_mirror<'a>(
+    session: &'a AcpLiveSessionSnapshot,
+    mirrored: &HashSet<String>,
+) -> Vec<&'a AcpMessageDto> {
+    session
+        .messages
+        .iter()
+        .filter(|m| !mirrored.contains(&m.id))
+        .take_while(|m| m.status.as_deref() != Some("streaming"))
+        .collect()
+}
+
+/// Makes the thread of the Agents view for the conversation of the ACP session `session_id`
+/// (titled with `title`, in `project_name` — none: the notes), remembers the two together and
+/// starts writing the session's messages into the thread. Returns the thread.
+fn link_acp_session_to_thread<R: Runtime>(
+    app: &AppHandle<R>,
+    session_id: &str,
+    title: &str,
+    project_name: Option<&str>,
+    agent_name: &str,
+) -> Result<Value, (String, String)> {
+    let mut params = serde_json::Map::new();
+    params.insert("title".to_owned(), Value::String(title.to_owned()));
+    params.insert("model".to_owned(), Value::String(agent_name.to_owned()));
+    match project_name {
+        Some(name) => {
+            params.insert("project".to_owned(), Value::String(name.to_owned()));
+            params.insert("mode".to_owned(), Value::String("build".to_owned()));
+        }
+        None => {
+            params.insert("mode".to_owned(), Value::String("notes".to_owned()));
+        }
+    }
+    let recorded = record_turn(app, Value::Object(params))?;
+    let thread = recorded.get("thread").cloned().unwrap_or(Value::Null);
+    let thread_id = thread
+        .get("id")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_owned();
+    if thread_id.is_empty() {
+        return Err((
+            control_error::FAILED.to_owned(),
+            "Failed to allocate conversation thread".to_owned(),
+        ));
+    }
+    {
+        let links = acp_thread_links(app);
+        let mut guard = links.0.lock().unwrap_or_else(|e| e.into_inner());
+        if guard.len() >= MAX_ACP_THREAD_LINKS {
+            let excess = guard.len() + 1 - MAX_ACP_THREAD_LINKS;
+            guard.drain(..excess);
+        }
+        guard.push(AcpThreadLink {
+            session_id: session_id.to_owned(),
+            thread_id,
+            mirrored: HashSet::new(),
+            failure_noted: false,
+            watched: false,
+        });
+    }
+    ensure_acp_thread_mirror(app, session_id);
+    Ok(thread)
+}
+
+/// Writes what the ACP session `session_id` said since the last time into its thread. `false`
+/// when there is nothing left to follow: no thread is kept for it (any more), or it has ended.
+fn mirror_acp_session<R: Runtime>(app: &AppHandle<R>, session_id: &str) -> bool {
+    let links = acp_thread_links(app);
+    let Some(link) = links
+        .0
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .iter()
+        .find(|l| l.session_id == session_id)
+        .cloned()
+    else {
+        return false;
+    };
+    let Some(session) = app.try_state::<AcpAgentsRuntime>().and_then(|acp| {
+        acp.all_sessions_live()
+            .into_iter()
+            .find(|s| s.session_id == session_id)
+    }) else {
+        return false;
+    };
+    let pending = messages_to_mirror(&session, &link.mirrored);
+    let failure = session
+        .error
+        .as_deref()
+        .map(str::trim)
+        .filter(|e| !e.is_empty() && session.status == "error" && !link.failure_noted);
+    if !pending.is_empty() || failure.is_some() {
+        // A thread deleted in the app stays deleted: `agents.recordTurn` would make it anew.
+        if !load_saved_threads(app)
+            .iter()
+            .any(|t| t.id == link.thread_id)
+        {
+            links
+                .0
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .retain(|l| l.session_id != session_id);
+            return false;
+        }
+    }
+    for message in pending {
+        if !message.text.trim().is_empty() {
+            let params = if message.role == "user" {
+                json!({ "threadId": link.thread_id, "userMessage": message.text })
+            } else {
+                json!({
+                    "threadId": link.thread_id,
+                    "assistantMessage": message.text,
+                    "thinking": message.thoughts,
+                })
+            };
+            if record_turn(app, params).is_err() {
+                // (E.g. the app is locked: tried again at the session's next change.)
+                return true;
+            }
+        }
+        let mut guard = links.0.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(l) = guard.iter_mut().find(|l| l.session_id == session_id) {
+            l.mirrored.insert(message.id.clone());
+        }
+    }
+    if let Some(failure) = failure {
+        if record_turn(
+            app,
+            json!({
+                "threadId": link.thread_id,
+                "assistantMessage": format!("AI error: {failure}"),
+            }),
+        )
+        .is_err()
+        {
+            return true;
+        }
+        let mut guard = links.0.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(l) = guard.iter_mut().find(|l| l.session_id == session_id) {
+            l.failure_noted = true;
+        }
+    }
+    // A stopped agent says nothing more; one that failed may be written to again
+    // ([`host_chat_send`] then follows it anew).
+    !matches!(session.status.as_str(), "stopped" | "error")
+}
+
+/// Follows the ACP session `session_id` on a thread of its own — unless one does already —
+/// writing its messages into its thread of the Agents view ([`mirror_acp_session`]) whenever
+/// the conversations change (`chat_live_revision`), until the session ends.
+fn ensure_acp_thread_mirror<R: Runtime>(app: &AppHandle<R>, session_id: &str) {
+    {
+        let links = acp_thread_links(app);
+        let mut guard = links.0.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(link) = guard.iter_mut().find(|l| l.session_id == session_id) else {
+            return;
+        };
+        if link.watched {
+            return;
+        }
+        link.watched = true;
+    }
+    let app = app.clone();
+    let session_id = session_id.to_owned();
+    std::thread::spawn(move || {
+        let mut seen: Option<u64> = None;
+        loop {
+            let revision = chat_live_revision();
+            if seen != Some(revision) {
+                seen = Some(revision);
+                if !mirror_acp_session(&app, &session_id) {
+                    break;
+                }
+            }
+            std::thread::sleep(ACP_THREAD_MIRROR_POLL);
+        }
+        let links = acp_thread_links(&app);
+        let mut guard = links.0.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(link) = guard.iter_mut().find(|l| l.session_id == session_id) {
+            link.watched = false;
+        }
+    });
 }
 
 fn acp_session_state(session: &AcpLiveSessionSnapshot) -> &'static str {
@@ -732,6 +1032,10 @@ pub(crate) fn host_chat_live<R: Runtime>(app: &AppHandle<R>, watch_path: Option<
     let mut chats: Vec<RemoteChat> = Vec::new();
     let mut detail: Option<RemoteChatDetail> = None;
     let watch_target = watch_path.and_then(parse_chat_target);
+    // A conversation with an AI agent that has a thread of its own ([`AcpThreadLink`]) is listed
+    // once: as its session while that is listed, as its thread after.
+    let linked = linked_sessions_by_thread(app);
+    let mut listed_sessions: HashSet<&str> = HashSet::new();
 
     for session in &acp_sessions {
         if session.status == "stopped"
@@ -741,6 +1045,7 @@ pub(crate) fn host_chat_live<R: Runtime>(app: &AppHandle<R>, watch_path: Option<
         {
             continue;
         }
+        listed_sessions.insert(session.session_id.as_str());
         chats.push(build_acp_remote_chat(session));
         if matches!(&watch_target, Some(ChatTarget::AcpSession(id)) if id == &session.session_id) {
             detail = Some(build_acp_remote_detail(session));
@@ -753,9 +1058,14 @@ pub(crate) fn host_chat_live<R: Runtime>(app: &AppHandle<R>, watch_path: Option<
             .as_deref()
             .map(|rt| rt.thread_queue_snapshot(&thread.id))
             .unwrap_or_default();
-        chats.push(build_saved_thread_remote_chat(
-            app, thread, stream, &queued, held,
-        ));
+        if !linked
+            .get(&thread.id)
+            .is_some_and(|sid| listed_sessions.contains(sid.as_str()))
+        {
+            chats.push(build_saved_thread_remote_chat(
+                app, thread, stream, &queued, held,
+            ));
+        }
         if matches!(&watch_target, Some(ChatTarget::SavedThread(id)) if id == &thread.id) {
             detail = Some(build_saved_thread_remote_detail(
                 thread, stream, &queued, held,
@@ -818,6 +1128,124 @@ pub(crate) fn host_chat_live<R: Runtime>(app: &AppHandle<R>, watch_path: Option<
         agents,
     };
     qt_to_serde(&QtValue::Object(remote_chats.to_json()))
+}
+
+/// Handles IPC `chats` (`app chat list`): what `agents.list` answers — the threads of the Agents
+/// view, the linked devices, the counts — and with it `conversations`, every conversation the
+/// app has once as `chatLive` describes it (`{path, name, partner, partnerName, state, project,
+/// messages, …}`; `limit` of them at most), and their number, `total`.
+pub(crate) fn host_chat_list<R: Runtime>(
+    app: &AppHandle<R>,
+    params: &Value,
+) -> Result<Value, (String, String)> {
+    let mut listed = dispatch_backend_json(app, "agents.list", json!({}))?;
+    let mut conversations = host_chat_live(app, None)
+        .get("chats")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    let total = conversations.len();
+    if let Some(limit) = params.get("limit").and_then(Value::as_u64) {
+        conversations.truncate(usize::try_from(limit.max(1)).unwrap_or(usize::MAX));
+    }
+    if let Some(obj) = listed.as_object_mut() {
+        obj.insert("conversations".to_owned(), Value::Array(conversations));
+        obj.insert("total".to_owned(), json!(total));
+    }
+    Ok(listed)
+}
+
+/// What `chatWait` answers once the turn of the conversation `raw` has ended: `{path, state,
+/// answer}` — `state` "idle", "failed" (with `failure`) or "asking" (with `question`: the turn
+/// waits for the user), `answer` the last thing its partner said. `Ok(None)` while the turn
+/// runs; `not_found` for a conversation the app does not have.
+pub(crate) fn host_chat_wait_outcome<R: Runtime>(
+    app: &AppHandle<R>,
+    raw: &str,
+) -> Result<Option<Value>, (String, String)> {
+    if let Some(ChatTarget::AcpSession(sid)) = parse_chat_target(raw)
+        && let Some(session) = app.try_state::<AcpAgentsRuntime>().and_then(|acp| {
+            acp.all_sessions_live()
+                .into_iter()
+                .find(|s| s.session_id == sid)
+        })
+    {
+        let state = acp_session_state(&session);
+        if state == "running" {
+            return Ok(None);
+        }
+        let answer = session
+            .messages
+            .iter()
+            .rev()
+            .find(|m| m.role == "assistant")
+            .map(|m| m.text.clone())
+            .unwrap_or_default();
+        let mut outcome = json!({
+            "path": acp_session_path(&session.session_id),
+            "state": state,
+            "answer": answer,
+        });
+        if state == "failed" {
+            outcome["failure"] = json!(session.error.clone().unwrap_or_default());
+        }
+        let question = build_acp_remote_detail(&session).question;
+        if !question.is_empty() {
+            outcome["question"] = json!({ "text": question.text, "options": question.options });
+        }
+        return Ok(Some(outcome));
+    }
+
+    let target_id = match parse_chat_target(raw) {
+        Some(ChatTarget::SavedThread(id)) => id,
+        Some(ChatTarget::AcpSession(id)) => linked_thread_id(app, &id).unwrap_or(id),
+        None => raw.to_owned(),
+    };
+    let Some(thread) = load_saved_threads(app)
+        .into_iter()
+        .find(|t| t.id == target_id || saved_thread_path(&t.id).eq_ignore_ascii_case(raw))
+    else {
+        return Err((
+            control_error::NOT_FOUND.to_owned(),
+            format!("Chat thread '{raw}' not found"),
+        ));
+    };
+    let ai_rt = app.try_state::<AiStreamRuntime>();
+    let live_ai = ai_rt
+        .as_deref()
+        .map(AiStreamRuntime::live_snapshots)
+        .unwrap_or_default();
+    let (queued, held) = ai_rt
+        .as_deref()
+        .map(|rt| rt.thread_queue_snapshot(&thread.id))
+        .unwrap_or_default();
+    let chat = build_saved_thread_remote_chat(
+        app,
+        &thread,
+        live_ai.iter().find(|s| s.thread_id == thread.id),
+        &queued,
+        held,
+    );
+    if matches!(chat.state.as_str(), "running" | "queued") {
+        return Ok(None);
+    }
+    let answer = thread
+        .messages
+        .iter()
+        .rev()
+        .find(|m| m.role == AgentMessageRole::Assistant)
+        .map(|m| m.text.clone())
+        .unwrap_or_default();
+    let mut outcome = json!({
+        "path": chat.path,
+        "state": chat.state,
+        "answer": answer,
+    });
+    if chat.state == "asking" {
+        let question = build_saved_thread_question(&thread);
+        outcome["question"] = json!({ "text": question.text, "options": question.options });
+    }
+    Ok(Some(outcome))
 }
 
 /// Handles IPC `chatRead`: returns `{ path, text, thread, messages }` for both live ACP sessions
@@ -895,7 +1323,8 @@ pub(crate) fn host_chat_read<R: Runtime>(
     let threads = load_saved_threads(app);
     let target_id = match parse_chat_target(raw) {
         Some(ChatTarget::SavedThread(id)) => id,
-        Some(ChatTarget::AcpSession(id)) => id,
+        // A conversation with an AI agent whose session is gone: the thread that kept it.
+        Some(ChatTarget::AcpSession(id)) => linked_thread_id(app, &id).unwrap_or(id),
         None => raw.to_owned(),
     };
     if let Some(thread) = threads
@@ -962,9 +1391,8 @@ fn spawn_builtin_ai_turn<R: Runtime>(
                             .unwrap_or_else(|| "Request failed".to_owned())
                     )
                 };
-                let _ = dispatch_backend_json(
+                let _ = record_turn(
                     &app,
-                    "agents.recordTurn",
                     json!({
                         "threadId": thread_id,
                         "assistantMessage": assistant_text,
@@ -978,9 +1406,8 @@ fn spawn_builtin_ai_turn<R: Runtime>(
                 );
             }
             Err(err) => {
-                let _ = dispatch_backend_json(
+                let _ = record_turn(
                     &app,
-                    "agents.recordTurn",
                     json!({
                         "threadId": thread_id,
                         "assistantMessage": format!("AI error: {err}"),
@@ -1013,9 +1440,8 @@ fn start_builtin_ai_followup<R: Runtime>(
     mode_hint: Option<&str>,
     model_override: Option<&str>,
 ) -> Result<Value, (String, String)> {
-    let recorded = dispatch_backend_json(
+    let recorded = record_turn(
         app,
-        "agents.recordTurn",
         json!({
             "threadId": thread_id,
             "userMessage": text,
@@ -1106,7 +1532,10 @@ fn validate_remote_worktree_dir(project_root: &str, requested_worktree: &str) ->
 }
 
 /// Handles IPC `chatStart`: starts either a live desktop ACP coding session or a built-in AI
-/// conversation, returning `{ path: "AI/...", thread?, sessionId? }`.
+/// conversation, returning `{ path: "AI/...", thread, sessionId?, threadPath? }`. Either way the
+/// conversation is a thread of the Agents view at once (`thread`): one with an AI agent is
+/// followed and steered by its session's `path`, and kept by its thread (`threadPath`,
+/// [`AcpThreadLink`]).
 pub(crate) fn host_chat_start<R: Runtime>(
     app: &AppHandle<R>,
     params: &Value,
@@ -1146,8 +1575,7 @@ pub(crate) fn host_chat_start<R: Runtime>(
         .to_owned();
 
     let resolved_code_project = if !is_notes_project_label(&project) {
-        app.try_state::<CodeModeRuntime>()
-            .and_then(|cm| cm.find_project_by_slug_or_id(&project))
+        resolve_code_project(app, &project)
     } else {
         None
     };
@@ -1167,22 +1595,52 @@ pub(crate) fn host_chat_start<R: Runtime>(
             ));
         };
         let agent_id = partner.strip_prefix("acp:").unwrap_or("");
-        let (proj_slug, working_dir) = if let Some((_name, proj_path)) = resolved_code_project {
-            let cwd = validate_remote_worktree_dir(&proj_path, &worktree).unwrap_or(proj_path);
-            (project.clone(), cwd)
-        } else {
-            (String::new(), String::new())
+        // An agent works in a folder: a project nobody registered is refused, never answered
+        // in the notebook instead.
+        if resolved_code_project.is_none() && !is_notes_project_label(&project) {
+            return Err((
+                control_error::NOT_FOUND.to_owned(),
+                format!("No Code project '{project}' on this computer"),
+            ));
+        }
+        let (proj_slug, proj_name, working_dir) = match resolved_code_project {
+            Some((slug, name, proj_path)) => {
+                let cwd = validate_remote_worktree_dir(&proj_path, &worktree).unwrap_or(proj_path);
+                (slug, Some(name), cwd)
+            }
+            None => (String::new(), None, String::new()),
         };
         let session_id = acp
             .start_local_session_for_remote(app, agent_id, working_dir, proj_slug, branch)
             .map_err(|e| (control_error::FAILED.to_owned(), e))?;
         if !text.is_empty() {
-            acp.session_send_with_mode(&session_id, text, "")
+            acp.session_send_with_mode(&session_id, text.clone(), "")
                 .map_err(|e| (control_error::FAILED.to_owned(), e))?;
         }
+        // The conversation's thread of the Agents view, named as `chatLive` names the session.
+        let (title, agent_name) = acp
+            .all_sessions_live()
+            .iter()
+            .find(|s| s.session_id == session_id)
+            .map(|s| (acp_session_title(s), s.agent_name.clone()))
+            .unwrap_or_else(|| (first_line_trimmed(&text, 64), agent_id.to_owned()));
+        let thread = link_acp_session_to_thread(
+            app,
+            &session_id,
+            &title,
+            proj_name.as_deref(),
+            &agent_name,
+        )?;
+        let thread_path = thread
+            .get("id")
+            .and_then(Value::as_str)
+            .map(saved_thread_path)
+            .unwrap_or_default();
         return Ok(json!({
             "path": acp_session_path(&session_id),
             "sessionId": session_id,
+            "thread": thread,
+            "threadPath": thread_path,
         }));
     }
 
@@ -1206,8 +1664,7 @@ pub(crate) fn host_chat_start<R: Runtime>(
         if !partner.is_empty() && !partner.eq_ignore_ascii_case("assistant") {
             record_params.insert("model".to_owned(), Value::String(partner.clone()));
         }
-        let recorded =
-            dispatch_backend_json(app, "agents.recordTurn", Value::Object(record_params))?;
+        let recorded = record_turn(app, Value::Object(record_params))?;
         let thread_val = recorded.get("thread").cloned().unwrap_or(Value::Null);
         let thread_id = thread_val
             .get("id")
@@ -1342,6 +1799,8 @@ pub(crate) fn host_chat_send<R: Runtime>(
         let eff_mode = if mode == "now" { "" } else { mode };
         acp.session_send_with_mode(&sid, text, eff_mode)
             .map_err(|e| (control_error::FAILED.to_owned(), e))?;
+        // (Its thread, if it has one, gets this turn too — also after a turn that failed.)
+        ensure_acp_thread_mirror(app, &sid);
         return Ok(json!({ "path": acp_session_path(&sid) }));
     }
 
