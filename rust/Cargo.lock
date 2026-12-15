@@ -728,11 +728,13 @@ dependencies = [
 name = "brulion-app-shell"
 version = "0.49.0"
 dependencies = [
+ "brulion-app-attachments",
  "brulion-app-editor",
  "brulion-app-io",
  "brulion-app-ui",
  "brulion-app-widgets",
  "brulion-applock",
+ "brulion-attachments",
  "brulion-backup",
  "brulion-calc",
  "brulion-canvas",

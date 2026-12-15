@@ -75,7 +75,7 @@ afterEach(() => {
 
 describe('v0.44 walkthrough polish (PR 6)', () => {
   describe('m11: Search operator chips and Search & replace on the phone', () => {
-    it('renders the eight operators as separate chips that add the operator to the query', async () => {
+    it('renders the operators as separate chips that add the operator to the query', async () => {
       await renderApp({ language: 'en' });
       fireEvent.click(
         within(screen.getByTestId('desktop-rail')).getByRole('button', { name: 'Search' }),
@@ -93,6 +93,8 @@ describe('v0.44 walkthrough polish (PR 6)', () => {
         'task-todo:',
         'task-done:',
         '[status:]',
+        'in:pdf',
+        'in:attachments',
         'OR',
       ]);
       for (const chip of chips) {

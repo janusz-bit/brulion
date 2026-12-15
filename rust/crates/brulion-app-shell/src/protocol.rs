@@ -1967,6 +1967,45 @@ pub enum SearchResultKind {
     Block,
     Task,
     Journal,
+    /// A file of the notebook that is no note — a PDF, a document, a picture — found by its
+    /// text or its name ([`SearchResult::attachment`] says where).
+    Attachment,
+}
+
+/// What kind of file an attachment found by the search is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "lowercase")]
+pub enum SearchAttachmentFormat {
+    Pdf,
+    Picture,
+    Docx,
+    Pptx,
+    Odt,
+    Epub,
+    Xlsx,
+    Ods,
+    Odp,
+    Rtf,
+    Doc,
+    Ppt,
+}
+
+/// Where in an attachment the search found its text.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct SearchAttachment {
+    /// The file's path in the notebook.
+    pub path: String,
+    pub format: SearchAttachmentFormat,
+    /// The best matching page of a PDF, slide of a presentation, sheet of a spreadsheet or part
+    /// of a document (1-based); absent when only the file's name matched.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub page: Option<usize>,
+    /// How many pages (slides, sheets, parts) the file has, when it could be read.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub page_count: Option<usize>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -1984,6 +2023,10 @@ pub struct SearchResult {
     pub extra_matches: usize,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub line: Option<usize>,
+    /// Set for `kind: "attachment"`: the file and the page the text was found on. `pageId` is
+    /// then the file's path, `pageTitle` its name, `extraMatches` its other pages that match.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub attachment: Option<SearchAttachment>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -2012,6 +2055,10 @@ pub struct SearchQueryResult {
     pub results: Vec<SearchResult>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub explain: Option<String>,
+    /// Attachments whose text is not read yet (the reading goes on with every query): absent
+    /// when none is left, so the same query asked again gives no more files.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub attachments_pending: Option<usize>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

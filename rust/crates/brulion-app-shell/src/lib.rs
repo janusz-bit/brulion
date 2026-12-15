@@ -27,6 +27,7 @@
 #![forbid(unsafe_code)]
 
 mod agent_threads;
+mod attachment_search;
 mod conflict_host;
 mod device_state;
 pub mod docs_vault;
@@ -46,6 +47,7 @@ mod methods;
 mod obsidian_features;
 mod page_append;
 pub mod paper_pdf;
+mod pdf_text;
 mod planning;
 pub mod protocol;
 mod rich_blocks;

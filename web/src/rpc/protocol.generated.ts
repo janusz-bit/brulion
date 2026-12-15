@@ -3374,6 +3374,35 @@ export interface SavedTaskQuery {
 
 export type ScreenSecurityMode = 'off' | 'whileLocked' | 'always';
 
+/** Where in an attachment the search found its text. */
+export interface SearchAttachment {
+  format: SearchAttachmentFormat;
+  /**
+   * The best matching page of a PDF, slide of a presentation, sheet of a spreadsheet or part
+   * of a document (1-based); absent when only the file's name matched.
+   */
+  page?: number;
+  /** How many pages (slides, sheets, parts) the file has, when it could be read. */
+  pageCount?: number;
+  /** The file's path in the notebook. */
+  path: string;
+}
+
+/** What kind of file an attachment found by the search is. */
+export type SearchAttachmentFormat =
+  | 'pdf'
+  | 'picture'
+  | 'docx'
+  | 'pptx'
+  | 'odt'
+  | 'epub'
+  | 'xlsx'
+  | 'ods'
+  | 'odp'
+  | 'rtf'
+  | 'doc'
+  | 'ppt';
+
 export interface SearchDeleteParams {
   id: string;
 }
@@ -3388,6 +3417,11 @@ export interface SearchQueryParams {
 }
 
 export interface SearchQueryResult {
+  /**
+   * Attachments whose text is not read yet (the reading goes on with every query): absent
+   * when none is left, so the same query asked again gives no more files.
+   */
+  attachmentsPending?: number;
   explain?: string;
   query: string;
   results: SearchResult[];
@@ -3395,6 +3429,11 @@ export interface SearchQueryResult {
 }
 
 export interface SearchResult {
+  /**
+   * Set for `kind: "attachment"`: the file and the page the text was found on. `pageId` is
+   * then the file's path, `pageTitle` its name, `extraMatches` its other pages that match.
+   */
+  attachment?: SearchAttachment;
   extraMatches: number;
   folderName: string;
   id: string;
@@ -3407,7 +3446,7 @@ export interface SearchResult {
   tags: string[];
 }
 
-export type SearchResultKind = 'page' | 'block' | 'task' | 'journal';
+export type SearchResultKind = 'page' | 'block' | 'task' | 'journal' | 'attachment';
 
 export interface SearchSaveParams {
   name: string;

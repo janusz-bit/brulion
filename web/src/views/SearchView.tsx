@@ -6,6 +6,7 @@ import {
   ChevronUp,
   FileText,
   Filter,
+  Paperclip,
   Plus,
   RefreshCw,
   Replace,
@@ -15,7 +16,7 @@ import {
   X,
 } from 'lucide-react';
 import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
-import { Badge, Button, Chip, EmptyState, SegmentedControl } from '@/components';
+import { Badge, Button, Chip, EmptyState, SegmentedControl, Spinner } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
 import {
   DEFAULT_SEMANTIC_STATUS,
@@ -24,6 +25,7 @@ import {
   semanticReindex,
   semanticSearch,
   semanticStatus,
+  type SearchAttachment,
   type SearchResult,
   type SemanticHitDto,
   type SemanticStatusDto,
@@ -189,6 +191,38 @@ function renderSnippetBreadcrumb(ancestors: string[]): ReactNode {
   );
 }
 
+/** While attachments are still being read, the search is asked again this often. */
+const ATTACHMENTS_POLL_MS = 150;
+
+type Translate = ReturnType<typeof useI18n>['t'];
+
+/** "PDF", "DOCX", …: the file type as its extension says it; a picture by its word. */
+export function attachmentFormatLabel(t: Translate, attachment: SearchAttachment): string {
+  return attachment.format === 'picture'
+    ? t('searchAttachmentPicture')
+    : attachment.format.toUpperCase();
+}
+
+/**
+ * Where in the file the text was found: a PDF's page, a presentation's slide, a spreadsheet's
+ * sheet, a document's part — "page 3 of 12" — or that only the file's name matched.
+ */
+export function attachmentPlaceLabel(t: Translate, attachment: SearchAttachment): string {
+  const { page, pageCount } = attachment;
+  if (page === undefined) return t('searchAttachmentNameMatch');
+  const unit =
+    attachment.format === 'pdf'
+      ? 'Page'
+      : attachment.format === 'pptx' || attachment.format === 'ppt' || attachment.format === 'odp'
+        ? 'Slide'
+        : attachment.format === 'xlsx' || attachment.format === 'ods'
+          ? 'Sheet'
+          : 'Part';
+  return pageCount !== undefined && pageCount >= page
+    ? t(`searchAttachment${unit}Of`, { page, total: pageCount })
+    : t(`searchAttachment${unit}`, { page });
+}
+
 function toPercent(value: number): number {
   const clamped = Math.max(0, Math.min(1, Number.isFinite(value) ? value : 0));
   return Math.round(clamped * 100);
@@ -249,6 +283,7 @@ export function SearchView() {
   const query = useAppStore((s) => s.searchQuery);
   const semantic = useAppStore((s) => s.searchSemantic);
   const results = useAppStore((s) => s.searchResults);
+  const attachmentsPending = useAppStore((s) => s.searchAttachmentsPending);
   const searchExplain = useAppStore((s) => s.searchExplain);
   const tree = useAppStore((s) => s.tree);
   const tags = useAppStore((s) => s.tags);
@@ -259,6 +294,8 @@ export function SearchView() {
   const deleteSavedSearch = useAppStore((s) => s.deleteSavedSearch);
   const pushToast = useAppStore((s) => s.pushToast);
   const openPage = useAppStore((s) => s.openPage);
+  const navigate = useAppStore((s) => s.navigate);
+  const loadAttachments = useAppStore((s) => s.loadAttachments);
   const setGlobalReplaceOpen = useAppStore((s) => s.setGlobalReplaceOpen);
   const { usesPill: compact, width: viewportWidth } = useViewport();
   const isMobileViewport = viewportWidth < 600;
@@ -410,6 +447,31 @@ export function SearchView() {
       cancelled = true;
     };
   }, [isNative, mode, query]);
+
+  // Attachments are read while the search is asked: as long as some are left, the same query
+  // is asked again, and the files found meanwhile join the list (each answer restarts the wait).
+  useEffect(() => {
+    if (attachmentsPending <= 0 || query.trim().length === 0) return;
+    const timer = window.setTimeout(() => {
+      void runSearch(query, semantic, { caseSensitive, regex: regexMode, sort: sortOrder });
+    }, ATTACHMENTS_POLL_MS);
+    return () => window.clearTimeout(timer);
+  }, [attachmentsPending, results, query, semantic, caseSensitive, regexMode, sortOrder, runSearch]);
+
+  // A PDF opens in its viewer at the page the text is on; any other file is shown in
+  // Attachments, the list narrowed to it.
+  const openAttachmentHit = async (attachment: SearchAttachment, name: string) => {
+    if (attachment.format === 'pdf') {
+      const filePath =
+        attachment.page !== undefined
+          ? `${attachment.path}#page=${attachment.page}`
+          : attachment.path;
+      await navigate({ destination: 'pdf', filePath });
+      return;
+    }
+    await loadAttachments('all', name);
+    await navigate({ destination: 'attachments' });
+  };
 
   const handleModeChange = (nextMode: 'fulltext' | 'hybrid') => {
     const nextSemantic = nextMode === 'hybrid';
@@ -580,10 +642,17 @@ export function SearchView() {
   };
 
   const showNativeHybrid = isNative && mode === 'hybrid';
-  const notesCount = showNativeHybrid ? hybridHits.length : results.length;
+  const attachmentsCount = showNativeHybrid
+    ? 0
+    : results.filter((res) => res.kind === 'attachment').length;
+  const notesCount = showNativeHybrid ? hybridHits.length : results.length - attachmentsCount;
+  // (The notes' matches: a file found is counted among the attachments.)
   const matchesCount = showNativeHybrid
     ? hybridHits.length
-    : results.reduce((sum, res) => sum + 1 + Math.max(0, res.extraMatches), 0);
+    : results.reduce(
+        (sum, res) => (res.kind === 'attachment' ? sum : sum + 1 + Math.max(0, res.extraMatches)),
+        0,
+      );
   const queryTerms = useMemo(() => extractHighlightTerms(query), [query]);
   const activeOptionsCount =
     (caseSensitive ? 1 : 0) +
@@ -597,8 +666,19 @@ export function SearchView() {
       <div className="view-header">
         <h1 className="view-title">{t('navSearch')}</h1>
         {query.trim().length > 0 ? (
-          <span data-testid="search-results-count">
-            <Badge>{t('searchNotesMatchesCount', { notes: notesCount, matches: matchesCount })}</Badge>
+          <span
+            style={{ display: 'inline-flex', flexWrap: 'wrap', justifyContent: 'flex-end', gap: 6 }}
+          >
+            <span data-testid="search-results-count">
+              <Badge>
+                {t('searchNotesMatchesCount', { notes: notesCount, matches: matchesCount })}
+              </Badge>
+            </span>
+            {attachmentsCount > 0 ? (
+              <span data-testid="search-attachments-count">
+                <Badge>{t('searchAttachmentsCount', { count: attachmentsCount })}</Badge>
+              </span>
+            ) : null}
           </span>
         ) : null}
       </div>
@@ -1069,7 +1149,18 @@ export function SearchView() {
           aria-label={t('searchOperatorsAria')}
           data-testid="search-operator-chips"
         >
-          {['path:', 'file:', 'tag:#', 'line:()', 'task-todo:', 'task-done:', '[status:]', 'OR'].map((op) => (
+          {[
+            'path:',
+            'file:',
+            'tag:#',
+            'line:()',
+            'task-todo:',
+            'task-done:',
+            '[status:]',
+            'in:pdf',
+            'in:attachments',
+            'OR',
+          ].map((op) => (
             <button
               key={op}
               type="button"
@@ -1142,6 +1233,18 @@ export function SearchView() {
           data-testid="search-semantic-error"
         >
           {hybridError}
+        </p>
+      ) : null}
+
+      {attachmentsPending > 0 && results.length > 0 && !showNativeHybrid ? (
+        <p
+          className="search-semantic-status-note"
+          style={{ display: 'flex', alignItems: 'center', gap: 8 }}
+          role="status"
+          data-testid="search-attachments-indexing"
+        >
+          <Spinner />
+          {t('searchAttachmentsIndexing', { count: attachmentsPending })}
         </p>
       ) : null}
 
@@ -1235,11 +1338,64 @@ export function SearchView() {
             })}
           </div>
         )
+      ) : results.length === 0 && attachmentsPending > 0 ? (
+        // Nothing found yet, and files still to read: not "no results".
+        <EmptyState message={t('searchAttachmentsIndexing', { count: attachmentsPending })} />
       ) : results.length === 0 ? (
         <EmptyState message={t('searchNoResults', { query })} />
       ) : (
         <div className="sheet-list">
           {results.map((res) => {
+            if (res.kind === 'attachment' && res.attachment) {
+              const attachment = res.attachment;
+              // (A file found by its name alone has no text to show under it.)
+              const hasSnippet = attachment.page !== undefined && res.snippet !== res.pageTitle;
+              return (
+                <div
+                  key={res.id}
+                  className="search-result-card"
+                  data-testid={`search-result-${res.pageId}`}
+                  data-kind="attachment"
+                >
+                  <button
+                    type="button"
+                    className="search-result"
+                    onClick={() => void openAttachmentHit(attachment, res.pageTitle)}
+                  >
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                      <Paperclip
+                        size={15}
+                        style={{ color: 'var(--brulion-fg-muted)', flexShrink: 0 }}
+                        aria-hidden="true"
+                      />
+                      <span style={{ fontWeight: 600, overflowWrap: 'anywhere' }}>
+                        {highlightText(res.pageTitle, res.matchedTerms)}
+                      </span>
+                      <Chip kind="neutral" data-testid="search-attachment-format">
+                        {attachmentFormatLabel(t, attachment)}
+                      </Chip>
+                      <span className="search-result__meta" data-testid="search-attachment-place">
+                        {attachmentPlaceLabel(t, attachment)}
+                      </span>
+                      <span className="voice-meta search-result__meta">{res.folderName}</span>
+                    </div>
+                    {hasSnippet ? (
+                      <div
+                        className="voice-reading"
+                        style={{ fontSize: 15, color: 'var(--brulion-fg-muted)' }}
+                      >
+                        {highlightText(res.snippet, res.matchedTerms)}
+                      </div>
+                    ) : null}
+                    {res.extraMatches > 0 ? (
+                      <div className="search-result__meta" data-testid="search-attachment-more">
+                        {t('searchAttachmentMorePlaces', { count: res.extraMatches })}
+                      </div>
+                    ) : null}
+                  </button>
+                </div>
+              );
+            }
             const isExpanded = Boolean(expandedPages[res.pageId]);
             const isLoadingExtra = Boolean(loadingExtraPages[res.pageId]);
             const extraLines = extraLinesByPage[res.pageId] ?? [];
