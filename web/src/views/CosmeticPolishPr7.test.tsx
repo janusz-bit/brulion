@@ -1,5 +1,5 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { App } from '@/App';
 import {
   BrulionClient,
@@ -118,6 +118,12 @@ describe('plural forms (c2)', () => {
 });
 
 describe('Calendar agenda (c2)', () => {
+  // Preload the lazy CalendarView chunk outside the 5s per-test timeout so the first
+  // Agenda test does not flake on cold Vite transforms on busy CI runners.
+  beforeAll(async () => {
+    await import('@/views/CalendarView');
+  }, 30_000);
+
   const items: CalendarItem[] = [
     { id: 'j1', date: '2026-12-09', title: '2026-12-09', kind: 'event', pageId: 'journals/2026-12-09.md' },
     { id: 'j2', date: '2026-12-10', title: '2026-12-10', kind: 'event', pageId: 'journals/2026-12-10.md' },
