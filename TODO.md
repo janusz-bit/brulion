@@ -344,18 +344,3 @@ empty and all open PRs merge.
     paths.
   * **Tests:** Build `plugins/example-hello` with the documented command and verify no `$HOME` or
     checkout path strings remain in the resulting `.wasm`.
-
-* **Teach `brulion-sync`'s `syncthing_live_conflict_merge_drawings_and_notes` about `.canvas`
-  conflicts** *(proposed by Fable 5.2 in PR #373, verified 2026-12-14)*
-  * **Scope:** `rust/crates/brulion-sync/tests/syncthing_live.rs`,
-    `scripts/syncthing-conflict-test.sh`
-  * **Problem:** `syncthing_live_conflict_merge_drawings_and_notes`
-    (`rust/crates/brulion-sync/tests/syncthing_live.rs:516`) asserts exactly three conflicts and
-    treats every non-drawing conflict as a Markdown note, forcing `scripts/syncthing-conflict-test.sh:495`
-    to strip `Tablice/` into a temporary `sync-view` copy before running it.
-  * **Done when:** `syncthing_live_conflict_merge_drawings_and_notes` accepts the `.canvas`
-    conflict (merging it with `brulion_canvas::merge_canvas_files`) and
-    `scripts/syncthing-conflict-test.sh` passes the device's vault folder directly without
-    stripping `Tablice/`.
-  * **Tests:** `scripts/syncthing-conflict-test.sh` locally and `.github/workflows/integration-sync.yml`
-    in CI.
