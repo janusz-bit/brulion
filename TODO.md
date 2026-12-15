@@ -306,29 +306,3 @@ empty and all open PRs merge.
     `docs/TAURI.md` (and documents any currently undocumented command/event in `docs/TAURI.md`).
   * **Tests:** `cargo test --manifest-path src-tauri/Cargo.toml --locked documented_events_and_commands_match_the_code`
     (verified failing when a command or event name is removed from `docs/TAURI.md`).
-
-* **Report the focused editor's selection in the remote control's item description** *(proposed by
-  Fable 5.2 in PR #341, 2026-12-14)*
-  * **Scope:** `web/src/shell/ipcDomBridge.ts`, `web/src/shell/ipcDomBridge.test.tsx`,
-    `docs/CLI.md`, `tests/desktop/`
-  * **Problem:** `describe()` in `web/src/shell/ipcDomBridge.ts` reports an item's text and
-    geometry but omits `selectionStart`/`selectionEnd`, so `tests/desktop/` can only infer the
-    editor caret position indirectly by typing a marker character.
-  * **Done when:** `app state`'s `focusedItem` (and `find` items) for `<textarea>` / `<input>`
-    elements include `selection: { start, end }`, and `docs/CLI.md` ("Remote control") documents
-    both `selection` and `app type` waiting after keys handled by the page (from PR #369).
-  * **Tests:** Vitest tests in `web/src/shell/ipcDomBridge.test.tsx` and a desktop E2E test in
-    `tests/desktop/` reading `focusedItem.selection`.
-
-* **Document `--remap-path-prefix` for user-built WASM plugins in `docs/WASM-PLUGINS.md`**
-  *(proposed by Opus 5.5 in PR #381, verified 2026-12-14)*
-  * **Scope:** `docs/WASM-PLUGINS.md`, `plugins/example-hello/` (only if adding `.cargo/config.toml`
-    — rebuild `builtin/SOURCE_SHA256` if `plugins/` changes)
-  * **Problem:** The user plugin build step in `docs/WASM-PLUGINS.md:208` runs plain
-    `cargo build --release --target wasm32-unknown-unknown` without `--remap-path-prefix`, so a
-    plugin shared with others embeds the author's local home/checkout/Cargo paths in panic strings.
-  * **Done when:** `docs/WASM-PLUGINS.md` (and `plugins/example-hello` `.cargo/config.toml` if
-    appropriate) documents `--remap-path-prefix` so user-built `.wasm` plugins avoid leaking local
-    paths.
-  * **Tests:** Build `plugins/example-hello` with the documented command and verify no `$HOME` or
-    checkout path strings remain in the resulting `.wasm`.
