@@ -156,6 +156,9 @@ describe('the lightbox geometry', () => {
       x: 0,
       y: 0,
     });
+    // Also for sizes read too early (a picture not fitted yet): at fit nothing is off-centre.
+    const unfitted = { stageW: 800, stageH: 600, imageW: 1600, imageH: 1000 };
+    expect(clampLightboxView({ zoom: 1, x: 120, y: -40 }, unfitted)).toEqual({ zoom: 1, x: 0, y: 0 });
     // At 2×: 1520 × 1120 over 800 × 600 leaves (1520 − 800) / 2 = 360 and (1120 − 600) / 2 = 260.
     expect(clampLightboxView({ zoom: 2, x: 9999, y: -9999 }, bounds)).toEqual({
       zoom: 2,

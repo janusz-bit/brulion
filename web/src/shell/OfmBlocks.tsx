@@ -753,6 +753,9 @@ export function ImageLightbox({ images, initialIndex, onClose }: ImageLightboxPr
     const target = event.target as Element;
     if (target.closest('button')) return;
     if (event.pointerType === 'mouse' && event.button !== 0) return;
+    // The first pointer of its kind is down, so none before it still is: one whose release was
+    // never heard (lifted outside the window) must not turn this press into a pinch.
+    if (event.isPrimary) g.pointers.clear();
     if (g.pointers.size >= 2 && !g.pointers.has(event.pointerId)) return;
     g.pointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
     if (g.pointers.size === 1) {
