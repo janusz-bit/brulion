@@ -113,12 +113,6 @@ additional deep-dive audit waves whenever the backlog drains while quota remains
   - **Done when:** the set/rep/weight line formats (including the decimal comma `72,5 kg`), malformed lines, the unit and decimal formatting edges and the month/date parsing have direct tests.
   - **Tests:** `#[cfg(test)]` modules per file. Command: `(cd plugins && cargo test -p silownia)`.
 
-- **[TEST] Unit-test the WASM clock and demo seeding** *(proposed by audit-5-tauri-android-wasm, 2026-12-16)*
-  - **Scope:** `src-wasm/src/clock.rs`, `src-wasm/src/demo.rs`
-  - **Problem:** `clock.rs` (173 lines) and `demo.rs` (230 lines) have no unit tests. Untested: `monotonic_ms` never goes backwards when the wall clock steps back (`clock.rs:96-104`, `fetch_max`); `advance_monotonic_ms` on a fixed clock; `utc_ms_to_datetime`'s fallback for out-of-range ms (`:107-112`); `fixed_utc_ms` mapping to a UTC civil time; `seed_demo_vault` for `pl`/`en`/`de` and unknown languages (`parse_language`), with today's date used for the journal note.
-  - **Done when:** Native `#[cfg(test)]` tests cover each item above, including `i64::MIN`/`i64::MAX` ms, Polish journal names with diacritics, and seeding the same vault twice being idempotent or clearly defined.
-  - **Tests:** `(cd src-wasm && cargo test --locked)` plus `cargo clippy --locked --all-targets -- -D warnings`.
-
 - **[TEST] JVM unit tests for pure Kotlin helpers that have none: WidgetDates, Automation URI building, AlarmScheduler's set merge** *(proposed by audit-5-tauri-android-wasm, 2026-12-16)*
   - **Scope:** `src-tauri/plugins/brulion-android/android/src/test/java/io/github/januszbit/brulion/android/` (new test files); a minimal pure extraction from `AlarmScheduler.kt` if needed
   - **Problem:** Nothing under `android/src/test` uses `WidgetDates`, `YmdDate`, `YmMonth` or `HmTime` (`WidgetDates.kt`, 271 lines), `Automation.requestUri` or `Automation.withParams` (`Automation.kt:69-111`), or `AlarmScheduler`. `AlarmScheduler.replaceAll`'s merge rule (`AlarmScheduler.kt:56-64`: the last duplicate wins, past entries are dropped, pending snoozes are kept unless re-sent, sorted and limited to `MAX_ALARMS`) is untested because it is inline with `Context`.
