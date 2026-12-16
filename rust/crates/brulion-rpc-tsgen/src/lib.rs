@@ -18,6 +18,11 @@
 //! every `skip_serializing_if` on an `Option` is `Option::is_none` (so Rust never writes it as
 //! `null`), and for params a missing key and `null` both read as `None`.
 //!
+//! Tests in `src/invariants.rs` hold these assumptions to the real contracts and to
+//! `brulion-app-shell`'s sources: optional output keys never carry `null`, every 64-bit integer
+//! sits under a reviewed key (below 2^53), and every method, definition and `ShellEvent` variant
+//! is emitted.
+//!
 //! The method table comes from `brulion_app_shell::visit_rpc_methods`, the table the dispatcher
 //! itself is typed by. Output is deterministic: definitions and methods sorted by name, properties
 //! by name, no timestamps or paths.
@@ -323,6 +328,13 @@ impl Renderer<'_> {
         if let Some(value) = map.get("const") {
             return vec![literal(value)];
         }
+        // `{"not": {}}`: nothing matches (what schemars writes for an enum with no variants).
+        if map
+            .get("not")
+            .is_some_and(|n| n.as_object().is_some_and(Map::is_empty) || *n == Value::Bool(true))
+        {
+            return vec!["never".to_string()];
+        }
         if let Some(Value::Array(values)) = map.get("enum") {
             return values.iter().map(literal).collect();
         }
@@ -500,6 +512,10 @@ fn paren(ts: &str) -> String {
 }
 
 fn join_union(members: &[String]) -> String {
+    if members.is_empty() {
+        // An empty union (an enum with no variants) has no value.
+        return "never".to_string();
+    }
     if members.len() == 1 {
         return members[0].clone();
     }
@@ -613,10 +629,14 @@ fn declarations(contracts: &Contracts, naming: &Naming) -> BTreeMap<String, Stri
 /// The whole of `web/src/rpc/protocol.generated.ts`.
 #[must_use]
 pub fn generate() -> String {
-    let contracts = collect();
-    let naming = name_definitions(&contracts);
+    render_contracts(&collect())
+}
 
-    let declarations = declarations(&contracts, &naming);
+/// The generated file for the given contracts.
+fn render_contracts(contracts: &Contracts) -> String {
+    let naming = name_definitions(contracts);
+
+    let declarations = declarations(contracts, &naming);
 
     let mut out = String::new();
     out.push_str(
@@ -668,6 +688,9 @@ pub fn generate() -> String {
     out.push_str("] as const satisfies ReadonlyArray<keyof RpcMethods>;\n");
     out
 }
+
+#[cfg(test)]
+mod invariants;
 
 #[cfg(test)]
 mod tests {
@@ -818,5 +841,152 @@ mod tests {
         ));
         assert!(d["Tone"].ends_with("export type Tone = 'neutral' | 'danger';\n"));
         assert!(!d.contains_key("ToneInput"));
+    }
+
+    fn render_one(schema: &Value) -> Vec<String> {
+        let naming = Naming {
+            input: BTreeMap::new(),
+            output: [("Tone".to_string(), "Tone".to_string())].into(),
+        };
+        Renderer {
+            contract: Contract::Output,
+            naming: &naming,
+        }
+        .members(schema, 0)
+    }
+
+    #[test]
+    #[should_panic(expected = "unsupported JSON Schema type")]
+    fn members_refuse_an_unknown_type() {
+        render_one(&serde_json::json!({ "type": "decimal" }));
+    }
+
+    #[test]
+    #[should_panic(expected = "not a schema")]
+    fn members_refuse_what_is_not_a_schema() {
+        render_one(&serde_json::json!("Zażółć gęślą jaźń"));
+    }
+
+    #[test]
+    #[should_panic(expected = "no definition named Missing in the Output contract")]
+    fn members_refuse_a_dangling_reference() {
+        render_one(&serde_json::json!({ "$ref": "#/$defs/Missing" }));
+    }
+
+    #[test]
+    fn members_of_edge_schemas() {
+        let cases = [
+            (serde_json::json!(true), "unknown"),
+            (serde_json::json!(false), "never"),
+            (serde_json::json!({}), "unknown"),
+            (serde_json::json!({ "description": "ąćęłńóśźż" }), "unknown"),
+            (
+                serde_json::json!({ "type": "object" }),
+                "Record<string, never>",
+            ),
+            (
+                serde_json::json!({ "type": "object", "properties": {} }),
+                "Record<string, never>",
+            ),
+            (serde_json::json!({ "type": "array" }), "unknown[]"),
+            (
+                serde_json::json!({ "type": ["integer", "null"], "format": "uint64" }),
+                "number | null",
+            ),
+            (
+                serde_json::json!({ "anyOf": [{ "type": ["string", "null"] }, { "type": "null" }] }),
+                "string | null",
+            ),
+            (
+                serde_json::json!({ "anyOf": [{ "$ref": "#/$defs/Tone" }, { "type": "null" }] }),
+                "Tone | null",
+            ),
+            (
+                serde_json::json!({ "const": "zażółć 'gęślą'" }),
+                "'zażółć \\'gęślą\\''",
+            ),
+            (
+                serde_json::json!({ "enum": ["jaźń", null, 3] }),
+                "'jaźń' | null | 3",
+            ),
+            (
+                serde_json::json!({ "type": "array", "prefixItems": [{ "type": "string" }, { "type": "boolean" }] }),
+                "[string, boolean]",
+            ),
+        ];
+        for (schema, expected) in cases {
+            assert_eq!(join_union(&render_one(&schema)), expected, "{schema}");
+        }
+    }
+
+    /// An enum with no variants.
+    #[derive(Serialize, Deserialize, JsonSchema)]
+    enum Uninhabited {}
+
+    /// An empty union (an enum with no variants) is `never`, not an empty type
+    /// (`export type Uninhabited = ;`).
+    #[test]
+    fn an_empty_union_is_never() {
+        for schema in [
+            serde_json::json!({ "oneOf": [] }),
+            serde_json::json!({ "anyOf": [] }),
+            serde_json::json!({ "enum": [] }),
+        ] {
+            let members = render_one(&schema);
+            assert_eq!(join_union(&members), "never", "{schema}");
+        }
+        let mut output = SchemaSettings::draft2020_12()
+            .for_serialize()
+            .into_generator();
+        let schema = output.subschema_for::<Uninhabited>().to_value();
+        let defs = output.take_definitions(true);
+        let naming = Naming {
+            input: BTreeMap::new(),
+            output: [("Uninhabited".to_string(), "Uninhabited".to_string())].into(),
+        };
+        let def = defs.get("Uninhabited").unwrap_or(&schema);
+        assert_eq!(
+            render_definition("Uninhabited", def, Contract::Output, &naming),
+            "export type Uninhabited = never;\n",
+            "{def}"
+        );
+    }
+
+    #[test]
+    fn polish_doc_comments_and_keys() {
+        assert_eq!(
+            doc_comment(
+                &serde_json::json!({ "title": "Zażółć", "description": "gęślą jaźń */ ąćęłńóśźż\n" }),
+                "  "
+            ),
+            "  /**\n   * Zażółć\n   *\n   * gęślą jaźń *\\/ ąćęłńóśźż\n   */\n"
+        );
+        assert_eq!(property_key("zażółć"), "'zażółć'");
+        assert_eq!(property_key("pageId"), "pageId");
+        assert_eq!(string_literal("a'b\\c\n"), "'a\\'b\\\\c\\n'");
+    }
+
+    /// An `Option<Option<T>>` written always is `T | null`; Rust's `Some(None)` and `None` are
+    /// both `null`.
+    #[derive(Serialize, Deserialize, JsonSchema)]
+    struct Nested {
+        twice: Option<Option<String>>,
+    }
+
+    #[test]
+    fn nested_options_render_as_one_nullable() {
+        let mut output = SchemaSettings::draft2020_12()
+            .for_serialize()
+            .into_generator();
+        output.subschema_for::<Nested>();
+        let defs = output.take_definitions(true);
+        let naming = Naming {
+            input: BTreeMap::new(),
+            output: [("Nested".to_string(), "Nested".to_string())].into(),
+        };
+        assert_eq!(
+            render_definition("Nested", &defs["Nested"], Contract::Output, &naming),
+            "export interface Nested {\n  twice: string | null;\n}\n"
+        );
     }
 }
