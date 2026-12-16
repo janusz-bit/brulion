@@ -31,12 +31,6 @@ additional deep-dive audit waves whenever the backlog drains while quota remains
 
 ## Backlog
 
-- **[P1-BUG] Keep `set_block_property` from inserting new properties inside a multiline `%%` Obsidian comment** *(verified from CI `proptests_tokens` failure, 2026-12-16)*
-  - **Scope:** `rust/crates/brulion-markdown/src/blockprops.rs`, `rust/crates/brulion-markdown/tests/`
-  - **Problem:** In `set_block_property` (`blockprops.rs:209-262`), `last_property` tracks the last scanned `key:: value` line in the block, and new properties are inserted unconditionally at `lines.insert(after + 1, added)` (`:253-261`). If the anchor line (`last_property` or `line`) opens a multiline Obsidian `%%` comment (e.g. `"- zadanie żółw\nk:: %%🔐γ \n%%"`), inserting at `after + 1` places the new `key:: value` line *inside* the multiline `%% ... %%` comment. `block_property_text` then ignores it and a second `set_block_property` call inserts a duplicate line (breaking idempotency in `proptests_tokens.rs:337-338`, seed `cc 14cd2e4c9ec971434cfc27715067d9d4e3fcc9a6837d8cabe39dff8e65f2ad26`). Also check whether a multiline `%%` comment opened on `line` itself or an unclosed `%%` comment triggers the same mis-insertion.
-  - **Done when:** `set_block_property` never inserts a new property line inside a multiline `%%` comment (or fenced code / `:LOGBOOK:` drawer): it advances past the comment's closing line (or chooses a safe non-commented insertion position within the block) so `block_property_text` reads back the inserted value and repeating `set_block_property` is strictly idempotent.
-  - **Tests:** Start with a failing unit regression test reproducing `"- zadanie żółw\nk:: %%🔐γ \n%%"` (and multiline `%%` comments on the heading/block line and Polish keys/values `ąćęłńóśźż`) before fixing; verify with `CARGO_BUILD_JOBS=2 cargo test -p brulion-markdown` (including `proptests_tokens`), `cargo clippy -p brulion-markdown --all-targets -- -D warnings`, and `cargo fmt --all --check`.
-
 - **[P2-BUG] Luau lexer: carry quoted-string `\` and `\z` continuations across line breaks** *(harvested from merged PR #658, 2026-12-16)*
   - **Scope:** `rust/crates/brulion-syntax/src/luau.rs`, `rust/crates/brulion-syntax/tests/`, `rust/crates/brulion-codefiles/tests/qt_oracle.txt`
   - **Problem:** In Luau, `"…\` and `\z` continue a quoted string onto the next line, but `brulion-syntax` currently ends quoted strings at the line break and highlights the next line as code (inherited from the old C++ highlighter, pinned at row 3529 of `brulion-codefiles/tests/qt_oracle.txt`).
