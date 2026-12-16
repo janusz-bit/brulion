@@ -205,6 +205,7 @@ import {
   type SavedTaskQuery,
   type ScheduleListDto,
   type ScheduleRuleDto,
+  type SearchQueryResult,
   type SearchResult,
   type SearchSaveParams,
   type ShellEvent,
@@ -222,6 +223,7 @@ import {
   type TaskPageOption,
   type TaskSection,
   type TasksListParams,
+  type TasksListResult,
   type TasksSaveQueryParams,
   type TasksTimeSummaryParams,
   type TasksTimeSummaryResult,
@@ -1356,8 +1358,51 @@ let calendarLoadSeq = 0;
 let derivedRefreshSeq = 0;
 let androidReminderSyncSeq = 0;
 let canvasLoadSeq = 0;
+/**
+ * Which task list request is the latest one. `loadTasks` and the lists taken again after a task
+ * changes bump it; an answer (or a failure) that finds a newer request in charge is dropped, so the
+ * filter, its params and the sections shown always come from the same, latest request.
+ */
 let tasksLoadSeq = 0;
+/**
+ * Which `runSearch` is the latest one, a cleared query included: an older query answering later
+ * (or failing) changes nothing.
+ */
+let searchSeq = 0;
 let attachmentsLoadSeq = 0;
+
+/** The parts of the state a `tasks.list` answer fills. */
+function taskListState(res: TasksListResult, fallbackQueryText: string) {
+  return {
+    taskSections: res.sections,
+    taskCounts: res.counts,
+    taskAvailableTags: res.availableTags ?? [],
+    taskAvailablePages: res.availablePages ?? [],
+    taskQueryText: res.queryText ?? fallbackQueryText,
+  };
+}
+
+/**
+ * Lists the tasks again after one changed, with the params in force when the list is asked for
+ * (not those from before the change, which a filter chosen meanwhile has replaced). It takes part
+ * in `tasksLoadSeq` like `loadTasks`: a newer list request wins over it, whichever answers last.
+ */
+async function relistTasks(
+  client: BrulionClient,
+  get: () => AppState,
+  set: StoreSetter,
+): Promise<void> {
+  const mySeq = ++tasksLoadSeq;
+  let res: TasksListResult;
+  try {
+    res = await client.call('tasks.list', get().taskListParams);
+  } catch (error) {
+    if (mySeq !== tasksLoadSeq) return;
+    throw error;
+  }
+  if (mySeq !== tasksLoadSeq) return;
+  set(taskListState(res, get().taskQueryText));
+}
 /**
  * Which `bootstrap()` the notebook's data belongs to. The second phase of a start (the data of
  * the views that are not the first one) answers after `ready`; an answer that finds a newer start
@@ -4390,46 +4435,34 @@ export const useAppStore = create<AppState>((set, get) => ({
           filter: nextFilter,
           ...(query !== undefined ? { query } : {}),
         };
-    tasksLoadSeq += 1;
-    const res = await client.call('tasks.list', mergedParams);
-    set({
-      taskFilter: nextFilter,
-      taskListParams: mergedParams,
-      taskSections: res.sections,
-      taskCounts: res.counts,
-      taskAvailableTags: res.availableTags ?? [],
-      taskAvailablePages: res.availablePages ?? [],
-      taskQueryText: res.queryText ?? 'type:tasks status:open',
-    });
+    const mySeq = ++tasksLoadSeq;
+    // The filter asked for is the one in force from now on: the next request builds on it, and
+    // the sections that come back are those of the latest request only.
+    set({ taskFilter: nextFilter, taskListParams: mergedParams });
+    let res: TasksListResult;
+    try {
+      res = await client.call('tasks.list', mergedParams);
+    } catch (error) {
+      if (mySeq !== tasksLoadSeq) return;
+      throw error;
+    }
+    if (mySeq !== tasksLoadSeq) return;
+    set(taskListState(res, 'type:tasks status:open'));
   },
 
   toggleTask: async (taskId, done) => {
-    const { client, taskListParams } = get();
+    const { client } = get();
     if (!client) return;
     await client.call('tasks.toggle', { taskId, ...(done !== undefined ? { done } : {}) });
-    const res = await client.call('tasks.list', taskListParams);
-    set({
-      taskSections: res.sections,
-      taskCounts: res.counts,
-      taskAvailableTags: res.availableTags ?? [],
-      taskAvailablePages: res.availablePages ?? [],
-      taskQueryText: res.queryText ?? get().taskQueryText,
-    });
+    await relistTasks(client, get, set);
     await get().refreshCoreData();
   },
 
   updateTask: async (params) => {
-    const { client, taskListParams } = get();
+    const { client } = get();
     if (!client) return null;
     const updated = await client.call('tasks.update', params);
-    const res = await client.call('tasks.list', taskListParams);
-    set({
-      taskSections: res.sections,
-      taskCounts: res.counts,
-      taskAvailableTags: res.availableTags ?? [],
-      taskAvailablePages: res.availablePages ?? [],
-      taskQueryText: res.queryText ?? get().taskQueryText,
-    });
+    await relistTasks(client, get, set);
     await get().refreshCoreData();
     return updated.task;
   },
@@ -4471,7 +4504,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   },
 
   addTask: async (text, due = 'today', reminder, opts) => {
-    const { client, taskListParams } = get();
+    const { client } = get();
     const trimmed = text.trim();
     if (!client || trimmed.length === 0) return;
     const trimmedReminder = reminder?.trim();
@@ -4483,14 +4516,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       ...(opts?.journalDate ? { journalDate: opts.journalDate } : {}),
       ...(opts?.pageId ? { pageId: opts.pageId } : {}),
     });
-    const res = await client.call('tasks.list', taskListParams);
-    set({
-      taskSections: res.sections,
-      taskCounts: res.counts,
-      taskAvailableTags: res.availableTags ?? [],
-      taskAvailablePages: res.availablePages ?? [],
-      taskQueryText: res.queryText ?? get().taskQueryText,
-    });
+    await relistTasks(client, get, set);
     await get().refreshCoreData();
   },
 
@@ -4631,19 +4657,28 @@ export const useAppStore = create<AppState>((set, get) => ({
   runSearch: async (query, semantic, opts) => {
     const { client, searchSemantic } = get();
     if (!client) return;
+    // Every call, a cleared query included, supersedes the queries still on their way.
+    const mySeq = ++searchSeq;
     const nextSemantic = semantic ?? searchSemantic;
     set({ searchQuery: query, searchSemantic: nextSemantic });
     if (query.trim().length === 0) {
       set({ searchResults: [], searchExplain: null, searchAttachmentsPending: 0 });
       return;
     }
-    const res = await client.call('search.query', {
-      query,
-      semantic: nextSemantic,
-      ...(opts?.caseSensitive !== undefined ? { caseSensitive: opts.caseSensitive } : {}),
-      ...(opts?.regex !== undefined ? { regex: opts.regex } : {}),
-      ...(opts?.sort ? { sort: opts.sort } : {}),
-    });
+    let res: SearchQueryResult;
+    try {
+      res = await client.call('search.query', {
+        query,
+        semantic: nextSemantic,
+        ...(opts?.caseSensitive !== undefined ? { caseSensitive: opts.caseSensitive } : {}),
+        ...(opts?.regex !== undefined ? { regex: opts.regex } : {}),
+        ...(opts?.sort ? { sort: opts.sort } : {}),
+      });
+    } catch (error) {
+      if (mySeq !== searchSeq) return;
+      throw error;
+    }
+    if (mySeq !== searchSeq) return;
     set({
       searchResults: res.results,
       searchExplain: res.explain ?? null,
