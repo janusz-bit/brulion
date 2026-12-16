@@ -37,20 +37,11 @@ additional deep-dive audit waves whenever the backlog drains while quota remains
   - **Done when:** On each tick or heartbeat, the engine resets `jiff`'s system TZ cache (in the default provider) and compares `TimeZone::system()` with the zone it has (IANA name, or offset/transition rules for unnamed/POSIX zones). On a change it updates `AppShell`/`AppBackend` and the active `VaultIndex` time zone (verifying whether any indexed task/reminder timestamps or unnamed-zone `NotificationCache` entries need invalidation), swaps the zone in the clock, the scheduler (preserving persisted handled/missed state) and the CalDAV source, then does a full `refresh`, so pending note and CalDAV reminders keep their local wall-clock time. The swap is visible in `RemindersStatusDto`, or at least logged.
   - **Tests:** Make the zone injectable as `Arc<dyn Fn() -> TimeZone>`, as the clock already is. Failing test: engine set to `Europe/Warsaw` with a note reminder at 09:00 local; switch the provider to `Europe/London`; tick. The next fire must be 09:00 London (assert via `status().upcoming` or `next_fire_time()`). Add a case across a DST date (2026-10-25) and verify `src-wasm` still compiles against `brulion-app-shell`. Commands: `(cd rust && cargo test -p brulion-app-shell -p brulion-reminders)`, `(cd src-tauri && cargo test --locked reminders)`, `(cd src-wasm && cargo check --locked)`.
 
-- **[P1-BUG] Serialise GymView set writes so concurrent edits don't overwrite each other** *(proposed by audit-7-web-views, 2026-12-16)*
-  - **Scope:** `web/src/views/GymView.tsx`, new `web/src/views/GymView.persist.test.tsx`
-  - **Problem:** `persistExerciseSets` (`:408-438`) is read-modify-write over the whole page: `page.read` (`:421`), change one line, then `savePageContent(ex.pageId, lines.join('\n'))` (`:430`). Per-exercise debounces (`schedulePersistSets`, `:442-452`) and immediate saves (`:467`, `:489`, `:619`, `:648`) can overlap for two exercises on the same workout page. Both read the old content, and the second write overwrites the first one's line. Scenario: tick a set as done in exercise 1, then within the read/write round-trip in exercise 2. Exercise 1's change is lost from the file.
-    - `split(/\r?\n/)` (`:423`) followed by `join('\n')` rewrites a CRLF note as LF. That breaks the "preserve untouched bytes" rule in CLAUDE.md.
-    - The unmount cleanup (`:391-396`) clears pending 350 ms timers without flushing them, so the last weight/reps edit is lost when the user leaves within 350 ms.
-  - **Done when:**
-    - Writes to the same `pageId` are queued, and each one re-reads the content inside the queue.
-    - Line endings are preserved.
-    - Pending debounced writes are flushed on unmount, not dropped.
-  - **Tests:** Write failing Vitest first:
-    - Two exercises on one page, with the `page.read`/`page.write` mock delayed; assert the final content has both edits.
-    - A CRLF page keeps `\r\n`.
-    - Unmount within 350 ms still calls `page.write`.
-    - Run `npm --prefix web run check`.
+- **[P1-BUG] Stop `formatGymExerciseLine` duplicating the old set spec when the exercise name contains ` — `, `(`, or `#`** *(harvested from merged PR #567, 2026-12-16)*
+  - **Scope:** `web/src/views/GymView.tsx` (`formatGymExerciseLine`, around lines `120-140`), `web/src/views/GymView.persist.test.tsx` (or new `web/src/views/GymView.format.test.tsx`)
+  - **Problem:** In `formatGymExerciseLine` (`web/src/views/GymView.tsx:135`), `trailingMetaMatch = /(\s+(?:✅|❌|📅|⏳|🛫|⏰|🔁|\/\/|—|\(|\^|#).*)$/.exec(afterCheckbox)` searches the entire `afterCheckbox` string including the exercise name (plain or `[[wiki]]`). When an exercise name contains ` — `, ` (`, ` #`, ` //`, or ` ^`, `trailingMeta` captures the remainder of the name plus the old set spec, so every edit appends the stale spec again (e.g. `- [ ] Wyciskanie sztangi — ławka 60 kg × 8` becomes `- [ ] Wyciskanie sztangi — ławka 62.5 kg × 8 — ławka 60 kg × 8`). Meanwhile, the Rust parser (`rust/crates/brulion-app-shell/src/gym.rs` `strip_exercise_trailing_meta`) strips trailing meta only after the exercise name, so such names legitimately reach `GymView`.
+  - **Done when:** Trailing metadata is searched only in the substring **after** the exercise name token (and its set spec), preserving real trailing metadata (`✅ 2026-12-15`, `— notatka`, `#tag`, `(RPE 8)`, `^block-id`) while never duplicating part of the exercise name or old set spec across repeated edits.
+  - **Tests:** Failing Vitest first for `formatGymExerciseLine` with exercise names containing ` — ` (`Wyciskanie sztangi — ławka`), parentheses (`[[Przysiad (bułgarski)]]`, `Wiosłowanie (hantel)`), `#` (`Seria #1 — żółw`), repeated edits verifying idempotence, and real trailing metadata (`✅ 2026-12-15`, `— notatka po ćwiczeniu`, `#siłownia`). Run `npm --prefix web run check`.
 
 - **[P1-BUG] Catch Nix package hash/lock drift before it lands on main** *(proposed by audit-8-e2e-clipper-scripts, 2026-12-16)*
   - **Scope:** `.github/workflows/nix-rust.yml` (or `web.yml`), `scripts/update-nix-npm-hash.sh`
