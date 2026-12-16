@@ -21,7 +21,7 @@ use brulion_io::csvimport::{
 use brulion_io::exporter::{ExportInput, prepare_export_input, run_export};
 use brulion_io::exportpaper::exporters_with_paper;
 use brulion_io::files::{FileEntry, InputFile};
-use brulion_io::importer::{ExistsFn, ImportOptions, append_imported, run_import};
+use brulion_io::importer::{ExistsFn, ImportOptions, ImportedFile, append_imported, run_import};
 use brulion_io::importers::builtin_registry;
 use brulion_markdown::parse_note;
 use brulion_notebook::dialect_config;
@@ -491,56 +491,14 @@ pub fn import_memory_files(
     }
 
     let result = run_import(importer, &inputs, &options);
-    let mut imported_pages = 0usize;
-    let mut imported_assets = 0usize;
-    let mut skipped = 0usize;
-    let mut sample_paths = Vec::new();
     let mut warnings = result.warnings;
-
-    for file in &result.files {
-        let norm = paths::normalize(&file.path);
-        if norm.is_empty() {
-            skipped += 1;
-            continue;
-        }
-        if sample_paths.len() < MAX_SAMPLE_PATHS {
-            sample_paths.push(norm.clone());
-        }
-        let is_md = norm.to_ascii_lowercase().ends_with(".md");
-        if is_md {
-            imported_pages += 1;
-        } else {
-            imported_assets += 1;
-        }
-
-        if dry_run {
-            continue;
-        }
-
-        let bytes = &file.data;
-        if file.append && is_md {
-            let existing = vault.read_text(&norm).unwrap_or_default();
-            let merged_bytes = append_imported(existing.as_bytes(), bytes);
-            let merged = String::from_utf8_lossy(&merged_bytes).into_owned();
-            if !vault.write_text(&norm, &merged, ChangeSource::User) {
-                warnings.push(format!("Cannot write {norm}"));
-                skipped += 1;
-                continue;
-            }
-            index.update(&norm, &merged);
-        } else if is_md {
-            let text = String::from_utf8_lossy(bytes).into_owned();
-            if !vault.write_text(&norm, &text, ChangeSource::User) {
-                warnings.push(format!("Cannot write {norm}"));
-                skipped += 1;
-                continue;
-            }
-            index.update(&norm, &text);
-        } else if !vault.write_binary(&norm, bytes, ChangeSource::User) {
-            warnings.push(format!("Cannot write asset {norm}"));
-            skipped += 1;
-        }
-    }
+    let counts = write_imported_files(vault, index, &result.files, dry_run, &mut warnings);
+    let ImportCounts {
+        imported_pages,
+        imported_assets,
+        skipped,
+        sample_paths,
+    } = counts;
 
     Ok(IoImportFilesResult {
         importer_id: importer_id.to_string(),
@@ -552,6 +510,76 @@ pub fn import_memory_files(
         warnings,
         target_folder,
     })
+}
+
+/// What [`write_imported_files`] did with an importer's output.
+#[derive(Debug, Default, PartialEq, Eq)]
+struct ImportCounts {
+    /// Notes written (planned, in a dry run).
+    imported_pages: usize,
+    /// Attachments written (planned, in a dry run).
+    imported_assets: usize,
+    /// Files with no usable path, and files whose write failed.
+    skipped: usize,
+    sample_paths: Vec<String>,
+}
+
+/// Write an importer's output into the vault. Every file ends up in exactly one of the three
+/// counts, so they always add up to `files.len()`; a page or an asset is counted only once its write
+/// succeeded (a dry run counts what it would write and writes nothing).
+fn write_imported_files(
+    vault: &mut Vault,
+    index: &mut VaultIndex,
+    files: &[ImportedFile],
+    dry_run: bool,
+    warnings: &mut Vec<String>,
+) -> ImportCounts {
+    let mut counts = ImportCounts::default();
+    for file in files {
+        let norm = paths::normalize(&file.path);
+        if norm.is_empty() {
+            counts.skipped += 1;
+            continue;
+        }
+        if counts.sample_paths.len() < MAX_SAMPLE_PATHS {
+            counts.sample_paths.push(norm.clone());
+        }
+        let is_md = norm.to_ascii_lowercase().ends_with(".md");
+
+        let written = if dry_run {
+            true
+        } else if is_md {
+            let text = if file.append {
+                let existing = vault.read_text(&norm).unwrap_or_default();
+                let merged = append_imported(existing.as_bytes(), &file.data);
+                String::from_utf8_lossy(&merged).into_owned()
+            } else {
+                String::from_utf8_lossy(&file.data).into_owned()
+            };
+            let ok = vault.write_text(&norm, &text, ChangeSource::User);
+            if ok {
+                index.update(&norm, &text);
+            } else {
+                warnings.push(format!("Cannot write {norm}"));
+            }
+            ok
+        } else {
+            let ok = vault.write_binary(&norm, &file.data, ChangeSource::User);
+            if !ok {
+                warnings.push(format!("Cannot write asset {norm}"));
+            }
+            ok
+        };
+
+        if !written {
+            counts.skipped += 1;
+        } else if is_md {
+            counts.imported_pages += 1;
+        } else {
+            counts.imported_assets += 1;
+        }
+    }
+    counts
 }
 
 // ---- Single-Page Export (`io.exportPage`) -------------------------------------------------------
@@ -693,4 +721,93 @@ pub fn export_single_page(
         protected,
         warnings: exported.warnings,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use brulion_vault::{MemFs, SystemClock, VaultFs};
+
+    use super::*;
+
+    fn open_vault() -> (Vault, VaultIndex, MemFs) {
+        let mem = MemFs::new();
+        let fs: Arc<dyn VaultFs> = Arc::new(mem.clone());
+        let mut vault = Vault::new("/vault", "", fs, Arc::new(SystemClock));
+        vault.open().expect("open vault");
+        let index = VaultIndex::new(dialect_config(vault.config()));
+        (vault, index, mem)
+    }
+
+    fn files(paths: &[&str]) -> Vec<ImportedFile> {
+        paths
+            .iter()
+            .map(|p| ImportedFile::new(p, format!("# {p}\n- ąćęłńóśźż\n").into_bytes()))
+            .collect()
+    }
+
+    #[test]
+    fn import_memory_files_empty_and_failed_paths_are_skipped_once() {
+        let (mut vault, mut index, mem) = open_vault();
+        assert!(mem.write_file("/vault/Zablokowane", b"plik", None));
+        let batch = files(&[
+            "",
+            "/",
+            "./",
+            "Dobre/Zażółć gęślą jaźń.md",
+            "Dobre/zdjęcie-ąćęłńóśźż.png",
+            "Zablokowane/x.md",
+            "Zablokowane/obraz.png",
+        ]);
+        let mut warnings = Vec::new();
+
+        let counts = write_imported_files(&mut vault, &mut index, &batch, false, &mut warnings);
+
+        assert_eq!(counts.imported_pages, 1, "{counts:?}");
+        assert_eq!(counts.imported_assets, 1, "{counts:?}");
+        assert_eq!(counts.skipped, 5, "{counts:?}");
+        assert_eq!(
+            counts.imported_pages + counts.imported_assets + counts.skipped,
+            batch.len()
+        );
+        assert_eq!(warnings.len(), 2, "{warnings:?}");
+        assert!(
+            vault
+                .read_text("Dobre/Zażółć gęślą jaźń.md")
+                .is_some_and(|t| t.contains("ąćęłńóśźż"))
+        );
+    }
+
+    #[test]
+    fn import_memory_files_dry_run_counts_the_plan_and_writes_nothing() {
+        let (mut vault, mut index, mem) = open_vault();
+        assert!(mem.write_file("/vault/Zablokowane", b"plik", None));
+        let batch = files(&["", "Zablokowane/x.md", "Nowe/Łódź.md", "Nowe/a.png"]);
+        let mut warnings = Vec::new();
+
+        let counts = write_imported_files(&mut vault, &mut index, &batch, true, &mut warnings);
+
+        assert_eq!(
+            (
+                counts.imported_pages,
+                counts.imported_assets,
+                counts.skipped
+            ),
+            (2, 1, 1),
+            "{counts:?}"
+        );
+        assert!(warnings.is_empty(), "{warnings:?}");
+        assert!(mem.metadata("/vault/Nowe").is_none());
+    }
+
+    #[test]
+    fn import_memory_files_empty_batch_counts_nothing() {
+        let (mut vault, mut index, _mem) = open_vault();
+        let mut warnings = Vec::new();
+        assert_eq!(
+            write_imported_files(&mut vault, &mut index, &[], false, &mut warnings),
+            ImportCounts::default()
+        );
+    }
 }
