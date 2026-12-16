@@ -449,3 +449,40 @@ fn host_pairs_by_tailnet_identity_without_code() {
         "pixel-9-pro-1"
     );
 }
+
+#[test]
+fn an_unknown_or_tagged_owner_trusts_no_one_without_a_lookup() {
+    use brulion_cli_serve::acp::trust::NoWhois;
+
+    // No owner known and only blank or tagged extra users: nobody pairs without a code.
+    for owner in ["", "   ", "tagged-devices", "Tagged-Devices"] {
+        let trust = TailnetTrust::new(
+            owner,
+            TailnetTrustOptions {
+                users: vec![" ".to_owned(), "tagged-devices".to_owned()],
+                ..TailnetTrustOptions::default()
+            },
+        );
+        assert!(trust.allowed_logins().is_empty(), "{owner:?}");
+        let mut whois = FakeWhois::new();
+        let v = trust.check(&make_request("100.98.93.11", 1, &[]), Some(&mut whois));
+        assert!(!v.trusted, "{owner:?}: {}", v.why);
+    }
+
+    // With no way to ask tailscaled, even the owner's own device is refused, and nothing is
+    // guessed from the address.
+    let trust = TailnetTrust::new(OWNER, TailnetTrustOptions::default());
+    let v = trust.check(&make_request("100.98.93.11", 1, &[]), None);
+    assert!(!v.trusted, "{}", v.why);
+    let mut none = NoWhois;
+    let v = trust.check(&make_request("100.98.93.11", 1, &[]), Some(&mut none));
+    assert!(!v.trusted, "{}", v.why);
+    assert!(v.login.is_empty());
+
+    // A lookup error is told when it refuses.
+    let mut whois = FakeWhois::new();
+    whois.error = Some("tailscaled: brak gniazda".to_owned());
+    let v = trust.check(&make_request("100.98.93.11", 1, &[]), Some(&mut whois));
+    assert!(!v.trusted);
+    assert!(v.why.ends_with(" (tailscaled: brak gniazda)"), "{}", v.why);
+}

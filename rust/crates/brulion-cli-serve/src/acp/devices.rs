@@ -70,6 +70,8 @@ struct DeviceState {
 #[derive(Debug)]
 struct PendingRelay {
     device: String,
+    /// The paired device that asked: its requests end when it is unpaired.
+    asker: String,
     reply: Reply,
     deadline: u64,
 }
@@ -398,6 +400,7 @@ impl AcpDevices {
             request_id,
             PendingRelay {
                 device: id.to_owned(),
+                asker: asker.id.clone(),
                 reply,
                 deadline: now_mono.saturating_add(wait_ms),
             },
@@ -411,6 +414,8 @@ impl AcpDevices {
 
     /// Forgets every device not present in `paired`: answers its inbox poll with `401 unpaired`,
     /// flushes chat waiters, removes its saved file, and fails pending relays with `404 no_device`.
+    /// Requests an unpaired device asked for are taken out of their device's inbox and answered
+    /// `401 unpaired`.
     pub fn keep_devices(&mut self, paired: &[String]) {
         let to_remove: Vec<String> = self
             .devices
@@ -440,14 +445,31 @@ impl AcpDevices {
             }
         }
 
+        let is_paired = |id: &str| paired.iter().any(|p| p == id);
         let stale_pending: Vec<String> = self
             .pending
             .iter()
-            .filter(|(_, p)| !paired.iter().any(|id| id == &p.device))
+            .filter(|(_, p)| !is_paired(&p.device))
             .map(|(req, _)| req.clone())
             .collect();
         for req in stale_pending {
             self.finish(&req, api_error(404, "no_device", "The device was unpaired"));
+        }
+
+        // A request of a device unpaired while it waits must not reach the device it was sent to
+        // (which would run it for a device no longer trusted here).
+        let revoked_askers: Vec<String> = self
+            .pending
+            .iter()
+            .filter(|(_, p)| !is_paired(&p.asker))
+            .map(|(req, _)| req.clone())
+            .collect();
+        for req in revoked_askers {
+            self.forget_queued(&req);
+            self.finish(
+                &req,
+                api_error(401, "unpaired", "This device is not paired any more"),
+            );
         }
     }
 
