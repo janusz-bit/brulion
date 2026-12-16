@@ -47,6 +47,7 @@ jobs:
       - name: Test the workflow triggers and update-nix-npm-hash.sh (tests/scripts/tst_nix_lock_drift.py)
         run: |
           python3 -c 'import yaml' 2>/dev/null || {
+            sudo find /etc/apt/sources.list.d -maxdepth 1 -type f -exec grep -q 'packages\.microsoft\.com' {} \; -delete
             sudo apt-get update
             sudo apt-get install -y --no-install-recommends python3-yaml
           }

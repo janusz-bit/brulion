@@ -30,6 +30,7 @@
   librsvg,
   libsoup_3,
   openssl,
+  tzdata,
   webkitgtk_4_1,
   xdg-utils,
   npmDeps ? callPackage ./tauri-npm-deps.nix { },
@@ -160,9 +161,11 @@ rustPlatform.buildRustPackage (finalAttrs: {
   # Debug profile avoids linking every test binary with release LTO.
   checkType = "debug";
   cargoTestFlags = [ "--workspace" ];
-  # A writable home for the Rust tests (the sandbox's /homeless-shelter is not).
+  # A writable home and IANA time-zone database for the Rust tests (the sandbox's
+  # /homeless-shelter is not writable and /usr/share/zoneinfo is absent, which jiff needs on Linux).
   preCheck = ''
     export HOME=$(mktemp -d)
+    export TZDIR=${tzdata}/share/zoneinfo
   '';
 
   postInstall = ''

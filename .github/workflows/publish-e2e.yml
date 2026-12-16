@@ -83,7 +83,9 @@ jobs:
       # No cache of the browsers: a second key beside web-e2e.yml's Chromium one would only take
       # the repository's cache space; the download is quick.
       - name: Install Playwright Chromium, Firefox and system libraries
-        run: npx --prefix tests/web playwright install --with-deps chromium firefox
+        run: |
+          sudo find /etc/apt/sources.list.d -maxdepth 1 -type f -exec grep -q 'packages\.microsoft\.com' {} \; -delete
+          npx --prefix tests/web playwright install --with-deps chromium firefox
 
       - name: Run the published pages E2E tests
         run: scripts/web-test.sh --publish --cli rust/target/debug/brulion-cli-rs

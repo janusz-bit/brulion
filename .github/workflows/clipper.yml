@@ -174,7 +174,9 @@ jobs:
           key: playwright-chromium-${{ hashFiles('tests/web/package-lock.json') }}
 
       - name: Install Playwright Chromium and system libraries
-        run: npx --prefix tests/web playwright install --with-deps chromium
+        run: |
+          sudo find /etc/apt/sources.list.d -maxdepth 1 -type f -exec grep -q 'packages\.microsoft\.com' {} \; -delete
+          npx --prefix tests/web playwright install --with-deps chromium
 
       # The test gives the browser its language itself, so the machine's must not matter: once as
       # the runner is and once as an English one (docs/CLIPPER.md "Tests").
