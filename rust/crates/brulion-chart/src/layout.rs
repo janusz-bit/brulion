@@ -1,7 +1,9 @@
 //! A chart laid out as a `brulion_diagram::Scene` (C++ `layout.cpp`): bars, lines or a pie with
 //! axes, grid, labels and a legend. Every size is bounded: the width is clamped, labels are cut to
 //! the room they have (elided with "…"), labels that do not fit are thinned out, values are finite
-//! (`data` made the rest gaps). The arithmetic is the C++'s, operation for operation.
+//! and within `limits::MAX_MAGNITUDE` (`data` made the rest gaps; `drawn` makes them gaps for
+//! any other `Data` too). The arithmetic is the C++'s, operation for operation, but for the axis
+//! of values a few ULPs apart (see `nice_ticks`).
 
 use std::f64::consts::PI;
 
@@ -171,8 +173,17 @@ fn circle_path(c: PointF, r: f64) -> Vec<PathOp> {
     p
 }
 
+/// Whether `v` is drawn: a finite number within `limits::MAX_MAGNITUDE`, as `data` keeps them (the
+/// rest are gaps). Beyond it the axis' range overflowed (`f64::MAX`: "NaN" and "∞" ticks) and a
+/// pie's total did (slices of NaN).
+fn drawn(v: f64) -> bool {
+    v.is_finite() && v.abs() <= limits::MAX_MAGNITUDE
+}
+
 /// "Nice" axis ticks over the finite values of `data` (and zero when `from_zero`): steps of 1,
-/// 2 or 5 × 10^k, about five of them.
+/// 2 or 5 × 10^k, about five of them. A range under 10^-12 of its values' magnitude (values a few
+/// ULPs apart near ±1e15) is widened as a single value is: its step would be below the values'
+/// ULP, `lo` and `hi` would round to one number and every point would land at ±inf or NaN.
 struct Ticks {
     lo: f64,
     hi: f64,
@@ -187,7 +198,7 @@ fn nice_ticks(data: &Data, from_zero: bool) -> Ticks {
     };
     for s in &data.series {
         for &v in &s.values {
-            if v.is_finite() {
+            if drawn(v) {
                 // std::min / std::max: the first unless the second is smaller / larger.
                 if v < lo {
                     lo = v;
@@ -202,8 +213,12 @@ fn nice_ticks(data: &Data, from_zero: bool) -> Ticks {
         lo = 0.0;
         hi = 0.0;
     }
-    if !(hi > lo) {
-        let pad = if lo == 0.0 { 1.0 } else { lo.abs() * 0.1 };
+    if !(hi - lo > max(lo.abs(), hi.abs()) * 1e-12) {
+        let pad = if lo == 0.0 && hi == 0.0 {
+            1.0
+        } else {
+            max(lo.abs(), hi.abs()) * 0.1
+        };
         lo -= pad;
         hi += pad;
     }
@@ -367,7 +382,7 @@ fn layout_axes(
         let bar = group / series_count as f64;
         for (s, series) in data.series.iter().enumerate() {
             for (i, &v) in series.values.iter().enumerate().take(n) {
-                if !v.is_finite() {
+                if !drawn(v) {
                     continue;
                 }
                 let x = plot_left + slot * i as f64 + (slot - group) / 2.0 + bar * s as f64;
@@ -395,7 +410,7 @@ fn layout_axes(
         for (s, series) in data.series.iter().enumerate() {
             let values = &series.values;
             let finite =
-                |i: isize| i >= 0 && (i as usize) < values.len() && values[i as usize].is_finite();
+                |i: isize| i >= 0 && (i as usize) < values.len() && drawn(values[i as usize]);
             let mut path = Vec::new();
             let mut points = Vec::new();
             for (i, &v) in values.iter().enumerate().take(n) {
@@ -460,7 +475,7 @@ fn layout_pie(
     let mut shown = Vec::new();
     let mut total = 0.0;
     for (i, &v) in values.iter().enumerate().take(data.labels.len()) {
-        if v > 0.0 {
+        if v > 0.0 && drawn(v) {
             shown.push(i);
             total += v;
         }
