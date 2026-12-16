@@ -368,6 +368,68 @@ fn no_sync_collection() {
 }
 
 #[test]
+fn truncated_listing_is_not_complete() {
+    let loop_ = Loop::new();
+    let server = FakeCalDav::with_defaults(loop_.clone());
+    server.add_calendar("praca", FakeCalendar::named("Praca", "", &[]));
+    let url = Url::new(&server.calendar_url("praca"));
+    let home = server.home_path();
+    // The calendar's own href without its slash, then one member: the rest was cut off.
+    let body = format!(
+        "<?xml version=\"1.0\"?><d:multistatus xmlns:d=\"DAV:\">\
+         <d:response><d:href>{home}praca</d:href>\
+         <d:status>HTTP/1.1 507 Insufficient Storage</d:status></d:response>\
+         <d:response><d:href>{home}praca/zażółć.ics</d:href><d:propstat><d:prop>\
+         <d:getetag>\"1\"</d:getetag><d:resourcetype/></d:prop>\
+         <d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response></d:multistatus>"
+    );
+    server.set_hook(move |request: &TransportRequest, _| {
+        (request.method == "PROPFIND" && request.header("depth") == "1")
+            .then(|| TransportResponse::with_status(207, body.as_bytes()))
+    });
+    let transport: Rc<dyn HttpTransport> = server.clone();
+    let client = CalDavClient::new(transport, &url, "jan", &server.options().password);
+    let set = run_changes(&loop_, &client, &url, "");
+    assert!(!set.error.is_error(), "{}", set.error.message);
+    assert!(!set.complete);
+    assert!(set.removed.is_empty());
+    assert!(set.sync_token.is_empty()); // listed again next time
+    assert_eq!(names(&set.changed), vec!["zażółć.ics"]);
+}
+
+#[test]
+fn endless_sync_collection_fails() {
+    let loop_ = Loop::new();
+    let server = FakeCalDav::with_defaults(loop_.clone());
+    server.add_calendar("praca", FakeCalendar::named("Praca", "", &[]));
+    let url = Url::new(&server.calendar_url("praca"));
+    let calendar = format!("{}praca/", server.home_path());
+    let rounds = Rc::new(Cell::new(0));
+    let rounds2 = Rc::clone(&rounds);
+    server.set_hook(move |request: &TransportRequest, _| {
+        if request.method != "REPORT" {
+            return None;
+        }
+        rounds2.set(rounds2.get() + 1);
+        let body = format!(
+            "<?xml version=\"1.0\"?><d:multistatus xmlns:d=\"DAV:\">\
+             <d:response><d:href>{calendar}</d:href>\
+             <d:status>HTTP/1.1 507 Insufficient Storage</d:status></d:response>\
+             <d:sync-token>http://dav.example.pl/sync/r{}</d:sync-token></d:multistatus>",
+            rounds2.get()
+        );
+        Some(TransportResponse::with_status(207, body.as_bytes()))
+    });
+    let transport: Rc<dyn HttpTransport> = server.clone();
+    let client = CalDavClient::new(transport, &url, "jan", &server.options().password);
+    let set = run_changes(&loop_, &client, &url, "http://dav.example.pl/sync/0");
+    assert!(set.error.is_error());
+    assert!(set.sync_token.is_empty());
+    assert!(set.changed.is_empty() && set.removed.is_empty());
+    assert_eq!(rounds.get(), 50);
+}
+
+#[test]
 fn multiget_fallback() {
     let loop_ = Loop::new();
     let o = FakeOptions {
