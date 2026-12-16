@@ -632,6 +632,31 @@ fn is_altgr_printable_char(ch: char) -> bool {
         )
 }
 
+/// Translates terminal carriage returns (`\r`, emitted by `encode_key(Enter)` and `encode_paste`)
+/// into platform line endings for piped sessions that have no kernel PTY line discipline (`ICRNL`).
+fn normalize_pipe_input_newlines(bytes: Vec<u8>) -> Vec<u8> {
+    if !bytes.contains(&b'\r') {
+        return bytes;
+    }
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'\r' {
+            if bytes.get(i + 1) == Some(&b'\n') {
+                i += 1;
+            }
+            #[cfg(windows)]
+            out.extend_from_slice(b"\r\n");
+            #[cfg(not(windows))]
+            out.push(b'\n');
+        } else {
+            out.push(bytes[i]);
+        }
+        i += 1;
+    }
+    out
+}
+
 /// Encodes a DOM keyboard event (`key_name`, optional `data`, `modifiers`) into terminal bytes,
 /// preserving multi-byte UTF-8 characters (`chars().count() == 1`) and AltGr compositions.
 pub fn encode_dom_key_input(
@@ -884,6 +909,33 @@ impl PtyTerminalRuntime {
         title_override: Option<&str>,
         on_update: Option<Arc<dyn Fn(PtyScreenSnapshotDto) + Send + Sync>>,
     ) -> Result<PtySessionInfoDto, String> {
+        self.spawn_session_inner(
+            project_id,
+            cwd,
+            shell_override,
+            initial_command,
+            cols,
+            rows,
+            title_override,
+            on_update,
+            true,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn spawn_session_inner(
+        &self,
+        project_id: &str,
+        cwd: &PathBuf,
+        shell_override: Option<&str>,
+        initial_command: Option<&str>,
+        cols: Option<u16>,
+        rows: Option<u16>,
+        title_override: Option<&str>,
+        on_update: Option<Arc<dyn Fn(PtyScreenSnapshotDto) + Send + Sync>>,
+        allow_pty: bool,
+    ) -> Result<PtySessionInfoDto, String> {
+        let _ = allow_pty;
         {
             let mut guard = self.sessions.lock().unwrap_or_else(|e| e.into_inner());
             if guard.len() >= MAX_CONCURRENT_SESSIONS {
@@ -919,7 +971,7 @@ impl PtyTerminalRuntime {
 
         let (mut child, uses_pty) = {
             #[cfg(unix)]
-            if let Some(py) = Self::probe_python3() {
+            if allow_pty && let Some(py) = Self::probe_python3() {
                 let mut cmd = Command::new(py);
                 cmd.arg("-u")
                     .arg("-c")
@@ -1190,6 +1242,12 @@ impl PtyTerminalRuntime {
             }
         } else {
             Vec::new()
+        };
+
+        let bytes = if handle.uses_pty {
+            bytes
+        } else {
+            normalize_pipe_input_newlines(bytes)
         };
 
         handle.queue_input(bytes)
@@ -1776,6 +1834,75 @@ mod tests {
             closing.elapsed() < Duration::from_secs(2),
             "close waited {:?}",
             closing.elapsed()
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn pipe_fallback_delivers_enter_and_paste_newlines_with_polish_text() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let rt = PtyTerminalRuntime::new();
+        let info = rt
+            .spawn_session_inner(
+                "proj-pipe-enter",
+                &dir.path().to_path_buf(),
+                Some("/bin/sh"),
+                Some(
+                    "IFS= read -r l1; IFS= read -r l2; IFS= read -r l3; printf '%s|%s|%s' \"$l1\" \"$l2\" \"$l3\" > piped.txt; sleep 2",
+                ),
+                Some(80),
+                Some(24),
+                Some("Pipe Fallback Test"),
+                None,
+                false,
+            )
+            .expect("spawn pipe session");
+        assert!(!info.uses_pty, "test must exercise pipe-fallback mode");
+
+        let line1 = "git status -- Zażółć gęślą jaźń, 0-9!";
+        for ch in line1.chars() {
+            rt.send_input(&info.session_id, Some(&ch.to_string()), None, None, false)
+                .expect("send key");
+        }
+        rt.send_input(&info.session_id, None, Some("Enter"), None, false)
+            .expect("send Enter");
+        // Multi-line paste goes through brulion-term::encode_paste (which converts LF/CRLF to CR).
+        rt.send_input(
+            &info.session_id,
+            Some("Pierwsza łąka\r\nDruga żółć\n"),
+            None,
+            None,
+            true,
+        )
+        .expect("send multi-line paste");
+
+        let want = format!("{line1}|Pierwsza łąka|Druga żółć");
+        let got = wait_for_file(&dir.path().join("piped.txt"), &want);
+        assert_eq!(got, want);
+        assert!(rt.close_session(&info.session_id));
+    }
+
+    #[test]
+    fn normalize_pipe_input_newlines_translates_cr_and_crlf_without_doubling() {
+        #[cfg(windows)]
+        let nl: &[u8] = b"\r\n";
+        #[cfg(not(windows))]
+        let nl: &[u8] = b"\n";
+
+        assert_eq!(normalize_pipe_input_newlines(Vec::new()), Vec::<u8>::new());
+        assert_eq!(
+            normalize_pipe_input_newlines("zażółć".as_bytes().to_vec()),
+            "zażółć".as_bytes()
+        );
+        assert_eq!(normalize_pipe_input_newlines(b"\r".to_vec()), nl);
+        assert_eq!(normalize_pipe_input_newlines(b"\r\n".to_vec()), nl);
+        assert_eq!(
+            normalize_pipe_input_newlines(b"\x1b\r".to_vec()),
+            [b"\x1b".as_slice(), nl].concat()
+        );
+        assert_eq!(
+            normalize_pipe_input_newlines("ą\rć\r\nę\n".as_bytes().to_vec()),
+            ["ą".as_bytes(), nl, "ć".as_bytes(), nl, "ę\n".as_bytes(),].concat()
         );
     }
 }
