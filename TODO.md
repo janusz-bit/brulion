@@ -168,6 +168,45 @@ additional deep-dive audit waves whenever the backlog drains while quota remains
     - Assert that `ąćęłńóśźż` is still in the page.
     - Command: `(cd rust && cargo test -p brulion-app-shell --test encrypt_inline)`.
 
+- **[P2-BUG] Logging a gym set and checking tasks off in the Android widget rewrite a CRLF note as LF** *(audit W3-SHELL-EDITOR-ACP-TAURI, 2026-12-16)*
+  - **Scope:** `rust/crates/brulion-app-shell/src/gym.rs` (`log_gym_set`, `:174-220`), `rust/crates/brulion-app-shell/src/widgets_bridge.rs` (`apply_widget_inbox`, `:322-335`)
+  - **Problem:**
+    - `gym.rs:175` splits the whole daily note with `existing.lines()`, which strips `\r\n`. When the day already has a `#trening`/`#workout` block, `gym.rs:216` joins it back with `lines.join("\n")`, converting the whole CRLF journal (from Windows, Obsidian, or Syncthing) to LF.
+    - `widgets_bridge.rs:322-335` does the same for every `done_keys` entry from the Android widget (`text.lines()` then `lines.join("\n")`).
+    - This violates the `CLAUDE.md` invariant ("Content edits… preserving line endings and untouched bytes byte-for-byte") and causes full-file sync churn across devices.
+  - **Done when:** Both paths modify only the affected line or insert the new line using the note's own line ending (`detect_eol`, `split_lines` from `brulion-notebook`, as `append_block` does). Every untouched byte, including `\r\n` endings and trailing-newline presence, stays byte-identical.
+  - **Tests:**
+    - Failing regression tests first:
+      - In `gym.rs`: a journal `"- Trening #trening\r\n  - [ ] [[Przysiad]] 60 kg 5×5\r\n- Zażółć gęślą jaźń\r\n"`, then two `log_gym_set` calls for `Przysiad`. Assert every line ends in `\r\n` and `Zażółć gęślą jaźń` is byte-identical.
+      - In `widgets_bridge.rs`: a CRLF note with `- [ ] Kupić żółty ser` plus a done key `path:1`. Assert only that line changed and all line endings remain `\r\n`.
+    - Command: `(cd rust && cargo test -p brulion-app-shell gym widgets)`.
+
+- **[P2-BUG] Automation and Chat Hook output into the journal: a failed read wipes the note, the write is blind and mixes in LF** *(audit W3-SHELL-EDITOR-ACP-TAURI, 2026-12-16)*
+  - **Scope:** `src-tauri/src/automation.rs` (`write_automation_output_to_vault`, `:1343-1413`), callers in `automation.rs` and `src-tauri/src/services.rs:1501`
+  - **Problem:**
+    - `automation.rs:1394` uses `vault.read_text(&target_path).unwrap_or_default()`. If reading an existing note fails (I/O error, Windows lock, >1 GiB `MAX_READ_BYTES`), `existing` silently becomes `""` and `:1405` overwrites today's whole journal with only the new section (unlike `add_tag_to_note` at `:2821`).
+    - `:1405` is a blind `write_text` from a separate `Vault` instance with no compare-and-swap, losing concurrent user edits (`write_text_if_unchanged` is already used at `:2867`).
+    - `:1402` uses `format!("{}\n\n{section}\n", existing.trim_end())`, mixing LF into CRLF journals and stripping trailing whitespace.
+  - **Done when:** A failed read of an existing file returns `Err` and writes nothing; appending uses `brulion_notebook::append_block` (preserving EOL and BOM); writing uses `write_text_if_unchanged` and retries or returns `Err` on `Changed`; creating a new note works as before.
+  - **Tests:**
+    - Failing Rust tests first in `src-tauri/src/automation.rs`:
+      - CRLF journal `"- Zażółć gęślą jaźń\r\n"` + output produces only `\r\n` endings.
+      - Existing unreadable journal (Unix `chmod 000`) returns `Err` and leaves file bytes unchanged.
+      - Concurrent modification between read and write is not blindly overwritten.
+    - Command: `(cd src-tauri && cargo test --locked automation)`.
+
+- **[P2-BUG] Source mode autosave silently overwrites outside edits (sync, agent, hook) that arrive while typing** *(audit W3-SHELL-EDITOR-ACP-TAURI, 2026-12-16)*
+  - **Scope:** `web/src/views/PageView.tsx` (source-session effect `:876-910`, debounce `:912-933`, `persistSourceContent` `:620-664`), `web/src/store/appStore.ts` (`savePageContent`, `:4279-4292`)
+  - **Problem:**
+    - An outside change (Syncthing, AI agent, `page.append`, Chat Hook) causes `refreshCoreData` to replace `activePage`.
+    - While the Source draft is `dirty`, `PageView.tsx:893-899` sets `session.savedContent = nextContent` (forgetting the draft's base) and keeps the draft.
+    - After 450 ms, debounce calls `savePageContent(pageId, draft)`, which calls `page.write` without `baseContent` (`appStore.ts:4292`), bypassing the conflict check in `shell.rs:4831-4840`.
+    - Result: outside text disappears from disk with no conflict or toast.
+  - **Done when:** Source-mode saves pass `baseContent` (the content the draft is based on, prior to the outside change). On `page_conflict`, the outside edit is preserved via 3-way merge or a conflict notice/dialog showing both versions. Normal saves without outside edits work as before.
+  - **Tests:**
+    - Failing Vitest test first in `web/src/views/PageView.test.tsx`: type into Source draft (`Zażółć gęślą jaźń`), before debounce fires swap `activePage.content` to a version with `- Notatka z telefonu: żółw`, advance timers, assert `page.write` sends `baseContent` and the outside line is preserved (merged or surfaced as conflict).
+    - Command: `npm --prefix web run check`.
+
 - **[P2-BUG] CalDAV event alarms ring an hour early inside the autumn DST repeat hour** *(verified from PR #736, 2026-12-16)*
   - **Scope:** `rust/crates/brulion-caldav/src/eventalarms.rs` (`event_notifications`, `:177-193`), `src-tauri/src/integrations.rs` (`logic_tests::caldav_alarms_ring_at_the_right_instant_across_fall_back`, `:6243`)
   - **Problem:**
