@@ -20,6 +20,8 @@ fn kind_number(k: Kind) -> i32 {
         Kind::Pie => 2,
         Kind::Unsupported => 3,
         Kind::Unknown => 4,
+        // Only render_extended reports it; the C++ had no such kind.
+        Kind::Extended => 5,
     }
 }
 

@@ -5,6 +5,7 @@
 #![allow(clippy::type_complexity)]
 
 mod diagram;
+mod extended;
 mod layout;
 mod props;
 
