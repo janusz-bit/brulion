@@ -31,12 +31,6 @@ additional deep-dive audit waves whenever the backlog drains while quota remains
 
 ## Backlog
 
-- **[P1-BUG] Stop `formatGymExerciseLine` duplicating the old set spec when the exercise name contains ` — `, `(`, or `#`** *(harvested from merged PR #567, 2026-12-16)*
-  - **Scope:** `web/src/views/GymView.tsx` (`formatGymExerciseLine`, around lines `120-140`), `web/src/views/GymView.persist.test.tsx` (or new `web/src/views/GymView.format.test.tsx`)
-  - **Problem:** In `formatGymExerciseLine` (`web/src/views/GymView.tsx:135`), `trailingMetaMatch = /(\s+(?:✅|❌|📅|⏳|🛫|⏰|🔁|\/\/|—|\(|\^|#).*)$/.exec(afterCheckbox)` searches the entire `afterCheckbox` string including the exercise name (plain or `[[wiki]]`). When an exercise name contains ` — `, ` (`, ` #`, ` //`, or ` ^`, `trailingMeta` captures the remainder of the name plus the old set spec, so every edit appends the stale spec again (e.g. `- [ ] Wyciskanie sztangi — ławka 60 kg × 8` becomes `- [ ] Wyciskanie sztangi — ławka 62.5 kg × 8 — ławka 60 kg × 8`). Meanwhile, the Rust parser (`rust/crates/brulion-app-shell/src/gym.rs` `strip_exercise_trailing_meta`) strips trailing meta only after the exercise name, so such names legitimately reach `GymView`.
-  - **Done when:** Trailing metadata is searched only in the substring **after** the exercise name token (and its set spec), preserving real trailing metadata (`✅ 2026-12-15`, `— notatka`, `#tag`, `(RPE 8)`, `^block-id`) while never duplicating part of the exercise name or old set spec across repeated edits.
-  - **Tests:** Failing Vitest first for `formatGymExerciseLine` with exercise names containing ` — ` (`Wyciskanie sztangi — ławka`), parentheses (`[[Przysiad (bułgarski)]]`, `Wiosłowanie (hantel)`), `#` (`Seria #1 — żółw`), repeated edits verifying idempotence, and real trailing metadata (`✅ 2026-12-15`, `— notatka po ćwiczeniu`, `#siłownia`). Run `npm --prefix web run check`.
-
 - **[P1-BUG] Catch Nix package hash/lock drift before it lands on main** *(proposed by audit-8-e2e-clipper-scripts, 2026-12-16)*
   - **Scope:** `.github/workflows/nix-rust.yml` (or `web.yml`), `scripts/update-nix-npm-hash.sh`
   - **Problem:** `nix/packages/tauri-npm-deps.nix:25` pins a fixed-output hash of `web/package-lock.json`. `nix/packages/cli-rs.nix:40` and `tauri.nix:101` vendor `rust/Cargo.lock` and `src-tauri/Cargo.lock`.
