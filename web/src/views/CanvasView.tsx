@@ -620,7 +620,10 @@ export function CanvasView() {
         if (cancelled) return;
         setCanvasList(res.canvases);
         if (res.canvases.length === 0) return;
-        const current = useAppStore.getState().activeCanvas;
+        const { activeCanvas: current, canvasRequestedId } = useAppStore.getState();
+        // A board opened explicitly (link, switcher, tab, file tree) is still being read: its
+        // answer decides what is shown, never the first listed board.
+        if (canvasRequestedId) return;
         const matchesListed = Boolean(
           current &&
             res.canvases.some((c) => c.id === current.id || c.path === current.id),
