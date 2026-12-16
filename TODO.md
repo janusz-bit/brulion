@@ -232,17 +232,6 @@ Fastlane changelogs, then fast-forwarding `release` and pushing tag `v0.50.2`).
     - Failing regression test first in `rust/crates/brulion-caldav/tests/alarms.rs` with Polish summaries (`ąćęłńóśźż`) covering UTC `DTSTART:20261025T014500Z` (`-PT30M` -> `01:15Z`) and `DTSTART:20261025T004500Z` (`-PT30M` -> `00:15Z`).
     - Commands: `(cd rust && cargo test -p brulion-caldav -p brulion-app-calendars)` and `(cd src-tauri && cargo test --locked integrations)`.
 
-- **[P2-BUG] Uppercase `MAILTO:` prefix survives CalDAV email normalization in `src-tauri/src/paths.rs`** *(verified from PR #736, 2026-12-16)*
-  - **Scope:** `src-tauri/src/paths.rs` (`normalize_email_addresses`, `:450-463`)
-  - **Problem:**
-    - `src-tauri/src/paths.rs:453` runs `raw.trim().trim_start_matches("mailto:").trim()` **before** `trimmed.to_ascii_lowercase()` (`:457`).
-    - Because `trim_start_matches("mailto:")` is case-sensitive, `" MAILTO:Zofia@Example.org "` or `"Mailto:żółć@example.pl"` is stored as `"mailto:zofia@example.org"`, which then fails to match attendee email addresses and breaks `my_status` / `is_organizer` detection.
-  - **Done when:**
-    - Any ASCII case combination of the `mailto:` prefix (and surrounding whitespace) is stripped before deduplication and lowercasing, preserving Polish local parts/Unicode intact.
-  - **Tests:**
-    - Failing unit test first in `src-tauri/src/paths.rs` covering `MAILTO:`, `Mailto:`, `mailto:`, whitespace, deduplication across mixed-case `MAILTO:`/`mailto:`, and Polish characters `ąćęłńóśźż`.
-    - Command: `(cd src-tauri && cargo test --locked paths)`.
-
 - **[TEST] Add native unit tests for the `silownia` workout parser, weight and units** *(proposed by audit-4-rust-cli-acp-plugins, 2026-12-16)*
   - **Scope:** `plugins/silownia/` (tests only; same wasm/`SOURCE_SHA256` rule)
   - **Problem:** 6431 LOC. All 9 native tests are in `media.rs`. `parser.rs`, `workout.rs` (rest clamp `workout.rs:372`), `weight.rs`, `util.rs` (number formatting `util.rs:62`, month parse `util.rs:326` with an `unwrap_or(1)` fallback) and `commands.rs` (`clamp(1.0, 2000.0)` at line 384) have none.
