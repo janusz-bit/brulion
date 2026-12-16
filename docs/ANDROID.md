@@ -114,8 +114,36 @@ Brulion's private storage with a folder picked through Android's **Storage Acces
    settings.
 3. **Sync SAF folder now** (`saf_sync_folder`, `TreeFolder.syncFolder`) synchronizes files between
    the picked document tree and the local notebook directory (directions `both`, `pull`, or `push`),
-   copying newer files in either direction (2 s modification-time tolerance, 20 MiB per-file limit,
-   skipping `.git` and `.brulion-tmp-*`), writing local updates atomically via sibling temp files.
+   copying changed files in either direction (2 s modification-time tolerance, 20 MiB per-file
+   limit, skipping `.git` and `.brulion-tmp-*`), writing local updates atomically via sibling temp
+   files.
+
+How a run decides (`TreeFolderPaths.plan`, tested in `TreeFolderPlanTest`):
+
+* **It remembers the last run.** After each run Brulion saves which files both sides held, with
+  their modification times and sizes, in an app-private snapshot per picked folder and notebook
+  (`noBackupFilesDir/saf-sync/<sha-256 of folder URI + notebook path>.json`, written atomically
+  through a temp file, never in Android backups). A missing or unreadable snapshot counts as a
+  first run.
+* **Edits.** A file changed on one side since the last run is copied to the other; when both sides
+  changed it, the newer one wins. A file unchanged on both sides is left alone, so a pushed copy
+  does not bounce back.
+* **Deletions propagate.** A file synced last time that is now gone from one side and unchanged on
+  the other is deleted there too (counted in `deleted`). Deleting `Notatki/stara.md` in Brulion
+  deletes it in the picked folder, and the other way round.
+* **An edit beats a deletion.** If the surviving copy changed since the last run, it is copied back
+  instead of deleted.
+* **The first run deletes nothing**: it only merges both sides, then saves the snapshot.
+* **Directions.** `pull` never deletes in the picked folder (a file deleted locally is pulled back)
+  and `push` never deletes locally (a file deleted in the folder is pushed back); `both` deletes on
+  either side. An edit the direction cannot carry stays pending for a later run.
+* **Mass-deletion guard** (the same rule as `brulion-sync`'s): deletions are held — nothing is
+  deleted and nothing copied back — when a run would delete at least 10 files and more than a
+  quarter of a side's files, every file of a side (at least 2), when a side keeps none of the files
+  synced before (an emptied or unmounted folder, an emptied notebook), or when a folder could not
+  be listed. The run reports `deletions held: …` as its error, and the held files stay in the
+  snapshot, so the run decides the same way again until the files come back or are also deleted
+  on the other side.
 
 Limitations of Android's Storage Access Framework:
 
@@ -760,7 +788,7 @@ builds (`Binaries:`) are configured so F-Droid verifies and redistributes the re
 | `src-tauri/tauri.conf.json`, `src-tauri/tauri.android.conf.json` | Tauri v2 app identifier (`io.github.januszbit.brulion`), `minSdkVersion: 24`, Android resource overrides |
 | `src-tauri/src/` | Native Tauri v2 backend wrapping `brulion-app-shell` (`StdFs`, `legacy_qt.rs`, `reminders.rs`, `sync.rs`, `keychain.rs`, `platform_desktop.rs`) |
 | `src-tauri/plugins/brulion-android/src/` | Rust side of `brulion-android` plugin (`command_names.rs`, `commands.rs`, `mobile.rs`, `desktop.rs`, `models.rs`) |
-| `src-tauri/plugins/brulion-android/android/` | Kotlin plugin sources (`BrulionAndroidPlugin.kt`, `AlarmScheduler.kt`, `AlarmActivity.kt`, `ReminderNotifier.kt`, `ReminderSounds.kt`, `BackgroundCheck*.kt`, `ShareActivity.kt`, `Automation*.kt`, `Widgets.kt`, `QuickAdd*.kt`, `QuickTiles.kt`, `AppLock.kt`, `AgentService.kt`, `TreeFolder.kt`, `AndroidInsetsObserver.kt`, `AndroidBackHandler.kt`, `CameraPhotos.kt`, `AudioEncoder.kt`, `OpenWith.kt`, `PdfPrint.kt`, `SpellCheck.kt`), Android manifest, resources, and 10 JVM unit test suites |
+| `src-tauri/plugins/brulion-android/android/` | Kotlin plugin sources (`BrulionAndroidPlugin.kt`, `AlarmScheduler.kt`, `AlarmActivity.kt`, `ReminderNotifier.kt`, `ReminderSounds.kt`, `BackgroundCheck*.kt`, `ShareActivity.kt`, `Automation*.kt`, `Widgets.kt`, `QuickAdd*.kt`, `QuickTiles.kt`, `AppLock.kt`, `AgentService.kt`, `TreeFolder.kt`, `AndroidInsetsObserver.kt`, `AndroidBackHandler.kt`, `CameraPhotos.kt`, `AudioEncoder.kt`, `OpenWith.kt`, `PdfPrint.kt`, `SpellCheck.kt`), Android manifest, resources, and 12 JVM unit test suites |
 | `android/play/AndroidManifest.xml`, `android/beside/AndroidManifest.xml` | Manifest overlays merged by `scripts/tauri-android-build.sh` for Google Play (`BRULION_ANDROID_PLAY=1`) and side-by-side (`BRULION_ANDROID_ID_SUFFIX`) builds |
 | `web/src/shell/AndroidPlatformBridge.tsx`, `web/src/shell/AndroidShareSheet.tsx`, `web/src/rpc/nativeBridge.ts` | Frontend bridge for Android widgets, share intake, deep links, background checks, `FLAG_SECURE`, shortcuts, and `AgentService` |
 | `scripts/tauri-android-build.sh`, `scripts/tauri-android-helpers.py`, `scripts/tauri-android-signing.py` | Staged APK/AAB builder, per-ABI `versionCode` & verification helpers, Gradle release-signing patcher |
