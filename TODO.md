@@ -67,16 +67,6 @@ additional deep-dive audit waves whenever the backlog drains while quota remains
   - **Done when:** the set/rep/weight line formats (including the decimal comma `72,5 kg`), malformed lines, the unit and decimal formatting edges and the month/date parsing have direct tests.
   - **Tests:** `#[cfg(test)]` modules per file. Command: `(cd plugins && cargo test -p silownia)`.
 
-- **[TEST] Regression tests for store navigation history** *(proposed by audit-6-web-core-editor, 2026-12-16)*
-  - **Scope:** `web/src/store/appStore.ts` (new `store/appStoreNavigation.test.ts`; tests only)
-  - **Problem:** None of the existing tests exercises these 9k-LOC store paths:
-    - `goBack`/`goForward` skipping disabled-extension targets and capping at 20 entries (`appStore.ts:3602-3652`);
-    - `closeTab` landing on a disabled target (`:3674-3687`);
-    - `deletePage` pruning `historyBack`/`historyForward`, `stackedPages` and `splitPage`, then navigating to the new active tab (`:4171-4198`);
-    - `loadPageRichBlocks` ignoring a stale page (`:3925-3938`).
-  - **Done when:** Each path has assertions on the resulting `historyBack`, `historyForward`, `tabs`, `activePageId` and `activeDestination`, using the mock transport and a disabled extension fixture.
-  - **Tests:** `npm --prefix web run check`.
-
 - **[TEST] Add a direct behaviour suite for HabitsView** *(proposed by audit-7-web-views, 2026-12-16)*
   - **Scope:** new `web/src/views/HabitsView.test.tsx` only
   - **Problem:** `HabitsView.tsx` (1.2k LOC) is only touched incidentally by `ProductivitySuite.test.tsx` and `TruncationOverlapFixes.test.tsx`. Nothing directly covers:
