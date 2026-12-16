@@ -1588,6 +1588,8 @@ export function RemoteThreadCanvas({
             onChange={(e) => setDraft(e.target.value)}
             onPaste={handleComposerPaste}
             onKeyDown={(e) => {
+              // Enter that confirms an IME candidate is not a send.
+              if (e.nativeEvent.isComposing || e.keyCode === 229) return;
               if (e.key === 'Enter' && !e.shiftKey) {
                 e.preventDefault();
                 if (canSend) {
