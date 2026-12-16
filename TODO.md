@@ -48,12 +48,6 @@ additional deep-dive audit waves whenever the backlog drains while quota remains
     - Applying any `Edit` returned by `edit()` to a CRLF/CR/LF note preserves the note's line-ending convention across all `Action` variants (`Rewrite`, `Continue`, `Summarize`) and arbitrary byte offsets, including offsets inside multi-byte Polish characters (`ąćęłńóśźż`) and emojis (`🤖`) and directly between `\r` and `\n`.
   - **Tests:** Write deterministic failing regression tests FIRST in `rust/crates/brulion-writing/tests/writing.rs` using the exact CI minimal failing input (`Continue` with `to` between `\r` and `\n` on Polish+emoji CRLF text, plus `Rewrite` and `Summarize` at mid-CRLF `from`/`to` offsets) and strengthen `an_edit_keeps_the_notes_line_breaks` in `tests/proptests.rs`. Run `(cd rust && CARGO_BUILD_JOBS=2 cargo test -p brulion-writing)` and `cargo clippy -p brulion-writing --all-targets -- -D warnings`.
 
-- **[P2-BUG] Verify the range in `encryption.encryptInline` before replacing it** *(proposed by audit-3-rust-app-shell, 2026-12-16)*
-  - **Scope:** `rust/crates/brulion-app-shell/` — `shell.rs` `encryption_encrypt_inline` (no wire change).
-  - **Problem:** with `start`/`end` (`shell.rs:8439-8443`), the UTF-16 range of the on-disk content is replaced by the fragment of `params.text` without checking that `content[start..end] == params.text`. If the client's text is stale or the offsets are wrong (MCP/CLI callers; the web modal does not send a range today), unrelated text is destroyed while the plaintext the user meant to protect stays in the note. `start` without `end` (or `start > end`) falls back to appending at the end without a word.
-  - **Done when:** a mismatched range returns `page_conflict`/`invalid_params` and writes nothing. A half-given range is `invalid_params`.
-  - **Tests:** failing tests: content `"Łódź tajne hasło"`, range pointing at `"Łódź"` with text `"hasło"` → error, file unchanged; correct UTF-16 range over Polish text → only that span is replaced. `cargo test -p brulion-app-shell encrypt_inline`.
-
 - **[P2-BUG] Count strings ignore plurals ("5 konflikt", "1 results")** *(proposed by audit-6-web-core-editor, 2026-12-16)*
   - **Scope:** `web/src/i18n/{en,pl,de}.ts` (+ the 4 `syncConflict` call sites: `shell/StatusBar.tsx:342,467`, `shell/MobileChrome.tsx:336`, `shell/Rail.tsx:385`)
   - **Problem:**
