@@ -591,12 +591,57 @@ pub struct AutomationState {
     http_window: Window,
     rule_last_fire_ms: HashMap<String, i64>,
     last_schedule_check_at: String,
+    /// The automation keys of the key file, registered with `brulion_log::secrets()` so that no
+    /// log line or diagnostic export carries them (unregistered when replaced or dropped).
+    registered_key_secrets: Vec<String>,
 }
 
 impl Default for AutomationState {
     fn default() -> Self {
         Self::with_state_path(None)
     }
+}
+
+impl Drop for AutomationState {
+    fn drop(&mut self) {
+        let registry = brulion_log::secrets();
+        for key in self.registered_key_secrets.drain(..) {
+            registry.remove(&key);
+        }
+    }
+}
+
+/// The most of the automation key file read here (it is a few hundred bytes).
+const MAX_KEY_FILE_BYTES: u64 = 1024 * 1024;
+
+/// The valid keys of the automation key file `{"<notebook>": "<key>", …}`, sorted and without
+/// duplicates; none when it is missing or damaged. Each goes through [`KeyStore::key`], so only
+/// what the app would accept as a key counts.
+fn stored_automation_keys(ks_path: &std::path::Path) -> Vec<String> {
+    let Ok(file) = std::fs::File::open(ks_path) else {
+        return Vec::new();
+    };
+    let mut bytes = Vec::new();
+    if file
+        .take(MAX_KEY_FILE_BYTES)
+        .read_to_end(&mut bytes)
+        .is_err()
+    {
+        return Vec::new();
+    }
+    let Ok(serde_json::Value::Object(map)) = serde_json::from_slice::<serde_json::Value>(&bytes)
+    else {
+        return Vec::new();
+    };
+    let ks = KeyStore::new(ks_path.to_string_lossy().into_owned());
+    let mut keys: Vec<String> = map
+        .keys()
+        .map(|vault| ks.key(vault))
+        .filter(|key| !key.is_empty())
+        .collect();
+    keys.sort();
+    keys.dedup();
+    keys
 }
 
 impl AutomationState {
@@ -614,14 +659,65 @@ impl AutomationState {
         state_path: Option<PathBuf>,
         persisted: PersistedAutomationState,
     ) -> Self {
-        Self {
+        let mut state = Self {
             state_path,
             persisted,
             hook_rate_limits: HashMap::new(),
             http_window: Window::new(MAX_HTTP_REQUESTS_PER_WINDOW, HTTP_WINDOW_MS),
             rule_last_fire_ms: HashMap::new(),
             last_schedule_check_at: String::new(),
+            registered_key_secrets: Vec::new(),
+        };
+        state.sync_key_secrets();
+        state
+    }
+
+    /// Registers every key of the automation key file with `brulion_log::secrets()` and
+    /// unregisters the ones this state registered that are no longer there (renewed or
+    /// removed), so a key never reaches a log line or a diagnostic export, inside a `?key=`
+    /// query or not.
+    pub fn sync_key_secrets(&mut self) {
+        let current = stored_automation_keys(&self.keystore_file_path());
+        let registry = brulion_log::secrets();
+        for key in &current {
+            if !self.registered_key_secrets.contains(key) {
+                registry.add(key);
+            }
         }
+        for key in &self.registered_key_secrets {
+            if !current.contains(key) {
+                registry.remove(key);
+            }
+        }
+        self.registered_key_secrets = current;
+    }
+
+    /// Creates (`create`), renews (`renew`) or removes (`remove`) the notebook's automation
+    /// key; returns the key now stored ("" after `remove`).
+    pub fn apply_uri_key_action(
+        &mut self,
+        vault_path: &str,
+        action: &str,
+    ) -> Result<String, String> {
+        let ks_path = self.keystore_file_path();
+        if let Some(parent) = ks_path.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        let mut ks = KeyStore::new(ks_path.to_string_lossy().into_owned());
+        let key = match action.trim() {
+            "create" => ks.ensure_key(vault_path),
+            "renew" => ks.renew(vault_path),
+            "remove" => {
+                ks.remove(vault_path);
+                String::new()
+            }
+            other => return Err(format!("Unsupported automation key action: {other}")),
+        };
+        self.sync_key_secrets();
+        if !ks.error().is_empty() {
+            return Err(ks.error().to_owned());
+        }
+        Ok(key)
     }
 
     pub fn keystore_file_path(&self) -> PathBuf {
@@ -3313,25 +3409,9 @@ pub async fn automation_uri_key_action<R: Runtime>(
         return Err("Open a vault before managing its automation key".to_owned());
     }
     tauri::async_runtime::spawn_blocking(move || {
-        let guard = state_arc.lock().unwrap_or_else(|e| e.into_inner());
+        let mut guard = state_arc.lock().unwrap_or_else(|e| e.into_inner());
         let policy = policy_name(guard.uri_policy()).to_owned();
-        let ks_path = guard.keystore_file_path();
-        if let Some(parent) = ks_path.parent() {
-            let _ = std::fs::create_dir_all(parent);
-        }
-        let mut ks = KeyStore::new(ks_path.to_string_lossy().into_owned());
-        let key = match action.trim() {
-            "create" => ks.ensure_key(&vault_path),
-            "renew" => ks.renew(&vault_path),
-            "remove" => {
-                ks.remove(&vault_path);
-                String::new()
-            }
-            other => return Err(format!("Unsupported automation key action: {other}")),
-        };
-        if !ks.error().is_empty() {
-            return Err(ks.error().to_owned());
-        }
+        let key = guard.apply_uri_key_action(&vault_path, &action)?;
         Ok::<_, String>(AutomationUriStatusDto {
             policy,
             has_key: !key.is_empty(),
@@ -4104,6 +4184,58 @@ mod tests {
             .unwrap();
         assert!(!state.can_fire_vault_rule(&saved.id, 15, 15_000));
         assert!(state.can_fire_vault_rule(&saved.id, 15, 26_000));
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn automation_keys_are_registered_as_log_secrets() {
+        let dir = std::env::temp_dir().join(format!("brulion-uri-secret-{}", new_token()));
+        let _ = fs::create_dir_all(&dir);
+        let state_file = vault_state_path(&dir);
+        let is_masked = |key: &str| {
+            let line = format!("klucz {key} w notatce Zażółć gęślą jaźń");
+            let out = brulion_log::secrets().redact(&line);
+            !out.contains(key) && out == "klucz *** w notatce Zażółć gęślą jaźń"
+        };
+
+        // A key already on disk is registered when the state loads.
+        let ks_path =
+            AutomationState::with_state_path(Some(state_file.clone())).keystore_file_path();
+        let mut ks = KeyStore::new(ks_path.to_string_lossy().into_owned());
+        let stored = ks.ensure_key("/vault/żółw");
+        assert!(!stored.is_empty(), "{}", ks.error());
+        let mut state = AutomationState::with_state_path(Some(state_file.clone()));
+        assert!(is_masked(&stored), "a loaded key is masked outside ?key=");
+
+        // `create` keeps the stored key registered; another notebook's new key is registered.
+        assert_eq!(
+            state.apply_uri_key_action("/vault/żółw", "create").unwrap(),
+            stored
+        );
+        assert!(is_masked(&stored));
+        let other = state
+            .apply_uri_key_action("/vault/ąćęłńóśźż", "create")
+            .unwrap();
+        assert!(is_masked(&other), "a created key is masked");
+
+        // `renew` registers the new key and forgets the replaced one.
+        let renewed = state.apply_uri_key_action("/vault/żółw", "renew").unwrap();
+        assert_ne!(renewed, stored);
+        assert!(is_masked(&renewed), "a renewed key is masked");
+        assert!(!is_masked(&stored), "a replaced key is unregistered");
+
+        // `remove` forgets the removed key; the other notebook's stays.
+        assert_eq!(
+            state.apply_uri_key_action("/vault/żółw", "remove").unwrap(),
+            ""
+        );
+        assert!(!is_masked(&renewed), "a removed key is unregistered");
+        assert!(is_masked(&other));
+
+        // Dropping the state unregisters what it registered.
+        drop(state);
+        assert!(!is_masked(&other));
 
         let _ = fs::remove_dir_all(&dir);
     }

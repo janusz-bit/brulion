@@ -475,6 +475,15 @@ fn state_path_for<R: Runtime>(app: &AppHandle<R>) -> Option<PathBuf> {
         .map(|d| vault_state_path(&d))
 }
 
+/// The log line for an incoming deep link: its kind and the link's scheme, host and path only.
+/// The query and the fragment are cut off, since an automation link carries the notebook's
+/// `key` and captured note or task text there (`brulion-automation/src/uri.rs`), and the log
+/// ends up in `brulion.log` and diagnostic exports.
+fn format_deep_link_for_log(kind: &str, raw_url: &str) -> String {
+    let end = raw_url.find(['?', '#']).unwrap_or(raw_url.len());
+    format!("handling deep link: {kind} ({})", &raw_url[..end])
+}
+
 /// Processes incoming `brulion://` URLs from plugin callbacks, single-instance launches, or IPC.
 pub fn handle_incoming_urls<R: Runtime>(app: &AppHandle<R>, urls: &[String]) -> usize {
     let mut handled = 0;
@@ -483,7 +492,10 @@ pub fn handle_incoming_urls<R: Runtime>(app: &AppHandle<R>, urls: &[String]) -> 
             continue;
         };
         handled += 1;
-        log::info!("handling deep link: {} ({})", action.kind, action.raw_url);
+        log::info!(
+            "{}",
+            format_deep_link_for_log(&action.kind, &action.raw_url)
+        );
         if action.kind == "capture" {
             #[cfg(desktop)]
             {
@@ -1341,6 +1353,42 @@ pub fn setup<R: Runtime>(app: &AppHandle<R>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn deep_link_log_line_has_no_query_key_or_fragment() {
+        const KEY: &str = "abcdefghijklmnopqrstuvwxyz234567";
+        let task = format!("brulion://task?text=Zażółć%20gęślą%20jaźń&key={KEY}");
+        let action = parse_deep_link_url(&task).expect("a task link");
+        let line = format_deep_link_for_log(&action.kind, &action.raw_url);
+        assert_eq!(
+            line,
+            format!("handling deep link: {} (brulion://task)", action.kind)
+        );
+        for leaked in [KEY, "key=", "text=", "Za", "gęślą", "%20", "?"] {
+            assert!(!line.contains(leaked), "{leaked:?} in {line:?}");
+        }
+
+        let open = format!("brulion://open/Notatki/Żółw?key={KEY}#sekcja");
+        let action = parse_deep_link_url(&open).expect("an open link");
+        let line = format_deep_link_for_log(&action.kind, &action.raw_url);
+        assert_eq!(
+            line,
+            "handling deep link: open (brulion://open/Notatki/Żółw)"
+        );
+        for leaked in [KEY, "key=", "sekcja", "#", "?"] {
+            assert!(!line.contains(leaked), "{leaked:?} in {line:?}");
+        }
+
+        // A fragment alone, and a link with neither, keep their scheme, host and path.
+        assert_eq!(
+            format_deep_link_for_log("open", "brulion://open/Dziennik#ąćęłńóśźż"),
+            "handling deep link: open (brulion://open/Dziennik)"
+        );
+        assert_eq!(
+            format_deep_link_for_log("today", "brulion://today"),
+            "handling deep link: today (brulion://today)"
+        );
+    }
 
     #[test]
     fn parses_brulion_deep_links() {
