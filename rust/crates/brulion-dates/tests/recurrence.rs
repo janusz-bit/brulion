@@ -1178,3 +1178,150 @@ fn long_separator_runs() {
     );
     assert!(start.elapsed().as_secs() < 10, "{:?}", start.elapsed());
 }
+
+/// Iterates [`next_occurrence_in_series`] from `anchor` `steps` times.
+fn iterate_series(r: &RecurrenceRule, anchor: Date, steps: usize) -> Vec<Date> {
+    let mut out = vec![anchor];
+    let mut cur = DateSpec::day(anchor);
+    for _ in 0..steps {
+        let Some(n) = next_occurrence_in_series(r, anchor, &cur, None) else {
+            break;
+        };
+        out.push(n.date);
+        cur = n;
+    }
+    out
+}
+
+#[test]
+fn month_end_anchors_keep_their_day() {
+    // The calendar (occurrences_between) and completing the task agree once the series' anchor
+    // is known: Jan 31 monthly → Feb 28 → Mar 31, Feb 29 yearly → 2029-02-28 → … → 2032-02-29.
+    let monthly = rule("every month");
+    let jan31 = d("2027-01-31");
+    assert_eq!(
+        iterate_series(&monthly, jan31, 3),
+        [
+            d("2027-01-31"),
+            d("2027-02-28"),
+            d("2027-03-31"),
+            d("2027-04-30")
+        ]
+    );
+    let yearly = rule("every year");
+    let leap = d("2028-02-29");
+    assert_eq!(
+        iterate_series(&yearly, leap, 4),
+        [
+            d("2028-02-29"),
+            d("2029-02-28"),
+            d("2030-02-28"),
+            d("2031-02-28"),
+            d("2032-02-29")
+        ]
+    );
+    // The completion date still drives `when_done` rules, with the anchor's day.
+    let done = rule("every month when done");
+    assert_eq!(
+        next_occurrence_in_series(&done, jan31, &spec("2027-02-28"), Some(d("2027-03-05")))
+            .map(|s| s.date),
+        Some(d("2027-03-31"))
+    );
+    // The time of `from` is kept.
+    assert_eq!(
+        next_occurrence_in_series(&monthly, jan31, &spec("2027-02-28 09:30"), None)
+            .map(|s| s.to_string())
+            .as_deref(),
+        Some("2027-03-31 09:30")
+    );
+}
+
+#[test]
+fn next_occurrence_without_anchor_takes_the_day_of_from() {
+    // Pinned: without the series' anchor, `next_occurrence` can only aim for `from`'s own day, so
+    // a clamped date drifts (Feb 28 → Mar 28). Callers that know the anchor use
+    // `next_occurrence_in_series`.
+    assert_eq!(next("every month", "2027-02-28", None), "2027-03-28");
+    assert_eq!(next("every year", "2029-02-28", None), "2030-02-28");
+    assert_eq!(next("every month", "2027-01-31", None), "2027-02-28");
+    assert_eq!(next("every year", "2028-02-29", None), "2029-02-28");
+    // With `from` = the anchor the two agree.
+    for r in [
+        "every month",
+        "every 2 months",
+        "every year",
+        "every month on the 30th",
+    ] {
+        let a = d("2027-01-31");
+        assert_eq!(
+            next_occurrence(&rule(r), &DateSpec::day(a), None),
+            next_occurrence_in_series(&rule(r), a, &DateSpec::day(a), None),
+            "{r}"
+        );
+    }
+}
+
+#[test]
+fn series_iteration_matches_occurrences_between() {
+    let anchors = [
+        "2027-01-29",
+        "2027-01-30",
+        "2027-01-31",
+        "2027-03-31",
+        "2027-05-30",
+        "2027-08-31",
+        "2027-12-31",
+        "2028-02-29",
+        "2024-02-29",
+        "2028-01-29",
+    ];
+    let mut rules = Vec::new();
+    for interval in 1..=13 {
+        for freq in [Freq::Day, Freq::Week, Freq::Month, Freq::Year] {
+            rules.push(RecurrenceRule::new(freq, interval));
+        }
+        rules.push(RecurrenceRule {
+            last_day_of_month: true,
+            ..RecurrenceRule::new(Freq::Month, interval)
+        });
+        for day in [29, 30, 31] {
+            rules.push(RecurrenceRule {
+                month_day: Some(day),
+                ..RecurrenceRule::new(Freq::Month, interval)
+            });
+        }
+        rules.push(RecurrenceRule {
+            weekdays_only: true,
+            ..RecurrenceRule::new(Freq::Day, interval)
+        });
+        rules.push(RecurrenceRule {
+            weekdays: vec![1, 5],
+            ..RecurrenceRule::new(Freq::Week, interval)
+        });
+    }
+    for r in &rules {
+        for a in anchors {
+            let anchor = d(a);
+            let calendar: Vec<Date> =
+                occurrences_between(r, &DateSpec::day(anchor), anchor, d("9999-12-31"), 30)
+                    .iter()
+                    .map(|s| s.date)
+                    .collect();
+            assert_eq!(iterate_series(r, anchor, 29), calendar, "{r:?} from {a}");
+            // A window that starts later (fast-forwarded) shows the same dates.
+            let later = calendar[calendar.len() / 2];
+            let window: Vec<Date> =
+                occurrences_between(r, &DateSpec::day(anchor), later, d("9999-12-31"), 5)
+                    .iter()
+                    .map(|s| s.date)
+                    .collect();
+            let tail: Vec<Date> = calendar
+                .iter()
+                .copied()
+                .filter(|&x| x >= later)
+                .take(5)
+                .collect();
+            assert_eq!(window, tail, "{r:?} from {a}, window from {later}");
+        }
+    }
+}
