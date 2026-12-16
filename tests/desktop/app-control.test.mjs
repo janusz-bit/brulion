@@ -82,3 +82,50 @@ test('an instance comes up at a phone\'s size, is driven, pictured and removed',
   const status = run('status', '--name', name);
   assert.equal(status.status, 1, status.out);
 });
+
+// `up` waits for the app's window by reading `app state`. That answer can be far bigger than a
+// pipe's buffer (every element on screen): it must not be cut off and taken for a failure (under
+// `pipefail`, `… | grep -q` stopped reading at the first match, brulion-cli died of SIGPIPE and a
+// healthy instance was torn down as "did not come up"). Stand-ins for the app, brulion-cli, Xvfb
+// and dbus-run-session; Linux only (setsid).
+const stubSkip =
+  (process.platform !== 'linux' && 'the stand-ins need Linux (setsid, Xvfb\'s -displayfd)') ||
+  (spawnSync('sh', ['-c', 'command -v setsid'], { encoding: 'utf8' }).status !== 0 && 'no setsid');
+
+test('up takes a state far bigger than a pipe\'s buffer for a window that answers', { skip: stubSkip }, () => {
+  const folder = fs.mkdtempSync('/tmp/brl-ac-');
+  const stubName = `s${process.pid}`;
+  const bin = path.join(folder, 'bin');
+  fs.mkdirSync(bin);
+  const stub = (file, body) => fs.writeFileSync(path.join(bin, file), `#!/usr/bin/env bash\n${body}\n`, { mode: 0o755 });
+  stub('Xvfb', 'echo 97 >&3\nexec sleep 300');
+  stub('dbus-run-session', '[[ $1 == -- ]] && shift\nexec "$@"');
+  stub('brulion', 'exec sleep 300');
+  // 200 KiB of JSON printed as brulion-cli prints it (a line per value), "window" near its start.
+  stub(
+    'brulion-cli',
+    [
+      '[[ $1 == app && $2 == state ]] || exit 1',
+      'printf \'{\\n  "result": {\\n    "window": { "width": 412, "height": 915 },\\n    "language": "pl",\\n    "elements": [\\n\'',
+      'for i in $(seq 5000); do printf \'      "Zażółć gęślą jaźń — ąćęłńóśźż %d",\\n\' "$i"; done',
+      'printf \'      "koniec"\\n    ]\\n  }\\n}\\n\'',
+    ].join('\n'),
+  );
+  const env = { ...process.env, PATH: `${bin}:${process.env.PATH}`, XDG_RUNTIME_DIR: folder };
+  const go = (...args) => {
+    const done = spawnSync('bash', [script, ...args, '--name', stubName], { encoding: 'utf8', env, timeout: 120_000 });
+    return { status: done.status, out: `${done.stdout}${done.stderr}` };
+  };
+  try {
+    const big = spawnSync(path.join(bin, 'brulion-cli'), ['app', 'state'], { encoding: 'utf8', maxBuffer: 1 << 24 });
+    assert.ok(Buffer.byteLength(big.stdout) >= 200 * 1024, `${Buffer.byteLength(big.stdout)} bytes`);
+    assert.ok(big.stdout.indexOf('"window"') < 64);
+    const up = go('up', '--size', '412x915', '--no-setup', '--app', path.join(bin, 'brulion'), '--cli', path.join(bin, 'brulion-cli'));
+    assert.equal(up.status, 0, up.out);
+    assert.match(up.out, /Brulion runs \(instance s\d+, window 412x915\)/);
+    assert.equal(go('status').status, 0);
+  } finally {
+    go('down');
+    fs.rmSync(folder, { recursive: true, force: true });
+  }
+});
