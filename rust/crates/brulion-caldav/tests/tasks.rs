@@ -731,6 +731,124 @@ fn mass_deletion_waits_for_confirmation() {
     assert_eq!(dev2.page(), before);
 }
 
+/// A `Depth: 1` listing whose own entry says `507 Insufficient Storage` (the server cut it short):
+/// the members it left out are not gone — no resource is dropped, no task line removed.
+#[test]
+fn truncated_listing_removes_nothing() {
+    let loop_ = Loop::new();
+    let server = FakeCalDav::with_defaults(loop_.clone());
+    server.set_options(|o| o.sync_collection = false); // a listing every time
+    server.add_calendar("praca", praca());
+    let names = [
+        "a.ics",
+        "b.ics",
+        "c.ics",
+        "d.ics",
+        "e.ics",
+        "f.ics",
+        "g.ics",
+        "Spotkanie z Łucją ąćęłńóśźż.ics",
+    ];
+    for (i, n) in names.iter().enumerate() {
+        server.put_member(
+            "praca",
+            n,
+            &vtodo(&format!("t{i}"), &format!("SUMMARY:Zadanie {i} żółć\r\n")),
+        );
+    }
+    let dev = Device::new(loop_, &server, None, ConflictPolicy::Newer);
+    let first = dev.run(false);
+    assert!(!first.error.is_error(), "{}", first.error.message);
+    assert_eq!(dev.state().resources.len(), 8);
+    assert_eq!(dev.state().tasks.len(), 8);
+    let before = dev.page();
+    assert!(before.contains("Zadanie 7 żółć"));
+
+    // The calendar's own href without its slash: compared with one all the same.
+    let home = server.home_path();
+    let calendar = format!("{home}praca/");
+    let own = format!("{home}praca");
+    let listed: Vec<(String, String)> = names[..3]
+        .iter()
+        .map(|n| {
+            let etag = server.member("praca", n).expect("member").etag;
+            (format!("{calendar}{n}"), etag)
+        })
+        .collect();
+    server.set_hook(move |request: &TransportRequest, path: &str| {
+        if request.method != "PROPFIND" || path != calendar || request.header("depth") != "1" {
+            return None;
+        }
+        let mut body = format!(
+            "<?xml version=\"1.0\"?><d:multistatus xmlns:d=\"DAV:\">\
+             <d:response><d:href>{own}</d:href>\
+             <d:status>HTTP/1.1 507 Insufficient Storage</d:status></d:response>"
+        );
+        for (href, etag) in &listed {
+            body.push_str(&format!(
+                "<d:response><d:href>{href}</d:href><d:propstat><d:prop>\
+                 <d:getetag>\"{etag}\"</d:getetag><d:resourcetype/></d:prop>\
+                 <d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response>"
+            ));
+        }
+        body.push_str("</d:multistatus>");
+        Some(TransportResponse::with_status(207, body.as_bytes()))
+    });
+    let report = dev.run(false);
+    assert_eq!(report.deleted_local, 0);
+    assert_eq!(report.deleted_remote, 0);
+    assert_eq!(dev.state().resources.len(), 8);
+    assert_eq!(dev.state().tasks.len(), 8);
+    assert_eq!(dev.page(), before);
+    assert_eq!(server.member_names("praca").len(), 8);
+}
+
+/// A sync-collection that says "more" (507 on the calendar) on every one of its 50 rounds: the
+/// run fails and the token is not saved, so the rest is asked for again next time.
+#[test]
+fn endless_sync_collection_keeps_the_token() {
+    let loop_ = Loop::new();
+    let server = FakeCalDav::with_defaults(loop_.clone());
+    server.add_calendar("praca", praca());
+    server.put_member(
+        "praca",
+        "lucja.ics",
+        &vtodo("lucja", "SUMMARY:Spotkanie z Łucją ąćęłńóśźż\r\n"),
+    );
+    let dev = Device::new(loop_, &server, None, ConflictPolicy::Newer);
+    let first = dev.run(false);
+    assert!(!first.error.is_error(), "{}", first.error.message);
+    let token = dev.state().sync_token;
+    assert!(!token.is_empty());
+
+    let home = server.home_path();
+    let calendar = format!("{home}praca/");
+    let rounds = Rc::new(Cell::new(0));
+    let rounds2 = Rc::clone(&rounds);
+    server.set_hook(move |request: &TransportRequest, path: &str| {
+        if request.method != "REPORT"
+            || path != calendar
+            || !String::from_utf8_lossy(&request.body).contains("sync-collection")
+        {
+            return None;
+        }
+        rounds2.set(rounds2.get() + 1);
+        let n = rounds2.get();
+        let body = format!(
+            "<?xml version=\"1.0\"?><d:multistatus xmlns:d=\"DAV:\">\
+             <d:response><d:href>{calendar}</d:href>\
+             <d:status>HTTP/1.1 507 Insufficient Storage</d:status></d:response>\
+             <d:sync-token>http://dav.example.pl/sync/more-{n}</d:sync-token></d:multistatus>"
+        );
+        Some(TransportResponse::with_status(207, body.as_bytes()))
+    });
+    let report = dev.run(false);
+    assert!(report.error.is_error());
+    assert_eq!(rounds.get(), 50);
+    assert_eq!(dev.state().sync_token, token);
+    assert!(dev.page().contains("Spotkanie z Łucją ąćęłńóśźż"));
+}
+
 #[test]
 fn recurring_task_completed_here() {
     let loop_ = Loop::new();

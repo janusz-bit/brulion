@@ -105,6 +105,8 @@ pub struct ChangeSet {
     pub sync_token: String,
     /// The server listed every member (no token, a refused one, no sync-collection): `changed`
     /// holds all of them and `removed` is empty — whatever the caller knew and is not listed is gone.
+    /// Not set for a listing the server cut short (507 on the calendar itself): then only what is
+    /// listed is compared, nothing is taken as gone, and `sync_token` is empty.
     pub complete: bool,
     pub error: WebDavError,
 }
@@ -1047,9 +1049,13 @@ fn list_all(me: &Rc<Private>, calendar: Url, own: String, done: Done<ChangeSet>)
                 done.call(set);
                 return;
             }
+            // 507 on the calendar itself: the server cut the listing short (RFC 4918 §11.5;
+            // RFC 6578 §3.6), so what it left out is not gone.
+            let mut truncated = false;
             for resp in &ms.responses {
                 let path = CalDavClient::path_of(&calendar, &resp.href);
                 if with_slash(&path) == own {
+                    truncated = truncated || resp.status == 507;
                     continue;
                 }
                 if resp
@@ -1063,6 +1069,13 @@ fn list_all(me: &Rc<Private>, calendar: Url, own: String, done: Done<ChangeSet>)
                     etag: normalize_etag(&resp.text(NS_DAV, "getetag")),
                     data: Vec::new(),
                 });
+            }
+            if truncated {
+                // Only what was listed is compared; nothing is taken as removed, and no token is
+                // kept, so the next run lists everything again.
+                set.complete = false;
+                done.call(set);
+                return;
             }
             // The token for the next run (none: the ETags are compared again).
             Private::propfind(
@@ -1082,6 +1095,9 @@ fn list_all(me: &Rc<Private>, calendar: Url, own: String, done: Done<ChangeSet>)
         }),
     );
 }
+
+/// How many sync-collection rounds one run asks for before it gives up.
+const MAX_SYNC_ROUNDS: u32 = 50;
 
 #[derive(Default)]
 struct SyncLoop {
@@ -1156,9 +1172,27 @@ fn ask_changes(
             }
             s.set.sync_token.clone_from(&ms.sync_token);
             s.rounds += 1;
-            if more && !ms.sync_token.is_empty() && s.rounds < 50 {
+            if more && !ms.sync_token.is_empty() {
+                if s.rounds < MAX_SYNC_ROUNDS {
+                    drop(s);
+                    ask_changes(me2, calendar, own, ms.sync_token, state, done);
+                    return;
+                }
+                // Still more after the last round: a token saved now would skip the rest for good.
+                let set = ChangeSet {
+                    error: WebDavError::make(
+                        WebDavErrorCode::Http,
+                        format!(
+                            "REPORT sync-collection: the server still had more changes after \
+                             {MAX_SYNC_ROUNDS} rounds"
+                        ),
+                        shown(&calendar),
+                    ),
+                    ..ChangeSet::default()
+                };
+                s.set = ChangeSet::default();
                 drop(s);
-                ask_changes(me2, calendar, own, ms.sync_token, state, done);
+                done.call(set);
                 return;
             }
             let set = std::mem::take(&mut s.set);
