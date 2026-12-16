@@ -77,18 +77,6 @@ additional deep-dive audit waves whenever the backlog drains while quota remains
   - **Done when:** These tests cover create-from-prefix in pl, en and de, keyboard wrap, Enter on an empty list doing nothing, a rejected action producing a danger toast, and the palette closing before lifecycle actions run.
   - **Tests:** `npm --prefix web run check`.
 
-- **[TEST] Behavioural tests for the remote-control text-field helpers** *(proposed by audit-6-web-core-editor, 2026-12-16)*
-  - **Scope:** `web/src/shell/ipcDomInput.ts` (new `shell/ipcDomInput.test.ts`)
-  - **Problem:** `ipcDomBridge.test.tsx` has 41 cases, but none covers:
-    - `deleteInField` with Ctrl+Backspace/Delete word deletion (`:426-470`);
-    - surrogate-pair stepping (`:402-420`);
-    - `moveCaret` with Shift selection (`:473+`);
-    - `strokesForText` capitals with Shift (`:227-244`, `isUpperCaseLetter` on `Ą`/`Ż`).
-
-    `isWordChar` (`:422-424`) treats a decomposed combining ogonek (U+0328) as a non-word character, so Ctrl+Backspace on NFD `zażółć` stops in the middle of the word. A test should pin down the intended behaviour.
-  - **Done when:** These tests cover NFC and NFD Polish words, emoji ZWJ sequences, CRLF in `strokesForText`, `"Ctrl+,"`/`"Ctrl++"`/`"BackTab"` parsing, and the errors for unknown modifiers.
-  - **Tests:** `npm --prefix web run check`.
-
 - **[TEST] Regression tests for store navigation history** *(proposed by audit-6-web-core-editor, 2026-12-16)*
   - **Scope:** `web/src/store/appStore.ts` (new `store/appStoreNavigation.test.ts`; tests only)
   - **Problem:** None of the existing tests exercises these 9k-LOC store paths:
