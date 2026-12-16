@@ -140,7 +140,19 @@ internal object TreeFolder {
       null
     }
 
-  fun write(context: Context, uriString: String, path: String, data: ByteArray): String =
+  /**
+   * Writes [data] to the file [path] in the picked folder. With [recheck] (the sync), the folder's
+   * copy must still be as [planned] listed it (null: no file there), else nothing is written and
+   * the answer is the error `changed`.
+   */
+  fun write(
+    context: Context,
+    uriString: String,
+    path: String,
+    data: ByteArray,
+    planned: TreeFolderPaths.FileState? = null,
+    recheck: Boolean = false
+  ): String =
     answer {
       val tree = Uri.parse(uriString)
       val (parentPath, name) = TreeFolderPaths.split(path)
@@ -149,6 +161,9 @@ internal object TreeFolder {
       if (parent == null || !parent.dir) throw FolderException("not-found", "no folder for $path")
       val existing = statEntry(context, tree, path)
       if (existing != null && existing.dir) throw FolderException("failed", "$path is a folder")
+      if (recheck && !TreeFolderPaths.remoteMatchesPlanned(existing?.let { TreeFolderPaths.FileState(it.mtime, it.size) }, planned)) {
+        throw FolderException("changed", "$path changed in the picked folder since the sync started; left as it is")
+      }
       val uri =
         if (existing != null) {
           DocumentsContract.buildDocumentUriUsingTree(tree, existing.id)
@@ -230,19 +245,24 @@ internal object TreeFolder {
         read(context, treeUri, rel, MAX_SYNC_FILE_BYTES).also {
           if (it == null) fail(TreeFolderPaths.parseError(lastErrorText.get()) ?: "cannot read $rel", rel)
         }
+      fun changedLocally(rel: String) = "$rel changed in the notebook since the sync started; left as it is"
+      /** Copies the folder's [rel] over the notebook's unless it changed since the listing. */
       fun pullBytes(rel: String, target: File, bytes: ByteArray) {
         val entry = remoteFiles.getValue(rel)
-        target.parentFile?.mkdirs()
-        TreeFolderPaths.writeAtomic(target, bytes)
+        if (TreeFolderPaths.applyLocalPull(target, localStates[rel], bytes) != TreeFolderPaths.Applied.DONE) {
+          fail(changedLocally(rel), rel)
+          return
+        }
         if (entry.mtime > 0L) target.setLastModified(entry.mtime)
         next[rel] = TreeFolderPaths.SyncedFile(target.lastModified(), target.length(), entry.mtime, entry.size)
         toLocal++
       }
       fun pushFile(rel: String) {
         val file = localFiles.getValue(rel)
-        val local = localStates.getValue(rel)
+        // As the bytes about to be sent are: a later edit is pushed, and seen as one, next time.
+        val local = TreeFolderPaths.FileState(file.lastModified(), file.length())
         ensureTreeDirs(context, treeUri, rel)
-        val resultJson = write(context, treeUri, rel, file.readBytes())
+        val resultJson = write(context, treeUri, rel, file.readBytes(), remoteStates[rel], recheck = true)
         val pushError = TreeFolderPaths.parseError(resultJson)
         if (pushError != null) {
           fail("$rel: $pushError", rel)
@@ -286,6 +306,10 @@ internal object TreeFolder {
             fail("cannot keep the notebook's copy of $rel", rel)
             continue
           }
+          if (!TreeFolderPaths.fileMatchesPlanned(localFile, localStates[rel])) {
+            fail(changedLocally(rel), rel)
+            continue
+          }
           TreeFolderPaths.writeAtomic(copyTarget, localFile.readBytes())
           toLocal++
           pullBytes(rel, target, bytes)
@@ -297,7 +321,7 @@ internal object TreeFolder {
           val bytes = readRemote(rel) ?: continue
           if (direction == "push") {
             // Only the folder is written: the folder's copy stays there under the new name.
-            val copyError = TreeFolderPaths.parseError(write(context, treeUri, copy, bytes))
+            val copyError = TreeFolderPaths.parseError(write(context, treeUri, copy, bytes, null, recheck = true))
             if (copyError != null) {
               fail("$copy: $copyError", rel)
               continue
@@ -318,15 +342,14 @@ internal object TreeFolder {
       }
       for (rel in plan.deleteLocal) {
         val target = JournalAppend.resolveInside(localRoot, rel)
-        if (target != null && (target.delete() || !target.exists())) {
-          deleted++
-        } else {
-          if (firstError == null) firstError = "cannot delete $rel"
-          keepPrevious(rel)
+        when (if (target == null) TreeFolderPaths.Applied.FAILED else TreeFolderPaths.applyLocalDelete(target, localStates[rel])) {
+          TreeFolderPaths.Applied.DONE -> deleted++
+          TreeFolderPaths.Applied.CHANGED -> fail(changedLocally(rel), rel)
+          TreeFolderPaths.Applied.FAILED -> fail("cannot delete $rel", rel)
         }
       }
       for (rel in plan.deleteRemote) {
-        val deleteError = deleteInTree(context, tree, rel)
+        val deleteError = deleteInTree(context, tree, rel, remoteStates[rel])
         if (deleteError == null) {
           deleted++
         } else {
@@ -357,13 +380,18 @@ internal object TreeFolder {
     return File(context.noBackupFilesDir, "saf-sync/${TreeFolderPaths.snapshotKey(treeUri, local)}.json")
   }
 
-  /** Deletes the file [path] in the picked folder; null when it is gone, else the error. */
-  private fun deleteInTree(context: Context, tree: Uri, path: String): String? =
+  /**
+   * Deletes the file [path] in the picked folder unless it changed since [planned] listed it; null
+   * when it is gone, else the error.
+   */
+  private fun deleteInTree(context: Context, tree: Uri, path: String, planned: TreeFolderPaths.FileState?): String? =
     try {
       val entry = statEntry(context, tree, path)
       when {
         entry == null -> null
         entry.dir -> "is a folder"
+        !TreeFolderPaths.remoteMatchesPlanned(TreeFolderPaths.FileState(entry.mtime, entry.size), planned) ->
+          "changed in the picked folder since the sync started; left as it is"
         DocumentsContract.deleteDocument(context.contentResolver, DocumentsContract.buildDocumentUriUsingTree(tree, entry.id)) -> {
           forget(tree.toString(), path)
           null
@@ -634,9 +662,11 @@ internal object TreeFolderPaths {
 
   /**
    * Atomically writes [bytes] to [target] via a sibling `.brulion-tmp-*.tmp` file in the same
-   * directory, falling back to direct write if the filesystem rejects overwrite renames.
+   * directory, falling back to direct write if the filesystem rejects overwrite renames. [stillOk]
+   * is asked once the bytes are on disk, just before [target] is replaced: false leaves [target]
+   * untouched and returns false.
    */
-  fun writeAtomic(target: File, bytes: ByteArray) {
+  fun writeAtomic(target: File, bytes: ByteArray, stillOk: () -> Boolean = { true }): Boolean {
     val parent = target.parentFile ?: target.absoluteFile.parentFile
     if (parent != null && !parent.exists()) parent.mkdirs()
     val temp = File(parent, ".brulion-tmp-${java.util.UUID.randomUUID()}.tmp")
@@ -649,9 +679,11 @@ internal object TreeFolderPaths {
           // Some FUSE/virtual filesystems do not support fsync.
         }
       }
+      if (!stillOk()) return false
       if (!temp.renameTo(target)) {
         target.writeBytes(bytes)
       }
+      return true
     } finally {
       if (temp.exists()) temp.delete()
     }
@@ -720,6 +752,50 @@ internal object TreeFolderPaths {
 
   private fun changed(now: FileState, mtime: Long, size: Long): Boolean =
     now.size != size || kotlin.math.abs(now.mtime - mtime) > MTIME_TOLERANCE_MS
+
+  /** What a recheck-and-apply step did. */
+  enum class Applied { DONE, CHANGED, FAILED }
+
+  /**
+   * Whether the notebook's [file] is still as the sync's listing saw it ([planned]; null: no file
+   * there). The app keeps autosaving while a sync runs, so this is asked right before the sync
+   * deletes or replaces a file it judged unchanged.
+   */
+  fun fileMatchesPlanned(file: File, planned: FileState?): Boolean {
+    if (planned == null) return !file.exists()
+    return file.isFile && !changed(FileState(file.lastModified(), file.length()), planned.mtime, planned.size)
+  }
+
+  /**
+   * Whether the picked folder's copy ([now], null: none) is still as the listing saw it
+   * ([planned]). A provider that reports no modification time (0) is judged by size alone.
+   */
+  fun remoteMatchesPlanned(now: FileState?, planned: FileState?): Boolean {
+    if (now == null || planned == null) return now == planned
+    if (now.size != planned.size) return false
+    if (now.mtime == 0L || planned.mtime == 0L) return true
+    return kotlin.math.abs(now.mtime - planned.mtime) <= MTIME_TOLERANCE_MS
+  }
+
+  /**
+   * Deletes the notebook's [target] only while it is still as listed ([planned]): an edit saved
+   * since then is kept ([Applied.CHANGED]). A file already gone counts as deleted.
+   */
+  fun applyLocalDelete(target: File, planned: FileState?): Applied {
+    if (!target.exists()) return Applied.DONE
+    if (!fileMatchesPlanned(target, planned)) return Applied.CHANGED
+    return if (target.delete() || !target.exists()) Applied.DONE else Applied.FAILED
+  }
+
+  /**
+   * Replaces the notebook's [target] with the folder's [bytes] (atomically) only while it is still
+   * as listed ([planned]; null: it must still not exist), checked before and again just before the
+   * rename: an edit saved since the listing is kept ([Applied.CHANGED]).
+   */
+  fun applyLocalPull(target: File, planned: FileState?, bytes: ByteArray): Applied {
+    if (!fileMatchesPlanned(target, planned)) return Applied.CHANGED
+    return if (writeAtomic(target, bytes) { fileMatchesPlanned(target, planned) }) Applied.DONE else Applied.CHANGED
+  }
 
   fun tripsMassDeletionGuard(deletions: Int, files: Int): Boolean {
     if (deletions <= 0) return false
