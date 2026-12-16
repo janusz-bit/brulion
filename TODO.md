@@ -43,19 +43,6 @@ additional deep-dive audit waves whenever the backlog drains while quota remains
   - **Done when:** `LuauState` carries quoted-string continuation across line breaks (LF, CRLF, CR), the pinned `quoted_string_ends_with_its_line_even_after_a_backslash` test in `brulion-syntax` is updated to assert continuation (including Polish characters `ąćęłńóśźż`), and row 3529 of `brulion-codefiles/tests/qt_oracle.txt` is updated and documented as a deliberate improvement over the legacy C++ highlighter.
   - **Tests:** Failing test first for single- and double-quoted `\` and `\z` multiline continuations, then `CARGO_BUILD_JOBS=1 cargo test -p brulion-syntax -p brulion-codefiles`, `cargo clippy -p brulion-syntax -p brulion-codefiles --all-targets -- -D warnings`, and `cargo fmt --all --check`.
 
-- **[TEST] Chart numeric robustness and hostile-label escaping** *(proposed by audit-1-rust-core, 2026-12-16)*
-  - **Scope:** `rust/crates/brulion-chart/`
-  - **Problem:**
-    - No confirmed bug.
-    - Only 20 tests cover 1.7k lines.
-    - Possible edge case (unconfirmed): near ±1e15, `hi = lo + step` (`src/layout.rs:228`) may leave `lo == hi`, so `y_of` divides by zero and the plot is distorted silently.
-    - Escaping of titles and table cells is not tested.
-  - **Done when:** A property suite pins finite geometry and escaping for every chart kind.
-  - **Tests:**
-    - Data cases: all-NaN, a single value, all-equal values, ±1e15 and 1e15−0.125, subnormals, a single-slice pie, 64 or more slices. Assert every coordinate is finite and inside the scene.
-    - Hostile titles and headers (`<>&"'`, `</text><script>`, `ąćęłńóśźż`, emoji): assert well-formed SVG with no `<script`, `on…=` or `href`.
-    - `cargo test -p brulion-chart`
-
 - **[TEST] Cover brulion-qxml's writer escaping and the reader's hostile-input limits** *(proposed by audit-2-rust-storage-sync, 2026-12-16)*
   - **Scope:** `rust/crates/brulion-qxml/`
   - **Problem:** 4.7k LOC have 17 unit tests and no `tests/` folder. The untested paths are the ones `brulion-drawing::dark_svg` uses to rewrite untrusted SVG:
