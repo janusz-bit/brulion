@@ -447,16 +447,19 @@ impl fmt::Debug for PersistedCalDavAccount {
     }
 }
 
+/// The account's own addresses as brulion-caldav compares event participants: trimmed, a
+/// `mailto:` prefix in any case dropped and lower-cased in full (not only ASCII), so `my_status`
+/// and `is_organizer` match `MAILTO:Żółć@Example.PL`; blanks dropped, each address kept once in
+/// first-seen order.
 fn normalize_email_addresses(list: &mut Vec<String>) {
     let mut deduped: Vec<String> = Vec::with_capacity(list.len());
     for raw in list.drain(..) {
-        let trimmed = raw.trim().trim_start_matches("mailto:").trim();
-        if trimmed.is_empty() {
+        let address = brulion_caldav::events::typed_address(&raw);
+        if address.is_empty() {
             continue;
         }
-        let lowered = trimmed.to_ascii_lowercase();
-        if !deduped.iter().any(|existing| existing == &lowered) {
-            deduped.push(lowered);
+        if !deduped.contains(&address) {
+            deduped.push(address);
         }
     }
     *list = deduped;
@@ -3935,5 +3938,90 @@ mod tests {
         assert_eq!(reloaded.mcp_server.password, "hasło-mcp-ąćę-sekret");
         assert!(reloaded.hook_server.enabled, "{:?}", reloaded.hook_server);
         assert_eq!(reloaded.hook_server.token, "hook-token-zażółć-sekret");
+    }
+
+    fn normalized(input: &[&str]) -> Vec<String> {
+        let mut list: Vec<String> = input.iter().map(|s| (*s).to_owned()).collect();
+        normalize_email_addresses(&mut list);
+        list
+    }
+
+    #[test]
+    fn email_normalization_drops_mailto_in_any_case() {
+        assert_eq!(
+            normalized(&[" MAILTO:Zofia@Example.org "]),
+            vec!["zofia@example.org"]
+        );
+        assert_eq!(
+            normalized(&["Mailto:zofia@example.org"]),
+            vec!["zofia@example.org"]
+        );
+        assert_eq!(
+            normalized(&[" MAILTO: Zofia@Example.org "]),
+            vec!["zofia@example.org"]
+        );
+        assert_eq!(
+            normalized(&["mAiLtO:\tZofia@Example.org"]),
+            vec!["zofia@example.org"]
+        );
+    }
+
+    #[test]
+    fn email_normalization_lowercases_like_caldav_participants() {
+        // Attendee addresses read from events are lowercased in full (brulion-caldav's
+        // `participant_address`), so the account's own address must be lowercased the same way
+        // or `my_status` / `is_organizer` never match a Polish local part.
+        let got = normalized(&["Mailto:Żółć@Example.PL", "ŻÓŁĆ@example.pl"]);
+        assert_eq!(got, vec!["żółć@example.pl"]);
+        assert_eq!(
+            got[0],
+            brulion_caldav::events::participant_address("MAILTO:ŻÓŁĆ@EXAMPLE.PL")
+        );
+    }
+
+    #[test]
+    fn email_normalization_dedupes_across_prefix_case_and_keeps_order() {
+        let got = normalized(&[
+            "mailto:ala@example.pl",
+            "Zażółć@Gęślą.pl",
+            "MAILTO:ALA@EXAMPLE.PL",
+            "  MailTo: ala@Example.pl  ",
+            "mailto:zażółć@gęślą.pl",
+            "Ola@example.pl",
+        ]);
+        assert_eq!(
+            got,
+            vec!["ala@example.pl", "zażółć@gęślą.pl", "ola@example.pl"]
+        );
+    }
+
+    #[test]
+    fn email_normalization_drops_bare_prefixes_and_blanks() {
+        assert!(normalized(&["MAILTO:", "mailto:   ", "", "   ", " Mailto: "]).is_empty());
+        assert_eq!(
+            normalized(&["MAILTO:", "jan@example.org", "mailto:   "]),
+            vec!["jan@example.org"]
+        );
+    }
+
+    #[test]
+    fn caldav_account_normalize_cleans_mailto_case() {
+        let mut account = PersistedCalDavAccount {
+            email_addresses: vec![
+                " MAILTO:Zofia@Example.org ".into(),
+                "Mailto:Żółć@Example.PL".into(),
+                "zofia@example.org".into(),
+                "MAILTO:".into(),
+            ],
+            ..PersistedCalDavAccount::default()
+        };
+        account.normalize();
+        assert_eq!(
+            account.email_addresses,
+            vec!["zofia@example.org", "żółć@example.pl"]
+        );
+        let once = account.email_addresses.clone();
+        account.normalize();
+        assert_eq!(account.email_addresses, once, "normalize is idempotent");
     }
 }
