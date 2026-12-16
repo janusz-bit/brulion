@@ -7,6 +7,17 @@ brulion: document
 
 Tu znajdziesz zmiany w każdej wersji Brulionu, od najnowszej. Pełne opisy wydań z plikami do pobrania są na GitHubie: https://github.com/janusz-bit/brulion/releases
 
+## 0.50.1 — 16 grudnia 2026
+
+**Wydajność zimnego startu na Androidzie**
+- **Szybsza ścieżka startowa backendu (`brulion-app-shell`)** — wyeliminowano synchroniczną kompilację czterech wbudowanych wtyczek WASM podczas `extensions.list`, ograniczono liczbę czytanych plików dziennika w `journal.list` do zadanego limitu zamiast całej historii oraz dodano pamięć podręczną skanowania rozszerzeń w `app.bootstrap`.
+- **Natywny start Androida i Tauri (`src-tauri`)** — przeniesiono wywołania Binder z `BrulionAndroidPlugin.load` (`ReminderNotifier.ensureChannels`, domyślne skróty launchera oraz usuwanie klikniętych powiadomień) na wątek roboczy przez `OffMainThread`, przeniesiono rejestrację zakresów zasobów notatnika i zdjęć Siłowni przed otwarcie bramki startowej oraz otwarto `StartupGate` w `finish_setup` od razu przed usługami w tle (webhooki, autostart MCP/Chat Hooks, publikator urządzeń).
+- **Dwufazowy bootstrap frontendu i leniwe widoki (`web`)** — rozdzielono `useAppStore.bootstrap()` na 7 krytycznych RPC fazy 1 (`app.bootstrap`, `tree.list`, `journal.list`, `tabs.state`, `settings.get`, `lock.status`, `layout.get`) i asynchroniczną hydrację fazy 2 z ochroną przed przestarzałymi odpowiedziami przy przełączaniu notatnika i równoległych ładowaniach; wydzielono `TasksView`, `SearchView`, `AllPagesView`, `TagsView`, `CommandPalette` i `ChatSidePane` przez `lazyWithPreload` (główny pakiet JS zmalał z 1 284 kB do 1 145 kB); rozłożono w czasie preload chunków w spoczynku i opóźniono synchronizację skrótów/widżetu Androida za pierwsze malowanie ekranu.
+
+**Poprawki mobilnego Dziennika i przeglądarki zdjęć**
+- **Pełnoekranowe przybliżanie, przesuwanie i pinch-to-zoom zdjęć** — przebudowano `ImageLightbox` z ograniczonym `translate3d + scale`, dzięki czemu powiększone zdjęcia nie ucinają się u góry ani z lewej i nie zasłaniają paska narzędzi; dodano gest uszczypnięcia (pinch-to-zoom), zoom kółkiem myszy w punkcie kursora, dwukrotne stuknięcie/kliknięcie, przesuwanie przeciąganiem, reset po kliknięciu procentu oraz skróty `+`/`-`/`0`; Dziennik i Załączniki otwierają teraz wspólną przeglądarkę pełnoekranową.
+- **Brak poziomego przewijania w mobilnym Dzienniku** — ograniczono kontenery `.ofm-embed`, obrazy z jawną szerokością (np. `![[zdjecie.png|800]]`), mobilne uchwyty zmiany rozmiaru oraz długie adresy URL i kod śródliniowy (`overflow-wrap: anywhere`) wewnątrz `.note-canvas--mobile` i arkusza przewijania, dzięki czemu nagłówki dni i linie podziału nie przesuwają się poza ekran.
+
 ## 0.50.0 — 15 grudnia 2026
 
 **Agenci między urządzeniami i tryb Kod**
