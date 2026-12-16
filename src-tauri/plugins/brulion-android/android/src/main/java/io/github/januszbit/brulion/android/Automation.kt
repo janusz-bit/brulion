@@ -65,16 +65,54 @@ internal object Automation {
     return t.startsWith("brulion:") || t.startsWith("web+brulion:")
   }
 
+  /**
+   * What [requestUri] reads from an intent's extras, each read lazily and only when needed (a
+   * malformed extra must not spoil the others). [Bundle]-backed for intents, a map in tests.
+   */
+  interface RequestExtras {
+    /** The extras' names, or null when they cannot be read. */
+    fun keys(): Set<String>?
+
+    /** The extra [key] when it is a string (`Bundle.getString`). */
+    fun string(key: String): String?
+
+    /** The extra [key] as a parameter value: a string, a char sequence, a boolean or a number. */
+    fun parameter(key: String): String?
+
+    /** `Intent.EXTRA_TEXT` as text (a share's text). */
+    fun sharedText(): String?
+  }
+
+  private class BundleExtras(private val extras: Bundle) : RequestExtras {
+    override fun keys(): Set<String>? = safely { extras.keySet() }
+
+    override fun string(key: String): String? = safely { extras.getString(key) }
+
+    override fun parameter(key: String): String? = extraString(extras, key)
+
+    override fun sharedText(): String? = safely { extras.getCharSequence(Intent.EXTRA_TEXT)?.toString() }
+  }
+
   fun requestUri(intent: Intent?): String? {
     if (intent == null) return null
     val extras = safely { intent.extras }
-    val data = safely { intent.dataString }
-    val base = when {
-      isBrulionUri(data) -> data!!.trim()
-      isBrulionUri(extras?.let { safely { it.getString(EXTRA_URI) } }) -> extras!!.getString(EXTRA_URI)!!.trim()
-      else -> {
-        val action = (extras?.let { safely { it.getString(EXTRA_ACTION) } }
-          ?: extras?.let { safely { it.getString("command") } })?.trim()
+    return requestUri(safely { intent.dataString }, extras?.let { BundleExtras(it) })
+  }
+
+  /**
+   * The `brulion://` address an automation intent asks for: its data, else its `uri` extra, else
+   * `brulion://<action>` from its `action` (or `command`) extra; known parameters among the
+   * extras replace those of the address. Null when nothing usable was given or it is too long.
+   */
+  fun requestUri(data: String?, extras: RequestExtras?): String? {
+    val base = if (isBrulionUri(data)) {
+      data!!.trim()
+    } else {
+      val uriExtra = extras?.string(EXTRA_URI)
+      if (isBrulionUri(uriExtra)) {
+        uriExtra!!.trim()
+      } else {
+        val action = (extras?.string(EXTRA_ACTION) ?: extras?.string("command"))?.trim()
         if (action.isNullOrEmpty() || !action.all { it.isLetter() || it == '-' }) return null
         "brulion://$action"
       }
@@ -82,14 +120,14 @@ internal object Automation {
     if (base.length > MAX_URI_CHARS) return null
     val given = LinkedHashMap<String, String>()
     if (extras != null) {
-      for (key in safely { extras.keySet() } ?: emptySet()) {
+      for (key in extras.keys() ?: emptySet()) {
         val name = key.lowercase(Locale.ROOT)
         if (name !in PARAMETERS) continue
-        val value = extraString(extras, key) ?: continue
+        val value = extras.parameter(key) ?: continue
         given[name] = value
       }
       if ("text" !in given && "content" !in given) {
-        safely { extras.getCharSequence(Intent.EXTRA_TEXT)?.toString() }?.let { given["text"] = it }
+        extras.sharedText()?.let { given["text"] = it }
       }
     }
     return withParams(base, given)?.takeIf { it.length <= MAX_URI_CHARS }

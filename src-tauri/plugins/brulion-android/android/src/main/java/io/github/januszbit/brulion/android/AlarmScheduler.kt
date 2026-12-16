@@ -11,6 +11,29 @@ import android.os.Build
 import android.util.Log
 import java.util.TimeZone
 
+/** The pure set arithmetic of [AlarmScheduler.replaceAll], kept apart so it is testable on the JVM. */
+internal object AlarmSetPlan {
+  /**
+   * The reminders to keep armed after the frontend sent [incoming], given the stored [previous]
+   * set: the last entry of a duplicated id wins (as a plain reminder, not a snooze), reminders
+   * due at or before [now] are dropped, native snoozes of [previous] still pending are kept
+   * unless [incoming] has the same id still to come; sorted by time, then id, at most
+   * [AlarmScheduler.MAX_ALARMS].
+   */
+  fun merge(previous: List<Reminder>, incoming: List<Reminder>, now: Long): List<Reminder> {
+    val latest = LinkedHashMap<Int, Reminder>()
+    for (reminder in incoming) {
+      latest[reminder.id] = reminder.copy(snoozed = false)
+    }
+    val fresh = latest.values.filter { it.at > now }
+    val freshIds = fresh.mapTo(HashSet()) { it.id }
+    val keptSnoozes = previous.filter { it.snoozed && it.at > now && it.id !in freshIds }
+    return (fresh + keptSnoozes)
+      .sortedWith(compareBy<Reminder> { it.at }.thenBy { it.id })
+      .take(AlarmScheduler.MAX_ALARMS)
+  }
+}
+
 /**
  * Arms reminders with AlarmManager.
  *
@@ -52,16 +75,7 @@ internal object AlarmScheduler {
     synchronized(lock) {
       val store = ReminderStore(context)
       val previous = store.load()
-
-      val latest = LinkedHashMap<Int, Reminder>()
-      for (reminder in incoming) {
-        latest[reminder.id] = reminder.copy(snoozed = false)
-      }
-      val fresh = latest.values.filter { it.at > now }
-      val freshIds = fresh.mapTo(HashSet()) { it.id }
-      val keptSnoozes = previous.filter { it.snoozed && it.at > now && it.id !in freshIds }
-      val next =
-        (fresh + keptSnoozes).sortedWith(compareBy<Reminder> { it.at }.thenBy { it.id }).take(MAX_ALARMS)
+      val next = AlarmSetPlan.merge(previous, incoming, now)
 
       val nextIds = next.mapTo(HashSet()) { it.id }
       for (reminder in previous) {
