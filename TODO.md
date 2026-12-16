@@ -31,6 +31,19 @@ additional deep-dive audit waves whenever the backlog drains while quota remains
 
 ## Backlog
 
+- **[P1-BUG] `brulion-cli acp serve --nextcloud` never syncs (`NoopSyncRunner`)** *(verified from PR #755, 2026-12-16)*
+  - **Scope:** `rust/crates/brulion-cli/src/commands/serve.rs` (`NoopSyncRunner` `:964-970`, `:1322`), `rust/crates/brulion-cli-serve/src/hostsync.rs`, `nix/tests/acp-vm.nix`
+  - **Problem:**
+    - `serve.rs:1322` starts `HostSync` with `NoopSyncRunner` (`serve.rs:964-970`, where `start_sync` and `cancel` do nothing), so no WebDAV request ever reaches Nextcloud, the first run stays `running` forever, yet the server logs `"synced with Nextcloud"` and `services.brulion-acp.nextcloud` is documented as keeping the notebook in sync.
+    - Verified in `acp-vm`: with a fake Nextcloud (nginx logging `$http_authorization`) on `127.0.0.1:8081`, zero requests arrived in 60 s.
+  - **Done when:**
+    - `brulion-cli acp serve --nextcloud …` runs `brulion-sync`'s real WebDAV sync engine against the configured Nextcloud folder on startup, every `--sync-interval`, and around turns.
+    - `info.sync` reports real `last`/`ok`/`error` status, and sync failures are logged with their error code.
+  - **Tests:**
+    - Failing integration test first in `brulion-cli` / `brulion-cli-serve` against an in-process HTTP/WebDAV fake verifying upload of a new Polish note (`Zażółć gęślą jaźń.md`) and download of a remote note, plus error reporting on HTTP failure.
+    - Extend `nix/tests/acp-vm.nix` with the fake Nextcloud server asserting `Basic base64(jan:<password>)` on `/remote.php/dav/files/jan/<folder>` and actual upload of the note.
+    - Commands: `(cd rust && cargo test -p brulion-cli -p brulion-cli-serve)` and `nix build -L .#checks.x86_64-linux.acp-vm`.
+
 - **[P1-BUG] Quick "publish to folder" never removes files from the previous publish, so plaintext stays beside a password-protected site** *(audit W3-CRYPTO-SYNC-PUBLISH, 2026-12-16)*
   - **Scope:** `src-tauri/src/io_publish.rs` (`publish_to_folder_blocking`, `:1573-1716`)
   - **Problem:**
@@ -249,16 +262,6 @@ additional deep-dive audit waves whenever the backlog drains while quota remains
     - Inline encryption and permanent decryption round-trip.
     - Search never returns the locked text.
   - **Tests:** `scripts/web-test.sh -- --grep encrypted` (Desktop + Mobile projects); `scripts/desktop-test.sh -- --test-name-pattern encrypted`. Check that the test fails when `encryption.lockNote` is stubbed to a no-op.
-
-- **[TEST] Run the NixOS VM test in CI and cover services.brulion-acp in a VM** *(proposed by audit-8-e2e-clipper-scripts, 2026-12-16)*
-  - **Scope:** `.github/workflows/nix-rust.yml`, `nix/tests/` (new `acp-vm.nix`), `nix/modules/default.nix`
-  - **Problem:**
-    - `checks.x86_64-linux.web-vm` (`nix/modules/default.nix:150`, covering nginx, the hardened `brulion-mcp` and the sign-in flow) is defined but never built by CI. `nix-rust.yml:75` builds only `nixos-module`, and `nix flake check --no-build` skips it.
-    - `services.brulion-acp` (`nix/modules/impl/acp.nix`: hardening, `KillMode`, `RuntimeDirectory`, `LoadCredential`, the `brulion-acp` wrapper with `runuser`/PATH, tailnet-only firewall `:243-247`) has no runtime test at all.
-  - **Done when:**
-    - A KVM-enabled job (ubuntu-24.04 runners expose `/dev/kvm`) builds `.#checks.x86_64-linux.web-vm` on `nix/**` changes and nightly.
-    - A new `acp-vm` check starts `brulion-acp` with the scripted agent `scripts/ux-bench/fake-agent.mjs`, asserts `systemctl show` hardening, a `brulion-acp pair` and a revoke, and that the Nextcloud credential is read from `%d`.
-  - **Tests:** `nix build -L .#checks.x86_64-linux.web-vm`; `nix build -L .#checks.x86_64-linux.acp-vm`. Remove `NoNewPrivileges` locally and the assertion must fail.
 
 - **[TEST] Mobile overflow sweep for every view, the missing destinations, and no fixed sleeps before measuring layout** *(proposed by audit-8-e2e-clipper-scripts, 2026-12-16)*
   - **Scope:** `tests/web/wasm-app.e2e.mjs`
