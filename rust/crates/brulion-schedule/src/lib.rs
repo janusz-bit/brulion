@@ -37,15 +37,16 @@ use std::sync::OnceLock;
 
 use fancy_regex::Regex;
 
-use jiff::civil::{Date, Time};
+use jiff::civil::{Date, DateTime, Time};
 use jiff::tz::TimeZone;
+use jiff::{SignedDuration, Timestamp};
 use serde_json::{Map, Value, json};
 
 use brulion_dates::{
-    DateSpec, Freq, NaturalDate, Now, RecurrenceRule, UiLocale, Weekday, compare_date_specs,
-    day_of_week, end_of_month, format_human, format_recurrence, make_time, next_occurrence,
-    normalize_rule, parse_clock_time, parse_date_spec, parse_natural_date, parse_recurrence,
-    parse_weekday_list, polish_plural,
+    DateSpec, Freq, NaturalDate, Now, RecurrenceRule, UiLocale, Weekday, add_days,
+    compare_date_specs, day_of_week, format_human, format_recurrence, make_time, normalize_rule,
+    parse_clock_time, parse_date_spec, parse_natural_date, parse_recurrence, parse_weekday_list,
+    polish_plural,
 };
 use brulion_text::{fold_key, unicode_regex};
 
@@ -255,19 +256,163 @@ fn anchored(mut r: RecurrenceRule, today: Date) -> RecurrenceRule {
     normalize_rule(&r)
 }
 
-/// The rule's series has a run on `day` (its interval counted from its first run).
-fn matches(r: &RecurrenceRule, day: Date) -> bool {
-    let workday = day_of_week(day) <= 5;
-    match r.freq {
-        Freq::Day => !r.weekdays_only || workday,
-        Freq::Week if !r.weekdays.is_empty() => r.weekdays.contains(&i64::from(day_of_week(day))),
-        Freq::Week => !r.weekdays_only || workday,
-        Freq::Month if r.last_day_of_month => day == end_of_month(day),
-        Freq::Month => r
-            .month_day
-            .is_none_or(|md| i64::from(day.day()) == md.min(i64::from(day.days_in_month()))),
-        Freq::Year => true,
+/// A Monday: the epoch of the workday count.
+const MONDAY: Date = Date::constant(2001, 1, 1);
+
+/// Workdays (Monday–Friday) from MONDAY up to `day` (not counting it); negative before it.
+fn workdays_before(day: Date) -> i64 {
+    let days = brulion_dates::days_to(MONDAY, day);
+    days.div_euclid(7) * 5 + days.rem_euclid(7).min(5)
+}
+
+/// The first workday on or after `day`.
+fn workday_from(day: Date) -> Option<Date> {
+    match day_of_week(day) {
+        6 => add_days(day, 2),
+        7 => add_days(day, 1),
+        _ => Some(day),
     }
+}
+
+/// `count` workdays after the workday `day`.
+fn add_workdays(day: Date, count: i64) -> Option<Date> {
+    let mut d = add_days(day, count / 5 * 7)?;
+    for _ in 0..count % 5 {
+        d = workday_from(add_days(d, 1)?)?;
+    }
+    Some(d)
+}
+
+/// Months from year 0 (a month's place, to count months between two days).
+fn month_index(day: Date) -> i64 {
+    i64::from(day.year()) * 12 + i64::from(day.month()) - 1
+}
+
+/// The day of a month (`index` as [`month_index`]): `month_day` clamped to its length, None for
+/// the last day; None outside the supported years.
+fn day_of_month(index: i64, month_day: Option<i64>) -> Option<Date> {
+    let year = i16::try_from(index.div_euclid(12)).ok()?;
+    let month = i8::try_from(index.rem_euclid(12) + 1).ok()?;
+    let first = Date::new(year, month, 1).ok()?;
+    let length = i64::from(first.days_in_month());
+    let day = month_day.map_or(length, |d| d.clamp(1, length));
+    let out = Date::new(year, month, i8::try_from(day).ok()?).ok()?;
+    brulion_dates::is_supported_date(out).then_some(out)
+}
+
+/// The first day on or after `from` on which the rule's series has a run. The series counts its
+/// interval from `anchor`, the day the schedule was set up (or its rule last changed), and a rule
+/// that names no day keeps the anchor's: weekly on its weekday, yearly on its day of the year,
+/// monthly on its day of the month. So a run on another day (a late one, a catch-up) never moves
+/// the series.
+fn first_run_day(rule: &RecurrenceRule, anchor: Date, from: Date) -> Option<Date> {
+    let r = normalize_rule(rule);
+    let n = r.interval.max(1);
+    match r.freq {
+        Freq::Day if r.weekdays_only => {
+            let day = workday_from(from)?;
+            let start = workday_from(anchor)?;
+            let k = (workdays_before(day) - workdays_before(start)).rem_euclid(n);
+            add_workdays(day, (n - k) % n)
+        }
+        Freq::Day => {
+            let k = brulion_dates::days_to(anchor, from).rem_euclid(n);
+            add_days(from, (n - k) % n)
+        }
+        Freq::Week => {
+            let days: Vec<i64> = if !r.weekdays.is_empty() {
+                r.weekdays.clone()
+            } else if r.weekdays_only {
+                vec![1, 2, 3, 4, 5]
+            } else {
+                vec![i64::from(day_of_week(anchor))]
+            };
+            let monday = |d: Date| add_days(d, 1 - i64::from(day_of_week(d)));
+            let anchor_week = monday(anchor)?;
+            let mut week = monday(from)?;
+            let k = (brulion_dates::days_to(anchor_week, week) / 7).rem_euclid(n);
+            if k != 0 {
+                week = add_days(week, 7 * (n - k))?;
+            }
+            // In this (active) week, a day not before `from`; else the first of the next one.
+            let earliest = brulion_dates::days_to(week, from).max(0) + 1;
+            match days.iter().find(|&&d| d >= earliest) {
+                Some(&d) => add_days(week, d - 1),
+                None => add_days(week, 7 * n + days[0] - 1),
+            }
+            .filter(|&d| brulion_dates::is_supported_date(d))
+        }
+        Freq::Month => {
+            let month_day = if r.last_day_of_month {
+                None
+            } else {
+                Some(r.month_day.unwrap_or(i64::from(anchor.day())))
+            };
+            let mut index = month_index(from);
+            let k = (index - month_index(anchor)).rem_euclid(n);
+            if k != 0 {
+                index += n - k;
+            }
+            let day = day_of_month(index, month_day)?;
+            if day >= from {
+                return Some(day);
+            }
+            day_of_month(index + n, month_day)
+        }
+        Freq::Year => {
+            let on = |year: i64| -> Option<Date> {
+                let index = year * 12 + i64::from(anchor.month()) - 1;
+                day_of_month(index, Some(i64::from(anchor.day())))
+            };
+            let mut year = i64::from(from.year());
+            let k = (year - i64::from(anchor.year())).rem_euclid(n);
+            if k != 0 {
+                year += n - k;
+            }
+            let day = on(year)?;
+            if day >= from {
+                return Some(day);
+            }
+            on(year + n)
+        }
+    }
+}
+
+/// The instants the wall clock reads `dt` in `zone`: (the earlier, the later); the same twice
+/// but in the autumn's repeated hour.
+fn instants(dt: DateTime, zone: &TimeZone) -> Option<(Timestamp, Timestamp)> {
+    let ambiguous = zone.to_ambiguous_timestamp(dt);
+    let a = ambiguous.earlier().ok()?;
+    let b = ambiguous.later().ok()?;
+    Some((a.min(b), a.max(b)))
+}
+
+/// An interval's run is due at `now` (in its zone) after the one at `last` (wall-clock): the
+/// elapsed time is compared, not the wall clock. A wall-clock minute the autumn shows twice is
+/// read from the clock: `now` reading earlier than `last` is the second copy of the hour, and
+/// `last` is the latest copy not after `now`. So in the repeated hour a run is never due again
+/// each minute, nor sooner than the interval after the last.
+fn interval_due(last: &DateSpec, minutes: i64, now: &Now) -> Option<bool> {
+    let zone = &now.time_zone;
+    let last_dt = last.date.to_datetime(last.time.unwrap_or(Time::midnight()));
+    let now_spec = wall_clock(now);
+    let now_dt = now_spec.date.to_datetime(now_spec.time?);
+    let (now_first, now_second) = instants(now_dt, zone)?;
+    let now_at = if now_dt < last_dt {
+        now_second
+    } else {
+        now_first
+    };
+    let (last_first, last_second) = instants(last_dt, zone)?;
+    let last_at = if last_second <= now_at {
+        last_second
+    } else {
+        last_first
+    };
+    let next = last_at
+        .checked_add(SignedDuration::from_secs(minutes.checked_mul(60)?))
+        .ok()?;
+    Some(now_at >= next)
 }
 
 /// The wall-clock minute of `moment` (its local date and time, seconds dropped).
@@ -431,8 +576,23 @@ pub fn describe_when(when: &When, locale: UiLocale, today: Option<Date>) -> Stri
 
 /// The first run strictly after `after` (a wall-clock time: the last run, or when the schedule
 /// was set up); None when there is none (a single run at or before `after`, an invalid rule). An
-/// interval adds elapsed time in `zone`.
+/// interval adds elapsed time in `zone`. A rule's series counts from `after`'s day: see
+/// [`next_run_anchored`] for a series set up on another day.
 pub fn next_run(when: &When, after: &DateSpec, zone: &TimeZone) -> Option<DateSpec> {
+    next_run_anchored(when, after, after.date, zone)
+}
+
+/// [`next_run`] of a series set up on `anchor` (the day it was set up or its rule last changed):
+/// a rule's interval counts from it and a rule that names no day keeps its day (weekly its
+/// weekday, yearly its date, monthly its day), so a late or caught-up run never moves the series
+/// nor brings a second run that day. An interval's `after` in the autumn's repeated hour is its
+/// later copy (with no clock reading to tell them apart): successive next runs only move forward.
+pub fn next_run_anchored(
+    when: &When,
+    after: &DateSpec,
+    anchor: Date,
+    zone: &TimeZone,
+) -> Option<DateSpec> {
     if !when.is_valid() {
         return None;
     }
@@ -445,17 +605,24 @@ pub fn next_run(when: &When, after: &DateSpec, zone: &TimeZone) -> Option<DateSp
         }
         When::Interval { minutes } => {
             // Elapsed time: the zone knows the changes of the clock.
-            let start = Now::new(after.date.to_datetime(from_time), zone.clone());
-            let at = start.add_seconds(minutes * 60)?;
+            let start = after.date.to_datetime(from_time);
+            let elapsed = SignedDuration::from_secs(minutes.checked_mul(60)?);
+            let at = zone
+                .to_ambiguous_zoned_datetime(start)
+                .later()
+                .and_then(|z| z.checked_add(elapsed))
+                .map(|z| z.datetime())
+                .or_else(|_| start.checked_add(elapsed))
+                .ok()?;
             Some(wall_clock(&Now::new(at, zone.clone())))
         }
         When::Repeat { rule, time } => {
             // Its time later today, when the series has a run today; else the series' next day.
-            if matches(rule, from.date) && *time > from_time {
-                return Some(DateSpec::new(from.date, Some(*time)));
+            let mut day = first_run_day(rule, anchor, from.date)?;
+            if day == from.date && *time <= from_time {
+                day = first_run_day(rule, anchor, add_days(from.date, 1)?)?;
             }
-            next_occurrence(rule, &DateSpec::day(from.date), None)
-                .map(|next| DateSpec::new(next.date, Some(*time)))
+            Some(DateSpec::new(day, Some(*time)))
         }
         When::None => None,
     }
@@ -585,20 +752,28 @@ impl Default for Schedule {
 impl Schedule {
     /// The next run: after the last one, else after `created`; None when there is none (a single
     /// run done; switched off is not considered here).
+    /// A rule's series counts from the day it was set up (`created`).
     pub fn next(&self, zone: &TimeZone) -> Option<DateSpec> {
-        next_run(
-            &self.when,
-            self.last_run.as_ref().or(self.created.as_ref())?,
-            zone,
-        )
+        let after = self.last_run.as_ref().or(self.created.as_ref())?;
+        let anchor = self.created.as_ref().unwrap_or(after).date;
+        next_run_anchored(&self.when, after, anchor, zone)
     }
 
-    /// It is on and its next run has come by `now` (wall-clock, in `now`'s zone).
+    /// It is on and its next run has come by `now` (wall-clock, in `now`'s zone; an interval
+    /// compares the time elapsed since its last run, the autumn's repeated hour included).
     pub fn is_due(&self, now: &Now) -> bool {
-        self.enabled
-            && self
-                .next(&now.time_zone)
-                .is_some_and(|at| compare_date_specs(&at, &wall_clock(now)).is_le())
+        if !self.enabled {
+            return false;
+        }
+        if let When::Interval { minutes } = self.when
+            && self.when.is_valid()
+            && let Some(last) = self.last_run.as_ref().or(self.created.as_ref())
+            && let Some(due) = interval_due(last, minutes, now)
+        {
+            return due;
+        }
+        self.next(&now.time_zone)
+            .is_some_and(|at| compare_date_specs(&at, &wall_clock(now)).is_le())
     }
 }
 
