@@ -1,11 +1,11 @@
 # To do
 
 Actionable engineering backlog for Brulion (100% pure-Rust backend + Tauri v2 + React/TypeScript +
-WebAssembly). Currently running in **autonomous bug-hunt & test-expansion mode** (`maxConcurrent = 8`
-on the x86_64 workstation, using `claudeAgent/claude-opus-5-5` exclusively until model quota is
-exhausted): the parallel orchestrator works through `## Backlog` across mutually disjoint write
-scopes, lands each fix with a failing regression test first and autonomous verification, and launches
-additional deep-dive audit waves whenever the backlog drains while quota remains.
+WebAssembly). Currently in **drain & release mode (preparing `v0.50.2`)**: **DO NOT launch any new
+backlog workers or audit waves.** Only finish, verify, and merge the already in-flight PRs and
+running workers, sync `TODO.md`, and cut the `v0.50.2` release (updating `.github/release-notes.md`,
+`docs/guide/{en,pl,de}` changelogs, version manifests, built-in WASM blobs + `SOURCE_SHA256`, and
+Fastlane changelogs, then fast-forwarding `release` and pushing tag `v0.50.2`).
 
 ## Rules for AI agents
 
