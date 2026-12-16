@@ -31,6 +31,30 @@ additional deep-dive audit waves whenever the backlog drains while quota remains
 
 ## Backlog
 
+- **[P2-BUG] CalDAV event alarms ring an hour early inside the autumn DST repeat hour** *(verified from PR #736, 2026-12-16)*
+  - **Scope:** `rust/crates/brulion-caldav/src/eventalarms.rs` (`event_notifications`, `:177-193`), `src-tauri/src/integrations.rs` (`logic_tests::caldav_alarms_ring_at_the_right_instant_across_fall_back`, `:6243`)
+  - **Problem:**
+    - In `rust/crates/brulion-caldav/src/eventalarms.rs:179-193`, the exact alarm ring instant `ring` is converted to a civil `jiff::civil::DateTime` (to zero seconds) and then converted back via `local_at.to_zoned_datetime(zone.clone())`.
+    - For an ambiguous wall-clock time during the autumn DST fall-back repeat hour (e.g. `2026-10-25` in `Europe/Warsaw`, an event at `03:30 CET` with `TRIGGER:-PT60M`), `to_zoned_datetime` discards `ring`'s original offset and picks the earlier offset (`02:30 CEST = 00:30Z`) instead of the second `02:30 CET = 01:30Z`, so the alarm fires two hours before the event instead of one hour before.
+  - **Done when:**
+    - Seconds/subseconds are truncated directly on the `ring` instant (or disambiguated keeping `ring`'s offset) so an event at `03:30 CET` on `2026-10-25` (`Europe/Warsaw`) with `TRIGGER:-PT60M` rings at `2026-10-25T01:30:00Z`.
+    - Spring-forward (`2026-03-29`) and all non-DST alarm times keep exact existing behavior.
+    - The pinned `KNOWN DEFECT` assertion in `src-tauri/src/integrations.rs:6243` is updated to `2026-10-25T01:30:00Z`.
+  - **Tests:**
+    - Failing regression test first in `rust/crates/brulion-caldav/` (an event in `Europe/Warsaw` on `2026-10-25` at `03:30` with Polish summary `ąćęłńóśźż` and `TRIGGER:-PT60M` asserting exact ring instant `2026-10-25T01:30:00Z`, plus an event at `02:30 CEST` with `TRIGGER:-PT0M` / earlier-offset case), and updated assertion in `src-tauri/src/integrations.rs`.
+    - Commands: `(cd rust && cargo test -p brulion-caldav)` and `(cd src-tauri && cargo test --locked integrations)`.
+
+- **[P2-BUG] Uppercase `MAILTO:` prefix survives CalDAV email normalization in `src-tauri/src/paths.rs`** *(verified from PR #736, 2026-12-16)*
+  - **Scope:** `src-tauri/src/paths.rs` (`normalize_email_addresses`, `:450-463`)
+  - **Problem:**
+    - `src-tauri/src/paths.rs:453` runs `raw.trim().trim_start_matches("mailto:").trim()` **before** `trimmed.to_ascii_lowercase()` (`:457`).
+    - Because `trim_start_matches("mailto:")` is case-sensitive, `" MAILTO:Zofia@Example.org "` or `"Mailto:żółć@example.pl"` is stored as `"mailto:zofia@example.org"`, which then fails to match attendee email addresses and breaks `my_status` / `is_organizer` detection.
+  - **Done when:**
+    - Any ASCII case combination of the `mailto:` prefix (and surrounding whitespace) is stripped before deduplication and lowercasing, preserving Polish local parts/Unicode intact.
+  - **Tests:**
+    - Failing unit test first in `src-tauri/src/paths.rs` covering `MAILTO:`, `Mailto:`, `mailto:`, whitespace, deduplication across mixed-case `MAILTO:`/`mailto:`, and Polish characters `ąćęłńóśźż`.
+    - Command: `(cd src-tauri && cargo test --locked paths)`.
+
 - **[TEST] Add native unit tests for `asystent` tools and excerpts** *(proposed by audit-4-rust-cli-acp-plugins, 2026-12-16)*
   - **Scope:** `plugins/asystent/` (tests only; same wasm/`SOURCE_SHA256` rule)
   - **Problem:** 4993 LOC with **zero** native unit tests. `excerpt.rs` (text cutting, where Polish diacritics and emoji are a UTF-8 slicing risk), `tools.rs` (argument clamping such as `(n as isize).clamp(1, 50)` at `tools.rs:759`, tool-call JSON parsing) and `chat.rs` (history budget) are tested only through `rust/crates/brulion-wasm-plugins/tests/asystent_wasm.rs`.
@@ -42,12 +66,6 @@ additional deep-dive audit waves whenever the backlog drains while quota remains
   - **Problem:** 6431 LOC. All 9 native tests are in `media.rs`. `parser.rs`, `workout.rs` (rest clamp `workout.rs:372`), `weight.rs`, `util.rs` (number formatting `util.rs:62`, month parse `util.rs:326` with an `unwrap_or(1)` fallback) and `commands.rs` (`clamp(1.0, 2000.0)` at line 384) have none.
   - **Done when:** the set/rep/weight line formats (including the decimal comma `72,5 kg`), malformed lines, the unit and decimal formatting edges and the month/date parsing have direct tests.
   - **Tests:** `#[cfg(test)]` modules per file. Command: `(cd plugins && cargo test -p silownia)`.
-
-- **[TEST] Cover the CalDAV, GitHub and Syncthing integration logic in `integrations.rs`** *(proposed by audit-5-tauri-android-wasm, 2026-12-16)*
-  - **Scope:** `src-tauri/src/integrations.rs`
-  - **Problem:** The module has 5181 lines and only 5 `#[test]` functions. Pure and store-backed paths that `cargo test` can check without a device or network have no tests: `resolve_target_calendar` (`:3173-3188`: an empty id falls back to the first writable event calendar, an unknown id is an error), `apply_caldav_event_intent_in_store` (`:3192-3218`: UID generation, default addresses, outbox entry), `build_create_intent` (`:3220+`: the 09:00 default, all-day events, bad dates and times), and `collect_caldav_event_alarms` (`:3149-3169`) for a temp store across a DST change.
-  - **Done when:** Tests on a `tempfile` `CalendarStore` cover each function above, with Polish event titles, malformed `date`/`start_time`, a read-only calendar refused, and alarms collected for `Europe/Warsaw` on 2026-03-29 and 2026-10-25 at the correct wall-clock times.
-  - **Tests:** `(cd src-tauri && cargo test --locked integrations)`.
 
 - **[TEST] Regression tests for store navigation history** *(proposed by audit-6-web-core-editor, 2026-12-16)*
   - **Scope:** `web/src/store/appStore.ts` (new `store/appStoreNavigation.test.ts`; tests only)
