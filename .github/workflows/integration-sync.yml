@@ -4,26 +4,139 @@
 #   merging + live REST API verification via `brulion-sync` + `brulion-drawing` + `brulion-cli-rs`
 # - Those three conflicts and a JSON Canvas one resolved by `brulion-app-io`'s `ConflictResolver`
 #   over a real vault: the base picked from on-disk History, the copies moved to `.trash/`
+# It starts on the scripts, on every local crate brulion-cli-rs and those live tests (with their dev
+# dependencies) reach, and on the workspace's Cargo.toml / Cargo.lock
+# (tests/scripts/tst_workflow_paths.py checks the list against `cargo metadata`).
 name: Integration Sync (Radicale & Syncthing)
 
 on:
   push:
     branches: [main]
     paths:
+      - .github/workflows/integration-sync.yml
+      - rust/Cargo.lock
+      - rust/Cargo.toml
+      - rust/crates/brulion-acp/**
+      - rust/crates/brulion-agentlimits/**
+      - rust/crates/brulion-agentusage/**
+      - rust/crates/brulion-ai/**
+      - rust/crates/brulion-app-io/**
+      - rust/crates/brulion-app-terminal/**
+      - rust/crates/brulion-attachments/**
+      - rust/crates/brulion-automation/**
+      - rust/crates/brulion-calc/**
+      - rust/crates/brulion-caldav/**
+      - rust/crates/brulion-canvas/**
+      - rust/crates/brulion-chart/**
+      - rust/crates/brulion-chat/**
+      - rust/crates/brulion-cli-serve/**
+      - rust/crates/brulion-cli/**
+      - rust/crates/brulion-clipper/**
+      - rust/crates/brulion-cloudimport/**
+      - rust/crates/brulion-comments/**
+      - rust/crates/brulion-crypto/**
+      - rust/crates/brulion-dataview/**
+      - rust/crates/brulion-dates/**
+      - rust/crates/brulion-diagram/**
+      - rust/crates/brulion-drawing/**
+      - rust/crates/brulion-extensions/**
+      - rust/crates/brulion-fsrsfit/**
+      - rust/crates/brulion-gitcli/**
+      - rust/crates/brulion-github/**
+      - rust/crates/brulion-host/**
+      - rust/crates/brulion-index/**
+      - rust/crates/brulion-io/**
+      - rust/crates/brulion-ipc/**
+      - rust/crates/brulion-log/**
+      - rust/crates/brulion-markdown/**
+      - rust/crates/brulion-mstodo/**
+      - rust/crates/brulion-notebook/**
+      - rust/crates/brulion-periodic/**
+      - rust/crates/brulion-publish/**
+      - rust/crates/brulion-qr/**
+      - rust/crates/brulion-qsettings/**
+      - rust/crates/brulion-qt/**
+      - rust/crates/brulion-qtjson/**
+      - rust/crates/brulion-qurl/**
+      - rust/crates/brulion-qxml/**
+      - rust/crates/brulion-reminders/**
+      - rust/crates/brulion-sync/**
+      - rust/crates/brulion-tailscale/**
+      - rust/crates/brulion-term/**
+      - rust/crates/brulion-text-offsets/**
+      - rust/crates/brulion-text/**
+      - rust/crates/brulion-tr/**
+      - rust/crates/brulion-util/**
+      - rust/crates/brulion-vault/**
+      - rust/crates/brulion-views/**
+      - rust/crates/brulion-wasm-plugins/**
+      - rust/crates/brulion-webhook/**
+      - rust/crates/brulion-webpicture/**
       - scripts/caldav-radicale-test.sh
       - scripts/syncthing-conflict-test.sh
-      - rust/crates/brulion-app-io/**
-      - rust/crates/brulion-caldav/**
-      - rust/crates/brulion-sync/**
-      - .github/workflows/integration-sync.yml
   pull_request:
     paths:
+      - .github/workflows/integration-sync.yml
+      - rust/Cargo.lock
+      - rust/Cargo.toml
+      - rust/crates/brulion-acp/**
+      - rust/crates/brulion-agentlimits/**
+      - rust/crates/brulion-agentusage/**
+      - rust/crates/brulion-ai/**
+      - rust/crates/brulion-app-io/**
+      - rust/crates/brulion-app-terminal/**
+      - rust/crates/brulion-attachments/**
+      - rust/crates/brulion-automation/**
+      - rust/crates/brulion-calc/**
+      - rust/crates/brulion-caldav/**
+      - rust/crates/brulion-canvas/**
+      - rust/crates/brulion-chart/**
+      - rust/crates/brulion-chat/**
+      - rust/crates/brulion-cli-serve/**
+      - rust/crates/brulion-cli/**
+      - rust/crates/brulion-clipper/**
+      - rust/crates/brulion-cloudimport/**
+      - rust/crates/brulion-comments/**
+      - rust/crates/brulion-crypto/**
+      - rust/crates/brulion-dataview/**
+      - rust/crates/brulion-dates/**
+      - rust/crates/brulion-diagram/**
+      - rust/crates/brulion-drawing/**
+      - rust/crates/brulion-extensions/**
+      - rust/crates/brulion-fsrsfit/**
+      - rust/crates/brulion-gitcli/**
+      - rust/crates/brulion-github/**
+      - rust/crates/brulion-host/**
+      - rust/crates/brulion-index/**
+      - rust/crates/brulion-io/**
+      - rust/crates/brulion-ipc/**
+      - rust/crates/brulion-log/**
+      - rust/crates/brulion-markdown/**
+      - rust/crates/brulion-mstodo/**
+      - rust/crates/brulion-notebook/**
+      - rust/crates/brulion-periodic/**
+      - rust/crates/brulion-publish/**
+      - rust/crates/brulion-qr/**
+      - rust/crates/brulion-qsettings/**
+      - rust/crates/brulion-qt/**
+      - rust/crates/brulion-qtjson/**
+      - rust/crates/brulion-qurl/**
+      - rust/crates/brulion-qxml/**
+      - rust/crates/brulion-reminders/**
+      - rust/crates/brulion-sync/**
+      - rust/crates/brulion-tailscale/**
+      - rust/crates/brulion-term/**
+      - rust/crates/brulion-text-offsets/**
+      - rust/crates/brulion-text/**
+      - rust/crates/brulion-tr/**
+      - rust/crates/brulion-util/**
+      - rust/crates/brulion-vault/**
+      - rust/crates/brulion-views/**
+      - rust/crates/brulion-wasm-plugins/**
+      - rust/crates/brulion-webhook/**
+      - rust/crates/brulion-webpicture/**
       - scripts/caldav-radicale-test.sh
       - scripts/syncthing-conflict-test.sh
-      - rust/crates/brulion-app-io/**
-      - rust/crates/brulion-caldav/**
-      - rust/crates/brulion-sync/**
-      - .github/workflows/integration-sync.yml
   workflow_dispatch:
 
 concurrency:

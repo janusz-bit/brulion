@@ -6,40 +6,99 @@
 #     syntax, shellcheck, X.Y.Z semver validation, and reproducible archive generation;
 #   - the extension in a real Chromium with brulion-cli as its native messaging host
 #     (scripts/web-test.sh --clipper: tests/web/clipper.e2e.mjs), in each of the three languages.
-# Only changes to the extension, its tests and the host start it. brulion-cli is built without a
-# cache of its own (a few minutes): the repository's cache space belongs to the workspace's caches.
+# Changes to the extension, its tests and the host start it: brulion-cli (its src/run.rs routes the
+# browser's launch to serve_clip_host in src/commands/clip.rs), every local crate brulion-clipper and
+# clip.rs reach, and the workspace's Cargo.toml / Cargo.lock (tests/scripts/tst_workflow_paths.py
+# checks the list against `cargo metadata`). brulion-cli is built without a cache of its own (a few
+# minutes): the repository's cache space belongs to the workspace's caches.
 name: Web Clipper
 
 on:
   push:
     branches: [main]
     paths:
+      - .github/workflows/clipper.yml
       - clipper/**
+      - rust/Cargo.lock
+      - rust/Cargo.toml
+      - rust/crates/brulion-calc/**
+      - rust/crates/brulion-canvas/**
+      - rust/crates/brulion-chart/**
+      - rust/crates/brulion-cli/**
+      - rust/crates/brulion-clipper/**
+      - rust/crates/brulion-dataview/**
+      - rust/crates/brulion-dates/**
+      - rust/crates/brulion-diagram/**
+      - rust/crates/brulion-drawing/**
+      - rust/crates/brulion-fsrsfit/**
+      - rust/crates/brulion-index/**
+      - rust/crates/brulion-io/**
+      - rust/crates/brulion-log/**
+      - rust/crates/brulion-markdown/**
+      - rust/crates/brulion-notebook/**
+      - rust/crates/brulion-periodic/**
+      - rust/crates/brulion-qt/**
+      - rust/crates/brulion-qtjson/**
+      - rust/crates/brulion-qurl/**
+      - rust/crates/brulion-qxml/**
+      - rust/crates/brulion-reminders/**
+      - rust/crates/brulion-text-offsets/**
+      - rust/crates/brulion-text/**
+      - rust/crates/brulion-tr/**
+      - rust/crates/brulion-util/**
+      - rust/crates/brulion-vault/**
+      - rust/crates/brulion-views/**
+      - rust/crates/brulion-webpicture/**
+      - scripts/clipper-pack.sh
+      - scripts/web-test.sh
+      - tests/scripts/tst_clipper_pack.sh
       - tests/web/clipper.config.mjs
       - tests/web/clipper.e2e.mjs
       - tests/web/lib/servers.mjs
-      - tests/web/package.json
       - tests/web/package-lock.json
-      - scripts/web-test.sh
-      - scripts/clipper-pack.sh
-      - tests/scripts/tst_clipper_pack.sh
-      - rust/crates/brulion-clipper/**
-      - rust/crates/brulion-cli/src/commands/clip.rs
-      - .github/workflows/clipper.yml
+      - tests/web/package.json
   pull_request:
     paths:
+      - .github/workflows/clipper.yml
       - clipper/**
+      - rust/Cargo.lock
+      - rust/Cargo.toml
+      - rust/crates/brulion-calc/**
+      - rust/crates/brulion-canvas/**
+      - rust/crates/brulion-chart/**
+      - rust/crates/brulion-cli/**
+      - rust/crates/brulion-clipper/**
+      - rust/crates/brulion-dataview/**
+      - rust/crates/brulion-dates/**
+      - rust/crates/brulion-diagram/**
+      - rust/crates/brulion-drawing/**
+      - rust/crates/brulion-fsrsfit/**
+      - rust/crates/brulion-index/**
+      - rust/crates/brulion-io/**
+      - rust/crates/brulion-log/**
+      - rust/crates/brulion-markdown/**
+      - rust/crates/brulion-notebook/**
+      - rust/crates/brulion-periodic/**
+      - rust/crates/brulion-qt/**
+      - rust/crates/brulion-qtjson/**
+      - rust/crates/brulion-qurl/**
+      - rust/crates/brulion-qxml/**
+      - rust/crates/brulion-reminders/**
+      - rust/crates/brulion-text-offsets/**
+      - rust/crates/brulion-text/**
+      - rust/crates/brulion-tr/**
+      - rust/crates/brulion-util/**
+      - rust/crates/brulion-vault/**
+      - rust/crates/brulion-views/**
+      - rust/crates/brulion-webpicture/**
+      - scripts/clipper-pack.sh
+      - scripts/web-test.sh
+      - tests/scripts/tst_clipper_pack.sh
       - tests/web/clipper.config.mjs
       - tests/web/clipper.e2e.mjs
       - tests/web/lib/servers.mjs
-      - tests/web/package.json
       - tests/web/package-lock.json
-      - scripts/web-test.sh
-      - scripts/clipper-pack.sh
-      - tests/scripts/tst_clipper_pack.sh
-      - rust/crates/brulion-clipper/**
-      - rust/crates/brulion-cli/src/commands/clip.rs
-      - .github/workflows/clipper.yml
+      - tests/web/package.json
   workflow_dispatch:
 
 concurrency:
