@@ -2084,15 +2084,20 @@ export async function syncGetPendingDeletions(): Promise<SyncDeletionItemDto[]> 
 }
 
 /**
- * Resolves a paused mass-deletion guard (`'allow' | 'keep' | 'cancel'`).
+ * Resolves a paused mass-deletion guard (`'allow' | 'keep' | 'cancel'`). `expected` is the list
+ * the user approved: `'allow'` deletes nothing unless a fresh pass would delete exactly it
+ * (omitted: the list held back by the last run).
  */
 export async function syncResolveDeletionGuard(
   decision: 'allow' | 'keep' | 'cancel',
+  expected?: SyncDeletionItemDto[],
 ): Promise<SyncRunResult> {
   if (!isTauriRuntime()) {
     if (isWasmRuntime()) {
       return normalizeSyncRunResult(
-        await (await loadBrowserParity()).browserResolveSyncDeletionGuard(decision),
+        await (
+          await loadBrowserParity()
+        ).browserResolveSyncDeletionGuard(decision, undefined, expected),
       );
     }
     return {
@@ -2111,7 +2116,10 @@ export async function syncResolveDeletionGuard(
       pendingDeletions: [],
     };
   }
-  const res = await invoke<Partial<SyncRunResult>>('sync_resolve_deletion_guard', { decision });
+  const res = await invoke<Partial<SyncRunResult>>('sync_resolve_deletion_guard', {
+    decision,
+    expected,
+  });
   return normalizeSyncRunResult(res);
 }
 

@@ -301,3 +301,64 @@ fn refuses_a_vault_on_another_storage() {
     a.fs.set_storage(ROOT, "karta");
     assert_eq!(counts(&a.sync()), c(0, 1, 0, 0, 0, 0, 0));
 }
+
+fn confirm_exactly(report: &SyncReport) -> SyncRunOptions {
+    SyncRunOptions {
+        confirm_deletions: true,
+        expected_deletions: Some(report.pending_deletions.clone()),
+        ..SyncRunOptions::default()
+    }
+}
+
+#[test]
+fn confirming_the_approved_list_deletes_exactly_it() {
+    let server = setup();
+    let a = device(&server, "laptop", &notes(40));
+    a.sync();
+    for i in 0..12 {
+        server.remove(&format!("{FOLDER}/{}", note_name(i)));
+    }
+    let held = a.sync();
+    assert!(held.needs_confirmation);
+    assert!(a.write("Nowa żółć.md", "nowa\n"));
+
+    let r = a.sync_with(confirm_exactly(&held));
+    assert!(!r.failed());
+    assert!(!r.needs_confirmation && !r.deletions_changed);
+    assert_eq!(counts(&r), c(1, 0, 12, 0, 0, 0, 0));
+    assert_eq!(a.files().len(), 29);
+    assert_eq!(server.files(FOLDER).len(), 29);
+    assert_eq!(counts(&a.sync()), Counts::default());
+}
+
+#[test]
+fn confirming_a_changed_list_deletes_nothing() {
+    let server = setup();
+    let a = device(&server, "laptop", &notes(40));
+    a.sync();
+    for i in 0..12 {
+        server.remove(&format!("{FOLDER}/{}", note_name(i)));
+    }
+    let held = a.sync();
+    assert!(held.needs_confirmation);
+    // One more note goes before the user approves the twelve.
+    server.remove(&format!("{FOLDER}/{}", note_name(12)));
+
+    let r = a.sync_with(confirm_exactly(&held));
+    assert!(!r.failed());
+    assert!(r.deletions_changed && r.needs_confirmation);
+    assert_eq!(pending(&r, Some(SyncAction::DeleteLocal)), first_names(13));
+    assert_eq!(counts(&r), Counts::default());
+    assert_eq!(a.files().len(), 40);
+
+    // Fewer deletions than approved is a changed list too.
+    let mut fewer = held.clone();
+    fewer.pending_deletions.truncate(5);
+    let r = a.sync_with(confirm_exactly(&fewer));
+    assert!(r.deletions_changed);
+    assert_eq!(a.files().len(), 40);
+
+    let r = a.sync_with(confirm_exactly(&r));
+    assert!(!r.deletions_changed && !r.needs_confirmation);
+    assert_eq!(a.files().len(), 27);
+}

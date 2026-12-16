@@ -215,6 +215,9 @@ pub(crate) struct Run {
     pub uploaded_new: HashMap<String, i32>,
     pub downloaded_new: HashMap<String, i32>,
     pub later_groups: Vec<Vec<String>>,
+    /// The deferred groups to run again once the collected deletions match
+    /// `SyncRunOptions::expected_deletions`.
+    pub replay_groups: Option<Vec<Vec<String>>>,
     pub recheck_remote_empty: bool,
     pub local_looked_empty: bool,
     pub remote_looked_empty: bool,
@@ -362,6 +365,7 @@ pub(crate) fn new_run(
         uploaded_new: HashMap::new(),
         downloaded_new: HashMap::new(),
         later_groups: Vec::new(),
+        replay_groups: None,
         recheck_remote_empty: false,
         local_looked_empty: false,
         remote_looked_empty: false,
@@ -958,7 +962,14 @@ fn count_without_config<V>(files: &HashMap<VaultPath, V>) -> i32 {
 
 fn guard_mass_deletion(rc: &RunRc) {
     {
-        let r = rc.borrow();
+        let mut r = rc.borrow_mut();
+        if r.options.confirm_deletions && r.options.expected_deletions.is_some() {
+            // Approved deletions: collect what this run would delete first, deleting nothing,
+            // and run the deferred groups again only when it is the approved list.
+            r.hold_deletions = true;
+            r.replay_groups = Some(r.later_groups.clone());
+            return;
+        }
         if r.options.confirm_deletions || r.options.allow_empty_side {
             return;
         }
@@ -1018,6 +1029,19 @@ fn guard_mass_deletion(rc: &RunRc) {
     r.hold_deletions = trips_mass_deletion_guard(local, count_without_config(&r.local))
         || trips_mass_deletion_guard(remote, count_without_config(&r.remote))
         || unproven;
+}
+
+/// Whether the deletions a held-back pass collected are exactly the approved ones.
+fn collected_deletions_approved(r: &Run) -> bool {
+    let Some(expected) = &r.options.expected_deletions else {
+        return false;
+    };
+    let key = |c: &SyncChange| (c.path.clone(), c.action == SyncAction::DeleteRemote);
+    let mut collected: Vec<_> = r.report.pending_deletions.iter().map(key).collect();
+    let mut approved: Vec<_> = expected.iter().map(key).collect();
+    collected.sort();
+    approved.sort();
+    collected == approved
 }
 
 fn start_transfer(rc: &RunRc) {
@@ -1127,6 +1151,20 @@ fn after_second_pass(rc: &RunRc) {
             finish(rc);
             return;
         }
+    }
+    let replay = rc.borrow_mut().replay_groups.take();
+    if let Some(groups) = replay {
+        if collected_deletions_approved(&rc.borrow()) {
+            let mut r = rc.borrow_mut();
+            r.report.pending_deletions.clear();
+            r.hold_deletions = false;
+            r.total += groups.iter().map(|g| g.len() as i32).sum::<i32>();
+            drop(r);
+            run_pass(rc, groups, Box::new(after_second_pass));
+            return;
+        }
+        // Not what the user approved: everything stays held back, nothing is deleted.
+        rc.borrow_mut().report.deletions_changed = true;
     }
     crate::syncfolders::sync_folders(rc, Box::new(finish));
 }

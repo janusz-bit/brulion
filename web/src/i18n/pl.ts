@@ -2512,6 +2512,7 @@ export const pl = {
   settingsSyncGuardReview: 'Przejrzyj…',
   settingsSyncGuardKeptToast: 'Pliki zachowane; stan synchronizacji odbudowany',
   settingsSyncGuardAllowedToast: 'Usunięto {count} plików',
+  settingsSyncGuardListChangedToast: 'Lista plików do usunięcia się zmieniła, więc nic nie usunięto. Sprawdź ją ponownie.',
   settingsSyncHistoryTitle: 'Historia synchronizacji',
   settingsSyncHistoryEmpty: 'Nie było jeszcze żadnej synchronizacji',
   settingsSyncHistoryMore: 'Pokaż starsze',

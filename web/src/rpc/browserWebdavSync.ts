@@ -69,8 +69,14 @@ const PROPFIND_XML_BODY =
   '</d:propfind>';
 
 export interface BrowserSyncRunOptions {
-  /** Execute deletions held back by the mass-deletion safety guard. */
+  /**
+   * Execute deletions held back by the mass-deletion safety guard — only when this run's
+   * deletions are exactly `expectedDeletions`; otherwise nothing is deleted and the fresh list
+   * is held back again. Without `expectedDeletions` the guard applies as usual.
+   */
   confirmDeletions?: boolean;
+  /** The deletions the user approved in the deletion guard (path + direction). */
+  expectedDeletions?: SyncDeletionItemDto[];
   /** Keep all existing files on both sides and rebuild sync state without deleting anything. */
   startOver?: boolean;
   /** Override safety limits (primarily for tests). */
@@ -1648,6 +1654,15 @@ async function resolveCurrentScopeKey(client: BrulionClient | null): Promise<str
   return scopeKey(vaultPath, baseUrl);
 }
 
+function browserSyncProviderLabel(): string {
+  const cfg = getBrowserSyncConfig();
+  return cfg.provider === 'nextcloud'
+    ? 'Nextcloud (Web)'
+    : cfg.provider === 'webdav'
+      ? 'WebDAV (Web)'
+      : 'Browser IndexedDB';
+}
+
 export async function browserGetPendingSyncDeletions(
   client: BrulionClient | null = getActiveBrowserClient(),
 ): Promise<SyncDeletionItemDto[]> {
@@ -1656,19 +1671,31 @@ export async function browserGetPendingSyncDeletions(
   return loadScopeState(key).pendingDeletions;
 }
 
+function deletionKey(item: SyncDeletionItemDto): string {
+  return `${item.direction}\u0000${item.path}`;
+}
+
+/** Whether two deletion lists hold the same paths in the same directions (any order). */
+function sameDeletionList(a: SyncDeletionItemDto[], b: SyncDeletionItemDto[]): boolean {
+  if (a.length !== b.length) return false;
+  const left = a.map(deletionKey).sort();
+  const right = b.map(deletionKey).sort();
+  return left.every((key, i) => key === right[i]);
+}
+
+/**
+ * Resolves a paused deletion guard. `'allow'` deletes only `expected` — the list the guard
+ * showed (or, when omitted, the list held back for this notebook) — and only while a fresh pass
+ * would make exactly those deletions.
+ */
 export async function browserResolveSyncDeletionGuard(
   decision: 'allow' | 'keep' | 'cancel',
   client: BrulionClient | null = getActiveBrowserClient(),
+  expected?: SyncDeletionItemDto[],
 ): Promise<SyncRunResult> {
   if (decision === 'cancel') {
     const pending = await browserGetPendingSyncDeletions(client);
-    const cfg = getBrowserSyncConfig();
-    const providerLabel =
-      cfg.provider === 'nextcloud'
-        ? 'Nextcloud (Web)'
-        : cfg.provider === 'webdav'
-          ? 'WebDAV (Web)'
-          : 'Browser IndexedDB';
+    const providerLabel = browserSyncProviderLabel();
     return {
       ok: false,
       state: pending.length > 0 ? 'conflict' : 'local',
@@ -1689,7 +1716,25 @@ export async function browserResolveSyncDeletionGuard(
     };
   }
   if (decision === 'allow') {
-    return browserRunWebdavSync(client, { confirmDeletions: true });
+    const approved = expected ?? (await browserGetPendingSyncDeletions(client));
+    if (approved.length === 0) {
+      return {
+        ok: false,
+        state: 'local',
+        provider: browserSyncProviderLabel(),
+        lastSyncedAt: '—',
+        uploaded: 0,
+        downloaded: 0,
+        deleted: 0,
+        merged: 0,
+        conflicts: 0,
+        message: 'No deletions are waiting for confirmation; sync again to review them',
+        encrypted: false,
+        needsConfirmation: false,
+        pendingDeletions: [],
+      };
+    }
+    return browserRunWebdavSync(client, { confirmDeletions: true, expectedDeletions: approved });
   }
   return browserRunWebdavSync(client, { startOver: true });
 }
@@ -2129,8 +2174,10 @@ export async function browserRunWebdavSync(
       }
     }
 
-    // Mass-deletion / empty-side safety guard before executing Pass 2 deletions
-    if (deletionPaths.length > 0 && !options.confirmDeletions && !options.startOver) {
+    // Mass-deletion / empty-side safety guard before executing Pass 2 deletions. Confirming
+    // applies only the approved list: any other set of deletions is held back whole.
+    const approvedDeletions = options.confirmDeletions ? options.expectedDeletions : undefined;
+    if ((deletionPaths.length > 0 || approvedDeletions) && !options.startOver) {
       let localDeleteCount = 0;
       let remoteDeleteCount = 0;
       const pendingItems: SyncDeletionItemDto[] = [];
@@ -2151,9 +2198,12 @@ export async function browserRunWebdavSync(
         (p) => !isNotebookSettingsPath(p),
       ).length;
 
-      const shouldHold =
-        tripsMassDeletionGuard(localDeleteCount, localNonConfig) ||
-        tripsMassDeletionGuard(remoteDeleteCount, remoteNonConfig);
+      const listChanged =
+        approvedDeletions !== undefined && !sameDeletionList(pendingItems, approvedDeletions);
+      const shouldHold = approvedDeletions
+        ? listChanged
+        : tripsMassDeletionGuard(localDeleteCount, localNonConfig) ||
+          tripsMassDeletionGuard(remoteDeleteCount, remoteNonConfig);
 
       if (shouldHold) {
         nextState.pendingDeletions = pendingItems;
@@ -2170,9 +2220,11 @@ export async function browserRunWebdavSync(
           deleted: 0,
           merged,
           conflicts,
-          message: `Sync paused: ${pendingItems.length} deletions held back by safety guard`,
+          message: listChanged
+            ? `The list of files to delete has changed since it was approved; nothing was deleted. Check the ${pendingItems.length} deletion(s) again.`
+            : `Sync paused: ${pendingItems.length} deletions held back by safety guard`,
           encrypted: false,
-          needsConfirmation: true,
+          needsConfirmation: pendingItems.length > 0,
           pendingDeletions: pendingItems,
           ...(skippedPaths.length > 0 ? { skipped: skippedPaths.length, skippedPaths } : {}),
         };
