@@ -63,7 +63,7 @@ is_semver "$version" || {
 mkdir -p "$out"
 
 "${python[@]}" - "$root/clipper" "$out" "$version" "$store" <<'PY'
-import io, json, os, sys, zipfile
+import io, json, os, shutil, sys, tempfile, zipfile
 
 src, out, version, store = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4] == "1"
 SKIP_DIRS = {"test"}
@@ -103,6 +103,26 @@ def firefox():
 def write(name, manifest, folder):
     path = os.path.join(out, name)
     staged = os.path.join(out, folder)
+    # The staged folder (web-ext lint reads $out/firefox) is made afresh, so a file removed from
+    # clipper/ never lingers in it. An existing folder of that name is replaced only when it is a
+    # staged extension (a folder with its manifest.json): --out may be any folder.
+    if os.path.islink(staged) or os.path.exists(staged) and not (
+        os.path.isdir(staged) and os.path.isfile(os.path.join(staged, "manifest.json"))
+    ):
+        sys.exit(f"clipper-pack: {staged} is not a staged extension (no manifest.json): move it away or pick another --out")
+    fresh = tempfile.mkdtemp(prefix=f".{folder}-", dir=out)
+    os.chmod(fresh, 0o755)
+    try:
+        write_into(path, manifest, fresh)
+        if os.path.isdir(staged):
+            shutil.rmtree(staged)
+        os.rename(fresh, staged)
+    finally:
+        if os.path.isdir(fresh):
+            shutil.rmtree(fresh)
+    print(path)
+
+def write_into(path, manifest, staged):
     with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED, compresslevel=9) as z:
         def add(arc, data):
             info = zipfile.ZipInfo(arc, date_time=(2026, 1, 1, 0, 0, 0))
@@ -117,7 +137,6 @@ def write(name, manifest, folder):
         for rel in files():
             with open(os.path.join(src, rel), "rb") as f:
                 add(rel, f.read())
-    print(path)
 
 write(f"brulion-clipper-{version}-chrome.zip", chromium(True), "chrome")
 write(f"brulion-clipper-{version}-firefox.xpi", firefox(), "firefox")

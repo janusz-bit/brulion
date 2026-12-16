@@ -103,6 +103,32 @@ expect "... stamps 0.48.0 into Chrome manifest.json" \
 expect "... stamps 0.48.0 into Firefox manifest.json" \
   test "$(zip_manifest_version "$out_valid/brulion-clipper-0.48.0-firefox.xpi")" = "0.48.0"
 
+# 1b. A file removed from clipper/ does not linger in the staged folders (web-ext lint reads
+#     $out/firefox), and a folder of the same name that is no staged extension is left alone.
+stale_rel='lib/zażółć-ąćęłńóśźż.js'
+printf '// Zażółć gęślą jaźń\n' >"$repo/clipper/$stale_rel"
+out_stale=$tmp/out-stale
+run_pack "$out_stale"
+expect "a source file is staged in chrome/ and firefox/" \
+  test "$status" -eq 0 -a -f "$out_stale/chrome/$stale_rel" -a -f "$out_stale/firefox/$stale_rel"
+rm -- "$repo/clipper/$stale_rel"
+printf 'stray\n' >"$out_stale/firefox/stray-ąę.txt"
+run_pack "$out_stale"
+expect "repacking after removing it succeeds" test "$status" -eq 0
+expect "... the removed file is gone from chrome/" test ! -e "$out_stale/chrome/$stale_rel"
+expect "... the removed file is gone from firefox/" test ! -e "$out_stale/firefox/$stale_rel"
+expect "... a stray file in firefox/ is gone" test ! -e "$out_stale/firefox/stray-ąę.txt"
+expect "... the staged folders still hold the manifest" \
+  test -s "$out_stale/chrome/manifest.json" -a -s "$out_stale/firefox/manifest.json"
+out_foreign=$tmp/out-foreign
+mkdir -p -- "$out_foreign/chrome"
+printf 'notatka — ąćęłńóśźż\n' >"$out_foreign/chrome/notatka.md"
+run_pack "$out_foreign"
+expect "a chrome/ folder that is no staged extension is refused" test "$status" -ne 0
+expect "... with a clear error" grep -qF 'is not a staged extension' <<<"$stderr"
+expect "... and its file is kept" \
+  test "$(cat -- "$out_foreign/chrome/notatka.md")" = 'notatka — ąćęłńóśźż'
+
 write_cargo_toml '[workspace.package]\r\nversion = "12.34.56" # comment with "quotes"\r\n'
 out_store=$tmp/out-store
 run_pack "$out_store" --store

@@ -208,7 +208,9 @@ case $command in
 
     ready=0
     for _ in $(seq 300); do
-      if run_cli app state 2> /dev/null | grep -q '"window"'; then
+      # Read the whole answer first: under pipefail `… | grep -q` stops reading at the first
+      # match, and an answer bigger than a pipe's buffer then ends brulion-cli with SIGPIPE.
+      if state=$(run_cli app state 2> /dev/null) && [[ $state == *'"window"'* ]]; then
         ready=1
         break
       fi

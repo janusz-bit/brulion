@@ -542,6 +542,84 @@ refused "a file that is no APK" 'brulion-1.2.3-arm64-v8a.apk: no APK with an And
 rm "$tmp/apks"/*
 refused "an empty APK folder" 'no .apk in' -- -a "$tmp/apks"
 
+# --- the output directory ----------------------------------------------------------------------------
+# -o OUT is deleted and made again: only a missing or empty folder, or a site this script made
+# before (its repo/index-v2.json), may be. Every folder below holds a note that must survive.
+# HOME is a folder of the test's own and the repository root is root2, so a script without the
+# guard deletes nothing outside $tmp.
+note='Zażółć gęślą jaźń — ąćęłńóśźż'
+put_note() { mkdir -p -- "$1" && printf '%s\n' "$note" >"$1/notatka-ąćęłńóśźż.md"; }
+note_kept() { [[ $(cat -- "$1/notatka-ąćęłńóśźż.md" 2>/dev/null) == "$note" ]]; }
+fake_home=$tmp/home
+put_note "$fake_home"
+put_note "$root2"
+cwd_dir=$tmp/cwd
+put_note "$cwd_dir"
+out_refused() { # <description> <directory to check> <cwd> <-o value> [env…]
+  local what=$1 dir=$2 cwd=$3 o=$4
+  shift 4
+  rm -rf "${log:?}"/*
+  status=0
+  out=$(cd -- "$cwd" && env -u GH_REPO -u FDROID_KEYSTORE_BASE64 -u FDROID_KEY_ALIAS HOME="$fake_home" \
+    FDROID_KEYSTORE="$tmp/key.p12" FDROID_KEYSTORE_PASS='hasło-ząb 123' "$@" \
+    bash "$root2/scripts/fdroid-repo.sh" -o "$o" -a "$tmp/apks" 2>&1) || status=$?
+  printf '%s\n' "$out" | sed 's/^/        | /'
+  if [[ $status -ne 0 ]] && has 'refusing the output directory' && note_kept "$dir" && [[ ! -e $log/repo.txt ]]; then
+    pass "$what"
+  else
+    fail "$what"
+  fi
+}
+make-apk "$tmp/apks/brulion-1.2.3-arm64-v8a.apk" 1.2.3 arm64-v8a 10020032
+foreign=$tmp/notatki-żółw
+put_note "$foreign"
+out_refused "-o a folder of notes is refused, its note kept" "$foreign" "$tmp" "$foreign"
+out_refused "-o the same folder with a trailing slash" "$foreign" "$tmp" "$foreign/"
+out_refused "-o the same folder by a relative path" "$foreign" "$cwd_dir" ../notatki-żółw
+ln -s -- "$foreign" "$tmp/link-to-notatki"
+out_refused "-o a symbolic link to the folder of notes" "$foreign" "$tmp" "$tmp/link-to-notatki"
+out_refused "-o \$HOME" "$fake_home" "$tmp" "$fake_home"
+out_refused "-o ~ written as \$HOME/." "$fake_home" "$tmp" "$fake_home/."
+out_refused "-o ." "$cwd_dir" "$cwd_dir" .
+out_refused "-o the repository root" "$root2" "$tmp" "$root2"
+out_refused "-o the repository root as ./ from inside it" "$root2" "$root2" ./
+out_refused "-o /" "$foreign" "$tmp" /
+mkdir -p "$cwd_dir/sub"
+out_refused "-o a parent of the folder it runs in" "$cwd_dir" "$cwd_dir/sub" ..
+only_jekyll=$tmp/only-jekyll
+put_note "$only_jekyll"
+touch "$only_jekyll/.nojekyll"
+out_refused "-o a folder with only .nojekyll (any Pages site has one)" "$only_jekyll" "$tmp" "$only_jekyll"
+printf 'not a folder\n' >"$tmp/plain-file"
+out_refused "-o a file" "$foreign" "$tmp" "$tmp/plain-file"
+expect "... the file is kept" grep -qx 'not a folder' "$tmp/plain-file"
+
+out_accepted() { # <description> <-o value>
+  local what=$1 o=$2
+  rm -rf "${log:?}"/*
+  status=0
+  out=$(env -u GH_REPO -u FDROID_KEYSTORE_BASE64 -u FDROID_KEY_ALIAS FDROID_KEYSTORE="$tmp/key.p12" \
+    FDROID_KEYSTORE_PASS='hasło-ząb 123' bash "$script" -o "$o" -a "$tmp/apks" 2>&1) || status=$?
+  printf '%s\n' "$out" | sed 's/^/        | /'
+  expect "$what (exit 0)" test "$status" -eq 0
+  expect "... the site is in it" test -s "${o%/}/repo/index-v2.json" -a -e "${o%/}/.nojekyll" -a -s "${o%/}/index.html"
+}
+mkdir -p "$tmp/empty-out"
+out_accepted "-o an empty folder" "$tmp/empty-out/"
+out_accepted "-o a missing folder" "$tmp/missing/out-ąę"
+old_site=$tmp/old-site
+mkdir -p "$old_site/repo"
+printf '{}\n' >"$old_site/repo/index-v2.json"
+touch "$old_site/.nojekyll"
+printf 'old\n' >"$old_site/repo/brulion-0.0.1-arm64-v8a.apk"
+out_accepted "-o a site made before (repo/index-v2.json)" "$old_site"
+expect "... the old site's files are gone" test ! -e "$old_site/repo/brulion-0.0.1-arm64-v8a.apk"
+ln -s -- "$old_site" "$tmp/link-to-old-site"
+out_accepted "-o a symbolic link to a site made before" "$tmp/link-to-old-site"
+expect "... the link is kept, the site made in its target" \
+  test -L "$tmp/link-to-old-site" -a -s "$old_site/index.html"
+rm -f "$tmp/apks/"*.apk
+
 # --- the real fdroid, keytool, apksigner and unzip --------------------------------------------------
 # Only gh and curl are stand-ins here: gh serves the files of $real/assets/<tag>/, curl finds no
 # published index.

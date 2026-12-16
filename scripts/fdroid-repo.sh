@@ -32,7 +32,9 @@
 # versionCode read here.
 #
 # Usage: scripts/fdroid-repo.sh [-o OUT] [-n N] [-a APK_DIR] [-u URL] [-r TAG]
-#   -o OUT      output directory, replaced [dist-fdroid]
+#   -o OUT      output directory, replaced [dist-fdroid]; only a missing or empty folder or a site
+#               made here before (repo/index-v2.json), never /, $HOME, the current folder or the
+#               repository
 #   -n N        the APKs of the last N published releases (no drafts, no pre-releases) [3]
 #   -a APK_DIR  the APKs from this directory instead of the releases (local runs, e.g.
 #               dist-android-tauri): its brulion-X.Y.Z-<abi>.apk files
@@ -80,6 +82,26 @@ done
 shift $((OPTIND - 1))
 (($# == 0)) || die "unexpected argument: $1"
 [[ $releases =~ ^[1-9][0-9]*$ ]] || die "-n needs a positive number"
+
+# OUT is deleted and made again: refuse every folder whose loss could hurt. The path is resolved
+# first (symbolic links, "..", ".", a trailing /), then refused: /, $HOME, the folder this runs in,
+# the repository, any folder holding one of them, something that is not a folder, and a folder
+# that is neither empty nor a site this script made before (its repo/index-v2.json; .nojekyll
+# alone is not enough, any GitHub Pages site has one).
+[[ -n $out ]] || die "-o needs a folder"
+out_real=$(realpath -m -- "$out") || die "cannot resolve the output directory $out"
+refuse_out() { die "refusing the output directory $out ($out_real): $*"; }
+[[ $out_real != / ]] || refuse_out "it is /"
+holds() { [[ -n $2 && ($2 == "$1" || $2 == "$1"/*) ]]; } # <folder> <path>: path is folder or in it
+holds "$out_real" "$(realpath -m -- "${HOME:-/}")" && refuse_out "it is \$HOME or holds it"
+holds "$out_real" "$(pwd -P)" && refuse_out "it is the current folder or holds it"
+holds "$out_real" "$(realpath -m -- "$ROOT")" && refuse_out "it is the repository or holds it"
+if [[ -e $out_real ]]; then
+  [[ -d $out_real ]] || refuse_out "it is not a folder"
+  if [[ -n $(ls -A -- "$out_real") && ! -f $out_real/repo/index-v2.json ]]; then
+    refuse_out "it is not empty and holds no F-Droid site made before (repo/index-v2.json)"
+  fi
+fi
 
 GH_REPO=${GH_REPO:-janusz-bit/brulion}
 export GH_REPO
@@ -316,6 +338,7 @@ elif codes != sorted(map(int, names)):
 [[ -z $index_problem ]] || die "$index_problem"
 
 # The site.
+out=$out_real
 rm -rf -- "$out"
 mkdir -p -- "$out"
 cp -r -- "$work/repo" "$out/repo"
