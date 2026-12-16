@@ -142,6 +142,9 @@ export function CalendarEventDialog({ event, onClose }: CalendarEventDialogProps
     setRsvpBusy(null);
     setRsvpError('');
     setFormError('');
+    // A successful save closes the dialog without clearing `saving`, and CalendarView keeps the
+    // dialog mounted with `event={null}`: without this the next opening's Save stays disabled.
+    setSaving(false);
     setConfirmDiscard(false);
 
     const nextTitle = ev.title;
