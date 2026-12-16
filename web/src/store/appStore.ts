@@ -1314,7 +1314,12 @@ function currentTargetFromState(state: AppState): NavigateTarget {
   return {
     destination: state.activeDestination,
     pageId: state.activePageId ?? undefined,
-    threadId: state.activeThreadId ?? undefined,
+    // The selected agent thread is remembered across views, but it is part of where the user is
+    // only in Agents: elsewhere it would make every history entry differ from a plain target
+    // (re-opening the open page recorded it again) and bring back an old thread on Back.
+    ...(state.activeDestination === 'agents' && state.activeThreadId
+      ? { threadId: state.activeThreadId }
+      : {}),
     tag: state.activeTag ?? undefined,
     extensionId: state.activeExtensionId ?? undefined,
     viewId: state.activeExtensionViewId ?? undefined,
@@ -3572,7 +3577,9 @@ export const useAppStore = create<AppState>((set, get) => ({
           : null,
       arrivedFromPage: options.arrivedFromPage ?? null,
       historyBack: nextBack,
-      historyForward: recordHistory ? [] : state.historyForward,
+      // Arriving where the user already is (closing a background tab, re-selecting the open
+      // page) is no step forward: the forward history stays.
+      historyForward: recordHistory && !sameSpot ? [] : state.historyForward,
       inspectorTab: nextInspectorTab,
       mobileDrawerOpen: false,
       mobileInspectorOpen: false,

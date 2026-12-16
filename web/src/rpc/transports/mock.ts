@@ -5186,7 +5186,18 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
             page: existing,
           });
         }
+        // Rust `page_delete`: when the active tab showed the deleted page, its left neighbour
+        // (or the first tab) becomes active.
+        const activeRemovedPos = tabs.findIndex(
+          (tab) =>
+            tab.id === activeTabId &&
+            tab.target.destination === 'page' &&
+            tab.target.pageId === p.pageId,
+        );
         tabs = tabs.filter((tab) => !(tab.target.destination === 'page' && tab.target.pageId === p.pageId));
+        if (activeRemovedPos >= 0 && tabs.length > 0) {
+          activeTabId = tabs[Math.min(Math.max(0, activeRemovedPos - 1), tabs.length - 1)]!.id;
+        }
         if (tabs.length === 0) {
           tabs = [{ id: 'tab-journal', title: 'Dziennik', target: { destination: 'journal' } }];
           activeTabId = 'tab-journal';
