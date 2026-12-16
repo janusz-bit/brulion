@@ -72,12 +72,6 @@ additional deep-dive audit waves whenever the backlog drains while quota remains
     - "Append to page" with `{{text}}` from an encrypted event → the target is not written.
     - The `.mdenc` test must corrupt the file on current `main`.
 
-- **[P1-BUG] `fiszki` plugin panics on a review-log line with Polish letters near the start, trapping every flashcard view** *(verified by AUDIT W2-UI-DATA, 2026-12-16)*
-  - **Scope:** `plugins/fiszki/src/storage.rs` + rebuilt built-in WASM blobs in `rust/crates/brulion-wasm-plugins/builtin/` (`scripts/build-wasm-plugins.sh`)
-  - **Problem:** `parse_log_line` (`plugins/fiszki/src/storage.rs:971`) executes `let date = &line[i..i + 10];` **before** checking `b[i+4] == b'-'`, `b[i+7] == b'-'`, and `b[i+10] == b' '` (`:972`). The only prior guard (`i + 11 > b.len()`) checks byte length, not UTF-8 char boundaries. Any line like `- 2026-12-1ą powtórka` or `- aąąąąąą` in `Fiszki/Powtórki YYYY-MM` slices inside a 2-byte UTF-8 character and panics. Because `plugins/Cargo.toml:27` sets `panic = "abort"`, the WASM guest traps and breaks every flashcard view (`new_today`, stats, main view).
-  - **Done when:** Separator byte checks run before slicing (or `line.get(i..i + 10)?` is used), malformed lines are cleanly skipped, and `scripts/build-wasm-plugins.sh` refreshes `builtin/fiszki.wasm` and `builtin/SOURCE_SHA256` (passing `builtin_freshness`).
-  - **Tests:** Failing native unit tests FIRST in `plugins/fiszki/src/storage.rs`: `parse_log_line("- 2026-12-1ą 18:30 dobrze · nowa · x")`, `- aąąąąąą`, `- żżżżżżżżżżżż`, `-\tąćęłńóśźż ąćę`, CRLF lines return `None` without panicking, valid lines still parse, and a `LogStore` test with a mixed page succeeds.
-
 - **[P2-BUG] `asystent` `append_to_page` writes LF line endings into CRLF notes** *(verified by AUDIT W2-UI-DATA, 2026-12-16)*
   - **Scope:** `plugins/asystent/src/tools.rs` + rebuilt built-in WASM blobs in `rust/crates/brulion-wasm-plugins/builtin/` (`scripts/build-wasm-plugins.sh`)
   - **Problem:** At `plugins/asystent/src/tools.rs:1033-1039`, `append_to_page` hardcodes `"\n"` for the separator and trailing newline and inserts AI Markdown `\n` lines raw into CRLF notes (`"a\r\nb\r\n"` → `"a\r\nb\r\nZażółć\ngęślą\n"`), violating the line-ending preservation rule in `CLAUDE.md`.
