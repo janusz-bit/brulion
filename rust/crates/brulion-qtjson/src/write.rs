@@ -1,6 +1,6 @@
 //! `QJsonDocument::toJson()`: Qt 6.12's `QJsonPrivate::Writer` and its number format.
 
-use crate::value::{JsonString, Object, Value};
+use crate::value::{JsonString, Value};
 
 /// `QJsonDocument::JsonFormat`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
@@ -28,7 +28,72 @@ fn indent(out: &mut String, level: usize) {
     out.extend(std::iter::repeat_n(' ', 4 * level));
 }
 
-fn write_value(v: &Value, out: &mut String, level: usize, compact: bool) {
+/// A container being written: its members still to come, its own level, whether one was written.
+enum Open<'a> {
+    Array(std::slice::Iter<'a, Value>, usize, bool),
+    Object(std::slice::Iter<'a, (JsonString, Value)>, usize, bool),
+}
+
+/// Qt's `objectContentToJson()` / `arrayContentToJson()` walk, with its own stack of open
+/// containers instead of the thread's (the deepest document Qt reads fits any thread's stack).
+fn write_value(root: &Value, out: &mut String, level: usize, compact: bool) {
+    let mut open: Vec<Open<'_>> = Vec::new();
+    let mut next = Some((root, level));
+    loop {
+        if let Some((v, level)) = next.take() {
+            match v {
+                Value::Array(a) => {
+                    out.push_str(if compact { "[" } else { "[\n" });
+                    open.push(Open::Array(a.iter(), level, false));
+                }
+                Value::Object(o) => {
+                    out.push_str(if compact { "{" } else { "{\n" });
+                    open.push(Open::Object(o.entries().iter(), level, false));
+                }
+                scalar => write_scalar(scalar, out),
+            }
+        }
+        let Some(container) = open.last_mut() else {
+            return;
+        };
+        let (member, level, started) = match container {
+            Open::Array(items, level, started) => {
+                (items.next().map(|v| (None, v)), *level, started)
+            }
+            Open::Object(members, level, started) => {
+                (members.next().map(|(k, v)| (Some(k), v)), *level, started)
+            }
+        };
+        let inner = level + usize::from(!compact);
+        match member {
+            Some((key, v)) => {
+                if *started {
+                    out.push_str(if compact { "," } else { ",\n" });
+                }
+                *started = true;
+                indent(out, inner);
+                if let Some(key) = key {
+                    out.push('"');
+                    escape_into(key, out);
+                    out.push_str(if compact { "\":" } else { "\": " });
+                }
+                next = Some((v, inner));
+            }
+            None => {
+                if *started && !compact {
+                    out.push('\n');
+                }
+                indent(out, level);
+                out.push(match open.pop() {
+                    Some(Open::Object(..)) => '}',
+                    _ => ']',
+                });
+            }
+        }
+    }
+}
+
+fn write_scalar(v: &Value, out: &mut String) {
     match v {
         Value::Bool(true) => out.push_str("true"),
         Value::Bool(false) => out.push_str("false"),
@@ -45,51 +110,7 @@ fn write_value(v: &Value, out: &mut String, level: usize, compact: bool) {
             escape_into(s, out);
             out.push('"');
         }
-        Value::Array(a) => {
-            out.push_str(if compact { "[" } else { "[\n" });
-            write_array(a, out, level + usize::from(!compact), compact);
-            indent(out, level);
-            out.push(']');
-        }
-        Value::Object(o) => {
-            out.push_str(if compact { "{" } else { "{\n" });
-            write_object(o, out, level + usize::from(!compact), compact);
-            indent(out, level);
-            out.push('}');
-        }
-        Value::Null | Value::Undefined => out.push_str("null"),
-    }
-}
-
-fn write_array(a: &[Value], out: &mut String, level: usize, compact: bool) {
-    for (i, v) in a.iter().enumerate() {
-        indent(out, level);
-        write_value(v, out, level, compact);
-        if i + 1 == a.len() {
-            if !compact {
-                out.push('\n');
-            }
-        } else {
-            out.push_str(if compact { "," } else { ",\n" });
-        }
-    }
-}
-
-fn write_object(o: &Object, out: &mut String, level: usize, compact: bool) {
-    let count = o.len();
-    for (i, (key, value)) in o.iter().enumerate() {
-        indent(out, level);
-        out.push('"');
-        escape_into(key, out);
-        out.push_str(if compact { "\":" } else { "\": " });
-        write_value(value, out, level, compact);
-        if i + 1 == count {
-            if !compact {
-                out.push('\n');
-            }
-        } else {
-            out.push_str(if compact { "," } else { ",\n" });
-        }
+        Value::Null | Value::Undefined | Value::Array(_) | Value::Object(_) => out.push_str("null"),
     }
 }
 
