@@ -3091,3 +3091,333 @@ fn agent_writes_on_disk_keep_modes_and_dot_new_siblings() {
         0o600
     );
 }
+
+// ---- Device scopes on streams, session turns and projects ---------------------------------------
+
+/// One scoped request of [`device_scopes_guard_streams_turns_and_projects`].
+struct ScopedCall {
+    method: &'static str,
+    target: String,
+    body: Option<Object>,
+    /// The scope the call needs.
+    needs: &'static str,
+}
+
+fn scoped_calls(stream: &str) -> Vec<ScopedCall> {
+    let call = |method, target: String, body: Option<Object>, needs| ScopedCall {
+        method,
+        target,
+        body,
+        needs,
+    };
+    let mut open = Object::new();
+    open.insert("agent", "fake");
+    let mut prompt_params = Object::new();
+    prompt_params.insert("sessionId", "sess-2");
+    prompt_params.insert("prompt", Value::Array(Vec::new()));
+    let mut prompt = Object::new();
+    prompt.insert("jsonrpc", "2.0");
+    prompt.insert("id", 20_i64);
+    prompt.insert("method", "session/prompt");
+    prompt.insert("params", prompt_params);
+    let mut send = Object::new();
+    send.insert("from", 1_i64);
+    send.insert("messages", Value::Array(vec![Value::Object(prompt)]));
+    let mut commit = Object::new();
+    commit.insert("message", "poprawka ąćęłńóśźż");
+    commit.insert("mode", "all");
+    let mut pr = Object::new();
+    pr.insert("title", "Nowa funkcja żółwia");
+    pr.insert("base", "main");
+    let mut revert = Object::new();
+    revert.insert("checkpoint", "cp-654321");
+    let mut worktree = Object::new();
+    worktree.insert("title", "Wątek źdźbła");
+    let mut answer = Object::new();
+    answer.insert("optionId", "opt-yes");
+    vec![
+        call("POST", "/acp/v1/streams".to_owned(), Some(open), "start"),
+        call(
+            "POST",
+            format!("/acp/v1/streams/{stream}/send"),
+            Some(send),
+            "steer",
+        ),
+        call(
+            "GET",
+            format!("/acp/v1/streams/{stream}/receive?after=0&wait=0"),
+            None,
+            "see",
+        ),
+        call(
+            "POST",
+            "/acp/v1/sessions/sess-1/turn".to_owned(),
+            Some(answer),
+            "steer",
+        ),
+        call("GET", "/acp/v1/projects".to_owned(), None, "see"),
+        call(
+            "GET",
+            "/acp/v1/projects/kod/changes".to_owned(),
+            None,
+            "see",
+        ),
+        call(
+            "GET",
+            "/acp/v1/projects/kod/diff?path=src/main.rs".to_owned(),
+            None,
+            "see",
+        ),
+        call(
+            "GET",
+            "/acp/v1/projects/kod/branches".to_owned(),
+            None,
+            "see",
+        ),
+        call(
+            "POST",
+            "/acp/v1/projects/kod/commit".to_owned(),
+            Some(commit),
+            "steer",
+        ),
+        call(
+            "POST",
+            "/acp/v1/projects/kod/push".to_owned(),
+            Some(Object::new()),
+            "steer",
+        ),
+        call(
+            "POST",
+            "/acp/v1/projects/kod/pr".to_owned(),
+            Some(pr),
+            "steer",
+        ),
+        call(
+            "POST",
+            "/acp/v1/projects/kod/revert".to_owned(),
+            Some(revert),
+            "steer",
+        ),
+        call(
+            "POST",
+            "/acp/v1/projects/kod/worktrees".to_owned(),
+            Some(worktree),
+            "start",
+        ),
+        // Last: a GET of a running turn retires the stream it runs on, and a DELETE stops it.
+        call(
+            "GET",
+            "/acp/v1/sessions/sess-1/turn".to_owned(),
+            None,
+            "see",
+        ),
+        call(
+            "DELETE",
+            "/acp/v1/sessions/sess-1/turn".to_owned(),
+            None,
+            "steer",
+        ),
+    ]
+}
+
+fn scope_refusal(r: &WireResponse) -> Option<String> {
+    (r.status == 403 && r.error_code() == "scope")
+        .then(|| r.json().value("error").get("message").to_qstring())
+}
+
+#[test]
+fn device_scopes_guard_streams_turns_and_projects() {
+    let git_state = Rc::new(RefCell::new(FakeGitState {
+        worktrees: vec![Worktree {
+            path: "/projects/kod".to_owned(),
+            head: "1111111".to_owned(),
+            branch: "main".to_owned(),
+            ..Worktree::default()
+        }],
+        branches: vec![Branch {
+            name: "main".to_owned(),
+            ref_name: "refs/heads/main".to_owned(),
+            oid: "1111111".to_owned(),
+            current: true,
+            ..Branch::default()
+        }],
+        changes: vec![GitFileChange {
+            path: "src/main.rs".to_owned(),
+            old_path: String::new(),
+            change: Change::Modified,
+            additions: 1,
+            deletions: 0,
+            binary: false,
+        }],
+        ..FakeGitState::default()
+    }));
+    let mut h = HostHarness::new(AcpHostOptions {
+        projects_file: "/state/code-projects.json".to_owned(),
+        question_wait_ms: 10_000,
+        ..AcpHostOptions::default()
+    });
+    h.mem.borrow_mut().insert_dir("/projects/kod/src");
+    h.mem
+        .borrow_mut()
+        .insert_file("/projects/kod/src/main.rs", "// żółw\n".as_bytes().to_vec());
+    h.mem.borrow_mut().insert_file(
+        "/state/code-projects.json",
+        r#"[{"id":"kod","name":"Kod żółwia","path":"/projects/kod"}]"#
+            .as_bytes()
+            .to_vec(),
+    );
+    h.host
+        .set_git(Box::new(FakeGitBackend::new(git_state.clone())));
+    h.start();
+
+    // With every scope (a new device's default): a stream whose turn runs.
+    let (token, id) = h.pair_device("Telefon Zażółć");
+    let stream = h.open_stream(&token, "fake", &[]);
+    let mut params = Object::new();
+    params.insert("sessionId", "sess-1");
+    params.insert("prompt", Value::Array(Vec::new()));
+    let mut prompt = Object::new();
+    prompt.insert("jsonrpc", "2.0");
+    prompt.insert("id", 10_i64);
+    prompt.insert("method", "session/prompt");
+    prompt.insert("params", params);
+    assert_eq!(
+        h.send_to_stream(&token, &stream, 0, vec![prompt]).status,
+        200
+    );
+    let spawned = h.agent_log.borrow().spawned.len();
+    let run = |h: &mut HostHarness, c: &ScopedCall| {
+        h.json_req(c.method, &c.target, Some(&token), c.body.as_ref())
+    };
+
+    // No scopes: every call is refused, naming the scope it needs; nothing happens.
+    assert!(acp_grant("/state/acp-remote.json", &id, "", h.fs.clone()).ok);
+    for c in scoped_calls(&stream) {
+        let r = run(&mut h, &c);
+        assert_eq!(
+            scope_refusal(&r).as_deref(),
+            Some(c.needs),
+            "{} {} without scopes: {} {}",
+            c.method,
+            c.target,
+            r.status,
+            from_utf8(&r.body)
+        );
+    }
+    assert_eq!(h.agent_log.borrow().spawned.len(), spawned);
+    assert_eq!(h.agent_log.borrow().written[&stream].len(), 1);
+    assert!(git_state.borrow().commits.is_empty());
+    assert_eq!(git_state.borrow().pushes, 0);
+    assert!(git_state.borrow().prs.is_empty());
+    assert!(git_state.borrow().restores.is_empty());
+    assert_eq!(git_state.borrow().worktrees.len(), 1);
+    assert_eq!(h.host.stream_count(), 1);
+    assert_eq!(
+        h.host.turn(&id, "sess-1").map(|t| t.state),
+        Some(HostTurnState::Running)
+    );
+
+    // `see` only: what reads answers 200, what changes is refused. (Not yet the turn's GET,
+    // which retires the stream: checked once the stream has served `steer`.)
+    assert!(acp_grant("/state/acp-remote.json", &id, "see", h.fs.clone()).ok);
+    for c in scoped_calls(&stream) {
+        if c.target.contains("/sessions/") && c.method == "GET" {
+            continue;
+        }
+        let r = run(&mut h, &c);
+        if c.needs == "see" {
+            assert_eq!(
+                r.status,
+                200,
+                "{} {} with see: {}",
+                c.method,
+                c.target,
+                from_utf8(&r.body)
+            );
+        } else {
+            assert_eq!(
+                scope_refusal(&r).as_deref(),
+                Some(c.needs),
+                "{} {} with see: {} {}",
+                c.method,
+                c.target,
+                r.status,
+                from_utf8(&r.body)
+            );
+        }
+    }
+    assert!(git_state.borrow().commits.is_empty());
+    assert_eq!(h.host.stream_count(), 1);
+
+    // `see,steer`: sending, answering, git and stopping a turn pass the scope check; a new
+    // agent or worktree still needs `start`.
+    assert!(acp_grant("/state/acp-remote.json", &id, "see,steer", h.fs.clone()).ok);
+    for c in scoped_calls(&stream) {
+        let r = run(&mut h, &c);
+        let what = format!(
+            "{} {} with see,steer: {} {}",
+            c.method,
+            c.target,
+            r.status,
+            from_utf8(&r.body)
+        );
+        if c.needs == "start" {
+            assert_eq!(scope_refusal(&r).as_deref(), Some("start"), "{what}");
+        } else {
+            assert_eq!(scope_refusal(&r), None, "{what}");
+            assert!(r.status < 400 || r.error_code() == "no_question", "{what}");
+        }
+    }
+    assert_eq!(h.agent_log.borrow().spawned.len(), spawned);
+    assert_eq!(h.agent_log.borrow().written[&stream].len(), 3);
+    assert_eq!(git_state.borrow().commits.len(), 1);
+    assert_eq!(git_state.borrow().commits[0].message, "poprawka ąćęłńóśźż");
+    assert_eq!(git_state.borrow().pushes, 2, "push and pr push");
+    assert_eq!(git_state.borrow().prs.len(), 1);
+    assert_eq!(git_state.borrow().restores, vec!["cp-654321"]);
+    assert_eq!(git_state.borrow().worktrees.len(), 1);
+
+    // All three: everything goes, a new agent and a worktree included.
+    assert!(
+        acp_grant(
+            "/state/acp-remote.json",
+            &id,
+            "see,steer,start",
+            h.fs.clone()
+        )
+        .ok
+    );
+    let stream2 = h.open_stream(&token, "fake", &[]);
+    for c in scoped_calls(&stream2) {
+        let r = run(&mut h, &c);
+        assert_eq!(
+            scope_refusal(&r),
+            None,
+            "{} {} with every scope: {} {}",
+            c.method,
+            c.target,
+            r.status,
+            from_utf8(&r.body)
+        );
+    }
+    assert_eq!(h.agent_log.borrow().spawned.len(), spawned + 2);
+    assert_eq!(git_state.borrow().commits.len(), 2);
+    assert_eq!(git_state.borrow().worktrees.len(), 2);
+
+    // `see` alone reads a session's turn too.
+    assert!(acp_grant("/state/acp-remote.json", &id, "see", h.fs.clone()).ok);
+    let turn = h.json_req("GET", "/acp/v1/sessions/sess-1/turn", Some(&token), None);
+    assert_eq!(turn.status, 200, "{}", from_utf8(&turn.body));
+
+    // A device stops its own stream whatever its scopes, as with its terminals.
+    assert!(acp_grant("/state/acp-remote.json", &id, "start", h.fs.clone()).ok);
+    let stream3 = h.open_stream(&token, "fake", &[]);
+    assert!(acp_grant("/state/acp-remote.json", &id, "", h.fs.clone()).ok);
+    let stop = h.json_req(
+        "DELETE",
+        &format!("/acp/v1/streams/{stream3}"),
+        Some(&token),
+        None,
+    );
+    assert_eq!(stop.status, 204, "{}", from_utf8(&stop.body));
+}

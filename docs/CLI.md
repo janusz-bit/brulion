@@ -1397,7 +1397,15 @@ user with its threads and agents, and acts on them. On the server (GET info's fe
   them has all three. `brulion-cli acp clients` lists them, `acp grant <device> see,steer` sets them
   (all at once; "" none), `acp revoke <device> --scope steer` takes one back (the device stays
   paired; without `--scope` the device is unpaired). A request beyond its scopes: 403 `scope` with
-  the scope it needs. They count for this host's app's conversations too.
+  the scope it needs (`{"error":{"code":"scope","message":"steer"}}`). They count for this host's
+  app's conversations too. What each endpoint needs:
+
+  | Scope | Endpoints |
+  |---|---|
+  | `see` | `GET chats`, `chats/page`, `chats/picture`; `GET streams/<s>/receive`; `GET sessions/<s>/turn`; `GET projects`, `projects/<id>/changes`, `/diff`, `/branches`; `GET terminals/<t>/output` |
+  | `steer` | `POST chats/send`, `stop`, `answer`, `option`, `resume`; `POST streams/<s>/send` (any JSON-RPC to the agent: prompts, permission answers); `POST` / `DELETE sessions/<s>/turn` (answer its question, stop the turn); `POST projects/<id>/commit`, `/push`, `/pr`, `/revert`; `POST terminals/<t>/input`, `/resize` |
+  | `start` | `POST chats/start`; `POST streams` (a new agent process); `POST projects/<id>/worktrees`, `/terminals` |
+  | none | `GET info`, `devices`, `devices/inbox`, `POST devices/publish`, `done` (relayed requests go by the target device's scopes); `DELETE streams/<s>` and `DELETE terminals/<t>` (a device always stops its own) |
 * A client of an older host (no feature `devices`) asks only `GET chats` as today; an older client
   of a new host sees the host's own conversations only.
 * **The app that started the server** is a client of it too: the desktop app's sharing puts a token

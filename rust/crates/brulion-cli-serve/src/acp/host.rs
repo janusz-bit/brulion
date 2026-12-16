@@ -3396,6 +3396,16 @@ impl AcpHost {
             }
         };
 
+        if let Some(needed) = device_scope_for(&request.method, endpoint)
+            && !who.scopes.contains(needed)
+        {
+            let name = scope_names(Scopes::of(needed))
+                .into_iter()
+                .next()
+                .unwrap_or_default();
+            self.send_reply(reply, api_error(403, "scope", &name));
+            return;
+        }
         if endpoint == "info" {
             let resp = self.info();
             self.send_reply(reply, resp);
@@ -7847,6 +7857,26 @@ fn only_method(method: &str, allowed: &str) -> Option<Response> {
         None
     } else {
         Some(api_error(405, "method", "Method not allowed"))
+    }
+}
+
+/// The scope a paired device needs for a request to an agent's stream, a session's turn or a
+/// project (`chats/*` go by `scope_for`, `terminals/*` by their own check); `None`: no scope
+/// (`info`, `devices`, stopping the device's own stream). The method is one `on_headers` let in.
+fn device_scope_for(method: &str, endpoint: &str) -> Option<Scope> {
+    let parts: Vec<&str> = endpoint.split('/').collect();
+    match parts.as_slice() {
+        ["streams"] | ["projects", _, "worktrees" | "terminals"] => Some(Scope::Start),
+        ["streams", _, "send"] => Some(Scope::Steer),
+        ["streams", _, "receive"]
+        | ["projects"]
+        | ["projects", _, "changes" | "diff" | "branches"] => Some(Scope::See),
+        ["sessions", _, "turn"] if method == "GET" => Some(Scope::See),
+        ["sessions", _, "turn"] => Some(Scope::Steer),
+        ["projects", _, action] if RemoteGitRequest::kind_of(action).is_some() => {
+            Some(Scope::Steer)
+        }
+        _ => None,
     }
 }
 
