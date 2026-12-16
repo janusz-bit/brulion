@@ -152,6 +152,7 @@ export function FlashcardsView() {
   const tree = useAppStore((s) => s.tree);
   const vaultPath = useAppStore((s) => s.vaultPath);
   const attachments = useAppStore((s) => s.attachments);
+  const attachmentsHydrated = useAppStore((s) => s.attachmentsHydrated);
   const paletteOpen = useAppStore((s) => s.paletteOpen);
   const switcherOpen = useAppStore((s) => s.switcherOpen);
   const shortcutsOpen = useAppStore((s) => s.shortcutsOpen);
@@ -182,8 +183,8 @@ export function FlashcardsView() {
   const pluginDisabled = flashcardsExtension !== null && !flashcardsExtension.enabled;
 
   const resolveCardAssetUrl = useCallback(
-    (target: string): string | null => resolveNoteAssetUrl(target, vaultPath, attachments),
-    [vaultPath, attachments],
+    (target: string): string | null => resolveNoteAssetUrl(target, vaultPath, attachments, { attachmentsHydrated }),
+    [vaultPath, attachments, attachmentsHydrated],
   );
 
   const [activeTab, setActiveTab] = useState<FlashcardsTab>('review');

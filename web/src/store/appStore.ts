@@ -609,6 +609,11 @@ export interface AppState {
   attachmentsTotalBytes: number;
   attachmentsKind: AttachmentFilterKind;
   attachmentsQuery: string;
+  /**
+   * Whether `attachments.list` has answered (or failed) since the notebook was opened: until it
+   * has, embeds the index would have to place show a placeholder (`resolveNoteAssetUrl`).
+   */
+  attachmentsHydrated: boolean;
   lockStatus: LockStatus;
   notifications: NotificationItem[];
   notificationsUnreadCount: number;
@@ -1884,6 +1889,7 @@ function createVaultScopedResetState() {
     attachmentsTotalBytes: 0,
     attachmentsKind: 'all' as AttachmentFilterKind,
     attachmentsQuery: '',
+    attachmentsHydrated: false,
     notifications: [] as NotificationItem[],
     notificationsUnreadCount: 0,
     trashItems: [] as TrashItemDto[],
@@ -1951,6 +1957,25 @@ async function hydrateBootstrapData(args: {
 
   // In the order the views are likely to be wanted: the shell answers one call at a time.
   const jobs: Array<Promise<void>> = [];
+  // First: the journal and pages shown now wait on it to place their pictures (a bare
+  // `![[photo.png]]` lives in `assets/`, the browser's pictures are its `previewUrl`s). Settled
+  // either way, so a file that is really missing shows its error after it.
+  jobs.push(
+    client.call('attachments.list', { kind: 'all' }).then(
+      (res) => {
+        if (!current() || attachmentsSeq !== attachmentsLoadSeq) return;
+        set({
+          attachments: res.items,
+          attachmentsTotalBytes: res.totalBytes,
+          attachmentsHydrated: true,
+        });
+      },
+      () => {
+        if (!current() || attachmentsSeq !== attachmentsLoadSeq) return;
+        set({ attachmentsHydrated: true });
+      },
+    ),
+  );
   if (!extensionsKnown) {
     jobs.push(
       settle(client.call('extensions.list', {}), (res) => {
@@ -1990,10 +2015,6 @@ async function hydrateBootstrapData(args: {
     }),
     settle(client.call('tags.list', {}), (res) => set({ tags: res.tags })),
     settle(client.call('projects.list', {}), (res) => set({ projects: res.projects })),
-    settle(client.call('attachments.list', { kind: 'all' }), (res) => {
-      if (attachmentsSeq !== attachmentsLoadSeq) return;
-      set({ attachments: res.items, attachmentsTotalBytes: res.totalBytes });
-    }),
     settle(client.call('notifications.list', {}), (res) => {
       set({ notifications: res.items, notificationsUnreadCount: res.unreadCount });
     }),
@@ -2144,6 +2165,7 @@ async function reloadVaultSecondaryData(
           attachmentsTotalBytes: attachmentsRes.totalBytes,
         }
       : {}),
+    attachmentsHydrated: true,
     ...(lockRes ? { lockStatus: lockRes } : {}),
     ...(canvasRes && canvasSeq === canvasLoadSeq ? { activeCanvas: canvasRes } : {}),
     ...(periodicRes ? { periodicNotes: periodicRes } : {}),
@@ -2533,6 +2555,7 @@ const INITIAL_DATA_STATE = {
   attachmentsTotalBytes: 0,
   attachmentsKind: 'all' as AttachmentFilterKind,
   attachmentsQuery: '',
+  attachmentsHydrated: false,
   lockStatus: DEFAULT_LOCK_STATUS,
   notifications: [] as NotificationItem[],
   notificationsUnreadCount: 0,
@@ -2985,6 +3008,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         habitsToday: todayIso,
         attachmentsKind: 'all',
         attachmentsQuery: '',
+        attachmentsHydrated: false,
         settings: settingsRes,
         ...(extensionsRes
           ? {
@@ -3841,7 +3865,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         const res = await c.call('attachments.list', {});
         const fetched = findVaultAttachment(name, res.items);
         if (fetched) {
-          set({ attachments: res.items });
+          set({ attachments: res.items, attachmentsHydrated: true });
           return fetched;
         }
       } catch {
@@ -7314,13 +7338,19 @@ export const useAppStore = create<AppState>((set, get) => ({
     const nextQuery = query ?? attachmentsQuery;
     set({ attachmentsKind: nextKind, attachmentsQuery: nextQuery });
     attachmentsLoadSeq += 1;
-    const res = await client.call('attachments.list', {
-      kind: nextKind,
-      query: nextQuery,
-    });
+    const res = await client
+      .call('attachments.list', {
+        kind: nextKind,
+        query: nextQuery,
+      })
+      .catch((err: unknown) => {
+        set({ attachmentsHydrated: true });
+        throw err;
+      });
     set({
       attachments: res.items,
       attachmentsTotalBytes: res.totalBytes,
+      attachmentsHydrated: true,
     });
   },
 

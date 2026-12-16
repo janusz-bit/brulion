@@ -136,6 +136,44 @@ describe('bootstrap in two phases', () => {
     expect(store().ready).toBe(true);
   });
 
+  it('asks for the attachment index first in the second phase and says when it has answered', async () => {
+    const shell = gatedTransport(['attachments.list']);
+    const client = new BrulionClient(shell.transport);
+    const started = store().bootstrap(client);
+    await until(() => store().ready && shell.waiting('attachments.list') > 0, 'attachments held');
+
+    expect(store().attachmentsHydrated).toBe(false);
+    const readyAt = shell.calls.indexOf('attachments.list');
+    // Nothing of the second phase is asked before the attachment index.
+    const later = ['commands.list', 'tasks.list', 'sync.status', 'agents.list', 'tags.list'];
+    for (const method of later) {
+      const at = shell.calls.indexOf(method);
+      if (at >= 0) expect(at).toBeGreaterThan(readyAt);
+    }
+
+    shell.release('attachments.list');
+    await until(() => store().attachmentsHydrated, 'attachments hydrated');
+    expect(store().attachments).toEqual(
+      (await shell.direct.call('attachments.list', { kind: 'all' })).items,
+    );
+    await started;
+  });
+
+  it('counts a failed attachment index as hydrated, so a missing file shows its error', async () => {
+    const shell = gatedTransport(['attachments.list']);
+    shell.replaceNext('attachments.list', () => {
+      throw new Error('Brak dostępu do załączników — ąćęłńóśźż');
+    });
+    const client = new BrulionClient(shell.transport);
+    const started = store().bootstrap(client);
+    await until(() => store().ready && shell.waiting('attachments.list') > 0, 'attachments held');
+    expect(store().attachmentsHydrated).toBe(false);
+    shell.release('attachments.list');
+    await started;
+    expect(store().attachmentsHydrated).toBe(true);
+    expect(store().attachments).toEqual([]);
+  });
+
   it('keeps the views that are not first out of the first-paint calls', async () => {
     const shell = gatedTransport(DEFERRED);
     const client = new BrulionClient(shell.transport);

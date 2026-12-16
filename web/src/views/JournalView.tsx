@@ -93,6 +93,7 @@ export function JournalView({ compact = false, focusMode = false }: JournalViewP
   const totalDaysWithNotes = useAppStore((s) => s.totalDaysWithNotes);
   const journalDayContext = useAppStore((s) => s.journalDayContext);
   const attachments = useAppStore((s) => s.attachments);
+  const attachmentsHydrated = useAppStore((s) => s.attachmentsHydrated);
   const pushToast = useAppStore((s) => s.pushToast);
   // The shared fullscreen viewer, with every picture the stream shows as its gallery.
   const [lightbox, setLightbox] = useState<{ images: LightboxImageItem[]; index: number } | null>(
@@ -102,7 +103,7 @@ export function JournalView({ compact = false, focusMode = false }: JournalViewP
   // The picture last clicked: tells two embeds of one file apart when the gallery opens.
   const clickedImageRef = useRef<Element | null>(null);
   const resolveAssetUrl = (target: string): string | null =>
-    resolveNoteAssetUrl(target, vaultPath, attachments);
+    resolveNoteAssetUrl(target, vaultPath, attachments, { attachmentsHydrated });
   const openPage = useAppStore((s) => s.openPage);
   const openJournalDay = useAppStore((s) => s.openJournalDay);
   const followLink = useAppStore((s) => s.followLink);

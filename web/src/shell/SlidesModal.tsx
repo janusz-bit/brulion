@@ -230,6 +230,7 @@ export function SlidesModal({
   const { t } = useI18n();
   const vaultPath = useAppStore((s) => s.vaultPath);
   const attachments = useAppStore((s) => s.attachments);
+  const attachmentsHydrated = useAppStore((s) => s.attachmentsHydrated);
   const tree = useAppStore((s) => s.tree);
   const openPage = useAppStore((s) => s.openPage);
 
@@ -264,8 +265,8 @@ export function SlidesModal({
   }, [open]);
 
   const resolveAssetUrl = useCallback(
-    (target: string) => resolveNoteAssetUrl(target, vaultPath, attachments),
-    [vaultPath, attachments],
+    (target: string) => resolveNoteAssetUrl(target, vaultPath, attachments, { attachmentsHydrated }),
+    [vaultPath, attachments, attachmentsHydrated],
   );
 
   const handleOpenLink = useCallback(

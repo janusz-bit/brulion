@@ -1,6 +1,7 @@
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
+  ImageEmbed,
   MediaEmbedTile,
   canPlayEmbeddedMedia,
   embeddedMediaKind,
@@ -308,5 +309,31 @@ describe('MediaEmbedTile: a .webm is a video, and a sound once it turns out to h
     expect(screen.getByTestId('media-embed-0')).toHaveAttribute('data-state', 'unsupported');
     expect(document.querySelector('audio, video')).toBeNull();
     expect(screen.getByTestId('media-embed-error-0')).toHaveTextContent('Nie można odtworzyć tego pliku.');
+  });
+});
+
+describe('ImageEmbed: a picture whose address changes after a failed load', () => {
+  it('drops the error as soon as it is given another address, without being remounted', () => {
+    const bad = 'asset://localhost/%2Fvault%2Fzdj%C4%99cie-%C5%BC%C3%B3%C5%82w.png';
+    const good = 'asset://localhost/vault/assets/zdjęcie-żółw.png';
+    const { rerender } = render(<ImageEmbed index={0} src={bad} alt="zdjęcie-żółw" />);
+    const figure = screen.getByTestId('image-embed-0');
+    const first = figure.querySelector('img');
+    expect(first).not.toBeNull();
+    fireEvent.error(first as HTMLImageElement);
+    expect(screen.getByRole('alert').textContent).toMatch(
+      /Nie udało się wczytać obrazu|Image could not be loaded/,
+    );
+    expect(figure.querySelector('img')).toBeNull();
+
+    rerender(<ImageEmbed index={0} src={good} alt="zdjęcie-żółw" />);
+    // The same figure (not a new mount) shows the picture at its new address at once.
+    expect(screen.getByTestId('image-embed-0')).toBe(figure);
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(figure.querySelector('img')?.getAttribute('src')).toBe(good);
+
+    // A real failure of the new address is still shown.
+    fireEvent.error(figure.querySelector('img') as HTMLImageElement);
+    expect(screen.getByRole('alert')).not.toBeNull();
   });
 });
