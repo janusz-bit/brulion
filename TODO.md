@@ -77,12 +77,6 @@ additional deep-dive audit waves whenever the backlog drains while quota remains
   - **Done when:** a mismatched range returns `page_conflict`/`invalid_params` and writes nothing. A half-given range is `invalid_params`.
   - **Tests:** failing tests: content `"Łódź tajne hasło"`, range pointing at `"Łódź"` with text `"hasło"` → error, file unchanged; correct UTF-16 range over Polish text → only that span is replaced. `cargo test -p brulion-app-shell encrypt_inline`.
 
-- **[P2-BUG] Report real exit status from Code-mode terminals; never invent `0`** *(proposed by audit-5-tauri-android-wasm, 2026-12-16)*
-  - **Scope:** `src-tauri/src/code_pty.rs`
-  - **Problem:** After stdout EOF, the reader thread polls `try_wait` at most 200×10 ms (`src-tauri/src/code_pty.rs:1089-1115`), then sets `*ec = code.or(Some(0))` and `running = false` (`:1116-1119`). Three failures follow. (1) In pipe-fallback mode (Windows, or Unix without python3: `:942-961`), a shell killed by a signal has `status.code() == None` and shows "exit code 0". (2) A child that closes stdout but keeps running beyond 2 s (e.g. `exec >&-; sleep 60`) shows as exited with 0 while it is alive, and it is reaped only when the session closes. (3) The Python bridge ends with `sys.exit(rc or 0)` (`:245`), so SIGKILL shows as 247, not 137, the usual 128+9 shell code.
-  - **Done when:** The exit code stays `None` (unknown) until the child is really reaped. A later status poll, or `info()`, collects it, and a signal death shows as 128+signal. The bridge exits with `128 - rc` for negative `rc`.
-  - **Tests:** Unix tests through `spawn_session`: `kill -9 $$` (with and without python3, forcing the fallback via `launch`) gives exit code 137 and `running == false`. `exec >&-; sleep 3` reports `running == true` and no exit code after 2.5 s. Command: `(cd src-tauri && cargo test --locked code_pty)`.
-
 - **[P2-BUG] An IME-confirming Enter triggers send, commit or execute** *(proposed by audit-6-web-core-editor, 2026-12-16)*
   - **Scope:** `web/src/shell/ChatSidePane.tsx`, `web/src/shell/InteractiveTableBlock.tsx`, `web/src/shell/CommandPalette.tsx`, `web/src/shell/QuickSwitcher.tsx` (one-line guard each)
   - **Problem:** Unlike `BlockItem.tsx:1475` and `BlockOutliner.tsx:2799`, these Enter handlers never check `event.nativeEvent.isComposing`:
