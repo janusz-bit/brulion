@@ -6,7 +6,8 @@
 
 use brulion_app_settings::{
     AppLockController, AppLockEvent, AppSettings, DEFAULT_DESKTOP_BACKGROUND_MINUTES,
-    DEFAULT_MOBILE_BACKGROUND_MINUTES, MemoryLockHost, SharedEnv, SharedSecrets, SharedSettings,
+    DEFAULT_MOBILE_BACKGROUND_MINUTES, KEY_LOCK_FAILURES, KEY_LOCK_LAST_FAILURE, MemoryLockHost,
+    SharedEnv, SharedSecrets, SharedSettings,
 };
 
 const MINUTE: i64 = 60 * 1000;
@@ -218,6 +219,62 @@ fn wrong_pin_backoff_persists_across_restart() {
     host.advance(30 * 1000);
     assert_eq!(lock2.retry_seconds(&host), 0);
     let _ = lock2.take_events();
+    lock2.unlock(&mut settings2, &mut host, "9876");
+    assert!(!lock2.locked());
+    assert_eq!(lock2.failures(), 0);
+}
+
+#[test]
+fn clock_set_back_does_not_skip_the_wrong_pin_wait() {
+    let (store, secrets, env, mut settings, mut host) = setup();
+    let mut lock = AppLockController::new();
+    lock.set_synchronous(true);
+    lock.init(&settings, &mut host);
+    assert!(lock.set_pin(&mut settings, &mut host, "", "9876").ok);
+    lock.lock_now(&settings, &mut host);
+    for _ in 0..5 {
+        lock.unlock(&mut settings, &mut host, "0000");
+    }
+    assert_eq!(lock.failures(), 5);
+    let t0 = host.wall;
+
+    // The clock is set back a minute: even the right PIN is refused, the wait starts again.
+    host.wall = t0 - MINUTE;
+    assert_eq!(lock.retry_seconds(&host), 30);
+    let _ = lock.take_events();
+    lock.unlock(&mut settings, &mut host, "9876");
+    assert!(lock.locked());
+    assert_eq!(lock.failures(), 5);
+    assert!(lock.take_events().contains(&AppLockEvent::UnlockFinished {
+        ok: false,
+        error: "Too many wrong PINs. Try again in 30 second(s).".to_owned(),
+    }));
+    // The moved anchor is stored at once.
+    assert_eq!(settings.value_i64(KEY_LOCK_LAST_FAILURE, 0), t0 - MINUTE);
+    assert_eq!(settings.value_i64(KEY_LOCK_FAILURES, 0), 5);
+
+    // Set back again on every try: never let through.
+    for _ in 0..20 {
+        host.advance(20_000);
+        host.wall -= MINUTE;
+        lock.unlock(&mut settings, &mut host, "9876");
+        assert!(lock.locked());
+        assert!(lock.retry_seconds(&host) <= 30);
+    }
+    let lowest = host.wall;
+    assert_eq!(settings.value_i64(KEY_LOCK_LAST_FAILURE, 0), lowest);
+
+    // A restart with the clock still set back keeps the stored anchor.
+    let mut settings2 = AppSettings::new(Box::new(store), Box::new(secrets), Box::new(env));
+    let mut lock2 = AppLockController::new();
+    lock2.set_synchronous(true);
+    lock2.init(&settings2, &mut host);
+    host.advance(29_999);
+    assert_eq!(lock2.retry_seconds(&host), 1);
+    lock2.unlock(&mut settings2, &mut host, "9876");
+    assert!(lock2.locked());
+    host.advance(1);
+    assert_eq!(lock2.retry_seconds(&host), 0);
     lock2.unlock(&mut settings2, &mut host, "9876");
     assert!(!lock2.locked());
     assert_eq!(lock2.failures(), 0);

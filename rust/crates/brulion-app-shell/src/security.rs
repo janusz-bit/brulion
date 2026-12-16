@@ -254,6 +254,8 @@ impl SecurityState {
         encrypted_vault: bool,
     ) -> LockStatus {
         self.expire_keyring(mono_now);
+        // (No `observe_wall_clock` here: the anchor moves only where it is stored at once — the
+        // PIN checks; a clock set back shows the full wait until then.)
         let pin_configured = self.pin_hash.is_some();
         let locked = self.lock_state.locked();
         let retry_after_ms = self.retry_after_ms(wall_now);
@@ -316,6 +318,7 @@ impl SecurityState {
             };
         };
 
+        self.observe_wall_clock(wall_now, persist_ctx);
         if !self.lock_state.attempt_allowed(wall_now) {
             let wait_ms = self.retry_after_ms(wall_now);
             let msg = retry_wait_message(wait_ms, language);
@@ -374,6 +377,7 @@ impl SecurityState {
         language: UiLanguage,
         persist_ctx: Option<(&dyn VaultFs, &str)>,
     ) -> LockUnlockResult {
+        self.observe_wall_clock(wall_now, persist_ctx);
         if !self.lock_state.attempt_allowed(wall_now) {
             let wait_ms = self.retry_after_ms(wall_now);
             let msg = retry_wait_message(wait_ms, language);
@@ -442,6 +446,7 @@ impl SecurityState {
         if (wants_remove || new_secret.is_some())
             && let Some(stored_hash) = self.pin_hash.clone()
         {
+            self.observe_wall_clock(wall_now, persist_ctx);
             if !self.lock_state.attempt_allowed(wall_now) {
                 let wait_ms = self.retry_after_ms(wall_now);
                 return Err(RpcError::new(
@@ -722,10 +727,18 @@ impl SecurityState {
     }
 
     fn retry_after_ms(&self, wall_now: i64) -> i64 {
-        if self.lock_state.attempt_allowed(wall_now) {
-            return 0;
+        self.lock_state.retry_wait_ms(wall_now)
+    }
+
+    /// Feed the wall clock to the PIN throttle before a check: a clock set back while a wait
+    /// runs restarts the wait from `wall_now` (`LockState::observe_wall_clock`) instead of
+    /// ending it, and the moved anchor is stored at once so a restart keeps it.
+    fn observe_wall_clock(&mut self, wall_now: i64, persist_ctx: Option<(&dyn VaultFs, &str)>) {
+        if self.lock_state.observe_wall_clock(wall_now)
+            && let Some((fs, state_dir)) = persist_ctx
+        {
+            let _ = self.persist(fs, state_dir);
         }
-        self.lock_state.retry_at().saturating_sub(wall_now).max(0)
     }
 
     fn persist(&self, fs: &dyn VaultFs, state_dir: &str) -> Result<(), RpcError> {
