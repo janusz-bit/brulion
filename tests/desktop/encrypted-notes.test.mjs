@@ -19,8 +19,15 @@ const PASSWORD = 'Źdźbło trawy';
 const WRONG_PASSWORD = 'Zdzblo trawy';
 const HINT = 'łąka za stodołą';
 const SECRET_LINE = 'Zażółć gęślą jaźń';
-const SECRET_WORDS = ['Zażółć', 'gęślą', 'jaźń'];
-const NOTE_TEXT = `- ${SECRET_LINE}\n- drugi blok: pchnąć w tę łódź jeża\n`;
+const SECRET_CANARY_LINE = 'drugi blok: chrząszcz źródlany 8471';
+// `Zażółć gęślą jaźń` itself is bundled in `web/src/i18n/pl.ts` (`fontPickerPangram`), so on a
+// second launch WebView2's V8 bytecode `Code Cache/js/*` legitimately caches the app's own JS
+// bundle containing those words. Scan the notebook for both the pangram and the canary, and scan
+// every profile folder (including every WebView store and cache, with zero exclusions) for the
+// unique Polish canary words and the password.
+const VAULT_SECRET_WORDS = ['Zażółć', 'gęślą', 'jaźń', 'chrząszcz', 'źródlany'];
+const PROFILE_SECRET_WORDS = ['chrząszcz', 'źródlany', 'Źdźbło'];
+const NOTE_TEXT = `- ${SECRET_LINE}\n- ${SECRET_CANARY_LINE}\n`;
 const WRONG_PASSWORD_MESSAGE = 'Nieprawidłowe hasło (lub zaszyfrowana treść została zmieniona).';
 
 /**
@@ -74,12 +81,17 @@ function profileFolders() {
   return [...new Set([profile.vault, ...profile.folders])];
 }
 
-async function assertNoLeakOnDisk(words, what) {
+async function assertNoLeakOnDisk(words, what, folders = profileFolders()) {
   // Saves of caches can come a moment later: wait until nothing more is written, then look.
   const app = await session.app();
   await app.idle();
-  await until(async () => leaksUnder(profileFolders(), words).length === 0 || null, what).catch(() => {});
-  assert.deepEqual(leaksUnder(profileFolders(), words), [], what);
+  await until(async () => leaksUnder(folders, words).length === 0 || null, what).catch(() => {});
+  assert.deepEqual(leaksUnder(folders, words), [], what);
+}
+
+async function assertNoNoteLeakOnDisk(what) {
+  await assertNoLeakOnDisk(VAULT_SECRET_WORDS, `${what} (vault)`, [session.profile().vault]);
+  await assertNoLeakOnDisk(PROFILE_SECRET_WORDS, `${what} (profile)`, profileFolders());
 }
 
 async function openPage(app, file) {
@@ -129,10 +141,11 @@ test('an encrypted note leaves no plaintext on disk, opens locked after a restar
   const encFile = path.join(path.dirname(plainFile), 'Sejf.mdenc');
 
   // A control: the scan sees the words while the note is plain, and Search finds them.
-  assert.notDeepEqual(leaksUnder(profileFolders(), SECRET_WORDS), []);
-  await searchFor(app, 'gęślą');
+  assert.notDeepEqual(leaksUnder([session.profile().vault], VAULT_SECRET_WORDS), []);
+  assert.notDeepEqual(leaksUnder(profileFolders(), ['chrząszcz', 'źródlany']), []);
+  await searchFor(app, 'źródlany');
   await until(
-    async () => (await app.find({ text: 'gęślą', within: await app.handleOf('search-view'), type: 'button' }))[0],
+    async () => (await app.find({ text: 'źródlany', within: await app.handleOf('search-view'), type: 'button' }))[0],
     'Search finds the plain note',
   );
 
@@ -151,20 +164,20 @@ test('an encrypted note leaves no plaintext on disk, opens locked after a restar
   assert.equal(fs.existsSync(encFile), true, 'Sejf.mdenc is written');
   const encrypted = fs.readFileSync(encFile);
   assert.ok(encrypted.includes(Buffer.from(HINT)), 'the hint is kept in the clear');
-  await assertNoLeakOnDisk(SECRET_WORDS, 'no plaintext on disk after encrypting');
+  await assertNoNoteLeakOnDisk('no plaintext on disk after encrypting');
 
   // Lock: the text leaves the window, and Search finds nothing in the note.
   await app.click({ objectName: 'page-lock-note-btn' });
   await app.waitFor({ objectName: 'encrypted-note-lock-card' });
   assert.equal(await shows(app, 'Zażółć'), false, 'the text is not shown once locked');
-  await searchFor(app, 'gęślą');
-  await app.waitFor({ text: 'Brak wyników dla „gęślą”', exact: true });
+  await searchFor(app, 'źródlany');
+  await app.waitFor({ text: 'Brak wyników dla „źródlany”', exact: true });
 
   // Restart: the note opens locked, behind its card with the hint; still nothing on disk.
   const restarted = await session.restart();
-  await assertNoLeakOnDisk(SECRET_WORDS, 'no plaintext on disk after a restart');
-  await searchFor(restarted, 'gęślą');
-  await restarted.waitFor({ text: 'Brak wyników dla „gęślą”', exact: true });
+  await assertNoNoteLeakOnDisk('no plaintext on disk after a restart');
+  await searchFor(restarted, 'źródlany');
+  await restarted.waitFor({ text: 'Brak wyników dla „źródlany”', exact: true });
   await openPage(restarted, 'Sejf.mdenc');
   await restarted.waitFor({ objectName: 'encrypted-note-lock-card' });
   assert.equal(await textOf(restarted, 'encrypted-note-hint'), `Podpowiedź: ${HINT}`);
@@ -183,9 +196,9 @@ test('an encrypted note leaves no plaintext on disk, opens locked after a restar
   await restarted.click({ objectName: 'encrypted-note-unlock-btn' });
   await restarted.waitFor({ objectName: 'encrypted-note-unlocked-banner' });
   await restarted.waitFor({ text: SECRET_LINE, exact: true });
-  await restarted.waitFor({ text: 'drugi blok: pchnąć w tę łódź jeża', exact: true });
+  await restarted.waitFor({ text: SECRET_CANARY_LINE, exact: true });
   assert.ok(fs.readFileSync(encFile).equals(encrypted), 'unlocking changes no byte');
-  await assertNoLeakOnDisk(SECRET_WORDS, 'no plaintext on disk while the note is unlocked');
+  await assertNoNoteLeakOnDisk('no plaintext on disk while the note is unlocked');
 
   // Permanent decryption: a wrong password changes nothing; the right one writes `Sejf.md`
   // back with the original text, byte for byte.
@@ -201,10 +214,10 @@ test('an encrypted note leaves no plaintext on disk, opens locked after a restar
   await restarted.waitFor({ route: { view: 'page', path: 'Sejf.md' } });
   await until(() => !fs.existsSync(encFile) || null, 'Sejf.mdenc is gone');
   assert.ok(fs.readFileSync(plainFile).equals(Buffer.from(NOTE_TEXT, 'utf8')), 'the original bytes');
-  await searchFor(restarted, 'gęślą');
+  await searchFor(restarted, 'źródlany');
   await until(
     async () =>
-      (await restarted.find({ text: 'gęślą', within: await restarted.handleOf('search-view'), type: 'button' }))[0],
+      (await restarted.find({ text: 'źródlany', within: await restarted.handleOf('search-view'), type: 'button' }))[0],
     'Search finds the decrypted note again',
   );
 });
