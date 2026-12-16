@@ -31,25 +31,6 @@ additional deep-dive audit waves whenever the backlog drains while quota remains
 
 ## Backlog
 
-- **[P1-BUG] Desktop MCP HTTP server accepts cross-site (CSRF) JSON-RPC writes and bypasses the app lock** *(verified by AUDIT W2-SEC, 2026-12-16)*
-  - **Scope:** `src-tauri/src/services.rs` (`handle_mcp_http_stream`, MCP tool dispatch), `src-tauri/src/paths.rs` (MCP config defaults)
-  - **Problem:**
-    - `handle_mcp_http_stream` (`services.rs:1167`) checks only the Host allow-list and, if set, a bearer password. Defaults are `password: ""`, `read_only: false` (`paths.rs:1119-1128`).
-    - It never checks `Origin` or `Content-Type`, and it parses any body as JSON on any path and method.
-    - A web page can therefore send a "simple" CORS request with no preflight: `fetch("http://127.0.0.1:<port>/mcp",{method:"POST",mode:"no-cors",body:'{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"append_daily","arguments":{"text":"…"}}}'})`. The browser sends `Host: 127.0.0.1:<port>`, which passes `is_allowed_http_host`, and `append_daily` (`services.rs:1024`) writes attacker Markdown into today's journal.
-    - `append_daily` writes via `write_automation_output_to_vault` (its own `Vault`, not `backend.dispatch`), so the app-shell lock is not applied.
-  - **Done when:**
-    - Requests carrying an `Origin` header that isn't explicitly allowed are refused with 403.
-    - A POST must be `Content-Type: application/json` (otherwise 415), and only `POST /mcp` is dispatched.
-    - Writes are refused while the app is locked.
-    - Preferably a password is generated on first enable, as the hook server does.
-  - **Tests:** a unit test over `handle_mcp_http_stream` with an in-memory/loopback `TcpStream` pair:
-    - `Origin: https://evil.example` + `text/plain` body calling `append_daily` with `"Zażółć gęślą jaźń <img src=x onerror=alert(1)>"` → 403, and the journal file is unchanged.
-    - The same request without `Origin` but with `text/plain` → 415.
-    - `application/json` without `Origin` → 200 and the text appended.
-    - The locked state → error and the file is unchanged.
-    - Confirm the first case writes the journal on current `main`.
-
 - **[P1-BUG] "Add tag" automation rule appends raw text to encrypted `.mdenc` notes (corrupts them) and races autosave; text templates leak decrypted plaintext** *(verified by AUDIT W2-SEC, 2026-12-16)*
   - **Scope:** `src-tauri/src/automation.rs` (vault rule actions), `src-tauri/src/commands.rs` (`extract_vault_automation_events`)
   - **Problem:**
