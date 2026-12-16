@@ -187,9 +187,13 @@ impl BrowserClock {
         self
     }
 
-    /// Advance the monotonic counter by `delta_ms` milliseconds (useful in deterministic tests).
+    /// Advance the monotonic counter by `delta_ms` milliseconds (useful in deterministic tests),
+    /// stopping at `u64::MAX` rather than wrapping back to a smaller value.
     pub fn advance_monotonic_ms(&self, delta_ms: u64) {
-        self.monotonic_ms.fetch_add(delta_ms, Ordering::Relaxed);
+        self.monotonic_ms
+            .update(Ordering::Relaxed, Ordering::Relaxed, |ms| {
+                ms.saturating_add(delta_ms)
+            });
     }
 
     /// Resolve the active [`TimeZone`] for [`brulion_app_shell::ShellConfig`] — asked again on
@@ -421,5 +425,229 @@ mod tests {
         );
         assert_eq!(clock.time_zone(), warsaw);
         assert_eq!(BrowserClock::fixed_utc_ms(0).time_zone(), TimeZone::UTC);
+    }
+
+    fn civil(y: i16, mo: i8, d: i8, h: i8, mi: i8, s: i8, ms: i32) -> DateTime {
+        jiff::civil::date(y, mo, d).at(h, mi, s, ms * 1_000_000)
+    }
+
+    fn fallback() -> DateTime {
+        civil(2026, 1, 1, 0, 0, 0, 0)
+    }
+
+    #[test]
+    fn fixed_utc_ms_maps_to_utc_civil_time() {
+        let cases = [
+            (0, civil(1970, 1, 1, 0, 0, 0, 0)),
+            (-1, civil(1969, 12, 31, 23, 59, 59, 999)),
+            (-86_400_000, civil(1969, 12, 31, 0, 0, 0, 0)),
+            // Leap day, last millisecond, and the next one.
+            (1_835_481_599_999, civil(2028, 2, 29, 23, 59, 59, 999)),
+            (1_835_481_600_000, civil(2028, 3, 1, 0, 0, 0, 0)),
+            // Year boundary.
+            (1_798_761_599_999, civil(2026, 12, 31, 23, 59, 59, 999)),
+            (1_798_761_600_000, civil(2027, 1, 1, 0, 0, 0, 0)),
+            // Before the Gregorian reform and far before the epoch.
+            (-12_219_292_800_000, civil(1582, 10, 15, 0, 0, 0, 0)),
+        ];
+        for (ms, want) in cases {
+            let clock = BrowserClock::fixed_utc_ms(ms);
+            assert_eq!(clock.now_local(), want, "{ms}");
+            assert_eq!(clock.now_utc_ms(), ms, "{ms}");
+            assert_eq!(clock.monotonic_ms(), 0, "{ms}");
+            assert_eq!(clock.time_zone(), TimeZone::UTC, "{ms}");
+            // Stable: a fixed clock does not move.
+            assert_eq!(clock.now_local(), want, "{ms}");
+            assert_eq!(clock.now_utc_ms(), ms, "{ms}");
+        }
+    }
+
+    #[test]
+    fn utc_ms_to_datetime_covers_the_whole_timestamp_range_and_falls_back_outside_it() {
+        let min_ms = Timestamp::MIN.as_millisecond();
+        let max_ms = Timestamp::MAX.as_millisecond();
+        assert_eq!(
+            utc_ms_to_datetime(min_ms, &TimeZone::UTC),
+            TimeZone::UTC.to_datetime(Timestamp::MIN)
+        );
+        assert_eq!(utc_ms_to_datetime(min_ms, &TimeZone::UTC).year(), -9999);
+        let at_max = utc_ms_to_datetime(max_ms, &TimeZone::UTC);
+        assert_eq!(at_max.year(), 9999);
+        assert_ne!(at_max, fallback());
+        for ms in [
+            i64::MIN,
+            i64::MIN + 1,
+            min_ms - 1,
+            max_ms + 1,
+            i64::MAX - 1,
+            i64::MAX,
+        ] {
+            assert_eq!(utc_ms_to_datetime(ms, &TimeZone::UTC), fallback(), "{ms}");
+            let clock = BrowserClock::fixed_utc_ms(ms);
+            assert_eq!(clock.now_local(), fallback(), "{ms}");
+            // The UTC milliseconds stay what was given, even when the civil time cannot.
+            assert_eq!(clock.now_utc_ms(), ms, "{ms}");
+        }
+        // Any zone at the range's ends: no panic, the zone's offset applied.
+        let warsaw = TimeZone::get("Europe/Warsaw").unwrap();
+        for ms in [min_ms, max_ms, 0, i64::MIN, i64::MAX] {
+            let _ = utc_ms_to_datetime(ms, &warsaw);
+        }
+        assert_eq!(
+            utc_ms_to_datetime(0, &warsaw),
+            civil(1970, 1, 1, 1, 0, 0, 0)
+        );
+        assert_eq!(
+            utc_ms_to_datetime(1_782_907_200_000, &warsaw),
+            civil(2026, 7, 1, 14, 0, 0, 0),
+            "summer time in Warsaw is UTC+2"
+        );
+    }
+
+    #[test]
+    fn fixed_clock_reports_its_given_local_time_and_utc_ms_verbatim() {
+        let local = civil(2028, 2, 29, 9, 15, 0, 0);
+        let zone = TimeZone::fixed(Offset::from_seconds(3600).unwrap());
+        let clock = BrowserClock::fixed(local, 1_835_424_900_000, zone.clone());
+        assert_eq!(clock.now_local(), local);
+        assert_eq!(clock.now_utc_ms(), 1_835_424_900_000);
+        assert_eq!(clock.time_zone(), zone);
+        // Not cross-checked against each other: the caller's pair is the clock's truth.
+        let odd = BrowserClock::fixed(local, i64::MIN, TimeZone::UTC);
+        assert_eq!(odd.now_local(), local);
+        assert_eq!(odd.now_utc_ms(), i64::MIN);
+    }
+
+    #[test]
+    fn advance_monotonic_ms_on_a_fixed_clock_adds_up() {
+        let clock = BrowserClock::fixed_utc_ms(0);
+        assert_eq!(clock.monotonic_ms(), 0);
+        clock.advance_monotonic_ms(0);
+        assert_eq!(clock.monotonic_ms(), 0);
+        clock.advance_monotonic_ms(250);
+        assert_eq!(clock.monotonic_ms(), 250);
+        clock.advance_monotonic_ms(1);
+        clock.advance_monotonic_ms(0);
+        assert_eq!(clock.monotonic_ms(), 251);
+        // Advancing never touches the wall clock of a fixed clock.
+        assert_eq!(clock.now_utc_ms(), 0);
+        assert_eq!(clock.now_local(), civil(1970, 1, 1, 0, 0, 0, 0));
+        clock.advance_monotonic_ms(u64::MAX - 251);
+        assert_eq!(clock.monotonic_ms(), u64::MAX);
+    }
+
+    #[test]
+    fn advance_monotonic_ms_saturates_instead_of_wrapping_backwards() {
+        let clock = BrowserClock::fixed_utc_ms(0);
+        clock.advance_monotonic_ms(u64::MAX - 1);
+        clock.advance_monotonic_ms(2);
+        assert_eq!(clock.monotonic_ms(), u64::MAX, "wrapped past u64::MAX");
+        clock.advance_monotonic_ms(u64::MAX);
+        assert_eq!(clock.monotonic_ms(), u64::MAX);
+        let live = BrowserClock::new();
+        live.advance_monotonic_ms(u64::MAX);
+        live.advance_monotonic_ms(10);
+        assert_eq!(live.monotonic_ms(), u64::MAX, "wrapped past u64::MAX");
+    }
+
+    #[test]
+    fn live_clock_reads_the_system_time_in_utc() {
+        use std::time::{SystemTime, UNIX_EPOCH};
+        let sys = || {
+            i64::try_from(
+                SystemTime::now()
+                    .duration_since(UNIX_EPOCH)
+                    .unwrap()
+                    .as_millis(),
+            )
+            .unwrap()
+        };
+        let before = sys();
+        let clock = BrowserClock::default();
+        let utc = clock.now_utc_ms();
+        let local = clock.now_local();
+        let after = sys();
+        assert!(
+            before <= utc && utc <= after,
+            "{before} <= {utc} <= {after}"
+        );
+        let before_local = utc_ms_to_datetime(before, &TimeZone::UTC);
+        let after_local = utc_ms_to_datetime(sys(), &TimeZone::UTC);
+        assert!(before_local <= local && local <= after_local);
+        assert_eq!(clock.time_zone(), TimeZone::UTC);
+        assert!(live_local_datetime() >= local);
+    }
+
+    #[test]
+    fn live_monotonic_ms_never_goes_backwards() {
+        let clock = BrowserClock::new();
+        let mut prev = clock.monotonic_ms();
+        for _ in 0..1000 {
+            let now = clock.monotonic_ms();
+            assert!(now >= prev, "{now} < {prev}");
+            prev = now;
+        }
+        // A counter already ahead of the wall clock (here: advanced by hand) is kept, not
+        // replaced by the smaller elapsed time (`fetch_max`, not a store).
+        clock.advance_monotonic_ms(3_600_000);
+        let ahead = clock.monotonic_ms();
+        assert!(ahead >= 3_600_000, "{ahead}");
+        assert!(clock.monotonic_ms() >= ahead);
+    }
+
+    #[test]
+    fn live_monotonic_ms_holds_when_the_wall_clock_steps_backwards() {
+        // A clock started "an hour from now" sees the wall clock an hour behind its start: what
+        // a step backwards of the system clock looks like.
+        let now = live_utc_ms();
+        let stepped_back = BrowserClock {
+            fixed: None,
+            zone: ZoneSource::Static(TimeZone::UTC),
+            start_utc_ms: now + 3_600_000,
+            monotonic_ms: AtomicU64::new(0),
+        };
+        assert_eq!(stepped_back.monotonic_ms(), 0);
+        stepped_back.advance_monotonic_ms(5_000);
+        assert_eq!(
+            stepped_back.monotonic_ms(),
+            5_000,
+            "kept across the step back"
+        );
+        assert_eq!(stepped_back.monotonic_ms(), 5_000);
+
+        // Elapsed time already counted survives the wall clock jumping back behind it.
+        let started_earlier = BrowserClock {
+            fixed: None,
+            zone: ZoneSource::Static(TimeZone::UTC),
+            start_utc_ms: now - 60_000,
+            monotonic_ms: AtomicU64::new(0),
+        };
+        let first = started_earlier.monotonic_ms();
+        assert!(first >= 60_000, "{first}");
+        let rewound = BrowserClock {
+            start_utc_ms: now + 60_000,
+            ..started_earlier
+        };
+        assert!(
+            rewound.monotonic_ms() >= first,
+            "went backwards after a step back"
+        );
+
+        // Extreme starts: the subtraction saturates, nothing panics or wraps.
+        for start in [i64::MIN, i64::MAX] {
+            let clock = BrowserClock {
+                fixed: None,
+                zone: ZoneSource::Static(TimeZone::UTC),
+                start_utc_ms: start,
+                monotonic_ms: AtomicU64::new(0),
+            };
+            let a = clock.monotonic_ms();
+            assert!(clock.monotonic_ms() >= a);
+            if start == i64::MAX {
+                assert_eq!(a, 0, "a start far ahead counts as no time passed");
+            } else {
+                assert_eq!(a, i64::MAX as u64, "saturated, not wrapped to 0");
+            }
+        }
     }
 }
