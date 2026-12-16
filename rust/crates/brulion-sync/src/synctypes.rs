@@ -389,6 +389,9 @@ pub struct SyncReport {
     pub needs_confirmation: bool,
     /// The deletions held back (DeleteLocal / DeleteRemote), sorted by path.
     pub pending_deletions: Vec<SyncChange>,
+    /// A run confirming `SyncRunOptions::expected_deletions` found other deletions to make: it
+    /// held all of them back (in `pending_deletions`) and deleted nothing.
+    pub deletions_changed: bool,
     pub run_number: i32,
     pub trigger: SyncTrigger,
     pub phases: Vec<SyncPhaseTime>,
@@ -468,6 +471,11 @@ pub struct SyncRunOptions {
     pub allow_empty_side: bool,
     /// Apply deletions even when they trip the mass-deletion guard. `allow_empty_side` implies it.
     pub confirm_deletions: bool,
+    /// With `confirm_deletions`: the deletions (DeleteLocal / DeleteRemote) the user approved.
+    /// The run first collects the deletions it would make without making any; it applies them
+    /// only when they are exactly these, otherwise it holds all of them back and sets
+    /// `SyncReport::deletions_changed`. `None`: no check.
+    pub expected_deletions: Option<Vec<SyncChange>>,
     /// Forget the sync bookkeeping before this run: the first sync's rules.
     pub start_over: bool,
     /// Called with every progress update (in addition to the engine's listeners).
@@ -480,6 +488,7 @@ impl std::fmt::Debug for SyncRunOptions {
         f.debug_struct("SyncRunOptions")
             .field("allow_empty_side", &self.allow_empty_side)
             .field("confirm_deletions", &self.confirm_deletions)
+            .field("expected_deletions", &self.expected_deletions)
             .field("start_over", &self.start_over)
             .field("on_progress", &self.on_progress.is_some())
             .field("trigger", &self.trigger)

@@ -41,7 +41,7 @@ use brulion_sync::request::NowMs;
 use brulion_sync::syncengine::SyncEngine;
 use brulion_sync::synchistory::{SyncHistory, SyncRunRecord, sync_outcome_name, time_text};
 use brulion_sync::synctypes::{
-    ProgressPhase, SyncAction, SyncProgress, SyncReport, SyncRunOptions, SyncTrigger,
+    ProgressPhase, SyncAction, SyncChange, SyncProgress, SyncReport, SyncRunOptions, SyncTrigger,
     sync_action_name, sync_trigger_name,
 };
 use brulion_sync::url::{join_url, nextcloud_dav_url, trim_trailing_slashes};
@@ -135,8 +135,20 @@ pub struct SyncExecutionRequest {
     pub trigger: SyncTrigger,
     pub confirm_deletions: bool,
     pub allow_empty_side: bool,
+    /// With `confirm_deletions`: the approved deletions; any other plan deletes nothing.
+    pub expected_deletions: Option<Vec<SyncChange>>,
     pub start_over: bool,
     pub on_progress: Option<ProgressEmitFn>,
+}
+
+impl SyncExecutionRequest {
+    /// A plain run started by the user.
+    fn manual() -> Self {
+        Self {
+            trigger: SyncTrigger::Manual,
+            ..Self::default()
+        }
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -1652,6 +1664,7 @@ pub fn run_sync_blocking_with_options(
         trigger: req.trigger,
         confirm_deletions: req.confirm_deletions,
         allow_empty_side: req.allow_empty_side,
+        expected_deletions: req.expected_deletions,
         start_over: req.start_over,
         on_progress,
     };
@@ -1746,7 +1759,7 @@ fn summarize_sync_report(
         };
     }
 
-    if report.needs_confirmation {
+    if report.needs_confirmation || report.deletions_changed {
         let pending_deletions: Vec<SyncDeletionItemDto> = report
             .pending_deletions
             .iter()
@@ -1770,13 +1783,20 @@ fn summarize_sync_report(
             deleted,
             merged,
             conflicts,
-            message: format!(
-                "Sync paused: {} deletions held back by safety guard",
-                pending_deletions.len()
-            ),
+            message: if report.deletions_changed {
+                format!(
+                    "The list of files to delete has changed since it was approved; nothing was deleted. Check the {} deletion(s) again.",
+                    pending_deletions.len()
+                )
+            } else {
+                format!(
+                    "Sync paused: {} deletions held back by safety guard",
+                    pending_deletions.len()
+                )
+            },
             encrypted,
             recovery_key,
-            needs_confirmation: true,
+            needs_confirmation: report.needs_confirmation,
             pending_deletions,
         };
     }
@@ -1908,10 +1928,7 @@ pub async fn sync_test_connection<R: Runtime>(
 
 async fn execute_sync_pass<R: Runtime>(
     app: AppHandle<R>,
-    trigger: SyncTrigger,
-    confirm_deletions: bool,
-    allow_empty_side: bool,
-    start_over: bool,
+    req: SyncExecutionRequest,
 ) -> Result<SyncRunResultDto, String> {
     if SYNC_IN_FLIGHT
         .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
@@ -1951,11 +1968,8 @@ async fn execute_sync_pass<R: Runtime>(
             &cfg,
             state_dir.as_deref(),
             SyncExecutionRequest {
-                trigger,
-                confirm_deletions,
-                allow_empty_side,
-                start_over,
                 on_progress: Some(on_progress),
+                ..req
             },
         )
     })
@@ -2011,7 +2025,7 @@ async fn execute_sync_pass<R: Runtime>(
 /// afterwards, and emits `vault.changed`, `sync.status`, and `brulion:sync-progress` events.
 #[tauri::command]
 pub async fn sync_run_now<R: Runtime>(app: AppHandle<R>) -> Result<SyncRunResultDto, String> {
-    execute_sync_pass(app, SyncTrigger::Manual, false, false, false).await
+    execute_sync_pass(app, SyncExecutionRequest::manual()).await
 }
 
 /// Requests cooperative cancellation of the currently running sync pass.
@@ -2046,14 +2060,66 @@ pub async fn sync_get_pending_deletions<R: Runtime>(
 pub async fn sync_resolve_deletion_guard<R: Runtime>(
     app: AppHandle<R>,
     decision: String,
+    expected: Option<Vec<SyncDeletionItemDto>>,
 ) -> Result<SyncRunResultDto, String> {
+    let vault_root = {
+        let state = app.state::<Mutex<AppBackend>>();
+        let backend = state.lock().unwrap_or_else(|e| e.into_inner());
+        backend.active_vault_path().map(str::to_owned)
+    }
+    .ok_or_else(|| "No vault is currently open".to_owned())?;
+    let req = deletion_guard_request(&vault_root, &decision, expected)?;
+    execute_sync_pass(app, req).await
+}
+
+/// Builds the sync request a deletion-guard `decision` runs.
+///
+/// `"allow"` confirms exactly the deletions the user approved: `expected` (the list the guard
+/// showed), or the list held back for `vault_root` when the caller sent none. The run applies them
+/// only when its fresh plan has the same deletions; the empty-side guard stays on.
+fn deletion_guard_request(
+    vault_root: &str,
+    decision: &str,
+    expected: Option<Vec<SyncDeletionItemDto>>,
+) -> Result<SyncExecutionRequest, String> {
     match decision.trim().to_ascii_lowercase().as_str() {
         "allow" | "allow-deletion" => {
-            execute_sync_pass(app, SyncTrigger::Manual, true, true, false).await
+            let approved = expected.unwrap_or_else(|| get_pending_deletions_for_vault(vault_root));
+            if approved.is_empty() {
+                return Err(
+                    "No deletions are waiting for confirmation; sync again to review them"
+                        .to_owned(),
+                );
+            }
+            let expected = approved
+                .into_iter()
+                .map(|item| {
+                    let action = match item.direction.as_str() {
+                        "remote" => SyncAction::DeleteRemote,
+                        "local" => SyncAction::DeleteLocal,
+                        other => {
+                            return Err(format!(
+                                "Invalid deletion direction '{other}' for '{}'",
+                                item.path
+                            ));
+                        }
+                    };
+                    Ok(SyncChange {
+                        path: item.path,
+                        action,
+                    })
+                })
+                .collect::<Result<Vec<_>, String>>()?;
+            Ok(SyncExecutionRequest {
+                confirm_deletions: true,
+                expected_deletions: Some(expected),
+                ..SyncExecutionRequest::manual()
+            })
         }
-        "keep" | "keep-reupload" => {
-            execute_sync_pass(app, SyncTrigger::Manual, false, false, true).await
-        }
+        "keep" | "keep-reupload" => Ok(SyncExecutionRequest {
+            start_over: true,
+            ..SyncExecutionRequest::manual()
+        }),
         other => Err(format!(
             "Invalid deletion guard decision '{other}'; expected 'allow' or 'keep'"
         )),
@@ -2150,7 +2216,15 @@ pub async fn run_scheduled_sync_if_due<R: Runtime>(app: AppHandle<R>) {
     if last > 0 && now.saturating_sub(last) < interval_secs {
         return;
     }
-    if let Err(err) = execute_sync_pass(app, SyncTrigger::Timer, false, false, false).await {
+    if let Err(err) = execute_sync_pass(
+        app,
+        SyncExecutionRequest {
+            trigger: SyncTrigger::Timer,
+            ..SyncExecutionRequest::default()
+        },
+    )
+    .await
+    {
         log::debug!("scheduled background sync skipped/failed: {err}");
     }
 }
@@ -2771,5 +2845,204 @@ mod tests {
             load_sync_history_blocking_with_limit(&vault_str, Some(state_dir.as_path()), Some(0))
                 .unwrap();
         assert!(zero.is_empty());
+    }
+
+    // ---- Deletion guard "allow" -------------------------------------------------------------
+
+    const GUARD_ARCHIVED: usize = 12;
+    const GUARD_KEPT: usize = 28;
+
+    fn archived_note(n: usize) -> String {
+        format!("Archiwum/Zażółć-ąćęłńóśźż-{n}.md")
+    }
+
+    fn kept_note(n: usize) -> String {
+        format!("Notatka-{n}.md")
+    }
+
+    struct GuardFixture {
+        _tmp: tempfile::TempDir,
+        vault: PathBuf,
+        remote: PathBuf,
+        state: PathBuf,
+        cfg: PersistedSyncConfig,
+    }
+
+    impl GuardFixture {
+        fn vault_str(&self) -> String {
+            self.vault.to_string_lossy().into_owned()
+        }
+
+        fn sync(&self, req: SyncExecutionRequest) -> Result<SyncRunResultDto, String> {
+            run_sync_blocking_with_options(&self.vault_str(), &self.cfg, Some(&self.state), req)
+        }
+
+        fn allow(
+            &self,
+            expected: Option<Vec<SyncDeletionItemDto>>,
+        ) -> Result<SyncRunResultDto, String> {
+            let req = deletion_guard_request(&self.vault_str(), "allow", expected)?;
+            self.sync(req)
+        }
+
+        fn count(dir: &Path, names: impl Iterator<Item = String>) -> usize {
+            names.filter(|n| dir.join(n).is_file()).count()
+        }
+
+        fn local_archived(&self) -> usize {
+            Self::count(&self.vault, (0..GUARD_ARCHIVED).map(archived_note))
+        }
+
+        fn local_kept(&self) -> usize {
+            Self::count(&self.vault, (0..GUARD_KEPT).map(kept_note))
+        }
+
+        fn remote_archived(&self) -> usize {
+            Self::count(&self.remote, (0..GUARD_ARCHIVED).map(archived_note))
+        }
+
+        fn remote_kept(&self) -> usize {
+            Self::count(&self.remote, (0..GUARD_KEPT).map(kept_note))
+        }
+    }
+
+    /// Syncs 40 notes (12 under `Archiwum/`), deletes the 12 on `deleted_on_remote`'s side and
+    /// trips the mass-deletion guard; returns the list the user is shown.
+    fn tripped_guard(deleted_on_remote: bool) -> (GuardFixture, Vec<SyncDeletionItemDto>) {
+        let tmp = tempfile::tempdir().unwrap();
+        let vault = tmp.path().join("vault");
+        let remote = tmp.path().join("remote");
+        let state = tmp.path().join("state");
+        fs::create_dir_all(vault.join("Archiwum")).unwrap();
+        fs::create_dir_all(&remote).unwrap();
+        for n in 0..GUARD_ARCHIVED {
+            fs::write(vault.join(archived_note(n)), format!("# Archiwum {n} ąę\n")).unwrap();
+        }
+        for n in 0..GUARD_KEPT {
+            fs::write(vault.join(kept_note(n)), format!("# Notatka {n} żółw\n")).unwrap();
+        }
+        let cfg = PersistedSyncConfig {
+            provider: SyncProviderKind::Folder,
+            local_folder: remote.to_string_lossy().into_owned(),
+            ..PersistedSyncConfig::default()
+        };
+        let fx = GuardFixture {
+            _tmp: tmp,
+            vault,
+            remote,
+            state,
+            cfg,
+        };
+        let first = fx.sync(SyncExecutionRequest::manual()).unwrap();
+        assert!(first.ok, "first sync failed: {}", first.message);
+        assert_eq!(fx.remote_archived(), GUARD_ARCHIVED);
+        assert_eq!(fx.remote_kept(), GUARD_KEPT);
+
+        let side = if deleted_on_remote {
+            &fx.remote
+        } else {
+            &fx.vault
+        };
+        for n in 0..GUARD_ARCHIVED {
+            fs::remove_file(side.join(archived_note(n))).unwrap();
+        }
+        let paused = fx.sync(SyncExecutionRequest::manual()).unwrap();
+        assert!(paused.needs_confirmation, "guard did not trip: {paused:?}");
+        assert_eq!(paused.deleted, 0);
+        let direction = if deleted_on_remote { "local" } else { "remote" };
+        let mut expected: Vec<SyncDeletionItemDto> = (0..GUARD_ARCHIVED)
+            .map(|n| SyncDeletionItemDto {
+                path: archived_note(n),
+                direction: direction.to_owned(),
+            })
+            .collect();
+        expected.sort_by(|a, b| a.path.cmp(&b.path));
+        let mut shown = paused.pending_deletions.clone();
+        shown.sort_by(|a, b| a.path.cmp(&b.path));
+        assert_eq!(shown, expected);
+        (fx, paused.pending_deletions)
+    }
+
+    fn assert_refused(result: Result<SyncRunResultDto, String>) {
+        if let Ok(r) = result {
+            assert!(!r.ok, "allow must be refused, got {r:?}");
+            assert_eq!(r.deleted, 0, "nothing may be deleted: {r:?}");
+        }
+    }
+
+    #[test]
+    fn deletion_guard_allow_refuses_when_remote_was_emptied_meanwhile() {
+        let (fx, approved) = tripped_guard(true);
+        // The remote base folder is renamed away and recreated empty before "Allow".
+        fs::rename(&fx.remote, fx.remote.with_extension("renamed")).unwrap();
+        fs::create_dir_all(&fx.remote).unwrap();
+
+        assert_refused(fx.allow(Some(approved)));
+        assert_eq!(fx.local_kept(), GUARD_KEPT, "local notes were deleted");
+        assert_eq!(fx.local_archived(), GUARD_ARCHIVED);
+    }
+
+    #[test]
+    fn deletion_guard_allow_refuses_when_local_was_emptied_meanwhile() {
+        let (fx, approved) = tripped_guard(false);
+        for n in 0..GUARD_KEPT {
+            fs::remove_file(fx.vault.join(kept_note(n))).unwrap();
+        }
+
+        assert_refused(fx.allow(Some(approved)));
+        assert_eq!(fx.remote_kept(), GUARD_KEPT, "remote notes were wiped");
+        assert_eq!(fx.remote_archived(), GUARD_ARCHIVED);
+    }
+
+    #[test]
+    fn deletion_guard_allow_refuses_a_changed_deletion_list() {
+        let (fx, approved) = tripped_guard(true);
+        // One more note goes on the server: its local deletion was never approved.
+        fs::remove_file(fx.remote.join(kept_note(0))).unwrap();
+
+        let result = fx.allow(Some(approved)).unwrap();
+        assert!(!result.ok);
+        assert_eq!(result.deleted, 0);
+        assert!(
+            result.message.contains("changed"),
+            "unclear message: {}",
+            result.message
+        );
+        assert!(result.needs_confirmation);
+        assert_eq!(result.pending_deletions.len(), GUARD_ARCHIVED + 1);
+        assert_eq!(fx.local_kept(), GUARD_KEPT);
+        assert_eq!(fx.local_archived(), GUARD_ARCHIVED);
+        // The fresh list is what a later "Allow" is checked against.
+        assert_eq!(
+            get_pending_deletions_for_vault(&fx.vault_str()).len(),
+            GUARD_ARCHIVED + 1
+        );
+    }
+
+    #[test]
+    fn deletion_guard_allow_deletes_exactly_the_approved_list() {
+        let (fx, approved) = tripped_guard(true);
+
+        let result = fx.allow(Some(approved)).unwrap();
+        assert!(result.ok, "allow failed: {}", result.message);
+        assert_eq!(result.deleted, GUARD_ARCHIVED as u32);
+        assert_eq!(fx.local_archived(), 0);
+        assert_eq!(fx.local_kept(), GUARD_KEPT);
+        assert_eq!(fx.remote_kept(), GUARD_KEPT);
+        assert!(get_pending_deletions_for_vault(&fx.vault_str()).is_empty());
+    }
+
+    #[test]
+    fn deletion_guard_allow_without_a_list_checks_the_held_back_one() {
+        let (fx, _) = tripped_guard(false);
+
+        let result = fx.allow(None).unwrap();
+        assert!(result.ok, "allow failed: {}", result.message);
+        assert_eq!(fx.remote_archived(), 0);
+        assert_eq!(fx.remote_kept(), GUARD_KEPT);
+        assert_eq!(fx.local_kept(), GUARD_KEPT);
+
+        // Nothing held back any more: a second "Allow" has nothing to approve.
+        assert!(fx.allow(None).is_err());
     }
 }

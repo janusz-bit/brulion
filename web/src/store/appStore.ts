@@ -5077,7 +5077,10 @@ export const useAppStore = create<AppState>((set, get) => ({
       syncStatus: { ...state.syncStatus, state: 'syncing' },
     }));
     try {
-      const res = await syncResolveDeletionGuard(decision);
+      const res = await syncResolveDeletionGuard(
+        decision,
+        decision === 'allow' ? syncPendingDeletions : undefined,
+      );
       set((state) => ({
         syncStatus: {
           state: res.state,
@@ -5100,6 +5103,12 @@ export const useAppStore = create<AppState>((set, get) => ({
                   count: res.deleted || prevCount,
                 }),
           tone: 'success',
+        });
+      } else if (decision === 'allow' && res.needsConfirmation) {
+        get().pushToast({
+          id: `sync-guard-changed-${Date.now()}`,
+          message: translate(language, 'settingsSyncGuardListChangedToast'),
+          tone: 'warning',
         });
       } else if (!res.needsConfirmation) {
         get().pushToast({

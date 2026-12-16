@@ -2484,6 +2484,7 @@ export const en: TranslationDict = {
   settingsSyncGuardReview: 'Review…',
   settingsSyncGuardKeptToast: 'Files kept; sync state rebuilt',
   settingsSyncGuardAllowedToast: 'Deleted {count} files',
+  settingsSyncGuardListChangedToast: 'The list of files to delete changed, so nothing was deleted. Check it again.',
   settingsSyncHistoryTitle: 'Sync history',
   settingsSyncHistoryEmpty: 'No sync has run yet',
   settingsSyncHistoryMore: 'Show older',

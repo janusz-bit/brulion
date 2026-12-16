@@ -2487,6 +2487,7 @@ export const de: TranslationDict = {
   settingsSyncGuardReview: 'Prüfen …',
   settingsSyncGuardKeptToast: 'Dateien behalten; Sync-Status neu aufgebaut',
   settingsSyncGuardAllowedToast: '{count} Dateien gelöscht',
+  settingsSyncGuardListChangedToast: 'Die Liste der zu löschenden Dateien hat sich geändert, daher wurde nichts gelöscht. Prüfe sie erneut.',
   settingsSyncHistoryTitle: 'Sync-Verlauf',
   settingsSyncHistoryEmpty: 'Es wurde noch nicht synchronisiert',
   settingsSyncHistoryMore: 'Ältere anzeigen',

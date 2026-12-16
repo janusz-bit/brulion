@@ -994,4 +994,94 @@ describe('Browser WebDAV sync engine', () => {
     expect(res.ok).toBe(false);
     expect(res.message).toMatch(/cancel/i);
   });
+
+  describe('deletion guard "allow" checks the approved list', () => {
+    const archived = (n: number) => `Archiwum/Zażółć-ąćęłńóśźż-${n}.md`;
+    const kept = (n: number) => `Notatka-${n}.md`;
+    const range = (count: number) => Array.from({ length: count }, (_, i) => i);
+
+    async function trippedGuard(deletedOnRemote: boolean) {
+      const server = new FakeWebdavServer();
+      vi.stubGlobal('fetch', server.fetch);
+      configureWebdav();
+      const initial: Record<string, string> = {};
+      for (const n of range(12)) initial[archived(n)] = `# Archiwum ${n} ąę\n`;
+      for (const n of range(28)) initial[kept(n)] = `# Notatka ${n} żółw\n`;
+      const vault = createInMemoryWasmVaultBridge(initial);
+      window.__BRULION_WASM__ = vault.bridge;
+      expect((await browserRunWebdavSync(null)).uploaded).toBe(40);
+
+      for (const n of range(12)) {
+        if (deletedOnRemote) server.deleteFile(archived(n));
+        else vault.files.delete(archived(n));
+      }
+      const paused = await browserRunWebdavSync(null);
+      expect(paused.needsConfirmation).toBe(true);
+      const approved = paused.pendingDeletions ?? [];
+      expect(approved.map((d) => d.path).sort()).toEqual(range(12).map(archived).sort());
+      return { server, files: vault.files, approved };
+    }
+
+    it('refuses and deletes nothing when the remote was emptied meanwhile', async () => {
+      const { server, files, approved } = await trippedGuard(true);
+      for (const path of Array.from(server.files.keys())) server.deleteFile(path);
+
+      const res = await syncResolveDeletionGuard('allow', approved);
+      expect(res.ok).toBe(false);
+      expect(res.deleted).toBe(0);
+      expect(res.message).toMatch(/changed/);
+      expect(files.size).toBe(40);
+    });
+
+    it('refuses and deletes nothing when the local vault was emptied meanwhile', async () => {
+      const { server, files, approved } = await trippedGuard(false);
+      for (const n of range(28)) files.delete(kept(n));
+
+      const res = await syncResolveDeletionGuard('allow', approved);
+      expect(res.ok).toBe(false);
+      expect(res.deleted).toBe(0);
+      expect(server.files.size).toBe(40);
+    });
+
+    it('refuses an extra deletion and shows the fresh list instead', async () => {
+      const { server, files, approved } = await trippedGuard(true);
+      server.deleteFile(kept(0));
+
+      const res = await syncResolveDeletionGuard('allow', approved);
+      expect(res.ok).toBe(false);
+      expect(res.deleted).toBe(0);
+      expect(res.needsConfirmation).toBe(true);
+      expect(res.pendingDeletions?.length).toBe(13);
+      expect(files.size).toBe(40);
+      expect((await syncGetPendingDeletions()).length).toBe(13);
+    });
+
+    it('deletes exactly the approved Polish-named notes when the list still matches', async () => {
+      const { server, files, approved } = await trippedGuard(true);
+
+      const res = await syncResolveDeletionGuard('allow', approved);
+      expect(res.ok).toBe(true);
+      expect(res.deleted).toBe(12);
+      expect(range(12).some((n) => files.has(archived(n)))).toBe(false);
+      expect(range(28).every((n) => files.has(kept(n)))).toBe(true);
+      expect(server.files.size).toBe(28);
+      expect(await syncGetPendingDeletions()).toEqual([]);
+    });
+
+    it('without a list checks the held-back one, and refuses when nothing is held back', async () => {
+      const { server, approved } = await trippedGuard(false);
+      expect(approved.every((d) => d.direction === 'remote')).toBe(true);
+
+      const res = await syncResolveDeletionGuard('allow');
+      expect(res.ok).toBe(true);
+      expect(res.deleted).toBe(12);
+      expect(server.files.size).toBe(28);
+
+      // Something deleted on the server now: "allow" with nothing approved deletes nothing.
+      server.deleteFile(kept(0));
+      const again = await syncResolveDeletionGuard('allow');
+      expect(again.ok).toBe(false);
+      expect(again.deleted).toBe(0);
+    });
+  });
 });
