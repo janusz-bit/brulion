@@ -108,6 +108,9 @@ function browserEnvironment(ui, home) {
     XDG_STATE_HOME: join(home, 'state'),
     XDG_CACHE_HOME: join(home, 'cache'),
     BRULION_VAULT: vault,
+    // "Open in Brulion": the host starts `brulion` from PATH, here a script that writes down its arguments.
+    PATH: `${join(work, 'bin')}:${env.PATH ?? ''}`,
+    BRULION_TEST_OPENED: opened,
   };
 }
 
@@ -156,6 +159,8 @@ let base;
 let work;
 let vault;
 let userData;
+/** The file the fake `brulion` app (on the browser's PATH) writes its arguments to. */
+let opened;
 let context;
 let worker;
 const today = (() => {
@@ -242,6 +247,9 @@ for (const ui of UI_LANGUAGES) {
       execFileSync(cli, ['init', vault]);
       userData = join(work, 'profile');
       writeHostManifest();
+      opened = join(work, 'opened.txt');
+      mkdirSync(join(work, 'bin'));
+      writeFileSync(join(work, 'bin', 'brulion'), '#!/bin/sh\nprintf \'%s\\n\' "$@" >> "$BRULION_TEST_OPENED"\n', { mode: 0o755 });
 
       // The extension as it ships, plus the test server's pages (no click grants activeTab here).
       const extension = join(work, 'extension');
@@ -380,6 +388,68 @@ for (const ui of UI_LANGUAGES) {
       expect(note).toContain('Średnia z pomiarów: $\\overline{x}=\\frac{1}{n}\\sum_{i=1}^{n}x_i$, czyli');
       expect(note).not.toContain('KOPIA');
       await popup.close();
+      await page.close();
+    });
+
+    test('"Open in Brulion" on a notification still opens the clip after the service worker restarted', async () => {
+      await setSettings({ place: 'page', folder: 'Zażółć gęślą jaźń', templatePage: 'builtin:brulion' });
+      const page = await context.newPage();
+      await page.goto(`${base}/artykul.html`);
+      // Headless Chromium shows no notifications (getAll() is empty): the test notes what is created and cleared.
+      const watchNotifications = () =>
+        worker.evaluate(() => {
+          globalThis.brulionNotifications = { created: [], cleared: [] };
+          const { create, clear } = chrome.notifications;
+          chrome.notifications.create = (id, ...rest) => {
+            globalThis.brulionNotifications.created.push(id);
+            return create.call(chrome.notifications, id, ...rest);
+          };
+          chrome.notifications.clear = (id, ...rest) => {
+            globalThis.brulionNotifications.cleared.push(id);
+            return clear.call(chrome.notifications, id, ...rest);
+          };
+        });
+      await watchNotifications();
+      await quickClip(await tabOf(`${base}/artykul.html`), 'article');
+      const path = 'Zażółć gęślą jaźń/Żółw stepowy w ogrodzie.md';
+      expect(readNote(path)).toContain('Żółw stepowy to gad');
+      const ids = await worker.evaluate(() => globalThis.brulionNotifications.created);
+      expect(ids).toHaveLength(1);
+      const [id] = ids;
+
+      // Chromium ends an idle service worker after ~30 s; the notification stays. Stop it now (the
+      // DevTools protocol of the extension's own page reaches its worker) and wake it with an event:
+      // the new worker has none of the old one's memory. Playwright's handle then runs in the new one.
+      await worker.evaluate(() => {
+        globalThis.brulionOldWorker = true;
+      });
+      const options = await context.newPage();
+      await options.goto(`chrome-extension://${EXTENSION_ID}/options.html`);
+      const cdp = await context.newCDPSession(options);
+      let status = '';
+      cdp.on('ServiceWorker.workerVersionUpdated', ({ versions }) => {
+        const version = versions.find((v) => v.scriptURL.endsWith('/background.js'));
+        if (version) status = version.runningStatus;
+      });
+      await cdp.send('ServiceWorker.enable');
+      await cdp.send('ServiceWorker.stopAllWorkers');
+      await expect.poll(() => status).toBe('stopped');
+      await options.evaluate(() => chrome.runtime.sendMessage({ type: 'wake' }).catch(() => {}));
+      await expect.poll(() => status).toBe('running');
+      expect(await worker.evaluate(() => globalThis.brulionOldWorker ?? false)).toBe(false);
+      await watchNotifications();
+
+      // The click on "Open in Brulion" reaches the new worker; the host gets `open` with the clip's page.
+      await worker.evaluate(async (i) => {
+        await globalThis.brulionClipper.openFromNotification(i);
+      }, id);
+      await expect.poll(() => (existsSync(opened) ? readFileSync(opened, 'utf8') : '')).toContain('--route');
+      const args = readFileSync(opened, 'utf8').trimEnd().split('\n');
+      expect(JSON.parse(args[args.indexOf('--route') + 1])).toEqual({ view: 'page', path });
+      // The notification is cleared, and no failure is shown.
+      expect(await worker.evaluate(() => globalThis.brulionNotifications)).toEqual({ created: [], cleared: [id] });
+      await cdp.detach();
+      await options.close();
       await page.close();
     });
 
