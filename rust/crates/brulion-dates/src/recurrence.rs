@@ -956,8 +956,39 @@ pub fn rule_to_repeater(rule: &RecurrenceRule) -> String {
 /// date, strictly after the completion date. The time of `from` is kept. Monthly rules clamp to
 /// the month's length (Jan 31 + 1 month → Feb 28/29); without a month day the base date's day is
 /// used. None when the next date would lie beyond year 9999 (or `from` outside 1–9999).
+///
+/// Without the series' first date the base date is taken as the anchor, so a clamped date drifts:
+/// Feb 28 (from Jan 31) → Mar 28, and Feb 28 (from a Feb 29) stays on Feb 28. When the anchor is
+/// known, [`next_occurrence_in_series`] gives the dates [`occurrences_between`] shows.
 pub fn next_occurrence(
     rule: &RecurrenceRule,
+    from: &DateSpec,
+    completed_on: Option<Date>,
+) -> Option<DateSpec> {
+    next_in(rule, None, from, completed_on)
+}
+
+/// [`next_occurrence`] for a series that started at `anchor`: the day of month (monthly rules
+/// without a month day) and the month and day (yearly rules) come from `anchor`, not from `from`,
+/// exactly as in [`occurrences_between`]. So Jan 31 monthly goes Feb 28 → Mar 31, and 2028-02-29
+/// yearly goes 2029-02-28 → … → 2032-02-29; iterating this from `anchor` yields the calendar's
+/// dates. `completed_on` still replaces `from` for `when_done` rules. None when `anchor` lies
+/// outside 1–9999 or as in [`next_occurrence`].
+pub fn next_occurrence_in_series(
+    rule: &RecurrenceRule,
+    anchor: Date,
+    from: &DateSpec,
+    completed_on: Option<Date>,
+) -> Option<DateSpec> {
+    if !is_supported_date(anchor) {
+        return None;
+    }
+    next_in(rule, Some(anchor), from, completed_on)
+}
+
+fn next_in(
+    rule: &RecurrenceRule,
+    anchor: Option<Date>,
     from: &DateSpec,
     completed_on: Option<Date>,
 ) -> Option<DateSpec> {
@@ -969,7 +1000,8 @@ pub fn next_occurrence(
         Some(done) if r.when_done && is_supported_date(done) => done,
         _ => from.date,
     };
-    safe_step(&r, base, context_of(base)).map(|next| DateSpec::new(next, from.time))
+    let ctx = context_of(anchor.unwrap_or(base));
+    safe_step(&r, base, ctx).map(|next| DateSpec::new(next, from.time))
 }
 
 /// All occurrences of a series starting at `anchor` that fall within `from ..= to` (compared by

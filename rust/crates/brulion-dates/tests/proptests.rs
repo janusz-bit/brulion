@@ -129,3 +129,51 @@ proptest! {
         prop_assert_eq!(resolve_date_expr(&expr, today, Weekday::Monday), Some(DateExpr::Range(DateRange { from: day, to: day })));
     }
 }
+
+fn month_end_anchor() -> impl Strategy<Value = Date> {
+    (1i16..=9998, 1i8..=12, 29i8..=31)
+        .prop_filter_map("a real day", |(y, m, d)| Date::new(y, m, d).ok())
+}
+
+proptest! {
+    /// Completing a task step by step lands on the calendar's dates when the series' anchor is
+    /// given — for month-end and Feb 29 anchors, every interval 1–13.
+    #[test]
+    fn series_steps_match_the_calendar(
+        freq in prop_oneof![Just(Freq::Day), Just(Freq::Week), Just(Freq::Month), Just(Freq::Year)],
+        interval in 1i64..=13,
+        month_day in proptest::option::of(28i64..=31),
+        last in any::<bool>(),
+        anchor in prop_oneof![
+            month_end_anchor(),
+            (0i16..2499).prop_map(|k| Date::new(4 + 4 * (k / 24 * 25 + k % 24), 2, 29).ok())
+                .prop_filter_map("a leap day", |d| d),
+        ],
+    ) {
+        let rule = normalize_rule(&RecurrenceRule {
+            month_day,
+            last_day_of_month: last,
+            ..RecurrenceRule::new(freq, interval)
+        });
+        let calendar: Vec<Date> = occurrences_between(
+            &rule,
+            &DateSpec::day(anchor),
+            anchor,
+            Date::new(9999, 12, 31).unwrap(),
+            25,
+        )
+        .iter()
+        .map(|s| s.date)
+        .collect();
+        let mut steps = vec![anchor];
+        let mut cur = DateSpec::day(anchor);
+        while steps.len() < calendar.len() {
+            let next = next_occurrence_in_series(&rule, anchor, &cur, None);
+            prop_assert!(next.is_some(), "{:?} from {} after {}", rule, anchor, cur);
+            let next = next.unwrap();
+            steps.push(next.date);
+            cur = next;
+        }
+        prop_assert_eq!(steps, calendar);
+    }
+}

@@ -20,6 +20,8 @@
 //! years fall into the century of `base_year`; a field the format lacks is 1 (day, month) or 1900
 //! (year), as in Qt; year 0 does not exist.
 
+use std::collections::HashSet;
+
 use jiff::civil::Date;
 
 use brulion_util::unicode::case_fold_char;
@@ -306,104 +308,161 @@ fn digits_at(text: &str, at: usize, n: usize) -> Option<i64> {
         .flatten()
 }
 
-fn parse_from(
-    text: &str,
-    at: usize,
-    tokens: &[Token],
-    fields: Fields,
+/// The backtracking reader of [`parse_date`]. Whether the tokens from `idx` on can read the text
+/// from `at` on does not depend on the fields read so far (they are only checked at the end), so
+/// each (position, token) pair that failed once is remembered and never tried again: the search
+/// is polynomial in the text and format lengths (`"Myyyy"` × 40 was ~2^40 paths before).
+struct Reader<'a> {
+    text: &'a str,
+    tokens: &'a [Token],
     locale: QtLocale,
     base_year: i64,
-) -> Option<Fields> {
-    let Some((token, rest)) = tokens.split_first() else {
-        return (at == text.len()).then_some(fields);
-    };
-    let next = |at: usize, f: Fields| parse_from(text, at, rest, f, locale, base_year);
-    match token {
-        Token::Literal(s) => text[at..]
-            .starts_with(s.as_str())
-            .then(|| next(at + s.len(), fields))
-            .flatten(),
-        Token::Year4 => {
-            let y = digits_at(text, at, 4)?;
-            next(
-                at + 4,
-                Fields {
-                    year: Some(y),
-                    ..fields
-                },
-            )
+    /// (at, idx) pairs where the tokens from `idx` on cannot read the text from `at` on. A set,
+    /// not a table, so a long name and a long format cost only the states actually visited.
+    failed: HashSet<(usize, usize)>,
+}
+
+impl Reader<'_> {
+    fn parse_from(&mut self, at: usize, idx: usize, fields: Fields) -> Option<Fields> {
+        if self.failed.contains(&(at, idx)) {
+            return None;
         }
-        Token::Year2 => {
-            let y = digits_at(text, at, 2)?;
-            next(
-                at + 2,
-                Fields {
-                    year: Some(base_year - base_year.rem_euclid(100) + y),
-                    ..fields
-                },
-            )
+        let found = self.parse_token(at, idx, fields);
+        if found.is_none() {
+            self.failed.insert((at, idx));
         }
-        Token::Month2 => next(
-            at + 2,
-            Fields {
-                month: Some(digits_at(text, at, 2)?),
-                ..fields
-            },
-        ),
-        Token::Day2 => next(
-            at + 2,
-            Fields {
-                day: Some(digits_at(text, at, 2)?),
-                ..fields
-            },
-        ),
-        Token::Month1 | Token::Day1 => [2, 1].into_iter().find_map(|n| {
-            let v = digits_at(text, at, n)?;
-            let f = if *token == Token::Month1 {
-                Fields {
-                    month: Some(v),
-                    ..fields
+        found
+    }
+
+    fn parse_token(&mut self, at: usize, idx: usize, fields: Fields) -> Option<Fields> {
+        let (text, locale, base_year) = (self.text, self.locale, self.base_year);
+        let Some(token) = self.tokens.get(idx) else {
+            return (at == text.len()).then_some(fields);
+        };
+        let next = idx + 1;
+        match token {
+            Token::Literal(s) => {
+                if text[at..].starts_with(s.as_str()) {
+                    self.parse_from(at + s.len(), next, fields)
+                } else {
+                    None
                 }
-            } else {
-                Fields {
-                    day: Some(v),
-                    ..fields
-                }
-            };
-            next(at + n, f)
-        }),
-        Token::MonthShort | Token::MonthLong => (1..=12).find_map(|m| {
-            let long = *token == Token::MonthLong;
-            let names = [month_name(locale, m, long), month_name(locale, m, !long)];
-            names.iter().filter(|n| !n.is_empty()).find_map(|name| {
-                let len = starts_with_ci(&text[at..], name)?;
-                next(
-                    at + len,
+            }
+            Token::Year4 => {
+                let y = digits_at(text, at, 4)?;
+                self.parse_from(
+                    at + 4,
+                    next,
+                    Fields {
+                        year: Some(y),
+                        ..fields
+                    },
+                )
+            }
+            Token::Year2 => {
+                let y = digits_at(text, at, 2)?;
+                self.parse_from(
+                    at + 2,
+                    next,
+                    Fields {
+                        year: Some(base_year - base_year.rem_euclid(100) + y),
+                        ..fields
+                    },
+                )
+            }
+            Token::Month2 => {
+                let m = digits_at(text, at, 2)?;
+                self.parse_from(
+                    at + 2,
+                    next,
                     Fields {
                         month: Some(m),
                         ..fields
                     },
                 )
-            })
-        }),
-        Token::DayShort | Token::DayLong => (1..=7).find_map(|d| {
-            let len = starts_with_ci(&text[at..], day_name(locale, d, *token == Token::DayLong))?;
-            next(at + len, fields)
-        }),
+            }
+            Token::Day2 => {
+                let d = digits_at(text, at, 2)?;
+                self.parse_from(
+                    at + 2,
+                    next,
+                    Fields {
+                        day: Some(d),
+                        ..fields
+                    },
+                )
+            }
+            Token::Month1 | Token::Day1 => {
+                let month = *token == Token::Month1;
+                for n in [2, 1] {
+                    let Some(v) = digits_at(text, at, n) else {
+                        continue;
+                    };
+                    let f = if month {
+                        Fields {
+                            month: Some(v),
+                            ..fields
+                        }
+                    } else {
+                        Fields {
+                            day: Some(v),
+                            ..fields
+                        }
+                    };
+                    if let Some(found) = self.parse_from(at + n, next, f) {
+                        return Some(found);
+                    }
+                }
+                None
+            }
+            Token::MonthShort | Token::MonthLong => {
+                let long = *token == Token::MonthLong;
+                for m in 1..=12 {
+                    for name in [month_name(locale, m, long), month_name(locale, m, !long)] {
+                        if name.is_empty() {
+                            continue;
+                        }
+                        let Some(len) = starts_with_ci(&text[at..], name) else {
+                            continue;
+                        };
+                        let f = Fields {
+                            month: Some(m),
+                            ..fields
+                        };
+                        if let Some(found) = self.parse_from(at + len, next, f) {
+                            return Some(found);
+                        }
+                    }
+                }
+                None
+            }
+            Token::DayShort | Token::DayLong => {
+                for d in 1..=7 {
+                    let name = day_name(locale, d, *token == Token::DayLong);
+                    if let Some(len) = starts_with_ci(&text[at..], name)
+                        && let Some(found) = self.parse_from(at + len, next, fields)
+                    {
+                        return Some(found);
+                    }
+                }
+                None
+            }
+        }
     }
 }
 
 /// `QLocale::toDate(text, format, base_year)`: the date `text` names in `format`, read as the
 /// module comment says; None when it does not fit or names no day.
 pub fn parse_date(text: &str, format: &str, locale: QtLocale, base_year: i64) -> Option<Date> {
-    let f = parse_from(
+    let tokens = tokens(format);
+    let mut reader = Reader {
         text,
-        0,
-        &tokens(format),
-        Fields::default(),
+        tokens: &tokens,
         locale,
         base_year,
-    )?;
+        failed: HashSet::new(),
+    };
+    let f = reader.parse_from(0, 0, Fields::default())?;
     let year = f.year.unwrap_or(1900);
     if year == 0 {
         return None;

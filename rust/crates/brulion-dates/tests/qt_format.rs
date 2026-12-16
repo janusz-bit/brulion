@@ -119,3 +119,78 @@ fn round_trip() {
         d = add_days(d, 17).unwrap();
     }
 }
+
+/// Runs `parse_date` on a worker thread and fails (instead of hanging) when it does not return
+/// within `limit`: the old backtracking parser needed ~2^n steps on these formats.
+fn parse_within(text: String, format: String, limit: std::time::Duration) -> Option<Date> {
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let start = std::time::Instant::now();
+        let parsed = parse_date(&text, &format, QtLocale::C, 2000);
+        let _ = tx.send((parsed, start.elapsed()));
+    });
+    let (parsed, took) = rx
+        .recv_timeout(limit * 20)
+        .unwrap_or_else(|_| panic!("parse_date did not return within {:?}", limit * 20));
+    assert!(took < limit, "parse_date took {took:?} (limit {limit:?})");
+    parsed
+}
+
+#[test]
+fn adversarial_formats_parse_in_polynomial_time() {
+    let limit = std::time::Duration::from_millis(100);
+    // "Myyyy" × 40 against one-digit months: the only fit is the last path a 2-then-1 search
+    // tries. The last month and year win, as in Qt.
+    let format = "Myyyy".repeat(40);
+    let text = "12026".repeat(39) + "32027";
+    assert_eq!(
+        parse_within(text, format.clone(), limit),
+        Some(date(2027, 3, 1))
+    );
+    // No fit at all: every path must be ruled out.
+    let text = "12026".repeat(39) + "1202";
+    assert_eq!(parse_within(text, format, limit), None);
+    // "dMdM…" over one-digit runs, and "MMdyyyy" × 20.
+    let format = "dM".repeat(40);
+    assert_eq!(
+        parse_within("1".repeat(80), format.clone(), limit),
+        Some(date(1900, 1, 1))
+    );
+    assert_eq!(
+        parse_within("1".repeat(81), format.clone(), limit),
+        Some(date(1900, 1, 1))
+    );
+    assert_eq!(parse_within("1".repeat(79) + "x", format, limit), None);
+    let format = "MMdyyyy".repeat(20);
+    let text = "1112026".repeat(19) + "0592028";
+    assert_eq!(
+        parse_within(text, format.clone(), limit),
+        Some(date(2028, 5, 9))
+    );
+    let text = "1112026".repeat(20) + "x";
+    assert_eq!(parse_within(text, format, limit), None);
+}
+
+#[test]
+fn polish_names_with_variable_digits() {
+    let pl = |t: &str, f: &str| parse_date(t, f, QtLocale::Polish, 2000).map(iso_date);
+    assert_eq!(pl("31 stycznia", "d MMMM").as_deref(), Some("1900-01-31"));
+    assert_eq!(
+        pl("29 lutego 2028", "d MMMM yyyy").as_deref(),
+        Some("2028-02-29")
+    );
+    assert_eq!(pl("29 lutego 2027", "d MMMM yyyy"), None);
+    assert_eq!(
+        pl("3października2026", "dMMMMyyyy").as_deref(),
+        Some("2026-10-03")
+    );
+    assert_eq!(
+        pl("ŚRODA, 1 PAŹDZIERNIKA 2025", "dddd, d MMMM yyyy").as_deref(),
+        Some("2025-10-01")
+    );
+    assert_eq!(
+        pl("12września2026", "dMMMMyyyy").as_deref(),
+        Some("2026-09-12")
+    );
+    assert_eq!(pl("żółć ąćęłńóśźż", "d MMMM"), None);
+}
