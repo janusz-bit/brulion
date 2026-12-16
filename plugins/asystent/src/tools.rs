@@ -1031,12 +1031,7 @@ pub fn run_tool(
                 return Ok((DECLINED.into(), true));
             }
             let before = brulion::read(&page).ok().flatten().unwrap_or_default();
-            let separator = if before.is_empty() || before.ends_with('\n') {
-                ""
-            } else {
-                "\n"
-            };
-            let next_content = format!("{before}{separator}{markdown}\n");
+            let next_content = append_text_preserving_eol(&before, &markdown);
             if let Err(err) = brulion::write(&page, &next_content) {
                 return Ok((err, true));
             }
@@ -1336,5 +1331,120 @@ pub fn run_tool(
             app_tools::run_app_tool(session, loc, name, input)
         }
         _ => Ok((format!("No tool named \"{name}\"."), true)),
+    }
+}
+
+/// `before` with `addition` appended as its own line(s) and a closing line break, all in the
+/// line ending `before` already uses (that of its first line break; `\n` when it has none).
+/// `before`'s bytes are kept as they are; `addition`'s line breaks of any kind become that
+/// ending, and its trailing ones collapse into the single closing break.
+fn append_text_preserving_eol(before: &str, addition: &str) -> String {
+    let eol = line_ending_of(before);
+    let addition = addition.trim_end_matches(['\r', '\n']);
+    let mut out = String::with_capacity(before.len() + addition.len() + 2 * eol.len());
+    out.push_str(before);
+    if !before.is_empty() && !before.ends_with(['\r', '\n']) {
+        out.push_str(eol);
+    }
+    let mut rest = addition;
+    while let Some(at) = rest.find(['\r', '\n']) {
+        out.push_str(&rest[..at]);
+        out.push_str(eol);
+        let width = if rest[at..].starts_with("\r\n") { 2 } else { 1 };
+        rest = &rest[at + width..];
+    }
+    out.push_str(rest);
+    out.push_str(eol);
+    out
+}
+
+/// The line ending `text` uses: that of its first line break, `\n` when it has none.
+fn line_ending_of(text: &str) -> &'static str {
+    match text.find(['\r', '\n']) {
+        Some(at) if text[at..].starts_with("\r\n") => "\r\n",
+        Some(at) if text[at..].starts_with('\r') => "\r",
+        _ => "\n",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::append_text_preserving_eol;
+
+    const POLISH: &str = "Zażółć\ngęślą jaźń ąćęłńóśźż";
+
+    fn lone_lf(text: &str) -> usize {
+        text.match_indices('\n')
+            .filter(|(i, _)| *i == 0 || text.as_bytes()[i - 1] != b'\r')
+            .count()
+    }
+
+    #[test]
+    fn lf_note_gets_lf_lines() {
+        assert_eq!(
+            append_text_preserving_eol("a\nb\n", POLISH),
+            "a\nb\nZażółć\ngęślą jaźń ąćęłńóśźż\n"
+        );
+    }
+
+    #[test]
+    fn crlf_note_gets_crlf_lines() {
+        let out = append_text_preserving_eol("a\r\nb\r\n", POLISH);
+        assert_eq!(out, "a\r\nb\r\nZażółć\r\ngęślą jaźń ąćęłńóśźż\r\n");
+        assert_eq!(lone_lf(&out), 0);
+    }
+
+    #[test]
+    fn crlf_note_without_closing_break_gets_crlf_separator() {
+        let out = append_text_preserving_eol("a\r\nb", POLISH);
+        assert_eq!(out, "a\r\nb\r\nZażółć\r\ngęślą jaźń ąćęłńóśźż\r\n");
+        assert!(out.starts_with("a\r\nb"));
+        assert_eq!(lone_lf(&out), 0);
+    }
+
+    #[test]
+    fn cr_note_gets_cr_lines() {
+        let out = append_text_preserving_eol("a\rb\r", POLISH);
+        assert_eq!(out, "a\rb\rZażółć\rgęślą jaźń ąćęłńóśźż\r");
+        assert!(!out.contains('\n'));
+        let out = append_text_preserving_eol("a\rb", "żółw");
+        assert_eq!(out, "a\rb\rżółw\r");
+    }
+
+    #[test]
+    fn note_without_line_breaks_defaults_to_lf() {
+        assert_eq!(
+            append_text_preserving_eol("", POLISH),
+            "Zażółć\ngęślą jaźń ąćęłńóśźż\n"
+        );
+        assert_eq!(
+            append_text_preserving_eol("Tytuł żółw", POLISH),
+            "Tytuł żółw\nZażółć\ngęślą jaźń ąćęłńóśźż\n"
+        );
+    }
+
+    #[test]
+    fn additions_line_breaks_follow_the_note() {
+        let addition = "Zażółć\r\ngęślą\rjaźń\n\r\n";
+        let out = append_text_preserving_eol("a\r\nb\r\n", addition);
+        assert_eq!(out, "a\r\nb\r\nZażółć\r\ngęślą\r\njaźń\r\n");
+        assert!(!out.contains("\r\r"));
+        assert_eq!(lone_lf(&out), 0);
+        assert_eq!(
+            append_text_preserving_eol("a\nb\n", addition),
+            "a\nb\nZażółć\ngęślą\njaźń\n"
+        );
+        assert_eq!(
+            append_text_preserving_eol("a\rb\r", addition),
+            "a\rb\rZażółć\rgęślą\rjaźń\r"
+        );
+    }
+
+    #[test]
+    fn blank_lines_inside_the_addition_stay() {
+        assert_eq!(
+            append_text_preserving_eol("a\r\n", "ą\n\nę"),
+            "a\r\ną\r\n\r\nę\r\n"
+        );
     }
 }
