@@ -141,6 +141,31 @@ for name, doc, job, runs, at, nix_at in checkers:
         for path in (LOCKFILE, NPM_DEPS, SCRIPT, "flake.lock", SELF, f".github/workflows/{name}"):
             expect(f"{name} starts on {event} for {path}", triggers(doc, event, path))
 
+# --- nix/packages/tauri.nix fileset covers docs included by src-tauri ------------------------
+
+TAURI_NIX = (ROOT / "nix" / "packages" / "tauri.nix").read_text(encoding="utf-8")
+INCLUDE_RE = re.compile(r'include_(?:str|bytes)!\(\s*"([^"]+)"\s*\)')
+missing_docs = set()
+for rs in sorted((ROOT / "src-tauri").rglob("*.rs")):
+    if "target" in rs.parts:
+        continue
+    for match in INCLUDE_RE.finditer(rs.read_text(encoding="utf-8")):
+        resolved = (rs.parent / match.group(1)).resolve()
+        try:
+            rel = resolved.relative_to(ROOT.resolve()).as_posix()
+        except ValueError:
+            continue
+        if rel.startswith("docs/"):
+            # Covered if ../../docs/<file> or a parent dir like ../../docs/guide is listed.
+            parts = rel.split("/")
+            prefixes = [f"../../{'/'.join(parts[:i])}" for i in range(1, len(parts) + 1)]
+            if not any(re.search(rf"(?<![\w./-]){re.escape(p)}(?![\w./-])", TAURI_NIX) for p in prefixes):
+                missing_docs.add(rel)
+expect(
+    f"nix/packages/tauri.nix fileset includes every docs/* embedded by src-tauri (missing: {sorted(missing_docs)})",
+    not missing_docs,
+)
+
 # --- scripts/update-nix-npm-hash.sh ---------------------------------------------------------
 
 FAKE_NIX = r'''#!/usr/bin/env python3
