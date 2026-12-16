@@ -58,17 +58,6 @@ additional deep-dive audit waves whenever the backlog drains while quota remains
     - Unmount within 350 ms still calls `page.write`.
     - Run `npm --prefix web run check`.
 
-- **[P1-BUG] Ignore stale long-poll snapshots when switching remote threads** *(proposed by audit-7-web-views, 2026-12-16)*
-  - **Scope:** `web/src/views/RemoteThreadCanvas.tsx`, new `web/src/views/RemoteThreadCanvas.switch.test.tsx`
-  - **Problem:** `AgentsView.tsx:2944` renders `<RemoteThreadCanvas path=…>` without a `key`. The polling effect (`:837-864`) uses a `cancelled` flag only between loop iterations. Inside `loadSnapshot` (`:772-834`), every setter runs after `await acpRemoteThreadRead` with no check that the path or device is still current: `setSummary`, `setDetail`, `setMessages` (`:792-798`, `:818-823`) and `lastRevisionRef.current = snap.revision` (`:790`). Scenario: open thread A, whose long poll is waiting up to 6 s, then open thread B. When A's poll returns, A's messages and title appear in B's canvas. A's revision then becomes the `since` of B's next long poll, so B can miss updates. `handleSend` (`:963-998`) calls `setDraft('')` only after `await acpRemoteThreadSend` (`:980`), and the textarea (`:1489-1504`) stays editable. Anything typed while a slow remote send is in flight is wiped.
-  - **Done when:**
-    - Snapshots for a path or device that is no longer current are dropped, and the revision cursor is per thread.
-    - After a send only the submitted text is removed: clear it before sending, or remove just the submitted prefix.
-  - **Tests:** Write failing Vitest first:
-    - Deferred `acpRemoteThreadRead` for A, rerender with path B, resolve A; assert B's transcript and title.
-    - Type during a deferred send; assert the new text survives.
-    - Run `npm --prefix web run check`.
-
 - **[P1-BUG] Catch Nix package hash/lock drift before it lands on main** *(proposed by audit-8-e2e-clipper-scripts, 2026-12-16)*
   - **Scope:** `.github/workflows/nix-rust.yml` (or `web.yml`), `scripts/update-nix-npm-hash.sh`
   - **Problem:** `nix/packages/tauri-npm-deps.nix:25` pins a fixed-output hash of `web/package-lock.json`. `nix/packages/cli-rs.nix:40` and `tauri.nix:101` vendor `rust/Cargo.lock` and `src-tauri/Cargo.lock`.
