@@ -21,7 +21,8 @@
 
 use brulion_dates::{
     DateSpec, NameForm, RecurrenceRule, UiLocale, add_days, day_of_week, days_to,
-    is_supported_date, iso_date, next_occurrence, parse_recurrence, repeater_to_rule, weekday_name,
+    is_supported_date, iso_date, next_occurrence, next_occurrence_in_series, parse_recurrence,
+    repeater_to_rule, weekday_name,
 };
 use brulion_text::{Line, preferred_eol};
 use brulion_util::strings::random_text;
@@ -444,15 +445,28 @@ fn recurrence_rule_of(line_tokens: &[Token], planning: &[PlanningLine<'_>]) -> O
 /// Upper bound of catch-up steps (a daily `++1d` repeater ~27 years behind).
 const MAX_CATCH_UP: usize = 10_000;
 
+/// The task's next date after `from`, completed on `today`. A `++` catch-up keeps stepping until
+/// the date is after today; every step keeps `from`'s day of month (monthly rules) or month and
+/// day (yearly rules) as the series anchor, as the calendar's `occurrences_between` does — so
+/// Jan 31 monthly caught up past Mar 5 lands on Mar 31, not Mar 28. A `when_done` rule counts
+/// from the completion date and inherits no anchor. A single step is the same either way: the
+/// stored date is the only anchor Markdown keeps.
 fn next_date(repeat: &Repeat, from: &DateSpec, today: Date) -> Option<DateSpec> {
-    let mut next = next_occurrence(&repeat.rule, from, Some(today));
+    let step = |d: &DateSpec| {
+        if repeat.rule.when_done {
+            next_occurrence(&repeat.rule, d, Some(today))
+        } else {
+            next_occurrence_in_series(&repeat.rule, from.date, d, Some(today))
+        }
+    };
+    let mut next = step(from);
     let mut k = 0;
     while repeat.catch_up && k < MAX_CATCH_UP {
         let Some(n) = next else { break };
         if n.date > today {
             break;
         }
-        match next_occurrence(&repeat.rule, &n, Some(today)) {
+        match step(&n) {
             Some(after) if after != n => next = Some(after),
             _ => break,
         }
