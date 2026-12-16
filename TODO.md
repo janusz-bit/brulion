@@ -64,12 +64,6 @@ additional deep-dive audit waves whenever the backlog drains while quota remains
     - `AppLockController::set_pin`, `use_device`, and `turn_off` respect `observe_wall_clock` + `attempt_allowed` and record wrong current-PIN attempts with `failed_attempt` + `store_attempts`.
   - **Tests:** Failing tests first: (1) proptest/unit test in `brulion-applock` with arbitrary forward wall-clock jumps while monotonic time does not advance — attempts stay blocked until real monotonic time reaches the delay; (2) caller tests in `brulion-app-shell` and `brulion-app-settings` with wall jumps and no monotonic advance; (3) tests in `brulion-app-settings` proving `set_pin`, `use_device`, and `turn_off` increment failure counts and reject when throttled. Commands: `(cd rust && CARGO_BUILD_JOBS=2 cargo test -p brulion-applock -p brulion-app-settings -p brulion-app-shell -- security applock)`.
 
-- **[P2-BUG] Drain the ACP share host's stderr while it runs** *(harvested from merged PR #551, 2026-12-16)*
-  - **Scope:** `src-tauri/src/acp_agents.rs` (the `brulion-cli acp serve` share-host spawn & status checks around lines `5896-5919` and `6086-6124`)
-  - **Problem:** `src-tauri/src/acp_agents.rs:6091` spawns `brulion-cli acp serve` with `.stderr(Stdio::piped())`, but `child.stderr` is only read via `read_to_string` after `child.try_wait()` observes an exit (`:5900-5902`, `:6105-6107`). While the share host runs, nothing reads its stderr pipe, so once it emits > 64 KiB on stderr it blocks in `write(2)`; additionally, `read_to_string` fails on non-UTF-8 bytes and loses the diagnostic message.
-  - **Done when:** A background reader thread continuously drains the share host's stderr with `drain_stderr_lines` (keeping a bounded tail of recent lines for error reporting on early/unexpected exit, and continuing to drain to EOF even if the error tail is full or no longer observed).
-  - **Tests:** Failing test first: spawn a fake/scripted child writing > 64 KiB (plus non-UTF-8 bytes and Polish UTF-8 `Zażółć gęślą jaźń`) to stderr while running, and verify it never blocks and its trailing error line is captured lossily on non-zero exit. Command: `(cd src-tauri && CARGO_BUILD_JOBS=2 cargo test --locked acp_agents)`.
-
 - **[P2-BUG] Fix attachment `file.name` slicing after case-folding the extension, and month-name parse advance** *(proposed by audit-1-rust-core, 2026-12-16)*
   - **Scope:** `rust/crates/brulion-dataview/`
   - **Problem:**
