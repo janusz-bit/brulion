@@ -301,3 +301,21 @@ fn a_key_of_each_kind_alone() {
     }
     let _ = Key::default();
 }
+
+proptest! {
+    /// After every key over clusters of several bytes (Polish, an emoji, a combining mark, a ZWJ
+    /// sequence) the caret stands on a character boundary.
+    #[test]
+    fn caret_stays_on_a_character_boundary(keys in keys_strategy(), caret in 0usize..20) {
+        let text = "ż😀e\u{301}👩\u{200D}💻x";
+        let mut f = Fixture::new(text);
+        let col = (0..=text.len()).filter(|&i| text.is_char_boundary(i)).nth(caret % 8).unwrap_or(0);
+        f.buffer.set_cursor(brulion_vim::Position::new(0, col));
+        for n in &keys {
+            for k in keys_from_notation(n) {
+                type_key(&mut f.engine, &mut f.buffer, &mut f.shared, &k);
+                check_caret(&f.buffer, &format!("{keys:?} at {n:?}"))?;
+            }
+        }
+    }
+}

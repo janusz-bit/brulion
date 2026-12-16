@@ -239,7 +239,8 @@ pub(crate) const fn ctrl(letter: u8) -> char {
     (letter & 0x1F) as char
 }
 
-/// A token is one of the special keys above.
+/// A token is one of the special keys above (only these: the rest of the private-use area is
+/// text, Nerd Font and Powerline glyphs among it).
 pub(crate) fn is_special(c: char) -> bool {
-    ('\u{E000}'..='\u{E0FF}').contains(&c)
+    (LEFT..=INSERT).contains(&c)
 }

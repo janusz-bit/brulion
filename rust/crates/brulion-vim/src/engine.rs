@@ -4,8 +4,8 @@ use std::collections::{HashMap, VecDeque};
 use std::ops::{Deref, DerefMut};
 
 use crate::chars::{
-    char_at, char_class, column_of_units, floor_boundary, indentation_of, is_mark, next_boundary,
-    next_char_start, previous_boundary, toggled, units_before, units_of,
+    char_at, char_class, column_of_units, floor_boundary, indentation_of, is_blank_line, is_mark,
+    next_boundary, next_char_start, previous_boundary, toggled, units_before, units_of,
 };
 use crate::keys::{
     BACKSPACE, DELETE, DOWN, END, ENTER, ESC, HOME, INSERT, Key, LEFT, PAGE_DOWN, PAGE_UP, RIGHT,
@@ -130,6 +130,11 @@ pub struct Engine {
     /// The last key's command failed (a motion that did not move…).
     pub(crate) failed: bool,
     pub(crate) in_global: bool,
+    /// How deep :normal and @: run inside each other (bounded: Vim's E192).
+    pub(crate) depth: usize,
+    /// Where the indent o, O or cc gave a line ends: when nothing is typed after it, Esc takes it
+    /// away again (Vim's autoindent).
+    pub(crate) auto_indent: Option<Position>,
     /// Replace mode: the characters typed over (Backspace).
     pub(crate) replaced: Vec<String>,
     pub(crate) block_insert: BlockInsert,
@@ -248,6 +253,8 @@ impl Engine {
             recorded: Vec::new(),
             playing: false,
             queue: VecDeque::new(),
+            depth: 0,
+            auto_indent: None,
             key_budget: 0,
             failed: false,
             in_global: false,
@@ -752,8 +759,9 @@ impl Ctx<'_> {
             return None; // Alt+key: the editor's (Alt+↑, Alt+Enter, menus)
         }
         // A typed character (Ctrl+Alt: Windows' AltGr typing ą ę ó…).
+        // (A typed character the special keys' tokens use is no command: it is not an arrow.)
         match k.text.chars().next() {
-            Some(c) if c as u32 >= 0x20 && c as u32 != 0x7F => Some(c),
+            Some(c) if c as u32 >= 0x20 && c as u32 != 0x7F && !is_special(c) => Some(c),
             _ => None,
         }
     }
@@ -819,6 +827,7 @@ impl Ctx<'_> {
 
     fn feed_insert(&mut self, t: Option<char>) -> bool {
         if t != Some(ESC) {
+            self.e.auto_indent = None;
             return false;
         }
         self.finish_insert();
@@ -1369,6 +1378,9 @@ impl Ctx<'_> {
                     return;
                 }
                 self.enter_insert(at, "c");
+                if range.linewise && at.column > 0 {
+                    self.e.auto_indent = Some(at);
+                }
             }
             ">" | "<" => {
                 self.begin_change();
@@ -1412,6 +1424,7 @@ impl Ctx<'_> {
         self.begin_change();
         self.e.insert_start = at;
         self.e.insert_start_units = self.units_at(at);
+        self.e.auto_indent = None;
         self.b.set_cursor(at);
         self.e.replaced.clear();
         self.set_mode(if how == "R" {
@@ -1480,6 +1493,19 @@ impl Ctx<'_> {
 
     pub(crate) fn finish_insert(&mut self) {
         let replace_mode = self.mode == Mode::Replace;
+        // An indent nothing was typed after goes again (Vim's autoindent).
+        if let Some(at) = self.e.auto_indent.take()
+            && self.b.cursor() == at
+            && self.line_length(at.line) == at.column
+            && is_blank_line(&self.line_text(at.line))
+        {
+            let line = Position::new(at.line, 0);
+            if self.b.replace(line, at, "") {
+                self.b.set_cursor(line);
+                self.e.insert_start = line;
+                self.e.insert_start_units = 0;
+            }
+        }
         let mut end = self.b.cursor();
         let line = self.insert_start.line;
         let start = Position::new(
@@ -1493,23 +1519,31 @@ impl Ctx<'_> {
         };
         let lines = self.insert_command.keys == "o" || self.insert_command.keys == "O";
         if self.insert_count > 1 && lines && self.insert_records {
-            // 3o: as many new lines, each with the text.
-            for _ in 1..self.insert_count {
-                let at = Position::new(end.line, self.line_length(end.line));
-                self.b.replace(at, at, &format!("\n{inserted}"));
-                end = end_of_text(Position::new(at.line + 1, 0), &inserted);
-            }
+            // 3o: as many new lines, each with the text (one edit: a count is no loop of edits).
+            let copies = self.insert_count - 1;
+            let at = Position::new(end.line, self.line_length(end.line));
+            let text = format!("\n{inserted}").repeat(copies);
+            self.b.replace(at, at, &text);
+            end = end_of_text(at, &text);
             self.b.set_cursor(end);
         } else if self.insert_count > 1 && !inserted.is_empty() {
-            for _ in 1..self.insert_count {
-                if replace_mode {
+            if replace_mode && inserted.contains('\n') {
+                // (Replace mode replaces on each line the text reaches: copy by copy.)
+                for _ in 1..self.insert_count {
                     let to = self.replaced_end(end, &inserted);
                     self.b.replace(end, to, &inserted);
+                    end = end_of_text(end, &inserted);
+                }
+            } else {
+                let text = inserted.repeat(self.insert_count - 1);
+                if replace_mode {
+                    let to = self.replaced_end(end, &text);
+                    self.b.replace(end, to, &text);
                 } else {
-                    self.b.replace(end, end, &inserted);
+                    self.b.replace(end, end, &text);
                 }
                 // Where the text ended (it may have line breaks).
-                end = end_of_text(end, &inserted);
+                end = end_of_text(end, &text);
             }
             self.b.set_cursor(end);
         }
@@ -2005,6 +2039,9 @@ impl Ctx<'_> {
             self.e.insert_count = n;
             self.e.insert_records = true;
             self.enter_insert(at, k);
+            if at.column > 0 {
+                self.e.auto_indent = Some(at);
+            }
         } else if k == "R" {
             self.e.insert_command = cmd.clone();
             self.e.insert_count = n;
@@ -2307,15 +2344,20 @@ impl Ctx<'_> {
             && is_text_object_key(key_chars[1])
         {
             let anchor = self.visual_anchor;
-            let r = self.text_object(k, cmd.count, anchor, cur, true);
+            let r = self.text_object_grown(k, cmd.count, anchor, cur);
             if !r.valid {
                 self.e.failed = true;
                 return;
             }
             if r.linewise {
-                self.e.visual_anchor = Position::new(r.from.line, 0);
+                let (a, c) = if r.reversed {
+                    (r.to.line, r.from.line)
+                } else {
+                    (r.from.line, r.to.line)
+                };
+                self.e.visual_anchor = Position::new(a, 0);
                 self.set_mode(Mode::VisualLine);
-                self.move_to(Position::new(r.to.line, 0), true);
+                self.move_to(Position::new(c, 0), true);
             } else if r.reversed {
                 self.e.visual_anchor = self.prev_char(r.to);
                 self.move_to(r.from, false);
