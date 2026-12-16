@@ -64,12 +64,6 @@ additional deep-dive audit waves whenever the backlog drains while quota remains
     - `tests/scripts/tst_clipper_pack.sh`: touch `clipper/extra.js`, pack, delete it, pack again → `dist/chrome/extra.js` must not exist.
     - `tests/desktop/app-control.test.mjs` with a stub `--cli` that prints 200 KiB of JSON containing `"window"` first → `up` succeeds.
 
-- **[P2-BUG] Re-parse indexed notes when `VaultIndex::set_time_zone` changes the zone** *(harvested from merged PR #587, 2026-12-16)*
-  - **Scope:** `rust/crates/brulion-index/src/vaultindex.rs` (and tests in `rust/crates/brulion-index/`)
-  - **Problem:** `VaultIndex::set_time_zone` (`rust/crates/brulion-index/src/vaultindex.rs:940-942`) only updates `self.time_zone` without re-parsing already indexed entries. Because `:LOGBOOK:` clock durations are computed during `parse_indexed` (`:1282`) using `self.time_zone`, a live system time-zone change (now applied via `AppShell::set_time_zone`) leaves already-indexed notes with stale DST durations until each note is edited.
-  - **Done when:** When `set_time_zone` receives a different zone, it re-parses existing indexed entries (preserving each entry's `seq`, like `set_config`), so `:LOGBOOK:` durations reflect the new time zone immediately; a no-op call with the same zone avoids redundant re-parsing.
-  - **Tests:** Failing regression test first: index a Polish note (`Zażółć.md`) with a `:LOGBOOK:` clock spanning the DST fall-back `2026-10-25 01:30–03:30` under a fixed `+01:00` zone (2 h), then call `set_time_zone(TimeZone::get("Europe/Warsaw"))` and assert the indexed duration updates to 3 h while preserving entry `seq`. Command: `(cd rust && CARGO_BUILD_JOBS=2 cargo test -p brulion-index)`.
-
 - **[P2-BUG] Guard FindBar and TypedPropertyRow Enter handlers against IME composition** *(harvested from merged PR #616, 2026-12-16)*
   - **Scope:** `web/src/shell/FindBar.tsx` (`:170-175`, `:234-243`), `web/src/shell/TypedPropertyRow.tsx` (`:265-329`, `:371-378`), plus Vitest tests (e.g. extending `web/src/shell/imeComposingEnter.test.tsx` or a dedicated test file).
   - **Problem:** `FindBar.tsx` steps to the next match (`:171`) or triggers replace (`:235`) on an IME-confirming Enter, and `TypedPropertyRow.tsx` adds a chip (`:277`, `:290`) or commits a property-key rename (`:372`) on an IME-confirming Enter because none of these handlers check `e.nativeEvent.isComposing || e.keyCode === 229`.
