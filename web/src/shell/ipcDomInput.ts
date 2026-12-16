@@ -157,12 +157,20 @@ function isUpperCaseLetter(ch: string): boolean {
   return ch.toLowerCase() !== ch && ch.toUpperCase() === ch;
 }
 
+/**
+ * Whether a chord read so far ends with the `+` that joins a modifier to its key, so that a comma
+ * after it is the key ("Ctrl+,"). In "Ctrl++" and a bare "+" the last `+` is the key itself.
+ */
+function endsWithModifierPlus(chord: string): boolean {
+  return chord.endsWith('+') && chord !== '+' && !chord.endsWith('++');
+}
+
 /** The chords of a sequence: "Shift+Tab, Return" is two; the comma of "Ctrl+," is a key. */
 function splitChords(sequence: string): string[] {
   const out: string[] = [];
   let current = '';
   for (const ch of sequence) {
-    if (ch === ',' && current.trim() !== '' && !current.trimEnd().endsWith('+')) {
+    if (ch === ',' && current.trim() !== '' && !endsWithModifierPlus(current.trim())) {
       out.push(current.trim());
       current = '';
     } else {
@@ -186,8 +194,8 @@ export function parseKeySequence(sequence: string): KeyStroke[] {
   }
   return chords.map((chord) => {
     const modifiers: Modifiers = { ...NO_MODIFIERS };
-    // "Ctrl++" presses the plus key.
-    const endsWithPlus = chord.length > 1 && chord.endsWith('+');
+    // "Ctrl++" and a bare "+" press the plus key.
+    const endsWithPlus = chord.endsWith('+');
     const parts = (endsWithPlus ? chord.slice(0, -1) : chord).split('+').map((p) => p.trim());
     let keyName = endsWithPlus ? '+' : (parts.pop() ?? '');
     if (endsWithPlus && parts[parts.length - 1] === '') {
@@ -398,49 +406,89 @@ function replaceSelection(el: HTMLElement, text: string, inputType: string): voi
   el.dispatchEvent(inputEvent('input', inputType, text));
 }
 
-/** The index of the code point before `index` (a surrogate pair is one). */
-function previousIndex(value: string, index: number): number {
-  if (index <= 0) {
-    return 0;
+const graphemeSegmenter =
+  typeof Intl !== 'undefined' && 'Segmenter' in Intl
+    ? new Intl.Segmenter(undefined, { granularity: 'grapheme' })
+    : null;
+
+/**
+ * Where the caret may stand in `value`, in order, from 0 to its length: between grapheme
+ * clusters, as a browser has it, so that an emoji ZWJ sequence, a flag or a letter with combining
+ * marks (NFD `ż`) is one step. Without `Intl.Segmenter` a code point is one (a surrogate pair is
+ * never split).
+ */
+function caretStops(value: string): number[] {
+  const stops: number[] = [];
+  if (graphemeSegmenter) {
+    for (const { index } of graphemeSegmenter.segment(value)) {
+      stops.push(index);
+    }
+  } else {
+    let index = 0;
+    for (const ch of value) {
+      stops.push(index);
+      index += ch.length;
+    }
   }
-  const low = value.charCodeAt(index - 1);
-  const high = index >= 2 ? value.charCodeAt(index - 2) : 0;
-  const pair = low >= 0xdc00 && low <= 0xdfff && high >= 0xd800 && high <= 0xdbff;
-  return index - (pair ? 2 : 1);
+  stops.push(value.length);
+  return stops;
+}
+
+/** The caret stop before `index` (0 at the start). */
+function previousStop(stops: number[], index: number): number {
+  for (let i = stops.length - 1; i >= 0; i -= 1) {
+    if (stops[i]! < index) {
+      return stops[i]!;
+    }
+  }
+  return 0;
+}
+
+/** The caret stop after `index` (the last one at the end). */
+function nextStop(stops: number[], index: number): number {
+  for (const stop of stops) {
+    if (stop > index) {
+      return stop;
+    }
+  }
+  return stops[stops.length - 1]!;
+}
+
+function previousIndex(value: string, index: number): number {
+  return previousStop(caretStops(value), index);
 }
 
 function nextIndex(value: string, index: number): number {
-  if (index >= value.length) {
-    return value.length;
-  }
-  const high = value.charCodeAt(index);
-  const low = index + 1 < value.length ? value.charCodeAt(index + 1) : 0;
-  const pair = high >= 0xd800 && high <= 0xdbff && low >= 0xdc00 && low <= 0xdfff;
-  return index + (pair ? 2 : 1);
+  return nextStop(caretStops(value), index);
 }
 
-function isWordChar(ch: string): boolean {
-  return /[\p{L}\p{N}_]/u.test(ch);
+/** Whether a character (a grapheme cluster) is part of a word: a combining mark goes with one. */
+function isWordChar(cluster: string): boolean {
+  return /^[\p{L}\p{N}\p{M}_]/u.test(cluster);
 }
 
 function previousWord(value: string, index: number): number {
+  const stops = caretStops(value);
   let i = index;
-  while (i > 0 && !isWordChar(value[i - 1]!)) {
-    i -= 1;
+  const wordBefore = (at: number) => isWordChar(value.slice(previousStop(stops, at), at));
+  while (i > 0 && !wordBefore(i)) {
+    i = previousStop(stops, i);
   }
-  while (i > 0 && isWordChar(value[i - 1]!)) {
-    i -= 1;
+  while (i > 0 && wordBefore(i)) {
+    i = previousStop(stops, i);
   }
   return i;
 }
 
 function nextWord(value: string, index: number): number {
+  const stops = caretStops(value);
   let i = index;
-  while (i < value.length && !isWordChar(value[i]!)) {
-    i += 1;
+  const wordAfter = (at: number) => isWordChar(value.slice(at, nextStop(stops, at)));
+  while (i < value.length && !wordAfter(i)) {
+    i = nextStop(stops, i);
   }
-  while (i < value.length && isWordChar(value[i]!)) {
-    i += 1;
+  while (i < value.length && wordAfter(i)) {
+    i = nextStop(stops, i);
   }
   return i;
 }
