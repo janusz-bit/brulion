@@ -28,6 +28,10 @@
 //! The differential test (`tests/qt_oracle.rs`) checks hundreds of documents against outputs Qt
 //! itself gave (`tests/oracle/`: the C++ oracle and the script that writes the fixture).
 //!
+//! Reading, writing and dropping keep their own stacks of open containers instead of recursing:
+//! the deepest document Qt reads (1024 levels) fits a small thread's stack (an Android worker's
+//! 256 KiB; `tests/hardening.rs`).
+//!
 //! `QJsonParseError::offset` is [`ParseError::offset`] (the vault's warnings quote it). Not ported:
 //! `DocumentTooLarge` (Qt's parser never raises it).
 

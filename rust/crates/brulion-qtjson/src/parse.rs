@@ -91,6 +91,12 @@ const TAB: u8 = 0x09;
 const LINE_FEED: u8 = 0x0a;
 const RETURN: u8 = 0x0d;
 
+/// A container being read: its values so far (an object's with the key whose value comes next).
+enum Open {
+    Array(Vec<Value>),
+    Object(Vec<(JsonString, Value)>, JsonString),
+}
+
 struct Parser<'a> {
     json: &'a [u8],
     pos: usize,
@@ -154,32 +160,17 @@ impl Parser<'_> {
         Ok(value)
     }
 
-    fn parse_object(&mut self) -> Result<Value> {
+    /// Opens a container: one level deeper, refused beyond Qt's limit.
+    fn enter(&mut self) -> Result<()> {
         self.nesting += 1;
         if self.nesting > NESTING_LIMIT {
             return Err(ParseErrorKind::DeepNesting);
         }
-        let mut members = Vec::new();
-        let mut token = self.next_token();
-        while token == b'"' {
-            members.push(self.parse_member()?);
-            token = self.next_token();
-            if token != b',' {
-                break;
-            }
-            token = self.next_token();
-            if token == b'}' {
-                return Err(ParseErrorKind::MissingObject);
-            }
-        }
-        if token != b'}' {
-            return Err(ParseErrorKind::UnterminatedObject);
-        }
-        self.nesting -= 1;
-        Ok(Value::Object(Object::from_parsed(members)))
+        Ok(())
     }
 
-    fn parse_member(&mut self) -> Result<(JsonString, Value)> {
+    /// A member's key (after its opening quote) and its name separator, up to its value.
+    fn member_key(&mut self) -> Result<JsonString> {
         let key = self.parse_string()?;
         if self.next_token() != b':' {
             return Err(ParseErrorKind::MissingNameSeparator);
@@ -187,41 +178,116 @@ impl Parser<'_> {
         if !self.eat_space() {
             return Err(ParseErrorKind::UnterminatedObject);
         }
-        Ok((key, self.parse_value()?))
+        Ok(key)
     }
 
-    fn parse_array(&mut self) -> Result<Value> {
-        self.nesting += 1;
-        if self.nesting > NESTING_LIMIT {
-            return Err(ParseErrorKind::DeepNesting);
-        }
-        if !self.eat_space() {
-            return Err(ParseErrorKind::UnterminatedArray);
-        }
-        let mut values = Vec::new();
-        if self.byte() == b']' {
-            self.next_token();
-        } else {
-            loop {
+    /// `true`, `false`, `null`, a string or a number: a whole value; `[` or `{`: a container
+    /// opened (its first member or element is next, or it is already closed when empty).
+    fn begin_value(&mut self, open: &mut Vec<Open>) -> Result<Option<Value>> {
+        let c = self.byte();
+        self.pos += 1;
+        match c {
+            b'n' => self.literal(b"ull", Value::Null).map(Some),
+            b't' => self.literal(b"rue", Value::Bool(true)).map(Some),
+            b'f' => self.literal(b"alse", Value::Bool(false)).map(Some),
+            b'"' => Ok(Some(Value::String(self.parse_string()?))),
+            b'[' => {
+                self.enter()?;
                 if !self.eat_space() {
                     return Err(ParseErrorKind::UnterminatedArray);
                 }
-                values.push(self.parse_value()?);
+                if self.byte() == b']' {
+                    self.next_token();
+                    self.nesting -= 1;
+                    return Ok(Some(Value::Array(Vec::new())));
+                }
+                open.push(Open::Array(Vec::new()));
+                Ok(None)
+            }
+            b'{' => {
+                self.enter()?;
                 match self.next_token() {
-                    b']' => break,
-                    b',' => {}
-                    _ => {
-                        return Err(if self.eat_space() {
-                            ParseErrorKind::MissingValueSeparator
-                        } else {
-                            ParseErrorKind::UnterminatedArray
-                        });
+                    b'"' => {
+                        let key = self.member_key()?;
+                        open.push(Open::Object(Vec::new(), key));
+                        Ok(None)
                     }
+                    b'}' => {
+                        self.nesting -= 1;
+                        Ok(Some(Value::Object(Object::from_parsed(Vec::new()))))
+                    }
+                    _ => Err(ParseErrorKind::UnterminatedObject),
                 }
             }
+            b',' => Err(ParseErrorKind::IllegalValue),
+            b'}' | b']' => Err(ParseErrorKind::MissingObject),
+            _ => {
+                self.pos -= 1;
+                self.parse_number().map(Some)
+            }
         }
-        self.nesting -= 1;
-        Ok(Value::Array(values))
+    }
+
+    /// A value at the position (white space already skipped): Qt's recursive descent
+    /// (`parseValue()`, `parseArray()`, `parseObject()`) with its own stack of open containers
+    /// instead of the thread's, so that the deepest nesting Qt reads fits any thread's stack.
+    fn parse_value(&mut self) -> Result<Value> {
+        let mut open: Vec<Open> = Vec::new();
+        'values: loop {
+            let Some(mut value) = self.begin_value(&mut open)? else {
+                continue;
+            };
+            // A whole value: into the container it is in, closing those it ends.
+            loop {
+                let Some(container) = open.last_mut() else {
+                    return Ok(value);
+                };
+                match container {
+                    Open::Array(values) => {
+                        values.push(value);
+                        match self.next_token() {
+                            b']' => {}
+                            b',' => {
+                                if !self.eat_space() {
+                                    return Err(ParseErrorKind::UnterminatedArray);
+                                }
+                                continue 'values;
+                            }
+                            _ => {
+                                return Err(if self.eat_space() {
+                                    ParseErrorKind::MissingValueSeparator
+                                } else {
+                                    ParseErrorKind::UnterminatedArray
+                                });
+                            }
+                        }
+                    }
+                    Open::Object(members, key) => {
+                        members.push((std::mem::take(key), value));
+                        let mut token = self.next_token();
+                        if token == b',' {
+                            token = self.next_token();
+                            if token == b'}' {
+                                return Err(ParseErrorKind::MissingObject);
+                            }
+                            if token == b'"' {
+                                *key = self.member_key()?;
+                                continue 'values;
+                            }
+                        }
+                        if token != b'}' {
+                            return Err(ParseErrorKind::UnterminatedObject);
+                        }
+                    }
+                }
+                self.nesting -= 1;
+                value = match open.pop() {
+                    Some(Open::Array(values)) => Value::Array(values),
+                    Some(Open::Object(members, _)) => Value::Object(Object::from_parsed(members)),
+                    None => unreachable!("a container was open"),
+                };
+            }
+        }
     }
 
     /// `rest` follows (after the letter already read), else an illegal value.
@@ -237,25 +303,6 @@ impl Parser<'_> {
             }
         }
         Ok(value)
-    }
-
-    fn parse_value(&mut self) -> Result<Value> {
-        let c = self.byte();
-        self.pos += 1;
-        match c {
-            b'n' => self.literal(b"ull", Value::Null),
-            b't' => self.literal(b"rue", Value::Bool(true)),
-            b'f' => self.literal(b"alse", Value::Bool(false)),
-            b'"' => Ok(Value::String(self.parse_string()?)),
-            b'[' => self.parse_array(),
-            b'{' => self.parse_object(),
-            b',' => Err(ParseErrorKind::IllegalValue),
-            b'}' | b']' => Err(ParseErrorKind::MissingObject),
-            _ => {
-                self.pos -= 1;
-                self.parse_number()
-            }
-        }
     }
 
     fn digit_here(&self) -> bool {

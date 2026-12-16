@@ -401,8 +401,36 @@ impl Object {
         self.entries.iter().map(|(k, v)| (k, v))
     }
 
+    /// The members in order, as a slice (the writer walks them without recursion).
+    pub(crate) fn entries(&self) -> &[(JsonString, Value)] {
+        &self.entries
+    }
+
     /// The keys in order.
     pub fn keys(&self) -> impl Iterator<Item = &str> {
         self.entries.iter().map(|(k, _)| k.as_str())
+    }
+}
+
+impl Drop for Object {
+    /// Without recursion: the containers inside are taken apart one by one, so that dropping the
+    /// deepest document Qt reads fits any thread's stack (a 256 KiB worker's too).
+    fn drop(&mut self) {
+        let is_container = |v: &Value| matches!(v, Value::Array(_) | Value::Object(_));
+        let mut pending: Vec<Value> = self
+            .entries
+            .drain(..)
+            .map(|(_, v)| v)
+            .filter(is_container)
+            .collect();
+        while let Some(v) = pending.pop() {
+            match v {
+                Value::Array(mut values) => pending.extend(values.drain(..).filter(is_container)),
+                Value::Object(mut o) => {
+                    pending.extend(o.entries.drain(..).map(|(_, v)| v).filter(is_container));
+                }
+                _ => {}
+            }
+        }
     }
 }
