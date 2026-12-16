@@ -2560,6 +2560,8 @@ struct AcpShareHostState {
     use_tailscale: bool,
     trust_tailnet: bool,
     child: Option<Child>,
+    /// The running share host's stderr, drained from its start.
+    child_stderr: Option<ShareHostStderr>,
     share_grant_token: Option<String>,
     own_token: Option<String>,
     projects_file: Option<PathBuf>,
@@ -2577,6 +2579,7 @@ impl Default for AcpShareHostState {
             use_tailscale: false,
             trust_tailnet: true,
             child: None,
+            child_stderr: None,
             share_grant_token: None,
             own_token: None,
             projects_file: None,
@@ -2606,6 +2609,7 @@ impl Drop for AcpShareHostState {
             let _ = child.kill();
             let _ = child.wait();
         }
+        self.child_stderr = None;
     }
 }
 
@@ -5896,10 +5900,11 @@ where
         if let Some(child) = host.child.as_mut()
             && let Ok(Some(exit)) = child.try_wait()
         {
-            let mut stderr_msg = String::new();
-            if let Some(mut err_pipe) = child.stderr.take() {
-                let _ = err_pipe.read_to_string(&mut stderr_msg);
-            }
+            let detail = host
+                .child_stderr
+                .take()
+                .map(|mut stderr| stderr.detail_after_exit())
+                .unwrap_or_default();
             host.running = false;
             host.child = None;
             host.own_token = None;
@@ -5909,12 +5914,11 @@ where
                 ipc.revoke_share_grant(&old_token);
             }
             if !exit.success() {
-                let detail = truncate_str(stderr_msg.trim(), 240);
-                host.error = Some(if detail.is_empty() {
-                    format!("brulion-cli acp serve exited with {exit}")
-                } else {
-                    format!("brulion-cli acp serve exited with {exit}: {detail}")
-                });
+                host.error = Some(share_host_exit_error(
+                    "brulion-cli acp serve exited",
+                    exit,
+                    &detail,
+                ));
             }
         }
 
@@ -6062,6 +6066,7 @@ pub async fn acp_share_start<R: Runtime>(
                 let _ = old.kill();
                 let _ = old.wait();
             }
+            host.child_stderr = None;
 
             if let Some(cli) = cli_path {
                 if share_agents.is_empty() && share_grant.is_none() {
@@ -6097,24 +6102,18 @@ pub async fn acp_share_start<R: Runtime>(
                     }
                     match cmd.spawn() {
                         Ok(mut child) => {
+                            // Drain stderr from the start: a share host that fills the pipe
+                            // would otherwise block for ever in `write(2)`.
+                            let mut child_stderr = ShareHostStderr::start(&mut child);
                             // Briefly verify the child did not fail immediately (bad flag/port/etc.).
                             thread::sleep(Duration::from_millis(120));
                             match child.try_wait() {
                                 Ok(Some(exit)) => {
-                                    let mut stderr_msg = String::new();
-                                    if let Some(mut err_pipe) = child.stderr.take() {
-                                        let _ = err_pipe.read_to_string(&mut stderr_msg);
-                                    }
-                                    let detail = truncate_str(stderr_msg.trim(), 240);
-                                    host.error = Some(if detail.is_empty() {
-                                        format!(
-                                            "brulion-cli acp serve exited immediately ({exit})"
-                                        )
-                                    } else {
-                                        format!(
-                                            "brulion-cli acp serve exited immediately ({exit}): {detail}"
-                                        )
-                                    });
+                                    host.error = Some(share_host_exit_error(
+                                        "brulion-cli acp serve exited immediately",
+                                        exit,
+                                        &child_stderr.detail_after_exit(),
+                                    ));
                                     host.running = false;
                                     if let Some((_, ref grant_token)) = share_grant
                                         && let Some(ipc) =
@@ -6126,6 +6125,7 @@ pub async fn acp_share_start<R: Runtime>(
                                 }
                                 Ok(None) => {
                                     host.child = Some(child);
+                                    host.child_stderr = Some(child_stderr);
                                     host.running = true;
                                     host.own_token = Some(own_token);
                                     host.share_grant_token =
@@ -6249,6 +6249,7 @@ pub async fn acp_share_stop<R: Runtime>(app: AppHandle<R>) -> Result<AcpShareSta
                 let _ = child.kill();
                 let _ = child.wait();
             }
+            host.child_stderr = None;
             host.running = false;
             host.own_token = None;
             host.pairing_code = None;
@@ -6446,6 +6447,118 @@ fn drain_stderr_lines<R: Read, F: FnMut(String) -> bool>(reader: R, mut on_line:
     }
 }
 
+/// How many of the share host's last stderr lines are kept for an error message.
+const SHARE_STDERR_TAIL_LINES: usize = 16;
+
+/// The longest share host stderr line kept in the tail (in bytes; cut at a char boundary).
+const SHARE_STDERR_TAIL_LINE_BYTES: usize = 1024;
+
+/// How long an exit's error message waits for the drainer to read the pipe to its end.
+const SHARE_STDERR_SETTLE: Duration = Duration::from_millis(500);
+
+/// The most characters of the share host's stderr shown in an error message (its end).
+const SHARE_STDERR_DETAIL_CHARS: usize = 240;
+
+/// The `brulion-cli acp serve` share host's stderr, drained for as long as the process runs.
+///
+/// A thread reads the pipe to EOF with [`drain_stderr_lines`] from the moment the process starts,
+/// so the share host never blocks in `write(2)` on a full pipe, and keeps only its last
+/// [`SHARE_STDERR_TAIL_LINES`] lines (each at most [`SHARE_STDERR_TAIL_LINE_BYTES`]) for the error
+/// message of an unexpected exit. Dropping it detaches the thread, which ends at EOF once the
+/// process (and anything that inherited the pipe) is gone.
+struct ShareHostStderr {
+    tail: Arc<Mutex<VecDeque<String>>>,
+    drainer: Option<thread::JoinHandle<()>>,
+}
+
+impl ShareHostStderr {
+    /// Starts draining `child`'s piped stderr (none when it is not piped).
+    fn start(child: &mut Child) -> Self {
+        let tail = Arc::new(Mutex::new(VecDeque::new()));
+        let drainer = child.stderr.take().and_then(|pipe| {
+            let tail = Arc::clone(&tail);
+            thread::Builder::new()
+                .name("acp-share-stderr".to_owned())
+                .spawn(move || {
+                    drain_stderr_lines(pipe, |line| {
+                        push_share_stderr_line(&tail, line);
+                        true
+                    })
+                })
+                .ok()
+        });
+        Self { tail, drainer }
+    }
+
+    /// The tail's lines as they are now.
+    fn lines(&self) -> Vec<String> {
+        self.tail
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .iter()
+            .cloned()
+            .collect()
+    }
+
+    /// The stderr detail for an exited share host: waits (at most [`SHARE_STDERR_SETTLE`]) for
+    /// the drainer to reach EOF so the last lines are not lost to a race, then returns the end of
+    /// the tail's non-empty lines, at most [`SHARE_STDERR_DETAIL_CHARS`] characters.
+    fn detail_after_exit(&mut self) -> String {
+        if let Some(drainer) = self.drainer.take() {
+            let deadline = Instant::now() + SHARE_STDERR_SETTLE;
+            while !drainer.is_finished() && Instant::now() < deadline {
+                thread::sleep(Duration::from_millis(5));
+            }
+            if drainer.is_finished() {
+                let _ = drainer.join();
+            }
+        }
+        let lines = self.lines();
+        let text = lines
+            .iter()
+            .map(|line| line.trim())
+            .filter(|line| !line.is_empty())
+            .collect::<Vec<_>>()
+            .join("\n");
+        tail_chars(&text, SHARE_STDERR_DETAIL_CHARS)
+    }
+}
+
+fn push_share_stderr_line(tail: &Mutex<VecDeque<String>>, mut line: String) {
+    if line.len() > SHARE_STDERR_TAIL_LINE_BYTES {
+        let mut end = SHARE_STDERR_TAIL_LINE_BYTES;
+        while !line.is_char_boundary(end) {
+            end -= 1;
+        }
+        line.truncate(end);
+        line.push('…');
+    }
+    let mut tail = tail.lock().unwrap_or_else(|e| e.into_inner());
+    if tail.len() == SHARE_STDERR_TAIL_LINES {
+        tail.pop_front();
+    }
+    tail.push_back(line);
+}
+
+/// The last `max_chars` characters of `text`, with a leading `…` when some were dropped.
+fn tail_chars(text: &str, max_chars: usize) -> String {
+    let count = text.chars().count();
+    if count <= max_chars {
+        return text.to_owned();
+    }
+    let kept: String = text.chars().skip(count - max_chars).collect();
+    format!("…{kept}")
+}
+
+/// The share host's error message for an exit: `what ({exit})`, with its stderr's end if any.
+fn share_host_exit_error(what: &str, exit: std::process::ExitStatus, detail: &str) -> String {
+    if detail.is_empty() {
+        format!("{what} ({exit})")
+    } else {
+        format!("{what} ({exit}): {detail}")
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -6458,6 +6571,182 @@ mod tests {
             true
         });
         lines
+    }
+
+    /// Starts `sh -c script` the way the share host is started (stderr piped) and drains it.
+    #[cfg(unix)]
+    fn spawn_share_like(script: &str) -> (Child, ShareHostStderr) {
+        let mut child = Command::new("sh")
+            .arg("-c")
+            .arg(script)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("spawn sh");
+        let stderr = ShareHostStderr::start(&mut child);
+        (child, stderr)
+    }
+
+    /// Waits for `child` to exit; kills it and fails when it is still running at `timeout`
+    /// (a share host blocked in `write(2)` on a full stderr pipe never exits).
+    #[cfg(unix)]
+    fn wait_exit(child: &mut Child, timeout: Duration) -> std::process::ExitStatus {
+        let deadline = Instant::now() + timeout;
+        loop {
+            if let Some(exit) = child.try_wait().expect("try_wait") {
+                return exit;
+            }
+            if Instant::now() >= deadline {
+                let _ = child.kill();
+                let _ = child.wait();
+                panic!("the child was still running after {timeout:?}: blocked writing stderr?");
+            }
+            thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    /// 256 KiB of stderr lines, invalid UTF-8, then the Polish diagnostic as the last line.
+    #[cfg(unix)]
+    const SHARE_BIG_STDERR_SCRIPT: &str = "yes 'acp serve: verbose log line, padding padding padding' \
+         | head -c 262144 >&2; printf '\\377\\376 broken bytes\\n' >&2; \
+         printf 'Zażółć gęślą jaźń — błąd serwera\\n' >&2";
+
+    #[cfg(unix)]
+    #[test]
+    fn share_host_stderr_over_64k_does_not_block_and_keeps_polish_diagnostic() {
+        let (mut child, mut stderr) =
+            spawn_share_like(&format!("{SHARE_BIG_STDERR_SCRIPT}; exit 3"));
+        let exit = wait_exit(&mut child, Duration::from_secs(10));
+        assert_eq!(exit.code(), Some(3));
+        let detail = stderr.detail_after_exit();
+        assert!(
+            detail.ends_with("Zażółć gęślą jaźń — błąd serwera"),
+            "detail: {detail:?}"
+        );
+        assert!(
+            detail.contains("\u{fffd}\u{fffd} broken bytes"),
+            "detail: {detail:?}"
+        );
+        assert!(detail.chars().count() <= SHARE_STDERR_DETAIL_CHARS + 1);
+        let message = share_host_exit_error("brulion-cli acp serve exited", exit, &detail);
+        assert!(message.starts_with("brulion-cli acp serve exited ("));
+        assert!(message.ends_with("Zażółć gęślą jaźń — błąd serwera"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn share_host_stderr_keeps_draining_a_running_host_with_bounded_tail() {
+        let (mut child, stderr) = spawn_share_like(&format!(
+            "{SHARE_BIG_STDERR_SCRIPT}; echo 'still serving' >&2; exec sleep 30"
+        ));
+        let deadline = Instant::now() + Duration::from_secs(10);
+        let lines = loop {
+            let lines = stderr.lines();
+            if lines.last().is_some_and(|l| l == "still serving") {
+                break lines;
+            }
+            if Instant::now() >= deadline {
+                let _ = child.kill();
+                let _ = child.wait();
+                panic!("the running host's stderr was not drained: {lines:?}");
+            }
+            thread::sleep(Duration::from_millis(10));
+        };
+        assert!(
+            child.try_wait().expect("try_wait").is_none(),
+            "host should still run"
+        );
+        assert!(lines.len() <= SHARE_STDERR_TAIL_LINES);
+        assert!(
+            lines
+                .iter()
+                .all(|l| l.len() <= SHARE_STDERR_TAIL_LINE_BYTES + '…'.len_utf8())
+        );
+        assert!(
+            lines
+                .iter()
+                .any(|l| l == "Zażółć gęślą jaźń — błąd serwera")
+        );
+        let _ = child.kill();
+        let _ = child.wait();
+        drop(stderr);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn share_host_stderr_invalid_utf8_keeps_polish_diagnostic() {
+        let (mut child, mut stderr) = spawn_share_like(
+            "printf '\\377\\376 x\\n' >&2; printf 'Zażółć gęślą jaźń — błąd serwera\\n' >&2; exit 1",
+        );
+        let exit = wait_exit(&mut child, Duration::from_secs(10));
+        assert_eq!(exit.code(), Some(1));
+        assert_eq!(
+            stderr.detail_after_exit(),
+            "\u{fffd}\u{fffd} x\nZażółć gęślą jaźń — błąd serwera"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn share_host_stderr_empty_gives_no_detail() {
+        let (mut child, mut stderr) = spawn_share_like("exit 1");
+        let exit = wait_exit(&mut child, Duration::from_secs(10));
+        assert_eq!(stderr.detail_after_exit(), "");
+        assert_eq!(
+            share_host_exit_error("brulion-cli acp serve exited immediately", exit, ""),
+            format!("brulion-cli acp serve exited immediately ({exit})")
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn share_host_stderr_huge_line_without_newline_does_not_block() {
+        let (mut child, mut stderr) =
+            spawn_share_like("head -c 300000 /dev/zero | tr '\\000' a >&2; exit 2");
+        let exit = wait_exit(&mut child, Duration::from_secs(10));
+        assert_eq!(exit.code(), Some(2));
+        let detail = stderr.detail_after_exit();
+        assert_eq!(detail.chars().count(), SHARE_STDERR_DETAIL_CHARS + 1);
+        assert!(
+            detail.starts_with('…') && detail.ends_with("aaa…"),
+            "{detail:?}"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn share_host_stderr_immediate_exit_reports_its_diagnostic_line() {
+        let (mut child, mut stderr) = spawn_share_like("echo 'błąd: port 8790 zajęty' >&2; exit 1");
+        let exit = wait_exit(&mut child, Duration::from_secs(10));
+        let message = share_host_exit_error(
+            "brulion-cli acp serve exited immediately",
+            exit,
+            &stderr.detail_after_exit(),
+        );
+        assert_eq!(
+            message,
+            format!("brulion-cli acp serve exited immediately ({exit}): błąd: port 8790 zajęty")
+        );
+    }
+
+    #[test]
+    fn share_host_stderr_tail_keeps_last_lines_and_cuts_at_char_boundary() {
+        let tail = Mutex::new(VecDeque::new());
+        for i in 0..(SHARE_STDERR_TAIL_LINES + 5) {
+            push_share_stderr_line(&tail, format!("linia {i}"));
+        }
+        let mut long = "x".to_owned();
+        long.push_str(&"ż".repeat(SHARE_STDERR_TAIL_LINE_BYTES));
+        push_share_stderr_line(&tail, long);
+        let tail = tail.into_inner().unwrap();
+        assert_eq!(tail.len(), SHARE_STDERR_TAIL_LINES);
+        assert_eq!(tail[0], "linia 6");
+        let last = tail.back().unwrap();
+        assert!(last.ends_with('…'));
+        assert!(last.len() <= SHARE_STDERR_TAIL_LINE_BYTES + '…'.len_utf8());
+        assert_eq!(tail_chars("zażółć", 3), "…ółć");
+        assert_eq!(tail_chars("zażółć", 6), "zażółć");
     }
 
     #[test]
