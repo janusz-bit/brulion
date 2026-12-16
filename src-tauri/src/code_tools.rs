@@ -1644,6 +1644,47 @@ fn search_match_snippet_and_utf16_span(
     (text, col_utf16 + 1, length)
 }
 
+/// Reads at most `MAX_HIGHLIGHT_BYTES` of the regular file at `path` for the file viewer, and
+/// whether the file goes on past them.
+///
+/// Refuses anything but a regular file before opening it: opening a FIFO for reading blocks in
+/// `open()` until a writer appears, and a device node or socket has no end to read to. Never holds
+/// more than `MAX_HIGHLIGHT_BYTES + 1` bytes, however large the file is. When the cut falls inside a
+/// multi-byte UTF-8 character, its leading bytes are dropped rather than shown as U+FFFD.
+fn read_highlight_prefix(path: &Path, rel: &str) -> Result<(Vec<u8>, bool), String> {
+    let not_a_file = || format!("Cannot show '{rel}': not a regular file");
+    let meta = fs::metadata(path).map_err(|e| format!("Cannot stat '{rel}': {e}"))?;
+    if !meta.is_file() {
+        return Err(not_a_file());
+    }
+    let file = fs::File::open(path).map_err(|e| format!("Cannot read '{rel}': {e}"))?;
+    // The path may have been swapped for something else between the check and the open.
+    let opened = file
+        .metadata()
+        .map_err(|e| format!("Cannot stat '{rel}': {e}"))?;
+    if !opened.is_file() {
+        return Err(not_a_file());
+    }
+    let limit = MAX_HIGHLIGHT_BYTES.saturating_add(1);
+    let capacity = usize::try_from(opened.len().min(limit)).unwrap_or(0);
+    let mut buf = Vec::with_capacity(capacity);
+    file.take(limit)
+        .read_to_end(&mut buf)
+        .map_err(|e| format!("Cannot read '{rel}': {e}"))?;
+    let max = usize::try_from(MAX_HIGHLIGHT_BYTES).unwrap_or(usize::MAX);
+    let truncated = buf.len() > max;
+    if truncated {
+        buf.truncate(max);
+        if let Err(err) = std::str::from_utf8(&buf)
+            && err.error_len().is_none()
+        {
+            // An incomplete character at the very end: the rest of it lies past the limit.
+            buf.truncate(err.valid_up_to());
+        }
+    }
+    Ok((buf, truncated))
+}
+
 pub fn file_highlight_blocking(
     canonical_root: &Path,
     relative_path: &str,
@@ -1654,15 +1695,8 @@ pub fn file_highlight_blocking(
     if !canonical.starts_with(canonical_root) {
         return Err(format!("EACCES: path escapes project root: {rel}"));
     }
-    let meta = fs::metadata(&canonical).map_err(|e| format!("Cannot stat '{rel}': {e}"))?;
-    let truncated = meta.len() > MAX_HIGHLIGHT_BYTES;
-    let raw = fs::read(&canonical).map_err(|e| format!("Cannot read '{rel}': {e}"))?;
-    let slice = if raw.len() > MAX_HIGHLIGHT_BYTES as usize {
-        &raw[..MAX_HIGHLIGHT_BYTES as usize]
-    } else {
-        &raw[..]
-    };
-    let text = String::from_utf8_lossy(slice);
+    let (raw, truncated) = read_highlight_prefix(&canonical, &rel)?;
+    let text = String::from_utf8_lossy(&raw);
     let language = language_of(&rel);
     let mut state = CodeState::default();
     let mut lines = Vec::new();
@@ -2888,6 +2922,164 @@ fn _unused_ok() -> CodeOkDto {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn write_sized(path: &Path, size: usize) {
+        let line = b"let x = 1; // zazolc\n";
+        let mut buf = Vec::with_capacity(size);
+        while buf.len() < size {
+            let take = line.len().min(size - buf.len());
+            buf.extend_from_slice(&line[..take]);
+        }
+        fs::write(path, buf).expect("write sized file");
+    }
+
+    fn highlighted_len(hi: &CodeHighlightedFileDto) -> usize {
+        hi.lines.iter().map(|l| l.text.len()).sum::<usize>()
+    }
+
+    #[test]
+    fn file_highlight_truncation_is_exact_at_the_limit() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let max = usize::try_from(MAX_HIGHLIGHT_BYTES).expect("limit fits usize");
+        for (name, size, truncated) in [
+            ("below.rs", max - 1, false),
+            ("exact.rs", max, false),
+            ("above.rs", max + 1, true),
+        ] {
+            write_sized(&dir.path().join(name), size);
+            let hi = file_highlight_blocking(dir.path(), name).expect("highlight");
+            assert_eq!(hi.truncated, truncated, "{name} ({size} bytes)");
+            assert!(highlighted_len(&hi) <= max, "{name}");
+        }
+    }
+
+    #[test]
+    fn file_highlight_cuts_cleanly_inside_a_polish_character() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let max = usize::try_from(MAX_HIGHLIGHT_BYTES).expect("limit fits usize");
+        let polish = "zażółć gęślą jaźń — ąćęłńóśźż\n";
+        // Multi-byte characters straddling the limit: "ż" (2 bytes) and "—" (3 bytes),
+        // cut after their first byte, and "—" also after its second byte.
+        for (marker, cut_after) in [("ż", 1usize), ("—", 1), ("—", 2)] {
+            let start = polish.find(marker).expect("marker");
+            // Short ASCII lines, ending with a newline, up to the Polish line.
+            let mut buf = vec![b'a'; max - start - cut_after];
+            for i in (79..buf.len()).step_by(80) {
+                buf[i] = b'\n';
+            }
+            let last = buf.len() - 1;
+            buf[last] = b'\n';
+            buf.extend_from_slice(polish.as_bytes());
+            buf.extend_from_slice(polish.as_bytes());
+            assert!(buf.len() > max);
+            assert!(
+                std::str::from_utf8(&buf[..max]).is_err(),
+                "the limit must cut a character"
+            );
+            fs::write(dir.path().join("zażółć.txt"), &buf).expect("write");
+            let hi = file_highlight_blocking(dir.path(), "zażółć.txt").expect("highlight");
+            assert!(hi.truncated, "{marker}/{cut_after}");
+            let text: String = hi.lines.iter().map(|l| l.text.as_str()).collect();
+            assert!(
+                !text.contains('\u{FFFD}'),
+                "a character cut at the limit shows up as U+FFFD ({marker}/{cut_after})"
+            );
+            assert!(highlighted_len(&hi) <= max);
+            let last = &hi.lines.last().expect("lines").text;
+            assert!(polish.starts_with(last.as_str()), "{last:?}");
+        }
+    }
+
+    #[test]
+    fn file_highlight_reads_a_polish_source_file() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        fs::write(
+            dir.path().join("zażółć.rs"),
+            "// zażółć gęślą jaźń\nfn ąćę() -> &'static str {\n    \"ąćęłńóśźż\"\n}\n",
+        )
+        .expect("write");
+        let hi = file_highlight_blocking(dir.path(), "zażółć.rs").expect("highlight");
+        assert_eq!(hi.language, "rust");
+        assert!(!hi.truncated);
+        assert_eq!(hi.total_lines, 4);
+        assert_eq!(hi.lines[0].text, "// zażółć gęślą jaźń");
+        assert!(hi.lines[2].text.contains("ąćęłńóśźż"));
+    }
+
+    #[test]
+    fn file_highlight_refuses_a_directory_and_shows_binary_lossily() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        fs::create_dir(dir.path().join("katalog")).expect("mkdir");
+        let err = file_highlight_blocking(dir.path(), "katalog").expect_err("directory");
+        assert!(err.contains("katalog"), "{err}");
+        fs::write(
+            dir.path().join("blob.bin"),
+            [0u8, 159, 146, 150, 0xff, b'\n', b'a'],
+        )
+        .expect("write");
+        let hi = file_highlight_blocking(dir.path(), "blob.bin").expect("binary");
+        assert!(!hi.truncated);
+        assert_eq!(hi.total_lines, 2);
+    }
+
+    /// Peak resident memory of this process in KiB (Linux only).
+    #[cfg(target_os = "linux")]
+    fn peak_rss_kib() -> u64 {
+        let status = fs::read_to_string("/proc/self/status").expect("status");
+        status
+            .lines()
+            .find_map(|l| l.strip_prefix("VmHWM:"))
+            .and_then(|v| v.trim().trim_end_matches("kB").trim().parse().ok())
+            .expect("VmHWM")
+    }
+
+    #[test]
+    fn file_highlight_reads_only_a_prefix_of_a_sparse_2_gib_file() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("huge.log");
+        let file = fs::File::create(&path).expect("create");
+        file.set_len(2 * 1024 * 1024 * 1024).expect("set_len");
+        drop(file);
+        #[cfg(target_os = "linux")]
+        let before = peak_rss_kib();
+        let started = Instant::now();
+        let hi = file_highlight_blocking(dir.path(), "huge.log").expect("highlight");
+        let elapsed = started.elapsed();
+        assert!(hi.truncated);
+        let max = usize::try_from(MAX_HIGHLIGHT_BYTES).expect("limit fits usize");
+        assert!(highlighted_len(&hi) <= max);
+        #[cfg(target_os = "linux")]
+        {
+            let grown_kib = peak_rss_kib().saturating_sub(before);
+            assert!(
+                grown_kib < 256 * 1024,
+                "highlighting a 2 GiB file raised peak memory by {grown_kib} KiB"
+            );
+        }
+        assert!(elapsed < Duration::from_secs(10), "took {elapsed:?}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn file_highlight_refuses_a_fifo_without_blocking() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let fifo = dir.path().join("rura");
+        let status = Command::new("mkfifo").arg(&fifo).status().expect("mkfifo");
+        assert!(status.success());
+        let root = dir.path().to_path_buf();
+        let (tx, rx) = std::sync::mpsc::channel();
+        thread::spawn(move || {
+            let _ = tx.send(file_highlight_blocking(&root, "rura"));
+        });
+        let outcome = rx.recv_timeout(Duration::from_secs(2));
+        if outcome.is_err() {
+            // Unblock the reader stuck in open()/read() before failing.
+            drop(fs::OpenOptions::new().write(true).open(&fifo));
+        }
+        let result = outcome.expect("file_highlight_blocking hung on a FIFO");
+        let err = result.expect_err("a FIFO is not a file to show");
+        assert!(err.contains("rura"), "{err}");
+    }
 
     #[test]
     fn repo_search_and_syntax_highlighting_work_on_temp_project() {
