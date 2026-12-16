@@ -1960,3 +1960,456 @@ fn url_files_total_budget_and_cancel_from_progress() {
     assert!(out2.borrow().finished.is_none());
     assert!(out2.borrow().failed.is_none());
 }
+
+// ---------------------------------------------------------------------------------------------
+// Page guards of Todoist's listings: each listing has its own, and a cut one warns.
+
+const ARCHIVED_CUT: &str =
+    "Todoist's archived projects could not be downloaded: their completed tasks were left out.";
+const COMPLETED_CUT: &str =
+    "Todoist's older completed tasks were left out: together they are too large to import at once.";
+const COMMENTS_CUT: &str = "Some of Todoist's comments of completed tasks were left out: together they are too large to import at once.";
+
+/// The URLs the fake server was asked, in order.
+fn asked(s: &FakeServer) -> Vec<String> {
+    s.requests().iter().map(|r| r.url.clone()).collect()
+}
+
+#[test]
+fn todoist_listings_have_their_own_page_budget_and_a_cut_one_warns() {
+    let s = FakeServer::new();
+    todoist_sync_joined(&s, "[]");
+    // The archived projects never end: the cap (2 pages) cuts them, with a warning.
+    s.json(
+        TODOIST_ARCHIVED,
+        r#"{"results": [{"id": "p9", "name": "Remont łazienki"}], "next_cursor": "arch.2"}"#,
+        200,
+    );
+    s.json(
+        &format!("{TODOIST_ARCHIVED}&cursor=arch.2"),
+        r#"{"results": [{"id": "p8", "name": "Stary ogród"}], "next_cursor": "arch.3"}"#,
+        200,
+    );
+    s.json(
+        &format!("{TODOIST_ARCHIVED}&cursor=arch.3"),
+        r#"{"results": [{"id": "p7", "name": "Nigdy nie pobrany"}]}"#,
+        200,
+    );
+    // The newest window has two pages: both are fetched, the first listing's cut does not reach
+    // this one.
+    s.json(
+        TODOIST_DONE_NEW,
+        r#"{"items": [{"id": "c1", "project_id": "p9", "content": "Zażółć gęślą jaźń — ąćęłńóśźż", "completed_at": "2026-10-20T08:15:00Z", "note_count": 2}], "next_cursor": "done.2"}"#,
+        200,
+    );
+    s.json(
+        &format!("{TODOIST_DONE_NEW}&cursor=done.2"),
+        r#"{"items": [{"id": "c2", "project_id": "p8", "content": "Druga strona — ĄĆĘŁŃÓŚŹŻ", "completed_at": "2026-08-02T18:45:00Z"}], "next_cursor": null}"#,
+        200,
+    );
+    s.json(TODOIST_DONE_OLD, r#"{"items": []}"#, 200);
+    // And `c1`'s comments have two pages: both are fetched.
+    s.json(
+        &todoist_comments("c1"),
+        r#"{"results": [{"id": "k1", "content": "Zażółć gęślą jaźń — ąćęłńóśźż"}], "next_cursor": "kom.2"}"#,
+        200,
+    );
+    s.json(
+        &format!("{}&cursor=kom.2", todoist_comments("c1")),
+        r#"{"results": [{"id": "k2", "content": "Źdźbło — ĄĆĘŁŃÓŚŹŻ"}], "next_cursor": ""}"#,
+        200,
+    );
+
+    let d = TodoistDownload::new(s.host());
+    d.client().set_time_unit_ms(1);
+    d.set_max_pages(2, 2);
+    let out = attach(&d);
+    d.start("tok-123");
+    s.drain();
+
+    let (files, warnings) = out.borrow().finished.clone().expect("should finish");
+    assert_eq!(
+        asked(&s),
+        [
+            "https://api.todoist.com/api/v1/sync".to_owned(),
+            format!("https://{TODOIST_ARCHIVED}"),
+            format!("https://{TODOIST_ARCHIVED}&cursor=arch.2"),
+            format!("https://{TODOIST_DONE_NEW}"),
+            format!("https://{TODOIST_DONE_NEW}&cursor=done.2"),
+            format!("https://{TODOIST_DONE_OLD}"),
+            format!("https://{}", todoist_comments("c1")),
+            format!("https://{}&cursor=kom.2", todoist_comments("c1")),
+        ]
+    );
+    assert_eq!(warnings, [ARCHIVED_CUT]);
+    let contents: Vec<String> = exported_items(&files)
+        .iter()
+        .map(|i| i.value("content").to_qstring())
+        .collect();
+    assert_eq!(
+        contents,
+        ["Zażółć gęślą jaźń — ąćęłńóśźż", "Druga strona — ĄĆĘŁŃÓŚŹŻ"]
+    );
+    let comments: Vec<String> = exported_notes(&files)
+        .into_iter()
+        .map(|(_, task, text)| format!("{task}: {text}"))
+        .collect();
+    assert_eq!(
+        comments,
+        [
+            "c1: Zażółć gęślą jaźń — ąćęłńóśźż",
+            "c1: Źdźbło — ĄĆĘŁŃÓŚŹŻ"
+        ]
+    );
+}
+
+#[test]
+fn todoist_a_listing_cut_by_its_page_cap_warns_and_one_that_ends_there_does_not() {
+    // A window of completed tasks with more pages than the cap: cut, with a warning.
+    let s = FakeServer::new();
+    todoist_sync_joined(&s, "[]");
+    s.json(TODOIST_ARCHIVED, r#"{"results": []}"#, 200);
+    s.json(
+        TODOIST_DONE_NEW,
+        r#"{"items": [{"id": "c1", "project_id": "p1", "content": "Pierwsza — żółć", "note_count": 3}], "next_cursor": "done.2"}"#,
+        200,
+    );
+    s.json(
+        &format!("{TODOIST_DONE_NEW}&cursor=done.2"),
+        r#"{"items": [{"id": "c2", "project_id": "p1", "content": "Nigdy nie pobrana"}]}"#,
+        200,
+    );
+    s.json(TODOIST_DONE_OLD, r#"{"items": []}"#, 200);
+    // `c1`'s comments: three pages, the cap is two.
+    s.json(
+        &todoist_comments("c1"),
+        r#"{"results": [{"id": "k1", "content": "Jeden — ą"}], "next_cursor": "kom.2"}"#,
+        200,
+    );
+    s.json(
+        &format!("{}&cursor=kom.2", todoist_comments("c1")),
+        r#"{"results": [{"id": "k2", "content": "Dwa — ę"}], "next_cursor": "kom.3"}"#,
+        200,
+    );
+    s.json(
+        &format!("{}&cursor=kom.3", todoist_comments("c1")),
+        r#"{"results": [{"id": "k3", "content": "Trzy — nigdy"}]}"#,
+        200,
+    );
+    let d = TodoistDownload::new(s.host());
+    d.client().set_time_unit_ms(1);
+    d.set_max_pages(1, 2);
+    let out = attach(&d);
+    d.start("tok-123");
+    s.drain();
+    let (files, warnings) = out.borrow().finished.clone().expect("should finish");
+    assert_eq!(warnings, [COMPLETED_CUT, COMMENTS_CUT]);
+    let urls = asked(&s);
+    assert!(
+        !urls.iter().any(|u| u.ends_with("cursor=done.2")),
+        "{urls:?}"
+    );
+    assert!(
+        !urls.iter().any(|u| u.ends_with("cursor=kom.3")),
+        "{urls:?}"
+    );
+    assert!(urls.iter().any(|u| u.ends_with("cursor=kom.2")), "{urls:?}");
+    assert_eq!(exported_items(&files).len(), 1);
+    assert_eq!(exported_notes(&files).len(), 2);
+
+    // Listings that end exactly at their caps (no further cursor) were not cut: no warning.
+    let s = FakeServer::new();
+    todoist_sync_joined(&s, "[]");
+    s.json(
+        TODOIST_ARCHIVED,
+        r#"{"results": [{"id": "p9", "name": "Archiwum"}], "next_cursor": null}"#,
+        200,
+    );
+    s.json(
+        TODOIST_DONE_NEW,
+        r#"{"items": [{"id": "c1", "project_id": "p9", "content": "Ostatnia", "note_count": 1}]}"#,
+        200,
+    );
+    s.json(TODOIST_DONE_OLD, r#"{"items": []}"#, 200);
+    s.json(
+        &todoist_comments("c1"),
+        r#"{"results": [{"id": "k1", "content": "Jedyny — ż"}], "next_cursor": null}"#,
+        200,
+    );
+    let d = TodoistDownload::new(s.host());
+    d.client().set_time_unit_ms(1);
+    d.set_max_pages(1, 1);
+    let out = attach(&d);
+    d.start("tok-123");
+    s.drain();
+    let (files, warnings) = out.borrow().finished.clone().expect("should finish");
+    assert!(warnings.is_empty(), "{warnings:?}");
+    assert_eq!(exported_items(&files).len(), 1);
+    assert_eq!(exported_notes(&files).len(), 1);
+}
+
+// ---------------------------------------------------------------------------------------------
+// Host guards: a link or a redirect to another host is never asked, so it never sees the token.
+
+#[test]
+fn host_guards_reject_lookalikes_and_odd_urls() {
+    let todoist_ok = [
+        "https://todoist.com/api",
+        "https://api.todoist.com/api/v1/sync",
+        "https://files.todoist.com/a/b?c=d",
+        "https://A.B.TODOIST.COM/x",
+        "https://todoist.com:443/x",
+        // Empty user info is no user info: the request still goes to todoist.com alone.
+        "https://:@todoist.com/a",
+    ];
+    for url in todoist_ok {
+        assert!(is_https_domain(&Url::new(url), "todoist.com"), "{url}");
+    }
+    let todoist_bad = [
+        "https://eviltodoist.com/a",
+        "https://todoist.com.evil/a",
+        "https://todoist.com.evil.com/a",
+        "https://api.todoist.com.evil/a",
+        "http://todoist.com/a",
+        "HTTP://todoist.com/a",
+        "ftp://todoist.com/a",
+        "https://todoist.com:444/a",
+        "https://todoist.com:80/a",
+        "https://todoist.com@evil.com/a",
+        "https://user:pass@todoist.com/a",
+        "https://user@todoist.com/a",
+        "https://evil.com#@todoist.com",
+        "https://evil.com?.todoist.com",
+        "https://evil.com/.todoist.com",
+        "https://evil.com\\@todoist.com/a",
+        "https://todoist.com\\@evil.com/a",
+        "https://[::1]/todoist.com",
+        "https://[2001:db8::1]:443/a",
+        "https://todoist .com/a",
+        " https://evil.com/todoist.com",
+        "https://todoist.com./a",
+        "https:todoist.com/a",
+        "https:///todoist.com/a",
+        "//todoist.com/a",
+        "todoist.com/a",
+        "",
+        "https://",
+        "https://xn--todoist-.com/a",
+    ];
+    for url in todoist_bad {
+        assert!(!is_https_domain(&Url::new(url), "todoist.com"), "{url}");
+    }
+
+    let graph = "graph.microsoft.com";
+    for url in [
+        "https://graph.microsoft.com/v1.0/me",
+        "https://Graph.Microsoft.com:443/v1.0/me?a=b",
+    ] {
+        assert!(is_https_host(&Url::new(url), graph), "{url}");
+    }
+    for url in [
+        "https://graph.microsoft.com.evil/v1.0/me",
+        "https://evilgraph.microsoft.com/v1.0/me",
+        "https://sub.graph.microsoft.com/v1.0/me",
+        "http://graph.microsoft.com/v1.0/me",
+        "https://graph.microsoft.com:444/v1.0/me",
+        "https://graph.microsoft.com@evil.com/v1.0/me",
+        "https://u:p@graph.microsoft.com/v1.0/me",
+        "https://graph.microsoft.com\\@evil.com/v1.0/me",
+        "https://evil.com#@graph.microsoft.com",
+        "https://[::1]/v1.0/me",
+        "https://graph .microsoft.com/v1.0/me",
+        "https://graph.microsoft.com./v1.0/me",
+        "graph.microsoft.com/v1.0/me",
+        "",
+    ] {
+        assert!(!is_https_host(&Url::new(url), graph), "{url}");
+    }
+}
+
+#[test]
+fn onenote_next_link_to_another_host_stops_the_listing_without_asking_it() {
+    let hostile = [
+        "https://graph.microsoft.com.evil/v1.0/me/onenote/notebooks?%24skip=1",
+        "http://graph.microsoft.com/v1.0/me/onenote/notebooks?%24skip=1",
+        "https://evil.com/v1.0/me/onenote/notebooks?%24skip=1",
+        "https://graph.microsoft.com@evil.com/v1.0/me/onenote/notebooks",
+        "https://user:pass@graph.microsoft.com/v1.0/me/onenote/notebooks",
+        "https://graph.microsoft.com:444/v1.0/me/onenote/notebooks",
+        "https://graph.microsoft.com\\@evil.com/v1.0/me/onenote/notebooks",
+        "//evil.com/v1.0/me/onenote/notebooks",
+        "/v1.0/me/onenote/notebooks?%24skip=1",
+    ];
+    for link in hostile {
+        let s = FakeServer::new();
+        let body = Value::Object({
+            let mut o = Object::new();
+            o.insert(
+                "value",
+                parse(r#"[{"id": "nb1", "displayName": "Notatnik — ąćęłńóśźż"}]"#.as_bytes())
+                    .expect("json"),
+            );
+            o.insert("@odata.nextLink", link);
+            o
+        });
+        s.push(
+            &format!(
+                "{GRAPH}/me/onenote/notebooks?%24select=id,displayName&%24orderby=displayName"
+            ),
+            Answer::status(200, to_json(&body, JsonFormat::Compact).as_bytes()),
+        );
+        s.json(
+            &format!("{GRAPH}/me/onenote/notebooks/nb1/sections?%24select=id,displayName"),
+            r#"{"value": []}"#,
+            200,
+        );
+        s.json(
+            &format!("{GRAPH}/me/onenote/notebooks/nb1/sectionGroups?%24select=id,displayName"),
+            r#"{"value": []}"#,
+            200,
+        );
+        let d = OneNoteDownload::new(s.host());
+        d.client().set_time_unit_ms(1);
+        let out = attach(&d);
+        d.start("secret-graph-token", &[]);
+        s.drain();
+
+        let (_, warnings) = out
+            .borrow()
+            .finished
+            .clone()
+            .unwrap_or_else(|| panic!("{link}: should finish, got {:?}", out.borrow().failed));
+        assert!(
+            warnings.iter().any(|w| w.contains("Not everything")),
+            "{link}: {warnings:?}"
+        );
+        let reqs = s.requests();
+        assert_eq!(reqs.len(), 3, "{link}: {:?}", asked(&s));
+        for r in reqs.iter() {
+            assert!(
+                r.url.starts_with("https://graph.microsoft.com/v1.0/"),
+                "{link}: asked {}",
+                r.url
+            );
+            assert_eq!(r.authorization(), "Bearer secret-graph-token");
+        }
+    }
+}
+
+#[test]
+fn a_redirect_answer_is_not_followed_by_the_client() {
+    // The client itself never follows a 3xx (a redirect is the host transport's, which keeps the
+    // Authorization header only on the same server): the listing ends there, nothing else is
+    // asked.
+    for location in [
+        "https://evil.com/steal",
+        "https://graph.microsoft.com.evil/v1.0/me/onenote/notebooks",
+        "http://graph.microsoft.com/v1.0/me/onenote/notebooks",
+    ] {
+        let s = FakeServer::new();
+        s.push(
+            &format!(
+                "{GRAPH}/me/onenote/notebooks?%24select=id,displayName&%24orderby=displayName"
+            ),
+            Answer::status(302, b"").with_header("Location", location),
+        );
+        let d = OneNoteDownload::new(s.host());
+        d.client().set_time_unit_ms(1);
+        let out = attach(&d);
+        d.start("secret-graph-token", &[]);
+        s.drain();
+        assert!(out.borrow().finished.is_none(), "{location}");
+        let (_, message) = out.borrow().failed.clone().expect("fails");
+        assert!(!message.contains("secret-graph-token"));
+        assert_eq!(s.requests().len(), 1, "{location}: {:?}", asked(&s));
+    }
+
+    // Todoist: the Sync API's 302 to another host fails the download without asking it.
+    let s = FakeServer::new();
+    s.push(
+        "api.todoist.com/api/v1/sync",
+        Answer::status(307, b"").with_header("Location", "https://todoist.com.evil/api/v1/sync"),
+    );
+    let d = TodoistDownload::new(s.host());
+    d.client().set_time_unit_ms(1);
+    let out = attach(&d);
+    d.start("tok-123");
+    s.drain();
+    assert!(out.borrow().failed.is_some());
+    assert_eq!(asked(&s), ["https://api.todoist.com/api/v1/sync"]);
+}
+
+#[test]
+fn todoist_files_of_comments_on_other_hosts_are_linked_not_asked() {
+    let s = FakeServer::new();
+    todoist_sync_with_notes(
+        &s,
+        r#"[{"id": "a1", "project_id": "p1", "content": "Zadanie"}]"#,
+        r#"[
+            {"id": "n1", "item_id": "a1", "content": "a", "file_attachment": {"file_name": "a.png", "file_url": "https://todoist.com.evil/a.png"}},
+            {"id": "n2", "item_id": "a1", "content": "b", "file_attachment": {"file_name": "b.png", "file_url": "http://files.todoist.com/b.png"}},
+            {"id": "n3", "item_id": "a1", "content": "c", "file_attachment": {"file_name": "c.png", "file_url": "https://files.todoist.com@evil.com/c.png"}},
+            {"id": "n4", "item_id": "a1", "content": "d", "file_attachment": {"file_name": "żółw.png", "file_url": "https://files.todoist.com/d.png"}}
+        ]"#,
+    );
+    s.json(TODOIST_ARCHIVED, r#"{"results": []}"#, 200);
+    s.json(TODOIST_DONE_NEW, r#"{"items": []}"#, 200);
+    s.json(TODOIST_DONE_OLD, r#"{"items": []}"#, 200);
+    s.bytes("files.todoist.com/d.png", b"PNG", "image/png");
+    let d = TodoistDownload::new(s.host());
+    d.client().set_time_unit_ms(1);
+    let out = attach(&d);
+    d.start("tok-123");
+    s.drain();
+    let (files, warnings) = out.borrow().finished.clone().expect("should finish");
+    assert_eq!(
+        warnings,
+        ["Files stored outside Todoist were linked, not downloaded."]
+    );
+    for r in s.requests().iter() {
+        let url = r.parsed_url();
+        assert_eq!(url.scheme(), "https", "{}", r.url);
+        assert!(url.host().ends_with("todoist.com"), "{}", r.url);
+        assert!(url.user_info_is_empty(), "{}", r.url);
+    }
+    let png = attachment_input_path("https://files.todoist.com/d.png", "żółw.png");
+    assert_eq!(file_by_path(&files, &png).data, b"PNG");
+}
+
+#[test]
+fn attachment_paths_match_brulion_io_on_edge_cases() {
+    let rows = [
+        ("https://files.todoist.com/a", "zażółć/gęślą ąćęłńóśźż.png"),
+        ("https://x.pl/a", ".."),
+        ("https://x.pl/a", "a/../b"),
+        ("https://x.pl/a", "../../etc/passwd"),
+        ("https://x.pl/a", "a\\b.png"),
+        ("https://x.pl/a", "..\\..\\win.ini"),
+        ("", ""),
+        ("   ", "  /  "),
+        ("https://x.pl/a?b=c&d=%C4%85#frag", "plik%2F..%2Fx.png"),
+        ("https://x.pl/\u{0}\u{7}", "nazwa\u{0}\u{1b}\r\n.png"),
+        ("\u{3000}https://x.pl/a\u{a0}", "\u{2003}żółw.png\u{3000}"),
+        ("https://x.pl/a", "folder/"),
+        ("https://x.pl/a", "/"),
+    ];
+    for (url, name) in rows {
+        let ours = attachment_input_path(url, name);
+        assert_eq!(
+            ours,
+            brulion_io::csvmap::csv_attachment_input_path(url, name),
+            "{url:?} {name:?}"
+        );
+        let parts: Vec<&str> = ours.split('/').collect();
+        assert_eq!(parts.len(), 3, "{ours:?}");
+        assert_eq!(parts[0], "_attachments");
+        assert!(!parts[2].is_empty());
+    }
+    assert_eq!(
+        attachment_input_path("https://x.pl/a", "zażółć/gęślą ąćęłńóśźż.png")
+            .rsplit('/')
+            .next(),
+        Some("gęślą ąćęłńóśźż.png")
+    );
+    assert!(attachment_input_path("https://x.pl/a", "/").ends_with("/attachment"));
+}

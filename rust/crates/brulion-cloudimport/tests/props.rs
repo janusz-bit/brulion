@@ -63,3 +63,67 @@ proptest! {
         prop_assert_eq!(p, p2);
     }
 }
+
+proptest! {
+    /// The download and the importer find an attachment under the same path, whatever its
+    /// address and name.
+    #[test]
+    fn attachment_path_agrees_with_brulion_io(
+        url in prop_oneof![
+            ".*",
+            "https://[a-z.]{1,20}/[a-zA-Z0-9%?&=#/._ ąćęłńóśźż-]{0,30}",
+            Just("  https://example.pl/zażółć  ".to_owned()),
+        ],
+        name in prop_oneof![
+            ".*",
+            "[a-z./\\\\ ąćęłńóśźżĄĆĘŁŃÓŚŹŻ\u{0}-\u{1f}%]{0,20}",
+            Just("zażółć/gęślą ąćęłńóśźż.png".to_owned()),
+            Just("a/../b".to_owned()),
+            Just("..".to_owned()),
+        ],
+    ) {
+        let ours = attachment_input_path(&url, &name);
+        prop_assert_eq!(
+            &ours,
+            &brulion_io::csvmap::csv_attachment_input_path(&url, &name)
+        );
+        // Always exactly `_attachments/<hash>/<file>`: the name's folders are dropped.
+        let parts: Vec<&str> = ours.split('/').collect();
+        prop_assert_eq!(parts.len(), 3);
+        prop_assert_eq!(parts[0], "_attachments");
+        prop_assert!(!parts[2].is_empty());
+        let last = name.trim().rsplit('/').next().unwrap_or("");
+        if !last.is_empty() {
+            prop_assert_eq!(parts[2], last);
+        }
+    }
+
+    /// A host that merely starts or ends like the service's, or any user info, port or scheme
+    /// trick, is never the service's.
+    #[test]
+    fn host_guards_reject_lookalike_hosts(
+        prefix in "[a-z0-9]([a-z0-9-]{0,10}[a-z0-9])?",
+        suffix in "[a-z0-9]([a-z0-9-]{0,10}[a-z0-9])?",
+        path in "[a-zA-Z0-9/._%-]{0,20}",
+    ) {
+        for url in [
+            format!("https://{prefix}todoist.com/{path}"),
+            format!("https://todoist.com.{suffix}/{path}"),
+            format!("https://todoist.com{suffix}/{path}"),
+            format!("https://todoist.com@{suffix}.com/{path}"),
+            format!("https://{prefix}:{suffix}@todoist.com/{path}"),
+        ] {
+            prop_assert!(!is_https_domain(&Url::new(&url), "todoist.com"), "{}", url);
+        }
+        let sub = format!("https://{prefix}.todoist.com/{path}");
+        prop_assert!(is_https_domain(&Url::new(&sub), "todoist.com"), "{}", sub);
+        for url in [
+            format!("https://{prefix}graph.microsoft.com/{path}"),
+            format!("https://{prefix}.graph.microsoft.com/{path}"),
+            format!("https://graph.microsoft.com.{suffix}/{path}"),
+            format!("https://graph.microsoft.com@{suffix}.com/{path}"),
+        ] {
+            prop_assert!(!is_https_host(&Url::new(&url), "graph.microsoft.com"), "{}", url);
+        }
+    }
+}
