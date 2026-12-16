@@ -11,14 +11,16 @@
 //!   [`LockState::went_to_background`] / [`LockState::came_to_foreground`],
 //!   [`LockState::activity`] and [`LockState::tick`] (idle), [`LockState::lock_now`],
 //!   [`LockState::unlocked`]; wrong PINs: [`LockState::failed_attempt`],
-//!   [`LockState::retry_at`] — after 5 wrong ones a wait of 30 s, growing to 15 minutes, kept
-//!   across restarts ([`LockState::attempts`] / [`LockState::restore_attempts`]: wall-clock times
-//!   the app stores).
+//!   [`LockState::retry_at`] / [`LockState::retry_wait_ms`] — after 5 wrong ones a wait of 30 s,
+//!   growing to 15 minutes, kept across restarts ([`LockState::attempts`] /
+//!   [`LockState::restore_attempts`]: wall-clock times the app stores). A clock set back does
+//!   not end the wait: [`LockState::observe_wall_clock`] starts it again from the rollback.
 //! * PIN — [`is_valid_pin`] (4–16 digits), [`hash_pin`] / [`verify_pin`] — PBKDF2-SHA512,
 //!   210 000 rounds, a random salt (`brulion_crypto::hash_secret`), stored per device, never
 //!   synced.
 //!
-//! Times are `i64` milliseconds, as the C++ `qint64`. No known differences from the C++.
+//! Times are `i64` milliseconds, as the C++ `qint64`. Differs from the C++ in one way: there a
+//! clock set back before the last failure ended the wait at once (a way around it).
 
 #![forbid(unsafe_code)]
 
@@ -206,19 +208,52 @@ impl LockState {
         self.attempts.last_failure = wall_now;
     }
 
-    /// May a PIN be tried at `wall_now` (the wait after wrong ones is over)? A clock set back
-    /// before the last failure counts as over (else a wrong clock would lock the user out for
-    /// good).
-    pub fn attempt_allowed(&self, wall_now: i64) -> bool {
-        let at = self.retry_at();
-        at == 0 || wall_now >= at || wall_now < self.attempts.last_failure
+    /// Tell the state the wall clock reads `wall_now`; call it before [`Self::attempt_allowed`]
+    /// whenever a PIN is about to be checked or the wait is shown. While a wait is running
+    /// (5 or more wrong PINs) a clock set back before the last failure moves the anchor
+    /// ([`Attempts::last_failure`]) back to `wall_now`: the wait starts again from the moment the
+    /// rollback was noticed, never shorter than [`retry_delay_ms`] and never longer either (a
+    /// wrong clock cannot lock the user out for good). True when [`Self::attempts`] changed —
+    /// the app then stores them again, so a restart with the clock still set back keeps the
+    /// earlier anchor (and one that was not stored only makes the wait longer: the restored,
+    /// later anchor is moved back to the new `wall_now`).
+    pub fn observe_wall_clock(&mut self, wall_now: i64) -> bool {
+        if retry_delay_ms(self.attempts.failures) == 0 || wall_now >= self.attempts.last_failure {
+            return false;
+        }
+        self.attempts.last_failure = wall_now;
+        true
     }
 
-    /// When the next PIN may be tried (wall-clock ms), 0 when at once.
+    /// May a PIN be tried at `wall_now` (the wait after wrong ones is over)? Only once
+    /// [`retry_delay_ms`] has passed since the last failure on the wall clock: a clock set back
+    /// before the last failure is not over (see [`Self::observe_wall_clock`], which bounds that
+    /// wait to one delay from the rollback).
+    pub fn attempt_allowed(&self, wall_now: i64) -> bool {
+        match retry_delay_ms(self.attempts.failures) {
+            0 => true,
+            delay => wall_now >= self.attempts.last_failure.saturating_add(delay),
+        }
+    }
+
+    /// How long (ms) before the next PIN may be tried at `wall_now`, 0 when at once; never more
+    /// than the current [`retry_delay_ms`] (a clock still set back before the anchor, not yet
+    /// passed to [`Self::observe_wall_clock`], shows the full delay).
+    pub fn retry_wait_ms(&self, wall_now: i64) -> i64 {
+        if self.attempt_allowed(wall_now) {
+            return 0;
+        }
+        let delay = retry_delay_ms(self.attempts.failures);
+        self.retry_at().saturating_sub(wall_now).clamp(1, delay)
+    }
+
+    /// When the next PIN may be tried (wall-clock ms), 0 when at once (no wait for this many
+    /// failures). Use [`Self::attempt_allowed`] to decide, not a comparison with 0: an anchor
+    /// near the epoch can make the time itself 0.
     pub fn retry_at(&self) -> i64 {
         match retry_delay_ms(self.attempts.failures) {
             0 => 0,
-            delay => self.attempts.last_failure + delay,
+            delay => self.attempts.last_failure.saturating_add(delay),
         }
     }
 

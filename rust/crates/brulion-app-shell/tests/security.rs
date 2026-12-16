@@ -1,7 +1,8 @@
 //! Wave 8 end-to-end integration tests over `MemFs` + `FixedClock` covering:
 //! - Real cryptographic App Lock (`brulion-applock` + `brulion-crypto` PBKDF2-SHA512 PIN/passphrase
 //!   hashing, exponential retry backoff, idle timeout, background lock, `.brulion/state/applock.json`
-//!   persistence, and zero plaintext storage/Debug leakage).
+//!   persistence, a wall clock set back never skipping the wait, and zero plaintext
+//!   storage/Debug leakage).
 //! - Real `.mdenc` full-note encryption (`brulion-encryption` Meld Encrypt v3.0): encrypt, tree
 //!   visibility, zero ciphertext leakage while locked, unlock/edit/re-encrypt, keyring wipe on
 //!   `lock.lock`, and permanent decryption back to `.md`.
@@ -270,6 +271,113 @@ fn applock_pin_hashing_exponential_backoff_idle_and_background_autolock() {
         !debug_dump.contains(secret_needle),
         "Debug formatting must redact all secrets: {debug_dump}"
     );
+}
+
+fn lock_shell(fs: &MemFs, clock: &Arc<FixedClock>) -> AppShell {
+    AppShell::new(
+        Arc::new(fs.clone()),
+        Arc::<FixedClock>::clone(clock),
+        ShellConfig {
+            platform: PlatformKind::Linux,
+            language: UiLanguage::En,
+            vault_path: Some("/vault".to_string()),
+            ..ShellConfig::default()
+        },
+    )
+}
+
+fn stored_last_failure(fs: &MemFs) -> i64 {
+    let raw = fs
+        .file("/vault/.brulion/state/applock.json")
+        .expect("applock.json");
+    let json: Value = serde_json::from_slice(&raw).expect("applock.json is JSON");
+    json["lastFailureMs"].as_i64().expect("lastFailureMs")
+}
+
+#[test]
+fn applock_clock_set_back_never_skips_the_wrong_pin_wait() {
+    const MINUTE: i64 = 60 * 1000;
+    let fs = MemFs::new();
+    fs.mkdir_p("/vault");
+    fs.write_file("/vault/Start.md", "- Zażółć gęślą jaźń\n".as_bytes(), None);
+    let clock = make_clock();
+    let mut shell = lock_shell(&fs, &clock);
+    let _: LockStatus = rpc(
+        &mut shell,
+        "lock.configure",
+        json!({ "newPassphrase": "4829" }),
+    );
+    let _: LockLockResult = rpc(&mut shell, "lock.lock", json!({}));
+    for _ in 0..5 {
+        let res: LockUnlockResult = rpc(&mut shell, "lock.unlock", json!({ "passphrase": "0000" }));
+        assert!(!res.unlocked);
+    }
+    let t0 = stored_last_failure(&fs);
+
+    // The clock is set back a minute: still waiting (the wait starts again), even the right PIN.
+    clock.advance(-MINUTE);
+    let status: LockStatus = rpc(&mut shell, "lock.status", json!({}));
+    assert!(status.locked);
+    assert_eq!(status.retry_after_ms, 30_000);
+    let blocked: LockUnlockResult = rpc(&mut shell, "lock.unlock", json!({ "passphrase": "4829" }));
+    assert!(!blocked.unlocked);
+    assert_eq!(blocked.retry_after_ms, 30_000);
+    assert_eq!(blocked.failed_attempts, 5);
+    // The moved anchor is stored at once.
+    assert_eq!(stored_last_failure(&fs), t0 - MINUTE);
+
+    // Set back again before every try: never let through.
+    for _ in 0..10 {
+        clock.advance(20_000);
+        clock.advance(-MINUTE);
+        let res: LockUnlockResult = rpc(&mut shell, "lock.unlock", json!({ "passphrase": "4829" }));
+        assert!(!res.unlocked);
+        assert!((1..=30_000).contains(&res.retry_after_ms));
+    }
+    let lowest = t0 - MINUTE - 10 * 40_000;
+    assert_eq!(stored_last_failure(&fs), lowest);
+
+    // A restart with the clock still set back keeps the stored anchor.
+    drop(shell);
+    let mut shell = lock_shell(&fs, &clock);
+    clock.advance(29_999);
+    let status: LockStatus = rpc(&mut shell, "lock.status", json!({}));
+    assert!(status.locked);
+    assert_eq!(status.failed_attempts, 5);
+    assert_eq!(status.retry_after_ms, 1);
+    let res: LockUnlockResult = rpc(&mut shell, "lock.unlock", json!({ "passphrase": "4829" }));
+    assert!(!res.unlocked);
+    clock.advance(1);
+    let ok: LockUnlockResult = rpc(&mut shell, "lock.unlock", json!({ "passphrase": "4829" }));
+    assert!(ok.unlocked);
+
+    // Changing or removing the PIN (unlocked) is throttled the same way.
+    for _ in 0..5 {
+        let err = shell
+            .handle_rpc(
+                "lock.configure",
+                json!({ "currentPassphrase": "0000", "newPassphrase": "1111" }),
+            )
+            .expect_err("wrong current PIN");
+        assert_eq!(err.code, "invalid_passphrase");
+    }
+    clock.advance(-MINUTE);
+    for params in [
+        json!({ "currentPassphrase": "4829", "newPassphrase": "1111" }),
+        json!({ "currentPassphrase": "4829", "removePin": true }),
+    ] {
+        let err = shell
+            .handle_rpc("lock.configure", params)
+            .expect_err("rate limited after the clock went back");
+        assert_eq!(err.code, "rate_limited");
+    }
+    clock.advance(30_000);
+    let changed: LockStatus = rpc(
+        &mut shell,
+        "lock.configure",
+        json!({ "currentPassphrase": "4829", "newPassphrase": "1111" }),
+    );
+    assert!(changed.pin_configured);
 }
 
 #[test]

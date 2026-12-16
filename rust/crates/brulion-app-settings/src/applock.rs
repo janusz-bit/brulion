@@ -317,13 +317,11 @@ impl AppLockController {
     }
 
     /// Seconds before the next PIN may be tried (`0` when allowed immediately).
+    /// Never more than the current step's wait: a clock set back before the last wrong PIN shows
+    /// the full wait (the next [`Self::unlock`] restarts it from then).
     pub fn retry_seconds(&self, host: &dyn AppLockHost) -> i32 {
-        let at = self.state.retry_at();
-        let now = host.wall_ms();
-        if at == 0 || self.state.attempt_allowed(now) {
-            return 0;
-        }
-        ((at - now + 999) / 1000) as i32
+        let wait_ms = self.state.retry_wait_ms(host.wall_ms());
+        i32::try_from((wait_ms + 999) / 1000).unwrap_or(i32::MAX)
     }
 
     pub fn failures(&self) -> i32 {
@@ -442,6 +440,11 @@ impl AppLockController {
                 error: String::new(),
             });
             return;
+        }
+        // A clock set back while a wait runs restarts the wait instead of ending it; the moved
+        // anchor is stored at once so a restart keeps it.
+        if self.state.observe_wall_clock(host.wall_ms()) {
+            self.store_attempts(settings);
         }
         if !self.state.attempt_allowed(host.wall_ms()) {
             let wait = self.retry_seconds(host);
