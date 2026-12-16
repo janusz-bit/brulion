@@ -46,19 +46,6 @@ additional deep-dive audit waves whenever the backlog drains while quota remains
   - **Done when:** Scripts are only applied when `projectId === activeProjectIdRef.current` (or the latest sequence number). The test proves A's scripts never show under B.
   - **Tests:** Write a failing Vitest first: deferred `codeScriptsLoad` for A, switch to B, resolve B then A; assert the list. Run `npm --prefix web run check`.
 
-- **[P2-BUG] Fix stale closures in the cloud import wizard (Microsoft sign-in poll, Airtable base picker)** *(proposed by audit-7-web-views, 2026-12-16)*
-  - **Scope:** `web/src/views/ImportWizardPanels.tsx` (`CloudImportPanel`), new `web/src/views/ImportWizardPanels.test.tsx` (the file has no tests today)
-  - **Problem:**
-    - The Microsoft device-code poll interval (`:191-226`) captures `value` from when `handleStartMsAuth` ran. On `signed_in` it calls `onChange({ ...value, msSessionId, msSignedIn: true })` (`:204`). Anything changed in the selection meanwhile is reverted: switching the service to Todoist and typing a token puts the service back to `mstodo` and wipes the token. The poll also keeps running after the service changes away from Microsoft; nothing clears the timers.
-    - `handleSelectBase` (`:320-345`) has no request guard. Pick base A, then B: if A's `cloudAirtableListTables` answers last, `onChange` puts `airtableBaseId` back to A and shows A's tables.
-  - **Done when:**
-    - Poll results merge into the latest `value` (through a ref), and the poll stops when the service is no longer Microsoft.
-    - Only the latest base selection applies its tables.
-  - **Tests:** Write failing Vitest first:
-    - Fake timers plus a mocked `cloudMsTodoPollAuth`; change the service mid-poll; assert the last `onChange` keeps the new service.
-    - Deferred table lists for A and B in reverse order.
-    - Run `npm --prefix web run check`.
-
 - **[P2-BUG] SearchView: keep late reindex results and "+K more" expansions from overwriting a newer query** *(proposed by audit-7-web-views, 2026-12-16)*
   - **Scope:** `web/src/views/SearchView.tsx`, `web/src/views/SearchView.races.test.tsx`
   - **Problem:**
