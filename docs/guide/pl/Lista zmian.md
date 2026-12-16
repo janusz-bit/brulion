@@ -7,6 +7,22 @@ brulion: document
 
 Tu znajdziesz zmiany w każdej wersji Brulionu, od najnowszej. Pełne opisy wydań z plikami do pobrania są na GitHubie: https://github.com/janusz-bit/brulion/releases
 
+## 0.50.2 — 16 grudnia 2026
+
+**Licencja**
+- **Zmiana licencji na MIT** — zmieniono licencję Brulionu w całym repozytorium, manifestach i nagłówkach źródeł z AGPL-3.0-or-later na MIT.
+
+**Bezpieczeństwo, szyfrowanie i prywatność**
+- **Zaszyfrowane notatki i blokada aplikacji** — pełne czyszczenie odszyfrowanych kopii (aktywna strona, podział ekranu, stos, spis nagłówków, bloki, backlinki, statystyki, komentarze, historia, kod QR, fragmenty inline) przy blokowaniu notatek i notatnika (`scrubLockedNotes`); usuwanie niezaszyfrowanej historii i cytatów komentarzy przy szyfrowaniu notatki; ochrona plików `.mdenc` przed regułami automatyzacji i `page.merge` oraz atomowe dodawanie tagów; odmowa niszczenia plików nie-UTF-8 w `encryption.encryptNote`; wyłączenie wycieków autouzupełniania WebView2 na Windows; pomiar opóźnienia błędnego PIN-u na zegarze monotonicznym oraz ukrywanie kluczy `key` i tekstu z deep-linków w logach.
+- **Bezpieczeństwo Web, MCP, ACP i publikacji** — usunięcie `dangerouslySetInnerHTML` z podglądów SVG w czacie i kodów QR parowania oraz usuwanie instrukcji przetwarzania, komentarzy i CDATA z SVG; egzekwowanie `Origin`, `POST /mcp`, `Content-Type: application/json` i blokady aplikacji na serwerze HTTP MCP; fail-closed zakresy urządzeń ACP w strumieniach, turach i projektach; limity bufora HTTP in-flight, połączeń loopback i deadline'ów webhooków; otwieranie projektów na Windows przez `tauri_plugin_opener::open_path` zamiast `cmd /C start`; blokada zapisu i usuwania przez symlinki przy publikowaniu do folderu; oraz twarde limity głębi, alokacji i backtrackingu w `brulion-qtjson`, `brulion-pdfoutline`, `brulion-diagram`, `brulion-vim`, `brulion-periodic`, `brulion-qxml` i `brulion-dates`.
+
+**Synchronizacja, CalDAV, Android i niezawodność**
+- **Synchronizacja i CalDAV** — „Zezwól” w strażniku usuwania usuwa teraz wyłącznie zatwierdzoną listę; dodano prawdziwą synchronizację WebDAV w `brulion-cli acp serve --nextcloud`; w CalDAV naprawiono obcięte listy 507, limit 50 rund synchronizacji, fallback GET w `calendar-multiget`, wstrzymanie pustego kalendarza do potwierdzenia, alarmy w jesiennej godzinie zmiany czasu oraz normalizację `MAILTO:` niezależnie od wielkości liter; dodano sprzątanie starych plików publikacji folderowej i zachowywanie częściowego manifestu WebDAV po błędach krytycznych; dodano stronicowanie drzew Forgejo/Gitea i budżety stron Todoist oraz ochronę znaczników pęku kluczy przy błędzie odczytu.
+- **Android, edytor, wtyczki i interfejs Web** — naprawiono katalog konfiguracji Tauri dla automatyzacji Androida przy zamkniętej aplikacji; zabezpieczono synchronizację folderu SAF przed rozbieżnością rozmiarów w oknie 2 s, cofaniem usunięć i równoległymi lokalnymi edycjami; zachowano końce linii CRLF, granice znaków UTF-8, klastry grafemów i kompozycję IME w edytorze, pisaniu AI, `asystent`, `fiszki`, `silownia`, `calc`, `chart`, `dataview`, `luau`, `ipcDomInput` i Web Clipperze; oraz wyeliminowano wyścigi spóźnionych odpowiedzi i historii nawigacji w `appStore`, `PdfViewer`, `DrawingBoard`, `GymView`, `GraphView`, `CanvasView`, `HabitsView`, `CalendarEventDialog`, `SearchView`, `Backups` i `CodeView`.
+
+**Testy automatyczne i CI**
+- **Rozbudowa pokrycia w całym stosie** — dodano rozbudowane testy jednostkowe, właściwościowe/fuzz, integracyjne i E2E dla skrzynek Rusta (`brulion-qurl`, `brulion-qtjson`, `brulion-qxml`, `brulion-publish`, `brulion-pdfoutline`, `brulion-rpc-tsgen`, `brulion-app-chats`, `brulion-app-sync`, `brulion-app-workspace-ops`, `brulion-caldav`, `brulion-cli-serve`, `brulion-secretdrop`, `brulion-webhook`, `brulion-host`), wbudowanych wtyczek WASM (`fiszki`, `nawyki`, `asystent`, `silownia`), `src-wasm`, `src-tauri`, pomocników JVM na Androidzie, widoków i powłoki Web, Web Clippera (złośliwe strony i spakowany Chrome), testów VM NixOS (`web-vm` i `acp-vm`), konfliktów szyfrowanych notatek Syncthing, publikacji na prawdziwym WebDAV Apache oraz E2E szyfrowania notatek (WASM + desktop).
+
 ## 0.50.1 — 16 grudnia 2026
 
 **Wydajność zimnego startu na Androidzie**

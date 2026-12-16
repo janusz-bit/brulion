@@ -1,0 +1,7 @@
+Nowości w 0.50.2:
+• Zmiana licencji na MIT
+• Utwardzenie bezpieczeństwa, szyfrowania i prywatności
+• Poprawki synchronizacji, CalDAV, Androida i stabilności
+• Rozbudowane testy automatyczne i CI
+
+Pełny opis: https://github.com/janusz-bit/brulion/releases/tag/v0.50.2

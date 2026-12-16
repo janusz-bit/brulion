@@ -7,6 +7,22 @@ brulion: document
 
 Here you'll find what changed in every version of Brulion, newest first. Full release notes with downloads are on GitHub: https://github.com/janusz-bit/brulion/releases
 
+## 0.50.2 — December 16, 2026
+
+**License**
+- **Relicensed to MIT** — switched Brulion's license across the repository, manifests, and source headers from AGPL-3.0-or-later to MIT.
+
+**Security, Encryption & Privacy Hardening**
+- **Encrypted notes & App Lock** — scrubbed every decrypted copy across active, split, stacked, outline, block, backlink, stats, comment, history, QR, and inline state on lock and vault lock (`scrubLockedNotes`); purged plaintext history and comment quotes when encrypting a note; blocked vault automation rules and `page.merge` from modifying `.mdenc` notes and made `AddTag` atomic; refused to destroy non-UTF-8 files in `encryption.encryptNote`; disabled Windows WebView2 autofill plaintext leaks; measured App Lock wrong-PIN throttling on a monotonic clock; and redacted automation `key` parameters and captured text from deep-link logs.
+- **Web, MCP, ACP & Publish security** — removed `dangerouslySetInnerHTML` from chat SVG previews and pairing QR codes while stripping SVG processing instructions, comments, and CDATA; enforced Origin, `POST /mcp`, `Content-Type: application/json`, and App Lock checks on the Desktop MCP HTTP server; enforced fail-closed ACP device scopes across streams, turns, and projects; capped in-flight HTTP and loopback control buffers and webhook request deadlines; replaced Windows `cmd /C start` project opening with `tauri_plugin_opener::open_path`; prevented folder publishing from writing or deleting through symlinks below the target root; and bounded parser depth, allocation, and backtracking across `brulion-qtjson`, `brulion-pdfoutline`, `brulion-diagram`, `brulion-vim`, `brulion-periodic`, `brulion-qxml`, and `brulion-dates`.
+
+**Sync, CalDAV, Android & Reliability**
+- **Sync & CalDAV** — fixed the deletion guard's `Allow` action to delete only the approved list; implemented real Nextcloud WebDAV sync in `brulion-cli acp serve --nextcloud`; handled CalDAV 507-truncated listings, 50-round sync caps, `calendar-multiget` GET fallbacks, empty-calendar confirmation holds, autumn DST repeat-hour event alarms, and case-insensitive `MAILTO:` normalization; added stale file cleanup on folder publishing and WebDAV partial-manifest preservation on fatal errors; added Forgejo/Gitea tree paging and Todoist per-listing page budgets; and kept keychain sentinels intact when the keychain is unreadable.
+- **Android, Editor, Plugins & Web UI** — fixed Android background automation to read keys and `uriPolicy` from Tauri's app config directory; protected Android SAF folder sync against 2-second mtime size divergence, missed deletions, and concurrent local edits; preserved CRLF line endings, UTF-8 char boundaries, grapheme clusters, and IME composition across editor, AI writing, `asystent`, `fiszki`, `silownia`, `calc`, `chart`, `dataview`, `luau`, `ipcDomInput`, and Web Clipper; and fixed stale-response and navigation-history races across `appStore`, `PdfViewer`, `DrawingBoard`, `GymView`, `GraphView`, `CanvasView`, `HabitsView`, `CalendarEventDialog`, `SearchView`, `Backups`, and `CodeView`.
+
+**Autonomous Tests & CI**
+- **Cross-stack test expansion** — added substantive unit, property/fuzz, integration, and E2E suites across Rust crates (`brulion-qurl`, `brulion-qtjson`, `brulion-qxml`, `brulion-publish`, `brulion-pdfoutline`, `brulion-rpc-tsgen`, `brulion-app-chats`, `brulion-app-sync`, `brulion-app-workspace-ops`, `brulion-caldav`, `brulion-cli-serve`, `brulion-secretdrop`, `brulion-webhook`, `brulion-host`), built-in WASM plugins (`fiszki`, `nawyki`, `asystent`, `silownia`), `src-wasm`, `src-tauri`, Android Kotlin JVM helpers, Web views/shell, Web Clipper hostile-page & packaged Chrome E2E, NixOS KVM VM tests (`web-vm` & `acp-vm`), Syncthing encrypted-note conflicts, real Apache WebDAV publishing, and encrypted-notes WASM + desktop E2E.
+
 ## 0.50.1 — December 16, 2026
 
 **Android Cold-Start Performance**
