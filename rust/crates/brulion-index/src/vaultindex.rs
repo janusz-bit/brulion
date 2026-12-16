@@ -935,10 +935,15 @@ pub const DEFAULT_SEARCH_LIMIT: usize = 50;
 pub const MAX_UNLINKED_REFERENCES: usize = 200;
 
 impl VaultIndex {
-    /// The local zone task clocks are measured in: the host's (UTC until it sets one). Set it
-    /// before loading notes — notes parsed earlier keep the clocks of the zone they were parsed in.
+    /// The local zone task clocks are measured in: the host's (UTC until it sets one). A zone
+    /// other than the current one parses the notes held again (their clocks across a
+    /// daylight-saving change), keeping each note's `seq`; the same zone again is a no-op.
     pub fn set_time_zone(&mut self, zone: TimeZone) {
+        if self.time_zone == zone {
+            return;
+        }
         self.time_zone = zone;
+        self.reparse_all();
     }
 
     /// The zone given by [`Self::set_time_zone`].
@@ -1876,7 +1881,14 @@ impl VaultIndex {
         let reparse = parse_fingerprint(&config) != parse_fingerprint(&self.config);
         self.fingerprint = parse_fingerprint(&config);
         self.config = config;
-        if !reparse || self.entries.is_empty() {
+        if reparse {
+            self.reparse_all();
+        }
+    }
+
+    /// Parses every note held again (the config or the zone changed), keeping each one's `seq`.
+    fn reparse_all(&mut self) {
+        if self.entries.is_empty() {
             return;
         }
         *self.cache.get_mut() = IndexCaches::default();
