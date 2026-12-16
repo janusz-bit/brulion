@@ -678,7 +678,11 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
     } finally {
       setDevicesBusy(false);
     }
-    setPublishStatus(await acpDevicePublishStatus());
+    try {
+      setPublishStatus(await acpDevicePublishStatus());
+    } catch {
+      // Keep the last status read.
+    }
   }, [nativeTauri]);
 
   const refreshRemoteOverview = useCallback(async () => {
@@ -763,10 +767,20 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
   // pairing ended there): shown as it is while the devices are looked at.
   useEffect(() => {
     if (!nativeTauri || activeTab !== 'security') return;
+    let active = true;
     const timer = window.setInterval(() => {
-      void acpDevicePublishStatus().then(setPublishStatus);
+      acpDevicePublishStatus()
+        .then((status) => {
+          if (active) setPublishStatus(status);
+        })
+        .catch(() => {
+          // Keep the last status read; the next tick tries again.
+        });
     }, 5000);
-    return () => window.clearInterval(timer);
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+    };
   }, [nativeTauri, activeTab]);
 
   // Wave 13B: compact usage / limits footer reads the real provider limit windows on mount.
@@ -1078,13 +1092,19 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
       opts?: { project?: string; mode?: string; model?: string; sync?: boolean },
     ) => {
       if (!nativeTauri || !threadId) return;
-      const res = await acpThreadSession({
-        threadId,
-        ...(opts?.project ? { project: opts.project } : {}),
-        ...(opts?.mode ? { mode: opts.mode } : {}),
-        ...(opts?.model ? { model: opts.model } : {}),
-        ...(typeof opts?.sync === 'boolean' ? { sync: opts.sync } : {}),
-      });
+      let res: Awaited<ReturnType<typeof acpThreadSession>>;
+      try {
+        res = await acpThreadSession({
+          threadId,
+          ...(opts?.project ? { project: opts.project } : {}),
+          ...(opts?.mode ? { mode: opts.mode } : {}),
+          ...(opts?.model ? { model: opts.model } : {}),
+          ...(typeof opts?.sync === 'boolean' ? { sync: opts.sync } : {}),
+        });
+      } catch {
+        // Keep the last linked session read; the next read tries again.
+        return;
+      }
       if (res.linked && res.sessionId) {
         const sid = res.sessionId;
         setThreadAcpSession({
@@ -1133,6 +1153,8 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
       } else {
         setThreadAcpSession((prev) => (prev?.threadId === activeThreadIdForAcp ? null : prev));
       }
+    }).catch(() => {
+      // Keep the last linked session read; the next read tries again.
     });
     return () => {
       cancelled = true;
@@ -1440,16 +1462,22 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
     event.preventDefault();
     if (!acpSessionId || !acpPromptDraft.trim() || acpSending) return;
     const text = acpPromptDraft.trim();
+    // Cleared before the send: what the user types while it is in flight is theirs to keep.
+    setAcpPromptDraft('');
     setAcpSending(true);
     setAcpSessionError(null);
+    // A failed prompt comes back only into an empty composer, never over newer text.
+    const giveBack = () => setAcpPromptDraft((current) => (current.trim() ? current : text));
     try {
       const res = await acpSessionSend(acpSessionId, text);
-      setAcpPromptDraft('');
       if (res.ok) {
         setAcpSessionStatus('working');
         await syncAcpSession(acpSessionId);
+      } else {
+        giveBack();
       }
     } catch (err) {
+      giveBack();
       setAcpSessionError(err instanceof Error ? err.message : String(err));
     } finally {
       setAcpSending(false);
@@ -3323,6 +3351,8 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
                   value={draft}
                   onChange={(e) => setDraft(e.target.value)}
                   onKeyDown={(e) => {
+                    // A key that confirms or cancels an IME candidate is neither a send nor a stop.
+                    if (e.nativeEvent.isComposing || e.keyCode === 229) return;
                     if (
                       e.key === 'Escape' &&
                       (activeAiStream?.threadId === activeThread.id || isLinkedAcpBusy)
@@ -3793,6 +3823,8 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
                       value={acpPromptDraft}
                       onChange={(e) => setAcpPromptDraft(e.target.value)}
                       onKeyDown={(e) => {
+                        // Enter that confirms an IME candidate is not a send.
+                        if (e.nativeEvent.isComposing || e.keyCode === 229) return;
                         if (e.key === 'Enter' && !e.shiftKey) {
                           e.preventDefault();
                           void handleSendAcpPrompt(e);
