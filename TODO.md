@@ -64,19 +64,6 @@ additional deep-dive audit waves whenever the backlog drains while quota remains
     - Failing regression test first in `rust/crates/brulion-caldav/tests/incremental_sync.rs` (asserting `report.needs_confirmation == true` and non-empty `pending_deletions` on an empty listing of >5 events with Polish titles `ąćęłńóśźż`, followed by `confirm_deletions = true` clearing them) and an end-to-end confirmation test in `rust/crates/brulion-app-calendars/tests/workspace_calendars.rs` (`needs_confirmation()` + `CalendarsEvent::DeletionsHeld` + `confirm_deletions()`).
     - Commands: `(cd rust && cargo test -p brulion-caldav -p brulion-app-calendars)`.
 
-- **[TEST] Test `brulion-secretdrop` lifecycle, locking and sweep edge cases** *(proposed by audit-4-rust-cli-acp-plugins, 2026-12-16)*
-  - **Scope:** `rust/crates/brulion-secretdrop/`
-  - **Problem:** 345 LOC of secret-handling code with 8 tests (`tests/secretdrop.rs`). Untested paths:
-    - `prepare()` re-creating the run folder after it vanished, and unlocking the old `.lock` (`src/lib.rs`, `fn prepare`);
-    - `write` when `write_new_private_file` returns `Ok(false)` or `Err`, and the removal that follows;
-    - `lifetime_ms` clamping (negative, above `MAX_LIFETIME_MS`, `now` near `i64::MAX`, which `saturating_add` should cover);
-    - `tick` ordering of `take_expired` across several owners;
-    - `discard` versus `hold` (an entry with no path);
-    - `Drop` removing the folder and the lock;
-    - `sweep` skipping a symlinked base or run folder, a folder whose lock is held, and an orphan `.lock` whose folder is gone.
-  - **Done when:** each branch above has a test against an in-memory `SecretFs` fake that records calls, plus one `TempDir` test of the real filesystem behaviour. Every test also asserts that the secret values are registered and unregistered in the `SecretRegistry` (masking).
-  - **Tests:** `rust/crates/brulion-secretdrop/tests/secretdrop.rs`. Command: `(cd rust && cargo test -p brulion-secretdrop)`.
-
 - **[TEST] Give `brulion-host` real coverage of its R7 seams** *(proposed by audit-4-rust-cli-acp-plugins, 2026-12-16)*
   - **Scope:** `rust/crates/brulion-host/`
   - **Problem:** 469 LOC that every networked crate depends on, with only 3 tests (`src/testing.rs`). Untested: `HttpRequest::header` case-insensitivity and the first-value rule (`src/lib.rs:85`), the `Command` builder's argument order and empty args (`src/lib.rs:128-170`), and the behaviour of the scripted fakes in `testing.rs` (ordering, what happens when replies run out, recorded requests).
