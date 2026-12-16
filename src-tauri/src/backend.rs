@@ -729,6 +729,13 @@ impl AppBackend {
         self.shell.time_zone()
     }
 
+    /// Follows a change of the system time zone: the shell and the open notebook's index read
+    /// reminders, journal days and task clocks in `zone` from now on (`AppShell::set_time_zone`).
+    /// Returns whether the zone changed.
+    pub fn set_time_zone(&mut self, zone: TimeZone) -> bool {
+        self.shell.set_time_zone(zone)
+    }
+
     /// Whether the currently open vault is the built-in Brulion Documentation notebook.
     pub fn is_in_docs_vault(&self) -> bool {
         self.shell.is_in_docs_vault()

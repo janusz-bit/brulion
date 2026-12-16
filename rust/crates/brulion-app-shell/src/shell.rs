@@ -318,6 +318,14 @@ impl VaultClock for HostVaultClock {
     }
 }
 
+/// A zone for the log: its IANA name, else its offset now (an unnamed POSIX or fixed zone).
+fn zone_label(zone: &TimeZone, now: jiff::Timestamp) -> String {
+    match zone.iana_name() {
+        Some(name) => name.to_owned(),
+        None => format!("unnamed {}", zone.to_offset(now)),
+    }
+}
+
 struct OpenVault {
     vault: Vault,
     index: VaultIndex,
@@ -1316,6 +1324,38 @@ impl AppShell {
     /// Local wall-clock time zone used by the shell and index.
     pub fn time_zone(&self) -> &TimeZone {
         &self.time_zone
+    }
+
+    /// Follows a change of the local time zone (a laptop that travelled, a changed system
+    /// setting): the shell, the open notebook's index (whose zone reminders, journal days and
+    /// task clocks are read in) and the vault's clock (trash stamps, History) take `zone`.
+    /// Reminders are wall-clock times read through the index's zone when asked for, so they
+    /// follow at once. Returns whether the zone changed; an equal zone (the same name and rules,
+    /// unnamed POSIX and fixed-offset zones compared by their rules) changes nothing.
+    ///
+    /// Notes already indexed keep the `:LOGBOOK:` clock durations of the zone they were parsed
+    /// in until they change; the index cache keeps the identity of that zone, so the next start
+    /// in the new zone parses them again.
+    pub fn set_time_zone(&mut self, zone: TimeZone) -> bool {
+        if zone == self.time_zone {
+            return false;
+        }
+        let now = jiff::Timestamp::from_millisecond(self.clock.now_utc_ms())
+            .unwrap_or(jiff::Timestamp::UNIX_EPOCH);
+        log::info!(
+            "local time zone changed: {} -> {}",
+            zone_label(&self.time_zone, now),
+            zone_label(&zone, now)
+        );
+        self.time_zone = zone.clone();
+        if let Some(open) = self.open.as_mut() {
+            open.index.set_time_zone(zone.clone());
+            open.vault.set_clock(Arc::new(HostVaultClock {
+                clock: Arc::clone(&self.clock),
+                time_zone: zone,
+            }));
+        }
+        true
     }
 
     /// Active live/page theme override layer, if any.

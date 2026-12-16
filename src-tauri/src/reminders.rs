@@ -21,7 +21,7 @@
 use std::path::{Path, PathBuf};
 #[cfg(not(target_os = "android"))]
 use std::sync::mpsc;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, RwLock};
 #[cfg(not(target_os = "android"))]
 use std::thread;
 use std::time::{Duration, Instant};
@@ -35,7 +35,7 @@ use brulion_app_notify::{
 use brulion_app_shell::{AppSettingsSnapshot, ReminderSoundConfig, ReminderSoundMode, UiLanguage};
 #[cfg(not(target_os = "android"))]
 use brulion_app_shell::{DestinationKind, NavigateTarget, NotificationKind, ShellEvent, ToastTone};
-use brulion_dates::{clock_time, iso_date};
+use brulion_dates::{UiLocale, clock_time, iso_date};
 use brulion_index::VaultIndex;
 use brulion_reminders::scheduler::{DEFAULT_DEBOUNCE_MS, DEFAULT_HEARTBEAT_MS, REPLAN_INTERVAL_MS};
 use brulion_reminders::{
@@ -60,6 +60,43 @@ use crate::rpc::SHELL_EVENT;
 pub const TEST_NOTIFICATION_PREFIX: &str = "brulion-test-";
 
 const MAX_UPCOMING_IN_STATUS: usize = 12;
+
+/// How often the reminder thread asks the system for its time zone (a laptop that travelled, a
+/// changed system setting).
+const TIME_ZONE_CHECK_INTERVAL: Duration = Duration::from_secs(30);
+
+/// Gives the local time zone now (injectable like the clock; [`system_time_zone_provider`] in
+/// the app).
+pub type TimeZoneProvider = Arc<dyn Fn() -> TimeZone + Send + Sync>;
+
+/// Collects the `VALARM` notifications of the CalDAV store in a folder within [from, to], read in
+/// a local zone ([`crate::integrations::collect_caldav_event_alarms`] in the app).
+pub type CaldavAlarmCollector = Arc<
+    dyn Fn(&Path, &ZonedDateTime, &ZonedDateTime, &TimeZone, UiLocale) -> Vec<ScheduledNotification>
+        + Send
+        + Sync,
+>;
+
+/// The system's time zone now: `jiff` keeps the system zone for minutes, so its cache is reset
+/// first and a change is seen at the next check.
+pub fn system_time_zone() -> TimeZone {
+    jiff::tz::reset_system_time_zone_cache();
+    TimeZone::system()
+}
+
+/// [`system_time_zone`] as a [`TimeZoneProvider`].
+pub fn system_time_zone_provider() -> TimeZoneProvider {
+    Arc::new(system_time_zone)
+}
+
+/// A zone for the status and the log: its IANA name, else its offset at `now` (an unnamed POSIX
+/// or fixed-offset zone).
+fn time_zone_label(zone: &TimeZone, now: Timestamp) -> String {
+    match zone.iana_name() {
+        Some(name) => name.to_owned(),
+        None => format!("UTC{}", zone.to_offset(now)),
+    }
+}
 
 /// Serialized sound selection exchanged with the frontend (`ReminderSoundConfig` mirror).
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -161,6 +198,13 @@ pub struct RemindersStatusDto {
     pub next_fire_at: Option<String>,
     pub upcoming: Vec<UpcomingReminderItemDto>,
     pub missed: Vec<MissedReminderDto>,
+    /// The local zone reminders are read in: its IANA name, else `UTC±hh:mm`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub time_zone: Option<String>,
+    /// When the scheduler last followed a change of the system time zone (local `yyyy-MM-dd HH:mm`
+    /// in the new zone).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub time_zone_changed_at: Option<String>,
 }
 
 /// Outcome returned by `reminders_preview_sound`.
@@ -369,6 +413,17 @@ pub struct EngineOutcome {
     pub newly_missed_count: usize,
 }
 
+impl EngineOutcome {
+    /// This step followed by `later`.
+    #[cfg(not(target_os = "android"))]
+    fn then(mut self, later: EngineOutcome) -> EngineOutcome {
+        self.scheduler_events.extend(later.scheduler_events);
+        self.notifier_events.extend(later.notifier_events);
+        self.newly_missed_count += later.newly_missed_count;
+        self
+    }
+}
+
 /// Pure, deterministic reminder coordinator combining [`ReminderScheduler`], [`DesktopNotifier`],
 /// and device-local [`LocalStore`] persistence.
 pub struct ReminderEngine {
@@ -379,7 +434,14 @@ pub struct ReminderEngine {
     caldav_dir: Option<PathBuf>,
     store: Option<LocalStore>,
     active_vault: Option<String>,
+    /// The local zone reminders are read in (the scheduler's, the CalDAV source's).
     tz: TimeZone,
+    /// [`Self::tz`] shared with the clock, so "now" is given in the current zone.
+    zone_cell: Arc<RwLock<TimeZone>>,
+    time_zone_provider: TimeZoneProvider,
+    last_zone_check_at: Option<Instant>,
+    time_zone_changed_at: Option<String>,
+    caldav_alarms: CaldavAlarmCollector,
     settings: AppSettingsSnapshot,
     clock: Arc<dyn Fn() -> ZonedDateTime + Send + Sync>,
     test_counter: u64,
@@ -391,13 +453,25 @@ pub struct ReminderEngine {
 }
 
 impl ReminderEngine {
+    /// An engine reading reminders in the zone `time_zone_provider` gives now (asked again by
+    /// [`Self::follow_time_zone`]); `clock` gives "now" in any zone — the engine reads it in the
+    /// current one.
     pub fn new(
         bus: Option<Box<dyn NotificationBus>>,
         fs: Arc<dyn VaultFs>,
         store_dir: Option<PathBuf>,
-        tz: TimeZone,
+        time_zone_provider: TimeZoneProvider,
         clock: Arc<dyn Fn() -> ZonedDateTime + Send + Sync>,
     ) -> Self {
+        let tz = time_zone_provider();
+        let zone_cell = Arc::new(RwLock::new(tz.clone()));
+        let clock: Arc<dyn Fn() -> ZonedDateTime + Send + Sync> = {
+            let zone_cell = Arc::clone(&zone_cell);
+            Arc::new(move || {
+                let zone = zone_cell.read().unwrap_or_else(|e| e.into_inner()).clone();
+                clock().with_time_zone(zone)
+            })
+        };
         let clock_for_sched = Arc::clone(&clock);
         let clock_for_notifier = Arc::clone(&clock);
         let scheduler = ReminderScheduler::new(Box::new(move || (clock_for_sched)()), tz.clone());
@@ -412,6 +486,11 @@ impl ReminderEngine {
             store: None,
             active_vault: None,
             tz,
+            zone_cell,
+            time_zone_provider,
+            last_zone_check_at: None,
+            time_zone_changed_at: None,
+            caldav_alarms: Arc::new(crate::integrations::collect_caldav_event_alarms),
             settings: AppSettingsSnapshot::default(),
             clock,
             test_counter: 0,
@@ -469,21 +548,7 @@ impl ReminderEngine {
 
         let locale = self.settings.language.to_dates_locale();
         let ring_minutes = self.settings.alarm_ring_minutes;
-        if let Some(caldav_dir) = self.caldav_dir.clone() {
-            let tz_for_caldav = self.tz.clone();
-            self.scheduler
-                .set_extra_source(Some(Box::new(move |from, to| {
-                    crate::integrations::collect_caldav_event_alarms(
-                        &caldav_dir,
-                        from,
-                        to,
-                        &tz_for_caldav,
-                        locale,
-                    )
-                })));
-        } else {
-            self.scheduler.set_extra_source(None);
-        }
+        self.install_caldav_source();
         {
             let mut env = SchedulerEnv {
                 index,
@@ -508,6 +573,82 @@ impl ReminderEngine {
             }
         }
 
+        self.flush_store();
+        self.collect_outcome(&mut outcome);
+        outcome
+    }
+
+    /// Hands the scheduler the CalDAV calendars' alarms, read in the current zone.
+    fn install_caldav_source(&mut self) {
+        let Some(caldav_dir) = self.caldav_dir.clone() else {
+            self.scheduler.set_extra_source(None);
+            return;
+        };
+        let locale = self.settings.language.to_dates_locale();
+        let tz = self.tz.clone();
+        let collect = Arc::clone(&self.caldav_alarms);
+        self.scheduler
+            .set_extra_source(Some(Box::new(move |from, to| {
+                collect(&caldav_dir, from, to, &tz, locale)
+            })));
+    }
+
+    /// Asks the system for its time zone (at most every [`TIME_ZONE_CHECK_INTERVAL`] unless
+    /// `force`) and, when it changed — a laptop that travelled, a changed system setting —, moves
+    /// the shell and its index ([`AppBackend::set_time_zone`]) and then the reminders
+    /// ([`Self::apply_time_zone`]) to it.
+    pub fn follow_time_zone(
+        &mut self,
+        backend: &mut AppBackend,
+        now_mono: Instant,
+        force: bool,
+    ) -> EngineOutcome {
+        let due = force
+            || self
+                .last_zone_check_at
+                .is_none_or(|at| now_mono.duration_since(at) >= TIME_ZONE_CHECK_INTERVAL);
+        if !due {
+            return EngineOutcome::default();
+        }
+        self.last_zone_check_at = Some(now_mono);
+        let zone = (self.time_zone_provider)();
+        // The index first: the scheduler reads the notes' reminders through its zone.
+        backend.set_time_zone(zone.clone());
+        self.apply_time_zone(zone, backend.active_index())
+    }
+
+    /// Reads reminders in `zone` from now on: the clock, the scheduler (its handled and missed
+    /// state kept, see `ReminderScheduler::set_time_zone`) and the CalDAV source take it and the
+    /// upcoming set is computed again, so reminders fire at their wall-clock time there. `index`
+    /// must already be in `zone`. No-op for an equal zone (the same name and rules).
+    pub fn apply_time_zone(&mut self, zone: TimeZone, index: Option<&VaultIndex>) -> EngineOutcome {
+        let mut outcome = EngineOutcome::default();
+        if zone == self.tz {
+            return outcome;
+        }
+        let now = (self.clock)().timestamp();
+        log::info!(
+            "reminders: the local time zone changed from {} to {}; reading reminders in the new zone",
+            time_zone_label(&self.tz, now),
+            time_zone_label(&zone, now)
+        );
+        self.tz = zone.clone();
+        *self.zone_cell.write().unwrap_or_else(|e| e.into_inner()) = zone.clone();
+        self.install_caldav_source();
+        {
+            let mut env = SchedulerEnv {
+                index,
+                sink: &mut self.notifier,
+                store: self.store.as_mut(),
+            };
+            self.scheduler.set_time_zone(&mut env, zone);
+        }
+        if self.scheduler.is_running() {
+            // The swap refreshed everything.
+            self.pending_refresh_since = None;
+            self.last_replan_at = Instant::now();
+        }
+        self.time_zone_changed_at = Some(format_local_stamp(&(self.clock)()));
         self.flush_store();
         self.collect_outcome(&mut outcome);
         outcome
@@ -752,6 +893,8 @@ impl ReminderEngine {
             next_fire_at: self.scheduler.next_fire_time().map(format_local_stamp),
             upcoming,
             missed,
+            time_zone: Some(time_zone_label(&self.tz, (self.clock)().timestamp())),
+            time_zone_changed_at: self.time_zone_changed_at.clone(),
         }
     }
 
@@ -1522,24 +1665,29 @@ impl ReminderRuntime {
                         }
                     };
 
-                    let tz = TimeZone::system();
-                    let tz_for_clock = tz.clone();
+                    // The engine gives "now" in the zone it follows (`follow_time_zone`).
                     let clock: Arc<dyn Fn() -> ZonedDateTime + Send + Sync> =
-                        Arc::new(move || system_now_zoned(&tz_for_clock));
-                    let mut engine =
-                        ReminderEngine::new(bus_box, Arc::new(StdFs::new()), store_dir, tz, clock);
+                        Arc::new(|| ZonedDateTime::new(Timestamp::now(), TimeZone::UTC));
+                    let mut engine = ReminderEngine::new(
+                        bus_box,
+                        Arc::new(StdFs::new()),
+                        store_dir,
+                        system_time_zone_provider(),
+                        clock,
+                    );
                     engine.set_tray_available(true);
 
                     // Initial sync against the already-initialized AppBackend.
                     {
                         let state = app_for_thread.state::<Mutex<AppBackend>>();
-                        let backend = state.lock().unwrap_or_else(|e| e.into_inner());
-                        let outcome = engine.sync_state(
+                        let mut backend = state.lock().unwrap_or_else(|e| e.into_inner());
+                        let followed = engine.follow_time_zone(&mut backend, Instant::now(), true);
+                        let outcome = followed.then(engine.sync_state(
                             backend.active_vault_path(),
                             backend.active_index(),
                             backend.settings_snapshot(),
                             true,
-                        );
+                        ));
                         drop(backend);
                         dispatch_engine_outcome(&app_for_thread, &engine, outcome);
                     }
@@ -1551,14 +1699,19 @@ impl ReminderRuntime {
                                 RuntimeMsg::SyncNow { force_refresh } => {
                                     let outcome = {
                                         let state = app_for_thread.state::<Mutex<AppBackend>>();
-                                        let backend =
+                                        let mut backend =
                                             state.lock().unwrap_or_else(|e| e.into_inner());
-                                        engine.sync_state(
+                                        let followed = engine.follow_time_zone(
+                                            &mut backend,
+                                            Instant::now(),
+                                            true,
+                                        );
+                                        followed.then(engine.sync_state(
                                             backend.active_vault_path(),
                                             backend.active_index(),
                                             backend.settings_snapshot(),
                                             force_refresh,
-                                        )
+                                        ))
                                     };
                                     dispatch_engine_outcome(&app_for_thread, &engine, outcome);
                                 }
@@ -1632,8 +1785,12 @@ impl ReminderRuntime {
                             Err(mpsc::RecvTimeoutError::Timeout) => {
                                 let outcome = {
                                     let state = app_for_thread.state::<Mutex<AppBackend>>();
-                                    let backend = state.lock().unwrap_or_else(|e| e.into_inner());
-                                    engine.tick(backend.active_index(), Instant::now())
+                                    let mut backend =
+                                        state.lock().unwrap_or_else(|e| e.into_inner());
+                                    let now_mono = Instant::now();
+                                    let followed =
+                                        engine.follow_time_zone(&mut backend, now_mono, false);
+                                    followed.then(engine.tick(backend.active_index(), now_mono))
                                 };
                                 dispatch_engine_outcome(&app_for_thread, &engine, outcome);
                             }
@@ -1971,6 +2128,8 @@ fn fallback_status_from_backend(backend: &AppBackend) -> RemindersStatusDto {
         has_system_sound_settings: has_sys_settings,
         upcoming_count: upcoming_list.len(),
         ringing_count: 0,
+        time_zone: Some(time_zone_label(&tz, now.timestamp())),
+        time_zone_changed_at: None,
         next_fire_at,
         upcoming,
         missed: Vec::new(),
@@ -2372,7 +2531,7 @@ mod tests {
             Some(Box::new(fake_bus.clone())),
             Arc::new(StdFs::new()),
             Some(tmp.path().join("state")),
-            TimeZone::UTC,
+            Arc::new(|| TimeZone::UTC),
             engine_clock,
         );
 
@@ -2545,7 +2704,7 @@ mod tests {
             Some(Box::new(fake_bus1)),
             Arc::clone(&mem) as Arc<dyn VaultFs>,
             Some(store_dir.clone()),
-            TimeZone::UTC,
+            Arc::new(|| TimeZone::UTC),
             Arc::clone(&clock_fn) as Arc<dyn Fn() -> ZonedDateTime + Send + Sync>,
         );
         let _ = engine1.sync_state(
@@ -2563,7 +2722,7 @@ mod tests {
             Some(Box::new(fake_bus2)),
             Arc::clone(&mem) as Arc<dyn VaultFs>,
             Some(store_dir),
-            TimeZone::UTC,
+            Arc::new(|| TimeZone::UTC),
             clock_fn,
         );
         let outcome = engine2.sync_state(
@@ -2580,6 +2739,249 @@ mod tests {
         // Dismiss missed reminder.
         engine2.dismiss_missed(Some(&st.missed[0].id), backend.active_index());
         assert!(engine2.status().missed.is_empty());
+    }
+
+    fn warsaw() -> TimeZone {
+        TimeZone::get("Europe/Warsaw").expect("zone")
+    }
+
+    fn london() -> TimeZone {
+        TimeZone::get("Europe/London").expect("zone")
+    }
+
+    /// A desktop engine and backend whose system zone the test changes.
+    struct Traveller {
+        _tmp: tempfile::TempDir,
+        zone: Arc<Mutex<TimeZone>>,
+        now: Arc<Mutex<Timestamp>>,
+        engine: ReminderEngine,
+        backend: AppBackend,
+        bus: FakeBus,
+    }
+
+    impl Traveller {
+        fn new(zone: TimeZone, now: Timestamp, notes: &[(&str, &str)]) -> Self {
+            Traveller::with_caldav(zone, now, notes, None)
+        }
+
+        fn with_caldav(
+            zone: TimeZone,
+            now: Timestamp,
+            notes: &[(&str, &str)],
+            caldav: Option<CaldavAlarmCollector>,
+        ) -> Self {
+            let tmp = tempfile::tempdir().unwrap();
+            let vault_dir = tmp.path().join("vault");
+            for (path, text) in notes {
+                let file = vault_dir.join(path);
+                std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+                std::fs::write(file, text).unwrap();
+            }
+            std::fs::create_dir_all(&vault_dir).unwrap();
+            let zone_state = Arc::new(Mutex::new(zone.clone()));
+            let now_state = Arc::new(Mutex::new(now));
+            let provider: TimeZoneProvider = {
+                let z = Arc::clone(&zone_state);
+                Arc::new(move || z.lock().unwrap().clone())
+            };
+            let clock: Arc<dyn Fn() -> ZonedDateTime + Send + Sync> = {
+                let n = Arc::clone(&now_state);
+                Arc::new(move || ZonedDateTime::new(*n.lock().unwrap(), TimeZone::UTC))
+            };
+            let bus = FakeBus::new();
+            let mut engine = ReminderEngine::new(
+                Some(Box::new(bus.clone())),
+                Arc::new(StdFs::new()),
+                Some(tmp.path().join("state")),
+                provider,
+                clock,
+            );
+            if let Some(collect) = caldav {
+                engine.caldav_alarms = collect;
+            }
+            let wall = ZonedDateTime::new(now, zone.clone()).datetime();
+            let backend = AppBackend::with_shell_config(
+                Arc::new(StdFs::new()),
+                Arc::new(FixedClock::new(wall, now.as_millisecond())),
+                brulion_app_shell::ShellConfig {
+                    vault_path: Some(vault_dir.to_string_lossy().into_owned()),
+                    time_zone: zone,
+                    ..brulion_app_shell::ShellConfig::default()
+                },
+                None,
+            );
+            let mut t = Traveller {
+                _tmp: tmp,
+                zone: zone_state,
+                now: now_state,
+                engine,
+                backend,
+                bus,
+            };
+            let settings = t.backend.settings_snapshot();
+            let _ = t.engine.sync_state(
+                t.backend.active_vault_path(),
+                t.backend.active_index(),
+                settings,
+                true,
+            );
+            t
+        }
+
+        fn next_fire(&self) -> Option<String> {
+            self.engine
+                .scheduler
+                .next_fire_time()
+                .map(|t| t.timestamp().to_string())
+        }
+
+        /// What the reminder thread does when it wakes up.
+        fn wake(&mut self, after: Duration) -> EngineOutcome {
+            let mono = Instant::now() + after;
+            let followed = self.engine.follow_time_zone(&mut self.backend, mono, false);
+            followed.then(self.engine.tick(self.backend.active_index(), mono))
+        }
+
+        fn set_now(&self, at: Timestamp) {
+            *self.now.lock().unwrap() = at;
+        }
+
+        fn travel_to(&self, zone: TimeZone) {
+            *self.zone.lock().unwrap() = zone;
+        }
+    }
+
+    fn ts(s: &str) -> Timestamp {
+        s.parse().unwrap()
+    }
+
+    #[test]
+    fn reminder_engine_follows_the_system_time_zone_from_warsaw_to_london() {
+        let mut t = Traveller::new(
+            warsaw(),
+            ts("2026-12-16T06:00:00Z"), // 07:00 in Warsaw
+            &[(
+                "Notatki/Żółw — łąka.md",
+                "- [ ] Zadzwonić do Łukasza — ąćęłńóśźż ⏰ 2026-12-16 09:00\n",
+            )],
+        );
+        // 09:00 Warsaw.
+        assert_eq!(t.next_fire().as_deref(), Some("2026-12-16T08:00:00Z"));
+        assert_eq!(
+            t.engine.status().time_zone.as_deref(),
+            Some("Europe/Warsaw")
+        );
+
+        // The laptop lands in London; the next wake-up sees it.
+        t.travel_to(london());
+        let _ = t.wake(TIME_ZONE_CHECK_INTERVAL);
+
+        // 09:00 London, not 08:00 London (09:00 Warsaw).
+        assert_eq!(t.next_fire().as_deref(), Some("2026-12-16T09:00:00Z"));
+        assert_eq!(t.backend.time_zone(), &london());
+        assert_eq!(t.backend.active_index().unwrap().time_zone(), &london());
+        let st = t.engine.status();
+        assert_eq!(st.time_zone.as_deref(), Some("Europe/London"));
+        assert_eq!(st.time_zone_changed_at.as_deref(), Some("2026-12-16 06:00"));
+        assert_eq!(st.next_fire_at.as_deref(), Some("2026-12-16 09:00"));
+        assert_eq!(st.upcoming[0].title, "Zadzwonić do Łukasza — ąćęłńóśźż");
+
+        // 08:00 London (09:00 Warsaw): silent. 09:00 London: it rings, once.
+        t.set_now(ts("2026-12-16T08:00:00Z"));
+        let _ = t.wake(TIME_ZONE_CHECK_INTERVAL * 2);
+        assert!(t.bus.borrow().sent.is_empty());
+        t.set_now(ts("2026-12-16T09:00:00Z"));
+        let fired = t.wake(TIME_ZONE_CHECK_INTERVAL * 3);
+        assert_eq!(fired.scheduler_events.len(), 1);
+        assert_eq!(t.bus.borrow().sent.len(), 1);
+        assert!(
+            t.bus.borrow().sent[0]
+                .summary
+                .contains("Zadzwonić do Łukasza")
+        );
+    }
+
+    #[test]
+    fn reminder_engine_checks_the_zone_at_most_every_interval_unless_forced() {
+        let mut t = Traveller::new(
+            warsaw(),
+            ts("2026-12-16T06:00:00Z"),
+            &[("Łódź.md", "- [ ] Śniadanie ⏰ 2026-12-16 09:00\n")],
+        );
+        let start = Instant::now();
+        let _ = t.engine.follow_time_zone(&mut t.backend, start, true);
+        t.travel_to(london());
+        let _ = t
+            .engine
+            .follow_time_zone(&mut t.backend, start + Duration::from_secs(1), false);
+        assert_eq!(t.backend.time_zone(), &warsaw(), "not asked again yet");
+        let _ = t
+            .engine
+            .follow_time_zone(&mut t.backend, start + Duration::from_secs(1), true);
+        assert_eq!(t.backend.time_zone(), &london(), "SyncNow asks at once");
+        assert_eq!(t.next_fire().as_deref(), Some("2026-12-16T09:00:00Z"));
+    }
+
+    #[test]
+    fn reminder_engine_hands_the_caldav_source_the_new_zone() {
+        // A floating-time event alarm at 10:00 local, read in whatever zone the source is given.
+        let seen: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
+        let collect: CaldavAlarmCollector = {
+            let seen = Arc::clone(&seen);
+            Arc::new(move |_dir, from, to, tz, _locale| {
+                seen.lock()
+                    .unwrap()
+                    .push(tz.iana_name().unwrap_or("").to_owned());
+                let at = local(jiff::civil::date(2026, 12, 16).at(10, 0, 0, 0), tz).unwrap();
+                if at < *from || at > *to {
+                    return Vec::new();
+                }
+                let mut n = ScheduledNotification::new("caldav-źródło".to_owned(), at);
+                n.title = "Spotkanie — Gdańsk".to_owned();
+                n.path = "calendar:praca".to_owned();
+                vec![n]
+            })
+        };
+        let mut t = Traveller::with_caldav(
+            warsaw(),
+            ts("2026-12-16T06:00:00Z"),
+            &[("Pusta — ż.md", "- zwykła notatka\n")],
+            Some(collect),
+        );
+        assert!(
+            t.engine.caldav_dir.is_some(),
+            "the vault has a CalDAV store dir"
+        );
+        assert_eq!(t.next_fire().as_deref(), Some("2026-12-16T09:00:00Z"));
+        assert!(seen.lock().unwrap().iter().all(|z| z == "Europe/Warsaw"));
+
+        t.travel_to(london());
+        seen.lock().unwrap().clear();
+        let _ = t.wake(TIME_ZONE_CHECK_INTERVAL);
+        assert!(!seen.lock().unwrap().is_empty());
+        assert!(seen.lock().unwrap().iter().all(|z| z == "Europe/London"));
+        assert_eq!(t.next_fire().as_deref(), Some("2026-12-16T10:00:00Z"));
+        assert_eq!(t.engine.status().upcoming[0].title, "Spotkanie — Gdańsk");
+    }
+
+    #[test]
+    fn reminder_engine_reports_an_unnamed_zone_by_its_offset() {
+        let mut t = Traveller::new(
+            TimeZone::posix("CET-1CEST,M3.5.0,M10.5.0/3").unwrap(),
+            ts("2026-12-16T06:00:00Z"),
+            &[("Żagle.md", "- [ ] Rejs — ąę ⏰ 2026-12-16 09:00\n")],
+        );
+        assert_eq!(t.engine.status().time_zone.as_deref(), Some("UTC+01"));
+        assert_eq!(t.next_fire().as_deref(), Some("2026-12-16T08:00:00Z"));
+        // The same offset now, other rules: still a change.
+        t.travel_to(TimeZone::fixed(jiff::tz::offset(1)));
+        let _ = t.wake(TIME_ZONE_CHECK_INTERVAL);
+        assert!(t.engine.status().time_zone_changed_at.is_some());
+        assert_eq!(t.next_fire().as_deref(), Some("2026-12-16T08:00:00Z"));
+        t.travel_to(TimeZone::fixed(jiff::tz::offset(-3)));
+        let _ = t.wake(TIME_ZONE_CHECK_INTERVAL * 2);
+        assert_eq!(t.engine.status().time_zone.as_deref(), Some("UTC-03"));
+        assert_eq!(t.next_fire().as_deref(), Some("2026-12-16T12:00:00Z"));
     }
 
     #[test]
