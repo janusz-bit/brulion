@@ -4192,7 +4192,10 @@ target's dialog comes first and the item follows it). The same targets and the s
     "A public link" is turned off or the target unpublished. Nextcloud shows a shared folder as a
     list of files: viewers open a page there or download the folder; "One document" gives one file.
   * **WebDAV server**: a folder's WebDAV address, user name and password, and the address people
-    open (optional).
+    open (optional). On Apache the WebDAV address of the folder must not be the one its site is
+    served at with `DirectoryIndex`: mod_dir turns the folder's PROPFIND into one of its
+    `index.html`, refused with 405, so every publish after the first fails ("The server refused
+    it"); give WebDAV an address of its own (`Alias /dav …` with `DirectoryIndex disabled`).
   * **Folder on this device** (desktop only): a folder a web server serves or a sync app takes to
     a server; its hidden files (`.git/`, `.htaccess`) are never looked at.
   Every kind: a name, the site's title (default: the notebook's name), the site's address (a custom
@@ -4299,7 +4302,10 @@ GitHub with Pages, WebDAV and Nextcloud with the OCS Share API, a folder), `tst_
 passwords, links and files, the same bytes for unchanged pages), `tests/web/publish.e2e.mjs`
 (`scripts/web-test.sh --publish`: a protected site made by brulion-cli opened in Chromium and
 Firefox — a wrong password, the right one, a link to another page without asking again, the
-picture), `tst_appio_publish`
+picture), `scripts/webdav-publish-test.sh` (a protected site published by brulion-cli's
+`publish run` to a real Apache httpd with mod_dav: lock pages, sealed files, no plaintext on the
+server, OPTIONS and CORS, the lock page's own script opening it with WebCrypto, an unchanged
+re-publish sending nothing), `tst_appio_publish`
 (the controller), `tst_cli_process` (`publishing`: a folder target end to end), the import self-test's
 step 9 (the page's "Publish…" → a new folder target → the dry run → "Publish").
 

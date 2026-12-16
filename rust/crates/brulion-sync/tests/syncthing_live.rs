@@ -398,6 +398,15 @@ fn scan_stats(root: &Path) -> Vec<FileStat> {
     out
 }
 
+/// An encrypted note (`.mdenc`) and its conflict copy are never merged: brulion-app-shell's
+/// `syncthing_encrypted_live` checks them (and resolves the copy into `.trash/`).
+fn without_encrypted_notes(stats: Vec<FileStat>) -> Vec<FileStat> {
+    stats
+        .into_iter()
+        .filter(|s| !s.path.ends_with(".mdenc"))
+        .collect()
+}
+
 fn stroke_ids(bytes: &[u8]) -> BTreeSet<String> {
     let parsed = read_drawing_file(bytes).expect("valid drawing file");
     parsed.drawing.strokes.into_iter().map(|s| s.id).collect()
@@ -561,7 +570,7 @@ fn syncthing_live_conflict_merge_drawings_and_notes() {
     fs::create_dir_all(&cli_home).unwrap();
     copy_vault_without_st_dirs(&conflict_dir, &work_vault);
 
-    let stats = scan_stats(&work_vault);
+    let stats = without_encrypted_notes(scan_stats(&work_vault));
     let conflicts = find_conflicts(&stats);
     assert_eq!(
         conflicts.len(),
@@ -804,7 +813,7 @@ fn syncthing_live_conflict_merge_drawings_and_notes() {
     assert!(merged_canvas, "JSON Canvas conflict was not merged");
 
     // Verify zero conflicts remain after resolution.
-    let after_stats = scan_stats(&work_vault);
+    let after_stats = without_encrypted_notes(scan_stats(&work_vault));
     let remaining = find_conflicts(&after_stats);
     assert!(
         remaining.is_empty(),

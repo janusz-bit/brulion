@@ -20,6 +20,15 @@
 # itself, merge the drawings, the canvas and the note keeping both devices' edits, and move the
 # copies to `.trash/`.
 #
+# It also syncs a note encrypted with a Polish password (`Sejf/Pamiętnik.mdenc`, Meld Encrypt's
+# format), edited on both devices while they are apart — each through the real app shell
+# (`brulion-app-shell`'s `encryption.unlockNote` + `page.write`, its device state in an app data
+# folder of its own) — and checks that both versions survive (the note and its
+# `*.sync-conflict-*.mdenc` copy, each decrypting to one device's text with the password), that the
+# app lists the copy as a conflict it never merges as text, and that no line of the note's text nor
+# its password is anywhere on either device's disk in the clear: the Syncthing folders, the apps'
+# device state and History, the Syncthing homes.
+#
 # Usage:
 #   scripts/syncthing-conflict-test.sh
 #   BRULION_CLI_BIN=/path/to/brulion-cli-rs scripts/syncthing-conflict-test.sh
@@ -144,6 +153,8 @@ cargo test --manifest-path "$repo_root/rust/Cargo.toml" --locked \
   -p brulion-sync --test syncthing_live --no-run
 cargo test --manifest-path "$repo_root/rust/Cargo.toml" --locked \
   -p brulion-app-io --test conflicts --no-run
+cargo test --manifest-path "$repo_root/rust/Cargo.toml" --locked \
+  -p brulion-app-shell --test syncthing_encrypted_live --no-run
 
 # run_live_test <crate> <test binary> <exact test name> [VAR=value…]: runs that one `#[ignore]`
 # test with the given environment. A name that matches no test would pass with "0 passed", so the
@@ -201,6 +212,8 @@ for d in a b; do
   # folder Syncthing shares.
   mkdir -p "$work/edits-$d/assets" "$work/edits-$d/Excalidraw" "$work/edits-$d/Notatki" \
     "$work/edits-$d/Tablice" "$work/state-$d"
+  # The app's data folder of the device (its device state: History, index, caches).
+  mkdir -p "$work/app-$d"
 done
 
 id_a="$(run_st_env a device-id --home="$work/a")"
@@ -353,12 +366,45 @@ cat > "$work/canvas-base.canvas" <<'JSON'
 JSON
 cp "$work/canvas-base.canvas" "$work/vault-a/$canvas_rel"
 
+# The encrypted note: its texts live only in this script's variables and the tests' environment,
+# never in a file.
+enc_rel="Sejf/Pamiętnik.mdenc"
+enc_password="Źdźbło trawy — ąćęłńóśźż"
+enc_base="# Zażółć gęślą jaźń — sejf
+
+- Kod do furtki: 4711-ąćęłńóśźż
+- Hasło do Wi-Fi: Gżegżółka-2026
+"
+enc_text_a="# Zażółć gęślą jaźń — sejf
+
+- Kod do furtki: 4711-ąćęłńóśźż (zmieniony na laptopie)
+- Hasło do Wi-Fi: Gżegżółka-2026
+- Notatka z laptopa: źrebię w zbożu 0815
+"
+enc_text_b="# Zażółć gęślą jaźń — sejf
+
+- Kod do furtki: 4711-ąćęłńóśźż
+- Hasło do Wi-Fi: Gżegżółka-2026, zmienić w środę
+- Dopisek z telefonu: ĄĆĘŁŃÓŚŹŻ 9090
+"
+edit_encrypted() { # edit_encrypted a|b <text>: as that device's app
+  run_live_test brulion-app-shell syncthing_encrypted_live encrypted_note_edit_on_device \
+    BRULION_SYNCTHING_VAULT_DIR="$work/vault-$1" \
+    BRULION_SYNCTHING_APP_DATA_DIR="$work/app-$1" \
+    BRULION_SYNCTHING_ENC_PAGE="$enc_rel" \
+    BRULION_SYNCTHING_ENC_PASSWORD="$enc_password" \
+    BRULION_SYNCTHING_ENC_TEXT="$2"
+}
+echo "==> Encrypting a Polish note on A with the app"
+edit_encrypted a "$enc_base"
+
 echo "==> Syncing baseline drawings, Polish note and canvas A -> B"
 scan a
 wait_for "SVG drawing to reach B" test -f "$work/vault-b/$svg_rel"
 wait_for "Excalidraw drawing to reach B" test -f "$work/vault-b/$excalidraw_rel"
 wait_for "Polish note to reach B" test -f "$work/vault-b/$note_rel"
 wait_for "canvas to reach B" test -f "$work/vault-b/$canvas_rel"
+wait_for "encrypted note to reach B" test -f "$work/vault-b/$enc_rel"
 wait_for "A and B in sync (baseline)" in_sync
 
 # Pause both devices so each edits all four files offline.
@@ -429,6 +475,7 @@ cat > "$work/edits-a/$canvas_rel" <<'JSON'
 }
 JSON
 apply_offline_edits a
+edit_encrypted a "$enc_text_a"
 
 # Ensure distinct mtimes so Syncthing deterministically produces conflict copies.
 sleep 1.2
@@ -464,6 +511,7 @@ cat > "$work/edits-b/$canvas_rel" <<'JSON'
 }
 JSON
 apply_offline_edits b
+edit_encrypted b "$enc_text_b"
 
 scan a
 scan b
@@ -475,9 +523,9 @@ api a POST "/rest/system/resume?device=$id_b" >/dev/null
 api b POST "/rest/system/resume?device=$id_a" >/dev/null
 wait_for "A and B to reconnect" connected a
 
-copies() { [[ "$(find "$work/vault-$1" -type f -name '*.sync-conflict-*' | wc -l)" -eq 4 ]]; }
-wait_for "4 conflict copies on A" copies a
-wait_for "4 conflict copies on B" copies b
+copies() { [[ "$(find "$work/vault-$1" -type f -name '*.sync-conflict-*' | wc -l)" -eq 5 ]]; }
+wait_for "5 conflict copies on A" copies a
+wait_for "5 conflict copies on B" copies b
 wait_for "A and B in sync (post-conflict)" in_sync
 
 echo "==> Verifying brulion-sync SyncthingClient against live Syncthing A REST API"
@@ -486,6 +534,18 @@ run_live_test brulion-sync syncthing_live syncthing_live_rest_api \
   BRULION_SYNCTHING_API_KEY="$key_a" \
   BRULION_SYNCTHING_FOLDER_ID="brulion" \
   BRULION_SYNCTHING_VAULT_DIR="$work/vault-a"
+
+for d in a b; do
+  label="$(tr 'a-b' 'A-B' <<< "$d")"
+  echo "==> Opening both versions of the encrypted note on device $label"
+  run_live_test brulion-app-shell syncthing_encrypted_live encrypted_conflict_keeps_both_versions \
+    BRULION_SYNCTHING_VAULT_DIR="$work/vault-$d" \
+    BRULION_SYNCTHING_APP_DATA_DIR="$work/app-$d" \
+    BRULION_SYNCTHING_ENC_PAGE="$enc_rel" \
+    BRULION_SYNCTHING_ENC_PASSWORD="$enc_password" \
+    BRULION_SYNCTHING_ENC_TEXT_A="$enc_text_a" \
+    BRULION_SYNCTHING_ENC_TEXT_B="$enc_text_b"
+done
 
 for d in a b; do
   label="$(tr 'a-b' 'A-B' <<< "$d")"
@@ -505,5 +565,28 @@ for d in a b; do
     BRULION_SYNCTHING_NOTE_BASE_FILE="$work/note-base.md" \
     BRULION_SYNCTHING_CANVAS_BASE_FILE="$work/canvas-base.canvas"
 done
+
+echo "==> Looking for the encrypted note's text in the clear on both devices"
+# Every line of every version of the note, and its password, in any file of either device: the
+# Syncthing folders (with .trash/ and .stversions), the apps' device state, the vault History of
+# the merges above, the Syncthing homes and their databases.
+leaks=0
+while IFS= read -r secret; do
+  [[ "${#secret}" -ge 8 ]] || continue
+  for dir in "$work"/vault-a "$work"/vault-b "$work"/app-a "$work"/app-b \
+    "$work"/state-a "$work"/state-b "$work"/a "$work"/b "$work"/home-a "$work"/home-b; do
+    while IFS= read -r file; do
+      echo "syncthing-conflict-test: plaintext of the encrypted note in ${file#"$work"/}" >&2
+      leaks=$((leaks + 1))
+    done < <(grep -rlaF -e "$secret" -- "$dir" || true)
+  done
+done < <(printf '%s\n%s\n%s\n%s\n' "$enc_base" "$enc_text_a" "$enc_text_b" "$enc_password" \
+  | sed 's/^[-#] //' | sort -u)
+if [[ "$leaks" -ne 0 ]]; then
+  echo "syncthing-conflict-test: $leaks file(s) hold the encrypted note's text in the clear" >&2
+  exit 1
+fi
+checked="$(find "$work"/vault-a "$work"/vault-b "$work"/app-a "$work"/app-b -type f | wc -l)"
+echo "    no plaintext in $checked files of the folders and the apps' state (and the Syncthing homes)"
 
 echo "==> syncthing-conflict-test: PASS"

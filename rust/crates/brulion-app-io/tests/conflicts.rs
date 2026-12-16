@@ -1323,9 +1323,10 @@ mod syncthing_live {
         // Nothing left to resolve; the four copies are in the trash and nowhere else.
         assert!(sync.conflicts().is_empty(), "{:?}", sync.conflicts());
         drop((ws, sync, vault));
+        // (An encrypted note's copy is brulion-app-shell's `syncthing_encrypted_live`'s.)
         let copies: Vec<String> = tree(&root)
             .into_keys()
-            .filter(|p| p.contains(".sync-conflict-"))
+            .filter(|p| p.contains(".sync-conflict-") && !p.ends_with(".mdenc"))
             .collect();
         assert_eq!(copies.len(), 4, "{copies:?}");
         assert!(
