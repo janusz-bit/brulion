@@ -2302,6 +2302,60 @@ fn resolve_ide_target_path(
     Ok(target_path)
 }
 
+/// The operating system whose "open with the system default" launcher is planned.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum HostOs {
+    Windows,
+    MacOs,
+    OtherUnix,
+}
+
+impl HostOs {
+    fn current() -> Self {
+        if cfg!(target_os = "windows") {
+            Self::Windows
+        } else if cfg!(target_os = "macos") {
+            Self::MacOs
+        } else {
+            Self::OtherUnix
+        }
+    }
+}
+
+/// How "System default" opens a project path.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum SystemOpenPlan {
+    /// Spawn `program` with `args` directly (no shell in between).
+    Spawn {
+        program: &'static str,
+        args: Vec<String>,
+    },
+    /// Hand the path to the OS shell API (`ShellExecuteExW` on Windows, through
+    /// `tauri_plugin_opener::open_path`), never through `cmd.exe`.
+    ShellExecute { path: String },
+}
+
+/// Plans the "System default" launcher for `target` on `os`.
+///
+/// Windows never goes through `cmd /C start "" <path>`: `cmd.exe` re-parses its command line,
+/// so a file named `x&calc` or `%PATH%` would run a command or expand a variable (Rust quotes
+/// only arguments holding spaces or tabs, and its batch-file escaping does not cover `cmd`).
+fn system_open_plan(os: HostOs, target: &str) -> SystemOpenPlan {
+    match os {
+        HostOs::Windows => SystemOpenPlan::ShellExecute {
+            path: target.to_owned(),
+        },
+        HostOs::MacOs => SystemOpenPlan::Spawn {
+            program: "open",
+            args: vec![target.to_owned()],
+        },
+        HostOs::OtherUnix => SystemOpenPlan::Spawn {
+            program: "xdg-open",
+            args: vec![target.to_owned()],
+        },
+    }
+}
+
 pub fn open_in_ide_blocking(
     canonical_root: &Path,
     ide: Option<&str>,
@@ -2382,20 +2436,23 @@ pub fn open_in_ide_blocking(
             }
             c
         }
-        _ => {
-            #[cfg(target_os = "macos")]
-            let mut c = Command::new("open");
-            #[cfg(target_os = "windows")]
-            let mut c = {
-                let mut x = Command::new("cmd");
-                x.args(["/C", "start", ""]);
-                x
-            };
-            #[cfg(all(unix, not(target_os = "macos")))]
-            let mut c = Command::new("xdg-open");
-            c.arg(&target_str);
-            c
-        }
+        _ => match system_open_plan(HostOs::current(), &target_str) {
+            SystemOpenPlan::Spawn { program, args } => {
+                let mut c = Command::new(program);
+                c.args(args);
+                c
+            }
+            SystemOpenPlan::ShellExecute { path } => {
+                tauri_plugin_opener::open_path(&path, None::<&str>)
+                    .map_err(|e| format!("Failed opening '{chosen}': {e}"))?;
+                return Ok(CodeOpenIdeResultDto {
+                    ok: true,
+                    ide: chosen.clone(),
+                    message: format!("Opened in {chosen}"),
+                    available_ides,
+                });
+            }
+        },
     };
 
     cmd.stdin(Stdio::null())
@@ -3667,5 +3724,73 @@ mod tests {
             assert_eq!(dto.name, "Cloned");
             assert!(state.projects_snapshot().is_empty());
         }
+    }
+
+    const HOSTILE_OPEN_TARGETS: &[&str] = &[
+        r"C:\proj\src\x&calc",
+        r"C:\proj\a|b",
+        r"C:\proj\%PATH%",
+        r"C:\proj\zażółć&echo",
+        r"C:\proj\dir^x",
+        r"C:\proj\Notatki\Zażółć gęślą jaźń.md",
+        "x&calc",
+        "a|b",
+        "%PATH%",
+        "zażółć&echo",
+        "dir^x",
+        "Notatki/Zażółć gęślą jaźń.md",
+    ];
+
+    #[test]
+    fn system_open_on_windows_never_goes_through_cmd() {
+        for target in HOSTILE_OPEN_TARGETS {
+            let plan = system_open_plan(HostOs::Windows, target);
+            if let SystemOpenPlan::Spawn { program, args } = &plan {
+                let lower = program.to_ascii_lowercase();
+                assert!(
+                    lower != "cmd" && lower != "cmd.exe",
+                    "Windows system-default open of {target:?} runs {program} {args:?}"
+                );
+            }
+            assert_eq!(
+                plan,
+                SystemOpenPlan::ShellExecute {
+                    path: (*target).to_owned()
+                },
+                "Windows must hand {target:?} unchanged to ShellExecute"
+            );
+        }
+    }
+
+    #[test]
+    fn system_open_on_unix_passes_hostile_names_as_one_argument() {
+        for target in HOSTILE_OPEN_TARGETS {
+            assert_eq!(
+                system_open_plan(HostOs::MacOs, target),
+                SystemOpenPlan::Spawn {
+                    program: "open",
+                    args: vec![(*target).to_owned()],
+                }
+            );
+            assert_eq!(
+                system_open_plan(HostOs::OtherUnix, target),
+                SystemOpenPlan::Spawn {
+                    program: "xdg-open",
+                    args: vec![(*target).to_owned()],
+                }
+            );
+        }
+    }
+
+    #[test]
+    fn host_os_current_matches_the_build_target() {
+        let expected = if cfg!(target_os = "windows") {
+            HostOs::Windows
+        } else if cfg!(target_os = "macos") {
+            HostOs::MacOs
+        } else {
+            HostOs::OtherUnix
+        };
+        assert_eq!(HostOs::current(), expected);
     }
 }
