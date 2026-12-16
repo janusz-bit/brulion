@@ -27,7 +27,7 @@ class AutomationReceiver : BroadcastReceiver() {
     }
     val action = Automation.actionOf(uri)
     val vaultId = WidgetStore.snapshot(app).vault?.id.orEmpty()
-    val verdict = Automation.verifyKey(app.filesDir, vaultId, uri)
+    val verdict = Automation.verifyKey(Automation.appConfigDir(app), vaultId, uri)
     val keyed = verdict == Automation.KeyVerdict.VALID
 
     // When the app is attached, always forward to the full automation handler so policy,

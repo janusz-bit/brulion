@@ -188,6 +188,21 @@ internal object Automation {
     }
   }
 
+  /**
+   * The folder holding `shell-state.json` and `secrets/automation-keys.json`, given the app's
+   * `filesDir`. The Rust shell keeps both in Tauri's `app_config_dir()` (`state_path` in
+   * `src-tauri/src/lib.rs`; the key store is `KeyStore::file_in(<state_path's folder>)` in
+   * `src-tauri/src/automation.rs`). On Android that is `Context.getDataDir()` — Tauri's
+   * `PathPlugin.getConfigDir` — which is the parent of `filesDir` (`<dataDir>/files`), never
+   * `filesDir` itself.
+   */
+  fun appConfigDirFromFilesDir(filesDir: File?): File? = filesDir?.absoluteFile?.parentFile
+
+  /** The same folder as Rust's `app_config_dir()` on Android: [Context.getDataDir]. */
+  fun appConfigDir(context: Context): File? =
+    safely { context.dataDir } ?: appConfigDirFromFilesDir(safely { context.filesDir })
+
+  /** Reads the `uriPolicy` from `shell-state.json` in [appDataDir] (see [appConfigDir]). */
   fun readUriPolicy(appDataDir: File?): String {
     if (appDataDir == null) return "ask"
     val obj = readJsonObject(File(appDataDir, SHELL_STATE_FILE)) ?: return "ask"

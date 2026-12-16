@@ -37,6 +37,58 @@ class ShareAndAutomationTest {
   }
 
   @Test
+  fun backgroundAutomationReadsKeyAndPolicyFromRustsConfigDirNotFilesDir() {
+    // The real Android layout: Rust writes into Tauri's app_config_dir() (= Context.getDataDir()),
+    // and filesDir is <dataDir>/files beside it.
+    val dataDir = Files.createTempDirectory("brulion-data-dir").toFile()
+    try {
+      val filesDir = File(dataDir, "files").apply { mkdirs() }
+      val root = "/storage/emulated/0/Brulion ąćęłńóśźż"
+      val validKey = "abcdefghijklmnopqrstuvwxyz234567"
+      File(dataDir, "shell-state.json").writeText("""{"uriPolicy":"key","schedules":[]}""", Charsets.UTF_8)
+      File(dataDir, "secrets").mkdirs()
+      File(dataDir, "secrets/automation-keys.json").writeText("""{"$root":"$validKey"}""", Charsets.UTF_8)
+
+      // The key store is keyed by the notebook's root path, which the widget snapshot carries as
+      // vault.id (brulion-app-shell widgets_bridge: vault_id = vault.root_path()).
+      val snapshot = WidgetSnapshot.parse(
+        """{"version":1,"vault":{"id":"$root","name":"Brulion ąćęłńóśźż","root":"$root"}}"""
+      )
+      val vaultId = snapshot.vault?.id.orEmpty()
+      assertEquals(root, vaultId)
+
+      val configDir = Automation.appConfigDirFromFilesDir(filesDir)
+      assertEquals(
+        Automation.KeyVerdict.VALID,
+        Automation.verifyKey(configDir, vaultId, "brulion://capture?text=Zażółć&key=$validKey")
+      )
+      assertEquals(
+        Automation.KeyVerdict.WRONG_KEY,
+        Automation.verifyKey(configDir, vaultId, "brulion://capture?text=Zażółć&key=zlyklucz-zlyklucz-zlyklucz-1234")
+      )
+      assertEquals(
+        Automation.KeyVerdict.KEY_REQUIRED,
+        Automation.verifyKey(configDir, vaultId, "brulion://capture?text=Zażółć")
+      )
+
+      File(dataDir, "shell-state.json").writeText("""{"uriPolicy":"off"}""", Charsets.UTF_8)
+      assertEquals("off", Automation.readUriPolicy(configDir))
+      assertEquals(
+        Automation.KeyVerdict.LINKS_OFF,
+        Automation.verifyKey(configDir, vaultId, "brulion://capture?text=Zażółć&key=$validKey")
+      )
+
+      assertEquals(dataDir.absoluteFile, configDir)
+      // filesDir itself holds neither file, so reading there would miss both.
+      assertEquals("ask", Automation.readUriPolicy(filesDir))
+      assertEquals("", Automation.readStoredKey(filesDir, vaultId))
+      assertNull(Automation.appConfigDirFromFilesDir(null))
+    } finally {
+      dataDir.deleteRecursively()
+    }
+  }
+
+  @Test
   fun automationVerifiesKeysAndPolicyBeforeBackgroundWrites() {
     val dir = Files.createTempDirectory("brulion-auto-key-test").toFile()
     try {
