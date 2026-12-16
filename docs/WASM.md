@@ -567,7 +567,10 @@ for features that otherwise use native Tauri commands:
   `[target.'cfg(target_arch = "wasm32")'.dependencies]` together with
   `rustflags = ['--cfg', 'getrandom_backend="wasm_js"']` in `src-wasm/.cargo/config.toml`.
 - **`jiff 1.1`**: Enabled with `features = ["std", "alloc", "js"]` on `wasm32` so browser clock
-  and timezone APIs never panic.
+  and timezone APIs never panic. The core crates' `tzdb-bundle-platform` feature bundles the
+  whole IANA database (`jiff-tzdb`) into `brulion_wasm.wasm`; the browser clock looks its zone up
+  there ("Local time zone" below). The native tests add `tzdb-bundle-always` as a dev-dependency
+  so `TimeZone::get("Europe/Warsaw")` works on a host without `/usr/share/zoneinfo`.
 - **`mlua-sys 0.14`**: Enabled with `features = ["external"]` on `wasm32` to skip the `luau0-src`
   C++ build script; `brulion-app-shell` never instantiates the Luau VM in the browser.
 - **`wasmi 2.0` (`brulion-wasm-plugins`)**: Compiled natively into `brulion_wasm.wasm` (100% pure
@@ -575,6 +578,51 @@ for features that otherwise use native Tauri commands:
   plugins stored as special-folder Markdown notes (`Plugins/`, `Wtyczki/`, `Erweiterungen/`) via
   `extensions.list` and `extensions.runCommand` directly inside the browser over `MemFs` (see
   [docs/WASM-PLUGINS.md](WASM-PLUGINS.md)).
+
+### Local time zone
+
+The shell reads reminders, journal days and `:LOGBOOK:` clocks in local wall-clock time, so it
+needs the browser's real time-zone *rules*, not one offset: a clock `2026-10-25 01:30–03:30` in
+`Europe/Warsaw` (the night the clocks go back) lasted 3 hours, and `2026-03-29 01:30–03:30` 1 hour;
+a fixed UTC+1 offset counts 2 hours for both, as the browser edition did before.
+
+`BrowserClock::time_zone()` (`src-wasm/src/clock.rs`) asks the browser on every call for
+`Intl.DateTimeFormat().resolvedOptions().timeZone` and `new Date().getTimezoneOffset()` (a
+`ZoneProbe`) and resolves them with `resolve_time_zone`:
+
+1. A name that is non-empty after trimming, ASCII, at most 64 bytes and known to the bundled
+   database (`jiff::tz::TimeZone::get`) gives that IANA zone with its daylight-saving rules.
+2. Anything else — no `Intl`, an empty or blank name, an unknown or malformed one
+   (`"Invalid/Zone"`, `"Europa/Żółw"`) — falls back to the fixed offset of `getTimezoneOffset()`,
+   and an offset that is not finite or not one jiff accepts to UTC. Nothing panics.
+
+The last probe and its zone are kept, so an unchanged answer is not looked up again.
+
+**Why the bundled database.** The alternatives were (a) the offset per instant from JavaScript
+(`new Date(ms).getTimezoneOffset()` for every conversion): exact, but the shell's index and
+`brulion-index`'s `tasktime` take a `jiff::tz::TimeZone`, which cannot call back into JavaScript,
+so it would need changes across `rust/crates/`; and (b) a POSIX `TZ` string, which the browser
+does not expose. The `jiff-tzdb` database is already in the binary — the core crates enable
+`tzdb-bundle-platform`, which bundles it on `wasm32` — so looking the name up costs no download.
+Measured on the release cdylib (`cargo build --release --target wasm32-unknown-unknown --lib`,
+`opt-level = "s"`, thin LTO) at 0.50.1 the module went from 22,958,322 to 22,957,657 bytes (−665 B): the database was already there, and the new code is smaller than the noise of a rebuild. A zone newer than the bundled database (or a browser
+that reports a non-IANA name) gets the offset fallback until the next release updates `jiff-tzdb`.
+
+**Following changes while the page is open.** `BrowserShell` asks the clock before every request
+(`rpc_json_structured`, `reload_active_vault`, `import_snapshot_json`) and hands a changed zone to
+`AppShell::set_time_zone` — the same path the desktop takes when the system zone changes: the
+shell, the open notebook's index and the vault's clock take the new zone, reminders and journal
+days follow at once, and a note's `:LOGBOOK:` totals are re-read in the new zone when the note is
+next indexed. A tab left open across an OS time-zone switch therefore takes the new zone with the
+next request; on the offset fallback, so does a daylight-saving change (the offset changed). With
+an IANA zone a daylight-saving change needs nothing: the rules already cover it.
+
+Tests: the `clock::tests` unit tests (valid names, blank / malformed / Polish unknown names,
+offsets jiff cannot hold, a probe that changes) and the `time_zone` module of
+`src-wasm/tests/browser_shell.rs` (both Warsaw nights counted 3 h / 1 h through
+`tasks.timeSummary`, the fallback, a running shell following its browser's changes). A
+`wasm32`-only test that the live clock is not a fixed offset when `Intl` names a zone is built by
+`cargo check --target wasm32-unknown-unknown --all-targets`; this workspace has no wasm test runner.
 
 ## Building & Verifying
 

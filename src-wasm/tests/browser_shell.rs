@@ -1468,3 +1468,161 @@ fn read_backup_bytes_returns_zip_archive_and_rejects_unsafe_names() {
         );
     }
 }
+
+// ---------------------------------------------------------------------------------------------
+// The browser's real time-zone rules (docs/WASM.md "Local time zone").
+// ---------------------------------------------------------------------------------------------
+
+mod time_zone {
+    use std::sync::{Arc, Mutex};
+
+    use brulion_app_shell::TasksTimeSummaryResult;
+    use brulion_wasm::BrowserShell;
+    use brulion_wasm::clock::{BrowserClock, ZoneProbe};
+    use jiff::tz::TimeZone;
+    use serde_json::json;
+
+    use super::rpc;
+
+    /// 2026-11-01 12:00 UTC: after both 2026 daylight-saving changes in Warsaw.
+    const NOW_MS: i64 = 1_793_534_400_000;
+
+    /// A Polish note whose task clocked 01:30–03:30 local time on `day`.
+    fn logbook_note(day: &str, weekday: &str) -> String {
+        format!(
+            "# Zażółć gęślą jaźń — ąćęłńóśźż\n\n\
+             - DONE Nocna zmiana: łódź, żółw i źrebię\n  \
+             :LOGBOOK:\n  \
+             CLOCK: [{day} {weekday} 01:30:00]--[{day} {weekday} 03:30:00] =>  02:00:00\n  \
+             :END:\n"
+        )
+    }
+
+    /// A browser whose `Intl` / `Date` answers come from `probe`.
+    fn browser_clock(probe: &Arc<Mutex<ZoneProbe>>) -> Arc<BrowserClock> {
+        let probe = Arc::clone(probe);
+        Arc::new(
+            BrowserClock::fixed_utc_ms(NOW_MS)
+                .with_zone_probe(move || probe.lock().unwrap().clone()),
+        )
+    }
+
+    fn warsaw_probe() -> Arc<Mutex<ZoneProbe>> {
+        // Intl names the zone; getTimezoneOffset() gives CET (UTC+1) on 2026-11-01.
+        Arc::new(Mutex::new(ZoneProbe {
+            iana_name: Some("Europe/Warsaw".into()),
+            offset_minutes: -60.0,
+        }))
+    }
+
+    /// Writes the two clock notes and returns each one's clocked seconds.
+    fn clocked_seconds(shell: &mut BrowserShell) -> (i64, i64) {
+        shell
+            .write_vault_file_bytes(
+                "Jesień — zmiana czasu.md",
+                logbook_note("2026-10-25", "Sun").as_bytes(),
+            )
+            .unwrap();
+        shell
+            .write_vault_file_bytes(
+                "Wiosna — zmiana czasu.md",
+                logbook_note("2026-03-29", "Sun").as_bytes(),
+            )
+            .unwrap();
+        shell.reload_active_vault().unwrap();
+        let summary: TasksTimeSummaryResult = rpc(
+            shell,
+            "tasks.timeSummary",
+            json!({ "range": "all", "group": "page", "filter": "done" }),
+        );
+        let seconds = |path: &str| {
+            summary
+                .rows
+                .iter()
+                .find(|row| row.path.as_deref() == Some(path))
+                .unwrap_or_else(|| panic!("no row for {path}: {:?}", summary.rows))
+                .seconds
+        };
+        (
+            seconds("Jesień — zmiana czasu.md"),
+            seconds("Wiosna — zmiana czasu.md"),
+        )
+    }
+
+    #[test]
+    fn logbook_clocks_across_warsaw_dst_changes_count_the_hours_that_really_passed() {
+        let mut shell = BrowserShell::new_empty("pl", browser_clock(&warsaw_probe()));
+        let (fall_back, spring_forward) = clocked_seconds(&mut shell);
+        // 01:30 CEST → 03:30 CET: three hours (a fixed UTC+1 offset counted two).
+        assert_eq!(fall_back, 3 * 3600, "2026-10-25 fall-back night");
+        // 01:30 CET → 03:30 CEST: one hour (a fixed UTC+1 offset counted two).
+        assert_eq!(spring_forward, 3600, "2026-03-29 spring-forward night");
+        assert_eq!(shell.time_zone().iana_name(), Some("Europe/Warsaw"));
+        assert!(
+            shell.time_zone().to_fixed_offset().is_err(),
+            "the shell must not run on a fixed offset when Intl names the zone"
+        );
+    }
+
+    #[test]
+    fn unknown_intl_names_fall_back_to_the_date_offset() {
+        for name in ["", "  ", "Europa/Żółw", "Invalid/Zone"] {
+            let probe = Arc::new(Mutex::new(ZoneProbe {
+                iana_name: Some(name.into()),
+                offset_minutes: -60.0,
+            }));
+            let mut shell = BrowserShell::new_empty("pl", browser_clock(&probe));
+            let offset = shell.time_zone().to_fixed_offset().unwrap();
+            assert_eq!(offset.seconds(), 3600, "{name:?}");
+            // The fallback has no rules: both nights count the two wall-clock hours.
+            assert_eq!(
+                clocked_seconds(&mut shell),
+                (2 * 3600, 2 * 3600),
+                "{name:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_running_shell_follows_the_browsers_zone_changes() {
+        // The page opens where Intl gives no name: the offset fallback, UTC+2.
+        let probe = Arc::new(Mutex::new(ZoneProbe {
+            iana_name: None,
+            offset_minutes: -120.0,
+        }));
+        let mut shell = BrowserShell::new_empty("pl", browser_clock(&probe));
+        assert_eq!(shell.time_zone().to_fixed_offset().unwrap().seconds(), 7200);
+        rpc::<serde_json::Value>(&mut shell, "vault.status", json!({}));
+        assert_eq!(shell.time_zone().to_fixed_offset().unwrap().seconds(), 7200);
+
+        // The tab stays open across the daylight-saving change: the next request takes UTC+1.
+        probe.lock().unwrap().offset_minutes = -60.0;
+        rpc::<serde_json::Value>(&mut shell, "vault.status", json!({}));
+        assert_eq!(shell.time_zone().to_fixed_offset().unwrap().seconds(), 3600);
+
+        // Intl starts naming the zone (or the OS switched to it): real rules from now on.
+        *probe.lock().unwrap() = warsaw_probe().lock().unwrap().clone();
+        rpc::<serde_json::Value>(&mut shell, "vault.status", json!({}));
+        assert_eq!(shell.time_zone(), &TimeZone::get("Europe/Warsaw").unwrap());
+        assert_eq!(clocked_seconds(&mut shell), (3 * 3600, 3600));
+
+        // The OS moves to New York while the tab is open.
+        *probe.lock().unwrap() = ZoneProbe {
+            iana_name: Some("America/New_York".into()),
+            offset_minutes: 300.0,
+        };
+        shell.reload_active_vault().unwrap();
+        assert_eq!(shell.time_zone().iana_name(), Some("America/New_York"));
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    #[test]
+    fn live_browser_clock_uses_intls_iana_zone_not_a_fixed_offset() {
+        // Only built (`cargo check --target wasm32-unknown-unknown --all-targets`) — there is no
+        // wasm test runner in this workspace; a browser with Intl names its zone.
+        let zone = BrowserClock::new().time_zone();
+        if zone.iana_name().is_some() {
+            assert!(zone.to_fixed_offset().is_err() || zone.iana_name() == Some("UTC"));
+        }
+    }
+}

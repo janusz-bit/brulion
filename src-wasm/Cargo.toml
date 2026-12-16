@@ -43,6 +43,9 @@ mlua-sys = { version = "0.14", features = ["external"] }
 # The native tests ask `tr!` which language the shell has set (`brulion-app-shell` sets the
 # process's translator; nothing here calls it outside the tests).
 brulion-tr = { path = "../rust/crates/brulion-tr" }
+# The bundled IANA time-zone database for the native tests (`TimeZone::get("Europe/Warsaw")` on
+# a host without /usr/share/zoneinfo); on wasm32 `tzdb-bundle-platform` bundles it already.
+jiff = { version = "1.1", default-features = false, features = ["std", "alloc", "tzdb-bundle-always"] }
 
 [lints.rust]
 unsafe_code = "forbid"

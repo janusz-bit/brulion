@@ -181,6 +181,21 @@ impl BrowserShell {
         &self.clock
     }
 
+    /// The local time zone the shell and its index read wall-clock times in.
+    pub fn time_zone(&self) -> &jiff::tz::TimeZone {
+        self.shell.time_zone()
+    }
+
+    /// Brings the host state the shell reads into step with the browser before a request: the
+    /// in-memory filesystem's clock, and the local time zone — a tab left open across an OS
+    /// time-zone switch (or, on the offset fallback, a daylight-saving change) takes the new zone
+    /// ([`AppShell::set_time_zone`]: reminders and journal days at once, `:LOGBOOK:` clocks of a
+    /// note when it is next indexed). Returns whether the zone changed.
+    fn sync_host(&mut self) -> bool {
+        self.fs.sync_clock_ns(clock_now_ns(&self.clock));
+        self.shell.set_time_zone(self.clock.time_zone())
+    }
+
     /// Dispatch a JSON-RPC request (`method`, raw JSON `params_json`) through [`AppShell`] and
     /// return the serialized JSON result, preserving structured [`RpcError`] (`code` + `message`).
     pub fn rpc_json_structured(
@@ -188,7 +203,7 @@ impl BrowserShell {
         method: &str,
         params_json: &str,
     ) -> Result<String, RpcError> {
-        self.fs.sync_clock_ns(clock_now_ns(&self.clock));
+        self.sync_host();
         let was_in_docs = self.shell.is_in_docs_vault();
         let response = self.shell.handle_rpc_json(method, params_json)?;
         match method {
@@ -374,7 +389,7 @@ impl BrowserShell {
     /// persistence all observe the updated files.
     pub fn reload_active_vault(&mut self) -> Result<(), String> {
         let root = self.active_user_vault_root()?;
-        self.fs.sync_clock_ns(clock_now_ns(&self.clock));
+        self.sync_host();
         self.shell
             .open_vault(&root)
             .map(|_| ())
@@ -513,7 +528,7 @@ impl BrowserShell {
             decoded_extra.push((extra_root, decode_snapshot_files(extra_entries)?));
         }
 
-        self.fs.sync_clock_ns(clock_now_ns(&self.clock));
+        self.sync_host();
         if !self.fs.remove_dir_all(&target_root) {
             return Err(format!(
                 "Failed to clear existing vault directory: {target_root}"
