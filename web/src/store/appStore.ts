@@ -284,6 +284,8 @@ export interface StackedSidebarPage {
   tags: string[];
   collapsed: boolean;
   loading?: boolean;
+  /** An encrypted note: its `content` is decrypted text, taken out when the note locks. */
+  encrypted?: boolean;
 }
 
 export type MaintenanceTab = 'backups' | 'trash' | 'cleanup' | 'stats';
@@ -1814,6 +1816,67 @@ function syncBorderlessSheetAttribute(enabled: boolean): void {
 
 const INITIAL_BORDERLESS_SHEET = readPersistedBorderlessSheet();
 syncBorderlessSheetAttribute(INITIAL_BORDERLESS_SHEET);
+
+/** An encrypted note's page with all of its decrypted text taken out. */
+function blankLockedPage(page: PageDetail): PageDetail {
+  return { ...page, unlocked: false, content: '', blocks: [], properties: [], tags: [] };
+}
+
+/**
+ * What locking encrypted notes takes out of the store, so no decrypted text stays on screen or in
+ * memory: for every page `locks` names, the active page and everything derived from it (outline,
+ * rich blocks, backlinks' snippets, stats, comments, history, QR), the split pane and the sidebar
+ * stack's card; and, when `spansLocked`, the active page's inline encrypted spans' text
+ * (`keyringCount`: how many keys stay unlocked).
+ */
+function scrubLockedNotes(
+  state: AppState,
+  locks: (pageId: string, encrypted: boolean) => boolean,
+  spansLocked: boolean,
+  keyringCount: number,
+): Partial<AppState> {
+  const active = state.activePage;
+  const activeLocked = !!active && locks(active.id, !!active.encrypted);
+  const split = state.splitPage;
+  const splitLocked = !!split && locks(split.id, !!split.encrypted);
+  const encryption = state.activePageEncryption;
+  return {
+    ...(activeLocked && active
+      ? {
+          activePage: blankLockedPage(active),
+          activePageOutline: [],
+          activePageRichBlocks: null,
+          activePageBacklinks: { linked: [], unlinked: [], outgoing: [], outgoingUnlinked: [] },
+          activePageStats: null,
+          activePageComments: null,
+          activeHistoryRead: null,
+          ...(state.pageQr?.pageId === active.id ? { pageQr: null } : {}),
+        }
+      : {}),
+    ...(splitLocked && split ? { splitPage: blankLockedPage(split) } : {}),
+    stackedPages: state.stackedPages.map((card) =>
+      locks(card.id, !!card.encrypted) ? { ...card, content: '', tags: [] } : card,
+    ),
+    ...(encryption && (spansLocked || activeLocked)
+      ? {
+          activePageEncryption: {
+            ...encryption,
+            isUnlocked: false,
+            keyringCount,
+            inlineSpans: encryption.inlineSpans.map((span) => ({
+              ...span,
+              decryptedText: undefined,
+            })),
+          },
+        }
+      : {}),
+  };
+}
+
+/** Locking the vault or the whole keyring locks every encrypted note. */
+function locksEveryEncryptedNote(_pageId: string, encrypted: boolean): boolean {
+  return encrypted;
+}
 
 function createVaultScopedResetState() {
   return {
@@ -4091,6 +4154,7 @@ export const useAppStore = create<AppState>((set, get) => ({
               title: updated.title,
               content: updated.content,
               tags: updated.tags ?? card.tags,
+              encrypted: updated.encrypted ?? card.encrypted,
             }
           : card,
       ),
@@ -4122,6 +4186,7 @@ export const useAppStore = create<AppState>((set, get) => ({
                 title: updated.title,
                 content: updated.content,
                 tags: updated.tags ?? card.tags,
+                encrypted: updated.encrypted ?? card.encrypted,
               }
             : card,
         ),
@@ -4248,6 +4313,7 @@ export const useAppStore = create<AppState>((set, get) => ({
                 title: updated.title,
                 content: updated.content,
                 tags: updated.tags ?? card.tags,
+                encrypted: updated.encrypted ?? card.encrypted,
               }
             : card,
         ),
@@ -4264,6 +4330,7 @@ export const useAppStore = create<AppState>((set, get) => ({
                 title: updated.title,
                 content: updated.content,
                 tags: updated.tags ?? card.tags,
+                encrypted: updated.encrypted ?? card.encrypted,
               }
             : card,
         ),
@@ -7386,30 +7453,8 @@ export const useAppStore = create<AppState>((set, get) => ({
     if (!client) return;
     const res = await client.call('lock.lock', {});
     set((state) => ({
+      ...scrubLockedNotes(state, locksEveryEncryptedNote, true, 0),
       lockStatus: { ...state.lockStatus, locked: res.locked, keyringCount: 0 },
-      activePage:
-        state.activePage?.encrypted
-          ? {
-              ...state.activePage,
-              unlocked: false,
-              content: '',
-              blocks: [],
-              properties: [],
-              tags: [],
-            }
-          : state.activePage,
-      activePageStats: state.activePage?.encrypted ? null : state.activePageStats,
-      activePageEncryption: state.activePageEncryption
-        ? {
-            ...state.activePageEncryption,
-            isUnlocked: false,
-            keyringCount: 0,
-            inlineSpans: state.activePageEncryption.inlineSpans.map((span) => ({
-              ...span,
-              decryptedText: undefined,
-            })),
-          }
-        : null,
       paletteOpen: false,
       switcherOpen: false,
       shortcutsOpen: false,
@@ -7464,27 +7509,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         lockStatus: status,
         ...(status.locked && !prevLocked
           ? {
-              activePage: state.activePage?.encrypted
-                ? {
-                    ...state.activePage,
-                    unlocked: false,
-                    content: '',
-                    blocks: [],
-                    properties: [],
-                    tags: [],
-                  }
-                : state.activePage,
-              activePageEncryption: state.activePageEncryption
-                ? {
-                    ...state.activePageEncryption,
-                    isUnlocked: false,
-                    keyringCount: 0,
-                    inlineSpans: state.activePageEncryption.inlineSpans.map((span) => ({
-                      ...span,
-                      decryptedText: undefined,
-                    })),
-                  }
-                : null,
+              ...scrubLockedNotes(state, locksEveryEncryptedNote, true, 0),
               appLockModalOpen: false,
             }
           : {}),
@@ -7544,26 +7569,39 @@ export const useAppStore = create<AppState>((set, get) => ({
     const { client } = get();
     if (!client) return;
     const res = await client.call('encryption.lockNote', pageId ? { pageId } : {});
-    const activeId = get().activePageId;
-    const affectsActive = !pageId || pageId === activeId;
-    if (affectsActive && activeId) {
-      const [page, encStatus] = await Promise.all([
-        client.call('page.read', { pageId: activeId }).catch(() => null),
-        client.call('encryption.status', { pageId: activeId }).catch(() => null),
-      ]);
-      set((state) => ({
-        activePage: page ?? state.activePage,
-        activePageOutline: page?.encrypted && !page.unlocked ? [] : state.activePageOutline,
-        activePageRichBlocks: page?.encrypted && !page.unlocked ? null : state.activePageRichBlocks,
-        activePageStats: page?.encrypted && !page.unlocked ? null : state.activePageStats,
-        activePageEncryption: encStatus,
-        lockStatus: { ...state.lockStatus, keyringCount: res.keyringCount },
-      }));
-    } else {
-      set((state) => ({
-        lockStatus: { ...state.lockStatus, keyringCount: res.keyringCount },
-      }));
-    }
+    const locks = pageId
+      ? (id: string, encrypted: boolean) => encrypted && id === pageId
+      : locksEveryEncryptedNote;
+    const before = get();
+    const activeId = before.activePageId;
+    const spansLocked = !pageId || pageId === activeId;
+    const lockedId = (page: PageDetail | null) =>
+      page && locks(page.id, !!page.encrypted) ? page.id : null;
+    const activeReadId = lockedId(before.activePage);
+    const splitReadId = lockedId(before.splitPage);
+    // Take the decrypted text out at once; the locked pages are read back afterwards, and a page
+    // that cannot be read stays blank rather than keeping what it showed while unlocked.
+    set((state) => ({
+      ...scrubLockedNotes(state, locks, spansLocked, res.keyringCount),
+      lockStatus: { ...state.lockStatus, keyringCount: res.keyringCount },
+    }));
+    if (!activeReadId && !splitReadId && !(spansLocked && activeId)) return;
+    const [page, encStatus, splitPage] = await Promise.all([
+      activeReadId
+        ? client.call('page.read', { pageId: activeReadId }).catch(() => null)
+        : Promise.resolve(null),
+      spansLocked && activeId
+        ? client.call('encryption.status', { pageId: activeId }).catch(() => null)
+        : Promise.resolve(null),
+      splitReadId
+        ? client.call('page.read', { pageId: splitReadId }).catch(() => null)
+        : Promise.resolve(null),
+    ]);
+    set((state) => ({
+      ...(page && state.activePage?.id === activeReadId ? { activePage: page } : {}),
+      ...(encStatus && state.activePageId === activeId ? { activePageEncryption: encStatus } : {}),
+      ...(splitPage && state.splitPage?.id === splitReadId ? { splitPage } : {}),
+    }));
   },
 
   encryptNote: async (pageId, password, hint) => {
@@ -8186,6 +8224,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         tags: page.tags ?? [],
         collapsed: false,
         loading: false,
+        ...(page.encrypted ? { encrypted: true } : {}),
       };
       set((state) => ({
         inspectorOpen: true,
