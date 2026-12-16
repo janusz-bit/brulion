@@ -31,25 +31,6 @@ additional deep-dive audit waves whenever the backlog drains while quota remains
 
 ## Backlog
 
-- **[P1-BUG] Remove exponential backtracking in Qt-format date parsing (`M`/`d` tokens)** *(proposed by audit-1-rust-core, 2026-12-16)*
-  - **Scope:** `rust/crates/brulion-dates/`
-  - **Problem:**
-    - **Backtracking.** At `src/qt_format.rs:359`, `Token::Month1 | Token::Day1 => [2, 1].into_iter().find_map(...)` tries 2 digits, then 1, and recurses. With variable-width tokens next to fixed-width digit tokens and no literal between them, the search branches twice per token.
-      - A format of `"Myyyy"` repeated 40 times reads a name where every month is one digit: the only correct path is tried last, after about 2^40 others.
-      - Formats come from the synced notebook config, and there is no length cap.
-    - **Inconsistent recurrence (high confidence on the mismatch).** `next_occurrence` (`src/recurrence.rs:968-973`, `safe_step(&r, base, context_of(base))`) takes the target day from the current date. `occurrences_between` (`:983-998`) keeps the anchor's day.
-      - Monthly from Jan 31: the calendar shows Feb 28 → Mar 31, but completing the task gives Feb 28 → Mar 28.
-      - Yearly from 2028-02-29: completion stays on Feb 28 for good, while the calendar shows 2032-02-29.
-  - **Done when:**
-    - Parsing is polynomial: memoise on (position, token index) or cap variable tokens.
-    - The adversarial formats return within 100 ms.
-    - Iterating `next_occurrence` matches `occurrences_between` for month-end and Feb 29 anchors, or the difference is fixed and pinned by a test.
-  - **Tests:**
-    - Timing tests: `"Myyyy"`×40, `"dMdM…"`, `"MMdyyyy"`×20 each under 100 ms.
-    - Proptest over rules × anchors on the 29th–31st and Feb 29 × intervals 1–13, comparing `next_occurrence` iteration with `occurrences_between`.
-    - Polish month names (`"31 stycznia"`, `"29 lutego 2028"`).
-    - `cargo test -p brulion-dates`
-
 - **[P1-BUG] Refuse or decrypt-aware-handle `page.merge` on `.mdenc` notes; clean up favourites and tabs of the merged-away source** *(proposed by audit-3-rust-app-shell, 2026-12-16)*
   - **Scope:** `rust/crates/brulion-app-shell/` — `obsidian_features.rs` `merge_pages_in_vault` and the `"page.merge"` arm of `shell.rs` (no wire change).
   - **Problem:** `merge_pages_in_vault` (`obsidian_features.rs:1147-1281`) has no `is_encrypted_note_path` guard, unlike `pages.bulkAction` (`shell.rs:3792`) and `page.saveAttachment` (`obsidian_features.rs:1928`). It `read_text`s raw ciphertext JSON, appends `"\n## <title>\n\n<body>"` and `write_text`s the target (`:1268`). `page.merge {sourcePageId:"Inbox.md", targetPageId:"Sekret.mdenc"}` therefore turns `Sekret.mdenc` into invalid meld JSON: the note can no longer be unlocked. A `.mdenc` source pastes its ciphertext into a plain note and is trashed. The shell arm (`shell.rs:3226-3250`) also only drops `sessions` when the source is deleted. It neither removes `open.favorites`/`save_favorite` nor removes or retargets tabs, unlike `page_delete` (`shell.rs:5298-5320`) and `cleanup_trash` (`shell.rs:8966-8985`). The trashed source stays a favourite and an open tab.
@@ -184,6 +165,12 @@ additional deep-dive audit waves whenever the backlog drains while quota remains
     - Within a running process, `LockState` tracks a monotonic timestamp for failures alongside the persisted wall-clock anchor, allowing an attempt only when both wall-clock and monotonic elapsed time since the last failure reach `retry_delay_ms(failures)` (while preserving wall-clock throttling across restarts).
     - `AppLockController::set_pin`, `use_device`, and `turn_off` respect `observe_wall_clock` + `attempt_allowed` and record wrong current-PIN attempts with `failed_attempt` + `store_attempts`.
   - **Tests:** Failing tests first: (1) proptest/unit test in `brulion-applock` with arbitrary forward wall-clock jumps while monotonic time does not advance — attempts stay blocked until real monotonic time reaches the delay; (2) caller tests in `brulion-app-shell` and `brulion-app-settings` with wall jumps and no monotonic advance; (3) tests in `brulion-app-settings` proving `set_pin`, `use_device`, and `turn_off` increment failure counts and reject when throttled. Commands: `(cd rust && CARGO_BUILD_JOBS=2 cargo test -p brulion-applock -p brulion-app-settings -p brulion-app-shell -- security applock)`.
+
+- **[P2-BUG] Completing a recurring task still drifts at month ends** *(harvested from merged PR #532, 2026-12-16)*
+  - **Scope:** `rust/crates/brulion-markdown/src/edit.rs` (`next_date`, lines `447-462`, plus task completion helpers if anchor preservation is needed)
+  - **Problem:** `next_date` (`rust/crates/brulion-markdown/src/edit.rs:447-462`) calls `next_occurrence(&repeat.rule, from, Some(today))` and loops `next_occurrence(&repeat.rule, &n, Some(today))` during `++` catch-up with no series anchor. A monthly task due `2027-01-31` catching up past `2027-03-05` (or completed across month ends) therefore drifts from Feb 28 → Mar 28 instead of Mar 31, disagreeing with `occurrences_between` in the calendar.
+  - **Done when:** `next_date`'s catch-up loop uses `next_occurrence_in_series(&repeat.rule, from, &n, Some(today))` so multi-step `++` catch-ups keep the original anchor day (e.g. Jan 31 → Mar 31, 2028-02-29 → 2032-02-29), and single-step completions preserve the anchor day whenever derivable from the rule's month day or stored series anchor without breaking existing Markdown syntax.
+  - **Tests:** Failing tests first in `brulion-markdown`: completing a `++1m` task due `2027-01-31` on `2027-03-05` yields `2027-03-31` (not `2027-03-28`), and `++1y` from `2028-02-29` catching up to `2032` lands on `2032-02-29`; include Polish task descriptions (`Zażółć gęślą jaźń`) and CRLF preservation. Command: `(cd rust && CARGO_BUILD_JOBS=2 cargo test -p brulion-markdown)`.
 
 - **[P2-BUG] Fix attachment `file.name` slicing after case-folding the extension, and month-name parse advance** *(proposed by audit-1-rust-core, 2026-12-16)*
   - **Scope:** `rust/crates/brulion-dataview/`
