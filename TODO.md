@@ -103,14 +103,6 @@ additional deep-dive audit waves whenever the backlog drains while quota remains
   - **Done when:** Each load catches its error and shows an inline error state. Saving is blocked, or clearly warns, while the config failed to load.
   - **Tests:** Write a failing Vitest first: mock `getSyncConfig` to reject, open the Sync section, and assert the error is shown, no unhandled rejection escapes, and save is disabled or warns. Do the same for GitHub and Syncthing. Run `npm --prefix web run check`.
 
-- **[P2-BUG] Widen clipper.yml and integration-sync.yml path filters to what their tests actually exercise** *(proposed by audit-8-e2e-clipper-scripts, 2026-12-16)*
-  - **Scope:** `.github/workflows/clipper.yml`, `.github/workflows/integration-sync.yml`
-  - **Problem:**
-    - The clipper E2E drives `brulion-cli` as the native host. The browser's launch is routed by `rust/crates/brulion-cli/src/run.rs:133-136` (`is_native_messaging_launch` → `serve_clip_host`), and `brulion-clipper` depends on `brulion-markdown`, `brulion-qtjson` (frame JSON parser), `brulion-webpicture`, `brulion-qurl`, `brulion-io` and `brulion-util` (`rust/crates/brulion-clipper/Cargo.toml` `[dependencies]`). `clipper.yml:26-27,40-41` filters only `brulion-clipper/**` and `commands/clip.rs`, so a change to `run.rs` or the JSON parser can break every clip without running the E2E.
-    - `syncthing-conflict-test.sh:8,18` exercises `brulion-drawing`, `brulion-canvas`, `brulion-cli-rs` and `brulion-vault`, but `integration-sync.yml:12-27` watches only `brulion-app-io`, `brulion-caldav` and `brulion-sync`.
-  - **Done when:** Both filters list the crates their scripts and tests build: for clipper, `brulion-cli/src/run.rs`, the `brulion-clipper` deps, `rust/Cargo.lock`; for sync, `brulion-cli/**`, `brulion-drawing/**`, `brulion-canvas/**`, `brulion-vault/**`. Alternatively, derive them from `cargo metadata`.
-  - **Tests:** The `tst_workflow_paths.py` check from the WASM entry, extended to `clipper.yml` (closure of `brulion-clipper` + `brulion-cli` native-messaging entry) and `integration-sync.yml`. It fails before the change.
-
 - **[P2-BUG] Clipper: "Open in Brulion" on a notification does nothing after the service worker restarts** *(proposed by audit-8-e2e-clipper-scripts, 2026-12-16)*
   - **Scope:** `clipper/background.js`
   - **Problem:**
