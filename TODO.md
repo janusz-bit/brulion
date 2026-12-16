@@ -57,18 +57,6 @@ additional deep-dive audit waves whenever the backlog drains while quota remains
   - **Done when:** a mismatched range returns `page_conflict`/`invalid_params` and writes nothing. A half-given range is `invalid_params`.
   - **Tests:** failing tests: content `"Łódź tajne hasło"`, range pointing at `"Łódź"` with text `"hasło"` → error, file unchanged; correct UTF-16 range over Polish text → only that span is replaced. `cargo test -p brulion-app-shell encrypt_inline`.
 
-- **[P2-BUG] An IME-confirming Enter triggers send, commit or execute** *(proposed by audit-6-web-core-editor, 2026-12-16)*
-  - **Scope:** `web/src/shell/ChatSidePane.tsx`, `web/src/shell/InteractiveTableBlock.tsx`, `web/src/shell/CommandPalette.tsx`, `web/src/shell/QuickSwitcher.tsx` (one-line guard each)
-  - **Problem:** Unlike `BlockItem.tsx:1475` and `BlockOutliner.tsx:2799`, these Enter handlers never check `event.nativeEvent.isComposing`:
-    - `ChatSidePane.tsx:484` sends the message;
-    - `InteractiveTableBlock.tsx:343` and `:617` commit the cell and move on;
-    - `CommandPalette.tsx:1176-1178` runs the selected option;
-    - `QuickSwitcher.tsx:200` opens or creates a page.
-
-    On Chromium (WebView2, Android WebView with Gboard, CJK IMEs), the Enter that confirms a composition sends a half-written chat message or commits a half-typed cell.
-  - **Done when:** All four handlers return early while `isComposing` is true (or `keyCode === 229` together with `isComposing`, matching BlockItem's rule). Enter outside a composition behaves as before.
-  - **Tests:** For each component, `fireEvent.keyDown(input, { key: 'Enter', isComposing: true })` sends, commits or executes nothing, and a plain Enter still does. Then `npm --prefix web run check`.
-
 - **[P2-BUG] Footnote extraction misreads nested fences and inline footnotes that contain wikilinks** *(proposed by audit-6-web-core-editor, 2026-12-16)*
   - **Scope:** `web/src/shell/OfmBlocks.tsx` (`extractNoteFootnotes`, `extractReferenceLinks`)
   - **Problem:**
@@ -234,6 +222,12 @@ additional deep-dive audit waves whenever the backlog drains while quota remains
   - **Problem:** `VaultIndex::set_time_zone` (`rust/crates/brulion-index/src/vaultindex.rs:940-942`) only updates `self.time_zone` without re-parsing already indexed entries. Because `:LOGBOOK:` clock durations are computed during `parse_indexed` (`:1282`) using `self.time_zone`, a live system time-zone change (now applied via `AppShell::set_time_zone`) leaves already-indexed notes with stale DST durations until each note is edited.
   - **Done when:** When `set_time_zone` receives a different zone, it re-parses existing indexed entries (preserving each entry's `seq`, like `set_config`), so `:LOGBOOK:` durations reflect the new time zone immediately; a no-op call with the same zone avoids redundant re-parsing.
   - **Tests:** Failing regression test first: index a Polish note (`Zażółć.md`) with a `:LOGBOOK:` clock spanning the DST fall-back `2026-10-25 01:30–03:30` under a fixed `+01:00` zone (2 h), then call `set_time_zone(TimeZone::get("Europe/Warsaw"))` and assert the indexed duration updates to 3 h while preserving entry `seq`. Command: `(cd rust && CARGO_BUILD_JOBS=2 cargo test -p brulion-index)`.
+
+- **[P2-BUG] Guard FindBar and TypedPropertyRow Enter handlers against IME composition** *(harvested from merged PR #616, 2026-12-16)*
+  - **Scope:** `web/src/shell/FindBar.tsx` (`:170-175`, `:234-243`), `web/src/shell/TypedPropertyRow.tsx` (`:265-329`, `:371-378`), plus Vitest tests (e.g. extending `web/src/shell/imeComposingEnter.test.tsx` or a dedicated test file).
+  - **Problem:** `FindBar.tsx` steps to the next match (`:171`) or triggers replace (`:235`) on an IME-confirming Enter, and `TypedPropertyRow.tsx` adds a chip (`:277`, `:290`) or commits a property-key rename (`:372`) on an IME-confirming Enter because none of these handlers check `e.nativeEvent.isComposing || e.keyCode === 229`.
+  - **Done when:** All four Enter handlers return early when `e.nativeEvent.isComposing || e.keyCode === 229` (matching PR #616's rule), while plain Enter outside composition behaves as before.
+  - **Tests:** Failing Vitest tests FIRST for both `FindBar` (find + replace inputs) and `TypedPropertyRow` (chip input with/without suggestions + key rename input) asserting `isComposing: true` and `keyCode: 229` do nothing while plain Enter with Polish text (`Zażółć gęślą jaźń ąćęłńóśźż`) still acts. Then `npm --prefix web run check`.
 
 - **[TEST] Luau lexer: span invariants, multi-line state, CRLF/CR, long-bracket and escape edges** *(proposed by audit-1-rust-core, 2026-12-16)*
   - **Scope:** `rust/crates/brulion-syntax/`
