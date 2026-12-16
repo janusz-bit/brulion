@@ -31,11 +31,11 @@ additional deep-dive audit waves whenever the backlog drains while quota remains
 
 ## Backlog
 
-- **[P2-BUG] Guard the CodeView project-scripts load against project switches** *(proposed by audit-7-web-views, 2026-12-16)*
-  - **Scope:** `web/src/views/CodeView.tsx`, new `web/src/views/CodeView.scripts.test.tsx`
-  - **Problem:** Git status and file loads in this file use sequence checks (`gitStatusSeqRef` at `:508/526`, `fileSearchSeqRef` at `:580-598`). `loadProjectScripts` (`:607-618`) has none: `setProjectScripts(res.scripts)` lands for whichever project answered last. Scenario: switch from project A to B; if A's `codeScriptsLoad` resolves after B's, B's Scripts and preview lists show A's scripts. Picking one sets `pendingScript`, and `CodeTerminalPanel.tsx:292-296` spawns A's `command` in B's terminal.
-  - **Done when:** Scripts are only applied when `projectId === activeProjectIdRef.current` (or the latest sequence number). The test proves A's scripts never show under B.
-  - **Tests:** Write a failing Vitest first: deferred `codeScriptsLoad` for A, switch to B, resolve B then A; assert the list. Run `npm --prefix web run check`.
+- **[P1-BUG] Keep `set_block_property` from inserting new properties inside a multiline `%%` Obsidian comment** *(verified from CI `proptests_tokens` failure, 2026-12-16)*
+  - **Scope:** `rust/crates/brulion-markdown/src/blockprops.rs`, `rust/crates/brulion-markdown/tests/`
+  - **Problem:** In `set_block_property` (`blockprops.rs:209-262`), `last_property` tracks the last scanned `key:: value` line in the block, and new properties are inserted unconditionally at `lines.insert(after + 1, added)` (`:253-261`). If the anchor line (`last_property` or `line`) opens a multiline Obsidian `%%` comment (e.g. `"- zadanie żółw\nk:: %%🔐γ \n%%"`), inserting at `after + 1` places the new `key:: value` line *inside* the multiline `%% ... %%` comment. `block_property_text` then ignores it and a second `set_block_property` call inserts a duplicate line (breaking idempotency in `proptests_tokens.rs:337-338`, seed `cc 14cd2e4c9ec971434cfc27715067d9d4e3fcc9a6837d8cabe39dff8e65f2ad26`). Also check whether a multiline `%%` comment opened on `line` itself or an unclosed `%%` comment triggers the same mis-insertion.
+  - **Done when:** `set_block_property` never inserts a new property line inside a multiline `%%` comment (or fenced code / `:LOGBOOK:` drawer): it advances past the comment's closing line (or chooses a safe non-commented insertion position within the block) so `block_property_text` reads back the inserted value and repeating `set_block_property` is strictly idempotent.
+  - **Tests:** Start with a failing unit regression test reproducing `"- zadanie żółw\nk:: %%🔐γ \n%%"` (and multiline `%%` comments on the heading/block line and Polish keys/values `ąćęłńóśźż`) before fixing; verify with `CARGO_BUILD_JOBS=2 cargo test -p brulion-markdown` (including `proptests_tokens`), `cargo clippy -p brulion-markdown --all-targets -- -D warnings`, and `cargo fmt --all --check`.
 
 - **[P2-BUG] Clipper: "Clip selection" inside an iframe clips the top page instead** *(proposed by audit-8-e2e-clipper-scripts, 2026-12-16)*
   - **Scope:** `clipper/background.js`, `clipper/lib/clip.js`
@@ -63,12 +63,6 @@ additional deep-dive audit waves whenever the backlog drains while quota remains
     - `tests/scripts/tst_fdroid_repo.sh`: `-o "$tmp/notes"` with an unrelated file must exit non-zero and keep the file.
     - `tests/scripts/tst_clipper_pack.sh`: touch `clipper/extra.js`, pack, delete it, pack again → `dist/chrome/extra.js` must not exist.
     - `tests/desktop/app-control.test.mjs` with a stub `--cli` that prints 200 KiB of JSON containing `"window"` first → `up` succeeds.
-
-- **[P2-BUG] Preserve original extension case and trailing dot in Bases `file.name`** *(harvested from merged PR #585, 2026-12-16)*
-  - **Scope:** `rust/crates/brulion-dataview/src/bases.rs` (and `rust/crates/brulion-dataview/tests/unicode_regressions.rs`)
-  - **Problem:** `bases.rs:1307-1315` reconstructs Bases `file.name` as `name + "." + ext` using `f("ext", ctx)`, which is lower-cased (and empty for a trailing dot), so `zdjęcie.JPG` becomes `zdjęcie.jpg` and `kropka.` loses its trailing dot, whereas Obsidian Bases defines `file.name` as the verbatim basename with extension.
-  - **Done when:** Bases `file.name` returns `paths::basename(path)` verbatim for attachments (and pages), preserving extension case and trailing dots, while remaining compatible with the Qt oracle tests.
-  - **Tests:** Failing regression tests in `rust/crates/brulion-dataview/tests/unicode_regressions.rs` asserting Bases `file.name` returns `zdjęcie.JPG` for `zdjęcie.JPG`, `kropka.` for `kropka.`, `a.\u{212A}` for `a.\u{212A}`, and Polish filenames `zażółć.MD` verbatim. Command: `(cd rust && CARGO_BUILD_JOBS=2 cargo test -p brulion-dataview)`.
 
 - **[P2-BUG] Re-parse indexed notes when `VaultIndex::set_time_zone` changes the zone** *(harvested from merged PR #587, 2026-12-16)*
   - **Scope:** `rust/crates/brulion-index/src/vaultindex.rs` (and tests in `rust/crates/brulion-index/`)
