@@ -709,7 +709,14 @@ first, and nothing needs a phone to accept a connection.
    group: a row per device, its kind and connection, "Sees threads",
    "Steers them", "Starts threads" as check boxes, Unpair asked first; a phone's allow kept in the
    notebook's device state, each host given its own). `brulion-cli acp clients` / `acp grant <device> see,steer` /
-   `acp revoke <device> --scope steer` do the same on a host.
+   `acp revoke <device> --scope steer` do the same on a host. On a host every endpoint of a paired
+   device is checked (403 `scope` naming the one it needs, docs/CLI.md "Scopes" has the table):
+   **see** reads — `GET streams/<s>/receive`, `GET sessions/<s>/turn`, `GET projects` and a
+   project's `changes`, `diff`, `branches`, a terminal's `output`, the chats; **steer** acts on what
+   runs — `POST streams/<s>/send`, `POST`/`DELETE sessions/<s>/turn`, a project's `commit`, `push`,
+   `pr`, `revert`, a terminal's `input`/`resize`; **start** makes something new — `POST streams`,
+   a project's `worktrees` and `terminals`, `chats/start`. Stopping its own stream or terminal needs
+   none.
 6. **Notifications on the device in use.** A question, a failure or an answer of another device's
    thread is notified by the device the user used last (`lastActive`, published by each device and
    given by its host; the app in front counts as in use), not by all of them; a device in the
