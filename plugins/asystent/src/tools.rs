@@ -736,6 +736,16 @@ pub fn is_extension_page(page: &str) -> bool {
 
 // ---- Tool dispatch ----------------------------------------------------------------------------
 
+/// `search_notes`' `limit`: a number (or numeric string) clamped to 1..=50, 15 when absent or not
+/// a finite number. `f64 as isize` saturates, so huge values clamp to 50 and tiny ones to 1.
+fn search_limit(input: &Value) -> usize {
+    input
+        .get("limit")
+        .and_then(parse_number)
+        .map(|n| (n as isize).clamp(1, 50) as usize)
+        .unwrap_or(15)
+}
+
 pub fn run_tool(
     session: &mut Session,
     reference_cache: &mut Option<String>,
@@ -753,11 +763,7 @@ pub fn run_tool(
             if query.is_empty() {
                 return Ok(("No query given.".into(), true));
             }
-            let limit = input
-                .get("limit")
-                .and_then(parse_number)
-                .map(|n| (n as isize).clamp(1, 50) as usize)
-                .unwrap_or(15);
+            let limit = search_limit(input);
             let _ = brulion::status(&loc.t.format_searching(query));
             let words = stems(query);
             let raw_hits = brulion::search(query, Some(limit + 2)).unwrap_or_default();
@@ -1446,5 +1452,460 @@ mod tests {
             append_text_preserving_eol("a\r\n", "ą\n\nę"),
             "a\r\ną\r\n\r\nę\r\n"
         );
+    }
+}
+
+#[cfg(test)]
+mod dispatch_tests {
+    use super::*;
+    use std::collections::HashSet;
+
+    use crate::chat::tests::session;
+    use crate::i18n::current_locale;
+
+    fn run(name: &str, input: Value) -> Result<(String, bool), String> {
+        run_with(&mut session(), name, input)
+    }
+
+    fn run_with(s: &mut Session, name: &str, input: Value) -> Result<(String, bool), String> {
+        run_tool(s, &mut None, &current_locale(), name, &input)
+    }
+
+    fn failed(text: &str) -> Result<(String, bool), String> {
+        Ok((text.to_string(), true))
+    }
+
+    // ---- search_notes' limit --------------------------------------------------------------
+
+    #[test]
+    fn search_limit_defaults_to_15() {
+        for input in [
+            json!({}),
+            json!({ "limit": null }),
+            json!({ "limit": "" }),
+            json!({ "limit": "piętnaście" }),
+            json!({ "limit": "NaN" }),
+            json!({ "limit": "inf" }),
+            json!({ "limit": "-inf" }),
+            json!({ "limit": true }),
+            json!({ "limit": [5] }),
+            json!({ "limit": { "n": 5 } }),
+            json!("limit"),
+            json!(null),
+        ] {
+            assert_eq!(search_limit(&input), 15, "{input}");
+        }
+    }
+
+    #[test]
+    fn search_limit_clamps_to_1_through_50() {
+        let cases = [
+            (json!(0), 1),
+            (json!(-0.0), 1),
+            (json!(0.99), 1),
+            (json!(-1), 1),
+            (json!(i64::MIN), 1),
+            (json!(-1e300), 1),
+            (json!("-7"), 1),
+            (json!(1), 1),
+            (json!(7), 7),
+            (json!(7.9), 7),
+            (json!(" 20 "), 20),
+            (json!("3e1"), 30),
+            (json!(49.999), 49),
+            (json!(50), 50),
+            (json!(51), 50),
+            (json!(i64::MAX), 50),
+            // A huge positive limit must not wrap to a negative one (and so to 1).
+            (json!(u64::MAX), 50),
+            (json!(1e19), 50),
+            (json!(1e300), 50),
+            (json!(f64::MAX), 50),
+            (json!("18446744073709551615"), 50),
+        ];
+        for (limit, want) in cases {
+            assert_eq!(search_limit(&json!({ "limit": limit })), want, "{limit}");
+        }
+    }
+
+    // ---- malformed and missing arguments --------------------------------------------------
+
+    #[test]
+    fn unknown_tools_are_refused_by_name() {
+        assert_eq!(run("", json!({})), failed("No tool named \"\"."));
+        assert_eq!(
+            run("usuń_wszystko", json!({ "a": 1 })),
+            failed("No tool named \"usuń_wszystko\".")
+        );
+        assert_eq!(
+            run("Search_Notes", json!({ "query": "x" })),
+            failed("No tool named \"Search_Notes\".")
+        );
+        assert_eq!(
+            run("read_page ", json!({})),
+            failed("No tool named \"read_page \".")
+        );
+    }
+
+    #[test]
+    fn app_tools_need_the_app_tools_switch() {
+        for name in [
+            "app_settings",
+            "change_setting",
+            "set_theme",
+            "add_button",
+            "notify_user",
+        ] {
+            assert_eq!(
+                run(name, json!({})),
+                failed(&format!("No tool named \"{name}\"."))
+            );
+            let mut s = session();
+            s.app_tools = true;
+            let got = run_with(&mut s, name, json!({}));
+            assert!(
+                !matches!(&got, Ok((text, _)) if text.starts_with("No tool named")),
+                "{name}: {got:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn missing_arguments_are_reported_for_every_input_shape() {
+        let shapes = [
+            json!({}),
+            json!(null),
+            json!("query"),
+            json!(42),
+            json!([{ "query": "ąę" }]),
+            json!({ "query": null, "name": null, "ref": null, "markdown": null }),
+            json!({ "query": "  \t\n ", "name": "   ", "ref": " ", "markdown": "  " }),
+        ];
+        let expected = [
+            ("search_notes", "No query given."),
+            (
+                "append_to_page",
+                "A page's name and what to add are needed.",
+            ),
+            ("write_page", "A page's name is needed."),
+            ("update_block", "A block's ref is needed."),
+            ("look_at_picture", "A picture's name is needed."),
+            ("check_extension", "A page's name is needed."),
+            (
+                "write_extension",
+                "A page's name and its whole text are needed.",
+            ),
+        ];
+        for input in &shapes {
+            for (name, why) in expected {
+                assert_eq!(run(name, input.clone()), failed(why), "{name} with {input}");
+            }
+        }
+    }
+
+    #[test]
+    fn half_given_arguments_are_still_missing() {
+        assert_eq!(
+            run("append_to_page", json!({ "name": "Zakupy" })),
+            failed("A page's name and what to add are needed.")
+        );
+        assert_eq!(
+            run(
+                "append_to_page",
+                json!({ "name": "[[ ]]", "markdown": "- śledzie" })
+            ),
+            failed("A page's name and what to add are needed.")
+        );
+        assert_eq!(
+            run(
+                "write_extension",
+                json!({ "name": "Rozszerzenie", "content": " \n " })
+            ),
+            failed("A page's name and its whole text are needed.")
+        );
+        assert_eq!(
+            run("write_extension", json!({ "content": "print('ż')" })),
+            failed("A page's name and its whole text are needed.")
+        );
+        assert_eq!(
+            run("look_at_picture", json!({ "name": "![[ | podpis]]" })),
+            failed("A picture's name is needed.")
+        );
+        assert_eq!(
+            run(
+                "append_to_journal",
+                json!({ "date": "2026-12-16", "markdown": "  " })
+            ),
+            failed("Nothing to add.")
+        );
+    }
+
+    #[test]
+    fn update_block_refuses_an_unknown_status() {
+        for status in ["zrobione", "DONE", "", "x", "🦀"] {
+            assert_eq!(
+                run(
+                    "update_block",
+                    json!({ "ref": "Zakupy.md#L3", "status": status })
+                ),
+                failed(&format!("Unknown status \"{status}\".")),
+            );
+        }
+        assert_eq!(
+            run(
+                "update_block",
+                json!({ "ref": "Zakupy.md#L3", "status": 1 })
+            ),
+            failed("Unknown status \"1\".")
+        );
+    }
+
+    #[test]
+    fn read_page_refuses_this_conversation() {
+        let mut s = session();
+        s.conversation = "Rozmowa o żółwiach".into();
+        let got = run_with(
+            &mut s,
+            "read_page",
+            json!({ "name": "  Rozmowa o żółwiach " }),
+        );
+        assert!(
+            matches!(got, Ok((ref text, true)) if text.starts_with("That page is this conversation itself")),
+            "{got:?}"
+        );
+    }
+
+    #[test]
+    fn searches_without_the_host_find_nothing() {
+        // Natively every host call fails: the tools must say so, not panic on any limit.
+        for limit in [
+            json!(0),
+            json!(-3),
+            json!(u64::MAX),
+            json!("NaN"),
+            json!(1e300),
+        ] {
+            assert_eq!(
+                run(
+                    "search_notes",
+                    json!({ "query": " zażółć 🦀 ", "limit": limit })
+                ),
+                Ok(("Nothing found for \"zażółć 🦀\".".into(), false))
+            );
+        }
+        assert_eq!(
+            run("list_pages", json!({ "tag": 5 })),
+            Ok(("No pages.".into(), false))
+        );
+        assert_eq!(
+            run("read_page", json!({ "name": "Gęślą", "from": "1e300" })),
+            failed("No page named \"Gęślą\".")
+        );
+        assert_eq!(
+            run("extension_reference", json!({ "section": ["x"] })),
+            failed("The reference is not available.")
+        );
+    }
+
+    #[test]
+    fn changes_ask_first_and_count_nothing_that_failed() {
+        let mut s = session();
+        let asked = run_with(
+            &mut s,
+            "write_page",
+            json!({ "name": "Żółw", "content": "ą" }),
+        );
+        assert!(
+            asked.is_err(),
+            "the confirmation goes to the host: {asked:?}"
+        );
+        assert_eq!(s.writes, 0);
+
+        let mut s = session();
+        s.all = true;
+        let got = run_with(
+            &mut s,
+            "write_page",
+            json!({ "name": "Żółw", "content": "ą" }),
+        );
+        assert!(matches!(got, Ok((_, true))), "{got:?}");
+        assert_eq!(s.writes, 0);
+        assert!(s.changed.is_empty());
+    }
+
+    // ---- tool definitions -----------------------------------------------------------------
+
+    fn names(tools: &[Value]) -> Vec<String> {
+        tools.iter().map(|t| field_str(t, "name")).collect()
+    }
+
+    #[test]
+    fn every_defined_tool_is_dispatched_and_classified() {
+        let mut s = session();
+        s.app_tools = true;
+        let mut all = base_tools();
+        all.extend(app_tool_defs());
+        all.extend(compact_tools());
+        for tool in &all {
+            let name = field_str(tool, "name");
+            assert!(!name.is_empty(), "{tool}");
+            assert!(
+                tool.get("description")
+                    .and_then(Value::as_str)
+                    .is_some_and(|d| !d.is_empty()),
+                "{name}"
+            );
+            let schema = tool.get("input").expect("an input schema");
+            assert_eq!(
+                schema.get("type").and_then(Value::as_str),
+                Some("object"),
+                "{name}"
+            );
+            let props = schema.get("properties").and_then(Value::as_object);
+            for req in schema
+                .get("required")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+            {
+                let req = req.as_str().expect("a required name");
+                assert!(
+                    props.is_some_and(|p| p.contains_key(req)),
+                    "{name} requires {req}"
+                );
+            }
+            assert!(
+                !(is_reading_tool(&name) && is_changing_tool(&name)),
+                "{name} both reads and changes"
+            );
+            let got = run_with(&mut s, &name, json!({}));
+            assert!(
+                !matches!(&got, Ok((text, _)) if text.starts_with("No tool named")),
+                "{name} is not dispatched"
+            );
+        }
+        for name in names(&app_tool_defs()) {
+            assert!(is_app_tool(&name), "{name}");
+        }
+        for name in names(&base_tools()) {
+            assert!(!is_app_tool(&name), "{name}");
+        }
+    }
+
+    #[test]
+    fn tool_names_are_unique_per_set() {
+        for set in [base_tools(), app_tool_defs(), compact_tools()] {
+            let n = names(&set);
+            let unique: HashSet<&String> = n.iter().collect();
+            assert_eq!(unique.len(), n.len(), "{n:?}");
+        }
+    }
+
+    #[test]
+    fn paging_adds_from_to_read_page_only() {
+        let paged = with_paging(base_tools());
+        assert_eq!(names(&paged), names(&base_tools()));
+        for tool in &paged {
+            let props = &tool["input"]["properties"];
+            let has_from = props.get("from").is_some();
+            assert_eq!(has_from, field_str(tool, "name") == "read_page", "{tool}");
+        }
+        assert_eq!(
+            paged.iter().find(|t| t["name"] == "read_page").unwrap()["input"]["properties"]["from"],
+            read_from_prop()
+        );
+    }
+
+    // ---- extension helpers ----------------------------------------------------------------
+
+    #[test]
+    fn fence_runs_need_three_of_a_kind() {
+        assert_eq!(parse_fence_run("```luau"), Some(("```", "luau")));
+        assert_eq!(parse_fence_run("~~~~ ż"), Some(("~~~~", " ż")));
+        assert_eq!(parse_fence_run("``"), None);
+        assert_eq!(parse_fence_run("~~`"), None);
+        assert_eq!(parse_fence_run(" ```"), None);
+        assert_eq!(parse_fence_run(""), None);
+        assert_eq!(parse_fence_run("ż```"), None);
+    }
+
+    #[test]
+    fn check_report_explains_a_load_failure() {
+        assert_eq!(
+            check_report(&json!({ "ok": false, "line": 3, "error": "brak „end”" })),
+            (
+                "It does not load (line 3 of the page): brak „end”".into(),
+                true
+            )
+        );
+        for line in [json!(null), json!(false)] {
+            assert_eq!(
+                check_report(&json!({ "ok": false, "line": line, "error": "x" })),
+                ("It does not load: x".into(), true)
+            );
+        }
+        for bad in [json!({}), json!(null), json!("ok"), json!({ "ok": "true" })] {
+            assert_eq!(
+                check_report(&bad),
+                ("It does not load: ".into(), true),
+                "{bad}"
+            );
+        }
+    }
+
+    #[test]
+    fn check_report_lists_what_loads() {
+        assert_eq!(
+            check_report(&json!({ "ok": true })),
+            ("It loads and registers nothing.".into(), false)
+        );
+        let (text, failed) = check_report(&json!({
+            "ok": true,
+            "commands": [{ "name": "dodaj", "label": "Dodaj żółwia" }, { "name": "x", "label": "x" }],
+            "views": [{ "name": "widok", "label": "Widok 🦀" }, { "name": "ukryty" }],
+            "hooks": ["save"],
+            "permissions": ["write", "ai"],
+            "problems": ["zła ścieżka", "brak"],
+            "writes": ["Zakupy"],
+            "printed": ["ą", "ę"],
+            "types": [
+                { "line": 1, "message": "a" }, { "line": 2, "message": "b" },
+                { "line": 3, "message": "c" }, { "line": 4, "message": "d" },
+                { "line": 5, "message": "e" }, { "line": 6, "message": "f" }
+            ]
+        }));
+        assert!(!failed);
+        assert_eq!(
+            text,
+            "It loads and registers command dodaj \"Dodaj żółwia\", command x, view widok \"Widok 🦀\", view ukryty (not in the palette), hook save. \
+             Permissions: write, ai. Problems: zła ścieżka; brak. \
+             Its top-level code writes to notes each time it loads (every save): do that in a command or a hook instead. \
+             It printed: ą | ę Type check: line 1: a; line 2: b; line 3: c; line 4: d; line 5: e …. Fix them."
+        );
+    }
+
+    #[test]
+    fn check_report_reads_writes_of_any_shape() {
+        let writes = |w: Value| {
+            check_report(&json!({ "ok": true, "writes": w }))
+                .0
+                .contains("writes to notes")
+        };
+        assert!(writes(json!(true)));
+        assert!(writes(json!(["a"])));
+        assert!(writes(json!("tak")), "any other value counts as writing");
+        assert!(writes(json!(1)));
+        assert!(!writes(json!(false)));
+        assert!(!writes(json!([])));
+        assert!(!writes(json!(null)));
+    }
+
+    #[test]
+    fn check_report_cuts_long_output_on_a_character() {
+        // One ASCII byte first puts the 400-byte limit inside a two-byte "ż".
+        let printed = vec![json!(format!("a{}", "ż".repeat(300)))];
+        let (text, _) = check_report(&json!({ "ok": true, "printed": printed }));
+        let shown = text.split_once("It printed: ").unwrap().1;
+        assert_eq!(shown, format!("a{}\n…", "ż".repeat(199)));
     }
 }

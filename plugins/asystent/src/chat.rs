@@ -321,3 +321,98 @@ pub fn run_chat(reference_cache: &mut Option<String>, ctx: &Value) -> Result<Val
 
     Ok(json!(parts.join("\n\n")))
 }
+
+#[cfg(test)]
+pub(crate) mod tests {
+    use super::*;
+
+    /// A fresh session, as `run_chat` starts one.
+    pub(crate) fn session() -> Session {
+        Session {
+            all: false,
+            changed: Vec::new(),
+            conversation: String::new(),
+            calls: HashSet::new(),
+            writes: 0,
+            last_page: String::new(),
+            made: HashMap::new(),
+            tasks: Vec::new(),
+            asked: String::new(),
+            lines: HashMap::new(),
+            again: false,
+            declined: false,
+            already: false,
+            nudged: false,
+            refused: HashSet::new(),
+            app_tools: false,
+            app: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn note_changed_counts_every_write_and_links_each_page_once() {
+        let mut s = session();
+        note_changed(&mut s, "Zakupy");
+        note_changed(&mut s, "Gęślą jaźń 🦀");
+        note_changed(&mut s, "Zakupy");
+        assert_eq!(s.writes, 3);
+        assert_eq!(s.last_page, "Zakupy");
+        assert_eq!(s.changed, ["[[Zakupy]]", "[[Gęślą jaźń 🦀]]"]);
+        // Only the exact link is the same page.
+        note_changed(&mut s, "zakupy");
+        assert_eq!(s.changed.len(), 3);
+        assert!(s.app.is_empty());
+    }
+
+    #[test]
+    fn app_changed_counts_writes_and_keeps_every_change() {
+        let mut s = session();
+        app_changed(&mut s, "motyw „Nocny”".into());
+        app_changed(&mut s, "motyw „Nocny”".into());
+        assert_eq!(s.writes, 2);
+        assert_eq!(s.app, ["motyw „Nocny”", "motyw „Nocny”"]);
+        assert!(s.changed.is_empty());
+        assert!(s.last_page.is_empty());
+    }
+
+    #[test]
+    fn notices_have_the_placeholders_they_are_filled_with() {
+        assert_eq!(MADE.matches("%s").count(), 1);
+        assert_eq!(MADE_LINE.matches("%s").count(), 2);
+        assert_eq!(REPEATED.matches("%s").count(), 0);
+        assert_eq!(
+            MADE.replace("%s", "Dopisano do [[Zakupy]]."),
+            "This change was made already, by the same call above (Dopisano do [[Zakupy]].). Do not make it again: tell the user what you did."
+        );
+        assert!(NOT_YET.starts_with("\n\n"));
+    }
+
+    #[test]
+    fn chat_without_messages_points_to_the_chat() {
+        // Natively the host is absent, so the locale falls back to English.
+        let only = json!(crate::i18n::INTERFACE_EN.chat_only);
+        let mut cache = None;
+        for ctx in [
+            json!({}),
+            json!({ "messages": null }),
+            json!({ "messages": "cześć" }),
+            json!({ "messages": { "role": "user" } }),
+            json!({ "messages": [] }),
+            json!([]),
+            json!("zażółć"),
+        ] {
+            assert_eq!(run_chat(&mut cache, &ctx), Ok(only.clone()), "{ctx}");
+        }
+        assert!(cache.is_none());
+    }
+
+    #[test]
+    fn chat_with_messages_needs_the_host() {
+        // A real history reaches the host (today's date) before any model call: natively that
+        // is an error, never a panic or a made-up answer.
+        let ctx = json!({ "messages": [{ "role": "user", "content": "Co mam dziś zrobić? 🦀" }],
+                          "omitted": "1e300", "page": "" });
+        let got = run_chat(&mut None, &ctx);
+        assert!(got.is_err(), "{got:?}");
+    }
+}
