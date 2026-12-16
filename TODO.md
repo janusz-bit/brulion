@@ -77,12 +77,6 @@ additional deep-dive audit waves whenever the backlog drains while quota remains
   - **Done when:** a mismatched range returns `page_conflict`/`invalid_params` and writes nothing. A half-given range is `invalid_params`.
   - **Tests:** failing tests: content `"Łódź tajne hasło"`, range pointing at `"Łódź"` with text `"hasło"` → error, file unchanged; correct UTF-16 range over Polish text → only that span is replaced. `cargo test -p brulion-app-shell encrypt_inline`.
 
-- **[P2-BUG] Read at most `MAX_HIGHLIGHT_BYTES` in Code mode's file viewer** *(proposed by audit-5-tauri-android-wasm, 2026-12-16)*
-  - **Scope:** `src-tauri/src/code_tools.rs` (`file_highlight_blocking`)
-  - **Problem:** `file_highlight_blocking` reads the whole file with `fs::read(&canonical)` (`src-tauri/src/code_tools.rs:1659`) and truncates to 512 KiB afterwards (`:1660-1664`). Opening a multi-GB log, dataset or `.iso` in a project allocates the entire file in the Tauri process. That can take gigabytes of memory, or hang on a FIFO. `code_mode.rs` already has `read_bounded_file` (`code_mode.rs:1021`) for this.
-  - **Done when:** The file is read through `File::open(..).take(MAX_HIGHLIGHT_BYTES + 1)` (or a shared bounded reader). Anything that is not a regular file is refused. `truncated` is set from the bytes actually read.
-  - **Tests:** Create a sparse 2 GiB file with `set_len` and check that highlighting returns `truncated: true` with ≤ 512 KiB of text. On Unix, a FIFO under the root must return an error and not block. Command: `(cd src-tauri && cargo test --locked code_tools)`.
-
 - **[P2-BUG] Report real exit status from Code-mode terminals; never invent `0`** *(proposed by audit-5-tauri-android-wasm, 2026-12-16)*
   - **Scope:** `src-tauri/src/code_pty.rs`
   - **Problem:** After stdout EOF, the reader thread polls `try_wait` at most 200×10 ms (`src-tauri/src/code_pty.rs:1089-1115`), then sets `*ec = code.or(Some(0))` and `running = false` (`:1116-1119`). Three failures follow. (1) In pipe-fallback mode (Windows, or Unix without python3: `:942-961`), a shell killed by a signal has `status.code() == None` and shows "exit code 0". (2) A child that closes stdout but keeps running beyond 2 s (e.g. `exec >&-; sleep 60`) shows as exited with 0 while it is alive, and it is reaped only when the session closes. (3) The Python bridge ends with `sys.exit(rc or 0)` (`:245`), so SIGKILL shows as 247, not 137, the usual 128+9 shell code.
