@@ -161,6 +161,16 @@ Fastlane changelogs, then fast-forwarding `release` and pushing tag `v0.50.2`).
     - Failing regression test first in `rust/crates/brulion-caldav/tests/alarms.rs` with Polish summaries (`ąćęłńóśźż`) covering UTC `DTSTART:20261025T014500Z` (`-PT30M` -> `01:15Z`) and `DTSTART:20261025T004500Z` (`-PT30M` -> `00:15Z`).
     - Commands: `(cd rust && cargo test -p brulion-caldav -p brulion-app-calendars)` and `(cd src-tauri && cargo test --locked integrations)`.
 
+- **[P2-BUG] `brulion-cli` cannot publish to remote targets or import from cloud APIs (`Context::new()` has no default HTTP driver)** *(verified from PR #762, 2026-12-16)*
+  - **Scope:** `rust/crates/brulion-cli/src/main.rs` (`:29`), `rust/crates/brulion-cli/src/context.rs`, `scripts/webdav-publish-test.sh`
+  - **Problem:**
+    - `rust/crates/brulion-cli/src/main.rs:29` builds `Context::new()` without `.with_http(...)`, so `publish run` to WebDAV/Nextcloud/GitHub (`src/commands/publish.rs:895`) and `import --from todoist|airtable` (`src/commands/import.rs:304`) always fail with `network` in the shipped binary, even though `docs/CLI.md:487-506` documents remote publishing as working (and `brulion-cli` already has pure-Rust `ureq` + `rustls` from PR #772).
+  - **Done when:**
+    - `brulion-cli` wires a `brulion_host::Http` implementation backed by `ureq` + `rustls` into `Context` by default (respecting `deny.toml`, `#![forbid(unsafe_code)]`, and same-server/redirect safety).
+    - `scripts/webdav-publish-test.sh` runs `publish run` through the shipped `brulion-cli-rs` binary directly instead of the `publish_live` test shim.
+  - **Tests:**
+    - Failing test first executing `brulion-cli-rs publish run` against loopback WebDAV without `publish_live` shim; `scripts/webdav-publish-test.sh` passes end-to-end; `(cd rust && cargo test -p brulion-cli)`.
+
 - **[TEST] E2E for encrypted notes and inline encryption (WASM + desktop), with Polish passwords** *(proposed by audit-8-e2e-clipper-scripts, 2026-12-16)*
   - **Scope:** `tests/web/wasm-app.e2e.mjs` (new test block), `tests/desktop/encrypted-notes.test.mjs` (new)
   - **Problem:** `encryption.encryptNote/unlockNote/lockNote/decryptNotePermanently/encryptInline/decryptInline` (`web/src/rpc/protocol.generated.ts:4688` ff.) have no E2E test anywhere. `grep -il encrypt` finds 0 matches in `tests/desktop`, `tests/web/wasm-app.e2e.mjs` and `tests/android`. Only the app lock is touched (wasm "security lock (m5)"). `docs/MANUAL_CHECKS.md:154-156` leaves the whole feature manual, though only its biometric parts need hardware.
@@ -194,14 +204,3 @@ Fastlane changelogs, then fast-forwarding `release` and pushing tag `v0.50.2`).
     - Exporting a page as Markdown/HTML returns the source bytes or escaped HTML (no raw `<script>` from the note).
     - Malformed input (empty file, invalid UTF-8) gives an error toast, not a crash.
   - **Tests:** `scripts/web-test.sh -- --grep import`; `scripts/desktop-test.sh -- --test-name-pattern import`.
-
-- **[TEST] Automate the manual checks that need no hardware: WebDAV publishing and encrypted-page sync conflicts** *(proposed by audit-8-e2e-clipper-scripts, 2026-12-16)*
-  - **Scope:** `scripts/syncthing-conflict-test.sh`, a new `scripts/webdav-publish-test.sh`, `.github/workflows/integration-sync.yml`, `docs/MANUAL_CHECKS.md`
-  - **Problem:** `docs/MANUAL_CHECKS.md:155-156` ("encrypted page edited on two devices via Syncthing") and `:161-163` ("Apache/nginx WebDAV: lock pages, sealed files, CORS") are listed as manual. Both run fine headless:
-    - The Syncthing harness already starts two daemons and edits both vaults (`syncthing-conflict-test.sh:194-202`).
-    - nginx with `dav_methods` (or `rclone serve webdav`) from `nix shell` can host the publish target, with `publish.e2e.mjs`-style Playwright for the lock page and CORS.
-  - **Done when:**
-    - The Syncthing harness edits the same encrypted page on A and B and asserts that both versions survive, still encrypted, as a conflict copy with no plaintext on disk.
-    - A WebDAV script publishes a protected Polish notebook to a local nginx WebDAV server, checks the lock page, sealed files, the `OPTIONS`/CORS headers and an incremental re-publish with identical bytes.
-    - Both run in `integration-sync.yml`, and those lines are moved out of `MANUAL_CHECKS.md`.
-  - **Tests:** `scripts/syncthing-conflict-test.sh`; `scripts/webdav-publish-test.sh`. Make the encrypted conflict test fail by forcing plaintext conflict copies locally.
