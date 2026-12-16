@@ -1284,7 +1284,10 @@ impl Ctx<'_> {
     ) -> Range {
         let k: Vec<char> = keys.chars().collect();
         let fresh = || self.text_object(keys, count, anchor, cursor, true);
-        if k.len() != 2 || anchor == cursor {
+        if k.len() != 2
+            || anchor == cursor
+            || self.clamp_normal(anchor) == self.clamp_normal(cursor)
+        {
             return fresh();
         }
         let forward = cursor > anchor;

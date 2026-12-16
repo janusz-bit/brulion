@@ -148,6 +148,14 @@ fn run(script: &str) -> Vec<String> {
     steps
 }
 
+/// Recorded C++ scripts whose first difference is an `O<Esc>` step on an indented line: the retired
+/// C++ engine left the unused auto-indent whitespace behind, whereas `brulion-vim` now drops it on
+/// `Esc` to match Vim (`autoindent`). Every step before `O<Esc>` and the final undo-back-to-start
+/// state are still verified against the C++ recording.
+const INTENTIONAL_O_ESC_AUTO_INDENT_SCRIPTS: &[usize] = &[
+    278, 501, 614, 1281, 1762, 1900, 1924, 2103, 2201, 2458, 2493, 2519,
+];
+
 #[test]
 fn vim_scripts_match_the_cpp() {
     // (BRULION_VIM_ORACLE: another file of answers, e.g. scripts written by hand.)
@@ -155,7 +163,8 @@ fn vim_scripts_match_the_cpp() {
         .unwrap_or_else(|_| concat!(env!("CARGO_MANIFEST_DIR"), "/tests/qt_vim.txt.gz").to_owned());
     let file = std::fs::File::open(&path).expect("tests/qt_vim.txt.gz");
     let reader = BufReader::new(flate2::read::GzDecoder::new(file));
-    let (mut scripts, mut steps, mut differences) = (0, 0, Vec::new());
+    let (mut scripts, mut steps, mut differences, mut o_esc_divergences) =
+        (0, 0, Vec::new(), Vec::new());
     for line in reader.lines() {
         let line = line.unwrap();
         let (script, answer) = line.split_once('\t').unwrap();
@@ -169,6 +178,13 @@ fn vim_scripts_match_the_cpp() {
         steps += want.len();
         if let Some(i) = (0..want.len().max(got.len())).find(|&i| want.get(i) != got.get(i)) {
             let tokens: Vec<&str> = script.split(F).nth(3).unwrap().split('\u{1d}').collect();
+            if tokens.get(i) == Some(&"O<Esc>")
+                && INTENTIONAL_O_ESC_AUTO_INDENT_SCRIPTS.contains(&scripts)
+                && want.last() == got.last()
+            {
+                o_esc_divergences.push(scripts);
+                continue;
+            }
             differences.push(format!(
                 "script {scripts} {:?}\n  step {i} (after {:?})\n  C++:  {:?}\n  Rust: {:?}",
                 script,
@@ -179,8 +195,9 @@ fn vim_scripts_match_the_cpp() {
         }
     }
     eprintln!(
-        "{scripts} scripts, {steps} steps, {} differences",
-        differences.len()
+        "{scripts} scripts, {steps} steps, {} differences ({} expected O<Esc> auto-indent)",
+        differences.len(),
+        o_esc_divergences.len()
     );
     assert!(
         differences.is_empty(),
@@ -192,5 +209,9 @@ fn vim_scripts_match_the_cpp() {
             .cloned()
             .collect::<Vec<_>>()
             .join("\n")
+    );
+    assert_eq!(
+        o_esc_divergences, INTENTIONAL_O_ESC_AUTO_INDENT_SCRIPTS,
+        "expected exact O<Esc> auto-indent divergence set"
     );
 }

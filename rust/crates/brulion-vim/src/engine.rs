@@ -827,6 +827,7 @@ impl Ctx<'_> {
 
     fn feed_insert(&mut self, t: Option<char>) -> bool {
         if t != Some(ESC) {
+            self.e.auto_indent = None;
             return false;
         }
         self.finish_insert();

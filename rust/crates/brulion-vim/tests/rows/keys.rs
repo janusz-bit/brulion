@@ -1755,6 +1755,12 @@ pub const KEYS: &[(&str, &str, &str, &str)] = &[
         "obar<Esc>",
         "    foo\n    ba|r",
     ),
+    (
+        "cc keeps indent after typing and backspacing",
+        "    |foo",
+        "ccx<BS><Esc>",
+        "   | ",
+    ),
     // Private-use characters (Nerd Font/Powerline glyphs) are text, not keys.
     ("R private use", "|ab", "R<Esc>", "|b"),
     ("r private use", "|ab", "r", "|b"),

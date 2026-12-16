@@ -978,3 +978,15 @@ fn counted_insert_is_linear() {
     assert_eq!(f.buffer.cursor(), Position::new(0, 5 * 99_999 - 1));
     assert!(took.as_secs_f64() < 1.0, "99999ihello<Esc> took {took:?}");
 }
+
+#[test]
+fn viw_from_combining_mark_does_not_grow_backward() {
+    // When the buffer cursor starts on a combining mark (e.g. from host cursor placement),
+    // pressing `v` clamps the caret to the base character while anchor stays on the mark;
+    // both refer to the same grapheme, so `viw` must select the word instead of growing left.
+    let mut f = Fixture::new("x a\u{301}|b");
+    f.buffer.set_cursor(Position::new(0, 3)); // byte offset of `\u{301}` inside `a\u{301}b`
+    f.run("viwy");
+    assert_eq!(f.shared.get(None).text, "a\u{301}b");
+    assert_eq!(f.buffer.cursor(), Position::new(0, 2));
+}
