@@ -8,7 +8,7 @@ import {
   RefreshCw,
   X,
 } from 'lucide-react';
-import { useEffect, useId, useMemo, useRef, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type FormEvent } from 'react';
 import { Badge, Button, Kbd, Spinner } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
 import type {
@@ -101,37 +101,59 @@ function isSafeSvgStyle(value: string): boolean {
   return true;
 }
 
+const SVG_NS = 'http://www.w3.org/2000/svg';
+const XLINK_NS = 'http://www.w3.org/1999/xlink';
+
 function sanitizeSvgNode(node: Element): void {
-  const children = Array.from(node.children);
-  for (const child of children) {
-    const tag = child.localName.toLowerCase();
-    if (!SAFE_SVG_TAGS.has(tag)) {
+  // Walk every child node, not only `children`: processing instructions, comments and CDATA
+  // sections are not elements, and the HTML parser that later reads this markup would end a
+  // `<?x … ?>` or `<!--> … -->` at its first `>` and turn the rest into live HTML.
+  for (const child of Array.from(node.childNodes)) {
+    if (child.nodeType === Node.TEXT_NODE) {
+      continue;
+    }
+    if (child.nodeType === Node.CDATA_SECTION_NODE) {
+      // Keep CDATA's characters as plain text, which the serializer escapes (`<` → `&lt;`).
+      const doc = node.ownerDocument;
+      child.replaceWith(doc.createTextNode(child.textContent ?? ''));
+      continue;
+    }
+    if (child.nodeType !== Node.ELEMENT_NODE) {
       child.remove();
       continue;
     }
-    for (const attr of Array.from(child.attributes)) {
-      const name = attr.name.toLowerCase();
-      const val = attr.value;
-      if (name.startsWith('on')) {
-        child.removeAttribute(attr.name);
-        continue;
-      }
-      if (URL_ATTR_NAMES.has(name)) {
-        if (!isSafeSvgHref(val)) {
-          child.removeAttribute(attr.name);
-        }
-        continue;
-      }
-      if (name === 'style' && !isSafeSvgStyle(val)) {
-        child.removeAttribute(attr.name);
-        continue;
-      }
-      if (/javascript\s*:|vbscript\s*:|data\s*:/i.test(val)) {
-        child.removeAttribute(attr.name);
-      }
-    }
-    sanitizeSvgNode(child);
+    sanitizeSvgElement(child as Element);
   }
+}
+
+function sanitizeSvgElement(child: Element): void {
+  const tag = child.localName.toLowerCase();
+  if (!SAFE_SVG_TAGS.has(tag)) {
+    child.remove();
+    return;
+  }
+  for (const attr of Array.from(child.attributes)) {
+    const name = attr.name.toLowerCase();
+    const val = attr.value;
+    if (name.startsWith('on')) {
+      child.removeAttribute(attr.name);
+      continue;
+    }
+    if (URL_ATTR_NAMES.has(name)) {
+      if (!isSafeSvgHref(val)) {
+        child.removeAttribute(attr.name);
+      }
+      continue;
+    }
+    if (name === 'style' && !isSafeSvgStyle(val)) {
+      child.removeAttribute(attr.name);
+      continue;
+    }
+    if (/javascript\s*:|vbscript\s*:|data\s*:/i.test(val)) {
+      child.removeAttribute(attr.name);
+    }
+  }
+  sanitizeSvgNode(child);
 }
 
 export function sanitizeSvgMarkup(raw: string): string {
@@ -166,10 +188,79 @@ export function sanitizeSvgMarkup(raw: string): string {
       }
     }
     sanitizeSvgNode(root);
-    return new XMLSerializer().serializeToString(root);
+    const serialized = new XMLSerializer().serializeToString(root);
+    // Text and attribute values are escaped, so markup that still holds a processing
+    // instruction, a comment or a CDATA section was not cleaned: refuse it.
+    if (/<\?|<!/.test(serialized)) {
+      return '';
+    }
+    return serialized;
   } catch {
     return '';
   }
+}
+
+function buildSvgDomNode(source: Node, doc: Document): Node | null {
+  if (source.nodeType === Node.TEXT_NODE || source.nodeType === Node.CDATA_SECTION_NODE) {
+    return doc.createTextNode(source.textContent ?? '');
+  }
+  if (source.nodeType !== Node.ELEMENT_NODE) {
+    return null;
+  }
+  const el = source as Element;
+  const tag = el.localName.toLowerCase();
+  if (!SAFE_SVG_TAGS.has(tag)) {
+    return null;
+  }
+  // Always the SVG namespace (also for drawings without `xmlns`), so nothing here can become an
+  // HTML element.
+  const out = doc.createElementNS(SVG_NS, el.localName);
+  for (const attr of Array.from(el.attributes)) {
+    if (attr.name.toLowerCase().startsWith('on')) continue;
+    if (attr.namespaceURI === null) {
+      out.setAttribute(attr.name, attr.value);
+    } else if (attr.namespaceURI === XLINK_NS && attr.localName === 'href') {
+      out.setAttributeNS(XLINK_NS, 'xlink:href', attr.value);
+    }
+  }
+  for (const child of Array.from(el.childNodes)) {
+    const built = buildSvgDomNode(child, doc);
+    if (built) out.appendChild(built);
+  }
+  return out;
+}
+
+/**
+ * Builds live SVG DOM nodes from `raw` after `sanitizeSvgMarkup`, without ever handing markup to
+ * the HTML parser (`innerHTML`). Returns `null` when nothing safe is left.
+ */
+export function buildSafeSvgElement(raw: string, doc: Document = document): Element | null {
+  const clean = sanitizeSvgMarkup(raw);
+  if (!clean) return null;
+  try {
+    const parsed = new DOMParser().parseFromString(clean, 'image/svg+xml');
+    if (parsed.getElementsByTagName('parsererror').length > 0) return null;
+    const built = buildSvgDomNode(parsed.documentElement, doc);
+    return built instanceof Element ? built : null;
+  } catch {
+    return null;
+  }
+}
+
+/** A ref callback that shows the sanitized SVG `raw` as the element's only child. */
+export function useSafeSvgMount(raw: string): (host: HTMLElement | null) => void {
+  return useCallback(
+    (host: HTMLElement | null) => {
+      if (!host) return;
+      const svg = buildSafeSvgElement(raw, host.ownerDocument);
+      if (svg) {
+        host.replaceChildren(svg);
+      } else {
+        host.replaceChildren();
+      }
+    },
+    [raw],
+  );
 }
 
 function isEditableTarget(target: EventTarget | null): boolean {
@@ -684,6 +775,7 @@ export function ChatDrawingPreview({
   const lightboxRef = useRef<HTMLDivElement | null>(null);
 
   const safeSvg = useMemo(() => sanitizeSvgMarkup(drawing.svg), [drawing.svg]);
+  const mountSvg = useSafeSvgMount(safeSvg);
 
   useAndroidBackHandler(expanded, BACK_PRIORITY.MODAL, () => {
     setExpanded(false);
@@ -726,7 +818,7 @@ export function ChatDrawingPreview({
           aria-label={t('aiChatDrawingAria', { caption })}
           data-testid="chat-drawing-open"
           onClick={() => setExpanded(true)}
-          dangerouslySetInnerHTML={{ __html: safeSvg }}
+          ref={mountSvg}
         />
         <figcaption className="chat-drawing__foot">
           <span className="chat-drawing__caption">{caption}</span>
@@ -787,10 +879,7 @@ export function ChatDrawingPreview({
               onClick={() => setExpanded(false)}
               icon={<X size={16} />}
             />
-            <div
-              className="chat-drawing__frame"
-              dangerouslySetInnerHTML={{ __html: safeSvg }}
-            />
+            <div className="chat-drawing__frame" ref={mountSvg} />
           </div>
         </div>
       ) : null}
