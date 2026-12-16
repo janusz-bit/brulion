@@ -4,6 +4,13 @@ import { Button } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
 import { useViewport } from './useViewport';
 
+// An IME composition owns its keys: Enter confirms the composed text and Escape cancels it
+// (Chromium: `isComposing`; WebKit fires the confirming Enter with `keyCode` 229 after
+// `compositionend`).
+function isImeComposing(event: KeyboardEvent<HTMLElement>): boolean {
+  return event.nativeEvent.isComposing || event.keyCode === 229;
+}
+
 export interface FindBarProps {
   query: string;
   replaceText: string;
@@ -99,6 +106,8 @@ export function FindBar({
   };
 
   const handleContainerKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    // Escape inside an IME composition cancels the composition, not the bar.
+    if (isImeComposing(event)) return;
     if (event.key === 'Escape') {
       event.preventDefault();
       event.stopPropagation();
@@ -168,6 +177,7 @@ export function FindBar({
             data-testid="in-file-find-input"
             onChange={(e) => onChangeQuery(e.target.value)}
             onKeyDown={(e) => {
+              if (isImeComposing(e)) return;
               if (e.key === 'Enter') {
                 e.preventDefault();
                 handleStep(e.shiftKey ? 'prev' : 'next');
@@ -232,6 +242,7 @@ export function FindBar({
             data-testid="in-file-replace-input"
             onChange={(e) => onChangeReplace(e.target.value)}
             onKeyDown={(e) => {
+              if (isImeComposing(e)) return;
               if (e.key === 'Enter') {
                 e.preventDefault();
                 if (e.ctrlKey || e.metaKey) {

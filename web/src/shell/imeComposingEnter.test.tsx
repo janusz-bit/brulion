@@ -4,8 +4,10 @@ import { BrulionClient, createMockTransport, type RichTableBlock } from '@/rpc';
 import { useAppStore } from '@/store/appStore';
 import { ChatSidePane } from './ChatSidePane';
 import { CommandPalette } from './CommandPalette';
+import { FindBar } from './FindBar';
 import { InteractiveTableBlock } from './InteractiveTableBlock';
 import { QuickSwitcher } from './QuickSwitcher';
+import { TypedPropertyRow } from './TypedPropertyRow';
 
 // An Enter that confirms an IME composition (Polish/German dead keys, CJK, Gboard suggestions)
 // belongs to the composition: it must not send, commit, execute or open anything. Chromium marks
@@ -246,5 +248,165 @@ describe('QuickSwitcher: Enter during an IME composition', () => {
       fireEvent.keyDown(input, { key: 'Enter', isComposing: false });
     });
     expect(openPage).toHaveBeenCalledWith(page.id);
+  });
+});
+
+describe('FindBar: Enter during an IME composition', () => {
+  function renderBar() {
+    const props = {
+      onNext: vi.fn(),
+      onPrev: vi.fn(),
+      onReplaceOne: vi.fn(),
+      onReplaceAll: vi.fn(),
+      onClose: vi.fn(),
+    };
+    render(
+      <FindBar
+        query={POLISH}
+        replaceText={POLISH}
+        caseSensitive={false}
+        useRegex={false}
+        wholeWord={false}
+        matchCount={3}
+        activeMatchIndex={0}
+        onChangeQuery={() => {}}
+        onChangeReplace={() => {}}
+        onToggleCase={() => {}}
+        onToggleRegex={() => {}}
+        onToggleWholeWord={() => {}}
+        {...props}
+      />,
+    );
+    return {
+      find: screen.getByTestId('in-file-find-input'),
+      replace: screen.getByTestId('in-file-replace-input'),
+      ...props,
+    };
+  }
+
+  it.each(COMPOSING_ENTERS)('find input does not step on a composing Enter (%s)', (_label, init) => {
+    const { find, onNext, onPrev } = renderBar();
+    fireEvent.keyDown(find, init);
+    fireEvent.keyDown(find, { ...init, shiftKey: true });
+    expect(onNext).not.toHaveBeenCalled();
+    expect(onPrev).not.toHaveBeenCalled();
+  });
+
+  it.each(COMPOSING_ENTERS)(
+    'replace input does not replace on a composing Enter (%s)',
+    (_label, init) => {
+      const { replace, onReplaceOne, onReplaceAll } = renderBar();
+      fireEvent.keyDown(replace, init);
+      fireEvent.keyDown(replace, { ...init, ctrlKey: true });
+      expect(onReplaceOne).not.toHaveBeenCalled();
+      expect(onReplaceAll).not.toHaveBeenCalled();
+    },
+  );
+
+  it('does not close the bar on Escape that cancels a composition', () => {
+    const { find, replace, onClose } = renderBar();
+    fireEvent.keyDown(find, { key: 'Escape', isComposing: true });
+    fireEvent.keyDown(replace, { key: 'Escape', keyCode: 229 });
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
+  it('still steps and replaces on a plain Enter with Polish text', () => {
+    const { find, replace, onNext, onPrev, onReplaceOne, onReplaceAll, onClose } = renderBar();
+    fireEvent.keyDown(find, { key: 'Enter' });
+    fireEvent.keyDown(find, { key: 'Enter', shiftKey: true });
+    fireEvent.keyDown(replace, { key: 'Enter' });
+    fireEvent.keyDown(replace, { key: 'Enter', ctrlKey: true });
+    expect(onNext).toHaveBeenCalledTimes(1);
+    expect(onPrev).toHaveBeenCalledTimes(1);
+    expect(onReplaceOne).toHaveBeenCalledTimes(1);
+    expect(onReplaceAll).toHaveBeenCalledTimes(1);
+    fireEvent.keyDown(find, { key: 'Escape' });
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('TypedPropertyRow: Enter during an IME composition', () => {
+  function renderRow(valueType: 'tags' | 'list') {
+    const onSave = vi.fn();
+    const onRenameKey = vi.fn();
+    render(
+      <TypedPropertyRow
+        property={{ key: 'etykiety', value: 'jabłko', valueType }}
+        onSave={onSave}
+        onRenameKey={onRenameKey}
+        onDelete={() => {}}
+      />,
+    );
+    const chipInput = screen.getByTestId('typed-prop-chip-input-etykiety');
+    fireEvent.change(chipInput, { target: { value: POLISH } });
+    return { chipInput, onSave, onRenameKey };
+  }
+
+  function startRename(onRenameKeyHolder: { onRenameKey: ReturnType<typeof vi.fn> }) {
+    fireEvent.doubleClick(screen.getByTestId('typed-prop-key-etykiety'));
+    const input = screen.getByRole('textbox', { name: /etykiety/ });
+    fireEvent.change(input, { target: { value: POLISH } });
+    return { input, ...onRenameKeyHolder };
+  }
+
+  it.each(COMPOSING_ENTERS)(
+    'chip input with suggestions open does not add a chip on a composing Enter (%s)',
+    (_label, init) => {
+      const { chipInput, onSave } = renderRow('tags');
+      expect(screen.getByTestId('typed-prop-suggest')).toBeInTheDocument();
+      fireEvent.keyDown(chipInput, init);
+      expect(onSave).not.toHaveBeenCalled();
+      expect(chipInput).toHaveValue(POLISH);
+    },
+  );
+
+  it.each(COMPOSING_ENTERS)(
+    'chip input without suggestions does not add a chip on a composing Enter (%s)',
+    (_label, init) => {
+      const { chipInput, onSave } = renderRow('list');
+      expect(screen.queryByTestId('typed-prop-suggest')).toBeNull();
+      fireEvent.keyDown(chipInput, init);
+      fireEvent.keyDown(chipInput, { ...init, key: ',' });
+      expect(onSave).not.toHaveBeenCalled();
+      expect(chipInput).toHaveValue(POLISH);
+    },
+  );
+
+  it('chip input keeps its suggestions on Escape that cancels a composition', () => {
+    const { chipInput } = renderRow('tags');
+    fireEvent.keyDown(chipInput, { key: 'Escape', isComposing: true });
+    expect(screen.getByTestId('typed-prop-suggest')).toBeInTheDocument();
+  });
+
+  it.each(COMPOSING_ENTERS)(
+    'key rename input does not commit on a composing Enter (%s)',
+    (_label, init) => {
+      const row = renderRow('list');
+      const { input, onRenameKey } = startRename(row);
+      fireEvent.keyDown(input, init);
+      expect(onRenameKey).not.toHaveBeenCalled();
+      expect(input).toHaveValue(POLISH);
+      fireEvent.keyDown(input, { key: 'Escape', keyCode: 229 });
+      expect(input).toBeInTheDocument();
+    },
+  );
+
+  it('still adds a Polish chip on a plain Enter with suggestions open', () => {
+    const tags = renderRow('tags');
+    fireEvent.keyDown(tags.chipInput, { key: 'Enter' });
+    expect(tags.onSave).toHaveBeenCalledWith('etykiety', `jabłko, ${POLISH}`, 'tags');
+  });
+
+  it('still adds a Polish chip on a plain Enter without suggestions', () => {
+    const list = renderRow('list');
+    fireEvent.keyDown(list.chipInput, { key: 'Enter' });
+    expect(list.onSave).toHaveBeenCalledWith('etykiety', `jabłko, ${POLISH}`, 'list');
+  });
+
+  it('still commits a Polish key rename on a plain Enter', () => {
+    const row = renderRow('list');
+    const { input, onRenameKey } = startRename(row);
+    fireEvent.keyDown(input, { key: 'Enter' });
+    expect(onRenameKey).toHaveBeenCalledWith('etykiety', POLISH, 'jabłko', 'list');
   });
 });
