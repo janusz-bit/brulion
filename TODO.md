@@ -81,19 +81,6 @@ additional deep-dive audit waves whenever the backlog drains while quota remains
     - `openPage(A, {line: 120})`, then `openPage(B)`, resolve out of order → `pendingJumpLine` is `null` or points at A.
     - Then `npm --prefix web run check`.
 
-- **[P1-BUG] Drawing board: theme change wipes unsaved strokes; reopened image backdrops vanish** *(proposed by audit-6-web-core-editor, 2026-12-16)*
-  - **Scope:** `web/src/shell/DrawingBoardModal.tsx`
-  - **Problem:**
-    - **Reset on theme change:** The "on open" reset effect (`DrawingBoardModal.tsx:447-499`) depends on `[open, activeDrawingPath, insertTargetPageId, dark, readDrawing]` (`:499`). Whenever `dark` changes while the modal is open, it calls `setDirty(false)` (`:456`) and `setHistory([[]])` (`:496`), or re-reads the file from disk (`:463-486`). `dark` changes when the OS colour scheme flips under `themeMode: 'system'` (`store/appStore.ts:2775-2777`), or on a synced `theme.changed` event (`:2620+`). The unsaved drawing is wiped, and with `dirty` false there is no "unsaved" warning.
-    - **Racing reads:** `readDrawing(...).then` (`:463`) has no cancellation, so a slow read of the previous path can overwrite `history` after the path changes.
-    - **Image backdrop lost:** For a saved image backdrop, `url: ''` is stored (`:472-480`), and only PDFs are ever resolved (`:502-522`). The canvas renders a backdrop only if `backdrop.url` is set (`:1418`), so a reopened drawing loses its image backdrop.
-  - **Done when:** The reset runs only on an open transition or a path change, keyed on a ref and not on `dark`. Async scene reads are cancelled on change or close. An image backdrop's URL is resolved on load, for example from the `attachments.list` `previewUrl` (`:439-445`) or `resolveAssetUrl`.
-  - **Tests:** Component tests:
-    - Draw a stroke, flip `useAppStore.setState({ dark: !dark })` → the stroke and the dirty marker remain.
-    - Switch `activeDrawingPath` A→B with A's `readDrawing` resolving last → B's elements are shown.
-    - Load a scene with `backdropPath: 'img.png'` → `<image href>` is rendered.
-    - Then `npm --prefix web run check`.
-
 - **[P1-BUG] QR scan cannot rebuild a multi-part note produced by Brulion itself** *(proposed by audit-6-web-core-editor, 2026-12-16)*
   - **Scope:** `web/src/shell/PageQrModal.tsx` (+ a test beside it)
   - **Problem:**
