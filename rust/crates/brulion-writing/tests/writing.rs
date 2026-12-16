@@ -742,7 +742,7 @@ fn edits() {
             0,
             1,
             "S.",
-            "A.\n\nS.\r\n\r\nB.",
+            "A.\r\n\r\nS.\r\n\r\nB.",
         ),
         (
             "summary of a selection ending at a line break",
@@ -926,4 +926,189 @@ fn diffs_beyond_the_rows() {
         "-caf\u{e9}|+cafe\u{301}|= x"
     );
     assert!(diff("", "").is_empty());
+}
+
+/// A note's line breaks: what a CRLF note gets is CRLF, a lone-CR note lone CR, an LF note LF.
+fn assert_endings(name: &str, original: &str, out: &str) {
+    let crlf = original.contains("\r\n");
+    let lone_cr = !crlf && original.contains('\r');
+    let bytes = out.as_bytes();
+    for (i, &b) in bytes.iter().enumerate() {
+        if crlf {
+            if b == b'\n' {
+                assert!(
+                    i > 0 && bytes[i - 1] == b'\r',
+                    "{name}: a bare LF in {out:?}"
+                );
+            }
+            if b == b'\r' {
+                assert!(
+                    bytes.get(i + 1) == Some(&b'\n'),
+                    "{name}: a lone CR in {out:?}"
+                );
+            }
+        } else if lone_cr {
+            assert!(b != b'\n', "{name}: an LF in a CR note: {out:?}");
+        } else {
+            assert!(b != b'\r', "{name}: a CR in an LF note: {out:?}");
+        }
+    }
+}
+
+#[test]
+fn edits_keep_the_notes_line_endings() {
+    let (rw, more, sum) = (Action::Rewrite, Action::Continue, Action::Summarize);
+    let rows: [(&str, Action, &str, usize, usize, &str, &str); 16] = [
+        (
+            "summary, CRLF, Polish",
+            sum,
+            "Zażółć\r\n\r\ngęślą jaźń — ąćęłńóśźż",
+            0,
+            3,
+            "Krótko: żółw.",
+            "Zażółć\r\n\r\nKrótko: żółw.\r\n\r\ngęślą jaźń — ąćęłńóśźż",
+        ),
+        (
+            "summary, CRLF, at the end",
+            sum,
+            "Zażółć\r\n",
+            0,
+            8,
+            "Ś.",
+            "Zażółć\r\n\r\nŚ.\r\n",
+        ),
+        (
+            "summary, CRLF, no break after",
+            sum,
+            "Zażółć",
+            0,
+            3,
+            "Ś.",
+            "Zażółć\n\nŚ.",
+        ),
+        (
+            "summary, CRLF, of many paragraphs",
+            sum,
+            "A.\r\nB.\r\n\r\nC.",
+            0,
+            2,
+            "Pierwszy.\n\nDrugi.\rTrzeci.\r\nCzwarty.",
+            "A.\r\nB.\r\n\r\nPierwszy.\r\n\r\nDrugi.\r\nTrzeci.\r\nCzwarty.\r\n\r\nC.",
+        ),
+        (
+            "summary, lone CR",
+            sum,
+            "A.\r\rB.",
+            0,
+            1,
+            "S.\nT.",
+            "A.\r\rS.\rT.\r\rB.",
+        ),
+        (
+            "summary, LF, many paragraphs from a CRLF answer",
+            sum,
+            "A.\n\nB.",
+            0,
+            1,
+            "S.\r\n\r\nT.",
+            "A.\n\nS.\n\nT.\n\nB.",
+        ),
+        (
+            "rewrite, CRLF, many lines",
+            rw,
+            "x\r\nstare\r\nżółw\r\ny",
+            3,
+            17,
+            "nowe\nźrebię\rgęś\r\nkoniec",
+            "x\r\nnowe\r\nźrebię\r\ngęś\r\nkoniec\r\ny",
+        ),
+        (
+            "rewrite, CRLF, at the start",
+            rw,
+            "ąę\r\nb",
+            0,
+            4,
+            "a\nb",
+            "a\r\nb\r\nb",
+        ),
+        (
+            "rewrite, lone CR",
+            rw,
+            "a\rb",
+            2,
+            3,
+            "c\r\nd\ne",
+            "a\rc\rd\re",
+        ),
+        (
+            "rewrite, LF, a CRLF answer",
+            rw,
+            "a\nb",
+            2,
+            3,
+            "c\r\nd",
+            "a\nc\nd",
+        ),
+        (
+            "rewrite, CRLF, an empty answer",
+            rw,
+            "a\r\nb",
+            3,
+            4,
+            "  \n ",
+            "a\r\n",
+        ),
+        (
+            "continue, CRLF, a list",
+            more,
+            "- mleko\r\n- jajka",
+            16,
+            16,
+            "- chleb\n- masło",
+            "- mleko\r\n- jajka\r\n- chleb\r\n- masło",
+        ),
+        (
+            "continue, CRLF, many lines after a word",
+            more,
+            "Zażółć\r\ngęślą",
+            20,
+            20,
+            "jaźń.\n\nNowy akapit.",
+            "Zażółć\r\ngęślą jaźń.\r\n\r\nNowy akapit.",
+        ),
+        (
+            "continue, CRLF, on its own line",
+            more,
+            "a\r\n",
+            3,
+            3,
+            "b\nc",
+            "a\r\nb\r\nc",
+        ),
+        (
+            "continue, lone CR, a list",
+            more,
+            "- a\r- b",
+            7,
+            7,
+            "- c\n- d",
+            "- a\r- b\r- c\r- d",
+        ),
+        (
+            "continue, lone CR, on its own line",
+            more,
+            "a\r",
+            2,
+            2,
+            "b",
+            "a\rb",
+        ),
+    ];
+    for (name, action, text, from, to, result, expected) in rows {
+        let e = edit(text, from, to, result, action);
+        assert!(e.from <= e.to && e.to <= text.len(), "{name}");
+        let out = apply(text, &e);
+        assert_eq!(out, expected, "{name}");
+        assert_endings(name, text, &out);
+    }
 }
