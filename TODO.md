@@ -31,6 +31,143 @@ additional deep-dive audit waves whenever the backlog drains while quota remains
 
 ## Backlog
 
+- **[P1-BUG] Quick "publish to folder" never removes files from the previous publish, so plaintext stays beside a password-protected site** *(audit W3-CRYPTO-SYNC-PUBLISH, 2026-12-16)*
+  - **Scope:** `src-tauri/src/io_publish.rs` (`publish_to_folder_blocking`, `:1573-1716`)
+  - **Problem:**
+    - The function builds a fresh `PublishManifest` (`:1666`) and only ever writes (`write_bytes_atomic`, `:1681-1699`). It then overwrites `.brulion-publish-manifest.json` (`:1707`).
+    - It never reads the previous manifest and never deletes anything. This is the default `local` path from `SettingsView.tsx:2375`.
+    - Trigger:
+      1. Publish the whole notebook publicly to `~/strona`. This writes `Prywatne.html`, `Projekty/Plan.html` and a full-text `search-index.js`.
+      2. Mark `Prywatne.md` `publish: false`, enable the password and publish again to `~/strona`.
+      3. The sealed `index.html`, `p/*` and `f/*` are added, but all the old plaintext pages and `search-index.js` stay readable.
+    - The only test (`:3426`) uses two separate folders.
+  - **Done when:**
+    - A republish into the same folder deletes every file listed in the previous manifest that the new build lacks, and prunes folders left empty.
+    - Files the manifest does not list survive.
+    - Deletion follows the `is_safe_relative` and `refuse_links` rules of `backend_folder.rs`.
+  - **Tests:**
+    - First a failing Tauri test next to `:3426`: publish publicly with `Prywatne ąćęłńóśźż.md`, then mark it private and republish with a password into the same directory.
+    - Assert that `Prywatne ąćęłńóśźż.html` and `search-index.js` are gone and that no file contains `Zażółć`.
+    - Assert that `notatka-ręczna.txt`, which is not in the manifest, survives.
+    - Command: `(cd src-tauri && cargo test --locked io_publish)`.
+
+- **[P1-BUG] "Allow" in the desktop deletion guard disables every guard for a brand-new, unverified sync run** *(audit W3-CRYPTO-SYNC-PUBLISH, 2026-12-16)*
+  - **Scope:** `src-tauri/src/sync.rs` (`sync_resolve_deletion_guard`, `:2045-2061`), `web/src/rpc/browserWebdavSync.ts` (`:1692`, the guard skip at `:2136`)
+  - **Problem:**
+    - `"allow"` calls `execute_sync_pass(app, Manual, true, true, false)` (`sync.rs:2052`). This sets both `confirm_deletions` and `allow_empty_side`.
+    - `allow_empty_side` skips `guard_empty_sides` (`brulion-sync/src/syncrun.rs:723`). Either flag skips `guard_mass_deletion` (`syncrun.rs:962`).
+    - The new pass plans from a fresh listing and never compares it with the list the user approved. The shared engine does compare: `brulion-app-sync/src/workspace_sync.rs:1344-1379` checks `expected_paths` and never sets `allow_empty_side`.
+    - Trigger:
+      1. Brulion holds 12 deletions from `Archiwum/` in the modal.
+      2. Before the user clicks Allow, the remote base folder is renamed in Nextcloud.
+      3. Allow: PROPFIND returns 404, `ensure_base` creates an empty folder (`syncrun.rs:665-675`), and both guards are off. All 40 local notes go to the trash, not the 12 approved ones.
+      4. The reverse case also happens: an emptied local vault wipes the server.
+  - **Done when:**
+    - "Allow" passes only `confirm_deletions`.
+    - The command receives the approved path list and refuses with "list changed" when the fresh plan differs.
+    - The browser path gets the same check.
+  - **Tests:**
+    - First a failing test in the `src-tauri` folder-sync tests (`folder_sync_end_to_end_*`, `:2437`): 12 notes `Archiwum/Zażółć-ąćęłńóśźż-{n}.md`, trip the guard, empty the remote, then "allow" with the old list. Assert that 0 files are deleted and an error is returned.
+    - The same scenario in `browserWebdavSync.test.ts`.
+    - Commands: `(cd src-tauri && cargo test --locked sync)`, `npm --prefix web run check`.
+
+- **[P2-BUG] Browser WebDAV sync overwrites or hard-deletes notes edited while the sync runs (no local recheck)** *(audit W3-CRYPTO-SYNC-PUBLISH, 2026-12-16)*
+  - **Scope:** `web/src/rpc/browserWebdavSync.ts` (download `:2108`, merge `~:1927`, delete-local `:2189`, delete-remote 412 fallback `:2217`)
+  - **Problem:**
+    - Local files are read once (`vault.listFiles()`, `:1848`). After many network awaits, the code calls `vault.writeFile` or deletes with no re-check.
+    - The bridge writes and deletes directly on `MemFs` (`src-wasm/src/bridge.rs:343-385`), with no trash and no history.
+    - The Rust engine calls `check_local_unchanged` before each of these steps (`syncrun.rs:1537`).
+    - Trigger: `Projekty/Spotkanie ąćęłńóśźż.md` is planned for download, and the user keeps typing during the GET. The autosave is overwritten by the server version. For delete-local, the fresh edit is hard-deleted.
+  - **Done when:** before each write or delete, the file is re-read with `bridge.readVaultFile` and compared with the listed hash. If it differs, the path is skipped without updating its state, so the next run uploads or merges it.
+  - **Tests:**
+    - First a failing Vitest case in `browserWebdavSync.test.ts`: the fake `fetch` for the GET writes new bytes into the mock vault before answering.
+    - Assert that the edit survives and the next run uploads it. Repeat for merge and delete-local.
+    - Command: `npm --prefix web run check`.
+
+- **[P2-BUG] "Cancel" in the deletion-guard modal fails on desktop and leaves the modal open** *(audit W3-CRYPTO-SYNC-PUBLISH, 2026-12-16)*
+  - **Scope:** `src-tauri/src/sync.rs` (`sync_resolve_deletion_guard`, `:2050-2060`), `web/src/store/appStore.ts` (`resolveSyncDeletionGuard`, `:5067-5072`)
+  - **Problem:**
+    - The frontend sends `'cancel'` (`appStore.ts:5070`, documented in `nativeBridge.ts:2087`). The Rust side accepts only `allow` and `keep`, so `other =>` returns `Err("Invalid deletion guard decision 'cancel'…")`.
+    - The `await` rejects, so `set({syncDeletionGuardOpen:false})` never runs. `void handleAction('cancel')` leaves an unhandled rejection.
+    - The browser path handles cancel (`browserWebdavSync.ts:1663`).
+  - **Done when:**
+    - Desktop `cancel` clears the vault's pending deletions and returns a not-run result.
+    - The modal closes, and it also closes when the call fails.
+  - **Tests:**
+    - A Rust test that `"cancel"` is accepted and clears the pending deletions.
+    - A Vitest test where `syncResolveDeletionGuard` rejects: the modal closes and no unhandled rejection is left.
+    - Commands: `(cd src-tauri && cargo test --locked sync)`, `npm --prefix web run check`.
+
+- **[P2-BUG] Protected publish draws a new random salt every run, so incremental publish re-uploads and re-deletes the whole site** *(audit W3-CRYPTO-SYNC-PUBLISH, 2026-12-16)*
+  - **Scope:** `src-tauri/src/io_publish.rs` (`salt: Vec::new()` at `:1557`, `:1629`, `:2300`), `rust/crates/brulion-publish/src/target.rs` (`ensure_protect_salt`, `:420`), `site.rs:233-239`
+  - **Problem:**
+    - With an empty salt, `protect_site` draws a random one (`protect.rs:418-429`).
+    - The crate already has a persistent `PublishTarget::protect_salt` and `ensure_protect_salt`, but `src-tauri` never calls them.
+    - File names are `HMAC(K(password, salt), path)`, so every `p/*.html` and `f/*` changes on every publish. WebDAV, GitHub and folder targets upload and delete everything; on GitHub that is a full-site commit each time.
+    - The reader's remembered key (`brulion-key:<salt>`) stops matching, so readers must type the password again.
+  - **Done when:**
+    - A protected saved target gets its salt once through `ensure_protect_salt` and persists it in its settings.
+    - A second publish with no changes reports 0 uploaded and 0 deleted.
+    - A password change gives new names.
+  - **Tests:**
+    - First a failing test: build a protected site twice with the same target and password `zażółć`. Assert identical paths and sha256.
+    - Assert that a different password gives different paths.
+    - Command: `(cd src-tauri && cargo test --locked io_publish)`.
+
+- **[P2-BUG] After a partly failed publish or unpublish, Tauri discards the updated manifest, so already-uploaded files stay online for good** *(audit W3-CRYPTO-SYNC-PUBLISH, 2026-12-16)*
+  - **Scope:** `src-tauri/src/io_publish.rs` (`if res.ok { save_target_manifest(...) }` at `:2959` for publish and `:3057` for unpublish)
+  - **Problem:**
+    - Backends fill `report.manifest` with what was really written, even on failure, and set `manifest_changed` (`backend_folder.rs:276-283`, `backend_webdav.rs:144,753`).
+    - The CLI (`brulion-cli/src/commands/publish.rs:949`) and `brulion-app-io/src/publishcontroller.rs:1750` save whenever `manifest_changed` is set. Tauri saves only when `ok`.
+    - Trigger:
+      1. WebDAV returns 507 partway through, after `Szkic ąę.html` was uploaded.
+      2. Mark that page private and publish again, or use Unpublish.
+      3. The file is in neither the manifest nor the new build, so `plan_publish` never deletes it. A private page stays published.
+  - **Done when:**
+    - The manifest is saved whenever `manifest_changed` is set, regardless of `ok`. This applies to publish, unpublish and the git paths.
+    - After the trigger, the next publish deletes `Szkic ąę.html`.
+  - **Tests:**
+    - First a failing test with a folder target where one path is blocked by a symlink, so the report has `ok=false`.
+    - Assert that the saved manifest lists the files that were written, then that a republish after marking the page private deletes it.
+    - Command: `(cd src-tauri && cargo test --locked io_publish)`.
+
+- **[P2-BUG] Encrypting a page whose bytes are not valid UTF-8 destroys the original bytes irrecoverably** *(audit W3-CRYPTO-SYNC-PUBLISH, 2026-12-16)*
+  - **Scope:** `rust/crates/brulion-app-shell/src/shell.rs` (`encryption_encrypt_note`, `:8326-8357`)
+  - **Problem:**
+    - `vault.read_text` (`:8330`) decodes lossily, turning invalid sequences into `U+FFFD` (`brulion-vault/src/util.rs:207`). The page is then encrypted (`:8340`).
+    - The original is removed with `remove_permanently` (`:8353`), so it never reaches `.trash`.
+    - `purge_plaintext_traces` (`:8357`) also deletes the history snapshot of the original bytes.
+    - The project already protects against this for ordinary rewrites (`brulion-notebook/src/pages.rs:98` `holds_utf8`).
+    - Trigger: `Hasło.md` in CP1250, `Za\xbf\xf3\xb3\xe6 g\xea\x9cl\xb9 ja\x9f\xf1\n`, encrypted with "Encrypt page…". Only the `U+FFFD` text survives, and there is no copy anywhere.
+  - **Done when:**
+    - Non-UTF-8 bytes (checked with `read_binary` + `from_utf8`) make `encryption.encryptNote` refuse.
+    - On refusal it writes no `.mdenc`, leaves the `.md` byte-identical and keeps its history.
+    - UTF-8 pages, with or without a BOM and with LF or CRLF, behave as they do now.
+  - **Tests:**
+    - First a failing test in `brulion-app-shell/tests/encrypt_note_history_purge.rs` (`MemFs`): seed the CP1250 bytes above and encrypt with password `hasło-żółć-123`.
+    - Assert an error, no `.mdenc`, unchanged bytes and unchanged `history.list`.
+    - Control case: `Zażółć gęślą jaźń\r\n` encrypts and decrypts back byte-for-byte.
+    - Command: `(cd rust && cargo test -p brulion-app-shell --test encrypt_note_history_purge)`.
+
+- **[P2-BUG] "Encrypt selection" leaves the selected plaintext in the page's local version history** *(audit W3-CRYPTO-SYNC-PUBLISH, 2026-12-16)*
+  - **Scope:** `rust/crates/brulion-app-shell/src/shell.rs` (`encryption_encrypt_inline`, `:8500-8557`; the write at `:8789-8790`), `brulion-vault/src/vault.rs:1490-1499`
+  - **Problem:**
+    - The inline write goes through `set_history_reason("edit")` + `write_text`. `write_text` calls `snapshot_cached` with the old content first (`vault.rs:1499`), and nothing purges it.
+    - Whole-page encryption does purge the history (`shell.rs:8357`, `docs/SYNC-ENCRYPTION.md`). The guide (`docs/guide/en/Privacy and encryption.md:39`) names only backups, other devices and the server as keeping old text, not this device's history.
+    - Trigger:
+      1. `Finanse.md` holds `Hasło do banku: Zażółć-1234`, and the last snapshot is more than 300 s old (`history.rs:768-775`).
+      2. Encrypt that selection.
+      3. `history.read` of the new snapshot returns the password in plain text.
+  - **Done when:**
+    - After `encryptInline` over a range, no snapshot of that page contains the encrypted fragment: the snapshots are purged or rewritten.
+    - Other pages' histories are untouched.
+    - Encrypting without a range (the text is appended from the dialog) is unaffected.
+  - **Tests:**
+    - First a failing test next to `tests/encrypt_inline.rs`, with the `DeviceStateConfig` harness and `FixedClock` moved forward more than 5 minutes.
+    - Assert that neither `history.read` nor any file under `history/` contains `Zażółć-1234`.
+    - Assert that `ąćęłńóśźż` is still in the page.
+    - Command: `(cd rust && cargo test -p brulion-app-shell --test encrypt_inline)`.
+
 - **[P2-BUG] CalDAV event alarms ring an hour early inside the autumn DST repeat hour** *(verified from PR #736, 2026-12-16)*
   - **Scope:** `rust/crates/brulion-caldav/src/eventalarms.rs` (`event_notifications`, `:177-193`), `src-tauri/src/integrations.rs` (`logic_tests::caldav_alarms_ring_at_the_right_instant_across_fall_back`, `:6243`)
   - **Problem:**
