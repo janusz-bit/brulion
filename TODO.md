@@ -55,12 +55,6 @@ additional deep-dive audit waves whenever the backlog drains while quota remains
     - Failing unit test first in `src-tauri/src/paths.rs` covering `MAILTO:`, `Mailto:`, `mailto:`, whitespace, deduplication across mixed-case `MAILTO:`/`mailto:`, and Polish characters `ąćęłńóśźż`.
     - Command: `(cd src-tauri && cargo test --locked paths)`.
 
-- **[TEST] Add native unit tests for `asystent` tools and excerpts** *(proposed by audit-4-rust-cli-acp-plugins, 2026-12-16)*
-  - **Scope:** `plugins/asystent/` (tests only; same wasm/`SOURCE_SHA256` rule)
-  - **Problem:** 4993 LOC with **zero** native unit tests. `excerpt.rs` (text cutting, where Polish diacritics and emoji are a UTF-8 slicing risk), `tools.rs` (argument clamping such as `(n as isize).clamp(1, 50)` at `tools.rs:759`, tool-call JSON parsing) and `chat.rs` (history budget) are tested only through `rust/crates/brulion-wasm-plugins/tests/asystent_wasm.rs`.
-  - **Done when:** pure functions in `excerpt.rs`/`tools.rs`/`chat.rs` have tests for empty input, Polish multibyte text at every cut limit, malformed or missing tool arguments, and out-of-range numbers.
-  - **Tests:** `#[cfg(test)]` modules, plus a small proptest-free loop over every char boundary of a `zażółć gęślą jaźń 🦀` string. Command: `(cd plugins && cargo test -p asystent)`.
-
 - **[TEST] Add native unit tests for the `silownia` workout parser, weight and units** *(proposed by audit-4-rust-cli-acp-plugins, 2026-12-16)*
   - **Scope:** `plugins/silownia/` (tests only; same wasm/`SOURCE_SHA256` rule)
   - **Problem:** 6431 LOC. All 9 native tests are in `media.rs`. `parser.rs`, `workout.rs` (rest clamp `workout.rs:372`), `weight.rs`, `util.rs` (number formatting `util.rs:62`, month parse `util.rs:326` with an `unwrap_or(1)` fallback) and `commands.rs` (`clamp(1.0, 2000.0)` at line 384) have none.
