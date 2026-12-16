@@ -31,29 +31,6 @@ additional deep-dive audit waves whenever the backlog drains while quota remains
 
 ## Backlog
 
-- **[P1-BUG] Stop interval schedules re-firing every tick in the autumn DST hour, and catch-up runs firing twice** *(proposed by audit-1-rust-core, 2026-12-16)*
-  - **Scope:** `rust/crates/brulion-schedule/`
-  - **Problem:**
-    - **Re-firing in the repeated hour.** `next_run`, `src/lib.rs:446-451`, rebuilds the instant from a wall-clock `last_run` that has no offset: `Now::new(after.date.to_datetime(from_time), zone)`. That resolves to the earlier copy of a repeated time.
-      - Europe/Warsaw, 2026-10-25, "co godzinę": it runs at 02:10 CEST and stores "02:10".
-      - The next run is 02:10 CEST + 60 min = 02:10 CET, which also reads "02:10".
-      - `is_due` compares wall-clock times, so at 02:11 the run is due again. Every later run stores the current minute, and this repeats each tick until about 03:00 CET.
-      - Each extra run starts another AI conversation. The existing DST test (around line 576) only covers "co 3 godziny" from 01:00.
-    - **Double run after a catch-up.** `matches`, `src/lib.rs:259-270`, ignores interval and anchor: `Freq::Week => !r.weekdays_only || workday` (no weekdays set), `Freq::Year => true`, and `Freq::Day` ignores the interval.
-      - `next_run` (`:454-456`) returns today at the rule's time whenever `matches(...) && *time > from_time`.
-      - "co tydzień o 9": the app catches up on Friday at 07:00, then runs again at Friday 09:00.
-      - "co roku o 9": after a late catch-up the series drifts to the catch-up day for good, because only monthly rules are `anchored()` (`:251`).
-      - "co 2 dni o 9" gets a second run on the catch-up day too.
-  - **Done when:**
-    - Across 01:00–04:00 on 2026-10-25 (Warsaw), an N-minute interval runs elapsed÷N times (±1).
-    - A run after a catch-up never falls on the same day unless the series really has a run that day.
-    - Yearly, weekly and n-daily series keep their anchor day.
-  - **Tests:**
-    - Regression test: a minute-by-minute `is_due`/`next_run` simulation for intervals {15, 30, 60} with `last_run` at 02:05, 02:50 and 02:59 on 2026-10-25.
-    - Catch-up matrix: "co tydzień o 9", "co 2 dni o 9", "co roku o 9", "co 2 tygodnie w poniedziałek o 9", "w dni robocze o 8", each caught up at 07:00 on a day outside the series.
-    - Proptest: successive `next_run` values strictly increase in real time.
-    - `cargo test -p brulion-schedule`
-
 - **[P1-BUG] Remove exponential backtracking in Qt-format date parsing (`M`/`d` tokens)** *(proposed by audit-1-rust-core, 2026-12-16)*
   - **Scope:** `rust/crates/brulion-dates/`
   - **Problem:**
@@ -115,10 +92,10 @@ additional deep-dive audit waves whenever the backlog drains while quota remains
   - **Tests:** first, failing tests on a `tempfile::TempDir` in a new `rust/crates/brulion-cli-serve/tests/state_fs.rs`: (1) an existing `x.new` keeps its bytes after `write_private_atomic("x")`; (2) on unix, a symlink `x.new -> outside/secret` leaves `outside/secret` unchanged; (3) on unix, a 0755 target stays 0755 after a code-file write (the ACP `write_code_file` path, driven as in `tests/acp_host.rs`); (4) state files are still 0600. Also a Polish name `zażółć.md`. Command: `(cd rust && cargo test -p brulion-cli-serve --test state_fs --test acp_host)`.
 
 - **[P1-BUG] Re-read the system time zone in the desktop reminder scheduler** *(proposed by audit-5-tauri-android-wasm, 2026-12-16)*
-  - **Scope:** `src-tauri/src/reminders.rs`
-  - **Problem:** The reminder thread reads the zone once: `let tz = TimeZone::system();` (`src-tauri/src/reminders.rs:1525`). It moves that value into the clock closure (`:1526-1528`), into `ReminderEngine::new` (scheduler and `self.tz`, `:394-423`), and into the CalDAV source (`:470-481`). Nothing rebuilds them later: `SyncNow`, `tick` and `next_wake_delay` reuse the frozen value. Example: a laptop with automatic time zone travels from Europe/Warsaw to Europe/London with the app running. `- [ ] Call @remind(09:00)` fires at 08:00 London time. The same happens across a manual zone change. This breaks the "reminders are local wall-clock time" convention. Android already handles `ACTION_TIMEZONE_CHANGED` (`AlarmScheduler.rearmFromStore`). Desktop does not.
-  - **Done when:** On each tick or heartbeat, the engine compares `TimeZone::system()` with the zone it has (IANA name or offset rules). On a change it swaps the zone in the clock, the scheduler and the CalDAV source, then does a full `refresh`, so pending reminders keep their local wall-clock time. The swap is visible in `RemindersStatusDto`, or at least logged.
-  - **Tests:** Make the zone injectable as `Arc<dyn Fn() -> TimeZone>`, as the clock already is. Failing test: engine set to `Europe/Warsaw` with a reminder at 09:00 local; switch the provider to `Europe/London`; tick. The next fire must be 09:00 London (assert via `status().upcoming` or `next_fire_time()`). Add a case across a DST date (2026-10-25). Command: `(cd src-tauri && cargo test --locked reminders)`.
+  - **Scope:** `src-tauri/src/reminders.rs`, `src-tauri/src/backend.rs`, `rust/crates/brulion-app-shell/src/shell.rs` (plus `rust/crates/brulion-reminders/` if unnamed/POSIX zone cache invalidation needs a helper)
+  - **Problem:** The reminder thread reads the zone once: `let tz = TimeZone::system();` (`src-tauri/src/reminders.rs:1525`). It moves that value into the clock closure (`:1526-1528`), into `ReminderEngine::new` (scheduler and `self.tz`, `:394-423`), and into the CalDAV source (`:470-481`). In addition, note reminders resolve `@remind(HH:MM)` against `index.time_zone()` (`rust/crates/brulion-reminders/src/notifications.rs:486-490,508`), which is initialized once from `ShellConfig { time_zone: TimeZone::system() }` (`src-tauri/src/backend.rs:490`) and held by `AppShell` (`rust/crates/brulion-app-shell/src/shell.rs:308,1317`) without a setter. Nothing rebuilds or updates them later: `SyncNow`, `tick` and `next_wake_delay` reuse the frozen value (and `jiff`'s `TimeZone::system()` caches for 5 minutes unless `jiff::tz::reset_system_time_zone_cache()` is called). Example: a laptop with automatic time zone travels from Europe/Warsaw to Europe/London with the app running. `- [ ] Call @remind(09:00)` fires at 08:00 London time. The same happens across a manual zone change. This breaks the "reminders are local wall-clock time" convention. Android already handles `ACTION_TIMEZONE_CHANGED` (`AlarmScheduler.rearmFromStore`). Desktop does not.
+  - **Done when:** On each tick or heartbeat, the engine resets `jiff`'s system TZ cache (in the default provider) and compares `TimeZone::system()` with the zone it has (IANA name, or offset/transition rules for unnamed/POSIX zones). On a change it updates `AppShell`/`AppBackend` and the active `VaultIndex` time zone (verifying whether any indexed task/reminder timestamps or unnamed-zone `NotificationCache` entries need invalidation), swaps the zone in the clock, the scheduler (preserving persisted handled/missed state) and the CalDAV source, then does a full `refresh`, so pending note and CalDAV reminders keep their local wall-clock time. The swap is visible in `RemindersStatusDto`, or at least logged.
+  - **Tests:** Make the zone injectable as `Arc<dyn Fn() -> TimeZone>`, as the clock already is. Failing test: engine set to `Europe/Warsaw` with a note reminder at 09:00 local; switch the provider to `Europe/London`; tick. The next fire must be 09:00 London (assert via `status().upcoming` or `next_fire_time()`). Add a case across a DST date (2026-10-25) and verify `src-wasm` still compiles against `brulion-app-shell`. Commands: `(cd rust && cargo test -p brulion-app-shell -p brulion-reminders)`, `(cd src-tauri && cargo test --locked reminders)`, `(cd src-wasm && cargo check --locked)`.
 
 - **[P1-BUG] Keep draining ACP agent stderr after non-UTF-8 output** *(proposed by audit-5-tauri-android-wasm, 2026-12-16)*
   - **Scope:** `src-tauri/src/acp_agents.rs` (the two stderr reader threads)
