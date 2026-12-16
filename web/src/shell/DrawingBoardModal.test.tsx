@@ -1,0 +1,256 @@
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { AttachmentItem, DrawingElementDto, DrawingSceneDto } from '@/rpc';
+import { useAppStore } from '@/store/appStore';
+import { DrawingBoardModal } from './DrawingBoardModal';
+
+type Deferred<T> = { promise: Promise<T>; resolve: (v: T) => void };
+
+function deferred<T>(): Deferred<T> {
+  let resolve!: (v: T) => void;
+  const promise = new Promise<T>((r) => {
+    resolve = r;
+  });
+  return { promise, resolve };
+}
+
+function rect(id: string): DrawingElementDto {
+  return {
+    id,
+    kind: 'rect',
+    x: 10,
+    y: 10,
+    width: 50,
+    height: 30,
+    angle: 0,
+    strokeColor: '#000000',
+    strokeWidth: 2,
+    opacity: 1,
+    points: [],
+  } as unknown as DrawingElementDto;
+}
+
+function scene(path: string, elements: DrawingElementDto[], extra: Partial<DrawingSceneDto> = {}): DrawingSceneDto {
+  return {
+    path,
+    width: 800,
+    height: 480,
+    darkBacking: false,
+    elements,
+    ...extra,
+  };
+}
+
+function attachment(path: string, previewUrl?: string): AttachmentItem {
+  return {
+    id: path,
+    kind: 'image',
+    name: path.split('/').pop() ?? path,
+    path,
+    previewUrl,
+    referencedBy: [],
+    sizeBytes: 10,
+    updatedAt: '2026-12-16T00:00:00Z',
+  };
+}
+
+let attachmentItems: AttachmentItem[] = [];
+
+function installStore(readDrawing: (path: string) => Promise<DrawingSceneDto | null>) {
+  const client = {
+    dispose: vi.fn(),
+    subscribe: vi.fn(() => () => {}),
+    call: vi.fn((method: string) => {
+      if (method === 'attachments.list') return Promise.resolve({ items: attachmentItems });
+      return Promise.resolve({});
+    }),
+  };
+  useAppStore.setState({
+    client: client as never,
+    dark: false,
+    vaultPath: '/vault',
+    drawingBoardOpen: false,
+    activeDrawingPath: null,
+    drawingInsertTargetPageId: null,
+    readDrawing: vi.fn(readDrawing) as never,
+  });
+}
+
+function drawStroke() {
+  fireEvent.click(screen.getByTestId('drawing-tool-freedraw'));
+  const canvas = screen.getByTestId('drawing-svg-canvas');
+  const ev = (type: string, x: number, y: number) => {
+    const e = new MouseEvent(type, { bubbles: true, clientX: x, clientY: y });
+    Object.defineProperty(e, 'pointerType', { value: 'mouse' });
+    Object.defineProperty(e, 'pressure', { value: 0.5 });
+    return e;
+  };
+  fireEvent(canvas, ev('pointerdown', 20, 20));
+  fireEvent(canvas, ev('pointermove', 60, 40));
+  fireEvent(canvas, ev('pointermove', 90, 50));
+  fireEvent(canvas, ev('pointerup', 90, 50));
+}
+
+function elementCount(): number {
+  return screen.getByTestId('drawing-svg-canvas').querySelectorAll('[data-element-id]').length;
+}
+
+function backdropHref(): string | null {
+  const img = screen.getByTestId('drawing-svg-canvas').querySelector('image');
+  return img ? img.getAttribute('href') : null;
+}
+
+describe('DrawingBoardModal — theme flips, racing reads and image backdrops', () => {
+  beforeEach(() => {
+    attachmentItems = [];
+  });
+
+  afterEach(() => {
+    cleanup();
+    vi.restoreAllMocks();
+  });
+
+  it('keeps unsaved strokes and the dirty marker when dark mode flips while open', async () => {
+    installStore(() => Promise.resolve(null));
+    render(<DrawingBoardModal />);
+    act(() => useAppStore.setState({ drawingBoardOpen: true }));
+    drawStroke();
+    expect(elementCount()).toBe(1);
+    expect(screen.queryByTestId('drawing-unsaved-badge')).toBeTruthy();
+
+    act(() => useAppStore.setState({ dark: true }));
+    expect(elementCount()).toBe(1);
+    expect(screen.queryByTestId('drawing-unsaved-badge')).toBeTruthy();
+
+    act(() => useAppStore.setState({ dark: false }));
+    expect(elementCount()).toBe(1);
+    expect(screen.queryByTestId('drawing-unsaved-badge')).toBeTruthy();
+  });
+
+  it('does not re-read a saved drawing (dropping edits) when dark mode flips', async () => {
+    const read = vi.fn(() => Promise.resolve(scene('assets/szkic.svg', [rect('a')])));
+    installStore(read);
+    render(<DrawingBoardModal />);
+    act(() => useAppStore.setState({ drawingBoardOpen: true, activeDrawingPath: 'assets/szkic.svg' }));
+    await waitFor(() => expect(elementCount()).toBe(1));
+    drawStroke();
+    expect(elementCount()).toBe(2);
+
+    act(() => useAppStore.setState({ dark: true }));
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(read).toHaveBeenCalledTimes(1);
+    expect(elementCount()).toBe(2);
+    expect(screen.queryByTestId('drawing-unsaved-badge')).toBeTruthy();
+  });
+
+  it('a blank, untouched board follows the theme for its backing', () => {
+    installStore(() => Promise.resolve(null));
+    render(<DrawingBoardModal />);
+    act(() => useAppStore.setState({ drawingBoardOpen: true }));
+    const canvas = () => screen.getByTestId('drawing-svg-canvas');
+    expect(canvas().getAttribute('data-dark-backing')).toBe('false');
+    act(() => useAppStore.setState({ dark: true }));
+    expect(canvas().getAttribute('data-dark-backing')).toBe('true');
+  });
+
+  it('ignores a late read of a previous path (A resolves after B)', async () => {
+    const a = deferred<DrawingSceneDto | null>();
+    const b = deferred<DrawingSceneDto | null>();
+    installStore((path) => (path.includes('A') ? a.promise : b.promise));
+    render(<DrawingBoardModal />);
+    act(() => useAppStore.setState({ drawingBoardOpen: true, activeDrawingPath: 'assets/A-łódź.svg' }));
+    act(() => useAppStore.setState({ activeDrawingPath: 'assets/B-żółw.svg' }));
+    await act(async () => {
+      b.resolve(scene('assets/B-żółw.svg', [rect('b1')]));
+      await b.promise;
+    });
+    expect(elementCount()).toBe(1);
+    await act(async () => {
+      a.resolve(scene('assets/A-łódź.svg', [rect('a1'), rect('a2'), rect('a3')], { backdropPath: 'assets/a.png' }));
+      await a.promise;
+    });
+    expect(elementCount()).toBe(1);
+    expect(screen.getByTestId('drawing-svg-canvas').querySelector('[data-element-id="b1"]')).toBeTruthy();
+    expect(backdropHref()).toBeNull();
+  });
+
+  it('ignores a read that resolves after the modal closed and reopens blank', async () => {
+    const a = deferred<DrawingSceneDto | null>();
+    installStore(() => a.promise);
+    render(<DrawingBoardModal />);
+    act(() => useAppStore.setState({ drawingBoardOpen: true, activeDrawingPath: 'assets/A.svg' }));
+    act(() => useAppStore.getState().closeDrawingBoard());
+    act(() => useAppStore.setState({ drawingBoardOpen: true }));
+    await act(async () => {
+      a.resolve(scene('assets/A.svg', [rect('a1'), rect('a2')]));
+      await a.promise;
+    });
+    expect(elementCount()).toBe(0);
+    expect(screen.queryByTestId('drawing-unsaved-badge')).toBeNull();
+  });
+
+  it('switching from a saved drawing to a new blank one clears its strokes', async () => {
+    installStore(() => Promise.resolve(scene('assets/A.svg', [rect('a1')])));
+    render(<DrawingBoardModal />);
+    act(() => useAppStore.setState({ drawingBoardOpen: true, activeDrawingPath: 'assets/A.svg' }));
+    await waitFor(() => expect(elementCount()).toBe(1));
+    act(() => useAppStore.setState({ activeDrawingPath: null }));
+    expect(elementCount()).toBe(0);
+  });
+
+  it('resolves a reopened image backdrop with a Polish filename into <image href>', async () => {
+    const path = 'assets/zażółć gęślą jaźń.png';
+    attachmentItems = [attachment(path, 'data:image/png;base64,AAAA')];
+    installStore(() =>
+      Promise.resolve(scene('assets/szkic.svg', [rect('a1')], { backdropPath: path, backdropOpacity: 0.4 })),
+    );
+    render(<DrawingBoardModal />);
+    act(() => useAppStore.setState({ drawingBoardOpen: true, activeDrawingPath: 'assets/szkic.svg' }));
+    await waitFor(() => expect(backdropHref()).toBe('data:image/png;base64,AAAA'));
+    expect(screen.getByTestId('drawing-svg-canvas').querySelector('image')?.getAttribute('opacity')).toBe('0.4');
+  });
+
+  it('keeps the backdrop of the current path when switching between drawings', async () => {
+    attachmentItems = [
+      attachment('assets/a.png', 'data:image/png;base64,AAAA'),
+      attachment('assets/b.png', 'data:image/png;base64,BBBB'),
+    ];
+    const a = deferred<DrawingSceneDto | null>();
+    installStore((p) =>
+      p.includes('A')
+        ? a.promise
+        : Promise.resolve(scene('assets/B.svg', [], { backdropPath: 'assets/b.png' })),
+    );
+    render(<DrawingBoardModal />);
+    act(() => useAppStore.setState({ drawingBoardOpen: true, activeDrawingPath: 'assets/A.svg' }));
+    act(() => useAppStore.setState({ activeDrawingPath: 'assets/B.svg' }));
+    await waitFor(() => expect(backdropHref()).toBe('data:image/png;base64,BBBB'));
+    await act(async () => {
+      a.resolve(scene('assets/A.svg', [], { backdropPath: 'assets/a.png' }));
+      await a.promise;
+    });
+    expect(backdropHref()).toBe('data:image/png;base64,BBBB');
+  });
+
+  it('a missing or malformed image backdrop renders no image and does not crash', async () => {
+    attachmentItems = [];
+    installStore(() =>
+      Promise.resolve(scene('assets/szkic.svg', [rect('a1')], { backdropPath: '   ' })),
+    );
+    render(<DrawingBoardModal />);
+    act(() => useAppStore.setState({ drawingBoardOpen: true, activeDrawingPath: 'assets/szkic.svg' }));
+    await waitFor(() => expect(elementCount()).toBe(1));
+    expect(backdropHref()).toBeNull();
+
+    cleanup();
+    installStore(() =>
+      Promise.resolve(scene('assets/inny.svg', [rect('a1')], { backdropPath: 'assets/brak.png' })),
+    );
+    render(<DrawingBoardModal />);
+    act(() => useAppStore.setState({ drawingBoardOpen: true, activeDrawingPath: 'assets/inny.svg' }));
+    await waitFor(() => expect(elementCount()).toBe(1));
+    expect(backdropHref()).toBeNull();
+  });
+});

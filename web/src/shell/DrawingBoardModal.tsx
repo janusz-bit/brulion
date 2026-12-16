@@ -28,6 +28,7 @@ import {
 } from '@/rpc';
 import { useAppStore } from '@/store/appStore';
 import { resolveTokenColorForSvg } from '@/styles/theme';
+import { findVaultAttachment, resolveNoteAssetUrl } from './assetUrls';
 import {
   buildPressureStrokePath,
   dashArrayFor,
@@ -193,6 +194,7 @@ function renderDrawingElement(
 
   const elKey = el.id || `el-${index}`;
   const commonProps = {
+    'data-element-id': elKey,
     className: highlighterClass,
     opacity,
     transform,
@@ -343,6 +345,7 @@ export function DrawingBoardModal() {
   const insertTargetPageId = useAppStore((s) => s.drawingInsertTargetPageId);
   const drawingsList = useAppStore((s) => s.drawingsList);
   const dark = useAppStore((s) => s.dark);
+  const vaultPath = useAppStore((s) => s.vaultPath);
   const readDrawing = useAppStore((s) => s.readDrawing);
   const saveDrawing = useAppStore((s) => s.saveDrawing);
   const importExcalidraw = useAppStore((s) => s.importExcalidraw);
@@ -438,15 +441,40 @@ export function DrawingBoardModal() {
   // Load attachments list for backdrop picker
   useEffect(() => {
     if (!open || !client) return;
+    let cancelled = false;
     void client
       .call('attachments.list', {})
-      .then((res) => setAttachments(res.items))
+      .then((res) => {
+        if (!cancelled) setAttachments(res.items);
+      })
       .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
   }, [open, client]);
 
+  // The board's theme at the moment of an open/path transition. Read through a ref so a theme
+  // flip while open never re-runs the load/reset effect below (it would wipe unsaved strokes).
+  const darkRef = useRef(dark);
+  darkRef.current = dark;
+  const dirtyRef = useRef(dirty);
+  dirtyRef.current = dirty;
+
+  useEffect(() => {
+    if (open) setInsertIntoNote(Boolean(insertTargetPageId));
+  }, [open, insertTargetPageId]);
+
+  // A pristine new board follows the app theme for its backing; anything drawn, loaded or
+  // toggled by hand keeps its own backing.
+  useEffect(() => {
+    if (!open || activeDrawingPath || dirtyRef.current) return;
+    setDarkBacking(dark);
+  }, [dark, open, activeDrawingPath]);
+
+  // Runs only on an open transition or an `activeDrawingPath` change, never on a theme flip.
   useEffect(() => {
     if (!open) return;
-    setInsertIntoNote(Boolean(insertTargetPageId));
+    let cancelled = false;
     setDraftElement(null);
     setSelectedIds([]);
     setMarquee(null);
@@ -460,8 +488,12 @@ export function DrawingBoardModal() {
     if (activeDrawingPath) {
       setFilePath(activeDrawingPath);
       setFormat(activeDrawingPath.toLowerCase().includes('.excalidraw') ? 'excalidraw' : 'svg');
+      // Clear the previous drawing at once so a slow read never shows (or saves over) it.
+      setBackdrop(null);
+      setHistory([[]]);
+      setHistoryIndex(0);
       void readDrawing(activeDrawingPath).then((scene) => {
-        if (!scene) return;
+        if (cancelled || !scene) return;
         setWidth(scene.width || CANVAS_WIDTH);
         setHeight(scene.height || CANVAS_HEIGHT);
         setDarkBacking(scene.darkBacking);
@@ -483,20 +515,39 @@ export function DrawingBoardModal() {
         }
         setHistory([scene.elements]);
         setHistoryIndex(0);
-      });
+        setDirty(false);
+      }, () => {});
     } else {
       setFormat('svg');
       setFilePath(defaultDrawingPath('svg'));
       setWidth(CANVAS_WIDTH);
       setHeight(CANVAS_HEIGHT);
-      setDarkBacking(dark);
+      setDarkBacking(darkRef.current);
       setPaper('blank');
       setPaperSpacing(24);
       setBackdrop(null);
       setHistory([[]]);
       setHistoryIndex(0);
     }
-  }, [open, activeDrawingPath, insertTargetPageId, dark, readDrawing]);
+    return () => {
+      cancelled = true;
+    };
+  }, [open, activeDrawingPath, readDrawing]);
+
+  // Resolve a saved image backdrop (stored by path only) into a displayable URL: the vault
+  // attachment's preview URL (browser/WASM), or the asset protocol URL on Tauri.
+  useEffect(() => {
+    if (!backdrop || backdrop.kind !== 'image' || backdrop.url) return;
+    const path = backdrop.path;
+    const hit = findVaultAttachment(path, attachments);
+    const url = hit
+      ? resolveNoteAssetUrl(hit.path, vaultPath, attachments)
+      : isTauriRuntime() && path.trim()
+        ? resolveNoteAssetUrl(path, vaultPath, attachments)
+        : null;
+    if (!url) return;
+    setBackdrop((prev) => (prev && prev.path === path && !prev.url ? { ...prev, url } : prev));
+  }, [backdrop, attachments, vaultPath]);
 
   // Resolve PDF backdrop page bitmap via Tauri when backdrop is a PDF
   useEffect(() => {
