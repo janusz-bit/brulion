@@ -31,17 +31,6 @@ additional deep-dive audit waves whenever the backlog drains while quota remains
 
 ## Backlog
 
-- **[P1-BUG] Catch Nix package hash/lock drift before it lands on main** *(proposed by audit-8-e2e-clipper-scripts, 2026-12-16)*
-  - **Scope:** `.github/workflows/nix-rust.yml` (or `web.yml`), `scripts/update-nix-npm-hash.sh`
-  - **Problem:** `nix/packages/tauri-npm-deps.nix:25` pins a fixed-output hash of `web/package-lock.json`. `nix/packages/cli-rs.nix:40` and `tauri.nix:101` vendor `rust/Cargo.lock` and `src-tauri/Cargo.lock`.
-    - `nix-rust.yml:12-29` (the only job building `.#brulion` and `.#brulion-cli`) triggers only on `flake.*`, `nix/**` and a few scripts. It ignores `web/package-lock.json`, `rust/**`, `src-tauri/**` and `web/**`.
-    - `update-nix-npm-hash.sh --check` exists (`:11,74-79`) but no workflow runs it.
-    - So a dependency bump in `web/package-lock.json` without regenerating the hash merges green, and `nix build .#brulion` (the NixOS flake default) breaks on `main`.
-  - **Done when:**
-    - A light job runs `scripts/update-nix-npm-hash.sh --check` whenever `web/package-lock.json` or `nix/packages/tauri-npm-deps.nix` changes.
-    - `nix-rust.yml` also triggers on `rust/Cargo.lock`, `src-tauri/Cargo.lock` and `web/package-lock.json` (or runs nightly).
-  - **Tests:** On a branch, bump one dependency in `web/package-lock.json` without touching the `.nix` file. The new job must fail with "is out of date". `scripts/update-nix-npm-hash.sh --check` exits 1.
-
 - **[P2-BUG] Make `min`/`max`/`median` order-independent with NaN; keep table formulas byte-identical on edits** *(proposed by audit-1-rust-core, 2026-12-16)*
   - **Scope:** `rust/crates/brulion-calc/`
   - **Problem:**
@@ -61,12 +50,6 @@ additional deep-dive audit waves whenever the backlog drains while quota remains
     - `root_units` cases from the problem list.
     - `calculations_never_panic_unicode` over `\PC{0,300}` mixed with `× ÷ − √ ≤ ∞ € zł`, NBSP and CRLF.
     - `cargo test -p brulion-calc`
-
-- **[P2-BUG] Page Forgejo/Gitea recursive trees instead of failing at 1000 files** *(proposed by audit-2-rust-storage-sync, 2026-12-16)*
-  - **Scope:** `rust/crates/brulion-github/`
-  - **Problem:** `rust/crates/brulion-github/src/forgejo.rs:162` asks `/git/trees/{sha}?recursive=true&per_page=100000` once and never sends `page`. Forgejo/Gitea caps `per_page` at `[api] DEFAULT_GIT_TREES_PER_PAGE` (default 1000), returns `"truncated": true`, and expects the client to page with `page=N`. `tree_of` (`client.rs:564-567`) keeps that flag, and the pull then stops with `ErrorCode::TooLarge` "more files than GitHub lists at once" (`reposync.rs:1334`). Publishing does the same at `brulion-publish/src/backend_github.rs:239`. Scenario: a notebook with 1001 files linked to a Forgejo repository can never pull and can never publish a site there. GitHub's own truncation is a real limit; Forgejo's is not.
-  - **Done when:** The Forgejo `tree()` loops `page=1..` while `truncated` is true, with a page cap like GitLab's `MAX_PAGES` (`gitlab.rs:29`), and joins the entries. It returns `truncated: false` once it has everything. A page that stops arriving or repeats ends with an error rather than a partial tree.
-  - **Tests:** In `tests/hosts.rs`, a mock transport answers 2500 entries in pages of 1000 with `truncated: true/true/false`. Before the fix it ends in a TooLarge pull error; after it, the pull plans all 2500 files. Add a test where a server keeps returning `truncated: true`, which must hit the cap and give an error, and a Polish file name `zażółć.md` across a page boundary. Run `cargo test -p brulion-github`, then `cargo test -p brulion-publish` to check the publish path.
 
 - **[P2-BUG] Give each Todoist listing its own page budget and warn when one is cut; cover the cloud-import guards** *(proposed by audit-2-rust-storage-sync, 2026-12-16)*
   - **Scope:** `rust/crates/brulion-cloudimport/`
