@@ -603,6 +603,12 @@ export interface AppState {
   gymSummary: GymSummaryResult | null;
   gymUnit: GymUnit;
   activeCanvas: CanvasDocument | null;
+  /**
+   * The board (other than the synthetic `canvas-main`) whose explicit `canvas.read` is the newest
+   * one still on its way, or null. While it is set, `CanvasView` must not open the first listed
+   * board in its place.
+   */
+  canvasRequestedId: string | null;
   activeBasePath: string | null;
   conflicts: ConflictEntry[];
   attachments: AttachmentItem[];
@@ -1878,6 +1884,7 @@ function createVaultScopedResetState() {
     habits: [] as HabitEntry[],
     gymSummary: null as GymSummaryResult | null,
     activeCanvas: null as CanvasDocument | null,
+    canvasRequestedId: null as string | null,
     activeBasePath: null as string | null,
     conflicts: [] as ConflictEntry[],
     attachments: [] as AttachmentItem[],
@@ -1944,6 +1951,7 @@ async function hydrateBootstrapData(args: {
   // This read of `canvas-main` supersedes board reads and saves still on their way from before
   // this start; a board read or save started after it wins over it.
   const canvasSeq = ++canvasLoadSeq;
+  set({ canvasRequestedId: null });
   const tasksSeq = tasksLoadSeq;
   const attachmentsSeq = attachmentsLoadSeq;
   const calendarSeq = calendarLoadSeq;
@@ -2079,6 +2087,7 @@ async function reloadVaultSecondaryData(
   // Reading `canvas-main` of the notebook just opened supersedes any board read or save still on
   // its way from the previous notebook; a board read or save started after this one wins.
   const canvasSeq = ++canvasLoadSeq;
+  set({ canvasRequestedId: null });
   const [
     cmdList,
     habitsRes,
@@ -2527,6 +2536,7 @@ const INITIAL_DATA_STATE = {
   gymSummary: null as GymSummaryResult | null,
   gymUnit: 'kg' as GymUnit,
   activeCanvas: null as CanvasDocument | null,
+  canvasRequestedId: null as string | null,
   activeBasePath: null as string | null,
   conflicts: [] as ConflictEntry[],
   attachments: [] as AttachmentItem[],
@@ -6801,9 +6811,17 @@ export const useAppStore = create<AppState>((set, get) => ({
     const { client } = get();
     if (!client) return;
     const mySeq = ++canvasLoadSeq;
-    const doc = await client.call('canvas.read', { canvasId });
-    if (mySeq === canvasLoadSeq) {
-      set({ activeCanvas: doc });
+    // An explicit board is on its way: `CanvasView`'s first-listed-board fallback waits for it.
+    // A read of the synthetic `canvas-main` asks for no board in particular and lets it run.
+    set({ canvasRequestedId: canvasId === 'canvas-main' ? null : canvasId });
+    try {
+      const doc = await client.call('canvas.read', { canvasId });
+      if (mySeq === canvasLoadSeq) {
+        set({ activeCanvas: doc, canvasRequestedId: null });
+      }
+    } catch (err) {
+      if (mySeq === canvasLoadSeq) set({ canvasRequestedId: null });
+      throw err;
     }
   },
 
@@ -6813,6 +6831,8 @@ export const useAppStore = create<AppState>((set, get) => ({
     // A save is the newest word on the board: a `canvas.read` that started before it must not
     // put the pre-save board back, and a board read or save started after it wins over it.
     const mySeq = ++canvasLoadSeq;
+    // The save supersedes any board read still on its way, so nothing is pending any more.
+    set({ canvasRequestedId: null });
     const saved = await client.call('canvas.save', { canvas });
     if (mySeq === canvasLoadSeq) {
       set({ activeCanvas: saved });
