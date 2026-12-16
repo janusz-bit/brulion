@@ -210,6 +210,40 @@ function formatBytes(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
 }
 
+/** Inline error for a settings card whose saved configuration failed to load. */
+function ConfigLoadErrorBanner({
+  testId,
+  message,
+  retryLabel,
+  onRetry,
+}: {
+  testId: string;
+  message: string;
+  retryLabel: string;
+  onRetry: () => void;
+}) {
+  return (
+    <div
+      className="settings-sync-test-result settings-sync-test-result--error"
+      data-testid={testId}
+      role="alert"
+    >
+      <div className="settings-sync-test-result__text">
+        <span>{message}</span>
+      </div>
+      <Button
+        type="button"
+        variant="secondary"
+        size="sm"
+        icon={<RefreshCw size={14} />}
+        onClick={onRetry}
+      >
+        {retryLabel}
+      </Button>
+    </div>
+  );
+}
+
 export function SettingsView({ compact = false }: { compact?: boolean }) {
   const { t, tp, language } = useI18n();
   const platform = useAppStore((s) => s.platform);
@@ -634,35 +668,64 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
     };
   }, [isAndroid]);
 
-  useEffect(() => {
-    if (!hasParity || (section !== 'sync' && section !== 'integrations')) return;
-    let active = true;
-    if (section === 'sync') {
-      void getSyncConfig().then((cfg) => {
-        if (!active) return;
-        setSyncProvider(cfg.provider);
-        setSyncServerUrl(cfg.serverUrl);
-        setSyncRemoteFolder(cfg.remoteFolder || 'Brulion');
-        setSyncUsername(cfg.username);
-        setSyncHasPassword(cfg.hasPassword);
-        setSyncPassword('');
-        setSyncClearPassword(false);
-        setSyncLocalFolder(cfg.localFolder);
-        setSyncE2eEnabled(cfg.e2eEnabled);
-        setSyncHasE2ePassphrase(cfg.hasE2ePassphrase);
-        setSyncE2ePassphrase('');
-        setSyncClearE2ePassphrase(false);
-        setSyncIntervalMinutes(cfg.syncIntervalMinutes ?? 0);
-        setSavedSyncIntervalMinutes(cfg.syncIntervalMinutes ?? 0);
-        setSyncTestResult(null);
-      });
-      if (nativeTauri) {
-        void loadSyncHistory();
-        void loadSyncKeychainStatus();
-      }
+  // Each config load carries a request id: a reply to a superseded request or one that lands
+  // after the section was left (or the view unmounted) is dropped. A failed load leaves the
+  // section's error set — and its Save blocked — until a later load succeeds, so the defaults
+  // shown in its fields can never overwrite the real configuration.
+  const syncConfigRequestRef = useRef(0);
+  const githubConfigRequestRef = useRef(0);
+  const githubLocalChangesRequestRef = useRef(0);
+  const syncthingConfigRequestRef = useRef(0);
+  const [syncConfigLoadError, setSyncConfigLoadError] = useState<string | null>(null);
+  const [ghConfigLoadError, setGhConfigLoadError] = useState<string | null>(null);
+  const [ghLocalChangesError, setGhLocalChangesError] = useState<string | null>(null);
+  const [stConfigLoadError, setStConfigLoadError] = useState<string | null>(null);
+
+  const loadSyncConfigState = useCallback(async () => {
+    const request = ++syncConfigRequestRef.current;
+    try {
+      const cfg = await getSyncConfig();
+      if (request !== syncConfigRequestRef.current) return;
+      setSyncProvider(cfg.provider);
+      setSyncServerUrl(cfg.serverUrl);
+      setSyncRemoteFolder(cfg.remoteFolder || 'Brulion');
+      setSyncUsername(cfg.username);
+      setSyncHasPassword(cfg.hasPassword);
+      setSyncPassword('');
+      setSyncClearPassword(false);
+      setSyncLocalFolder(cfg.localFolder);
+      setSyncE2eEnabled(cfg.e2eEnabled);
+      setSyncHasE2ePassphrase(cfg.hasE2ePassphrase);
+      setSyncE2ePassphrase('');
+      setSyncClearE2ePassphrase(false);
+      setSyncIntervalMinutes(cfg.syncIntervalMinutes ?? 0);
+      setSavedSyncIntervalMinutes(cfg.syncIntervalMinutes ?? 0);
+      setSyncTestResult(null);
+      setSyncConfigLoadError(null);
+    } catch (err) {
+      if (request !== syncConfigRequestRef.current) return;
+      setSyncConfigLoadError(normalizeRpcError(err).message);
     }
-    void githubGetConfig().then((cfg) => {
-      if (!active) return;
+  }, []);
+
+  const loadGithubLocalChangesState = useCallback(async () => {
+    const request = ++githubLocalChangesRequestRef.current;
+    try {
+      const res = await githubLocalChanges();
+      if (request !== githubLocalChangesRequestRef.current) return;
+      setGhLocalChangesCount(res.changes.length);
+      setGhLocalChangesError(null);
+    } catch (err) {
+      if (request !== githubLocalChangesRequestRef.current) return;
+      setGhLocalChangesError(normalizeRpcError(err).message);
+    }
+  }, []);
+
+  const loadGithubConfigState = useCallback(async () => {
+    const request = ++githubConfigRequestRef.current;
+    try {
+      const cfg = await githubGetConfig();
+      if (request !== githubConfigRequestRef.current) return;
       setGhHostKind(cfg.hostKind);
       setGhApiBaseUrl(cfg.apiBaseUrl);
       setGhOwner(cfg.owner);
@@ -676,31 +739,71 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
       setGhLastCommitSha(cfg.lastCommitSha);
       setGhTestResult(null);
       setGhSyncResult(null);
+      setGhConfigLoadError(null);
       if (nativeTauri && cfg.owner && cfg.repo) {
-        void githubLocalChanges().then((res) => {
-          if (active) setGhLocalChangesCount(res.changes.length);
-        });
+        void loadGithubLocalChangesState();
       } else {
+        githubLocalChangesRequestRef.current += 1;
         setGhLocalChangesCount(0);
+        setGhLocalChangesError(null);
       }
-    });
+    } catch (err) {
+      if (request !== githubConfigRequestRef.current) return;
+      setGhConfigLoadError(normalizeRpcError(err).message);
+    }
+  }, [nativeTauri, loadGithubLocalChangesState]);
+
+  const loadSyncthingConfigState = useCallback(async () => {
+    const request = ++syncthingConfigRequestRef.current;
+    try {
+      const cfg = await syncthingGetConfig();
+      if (request !== syncthingConfigRequestRef.current) return;
+      setStApiUrl(cfg.apiUrl || 'http://127.0.0.1:8384');
+      setStFolderId(cfg.folderId);
+      setStHasApiKey(cfg.hasApiKey);
+      setStApiKey('');
+      setStClearApiKey(false);
+      setStHasStignore(cfg.hasStignore);
+      setStStatusResult(null);
+      setStConfigLoadError(null);
+    } catch (err) {
+      if (request !== syncthingConfigRequestRef.current) return;
+      setStConfigLoadError(normalizeRpcError(err).message);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!hasParity || (section !== 'sync' && section !== 'integrations')) return;
+    if (section === 'sync') {
+      void loadSyncConfigState();
+      if (nativeTauri) {
+        void loadSyncHistory();
+        void loadSyncKeychainStatus();
+      }
+    }
+    void loadGithubConfigState();
     void loadCaldavConfig();
     if (nativeTauri) {
-      void syncthingGetConfig().then((cfg) => {
-        if (!active) return;
-        setStApiUrl(cfg.apiUrl || 'http://127.0.0.1:8384');
-        setStFolderId(cfg.folderId);
-        setStHasApiKey(cfg.hasApiKey);
-        setStApiKey('');
-        setStClearApiKey(false);
-        setStHasStignore(cfg.hasStignore);
-        setStStatusResult(null);
-      });
+      void loadSyncthingConfigState();
     }
     return () => {
-      active = false;
+      // Invalidate whatever is still in flight.
+      syncConfigRequestRef.current += 1;
+      githubConfigRequestRef.current += 1;
+      githubLocalChangesRequestRef.current += 1;
+      syncthingConfigRequestRef.current += 1;
     };
-  }, [hasParity, nativeTauri, section, loadCaldavConfig, loadSyncHistory, loadSyncKeychainStatus]);
+  }, [
+    hasParity,
+    nativeTauri,
+    section,
+    loadCaldavConfig,
+    loadSyncHistory,
+    loadSyncKeychainStatus,
+    loadSyncConfigState,
+    loadGithubConfigState,
+    loadSyncthingConfigState,
+  ]);
 
   useEffect(() => {
     if (preferredSettingsSection) {
@@ -1352,7 +1455,8 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
   };
 
   const handleSaveSyncConfig = async (): Promise<boolean> => {
-    if (savingSync) return false;
+    // A failed load left defaults in the fields: never save them over the real config.
+    if (savingSync || syncConfigLoadError !== null) return false;
     setSavingSync(true);
     try {
       const saved = await saveSyncConfig(buildSyncDraftPayload());
@@ -1414,7 +1518,7 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
   });
 
   const handleSaveGithubConfig = async () => {
-    if (savingGithub) return;
+    if (savingGithub || ghConfigLoadError !== null) return;
     setSavingGithub(true);
     try {
       const saved = await githubSaveConfig(buildGithubDraftPayload());
@@ -1462,7 +1566,8 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
   };
 
   const handleGithubSync = async (mode: GitHubSyncMode) => {
-    if (syncingGithubMode) return;
+    // Syncing saves the draft config first, so it is blocked like Save.
+    if (syncingGithubMode || ghConfigLoadError !== null) return;
     setSyncingGithubMode(mode);
     setGhSyncResult(null);
     try {
@@ -1515,7 +1620,7 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
   });
 
   const handleSaveSyncthingConfig = async () => {
-    if (savingSyncthing) return;
+    if (savingSyncthing || stConfigLoadError !== null) return;
     setSavingSyncthing(true);
     try {
       const saved = await syncthingSaveConfig(buildSyncthingDraftPayload());
@@ -3785,6 +3890,15 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
                     <div className="settings-field-desc">{t('settingsSyncConfigDesc')}</div>
                   </div>
 
+                  {syncConfigLoadError !== null ? (
+                    <ConfigLoadErrorBanner
+                      testId="sync-config-load-error"
+                      message={t('settingsConfigLoadError', { detail: syncConfigLoadError })}
+                      retryLabel={t('commonRetry')}
+                      onRetry={() => void loadSyncConfigState()}
+                    />
+                  ) : null}
+
                   <SyncGuardBanner
                     count={syncPendingDeletions.length}
                     onReview={() => setSyncDeletionGuardOpen(true)}
@@ -4130,7 +4244,10 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
                       size="sm"
                       data-testid="sync-save-btn"
                       loading={savingSync}
-                      disabled={testingSync}
+                      disabled={testingSync || syncConfigLoadError !== null}
+                      title={
+                        syncConfigLoadError !== null ? t('settingsConfigLoadSaveBlocked') : undefined
+                      }
                       onClick={() => void handleSaveSyncConfig()}
                     >
                       {t('settingsSyncSaveBtn')}
@@ -4231,6 +4348,25 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
                       </Chip>
                     ) : null}
                   </div>
+
+                  {ghConfigLoadError !== null ? (
+                    <ConfigLoadErrorBanner
+                      testId="github-config-load-error"
+                      message={t('settingsConfigLoadError', { detail: ghConfigLoadError })}
+                      retryLabel={t('commonRetry')}
+                      onRetry={() => void loadGithubConfigState()}
+                    />
+                  ) : null}
+                  {ghConfigLoadError === null && ghLocalChangesError !== null ? (
+                    <ConfigLoadErrorBanner
+                      testId="github-local-changes-error"
+                      message={t('settingsGithubLocalChangesLoadError', {
+                        detail: ghLocalChangesError,
+                      })}
+                      retryLabel={t('commonRetry')}
+                      onRetry={() => void loadGithubLocalChangesState()}
+                    />
+                  ) : null}
 
                   <div className="settings-sync-provider-row">
                     <SegmentedControl<GitHostKind>
@@ -4425,7 +4561,13 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
                       data-testid="github-pull-btn"
                       icon={<Download size={14} />}
                       loading={syncingGithubMode === 'pull'}
-                      disabled={savingGithub || testingGithub || syncingGithubMode !== null}
+                      disabled={
+                        savingGithub ||
+                        testingGithub ||
+                        syncingGithubMode !== null ||
+                        ghConfigLoadError !== null
+                      }
+                      title={ghConfigLoadError !== null ? t('settingsConfigLoadSaveBlocked') : undefined}
                       onClick={() => void handleGithubSync('pull')}
                     >
                       {t('settingsGithubPullBtn')}
@@ -4437,7 +4579,13 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
                       data-testid="github-sync-btn"
                       icon={<Upload size={14} />}
                       loading={syncingGithubMode === 'sync'}
-                      disabled={savingGithub || testingGithub || syncingGithubMode !== null}
+                      disabled={
+                        savingGithub ||
+                        testingGithub ||
+                        syncingGithubMode !== null ||
+                        ghConfigLoadError !== null
+                      }
+                      title={ghConfigLoadError !== null ? t('settingsConfigLoadSaveBlocked') : undefined}
                       onClick={() => void handleGithubSync('sync')}
                     >
                       {t('settingsGithubSyncBtn')}
@@ -4448,7 +4596,10 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
                       size="sm"
                       data-testid="github-save-btn"
                       loading={savingGithub}
-                      disabled={testingGithub || syncingGithubMode !== null}
+                      disabled={
+                        testingGithub || syncingGithubMode !== null || ghConfigLoadError !== null
+                      }
+                      title={ghConfigLoadError !== null ? t('settingsConfigLoadSaveBlocked') : undefined}
                       onClick={() => void handleSaveGithubConfig()}
                     >
                       {t('settingsGithubSaveBtn')}
@@ -4494,17 +4645,7 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
                     open={ghOpenDialogOpen}
                     onClose={() => setGhOpenDialogOpen(false)}
                     onCloned={() => {
-                      void githubGetConfig().then((cfg) => {
-                        setGhHostKind(cfg.hostKind);
-                        setGhApiBaseUrl(cfg.apiBaseUrl);
-                        setGhOwner(cfg.owner);
-                        setGhRepo(cfg.repo);
-                        setGhBranch(cfg.branch || 'main');
-                        setGhSubdir(cfg.subdir);
-                        setGhHasToken(cfg.hasToken);
-                        setGhLastSyncedAt(cfg.lastSyncedAt);
-                        setGhLastCommitSha(cfg.lastCommitSha);
-                      });
+                      void loadGithubConfigState();
                     }}
                   />
 
@@ -4527,10 +4668,12 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
                     onClose={() => setGhCommitDialogOpen(false)}
                     onCommitted={() => {
                       setGhLocalChangesCount(0);
-                      void githubGetConfig().then((cfg) => {
-                        setGhLastSyncedAt(cfg.lastSyncedAt);
-                        setGhLastCommitSha(cfg.lastCommitSha);
-                      });
+                      void githubGetConfig()
+                        .then((cfg) => {
+                          setGhLastSyncedAt(cfg.lastSyncedAt);
+                          setGhLastCommitSha(cfg.lastCommitSha);
+                        })
+                        .catch((err) => reportSettingsError(err, 'github-refresh-err'));
                     }}
                   />
 
@@ -4593,6 +4736,15 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
                       </Chip>
                     ) : null}
                   </div>
+
+                  {stConfigLoadError !== null ? (
+                    <ConfigLoadErrorBanner
+                      testId="syncthing-config-load-error"
+                      message={t('settingsConfigLoadError', { detail: stConfigLoadError })}
+                      retryLabel={t('commonRetry')}
+                      onRetry={() => void loadSyncthingConfigState()}
+                    />
+                  ) : null}
 
                   <div className="settings-sync-form">
                     <div className="integration-grid-2">
@@ -4709,7 +4861,10 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
                       size="sm"
                       data-testid="syncthing-save-btn"
                       loading={savingSyncthing}
-                      disabled={checkingSyncthing || writingStignore}
+                      disabled={checkingSyncthing || writingStignore || stConfigLoadError !== null}
+                      title={
+                        stConfigLoadError !== null ? t('settingsConfigLoadSaveBlocked') : undefined
+                      }
                       onClick={() => void handleSaveSyncthingConfig()}
                     >
                       {t('settingsSyncthingSaveBtn')}

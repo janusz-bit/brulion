@@ -458,6 +458,10 @@ export const en: TranslationDict = {
   settingsSyncTestBtn: 'Test connection',
   settingsSyncSaveBtn: 'Save configuration',
   settingsSyncSavedToast: 'Saved sync configuration ({provider})',
+  settingsConfigLoadError:
+    'Could not load the saved settings ({detail}). Saving is off so the defaults shown here do not replace them.',
+  settingsConfigLoadSaveBlocked: 'Saving is off until the saved settings load',
+  settingsGithubLocalChangesLoadError: 'Could not count the local changes ({detail}).',
   settingsSyncTestOk: 'Connected',
   settingsSyncTestFailed: 'Connection failed',
   settingsSyncE2eTitle: 'End-to-End Encryption (Zero-Knowledge)',

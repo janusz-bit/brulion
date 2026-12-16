@@ -475,6 +475,10 @@ export const pl = {
   settingsSyncTestBtn: 'Sprawdź połączenie',
   settingsSyncSaveBtn: 'Zapisz konfigurację',
   settingsSyncSavedToast: 'Zapisano konfigurację synchronizacji ({provider})',
+  settingsConfigLoadError:
+    'Nie udało się wczytać zapisanych ustawień ({detail}). Zapisywanie jest wyłączone, aby pokazane tu wartości domyślne ich nie zastąpiły.',
+  settingsConfigLoadSaveBlocked: 'Zapisywanie jest wyłączone, dopóki zapisane ustawienia się nie wczytają',
+  settingsGithubLocalChangesLoadError: 'Nie udało się policzyć lokalnych zmian ({detail}).',
   settingsSyncTestOk: 'Połączenie działa',
   settingsSyncTestFailed: 'Błąd połączenia',
   settingsSyncE2eTitle: 'Szyfrowanie End-to-End (Zero-Knowledge)',
