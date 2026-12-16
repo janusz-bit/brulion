@@ -220,18 +220,17 @@ additional deep-dive audit waves whenever the backlog drains while quota remains
     - Failing Vitest test first in `web/src/views/PageView.test.tsx`: type into Source draft (`Zażółć gęślą jaźń`), before debounce fires swap `activePage.content` to a version with `- Notatka z telefonu: żółw`, advance timers, assert `page.write` sends `baseContent` and the outside line is preserved (merged or surfaced as conflict).
     - Command: `npm --prefix web run check`.
 
-- **[P2-BUG] CalDAV event alarms ring an hour early inside the autumn DST repeat hour** *(verified from PR #736, 2026-12-16)*
-  - **Scope:** `rust/crates/brulion-caldav/src/eventalarms.rs` (`event_notifications`, `:177-193`), `src-tauri/src/integrations.rs` (`logic_tests::caldav_alarms_ring_at_the_right_instant_across_fall_back`, `:6243`)
+- **[P2-BUG] CalDAV event alarms of an event that starts inside the repeated hour use the first offset** *(verified from PR #757, 2026-12-16)*
+  - **Scope:** `rust/crates/brulion-caldav/src/events.rs` (`Occurrence::start`/`end` are `NaiveDateTime`, `:396-399`), `rust/crates/brulion-caldav/src/eventalarms.rs` (`in_zone`, `:50-55`)
   - **Problem:**
-    - In `rust/crates/brulion-caldav/src/eventalarms.rs:179-193`, the exact alarm ring instant `ring` is converted to a civil `jiff::civil::DateTime` (to zero seconds) and then converted back via `local_at.to_zoned_datetime(zone.clone())`.
-    - For an ambiguous wall-clock time during the autumn DST fall-back repeat hour (e.g. `2026-10-25` in `Europe/Warsaw`, an event at `03:30 CET` with `TRIGGER:-PT60M`), `to_zoned_datetime` discards `ring`'s original offset and picks the earlier offset (`02:30 CEST = 00:30Z`) instead of the second `02:30 CET = 01:30Z`, so the alarm fires two hours before the event instead of one hour before.
+    - `Occurrence` stores only naive local wall-clock `start`/`end` (`NaiveDateTime`), and `eventalarms.rs:50` converts them via `in_zone` (`to_zoned_datetime`), which picks the earlier offset on autumn DST fall-back ambiguity.
+    - An event whose UTC or TZID `DTSTART` falls inside the second (standard-time) occurrence of the repeated hour loses its offset before the alarm trigger is subtracted: e.g. `DTSTART:20261025T014500Z` (`02:45 CET` in `Europe/Warsaw`) with `TRIGGER:-PT30M` rings at `2026-10-25T00:15:00Z` instead of `2026-10-25T01:15:00Z` (one hour early).
   - **Done when:**
-    - Seconds/subseconds are truncated directly on the `ring` instant (or disambiguated keeping `ring`'s offset) so an event at `03:30 CET` on `2026-10-25` (`Europe/Warsaw`) with `TRIGGER:-PT60M` rings at `2026-10-25T01:30:00Z`.
-    - Spring-forward (`2026-03-29`) and all non-DST alarm times keep exact existing behavior.
-    - The pinned `KNOWN DEFECT` assertion in `src-tauri/src/integrations.rs:6243` is updated to `2026-10-25T01:30:00Z`.
+    - The occurrence retains its exact instant/offset when `DTSTART` is UTC or carries a TZID whose instant falls in the second repeated hour, so `-PT30M` before `20261025T014500Z` rings at `2026-10-25T01:15:00Z`.
+    - Events in the first repeated hour, all existing `tests/alarms.rs` cases, and calendar wall-clock display remain unchanged.
   - **Tests:**
-    - Failing regression test first in `rust/crates/brulion-caldav/` (an event in `Europe/Warsaw` on `2026-10-25` at `03:30` with Polish summary `ąćęłńóśźż` and `TRIGGER:-PT60M` asserting exact ring instant `2026-10-25T01:30:00Z`, plus an event at `02:30 CEST` with `TRIGGER:-PT0M` / earlier-offset case), and updated assertion in `src-tauri/src/integrations.rs`.
-    - Commands: `(cd rust && cargo test -p brulion-caldav)` and `(cd src-tauri && cargo test --locked integrations)`.
+    - Failing regression test first in `rust/crates/brulion-caldav/tests/alarms.rs` with Polish summaries (`ąćęłńóśźż`) covering UTC `DTSTART:20261025T014500Z` (`-PT30M` -> `01:15Z`) and `DTSTART:20261025T004500Z` (`-PT30M` -> `00:15Z`).
+    - Commands: `(cd rust && cargo test -p brulion-caldav -p brulion-app-calendars)` and `(cd src-tauri && cargo test --locked integrations)`.
 
 - **[P2-BUG] Uppercase `MAILTO:` prefix survives CalDAV email normalization in `src-tauri/src/paths.rs`** *(verified from PR #736, 2026-12-16)*
   - **Scope:** `src-tauri/src/paths.rs` (`normalize_email_addresses`, `:450-463`)
