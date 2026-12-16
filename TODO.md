@@ -37,18 +37,6 @@ additional deep-dive audit waves whenever the backlog drains while quota remains
   - **Done when:** `set_block_property` never inserts a new property line inside a multiline `%%` comment (or fenced code / `:LOGBOOK:` drawer): it advances past the comment's closing line (or chooses a safe non-commented insertion position within the block) so `block_property_text` reads back the inserted value and repeating `set_block_property` is strictly idempotent.
   - **Tests:** Start with a failing unit regression test reproducing `"- zadanie żółw\nk:: %%🔐γ \n%%"` (and multiline `%%` comments on the heading/block line and Polish keys/values `ąćęłńóśźż`) before fixing; verify with `CARGO_BUILD_JOBS=2 cargo test -p brulion-markdown` (including `proptests_tokens`), `cargo clippy -p brulion-markdown --all-targets -- -D warnings`, and `cargo fmt --all --check`.
 
-- **[P2-BUG] Clipper: "Clip selection" inside an iframe clips the top page instead** *(proposed by audit-8-e2e-clipper-scripts, 2026-12-16)*
-  - **Scope:** `clipper/background.js`, `clipper/lib/clip.js`
-  - **Problem:**
-    - The selection menu fires in any frame (`background.js:14`), but `quickClip` calls `extractFromTab(tab.id, …)` (`:80`), which injects with `target: { tabId }` only (`clip.js:146-150`), that is, the main frame.
-    - `info.frameId` is ignored, and `info.selectionText` is used only for links (`:92`).
-    - Selecting text in an embedded frame (an embedded Gist, a docs iframe, a comment widget) gives the main frame `selectionHtml === ''`. Then `chooseKind(extraction, 'selection')` silently falls back to the main page's article (`request.js:23-26`), and the user gets a different clip than the one asked for.
-  - **Done when:**
-    - `extractFromTab` takes an optional `frameId` (`target: {tabId, frameIds:[frameId]}`), and the context-menu path passes `info.frameId`.
-    - If extraction still has no selection, `info.selectionText` becomes `selectionText`.
-    - Same-origin and cross-origin frames both work.
-  - **Tests:** In `tests/web/clipper.e2e.mjs`, serve a page with an `<iframe src="/ramka.html">` containing "Zażółć gęślą jaźń". Select inside the frame and call `quickClip(tabId,'selection',{frameId, selectionText})`. The journal must contain the frame's text, not the article. Run `scripts/web-test.sh --clipper`.
-
 - **[P2-BUG] Scripts: guard fdroid-repo's `rm -rf` of its output, clear clipper-pack's stale staging, drop `| grep -q` under pipefail in app-control** *(proposed by audit-8-e2e-clipper-scripts, 2026-12-16)*
   - **Scope:** `scripts/fdroid-repo.sh`, `scripts/clipper-pack.sh`, `scripts/app-control.sh`, `tests/scripts/`
   - **Problem:**
