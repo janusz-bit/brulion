@@ -61,20 +61,61 @@ fn attachment_name_and_ext_with_case_changing_extensions() {
         assert_eq!(at("file.ext", Syntax::Dataview), *ext, "{path}");
         assert_eq!(at("file.basename", Syntax::Bases), *name, "{path}");
         assert_eq!(at("file.ext", Syntax::Bases), *ext, "{path}");
-        // Bases' `file.name` is the name and the (lower-cased) extension joined again.
-        let joined = at("file.name", Syntax::Bases);
-        let want = if ext.is_empty() {
-            (*name).to_owned()
-        } else {
-            format!("{name}.{ext}")
-        };
-        assert_eq!(joined, want, "{path}");
+        // Bases' `file.name` is the file's name as it is, extension case and all.
         let base = path.rsplit('/').next().unwrap_or(path);
-        if base.ends_with('.') {
-            assert_eq!(format!("{joined}."), *base);
-        } else {
-            assert_eq!(joined.to_lowercase(), base.to_lowercase(), "{path}");
-        }
+        assert_eq!(at("file.name", Syntax::Bases), base, "{path}");
+    }
+}
+
+/// `source` (Bases syntax) on the row of `path`, as text, or "error: …".
+fn bases_on(index: &VaultIndex, path: &str, source: &str) -> String {
+    on_attachment(index, path, source, Syntax::Bases)
+}
+
+#[test]
+fn bases_file_name_is_the_verbatim_file_name() {
+    // (path, file.name, file.basename, file.ext, file.folder)
+    let cases: &[(&str, &str, &str, &str, &str)] = &[
+        (
+            "folder/zdjęcie.JPG",
+            "zdjęcie.JPG",
+            "zdjęcie",
+            "jpg",
+            "folder",
+        ),
+        ("zdjęcie.JPG", "zdjęcie.JPG", "zdjęcie", "jpg", ""),
+        ("kropka.", "kropka.", "kropka", "", ""),
+        ("a.\u{212A}", "a.\u{212A}", "a", "k", ""),
+        ("zażółć.MD", "zażółć.MD", "zażółć", "md", ""),
+        (
+            "Notatki/Zażółć gęślą jaźń.MD",
+            "Zażółć gęślą jaźń.MD",
+            "Zażółć gęślą jaźń",
+            "md",
+            "Notatki",
+        ),
+        (
+            "Głęboko/w/środku/Plik.TxT",
+            "Plik.TxT",
+            "Plik",
+            "txt",
+            "Głęboko/w/środku",
+        ),
+        (".hidden", ".hidden", ".hidden", "", ""),
+        ("Ukryte/.Ćma", ".Ćma", ".Ćma", "", "Ukryte"),
+        ("noext", "noext", "noext", "", ""),
+        ("ąę.Tar.GZ", "ąę.Tar.GZ", "ąę.Tar", "gz", ""),
+        ("Notatka.md", "Notatka.md", "Notatka", "md", ""),
+    ];
+    let paths: Vec<&str> = cases.iter().map(|c| c.0).collect();
+    let index = index_with(&paths);
+    for (path, name, basename, ext, folder) in cases {
+        assert_eq!(bases_on(&index, path, "file.name"), *name, "{path}");
+        assert_eq!(bases_on(&index, path, "file.basename"), *basename, "{path}");
+        assert_eq!(bases_on(&index, path, "file.ext"), *ext, "{path}");
+        assert_eq!(bases_on(&index, path, "file.folder"), *folder, "{path}");
+        assert_eq!(bases_on(&index, path, "file.path"), *path, "{path}");
+        assert_eq!(bases_on(&index, path, "file.file.name"), *name, "{path}");
     }
 }
 
