@@ -111,19 +111,21 @@ test('up takes a state far bigger than a pipe\'s buffer for a window that answer
       'printf \'      "koniec"\\n    ]\\n  }\\n}\\n\'',
     ].join('\n'),
   );
+  const cliStub = path.join(bin, 'brulion-cli');
   const env = { ...process.env, PATH: `${bin}:${process.env.PATH}`, XDG_RUNTIME_DIR: folder };
   const go = (...args) => {
-    const done = spawnSync('bash', [script, ...args, '--name', stubName], { encoding: 'utf8', env, timeout: 120_000 });
+    const done = spawnSync('bash', [script, ...args, '--name', stubName, '--cli', cliStub], { encoding: 'utf8', env, timeout: 120_000 });
     return { status: done.status, out: `${done.stdout}${done.stderr}` };
   };
   try {
-    const big = spawnSync(path.join(bin, 'brulion-cli'), ['app', 'state'], { encoding: 'utf8', maxBuffer: 1 << 24 });
+    const big = spawnSync(cliStub, ['app', 'state'], { encoding: 'utf8', maxBuffer: 1 << 24 });
     assert.ok(Buffer.byteLength(big.stdout) >= 200 * 1024, `${Buffer.byteLength(big.stdout)} bytes`);
     assert.ok(big.stdout.indexOf('"window"') < 64);
-    const up = go('up', '--size', '412x915', '--no-setup', '--app', path.join(bin, 'brulion'), '--cli', path.join(bin, 'brulion-cli'));
+    const up = go('up', '--size', '412x915', '--no-setup', '--app', path.join(bin, 'brulion'));
     assert.equal(up.status, 0, up.out);
     assert.match(up.out, /Brulion runs \(instance s\d+, window 412x915\)/);
-    assert.equal(go('status').status, 0);
+    const status = go('status');
+    assert.equal(status.status, 0, status.out);
   } finally {
     go('down');
     fs.rmSync(folder, { recursive: true, force: true });
