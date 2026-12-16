@@ -31,26 +31,6 @@ additional deep-dive audit waves whenever the backlog drains while quota remains
 
 ## Backlog
 
-- **[P2-BUG] Android background automation (`RUN` broadcast while Brulion is closed) reads the automation key and `uriPolicy` from `filesDir` instead of Tauri's app config dir, so every keyed capture fails with `wrong_key`** *(verified by AUDIT W2-MOBILE-OPS, 2026-12-16)*
-  - **Scope:** `src-tauri/plugins/brulion-android/android/src/main/java/io/github/januszbit/brulion/android/AutomationReceiver.kt`, `Automation.kt` (`verifyKey`, `readUriPolicy`, `readStoredKey`), the Kotlin unit tests in `src/test/.../ShareAndAutomationTest.kt`
-  - **Problem:**
-    - `AutomationReceiver.kt:30` calls `Automation.verifyKey(app.filesDir, vaultId, uri)`. `Automation.kt:193/203` then reads `<filesDir>/shell-state.json` and `<filesDir>/secrets/automation-keys.json`.
-    - The Rust side writes both files one level up. `src-tauri/src/lib.rs:449-454` builds `state_path` from `app.path().app_config_dir()`, and on Android Tauri 2.12.7's `PathPlugin.getConfigDir` returns `activity.dataDir`, not `filesDir`. `src-tauri/src/legacy_qt.rs:227-235` and `docs/TAURI.md:603-604` both say `filesDir = <app_data_dir>/files`.
-    - The key store follows `state_path`: `src-tauri/src/automation.rs:627-631` (`keystore_file_path`) uses `KeyStore::file_in(parent of state_path)`, which is `<dataDir>/secrets/automation-keys.json` (`brulion-automation/src/policy.rs:225`).
-    - On a real device both Kotlin reads therefore find no file. `readStoredKey` returns `""` and `keyMatches` is false, so `verifyKey` gives `WRONG_KEY` for every request that carries a key.
-    - The closed-app path documented in `docs/ANDROID.md:360-364` (lossless `capture`/`append`/`note`/`task` with a valid key → `QuickAdd`) never runs. It always broadcasts `ok=false, error=wrong_key`, even with the exact key from Settings.
-    - A notebook with links set to "off" is also never reported as `links_off`: `readUriPolicy` falls back to `"ask"`.
-    - The unit tests do not catch this because they pass a temp dir as `appDataDir`.
-  - **Done when:**
-    - The Kotlin side resolves the same folder as Rust: the parent of `filesDir`, i.e. `context.dataDir` on API 24+ and `applicationInfo.dataDir` below, through one helper such as `Automation.appConfigDir(context)`, documented next to `lib.rs`'s `state_path`.
-    - A valid key captures while the app is closed.
-    - `uriPolicy: "off"` yields `links_off`.
-    - The key-store lookup id (`WidgetStore` snapshot `vault.id`) is asserted to be the same string Rust uses (`active_vault_path` / `widgets_bridge.rs:172` `root_path`).
-  - **Tests:**
-    - JVM test: build a fake data dir with `files/` beside `shell-state.json` and `secrets/automation-keys.json`, the way Rust writes them, for vault `/storage/emulated/0/Brulion ąćęłńóśźż`.
-    - Call the new path helper on a stub whose `filesDir` = `<data>/files`. Assert `verifyKey(...)` is `VALID` for the stored key and `LINKS_OFF` when `uriPolicy` is `"off"`.
-    - On current `main` (passing `filesDir`) the test fails with `WRONG_KEY` / `KEY_REQUIRED`.
-
 - **[TEST] Unit-test `nawyki` streaks and period evaluation** *(proposed by audit-4-rust-cli-acp-plugins, 2026-12-16)*
   - **Scope:** `plugins/nawyki/` (tests only; same wasm/`SOURCE_SHA256` rule as above)
   - **Problem:** 2988 LOC with 2 native tests. `stats_of` (`plugins/nawyki/src/model.rs:261-361`), `evaluate` (`model.rs:246-259`), `effective_start` (`model.rs:216-227`) and `schedule.rs` are covered only end to end by `rust/crates/brulion-wasm-plugins/tests/nawyki_wasm.rs`. Missing cases:
