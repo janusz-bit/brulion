@@ -6,6 +6,7 @@
 use std::rc::Rc;
 
 use brulion_dates::qt_format::{self, QtLocale};
+use brulion_util::paths;
 use brulion_util::strings::utf16_len;
 use brulion_util::unicode;
 use jiff::civil::{Date, Time};
@@ -1305,6 +1306,10 @@ fn b_field(a: &[Value], ctx: &mut Context<'_>) -> R {
             |key: &str, ctx: &mut Context<'_>| -> R { Ok(o.field(key, ctx)?.unwrap_or_default()) };
         return match name.as_str() {
             "name" => {
+                // The file's name as it is: extension case and a trailing dot kept (Obsidian).
+                if let Value::String(p) = f("path", ctx)? {
+                    return Ok(Value::string(paths::basename(p.as_str())));
+                }
                 let base = f("name", ctx)?;
                 let ext = f("ext", ctx)?;
                 if let (Value::String(b), Value::String(e)) = (&base, &ext)
