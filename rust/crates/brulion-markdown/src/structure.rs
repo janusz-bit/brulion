@@ -130,6 +130,34 @@ impl<'a> Structure<'a> {
         &self.masked[v.offset..v.offset + v.length]
     }
 
+    /// For each document line: its masked text (`%%comments%%` and a byte order mark blanked)
+    /// where a block reads the line as inline text — an own [`LineRole::Text`] line — else
+    /// `None` (fenced code and its fences, raw HTML, setext underlines, delimiter rows, lines of
+    /// no block). Edits that rewrite lines by their text (block properties, logbooks) look only
+    /// at these, as the parser does.
+    pub fn text_lines(&self) -> Vec<Option<&str>> {
+        let mut text = vec![false; self.lines.len()];
+        let mut other = vec![false; self.lines.len()];
+        for node in &self.nodes {
+            for own in &node.own {
+                if let Some(t) = text.get_mut(own.view.line) {
+                    if own.role == LineRole::Text {
+                        *t = true;
+                    } else {
+                        other[own.view.line] = true; // a block reads it as something else
+                    }
+                }
+            }
+        }
+        self.lines
+            .iter()
+            .enumerate()
+            .map(|(i, l)| {
+                (text[i] && !other[i]).then(|| &self.masked[l.start..l.start + l.text.len()])
+            })
+            .collect()
+    }
+
     pub fn line_view(&self, line: usize) -> LineView {
         LineView {
             line,
