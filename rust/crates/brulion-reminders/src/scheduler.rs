@@ -175,6 +175,73 @@ impl ReminderScheduler {
         (self.clock)().with_time_zone(self.tz.clone())
     }
 
+    /// The local zone reminders are read in.
+    pub fn time_zone(&self) -> &TimeZone {
+        &self.tz
+    }
+
+    /// The local zone changed (a laptop that travelled, a changed system setting): reminders are
+    /// wall-clock times, so they are read again in `tz` — a note's `⏰ … 09:00` fires at 09:00
+    /// there. Set the index's zone ([`VaultIndex::set_time_zone`]) first. Handled ids stay (an
+    /// occurrence's id is its local date and time, so the same wall-clock reminder handled in the
+    /// old zone does not fire again), missed entries stay (a note's at its wall-clock time in the
+    /// new zone, a calendar event's at its instant), the kept occurrences are dropped (an unnamed
+    /// zone's rules may differ where its offsets at the kept days' ends do not) and the sink gets
+    /// the new set. Wall-clock times the move skipped (the
+    /// clocks jumped ahead) are caught up with once. Returns whether the zone changed; equal
+    /// zones (same name and rules, see [`TimeZone`]'s `PartialEq`) change nothing.
+    pub fn set_time_zone(&mut self, env: &mut SchedulerEnv<'_>, tz: TimeZone) -> bool {
+        if tz == self.tz {
+            return false;
+        }
+        let old = std::mem::replace(&mut self.tz, tz);
+        let tz = self.tz.clone();
+        let rezone = |t: &mut ZonedDateTime| *t = t.with_time_zone(tz.clone());
+        if let Some(last) = self.last_seen.as_mut() {
+            // The old wall-clock time of the last check, read in the new zone: earlier than the
+            // last check when the clocks jumped ahead, so the catch-up covers the skipped times.
+            let rewound = local(last.with_time_zone(old.clone()).datetime(), &tz);
+            rezone(last);
+            if let Some(rewound) = rewound
+                && rewound < *last
+            {
+                *last = rewound;
+            }
+        }
+        if let Some(saved) = self.last_seen_saved.as_mut() {
+            rezone(saved);
+        }
+        if let Some(beat) = self.beat_wall.as_mut() {
+            rezone(beat);
+        }
+        if let Some(next) = self.next_fire.as_mut() {
+            rezone(next);
+        }
+        self.handled.values_mut().for_each(rezone);
+        for n in &mut self.missed {
+            // A note's reminder is its wall-clock time (as its id): the same in the new zone, so
+            // the entry is still found among the note's occurrences. A calendar event's alarm
+            // keeps its instant.
+            match local(n.at.datetime(), &tz) {
+                Some(wall) if !n.path.starts_with("calendar:") => n.at = wall,
+                _ => rezone(&mut n.at),
+            }
+        }
+        if !self.missed.is_empty() {
+            by_time(&mut self.missed);
+            assign_native_ids(&mut self.missed);
+            self.save_missed(env);
+            self.events.push(SchedulerEvent::MissedChanged);
+        }
+        self.occurrences.clear();
+        self.force_schedule = true;
+        if self.running {
+            let now = self.now();
+            self.refresh_at(env, &now);
+        }
+        true
+    }
+
     // ---- settings (each refreshes a running scheduler) -----------------------------------------
 
     /// Days ahead handed to the sink (0–3660, default 14).
