@@ -31,31 +31,6 @@ additional deep-dive audit waves whenever the backlog drains while quota remains
 
 ## Backlog
 
-- **[P1-BUG] Enforce ACP device scopes on agent streams, session turns and project git/worktree endpoints** *(verified by AUDIT W2-SEC, 2026-12-16)*
-  - **Scope:** `rust/crates/brulion-cli-serve/src/acp/host.rs`, `rust/crates/brulion-cli-serve/tests/acp_host.rs`, `docs/CLI.md`, `docs/CODE.md`
-  - **Problem:** `acp grant <device> see` / `acp revoke <device> --scope start` are documented (`docs/CLI.md` "Scopes", `docs/CODE.md` §5) as limiting what a paired device may do, with "a request beyond its scopes: 403 `scope`". Only `chats/*` (`scope_for`) and terminals (`open_terminal` needs `start`, `host.rs:6591`; `terminals/<t>/*` at `host.rs:3425`) check them. The following are dispatched with no scope check:
-    - `POST streams` (`host.rs:3405` → `open_stream`, `host.rs:3747`) starts an agent process that runs commands as the server's user.
-    - `POST streams/<s>/send` forwards any JSON-RPC to the agent, including `session/prompt` and permission answers.
-    - `DELETE sessions/<s>/turn` (`host.rs:3411`) cancels a turn.
-    - `POST projects/<id>/commit|push|pr|revert` and `POST projects/<id>/worktrees` (`host.rs:3419` → `projects_request`, `host.rs:6637`; this function does not even receive `who`).
-    - `GET projects`, `projects/<id>/changes|diff|branches`.
-
-    PoC: pair device A, run `acp grant <A> ""` (no scopes). Its token still gets `201`/`200` from `POST /acp/v1/streams {"agent":"…"}`, then `streams/<s>/send` with `session/new` + `session/prompt`. It also gets `200` from `POST /acp/v1/projects/<id>/revert`. `on_headers` only authenticates and checks the method, never the scope.
-  - **Done when:**
-    - `POST streams` and `POST projects/<id>/worktrees` need `start`.
-    - `streams/<s>/send`, `DELETE sessions/<s>/turn` and `projects/<id>/commit|push|pr|revert` need `steer`.
-    - `streams/<s>/receive`, `GET sessions/<s>/turn` and `GET projects…` need `see`.
-    - A missing scope answers 403 `{"error":"scope", …}` naming it, consistent with `scope_for`.
-    - The `host` own-app identity stays limited as today.
-    - Docs (`docs/CLI.md`, `docs/CODE.md`) list which scope each endpoint needs.
-  - **Tests:** in `tests/acp_host.rs`:
-    - Pair a device named `Telefon Zażółć`, then `acp_grant(.., "")`.
-    - Assert 403 `scope` for `POST streams`, `streams/<s>/send`, `DELETE sessions/<s>/turn`, `POST projects/<id>/commit` (message `poprawka ąćęłńóśźż`), `/push`, `/pr`, `/revert`, `/worktrees`.
-    - Grant `see` only: GET endpoints answer 200 and mutating ones 403.
-    - Grant `see,steer`: send/commit are allowed and `POST streams`/`worktrees` are 403.
-    - Grant all three: everything succeeds.
-    - Verify the tests fail on current `main` (they return 200/201).
-
 - **[P1-BUG] Desktop MCP HTTP server accepts cross-site (CSRF) JSON-RPC writes and bypasses the app lock** *(verified by AUDIT W2-SEC, 2026-12-16)*
   - **Scope:** `src-tauri/src/services.rs` (`handle_mcp_http_stream`, MCP tool dispatch), `src-tauri/src/paths.rs` (MCP config defaults)
   - **Problem:**
@@ -214,12 +189,6 @@ additional deep-dive audit waves whenever the backlog drains while quota remains
     - `punycode_decode(punycode_encode(x)) == x`.
 
     Fixed cases: `127.1`, `0x7f.1`, `2130706433` and `0177.0.0.1` all give `127.0.0.1`; `..` above the root; `//a//../b`. Run `cargo test -p brulion-qurl`.
-
-- **[TEST] Harden brulion-qtjson with parse fuzzing, nesting limits and number round trips** *(proposed by audit-2-rust-storage-sync, 2026-12-16)*
-  - **Scope:** `rust/crates/brulion-qtjson/`
-  - **Problem:** 1.2k LOC, 14 tests plus an oracle file. Untested: the recursive descent up to `NESTING_LIMIT` 1024 (`src/parse.rs:6,157-223`) on small thread stacks (Android worker threads), `\u` escapes with lone or reversed surrogates (`parse.rs:380-425`), BOM edge cases (`parse.rs:109`), and the hand-written shortest-number formatter (`src/write.rs:139-195`, `decpt` branches).
-  - **Done when:** Parsing arbitrary bytes never panics. Nesting depths 1024 and 1025 parse and fail as documented on a 256 KiB thread. Writing every finite `f64` and parsing it back gives the same value.
-  - **Tests:** Proptests: `parse(arbitrary bytes)` never panics; `parse(write(v)) == v` for generated values (Polish keys, `\ud83d\ude00`, lone `\ud800`); `write(Double(d))` parses back to `d` exactly (including subnormals, 1e21, 1e-7, −0.0). A `std::thread::Builder::stack_size(256 * 1024)` test at depth 1024. Run `cargo test -p brulion-qtjson`.
 
 - **[TEST] Test the publish folder backend's path safety and symlinked target folders** *(proposed by audit-2-rust-storage-sync, 2026-12-16)*
   - **Scope:** `rust/crates/brulion-publish/`
