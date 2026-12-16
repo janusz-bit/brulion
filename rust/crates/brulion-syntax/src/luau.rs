@@ -1,7 +1,9 @@
 //! Luau syntax colours (docs/UI.md "The block editor": ```` ```luau ```` blocks;
 //! docs/EXTENSIONS.md): a lexer that splits one line of Luau into coloured spans, carrying what a
-//! line leaves open — a long string `[[…]]` / `[=[…]=]`, a long comment `--[[…]]`, a backtick
-//! string continued by `\` — to the next line as a small state. Pure functions: the editor paints
+//! line leaves open — a long string `[[…]]` / `[=[…]=]` of any level, a long comment `--[[…]]`, a
+//! backtick string continued by `\` — to the next line as a small state. (A quoted string continued
+//! by `\` is not carried: it ends with its line, as in the C++ whose highlighter output
+//! `brulion-codefiles`'s oracle test pins.) Pure functions: the editor paints
 //! the spans, tests check them.
 //!
 //! ```
@@ -25,10 +27,15 @@
 //!
 //! Positions are byte offsets into the UTF-8 line (R5); the C++ counts UTF-16 units. Every
 //! decision is about an ASCII character, so a span always starts and ends between characters and
-//! the spans are the same characters as the C++'s.
+//! the spans are the same characters as the C++'s. (An escape skips the whole character after its
+//! `\`; a UTF-8 continuation byte is never ASCII, so even a byte step could not end a span inside
+//! one.)
 
 /// Braces of `{…}` inside `` `…{…}…` `` strings, nested.
 const MAX_INTERPOLATION: usize = 32;
+
+/// The highest long-bracket level [`LuauState::pack`] keeps (14 bits: a packed state fits 16).
+pub const MAX_PACKED_LEVEL: u32 = (1 << 14) - 1;
 
 /// A span's kind.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -74,7 +81,7 @@ pub enum LuauStateKind {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub struct LuauState {
     pub kind: LuauStateKind,
-    /// The number of `=` of the long bracket (0 … 255).
+    /// The number of `=` of the long bracket (any; packing keeps up to [`MAX_PACKED_LEVEL`]).
     pub level: u32,
 }
 
@@ -83,9 +90,11 @@ impl LuauState {
         Self { kind, level }
     }
 
-    /// The state as a small number (0 … 1023), and back (the highlighter keeps an int per line).
+    /// The state as a small number (0 … 65535: the kind in 2 bits, the level in 14 — the C++'s
+    /// layout, which had 8), and back (the highlighter keeps 16 bits per line). A level above
+    /// [`MAX_PACKED_LEVEL`] is kept at it.
     pub fn pack(&self) -> i32 {
-        self.kind as i32 | (self.level.min(255) as i32) << 2
+        self.kind as i32 | (self.level.min(MAX_PACKED_LEVEL) as i32) << 2
     }
 
     pub fn unpack(packed: i32) -> Self {
@@ -97,7 +106,7 @@ impl LuauState {
         };
         Self {
             kind,
-            level: ((packed >> 2) & 0xff) as u32,
+            level: ((packed >> 2) as u32) & MAX_PACKED_LEVEL,
         }
     }
 }
@@ -177,8 +186,8 @@ fn is_builtin(word: &str) -> bool {
     )
 }
 
-/// The length of a long bracket's opening `[==[` at `at` and its `=` count (at most 255), `None`
-/// when there is none.
+/// The length of a long bracket's opening `[==[` at `at` and its `=` count, `None` when there is
+/// none.
 fn long_bracket_open(s: &[u8], at: usize) -> Option<(usize, u32)> {
     if s.get(at) != Some(&b'[') {
         return None;
@@ -190,7 +199,7 @@ fn long_bracket_open(s: &[u8], at: usize) -> Option<(usize, u32)> {
     if s.get(i) != Some(&b'[') {
         return None;
     }
-    let level = (i - at - 1).min(255) as u32;
+    let level = u32::try_from(i - at - 1).unwrap_or(u32::MAX);
     Some((i - at + 1, level))
 }
 
@@ -305,13 +314,19 @@ impl Lexer<'_> {
         self.s[i - 1] == b'.' && (i < 2 || self.s[i - 2] != b'.')
     }
 
+    /// After the `\` at `i`: the end of its escape (past the whole character it escapes).
+    fn escape_end(&self, i: usize) -> usize {
+        let next = self.line[i + 1..].chars().next().map_or(0, char::len_utf8);
+        (i + 1 + next).min(self.len())
+    }
+
     /// A quoted string from its quote at `pos`: its end (after the closing quote, else the line's).
     fn quoted(&mut self, pos: usize) -> usize {
         let quote = self.s[pos];
         let mut i = pos + 1;
         while i < self.len() {
             if self.s[i] == b'\\' {
-                i += 2;
+                i = self.escape_end(i);
                 continue;
             }
             if self.s[i] == quote {
@@ -341,7 +356,7 @@ impl Lexer<'_> {
                     }
                     return self.len();
                 }
-                i += 2;
+                i = self.escape_end(i);
                 continue;
             }
             if c == b'`' {

@@ -256,18 +256,20 @@ fn state_packing() {
         LuauStateKind::LongComment,
         LuauStateKind::Backtick,
     ] {
-        for level in [0, 1, 7, 255] {
+        for level in [0, 1, 7, 255, 300, MAX_PACKED_LEVEL] {
             let s = LuauState::new(kind, level);
             assert_eq!(LuauState::unpack(s.pack()), s);
-            assert!((0..1024).contains(&s.pack()));
+            assert!((0..=0xffff).contains(&s.pack()));
         }
     }
-    // A level beyond 255 is kept at 255 (a `[` and 300 `=` signs is no real code).
+    // A `[` and 300 `=` signs keeps its level; packing keeps levels up to MAX_PACKED_LEVEL.
     let code = format!("x = [{}[", "=".repeat(300));
     let mut state = LuauState::default();
     lex_luau_line(&code, &mut state);
     assert_eq!(state.kind, LuauStateKind::LongString);
-    assert_eq!(state.level, 255);
+    assert_eq!(state.level, 300);
+    let huge = LuauState::new(LuauStateKind::LongString, MAX_PACKED_LEVEL + 1);
+    assert_eq!(LuauState::unpack(huge.pack()).level, MAX_PACKED_LEVEL);
 }
 
 fn check_in_order(code: &str) {

@@ -1,0 +1,9 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc 0947cb2a9a91ba7fb27b678993e6d9f9c0626524cb7d99900f4539c25922ebd7 # shrinks to kind = 0, level = 256
+cc 2dd0b7f22960572ee193e987c49ca32485657ac3bcee4470510a4193794b9e44 # shrinks to line = "", state = LuauState { kind: LongString, level: 300 }
+cc ce09fe6257d154e000bc16b6505267ce78afd44390e2de0fc23539676d72c90d # shrinks to line = "", state = LuauState { kind: LongString, level: 256 }
