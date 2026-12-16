@@ -12,6 +12,7 @@ import {
 import {
   type DragEvent,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -62,6 +63,10 @@ export interface CloudImportPanelProps {
 
 type OAuthState = 'idle' | 'requesting' | 'pending' | 'success' | 'expired' | 'denied' | 'error';
 
+function isMicrosoftCloudService(service: CloudServiceId): boolean {
+  return service === 'mstodo' || service === 'onenote';
+}
+
 function formatCountdown(secs: number): string {
   const s = Math.max(0, Math.floor(secs));
   const m = Math.floor(s / 60);
@@ -103,6 +108,27 @@ export function CloudImportPanel({
   const tickTimerRef = useRef<number | null>(null);
   const mountedRef = useRef(true);
   const pendingSessionIdRef = useRef<string | null>(null);
+  // Async results merge into the latest selection, never into the `value` an
+  // earlier render captured (which would revert whatever changed meanwhile).
+  const valueRef = useRef(value);
+  const onChangeRef = useRef(onChange);
+  useLayoutEffect(() => {
+    valueRef.current = value;
+    onChangeRef.current = onChange;
+  });
+  // Bumped whenever a Microsoft sign-in stops (new start, cancel, service
+  // change, unmount): a poll or start result from an older generation is dropped.
+  const msAuthGenRef = useRef(0);
+  // Bumped by every Airtable base/table request and by anything that makes
+  // an in-flight one obsolete (token edit, service change).
+  const airtableSeqRef = useRef(0);
+  const todoistSeqRef = useRef(0);
+
+  const mergeValue = (patch: Partial<CloudImportSelection>) => {
+    const next = { ...valueRef.current, ...patch };
+    valueRef.current = next;
+    onChangeRef.current(next);
+  };
 
   const clearTimers = () => {
     if (pollTimerRef.current !== null) {
@@ -115,11 +141,18 @@ export function CloudImportPanel({
     }
   };
 
+  const stopMsAuth = () => {
+    clearTimers();
+    msAuthGenRef.current += 1;
+  };
+
   useEffect(() => {
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
-      clearTimers();
+      stopMsAuth();
+      airtableSeqRef.current += 1;
+      todoistSeqRef.current += 1;
       const pendingId = pendingSessionIdRef.current;
       if (pendingId) {
         pendingSessionIdRef.current = null;
@@ -128,23 +161,23 @@ export function CloudImportPanel({
     };
   }, []);
 
-  const loadOneNoteNotebooks = async (sessionId: string) => {
+  const loadOneNoteNotebooks = async (sessionId: string, gen: number) => {
+    const current = () => mountedRef.current && gen === msAuthGenRef.current;
     setLoadingNotebooks(true);
     try {
       const list = await cloudOneNoteListNotebooks(sessionId);
-      if (!mountedRef.current) return;
+      if (!current() || valueRef.current.service !== 'onenote') return;
       setNotebooks(list);
-      onChange({
-        ...value,
+      mergeValue({
         msSessionId: sessionId,
         msSignedIn: true,
         oneNoteNotebookIds: list.map((n) => n.id),
       });
     } catch (err) {
-      if (!mountedRef.current) return;
+      if (!current()) return;
       setOauthError(err instanceof Error ? err.message : String(err));
     } finally {
-      if (mountedRef.current) {
+      if (current()) {
         setLoadingNotebooks(false);
       }
     }
@@ -152,7 +185,9 @@ export function CloudImportPanel({
 
   const handleStartMsAuth = async () => {
     if (!nativeTauri || disabled) return;
-    clearTimers();
+    stopMsAuth();
+    const gen = msAuthGenRef.current;
+    const current = () => mountedRef.current && gen === msAuthGenRef.current;
     if (pendingSessionIdRef.current) {
       const prevId = pendingSessionIdRef.current;
       pendingSessionIdRef.current = null;
@@ -167,7 +202,7 @@ export function CloudImportPanel({
         authority: msAuthority.trim() || 'consumers',
         scope,
       });
-      if (!mountedRef.current) {
+      if (!current() || !isMicrosoftCloudService(valueRef.current.service)) {
         void cloudMsTodoCancelAuth(started.sessionId).catch(() => {});
         return;
       }
@@ -179,10 +214,10 @@ export function CloudImportPanel({
       setVerificationUri(started.verificationUri);
       setExpiresIn(safeExpires);
       setOauthState('pending');
-      onChange({ ...value, msSessionId: started.sessionId, msSignedIn: false });
+      mergeValue({ msSessionId: started.sessionId, msSignedIn: false });
 
       tickTimerRef.current = window.setInterval(() => {
-        if (!mountedRef.current) return;
+        if (!current()) return;
         setExpiresIn((prev) => Math.max(0, prev - 1));
       }, 1000);
 
@@ -191,17 +226,21 @@ export function CloudImportPanel({
       pollTimerRef.current = window.setInterval(() => {
         void cloudMsTodoPollAuth(started.sessionId)
           .then((res) => {
-            if (!mountedRef.current) return;
+            if (!current()) return;
+            if (!isMicrosoftCloudService(valueRef.current.service)) {
+              stopMsAuth();
+              return;
+            }
             setExpiresIn(res.expiresInSeconds);
             if (res.status === 'signed_in') {
               clearTimers();
               pendingSessionIdRef.current = null;
               setAccountLabel(res.account ?? 'Microsoft Account');
               setOauthState('success');
-              if (value.service === 'onenote') {
-                void loadOneNoteNotebooks(started.sessionId);
+              if (valueRef.current.service === 'onenote') {
+                void loadOneNoteNotebooks(started.sessionId, gen);
               } else {
-                onChange({ ...value, msSessionId: started.sessionId, msSignedIn: true });
+                mergeValue({ msSessionId: started.sessionId, msSignedIn: true });
               }
             } else if (res.status === 'expired') {
               clearTimers();
@@ -224,14 +263,15 @@ export function CloudImportPanel({
           });
       }, pollMs);
     } catch (err) {
-      if (!mountedRef.current) return;
+      if (!current()) return;
       setOauthState('error');
       setOauthError(err instanceof Error ? err.message : String(err));
     }
   };
 
   const handleCancelMsAuth = async () => {
-    clearTimers();
+    stopMsAuth();
+    const gen = msAuthGenRef.current;
     const sessionToCancel = pendingSessionIdRef.current ?? value.msSessionId;
     pendingSessionIdRef.current = null;
     if (sessionToCancel) {
@@ -241,12 +281,12 @@ export function CloudImportPanel({
         // ignore cancellation failure when resetting local auth state
       }
     }
-    if (!mountedRef.current) return;
+    if (!mountedRef.current || gen !== msAuthGenRef.current) return;
     setOauthState('idle');
     setUserCode('');
     setAccountLabel('');
     setNotebooks([]);
-    onChange({ ...value, msSessionId: null, msSignedIn: false, oneNoteNotebookIds: [] });
+    mergeValue({ msSessionId: null, msSignedIn: false, oneNoteNotebookIds: [] });
   };
 
   const handleCopyCode = async () => {
@@ -264,89 +304,107 @@ export function CloudImportPanel({
   };
 
   const handleVerifyTodoist = async () => {
+    todoistSeqRef.current += 1;
+    const seq = todoistSeqRef.current;
+    const token = value.todoistToken;
+    // Only the latest verification of the token still in the field counts.
+    const current = () =>
+      mountedRef.current &&
+      seq === todoistSeqRef.current &&
+      valueRef.current.service === 'todoist' &&
+      valueRef.current.todoistToken === token;
     setVerifyingTodoist(true);
     setTodoistStatus(null);
     try {
-      const res = await cloudTodoistVerify(value.todoistToken);
-      if (!mountedRef.current) return;
+      const res = await cloudTodoistVerify(token);
+      if (!current()) return;
       setTodoistStatus({
         ok: res.ok,
         msg: res.ok ? t('settingsIoCloudVerified') : res.message || t('settingsIoCloudRejected'),
       });
-      onChange({ ...value, todoistVerified: res.ok });
+      mergeValue({ todoistVerified: res.ok });
     } catch (err) {
-      if (!mountedRef.current) return;
+      if (!current()) return;
       setTodoistStatus({
         ok: false,
         msg: err instanceof Error ? err.message : t('settingsIoCloudRejected'),
       });
-      onChange({ ...value, todoistVerified: false });
+      mergeValue({ todoistVerified: false });
     } finally {
-      if (mountedRef.current) {
+      if (mountedRef.current && seq === todoistSeqRef.current) {
         setVerifyingTodoist(false);
       }
     }
   };
 
+  const isCurrentAirtableRequest = (seq: number, token: string) =>
+    mountedRef.current &&
+    seq === airtableSeqRef.current &&
+    valueRef.current.service === 'airtable' &&
+    valueRef.current.airtableToken === token;
+
   const handleLoadAirtableBases = async () => {
+    airtableSeqRef.current += 1;
+    const seq = airtableSeqRef.current;
+    const token = value.airtableToken;
+    const current = () => isCurrentAirtableRequest(seq, token);
     setLoadingBases(true);
     setAirtableError(null);
     try {
-      const list = await cloudAirtableListBases(value.airtableToken);
-      if (!mountedRef.current) return;
+      const list = await cloudAirtableListBases(token);
+      if (!current()) return;
       setBases(list);
       const firstBase = list[0];
       if (firstBase) {
-        const tbls = await cloudAirtableListTables(value.airtableToken, firstBase.id);
-        if (!mountedRef.current) return;
+        const tbls = await cloudAirtableListTables(token, firstBase.id);
+        if (!current()) return;
         setTables(tbls);
-        onChange({
-          ...value,
+        mergeValue({
           airtableBaseId: firstBase.id,
           airtableBaseName: firstBase.name,
           airtableTableId: tbls[0]?.id ?? '',
         });
       }
     } catch (err) {
-      if (!mountedRef.current) return;
+      if (!current()) return;
       setAirtableError(err instanceof Error ? err.message : String(err));
     } finally {
-      if (mountedRef.current) {
+      if (mountedRef.current && seq === airtableSeqRef.current) {
         setLoadingBases(false);
       }
     }
   };
 
   const handleSelectBase = async (baseId: string) => {
+    // A newer pick (or a base reload) supersedes this one: its tables, or its
+    // error, arriving late must not bring this base back.
+    airtableSeqRef.current += 1;
+    const seq = airtableSeqRef.current;
+    const token = value.airtableToken;
     const base = bases.find((b) => b.id === baseId);
-    onChange({
-      ...value,
-      airtableBaseId: baseId,
-      airtableBaseName: base?.name ?? baseId,
-      airtableTableId: '',
-    });
-    if (!baseId) {
-      setTables([]);
-      return;
-    }
+    const baseName = base?.name ?? baseId;
+    setLoadingBases(false);
+    setAirtableError(null);
+    setTables([]);
+    mergeValue({ airtableBaseId: baseId, airtableBaseName: baseName, airtableTableId: '' });
+    if (!baseId) return;
     try {
-      const tbls = await cloudAirtableListTables(value.airtableToken, baseId);
-      if (!mountedRef.current) return;
+      const tbls = await cloudAirtableListTables(token, baseId);
+      if (!isCurrentAirtableRequest(seq, token)) return;
       setTables(tbls);
-      onChange({
-        ...value,
+      mergeValue({
         airtableBaseId: baseId,
-        airtableBaseName: base?.name ?? baseId,
+        airtableBaseName: baseName,
         airtableTableId: tbls[0]?.id ?? '',
       });
     } catch (err) {
-      if (!mountedRef.current) return;
+      if (!isCurrentAirtableRequest(seq, token)) return;
       setAirtableError(err instanceof Error ? err.message : String(err));
     }
   };
 
   const hostLabel = verificationUri.replace(/^https?:\/\//, '');
-  const isMicrosoftService = value.service === 'mstodo' || value.service === 'onenote';
+  const isMicrosoftService = isMicrosoftCloudService(value.service);
 
   return (
     <div className="settings-sync-form">
@@ -359,7 +417,11 @@ export function CloudImportPanel({
           testIdPrefix="io-import-cloud-service"
           value={value.service}
           onChange={(service) => {
-            clearTimers();
+            stopMsAuth();
+            airtableSeqRef.current += 1;
+            todoistSeqRef.current += 1;
+            setLoadingBases(false);
+            setVerifyingTodoist(false);
             const sessionToCancel = pendingSessionIdRef.current ?? value.msSessionId;
             pendingSessionIdRef.current = null;
             if (sessionToCancel) {
@@ -368,8 +430,7 @@ export function CloudImportPanel({
             setOauthState('idle');
             setOauthError(null);
             setNotebooks([]);
-            onChange({
-              ...value,
+            mergeValue({
               service,
               msSessionId: null,
               msSignedIn: false,
@@ -635,8 +696,10 @@ export function CloudImportPanel({
                 data-testid="io-import-todoist-token-input"
                 value={value.todoistToken}
                 onChange={(e) => {
+                  todoistSeqRef.current += 1;
+                  setVerifyingTodoist(false);
                   setTodoistStatus(null);
-                  onChange({ ...value, todoistToken: e.target.value, todoistVerified: false });
+                  mergeValue({ todoistToken: e.target.value, todoistVerified: false });
                 }}
               />
               <button
@@ -686,8 +749,10 @@ export function CloudImportPanel({
                 data-testid="io-import-airtable-token-input"
                 value={value.airtableToken}
                 onChange={(e) => {
+                  airtableSeqRef.current += 1;
+                  setLoadingBases(false);
                   setAirtableError(null);
-                  onChange({ ...value, airtableToken: e.target.value });
+                  mergeValue({ airtableToken: e.target.value });
                 }}
               />
               <button
