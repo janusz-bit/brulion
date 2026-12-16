@@ -195,12 +195,16 @@ pub fn trim_ascii(s: &str) -> &str {
     &s[start..end]
 }
 
+/// A finite number from a JSON number or numeric text. Text such as `"NaN"`, `"inf"` or `"1e999"`
+/// parses to a non-finite `f64`, which slips through `clamp` (`NaN.clamp(a, b)` is NaN, and
+/// `NaN as usize` is 0), so it counts as no number at all.
 pub fn val_to_f64(v: &Value) -> Option<f64> {
     match v {
         Value::Number(n) => n.as_f64(),
         Value::String(s) => s.trim().parse::<f64>().ok(),
         _ => None,
     }
+    .filter(|x| x.is_finite())
 }
 
 pub fn val_to_str(v: &Value) -> String {
@@ -352,4 +356,276 @@ pub fn strip_inline_tags(text: &str) -> String {
         i += ch.len_utf8();
     }
     trim_ascii(&out).to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn decimal_comma_follows_the_language_head() {
+        for lang in ["pl", "PL", "pl-PL", "de_DE.UTF-8", " de@euro "] {
+            assert!(decimal_comma(lang), "{lang}");
+        }
+        for lang in ["en", "en-PL", "", "plx", "fr"] {
+            assert!(!decimal_comma(lang), "{lang}");
+        }
+    }
+
+    #[test]
+    fn round_decimals_rounds_half_up() {
+        assert_eq!(round_decimals(1.25, 1), 1.3);
+        assert_eq!(round_decimals(1.24, 1), 1.2);
+        assert_eq!(round_decimals(-1.25, 1), -1.2);
+        assert_eq!(round_decimals(2.5, 0), 3.0);
+        assert_eq!(round_decimals(80.0, 2), 80.0);
+    }
+
+    #[test]
+    fn format_number_trims_and_localises() {
+        assert_eq!(format_number(80.0, None, false), "80");
+        assert_eq!(format_number(72.5, None, true), "72,5");
+        assert_eq!(format_number(72.5, None, false), "72.5");
+        assert_eq!(format_number(1.0 / 3.0, None, false), "0.33");
+        assert_eq!(format_number(1.0 / 3.0, Some(4), true), "0,3333");
+        assert_eq!(format_number(2.999, Some(2), false), "3");
+        assert_eq!(format_number(1.10, Some(2), false), "1.1");
+        assert_eq!(format_number(-72.5, None, true), "-72,5");
+        assert_eq!(format_number(1234.5, None, false), "1234.5");
+        // Decimals are clamped to 0..=10.
+        assert_eq!(format_number(1.6, Some(-3), false), "2");
+        assert_eq!(
+            format_number(0.123_456_789_06, Some(99), false),
+            "0.1234567891"
+        );
+    }
+
+    #[test]
+    fn format_number_rounds_exact_ties_away_from_zero() {
+        // 0.125 and 2.5 are exact binary ties: Rust alone would round them to even.
+        assert_eq!(format_number(0.125, Some(2), false), "0.13");
+        assert_eq!(format_number(-0.125, Some(2), false), "-0.13");
+        assert_eq!(format_number(2.5, Some(0), false), "3");
+        assert_eq!(format_number(0.375, Some(2), true), "0,38");
+        assert_eq!(format_number(18.25, Some(1), true), "18,3");
+        // 0.15 is no exact tie (0.1499…): plain formatting.
+        assert_eq!(format_number(0.15, Some(1), false), "0.1");
+    }
+
+    #[test]
+    fn format_number_never_shows_negative_zero_or_bare_non_finite() {
+        assert_eq!(format_number(-0.0, None, false), "0");
+        assert_eq!(format_number(-0.001, None, false), "0");
+        assert_eq!(format_number(-0.004, Some(2), true), "0");
+        assert_eq!(format_number(f64::NAN, None, false), "—");
+        assert_eq!(format_number(f64::INFINITY, None, false), "∞");
+        assert_eq!(format_number(f64::NEG_INFINITY, None, true), "−∞");
+    }
+
+    #[test]
+    fn format_number_of_whole_numbers_near_the_fast_path_limit() {
+        assert_eq!(
+            format_number(999_999_999_999_999.0, None, false),
+            "999999999999999"
+        );
+        assert_eq!(format_number(-5.0, None, false), "-5");
+        // Past 1e15 the host formats: natively there is no host.
+        assert_eq!(format_number(1e15, None, false), "—");
+    }
+
+    #[test]
+    fn mass_conversions_and_signs() {
+        assert_eq!(shown(100.0, "kg"), 100.0);
+        assert!((shown(KG_PER_LB, "lb") - 1.0).abs() < 1e-12);
+        assert!((shown(100.0, "lb") - 220.462_262_185).abs() < 1e-6);
+        assert_eq!(format_mass(100.0, None, "lb", false), "220.5 lb");
+        assert_eq!(format_mass(72.54, None, "kg", true), "72,5 kg");
+        assert_eq!(format_mass(72.54, Some(2), "kg", true), "72,54 kg");
+        assert_eq!(signed_mass(1.25, "kg", true), "+1,3 kg");
+        assert_eq!(signed_mass(-0.5, "kg", false), "−0.5 kg");
+        assert_eq!(signed_mass(-0.04, "kg", false), "±0 kg");
+        assert_eq!(signed_mass(0.0, "lb", false), "±0 lb");
+        assert_eq!(signed_mass(-KG_PER_LB, "lb", false), "−1 lb");
+    }
+
+    #[test]
+    fn fold_text_handles_ascii_and_polish_without_the_host() {
+        assert_eq!(
+            fold_text("  Wyciskanie\t SZTANGI  ").unwrap(),
+            "wyciskanie sztangi"
+        );
+        assert_eq!(
+            fold_text("Wyciskanie sztangi leżąc — żółw").map_err(|_| ()),
+            Err(()),
+            "an em dash is outside the fast path"
+        );
+        assert_eq!(
+            fold_text("ĄĆĘŁŃÓŚŹŻ ąćęłńóśźż").unwrap(),
+            "acelnoszz acelnoszz"
+        );
+        assert_eq!(
+            fold_text("Żółw  łapie\nźdźbło").unwrap(),
+            "zolw lapie zdzblo"
+        );
+        assert_eq!(fold_text("").unwrap(), "");
+        assert_eq!(fold_text("   ").unwrap(), "");
+        assert!(fold_text("Übung").is_err());
+    }
+
+    #[test]
+    fn lower_trim_and_whitespace() {
+        assert_eq!(lower_text("ABC Def").unwrap(), "abc def");
+        assert!(lower_text("ŻÓŁW").is_err());
+        assert_eq!(trim_ascii(" \t\r\nżółw \x0b\x0c"), "żółw");
+        assert_eq!(trim_ascii("   "), "");
+        assert_eq!(trim_ascii(""), "");
+        // Non-ASCII whitespace stays.
+        assert_eq!(trim_ascii("\u{a0}a\u{a0}"), "\u{a0}a\u{a0}");
+        assert!(is_ascii_ws(0x0b) && is_ascii_ws(0x0c) && !is_ascii_ws(0));
+    }
+
+    #[test]
+    fn json_value_conversions() {
+        assert_eq!(val_to_f64(&json!(72.5)), Some(72.5));
+        assert_eq!(val_to_f64(&json!(12)), Some(12.0));
+        assert_eq!(val_to_f64(&json!(" 72.5 ")), Some(72.5));
+        assert_eq!(val_to_f64(&json!("72,5")), None);
+        assert_eq!(val_to_f64(&json!("")), None);
+        assert_eq!(val_to_f64(&json!(true)), None);
+        assert_eq!(val_to_f64(&Value::Null), None);
+        assert_eq!(val_to_str(&json!("ąę")), "ąę");
+        assert_eq!(val_to_str(&json!(5)), "5");
+        assert_eq!(val_to_str(&json!(false)), "false");
+        assert_eq!(val_to_str(&json!([1])), "");
+        let params = json!({ "args": ["Przysiad", 5] });
+        assert_eq!(ctx_arg(&params, 0), "Przysiad");
+        assert_eq!(ctx_arg(&params, 1), "");
+        assert_eq!(ctx_arg(&params, 2), "");
+        assert_eq!(ctx_arg(&json!({}), 0), "");
+    }
+
+    #[test]
+    fn val_to_f64_refuses_non_finite_strings() {
+        // Rust parses these spellings to NaN/±inf; `NaN.clamp(..)` stays NaN and casts to 0.
+        for text in [
+            "NaN",
+            "nan",
+            "inf",
+            "-inf",
+            "+infinity",
+            "Infinity",
+            "1e400",
+            "-1e400",
+        ] {
+            assert_eq!(val_to_f64(&json!(text)), None, "{text}");
+        }
+        assert_eq!(val_to_f64(&json!("1e3")), Some(1000.0));
+        assert_eq!(val_to_f64(&json!(-0.0)), Some(0.0));
+    }
+
+    #[test]
+    fn iso_dates_are_validated() {
+        assert_eq!(parse_iso_date("2028-02-29"), Some((2028, 2, 29)));
+        assert_eq!(parse_iso_date("2000-02-29"), Some((2000, 2, 29)));
+        assert_eq!(parse_iso_date("2027-02-29"), None);
+        assert_eq!(parse_iso_date("1900-02-29"), None);
+        assert_eq!(parse_iso_date("2026-04-31"), None);
+        assert_eq!(parse_iso_date("2026-12-31"), Some((2026, 12, 31)));
+        for bad in [
+            "2026-13-01",
+            "2026-00-10",
+            "2026-01-00",
+            "2026-1-01",
+            "2026/01/01",
+            "20260101xx",
+            "",
+            "2026-01-01 ",
+            "ąą-01-01xx",
+            "2026-0ą-1",
+        ] {
+            assert_eq!(parse_iso_date(bad), None, "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn day_arithmetic_across_months_years_and_leap_days() {
+        assert_eq!(days_between_iso("2026-11-01", "2026-11-08").unwrap(), 7);
+        assert_eq!(days_between_iso("2026-11-08", "2026-11-01").unwrap(), -7);
+        assert_eq!(days_between_iso("2028-02-28", "2028-03-01").unwrap(), 2);
+        assert_eq!(days_between_iso("2027-02-28", "2027-03-01").unwrap(), 1);
+        assert_eq!(
+            days_between_iso("1970-01-01", "2000-01-01").unwrap(),
+            10_957
+        );
+        assert_eq!(add_days_iso("2028-02-28", 1).unwrap(), "2028-02-29");
+        assert_eq!(add_days_iso("2028-02-29", 1).unwrap(), "2028-03-01");
+        assert_eq!(add_days_iso("2026-12-31", 1).unwrap(), "2027-01-01");
+        assert_eq!(add_days_iso("2026-01-01", -1).unwrap(), "2025-12-31");
+        assert_eq!(add_days_iso("2028-03-01", -366).unwrap(), "2027-03-01");
+        assert_eq!(add_days_iso("0001-01-01", 0).unwrap(), "0001-01-01");
+        // Leaving years 1..=9999, or an invalid date, goes to the host (absent natively).
+        assert!(add_days_iso("9999-12-31", 1).is_err());
+        assert!(add_days_iso("2026-02-30", 1).is_err());
+        assert!(days_between_iso("2026-02-30", "2026-03-01").is_err());
+    }
+
+    #[test]
+    fn weekdays_and_week_starts() {
+        assert_eq!(weekday_iso("2026-11-16").unwrap(), 1); // Monday
+        assert_eq!(weekday_iso("2026-11-22").unwrap(), 7); // Sunday
+        assert_eq!(weekday_iso("2028-02-29").unwrap(), 2); // Tuesday
+        assert_eq!(weekday_iso("1970-01-01").unwrap(), 4); // Thursday
+        assert_eq!(week_of_iso("2026-11-19", 1).unwrap(), "2026-11-16");
+        assert_eq!(week_of_iso("2026-11-16", 1).unwrap(), "2026-11-16");
+        assert_eq!(week_of_iso("2026-11-21", 7).unwrap(), "2026-11-15");
+        assert_eq!(week_of_iso("2026-11-15", 7).unwrap(), "2026-11-15");
+        assert_eq!(week_of_iso("2026-03-01", 1).unwrap(), "2026-02-23");
+        assert!(weekday_iso("2026-02-30").is_err());
+    }
+
+    #[test]
+    fn short_dates_per_language() {
+        let mut cache: [Option<String>; 12] = Default::default();
+        assert_eq!(short_date("2026-11-07", "pl", &mut cache), "7.11");
+        assert_eq!(short_date("2026-11-07", "de", &mut cache), "7.11.");
+        assert_eq!(short_date("2028-02-29", "pl", &mut cache), "29.02");
+        // English needs the host's month names: natively the month number stands in and is cached.
+        assert_eq!(short_date("2026-11-17", "en", &mut cache), "11 17");
+        assert_eq!(cache[10].as_deref(), Some("11"));
+        assert_eq!(short_date("2026-11-18", "en", &mut cache), "11 18");
+        // Malformed dates neither panic nor index out of the cache.
+        assert_eq!(short_date("", "pl", &mut cache), "0.01");
+        assert_eq!(short_date("2026-1", "de", &mut cache), "0.01.");
+        assert_eq!(
+            short_date("2026-00-05", "en", &mut Default::default()),
+            "00 5"
+        );
+        assert_eq!(
+            short_date("2026-99-05", "en", &mut Default::default()),
+            "99 5"
+        );
+        assert_eq!(short_date("2026-ąę", "en", &mut Default::default()), "ą 0");
+    }
+
+    #[test]
+    fn inline_tags_are_stripped() {
+        assert_eq!(strip_inline_tags("Trening B #trening #siła"), "Trening B");
+        assert_eq!(strip_inline_tags("#trening Nogi"), "Nogi");
+        assert_eq!(strip_inline_tags("C# i F#"), "C# i F#");
+        assert_eq!(strip_inline_tags("Żółw # ąę"), "Żółw # ąę");
+        assert_eq!(strip_inline_tags(""), "");
+    }
+
+    #[test]
+    fn fnv_hasher_is_fnv1a() {
+        let mut h = FnvHasher::default();
+        h.write(b"");
+        assert_eq!(h.finish(), 0xcbf2_9ce4_8422_2325);
+        let mut h = FnvHasher::default();
+        h.write(b"a");
+        assert_eq!(h.finish(), 0xaf63_dc4c_8601_ec8c);
+        let mut set: FastSet<String> = FastSet::default();
+        assert!(set.insert("żółw".into()));
+        assert!(!set.insert("żółw".into()));
+    }
 }

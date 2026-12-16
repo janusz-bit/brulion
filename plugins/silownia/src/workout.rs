@@ -369,8 +369,13 @@ pub fn rest_seconds(props: Option<&Map<String, Value>>) -> Result<i64, String> {
         }
     }
     let val = brulion::setting("rest")?;
-    let secs = val_to_f64(&val).unwrap_or(120.0).clamp(1.0, 86_400.0);
-    Ok(secs.round() as i64)
+    Ok(rest_from_setting(&val))
+}
+
+/// The `rest` setting in whole seconds, clamped to 1 s .. 24 h; 120 s when it is not a number.
+fn rest_from_setting(val: &Value) -> i64 {
+    let secs = val_to_f64(val).unwrap_or(120.0).clamp(1.0, 86_400.0);
+    secs.round() as i64
 }
 
 pub fn workout_rest(workout: &Value) -> Result<i64, String> {
@@ -530,4 +535,329 @@ pub fn average_before(values: &[f64], first: usize) -> Option<f64> {
     let slice = &values[first..values.len() - 1];
     let sum: f64 = slice.iter().sum();
     Some(sum / (slice.len() as f64))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::i18n::{INTERFACE_EN, WRITTEN_EN, WRITTEN_PL};
+
+    fn set(weight: Option<f64>, unit: Option<&str>, reps: Option<i64>) -> Set {
+        let mut s = Set::empty(None);
+        s.weight = weight;
+        s.unit = unit.map(str::to_string);
+        s.reps = reps;
+        s
+    }
+
+    fn session(date: &str, line: &str) -> Session {
+        Session {
+            date: date.into(),
+            entry: parse_entry(line).unwrap(),
+        }
+    }
+
+    fn approx(a: f64, b: f64) -> bool {
+        (a - b).abs() < 1e-9
+    }
+
+    #[test]
+    fn kilograms_converts_pounds_and_skips_bodyweight() {
+        assert_eq!(
+            kilograms(&set(Some(100.0), Some("kg"), Some(5)), "lb"),
+            Some(100.0)
+        );
+        assert!(approx(
+            kilograms(&set(Some(100.0), Some("lb"), Some(5)), "kg").unwrap(),
+            45.359_237
+        ));
+        assert!(approx(
+            kilograms(&set(Some(100.0), None, Some(5)), "lb").unwrap(),
+            45.359_237
+        ));
+        assert_eq!(
+            kilograms(&set(Some(100.0), None, Some(5)), "kg"),
+            Some(100.0)
+        );
+        assert_eq!(kilograms(&set(None, Some("kg"), Some(5)), "kg"), None);
+        let mut bw = set(Some(10.0), Some("kg"), Some(5));
+        bw.bodyweight = true;
+        assert_eq!(kilograms(&bw, "kg"), None);
+    }
+
+    #[test]
+    fn epley_one_rep_max() {
+        assert_eq!(e1rm(&set(Some(100.0), None, Some(1)), "kg"), Some(100.0));
+        assert!(approx(
+            e1rm(&set(Some(100.0), None, Some(5)), "kg").unwrap(),
+            100.0 * (1.0 + 5.0 / 30.0)
+        ));
+        assert!(approx(
+            e1rm(&set(Some(100.0), None, Some(12)), "kg").unwrap(),
+            140.0
+        ));
+        assert_eq!(e1rm(&set(Some(100.0), None, Some(13)), "kg"), None);
+        assert_eq!(e1rm(&set(Some(100.0), None, Some(0)), "kg"), None);
+        assert_eq!(e1rm(&set(Some(100.0), None, Some(-3)), "kg"), None);
+        assert_eq!(e1rm(&set(Some(100.0), None, None), "kg"), None);
+        assert_eq!(e1rm(&set(None, None, Some(5)), "kg"), None);
+        assert!(approx(
+            e1rm(&set(Some(225.0), Some("lb"), Some(1)), "kg").unwrap(),
+            225.0 * KG_PER_LB
+        ));
+    }
+
+    #[test]
+    fn set_and_session_volume() {
+        assert_eq!(
+            set_volume(&set(Some(100.0), None, Some(5)), None, "kg"),
+            500.0
+        );
+        assert!(approx(
+            set_volume(&set(Some(100.0), Some("lb"), Some(10)), None, "kg"),
+            1000.0 * KG_PER_LB
+        ));
+        assert_eq!(
+            set_volume(&set(None, None, Some(10)), Some(80.0), "kg"),
+            0.0
+        );
+        assert_eq!(set_volume(&set(Some(100.0), None, None), None, "kg"), 0.0);
+        assert_eq!(
+            set_volume(&set(Some(100.0), None, Some(0)), None, "kg"),
+            0.0
+        );
+        assert_eq!(
+            set_volume(&set(Some(100.0), None, Some(-5)), None, "kg"),
+            0.0
+        );
+
+        let mut bw = set(None, None, Some(10));
+        bw.bodyweight = true;
+        assert_eq!(set_volume(&bw, None, "kg"), 0.0);
+        assert_eq!(set_volume(&bw, Some(80.0), "kg"), 800.0);
+        bw.weight = Some(10.0);
+        bw.unit = Some("kg".into());
+        assert_eq!(set_volume(&bw, Some(80.0), "kg"), 900.0);
+        bw.weight = Some(-20.0);
+        bw.unit = Some("lb".into());
+        assert!(approx(
+            set_volume(&bw, Some(80.0), "kg"),
+            (80.0 - 20.0 * KG_PER_LB) * 10.0
+        ));
+        // Assistance heavier than the body counts as nothing, never negative.
+        bw.weight = Some(-100.0);
+        bw.unit = Some("kg".into());
+        assert_eq!(set_volume(&bw, Some(80.0), "kg"), 0.0);
+        // A bodyweight set's added load without a unit is taken as kilograms, whatever the default.
+        bw.weight = Some(10.0);
+        bw.unit = None;
+        assert_eq!(set_volume(&bw, Some(80.0), "lb"), 900.0);
+
+        let e = parse_entry("Przysiad 100 kg 3×5 MC 2×10").unwrap();
+        assert_eq!(sets_volume(&e.sets, Some(70.0), "kg"), 1500.0 + 1400.0);
+        assert_eq!(sets_volume(&[], Some(70.0), "kg"), 0.0);
+    }
+
+    #[test]
+    fn task_states() {
+        assert!(is_done(None));
+        assert!(is_done(Some("x")));
+        assert!(is_done(Some("X")));
+        assert!(!is_done(Some(" ")));
+        assert!(!is_done(Some("-")));
+        assert!(!is_done(Some("")));
+    }
+
+    #[test]
+    fn sessions_are_matched_without_case_or_diacritics() {
+        let sessions = vec![
+            session("2026-11-02", "Wyciskanie leżąc 80 kg 5"),
+            session("2026-11-02", "Przysiad 100 kg 5"),
+            session("2026-11-02", "[[WYCISKANIE LEZAC]] 82,5 kg 3"),
+            session("2026-11-05", "wyciskanie  leżąc 85 kg 1"),
+        ];
+        let found = sessions_of(&sessions, "Wyciskanie Leżąc").unwrap();
+        assert_eq!(found.len(), 3);
+        let days = days_from(&found);
+        assert_eq!(days.len(), 2);
+        assert_eq!(days[0].date, "2026-11-02");
+        assert_eq!(days[0].sets.len(), 2);
+        assert_eq!(days[1].sets.len(), 1);
+        assert!(sessions_of(&sessions, "Martwy ciąg").unwrap().is_empty());
+        assert!(days_from(&[]).is_empty());
+    }
+
+    #[test]
+    fn best_and_heaviest() {
+        let days = vec![
+            Day {
+                date: "2026-11-02".into(),
+                sets: parse_entry("Przysiad 100 kg 5; 120 kg 1; 60 kg 20")
+                    .unwrap()
+                    .sets,
+            },
+            Day {
+                date: "2026-11-09".into(),
+                sets: parse_entry("Przysiad 110 kg 3; MC 30").unwrap().sets,
+            },
+        ];
+        let best = best_of(&days, "kg").unwrap();
+        // 100×5 → 116.67, 120×1 → 120, 110×3 → 121: the later, higher estimate wins.
+        assert_eq!(best.date, "2026-11-09");
+        assert!(approx(best.estimate, 121.0));
+        assert_eq!(best.set.weight, Some(110.0));
+        // A tie keeps the earlier best.
+        let tie = vec![
+            days[0].clone(),
+            Day {
+                date: "2026-12-01".into(),
+                sets: vec![set(Some(120.0), None, Some(1))],
+            },
+        ];
+        assert_eq!(best_of(&tie, "kg").unwrap().date, "2026-11-02");
+        assert!(best_of(&[], "kg").is_none());
+        assert!(
+            best_of(
+                &[Day {
+                    date: "x".into(),
+                    sets: parse_entry("Deska 3×60 s").unwrap().sets
+                }],
+                "kg"
+            )
+            .is_none()
+        );
+
+        assert_eq!(heaviest(&days[0].sets, "kg"), Some(120.0));
+        assert_eq!(heaviest(&days[1].sets, "kg"), Some(110.0));
+        assert!(approx(
+            heaviest(
+                &[
+                    set(Some(300.0), Some("lb"), Some(1)),
+                    set(Some(130.0), Some("kg"), Some(1))
+                ],
+                "kg"
+            )
+            .unwrap(),
+            300.0 * KG_PER_LB
+        ));
+        assert_eq!(heaviest(&[], "kg"), None);
+
+        let text = record_of(&days, &WRITTEN_EN, &INTERFACE_EN, "kg", false).unwrap();
+        assert!(text.contains("110 kg × 3"), "{text}");
+        assert!(text.contains("121 kg"), "{text}");
+        assert!(text.contains("2026-11-09"), "{text}");
+        assert!(record_of(&[], &WRITTEN_EN, &INTERFACE_EN, "kg", false).is_none());
+    }
+
+    #[test]
+    fn progression_adds_a_step_only_after_a_full_success() {
+        let plan = parse_entry("[[Przysiad]] 100 kg 3×5").unwrap();
+        // No history: the plan as written, notes dropped.
+        let next = next_entry(&plan, None, &[]).unwrap();
+        assert_eq!(
+            format_entry(&next, &WRITTEN_PL, "kg", true),
+            "[[Przysiad]] 100 kg 3×5"
+        );
+
+        let done = [session("2026-11-02", "Przysiad 100 kg 3×5")];
+        let next = next_entry(&plan, None, &done).unwrap();
+        assert_eq!(
+            format_entry(&next, &WRITTEN_PL, "kg", true),
+            "[[Przysiad]] 102,5 kg 3×5"
+        );
+        let next = next_entry(&plan, Some(5.0), &done).unwrap();
+        assert_eq!(next.sets[0].weight, Some(105.0));
+
+        let failed = [session("2026-11-02", "Przysiad 100 kg 5, 5, 4")];
+        let next = next_entry(&plan, None, &failed).unwrap();
+        assert_eq!(next.sets[0].weight, Some(100.0));
+
+        // The last day only, and its heaviest load.
+        let history = [
+            session("2026-11-02", "Przysiad 90 kg 3×5"),
+            session("2026-11-05", "Przysiad 60 kg 1×5; 105 kg 3×6"),
+        ];
+        let next = next_entry(&plan, None, &history).unwrap();
+        assert_eq!(next.sets[0].weight, Some(107.5));
+        assert_eq!(next.sets.len(), 3);
+
+        // Pounds step by 5 and keep their unit.
+        let pounds = [session("2026-11-02", "Squat 225 lb 3×5")];
+        let squat = parse_entry("Squat 200 lb 3×5").unwrap();
+        let next = next_entry(&squat, None, &pounds).unwrap();
+        assert_eq!(
+            format_entry(&next, &WRITTEN_EN, "kg", false),
+            "Squat 230 lb 3×5"
+        );
+
+        // Bodyweight-only history leaves a bodyweight plan alone.
+        let pullups = parse_entry("Podciąganie MC 3×8").unwrap();
+        let bw = [session("2026-11-02", "Podciąganie MC 3×8")];
+        let next = next_entry(&pullups, None, &bw).unwrap();
+        assert!(next.sets.iter().all(|s| s.bodyweight && s.weight.is_none()));
+    }
+
+    #[test]
+    fn rest_from_plan_properties() {
+        let props = |k: &str, v: &str| -> Map<String, Value> {
+            let mut m = Map::new();
+            m.insert(k.into(), json!(v));
+            m
+        };
+        assert_eq!(rest_seconds(Some(&props("przerwa", "90 s"))).unwrap(), 90);
+        assert_eq!(rest_seconds(Some(&props("rest", "2 min"))).unwrap(), 120);
+        assert_eq!(rest_seconds(Some(&props("przerwa", "1:30"))).unwrap(), 90);
+        assert_eq!(
+            rest_seconds(Some(&props("przerwa", "2,5 min"))).unwrap(),
+            150
+        );
+        assert_eq!(rest_seconds(Some(&props("przerwa", "0,4 s"))).unwrap(), 0);
+        // Without a duration it falls back to the setting: no host natively.
+        assert!(rest_seconds(Some(&props("przerwa", "dużo"))).is_err());
+        assert!(rest_seconds(Some(&props("przerwa", "90"))).is_err());
+        assert!(rest_seconds(None).is_err());
+    }
+
+    #[test]
+    fn rest_setting_is_clamped_to_a_day() {
+        assert_eq!(rest_from_setting(&json!(90)), 90);
+        assert_eq!(rest_from_setting(&json!("45")), 45);
+        assert_eq!(rest_from_setting(&json!(89.5)), 90);
+        assert_eq!(rest_from_setting(&json!(0)), 1);
+        assert_eq!(rest_from_setting(&json!(-30)), 1);
+        assert_eq!(rest_from_setting(&json!(1e12)), 86_400);
+        assert_eq!(rest_from_setting(&json!(86_400)), 86_400);
+        assert_eq!(rest_from_setting(&json!("abc")), 120);
+        assert_eq!(rest_from_setting(&Value::Null), 120);
+        assert_eq!(rest_from_setting(&json!(true)), 120);
+    }
+
+    #[test]
+    fn rest_setting_ignores_non_finite_text() {
+        // `NaN.clamp(1, 86400).round() as i64` is 0: a zero-second timer.
+        assert_eq!(rest_from_setting(&json!("NaN")), 120);
+        assert_eq!(rest_from_setting(&json!("inf")), 120);
+        assert_eq!(rest_from_setting(&json!("-inf")), 120);
+    }
+
+    #[test]
+    fn link_targets() {
+        assert_eq!(extract_link_target("[[Plan A]]"), "Plan A");
+        assert_eq!(extract_link_target("[[Plan nóg|nogi]]"), "Plan nóg");
+        assert_eq!(extract_link_target("zobacz [[Żółw]] tu"), "Żółw");
+        assert_eq!(extract_link_target("  Plan B "), "Plan B");
+        assert_eq!(extract_link_target("[[]]"), "[[]]");
+        assert_eq!(extract_link_target("[[Bez końca"), "Bez końca");
+        assert_eq!(extract_link_target(""), "");
+    }
+
+    #[test]
+    fn averages_before_the_current_week() {
+        assert_eq!(average_before(&[10.0, 20.0, 30.0, 99.0], 0), Some(20.0));
+        assert_eq!(average_before(&[10.0, 20.0, 30.0, 99.0], 2), Some(30.0));
+        assert_eq!(average_before(&[10.0, 20.0, 30.0, 99.0], 3), None);
+        assert_eq!(average_before(&[10.0, 20.0], 5), None);
+        assert_eq!(average_before(&[99.0], 0), None);
+        assert_eq!(average_before(&[], 0), None);
+    }
 }

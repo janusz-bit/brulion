@@ -590,8 +590,7 @@ pub fn parse_entry(text: &str) -> Option<Entry> {
         if sets.is_empty() {
             return None;
         }
-        let raw_notes = format!("{note_words} {comment} {}", tags.join(" "));
-        let notes = trim_ascii(&raw_notes).to_string();
+        let notes = join_notes(&note_words, comment, &tags);
         return Some(Entry {
             exercise,
             label,
@@ -610,8 +609,7 @@ pub fn parse_entry(text: &str) -> Option<Entry> {
     if sets.is_empty() {
         return None;
     }
-    let raw_notes = format!("{note_words} {comment} {}", tags.join(" "));
-    let notes = trim_ascii(&raw_notes).to_string();
+    let notes = join_notes(&note_words, comment, &tags);
     Some(Entry {
         exercise,
         label,
@@ -619,6 +617,25 @@ pub fn parse_entry(text: &str) -> Option<Entry> {
         sets,
         notes,
     })
+}
+
+/// Note words, the comment and the tags, one space apart (an empty part adds no space).
+fn join_notes(note_words: &str, comment: &str, tags: &[String]) -> String {
+    let mut notes = String::new();
+    for part in [note_words, comment]
+        .into_iter()
+        .chain(tags.iter().map(String::as_str))
+    {
+        let part = trim_ascii(part);
+        if part.is_empty() {
+            continue;
+        }
+        if !notes.is_empty() {
+            notes.push(' ');
+        }
+        notes.push_str(part);
+    }
+    notes
 }
 
 fn split_comment(rest: &str) -> (&str, &str) {
@@ -905,4 +922,459 @@ pub fn parse_step(text: Option<&str>) -> Option<f64> {
         }
     }
     Some(to_number(&s[pos..end]))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::i18n::{WRITTEN_EN, WRITTEN_PL};
+
+    fn entry(text: &str) -> Entry {
+        parse_entry(text).unwrap_or_else(|| panic!("not an exercise line: {text:?}"))
+    }
+
+    fn reps(sets: &[Set]) -> Vec<Option<i64>> {
+        sets.iter().map(|s| s.reps).collect()
+    }
+
+    fn weights(sets: &[Set]) -> Vec<Option<f64>> {
+        sets.iter().map(|s| s.weight).collect()
+    }
+
+    #[test]
+    fn to_number_reads_dot_and_comma_decimals() {
+        assert_eq!(to_number("72,5"), 72.5);
+        assert_eq!(to_number("72.5"), 72.5);
+        assert_eq!(to_number("0,25"), 0.25);
+        assert_eq!(to_number("100"), 100.0);
+        assert_eq!(to_number("2."), 2.0);
+        assert_eq!(to_number("999999999999999"), 999_999_999_999_999.0);
+        // Past the 15-byte fast path: the standard parser, comma or dot.
+        assert_eq!(to_number("1234567890123456"), 1_234_567_890_123_456.0);
+        assert_eq!(to_number("12345678901234,5"), 12_345_678_901_234.5);
+        assert_eq!(to_number(""), 0.0);
+        assert_eq!(to_number("abc"), 0.0);
+        assert_eq!(to_number("1,2,3"), 0.0);
+    }
+
+    #[test]
+    fn read_number_is_anchored_and_takes_one_decimal_separator() {
+        assert_eq!(read_number("72,5 kg", 0), Some((4, "72,5")));
+        assert_eq!(read_number("72.5kg", 0), Some((4, "72.5")));
+        assert_eq!(read_number("5,", 0), Some((1, "5")));
+        assert_eq!(read_number("5,5,4", 0), Some((3, "5,5")));
+        assert_eq!(read_number("x5", 0), None);
+        assert_eq!(read_number("x5", 1), Some((2, "5")));
+        assert_eq!(read_number("", 0), None);
+    }
+
+    #[test]
+    fn units_are_case_insensitive() {
+        assert_eq!(weight_unit(b"KG"), Some("kg"));
+        assert_eq!(weight_unit(b"lbs"), Some("lb"));
+        assert_eq!(weight_unit(b"Lb"), Some("lb"));
+        assert_eq!(weight_unit(b"kgs"), None);
+        assert_eq!(duration_unit(b"SEK"), Some(1.0));
+        assert_eq!(duration_unit(b"sec"), Some(1.0));
+        assert_eq!(duration_unit(b"min"), Some(60.0));
+        assert_eq!(duration_unit(b"h"), Some(3600.0));
+        assert_eq!(duration_unit(b"ms"), None);
+        assert_eq!(distance_unit(b"KM"), Some(1000.0));
+        assert_eq!(distance_unit(b"m"), Some(1.0));
+        assert_eq!(distance_unit(b"mi"), None);
+    }
+
+    #[test]
+    fn sets_with_decimal_comma_and_dot_weights() {
+        for text in [
+            "Przysiad 72,5 kg 5×5",
+            "Przysiad 72.5 kg 5x5",
+            "Przysiad 72,5kg 5 X 5",
+        ] {
+            let e = entry(text);
+            assert_eq!(e.exercise, "Przysiad", "{text}");
+            assert_eq!(e.sets.len(), 5, "{text}");
+            assert!(e.sets.iter().all(|s| s.weight == Some(72.5)), "{text}");
+            assert!(
+                e.sets.iter().all(|s| s.unit.as_deref() == Some("kg")),
+                "{text}"
+            );
+            assert!(e.sets.iter().all(|s| s.reps == Some(5)), "{text}");
+            assert!(!e.linked);
+        }
+    }
+
+    #[test]
+    fn pounds_are_a_unit_of_their_own() {
+        let e = entry("Bench press 225 lbs 3×5");
+        assert_eq!(e.sets.len(), 3);
+        assert_eq!(e.sets[0].weight, Some(225.0));
+        assert_eq!(e.sets[0].unit.as_deref(), Some("lb"));
+        let e = entry("Bench press 135 LB 8");
+        assert_eq!(e.sets[0].unit.as_deref(), Some("lb"));
+        assert_eq!(reps(&e.sets), vec![Some(8)]);
+    }
+
+    #[test]
+    fn bare_rep_lists_and_load_changes() {
+        let e = entry("[[Wyciskanie]] 80 kg 5, 5, 4; 85 kg 3");
+        assert!(e.linked);
+        assert_eq!(reps(&e.sets), vec![Some(5), Some(5), Some(4), Some(3)]);
+        assert_eq!(
+            weights(&e.sets),
+            vec![Some(80.0), Some(80.0), Some(80.0), Some(85.0)]
+        );
+        // "5,5,4" reads "5,5" as a decimal first: still three sets of whole reps.
+        let e = entry("Wiosłowanie 60 kg 5,5,4");
+        assert_eq!(reps(&e.sets), vec![Some(5), Some(5), Some(4)]);
+        let e = entry("Martwy ciąg 140 kg × 5, 5, 3");
+        assert_eq!(reps(&e.sets), vec![Some(5), Some(5), Some(3)]);
+    }
+
+    #[test]
+    fn sets_written_before_their_load_take_it() {
+        let e = entry("Przysiad 3×5 100 kg");
+        assert_eq!(e.sets.len(), 3);
+        assert!(e.sets.iter().all(|s| s.weight == Some(100.0)));
+        // Only the unloaded group takes the later load; a loaded group keeps its own.
+        let e = entry("Przysiad 60 kg 2×5 100 kg 1×3");
+        assert_eq!(weights(&e.sets), vec![Some(60.0), Some(60.0), Some(100.0)]);
+    }
+
+    #[test]
+    fn set_counts_are_capped_and_zero_counts_add_nothing() {
+        let e = entry("Przysiad 100 kg 1000×5");
+        assert_eq!(e.sets.len(), 100);
+        assert!(parse_entry("Przysiad 100 kg 0×5").is_none());
+        let (sets, _) = parse_sets("0×60 s");
+        assert!(sets.is_empty());
+        let (sets, _) = parse_sets("500×30 s");
+        assert_eq!(sets.len(), 100);
+        assert!(sets.iter().all(|s| s.seconds == Some(30.0)));
+    }
+
+    #[test]
+    fn huge_numbers_do_not_panic() {
+        let e = entry("Przysiad 99999999999999999999 kg 99999999999999999999");
+        assert_eq!(e.sets[0].weight, Some(1e20));
+        assert_eq!(e.sets[0].reps, Some(i64::MAX));
+        let e = entry("Przysiad 0 kg 0");
+        assert_eq!(e.sets[0].weight, Some(0.0));
+        assert_eq!(e.sets[0].reps, Some(0));
+    }
+
+    #[test]
+    fn negative_numbers_are_notes_not_loads() {
+        assert!(parse_entry("Przysiad -5 kg").is_none());
+        let e = entry("Przysiad 5 -2");
+        assert_eq!(reps(&e.sets), vec![Some(5)]);
+        assert_eq!(e.notes, "-2");
+    }
+
+    #[test]
+    fn bodyweight_with_and_without_added_load() {
+        let e = entry("Podciąganie MC 3×8");
+        assert_eq!(e.exercise, "Podciąganie");
+        assert_eq!(e.sets.len(), 3);
+        assert!(e.sets.iter().all(|s| s.bodyweight && s.weight.is_none()));
+
+        let e = entry("Dips bw +10 kg 3×8");
+        assert_eq!(e.exercise, "Dips");
+        assert!(e.sets.iter().all(|s| s.bodyweight));
+        assert!(e.sets.iter().all(|s| s.weight == Some(10.0)));
+        assert_eq!(e.sets[0].unit.as_deref(), Some("kg"));
+
+        let e = entry("Podciąganie BW-15,5 lb 5");
+        assert_eq!(e.sets[0].weight, Some(-15.5));
+        assert_eq!(e.sets[0].unit.as_deref(), Some("lb"));
+        assert!(e.sets[0].bodyweight);
+
+        // A sign without a unit leaves the load off and the rest as notes.
+        let e = entry("Pompki MC + 5 10");
+        assert!(e.sets.iter().all(|s| s.bodyweight && s.weight.is_none()));
+        assert_eq!(reps(&e.sets), vec![Some(5), Some(10)]);
+        assert_eq!(e.notes, "+");
+    }
+
+    #[test]
+    fn rpe_applies_to_the_sets_since_the_last_marker() {
+        let e = entry("Przysiad 100 kg 3×5 @8 1×3 @ 9,5");
+        let rpes: Vec<_> = e.sets.iter().map(|s| s.rpe).collect();
+        assert_eq!(rpes, vec![Some(8.0), Some(8.0), Some(8.0), Some(9.5)]);
+        // A bare "@" with no number is a note.
+        let e = entry("Przysiad 100 kg 5 @ ciężko");
+        assert_eq!(e.sets[0].rpe, None);
+        assert_eq!(e.notes, "@ ciężko");
+        assert!(starts_sets("@8"));
+    }
+
+    #[test]
+    fn durations_clocks_and_distances() {
+        let (sets, notes) = parse_sets("3×60 s");
+        assert_eq!(sets.len(), 3);
+        assert!(
+            sets.iter()
+                .all(|s| s.seconds == Some(60.0) && s.reps.is_none())
+        );
+        assert_eq!(notes, "");
+
+        let (sets, _) = parse_sets("2 min");
+        assert_eq!(sets[0].seconds, Some(120.0));
+        let (sets, _) = parse_sets("1 h");
+        assert_eq!(sets[0].seconds, Some(3600.0));
+
+        let (sets, _) = parse_sets("5 km 27:30");
+        assert_eq!(sets.len(), 1);
+        assert_eq!(sets[0].meters, Some(5000.0));
+        assert_eq!(sets[0].seconds, Some(27.0 * 60.0 + 30.0));
+
+        let (sets, _) = parse_sets("10 km 1:05:00");
+        assert_eq!(sets[0].seconds, Some(3900.0));
+
+        let (sets, _) = parse_sets("400 m 90 s");
+        assert_eq!(sets[0].meters, Some(400.0));
+        assert_eq!(sets[0].seconds, Some(90.0));
+
+        // A clock on its own is a timed set; "5:5" is no clock but two rep sets.
+        let (sets, _) = parse_sets("27:30");
+        assert_eq!(sets[0].seconds, Some(1650.0));
+        let (sets, _) = parse_sets("5:5");
+        assert_eq!(reps(&sets), vec![Some(5), Some(5)]);
+        // Three digits after the colon are no clock either.
+        let (sets, _) = parse_sets("1:300");
+        assert_eq!(reps(&sets), vec![Some(1), Some(300)]);
+    }
+
+    #[test]
+    fn notes_comments_and_supersets() {
+        let e = entry("Wyciskanie sztangi leżąc 80 kg 5×5 — żółw tempo");
+        assert_eq!(e.exercise, "Wyciskanie sztangi leżąc");
+        assert_eq!(e.sets.len(), 5);
+        assert_eq!(e.notes, "— żółw tempo");
+
+        let e = entry("Wyciskanie sztangi leżąc — żółw 80 kg 5×5");
+        assert_eq!(e.exercise, "Wyciskanie sztangi leżąc — żółw");
+        assert_eq!(e.sets.len(), 5);
+        assert_eq!(e.notes, "");
+
+        let e = entry("Przysiad: 100 kg 5 (ból kolana) // jutro lżej");
+        assert_eq!(e.exercise, "Przysiad");
+        assert_eq!(e.notes, "(ból kolana) // jutro lżej");
+
+        let e = entry("[[Wiosłowanie|row]] 60 kg 3×10 superseria z pompkami #plecy");
+        assert_eq!(e.exercise, "Wiosłowanie");
+        assert_eq!(e.label.as_deref(), Some("row"));
+        assert_eq!(e.sets.len(), 3);
+        assert_eq!(e.notes, "superseria z pompkami #plecy");
+    }
+
+    #[test]
+    fn polish_names_survive_every_path() {
+        let e = entry("[[Ćwiczenie źdźbła ąęłńóśżź]] 12,5 kg 3×12");
+        assert_eq!(e.exercise, "Ćwiczenie źdźbła ąęłńóśżź");
+        assert_eq!(e.sets.len(), 3);
+        let e = entry("Żółć 5");
+        assert_eq!(e.exercise, "Żółć");
+        let e = entry("Łydki stojąc 40 kg 4×15 ✅ 2026-11-04 ^ab12-cd");
+        assert_eq!(e.exercise, "Łydki stojąc");
+        assert_eq!(e.sets.len(), 4);
+        assert_eq!(e.notes, "");
+        // A non-ASCII note after the sets is kept byte for byte.
+        let e = entry("Wykroki 20 kg 3×10 ąę żółw");
+        assert_eq!(e.notes, "ąę żółw");
+    }
+
+    #[test]
+    fn links_aliases_and_broken_links() {
+        let e = entry("[[ Przysiad | squat ]] 100 kg 5");
+        assert_eq!(e.exercise, "Przysiad");
+        assert_eq!(e.label.as_deref(), Some("squat"));
+        let e = entry("[[Przysiad|]] 100 kg 5");
+        assert_eq!(e.label, None);
+        assert!(parse_entry("[[]] 100 kg 5").is_none());
+        assert!(parse_entry("[[ ]] 100 kg 5").is_none());
+        // "[[a]b]]" is no link: the non-link path takes the whole word as the name.
+        let e = entry("[[a]b]] 5");
+        assert!(!e.linked);
+        assert_eq!(e.exercise, "[[a]b]]");
+    }
+
+    #[test]
+    fn non_exercise_lines_are_refused() {
+        for text in [
+            "",
+            "   ",
+            "Trening B",
+            "100 kg 5×5",
+            "Przysiad",
+            "Przysiad 100 kg",
+            "Przysiad ciężko",
+            "#trening",
+            "[[Przysiad]]",
+            "[[Przysiad]] (bez serii)",
+        ] {
+            assert!(parse_entry(text).is_none(), "{text:?}");
+        }
+        let long = format!("Przysiad 5 {}", "a".repeat(MAX_LINE));
+        assert!(parse_entry(&long).is_none());
+        let at_limit = format!("Przysiad 5 {}", "a".repeat(MAX_LINE - 11));
+        assert_eq!(at_limit.len(), MAX_LINE);
+        assert!(parse_entry(&at_limit).is_some());
+    }
+
+    #[test]
+    fn meta_tags_block_ids_and_task_dates_are_stripped() {
+        let (t, tags) = strip_meta_and_tags("Przysiad 5 #nogi #siła ^blk-1");
+        assert_eq!(t, " Przysiad 5");
+        assert_eq!(tags, vec!["#nogi", "#siła"]);
+        let (t, tags) = strip_meta_and_tags("Przysiad 5");
+        assert!(matches!(t, Cow::Borrowed(_)));
+        assert!(tags.is_empty());
+        // A caret inside a word is no block id; "#" alone is no tag.
+        let (t, tags) = strip_meta_and_tags("a^b # c");
+        assert_eq!(t, " a^b # c");
+        assert!(tags.is_empty());
+        let (t, _) = strip_meta_and_tags("Bieg 5 km 📅 2026-11-04 ⏳ 2026-1-04");
+        assert_eq!(t, " Bieg 5 km ⏳ 2026-1-04");
+        let e = entry("Przysiad 100 kg 5 #nogi");
+        assert_eq!(e.notes, "#nogi");
+    }
+
+    #[test]
+    fn step_parsing() {
+        assert_eq!(parse_step(Some("+2,5 kg")), Some(2.5));
+        assert_eq!(parse_step(Some("+ 5 lb")), Some(5.0));
+        assert_eq!(parse_step(Some("  2.5")), Some(2.5));
+        assert_eq!(parse_step(Some("10")), Some(10.0));
+        assert_eq!(parse_step(Some("-2,5")), None);
+        assert_eq!(parse_step(Some("kg")), None);
+        assert_eq!(parse_step(Some("")), None);
+        assert_eq!(parse_step(None), None);
+    }
+
+    #[test]
+    fn weighing_lines() {
+        let p = parse_weighing("82,5 kg 18 % rano #waga", "kg").unwrap();
+        assert_eq!(p.weight, 82.5);
+        assert_eq!(p.unit, "kg");
+        assert_eq!(p.fat, Some(18.0));
+        assert_eq!(p.notes, "rano");
+
+        let p = parse_weighing("181 LBS #weight #Rano", "kg").unwrap();
+        assert_eq!(p.weight, 181.0);
+        assert_eq!(p.unit, "lb");
+        assert_eq!(p.fat, None);
+        assert_eq!(p.notes, "#Rano");
+
+        let p = parse_weighing("82.5", "lb").unwrap();
+        assert_eq!(p.unit, "lb");
+
+        // Fat first, then weight; a second percentage and second number are notes.
+        let p = parse_weighing("17,5% 80 kg 18 % 81 po treningu", "kg").unwrap();
+        assert_eq!(p.weight, 80.0);
+        assert_eq!(p.fat, Some(17.5));
+        assert_eq!(p.notes, "18 % 81 po treningu");
+
+        // Notes keep their case and Polish letters.
+        let p = parse_weighing("80 kg Żółw RANO", "kg").unwrap();
+        assert_eq!(p.notes, "Żółw RANO");
+
+        for text in ["", "#waga", "0 kg", "0,0", "18 %", "rano", "-80 kg"] {
+            assert!(parse_weighing(text, "kg").is_none(), "{text:?}");
+        }
+        assert!(parse_weighing(&"8".repeat(MAX_LINE + 1), "kg").is_none());
+    }
+
+    #[test]
+    fn duration_clock_and_distance_formatting() {
+        assert_eq!(format_duration(120.0, false), "2 min");
+        assert_eq!(format_duration(90.0, false), "90 s");
+        assert_eq!(format_duration(60.0, false), "60 s");
+        assert_eq!(format_duration(150.0, false), "150 s");
+        assert_eq!(format_duration(7.5, true), "7,5 s");
+        assert_eq!(format_clock(1650.0), "27:30");
+        assert_eq!(format_clock(3900.0), "1:05:00");
+        assert_eq!(format_clock(59.5), "1:00");
+        assert_eq!(format_clock(0.0), "0:00");
+        assert_eq!(format_distance(5000.0, false), "5 km");
+        assert_eq!(format_distance(1234.0, true), "1,23 km");
+        assert_eq!(format_distance(400.0, false), "400 m");
+        assert_eq!(format_distance(999.5, false), "999.5 m");
+    }
+
+    #[test]
+    fn load_formatting() {
+        let mut s = Set::empty(None);
+        assert_eq!(format_load(&s, &WRITTEN_PL, "kg", true), "");
+        s.weight = Some(72.5);
+        assert_eq!(format_load(&s, &WRITTEN_PL, "kg", true), "72,5 kg");
+        s.unit = Some("lb".into());
+        assert_eq!(format_load(&s, &WRITTEN_EN, "kg", false), "72.5 lb");
+        s.bodyweight = true;
+        s.weight = Some(-10.0);
+        assert_eq!(format_load(&s, &WRITTEN_PL, "kg", true), "MC-10 lb");
+        s.weight = Some(0.0);
+        assert_eq!(format_load(&s, &WRITTEN_PL, "kg", true), "MC");
+        s.weight = None;
+        assert_eq!(format_load(&s, &WRITTEN_EN, "kg", false), "BW");
+    }
+
+    #[test]
+    fn entries_round_trip_to_canonical_spelling() {
+        let cases = [
+            ("[[Przysiad]] 100 kg 5x5", "[[Przysiad]] 100 kg 5×5"),
+            (
+                "[[Przysiad|squat]] 100 kg 5×5 @8",
+                "[[Przysiad|squat]] 100 kg 5×5 @8",
+            ),
+            ("Wyciskanie 72.5 kg 5, 5, 4", "Wyciskanie 72,5 kg × 5, 5, 4"),
+            ("Martwy ciąg 1 × 3 140 kg", "Martwy ciąg 140 kg × 3"),
+            ("Deska 3×60 s", "Deska 3×60 s"),
+            ("Deska 3 min", "Deska 3 min"),
+            ("Bieg 5 km 27:30", "Bieg 5 km 27:30"),
+            (
+                "Podciąganie MC +10 kg 3×8 @9,5",
+                "Podciąganie MC+10 kg 3×8 @9,5",
+            ),
+            ("Pompki MC 20, 15", "Pompki MC × 20, 15"),
+            (
+                "Przysiad 100 kg 3×5 110 kg 1×3 — ciężko #nogi",
+                "Przysiad 100 kg 3×5; 110 kg × 3 — ciężko #nogi",
+            ),
+        ];
+        for (text, want) in cases {
+            let e = entry(text);
+            let got = format_entry(&e, &WRITTEN_PL, "kg", true);
+            assert_eq!(got, want, "{text}");
+            // The canonical line parses back to itself.
+            assert_eq!(format_entry(&entry(&got), &WRITTEN_PL, "kg", true), want);
+        }
+        let e = entry("Squat 100.5 kg 5×5");
+        assert_eq!(
+            format_entry(&e, &WRITTEN_EN, "kg", false),
+            "Squat 100.5 kg 5×5"
+        );
+    }
+
+    #[test]
+    fn weighing_formatting() {
+        assert_eq!(
+            format_weighing(82.5, "kg", Some(18.25), "rano", None, &WRITTEN_PL, true),
+            "82,5 kg 18,3 % rano #waga"
+        );
+        assert_eq!(
+            format_weighing(181.0, "lb", None, "", Some("#weight"), &WRITTEN_EN, false),
+            "181 lb #weight"
+        );
+        assert_eq!(
+            format_weighing(80.0, "kg", None, "", Some(""), &WRITTEN_EN, false),
+            "80 kg #weight"
+        );
+        let line = format_weighing(82.5, "kg", Some(18.0), "rano", None, &WRITTEN_PL, true);
+        let back = parse_weighing(&line, "kg").unwrap();
+        assert_eq!(
+            (back.weight, back.fat, back.notes.as_str()),
+            (82.5, Some(18.0), "rano")
+        );
+    }
 }
