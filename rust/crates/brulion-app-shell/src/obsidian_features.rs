@@ -1159,6 +1159,14 @@ pub fn merge_pages_in_vault(
     if source == target {
         return Err(RpcError::invalid_params("Cannot merge a page into itself"));
     }
+    // An encrypted note's file is ciphertext JSON: appending to it would leave a note no password
+    // unlocks, and reading it as a source would paste ciphertext into a plain note before trashing
+    // the secret. Refused before any read or write, like `page.saveAttachment`.
+    if is_encrypted_note_path(&source) || is_encrypted_note_path(&target) {
+        return Err(RpcError::invalid_params(
+            "Cannot merge an encrypted .mdenc note; decrypt it first",
+        ));
+    }
     let src_content = vault
         .read_text(&source)
         .ok_or_else(|| RpcError::not_found(format!("Source page not found: {source}")))?;
