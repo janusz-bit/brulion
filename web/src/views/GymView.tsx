@@ -139,6 +139,47 @@ export function formatGymExerciseLine(
   return `${indent}${bullet}${box} ${nameToken}${spec ? ` ${spec}` : ''}${trailingMeta}`;
 }
 
+/**
+ * Set writes of one page, one after another. Each write rewrites one exercise line of the whole
+ * workout note (read, edit the line, save), so two overlapping writes would both start from the
+ * same content and the later one would drop the earlier one's edit. Queued per page id, each
+ * write reads the page only when its turn comes. Module-level, so writes still in flight when
+ * the view is left (or remounted) stay in the same queue.
+ */
+const pageWriteChains = new Map<string, Promise<void>>();
+
+function enqueuePageWrite<T>(pageId: string, task: () => Promise<T>): Promise<T> {
+  const previous = pageWriteChains.get(pageId) ?? Promise.resolve();
+  // A failed write must not block the ones after it.
+  const run = previous.then(task, task);
+  const settled = run.then(
+    () => undefined,
+    () => undefined,
+  );
+  pageWriteChains.set(pageId, settled);
+  void settled.then(() => {
+    if (pageWriteChains.get(pageId) === settled) pageWriteChains.delete(pageId);
+  });
+  return run;
+}
+
+/**
+ * `content` with line `index` (0-based) replaced, every line ending (`\n` or `\r\n`) and every
+ * other byte kept as it is; `null` when there is no such line.
+ */
+export function replaceContentLine(
+  content: string,
+  index: number,
+  edit: (line: string) => string,
+): string | null {
+  // Odd entries are the line endings themselves.
+  const parts = content.split(/(\r?\n)/);
+  const at = index * 2;
+  if (index < 0 || at >= parts.length) return null;
+  parts[at] = edit(parts[at] ?? '');
+  return parts.join('');
+}
+
 export function GymView() {
   const { t, language } = useI18n();
   const summary = useAppStore((s) => s.gymSummary);
@@ -385,13 +426,21 @@ export function GymView() {
     [setDrafts],
   );
 
-  const persistTimersRef = useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map());
+  // Debounced set writes not yet started, by exercise id.
+  const persistTimersRef = useRef<
+    Map<string, { timer: ReturnType<typeof setTimeout>; flush: () => void }>
+  >(new Map());
 
   useEffect(() => {
-    const timers = persistTimersRef.current;
+    const pending = persistTimersRef.current;
     return () => {
-      for (const timer of timers.values()) clearTimeout(timer);
-      timers.clear();
+      // Leaving the view writes the last edits instead of dropping them.
+      const flushes = [...pending.values()];
+      pending.clear();
+      for (const { timer, flush } of flushes) {
+        clearTimeout(timer);
+        flush();
+      }
     };
   }, []);
 
@@ -411,43 +460,54 @@ export function GymView() {
       rows: LocalSetRow[],
       doneOverride?: boolean,
     ): Promise<boolean> => {
+      // This write carries the newest rows: an older debounced one must not land after it.
       const pending = persistTimersRef.current.get(ex.id);
       if (pending) {
-        clearTimeout(pending);
+        clearTimeout(pending.timer);
         persistTimersRef.current.delete(ex.id);
       }
       if (!client) return false;
-      try {
-        const page = await client.call('page.read', { pageId: ex.pageId });
-        if (!page || typeof page.content !== 'string') return false;
-        const lines = page.content.split(/\r?\n/);
-        if (ex.line < 0 || ex.line >= lines.length) return false;
-        const existingLine = lines[ex.line] ?? '';
-        const targetDone = doneOverride ?? ex.done;
-        const nextLine = formatGymExerciseLine(existingLine, ex.name, rows, activeUnit, targetDone);
-        if (nextLine !== existingLine) {
-          lines[ex.line] = nextLine;
-          await savePageContent(ex.pageId, lines.join('\n'));
-          await loadGymSummary(activeUnit, 8);
+      const targetDone = doneOverride ?? ex.done;
+      return enqueuePageWrite(ex.pageId, async () => {
+        try {
+          // Read inside the queue: the content the writes before this one left.
+          const page = await client.call('page.read', { pageId: ex.pageId });
+          if (!page || typeof page.content !== 'string') return false;
+          const next = replaceContentLine(page.content, ex.line, (line) =>
+            formatGymExerciseLine(line, ex.name, rows, activeUnit, targetDone),
+          );
+          if (next === null) return false;
+          if (next !== page.content) {
+            await savePageContent(ex.pageId, next);
+            await loadGymSummary(activeUnit, 8);
+          }
+          return true;
+        } catch (err) {
+          setErrorMsg(err instanceof Error ? err.message : String(err));
+          return false;
         }
-        return true;
-      } catch (err) {
-        setErrorMsg(err instanceof Error ? err.message : String(err));
-        return false;
-      }
+      });
     },
     [client, activeUnit, savePageContent, loadGymSummary],
+  );
+
+  // The plugin's own toggle rewrites the same page: it waits its turn behind the set writes.
+  const toggleExerciseQueued = useCallback(
+    (params: { pageId: string; line: number; done: boolean }) =>
+      enqueuePageWrite(params.pageId, () => toggleGymExercise(params)),
+    [toggleGymExercise],
   );
 
   const schedulePersistSets = useCallback(
     (ex: GymExerciseEntryDto, nextRows: LocalSetRow[], doneFlag: boolean) => {
       const existing = persistTimersRef.current.get(ex.id);
-      if (existing) clearTimeout(existing);
+      if (existing) clearTimeout(existing.timer);
+      const flush = () => void persistExerciseSets(ex, nextRows, doneFlag);
       const timer = setTimeout(() => {
         persistTimersRef.current.delete(ex.id);
-        void persistExerciseSets(ex, nextRows, doneFlag);
+        flush();
       }, 350);
-      persistTimersRef.current.set(ex.id, timer);
+      persistTimersRef.current.set(ex.id, { timer, flush });
     },
     [persistExerciseSets],
   );
@@ -466,7 +526,7 @@ export function GymView() {
     if (options?.immediate) {
       void persistExerciseSets(ex, next, nextDone).then((persisted) => {
         if (!persisted && nextDone !== ex.done) {
-          void toggleGymExercise({ pageId: ex.pageId, line: ex.line, done: nextDone }).catch(
+          void toggleExerciseQueued({ pageId: ex.pageId, line: ex.line, done: nextDone }).catch(
             (err) => setErrorMsg(err instanceof Error ? err.message : String(err)),
           );
         }
@@ -488,10 +548,10 @@ export function GymView() {
       if (edited) {
         const persisted = await persistExerciseSets(ex, updatedRows, nextDone);
         if (!persisted) {
-          await toggleGymExercise({ pageId: ex.pageId, line: ex.line, done: nextDone });
+          await toggleExerciseQueued({ pageId: ex.pageId, line: ex.line, done: nextDone });
         }
       } else {
-        await toggleGymExercise({ pageId: ex.pageId, line: ex.line, done: nextDone });
+        await toggleExerciseQueued({ pageId: ex.pageId, line: ex.line, done: nextDone });
       }
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : String(err));
@@ -647,10 +707,10 @@ export function GymView() {
         if (edited) {
           const persisted = await persistExerciseSets(ex, rows, true);
           if (!persisted && !ex.done) {
-            await toggleGymExercise({ pageId: ex.pageId, line: ex.line, done: true });
+            await toggleExerciseQueued({ pageId: ex.pageId, line: ex.line, done: true });
           }
         } else if (!ex.done) {
-          await toggleGymExercise({ pageId: ex.pageId, line: ex.line, done: true });
+          await toggleExerciseQueued({ pageId: ex.pageId, line: ex.line, done: true });
         }
       }
       resetRestTimer();
