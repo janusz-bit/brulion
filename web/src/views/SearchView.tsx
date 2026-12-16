@@ -233,6 +233,62 @@ interface ExtraMatchLine {
   text: string;
 }
 
+/** One condition a note's line must meet to count as another match ("+K more in this note"). */
+type LineMatcher = { kind: 'text'; value: string } | { kind: 'regex'; value: RegExp | null };
+
+function compileLineRegex(pattern: string, caseSensitive: boolean): RegExp | null {
+  try {
+    return new RegExp(pattern, caseSensitive ? 'u' : 'iu');
+  } catch {
+    // A malformed pattern matches nothing, as the search itself treats it.
+    return null;
+  }
+}
+
+/**
+ * The query's conditions on a line, under the search's options: with "Match case" the text is
+ * compared as typed, otherwise case and diacritics are folded; in regex mode every plain word is
+ * a pattern (a `[…]` is then a character class, not a property filter), and a `/pattern/` is one
+ * in either mode.
+ */
+function lineMatchers(
+  rawQuery: string,
+  opts: { caseSensitive: boolean; regex: boolean },
+): LineMatcher[] {
+  const matchers: LineMatcher[] = [];
+  const stripped = rawQuery
+    .replace(OBSIDIAN_OPERATOR_RX, ' ')
+    .replace(/(^|\s)-(?:"[^"]*"|\S+)/g, ' ');
+  const tokenRx = /"([^"]+)"|(\S+)/g;
+  let match: RegExpExecArray | null;
+  while ((match = tokenRx.exec(stripped)) !== null) {
+    const quoted = match[1];
+    const raw = match[2] ?? '';
+    if (quoted !== undefined) {
+      if (quoted.trim()) matchers.push({ kind: 'text', value: quoted });
+      continue;
+    }
+    if (!raw || raw === '-' || raw === 'OR' || raw === 'AND' || raw === 'NOT') continue;
+    if (raw.length >= 3 && raw.startsWith('/') && raw.endsWith('/')) {
+      matchers.push({ kind: 'regex', value: compileLineRegex(raw.slice(1, -1), opts.caseSensitive) });
+    } else if (opts.regex) {
+      matchers.push({ kind: 'regex', value: compileLineRegex(raw, opts.caseSensitive) });
+    } else if (!(raw.startsWith('[') && raw.endsWith(']'))) {
+      const word = raw.replace(/^[()]+|[()]+$/g, '').trim();
+      if (word) matchers.push({ kind: 'text', value: word });
+    }
+  }
+  return matchers;
+}
+
+function lineMatches(line: string, matchers: LineMatcher[], caseSensitive: boolean): boolean {
+  const folded = caseSensitive ? line : normalizeSearchMatch(line);
+  return matchers.every((m) => {
+    if (m.kind === 'regex') return m.value !== null && m.value.test(line);
+    return folded.includes(caseSensitive ? m.value : normalizeSearchMatch(m.value));
+  });
+}
+
 type BuilderFilterKind = 'tag' | 'folder' | 'status' | 'has';
 
 interface ParsedQueryFilter {
@@ -350,11 +406,26 @@ export function SearchView() {
   const [loadingExtraPages, setLoadingExtraPages] = useState<Record<string, boolean>>({});
   const [extraLinesByPage, setExtraLinesByPage] = useState<Record<string, ExtraMatchLine[]>>({});
 
+  // Each read of a note's other matches belongs to one (query, case, regex) generation and is
+  // the newest for its note; one that comes back after either moved on is dropped.
+  const extraGenerationRef = useRef(0);
+  const extraRequestRef = useRef<Record<string, number>>({});
+  const mountedRef = useRef(true);
   useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      extraGenerationRef.current += 1;
+    };
+  }, []);
+
+  useEffect(() => {
+    extraGenerationRef.current += 1;
+    extraRequestRef.current = {};
     setExpandedPages({});
     setLoadingExtraPages({});
     setExtraLinesByPage({});
-  }, [query]);
+  }, [query, caseSensitive, regexMode]);
 
   const addFilterAnchorRef = useRef<HTMLDivElement | null>(null);
 
@@ -547,12 +618,21 @@ export function SearchView() {
     });
   };
 
+  // What the hybrid list shows right now: the store's query and mode, not the ones a handler
+  // closed over when it started (a reindex takes long, the user types meanwhile).
+  const liveHybridQuery = (): string | null => {
+    const { searchQuery, searchSemantic } = useAppStore.getState();
+    const trimmed = searchQuery.trim();
+    return searchSemantic && trimmed.length > 0 ? trimmed : null;
+  };
+
   const handleReindex = async () => {
     if (!isNative || reindexing) return;
     setReindexing(true);
     setReindexMessage(null);
     try {
       const res = await semanticReindex();
+      if (!mountedRef.current) return;
       if (res.ok) {
         setReindexMessage({
           ok: true,
@@ -563,10 +643,14 @@ export function SearchView() {
           }),
         });
         const updatedStatus = await semanticStatus();
+        if (!mountedRef.current) return;
         setSemStatus(updatedStatus);
-        if (mode === 'hybrid' && query.trim().length > 0) {
-          const refreshed = await semanticSearch(query.trim(), 20);
-          if (!refreshed.error) {
+        // Refresh the hits of the query shown now (never of the one the reindex started with),
+        // and keep them only if it is still the one shown when they come back.
+        const asked = liveHybridQuery();
+        if (asked !== null) {
+          const refreshed = await semanticSearch(asked, 20);
+          if (mountedRef.current && !refreshed.error && liveHybridQuery() === asked) {
             setHybridHits(refreshed.hits);
           }
         }
@@ -577,12 +661,13 @@ export function SearchView() {
         });
       }
     } catch (err) {
+      if (!mountedRef.current) return;
       setReindexMessage({
         ok: false,
         text: normalizeRpcError(err).message,
       });
     } finally {
-      setReindexing(false);
+      if (mountedRef.current) setReindexing(false);
     }
   };
 
@@ -598,19 +683,31 @@ export function SearchView() {
       return;
     }
 
+    const generation = extraGenerationRef.current;
+    const request = (extraRequestRef.current[res.pageId] ?? 0) + 1;
+    extraRequestRef.current[res.pageId] = request;
+    // Late answers of an older query, older options, an older read of this note or a closed view
+    // are dropped: the reset above already cleared what they would fill.
+    const isCurrent = () =>
+      mountedRef.current &&
+      extraGenerationRef.current === generation &&
+      extraRequestRef.current[res.pageId] === request;
+    const matchers = lineMatchers(query, { caseSensitive, regex: regexMode });
+
     setLoadingExtraPages((prev) => ({ ...prev, [res.pageId]: true }));
+    let finalLines: ExtraMatchLine[] = [];
     try {
       const page = await client.call('page.read', { pageId: res.pageId });
-      const terms = extractHighlightTerms(query)
-        .map((term) => normalizeSearchMatch(term))
-        .filter(Boolean);
-      const matchingBlocks = page.blocks.filter((block) => {
-        if (!block.text.trim()) return false;
-        const hay = normalizeSearchMatch(
-          `${block.text} ${(block.tags ?? []).join(' ')}`,
-        );
-        return terms.every((term) => hay.includes(term));
-      });
+      if (!isCurrent()) return;
+      // A malformed pattern found nothing: show no lines rather than the note's other text.
+      const invalidPattern = matchers.some((m) => m.kind === 'regex' && m.value === null);
+      const matchingBlocks = invalidPattern
+        ? []
+        : page.blocks.filter(
+            (block) =>
+              block.text.trim().length > 0 &&
+              lineMatches(`${block.text} ${(block.tags ?? []).join(' ')}`, matchers, caseSensitive),
+          );
       // Exclude the first snippet already rendered above (if it matches one of the blocks)
       const primaryBody = splitSnippetBreadcrumb(res.snippet).body;
       let skippedPrimary = false;
@@ -623,8 +720,8 @@ export function SearchView() {
         extras.push({ id: block.id, text: block.text });
       }
       // Fallback: if the title matched all blocks, show remaining non-empty blocks
-      const finalLines =
-        extras.length > 0
+      finalLines =
+        extras.length > 0 || invalidPattern
           ? extras
           : page.blocks
               .filter(
@@ -633,12 +730,12 @@ export function SearchView() {
               )
               .slice(0, Math.max(1, res.extraMatches))
               .map((b) => ({ id: b.id, text: b.text }));
-      setExtraLinesByPage((prev) => ({ ...prev, [res.pageId]: finalLines }));
     } catch {
-      setExtraLinesByPage((prev) => ({ ...prev, [res.pageId]: [] }));
-    } finally {
-      setLoadingExtraPages((prev) => ({ ...prev, [res.pageId]: false }));
+      if (!isCurrent()) return;
+      finalLines = [];
     }
+    setExtraLinesByPage((prev) => ({ ...prev, [res.pageId]: finalLines }));
+    setLoadingExtraPages((prev) => ({ ...prev, [res.pageId]: false }));
   };
 
   const showNativeHybrid = isNative && mode === 'hybrid';
