@@ -27,6 +27,20 @@ function formatIsoUtc(d: Date): string {
   return d.toISOString().slice(0, 10);
 }
 
+/**
+ * `iso` when it is a real calendar date written `YYYY-MM-DD`, otherwise the device's local date,
+ * so a malformed `today` never yields an empty, impossible ("2026-02-30") or NaN day in the grids.
+ */
+function validTodayIso(iso: string): string {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(iso);
+  if (m && formatIsoUtc(new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3])))) === iso) {
+    return iso;
+  }
+  const now = new Date();
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
+}
+
 function isoWeekday(date: Date): number {
   const day = date.getUTCDay();
   return day === 0 ? 7 : day;
@@ -66,7 +80,8 @@ export function HabitsView() {
   const { t, language } = useI18n();
   const locale = language === 'pl' ? 'pl-PL' : language === 'de' ? 'de-DE' : 'en-US';
   const habits = useAppStore((s) => s.habits);
-  const today = useAppStore((s) => s.habitsToday);
+  const storeToday = useAppStore((s) => s.habitsToday);
+  const today = useMemo(() => validTodayIso(storeToday), [storeToday]);
   const extensions = useAppStore((s) => s.extensions);
   const toggleExtension = useAppStore((s) => s.toggleExtension);
   const toggleHabit = useAppStore((s) => s.toggleHabit);
@@ -224,7 +239,8 @@ export function HabitsView() {
         (target.tagName === 'INPUT' ||
           target.tagName === 'TEXTAREA' ||
           target.tagName === 'SELECT' ||
-          target.isContentEditable)
+          target.isContentEditable ||
+          target.closest('[role="dialog"], [role="alertdialog"]'))
       ) {
         return;
       }
