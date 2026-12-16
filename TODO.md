@@ -88,19 +88,6 @@ additional deep-dive audit waves whenever the backlog drains while quota remains
   - **Done when:** Both readers use one helper that reads raw lines (`read_until(b'\n')` with a per-line cap, e.g. 64 KiB) and decodes with `String::from_utf8_lossy`. The helper keeps draining to EOF even after the session receiver is gone (it drops lines instead of breaking).
   - **Tests:** Unit test of the helper on a `Cursor` holding `b"ok\n\xff\xfe bad\nafter\n"`: it yields three lines, with the second lossily decoded. Integration test (Unix): spawn `sh -c 'printf "\377\n"; head -c 200000 /dev/zero | tr "\0" x >&2; echo done'` through the helper and check that the child exits within a timeout. Command: `(cd src-tauri && cargo test --locked acp_agents)`.
 
-- **[P1-BUG] Drop stale `search.query` and `tasks.list` responses** *(proposed by audit-6-web-core-editor, 2026-12-16)*
-  - **Scope:** `web/src/store/appStore.ts` (`runSearch`, `loadTasks`, `toggleTask`)
-  - **Problem:**
-    - **Search:** `runSearch` (`appStore.ts:4631-4652`) writes `searchQuery` at once, then awaits `search.query` and calls `set({ searchResults: res.results, … })` (`:4647-4651`). Nothing checks that this answer belongs to the latest query. `SearchView.handleQueryChange` (`views/SearchView.tsx:481-483`) calls it on every keystroke without debounce. Typing `ab`→`abc` (hybrid/semantic answers take uneven time) or clearing the field (`''` sets `[]` at `:4636-4638`) lets the older, slower answer land last. The field then shows `abc` (or nothing) with the results of `ab`.
-    - **Tasks:** `loadTasks` (`:4377-4404`) bumps `tasksLoadSeq` (`:4393`) only to cancel *other* loaders and never checks its own answer. It also writes `taskFilter`/`taskListParams` only after the await (`:4395-4397`). Fast filter clicks in `TasksView.applyFilterPatch` (`views/TasksView.tsx:247-255`) can leave the "Today" filter selected while showing the "All" sections.
-    - `toggleTask` (`:4406+`) re-lists with `taskListParams` captured before its await, so it can clobber a newer filter.
-  - **Done when:** Only the answer to the latest `runSearch` or `loadTasks` call is applied, and a cleared query stays cleared. `taskFilter`, `taskListParams` and the task sections always describe the same request. `toggleTask` re-reads the params after its awaits.
-  - **Tests:** In a new `store/appStoreStaleResponses.test.ts`, write regression tests with a deferred mock transport that resolves `search.query`/`tasks.list` out of order:
-    - `runSearch('ab')`, `runSearch('abc')`, resolve `abc` then `ab` → results are `abc`'s.
-    - `runSearch('a')`, `runSearch('')`, resolve `a` → results stay `[]`.
-    - Same pattern for `loadTasks('today')` / `loadTasks('all')`.
-    - Show they fail on the current code, then run `npm --prefix web run check`.
-
 - **[P1-BUG] Don't let `savePageContent` or `openPage({line})` overwrite a newer navigation** *(proposed by audit-6-web-core-editor, 2026-12-16)*
   - **Scope:** `web/src/store/appStore.ts` (`savePageContent`, `openPage`)
   - **Problem:**
