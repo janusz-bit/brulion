@@ -1,11 +1,8 @@
 # To do
 
 Actionable engineering backlog for Brulion (100% pure-Rust backend + Tauri v2 + React/TypeScript +
-WebAssembly). Currently in **drain & release mode (preparing `v0.50.2`)**: **DO NOT launch any new
-backlog workers or audit waves.** Only finish, verify, and merge the already in-flight PRs and
-running workers, sync `TODO.md`, and cut the `v0.50.2` release (updating `.github/release-notes.md`,
-`docs/guide/{en,pl,de}` changelogs, version manifests, built-in WASM blobs + `SOURCE_SHA256`, and
-Fastlane changelogs, then fast-forwarding `release` and pushing tag `v0.50.2`).
+WebAssembly). Items under `## Backlog` are ordered by priority and scope for future engineering or
+orchestrator runs.
 
 ## Rules for AI agents
 
@@ -170,19 +167,6 @@ Fastlane changelogs, then fast-forwarding `release` and pushing tag `v0.50.2`).
     - `scripts/webdav-publish-test.sh` runs `publish run` through the shipped `brulion-cli-rs` binary directly instead of the `publish_live` test shim.
   - **Tests:**
     - Failing test first executing `brulion-cli-rs publish run` against loopback WebDAV without `publish_live` shim; `scripts/webdav-publish-test.sh` passes end-to-end; `(cd rust && cargo test -p brulion-cli)`.
-
-- **[TEST] E2E for encrypted notes and inline encryption (WASM + desktop), with Polish passwords** *(proposed by audit-8-e2e-clipper-scripts, 2026-12-16)*
-  - **Scope:** `tests/web/wasm-app.e2e.mjs` (new test block), `tests/desktop/encrypted-notes.test.mjs` (new)
-  - **Problem:** `encryption.encryptNote/unlockNote/lockNote/decryptNotePermanently/encryptInline/decryptInline` (`web/src/rpc/protocol.generated.ts:4688` ff.) have no E2E test anywhere. `grep -il encrypt` finds 0 matches in `tests/desktop`, `tests/web/wasm-app.e2e.mjs` and `tests/android`. Only the app lock is touched (wasm "security lock (m5)"). `docs/MANUAL_CHECKS.md:154-156` leaves the whole feature manual, though only its biometric parts need hardware.
-  - **Done when:**
-    - Encrypt a page whose text is `Zażółć gęślą jaźń` with password `Źdźbło trawy`.
-    - Desktop: the vault file on disk has no plaintext bytes.
-    - WASM: the IndexedDB snapshot has no plaintext.
-    - Lock, reload or restart → the content is hidden. A wrong password shows the error and keeps the file byte-identical.
-    - The right password shows the text byte for byte.
-    - Inline encryption and permanent decryption round-trip.
-    - Search never returns the locked text.
-  - **Tests:** `scripts/web-test.sh -- --grep encrypted` (Desktop + Mobile projects); `scripts/desktop-test.sh -- --test-name-pattern encrypted`. Check that the test fails when `encryption.lockNote` is stubbed to a no-op.
 
 - **[TEST] Mobile overflow sweep for every view, the missing destinations, and no fixed sleeps before measuring layout** *(proposed by audit-8-e2e-clipper-scripts, 2026-12-16)*
   - **Scope:** `tests/web/wasm-app.e2e.mjs`
