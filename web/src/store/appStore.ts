@@ -3751,7 +3751,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       );
       return;
     }
-    await get().navigate(
+    const navigation = get().navigate(
       {
         destination: 'page',
         pageId,
@@ -3760,8 +3760,20 @@ export const useAppStore = create<AppState>((set, get) => ({
       },
       { arrivedFromPage },
     );
+    // `navigate` takes its sequence number before its first await: this is our navigation's.
+    const myNavSeq = navSeq;
+    await navigation;
     if (typeof options?.line === 'number' && Number.isFinite(options.line) && options.line >= 0) {
-      const resolvedPageId = get().activePage?.id || pageId;
+      // A newer navigation won while this page was loading: its view must not jump to our line.
+      const after = get();
+      if (
+        navSeq !== myNavSeq ||
+        after.activeDestination !== 'page' ||
+        after.activePageId !== pageId
+      ) {
+        return;
+      }
+      const resolvedPageId = after.activePage?.id || pageId;
       set({ pendingJumpLine: { pageId: resolvedPageId, line: Math.floor(options.line) } });
     }
   },
@@ -4161,16 +4173,28 @@ export const useAppStore = create<AppState>((set, get) => ({
   savePageContent: async (pageId, content, title) => {
     const { client } = get();
     if (!client) return;
+    // The main pane belongs to this save only while no newer navigation has happened and the
+    // saved page is still the one shown; checked after every await, since a click elsewhere
+    // while the save's answers are on their way must not bring this page back.
+    const myNavSeq = navSeq;
+    const stillMain = () => {
+      const state = get();
+      return (
+        navSeq === myNavSeq && (state.activePageId === pageId || state.activePage?.id === pageId)
+      );
+    };
     const updated = await client.call('page.write', { pageId, content, title });
-    const isMain = get().activePageId === pageId || get().activePage?.id === pageId;
-    if (isMain) {
-      const [backlinks, outline, richBlocks, statsRes, encStatus] = await Promise.all([
-        client.call('page.backlinks', { pageId: updated.id }),
-        client.call('page.outline', { pageId: updated.id }),
-        client.call('page.richBlocks', { pageId: updated.id }).catch(() => null),
-        client.call('stats.summary', { pageId: updated.id }).catch(() => null),
-        client.call('encryption.status', { pageId: updated.id }).catch(() => null),
-      ]);
+    const followUps = stillMain()
+      ? await Promise.all([
+          client.call('page.backlinks', { pageId: updated.id }),
+          client.call('page.outline', { pageId: updated.id }),
+          client.call('page.richBlocks', { pageId: updated.id }).catch(() => null),
+          client.call('stats.summary', { pageId: updated.id }).catch(() => null),
+          client.call('encryption.status', { pageId: updated.id }).catch(() => null),
+        ] as const)
+      : null;
+    if (followUps && stillMain()) {
+      const [backlinks, outline, richBlocks, statsRes, encStatus] = followUps;
       set((state) => ({
         activePage: updated,
         activePageId: updated.id,
