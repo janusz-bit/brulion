@@ -92,6 +92,49 @@ describe('assetUrls & non-note followLink routing', () => {
     );
   });
 
+  it('waits for the attachment index before guessing where a bare file name lives', () => {
+    const turtle: AttachmentItem = {
+      id: 'att-zolw',
+      path: 'assets/zdjęcie-żółw.png',
+      name: 'zdjęcie-żółw.png',
+      kind: 'image',
+      sizeBytes: 2048,
+      updatedAt: '2026-12-16',
+      referencedBy: [],
+    };
+    const notYet = { attachmentsHydrated: false };
+    // Browser (WASM / mock): nothing is known before `attachments.list` has answered.
+    expect(resolveNoteAssetUrl('zdjęcie-żółw.png', '/vault', [], notYet)).toBeNull();
+    expect(resolveNoteAssetUrl('assets/zdjęcie-żółw.png', '/vault', [], notYet)).toBeNull();
+    // Without the option (every other caller) nothing changes.
+    expect(resolveNoteAssetUrl('zdjęcie-żółw.png', '/vault', [])).toBe('/zdjęcie-żółw.png');
+    expect(resolveNoteAssetUrl('https://example.com/ż.png', '/vault', [], notYet)).toBe(
+      'https://example.com/ż.png',
+    );
+    // Once the index is in, the bare name resolves cleanly.
+    expect(resolveNoteAssetUrl('zdjęcie-żółw.png', '/vault', [turtle], notYet)).toBe(
+      '/assets/zdjęcie-żółw.png',
+    );
+    expect(
+      resolveNoteAssetUrl('zdjęcie-żółw.png', '/vault', [], { attachmentsHydrated: true }),
+    ).toBe('/zdjęcie-żółw.png');
+
+    window.__TAURI_INTERNALS__ = {
+      invoke: vi.fn(),
+      transformCallback: vi.fn(() => 0),
+      convertFileSrc: (filePath: string, protocol = 'asset') =>
+        `${protocol}://localhost/${encodeURIComponent(filePath)}`,
+    };
+    const tauriUrl = `asset://localhost/${encodeURIComponent('/vault/assets/zdjęcie-żółw.png')}`;
+    // Tauri: a bare name waits too, a path inside the notebook is read from disk right away.
+    expect(resolveNoteAssetUrl('zdjęcie-żółw.png', '/vault', [], notYet)).toBeNull();
+    expect(resolveNoteAssetUrl('assets/zdjęcie-żółw.png', '/vault', [], notYet)).toBe(tauriUrl);
+    expect(resolveNoteAssetUrl('zdjęcie-żółw.png', '/vault', [turtle], notYet)).toBe(tauriUrl);
+    expect(
+      resolveNoteAssetUrl('zdjęcie-żółw.png', '/vault', [], { attachmentsHydrated: true }),
+    ).toBe(`asset://localhost/${encodeURIComponent('/vault/zdjęcie-żółw.png')}`);
+  });
+
   it('routes followLink for .pdf (#page=N), .canvas, and .svg drawings instead of ignoring them', async () => {
     const client = new BrulionClient(createMockTransport());
     await useAppStore.getState().bootstrap(client);

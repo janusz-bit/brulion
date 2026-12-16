@@ -46,6 +46,15 @@ export function resolveNoteAssetUrl(
   target: string,
   vaultPath: string | null | undefined,
   attachments: AttachmentItem[],
+  options?: {
+    /**
+     * Whether `attachments.list` has answered since the notebook was opened (default `true`).
+     * Before it has, a target the index would have to place (a bare file name, or anything in
+     * the browser, whose pictures come from `previewUrl`) resolves to `null` — the embed's
+     * placeholder — rather than to a guessed address that fails and shows a load error.
+     */
+    attachmentsHydrated?: boolean;
+  },
 ): string | null {
   const trimmed = target.trim();
   if (!trimmed) return null;
@@ -54,6 +63,10 @@ export function resolveNoteAssetUrl(
   const hit = findVaultAttachment(trimmed, attachments);
   const relPath = hit ? normalizeAssetTarget(hit.path) : normalizeAssetTarget(trimmed);
   if (!relPath) return null;
+
+  if (!hit && options?.attachmentsHydrated === false) {
+    if (!isTauriRuntime() || !relPath.includes('/')) return null;
+  }
 
   if (hit?.previewUrl && /^(?:https?:|data:|blob:|asset:)/i.test(hit.previewUrl.trim())) {
     return hit.previewUrl.trim();

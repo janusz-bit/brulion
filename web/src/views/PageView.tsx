@@ -519,6 +519,7 @@ export function PageView({
   const flashcardsSettings = useAppStore((s) => s.flashcardsSettings);
   const vaultPath = useAppStore((s) => s.vaultPath);
   const attachments = useAppStore((s) => s.attachments);
+  const attachmentsHydrated = useAppStore((s) => s.attachmentsHydrated);
   const loadAttachments = useAppStore((s) => s.loadAttachments);
   const navigationOrigin = useAppStore((s) => s.navigationOrigin);
   const arrivedFromPage = useAppStore((s) => s.arrivedFromPage);
@@ -1652,7 +1653,7 @@ export function PageView({
       : true,
   );
   const resolveVaultAssetUrl = (target: string): string | null =>
-    resolveNoteAssetUrl(target, vaultPath, attachments);
+    resolveNoteAssetUrl(target, vaultPath, attachments, { attachmentsHydrated });
   const coverImageSrc = coverImageTarget ? resolveVaultAssetUrl(coverImageTarget) : null;
   const coverBackground = coverImageSrc ? null : resolveCoverBackground(coverProp?.value);
   const openCommentsCount =

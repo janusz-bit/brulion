@@ -57,7 +57,10 @@ export function ImageEmbed({
   const [lightBacking, setLightBacking] = useState(false);
   const [barOpen, setBarOpen] = useState(false);
   const [copiedUrl, setCopiedUrl] = useState(false);
-  const [loadError, setLoadError] = useState(false);
+  // The address that failed to load: another address (the attachment index arriving after a
+  // cold start) is tried at once instead of keeping the old error.
+  const [failedSrc, setFailedSrc] = useState<string | null>(null);
+  const loadError = failedSrc === src;
   const [resizing, setResizing] = useState(false);
   const [liveWidth, setLiveWidth] = useState<number | undefined>(width);
 
@@ -192,7 +195,8 @@ export function ImageEmbed({
           height={liveWidth !== undefined && liveWidth !== width ? undefined : height}
           className="met-img__el ofm-embed__img"
           loading="lazy"
-          onError={() => setLoadError(true)}
+          onError={() => setFailedSrc(src)}
+          onLoad={() => setFailedSrc(null)}
           onClick={(e) => {
             e.stopPropagation();
             setBarOpen((v) => !v);
