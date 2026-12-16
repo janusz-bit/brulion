@@ -13,14 +13,14 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use brulion_publish::{
-    ItemKind, OcsError, OcsShareClient, PublishCredentials, PublishManifest, PublishReport,
-    PublishTarget, Publisher, Share, TargetKind, error_text, share_path,
+    ItemKind, OcsError, OcsShareClient, PublishCredentials, PublishItem, PublishManifest,
+    PublishReport, PublishTarget, Publisher, Share, TargetKind, error_text, share_path,
 };
-use brulion_sync::http::HttpTransport;
+use brulion_sync::http::{HttpTransport, TransportResponse};
 use jiff::civil::date;
 
 use common::fakenextcloud::FakeNextcloud;
-use common::fakeserver::{FakeOptions, FakeWebDavServer};
+use common::fakeserver::{FakeOptions, FakeWebDavServer, status};
 use common::{EventLoop, Notebook, fixed_clock, run_publisher, scope_of, write_blog};
 
 fn make_notebook() -> Notebook {
@@ -716,4 +716,155 @@ fn ocs_client_direct() {
     drop(ephemeral);
     event_loop.run_all();
     assert!(!called.get());
+}
+
+/// A publish of a site with a Polish page where the server refuses the third PUT (and any retry of
+/// it) with `answer`; checks the manifest against the server and that the next publish sends only
+/// what is not there yet. The report and the refused file's path.
+fn third_put_refused(answer: impl Fn() -> TransportResponse + 'static) -> (PublishReport, String) {
+    let event_loop = EventLoop::new();
+    let mut nb = make_notebook();
+    nb.write("żółw.md", "zażółć gęślą jaźń\n");
+    let server = FakeWebDavServer::new(&event_loop);
+    let mut t = dav_target(&server);
+    t.scope.add(PublishItem::new(ItemKind::Page, "żółw.md"));
+    assert!(nb.site(&t).file("żółw.html").is_some());
+    let c = PublishCredentials::new("", &server.options.password, "");
+    let puts = Rc::new(Cell::new(0));
+    let refused: Rc<RefCell<String>> = Rc::new(RefCell::new(String::new()));
+    {
+        let puts = Rc::clone(&puts);
+        let refused = Rc::clone(&refused);
+        server.add_hook(Rc::new(move |request, path| {
+            if request.method != "PUT" {
+                return None;
+            }
+            puts.set(puts.get() + 1);
+            if puts.get() == 3 {
+                *refused.borrow_mut() = path.to_owned();
+            }
+            // That file is refused every time (a client may retry it, e.g. after a 409's MKCOL).
+            (*refused.borrow() == path).then(&answer)
+        }));
+    }
+    let r = publish_with(
+        &event_loop,
+        server.as_transport(),
+        &nb,
+        &t,
+        &PublishManifest::default(),
+        &c,
+        false,
+    );
+    assert!(puts.get() >= 3);
+    let prefix = format!("{}/www/strona/", server.options.root);
+    let refused = refused
+        .borrow()
+        .strip_prefix(&prefix)
+        .expect("below the site folder")
+        .to_owned();
+
+    // Only what the server holds is recorded, with the server's own ETags.
+    let site = nb.site(&t);
+    assert!(r.manifest_changed, "what did go up is recorded");
+    assert!(!r.manifest.files.contains_key(&refused), "{refused}");
+    assert!(server.text(&format!("www/strona/{refused}")).is_none());
+    for f in &site.files {
+        let on_server = server.bytes(&format!("www/strona/{}", f.path));
+        match r.manifest.files.get(&f.path) {
+            Some(m) => {
+                assert_eq!(on_server.as_deref(), Some(&f.data[..]), "{}", f.path);
+                assert_eq!(m.remote, server.etag(&format!("www/strona/{}", f.path)));
+                assert_eq!(m.sha256, f.sha256);
+            }
+            None => assert!(on_server.is_none(), "{} written but not recorded", f.path),
+        }
+    }
+    let missing = site.files.len() - r.manifest.files.len();
+    assert!(missing >= 1);
+
+    // The next publish sends only what is not there yet and finds no conflicts.
+    server.clear_hooks();
+    server.clear_log();
+    let again = publish_with(
+        &event_loop,
+        server.as_transport(),
+        &nb,
+        &t,
+        &r.manifest,
+        &c,
+        false,
+    );
+    assert!(
+        again.ok,
+        "{} {} {:?}",
+        again.error_code, again.error, again.conflicts
+    );
+    assert_eq!(again.uploaded + again.updated, missing);
+    assert_eq!(server.requests("PUT").len(), missing);
+    assert_eq!(again.manifest.files.len(), site.files.len());
+    assert!(
+        server
+            .text("www/strona/żółw.html")
+            .expect("żółw.html")
+            .contains("zażółć gęślą jaźń")
+    );
+    (r, refused)
+}
+
+#[test]
+fn third_put_insufficient_storage() {
+    let (r, refused) = third_put_refused(|| status(507));
+    assert!(!r.ok);
+    assert_eq!(r.manifest.files.len(), r.plan.files.len() - 1);
+    assert_eq!(r.error_code, "files-failed");
+    assert_eq!(r.failures.len(), 1);
+    assert_eq!(r.failures[0].path, refused);
+    assert_eq!(r.failures[0].code, "no-space");
+    assert!(r.conflicts.is_empty());
+    assert_eq!(r.uploaded, r.manifest.files.len());
+}
+
+#[test]
+fn third_put_conflict_409() {
+    let (r, refused) = third_put_refused(|| status(409));
+    assert!(!r.ok);
+    assert_eq!(r.manifest.files.len(), r.plan.files.len() - 1);
+    assert_eq!(r.error_code, "files-failed");
+    assert_eq!(r.failures.len(), 1);
+    assert_eq!(r.failures[0].path, refused);
+    assert_eq!(r.failures[0].code, "refused");
+}
+
+#[test]
+fn third_put_precondition_failed_412() {
+    let (r, refused) = third_put_refused(|| status(412));
+    assert!(!r.ok);
+    assert_eq!(r.error_code, "conflicts");
+    assert!(r.failures.is_empty());
+    assert_eq!(r.conflicts.len(), 1);
+    assert_eq!(r.conflicts[0].path, refused);
+}
+
+#[test]
+fn third_put_server_error_500() {
+    let (r, refused) = third_put_refused(|| status(500));
+    assert!(!r.ok);
+    assert_eq!(r.manifest.files.len(), r.plan.files.len() - 1);
+    assert_eq!(r.error_code, "files-failed");
+    assert_eq!(r.failures.len(), 1);
+    assert_eq!(r.failures[0].path, refused);
+    assert_eq!(r.failures[0].code, "server");
+}
+
+#[test]
+fn third_put_auth_lost_401() {
+    // A fatal answer stops the publish; what went up before it is still recorded.
+    let (r, refused) = third_put_refused(|| status(401));
+    assert!(!r.ok);
+    assert_eq!(r.error_code, "auth");
+    assert!(r.manifest_changed);
+    assert!(!r.manifest.files.is_empty());
+    assert!(!r.manifest.files.contains_key(&refused));
+    assert_eq!(r.uploaded, r.manifest.files.len());
 }

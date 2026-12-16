@@ -24,14 +24,57 @@ fn sha256_of(file: &Path) -> String {
     }
 }
 
-/// Is `path` safe to write below the folder (no "..", no absolute path, no hidden segment)?
+/// Is `path` safe to write below the folder: relative, "/"-separated, no empty, "." or ".."
+/// segment, no hidden segment (only GitHub's `.nojekyll`, at the top), no drive or stream (":"),
+/// no "\\", no NUL byte?
 fn is_safe_relative(path: &str) -> bool {
-    if path.is_empty() || path.starts_with('/') || path.contains('\\') || path.contains(':') {
+    if path.is_empty() || path.starts_with('/') || path.contains(['\\', ':', '\0']) {
         return false;
     }
-    path.split('/').all(|s| {
-        !(s.is_empty() || s == "." || s == ".." || (s.starts_with('.') && s != ".nojekyll"))
-    })
+    path == ".nojekyll"
+        || path
+            .split('/')
+            .all(|s| !(s.is_empty() || s == "." || s == ".." || s.starts_with('.')))
+}
+
+/// Why `relative` (safe) may not be written or deleted below `root`: a symbolic link on the way
+/// (a folder there, or the file itself) — following it would change something outside the folder
+/// (a Syncthing folder syncs links as links). With `create`, every missing folder on the way is
+/// made one at a time, never through a link. `None`: the way is clear.
+fn refuse_links(root: &Path, relative: &str, create: bool) -> Option<String> {
+    let segments: Vec<&str> = relative.split('/').collect();
+    let mut at = root.to_path_buf();
+    for (i, segment) in segments.iter().enumerate() {
+        at.push(segment);
+        let last = i + 1 == segments.len();
+        let mut found = fs::symlink_metadata(&at);
+        if found.is_err() && !last {
+            if !create {
+                return None; // nothing there to delete
+            }
+            if let Err(e) = fs::create_dir(&at)
+                && e.kind() != std::io::ErrorKind::AlreadyExists
+            {
+                return Some(e.to_string());
+            }
+            // (Looked at again: made meanwhile by someone else is judged like any other.)
+            found = fs::symlink_metadata(&at);
+        }
+        let shown = || segments[..=i].join("/");
+        match found {
+            Ok(m) if m.file_type().is_symlink() => {
+                return Some(format!(
+                    "A symbolic link at {}: not followed, nothing outside the folder is changed",
+                    shown()
+                ));
+            }
+            Ok(m) if !last && !m.is_dir() => return Some(format!("Not a folder: {}", shown())),
+            Ok(_) => {}
+            Err(e) if !last => return Some(e.to_string()),
+            Err(_) => {} // the file itself: not there yet
+        }
+    }
+    None
 }
 
 /// The files below `dir` (`QDirIterator` with `QDir::Files | QDir::NoDotAndDotDot` and
@@ -178,8 +221,13 @@ fn work(job: &Job) {
             };
             done += 1;
             job.progress("uploading", done, total);
-            if let Some(dir) = Path::new(&file).parent() {
-                let _ = fs::create_dir_all(dir);
+            if let Some(why) = refuse_links(root_path, &p.path, true) {
+                report.failures.push(FileFailure {
+                    path: p.path.clone(),
+                    code: "io".to_owned(),
+                    message: why,
+                });
+                continue;
             }
             if let Err(e) = write_atomic(&file, &f.data, false) {
                 report.failures.push(FileFailure {
@@ -193,6 +241,14 @@ fn work(job: &Job) {
         } else if p.action == FileAction::Delete {
             done += 1;
             job.progress("deleting", done, total);
+            if let Some(why) = refuse_links(root_path, &p.path, false) {
+                report.failures.push(FileFailure {
+                    path: p.path.clone(),
+                    code: "io".to_owned(),
+                    message: why,
+                });
+                continue;
+            }
             if Path::new(&file).exists() && fs::remove_file(&file).is_err() {
                 report.failures.push(FileFailure {
                     path: p.path.clone(),
@@ -213,7 +269,10 @@ fn work(job: &Job) {
     let mut dirs: Vec<String> = emptied.into_iter().collect();
     dirs.sort_by_key(|d| std::cmp::Reverse(d.matches('/').count()));
     for dir in &dirs {
-        let _ = fs::remove_dir(format!("{root}/{dir}"));
+        // (Never a folder reached through a link.)
+        if refuse_links(root_path, dir, false).is_none() {
+            let _ = fs::remove_dir(format!("{root}/{dir}"));
+        }
     }
     count_done(&mut report, &plan, &written, &deleted);
     report.manifest = manifest_after(job, &plan, &written, &deleted, VersionKind::Sha256);
@@ -230,4 +289,79 @@ fn work(job: &Job) {
         report.error_code = "files-failed".to_owned();
     }
     job.done(report);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_safe_relative;
+
+    #[test]
+    fn safe_relative_paths() {
+        let cases: &[(&str, bool)] = &[
+            // What a site holds.
+            ("index.html", true),
+            ("style.css", true),
+            ("assets/kot.png", true),
+            ("Blog/Pierwszy wpis.html", true),
+            ("ż/ółw.html", true),
+            ("Zażółć gęślą jaźń.html", true),
+            (".nojekyll", true),
+            ("a/b/c/d.html", true),
+            ("plik..html", true),
+            ("a/b..c/d", true),
+            ("~", true),
+            // Nothing, or no name.
+            ("", false),
+            (".", false),
+            ("..", false),
+            ("./x", false),
+            ("x/.", false),
+            ("a/./b", false),
+            // Out of the folder.
+            ("../x", false),
+            ("a/../b", false),
+            ("a/..", false),
+            ("a/b/../../..", false),
+            ("/x", false),
+            ("/", false),
+            ("//x", false),
+            // Windows: drive, separator, stream.
+            ("C:x", false),
+            ("C:/x", false),
+            ("c:\\x", false),
+            ("a\\b", false),
+            ("..\\x", false),
+            ("\\\\server\\share", false),
+            ("plik.html:stream", false),
+            // Empty segments.
+            ("a//b", false),
+            ("a/", false),
+            ("assets/", false),
+            // Hidden ones are the folder's own (only GitHub's .nojekyll is ours).
+            (".git/x", false),
+            (".git", false),
+            ("a/.git/config", false),
+            (".htaccess", false),
+            ("a/.nojekyll", false),
+            (".nojekyll/x", false),
+            (".well-known/x", false),
+            ("...", false),
+            // NUL bytes end a path for the system.
+            ("\0", false),
+            ("a\0b", false),
+            ("index.html\0.png", false),
+            ("ż/ółw\0.html", false),
+        ];
+        let wrong: Vec<String> = cases
+            .iter()
+            .filter(|(path, safe)| is_safe_relative(path) != *safe)
+            .map(|(path, safe)| {
+                format!(
+                    "{path:?} should be {}",
+                    if *safe { "safe" } else { "refused" }
+                )
+            })
+            .collect();
+        assert!(wrong.is_empty(), "{wrong:#?}");
+    }
 }
