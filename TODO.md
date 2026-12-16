@@ -31,26 +31,6 @@ additional deep-dive audit waves whenever the backlog drains while quota remains
 
 ## Backlog
 
-- **[P0-BUG] Stop Bases views panicking on non-ASCII location values; fix duplicate/ambiguous groupBy groups** *(proposed by audit-1-rust-core, 2026-12-16)*
-  - **Scope:** `rust/crates/brulion-views/`
-  - **Problem:**
-    - **Crash.** `src/map.rs:159` reads `if s.len() >= 4 && s[..4].eq_ignore_ascii_case("geo:")` and byte-slices the value. In `"Gdańsk"` the letter `ń` spans bytes 3–4, so the slice panics.
-      - The path runs for every row of every Bases view with no explicit coordinates: `bases.rs:663` → `extract_default_coordinates` → `parse_coordinates_yaml_value` → `map.rs:246` `Value::String(s) => parse_coordinates_str(s)`. It is also reachable through `map.rs:294` and `defaultCenter` (`bases.rs:286`).
-      - A single note with frontmatter `location: Gdańsk` (or `lokalizacja: Gdańsk`, `a😀…`) crashes the whole view.
-    - **Duplicate rows.** In `src/bases.rs:723-742` every list item is keyed by `group_key_of(item)`, which ignores case and diacritics, and `groups[g].members.push(i)` runs with no de-duplication.
-      - `kategoria: [Pilne, pilne]` with `groupBy: kategoria` gives `members == [i, i]`.
-      - The note then shows as two cards in one group, and that group's summaries count it twice.
-    - **Order-dependent group.** At `bases.rs:724-727` an empty list falls back to `vec![v]` and its key is `""`, the same key the Null "No value" group uses. If the empty-list note comes first, the group's `value` is a `List`, so it gets a different label and sort position (`:747-756`).
-  - **Done when:**
-    - `parse_coordinates_str` never panics on any string. `"Gdańsk"` gives `None`; `"geo:52.1,21.0"` still parses.
-    - A note appears at most once per group.
-    - Null and empty-list values always form one "No value" group, placed last whatever the note order.
-  - **Tests:**
-    - Regression tests first: a Bases table over a note with `lokalizacja: Gdańsk` returns `Ok`; `[a, a]` and `[Pilne, pilne]` give one row per group; empty-list + null in both orders give one "No value" group.
-    - Proptest: `parse_coordinates_str("\\PC{0,20}")` never panics.
-    - Fixed cases: `"aąą"`, `"a😀"`, `"geo:"`, `"["`, `"ń52.1, 21"`, `"52,1 N 21,0 E"`.
-    - `cargo test -p brulion-views`
-
 - **[P0-BUG] Keep keychain sentinels when the keychain cannot be read, so a save never deletes stored secrets** *(proposed by audit-5-tauri-android-wasm, 2026-12-16)*
   - **Scope:** `src-tauri/src/keychain.rs` (plus the `resolve_secret` call sites in `src-tauri/src/paths.rs` only if the signature changes)
   - **Problem:** `resolve_secret` (`src-tauri/src/keychain.rs:231-248`) clears the value (`value.clear()`, line 246) whenever `load_secret_raw` returns `None`. It does not tell "the entry does not exist" apart from "the backend is unavailable or failed". Examples of the second case: `linux_secret_load` (`:345-360`) returns `None` on any non-zero `secret-tool` exit (keyring locked, unlock prompt cancelled, D-Bus timeout), and `FileFallback` (`:272-273`) always returns `None`. When the app starts once without `DBUS_SESSION_BUS_ADDRESS` (from ssh, a systemd unit, `sudo -u`), `probe_os_backend` (`:123-131`) picks `FileFallback`. `load_vault_state_from` (`paths.rs:1711-1717`) then resolves `sync.password`, `sync.e2e_passphrase` and `ai.api_key` to `""`. The startup auto-open of the last vault goes through `after_rpc_success` "vault.open", then `persist_state()` (`backend.rs:1116`) and `save_vault_state` (`paths.rs:1824-1829`). There `offload_secret` with an empty value (`keychain.rs:210-216`) deletes the keychain entry (or, under `FileFallback`, writes `""` over the sentinel). The secrets are gone for good. If the E2E sync passphrase is lost, the encrypted remote data cannot be decrypted. Integration secrets (`paths.rs:1873-1883`, `:1985`) are affected the same way.
@@ -79,27 +59,6 @@ additional deep-dive audit waves whenever the backlog drains while quota remains
     - Catch-up matrix: "co tydzień o 9", "co 2 dni o 9", "co roku o 9", "co 2 tygodnie w poniedziałek o 9", "w dni robocze o 8", each caught up at 07:00 on a day outside the series.
     - Proptest: successive `next_run` values strictly increase in real time.
     - `cargo test -p brulion-schedule`
-
-- **[P1-BUG] Block-property and logbook edits must skip fenced code and comment lines (silent data loss)** *(proposed by audit-1-rust-core, 2026-12-16)*
-  - **Scope:** `rust/crates/brulion-markdown/`
-  - **Problem:**
-    - **Properties.** `set_block_property` (`src/blockprops.rs:177-192`) calls `match_property(l.text)` on every raw own line of the block. The parser only reads properties from `LineClass::Text` lines (`parse.rs:945`); fence and code lines are `LineClass::Code` (`parse.rs:362`).
-      - Input: `"- item\n  ```\n  k:: old\n  ```\n"` with `line=0`, `own_end_line=3`, `key="k"`.
-      - With `value=""` the code line is deleted. With `value="new"` it is rewritten, even though the parser reports no `k` property.
-      - `block_property_text` (`:248`) returns `"old"`.
-      - `%% k:: v %%` comment lines are affected the same way.
-      - Callers that reach this: `brulion-views/src/edits.rs:304` and the extension host.
-    - **Logbook.** `drawer_place` (`src/logbook.rs:676-690`) runs `is_logbook_start` and `is_drawer_end_line` on code lines too. For `"- [ ] t\n  ```\n  :LOGBOOK:\n  :END:\n  ```\n"`, `start_task_clock` writes `CLOCK:` inside the code block.
-    - **Rename gap (lower confidence).** `rename_links` (`src/rename.rs:653-683`) does not check the new name with `is_wiki_target` the way `retarget_links` does. Renaming to `A#B` writes `[[A#B]]`, which now means a heading.
-  - **Done when:**
-    - Property and logbook edits treat exactly the lines the parser treats as text.
-    - Fenced, code and comment lines stay byte-identical.
-    - Properties get inserted after line 0 instead.
-  - **Tests:**
-    - Regression tests first: both inputs above, with backtick and `~~~` fences and with a CRLF variant.
-    - Edge cases: removing a property on the last line or before a lone `\r`, duplicate keys, a BOM or tab indent, and Polish keys and values (`źródło:: łąka`).
-    - Proptest: for random blocks, `block_property_text` agrees with what `parse_note` reads, and every byte outside the edited line survives.
-    - `cargo test -p brulion-markdown`
 
 - **[P1-BUG] Apply the scene size limit and safe ids/titles to extended Mermaid types** *(proposed by audit-1-rust-core, 2026-12-16)*
   - **Scope:** `rust/crates/brulion-diagram/`
