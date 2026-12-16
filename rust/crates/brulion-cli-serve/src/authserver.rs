@@ -1525,10 +1525,15 @@ impl AuthServer {
         form: &HashMap<String, String>,
     ) -> Result<String, Response> {
         let auth = request.headers.value("Authorization");
-        let basic = auth.len() >= 6 && auth[..6].eq_ignore_ascii_case("Basic ");
+        // Compare bytes: the value may hold non-ASCII (obs-text) where byte 6 is no char boundary.
+        let basic = auth
+            .as_bytes()
+            .get(..6)
+            .is_some_and(|scheme| scheme.eq_ignore_ascii_case(b"Basic "));
         let mut basic_id = String::new();
         let mut basic_secret = String::new();
         if basic {
+            // The first 6 bytes are ASCII, so byte 6 is a char boundary.
             let decoded = base64::decode_strict(auth[6..].trim().as_bytes());
             let parsed = decoded.and_then(|bytes| {
                 let colon = bytes.iter().position(|&b| b == b':')?;

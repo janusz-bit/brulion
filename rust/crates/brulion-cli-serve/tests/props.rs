@@ -242,3 +242,88 @@ proptest! {
         prop_assert!(!qr.is_empty());
     }
 }
+
+/// Drives raw request bytes through the real `http::Server` into an `AuthServer` (OAuth
+/// endpoints) or its Bearer check (every other path, e.g. `/mcp`).
+fn serve_through_auth_server(raw: &[u8]) -> Vec<u8> {
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
+    use brulion_cli_serve::authserver::{AuthOutcome, AuthServer, ServerConfig};
+    use brulion_cli_serve::http::{Response, Server, ServerAction, ServerLimits};
+    use brulion_cli_serve::oauth::Store;
+
+    let fs = Rc::new(RefCell::new(MemStateFs::new()));
+    let store = Store::with_fs("/state/oauth.json", fs);
+    let config = ServerConfig {
+        issuer: "https://notatki.example.pl".to_owned(),
+        resource: "https://notatki.example.pl/mcp".to_owned(),
+        ..ServerConfig::default()
+    };
+    let mut auth = AuthServer::new(config, store);
+    let mut server = Server::new(ServerLimits::default());
+    server.accept(1, HostAddress::parse("127.0.0.1"), 50000, 0);
+    server.receive(1, raw, 0);
+    let mut written = Vec::new();
+    loop {
+        let actions = server.take_actions();
+        if actions.is_empty() {
+            break;
+        }
+        for action in actions {
+            match action {
+                ServerAction::Write { bytes, .. } => written.extend_from_slice(&bytes),
+                ServerAction::CheckHeaders { conn, request } => {
+                    server.headers_decision(conn, auth.body_limit(&request.path), None, 0);
+                }
+                ServerAction::Request { reply, request } => {
+                    let response = if auth.owns(&request.path) {
+                        match auth.handle(&request) {
+                            AuthOutcome::Respond(r) => r,
+                            AuthOutcome::FetchMetadata { .. } => Response::text(502, "fetch"),
+                        }
+                    } else {
+                        match auth.authenticate(&request) {
+                            Ok(_) => Response::text(200, "ok"),
+                            Err(r) => r,
+                        }
+                    };
+                    server.respond(reply, response, 0);
+                }
+                _ => {}
+            }
+        }
+    }
+    written
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(128))]
+
+    #[test]
+    fn arbitrary_authorization_header_never_panics(
+        prefix in prop::sample::select(vec![&b""[..], b"Basic ", b"Bas", b"Bearer ", b"bearer"]),
+        value in prop::collection::vec(0x20u8..=0xff, 0..24),
+        path_index in 0usize..4,
+    ) {
+        let (method, path) = [
+            ("POST", "/token"),
+            ("POST", "/revoke"),
+            ("POST", "/mcp"),
+            ("GET", "/authorize"),
+        ][path_index];
+        let body = b"grant_type=refresh_token&refresh_token=x&token=t&client_id=bcl_x";
+        let mut header = prefix.to_vec();
+        header.extend(value.into_iter().filter(|&b| b != 0x7f));
+        let mut raw = format!(
+            "{method} {path} HTTP/1.1\r\nHost: notatki.example.pl\r\nContent-Type: application/x-www-form-urlencoded\r\nContent-Length: {}\r\nAuthorization: ",
+            body.len()
+        )
+        .into_bytes();
+        raw.extend_from_slice(&header);
+        raw.extend_from_slice(b"\r\nConnection: close\r\n\r\n");
+        raw.extend_from_slice(body);
+        let written = serve_through_auth_server(&raw);
+        prop_assert!(written.starts_with(b"HTTP/1.1 "));
+    }
+}
