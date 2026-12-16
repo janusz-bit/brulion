@@ -156,7 +156,12 @@ export function NoteEncryptionModal({
               : t('encInlineHiddenLabel')}
         </p>
 
-        <form className="applock-form" onSubmit={(e) => void handleSubmit(e)}>
+        {/* autoComplete="off": the WebView keeps no history of what is typed here (secrets). */}
+        <form
+          className="applock-form"
+          autoComplete="off"
+          onSubmit={(e) => void handleSubmit(e)}
+        >
           {activeMode === 'encrypt-inline' ? (
             <label className="applock-field">
               <span className="applock-field__label">{t('encInlineTextLabel')}</span>
@@ -164,6 +169,7 @@ export function NoteEncryptionModal({
                 className="b-field enc-modal__textarea"
                 rows={3}
                 placeholder={t('encInlineTextPlaceholder')}
+                autoComplete="off"
                 data-testid="enc-inline-text-input"
                 value={inlineText}
                 onChange={(e) => setInlineText(e.target.value)}
@@ -210,6 +216,7 @@ export function NoteEncryptionModal({
                   type="text"
                   className="b-field"
                   placeholder={t('appLockHintPlaceholder')}
+                  autoComplete="off"
                   data-testid="enc-modal-hint-input"
                   value={hint}
                   onChange={(e) => setHint(e.target.value)}

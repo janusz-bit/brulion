@@ -786,6 +786,8 @@ export function SearchView() {
           <input
             ref={queryInputRef}
             type="search"
+            // The WebView keeps no history of searches (they may name encrypted notes' words).
+            autoComplete="off"
             className="b-field b-field--capsule search-bar__input"
             placeholder={t('searchPlaceholder')}
             aria-label={t('searchPlaceholder')}
@@ -1004,6 +1006,7 @@ export function SearchView() {
                         type="text"
                         className="b-field"
                         autoFocus
+                        autoComplete="off"
                         data-testid="search-filter-value-input"
                         placeholder={t('searchBuilderValuePlaceholder')}
                         value={addFilterVal}
@@ -1165,6 +1168,7 @@ export function SearchView() {
           {savePopoverOpen ? (
             <form
               className="rbv-popover sq-popover"
+              autoComplete="off"
               onSubmit={(e) => {
                 e.preventDefault();
                 void handleSaveCurrentSearch();
@@ -1174,6 +1178,7 @@ export function SearchView() {
                 type="text"
                 className="b-field"
                 autoFocus
+                autoComplete="off"
                 data-testid="search-saved-name-input"
                 placeholder={t('searchSavedNamePlaceholder')}
                 aria-label={t('searchSavedNamePlaceholder')}
