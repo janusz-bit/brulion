@@ -1568,6 +1568,99 @@ fn build_protected_entries_with_hint(
     Ok(protected.files)
 }
 
+/// Is `path` (from a previous folder manifest) safe to delete below the destination: relative,
+/// "/"-separated, no empty, "." or ".." segment, no hidden segment, no drive or stream (":"), no
+/// "\\", no NUL byte? (The same rule as `brulion_publish::backend_folder`.)
+fn is_safe_published_relative(path: &str) -> bool {
+    if path.is_empty() || path.starts_with('/') || path.contains(['\\', ':', '\0']) {
+        return false;
+    }
+    path.split('/')
+        .all(|s| !(s.is_empty() || s == "." || s == ".." || s.starts_with('.')))
+}
+
+/// Is every segment of `relative` below `root` a real folder (the last one a regular file), with
+/// no symbolic link anywhere on the way? `false` also when something is missing.
+fn published_file_without_links(root: &Path, relative: &str) -> bool {
+    let segments: Vec<&str> = relative.split('/').collect();
+    let mut at = root.to_path_buf();
+    for (i, segment) in segments.iter().enumerate() {
+        at.push(segment);
+        let Ok(meta) = fs::symlink_metadata(&at) else {
+            return false;
+        };
+        let kind = meta.file_type();
+        if kind.is_symlink() {
+            return false;
+        }
+        let last = i + 1 == segments.len();
+        if (last && !kind.is_file()) || (!last && !kind.is_dir()) {
+            return false;
+        }
+    }
+    true
+}
+
+/// The manifest a previous publish left in `canonical_dest`; empty when there is none, when it is
+/// not a regular file (a symbolic link is never followed) or when it cannot be read or parsed —
+/// then nothing is removed.
+fn read_previous_folder_manifest(canonical_dest: &Path) -> PublishManifest {
+    let path = canonical_dest.join(PUBLISH_MANIFEST_FILE);
+    match fs::symlink_metadata(&path) {
+        Ok(meta) if meta.file_type().is_file() => {}
+        _ => return PublishManifest::default(),
+    }
+    let Ok(bytes) = fs::read(&path) else {
+        return PublishManifest::default();
+    };
+    match parse_qt_json(&bytes) {
+        Ok(value) => manifest_from_json(&value),
+        Err(_) => PublishManifest::default(),
+    }
+}
+
+/// Removes the files `previous` listed that `current` no longer does, then every folder that
+/// removal left empty (never `canonical_dest` itself). Unsafe paths and paths through a symbolic
+/// link are skipped: nothing outside the folder is ever touched. Returns the paths that could not
+/// be removed.
+fn remove_stale_published_files(
+    canonical_dest: &Path,
+    previous: &PublishManifest,
+    current: &PublishManifest,
+) -> Vec<(String, String)> {
+    // (On a case-insensitive file system "A.html" and "a.html" are one file: keep it.)
+    let current_folded: HashSet<String> = current.files.keys().map(|k| k.to_lowercase()).collect();
+    let mut failed = Vec::new();
+    for relative in previous.files.keys() {
+        if current.files.contains_key(relative)
+            || current_folded.contains(&relative.to_lowercase())
+            || !is_safe_published_relative(relative)
+            || !published_file_without_links(canonical_dest, relative)
+        {
+            continue;
+        }
+        let abs = canonical_dest.join(relative);
+        if let Err(e) = fs::remove_file(&abs) {
+            if e.kind() != io::ErrorKind::NotFound {
+                failed.push((relative.clone(), io_err(&e, &abs.to_string_lossy())));
+            }
+            continue;
+        }
+        let mut dir = abs.parent().map(Path::to_path_buf);
+        while let Some(at) = dir {
+            if at == canonical_dest || !at.starts_with(canonical_dest) {
+                break;
+            }
+            // (Only an empty folder goes; a non-empty one ends the climb.)
+            if fs::remove_dir(&at).is_err() {
+                break;
+            }
+            dir = at.parent().map(Path::to_path_buf);
+        }
+    }
+    failed
+}
+
 /// Builds and writes a static HTML site (optionally password-protected with PBKDF2-HMAC-SHA256
 /// 600,000 iterations + AES-256-GCM `BRL1`) plus its manifest to `request.destination_dir`.
 pub fn publish_to_folder_blocking(
@@ -1662,6 +1755,7 @@ pub fn publish_to_folder_blocking(
     let canonical_dest =
         fs::canonicalize(&dest_path).map_err(|e| io_err(&e, &dest_path.to_string_lossy()))?;
     let dest_norm = normalize_root_str(&dest_path.to_string_lossy());
+    let previous_manifest = read_previous_folder_manifest(&canonical_dest);
 
     let mut manifest = PublishManifest {
         identity: identity(&PublishTarget {
@@ -1698,6 +1792,17 @@ pub fn publish_to_folder_blocking(
         );
     }
 
+    // Files of the previous publish that this one no longer has (a page made private, a plaintext
+    // search index beside a now password-protected site) must not stay behind.
+    let failed_removals =
+        remove_stale_published_files(&canonical_dest, &previous_manifest, &manifest);
+    for (relative, _) in &failed_removals {
+        // (Kept in the manifest, so the next publish tries again.)
+        if let Some(entry) = previous_manifest.files.get(relative) {
+            manifest.files.insert(relative.clone(), entry.clone());
+        }
+    }
+
     let manifest_resolved = resolve_entry(&dest_norm, PUBLISH_MANIFEST_FILE)?;
     ensure_parent_within_canonical(&manifest_resolved.abs, &canonical_dest)?;
     let manifest_json = to_json(
@@ -1705,6 +1810,13 @@ pub fn publish_to_folder_blocking(
         JsonFormat::Indented,
     );
     write_bytes_atomic(&manifest_resolved.abs, manifest_json.as_bytes())?;
+    if !failed_removals.is_empty() {
+        let details: Vec<String> = failed_removals.into_iter().map(|(_, e)| e).collect();
+        return Err(format!(
+            "Published, but files of the previous publish could not be removed: {}",
+            details.join("; ")
+        ));
+    }
 
     let index_path = format!("{dest_norm}/index.html");
     Ok(PublishFolderResult {
@@ -3556,6 +3668,269 @@ mod tests {
             ..protected_req
         };
         assert!(publish_to_folder_blocking(&vault_str, &overlap_req).is_err());
+    }
+
+    fn folder_request(dest: &Path, password: Option<&str>) -> PublishFolderRequest {
+        PublishFolderRequest {
+            destination_dir: dest.to_string_lossy().into_owned(),
+            scope: PublishScopeKind::Vault,
+            page_id: None,
+            tag: None,
+            site_title: "Ogród".to_owned(),
+            include_attachments: true,
+            password: password.map(str::to_owned),
+            password_hint: None,
+        }
+    }
+
+    /// Every regular file below `dir` (symbolic links not followed).
+    fn files_below(dir: &Path) -> Vec<PathBuf> {
+        let mut out = Vec::new();
+        let mut stack = vec![dir.to_path_buf()];
+        while let Some(at) = stack.pop() {
+            for entry in fs::read_dir(&at).unwrap().flatten() {
+                let kind = entry.file_type().unwrap();
+                if kind.is_dir() {
+                    stack.push(entry.path());
+                } else if kind.is_file() {
+                    out.push(entry.path());
+                }
+            }
+        }
+        out
+    }
+
+    /// Writes a hand-made previous `.brulion-publish-manifest.json` listing `paths`.
+    fn write_previous_manifest(dest: &Path, paths: &[&str]) {
+        let mut manifest = PublishManifest::default();
+        for path in paths {
+            manifest.files.insert(
+                (*path).to_owned(),
+                ManifestFile {
+                    sha256: "00".repeat(32),
+                    size: 1,
+                    remote: String::new(),
+                },
+            );
+        }
+        let json = to_json(
+            &QtJsonValue::Object(manifest_to_json(&manifest)),
+            JsonFormat::Indented,
+        );
+        fs::create_dir_all(dest).unwrap();
+        fs::write(dest.join(PUBLISH_MANIFEST_FILE), json).unwrap();
+    }
+
+    #[test]
+    fn publish_to_folder_removes_previous_publish_files_before_protected_republish() {
+        let tmp = tempfile::tempdir().unwrap();
+        let vault_dir = tmp.path().join("Notatnik");
+        let site = tmp.path().join("strona");
+        fs::create_dir_all(vault_dir.join("Projekty").join("Tajne")).unwrap();
+        fs::write(
+            vault_dir.join("Publiczne.md"),
+            "# Publiczne\nWidoczna treść.\n",
+        )
+        .unwrap();
+        fs::write(
+            vault_dir.join("Prywatne ąćęłńóśźż.md"),
+            "# Prywatne\nZażółć gęślą jaźń\n",
+        )
+        .unwrap();
+        fs::write(
+            vault_dir
+                .join("Projekty")
+                .join("Tajne")
+                .join("Plan ąćęłńóśźż.md"),
+            "# Plan\nZażółć gęślą jaźń — plan.\n",
+        )
+        .unwrap();
+        let vault_str = vault_dir.to_string_lossy().into_owned();
+
+        publish_to_folder_blocking(&vault_str, &folder_request(&site, None))
+            .expect("public publish");
+        let private_html = site.join("Prywatne ąćęłńóśźż.html");
+        let nested_html = site
+            .join("Projekty")
+            .join("Tajne")
+            .join("Plan ąćęłńóśźż.html");
+        assert!(
+            private_html.is_file(),
+            "public publish wrote the private page"
+        );
+        assert!(
+            nested_html.is_file(),
+            "public publish wrote the nested page"
+        );
+        assert!(site.join("search-index.js").is_file());
+
+        // Files the user put there themselves are not Brulion's to remove.
+        let manual = site.join("notatka-ręczna.txt");
+        let manual_bytes = "ręcznie — nie ruszać\r\n".as_bytes();
+        fs::write(&manual, manual_bytes).unwrap();
+        fs::create_dir_all(site.join("Ręczne")).unwrap();
+        let manual_nested = site.join("Ręczne").join("druga ręczna.txt");
+        fs::write(&manual_nested, b"zostaje").unwrap();
+
+        fs::write(
+            vault_dir.join("Prywatne ąćęłńóśźż.md"),
+            "---\npublish: false\n---\n# Prywatne\nZażółć gęślą jaźń\n",
+        )
+        .unwrap();
+        fs::remove_file(
+            vault_dir
+                .join("Projekty")
+                .join("Tajne")
+                .join("Plan ąćęłńóśźż.md"),
+        )
+        .unwrap();
+
+        let res = publish_to_folder_blocking(&vault_str, &folder_request(&site, Some("hasło-ąę")))
+            .expect("protected republish");
+        assert!(res.protected);
+
+        assert!(
+            !private_html.exists(),
+            "stale private page left beside the protected site"
+        );
+        assert!(
+            !nested_html.exists(),
+            "stale nested page left beside the protected site"
+        );
+        assert!(
+            !site.join("search-index.js").exists(),
+            "plaintext search index left"
+        );
+        assert!(
+            !site.join("Projekty").join("Tajne").exists(),
+            "empty folder not pruned"
+        );
+        assert!(
+            !site.join("Projekty").exists(),
+            "empty ancestor folder not pruned"
+        );
+        assert!(site.is_dir(), "the destination folder itself stays");
+        assert_eq!(fs::read(&manual).unwrap(), manual_bytes);
+        assert_eq!(fs::read(&manual_nested).unwrap(), b"zostaje");
+        for file in files_below(&site) {
+            let bytes = fs::read(&file).unwrap();
+            let text = String::from_utf8_lossy(&bytes);
+            assert!(
+                !text.contains("Zażółć"),
+                "plaintext private content in {}",
+                file.display()
+            );
+        }
+    }
+
+    #[test]
+    fn publish_to_folder_public_republish_removes_deleted_page_and_prunes_folder() {
+        let tmp = tempfile::tempdir().unwrap();
+        let vault_dir = tmp.path().join("Notatnik");
+        // Not there yet: a first publish makes it.
+        let site = tmp.path().join("nowa").join("strona");
+        fs::create_dir_all(vault_dir.join("Stare")).unwrap();
+        fs::write(vault_dir.join("Zostaje.md"), "# Zostaje\n").unwrap();
+        fs::write(
+            vault_dir.join("Stare").join("Usunięta żółw.md"),
+            "# Usunięta\n",
+        )
+        .unwrap();
+        let vault_str = vault_dir.to_string_lossy().into_owned();
+
+        publish_to_folder_blocking(&vault_str, &folder_request(&site, None)).expect("first");
+        assert!(site.join("index.html").is_file());
+        let gone = site.join("Stare").join("Usunięta żółw.html");
+        assert!(gone.is_file());
+
+        fs::remove_file(vault_dir.join("Stare").join("Usunięta żółw.md")).unwrap();
+        publish_to_folder_blocking(&vault_str, &folder_request(&site, None)).expect("second");
+        assert!(!gone.exists());
+        assert!(!site.join("Stare").exists());
+        assert!(site.join("Zostaje.html").is_file());
+        assert!(site.join("index.html").is_file());
+        let manifest = fs::read_to_string(site.join(PUBLISH_MANIFEST_FILE)).unwrap();
+        assert!(!manifest.contains("Usunięta"));
+    }
+
+    #[test]
+    fn publish_to_folder_corrupt_previous_manifest_removes_nothing() {
+        let tmp = tempfile::tempdir().unwrap();
+        let vault_dir = tmp.path().join("Notatnik");
+        let site = tmp.path().join("strona");
+        fs::create_dir_all(&vault_dir).unwrap();
+        fs::create_dir_all(&site).unwrap();
+        fs::write(vault_dir.join("Strona.md"), "# Strona\n").unwrap();
+        fs::write(site.join("cudze.html"), b"cudze").unwrap();
+        fs::write(
+            site.join(PUBLISH_MANIFEST_FILE),
+            b"{\"version\":1,\"files\":{\"cudze.html\":",
+        )
+        .unwrap();
+
+        publish_to_folder_blocking(&vault_dir.to_string_lossy(), &folder_request(&site, None))
+            .expect("publish over a corrupt manifest");
+        assert_eq!(fs::read(site.join("cudze.html")).unwrap(), b"cudze");
+        assert!(site.join("Strona.html").is_file());
+    }
+
+    #[test]
+    fn publish_to_folder_cleanup_refuses_unsafe_paths_and_symlinks() {
+        let tmp = tempfile::tempdir().unwrap();
+        let vault_dir = tmp.path().join("Notatnik");
+        let site = tmp.path().join("strona");
+        let outside = tmp.path().join("poza");
+        fs::create_dir_all(&vault_dir).unwrap();
+        fs::create_dir_all(&outside).unwrap();
+        fs::write(vault_dir.join("Strona.md"), "# Strona\n").unwrap();
+        let escape = tmp.path().join("escape.txt");
+        fs::write(&escape, b"poza folderem").unwrap();
+        let absolute = outside.join("absolutna.txt");
+        fs::write(&absolute, b"absolutna").unwrap();
+        let victim = outside.join("ofiara.html");
+        fs::write(&victim, b"ofiara").unwrap();
+        let hidden = site.join(".git").join("config");
+        fs::create_dir_all(hidden.parent().unwrap()).unwrap();
+        fs::write(&hidden, b"[core]").unwrap();
+
+        let absolute_str = absolute.to_string_lossy().into_owned();
+        let mut previous = vec![
+            "../escape.txt",
+            absolute_str.as_str(),
+            ".git/config",
+            "a/../../escape.txt",
+        ];
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(&outside, site.join("link")).unwrap();
+            std::os::unix::fs::symlink(&victim, site.join("plik.html")).unwrap();
+            previous.extend(["link/ofiara.html", "plik.html"]);
+        }
+        write_previous_manifest(&site, &previous);
+
+        publish_to_folder_blocking(&vault_dir.to_string_lossy(), &folder_request(&site, None))
+            .expect("publish");
+        assert_eq!(fs::read(&escape).unwrap(), b"poza folderem");
+        assert_eq!(fs::read(&absolute).unwrap(), b"absolutna");
+        assert_eq!(fs::read(&victim).unwrap(), b"ofiara");
+        assert_eq!(fs::read(&hidden).unwrap(), b"[core]");
+        #[cfg(unix)]
+        {
+            assert!(
+                fs::symlink_metadata(site.join("link"))
+                    .unwrap()
+                    .file_type()
+                    .is_symlink()
+            );
+            assert!(
+                fs::symlink_metadata(site.join("plik.html"))
+                    .unwrap()
+                    .file_type()
+                    .is_symlink()
+            );
+        }
+        assert!(outside.is_dir());
+        assert!(site.join("Strona.html").is_file());
     }
 
     #[test]
