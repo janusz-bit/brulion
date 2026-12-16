@@ -58,15 +58,6 @@ additional deep-dive audit waves whenever the backlog drains while quota remains
     - Unmount within 350 ms still calls `page.write`.
     - Run `npm --prefix web run check`.
 
-- **[P1-BUG] Keep the Backups folder field from being overwritten while typing** *(proposed by audit-7-web-views, 2026-12-16)*
-  - **Scope:** `web/src/views/BackupsView.tsx`, new `web/src/views/BackupsView.schedule.test.tsx`
-  - **Problem:** The folder input (`:1071-1083`) saves `applySchedulePatch({folder: val})` 400 ms after each keystroke. `saveBackupsConfig` writes `set({backupsInfo: list})` (`store/appStore.ts:6494`). The effect at `:633-637` then copies `backupsInfo.folder` back into `folderDraft` and `keepDraft` whenever `backupsInfo` changes. Scenario: type `/home/u`, pause, keep typing `ser/Kopie`. The answer to the first save lands mid-typing and resets the field to `/home/u`. The next keystroke builds on that (`/home/ue…`) and the corrupted path is saved as the backup folder. Any `loadBackups()` or `createBackup()` does the same to an unsaved `keepDraft`. The unmount cleanup (`:664-670`) also drops a pending folder save.
-  - **Done when:**
-    - Draft fields are only updated from `backupsInfo` when the field isn't being edited (or isn't dirty).
-    - Saving the partial prefixes of the path while typing doesn't change what the user typed.
-    - A pending folder save is flushed on unmount.
-  - **Tests:** Write a failing Vitest first: fake timers plus a deferred `saveBackupsConfig` that updates the store. Type, advance 400 ms, type more, resolve; assert the input value and the last saved folder are the full path. Add tests for keep-draft overwrite and unmount flush. Run `npm --prefix web run check`.
-
 - **[P1-BUG] Ignore stale long-poll snapshots when switching remote threads** *(proposed by audit-7-web-views, 2026-12-16)*
   - **Scope:** `web/src/views/RemoteThreadCanvas.tsx`, new `web/src/views/RemoteThreadCanvas.switch.test.tsx`
   - **Problem:** `AgentsView.tsx:2944` renders `<RemoteThreadCanvas path=…>` without a `key`. The polling effect (`:837-864`) uses a `cancelled` flag only between loop iterations. Inside `loadSnapshot` (`:772-834`), every setter runs after `await acpRemoteThreadRead` with no check that the path or device is still current: `setSummary`, `setDetail`, `setMessages` (`:792-798`, `:818-823`) and `lastRevisionRef.current = snap.revision` (`:790`). Scenario: open thread A, whose long poll is waiting up to 6 s, then open thread B. When A's poll returns, A's messages and title appear in B's canvas. A's revision then becomes the `since` of B's next long poll, so B can miss updates. `handleSend` (`:963-998`) calls `setDraft('')` only after `await acpRemoteThreadSend` (`:980`), and the textarea (`:1489-1504`) stays editable. Anything typed while a slow remote send is in flight is wiped.
@@ -77,19 +68,6 @@ additional deep-dive audit waves whenever the backlog drains while quota remains
     - Deferred `acpRemoteThreadRead` for A, rerender with path B, resolve A; assert B's transcript and title.
     - Type during a deferred send; assert the new text survives.
     - Run `npm --prefix web run check`.
-
-- **[P1-BUG] Wire the test suites CI never runs (published-page crypto, Android unit tests, two script tests)** *(proposed by audit-8-e2e-clipper-scripts, 2026-12-16)*
-  - **Scope:** `.github/workflows/web-e2e.yml` (or a new `publish-e2e.yml`), `.github/workflows/android-e2e.yml` (or `web.yml`-style light job), `.github/workflows/fdroid.yml` / `tauri-release.yml`
-  - **Problem:** These suites are never executed by CI:
-    - `tests/web/publish.e2e.mjs` checks password-protected pages: WebCrypto, wrong password, sessionStorage key, Chromium + Firefox. Only `scripts/web-test.sh --publish` (`web-test.sh:154-158`) runs it, and no workflow calls that.
-    - `tests/android/unit/{index-cache,summary}.test.mjs`: the only Android run uses the glob `'tests/android/*.test.mjs'` (`android-e2e.yml:123`), which does not descend into `unit/`. `docs/TAURI.md:1178-1179` documents them as the unit tests.
-    - `tests/scripts/tst_markdown_page.sh` and `tests/scripts/tst_store_manifests.sh` appear in no workflow, even though `scripts/markdown-page.py` is used by `fdroid.yml`.
-  - **Done when:** Each suite runs in a workflow with path filters covering its subject:
-    - `publish.e2e` on `rust/crates/brulion-publish/**`, `brulion-cli` and `tests/web/publish*`.
-    - The Android unit tests in a cheap job on every PR touching `tests/android/**`.
-    - The two `tst_*` on `scripts/markdown-page.py` and `scripts/store-manifests.py`.
-    - CLAUDE.md's CI list mentions them.
-  - **Tests:** `scripts/web-test.sh --publish --install`; `node --test tests/android/unit/*.test.mjs`; `bash tests/scripts/tst_markdown_page.sh`; `bash tests/scripts/tst_store_manifests.sh scripts/store-manifests.py`. Add a `tests/scripts/tst_ci_coverage.py` that lists every `tests/**/*.{test,e2e}.mjs` and `tests/scripts/tst_*` and fails when no workflow references it (excluding `fdroid-fixture-apk.py`). It fails today.
 
 - **[P1-BUG] Catch Nix package hash/lock drift before it lands on main** *(proposed by audit-8-e2e-clipper-scripts, 2026-12-16)*
   - **Scope:** `.github/workflows/nix-rust.yml` (or `web.yml`), `scripts/update-nix-npm-hash.sh`
