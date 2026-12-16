@@ -77,17 +77,6 @@ additional deep-dive audit waves whenever the backlog drains while quota remains
   - **Done when:** each branch above has a test against an in-memory `SecretFs` fake that records calls, plus one `TempDir` test of the real filesystem behaviour. Every test also asserts that the secret values are registered and unregistered in the `SecretRegistry` (masking).
   - **Tests:** `rust/crates/brulion-secretdrop/tests/secretdrop.rs`. Command: `(cd rust && cargo test -p brulion-secretdrop)`.
 
-- **[TEST] Pin `brulion-webhook` body decoding and token parsing (charset, BOM+JSON, forms, Polish cut points)** *(proposed by audit-4-rust-cli-acp-plugins, 2026-12-16)*
-  - **Scope:** `rust/crates/brulion-webhook/`
-  - **Problem:** 531 LOC and 15 tests. `read_body` (`src/lib.rs:330-403`) strips the BOM for `text` (line 360-363) but passes the **raw** body, BOM included, to `brulion_qtjson::parse(body)` (line 369). Whether a BOM-prefixed JSON payload comes out as `Json` or falls back to `Text` is therefore untested and unspecified. Also untested:
-    - `decode_form_part` with `%+1` (`from_str_radix` accepts a sign, which the later hex check has to reject; lines ~245-262);
-    - `token_of_path` with several trailing slashes, `/xhooks/<token>`, and non-UTF-8 bytes;
-    - `cut_utf8` at a `ą`/`ż` boundary at exactly `MAX_TEXT_BYTES`;
-    - a quoted `charset="UTF-8"` and an unsupported `charset=latin1`;
-    - `same_token` with unequal lengths.
-  - **Done when:** each case has a test asserting the kind and text, and the BOM+JSON behaviour is decided and pinned (preferably parsed as JSON).
-  - **Tests:** extend the crate's tests, plus a proptest that `read_body` never panics on arbitrary bytes and content types. Command: `(cd rust && cargo test -p brulion-webhook)`.
-
 - **[TEST] Give `brulion-host` real coverage of its R7 seams** *(proposed by audit-4-rust-cli-acp-plugins, 2026-12-16)*
   - **Scope:** `rust/crates/brulion-host/`
   - **Problem:** 469 LOC that every networked crate depends on, with only 3 tests (`src/testing.rs`). Untested: `HttpRequest::header` case-insensitivity and the first-value rule (`src/lib.rs:85`), the `Command` builder's argument order and empty args (`src/lib.rs:128-170`), and the behaviour of the scripted fakes in `testing.rs` (ordering, what happens when replies run out, recorded requests).
