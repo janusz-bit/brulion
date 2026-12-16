@@ -70,12 +70,6 @@ additional deep-dive audit waves whenever the backlog drains while quota remains
   - **Done when:** A background reader thread continuously drains the share host's stderr with `drain_stderr_lines` (keeping a bounded tail of recent lines for error reporting on early/unexpected exit, and continuing to drain to EOF even if the error tail is full or no longer observed).
   - **Tests:** Failing test first: spawn a fake/scripted child writing > 64 KiB (plus non-UTF-8 bytes and Polish UTF-8 `Zażółć gęślą jaźń`) to stderr while running, and verify it never blocks and its trailing error line is captured lossily on non-zero exit. Command: `(cd src-tauri && CARGO_BUILD_JOBS=2 cargo test --locked acp_agents)`.
 
-- **[P2-BUG] Completing a recurring task still drifts at month ends** *(harvested from merged PR #532, 2026-12-16)*
-  - **Scope:** `rust/crates/brulion-markdown/src/edit.rs` (`next_date`, lines `447-462`, plus task completion helpers if anchor preservation is needed)
-  - **Problem:** `next_date` (`rust/crates/brulion-markdown/src/edit.rs:447-462`) calls `next_occurrence(&repeat.rule, from, Some(today))` and loops `next_occurrence(&repeat.rule, &n, Some(today))` during `++` catch-up with no series anchor. A monthly task due `2027-01-31` catching up past `2027-03-05` (or completed across month ends) therefore drifts from Feb 28 → Mar 28 instead of Mar 31, disagreeing with `occurrences_between` in the calendar.
-  - **Done when:** `next_date`'s catch-up loop uses `next_occurrence_in_series(&repeat.rule, from, &n, Some(today))` so multi-step `++` catch-ups keep the original anchor day (e.g. Jan 31 → Mar 31, 2028-02-29 → 2032-02-29), and single-step completions preserve the anchor day whenever derivable from the rule's month day or stored series anchor without breaking existing Markdown syntax.
-  - **Tests:** Failing tests first in `brulion-markdown`: completing a `++1m` task due `2027-01-31` on `2027-03-05` yields `2027-03-31` (not `2027-03-28`), and `++1y` from `2028-02-29` catching up to `2032` lands on `2032-02-29`; include Polish task descriptions (`Zażółć gęślą jaźń`) and CRLF preservation. Command: `(cd rust && CARGO_BUILD_JOBS=2 cargo test -p brulion-markdown)`.
-
 - **[P2-BUG] Fix attachment `file.name` slicing after case-folding the extension, and month-name parse advance** *(proposed by audit-1-rust-core, 2026-12-16)*
   - **Scope:** `rust/crates/brulion-dataview/`
   - **Problem:**
