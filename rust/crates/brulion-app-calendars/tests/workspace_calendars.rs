@@ -1579,6 +1579,83 @@ fn mass_deletion_guard_and_confirm_deletions() {
     assert!(ws.server.member_names("praca").is_empty());
 }
 
+/// An event calendar with more than 5 events whose full listing (a server without
+/// `sync-collection`) comes back empty: held for a confirmation like the task guard — the events
+/// stay visible, `DeletionsHeld` is emitted, no error — and `confirm_deletions` empties it.
+#[test]
+fn emptied_event_calendar_is_held_until_confirmed() {
+    const KNOWN: usize = 8;
+    let ws = TestWorkspace::new();
+    let cal = &ws.cal;
+    ws.server.set_options(|o| o.sync_collection = false);
+    let event = |i: usize| {
+        vevent(
+            &format!("z{i}"),
+            &format!(
+                "DTSTART;TZID=Europe/Warsaw:202611{:02}T100000\r\n\
+                 DTEND;TZID=Europe/Warsaw:202611{:02}T110000\r\n\
+                 SUMMARY:Spotkanie {i} ąćęłńóśźż\r\n",
+                i + 2,
+                i + 2
+            ),
+        )
+    };
+    let calendar_id = ws.add_praca(&event(0));
+    for i in 1..KNOWN {
+        ws.server
+            .put_member("praca", &format!("zdarzenie-{i}-żółć.ics"), &event(i));
+    }
+    cal.sync_now();
+    ws.wait_idle();
+    let visible = || {
+        cal.events_between(date(2026, 11, 1), date(2026, 11, 30))
+            .len()
+    };
+    assert_eq!(visible(), KNOWN);
+
+    for name in ws.server.member_names("praca") {
+        ws.server.remove_member("praca", &name);
+    }
+    cal.take_events();
+    cal.sync_now();
+    ws.wait_idle();
+
+    assert!(cal.needs_confirmation());
+    let mut pending = cal.pending_deletions();
+    pending.sort();
+    let mut expected: Vec<String> = (0..KNOWN)
+        .map(|i| format!("Spotkanie {i} ąćęłńóśźż"))
+        .collect();
+    expected.sort();
+    assert_eq!(pending, expected);
+    assert!(
+        cal.take_events()
+            .iter()
+            .any(|e| matches!(e, CalendarsEvent::DeletionsHeld(n) if *n == KNOWN))
+    );
+    assert_eq!(visible(), KNOWN);
+    let accounts = cal.accounts();
+    let row = accounts[0]
+        .calendars
+        .iter()
+        .find(|c| c.id == calendar_id)
+        .expect("calendar row");
+    assert!(row.error.is_empty(), "{}", row.error);
+    let held_row = cal
+        .log()
+        .into_iter()
+        .find(|r| r.kind == "deleted")
+        .expect("deleted log row");
+    assert_eq!(held_row.tone, "warning");
+    assert!(held_row.text.contains("ąćęłńóśźż"), "{}", held_row.text);
+
+    cal.confirm_deletions();
+    ws.wait_idle();
+    assert!(!cal.needs_confirmation());
+    assert!(cal.pending_deletions().is_empty());
+    assert_eq!(visible(), 0);
+}
+
 // -------------------------------------------------------------------------------------------------
 // 14. Conflicts found and conflict log rows
 // -------------------------------------------------------------------------------------------------
