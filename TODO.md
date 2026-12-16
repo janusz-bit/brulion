@@ -64,23 +64,6 @@ additional deep-dive audit waves whenever the backlog drains while quota remains
     - `AppLockController::set_pin`, `use_device`, and `turn_off` respect `observe_wall_clock` + `attempt_allowed` and record wrong current-PIN attempts with `failed_attempt` + `store_attempts`.
   - **Tests:** Failing tests first: (1) proptest/unit test in `brulion-applock` with arbitrary forward wall-clock jumps while monotonic time does not advance — attempts stay blocked until real monotonic time reaches the delay; (2) caller tests in `brulion-app-shell` and `brulion-app-settings` with wall jumps and no monotonic advance; (3) tests in `brulion-app-settings` proving `set_pin`, `use_device`, and `turn_off` increment failure counts and reject when throttled. Commands: `(cd rust && CARGO_BUILD_JOBS=2 cargo test -p brulion-applock -p brulion-app-settings -p brulion-app-shell -- security applock)`.
 
-- **[P2-BUG] Fix attachment `file.name` slicing after case-folding the extension, and month-name parse advance** *(proposed by audit-1-rust-core, 2026-12-16)*
-  - **Scope:** `rust/crates/brulion-dataview/`
-  - **Problem:**
-    - **Panic.** At `src/objects.rs:660-664`, `&base[..base.len() - ext.len()]` uses the lower-cased extension from `paths::extension`, and lower-casing can change the byte length.
-      - `a.\u{212A}` (Kelvin sign, 3 bytes) lowers to `.k` (2 bytes), so the code slices `base[..3]`, which is mid-character, and panics.
-      - `plik.İ` gives the name `"pli"`.
-    - **Wrong advance.** `functions.rs:247-252` matches month names with case folding but advances by `name.len()`. `date("ſep 5", "MMM d")` advances 3 bytes instead of 4.
-  - **Done when:**
-    - The name is cut at `rfind('.')` of the original basename, and `name + "." + ext` reconstructs it (case-insensitively for the extension).
-    - The month parse advances by the matched byte length.
-  - **Tests:**
-    - Regression: `file.name`/`file.ext` for `a.\u{212A}`, `plik.İ`, `zdjęcie.JPG`, `.hidden`, `noext`, `ąę.tar.gz`, and `date("ſep 5","MMM d")`.
-    - Proptests: `substring`, `truncate`, `padleft`, `slice` stay valid on Polish text and emoji.
-    - Proptest: the Bases sort comparator is a total order over mixed values.
-    - Malformed input: `LIMIT 1e300`, 10,000 nested parentheses → error, not a stack overflow.
-    - `cargo test -p brulion-dataview`
-
 - **[P2-BUG] Make `min`/`max`/`median` order-independent with NaN; keep table formulas byte-identical on edits** *(proposed by audit-1-rust-core, 2026-12-16)*
   - **Scope:** `rust/crates/brulion-calc/`
   - **Problem:**
@@ -370,6 +353,12 @@ additional deep-dive audit waves whenever the backlog drains while quota remains
     - `tests/scripts/tst_fdroid_repo.sh`: `-o "$tmp/notes"` with an unrelated file must exit non-zero and keep the file.
     - `tests/scripts/tst_clipper_pack.sh`: touch `clipper/extra.js`, pack, delete it, pack again → `dist/chrome/extra.js` must not exist.
     - `tests/desktop/app-control.test.mjs` with a stub `--cli` that prints 200 KiB of JSON containing `"window"` first → `up` succeeds.
+
+- **[P2-BUG] Preserve original extension case and trailing dot in Bases `file.name`** *(harvested from merged PR #585, 2026-12-16)*
+  - **Scope:** `rust/crates/brulion-dataview/src/bases.rs` (and `rust/crates/brulion-dataview/tests/unicode_regressions.rs`)
+  - **Problem:** `bases.rs:1307-1315` reconstructs Bases `file.name` as `name + "." + ext` using `f("ext", ctx)`, which is lower-cased (and empty for a trailing dot), so `zdjęcie.JPG` becomes `zdjęcie.jpg` and `kropka.` loses its trailing dot, whereas Obsidian Bases defines `file.name` as the verbatim basename with extension.
+  - **Done when:** Bases `file.name` returns `paths::basename(path)` verbatim for attachments (and pages), preserving extension case and trailing dots, while remaining compatible with the Qt oracle tests.
+  - **Tests:** Failing regression tests in `rust/crates/brulion-dataview/tests/unicode_regressions.rs` asserting Bases `file.name` returns `zdjęcie.JPG` for `zdjęcie.JPG`, `kropka.` for `kropka.`, `a.\u{212A}` for `a.\u{212A}`, and Polish filenames `zażółć.MD` verbatim. Command: `(cd rust && CARGO_BUILD_JOBS=2 cargo test -p brulion-dataview)`.
 
 - **[TEST] Luau lexer: span invariants, multi-line state, CRLF/CR, long-bracket and escape edges** *(proposed by audit-1-rust-core, 2026-12-16)*
   - **Scope:** `rust/crates/brulion-syntax/`
