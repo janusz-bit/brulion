@@ -649,7 +649,8 @@ pub fn tags_to_rename(
 /// without .md) matched case-insensitively (NFC). With `old_path` (and `new_path`)
 /// path-qualified links are rewritten too: a rename in place keeps the written folder prefix
 /// (`../b/Old`), a move writes the full new vault path. Alias, heading and block parts are kept.
-/// Empty names never produce empty link targets.
+/// Empty names never produce empty link targets, and a new name no wiki link can hold (`#`, `|`,
+/// `[[`, `]]`) leaves wiki links and embeds as they are (Markdown links are rewritten, encoded).
 pub fn rename_links(
     content: &str,
     old_name: &str,
@@ -668,7 +669,10 @@ pub fn rename_links(
     let note = parse_note("", content, &VaultConfig::default(), &TimeZone::UTC);
     splice_links(content, &note.links, |link, src| match link.kind {
         LinkKind::Wiki | LinkKind::Embed => {
-            rewrite_wiki(src, |written| new_wiki_target(written, &spec))
+            // A name no wiki link can hold ("A#B" reads as a heading link) leaves it as it is.
+            rewrite_wiki(src, |written| {
+                new_wiki_target(written, &spec).filter(|t| is_wiki_target(t))
+            })
         }
         LinkKind::Markdown => rename_markdown(src, link, &spec),
         _ => None,

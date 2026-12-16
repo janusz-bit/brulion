@@ -19,13 +19,15 @@ use std::borrow::Cow;
 use brulion_text::{Eol, Line, preferred_eol, split_lines};
 use brulion_util::unicode::{case_fold, is_letter_or_number};
 
-/// A `key:: value` line: the key (group 2), where it ends, the value (group 3, `None` for
-/// `key::` at the line's end).
+use crate::lines::{is_drawer_end, is_drawer_start};
+use crate::structure::{StructureOptions, parse_structure};
+
+/// A `key:: value` line: the indentation, the key (group 2) and where it ends (the value, group
+/// 3, follows the "::" after it).
 struct PropertyLine<'a> {
     indent: &'a str,
     key: &'a str,
     key_end: usize,
-    value: Option<&'a str>,
 }
 
 /// PCRE's `\s` without Unicode properties.
@@ -48,16 +50,13 @@ fn match_property(line: &str) -> Option<PropertyLine<'_>> {
         return None;
     }
     let after = colon + 2;
-    let value = match b.get(after) {
-        None => None,
-        Some(b' ' | b'\t') => Some(&line[after + 1..]),
-        Some(_) => return None,
-    };
+    if !matches!(b.get(after), None | Some(b' ' | b'\t')) {
+        return None;
+    }
     Some(PropertyLine {
         indent: &line[..indent_len],
         key: &line[key_from..colon],
         key_end: colon,
-        value,
     })
 }
 
@@ -96,6 +95,36 @@ fn list_marker(line: &str) -> Option<(&str, &str)> {
     };
     matches!(b.get(marker_end), Some(b' ' | b'\t'))
         .then(|| (&line[..indent], &line[indent..marker_end]))
+}
+
+/// The lines `first..=last` of the block starting at `first` where the parser may read a
+/// property: lines it reads as text (`texts`: [`crate::structure::Structure::text_lines`], so
+/// never fenced code, a fence or raw HTML), masked (`%%comments%%` blanked: same byte
+/// positions), outside a `:DRAWER:` … `:END:` after the first line.
+fn text_lines_of_block<'s>(
+    texts: &[Option<&'s str>],
+    first: usize,
+    last: usize,
+) -> Vec<(usize, &'s str)> {
+    let mut out = Vec::new();
+    let mut in_drawer = false;
+    for (i, t) in texts.iter().enumerate().take(last + 1).skip(first) {
+        let Some(t) = *t else {
+            continue;
+        };
+        if i > first {
+            if in_drawer {
+                in_drawer = !is_drawer_end(t);
+                continue;
+            }
+            if is_drawer_start(t) && !is_drawer_end(t) {
+                in_drawer = true;
+                continue;
+            }
+        }
+        out.push((i, t));
+    }
+    out
 }
 
 struct EditLine<'a> {
@@ -149,7 +178,9 @@ fn join(lines: &[EditLine<'_>]) -> String {
 /// `content` with the property `key` of the block at `line` (its own lines up to `own_end_line`)
 /// set to `value`: an existing `key:: …` line (any letter case) gets the new value, else a line
 /// `key:: value` is added after the block's last property line — or right after its first line —
-/// indented as its other property lines, else under its text ("- " → two spaces). An empty
+/// indented as its other property lines, else under its text ("- " → two spaces). Only lines the
+/// parser reads as properties are looked at or changed: a `key:: value` line in fenced code, in a
+/// `%%comment%%` or in a drawer stays byte for byte (and its indentation is not taken). An empty
 /// `value` removes the property's lines. Every other byte stays (line endings too, but for a lone
 /// "\r" that would join two lines once a line is removed: `remove_line`). `None` when
 /// the line does not exist, the key is no property name (letters, digits, "-", "_") or `value`
@@ -174,13 +205,12 @@ pub fn set_block_property(
     let mut matching: Vec<usize> = Vec::new();
     let mut last_property: Option<usize> = None;
     let mut property_indent = String::new();
-    for (i, l) in split
-        .iter()
-        .enumerate()
-        .take(own_end_line + 1)
-        .skip(line + 1)
-    {
-        let Some(m) = match_property(l.text) else {
+    // Only lines the parser reads as text: a `key:: value` in code or a comment is no property.
+    let st = parse_structure(content, StructureOptions::default());
+    let texts = st.text_lines();
+    let scanned = text_lines_of_block(&texts, line, own_end_line);
+    for &(i, text) in scanned.iter().filter(|&&(i, _)| i > line) {
+        let Some(m) = match_property(text) else {
             continue;
         };
         last_property = Some(i);
@@ -205,7 +235,7 @@ pub fn set_block_property(
         return Some(join(&lines));
     }
     if let Some(&i) = matching.first() {
-        let m = match_property(split[i].text)?;
+        let m = match_property(scanned.iter().find(|&&(k, _)| k == i)?.1)?;
         lines[i].text = Cow::Owned(format!("{}:: {new_value}", &split[i].text[..m.key_end]));
         for &k in matching[1..].iter().rev() {
             remove_line(&mut lines, k); // a key given twice: one value now
@@ -234,7 +264,9 @@ pub fn set_block_property(
 
 /// The value of `key` (case-insensitive) as written on the block's own `key:: value` lines (lines
 /// `line` + 1 … `own_end_line`; the first line too for a paragraph block), trimmed; `None` when
-/// the block has no such line.
+/// the block has no such line. Of several such lines the last counts, as in [`crate::parse_note`];
+/// lines the parser does not read as properties — in fenced code, in a `%%comment%%`, in a
+/// `:LOGBOOK:` drawer — are no property lines.
 pub fn block_property_text(
     content: &str,
     line: usize,
@@ -247,10 +279,21 @@ pub fn block_property_text(
     }
     let own_end_line = own_end_line.clamp(line, lines.len() - 1);
     let wanted = case_fold(key);
-    lines[line..=own_end_line].iter().find_map(|l| {
-        let m = match_property(l.text)?;
-        (case_fold(m.key.trim()) == wanted).then(|| m.value.unwrap_or("").trim().to_string())
-    })
+    let st = parse_structure(content, StructureOptions::default());
+    let texts = st.text_lines();
+    // The last line of the key counts, as in the parser (a later line overrides an earlier one).
+    text_lines_of_block(&texts, line, own_end_line)
+        .into_iter()
+        .rev()
+        .find_map(|(i, masked)| {
+            let m = match_property(masked)?;
+            (case_fold(m.key.trim()) == wanted).then(|| {
+                // The value as written (the masked text blanks comments inside it).
+                let raw = lines[i].text;
+                let value_start = m.key_end + 2;
+                raw.get(value_start..).unwrap_or("").trim().to_string()
+            })
+        })
 }
 
 /// A key `parse_note` reads as a block property: `[A-Za-z0-9_-]+`.

@@ -40,6 +40,7 @@ use jiff::{Timestamp, ToSpan};
 use crate::edit::{set_task_status, toggle_task};
 use crate::lines::{byte_at, is_ascii_digit, is_space_or_tab, leading_whitespace};
 use crate::parse::{block_at_line, parse_note};
+use crate::structure::{StructureOptions, parse_structure};
 use crate::tasks::{keyword_for, status_from_keyword};
 use crate::types::{BlockKind, ParsedNote, TaskStatus, VaultConfig};
 
@@ -660,7 +661,12 @@ fn continuation_indent(first: &str) -> String {
     out
 }
 
-fn drawer_place(lines: &[Line<'_>], note: &ParsedNote, line: usize) -> Option<DrawerPlace> {
+fn drawer_place(
+    content: &str,
+    lines: &[Line<'_>],
+    note: &ParsedNote,
+    line: usize,
+) -> Option<DrawerPlace> {
     let b = block_at_line(note, line)?;
     let block = &note.blocks[b];
     if block.kind != BlockKind::ListItem || block.task.is_none() || block.line >= lines.len() {
@@ -674,17 +680,28 @@ fn drawer_place(lines: &[Line<'_>], note: &ParsedNote, line: usize) -> Option<Dr
         block: b,
         ..DrawerPlace::default()
     };
+    // Only the lines the parser reads as text: a drawer in fenced code or in a `%%comment%%` is
+    // none of the task's (a comment's text is blanked here).
+    let st = parse_structure(content, StructureOptions::default());
+    let texts = st.text_lines();
+    let mut masked: Vec<&str> = Vec::new();
     for l in block.line..=block.own_end_line.min(lines.len().saturating_sub(1)) {
         let in_child = block.children.iter().any(|&c| {
             let child = &note.blocks[c];
             child.line <= l && l <= child.end_line
         });
-        if !in_child {
-            p.own.push(l);
+        if in_child {
+            continue;
         }
+        match texts.get(l).copied().flatten() {
+            Some(t) => masked.push(t),
+            None if l == block.line => masked.push(first),
+            None => continue,
+        }
+        p.own.push(l);
     }
-    for &l in p.own.iter().skip(1) {
-        let t = lines[l].text;
+    for (k, &l) in p.own.iter().enumerate().skip(1) {
+        let t = masked[k];
         if p.start.is_none() && is_logbook_start(t) {
             p.start = Some(l);
         } else if p.start.is_some() && is_drawer_end_line(t) {
@@ -710,10 +727,7 @@ fn drawer_place(lines: &[Line<'_>], note: &ParsedNote, line: usize) -> Option<Dr
     }
     // A new drawer: after the first line and the planning / property lines right after it.
     let mut k = 1;
-    while k < p.own.len()
-        && p.own[k] == p.own[k - 1] + 1
-        && is_planning_or_property(lines[p.own[k]].text)
-    {
+    while k < p.own.len() && p.own[k] == p.own[k - 1] + 1 && is_planning_or_property(masked[k]) {
         k += 1;
     }
     p.insert_at = p.own[k - 1] + 1;
@@ -781,12 +795,13 @@ struct FileLogbook {
 }
 
 fn file_logbook(
+    content: &str,
     lines: &[Line<'_>],
     note: &ParsedNote,
     line: usize,
     zone: &TimeZone,
 ) -> Option<FileLogbook> {
-    let place = drawer_place(lines, note, line)?;
+    let place = drawer_place(content, lines, note, line)?;
     let mut out = FileLogbook {
         place,
         book: Logbook::default(),
@@ -817,9 +832,15 @@ fn parse_plain(content: &str) -> ParsedNote {
 /// The logbook of the task block at `line` as the file has it now (empty for a line that holds
 /// no task).
 pub fn task_logbook(content: &str, line: usize, zone: &TimeZone) -> Logbook {
-    file_logbook(&split_lines(content), &parse_plain(content), line, zone)
-        .map(|b| b.book)
-        .unwrap_or_default()
+    file_logbook(
+        content,
+        &split_lines(content),
+        &parse_plain(content),
+        line,
+        zone,
+    )
+    .map(|b| b.book)
+    .unwrap_or_default()
 }
 
 /// The first line of the task block containing `line`, `None` when there is none (a list item
@@ -835,7 +856,7 @@ pub fn task_block_line(content: &str, line: usize) -> Option<usize> {
 /// drawer added when missing). A clock already running there, or no task: unchanged.
 pub fn start_task_clock(content: &str, line: usize, now: DateTime, zone: &TimeZone) -> String {
     let lines = split_lines(content);
-    match file_logbook(&lines, &parse_plain(content), line, zone) {
+    match file_logbook(content, &lines, &parse_plain(content), line, zone) {
         Some(book) if book.book.running().is_none() => {
             append_to_logbook(&lines, &book.place, &format_clock_line(now, None, zone))
         }
@@ -847,7 +868,7 @@ pub fn start_task_clock(content: &str, line: usize, now: DateTime, zone: &TimeZo
 /// `--[now] =>  HH:MM:SS`. No running clock: unchanged.
 pub fn stop_task_clock(content: &str, line: usize, now: DateTime, zone: &TimeZone) -> String {
     let lines = split_lines(content);
-    let Some(book) = file_logbook(&lines, &parse_plain(content), line, zone) else {
+    let Some(book) = file_logbook(content, &lines, &parse_plain(content), line, zone) else {
         return content.to_string();
     };
     let Some(running) = book.book.running() else {
@@ -888,7 +909,7 @@ pub fn log_status_change(
 ) -> String {
     let note = parse_plain(content);
     let lines = split_lines(content);
-    let Some(place) = drawer_place(&lines, &note, line) else {
+    let Some(place) = drawer_place(content, &lines, &note, line) else {
         return content.to_string();
     };
     // The new keyword follows the workflow of the task's own one (LATER / NOW vs TODO / DOING).
