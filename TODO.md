@@ -84,19 +84,6 @@ additional deep-dive audit waves whenever the backlog drains while quota remains
     - Type during a deferred send; assert the new text survives.
     - Run `npm --prefix web run check`.
 
-- **[P1-BUG] Run the WASM shell build and browser E2E when the crates it compiles change** *(proposed by audit-8-e2e-clipper-scripts, 2026-12-16)*
-  - **Scope:** `.github/workflows/web-e2e.yml`, `.github/workflows/wasm-shell.yml`, `.github/workflows/wasm-pages.yml`
-  - **Problem:** `src-wasm` compiles `brulion-app-shell` (44 `brulion-*` deps, e.g. `brulion-markdown`, `brulion-vault`, `brulion-crypto`: `rust/crates/brulion-app-shell/Cargo.toml:24,36,51`) plus `brulion-host/sync/vault/tr` (`src-wasm/Cargo.toml:21-24,45`).
-    - Path filters only cover `rust/crates/brulion-app-shell/**`: `wasm-shell.yml:11-18,20-27`. `wasm-pages.yml:49-55` has none. `web-e2e.yml:9-15` has none, and only runs on `pull_request`.
-    - No other workflow targets `wasm32-unknown-unknown`: `grep wasm32 rust.yml tauri.yml` finds nothing.
-    - So a PR to e.g. `brulion-vault` that adds a non-wasm dependency, or that makes `src-wasm/Cargo.lock` stale (`--locked` at `wasm-shell.yml:90,97,101`), passes `rust.yml` and `tauri.yml` and breaks the browser build and Pages on `main`.
-    - `web-e2e.yml` also misses `tests/web/lib/**`, `tests/web/package*.json` and `scripts/web-test.sh`.
-  - **Done when:**
-    - `wasm-shell.yml` runs on `rust/crates/**`, `rust/Cargo.toml` and `rust/Cargo.lock`.
-    - `web-e2e.yml` runs on those paths plus `tests/web/lib/**`, `tests/web/package*.json`, and on `push` to `main` (or nightly).
-    - A test PR touching only a core crate shows both checks.
-  - **Tests:** Add a `tests/scripts/tst_workflow_paths.py` assertion (or extend `tst_pages_workflows.py`): for every crate in `cargo metadata` reachable from `src-wasm`, some workflow building `wasm32` has a matching path filter. Run `python3 tests/scripts/tst_workflow_paths.py`. It fails on today's YAML.
-
 - **[P1-BUG] Wire the test suites CI never runs (published-page crypto, Android unit tests, two script tests)** *(proposed by audit-8-e2e-clipper-scripts, 2026-12-16)*
   - **Scope:** `.github/workflows/web-e2e.yml` (or a new `publish-e2e.yml`), `.github/workflows/android-e2e.yml` (or `web.yml`-style light job), `.github/workflows/fdroid.yml` / `tauri-release.yml`
   - **Problem:** These suites are never executed by CI:
