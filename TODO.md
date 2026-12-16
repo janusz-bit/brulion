@@ -69,22 +69,18 @@ additional deep-dive audit waves whenever the backlog drains while quota remains
     - Assert that the helper refuses to delete or overwrite and that the file still holds the new text.
     - On current `main` (direct `target.delete()` / `writeAtomic`) the file is gone or overwritten.
 
-- **[TEST] Cover brulion-caldav incremental sync edge cases against a mock server** *(proposed by audit-2-rust-storage-sync, 2026-12-16)*
-  - **Scope:** `rust/crates/brulion-caldav/`
-  - **Problem:** 13.7k LOC and 134 tests. Untested:
-    - events: in `calendarsync.rs:1508-1600` (changes → multiget → token), `fetch` leaves out members the server no longer has (`client.rs:914-916`), and the token still advances;
-    - safety guard: `empty_guard` only fires when the listing is completely empty and more than 5 resources are known (`calendarsync.rs:1544`), whereas tasks use `> 5.max(tracked / 2)` (`tasksync.rs:689`);
-    - refused token: 403/409 `valid-sync-token` falls back to a full listing (`client.rs:1111`);
-    - escaping: `sync_collection` escapes the token (`davxml.rs:291`).
-  - **Done when:** Each of these has a test that pins its behaviour. The difference between the event and task deletion guards is either intended and documented, or made consistent.
-  - **Tests:** Using the crate's mock transport:
-    - a href changed in sync-collection but answered 404 in multiget: no panic, the old copy goes at the next sync;
-    - 409 `valid-sync-token`: a full re-list, and no local deletions until listed;
-    - a token containing `<&]]>` is escaped in the REPORT body;
-    - a listing of 1 out of 500 known events: the asserted result (deleted or guarded) is documented;
-    - a multiget batch failing halfway keeps the old token.
-
-    Run `cargo test -p brulion-caldav`.
+- **[P2-BUG] `CalendarSync` `empty_guard` returns an error without setting `needs_confirmation`, so emptying a calendar with >5 events never offers confirmation** *(verified from PR #718, 2026-12-16)*
+  - **Scope:** `rust/crates/brulion-caldav/src/calendarsync.rs` (`empty_guard`, `finish_job`, `tests/incremental_sync.rs`), `rust/crates/brulion-app-calendars/src/calendars.rs` (verify propagation of `needs_confirmation`, `pending_deletions`, `DeletionsHeld`, and `confirm_deletions()`)
+  - **Problem:**
+    - When a full listing (`cs.complete`) comes back empty for a calendar with `> 5` known events and `!confirm`, `empty_guard` fires at `rust/crates/brulion-caldav/src/calendarsync.rs:1551-1564`. Its comment states *"nothing is deleted here until the user confirms"*.
+    - However, lines `1556-1564` only set `job2.borrow_mut().error = WebDavError::make(WebDavErrorCode::NotFound, ...)` and call `finish_job(me, job2)`. `finish_job` (`calendarsync.rs:1796-1810`) only sets `report.needs_confirmation = true` and `report.pending_deletions` when `j.tasks` reports `t.needs_confirmation`.
+    - Consequently, `brulion-app-calendars` (`calendars.rs:2039-2052`) records `needs_confirmation = false` and never emits `CalendarsEvent::DeletionsHeld`, so the UI never offers the confirmation button (`confirm_deletions()`) and the calendar remains stuck in an error state when the user legitimately empties a calendar of >5 events on a server without `sync-collection`.
+  - **Done when:**
+    - When `empty_guard` triggers, `SyncReport::needs_confirmation` is `true`, `SyncReport::pending_deletions` identifies the held calendar/events (and `LogKind::Deleted` `"held"` or equivalent log entry is recorded consistently with task confirmation), local cached resources remain untouched, and a follow-up sync with `confirm_deletions = true` (including via `WorkspaceCalendars::confirm_deletions()`) clears them cleanly and resets `needs_confirmation` to `false`.
+    - Existing `brulion-caldav` (`tests/incremental_sync.rs`) and `brulion-app-calendars` tests are updated/extended consistently.
+  - **Tests:**
+    - Failing regression test first in `rust/crates/brulion-caldav/tests/incremental_sync.rs` (asserting `report.needs_confirmation == true` and non-empty `pending_deletions` on an empty listing of >5 events with Polish titles `ąćęłńóśźż`, followed by `confirm_deletions = true` clearing them) and an end-to-end confirmation test in `rust/crates/brulion-app-calendars/tests/workspace_calendars.rs` (`needs_confirmation()` + `CalendarsEvent::DeletionsHeld` + `confirm_deletions()`).
+    - Commands: `(cd rust && cargo test -p brulion-caldav -p brulion-app-calendars)`.
 
 - **[TEST] Cover `brulion-cli-serve` server modules that have no unit tests (hooks, terminals, hostsync, trust, usage)** *(proposed by audit-4-rust-cli-acp-plugins, 2026-12-16)*
   - **Scope:** `rust/crates/brulion-cli-serve/`
