@@ -52,12 +52,6 @@ additional deep-dive audit waves whenever the backlog drains while quota remains
     - `tests/scripts/tst_clipper_pack.sh`: touch `clipper/extra.js`, pack, delete it, pack again → `dist/chrome/extra.js` must not exist.
     - `tests/desktop/app-control.test.mjs` with a stub `--cli` that prints 200 KiB of JSON containing `"window"` first → `up` succeeds.
 
-- **[P2-BUG] Guard FindBar and TypedPropertyRow Enter handlers against IME composition** *(harvested from merged PR #616, 2026-12-16)*
-  - **Scope:** `web/src/shell/FindBar.tsx` (`:170-175`, `:234-243`), `web/src/shell/TypedPropertyRow.tsx` (`:265-329`, `:371-378`), plus Vitest tests (e.g. extending `web/src/shell/imeComposingEnter.test.tsx` or a dedicated test file).
-  - **Problem:** `FindBar.tsx` steps to the next match (`:171`) or triggers replace (`:235`) on an IME-confirming Enter, and `TypedPropertyRow.tsx` adds a chip (`:277`, `:290`) or commits a property-key rename (`:372`) on an IME-confirming Enter because none of these handlers check `e.nativeEvent.isComposing || e.keyCode === 229`.
-  - **Done when:** All four Enter handlers return early when `e.nativeEvent.isComposing || e.keyCode === 229` (matching PR #616's rule), while plain Enter outside composition behaves as before.
-  - **Tests:** Failing Vitest tests FIRST for both `FindBar` (find + replace inputs) and `TypedPropertyRow` (chip input with/without suggestions + key rename input) asserting `isComposing: true` and `keyCode: 229` do nothing while plain Enter with Polish text (`Zażółć gęślą jaźń ąćęłńóśźż`) still acts. Then `npm --prefix web run check`.
-
 - **[P2-BUG] Luau lexer: carry quoted-string `\` and `\z` continuations across line breaks** *(harvested from merged PR #658, 2026-12-16)*
   - **Scope:** `rust/crates/brulion-syntax/src/luau.rs`, `rust/crates/brulion-syntax/tests/`, `rust/crates/brulion-codefiles/tests/qt_oracle.txt`
   - **Problem:** In Luau, `"…\` and `\z` continue a quoted string onto the next line, but `brulion-syntax` currently ends quoted strings at the line break and highlights the next line as code (inherited from the old C++ highlighter, pinned at row 3529 of `brulion-codefiles/tests/qt_oracle.txt`).
