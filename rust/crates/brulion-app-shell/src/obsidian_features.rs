@@ -1880,20 +1880,91 @@ fn decode_base64(input: &str) -> Result<Vec<u8>, RpcError> {
     Ok(out)
 }
 
+/// How many `-N` suffixes [`save_base64_attachment`] tries before it gives up (never
+/// overwriting the last one).
+const ATTACHMENT_NAME_ATTEMPTS: u32 = 100_000;
+
+/// The file name an attachment is saved under, or `None` when nothing usable is left.
+///
+/// The name lands inside `![[…]]`, so what the link syntax reads (docs/SYNTAX.md §2) goes:
+/// `#` and `^` (a heading or block fragment), `|` (a display text), `[` and `]` (the brackets).
+/// Control characters (a line break) become spaces, runs of whitespace one space, and leading or
+/// trailing dots and spaces are trimmed (a hidden file, a name Windows cannot hold). Every other
+/// character — Polish letters, a `..` inside the name — is kept.
+fn sanitize_attachment_name(raw: &str) -> Option<String> {
+    let mut out = String::with_capacity(raw.len());
+    for c in raw.chars() {
+        if matches!(c, '#' | '^' | '|' | '[' | ']') {
+            continue;
+        }
+        let c = if c.is_control() || c.is_whitespace() {
+            ' '
+        } else {
+            c
+        };
+        if c == ' ' && out.ends_with(' ') {
+            continue;
+        }
+        out.push(c);
+    }
+    let name = out.trim_matches(|c: char| c == '.' || c == ' ');
+    (!name.is_empty()).then(|| name.to_owned())
+}
+
+/// Writes `bytes` to a new file `folder/stem.ext` (or the first free `stem-1.ext`,
+/// `stem-2.ext`, …) through the vault, which tracks it, so the returned path resolves at once.
+/// A file already there is never truncated: a name taken in the vault or on the disk is skipped,
+/// and [`Vault::create_binary`] itself never writes over a taken path.
+fn write_new_attachment(
+    fs: &dyn VaultFs,
+    vault: &mut Vault,
+    folder: &str,
+    name: &str,
+    bytes: &[u8],
+) -> Result<String, RpcError> {
+    let (stem, ext) = match name.rsplit_once('.') {
+        Some((stem, ext)) if !stem.is_empty() => (stem, Some(ext)),
+        _ => (name, None),
+    };
+    let root = vault.root_path().to_owned();
+    for i in 0..ATTACHMENT_NAME_ATTEMPTS {
+        let file = match (i, ext) {
+            (0, _) => name.to_owned(),
+            (_, Some(ext)) => format!("{stem}-{i}.{ext}"),
+            (_, None) => format!("{stem}-{i}"),
+        };
+        let candidate = format!("{folder}/{file}");
+        if vault.exists(&candidate) || fs.metadata(&join_abs(&root, &candidate)).is_some() {
+            continue;
+        }
+        let saved = vault.create_binary(&candidate, bytes, ChangeSource::User);
+        if saved.is_empty() {
+            return Err(RpcError::io(format!(
+                "Cannot save attachment '{candidate}': {}",
+                vault.error_string()
+            )));
+        }
+        return Ok(saved);
+    }
+    Err(RpcError::io(format!(
+        "No free name left for attachment '{name}' in '{folder}'"
+    )))
+}
+
 pub fn save_base64_attachment(
     fs: &dyn VaultFs,
     vault: &mut Vault,
     index: &mut VaultIndex,
     params: &PageSaveAttachmentParams,
 ) -> Result<PageSaveAttachmentResult, RpcError> {
+    // A single path segment: no separator, and `.`/`..` only as a whole name are refused
+    // (`Raport..final.pdf` is a fine name).
     let raw_name = params.filename.trim();
-    if raw_name.is_empty()
-        || raw_name.contains('/')
-        || raw_name.contains('\\')
-        || raw_name.contains("..")
-    {
+    if raw_name.contains(['/', '\\']) || raw_name == "." || raw_name == ".." {
         return Err(RpcError::invalid_params("Invalid attachment filename"));
     }
+    let name = sanitize_attachment_name(raw_name)
+        .ok_or_else(|| RpcError::invalid_params("Invalid attachment filename"))?;
     let payload = params
         .base64_data
         .split_once(",")
@@ -1911,20 +1982,6 @@ pub fn save_base64_attachment(
             paths::normalize(cfg)
         }
     };
-    let stem = raw_name.rsplit_once('.').map_or(raw_name, |(s, _)| s);
-    let ext = raw_name.rsplit_once('.').map_or("", |(_, e)| e);
-
-    let mut rel_path = format!("{folder}/{raw_name}");
-    for i in 1..=999 {
-        if !vault.exists(&rel_path) {
-            break;
-        }
-        rel_path = if ext.is_empty() {
-            format!("{folder}/{stem}-{i}")
-        } else {
-            format!("{folder}/{stem}-{i}.{ext}")
-        };
-    }
 
     let target_page_id = params
         .page_id
@@ -1939,16 +1996,21 @@ pub fn save_base64_attachment(
             "Cannot automatically append attachment link into an encrypted .mdenc note",
         ));
     }
+    // The note the link goes into is read before anything is written: a missing one is an
+    // error, not an attachment saved with a link reported as appended.
+    let page_content = match target_page_id.as_deref() {
+        Some(pid) => Some(
+            vault
+                .read_text(pid)
+                .ok_or_else(|| RpcError::not_found(format!("Page not found: {pid}")))?,
+        ),
+        None => None,
+    };
 
-    let abs = join_abs(vault.root_path(), &rel_path);
-    if !write_fs_bytes(fs, &abs, &bytes) {
-        return Err(RpcError::io(format!("Cannot save attachment '{rel_path}'")));
-    }
+    let rel_path = write_new_attachment(fs, vault, &folder, &name, &bytes)?;
 
     let embed_markdown = format!("![[{rel_path}]]");
-    if let Some(page_id) = target_page_id.as_deref()
-        && let Some(mut content) = vault.read_text(page_id)
-    {
+    if let (Some(page_id), Some(mut content)) = (target_page_id.as_deref(), page_content) {
         let dialect = dialect_config(vault.config());
         let is_journal = journal_date_from_path(page_id, &dialect).is_some();
         let mode = resolve_note_mode(&content, is_journal, &dialect).mode;
@@ -1960,7 +2022,14 @@ pub fn save_base64_attachment(
         }
         content.push_str(&embed_markdown);
         content.push('\n');
-        let _ = vault.write_text(page_id, &content, ChangeSource::User);
+        if !vault.write_text(page_id, &content, ChangeSource::User) {
+            // Nothing points at the file: take it away again rather than leave an orphan.
+            vault.remove_permanently(&rel_path, ChangeSource::User);
+            sync_vault_events(vault, index);
+            return Err(RpcError::io(format!(
+                "Cannot append the attachment link to '{page_id}'"
+            )));
+        }
     }
 
     sync_vault_events(vault, index);
