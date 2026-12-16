@@ -49,7 +49,7 @@ pub fn cut_paged(s: &str, max_bytes: usize, tool: &str, input: &Value) -> String
             .unwrap_or(0);
         return format!(
             "{kept}\n[… {left} more characters: read_page with from = {} reads on.]",
-            from + shown
+            from.saturating_add(shown)
         );
     }
     format!(
@@ -2061,4 +2061,522 @@ pub fn has_words(text: &str, words: &str) -> bool {
         }
     }
     true
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::i18n::INTERFACE_EN;
+
+    const SHORT_PL: &str = "zażółć gęślą jaźń 🦀";
+    const LONG_PL: &str = "Źródło: łąka pełna ćmy.\n\
+        Gęś żółta przelatuje nad łąką, a źrebię śpi.\n\
+        ## Zakupy\n\
+        - [ ] kupić śledzie i żurek 🦀\n\
+        - [x] zapłacić za prąd\n\
+        Ćwiczenia: przysiady, pompki, wiosłowanie.\n\
+        Spotkanie z Łucją w środę o 15:00 przy Żabce.\n";
+
+    fn samples() -> Vec<String> {
+        vec![
+            String::new(),
+            "   \t \n  ".to_string(),
+            "plain ascii text".to_string(),
+            SHORT_PL.to_string(),
+            LONG_PL.to_string(),
+            LONG_PL.repeat(5),
+            "ąćęłńóśźż".to_string(),
+            "🦀🦀🦀".to_string(),
+        ]
+    }
+
+    // ---- whole / cut ----------------------------------------------------------------------
+
+    #[test]
+    fn whole_is_the_longest_valid_prefix_at_every_limit() {
+        for s in samples() {
+            for max in 0..=s.len() + 5 {
+                let got = whole(&s, max);
+                assert!(got.len() <= max, "{s:?} at {max}: {got:?} is too long");
+                assert!(
+                    s.starts_with(got),
+                    "{s:?} at {max}: {got:?} is not a prefix"
+                );
+                if max >= s.len() {
+                    assert_eq!(got, s, "{s:?} at {max}: the whole text fits");
+                } else {
+                    // One more character would not fit, so the prefix is the longest one.
+                    let next = s[got.len()..].chars().next().expect("a character is left");
+                    assert!(
+                        got.len() + next.len_utf8() > max,
+                        "{s:?} at {max}: {got:?} could keep {next:?}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn whole_of_multibyte_text_never_splits_a_character() {
+        assert_eq!(whole(SHORT_PL, 0), "");
+        assert_eq!(whole(SHORT_PL, 1), "z");
+        assert_eq!(whole(SHORT_PL, 2), "za");
+        // "ż" takes bytes 2..4: at 3 bytes it does not fit yet, at 4 it does.
+        assert_eq!(whole(SHORT_PL, 3), "za");
+        assert_eq!(whole(SHORT_PL, 4), "zaż");
+        assert_eq!(whole(SHORT_PL, 5), "zaż");
+        assert_eq!(whole(SHORT_PL, 6), "zażó");
+        // The crab takes four bytes and comes last.
+        let crab = SHORT_PL.len() - 4;
+        for max in crab..SHORT_PL.len() {
+            assert_eq!(whole(SHORT_PL, max), &SHORT_PL[..crab]);
+        }
+        assert_eq!(whole(SHORT_PL, SHORT_PL.len()), SHORT_PL);
+    }
+
+    #[test]
+    fn cut_keeps_short_text_and_marks_the_cut_at_every_limit() {
+        for s in samples() {
+            for max in 0..=s.len() + 5 {
+                let got = cut(&s, max);
+                if s.len() <= max {
+                    assert_eq!(got, s, "{s:?} at {max}: fits, so it stays");
+                } else {
+                    assert_eq!(got, format!("{}\n…", whole(&s, max)), "{s:?} at {max}");
+                    assert!(got.ends_with("\n…"));
+                }
+            }
+        }
+    }
+
+    // ---- cut_paged ------------------------------------------------------------------------
+
+    #[test]
+    fn cut_paged_reports_characters_left_and_the_next_from_at_every_limit() {
+        let read = json!({ "name": "Zakupy", "from": 7 });
+        for s in samples() {
+            let total = s.chars().count();
+            for max in 0..=s.len() + 5 {
+                let got = cut_paged(&s, max, "read_page", &read);
+                if s.len() <= max {
+                    assert_eq!(got, s);
+                    continue;
+                }
+                let kept = whole(&s, max);
+                let shown = kept.chars().count();
+                assert_eq!(
+                    got,
+                    format!(
+                        "{kept}\n[… {} more characters: read_page with from = {} reads on.]",
+                        total - shown,
+                        7 + shown
+                    ),
+                    "{s:?} at {max}"
+                );
+                let other = cut_paged(&s, max, "search_notes", &read);
+                assert_eq!(
+                    other,
+                    format!(
+                        "{kept}\n[… {} more characters not shown: ask for less — other words, a narrower query.]",
+                        total - shown
+                    )
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn cut_paged_reads_from_as_a_number_or_a_numeric_string() {
+        let text = "ąćęłńóśźż";
+        // Four bytes keep "ąć": two characters shown, seven left.
+        let at = |from: Value| cut_paged(text, 4, "read_page", &json!({ "from": from }));
+        assert!(
+            at(json!(10)).ends_with("[… 7 more characters: read_page with from = 12 reads on.]")
+        );
+        assert!(at(json!(" 10 ")).ends_with("from = 12 reads on.]"));
+        assert!(at(json!(10.9)).ends_with("from = 12 reads on.]"), "floored");
+        assert!(
+            at(json!(-5)).ends_with("from = 2 reads on.]"),
+            "negative is 0"
+        );
+        assert!(at(json!("-1e9")).ends_with("from = 2 reads on.]"));
+        assert!(
+            at(json!("NaN")).ends_with("from = 2 reads on.]"),
+            "not a number is 0"
+        );
+        assert!(at(json!("dziesięć")).ends_with("from = 2 reads on.]"));
+        assert!(at(json!(null)).ends_with("from = 2 reads on.]"));
+        assert!(at(json!([3])).ends_with("from = 2 reads on.]"));
+        // Input that is not an object is not read_page's paging.
+        let plain = cut_paged(text, 4, "read_page", &json!("from"));
+        assert!(plain.ends_with("ask for less — other words, a narrower query.]"));
+    }
+
+    #[test]
+    fn cut_paged_with_a_huge_from_does_not_overflow() {
+        let text = "ąćęłńóśźż";
+        // Two characters are shown, so the next read starts two characters on, at most at the
+        // largest offset there is.
+        for (from, next) in [
+            (json!(1e300), usize::MAX),
+            (json!(f64::MAX), usize::MAX),
+            (json!(u64::MAX), usize::MAX),
+            (json!("18446744073709551614"), usize::MAX),
+            (json!(1e19), 10_000_000_000_000_000_002),
+            (json!(i64::MAX), 9_223_372_036_854_775_810),
+        ] {
+            let got = cut_paged(text, 4, "read_page", &json!({ "from": from }));
+            assert!(
+                got.ends_with(&format!("from = {next} reads on.]")),
+                "{from}: {got}"
+            );
+        }
+    }
+
+    // ---- preview --------------------------------------------------------------------------
+
+    #[test]
+    fn preview_keeps_short_text_whole() {
+        assert_eq!(preview("", &INTERFACE_EN), "");
+        assert_eq!(preview(SHORT_PL, &INTERFACE_EN), SHORT_PL);
+        let lines = "linia\n".repeat(MAX_PREVIEW_LINES - 1);
+        assert_eq!(preview(&lines, &INTERFACE_EN), lines);
+    }
+
+    #[test]
+    fn preview_cuts_long_multibyte_text_on_a_character() {
+        let long = "żółw ".repeat(200); // 8 bytes, 5 characters each
+        let got = preview(&long, &INTERFACE_EN);
+        let seen = whole(&long, MAX_PREVIEW);
+        assert_eq!(
+            got,
+            format!(
+                "(Below is the beginning: {} of {} characters. The rest is not shown here.)\n\n{seen}\n…",
+                seen.chars().count(),
+                long.chars().count()
+            )
+        );
+    }
+
+    #[test]
+    fn preview_stops_at_the_line_limit() {
+        let long = "ą\n".repeat(MAX_PREVIEW_LINES + 10);
+        let got = preview(&long, &INTERFACE_EN);
+        let seen = "ą\n".repeat(MAX_PREVIEW_LINES - 1) + "ą";
+        assert!(got.ends_with(&format!("\n\n{seen}\n…")), "{got}");
+        assert!(got.starts_with(&format!(
+            "(Below is the beginning: {} of {} characters.",
+            seen.chars().count(),
+            long.chars().count()
+        )));
+        // Exactly MAX_PREVIEW_LINES breaks with nothing after the last still counts as cut.
+        let exact = "x\n".repeat(MAX_PREVIEW_LINES);
+        assert!(preview(&exact, &INTERFACE_EN).starts_with("(Below is the beginning"));
+    }
+
+    // ---- words ----------------------------------------------------------------------------
+
+    #[test]
+    fn ascii_words_split_on_everything_else() {
+        let got: Vec<&str> = ascii_words("Zażółć gęślą-jaźń 42x 🦀 ok").collect();
+        assert_eq!(got, ["Za", "g", "l", "ja", "42x", "ok"]);
+        assert_eq!(ascii_words("").count(), 0);
+        assert_eq!(ascii_words("  ąę 🦀 ").count(), 0);
+    }
+
+    #[test]
+    fn word_start_and_whole_word_respect_boundaries() {
+        assert!(has_word_start("kupic sledzie", "sled"));
+        assert!(has_word_start("sledzie", "sled"));
+        assert!(!has_word_start("posledzie", "sled"));
+        assert!(
+            has_word_start("posledzie sledz", "sled"),
+            "a later match counts"
+        );
+        // A multibyte character before the match is not alphanumeric ASCII.
+        assert!(has_word_start("żsled", "sled"));
+        assert!(has_word_start("🦀🦀sled", "sled"));
+        assert!(!has_word_start("ąę", "sled"));
+        assert!(!has_word_start("", "sled"));
+
+        assert!(has_whole_word("kup sledz teraz", "sledz"));
+        assert!(has_whole_word("sledz", "sledz"));
+        assert!(!has_whole_word("sledzie", "sledz"));
+        assert!(!has_whole_word("osledz", "sledz"));
+        assert!(has_whole_word("osledz sledzie sledz.", "sledz"));
+        assert!(has_whole_word("ż sledz 🦀", "sledz"));
+        assert!(has_whole_word("żsledzż", "sledz"));
+        assert!(!has_whole_word("", "sledz"));
+    }
+
+    #[test]
+    fn word_search_steps_over_multibyte_characters_after_a_miss() {
+        // Each miss restarts one byte later; that byte sits inside "ż" or the crab.
+        assert!(has_word_start("xż ż", "ż"));
+        assert!(!has_whole_word("xż xż", "ż"));
+        assert!(has_whole_word("x🦀 🦀", "🦀"));
+    }
+
+    #[test]
+    fn stems_skip_short_and_asking_words_and_repeat_once() {
+        assert_eq!(
+            stems_of("kiedy jest spotkanie z lucja spotkanie spotkaniami"),
+            ["spotk", "lucja"]
+        );
+        assert_eq!(stems_of("what is the date"), ["date"]);
+        assert!(stems_of("").is_empty());
+        assert!(stems_of("ąę ćź").is_empty());
+    }
+
+    // ---- excerpt --------------------------------------------------------------------------
+
+    #[test]
+    fn page_lines_keep_their_breaks() {
+        assert_eq!(page_lines(""), [""]);
+        assert_eq!(page_lines("a"), ["a"]);
+        assert_eq!(page_lines("ą\nę"), ["ą\n", "ę"]);
+        assert_eq!(page_lines("ą\r\nę"), ["ą\r\n", "ę"]);
+        // Like the Luau `pageLines` it was ported from, a closing break yields one more
+        // line holding a single break.
+        assert_eq!(page_lines("a\n"), ["a\n", "\n"]);
+        assert_eq!(page_lines("\n"), ["\n", "\n"]);
+        let unclosed = LONG_PL.trim_end_matches('\n');
+        assert_eq!(page_lines(unclosed).concat(), unclosed);
+    }
+
+    #[test]
+    fn kept_lines_mark_every_gap_once() {
+        let lines = page_lines("a\nb\nc\nd\ne");
+        assert_eq!(
+            kept_lines(&lines, &[true, false, false, true, false]),
+            "a\n[…]\nd\n[…]\n"
+        );
+        assert_eq!(lines.len(), 5);
+        assert_eq!(
+            kept_lines(&lines, &[false, true, true, false, true]),
+            "[…]\nb\nc\n[…]\ne"
+        );
+        assert_eq!(kept_lines(&lines, &[true; 5]), "a\nb\nc\nd\ne");
+        assert_eq!(kept_lines(&lines, &[false; 5]), "[…]\n");
+    }
+
+    fn excerpt_body(got: &str) -> &str {
+        got.rsplit_once("\n[The page has ")
+            .map_or(got, |(body, _)| body)
+    }
+
+    #[test]
+    fn excerpt_stays_within_the_limit_at_every_limit() {
+        let page = LONG_PL.repeat(4);
+        for asked in ["", "kiedy jest spotkanie z Łucją?", "ćwiczenia pompki"] {
+            for max in 0..=page.len() + 5 {
+                let got = excerpt(&page, max, &fold(asked));
+                if let Some(body) = got.strip_suffix("\n…") {
+                    assert_eq!(body, whole(&page, max), "{asked:?} at {max}");
+                    continue;
+                }
+                let body = excerpt_body(&got);
+                let kept: usize = body
+                    .split_inclusive('\n')
+                    .filter(|l| *l != "[…]\n")
+                    .map(str::len)
+                    .sum();
+                assert!(kept <= max, "{asked:?} at {max}: kept {kept} bytes");
+                assert!(got.ends_with(&format!(
+                    "[The page has {} characters: shown are its beginning, its end and the parts with the question's words.]",
+                    page.chars().count()
+                )));
+                for line in body.split_inclusive('\n') {
+                    assert!(
+                        line == "[…]\n" || page.contains(line),
+                        "{asked:?} at {max}: {line:?} is not from the page"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn excerpt_without_a_line_that_fits_falls_back_to_a_cut() {
+        let one_line = "ż".repeat(100);
+        assert_eq!(excerpt(&one_line, 11, ""), format!("{}\n…", "ż".repeat(5)));
+        assert_eq!(excerpt("", 0, ""), "\n…");
+    }
+
+    #[test]
+    fn excerpt_shows_the_lines_with_the_question_words() {
+        let mut page = String::from("# Notatki\n");
+        for i in 0..200 {
+            if i == 100 {
+                page.push_str("## Spotkanie\nŁucja przyjdzie w środę.\n");
+            }
+            page.push_str(&format!("Wypełniacz numer {i} bez znaczenia.\n"));
+        }
+        let got = excerpt(&page, 1200, &fold("kiedy przyjdzie Łucja"));
+        assert!(got.starts_with("# Notatki\n"), "the beginning is shown");
+        assert!(got.contains("Łucja przyjdzie w środę."), "{got}");
+        assert!(
+            got.contains("## Spotkanie\n"),
+            "the heading above the hit comes along"
+        );
+        assert!(got.contains("[…]\n"));
+        // Without the question the same budget shows no hit from the middle.
+        let blind = excerpt(&page, 1200, "");
+        assert!(!blind.contains("Łucja"));
+    }
+
+    #[test]
+    fn question_hits_score_rare_words_higher() {
+        let lines = page_lines("alfa beta\nalfa\nbeta gamma\ngamma\nalfa\n");
+        let stems = vec!["alfa".to_string(), "gamma".to_string()];
+        let hits = question_hits(&lines, &stems, &[false; 6]);
+        let order: Vec<usize> = hits.iter().map(|h| h.at).collect();
+        // gamma is in two lines (1/2 each), alfa in three (1/3 each).
+        assert_eq!(order, [2, 3, 0, 1, 4]);
+        assert!(question_hits(&lines, &[], &[false; 6]).is_empty());
+        let kept = question_hits(&lines, &stems, &[true, true, true, true, true, true]);
+        assert!(kept.is_empty(), "lines already kept are no hits");
+    }
+
+    #[test]
+    fn question_hits_ignore_words_on_too_many_lines() {
+        let page = "wspolne\n".repeat(EXCERPT_COMMON + 1);
+        let lines = page_lines(&page);
+        let keep = vec![false; lines.len()];
+        assert!(question_hits(&lines, &["wspol".into()], &keep).is_empty());
+        let page = "wspolne\n".repeat(EXCERPT_COMMON);
+        let lines = page_lines(&page);
+        let keep = vec![false; lines.len()];
+        assert_eq!(
+            question_hits(&lines, &["wspol".into()], &keep).len(),
+            EXCERPT_COMMON
+        );
+    }
+
+    // ---- refs, fields and lines -----------------------------------------------------------
+
+    #[test]
+    fn refs_name_their_page() {
+        assert_eq!(
+            ref_file_path("Dziennik/2026-11-11.md#L3@abc"),
+            Some("Dziennik/2026-11-11.md")
+        );
+        assert_eq!(
+            ref_file_path("Zażółć#Lx/Ąę.md#L12"),
+            Some("Zażółć#Lx/Ąę.md")
+        );
+        assert_eq!(ref_file_path("Strona.md#L"), None);
+        assert_eq!(ref_file_path(""), None);
+        assert_eq!(page_of_ref("Dziennik/2026-11-11.md#L3@abc"), "2026-11-11");
+        assert_eq!(page_of_ref("Gęślą jaźń.md"), "Gęślą jaźń");
+        assert_eq!(page_of_ref("a/b/Żółw 🦀"), "Żółw 🦀");
+    }
+
+    #[test]
+    fn task_words_name_each_box() {
+        assert_eq!(task_word(" "), "open task");
+        assert_eq!(task_word("x"), "done task");
+        assert_eq!(task_word("X"), "done task");
+        assert_eq!(task_word("/"), "task in progress");
+        assert_eq!(task_word("-"), "cancelled task");
+        assert_eq!(task_word("ż"), "task [ż]");
+    }
+
+    #[test]
+    fn item_lines_list_the_known_fields() {
+        let items = [
+            json!({ "page": "Zakupy", "line": 4, "task": " ", "due": "2026-12-01",
+                    "text": "  kupić śledzie ", "ref": "Zakupy.md#L4" }),
+            json!({ "page": "Ąę", "line": null, "task": "", "excerpt": "żółw", "ref": "" }),
+        ];
+        assert_eq!(
+            item_lines(&items),
+            "- [[Zakupy]], line 4, open task, due 2026-12-01: kupić śledzie (ref Zakupy.md#L4)\n- [[Ąę]]: żółw"
+        );
+        assert_eq!(item_lines(&[]), "");
+    }
+
+    #[test]
+    fn task_fields_and_block_ids_come_off() {
+        let line = "- [ ] Zapłacić za prąd 📅 2026-12-01 ⏳ 2026-11-30 10:30 ^abc-1";
+        assert!(has_fields(line));
+        assert_eq!(without_fields(line), "- [ ] Zapłacić za prąd");
+        assert_eq!(
+            without_fields("ąę 📅 jutro"),
+            "ąę 📅 jutro",
+            "no date: the mark stays"
+        );
+        assert_eq!(without_fields("ż ^id  "), "ż");
+        assert_eq!(
+            without_fields("ż^id"),
+            "ż^id",
+            "a block id needs a space before it"
+        );
+        assert!(!has_fields("zwykła linia 🦀"));
+        assert!(!has_fields("^"));
+        assert_eq!(without_fields(""), "");
+        assert!(same_line(
+            "Zapłacić  za prąd",
+            "Zapłacić za prąd 📅 2026-12-01"
+        ));
+        assert!(!same_line(
+            "Zapłacić za prąd 📅 2026-12-02",
+            "Zapłacić za prąd 📅 2026-12-01"
+        ));
+    }
+
+    #[test]
+    fn line_words_drop_markers_boxes_and_tags() {
+        assert_eq!(
+            line_words("- [x] Kupić #zakupy śledzie 📅 2026-12-01"),
+            "kupic sledzie"
+        );
+        assert_eq!(line_words("  * [ ] Zażółć gęślą jaźń"), "zazolc gesla jazn");
+        assert_eq!(line_words(""), "");
+    }
+
+    #[test]
+    fn some_lines_count_from_one_and_drop_cr() {
+        let text = "a\r\nż\r\nc\n";
+        assert_eq!(some_lines(text, 1, 10), ["a", "ż", "c"]);
+        assert_eq!(some_lines(text, 0, 10), ["a", "ż", "c"]);
+        assert_eq!(some_lines(text, 2, 1), ["ż"]);
+        assert!(some_lines(text, 5, 10).is_empty());
+        assert!(some_lines(text, 1, 0).is_empty());
+        assert!(some_lines("", 1, 3).is_empty());
+    }
+
+    #[test]
+    fn frontmatter_ends_at_its_closing_line() {
+        let lines = |s: &str| s.lines().map(String::from).collect::<Vec<_>>();
+        assert_eq!(frontmatter_end(&lines("---\ntytuł: Ą\n---\ntreść")), 3);
+        assert_eq!(frontmatter_end(&lines("---\nniezamknięte")), 0);
+        assert_eq!(frontmatter_end(&lines("treść\n---")), 0);
+        assert_eq!(frontmatter_end(&[]), 0);
+    }
+
+    #[test]
+    fn plain_unifies_line_breaks_and_trims() {
+        assert_eq!(plain("  ą\r\nę\rż\n "), "ą\nę\nż");
+        assert_eq!(plain(""), "");
+    }
+
+    #[test]
+    fn call_keys_sort_arguments_and_skip_nulls() {
+        let a = call_key(
+            "search_notes",
+            &json!({ "query": "żółw", "limit": 5, "x": null }),
+        );
+        let b = call_key("search_notes", &json!({ "limit": 5.0, "query": "żółw" }));
+        assert_eq!(a, b);
+        assert_eq!(a, "search_notes\0limit=5\0query=żółw");
+        assert_eq!(
+            call_key("list_pages", &json!("not an object")),
+            "list_pages"
+        );
+        assert_ne!(
+            call_key("read_page", &json!({ "name": "a", "from": 1 })),
+            call_key("read_page", &json!({ "name": "a" }))
+        );
+    }
 }
