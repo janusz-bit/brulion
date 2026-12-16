@@ -14,6 +14,10 @@ _: {
       cfg = config.services.brulion-acp;
 
       stateDir = "/var/lib/brulion-acp";
+      # A path in a systemd list setting (BindPaths=, ReadWritePaths=): quoted, or systemd splits a
+      # notebook such as "/srv/Moje notatki" at the space (and the unit fails at NAMESPACE), with
+      # backslashes and quotes escaped and % doubled (a specifier otherwise).
+      unitPath = p: ''"${lib.replaceStrings [ "\\" "\"" "%" ] [ "\\\\" "\\\"" "%%" ] p}"'';
       stateFile = "${stateDir}/acp-remote.json";
       vault = if cfg.vault != null then cfg.vault else "${stateDir}/notebook";
       ownVault = cfg.vault == null;
@@ -155,6 +159,14 @@ _: {
 
         environment.systemPackages = [ adminCmd ];
 
+        # The state folder from boot on, not only once the service first started: the admin
+        # command works in it (`brulion-acp pair` comes before the first start, or after a
+        # failed one).
+        systemd.tmpfiles.settings."10-brulion-acp".${stateDir}.d = {
+          inherit (cfg) user group;
+          mode = "0700";
+        };
+
         users = {
           users = mkIf (cfg.user == "brulion-acp") {
             brulion-acp = {
@@ -213,12 +225,14 @@ _: {
             # (namespaces). Nothing outside their own directories and the notebook is writable.
             ProtectSystem = "strict";
             ProtectHome = "tmpfs";
-            BindPaths = lib.optional (!ownVault) vault;
-            BindReadOnlyPaths = lib.optionals (cfg.tls != null) [
-              (dirOf cfg.tls.certFile)
-              (dirOf cfg.tls.keyFile)
-            ];
-            ReadWritePaths = lib.optional (!ownVault) vault;
+            BindPaths = lib.optional (!ownVault) (unitPath vault);
+            BindReadOnlyPaths = map unitPath (
+              lib.optionals (cfg.tls != null) [
+                (dirOf cfg.tls.certFile)
+                (dirOf cfg.tls.keyFile)
+              ]
+            );
+            ReadWritePaths = lib.optional (!ownVault) (unitPath vault);
             PrivateTmp = true;
             PrivateDevices = true;
             NoNewPrivileges = true;

@@ -144,10 +144,15 @@
           module = self.nixosModules.default;
         };
       }
-      # services.brulion-web, programs.brulion and services.brulion-mcp in a VM (needs KVM;
-      # x86_64 only, so aarch64 skips it).
+      # services.brulion-web, programs.brulion and services.brulion-mcp in a VM, and
+      # services.brulion-acp with a scripted agent in VMs (need KVM; x86_64 only, so aarch64 skips
+      # them; CI: nix-rust.yml's nixos-vm job).
       // lib.optionalAttrs (system == "x86_64-linux") {
         web-vm = import ../tests/web-vm.nix {
+          inherit pkgs;
+          module = self.nixosModules.default;
+        };
+        acp-vm = import ../tests/acp-vm.nix {
           inherit pkgs;
           module = self.nixosModules.default;
         };

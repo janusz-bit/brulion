@@ -183,6 +183,23 @@ assert
     && tailnet.config.networking.firewall.interfaces.tailscale0.allowedTCPPorts == [ 8790 ]
     && !lib.elem 8790 tailnet.config.networking.firewall.allowedTCPPorts
   ) "services.brulion-acp: tailscale = true must serve with --tailscale on tailscale0 only";
+# A notebook with a space (and a %) stays one path in BindPaths=/ReadWritePaths= (quoted; % is a
+# specifier there), not two that fail the unit at NAMESPACE (nix/tests/acp-vm.nix runs one).
+assert
+  let
+    spaced = ''"/srv/Moje notatki 100%%"'';
+    mcpCfg =
+      (mcpSystem { vault = lib.mkForce "/srv/Moje notatki 100%"; })
+      .config.systemd.services.brulion-mcp.serviceConfig;
+    acpCfg =
+      (acpSystem { vault = "/srv/Moje notatki 100%"; }).config.systemd.services.brulion-acp.serviceConfig;
+  in
+  lib.assertMsg (
+    mcpCfg.BindPaths == [ spaced ]
+    && mcpCfg.ReadWritePaths == [ spaced ]
+    && acpCfg.BindPaths == [ spaced ]
+    && acpCfg.ReadWritePaths == [ spaced ]
+  ) "a notebook path with a space must be quoted in BindPaths=/ReadWritePaths=";
 assert mcpRefused {
   listenAddress = "0.0.0.0";
   publicUrl = lib.mkForce null;
@@ -295,7 +312,8 @@ pkgs.runCommand "brulion-nixos-module"
     expectUnit 'StateDirectory=brulion-mcp'
     expectUnit 'ProtectSystem=strict'
     expectUnit 'ProtectHome=tmpfs'
-    expectUnit 'BindPaths=/home/ala/Notatki'
+    expectUnit 'BindPaths="/home/ala/Notatki"'
+    expectUnit 'ReadWritePaths="/home/ala/Notatki"'
     expectUnit 'NoNewPrivileges=true'
     expectUnit 'MemoryDenyWriteExecute=true'
     expectUnit 'CapabilityBoundingSet='

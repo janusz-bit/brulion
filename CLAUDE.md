@@ -82,7 +82,7 @@ Read before changing code:
   `services.brulion-web`, `services.brulion-mcp`, `services.brulion-acp`), packages
   (`nix/packages/`: `.#brulion` / `.#brulion-tauri`, `.#brulion-cli`, `.#brulion-android-sign`),
   pre-commit hooks (`gitleaks`, `nixfmt`, `statix`, `deadnix` via `git-hooks-nix`), and Nix checks
-  (`nix/tests/{fake-web-build,module-eval,web-vm}.nix`).
+  (`nix/tests/{fake-web-build,module-eval,web-vm,acp-vm}.nix`).
 * `scripts/` — build, packaging, and check helpers (`wasm-web-pack.sh`, `tauri-android-build.sh`,
   `web-test.sh`, `desktop-test.sh`, `app-control.sh`, `bench-notebook.py`, `rust-setup.sh`, `rust-bridge-check.py`, `sync-versions.py`,
   `update-nix-npm-hash.sh`, `release.sh`, `clipper-pack.sh`, `fdroid-repo.sh`).
@@ -197,7 +197,8 @@ Read before changing code:
   * Flake evaluation: `nix flake check -L --no-build`
   * Packages: `nix build .#brulion` (Tauri v2 desktop app), `nix build .#brulion-cli` (CLI)
   * Module check: `nix build -L .#checks.x86_64-linux.nixos-module`
-  * NixOS VM test (x86_64 KVM): `nix build -L .#checks.x86_64-linux.web-vm`
+  * NixOS VM tests (x86_64 KVM): `nix build -L .#checks.x86_64-linux.web-vm` and
+    `nix build -L .#checks.x86_64-linux.acp-vm` (`services.brulion-acp`)
 
 ## Resource limits on constrained dev machines (important)
 
@@ -258,7 +259,8 @@ a full x86_64 workstation) run compilations and test suites.
   `tests/android/**`.
 * `nix-rust.yml` — `pre-commit` (`nixfmt`, `statix`, `deadnix`, `gitleaks`),
   `nix flake check --no-build`, `.#brulion-cli`, `.#brulion`, and
-  `.#checks.x86_64-linux.nixos-module`.
+  `.#checks.x86_64-linux.nixos-module`; its `nixos-vm` job (also nightly) runs the NixOS VM tests
+  `.#checks.x86_64-linux.web-vm` and `.#checks.x86_64-linux.acp-vm` under KVM.
 * `tauri-desktop.yml`, `tauri-android.yml`, `tauri-release.yml` — multi-platform desktop packages
   (Linux `.AppImage`/`.deb`/`.rpm`, Windows NSIS/MSI/ZIP, macOS `.dmg`, verified with
   `tests/scripts/tst_check_desktop_dictionaries.py`), Android APK/AAB (with
