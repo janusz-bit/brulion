@@ -221,41 +221,99 @@ internal object TreeFolder {
         previous?.get(rel)?.let { next[rel] = it }
       }
       var firstError: String? = null
-      for (rel in plan.pull) {
-        val entry = remoteFiles.getValue(rel)
-        val bytes = read(context, treeUri, rel, MAX_SYNC_FILE_BYTES)
-        val target = JournalAppend.resolveInside(localRoot, rel)
-        if (bytes == null || target == null) {
-          if (firstError == null) {
-            firstError = TreeFolderPaths.parseError(lastErrorText.get()) ?: "cannot read $rel"
-          }
-          keepPrevious(rel)
-          continue
+      fun fail(message: String, rel: String) {
+        if (firstError == null) firstError = message
+        keepPrevious(rel)
+      }
+      /** The folder's [rel], or null (the error noted) when it cannot be read. */
+      fun readRemote(rel: String): ByteArray? =
+        read(context, treeUri, rel, MAX_SYNC_FILE_BYTES).also {
+          if (it == null) fail(TreeFolderPaths.parseError(lastErrorText.get()) ?: "cannot read $rel", rel)
         }
+      fun pullBytes(rel: String, target: File, bytes: ByteArray) {
+        val entry = remoteFiles.getValue(rel)
         target.parentFile?.mkdirs()
         TreeFolderPaths.writeAtomic(target, bytes)
         if (entry.mtime > 0L) target.setLastModified(entry.mtime)
         next[rel] = TreeFolderPaths.SyncedFile(target.lastModified(), target.length(), entry.mtime, entry.size)
         toLocal++
       }
-      for (rel in plan.push) {
+      fun pushFile(rel: String) {
         val file = localFiles.getValue(rel)
-        if (file.length() > MAX_SYNC_FILE_BYTES) {
-          keepPrevious(rel)
-          continue
-        }
         val local = localStates.getValue(rel)
         ensureTreeDirs(context, treeUri, rel)
         val resultJson = write(context, treeUri, rel, file.readBytes())
         val pushError = TreeFolderPaths.parseError(resultJson)
         if (pushError != null) {
-          if (firstError == null) firstError = "$rel: $pushError"
-          keepPrevious(rel)
+          fail("$rel: $pushError", rel)
         } else {
           val after = JSONObject(resultJson)
           next[rel] =
             TreeFolderPaths.SyncedFile(local.mtime, local.size, after.optLong("mtime", 0L), after.optLong("size", local.size))
           toTree++
+        }
+      }
+      for (rel in plan.pull) {
+        val target = JournalAppend.resolveInside(localRoot, rel)
+        if (target == null) {
+          fail("cannot write $rel", rel)
+          continue
+        }
+        val bytes = readRemote(rel) ?: continue
+        pullBytes(rel, target, bytes)
+      }
+      for (rel in plan.push) {
+        if (localFiles.getValue(rel).length() > MAX_SYNC_FILE_BYTES) {
+          keepPrevious(rel)
+          continue
+        }
+        pushFile(rel)
+      }
+      // Both copies changed and neither is clearly newer: the one about to be replaced is kept
+      // beside it first ("pull": the notebook's, otherwise the folder's), so no text is lost.
+      val device = TreeFolderPaths.sanitizeDeviceName(android.os.Build.MODEL.orEmpty())
+      val stamp = SimpleDateFormat("yyyyMMdd-HHmmss", Locale.ROOT).format(Date())
+      val taken = HashSet<String>(localFiles.keys + remoteFiles.keys)
+      for (rel in plan.conflicts) {
+        val copy = TreeFolderPaths.conflictCopyPath(rel, device, stamp, taken)
+        taken.add(copy)
+        val localFile = localFiles.getValue(rel)
+        if (direction == "pull") {
+          val bytes = readRemote(rel) ?: continue
+          val target = JournalAppend.resolveInside(localRoot, rel)
+          val copyTarget = JournalAppend.resolveInside(localRoot, copy)
+          if (target == null || copyTarget == null || copyTarget.exists()) {
+            fail("cannot keep the notebook's copy of $rel", rel)
+            continue
+          }
+          TreeFolderPaths.writeAtomic(copyTarget, localFile.readBytes())
+          toLocal++
+          pullBytes(rel, target, bytes)
+        } else {
+          if (localFile.length() > MAX_SYNC_FILE_BYTES) {
+            keepPrevious(rel)
+            continue
+          }
+          val bytes = readRemote(rel) ?: continue
+          if (direction == "push") {
+            // Only the folder is written: the folder's copy stays there under the new name.
+            val copyError = TreeFolderPaths.parseError(write(context, treeUri, copy, bytes))
+            if (copyError != null) {
+              fail("$copy: $copyError", rel)
+              continue
+            }
+            toTree++
+          } else {
+            // The copy goes into the notebook now and to the folder on the next run.
+            val copyTarget = JournalAppend.resolveInside(localRoot, copy)
+            if (copyTarget == null || copyTarget.exists()) {
+              fail("cannot keep the folder's copy of $rel", rel)
+              continue
+            }
+            TreeFolderPaths.writeAtomic(copyTarget, bytes)
+            toLocal++
+          }
+          pushFile(rel)
         }
       }
       for (rel in plan.deleteLocal) {
@@ -641,8 +699,10 @@ internal object TreeFolderPaths {
   /**
    * What one run does: copy [pull] (folder -> local) and [push] (local -> folder), delete
    * [deleteLocal] and [deleteRemote]; [held] are deletions the guard kept back ([heldReason]).
-   * [keep] is the next snapshot of the files this run leaves as they are (copies and deletions add
-   * or drop theirs once done).
+   * [conflicts] changed on both sides into copies of different sizes whose modification times do not
+   * tell which is newer: the copy that would be replaced is first kept beside it as a conflict copy
+   * ([conflictCopyPath]). [keep] is the next snapshot of the files this run leaves as they are
+   * (copies and deletions add or drop theirs once done).
    */
   data class SyncPlan(
     val pull: List<String>,
@@ -651,7 +711,8 @@ internal object TreeFolderPaths {
     val deleteRemote: List<String>,
     val held: List<String>,
     val heldReason: String?,
-    val keep: Map<String, SyncedFile>
+    val keep: Map<String, SyncedFile>,
+    val conflicts: List<String> = emptyList()
   )
 
   /** A relative path inside the notebook: no empty, `.` or `..` segment, no leading `/`. */
@@ -690,6 +751,7 @@ internal object TreeFolderPaths {
     val push = ArrayList<String>()
     val deleteLocal = ArrayList<String>()
     val deleteRemote = ArrayList<String>()
+    val conflicts = ArrayList<String>()
     val keep = HashMap<String, SyncedFile>()
     for (rel in (localSafe.keys + remoteSafe.keys + prev.keys).toSortedSet()) {
       val l = localSafe[rel]
@@ -699,7 +761,8 @@ internal object TreeFolderPaths {
         l != null && r != null -> {
           val localChanged = p == null || changed(l, p.localMtime, p.localSize)
           val remoteChanged = p == null || changed(r, p.remoteMtime, p.remoteSize)
-          // +1: the folder's copy goes to the notebook, -1: the other way, 0: they are the same.
+          // +1: the folder's copy goes to the notebook, -1: the other way, 0: they are the same,
+          // 2: both changed into different copies and neither is clearly newer (a conflict).
           val wanted =
             when {
               !localChanged && !remoteChanged -> 0
@@ -707,9 +770,11 @@ internal object TreeFolderPaths {
               remoteChanged && !localChanged -> 1
               r.mtime > l.mtime + MTIME_TOLERANCE_MS -> 1
               l.mtime > r.mtime + MTIME_TOLERANCE_MS -> -1
+              l.size != r.size -> 2
               else -> 0
             }
           when {
+            wanted == 2 -> conflicts.add(rel)
             wanted == 1 && pullOk -> pull.add(rel)
             wanted == -1 && pushOk -> push.add(rel)
             wanted == 0 -> keep[rel] = SyncedFile(l.mtime, l.size, r.mtime, r.size)
@@ -762,8 +827,45 @@ internal object TreeFolderPaths {
       deleteRemote,
       held,
       heldReason?.let { "deletions held: $it; nothing was deleted (${held.size} files)" },
-      keep
+      keep,
+      conflicts
     )
+  }
+
+  /**
+   * A device name usable inside a file name, as `brulion-sync`'s `sanitize_device_name`: letters,
+   * digits, `_` and `-`; other runs become one `-`; at most 40 characters; "urzadzenie" when empty.
+   */
+  fun sanitizeDeviceName(device: String): String {
+    val cleaned = StringBuilder()
+    for (c in device) {
+      if (Character.isLetterOrDigit(c) || c == '_' || c == '-') {
+        if (c == '-' && cleaned.endsWith('-')) continue
+        cleaned.append(c)
+      } else if (!cleaned.endsWith('-')) {
+        cleaned.append('-')
+      }
+    }
+    var out = cleaned.toString().trim('-')
+    if (out.length > 40) out = out.substring(0, if (Character.isHighSurrogate(out[39])) 39 else 40).trim('-')
+    return out.ifEmpty { "urzadzenie" }
+  }
+
+  /**
+   * "dir/Name.ext" -> "dir/Name.conflict-<device>-<stamp>.ext", as `brulion-sync`'s
+   * `conflict_copy_path` (so the app lists it among the conflicts); `" 2"`, `" 3"`, ... before the
+   * extension while the name is in [taken]. [stamp] is the local time as "yyyyMMdd-HHmmss".
+   */
+  fun conflictCopyPath(rel: String, device: String, stamp: String, taken: Set<String> = emptySet()): String {
+    val slash = rel.lastIndexOf('/')
+    val dot = rel.lastIndexOf('.')
+    val split = if (dot > slash + 1) dot else rel.length
+    val base = "${rel.substring(0, split)}.conflict-${sanitizeDeviceName(device)}-$stamp"
+    val ext = rel.substring(split)
+    var candidate = base + ext
+    var n = 2
+    while (candidate in taken) candidate = "$base ${n++}$ext"
+    return candidate
   }
 
   /** The snapshot file's name for the folder [treeUri] synced with the notebook [localDir]. */

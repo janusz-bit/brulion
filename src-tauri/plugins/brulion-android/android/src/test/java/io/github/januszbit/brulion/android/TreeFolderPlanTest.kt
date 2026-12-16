@@ -328,4 +328,83 @@ class TreeFolderPlanTest {
     assertNotEquals(a, TreeFolderPaths.snapshotKey("content://com.android.externalstorage.documents/tree/primary%3ASync", "/data/other"))
     assertTrue(a.matches(Regex("[0-9a-f]{64}")))
   }
+
+  private val turtle = "Notatki/żółw ąćęłńóśźż.md"
+
+  /**
+   * [rel] is never recorded as in sync while its two copies differ in size: it is a conflict (the
+   * copy about to be replaced is kept beside it), whatever the direction.
+   */
+  private fun assertNotSilentlyKept(p: TreeFolderPaths.SyncPlan, rel: String, label: String) {
+    val kept = p.keep[rel]
+    assertTrue("$label: kept with different sizes: $kept", kept == null || kept.localSize == kept.remoteSize)
+    assertEquals(label, listOf(rel), p.conflicts)
+    assertNull(label, kept)
+    assertEquals(label, emptyList<String>(), p.pull)
+    assertEquals(label, emptyList<String>(), p.push)
+  }
+
+  @Test
+  fun firstRunWithDifferentSizesWithinTheToleranceIsNotRecordedAsSynced() {
+    for (direction in listOf("both", "pull", "push")) {
+      val p = TreeFolderPaths.plan(null, mapOf(turtle to state(t0, 5)), mapOf(turtle to state(t0 + 1_500, 9)), direction)
+      assertNotSilentlyKept(p, turtle, direction)
+    }
+  }
+
+  @Test
+  fun bothEditedWithDifferentSizesWithinTheToleranceIsNotRecordedAsSynced() {
+    for (direction in listOf("both", "pull", "push")) {
+      val p =
+        TreeFolderPaths.plan(
+          mapOf(turtle to synced()),
+          mapOf(turtle to state(later + 1_000, 5)),
+          mapOf(turtle to state(later, 9)),
+          direction
+        )
+      assertNotSilentlyKept(p, turtle, direction)
+    }
+  }
+
+  @Test
+  fun sameSizeWithinTheToleranceStaysInSyncWithoutCopies() {
+    for (previous in listOf(null, mapOf(turtle to synced()))) {
+      for (direction in listOf("both", "pull", "push")) {
+        val p = TreeFolderPaths.plan(previous, mapOf(turtle to state(later, 7)), mapOf(turtle to state(later + 1_999, 7)), direction)
+        assertEquals(emptyList<String>(), p.pull)
+        assertEquals(emptyList<String>(), p.push)
+        assertEquals(SyncedFile(later, 7, later + 1_999, 7), p.keep[turtle])
+      }
+    }
+  }
+
+  @Test
+  fun aClearlyNewerCopyStillWinsWithoutAConflict() {
+    val p = TreeFolderPaths.plan(null, mapOf(turtle to state(t0, 5)), mapOf(turtle to state(t0 + 2_001, 9)), "both")
+    assertEquals(listOf(turtle), p.pull)
+    assertEquals(emptyList<String>(), p.conflicts)
+  }
+
+  @Test
+  fun conflictCopiesAreNamedAsBrulionSyncNamesThem() {
+    assertEquals(
+      "Notatki/żółw ąćęłńóśźż.conflict-Pixel-9-Pro-20261216-142233.md",
+      TreeFolderPaths.conflictCopyPath(turtle, "Pixel 9 Pro", "20261216-142233")
+    )
+    assertEquals(
+      "Notatki/żółw ąćęłńóśźż.conflict-Pixel-9-Pro-20261216-142233 2.md",
+      TreeFolderPaths.conflictCopyPath(
+        turtle,
+        "Pixel 9 Pro",
+        "20261216-142233",
+        setOf("Notatki/żółw ąćęłńóśźż.conflict-Pixel-9-Pro-20261216-142233.md")
+      )
+    )
+    assertEquals("a.b/README.conflict-x-20261216-142233", TreeFolderPaths.conflictCopyPath("a.b/README", "x", "20261216-142233"))
+    assertEquals(".hidden.conflict-x-20261216-142233", TreeFolderPaths.conflictCopyPath(".hidden", "x", "20261216-142233"))
+    assertEquals("Mój-laptop", TreeFolderPaths.sanitizeDeviceName("  Mój  laptop!! "))
+    assertEquals("urzadzenie", TreeFolderPaths.sanitizeDeviceName("/ ."))
+    assertEquals(40, TreeFolderPaths.sanitizeDeviceName("x".repeat(60)).length)
+    assertTrue(TreeFolderPaths.safeRelative(TreeFolderPaths.conflictCopyPath(turtle, "a/../b", "20261216-142233")))
+  }
 }
