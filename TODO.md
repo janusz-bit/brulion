@@ -113,6 +113,33 @@ additional deep-dive audit waves whenever the backlog drains while quota remains
     - The existing launcher test is extended with these names.
     - On current `main` the Windows builder yields `cmd /C start "" …x&calc` unquoted.
 
+- **[P1-BUG] Chat drawing SVG sanitizer lets HTML through via an XML processing instruction (XSS)** *(verified by AUDIT W2-UI-DATA, 2026-12-16)*
+  - **Scope:** `web/src/views/ChatRichCards.tsx` (also consumed by `web/src/views/AcpSharePanel.tsx` and `web/src/shell/ChatSidePane.tsx`), plus Vitest tests
+  - **Problem:** `sanitizeSvgMarkup` (`web/src/views/ChatRichCards.tsx:137-174`) parses the SVG as XML, cleans only element nodes (`sanitizeSvgNode` walks `node.children`, `:105`), and serializes back with `XMLSerializer`. That string is then injected via `dangerouslySetInnerHTML` (`:729`, `:792`), which parses it as **HTML**. XML processing instructions (and comments/CDATA) are not element nodes, so they survive unchanged: `<svg xmlns="http://www.w3.org/2000/svg"><?x > <img src=x onerror=alert(document.domain)>?></svg>` is well-formed XML, but the HTML parser ends the bogus comment at the first `>` and emits a live HTML `<img onerror=...>` (or `<iframe>`) breaking out of SVG. Prompt injection hidden in a note read by an AI agent can trigger XSS in the browser WASM build (`web/index.html`, no CSP) or beacon/phishing `<iframe>` in Tauri.
+  - **Done when:** `sanitizeSvgMarkup` strips every non-element node except text (removing processing instructions, comments, and CDATA sections) — or better, renders sanitized SVG via React elements (like `SafeSvg` in `web/src/shell/RichPageBlocks.tsx`) instead of re-parsing serialized XML as HTML.
+  - **Tests:** Failing Vitest tests FIRST for `sanitizeSvgMarkup` and `ChatDrawingPreview` covering the PI payload (`<?x > <img src=x onerror=alert(1)>?>`), `<?x > <iframe src=https://e.x>?>`, comment and CDATA variants, plus a valid Polish drawing `<text>Zażółć gęślą jaźń ąćęłńóśźż</text>`; assert `container.querySelector('img,iframe,[onerror]')` is `null` and valid Polish text renders intact.
+
+- **[P1-BUG] Locking encrypted notes leaves plaintext in split pane, sidebar stack, and derived page state** *(verified by AUDIT W2-UI-DATA, 2026-12-16)*
+  - **Scope:** `web/src/store/appStore.ts` (`lockEncryptedNote`, `lockVault`), plus Vitest store tests
+  - **Problem:**
+    - `lockEncryptedNote` (`web/src/store/appStore.ts:7543-7566`) only re-reads `activePageId`. With `pageId` undefined ("Lock all notes": `CommandPalette.tsx:957`, `AppLockModal.tsx:140`), or when the locked page is open in `splitPage` / `stackedPages` while another page is active, `splitPage` and `stackedPages[*].content` retain the decrypted plaintext on screen.
+    - At `:7557`, `activePage: page ?? state.activePage` keeps the old plaintext if `page.read` fails (error converted to `null`).
+    - `lockVault` (`:7384-7425`) blanks `activePage` but leaves `activePageOutline`, `activePageRichBlocks`, `activePageBacklinks`, `splitPage`, and `stackedPages` intact.
+  - **Done when:** Both `lockEncryptedNote` and `lockVault` clear or re-read every store slot that can hold decrypted note content (`activePage`, `splitPage`, `stackedPages`, `activePageOutline`, `activePageRichBlocks`, `activePageBacklinks`), and a failed re-read blanks the page rather than retaining plaintext.
+  - **Tests:** Failing Vitest store tests FIRST with mock transport and two encrypted pages containing `Tajne: zażółć gęślą jaźń ąćęłńóśźż` (one active, one in split pane and stack); verify `lockEncryptedNote()`, `lockEncryptedNote()` when `page.read` rejects, and `lockVault()` leave zero store fields containing the plaintext.
+
+- **[P1-BUG] `fiszki` plugin panics on a review-log line with Polish letters near the start, trapping every flashcard view** *(verified by AUDIT W2-UI-DATA, 2026-12-16)*
+  - **Scope:** `plugins/fiszki/src/storage.rs` + rebuilt built-in WASM blobs in `rust/crates/brulion-wasm-plugins/builtin/` (`scripts/build-wasm-plugins.sh`)
+  - **Problem:** `parse_log_line` (`plugins/fiszki/src/storage.rs:971`) executes `let date = &line[i..i + 10];` **before** checking `b[i+4] == b'-'`, `b[i+7] == b'-'`, and `b[i+10] == b' '` (`:972`). The only prior guard (`i + 11 > b.len()`) checks byte length, not UTF-8 char boundaries. Any line like `- 2026-12-1ą powtórka` or `- aąąąąąą` in `Fiszki/Powtórki YYYY-MM` slices inside a 2-byte UTF-8 character and panics. Because `plugins/Cargo.toml:27` sets `panic = "abort"`, the WASM guest traps and breaks every flashcard view (`new_today`, stats, main view).
+  - **Done when:** Separator byte checks run before slicing (or `line.get(i..i + 10)?` is used), malformed lines are cleanly skipped, and `scripts/build-wasm-plugins.sh` refreshes `builtin/fiszki.wasm` and `builtin/SOURCE_SHA256` (passing `builtin_freshness`).
+  - **Tests:** Failing native unit tests FIRST in `plugins/fiszki/src/storage.rs`: `parse_log_line("- 2026-12-1ą 18:30 dobrze · nowa · x")`, `- aąąąąąą`, `- żżżżżżżżżżżż`, `-\tąćęłńóśźż ąćę`, CRLF lines return `None` without panicking, valid lines still parse, and a `LogStore` test with a mixed page succeeds.
+
+- **[P2-BUG] `asystent` `append_to_page` writes LF line endings into CRLF notes** *(verified by AUDIT W2-UI-DATA, 2026-12-16)*
+  - **Scope:** `plugins/asystent/src/tools.rs` + rebuilt built-in WASM blobs in `rust/crates/brulion-wasm-plugins/builtin/` (`scripts/build-wasm-plugins.sh`)
+  - **Problem:** At `plugins/asystent/src/tools.rs:1033-1039`, `append_to_page` hardcodes `"\n"` for the separator and trailing newline and inserts AI Markdown `\n` lines raw into CRLF notes (`"a\r\nb\r\n"` → `"a\r\nb\r\nZażółć\ngęślą\n"`), violating the line-ending preservation rule in `CLAUDE.md`.
+  - **Done when:** Appended text, separator, and trailing newline match the dominant/existing line ending of `before` (CRLF for CRLF notes), existing bytes remain unchanged, and `scripts/build-wasm-plugins.sh` updates `builtin/asystent.wasm` and `builtin/SOURCE_SHA256`.
+  - **Tests:** Failing native unit tests FIRST for a pure helper covering LF, CRLF, CR-only, empty, and no-trailing-newline notes with Polish text `ąćęłńóśźż`, asserting exact bytes and zero lone `\n` in CRLF notes.
+
 - **[P2-BUG] CalDAV full listing ignores a 507-truncated PROPFIND and the 50-round sync-collection cap, so items are wrongly treated as deleted or never fetched** *(verified by AUDIT W2-SEC, 2026-12-16)*
   - **Scope:** `rust/crates/brulion-caldav/src/client.rs` (`list_all`, `ask_changes`), `rust/crates/brulion-caldav/src/calendarsync.rs` (`fetch_changes`)
   - **Problem:**
