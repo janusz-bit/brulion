@@ -21,6 +21,7 @@ import {
 import {
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -227,13 +228,19 @@ function PdfPageCard({
     ctx.fillRect(0, 0, widthPx, heightPx);
 
     if (rendered?.imageDataUrl && typeof Image !== 'undefined') {
+      // A bitmap that finishes loading after this effect was replaced (another file, page or
+      // zoom) or after unmount must not paint over the newer frame.
+      let cancelled = false;
       const img = new Image();
       img.onload = () => {
-        if (!ctx) return;
+        if (cancelled || !ctx) return;
         ctx.drawImage(img, 0, 0, widthPx, heightPx);
       };
       img.src = rendered.imageDataUrl;
-      return;
+      return () => {
+        cancelled = true;
+        img.onload = null;
+      };
     }
 
     // Clean document sheet canvas drawing when native rasterizer image is unavailable
@@ -457,7 +464,11 @@ export function PdfViewer({
   const [highlightColor, setHighlightColor] = useState<PdfHighlightColor>('yellow');
   const [zoomMenuOpen, setZoomMenuOpen] = useState(false);
 
-  const [renderedPages, setRenderedPages] = useState<Record<number, PdfRenderedPageDto>>({});
+  // Each rendered page remembers the scale it was rendered at, so a zoom change re-renders it
+  // while the older bitmap stays on screen until the new one arrives.
+  const [pageCache, setPageCache] = useState<
+    Record<number, { scale: number; dto: PdfRenderedPageDto }>
+  >({});
   const [loadingPages, setLoadingPages] = useState<Record<number, boolean>>({});
   const [pageErrors, setPageErrors] = useState<Record<number, string>>({});
   const [detectedTotalPages, setDetectedTotalPages] = useState<number>(Math.max(1, pageCount));
@@ -498,12 +509,50 @@ export function PdfViewer({
   const safePage = Math.min(Math.max(1, page), totalPages);
   const numericZoom = zoom === 'fit-width' ? 110 : zoom;
   const pageWidthPx = Math.round((640 * numericZoom) / 100);
+  const renderScale = Math.min(2, Math.max(0.75, numericZoom / 100));
+
+  const renderedPages = useMemo(() => {
+    const pages: Record<number, PdfRenderedPageDto> = {};
+    for (const [p, entry] of Object.entries(pageCache)) pages[Number(p)] = entry.dto;
+    return pages;
+  }, [pageCache]);
+
+  // The file and scale renders are currently wanted for. A `pdfRenderPage` call made for any
+  // other request (an earlier file or zoom, or after unmount) is dropped when it settles: it
+  // touches neither the page cache nor the page count, outline, annotations, errors or loading
+  // flags. Updated in a layout effect so no settled promise sees the new props with an old key.
+  const activeRequestRef = useRef<string | null>(null);
+  // Pages with a render in flight for the active request (`key#page`); a ref, so a re-render
+  // between the request and its state update cannot start the same render twice.
+  const inFlightRef = useRef<Set<string>>(new Set());
+  const requestKey = `${filePath}\u0000${renderScale}`;
+
+  useLayoutEffect(() => {
+    activeRequestRef.current = requestKey;
+    inFlightRef.current = new Set();
+    // Pages still loading belong to the superseded request; the loader starts them again.
+    setLoadingPages({});
+    setPageErrors({});
+    return () => {
+      activeRequestRef.current = null;
+    };
+  }, [requestKey]);
+
+  // Another file: nothing of the previous file's state may remain.
+  useLayoutEffect(() => {
+    setPageCache({});
+    setDetectedTotalPages(Math.max(1, pageCount));
+    setLiveOutline(initialOutline);
+    setLocalAnnotations(initialAnnotations.map(dtoToVisualAnnotation));
+    setSelectionDraft(null);
+    setNoteDraft(null);
+    // Only a new file resets this state; prop updates for the same file have effects of their own.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [filePath]);
 
   useEffect(() => {
     setDetectedTotalPages(Math.max(1, pageCount));
-    setRenderedPages({});
-    setPageErrors({});
-  }, [filePath, pageCount]);
+  }, [pageCount]);
 
   useEffect(() => {
     setLiveOutline(initialOutline);
@@ -517,6 +566,13 @@ export function PdfViewer({
   const loadPage = useCallback(
     async (pageNum: number) => {
       if (!filePath || !isTauriRuntime()) return;
+      const key = requestKey;
+      if (activeRequestRef.current !== key) return;
+      const flightKey = `${key}#${pageNum}`;
+      if (inFlightRef.current.has(flightKey)) return;
+      const inFlight = inFlightRef.current;
+      inFlight.add(flightKey);
+      const isCurrent = () => activeRequestRef.current === key;
       setLoadingPages((prev) => ({ ...prev, [pageNum]: true }));
       setPageErrors((prev) => {
         const next = { ...prev };
@@ -524,13 +580,13 @@ export function PdfViewer({
         return next;
       });
       try {
-        const scale = Math.min(2, Math.max(0.75, numericZoom / 100));
-        const res = await pdfRenderPage(filePath, pageNum, scale);
+        const res = await pdfRenderPage(filePath, pageNum, renderScale);
+        if (!isCurrent()) return;
         if (!res || typeof res.totalPages !== 'number') {
           setPageErrors((prev) => ({ ...prev, [pageNum]: t('pdfLoadFailed') }));
           return;
         }
-        setRenderedPages((prev) => ({ ...prev, [pageNum]: res }));
+        setPageCache((prev) => ({ ...prev, [pageNum]: { scale: renderScale, dto: res } }));
         if (res.totalPages > 0) setDetectedTotalPages(res.totalPages);
         if (Array.isArray(res.outline) && res.outline.length > 0) setLiveOutline(res.outline);
         if (
@@ -541,15 +597,17 @@ export function PdfViewer({
           setLocalAnnotations(res.annotations.map(dtoToVisualAnnotation));
         }
       } catch (err) {
+        if (!isCurrent()) return;
         setPageErrors((prev) => ({
           ...prev,
           [pageNum]: err instanceof Error ? err.message : t('pdfLoadFailed'),
         }));
       } finally {
-        setLoadingPages((prev) => ({ ...prev, [pageNum]: false }));
+        inFlight.delete(flightKey);
+        if (isCurrent()) setLoadingPages((prev) => ({ ...prev, [pageNum]: false }));
       }
     },
-    [filePath, numericZoom, initialAnnotations.length, t],
+    [filePath, requestKey, renderScale, initialAnnotations.length, t],
   );
 
   // Determine visible pages (window around safePage for smooth performance)
@@ -564,11 +622,11 @@ export function PdfViewer({
   useEffect(() => {
     if (!filePath || !isTauriRuntime()) return;
     for (const p of visiblePageNumbers) {
-      if (!renderedPages[p] && !loadingPages[p] && !pageErrors[p]) {
+      if (pageCache[p]?.scale !== renderScale && !loadingPages[p] && !pageErrors[p]) {
         void loadPage(p);
       }
     }
-  }, [filePath, visiblePageNumbers, renderedPages, loadingPages, pageErrors, loadPage]);
+  }, [filePath, visiblePageNumbers, pageCache, renderScale, loadingPages, pageErrors, loadPage]);
 
   // Run search when query changes
   useEffect(() => {
