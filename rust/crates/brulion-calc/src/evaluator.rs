@@ -875,12 +875,15 @@ fn aggregate_builtin(
             let total = sum(&values, err);
             mean_of(&total, values.len() as f64, err)
         }
+        // NaN anywhere makes the result NaN, wherever it stands among the arguments.
+        _ if values.iter().any(|v| v.si().is_nan()) => values
+            .iter()
+            .find(|v| v.si().is_nan())
+            .map(|v| (*v).clone())
+            .unwrap_or_default(),
         Builtin::Median => {
-            values.sort_by(|a, b| {
-                a.si()
-                    .partial_cmp(&b.si())
-                    .unwrap_or(std::cmp::Ordering::Equal)
-            });
+            // A total order (no NaN is left here): sort_by never panics, -0 sorts before 0.
+            values.sort_by(|a, b| a.si().total_cmp(&b.si()));
             let mid = values.len() / 2;
             if values.len() % 2 == 1 {
                 return values[mid].clone();

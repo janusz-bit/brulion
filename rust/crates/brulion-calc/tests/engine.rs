@@ -741,3 +741,64 @@ fn error_messages() {
     assert!(CalcError::default().message(PL).is_empty());
     assert_eq!(boolean_word(false, PL), "fałsz");
 }
+
+#[test]
+fn nan_extremes_ignore_argument_order() {
+    // Any NaN argument makes min, max and median NaN, wherever it stands.
+    for (expression, expected) in [
+        ("max(0/0; 5)", "NaN"),
+        ("max(5; 0/0)", "NaN"),
+        ("min(0/0; 5)", "NaN"),
+        ("min(5; 0/0)", "NaN"),
+        ("median(0/0; 1; 2)", "NaN"),
+        ("median(1; 2; 0/0)", "NaN"),
+        ("median(1; 0/0; 2)", "NaN"),
+        ("median(1; 2; 0/0; 3)", "NaN"),
+        ("max(1 km; 0/0 m)", "NaN m"),
+        ("max(3; 1; 2)", "3"),
+        ("min(3; 1; 2)", "1"),
+        ("median(3; 1; 2)", "2"),
+        ("median(4; 1; 3; 2)", "2,5"),
+        ("median(-0; 0)", "0"),
+    ] {
+        assert_eq!(inl(expression), expected, "{expression}");
+    }
+    // Long lists (sort_by may panic on an order that is not total past 20 items).
+    let mut items: Vec<String> = (1..=30).map(|i| i.to_string()).collect();
+    for at in [0, 7, 15, 29] {
+        items[at] = "0/0".to_string();
+    }
+    let list = items.join("; ");
+    for function in ["max", "min", "median"] {
+        assert_eq!(inl(&format!("{function}({list})")), "NaN", "{function}");
+    }
+    let rev: Vec<String> = items.iter().rev().cloned().collect();
+    for function in ["max", "min", "median"] {
+        assert_eq!(
+            inl(&format!("{function}({})", rev.join("; "))),
+            "NaN",
+            "{function}"
+        );
+    }
+}
+
+#[test]
+fn root_units() {
+    for (expression, expected) in [
+        ("sqrt(1 ha)", "100 m"),
+        ("sqrt(4 ha)", "200 m"),
+        ("sqrt(1 a)", "10 m"),
+        ("sqrt(1 km^2)", "1 km"),
+        ("sqrt(16 m²)", "4 m"),
+        ("cbrt(1 l)", "0,1 m"),
+        ("cbrt(1 ml)", "0,01 m"),
+        ("cbrt(1000 l)", "1 m"),
+        ("cbrt(8 cm³)", "2 cm"),
+        ("sqrt(1 m)", "!Niezgodne jednostki"),
+        ("sqrt(1 l)", "!Niezgodne jednostki"),
+        ("cbrt(1 ha)", "!Niezgodne jednostki"),
+        ("sqrt(2 kg)", "!Niezgodne jednostki"),
+    ] {
+        assert_eq!(inl(expression), expected, "{expression}");
+    }
+}

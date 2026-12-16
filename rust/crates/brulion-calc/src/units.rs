@@ -744,19 +744,37 @@ impl Unit {
         Unit::simplified(factors)
     }
 
-    /// The n-th root, when every power is divisible by n (m² → m).
+    /// The n-th root, when every power is divisible by n (m² → m, km² → km); otherwise when the
+    /// dimension is, with areas and volumes written as powers of metres (ha → 100 m, l → 0,1 m).
     pub fn root(&self, n: i32) -> Option<Unit> {
         if n <= 0 {
             return None;
         }
-        let mut factors = expand_powers(self.factors.clone());
-        for f in &mut factors {
-            if f.power % n != 0 {
-                return None;
+        let divided = |factors: Vec<UnitFactor>| -> Option<Unit> {
+            let mut factors = factors;
+            for f in &mut factors {
+                if f.power % n != 0 {
+                    return None;
+                }
+                f.power /= n;
             }
-            f.power /= n;
+            Some(Unit::simplified(factors))
+        };
+        let expanded = expand_powers(self.factors.clone());
+        if let Some(root) = divided(expanded.clone()) {
+            return Some(root);
         }
-        Some(Unit::simplified(factors))
+        let in_metres = expanded
+            .into_iter()
+            .map(|f| match f.def.dimension {
+                [k, 0, 0, 0, 0, 0] if k > 1 => UnitFactor {
+                    def: unit_at(M),
+                    power: saturated_power(i64::from(k) * i64::from(f.power)),
+                },
+                _ => f,
+            })
+            .collect::<Vec<_>>();
+        divided(merge_factors(&in_metres))
     }
 }
 
