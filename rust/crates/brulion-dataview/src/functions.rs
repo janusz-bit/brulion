@@ -217,6 +217,20 @@ enum QtField {
     AmPm,
 }
 
+/// `s` after `prefix`, letter case aside ([`brulion_qt::starts_with_ignoring_case`]): the
+/// matched letters' own bytes are skipped, which can differ in length from the prefix's ("\u{17F}ep"
+/// matches "Sep" in four bytes).
+fn strip_prefix_ignoring_case<'s>(s: &'s str, prefix: &str) -> Option<&'s str> {
+    if !brulion_qt::starts_with_ignoring_case(s, prefix) {
+        return None;
+    }
+    let len = s
+        .char_indices()
+        .nth(prefix.chars().count())
+        .map_or(s.len(), |(i, _)| i);
+    Some(&s[len..])
+}
+
 /// date(text, format) with a time: the converted Qt format read field by field, numbers of one
 /// or two digits (exactly two for a doubled letter), names of months, AM/PM in any case.
 fn parse_date_time(text: &str, fields: &[QtField]) -> Option<(Date, Time)> {
@@ -245,13 +259,12 @@ fn parse_date_time(text: &str, fields: &[QtField]) -> Option<(Date, Time)> {
             QtField::Year2 => y = 1900 + num(&mut rest, 2, 2)?,
             QtField::Month(n) if *n >= 3 => {
                 let long = *n == 4;
-                let (m, len) = (1..=12).find_map(|m| {
+                let (m, after) = (1..=12).find_map(|m| {
                     let name = qt_format::month_name(QtLocale::C, m, long);
-                    brulion_qt::starts_with_ignoring_case(rest, name)
-                        .then_some((m as i32, name.len()))
+                    strip_prefix_ignoring_case(rest, name).map(|after| (m as i32, after))
                 })?;
                 mo = m;
-                rest = &rest[len..];
+                rest = after;
             }
             QtField::Month(n) => mo = num(&mut rest, *n, 2)?,
             QtField::Day(n) => d = num(&mut rest, *n, 2)?,
@@ -263,14 +276,13 @@ fn parse_date_time(text: &str, fields: &[QtField]) -> Option<(Date, Time)> {
             QtField::Minute(n) => mi = num(&mut rest, *n, 2)?,
             QtField::Second(n) => s = num(&mut rest, *n, 2)?,
             QtField::AmPm => {
-                if brulion_qt::starts_with_ignoring_case(rest, "AM") {
-                    pm = Some(false);
-                } else if brulion_qt::starts_with_ignoring_case(rest, "PM") {
-                    pm = Some(true);
-                } else {
-                    return None;
-                }
-                rest = &rest[2..];
+                let (is_pm, after) = strip_prefix_ignoring_case(rest, "AM")
+                    .map(|after| (false, after))
+                    .or_else(|| {
+                        strip_prefix_ignoring_case(rest, "PM").map(|after| (true, after))
+                    })?;
+                pm = Some(is_pm);
+                rest = after;
             }
         }
     }

@@ -660,8 +660,13 @@ impl Object for AttachmentObject {
         let ext = paths::extension(path);
         Ok(Some(match key {
             "name" => {
+                // Cut at the original name's last dot: `ext` is lower-cased, and lower-casing can
+                // change a letter's byte length ("\u{212A}" → "k", "\u{130}" → "i\u{307}").
                 let base = paths::basename(path);
-                Value::string(&base[..base.len() - ext.len().min(base.len())])
+                Value::string(match base.rfind('.') {
+                    Some(i) if i > 0 => &base[..i],
+                    _ => base,
+                })
             }
             "path" => Value::string(path),
             "folder" => Value::string(paths::dirname(path)),
