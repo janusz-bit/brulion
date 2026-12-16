@@ -1146,7 +1146,8 @@ pub fn render(source: &str, metrics: &Metrics) -> DiagramResult {
             ));
             return r;
         }
-        Kind::Unsupported => {
+        // detect_kind never gives Extended: only render_extended reports it.
+        Kind::Unsupported | Kind::Extended => {
             r.error = Some(make_error(ErrorCode::Unsupported, 0, r.type_name.clone()));
             return r;
         }

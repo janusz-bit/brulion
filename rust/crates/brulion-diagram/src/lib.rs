@@ -227,6 +227,9 @@ pub enum Kind {
     Flowchart,
     Sequence,
     Pie,
+    /// A type drawn only by [`render_extended`] (`classDiagram`, `gantt`, `gitGraph`, …;
+    /// `type_name` says which).
+    Extended,
     /// A Mermaid type Brulion does not draw yet (`type_name` says which).
     Unsupported,
     /// No Mermaid header: empty, or not a diagram type.

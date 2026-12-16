@@ -357,3 +357,280 @@ proptest! {
         }
     }
 }
+
+// ---- The extended types (`render_extended`) ------------------------------------------------------
+
+/// Labels and titles that try to break out of the generated flowchart, the front matter or the
+/// SVG.
+const HOSTILE: &[&str] = &[
+    "<>&\"'",
+    "</text><script>alert(1)</script>",
+    "]]>",
+    "<br>",
+    "A<br>---<br>B",
+    "---",
+    "#quot;",
+    "#35;",
+    "&amp;lt;",
+    "&lt;svg onload=alert(1)&gt;",
+    "<a href=\"javascript:x\">x</a>",
+    "<foreignObject>",
+    "ąćęłńóśźż",
+    "ŻÓŁĆ Gęślą",
+    "👩‍💻👨‍👩‍👧",
+    "שלום עולם",
+    "مرحبا",
+    "end",
+    "click",
+    "style",
+    "class",
+    "classDef",
+    "linkStyle",
+    "subgraph",
+    "direction",
+    "|",
+    ":",
+    "[x]",
+    "((x))",
+    "{",
+    "}",
+    "\"",
+    "`",
+    "%%",
+    "::icon(x)",
+    ":::c",
+    "nan",
+    "inf",
+    "\u{feff}",
+];
+
+/// Statement templates of each extended type: `{t}` a title, `{a}`/`{b}` labels.
+const EXTENDED: &[(&str, &[&str])] = &[
+    (
+        "classDiagram",
+        &[
+            "class {a}",
+            "{a} <|-- {b} : {t}",
+            "{a} : +{b}",
+            "class {a} {\n  +{b}\n}",
+        ],
+    ),
+    ("classDiagram-v2", &["{a} --> {b} : {t}", "{a} : {b}"]),
+    (
+        "stateDiagram",
+        &["[*] --> {a}", "{a} --> {b} : {t}", "{a} : {b}"],
+    ),
+    (
+        "stateDiagram-v2",
+        &[
+            "state \"{t}\" as {a}",
+            "{a} --> {b}",
+            "{b} --> [*]",
+            "direction LR",
+        ],
+    ),
+    (
+        "erDiagram",
+        &["{a} ||--o{ {b} : {t}", "{a} {\n  string {b} PK\n}"],
+    ),
+    (
+        "mindmap",
+        &[
+            "  {a}",
+            "    {b}",
+            "    {a}[{b}]",
+            "      {b}(({t}))",
+            "    ::icon({a})",
+        ],
+    ),
+    (
+        "gantt",
+        &["title {t}", "section {a}", "{b} :a1, 2026-12-01, 5d"],
+    ),
+    ("timeline", &["title {t}", "{a} : {b} : {t}", "section {a}"]),
+    (
+        "gitGraph",
+        &[
+            "commit id: \"{a}\"",
+            "branch {b}",
+            "checkout {b}",
+            "commit",
+            "merge {a}",
+        ],
+    ),
+    ("journey", &["title {t}", "section {a}", "{b}: 5: {a}"]),
+    (
+        "quadrantChart",
+        &[
+            "title {t}",
+            "x-axis {a} --> {b}",
+            "quadrant-1 {a}",
+            "{b}: [0.3, 0.6]",
+            "{a}: [{b}, 0.5]",
+        ],
+    ),
+    (
+        "xychart-beta",
+        &[
+            "title \"{t}\"",
+            "x-axis [{a}, {b}]",
+            "bar [1, {b}, 3]",
+            "line [{a}, 2]",
+        ],
+    ),
+    ("xychart", &["x-axis [{a}]", "bar [5, 6]"]),
+    ("kanban", &["{a}", "  {b}", "  {t}"]),
+];
+
+fn extended_source() -> impl Strategy<Value = String> {
+    (
+        0..EXTENDED.len(),
+        pick(HOSTILE),
+        any::<bool>(),
+        prop::collection::vec(
+            (any::<prop::sample::Index>(), pick(HOSTILE), pick(HOSTILE)),
+            0..10,
+        ),
+    )
+        .prop_map(|(ty, title, front_matter, stmts)| {
+            let (name, templates) = EXTENDED[ty];
+            let mut out = String::new();
+            if front_matter {
+                out.push_str(&format!("---\ntitle: {title}\n---\n"));
+            }
+            out.push_str(name);
+            if name == "mindmap" {
+                out.push_str("\n  root((Korzeń))");
+            }
+            for (i, a, b) in stmts {
+                let t = i.get(templates);
+                out.push('\n');
+                out.push_str(&t.replace("{t}", title).replace("{a}", a).replace("{b}", b));
+            }
+            out
+        })
+}
+
+/// What a drawn extended diagram must be: finite, within the extent, well-formed SVG with no
+/// script, handler, link or foreign content.
+fn check_extended(src: &str) -> Result<(), TestCaseError> {
+    use crate::{ErrorCode, ItemKind, limits, render_extended};
+    let started = std::time::Instant::now();
+    let r = render_extended(src, &crate::approximate_metrics(14.0));
+    prop_assert!(
+        started.elapsed() < std::time::Duration::from_secs(5),
+        "slow: {:?} for {src:?}",
+        started.elapsed()
+    );
+    if let Some(e) = &r.error {
+        prop_assert!(e.line >= 0);
+        // Hostile labels never break the generated source: only the size limits refuse one.
+        prop_assert!(
+            e.code == ErrorCode::TooLarge || r.kind == crate::Kind::Unknown,
+            "{e:?} for {src:?}"
+        );
+        prop_assert!(r.scene.items.is_empty());
+        return Ok(());
+    }
+    let scene = &r.scene;
+    prop_assert!(scene.size.width.is_finite() && scene.size.height.is_finite());
+    prop_assert!(scene.size.width <= limits::MAX_SCENE_EXTENT);
+    prop_assert!(scene.size.height <= limits::MAX_SCENE_EXTENT);
+    for it in &scene.items {
+        let rect = it.rect;
+        prop_assert!(
+            [rect.x, rect.y, rect.width, rect.height]
+                .iter()
+                .all(|v| v.is_finite())
+        );
+        for op in &it.path {
+            prop_assert!(
+                [op.p.x, op.p.y, op.c1.x, op.c1.y, op.c2.x, op.c2.y]
+                    .iter()
+                    .all(|v| v.is_finite()),
+                "non-finite path in {src:?}"
+            );
+        }
+        if it.kind == ItemKind::Text {
+            for line in &it.lines {
+                prop_assert!(brulion_util::strings::utf16_len(line) <= limits::MAX_LABEL_LENGTH);
+            }
+        }
+    }
+    let svg = to_svg(
+        scene,
+        &light_palette(),
+        Some(&dark_palette()),
+        &SvgOptions::default(),
+    );
+    let Some((elements, attributes)) = well_formed(&svg) else {
+        return Err(TestCaseError::fail(format!("malformed SVG for {src:?}")));
+    };
+    let lower = svg.to_ascii_lowercase();
+    prop_assert!(!lower.contains("<script"), "{src:?}");
+    prop_assert!(!lower.contains("<foreignobject"), "{src:?}");
+    for e in &elements {
+        prop_assert!(
+            matches!(
+                e.as_str(),
+                "svg" | "title" | "style" | "path" | "rect" | "text" | "tspan" | "g"
+            ),
+            "element {e} for {src:?}"
+        );
+    }
+    for a in &attributes {
+        let a = a.to_ascii_lowercase();
+        prop_assert!(
+            !a.starts_with("on") && !a.contains("href"),
+            "attribute {a} for {src:?}"
+        );
+    }
+    Ok(())
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig { cases: 600, ..ProptestConfig::default() })]
+
+    #[test]
+    fn extended_types_render_hostile_labels_safely(src in extended_source()) {
+        check_extended(&src)?;
+    }
+}
+
+#[test]
+fn extended_types_with_many_statements_stay_bounded() {
+    for (name, templates) in EXTENDED {
+        for count in [1, 50, 400, 2000] {
+            let mut src = (*name).to_owned();
+            if *name == "mindmap" {
+                src.push_str("\n  root((Korzeń))");
+            }
+            for i in 0..count {
+                let t = templates[i % templates.len()];
+                src.push('\n');
+                src.push_str(
+                    &t.replace("{t}", "ż")
+                        .replace("{a}", &format!("Węzeł{}", i % 97))
+                        .replace("{b}", &format!("N{}", i % 89)),
+                );
+            }
+            if let Err(e) = check_extended(&src) {
+                panic!("{name} × {count}: {e}");
+            }
+        }
+    }
+}
+
+#[test]
+fn keyword_ids_matrix_keeps_every_edge() {
+    use super::extended::{KEYWORDS, keyword_sources};
+    for kw in KEYWORDS {
+        for src in keyword_sources(kw) {
+            if let Err(e) = check_extended(&src) {
+                panic!("{kw}: {e}");
+            }
+            let r = crate::render_extended(&src, &crate::approximate_metrics(14.0));
+            assert!(r.ok(), "{src:?}: {:?}", r.error);
+        }
+    }
+}

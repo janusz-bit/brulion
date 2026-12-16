@@ -19,6 +19,26 @@ fn fnv1a64(bytes: &[u8]) -> u64 {
     h
 }
 
+/// Words a flowchart statement may start with: as a node id they would be read as the keyword
+/// (`click --> B` drops the edge, `subgraph --> B` opens a block), so they get a suffix.
+const FLOW_KEYWORDS: [&str; 15] = [
+    "end",
+    "subgraph",
+    "direction",
+    "classDef",
+    "class",
+    "style",
+    "linkStyle",
+    "click",
+    "href",
+    "callback",
+    "title",
+    "accTitle",
+    "accDescr",
+    "graph",
+    "flowchart",
+];
+
 fn safe_id(raw: &str, fallback: usize) -> String {
     let mut out = String::with_capacity(raw.len());
     let mut replaced = false;
@@ -34,7 +54,8 @@ fn safe_id(raw: &str, fallback: usize) -> String {
         return format!("n_{fallback}");
     }
     let starts_with_digit = out.chars().next().is_some_and(|c| c.is_ascii_digit());
-    if replaced || starts_with_digit {
+    let reserved = FLOW_KEYWORDS.iter().any(|k| k.eq_ignore_ascii_case(&out));
+    if replaced || starts_with_digit || reserved {
         let hash = fnv1a64(raw.as_bytes());
         if starts_with_digit {
             out = format!("n_{out}_{hash:016x}");
@@ -43,6 +64,12 @@ fn safe_id(raw: &str, fallback: usize) -> String {
         }
     }
     out
+}
+
+/// `direction LR` and the like: a state or class named `direction` is not one.
+fn is_direction_statement(line: &str) -> bool {
+    line.strip_prefix("direction ")
+        .is_some_and(|d| matches!(d.trim(), "TB" | "TD" | "BT" | "LR" | "RL"))
 }
 
 fn escape_flow_label(s: &str) -> String {
@@ -171,6 +198,11 @@ fn push_text(
     bold: bool,
     color: Role,
 ) {
+    let lines = lines
+        .iter()
+        .flat_map(|l| l.split('\n'))
+        .map(common::cap_length)
+        .collect();
     items.push(Item {
         kind: ItemKind::Text,
         rect,
@@ -190,37 +222,96 @@ fn add_title_if_any(items: &mut Vec<Item>, title: &str, width: f64, font_size: f
         return 16.0;
     }
     let ts = font_size * 1.25;
+    // A front-matter title may hold line breaks (`<br>`): one line each.
+    let lines: Vec<String> = title
+        .split('\n')
+        .take(limits::MAX_LABEL_LINES)
+        .map(str::to_owned)
+        .collect();
+    let height = ts * 1.5 + (lines.len() - 1) as f64 * ts * 1.3;
     push_text(
         items,
-        RectF::new(16.0, 12.0, (width - 32.0).max(80.0), ts * 1.5),
-        vec![title.to_owned()],
+        RectF::new(16.0, 12.0, (width - 32.0).max(80.0), height),
+        lines,
         Align::HCenter,
         ts,
         true,
         Role::Title,
     );
-    12.0 + ts * 1.5 + 14.0
+    12.0 + height + 14.0
 }
 
 fn ok_scene(type_name: &str, scene: Scene) -> DiagramResult {
     DiagramResult {
-        kind: Kind::Flowchart,
+        kind: Kind::Extended,
         type_name: type_name.to_owned(),
         scene,
         error: None,
     }
 }
 
+/// Draws `flow`, a flowchart generated from another type, titled `title` (already a label's text:
+/// set on the chart, never written into the generated source, where a `---` or an entity in it
+/// would be read again).
+fn render_lowered(type_name: &str, flow: &str, title: &str, metrics: &Metrics) -> DiagramResult {
+    let mut res = DiagramResult {
+        kind: Kind::Extended,
+        type_name: type_name.to_owned(),
+        ..DiagramResult::default()
+    };
+    let drawn = crate::flowchart::parse_flowchart(flow).and_then(|mut chart| {
+        chart.title = title.to_owned();
+        let laid = crate::flowchart::layout_flowchart(&chart, metrics)?;
+        Ok(crate::flowchart::draw_flowchart(&chart, &laid, metrics))
+    });
+    match drawn {
+        Ok(scene) => res.scene = scene,
+        Err(e) => res.error = Some(e),
+    }
+    res
+}
+
+/// A drawn scene beyond any screen, or with a coordinate that is no number, is reported as too
+/// large and not drawn (as [`render`] does for its own types).
+fn bounded(mut res: DiagramResult) -> DiagramResult {
+    if res.error.is_some() {
+        return res;
+    }
+    let size_ok = res.scene.size.width <= limits::MAX_SCENE_EXTENT
+        && res.scene.size.height <= limits::MAX_SCENE_EXTENT;
+    let finite = res.scene.items.iter().all(|it| {
+        let r = it.rect;
+        [r.x, r.y, r.width, r.height]
+            .into_iter()
+            .chain(
+                it.path
+                    .iter()
+                    .flat_map(|op| [op.p.x, op.p.y, op.c1.x, op.c1.y, op.c2.x, op.c2.y]),
+            )
+            .all(f64::is_finite)
+    });
+    if !(size_ok && finite) {
+        res.scene = Scene::default();
+        res.error = Some(common::make_error(crate::ErrorCode::TooLarge, 0, "size"));
+    }
+    res
+}
+
 /// Render a `classDiagram` by lowering classes, members, and UML relations into a clean layered
 /// flowchart.
-fn render_class_diagram(lines: &[String], title: &str, metrics: &Metrics) -> DiagramResult {
+fn render_class_diagram(
+    type_name: &str,
+    lines: &[String],
+    title: &str,
+    metrics: &Metrics,
+) -> DiagramResult {
     let mut classes: BTreeMap<String, Vec<String>> = BTreeMap::new();
     let mut edges: Vec<(String, String, String, bool)> = Vec::new();
     let mut current_class: Option<String> = None;
 
     for raw in lines.iter().skip(1).take(limits::MAX_STATEMENTS) {
         let line = raw.trim();
-        if line.is_empty() || line.starts_with("%%") || line.starts_with("direction ") {
+        if line.is_empty() || line.starts_with("%%") || is_direction_statement(line) {
             continue;
         }
         if let Some(cls) = current_class.clone() {
@@ -287,9 +378,6 @@ fn render_class_diagram(lines: &[String], title: &str, metrics: &Metrics) -> Dia
     }
 
     let mut flow = String::new();
-    if !title.is_empty() {
-        flow.push_str(&format!("---\ntitle: {title}\n---\n"));
-    }
     flow.push_str("flowchart TD\n");
     let mut node_ids: HashMap<&str, String> = HashMap::with_capacity(classes.len());
     for (idx, (name, members)) in classes.iter().enumerate() {
@@ -321,9 +409,7 @@ fn render_class_diagram(lines: &[String], title: &str, metrics: &Metrics) -> Dia
             ));
         }
     }
-    let mut res = render(&flow, metrics);
-    res.type_name = "classDiagram".to_owned();
-    res
+    render_lowered(type_name, &flow, title, metrics)
 }
 
 /// Render `stateDiagram` / `stateDiagram-v2` via layered flowchart lowering.
@@ -355,7 +441,7 @@ fn render_state_diagram(
         let line = raw.trim();
         if line.is_empty()
             || line.starts_with("%%")
-            || line.starts_with("direction ")
+            || is_direction_statement(line)
             || line.starts_with("note ")
             || line == "end note"
             || line == "}"
@@ -394,9 +480,6 @@ fn render_state_diagram(
     }
 
     let mut flow = String::new();
-    if !title.is_empty() {
-        flow.push_str(&format!("---\ntitle: {title}\n---\n"));
-    }
     flow.push_str("flowchart TD\n");
     let mut emitted: HashMap<String, String> = HashMap::new();
     let mut seq = 0usize;
@@ -429,9 +512,7 @@ fn render_state_diagram(
             flow.push_str(&format!("  {a} -->|\"{}\"| {b}\n", escape_flow_label(lbl)));
         }
     }
-    let mut res = render(&flow, metrics);
-    res.type_name = type_name.to_owned();
-    res
+    render_lowered(type_name, &flow, title, metrics)
 }
 
 /// Render `erDiagram` entities, attributes, and cardinality relations via flowchart LR.
@@ -482,9 +563,6 @@ fn render_er_diagram(lines: &[String], title: &str, metrics: &Metrics) -> Diagra
     }
 
     let mut flow = String::new();
-    if !title.is_empty() {
-        flow.push_str(&format!("---\ntitle: {title}\n---\n"));
-    }
     flow.push_str("flowchart LR\n");
     let mut node_ids: HashMap<&str, String> = HashMap::with_capacity(entities.len());
     for (idx, (name, attrs)) in entities.iter().enumerate() {
@@ -511,9 +589,46 @@ fn render_er_diagram(lines: &[String], title: &str, metrics: &Metrics) -> Diagra
             escape_flow_label(lbl)
         ));
     }
-    let mut res = render(&flow, metrics);
-    res.type_name = "erDiagram".to_owned();
-    res
+    render_lowered("erDiagram", &flow, title, metrics)
+}
+
+/// The text of a mindmap node as Mermaid shows it: `id[Square]`, `id(Rounded)`, `id((Circle))`,
+/// `id))Bang((`, `id)Cloud(`, `id{{Hexagon}}` → what is inside the brackets (a `"quoted"` or
+/// `` "`markdown`" `` text unquoted), plain text as it is; a trailing `:::class` is dropped.
+fn mindmap_label(text: &str) -> &str {
+    const SHAPES: [(&str, &str); 6] = [
+        ("((", "))"),
+        ("))", "(("),
+        ("{{", "}}"),
+        ("(", ")"),
+        (")", "("),
+        ("[", "]"),
+    ];
+    let text = text.split_once(":::").map_or(text, |(t, _)| t).trim();
+    let mut best: Option<(usize, &str)> = None;
+    for (open, close) in SHAPES {
+        let Some(at) = text.find(open) else {
+            continue;
+        };
+        let start = at + open.len();
+        if !text.ends_with(close) || start > text.len() - close.len() {
+            continue;
+        }
+        // The earliest opener wins; at the same place, the longer one (listed first).
+        if best.is_none_or(|(b, _)| at < b) {
+            best = Some((at, &text[start..text.len() - close.len()]));
+        }
+    }
+    let inner = best.map_or(text, |(_, inner)| inner).trim();
+    let unquoted = inner
+        .strip_prefix('"')
+        .and_then(|t| t.strip_suffix('"'))
+        .unwrap_or(inner);
+    unquoted
+        .strip_prefix('`')
+        .and_then(|t| t.strip_suffix('`'))
+        .unwrap_or(unquoted)
+        .trim()
 }
 
 /// Render `mindmap` indentation trees via flowchart LR.
@@ -539,10 +654,11 @@ fn render_mindmap(raw_source: &str, title: &str, metrics: &Metrics) -> DiagramRe
             .take_while(|c| *c == ' ' || *c == '\t')
             .map(|c| if c == '\t' { 4 } else { 1 })
             .sum::<usize>();
-        let clean = trimmed
-            .trim_start_matches("root")
-            .trim_matches(|c| matches!(c, '(' | ')' | '[' | ']' | '{' | '}' | '"' | '`'))
-            .trim();
+        // `::icon(…)` decorates the node above it.
+        if trimmed.starts_with("::icon(") {
+            continue;
+        }
+        let clean = mindmap_label(trimmed);
         if clean.is_empty() {
             continue;
         }
@@ -562,9 +678,6 @@ fn render_mindmap(raw_source: &str, title: &str, metrics: &Metrics) -> DiagramRe
     }
 
     let mut flow = String::new();
-    if !title.is_empty() {
-        flow.push_str(&format!("---\ntitle: {title}\n---\n"));
-    }
     flow.push_str("flowchart LR\n");
     for (idx, (id, lbl)) in nodes.iter().enumerate() {
         if idx == 0 {
@@ -576,9 +689,7 @@ fn render_mindmap(raw_source: &str, title: &str, metrics: &Metrics) -> DiagramRe
     for (a, b) in &edges {
         flow.push_str(&format!("  {a} --- {b}\n"));
     }
-    let mut res = render(&flow, metrics);
-    res.type_name = "mindmap".to_owned();
-    res
+    render_lowered("mindmap", &flow, title, metrics)
 }
 
 /// Render native `gantt` chart bars grouped by section.
@@ -1047,6 +1158,8 @@ fn render_quadrant(lines: &[String], fm_title: &str, metrics: &Metrics) -> Diagr
             let clean = coords.trim().trim_matches(|c| c == '[' || c == ']');
             if let Some((xs, ys)) = clean.split_once(',')
                 && let (Ok(x), Ok(y)) = (xs.trim().parse::<f64>(), ys.trim().parse::<f64>())
+                && x.is_finite()
+                && y.is_finite()
             {
                 points.push((name.trim().to_owned(), x.clamp(0.0, 1.0), y.clamp(0.0, 1.0)));
             }
@@ -1162,7 +1275,12 @@ fn render_quadrant(lines: &[String], fm_title: &str, metrics: &Metrics) -> Diagr
 }
 
 /// Render native `xychart-beta` bar & line series.
-fn render_xychart(lines: &[String], fm_title: &str, metrics: &Metrics) -> DiagramResult {
+fn render_xychart(
+    type_name: &str,
+    lines: &[String],
+    fm_title: &str,
+    metrics: &Metrics,
+) -> DiagramResult {
     let mut title = fm_title.to_owned();
     let mut x_labels: Vec<String> = Vec::new();
     let mut bars: Vec<Vec<f64>> = Vec::new();
@@ -1176,6 +1294,7 @@ fn render_xychart(lines: &[String], fm_title: &str, metrics: &Metrics) -> Diagra
         inner
             .split(',')
             .filter_map(|s| s.trim().parse::<f64>().ok())
+            .filter(|v| v.is_finite())
             .collect()
     };
 
@@ -1280,7 +1399,7 @@ fn render_xychart(lines: &[String], fm_title: &str, metrics: &Metrics) -> Diagra
     }
 
     ok_scene(
-        "xychart-beta",
+        type_name,
         Scene {
             size: SizeF::new(width, plot.bottom() + 36.0),
             items,
@@ -1405,8 +1524,10 @@ pub fn render_extended(source: &str, metrics: &Metrics) -> DiagramResult {
         return base;
     }
 
-    match base.type_name.as_str() {
-        "classDiagram" => render_class_diagram(&lines, &fm_title, metrics),
+    let res = match base.type_name.as_str() {
+        "classDiagram" | "classDiagram-v2" => {
+            render_class_diagram(&base.type_name, &lines, &fm_title, metrics)
+        }
         "stateDiagram" | "stateDiagram-v2" => {
             render_state_diagram(&base.type_name, &lines, &fm_title, metrics)
         }
@@ -1417,10 +1538,11 @@ pub fn render_extended(source: &str, metrics: &Metrics) -> DiagramResult {
         "gitGraph" => render_git_graph(&lines, &fm_title, metrics),
         "journey" => render_journey(&lines, &fm_title, metrics),
         "quadrantChart" => render_quadrant(&lines, &fm_title, metrics),
-        "xychart-beta" => render_xychart(&lines, &fm_title, metrics),
+        "xychart-beta" | "xychart" => render_xychart(&base.type_name, &lines, &fm_title, metrics),
         "kanban" => render_kanban(source, &fm_title, metrics),
-        _ => base,
-    }
+        _ => return base,
+    };
+    bounded(res)
 }
 
 #[cfg(test)]
