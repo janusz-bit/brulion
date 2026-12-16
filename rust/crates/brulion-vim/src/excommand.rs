@@ -255,15 +255,27 @@ struct SubstituteCommand {
     flags: String,
 }
 
+/// :s's flags with a leading `&` (Vim's "keep the flags") as the last :s's; the result is
+/// the new last flags.
+fn flags_kept(flags: &str, shared: &mut Shared) -> String {
+    let flags = match flags.strip_prefix('&') {
+        Some(rest) => format!("{}{rest}", shared.last_substitute_flags),
+        None => flags.to_owned(),
+    };
+    shared.last_substitute_flags = flags.clone();
+    flags
+}
+
 /// :s's arguments: /pattern/replacement/flags, or only flags (`:s`, `:s g`, `&`) for the last
 /// ones. A new pattern and replacement become the last ones.
 fn substitute_command_of(args: &str, shared: &mut Shared) -> SubstituteCommand {
     let d = args.chars().next();
     let Some(d) = d.filter(|&d| is_delimiter(d)) else {
+        let flags = flags_kept(args.trim(), shared);
         return SubstituteCommand {
             pattern: shared.last_substitute.clone(),
             replacement: shared.last_replacement.clone(),
-            flags: args.trim().to_owned(),
+            flags,
         };
     };
     let Some(p) = pattern_command_of(args, &shared.last_search) else {
@@ -278,12 +290,13 @@ fn substitute_command_of(args: &str, shared: &mut Shared) -> SubstituteCommand {
     let replacement =
         with_last_replacement(&until_delimiter(&rest, &mut i, d), &shared.last_replacement);
     let flags: String = rest[i..].iter().collect();
+    let flags = flags_kept(flags.trim(), shared);
     shared.last_substitute = p.pattern.clone();
     shared.last_replacement = replacement.clone();
     SubstituteCommand {
         pattern: p.pattern,
         replacement,
-        flags: flags.trim().to_owned(),
+        flags,
     }
 }
 
@@ -751,7 +764,9 @@ impl Ctx<'_> {
             return;
         }
         if name == "&" || name == "&&" {
-            self.substitute(first, last, "");
+            // :&& keeps the last flags, :& drops them (and :&{flags} gives new ones).
+            // (After a blank: no delimiter, so no pattern — & is one too.)
+            self.substitute(first, last, &format!(" {}{args}", &name[1..]));
             return;
         }
         self.msg_arg(Message::NotAnEditorCommand, text);
@@ -933,6 +948,9 @@ impl Ctx<'_> {
         while l <= last && l <= self.last_line() {
             self.b.set_cursor(Position::new(l, 0));
             self.run_keys_now(&played);
+            if self.message == Message::MacroStopped {
+                break; // (too deep: no line runs it again)
+            }
             l += 1;
         }
         self.b.end_change();

@@ -1709,4 +1709,57 @@ pub const KEYS: &[(&str, &str, &str, &str)] = &[
     ),
     (":g does not nest", "|a\nb", ":g/a/g/b/d<CR>", "|a\nb"),
     (":g empty pattern", "|ab\nc\nab", "/ab<CR>gg:g//d<CR>", "|c"),
+    // Visual text objects grow the selection (Vim's).
+    ("vawaw grows", "|one two three", "vawawd", "|three"),
+    ("va(a( grows", "f((|a))", "va(a(d", "|f"),
+    ("vipip grows", "|a\nb\n\nc\nd\n\ne", "vipipd", "|c\nd\n\ne"),
+    ("vi\"i\" grows", "x \"b|c\" d", "vi\"i\"d", "x | d"),
+    (
+        "va(a( grows Polish",
+        "zażółć gęślą (jaźń (ą|ę))",
+        "va(a(d",
+        "zażółć gęślą| ",
+    ),
+    // :&& keeps the last :s's flags, :& drops them.
+    (
+        ":&& keeps the flags",
+        "|a a",
+        ":s/a/b/g<CR>u:&&<CR>",
+        "|b b",
+    ),
+    (":& drops the flags", "|a a", ":s/a/b/g<CR>u:&<CR>", "|b a"),
+    (
+        ":s & keeps the flags",
+        "|a a\na a",
+        ":s/a/b/g<CR>j:s/a/c/&<CR>",
+        "b b\n|c c",
+    ),
+    // An auto-indent nothing was typed after goes again at Esc.
+    (
+        "o<Esc> drops the indent",
+        "    |foo",
+        "o<Esc>",
+        "    foo\n|",
+    ),
+    (
+        "O<Esc> drops the indent",
+        "    |foo",
+        "O<Esc>",
+        "|\n    foo",
+    ),
+    ("cc<Esc> drops the indent", "    |foo", "cc<Esc>", "|"),
+    ("3o<Esc> drops the indent", "  |a", "3o<Esc>", "  a\n\n\n|"),
+    (
+        "o keeps a typed line's indent",
+        "    |foo",
+        "obar<Esc>",
+        "    foo\n    ba|r",
+    ),
+    // Private-use characters (Nerd Font/Powerline glyphs) are text, not keys.
+    ("R private use", "|ab", "R<Esc>", "|b"),
+    ("r private use", "|ab", "r", "|b"),
+    ("f private use", "|ab", "f", "a|b"),
+    ("/ private use", "|a b", "/<CR>", "a b|"),
+    (":s private use", "|a b", ":s/b//<CR>", "|a "),
+    ("private use is no arrow key", "|a\nb", "", "|a\nb"),
 ];

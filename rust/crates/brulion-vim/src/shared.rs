@@ -49,6 +49,8 @@ pub struct Shared {
     /// :s's text and replacement (:s and & without them).
     pub last_substitute: String,
     pub last_replacement: String,
+    /// The last :s's flags (:&& and :s/…/…/& keep them).
+    pub last_substitute_flags: String,
     /// The ". register.
     pub last_inserted: String,
     /// @@: the register @ ran last.
@@ -85,6 +87,7 @@ impl Default for Shared {
             last_search_forward: true,
             last_substitute: String::new(),
             last_replacement: String::new(),
+            last_substitute_flags: String::new(),
             last_inserted: String::new(),
             last_macro: None,
             last_command: String::new(),

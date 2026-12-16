@@ -14,6 +14,10 @@ use crate::{Message, Mode, Position};
 /// The most keys one @ plays (a recursive macro that never fails would never end).
 const MAX_MACRO_KEYS: i64 = 400_000;
 
+/// The most :normal and @: run inside each other (`:normal @:` would run itself for ever; each
+/// level takes stack, and WebAssembly's is small): Vim's E192.
+const MAX_DEPTH: usize = 50;
+
 impl Ctx<'_> {
     pub(crate) fn start_recording(&mut self, reg: char) {
         if self.recording.is_some() {
@@ -66,13 +70,17 @@ impl Ctx<'_> {
                 return;
             }
             self.s.last_macro = Some(reg);
+            if !self.enter_nested() {
+                return;
+            }
             for _ in 0..n {
                 self.e.clear_message();
                 self.run_ex_command(&command);
-                if self.command_failed() {
+                if self.command_failed() || self.message == Message::MacroStopped {
                     break;
                 }
             }
+            self.e.depth -= 1;
             return;
         }
         let keys = self.s.macro_keys(reg);
@@ -111,6 +119,9 @@ impl Ctx<'_> {
 
     /// :normal — the keys at once, whatever a macro around it still has to play.
     pub(crate) fn run_keys_now(&mut self, keys: &[Key]) {
+        if !self.enter_nested() {
+            return;
+        }
         if !self.playing {
             self.e.key_budget = MAX_MACRO_KEYS;
         }
@@ -127,6 +138,20 @@ impl Ctx<'_> {
         }
         self.e.queue = outer;
         self.e.playing = was;
+        self.e.depth -= 1;
+    }
+
+    /// One level deeper of :normal or @:; false (and the keys still to play dropped) when that
+    /// is too deep.
+    fn enter_nested(&mut self) -> bool {
+        if self.depth >= MAX_DEPTH {
+            self.e.queue.clear();
+            self.e.failed = true;
+            self.msg(Message::MacroStopped);
+            return false;
+        }
+        self.e.depth += 1;
+        true
     }
 
     fn drain_keys(&mut self) {

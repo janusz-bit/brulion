@@ -928,3 +928,53 @@ fn known_differences() {
     let mut g = Fixture::new("|(\n  (\n)\n)");
     assert_eq!(g.run("%"), "(\n  (\n|)\n)");
 }
+
+/// Runs `keys` on `text` on a thread with a small stack (as WebAssembly's): a recursion the engine
+/// does not bound overflows it.
+fn run_on_small_stack(text: &'static str, keys: &'static str) -> (String, Message, Mode) {
+    std::thread::Builder::new()
+        .stack_size(2 << 20)
+        .spawn(move || {
+            let mut f = Fixture::new(text);
+            f.run(keys);
+            (f.dump(), f.engine.message(), f.engine.mode())
+        })
+        .expect("thread")
+        .join()
+        .expect("the keys finish")
+}
+
+#[test]
+fn normal_running_itself_stops() {
+    // :normal @: runs the last command line, which is that :normal again (Vim: E192).
+    let (text, message, mode) = run_on_small_stack("|zażółć", ":normal @:<CR>");
+    assert_eq!(text, "|zażółć");
+    assert_eq!(message, Message::MacroStopped);
+    assert_eq!(mode, Mode::Normal);
+}
+
+#[test]
+fn register_running_normal_of_itself_stops() {
+    let (text, message, mode) = run_on_small_stack("|zażółć", "qa:normal @a<CR>q@a");
+    assert_eq!(text, "|zażółć");
+    assert_eq!(message, Message::MacroStopped);
+    assert_eq!(mode, Mode::Normal);
+}
+
+#[test]
+fn global_normal_running_itself_stops() {
+    let (text, _, mode) = run_on_small_stack("|ą\nę\nż", ":g/./normal @:<CR>");
+    assert_eq!(text, "|ą\nę\nż");
+    assert_eq!(mode, Mode::Normal);
+}
+
+#[test]
+fn counted_insert_is_linear() {
+    let mut f = Fixture::new("|");
+    let started = std::time::Instant::now();
+    f.run("99999ihello<Esc>");
+    let took = started.elapsed();
+    assert_eq!(f.buffer.line(0).len(), 5 * 99_999);
+    assert_eq!(f.buffer.cursor(), Position::new(0, 5 * 99_999 - 1));
+    assert!(took.as_secs_f64() < 1.0, "99999ihello<Esc> took {took:?}");
+}

@@ -1271,3 +1271,128 @@ impl Ctx<'_> {
         None
     }
 }
+
+impl Ctx<'_> {
+    /// A text object typed in visual mode: with more than a character selected it grows the
+    /// selection, as Vim's do (`vawaw`, `va(a(`, `vipip`, `vi"i"`); otherwise the object itself.
+    pub(crate) fn text_object_grown(
+        &self,
+        keys: &str,
+        count: usize,
+        anchor: Position,
+        cursor: Position,
+    ) -> Range {
+        let k: Vec<char> = keys.chars().collect();
+        let fresh = || self.text_object(keys, count, anchor, cursor, true);
+        if k.len() != 2 || anchor == cursor {
+            return fresh();
+        }
+        let forward = cursor > anchor;
+        let (start, end) = if forward {
+            (anchor, cursor)
+        } else {
+            (cursor, anchor)
+        };
+        let after_end = self.after_char(end);
+        match k[1] {
+            'w' | 'W' => {
+                // The next words after the caret (before it, grown backward).
+                let next = if forward {
+                    if after_end.column < self.line_length(end.line) {
+                        after_end
+                    } else if end.line < self.last_line() {
+                        Position::new(end.line + 1, 0)
+                    } else {
+                        return fresh();
+                    }
+                } else if start.column > 0 {
+                    self.prev_char(start)
+                } else if start.line > 0 {
+                    let line = start.line - 1;
+                    self.prev_char(Position::new(line, self.line_length(line)))
+                } else {
+                    return fresh();
+                };
+                let r = self.text_object(keys, count, next, next, false);
+                self.grown(r, forward, anchor)
+            }
+            'p' => {
+                if anchor.line == cursor.line {
+                    return fresh();
+                }
+                let next = if forward {
+                    if end.line >= self.last_line() {
+                        return fresh();
+                    }
+                    end.line + 1
+                } else {
+                    if start.line == 0 {
+                        return fresh();
+                    }
+                    start.line - 1
+                };
+                let at = Position::new(next, 0);
+                let mut r = self.text_object(keys, count, at, at, false);
+                if !r.valid {
+                    return r;
+                }
+                if forward {
+                    r.from = Position::new(anchor.line, 0);
+                } else {
+                    r.to = Position::new(anchor.line, 0);
+                    r.reversed = true;
+                }
+                r
+            }
+            '"' | '\'' | '`' => {
+                // After vi" another i" takes the quotes too (not the blanks a" would).
+                let mut r = fresh();
+                if r.valid
+                    && k[0] == 'i'
+                    && r.from.line == start.line
+                    && r.from <= start
+                    && after_end <= r.to
+                    && r.from.column > 0
+                {
+                    r.from.column -= 1;
+                    r.to.column += 1;
+                }
+                r
+            }
+            '(' | ')' | 'b' | '[' | ']' | '{' | '}' | 'B' | '<' | '>' => {
+                // The innermost block bigger than the selection.
+                let mut n = count.max(1);
+                loop {
+                    let r = self.text_object(keys, n, start, start, false);
+                    if !r.valid {
+                        return r;
+                    }
+                    let to = if r.linewise {
+                        Position::new(r.to.line, self.line_length(r.to.line))
+                    } else {
+                        r.to
+                    };
+                    if r.from <= start && after_end <= to && (r.from, to) != (start, after_end) {
+                        return r;
+                    }
+                    n += 1;
+                }
+            }
+            _ => fresh(),
+        }
+    }
+
+    /// `r` (an object after the selection, or before it) joined to the selection from `anchor`.
+    fn grown(&self, mut r: Range, forward: bool, anchor: Position) -> Range {
+        if !r.valid {
+            return r;
+        }
+        if forward {
+            r.from = anchor;
+        } else {
+            r.to = self.after_char(anchor);
+            r.reversed = true;
+        }
+        r
+    }
+}
