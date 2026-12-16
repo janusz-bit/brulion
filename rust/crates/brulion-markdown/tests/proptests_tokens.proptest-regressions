@@ -5,3 +5,4 @@
 # It is recommended to check this file in to source control so that
 # everyone who runs the test benefits from these saved cases.
 cc 01779f4b4f746a592b888557416de1dbf3c775a710aa8abbc6b6c8899a66bbb1 # shrinks to content = "- zadanie żółw\n  Key:: x\r  Key:: x\n\n", own_end = 2, key = "key", value = "v"
+cc 14cd2e4c9ec971434cfc27715067d9d4e3fcc9a6837d8cabe39dff8e65f2ad26 # shrinks to content = "- zadanie żółw\nk:: %%🔐γ \n%%", own_end, key, value: a new property line put inside the multiline comment (#P1 blockprops)

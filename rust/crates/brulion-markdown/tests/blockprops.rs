@@ -371,3 +371,92 @@ fn removed_property_lines_keep_line_boundaries() {
         assert_eq!(texts(&out.unwrap()), texts(content), "{name}");
     }
 }
+
+/// Sets `key` twice on the whole block at line 0 and checks the property reads back and the
+/// second call changes nothing (no line added inside a multiline `%%comment%%`).
+fn set_reads_back(content: &str, key: &str, value: &str) -> String {
+    let whole = usize::MAX;
+    let once = set_block_property(content, 0, whole, key, value).unwrap();
+    assert_eq!(
+        block_property_text(&once, 0, whole, key).as_deref(),
+        Some(value.trim()),
+        "{content:?} -> {once:?}"
+    );
+    let twice = set_block_property(&once, 0, whole, key, value).unwrap();
+    assert_eq!(
+        twice, once,
+        "{content:?}: setting it again changed the text"
+    );
+    once
+}
+
+#[test]
+fn new_property_never_inside_a_multiline_comment() {
+    // The CI proptest case (proptests_tokens, set_block_property_keeps_other_bytes).
+    assert_eq!(
+        set_reads_back("- zadanie żółw\nk:: %%🔐γ \n%%", "key", "v"),
+        "- zadanie żółw\nk:: %%🔐γ \n%%\nkey:: v"
+    );
+    // A comment opened by a property's value, closed two lines further.
+    assert_eq!(
+        set_reads_back(
+            "- zadanie\n  ilość:: 3 %%uwaga\n  ąćęłńóśźż\n  koniec%%\n  - dziecko\n",
+            "żółw",
+            "x"
+        )
+        .lines()
+        .collect::<Vec<_>>(),
+        vec![
+            "- zadanie",
+            "  ilość:: 3 %%uwaga",
+            "  ąćęłńóśźż",
+            "  koniec%%",
+            "  żółw:: x",
+            "  - dziecko",
+        ]
+    );
+    // Properties around comments, CRLF endings kept.
+    assert_eq!(
+        set_reads_back(
+            "- zadanie żółw\r\n  a:: 1\r\n  b:: %%ąć\r\n  ę%% %%ł\r\n  ń%%\r\n",
+            "k",
+            "żółw"
+        ),
+        "- zadanie żółw\r\n  a:: 1\r\n  b:: %%ąć\r\n  ę%% %%ł\r\n  ń%%\r\n  k:: żółw\r\n"
+    );
+    // The block's first line opens the comment: the property goes after it closes.
+    assert_eq!(
+        set_reads_back("- zadanie %%ukryte\nżółw%%\n", "k", "v"),
+        "- zadanie %%ukryte\nżółw%%\n  k:: v\n"
+    );
+    // A comment that stays open is no comment: the property goes after the line as usual.
+    assert_eq!(
+        set_reads_back("- zadanie\n  k:: %%otwarty\n  dalej\n", "ilość", "2"),
+        "- zadanie\n  k:: %%otwarty\n  ilość:: 2\n  dalej\n"
+    );
+}
+
+#[test]
+fn new_property_before_a_comment_running_past_the_block() {
+    // The comment opened by the last property closes after the block's own lines: the new line
+    // goes after the last line of the block where no comment runs.
+    let content = "- zadanie\n  a:: 1\n  k:: %%żółw\n- inny\n  %%\n";
+    let out = set_block_property(content, 0, 2, "ilość", "ą").unwrap();
+    assert_eq!(
+        out,
+        "- zadanie\n  a:: 1\n  ilość:: ą\n  k:: %%żółw\n- inny\n  %%\n"
+    );
+    assert_eq!(
+        block_property_text(&out, 0, 3, "ilość").as_deref(),
+        Some("ą")
+    );
+}
+
+#[test]
+fn updating_a_value_with_comment_marks() {
+    let content = "- zadanie\n  k:: %%stare\n  %%\n";
+    assert_eq!(
+        set_reads_back(content, "k", "nowe %%ąę%%"),
+        "- zadanie\n  k:: nowe %%ąę%%\n  %%\n"
+    );
+}

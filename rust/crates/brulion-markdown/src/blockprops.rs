@@ -127,6 +127,7 @@ fn text_lines_of_block<'s>(
     out
 }
 
+#[derive(Clone)]
 struct EditLine<'a> {
     text: Cow<'a, str>,
     eol: Eol,
@@ -175,12 +176,30 @@ fn join(lines: &[EditLine<'_>]) -> String {
     out
 }
 
+/// Puts a line `text` after line `after`, ending as that line did (which, when it had no ending,
+/// gets the text's usual one).
+fn insert_line(lines: &mut Vec<EditLine<'_>>, split: &[Line<'_>], after: usize, text: &str) {
+    let eol = lines[after].eol;
+    if eol.is_none() {
+        lines[after].eol = preferred_eol(split, after);
+    }
+    lines.insert(
+        after + 1,
+        EditLine {
+            text: Cow::Owned(text.to_string()),
+            eol,
+        },
+    );
+}
+
 /// `content` with the property `key` of the block at `line` (its own lines up to `own_end_line`)
 /// set to `value`: an existing `key:: …` line (any letter case) gets the new value, else a line
 /// `key:: value` is added after the block's last property line — or right after its first line —
-/// indented as its other property lines, else under its text ("- " → two spaces). Only lines the
-/// parser reads as properties are looked at or changed: a `key:: value` line in fenced code, in a
-/// `%%comment%%` or in a drawer stays byte for byte (and its indentation is not taken). An empty
+/// indented as its other property lines, else under its text ("- " → two spaces); never inside a
+/// multiline `%%comment%%` (past its close where the line reads back as the block's property,
+/// else before the comment). Only lines the parser reads as properties are looked at or changed:
+/// a `key:: value` line in fenced code, in a `%%comment%%` or in a drawer stays byte for byte
+/// (and its indentation is not taken). An empty
 /// `value` removes the property's lines. Every other byte stays (line endings too, but for a lone
 /// "\r" that would join two lines once a line is removed: `remove_line`). `None` when
 /// the line does not exist, the key is no property name (letters, digits, "-", "_") or `value`
@@ -250,15 +269,33 @@ pub fn set_block_property(
             None => leading_space(first).to_string(),
         };
     }
-    let after = last_property.unwrap_or(line);
-    let added = EditLine {
-        text: Cow::Owned(format!("{property_indent}{key}:: {new_value}")),
-        eol: lines[after].eol,
+    let added = format!("{property_indent}{key}:: {new_value}");
+    let wanted_after = last_property.unwrap_or(line);
+    // A line put where a multiline `%%comment%%` runs on is part of the comment, no property.
+    let in_comment = |i: usize| {
+        let at = split[i].start + split[i].text.len();
+        st.comments.iter().any(|&(from, to)| from <= at && at < to)
     };
-    if added.eol.is_none() {
-        lines[after].eol = preferred_eol(&split, after);
-    }
-    lines.insert(after + 1, added);
+    let after = if in_comment(wanted_after) {
+        // The first place, past the comment's close, where the line reads back as the block's
+        // property; else the last one before; else (a comment from the first line runs past the
+        // block) after the block, the note's end at the latest (no comment runs on after it).
+        let reads_back = |i: usize| {
+            let mut tried: Vec<EditLine<'_>> = lines.clone();
+            insert_line(&mut tried, &split, i, &added);
+            let end = own_end_line.max(i) + 1;
+            block_property_text(&join(&tried), line, end, key).as_deref() == Some(new_value)
+        };
+        let fits = |i: &usize| !in_comment(*i) && reads_back(*i);
+        (wanted_after + 1..=own_end_line)
+            .find(fits)
+            .or_else(|| (line..wanted_after).rev().find(fits))
+            .or_else(|| (own_end_line + 1..split.len()).find(fits))
+            .unwrap_or(split.len() - 1)
+    } else {
+        wanted_after
+    };
+    insert_line(&mut lines, &split, after, &added);
     Some(join(&lines))
 }
 
