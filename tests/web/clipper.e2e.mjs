@@ -1,10 +1,13 @@
-// The Web Clipper in a real Chromium (docs/CLIPPER.md "Tests"): the unpacked extension with brulion-cli as
-// its native messaging host (the manifest `brulion-cli clip manifest` writes, in the profile's
-// NativeMessagingHosts folder), a notebook of its own (BRULION_VAULT), and a Polish article served on
-// 127.0.0.1. Browsers grant activeTab only on a real click, so the test loads a copy of the
-// extension that may also read the test server's pages (host_permissions) — everything else is the
-// extension as it ships: the popup (its form, the preview, "Clip", the result), the background's
-// context-menu clips (selection into the journal, a screenshot, a link) and the popup without a host.
+// The Web Clipper in a real Chromium (docs/CLIPPER.md "Tests"): the Chrome package a release ships
+// (brulion-clipper-<version>-chrome.zip of scripts/clipper-pack.sh, unzipped: its manifest, its
+// version, without the sources' tests) with brulion-cli as its native messaging host (the manifest
+// `brulion-cli clip manifest` writes, in the profile's NativeMessagingHosts folder), a notebook of
+// its own (BRULION_VAULT), and Polish pages served on 127.0.0.1. Browsers grant activeTab only on a
+// real click, so the package's manifest also gets host_permissions for the test server's pages —
+// everything else is the extension as it ships: the popup (its form, the preview, "Clip", the
+// result), the background's context-menu clips (selection into the journal, a screenshot, a link, a
+// picture, a whole page, under a heading), a template of one's own from the options, a hostile page
+// that must leave nothing that could run in a note, and the popup without a host.
 //
 // All of it runs once per translation (Polish, English, German), each in a browser and a notebook
 // of its own. On Linux Chromium takes the language of an extension's texts (chrome.i18n.getMessage,
@@ -15,10 +18,11 @@
 // its own LANGUAGE and LANG, takes the machine's LC_* away and names the same language as `locale`:
 // the result is the same whatever language the machine itself speaks.
 //
-// Run: scripts/web-test.sh --clipper (BRULION_CLI: the brulion-cli to use).
+// Run: scripts/web-test.sh --clipper (BRULION_CLI: the brulion-cli to use; BRULION_CLIPPER_ZIP: the
+// Chrome package to load, else the test packs one with scripts/clipper-pack.sh).
 import { test, expect, chromium } from '@playwright/test';
 import { execFileSync } from 'node:child_process';
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import http from 'node:http';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
@@ -170,6 +174,72 @@ const FRAME_PAGE = `<!doctype html>
 <p id="tekst-ramki">Zażółć gęślą jaźń — ąćęłńóśźż</p>
 </body></html>`;
 
+// A hostile Polish page: scripts, event handlers, frames and links to javascript:, data:text/html and
+// vbscript: (in other cases, with blanks and a tab inside the scheme) amid the article's text. No
+// clip of it may carry any of them into a note (FORBIDDEN), only its Polish text (HOSTILE_TEXT).
+const HOSTILE = `<!doctype html>
+<html lang="pl"><head><meta charset="utf-8"><title>Wrogi ogród — ąćęłńóśźż</title>
+<script>window.wrogi = 1;</script>
+<style>body { background: url("javascript:alert('styl')"); }</style>
+</head><body onload="alert('body')">
+<main><article>
+<h1>Wrogi ogród</h1>
+<p id="wrogi-pierwszy">Zażółć gęślą jaźń: ąćęłńóśźż i ĄĆĘŁŃÓŚŹŻ to litery, które ogrodnik zapisuje w zeszycie, gdy jesienią sadzi cebulki tulipanów i żonkili na rabacie przy płocie.<script>alert('w akapicie')</script></p>
+<p>Źdźbła trawy więdną pod śniegiem, a <a href="javascript:alert(1)">źródło pierwsze</a>, <a href="  JaVaScRiPt:alert(2)">źródło drugie</a>, <a href="java&#09;script:alert(3)">źródło trzecie</a>, <a href="data:text/html,&lt;script&gt;alert(4)&lt;/script&gt;">źródło czwarte</a>, <a href="DATA:text/html;base64,PHNjcmlwdD5hbGVydCg1KTwvc2NyaXB0Pg==">źródło piąte</a> oraz <a href="vbscript:msgbox(6)">źródło szóste</a> zostają tylko tekstem.</p>
+<p><img src="/nie-ma.png" onerror="alert('img')" alt="Gęś na łące"> Gęsi chodzą po łące, a <svg onload="alert('svg')" width="10" height="10"><circle r="4" onclick="alert('kółko')"></circle></svg> nic nie znaczy dla żółwia, który śpi w skrzynce z piaskiem aż do marca.</p>
+<iframe src="javascript:alert('ramka')"></iframe>
+<iframe src="data:text/html,&lt;script&gt;alert('ramka-dane')&lt;/script&gt;"></iframe>
+<iframe srcdoc="&lt;script&gt;alert('srcdoc')&lt;/script&gt;"></iframe>
+<p onclick="alert('akapit')" onmouseover="alert('mysz')">Łąka jesienią pachnie mokrymi liśćmi; ślimaki chowają się pod deskami, a jeże szukają suchego miejsca na zimę wśród gałęzi.</p>
+<form action="javascript:alert('formularz')"><input name="pole" value="x" onfocus="alert('pole')"><button formaction="vbscript:msgbox(7)">Wyślij</button></form>
+<object data="data:text/html,&lt;script&gt;alert(8)&lt;/script&gt;"></object>
+<embed src="javascript:alert(9)">
+<video src="javascript:alert(10)" poster="javascript:alert(11)"></video>
+<details open ontoggle="alert('szczegóły')"><summary>Więcej</summary>Ćmy latają nocą nad grządkami.</details>
+<p>Koniec wrogiego ogrodu: żółw śpi spokojnie.</p>
+</article></main>
+</body></html>`;
+/** The Polish text every clip of HOSTILE keeps. */
+const HOSTILE_TEXT = [
+  'Zażółć gęślą jaźń: ąćęłńóśźż i ĄĆĘŁŃÓŚŹŻ to litery',
+  'źródło pierwsze',
+  'źródło szóste',
+  'Łąka jesienią pachnie mokrymi liśćmi',
+  'Koniec wrogiego ogrodu: żółw śpi spokojnie.',
+];
+/** What no note may hold after a clip of HOSTILE. */
+const FORBIDDEN = [
+  /<\s*script/i,
+  /<\s*iframe/i,
+  /<\s*svg/i,
+  /<\s*object/i,
+  /<\s*embed/i,
+  /\bon[a-z]+\s*=/i,
+  /javascript\s*:/i,
+  /java\s*script/i,
+  /data\s*:\s*text\/html/i,
+  /vbscript\s*:/i,
+  /alert\(/i,
+  /msgbox\(/i,
+];
+
+function expectHarmless(note) {
+  for (const text of HOSTILE_TEXT) expect(note).toContain(text);
+  for (const pattern of FORBIDDEN) expect(note, `the note holds ${pattern}`).not.toMatch(pattern);
+}
+
+// A small page whose whole-page clip is asserted to the byte (nav and footer included).
+const SMALL_PAGE = `<!doctype html>
+<html lang="pl"><head><meta charset="utf-8"><title>Grządka w maju</title>
+<meta name="author" content="Łucja Żak">
+<meta property="article:published_time" content="2026-05-03">
+</head><body>
+<nav><a href="/">Ogródek</a></nav>
+<h1>Grządka w maju</h1>
+<p>Sałata, rzodkiewka i <b>szczypiorek</b> — pierwsze plony.</p>
+<footer>Stopka: źdźbło</footer>
+</body></html>`;
+
 let server;
 let base;
 let work;
@@ -225,6 +295,43 @@ async function screenshots(page, name) {
   await page.emulateMedia({ colorScheme: 'light' });
 }
 
+/**
+ * The Chrome package a release attaches (brulion-clipper-<version>-chrome.zip): $BRULION_CLIPPER_ZIP
+ * when given (CI packs it first), else made now by scripts/clipper-pack.sh into `work`.
+ */
+function shippedChromePackage(into) {
+  if (process.env.BRULION_CLIPPER_ZIP) return resolve(process.env.BRULION_CLIPPER_ZIP);
+  const out = join(into, 'packages');
+  execFileSync('bash', [join(root, 'scripts', 'clipper-pack.sh'), '--out', out], { stdio: ['ignore', 'ignore', 'inherit'] });
+  return join(out, `brulion-clipper-${workspaceVersion()}-chrome.zip`);
+}
+
+/** The version every package carries: rust/Cargo.toml's [workspace.package] version. */
+function workspaceVersion() {
+  const toml = readFileSync(join(root, 'rust', 'Cargo.toml'), 'utf8');
+  const section = toml.split(/^\[workspace\.package\][^\n]*$/m)[1]?.split(/^\[/m)[0] ?? '';
+  const version = section.match(/^\s*version\s*=\s*"(\d+\.\d+\.\d+)"/m)?.[1];
+  expect(version, 'the [workspace.package] version of rust/Cargo.toml').toBeTruthy();
+  return version;
+}
+
+/** `zip` unpacked into `folder` (Python's zipfile: clipper-pack.sh needs python3 anyway). */
+function unzip(zip, folder) {
+  expect(existsSync(zip), `the Chrome package ${zip}`).toBe(true);
+  execFileSync('python3', ['-I', '-m', 'zipfile', '-e', zip, folder]);
+}
+
+/** The unzipped package is Chromium's as it ships: its manifest and nothing of the sources' tests. */
+function expectChromePackage(manifest, folder) {
+  expect(manifest.version).toBe(workspaceVersion());
+  expect(manifest).not.toHaveProperty('browser_specific_settings');
+  expect(manifest.background).toEqual({ service_worker: 'background.js', type: 'module' });
+  expect(manifest).not.toHaveProperty('host_permissions');
+  expect(typeof manifest.key).toBe('string');
+  expect(existsSync(join(folder, 'test'))).toBe(false);
+  expect(existsSync(join(folder, 'README.md'))).toBe(false);
+}
+
 function readNote(path) {
   return readFileSync(join(vault, path), 'utf8');
 }
@@ -251,10 +358,16 @@ for (const ui of UI_LANGUAGES) {
           const src = path === '/ramka-obca.html' ? `http://localhost:${port}/ramka.html` : '/ramka.html';
           res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
           res.end(FRAMED(src));
+        } else if (path === '/wrogi.html') {
+          res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
+          res.end(HOSTILE);
+        } else if (path === '/grzadka.html') {
+          res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
+          res.end(SMALL_PAGE);
         } else if (path === '/ramka.html') {
           res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
           res.end(FRAME_PAGE);
-        } else if (path === '/zdjecia/zolw.png') {
+        } else if (path === '/zdjecia/zolw.png' || path === '/zdjecia/ślimak.png') {
           res.writeHead(200, { 'content-type': 'image/png' });
           res.end(picturePng());
         } else {
@@ -276,10 +389,12 @@ for (const ui of UI_LANGUAGES) {
       mkdirSync(join(work, 'bin'));
       writeFileSync(join(work, 'bin', 'brulion'), '#!/bin/sh\nprintf \'%s\\n\' "$@" >> "$BRULION_TEST_OPENED"\n', { mode: 0o755 });
 
-      // The extension as it ships, plus the test server's pages (no click grants activeTab here).
+      // The extension as it ships — the Chrome package of scripts/clipper-pack.sh, unzipped — plus
+      // the test server's pages (no click grants activeTab here).
       const extension = join(work, 'extension');
-      cpSync(join(root, 'clipper'), extension, { recursive: true, filter: (src) => !src.includes(`${join('clipper', 'test')}`) });
+      unzip(shippedChromePackage(work), extension);
       const manifest = JSON.parse(readFileSync(join(extension, 'manifest.json'), 'utf8'));
+      expectChromePackage(manifest, extension);
       manifest.host_permissions = ['<all_urls>'];
       writeFileSync(join(extension, 'manifest.json'), JSON.stringify(manifest, null, 2));
 
@@ -514,6 +629,121 @@ for (const ui of UI_LANGUAGES) {
       expect(await worker.evaluate(() => globalThis.brulionNotifications)).toEqual({ created: [], cleared: [id] });
       await cdp.detach();
       await options.close();
+      await page.close();
+    });
+
+    for (const kind of ['article', 'page', 'selection']) {
+      test(`a hostile page clipped as ${kind} keeps its Polish text and nothing that could run`, async () => {
+        const folder = `Wrogie ${kind}`;
+        await setSettings({ place: 'page', folder, templatePage: 'builtin:brulion' });
+        const page = await context.newPage();
+        page.on('dialog', (dialog) => dialog.dismiss().catch(() => {}));
+        await page.goto(`${base}/wrogi.html`);
+        if (kind === 'selection') {
+          await page.evaluate(() => {
+            const range = document.createRange();
+            range.selectNodeContents(document.querySelector('article'));
+            getSelection().removeAllRanges();
+            getSelection().addRange(range);
+          });
+        }
+        await quickClip(await tabOf(`${base}/wrogi.html`), kind);
+        expect(readdirSync(join(vault, folder))).toEqual(['Wrogi ogród — ąćęłńóśźż.md']);
+        expectHarmless(readNote(`${folder}/Wrogi ogród — ąćęłńóśźż.md`));
+        await page.close();
+      });
+    }
+
+    test('a hostile selection in the journal keeps its Polish text and nothing that could run', async () => {
+      await setSettings({ place: 'journal', templateBlock: 'builtin:link', tags: '' });
+      const page = await context.newPage();
+      page.on('dialog', (dialog) => dialog.dismiss().catch(() => {}));
+      await page.goto(`${base}/wrogi.html`);
+      await page.evaluate(() => {
+        const range = document.createRange();
+        range.selectNodeContents(document.querySelector('article'));
+        getSelection().removeAllRanges();
+        getSelection().addRange(range);
+      });
+      const before = existsSync(join(vault, `journals/${today}.md`)) ? readNote(`journals/${today}.md`) : '';
+      await quickClip(await tabOf(`${base}/wrogi.html`), 'selection');
+      const added = readNote(`journals/${today}.md`).slice(before.length);
+      expect(added).toContain(`- [Wrogi ogród — ąćęłńóśźż](${base}/wrogi.html)`);
+      expectHarmless(added);
+      await page.close();
+    });
+
+    test('an article clipped under a heading becomes the last block of its section, byte for byte', async () => {
+      writeFileSync(
+        join(vault, 'Lektury.md'),
+        '# Lektury\r\n\r\n## Do przeczytania\r\n\r\n- Róże pnące — poradnik\r\n\r\n## Przeczytane\r\n\r\n- Księga ogrodnika\r\n',
+      );
+      await setSettings({
+        place: 'heading',
+        headingPage: 'Lektury.md',
+        heading: 'Do przeczytania',
+        templateBlock: 'builtin:link',
+        tags: 'gady, ogród zimą',
+      });
+      const page = await context.newPage();
+      await page.goto(`${base}/artykul.html`);
+      await quickClip(await tabOf(`${base}/artykul.html`), 'article');
+      expect(readNote('Lektury.md')).toBe(
+        '# Lektury\r\n\r\n## Do przeczytania\r\n\r\n- Róże pnące — poradnik\r\n' +
+          `- [Żółw stepowy w ogrodzie](${base}/artykul.html) #gady #[[ogród zimą]]\r\n` +
+          '\r\n## Przeczytane\r\n\r\n- Księga ogrodnika\r\n',
+      );
+      await page.close();
+    });
+
+    test('a template of one\'s own from the options clips a whole page and a picture, byte for byte', async () => {
+      const template =
+        '---\ntytuł: "{{title}}"\nźródło: {{url}}\nautorka: {{author}}\ntagi: {{tags}}\n---\n# {{title}}\n\n' +
+        'Opublikowano: {{published}} · {{domain}}\n\n{{content}}\n\n— zażółć gęślą jaźń\n';
+      const options = await context.newPage();
+      await options.goto(`chrome-extension://${EXTENSION_ID}/options.html`);
+      await expect(options.locator('#connection')).toHaveText(ui.connected);
+      await options.click('#custom-new');
+      await options.fill('#custom-name', 'Mój szablon — ąćęłńóśźż');
+      await options.fill('#custom-text', template);
+      await options.click('#custom-save');
+      await expect(options.locator('#custom-list')).toContainText('Mój szablon — ąćęłńóśźż');
+      const id = (await worker.evaluate(() => chrome.storage.local.get('settings'))).settings.customTemplates.find(
+        (c) => c.name === 'Mój szablon — ąćęłńóśźż',
+      ).id;
+      // Chosen as the template of a new page, with its folder and tags, and saved by the form.
+      await options.selectOption('#place', 'page');
+      await options.fill('#folder', 'Własne/Szablony');
+      await options.selectOption('#template-page', `custom:${id}`);
+      await options.fill('#tags', 'maj, grządki');
+      await options.click('#settings button[type="submit"]');
+      await expect(options.locator('#saved')).toBeVisible();
+      const saved = (await worker.evaluate(() => chrome.storage.local.get('settings'))).settings;
+      expect(saved).toMatchObject({ place: 'page', folder: 'Własne/Szablony', templatePage: `custom:${id}`, tags: 'maj, grządki' });
+      expect(saved.customTemplates.find((c) => c.id === id).text).toBe(template);
+      await options.close();
+
+      const page = await context.newPage();
+      await page.goto(`${base}/grzadka.html`);
+      const tabId = await tabOf(`${base}/grzadka.html`);
+      await quickClip(tabId, 'page');
+      const head = (title) =>
+        `---\ntytuł: "${title}"\nźródło: ${base}/grzadka.html\nautorka: Łucja Żak\ntagi: [maj, grządki]\n---\n# ${title}\n\n` +
+        'Opublikowano: 2026-05-03 · 127.0.0.1\n\n';
+      expect(readNote('Własne/Szablony/Grządka w maju.md')).toBe(
+        head('Grządka w maju') +
+          `[Ogródek](${base}/)\n\n# Grządka w maju\n\nSałata, rzodkiewka i **szczypiorek** — pierwsze plony.\n\nStopka: źdźbło\n` +
+          '\n— zażółć gęślą jaźń\n',
+      );
+
+      // "Clip picture to Brulion" (the context menu on a picture): its embed is the content. The page
+      // is not read for it, so the author's line is left out and the date is empty.
+      await quickClip(tabId, 'picture', { srcUrl: `${base}/zdjecia/%C5%9Blimak.png`, pageUrl: `${base}/grzadka.html` });
+      expect(readNote('Własne/Szablony/Grządka w maju 2.md')).toBe(
+        `---\ntytuł: "Grządka w maju"\nźródło: ${base}/grzadka.html\ntagi: [maj, grządki]\n---\n# Grządka w maju\n\n` +
+          'Opublikowano:  · 127.0.0.1\n\n![[ślimak.png]]\n\n— zażółć gęślą jaźń\n',
+      );
+      expect(readFileSync(join(vault, 'assets', 'ślimak.png'))).toEqual(picturePng());
       await page.close();
     });
 

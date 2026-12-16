@@ -3,7 +3,8 @@
 #   - Default mode: the standalone Rust+WASM + Vite web build (tests/web/wasm-app.e2e.mjs via
 #     wasm-app.config.mjs, headless Chromium across Desktop + Mobile viewports). GitHub Actions
 #     runs it in .github/workflows/web-e2e.yml.
-#   - --clipper: the Web Clipper extension (clipper/) in Chromium with brulion-cli as its native
+#   - --clipper: the Web Clipper's shipped Chrome package (scripts/clipper-pack.sh; $BRULION_CLIPPER_ZIP
+#     names one already made) in Chromium with brulion-cli as its native
 #     messaging host (tests/web/clipper.e2e.mjs, docs/CLIPPER.md "Tests"), in English, Polish and
 #     German whatever the machine's language is; no web build needed. GitHub Actions runs it in
 #     .github/workflows/clipper.yml.
