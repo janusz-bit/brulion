@@ -6,14 +6,45 @@ name: Web WASM E2E (Chromium)
 
 on:
   workflow_dispatch:
+  # main too: a change that slipped past a pull request's filters (or merged with a stale base)
+  # still meets the browser edition before a release does.
+  push:
+    branches: [main]
+    paths:
+      - web/**
+      - src-wasm/**
+      # The rust/ crates src-wasm compiles and their workspace (tests/scripts/tst_workflow_paths.py).
+      - rust/crates/**
+      - rust/Cargo.toml
+      - rust/Cargo.lock
+      - rust/rust-toolchain.toml
+      - scripts/wasm-web-pack.sh
+      - scripts/web-test.sh
+      - tests/web/wasm-app.config.mjs
+      - tests/web/wasm-app.e2e.mjs
+      - tests/web/lib/**
+      - tests/web/package.json
+      - tests/web/package-lock.json
+      - .github/workflows/web-e2e.yml
+      - .github/workflows/wasm-pages.yml
   pull_request:
     paths:
       - web/**
       - src-wasm/**
+      # The rust/ crates src-wasm compiles and their workspace (tests/scripts/tst_workflow_paths.py).
+      - rust/crates/**
+      - rust/Cargo.toml
+      - rust/Cargo.lock
+      - rust/rust-toolchain.toml
       - scripts/wasm-web-pack.sh
+      - scripts/web-test.sh
       - tests/web/wasm-app.config.mjs
       - tests/web/wasm-app.e2e.mjs
+      - tests/web/lib/**
+      - tests/web/package.json
+      - tests/web/package-lock.json
       - .github/workflows/web-e2e.yml
+      - .github/workflows/wasm-pages.yml
 
 concurrency:
   group: web-e2e-${{ github.event.pull_request.number || github.ref }}

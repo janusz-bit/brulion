@@ -1,0 +1,297 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: AGPL-3.0-or-later
+"""Tests that the workflows building the browser WebAssembly edition start when anything it
+compiles changes.
+
+`src-wasm/` (docs/WASM.md) compiles `brulion-app-shell` and, through it, dozens of `brulion-*`
+crates of the `rust/` workspace for `wasm32-unknown-unknown`. No other workflow targets that, so a
+change to a core crate (a dependency that does not build for wasm32, a stale `src-wasm/Cargo.lock`)
+would merge green on rust.yml and tauri.yml and break the browser build on main. Checked here:
+
+  * every local crate reachable from `src-wasm` (from `cargo metadata`'s resolve graph) and the
+    `rust/` workspace's Cargo.toml / Cargo.lock start wasm-shell.yml (push and pull_request),
+    web-e2e.yml (push to main and pull_request) and wasm-pages.yml (pull_request);
+  * web-e2e.yml also starts on its own test harness (tests/web/lib/**, tests/web/package*.json,
+    scripts/web-test.sh, scripts/wasm-web-pack.sh) and on wasm-pages.yml, which it calls;
+  * wasm-shell.yml runs this test, and starts when it changes;
+  * the GitHub Actions path-filter matcher used here (`*`, `**`, `?`, `[...]`, `!` negation,
+    last match wins), on its own cases.
+
+Needs PyYAML and cargo. Usage: tests/scripts/tst_workflow_paths.py [repository root]
+"""
+
+import json
+import pathlib
+import re
+import subprocess
+import sys
+
+try:
+    import yaml
+except ImportError:
+    print("tst_workflow_paths: PyYAML is missing (nix shell nixpkgs#python3Packages.pyyaml)", file=sys.stderr)
+    sys.exit(2)
+
+ROOT = pathlib.Path(sys.argv[1] if len(sys.argv) > 1 else pathlib.Path(__file__).resolve().parents[2]).resolve()
+WORKFLOWS = ROOT / ".github" / "workflows"
+
+failed = 0
+
+
+def expect(what: str, ok: object) -> None:
+    global failed
+    if ok:
+        print(f"PASS   : {what}")
+    else:
+        print(f"FAIL!  : {what}")
+        failed += 1
+
+
+# --- GitHub Actions filter patterns -----------------------------------------------------------------
+# https://docs.github.com/actions/reference/workflow-syntax-for-github-actions#filter-pattern-cheat-sheet
+# `*` matches any characters but `/`, `**` any characters, `?` zero or one of the preceding character,
+# `+` one or more of it, `[...]` one character of a class; a leading `!` negates, the last matching
+# pattern decides.
+
+
+def glob_regex(pattern: str) -> "re.Pattern[str] | None":
+    """The regex of one (non-negated) filter pattern; None for an empty one, which matches nothing."""
+    if not pattern:
+        return None
+    out = []
+    i = 0
+    while i < len(pattern):
+        c = pattern[i]
+        if pattern.startswith("**", i):
+            # `**` spans slashes; `dir/**` needs something after `dir/`, as on GitHub.
+            i += 2
+            if pattern.startswith("/", i) and out and out[-1].endswith("/"):
+                # `a/**/b` matches `a/b` too.
+                i += 1
+                out.append("(?:.*/)?")
+            else:
+                out.append(".*")
+            continue
+        if c == "*":
+            out.append("[^/]*")
+        elif c in "?+" and out:
+            out[-1] = f"(?:{out[-1]}){c}"
+        elif c == "[":
+            end = pattern.find("]", i + 1)
+            if end == -1:
+                out.append(re.escape(c))  # an unclosed class is a literal `[`
+            else:
+                body = pattern[i + 1 : end]
+                out.append("[" + re.sub(r"([\\\]^])", r"\\\1", body) + "]" if body else re.escape("[]"))
+                i = end
+        else:
+            out.append(re.escape(c))
+        i += 1
+    return re.compile("".join(out), re.DOTALL)
+
+
+def paths_match(patterns: "list[str] | None", path: str) -> bool:
+    """Whether a change to `path` passes a `paths` filter (None: no filter, everything passes)."""
+    if patterns is None:
+        return True
+    hit = False
+    for raw in patterns:
+        if not isinstance(raw, str):
+            continue
+        negated = raw.startswith("!")
+        rx = glob_regex(raw[1:] if negated else raw)
+        if rx is not None and rx.fullmatch(path):
+            hit = not negated
+    return hit
+
+
+def trigger_matches(trigger: object, path: str) -> bool:
+    """Whether a change to `path` starts an event trigger (`push` / `pull_request` mapping)."""
+    if trigger is None:  # `pull_request:` with nothing under it
+        return True
+    if not isinstance(trigger, dict):
+        return False
+    if "paths" in trigger:
+        return paths_match(trigger["paths"], path)
+    if "paths-ignore" in trigger:
+        return not paths_match(trigger["paths-ignore"], path)
+    return True
+
+
+def branch_allowed(trigger: object, branch: str) -> bool:
+    if trigger is None:
+        return True
+    if not isinstance(trigger, dict):
+        return False
+    if "branches" in trigger:
+        return paths_match(trigger["branches"], branch)
+    if "branches-ignore" in trigger:
+        return not paths_match(trigger["branches-ignore"], branch)
+    return True
+
+
+# --- the matcher on its own -------------------------------------------------------------------------
+for patterns, path, want in [
+    (["rust/crates/**"], "rust/crates/brulion-vault/src/lib.rs", True),
+    (["rust/crates/**"], "rust/crates", False),
+    (["rust/crates/**"], "rust/Cargo.toml", False),
+    (["rust/*.toml"], "rust/Cargo.toml", True),
+    (["rust/*.toml"], "rust/crates/x/Cargo.toml", False),
+    (["**/Cargo.toml"], "src-wasm/Cargo.toml", True),
+    (["rust/**/lib.rs"], "rust/lib.rs", True),
+    (["tests/web/package*.json"], "tests/web/package-lock.json", True),
+    (["tests/web/package*.json"], "tests/web/lib/package.json", False),
+    (["rust/crates/**", "!rust/crates/atrament-*/**"], "rust/crates/atrament-ui/src/lib.rs", False),
+    (["rust/crates/**", "!rust/crates/atrament-*/**"], "rust/crates/brulion-vault/src/lib.rs", True),
+    (["!rust/crates/**", "rust/crates/brulion-vault/**"], "rust/crates/brulion-vault/src/lib.rs", True),
+    (["!rust/**"], "rust/Cargo.lock", False),
+    (["Notatki/**"], "Notatki/Żółw ąćęłńóśźż.md", True),
+    (["Notatki/Ż*.md"], "Notatki/Żółw.md", True),
+    (["Notatki/Ż*.md"], "Notatki/Zolw.md", False),
+    (["docs/v[0-9].md"], "docs/v7.md", True),
+    (["docs/v[0-9].md"], "docs/vx.md", False),
+    (["docs/v[.md"], "docs/v[.md", True),  # unclosed class: a literal bracket
+    (["a.b"], "aXb", False),  # `.` is literal
+    (["docs?.md"], "doc.md", True),
+    (["docs?.md"], "docs.md", True),
+    ([""], "", False),  # an empty pattern matches nothing
+    ([""], "rust/Cargo.lock", False),
+    ([], "rust/Cargo.lock", False),
+    ([None, 7, "rust/**"], "rust/Cargo.lock", True),  # malformed entries are ignored
+    (None, "anything", True),
+]:
+    expect(f"matcher: {patterns!r} {'matches' if want else 'does not match'} {path!r}", paths_match(patterns, path) is want)
+
+expect("matcher: an empty pull_request trigger starts on any path", trigger_matches(None, "x/y"))
+expect("matcher: paths-ignore keeps other paths", trigger_matches({"paths-ignore": ["docs/**"]}, "rust/Cargo.lock"))
+expect("matcher: paths-ignore drops its paths", not trigger_matches({"paths-ignore": ["docs/**"]}, "docs/a.md"))
+expect("matcher: branches-ignore [release] lets main through", branch_allowed({"branches-ignore": ["release"]}, "main"))
+expect("matcher: branches [main] keeps feature branches out", not branch_allowed({"branches": ["main"]}, "t3/x"))
+
+
+# --- crates src-wasm compiles -----------------------------------------------------------------------
+def local_crates() -> "list[pathlib.Path]":
+    """Directories (relative to ROOT) of every local package reachable from src-wasm's root."""
+    cmd = [
+        "cargo",
+        "metadata",
+        "--manifest-path",
+        str(ROOT / "src-wasm" / "Cargo.toml"),
+        "--format-version",
+        "1",
+        "--locked",
+    ]
+    try:
+        meta = json.loads(subprocess.run(cmd, check=True, capture_output=True, text=True).stdout)
+    except FileNotFoundError:
+        print("tst_workflow_paths: cargo is missing (nix develop)", file=sys.stderr)
+        sys.exit(2)
+    except subprocess.CalledProcessError as err:
+        print(f"tst_workflow_paths: {' '.join(cmd)} failed:\n{err.stderr}", file=sys.stderr)
+        sys.exit(2)
+    packages = {p["id"]: p for p in meta["packages"]}
+    nodes = {n["id"]: n for n in meta["resolve"]["nodes"]}
+    seen, todo = set(), [meta["resolve"]["root"]]
+    while todo:
+        pid = todo.pop()
+        if pid in seen:
+            continue
+        seen.add(pid)
+        todo.extend(dep["pkg"] for dep in nodes[pid]["deps"])
+    dirs = []
+    for pid in seen:
+        pkg = packages[pid]
+        if pkg.get("source") is not None:
+            continue
+        manifest = pathlib.Path(pkg["manifest_path"]).resolve()
+        try:
+            dirs.append(manifest.parent.relative_to(ROOT))
+        except ValueError:
+            continue  # a path dependency outside the repository is not ours to filter
+    return sorted(dirs)
+
+
+def representative(crate: pathlib.Path) -> str:
+    for name in ("src/lib.rs", "src/main.rs", "Cargo.toml"):
+        if (ROOT / crate / name).is_file():
+            return (crate / name).as_posix()
+    return (crate / "Cargo.toml").as_posix()
+
+
+crates = local_crates()
+crate_names = {c.name for c in crates}
+expect(f"cargo metadata finds the crates src-wasm compiles ({len(crates)} local)", len(crates) > 10)
+for name in ("src-wasm", "brulion-app-shell", "brulion-vault", "brulion-markdown", "brulion-crypto"):
+    expect(f"{name} is among them", name in crate_names)
+
+# Path dependencies that belong to the rust/ workspace read its [workspace.dependencies] and lints.
+shared = ["rust/Cargo.toml", "rust/Cargo.lock"]
+paths = [representative(c) for c in crates] + [(c / "Cargo.toml").as_posix() for c in crates] + shared
+
+
+def load(name: str) -> dict:
+    doc = yaml.safe_load((WORKFLOWS / name).read_text(encoding="utf-8"))
+    # YAML 1.1 reads the key `on` as the boolean true.
+    doc["on"] = doc.pop(True) if True in doc else doc.get("on", {})
+    return doc
+
+
+def check(name: str, events: "list[str]", wanted: "list[str]") -> None:
+    on = load(name)["on"]
+    for event in events:
+        trigger = on.get(event, False) if isinstance(on, dict) else False
+        expect(f"{name}: has a {event} trigger", event in on)
+        missed = [p for p in wanted if not trigger_matches(trigger, p)]
+        expect(f"{name}: {event} starts on all {len(wanted)} paths" + (f" — misses {len(missed)}: {missed[:4]}{' …' if len(missed) > 4 else ''}" if missed else ""), not missed)
+
+
+# --- wasm-shell.yml: the wasm32 lint, tests and cdylib ----------------------------------------------
+shell = load("wasm-shell.yml")
+expect(
+    "wasm-shell.yml builds for wasm32-unknown-unknown",
+    "wasm32-unknown-unknown" in (WORKFLOWS / "wasm-shell.yml").read_text(encoding="utf-8"),
+)
+check(
+    "wasm-shell.yml",
+    ["push", "pull_request"],
+    paths + ["rust/deny.toml", ".github/workflows/wasm-shell.yml", "tests/scripts/tst_workflow_paths.py"],
+)
+expect("wasm-shell.yml: push runs on main", branch_allowed(shell["on"].get("push", False), "main"))
+runs = [step.get("run", "") for job in shell["jobs"].values() for step in job.get("steps", [])]
+expect("wasm-shell.yml runs tests/scripts/tst_workflow_paths.py", any("tests/scripts/tst_workflow_paths.py" in r for r in runs))
+
+# --- web-e2e.yml: the bundle in Chromium -------------------------------------------------------------
+e2e = load("web-e2e.yml")
+harness = [
+    "web/src/main.tsx",
+    "web/package-lock.json",
+    "src-wasm/src/lib.rs",
+    "scripts/wasm-web-pack.sh",
+    "scripts/web-test.sh",
+    "tests/web/wasm-app.e2e.mjs",
+    "tests/web/wasm-app.config.mjs",
+    "tests/web/lib/helper.mjs",
+    "tests/web/package.json",
+    "tests/web/package-lock.json",
+    ".github/workflows/web-e2e.yml",
+    ".github/workflows/wasm-pages.yml",
+]
+check("web-e2e.yml", ["push", "pull_request"], paths + harness)
+expect(
+    "web-e2e.yml runs after a push to main (or nightly)",
+    branch_allowed(e2e["on"].get("push", False), "main") or "schedule" in e2e["on"],
+)
+expect(
+    "web-e2e.yml does not run on pushes of every feature branch",
+    not branch_allowed(e2e["on"].get("push", False), "t3/some-feature"),
+)
+expect("web-e2e.yml builds the bundle with wasm-pages.yml", any(
+    job.get("uses") == "./.github/workflows/wasm-pages.yml" for job in e2e["jobs"].values()
+))
+
+# --- wasm-pages.yml: the bundle itself ---------------------------------------------------------------
+check("wasm-pages.yml", ["pull_request"], paths + ["scripts/wasm-web-pack.sh", ".github/workflows/wasm-pages.yml"])
+
+print()
+print(f"tst_workflow_paths: {'FAILED, ' + str(failed) + ' failure(s)' if failed else 'all passed'}")
+sys.exit(1 if failed else 0)

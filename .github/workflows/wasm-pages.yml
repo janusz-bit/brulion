@@ -51,6 +51,11 @@ on:
       - scripts/wasm-web-pack.sh
       - .github/workflows/wasm-pages.yml
       - src-wasm/**
+      # The rust/ crates src-wasm compiles and their workspace (tests/scripts/tst_workflow_paths.py).
+      - rust/crates/**
+      - rust/Cargo.toml
+      - rust/Cargo.lock
+      - rust/rust-toolchain.toml
       - web/scripts/wasm-verify.mjs
       - web/src/rpc/wasmAutoBoot.ts
 
