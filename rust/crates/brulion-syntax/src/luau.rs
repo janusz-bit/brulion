@@ -1,10 +1,10 @@
 //! Luau syntax colours (docs/UI.md "The block editor": ```` ```luau ```` blocks;
 //! docs/EXTENSIONS.md): a lexer that splits one line of Luau into coloured spans, carrying what a
 //! line leaves open — a long string `[[…]]` / `[=[…]=]` of any level, a long comment `--[[…]]`, a
-//! backtick string continued by `\` — to the next line as a small state. (A quoted string continued
-//! by `\` is not carried: it ends with its line, as in the C++ whose highlighter output
-//! `brulion-codefiles`'s oracle test pins.) Pure functions: the editor paints
-//! the spans, tests check them.
+//! backtick string continued by `\`, a quoted string continued by `\` or `\z` — to the next line
+//! as a small state. (The C++ highlighter ended a quoted string with its line; carrying it is a
+//! deliberate improvement, and `brulion-codefiles`'s oracle test pins the new answer.) Pure
+//! functions: the editor paints the spans, tests check them.
 //!
 //! ```
 //! use brulion_syntax::luau::{LuauState, lex_luau_line};
@@ -22,8 +22,8 @@
 //! (quoted, long, backtick — the `{…}` of an interpolation is code again, its braces their own
 //! span), and comments (`--` to the end of the line, long comments). Everything else (names,
 //! operators, punctuation) has no span. Malformed code never fails: an unclosed quote runs to the
-//! end of its line, an unclosed long string or comment to the end of the text, nesting deeper
-//! than 32 braces of interpolation is a string.
+//! end of its line (unless a `\` or `\z` continues it), an unclosed long string or comment to the
+//! end of the text, nesting deeper than 32 braces of interpolation is a string.
 //!
 //! Positions are byte offsets into the UTF-8 line (R5); the C++ counts UTF-16 units. Every
 //! decision is about an ASCII character, so a span always starts and ends between characters and
@@ -34,8 +34,8 @@
 /// Braces of `{…}` inside `` `…{…}…` `` strings, nested.
 const MAX_INTERPOLATION: usize = 32;
 
-/// The highest long-bracket level [`LuauState::pack`] keeps (14 bits: a packed state fits 16).
-pub const MAX_PACKED_LEVEL: u32 = (1 << 14) - 1;
+/// The highest long-bracket level [`LuauState::pack`] keeps (13 bits: a packed state fits 16).
+pub const MAX_PACKED_LEVEL: u32 = (1 << 13) - 1;
 
 /// A span's kind.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -75,13 +75,19 @@ pub enum LuauStateKind {
     LongComment = 2,
     /// A `` `…` `` string whose line ended with a backslash.
     Backtick = 3,
+    /// A `"…"` string whose line ended with a `\` (or a `\z` and blanks: `level` 1 while it
+    /// still skips white space).
+    DoubleQuoted = 4,
+    /// A `'…'` string continued the same way.
+    SingleQuoted = 5,
 }
 
 /// What a line leaves open for the next one.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub struct LuauState {
     pub kind: LuauStateKind,
-    /// The number of `=` of the long bracket (any; packing keeps up to [`MAX_PACKED_LEVEL`]).
+    /// The number of `=` of the long bracket (any; packing keeps up to [`MAX_PACKED_LEVEL`]); for
+    /// a quoted string, 1 while a `\z` skips white space over lines, else 0.
     pub level: u32,
 }
 
@@ -90,23 +96,25 @@ impl LuauState {
         Self { kind, level }
     }
 
-    /// The state as a small number (0 … 65535: the kind in 2 bits, the level in 14 — the C++'s
-    /// layout, which had 8), and back (the highlighter keeps 16 bits per line). A level above
+    /// The state as a small number (0 … 65535: the kind in 3 bits, the level in 13 — the C++'s
+    /// layout had 2 and 8), and back (the highlighter keeps 16 bits per line). A level above
     /// [`MAX_PACKED_LEVEL`] is kept at it.
     pub fn pack(&self) -> i32 {
-        self.kind as i32 | (self.level.min(MAX_PACKED_LEVEL) as i32) << 2
+        self.kind as i32 | (self.level.min(MAX_PACKED_LEVEL) as i32) << 3
     }
 
     pub fn unpack(packed: i32) -> Self {
-        let kind = match packed & 0x3 {
+        let kind = match packed & 0x7 {
             1 => LuauStateKind::LongString,
             2 => LuauStateKind::LongComment,
             3 => LuauStateKind::Backtick,
+            4 => LuauStateKind::DoubleQuoted,
+            5 => LuauStateKind::SingleQuoted,
             _ => LuauStateKind::Code,
         };
         Self {
             kind,
-            level: ((packed >> 2) as u32) & MAX_PACKED_LEVEL,
+            level: ((packed >> 3) as u32) & MAX_PACKED_LEVEL,
         }
     }
 }
@@ -258,6 +266,14 @@ impl Lexer<'_> {
                 }
             }
             LuauStateKind::Backtick => pos = self.backtick(0, 0, true),
+            LuauStateKind::DoubleQuoted | LuauStateKind::SingleQuoted => {
+                let quote = if start.kind == LuauStateKind::DoubleQuoted {
+                    b'"'
+                } else {
+                    b'\''
+                };
+                pos = self.quoted_rest(0, 0, quote, start.level != 0, 0);
+            }
             LuauStateKind::Code => {}
         }
         self.code(pos, 0, false);
@@ -320,23 +336,72 @@ impl Lexer<'_> {
         (i + 1 + next).min(self.len())
     }
 
-    /// A quoted string from its quote at `pos`: its end (after the closing quote, else the line's).
-    fn quoted(&mut self, pos: usize) -> usize {
-        let quote = self.s[pos];
-        let mut i = pos + 1;
+    /// A quoted string from its quote at `pos`, `depth` interpolations deep: its end (after the
+    /// closing quote, else the line's).
+    fn quoted(&mut self, pos: usize, depth: usize) -> usize {
+        self.quoted_rest(pos, pos + 1, self.s[pos], false, depth)
+    }
+
+    /// The rest of a quoted string from `i` (its span from `from`), first skipping white space
+    /// when a `\z` before the line break is still `skipping`: its end. A `\` that ends the line,
+    /// or a `\z` followed only by white space, carries the string to the next line (outside an
+    /// interpolation, as a backtick string's), as in Luau; a line that ends without one ends it.
+    fn quoted_rest(
+        &mut self,
+        from: usize,
+        mut i: usize,
+        quote: u8,
+        skipping: bool,
+        depth: usize,
+    ) -> usize {
+        let carry = |this: &mut Self, skipping: bool| {
+            this.add(from, this.len(), LuauToken::String);
+            if depth == 0 {
+                let kind = if quote == b'"' {
+                    LuauStateKind::DoubleQuoted
+                } else {
+                    LuauStateKind::SingleQuoted
+                };
+                *this.state = LuauState::new(kind, u32::from(skipping));
+            }
+            this.len()
+        };
+        if skipping {
+            i = self.skip_space(i);
+            if i >= self.len() {
+                return carry(self, true);
+            }
+        }
         while i < self.len() {
             if self.s[i] == b'\\' {
+                if i + 1 >= self.len() {
+                    return carry(self, false);
+                }
+                if self.s[i + 1] == b'z' {
+                    i = self.skip_space(i + 2);
+                    if i >= self.len() {
+                        return carry(self, true);
+                    }
+                    continue;
+                }
                 i = self.escape_end(i);
                 continue;
             }
             if self.s[i] == quote {
-                i += 1;
-                break;
+                self.add(from, i + 1, LuauToken::String);
+                return i + 1;
             }
             i += 1;
         }
-        let i = i.min(self.len());
-        self.add(pos, i, LuauToken::String);
+        self.add(from, self.len(), LuauToken::String);
+        self.len()
+    }
+
+    /// Past the white space from `i` that a `\z` skips (Lua's `isspace`).
+    fn skip_space(&self, mut i: usize) -> usize {
+        while i < self.len() && matches!(self.s[i], b' ' | b'\t' | 0x0b | 0x0c) {
+            i += 1;
+        }
         i
     }
 
@@ -467,7 +532,7 @@ impl Lexer<'_> {
                 continue;
             }
             if c == b'"' || c == b'\'' {
-                i = self.quoted(i);
+                i = self.quoted(i, depth);
                 after_function = false;
                 after_b = false;
                 continue;
