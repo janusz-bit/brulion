@@ -101,12 +101,6 @@ additional deep-dive audit waves whenever the backlog drains while quota remains
 
     Run `cargo test -p brulion-caldav`.
 
-- **[TEST] Enforce the TS-generator invariants that `brulion-rpc-tsgen` only documents** *(proposed by audit-3-rust-app-shell, 2026-12-16)*
-  - **Scope:** `rust/crates/brulion-rpc-tsgen/`.
-  - **Problem:** `src/lib.rs:17-19` says "every `skip_serializing_if` on an `Option` is `Option::is_none`" and the output optionality depends on that, but nothing checks it. Today `protocol.rs` uses only `Option::is_none`, `Vec::is_empty`, `String::is_empty` and `BTreeMap::is_empty`. `members()` panics on unknown schema types (`:376`), and integers are emitted as `number` with no guard against `u64` ids above 2^53. Only 5 tests exist.
-  - **Done when:** tests walk both schema contracts and fail on (a) an optional output property whose schema allows `null`, (b) any `u64`/`i64` property not on a reviewed allow-list (`*_ms`, sizes, `revision`, `serial`), (c) a `ShellEvent` or method missing from the output. Each check is shown to fail once against a deliberately broken fixture type.
-  - **Tests:** `cargo test -p brulion-rpc-tsgen`.
-
 - **[TEST] Test `brulion-app-sync` first-sync and run bookkeeping** *(proposed by audit-3-rust-app-shell, 2026-12-16)*
   - **Scope:** `rust/crates/brulion-app-sync/`.
   - **Problem:** no test mentions `first_sync.rs` (262 LOC: `DeviceFolderFirstSync::new/start/take_events/set_store_locker`) or `types.rs`. `runs.rs` (1207 LOC) is reached by only one test file.
