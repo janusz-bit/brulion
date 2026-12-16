@@ -182,7 +182,6 @@ use crate::theme::{
 };
 use crate::tracking_fs::TrackingFs;
 use crate::unwritten::{UnwrittenNotes, on_disk};
-use crate::utf16::utf16_to_byte_offset;
 use crate::vault_ops::{
     ViewContext, build_backlinks, build_locked_encrypted_page_detail, build_page_detail,
     build_tree, build_unlocked_encrypted_page_detail, delete_property_in_content,
@@ -487,6 +486,63 @@ fn append_capture_to_journal(
         existing,
         "Today's journal kept changing while the capture was written; nothing was written",
     ))
+}
+
+/// The byte range `encryption.encryptInline` replaces in `content`, from the caller's UTF-16
+/// `start`/`end`: `None` when neither is given (the fragment is appended). A half-given, inverted
+/// or out-of-bounds range, or an offset inside a surrogate pair, is `invalid_params`; a range whose
+/// text is not exactly `params.text` (stale text, wrong offsets) is a `conflict`, so nothing
+/// unrelated is overwritten and the intended plaintext is never left behind unencrypted.
+fn inline_encryption_range(
+    content: &str,
+    params: &EncryptionEncryptInlineParams,
+) -> Result<Option<(usize, usize)>, RpcError> {
+    let (start, end) = match (params.start, params.end) {
+        (None, None) => return Ok(None),
+        (Some(start), Some(end)) => (start, end),
+        _ => {
+            return Err(RpcError::invalid_params(
+                "Give both start and end of the text to encrypt, or neither",
+            ));
+        }
+    };
+    if start > end {
+        return Err(RpcError::invalid_params(format!(
+            "The range to encrypt is inverted: start {start} is after end {end}"
+        )));
+    }
+    let start_byte = exact_utf16_to_byte_offset(content, start).ok_or_else(|| {
+        RpcError::invalid_params(format!(
+            "start {start} is not a character position in the note"
+        ))
+    })?;
+    let end_byte = exact_utf16_to_byte_offset(content, end).ok_or_else(|| {
+        RpcError::invalid_params(format!("end {end} is not a character position in the note"))
+    })?;
+    if content[start_byte..end_byte] != *params.text {
+        return Err(RpcError::page_conflict(
+            &params.page_id,
+            content,
+            "The note's text in the given range is not the text to encrypt; nothing was written",
+        ));
+    }
+    Ok(Some((start_byte, end_byte)))
+}
+
+/// The UTF-8 byte offset of the UTF-16 offset `utf16`, or `None` past the end of `text` or between
+/// the two halves of a surrogate pair.
+fn exact_utf16_to_byte_offset(text: &str, utf16: usize) -> Option<usize> {
+    let mut units = 0;
+    for (byte, ch) in text.char_indices() {
+        if units == utf16 {
+            return Some(byte);
+        }
+        units += ch.len_utf16();
+        if units > utf16 {
+            return None;
+        }
+    }
+    (units == utf16).then_some(text.len())
 }
 
 /// The language's tag, as plugins and `brulion-tr`'s catalog take it: `pl`, `en` or `de`.
@@ -8483,13 +8539,11 @@ impl AppShell {
         let fragment = fragments::encrypt_fragment(&params.text, &pw, hint, hidden, None)
             .ok_or_else(|| RpcError::invalid_params("Invalid encrypted fragment hint"))?;
 
-        let updated = match (params.start, params.end) {
-            (Some(start), Some(end)) if start <= end => {
-                let start_byte = utf16_to_byte_offset(&content, start);
-                let end_byte = utf16_to_byte_offset(&content, end);
+        let updated = match inline_encryption_range(&content, params)? {
+            Some((start_byte, end_byte)) => {
                 fragments::replace_range(&content, start_byte, end_byte, &fragment)
             }
-            _ => {
+            None => {
                 if content.is_empty() {
                     format!("{fragment}\n")
                 } else if content.ends_with('\n') {
@@ -9767,5 +9821,24 @@ mod agent_thread_sync_tests {
             )
             .unwrap();
         assert!(statuses(&mut shell).is_empty());
+    }
+}
+
+#[cfg(test)]
+mod encrypt_inline_range_tests {
+    use super::exact_utf16_to_byte_offset;
+
+    #[test]
+    fn exact_utf16_offsets_map_only_to_character_boundaries() {
+        let text = "🔐 Łódź";
+        assert_eq!(exact_utf16_to_byte_offset(text, 0), Some(0));
+        assert_eq!(exact_utf16_to_byte_offset(text, 1), None, "inside 🔐");
+        assert_eq!(exact_utf16_to_byte_offset(text, 2), Some(4));
+        assert_eq!(exact_utf16_to_byte_offset(text, 3), Some(5));
+        assert_eq!(exact_utf16_to_byte_offset(text, 4), Some(7), "after Ł");
+        assert_eq!(exact_utf16_to_byte_offset(text, 7), Some(text.len()));
+        assert_eq!(exact_utf16_to_byte_offset(text, 8), None, "past the end");
+        assert_eq!(exact_utf16_to_byte_offset("", 0), Some(0));
+        assert_eq!(exact_utf16_to_byte_offset("", 1), None);
     }
 }
