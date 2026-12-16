@@ -1541,6 +1541,13 @@ fn fetch_changes(me: CalendarSync, job: Rc<RefCell<Job>>) {
                 }
                 // A calendar that is suddenly empty: a wrong address, a broken server — nothing is
                 // deleted here until the user confirms.
+                //
+                // Deliberately narrower than the task lines' guard (`tasksync`: more than
+                // `5.max(tracked / 2)` deletions wait): `resources` is only this device's copy of
+                // the server's members, which the next good listing restores, so a listing that
+                // keeps 1 of 500 events is believed. What the user wrote — the task lines of the
+                // notes — is still guarded there, VTODOs dropped here included
+                // (`tests/incremental_sync.rs`).
                 listed.is_empty() && j.state.resources.len() > 5 && !confirm
             } else {
                 false
