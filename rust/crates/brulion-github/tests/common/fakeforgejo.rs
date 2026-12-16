@@ -5,7 +5,7 @@
 //! tree, commit and branch move, refusing (422) a file whose blob is no longer the one named
 //! (`sha`).
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
 use std::rc::Rc;
 
@@ -26,6 +26,10 @@ pub struct FakeForgejo {
     github: FakeGitHub,
     /// Requests translated so far (method and the API path after /api/v1/).
     pub log: Rc<RefCell<Vec<String>>>,
+    /// Entries of a recursive tree per page (Forgejo's `[api] DEFAULT_GIT_TREES_PER_PAGE`, at
+    /// most what `per_page` asks for): its pages are `page=1..`, each but the last `truncated`;
+    /// 0 lists the whole tree at once.
+    pub tree_page_size: Rc<Cell<usize>>,
 }
 
 impl std::fmt::Debug for FakeForgejo {
@@ -43,6 +47,7 @@ impl FakeForgejo {
         FakeForgejo {
             github: github.clone(),
             log: Rc::new(RefCell::new(Vec::new())),
+            tree_page_size: Rc::new(Cell::new(0)),
         }
     }
 
@@ -136,7 +141,7 @@ impl FakeForgejo {
         }
         if rest.starts_with("git/trees/") {
             let recursive = query_item(&query, "recursive") == "true";
-            return g.ask(
+            let r = g.ask(
                 "GET",
                 &format!(
                     "{base}/{rest}{}",
@@ -145,6 +150,11 @@ impl FakeForgejo {
                 b"",
                 "",
             );
+            let size = self.tree_page_size.get();
+            if !recursive || size == 0 || r.status != 200 {
+                return r;
+            }
+            return paged_tree(&object_of(&r), &query, size);
         }
         if rest.starts_with("git/blobs/") {
             let r = g.ask("GET", &format!("{base}/{rest}"), b"", RAW);
@@ -287,6 +297,32 @@ impl FakeForgejo {
             &obj(vec![("commit", obj(vec![("sha", commit.into())]))]),
         )
     }
+}
+
+/// One page of a recursive tree as Forgejo answers it: `page` (from 1) of `size` entries at most
+/// (`per_page` may ask for fewer), `truncated` while pages follow it.
+fn paged_tree(tree: &Value, query: &str, size: usize) -> HttpResponse {
+    let asked = query_item(query, "per_page")
+        .parse::<usize>()
+        .unwrap_or(size);
+    let size = if asked == 0 { size } else { asked.min(size) };
+    let page = query_item(query, "page")
+        .parse::<usize>()
+        .unwrap_or(1)
+        .max(1);
+    let entries = tree.get("tree").items();
+    let start = ((page - 1) * size).min(entries.len());
+    let end = (start + size).min(entries.len());
+    json_answer(
+        200,
+        &obj(vec![
+            ("sha", tree.get("sha").clone()),
+            ("tree", arr(entries[start..end].to_vec())),
+            ("truncated", (end < entries.len()).into()),
+            ("page", (page as i64).into()),
+            ("total_count", (entries.len() as i64).into()),
+        ]),
+    )
 }
 
 /// The items of an answer's array body.

@@ -5,6 +5,7 @@
 //! meanwhile is refused). It writes no trees of its own (`writes_trees` false): RepoSync commits
 //! through `commit_files` and makes no proposals.
 
+use std::collections::HashSet;
 use std::rc::Rc;
 
 use brulion_host::Http;
@@ -58,6 +59,93 @@ fn change_of(change: &FileChange) -> Value {
         members.push(("sha", change.base.as_str().into()));
     }
     object_of(members)
+}
+
+/// Pages of a recursive tree at most: at Forgejo's default of 1000 entries a page (`[api]
+/// DEFAULT_GIT_TREES_PER_PAGE`), a million entries — more is a tree too large to list.
+const MAX_TREE_PAGES: usize = 1000;
+
+/// A recursive tree's pages read so far.
+#[derive(Default)]
+struct PagedTree {
+    tree: Tree,
+    /// The paths in `tree.entries`, so a page repeating some is joined once.
+    seen: HashSet<String>,
+}
+
+/// Page `page` (from 1) of the recursive tree at `path` and those after it, while the server
+/// says it left entries out (`truncated`): Forgejo and Gitea list a recursive tree a page at a
+/// time, at most `[api] DEFAULT_GIT_TREES_PER_PAGE` entries (1000) whatever `per_page` asks for.
+/// The whole tree or an error, never a part of it: a page of another tree, a next page that adds
+/// nothing (empty, or the ones before again: a server ignoring `page`) or more than
+/// [`MAX_TREE_PAGES`] pages fails the tree.
+fn list_tree(host: &Rc<RestInner>, path: String, page: usize, got: PagedTree, done: Done<Tree>) {
+    let weak = Rc::downgrade(host);
+    let url = format!("{path}?recursive=true&per_page=100000&page={page}");
+    host.api(
+        "GET",
+        &url,
+        None,
+        Box::new(move |error, doc| {
+            let Some(host) = weak.upgrade() else {
+                return;
+            };
+            if error.is_error() {
+                done(error, Tree::default());
+                return;
+            }
+            // (A page past the last names no entries: `"tree": null`, as an empty tree does.)
+            let entries = doc.get("tree");
+            if !(entries.is_array() || entries.is_null() || entries.is_undefined()) {
+                done(parse_error("No tree in the answer"), Tree::default());
+                return;
+            }
+            let answer = detail::tree_of(&doc);
+            let mut got = got;
+            if page == 1 {
+                got.tree.sha = answer.sha;
+            } else if answer.sha != got.tree.sha {
+                done(
+                    parse_error("A page of another tree in the answer"),
+                    Tree::default(),
+                );
+                return;
+            }
+            let mut added = 0usize;
+            for entry in answer.entries {
+                if got.seen.insert(entry.path.clone()) {
+                    got.tree.entries.push(entry);
+                    added += 1;
+                }
+            }
+            // (A page after the first that adds nothing: the end, unless the server says more
+            // follow — then it would only repeat itself.)
+            if page > 1 && added == 0 && answer.truncated {
+                done(
+                    parse_error("The server's next page of the tree adds no files"),
+                    Tree::default(),
+                );
+                return;
+            }
+            if !answer.truncated {
+                got.tree.truncated = false;
+                done(GitHubError::default(), got.tree);
+                return;
+            }
+            if page >= MAX_TREE_PAGES {
+                done(
+                    GitHubError::make(
+                        ErrorCode::TooLarge,
+                        "The repository has too many files to list",
+                        0,
+                    ),
+                    Tree::default(),
+                );
+                return;
+            }
+            list_tree(&host, path, page + 1, got, done);
+        }),
+    );
 }
 
 struct Forgejo;
@@ -152,18 +240,14 @@ impl Flavor for Forgejo {
         recursive: bool,
         done: Done<Tree>,
     ) {
+        let path = format!("{}/git/trees/{}", repo_path(repo), encode_path(sha));
+        if recursive {
+            list_tree(host, path, 1, PagedTree::default(), done);
+            return;
+        }
         host.api(
             "GET",
-            &format!(
-                "{}/git/trees/{}{}",
-                repo_path(repo),
-                encode_path(sha),
-                if recursive {
-                    "?recursive=true&per_page=100000"
-                } else {
-                    ""
-                }
-            ),
+            &path,
             None,
             Box::new(move |error, doc| {
                 let tree = if error.is_error() {

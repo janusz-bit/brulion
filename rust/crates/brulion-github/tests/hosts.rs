@@ -12,6 +12,7 @@ use std::rc::Rc;
 use brulion_github::*;
 use brulion_host::{Http, HttpRequest, HttpResponse};
 use brulion_qurl::Url;
+use common::fakegithub::{arr, json_answer, obj};
 use common::{EventLoop, FakeForgejo, FakeGitHub, FakeGitLab, Net};
 
 fn strings(list: &[&str]) -> Vec<String> {
@@ -297,4 +298,318 @@ fn makes_the_host() {
         &Url::new("https://github.com"),
     );
     assert!(hub.writes_trees());
+}
+
+// Forgejo's and Gitea's recursive trees come in pages (`page=1..`, `truncated` while more follow).
+
+type Answer = Box<dyn FnMut(usize) -> HttpResponse>;
+
+const TREE: &str = "3f4c0a1b2c3d4e5f60718293a4b5c6d7e8f90123";
+
+fn tree_entry(path: &str, kind: &str) -> brulion_qtjson::Value {
+    let (mode, sha) = if kind == "tree" {
+        ("040000", "d".repeat(40))
+    } else {
+        ("100644", blob_sha(path.as_bytes()))
+    };
+    obj(vec![
+        ("path", path.into()),
+        ("mode", mode.into()),
+        ("type", kind.into()),
+        ("sha", sha.into()),
+        ("size", 7i64.into()),
+    ])
+}
+
+fn tree_page(entries: Vec<brulion_qtjson::Value>, truncated: bool) -> HttpResponse {
+    json_answer(
+        200,
+        &obj(vec![
+            ("sha", TREE.into()),
+            ("tree", arr(entries)),
+            ("truncated", truncated.into()),
+        ]),
+    )
+}
+
+/// The page a request asks for (none: the first).
+fn page_of(url: &str) -> usize {
+    let query = url.split_once('?').map_or("", |(_, q)| q);
+    query
+        .split('&')
+        .find_map(|part| part.strip_prefix("page="))
+        .and_then(|n| n.parse().ok())
+        .unwrap_or(1)
+}
+
+/// A Forgejo host's recursive tree of `TREE` answered page by page by `answer`, and the URLs
+/// asked for. (An answer after 3000 requests is a 500, so a client that never stops still ends.)
+fn forgejo_tree(mut answer: Answer) -> (GitHubError, Tree, Vec<String>) {
+    let lp = EventLoop::new();
+    let urls: Rc<RefCell<Vec<String>>> = Rc::new(RefCell::new(Vec::new()));
+    let u = urls.clone();
+    let net = Net::new(move |request| {
+        u.borrow_mut().push(request.url.clone());
+        if u.borrow().len() > 3000 {
+            return Some(Ok(json_answer(500, &obj(vec![]))));
+        }
+        Some(Ok(answer(page_of(&request.url))))
+    });
+    lp.add_net(&net);
+    let host = make_host(
+        HostKind::Forgejo,
+        net.clone() as Rc<dyn Http>,
+        lp.post(),
+        &Url::new("https://codeberg.org"),
+    );
+    let out: Rc<RefCell<Option<(GitHubError, Tree)>>> = Rc::new(RefCell::new(None));
+    let o = out.clone();
+    host.tree(
+        &RepoId::new("jan", "notatki"),
+        TREE,
+        true,
+        Box::new(move |error, tree| *o.borrow_mut() = Some((error, tree))),
+    );
+    assert!(
+        lp.run_until(|| out.borrow().is_some()),
+        "the tree never came"
+    );
+    let (error, tree) = out.borrow_mut().take().expect("came");
+    let urls = urls.borrow().clone();
+    (error, tree, urls)
+}
+
+/// 2500 entries; Polish names on both page boundaries.
+fn big_tree() -> Vec<brulion_qtjson::Value> {
+    (0..2500)
+        .map(|i| match i {
+            999 => tree_entry("Notatki/zażółć.md", "blob"),
+            1000 => tree_entry("Notatki/Gęślą jaźń/ąćęłńóśźż.md", "blob"),
+            1999 => tree_entry("Notatki/Gęślą jaźń", "tree"),
+            2000 => tree_entry("ąćęłńóśźż/ŻÓŁW.md", "blob"),
+            _ => tree_entry(&format!("Notatki/plik-{i:04}.md"), "blob"),
+        })
+        .collect()
+}
+
+fn pages_of(entries: Vec<brulion_qtjson::Value>, size: usize) -> Answer {
+    Box::new(move |page| {
+        let start = ((page - 1) * size).min(entries.len());
+        let end = (start + size).min(entries.len());
+        tree_page(entries[start..end].to_vec(), end < entries.len())
+    })
+}
+
+#[test]
+fn forgejo_tree_joins_its_pages() {
+    let all = big_tree();
+    let (error, tree, urls) = forgejo_tree(pages_of(all.clone(), 1000));
+    assert!(!error.is_error(), "{error:?}");
+    assert!(!tree.truncated);
+    assert_eq!(tree.sha, TREE);
+    let paths: Vec<String> = tree.entries.iter().map(|e| e.path.clone()).collect();
+    let want: Vec<String> = all.iter().map(|e| e.get("path").to_qstring()).collect();
+    assert_eq!(paths.len(), 2500);
+    assert_eq!(paths, want);
+    assert_eq!(tree.entries[999].path, "Notatki/zażółć.md");
+    assert_eq!(tree.entries[1000].path, "Notatki/Gęślą jaźń/ąćęłńóśźż.md");
+    assert_eq!(tree.entries[1999].entry_type, "tree");
+    assert_eq!(tree.entries[2000].path, "ąćęłńóśźż/ŻÓŁW.md");
+    assert_eq!(
+        tree.entries[2000].sha,
+        blob_sha("ąćęłńóśźż/ŻÓŁW.md".as_bytes())
+    );
+    assert_eq!(urls.len(), 3, "{urls:?}");
+    for (at, url) in urls.iter().enumerate() {
+        assert!(
+            url.contains(&format!("/api/v1/repos/jan/notatki/git/trees/{TREE}?")),
+            "{url}"
+        );
+        assert!(url.contains("recursive=true"), "{url}");
+        assert_eq!(page_of(url), at + 1, "{url}");
+    }
+}
+
+#[test]
+fn forgejo_tree_of_one_page_is_one_request() {
+    let entries = vec![
+        tree_entry("zażółć.md", "blob"),
+        tree_entry("Gęślą jaźń", "tree"),
+        tree_entry("Gęślą jaźń/ąćęłńóśźż.md", "blob"),
+    ];
+    let (error, tree, urls) = forgejo_tree(pages_of(entries, 1000));
+    assert!(!error.is_error(), "{error:?}");
+    assert!(!tree.truncated);
+    assert_eq!(
+        tree.entries
+            .iter()
+            .map(|e| e.path.as_str())
+            .collect::<Vec<_>>(),
+        vec!["zażółć.md", "Gęślą jaźń", "Gęślą jaźń/ąćęłńóśźż.md"]
+    );
+    assert_eq!(urls.len(), 1, "{urls:?}");
+}
+
+#[test]
+fn forgejo_tree_of_an_empty_tree() {
+    let (error, tree, urls) = forgejo_tree(pages_of(Vec::new(), 1000));
+    assert!(!error.is_error(), "{error:?}");
+    assert!(!tree.truncated);
+    assert!(tree.entries.is_empty());
+    assert_eq!(urls.len(), 1);
+}
+
+#[test]
+fn forgejo_tree_of_null_entries_is_empty() {
+    // Gitea answers a page past the end, and so an empty tree, with `"tree": null`.
+    let (error, tree, urls) = forgejo_tree(Box::new(|_| {
+        json_answer(
+            200,
+            &obj(vec![
+                ("sha", TREE.into()),
+                ("tree", brulion_qtjson::Value::Null),
+                ("truncated", false.into()),
+            ]),
+        )
+    }));
+    assert!(!error.is_error(), "{error:?}");
+    assert!(tree.entries.is_empty());
+    assert_eq!(urls.len(), 1);
+}
+
+/// The answer of a tree that fails: an error, no entries, never a part of the tree.
+fn assert_refused(error: &GitHubError, tree: &Tree) {
+    assert!(error.is_error(), "no error: {tree:?}");
+    assert!(
+        tree.entries.is_empty(),
+        "a partial tree: {}",
+        tree.entries.len()
+    );
+}
+
+#[test]
+fn forgejo_tree_that_never_ends_is_refused() {
+    // A broken server: `truncated` on every page, each with new entries.
+    let (error, tree, urls) = forgejo_tree(Box::new(|page| {
+        tree_page(
+            vec![tree_entry(&format!("ąćęłńóśźż/{page}.md"), "blob")],
+            true,
+        )
+    }));
+    assert_refused(&error, &tree);
+    assert_eq!(error.code, ErrorCode::TooLarge, "{error:?}");
+    assert!(urls.len() <= 1000, "{} requests", urls.len());
+}
+
+#[test]
+fn forgejo_tree_with_an_empty_next_page_is_refused() {
+    let (error, tree, urls) = forgejo_tree(Box::new(|page| {
+        if page == 1 {
+            tree_page(vec![tree_entry("zażółć.md", "blob")], true)
+        } else {
+            tree_page(Vec::new(), true)
+        }
+    }));
+    assert_refused(&error, &tree);
+    assert_eq!(urls.len(), 2, "{urls:?}");
+}
+
+#[test]
+fn forgejo_tree_with_an_empty_last_page_is_whole() {
+    // `truncated` on a full page that was the last one: an empty page after it ends the tree.
+    let (error, tree, urls) = forgejo_tree(Box::new(|page| {
+        if page == 1 {
+            tree_page(vec![tree_entry("zażółć.md", "blob")], true)
+        } else {
+            tree_page(Vec::new(), false)
+        }
+    }));
+    assert!(!error.is_error(), "{error:?}");
+    assert!(!tree.truncated);
+    assert_eq!(tree.entries.len(), 1);
+    assert_eq!(urls.len(), 2);
+}
+
+#[test]
+fn forgejo_tree_repeating_its_page_is_refused() {
+    // A server that ignores `page`: the first page again and again.
+    let (error, tree, urls) = forgejo_tree(Box::new(|_| {
+        tree_page(
+            vec![
+                tree_entry("zażółć.md", "blob"),
+                tree_entry("Gęślą jaźń/ąćęłńóśźż.md", "blob"),
+            ],
+            true,
+        )
+    }));
+    assert_refused(&error, &tree);
+    assert_eq!(urls.len(), 2, "{urls:?}");
+}
+
+#[test]
+fn forgejo_tree_pages_overlapping_are_joined_once() {
+    // A page that repeats some of the one before (the tree listed again from a shifted offset)
+    // and adds new entries: each entry once.
+    let (error, tree, _) = forgejo_tree(Box::new(|page| match page {
+        1 => tree_page(
+            vec![tree_entry("a.md", "blob"), tree_entry("zażółć.md", "blob")],
+            true,
+        ),
+        _ => tree_page(
+            vec![
+                tree_entry("zażółć.md", "blob"),
+                tree_entry("ąćęłńóśźż.md", "blob"),
+            ],
+            false,
+        ),
+    }));
+    assert!(!error.is_error(), "{error:?}");
+    assert_eq!(
+        tree.entries
+            .iter()
+            .map(|e| e.path.as_str())
+            .collect::<Vec<_>>(),
+        vec!["a.md", "zażółć.md", "ąćęłńóśźż.md"]
+    );
+}
+
+#[test]
+fn forgejo_tree_whose_pages_disagree_is_refused() {
+    // A next page of another tree (the branch moved, a broken server), or an answer with no tree.
+    let (error, tree, _) = forgejo_tree(Box::new(|page| match page {
+        1 => tree_page(vec![tree_entry("zażółć.md", "blob")], true),
+        _ => json_answer(
+            200,
+            &obj(vec![
+                ("sha", "0".repeat(40).into()),
+                ("tree", arr(vec![tree_entry("ąćęłńóśźż.md", "blob")])),
+                ("truncated", false.into()),
+            ]),
+        ),
+    }));
+    assert_refused(&error, &tree);
+    let (error, tree, _) = forgejo_tree(Box::new(|page| match page {
+        1 => tree_page(vec![tree_entry("zażółć.md", "blob")], true),
+        _ => json_answer(200, &obj(vec![("message", "?".into())])),
+    }));
+    assert_refused(&error, &tree);
+    let (error, tree, _) = forgejo_tree(Box::new(|page| match page {
+        1 => tree_page(vec![tree_entry("zażółć.md", "blob")], true),
+        _ => json_answer(
+            200,
+            &obj(vec![("sha", TREE.into()), ("tree", "nie drzewo".into())]),
+        ),
+    }));
+    assert_refused(&error, &tree);
+}
+
+#[test]
+fn forgejo_tree_failing_on_a_later_page_is_refused() {
+    let (error, tree, urls) = forgejo_tree(Box::new(|page| match page {
+        1 => tree_page(vec![tree_entry("zażółć.md", "blob")], true),
+        _ => json_answer(500, &obj(vec![("message", "boom".into())])),
+    }));
+    assert_refused(&error, &tree);
+    assert_eq!(error.code, ErrorCode::Server, "{error:?}");
+    assert_eq!(urls.len(), 2);
 }
