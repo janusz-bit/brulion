@@ -4,7 +4,11 @@
 
 export const KINDS = ['article', 'selection', 'page', 'screenshot', 'bookmark', 'picture', 'link'];
 
-/** The largest HTML sent (characters); the host takes 24 MiB, a browser sends 64 MiB at most. */
+/**
+ * The largest HTML sent (characters). The host reads 64 MiB of UTF-8 JSON at most (its
+ * `MAX_INCOMING_BYTES`, `MAX_MESSAGE_BYTES` in lib/host.js), as much as a browser sends; a character
+ * may take 3 bytes there, so lib/host.js counts a clip's bytes and refuses a larger one as `too_large`.
+ */
 export const MAX_HTML_CHARS = 16 * 1024 * 1024;
 
 /**
