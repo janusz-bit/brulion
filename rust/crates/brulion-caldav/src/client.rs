@@ -913,8 +913,9 @@ impl CalDavClient {
         );
     }
 
-    /// The data of `paths` (members of `calendar`): calendar-multiget in batches, else GET each.
-    /// Members the server no longer has are left out.
+    /// The data of `paths` (members of `calendar`): calendar-multiget in batches, else GET each;
+    /// a member a multiget answers neither with its data nor as gone (404, 410) is fetched with a
+    /// GET. Members the server no longer has are left out; any other failure is an error.
     pub fn fetch(
         &self,
         calendar: &Url,
@@ -923,6 +924,7 @@ impl CalDavClient {
     ) {
         let state = Rc::new(RefCell::new(FetchState {
             queue: paths.to_vec(),
+            retry: Vec::new(),
             out: Vec::new(),
             multiget: true,
         }));
@@ -1205,6 +1207,8 @@ fn ask_changes(
 
 struct FetchState {
     queue: Vec<String>,
+    /// Members a multiget answered neither with their data nor as gone: fetched with a GET each.
+    retry: Vec<String>,
     out: Vec<RemoteResource>,
     multiget: bool,
 }
@@ -1215,17 +1219,18 @@ fn fetch_next(
     state: Rc<RefCell<FetchState>>,
     done: Done<(Vec<RemoteResource>, WebDavError)>,
 ) {
-    let (queue_empty, multiget) = {
-        let s = state.borrow();
-        (s.queue.is_empty(), s.multiget)
+    let (queue_empty, multiget, retry) = {
+        let mut s = state.borrow_mut();
+        let retry = (!s.retry.is_empty()).then(|| s.retry.remove(0));
+        (s.queue.is_empty(), s.multiget, retry)
     };
-    if queue_empty {
+    if retry.is_none() && queue_empty {
         let out = std::mem::take(&mut state.borrow_mut().out);
         done.call((out, WebDavError::default()));
         return;
     }
-    if !multiget {
-        let path = state.borrow_mut().queue.remove(0);
+    if retry.is_some() || !multiget {
+        let path = retry.unwrap_or_else(|| state.borrow_mut().queue.remove(0));
         let url = url_with_path(&calendar, &path);
         let me2 = Rc::clone(&me);
         let asked = url.clone();
@@ -1299,19 +1304,33 @@ fn fetch_next(
             }
             {
                 let mut s = state.borrow_mut();
+                // Members asked for that the answer settles: with their data, or gone.
+                let mut answered: Vec<String> = Vec::new();
                 for resp in &ms.responses {
-                    let Some(data) = resp.prop(NS_CALDAV, "calendar-data") else {
-                        continue;
-                    };
-                    if resp.status == 404 {
+                    let path = CalDavClient::path_of(&calendar, &resp.href);
+                    if matches!(resp.status, 404 | 410) {
+                        answered.push(path);
                         continue;
                     }
+                    let Some(data) = resp.prop(NS_CALDAV, "calendar-data") else {
+                        // A failed propstat (403, 500 …): only its successful props are kept.
+                        continue;
+                    };
+                    answered.push(path.clone());
                     s.out.push(RemoteResource {
-                        path: CalDavClient::path_of(&calendar, &resp.href),
+                        path,
                         etag: normalize_etag(&resp.text(NS_DAV, "getetag")),
                         data: data.text.clone().into_bytes(),
                     });
                 }
+                // Left out of the answer, or without data: a GET each, or the token saved after
+                // this fetch would skip their change for good.
+                let missing: Vec<String> = batch
+                    .iter()
+                    .filter(|p| !answered.contains(p))
+                    .cloned()
+                    .collect();
+                s.retry.extend(missing);
                 let taken = batch.len().min(s.queue.len());
                 s.queue.drain(..taken);
             }

@@ -2185,3 +2185,186 @@ proptest! {
         prop_assert_eq!(sr.errors.len(), 1);
     }
 }
+
+/// How the calendar-multiget of a changed member answers in [`changed_member`].
+#[derive(Clone, Copy)]
+enum Multiget {
+    /// The member is left out of the 207.
+    Omitted,
+    /// A propstat with this status and no calendar-data.
+    PropstatStatus(i32),
+    /// The response's own status (gone: 404, 410).
+    ResponseStatus(i32),
+    /// The data, with the href written as given (`{path}` = the member's path, encoded).
+    Data(&'static str),
+}
+
+const ZDZBLO: &str = "zadanie-źdźbło.ics";
+
+/// A member synced once, then changed on the server (a new ETag listed by sync-collection), and
+/// the second run with the multiget answering `multiget` and a GET of the member answering `get`
+/// (`None`: the server's own answer). Returns the device, the token after the first run and the
+/// second run's report.
+fn changed_member(
+    multiget: Multiget,
+    get: Option<i32>,
+) -> (Device, Rc<FakeCalDav>, String, CalendarRunReport) {
+    let loop_ = Loop::new();
+    let server = FakeCalDav::with_defaults(loop_.clone());
+    server.add_calendar("praca", praca());
+    server.put_member(
+        "praca",
+        ZDZBLO,
+        &vtodo("zdzblo", "SUMMARY:Stare źdźbło\r\n"),
+    );
+    let dev = Device::new(loop_, &server, None, ConflictPolicy::Newer);
+    let first = dev.run(false);
+    assert!(!first.error.is_error(), "{}", first.error.message);
+    let token = dev.state().sync_token;
+    assert!(!token.is_empty());
+    assert!(dev.page().contains("Stare źdźbło"));
+
+    server.put_member(
+        "praca",
+        ZDZBLO,
+        &vtodo("zdzblo", "SUMMARY:Nowe źdźbło ąćęłńóśźż\r\n"),
+    );
+    let new_etag = server.member("praca", ZDZBLO).expect("member").etag;
+    let member = format!("{}praca/{ZDZBLO}", server.home_path());
+    let mut u = Url::new("");
+    u.set_path_decoded(&member);
+    let encoded = u.to_encoded();
+    assert!(encoded.contains("%C5%BAd%C5%BAb%C5%82o"), "{encoded}");
+    let lower = Regex::new("%[0-9A-F]{2}")
+        .unwrap()
+        .replace_all(&encoded, |c: &regex::Captures| c[0].to_lowercase())
+        .into_owned();
+    let origin = server.options().origin;
+    server.set_hook(move |request: &TransportRequest, path: &str| {
+        if request.method == "GET" && path == member {
+            return get.map(|s| TransportResponse::with_status(s, b""));
+        }
+        if request.method != "REPORT"
+            || !String::from_utf8_lossy(&request.body).contains("calendar-multiget")
+        {
+            return None;
+        }
+        let response = match multiget {
+            Multiget::Omitted => String::new(),
+            Multiget::PropstatStatus(s) => format!(
+                "<d:response><d:href>{encoded}</d:href><d:propstat><d:prop>\
+                 <c:calendar-data/><d:getetag/></d:prop>\
+                 <d:status>HTTP/1.1 {s} Nope</d:status></d:propstat></d:response>"
+            ),
+            Multiget::ResponseStatus(s) => format!(
+                "<d:response><d:href>{encoded}</d:href>\
+                 <d:status>HTTP/1.1 {s} Gone</d:status></d:response>"
+            ),
+            Multiget::Data(href) => format!(
+                "<d:response><d:href>{}</d:href><d:propstat><d:prop>\
+                 <d:getetag>\"{new_etag}\"</d:getetag><c:calendar-data>{}</c:calendar-data>\
+                 </d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response>",
+                href.replace("{origin}", &origin)
+                    .replace("{lower}", &lower)
+                    .replace("{encoded}", &encoded)
+                    .replace("{path}", &member),
+                String::from_utf8_lossy(&vtodo("zdzblo", "SUMMARY:Nowe źdźbło ąćęłńóśźż\r\n"))
+            ),
+        };
+        let body = format!(
+            "<?xml version=\"1.0\"?><d:multistatus xmlns:d=\"DAV:\" \
+             xmlns:c=\"urn:ietf:params:xml:ns:caldav\">{response}</d:multistatus>"
+        );
+        Some(TransportResponse::with_status(207, body.as_bytes()))
+    });
+    server.clear_log();
+    let report = dev.run(false);
+    (dev, server, token, report)
+}
+
+/// The multiget leaves a changed member out, or answers it without data (500, 403), and a GET
+/// of it fails too: the run fails and keeps the token, so the change is listed again next time.
+#[test]
+fn multiget_without_the_data_keeps_the_token() {
+    for (label, multiget, get) in [
+        ("omitted", Multiget::Omitted, 500),
+        ("omitted, GET 403", Multiget::Omitted, 403),
+        ("propstat 500", Multiget::PropstatStatus(500), 500),
+        ("propstat 403", Multiget::PropstatStatus(403), 403),
+    ] {
+        let (dev, server, token, report) = changed_member(multiget, Some(get));
+        assert!(report.error.is_error(), "{label}: no error");
+        assert_eq!(dev.state().sync_token, token, "{label}");
+        assert!(dev.page().contains("Stare źdźbło"), "{label}");
+        assert_eq!(server.count("GET"), 1, "{label}");
+    }
+}
+
+/// The multiget leaves a changed member out, or answers it without data: a GET of it brings it.
+#[test]
+fn multiget_without_the_data_falls_back_to_get() {
+    for (label, multiget) in [
+        ("omitted", Multiget::Omitted),
+        ("propstat 500", Multiget::PropstatStatus(500)),
+        ("propstat 403", Multiget::PropstatStatus(403)),
+    ] {
+        let (dev, server, token, report) = changed_member(multiget, None);
+        assert!(
+            !report.error.is_error(),
+            "{label}: {}",
+            report.error.message
+        );
+        assert_ne!(dev.state().sync_token, token, "{label}");
+        assert!(dev.page().contains("Nowe źdźbło ąćęłńóśźż"), "{label}");
+        assert_eq!(server.count("GET"), 1, "{label}");
+    }
+}
+
+/// A changed member the multiget answers 404 or 410 for is gone: no error, the token advances
+/// and the member leaves the local state. A 404 inside a propstat is confirmed with a GET.
+#[test]
+fn multiget_gone_member_advances_the_token() {
+    for (label, multiget, get, gets) in [
+        ("404", Multiget::ResponseStatus(404), 500, 0),
+        ("410", Multiget::ResponseStatus(410), 500, 0),
+        (
+            "propstat 404, GET 404",
+            Multiget::PropstatStatus(404),
+            404,
+            1,
+        ),
+        ("omitted, GET 410", Multiget::Omitted, 410, 1),
+    ] {
+        let (dev, server, token, report) = changed_member(multiget, Some(get));
+        assert!(
+            !report.error.is_error(),
+            "{label}: {}",
+            report.error.message
+        );
+        assert_ne!(dev.state().sync_token, token, "{label}");
+        assert!(
+            !dev.state().resources.keys().any(|p| p.ends_with(ZDZBLO)),
+            "{label}"
+        );
+        assert_eq!(server.count("GET"), gets, "{label}");
+    }
+}
+
+/// The multiget's hrefs as servers write them (percent-encoded, raw Polish, absolute, a
+/// lower-case escape) match the members asked for: nothing is fetched again.
+#[test]
+fn multiget_hrefs_match_however_written() {
+    for href in [
+        "{encoded}",
+        "{path}",
+        "{origin}{encoded}",
+        "{origin}{path}",
+        "{lower}",
+    ] {
+        let (dev, server, token, report) = changed_member(Multiget::Data(href), Some(500));
+        assert!(!report.error.is_error(), "{href}: {}", report.error.message);
+        assert_ne!(dev.state().sync_token, token, "{href}");
+        assert!(dev.page().contains("Nowe źdźbło ąćęłńóśźż"), "{href}");
+        assert_eq!(server.count("GET"), 0, "{href}");
+    }
+}
