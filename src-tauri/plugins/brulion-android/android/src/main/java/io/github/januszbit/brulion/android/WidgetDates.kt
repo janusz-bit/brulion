@@ -10,6 +10,20 @@ import java.util.Locale
 import java.util.TimeZone
 
 /**
+ * The number written in [text] from [start] to [end] (exclusive) with ASCII digits only — no sign
+ * and no other scripts' digits, which `toIntOrNull()` would take ("+026", "٢٠٢٦").
+ */
+private fun asciiNumber(text: String, start: Int, end: Int): Int? {
+  var value = 0
+  for (i in start until end) {
+    val c = text[i]
+    if (c !in '0'..'9') return null
+    value = value * 10 + (c - '0')
+  }
+  return value
+}
+
+/**
  * Lightweight API-24-compatible civil date (`YYYY-MM-DD`) so widget code runs on Android 7.0+
  * without requiring core-library desugaring for `java.time`.
  */
@@ -59,9 +73,9 @@ internal data class YmdDate(val year: Int, val month: Int, val day: Int) : Compa
     /** Strict `YYYY-MM-DD`, validating calendar day bounds (rejects e.g. 2026-02-30). */
     fun parse(text: String?): YmdDate? {
       if (text == null || text.length != 10 || text[4] != '-' || text[7] != '-') return null
-      val y = text.substring(0, 4).toIntOrNull() ?: return null
-      val m = text.substring(5, 7).toIntOrNull() ?: return null
-      val d = text.substring(8, 10).toIntOrNull() ?: return null
+      val y = asciiNumber(text, 0, 4) ?: return null
+      val m = asciiNumber(text, 5, 7) ?: return null
+      val d = asciiNumber(text, 8, 10) ?: return null
       if (m !in 1..12 || d !in 1..31) return null
       val cal = GregorianCalendar(y, m - 1, d)
       cal.isLenient = false
@@ -96,8 +110,8 @@ internal data class YmMonth(val year: Int, val month: Int) {
 
     fun parse(text: String?): YmMonth? {
       if (text == null || text.length != 7 || text[4] != '-') return null
-      val y = text.substring(0, 4).toIntOrNull() ?: return null
-      val m = text.substring(5, 7).toIntOrNull() ?: return null
+      val y = asciiNumber(text, 0, 4) ?: return null
+      val m = asciiNumber(text, 5, 7) ?: return null
       if (m !in 1..12) return null
       return YmMonth(y, m)
     }
@@ -115,8 +129,8 @@ internal data class HmTime(val hour: Int, val minute: Int) : Comparable<HmTime> 
   companion object {
     fun parse(text: String?): HmTime? {
       if (text == null || text.length != 5 || text[2] != ':') return null
-      val h = text.substring(0, 2).toIntOrNull() ?: return null
-      val m = text.substring(3, 5).toIntOrNull() ?: return null
+      val h = asciiNumber(text, 0, 2) ?: return null
+      val m = asciiNumber(text, 3, 5) ?: return null
       if (h !in 0..23 || m !in 0..59) return null
       return HmTime(h, m)
     }
