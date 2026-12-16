@@ -46,6 +46,7 @@ import type {
   VaultAutomationRuleInput,
   VaultAutomationRuleListDto,
   VaultEventInput,
+  VaultRuleActionKind,
   VaultRuleFireResultDto,
 } from './nativeBridge';
 import type { TreePageRef } from './protocol';
@@ -1140,8 +1141,18 @@ export async function browserSemanticSearch(
 /* 6. Browser Vault Automations (`localStorage` persisted)                    */
 /* -------------------------------------------------------------------------- */
 
+/** Stored rules; anything that is not an array of objects (corrupt storage) reads as none. */
+function readRules(): VaultAutomationRuleDto[] {
+  const raw = readJson<unknown>(KEY_RULES, []);
+  if (!Array.isArray(raw)) return [];
+  return raw.filter(
+    (r): r is VaultAutomationRuleDto =>
+      Boolean(r) && typeof r === 'object' && typeof (r as { id?: unknown }).id === 'string',
+  );
+}
+
 export function browserListVaultRules(): VaultAutomationRuleListDto {
-  const rules = readJson<VaultAutomationRuleDto[]>(KEY_RULES, []);
+  const rules = readRules();
   return {
     rules,
     backgroundLoopActive: true,
@@ -1150,7 +1161,7 @@ export function browserListVaultRules(): VaultAutomationRuleListDto {
 }
 
 export function browserSaveVaultRule(input: VaultAutomationRuleInput): VaultAutomationRuleDto {
-  const existing = readJson<VaultAutomationRuleDto[]>(KEY_RULES, []);
+  const existing = readRules();
   const id = input.id && input.id.trim().length > 0 ? input.id.trim() : `rule-${Date.now()}`;
   const prev = existing.find((r) => r.id === id);
   const saved: VaultAutomationRuleDto = {
@@ -1176,7 +1187,7 @@ export function browserSaveVaultRule(input: VaultAutomationRuleInput): VaultAuto
 }
 
 export function browserDeleteVaultRule(ruleId: string): { ok: boolean } {
-  const existing = readJson<VaultAutomationRuleDto[]>(KEY_RULES, []);
+  const existing = readRules();
   const next = existing.filter((r) => r.id !== ruleId);
   writeJson(KEY_RULES, next);
   return { ok: next.length < existing.length };
@@ -1197,48 +1208,70 @@ function ruleMatchesEvent(rule: VaultAutomationRuleDto, event: VaultEventInput):
   return true;
 }
 
+/** The only action the browser edition can carry out: it has no vault writer, AI or extension
+ * host behind automations, so every other kind must be reported as not run. */
+const BROWSER_SUPPORTED_RULE_ACTIONS: ReadonlySet<string> = new Set<VaultRuleActionKind>([
+  'notify',
+]);
+
+function updateStoredRule(
+  ruleId: string,
+  patch: (r: VaultAutomationRuleDto) => VaultAutomationRuleDto,
+): void {
+  writeJson(KEY_RULES, readRules().map((r) => (r.id === ruleId ? patch(r) : r)));
+}
+
 async function executeBrowserRule(
   rule: VaultAutomationRuleDto,
   event: VaultEventInput,
 ): Promise<VaultRuleFireResultDto> {
-  if (rule.action === 'notify') {
-    await sendWebNotification({
-      title: rule.name || 'Brulion Automation',
-      body: rule.actionPayload || event.text || event.pagePath || '',
-    });
-  }
   const nowMs = Date.now();
-  const all = readJson<VaultAutomationRuleDto[]>(KEY_RULES, []);
-  const updated = all.map((r) =>
-    r.id === rule.id
-      ? {
-          ...r,
-          runCount: r.runCount + 1,
-          lastTriggeredAt: new Date(nowMs).toISOString(),
-          lastStatus: 'ok',
-          lastError: '',
-        }
-      : r,
-  );
-  writeJson(KEY_RULES, updated);
-  return {
+  const base = {
     ruleId: rule.id,
     ruleName: rule.name,
     trigger: rule.trigger,
     action: rule.action,
-    ok: true,
     targetPath: rule.actionTarget || event.pagePath || '',
-    summary: `Rule "${rule.name}" ran in browser`,
     timestampMs: nowMs,
   };
+  if (!BROWSER_SUPPORTED_RULE_ACTIONS.has(rule.action)) {
+    const summary = `Rule "${rule.name}" did not run: action "${String(rule.action)}" is not supported in the browser (only "notify" is); use the desktop or Android app`;
+    updateStoredRule(rule.id, (r) => ({ ...r, lastStatus: 'error', lastError: summary }));
+    return { ...base, ok: false, summary };
+  }
+  await sendWebNotification({
+    title: rule.name || 'Brulion Automation',
+    body: rule.actionPayload || event.text || event.pagePath || '',
+  });
+  updateStoredRule(rule.id, (r) => ({
+    ...r,
+    runCount: (Number.isFinite(r.runCount) ? r.runCount : 0) + 1,
+    lastTriggeredAt: new Date(nowMs).toISOString(),
+    lastStatus: 'ok',
+    lastError: '',
+  }));
+  return { ...base, ok: true, summary: `Rule "${rule.name}" ran in browser` };
 }
 
+/** True while an event-driven rule is inside its `cooldownSeconds` window after its last
+ * successful run. An unset/zero cooldown, a missing or unparsable `lastTriggeredAt`, or one in
+ * the future (clock moved back) never holds the rule back. */
+function ruleInCooldown(rule: VaultAutomationRuleDto, nowMs: number): boolean {
+  const cooldown = Number(rule.cooldownSeconds);
+  if (!Number.isFinite(cooldown) || cooldown <= 0) return false;
+  if (!rule.lastTriggeredAt) return false;
+  const last = Date.parse(rule.lastTriggeredAt);
+  if (!Number.isFinite(last)) return false;
+  const elapsed = nowMs - last;
+  return elapsed >= 0 && elapsed < cooldown * 1000;
+}
+
+/** Manual test-fire: runs the rule at once, ignoring `enabled`, filters and the cooldown. */
 export async function browserTestFireVaultRule(
   ruleId: string,
   sampleEvent?: VaultEventInput,
 ): Promise<VaultRuleFireResultDto> {
-  const all = readJson<VaultAutomationRuleDto[]>(KEY_RULES, []);
-  const rule = all.find((r) => r.id === ruleId);
+  const rule = readRules().find((r) => r.id === ruleId);
   if (!rule) {
     return {
       ruleId,
@@ -1254,11 +1287,13 @@ export async function browserTestFireVaultRule(
   return executeBrowserRule(rule, sampleEvent ?? { trigger: rule.trigger, text: 'Test event' });
 }
 
+/** An event from the vault: runs every enabled matching rule that is not in its cooldown. */
 export async function browserFireVaultEvent(
   event: VaultEventInput,
 ): Promise<VaultRuleFireResultDto[]> {
-  const rules = readJson<VaultAutomationRuleDto[]>(KEY_RULES, []).filter(
-    (r) => r.enabled && ruleMatchesEvent(r, event),
+  const nowMs = Date.now();
+  const rules = readRules().filter(
+    (r) => r.enabled && ruleMatchesEvent(r, event) && !ruleInCooldown(r, nowMs),
   );
   const results: VaultRuleFireResultDto[] = [];
   for (const rule of rules) {
