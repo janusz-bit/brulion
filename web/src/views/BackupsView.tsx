@@ -600,6 +600,16 @@ export function BackupsView({ initialTab, embedded = false }: BackupsViewProps) 
 
   const savedTimerRef = useRef<number | null>(null);
   const folderDebounceRef = useRef<number | null>(null);
+  // Edit tracking for the folder and keep fields: while a field is focused, has an unsaved edit
+  // or has a save in flight, updates of `backupsInfo` (stale prefix saves, background
+  // `loadBackups()` / `createBackup()`) must not overwrite what the user typed.
+  const pendingFolderRef = useRef<string | null>(null);
+  const folderFocusedRef = useRef(false);
+  const folderInFlightRef = useRef(0);
+  const keepDirtyRef = useRef(false);
+  const keepDraftRef = useRef('');
+  const keepFocusedRef = useRef(false);
+  const keepInFlightRef = useRef(0);
   const deleteRevertTimerRef = useRef<number | null>(null);
   const deleteCancelBtnRef = useRef<HTMLButtonElement | null>(null);
 
@@ -632,8 +642,16 @@ export function BackupsView({ initialTab, embedded = false }: BackupsViewProps) 
 
   useEffect(() => {
     if (!backupsInfo) return;
-    setKeepDraft(String(backupsInfo.keep));
-    setFolderDraft(backupsInfo.folder);
+    if (!keepFocusedRef.current && !keepDirtyRef.current && keepInFlightRef.current === 0) {
+      setKeepDraft(String(backupsInfo.keep));
+    }
+    if (
+      !folderFocusedRef.current &&
+      pendingFolderRef.current === null &&
+      folderInFlightRef.current === 0
+    ) {
+      setFolderDraft(backupsInfo.folder);
+    }
   }, [backupsInfo]);
 
   useEffect(() => {
@@ -666,6 +684,21 @@ export function BackupsView({ initialTab, embedded = false }: BackupsViewProps) 
       if (savedTimerRef.current !== null) window.clearTimeout(savedTimerRef.current);
       if (folderDebounceRef.current !== null) window.clearTimeout(folderDebounceRef.current);
       if (deleteRevertTimerRef.current !== null) window.clearTimeout(deleteRevertTimerRef.current);
+      // Flush edits the user made but that were not saved yet instead of dropping them.
+      const patch: Parameters<typeof saveBackupsConfig>[0] = {};
+      if (pendingFolderRef.current !== null) patch.folder = pendingFolderRef.current;
+      if (keepDirtyRef.current) {
+        const parsed = Number.parseInt(keepDraftRef.current, 10);
+        if (Number.isFinite(parsed) && parsed >= 1 && parsed <= 100) patch.keep = parsed;
+      }
+      pendingFolderRef.current = null;
+      keepDirtyRef.current = false;
+      if (Object.keys(patch).length > 0) {
+        const state = useAppStore.getState();
+        state.saveBackupsConfig(patch).catch((err: unknown) => {
+          state.pushToast({ id: `bk-cfg-err-${Date.now()}`, message: String(err), tone: 'danger' });
+        });
+      }
     };
   }, []);
 
@@ -676,12 +709,50 @@ export function BackupsView({ initialTab, embedded = false }: BackupsViewProps) 
   };
 
   const applySchedulePatch = async (patch: Parameters<typeof saveBackupsConfig>[0]) => {
+    const touchesFolder = patch.folder !== undefined;
+    const touchesKeep = patch.keep !== undefined;
+    if (touchesFolder) folderInFlightRef.current += 1;
+    if (touchesKeep) keepInFlightRef.current += 1;
     try {
       await saveBackupsConfig(patch);
       flashScheduleSaved();
     } catch (err) {
       pushToast({ id: `bk-cfg-err-${Date.now()}`, message: String(err), tone: 'danger' });
+    } finally {
+      // Responses that arrived while this save was in flight were skipped by the sync effect;
+      // once the field is idle again, show what the configuration now holds.
+      const info = useAppStore.getState().backupsInfo;
+      if (touchesFolder) {
+        folderInFlightRef.current -= 1;
+        if (
+          info &&
+          folderInFlightRef.current === 0 &&
+          pendingFolderRef.current === null &&
+          !folderFocusedRef.current
+        ) {
+          setFolderDraft(info.folder);
+        }
+      }
+      if (touchesKeep) {
+        keepInFlightRef.current -= 1;
+        if (
+          info &&
+          keepInFlightRef.current === 0 &&
+          !keepDirtyRef.current &&
+          !keepFocusedRef.current
+        ) {
+          setKeepDraft(String(info.keep));
+        }
+      }
     }
+  };
+
+  const cancelPendingFolderSave = () => {
+    if (folderDebounceRef.current !== null) {
+      window.clearTimeout(folderDebounceRef.current);
+      folderDebounceRef.current = null;
+    }
+    pendingFolderRef.current = null;
   };
 
   const handleTogglePath = (path: string) => {
@@ -745,11 +816,13 @@ export function BackupsView({ initialTab, embedded = false }: BackupsViewProps) 
     const parsed = Number.parseInt(raw, 10);
     if (!Number.isFinite(parsed) || parsed < 1 || parsed > 100) {
       const clamped = Number.isFinite(parsed) ? Math.min(100, Math.max(1, parsed)) : backupsInfo?.keep ?? 14;
+      keepDirtyRef.current = false;
       setKeepRangeError(true);
       setKeepDraft(String(clamped));
       void applySchedulePatch({ keep: clamped });
       return;
     }
+    keepDirtyRef.current = false;
     setKeepRangeError(false);
     setKeepDraft(String(parsed));
     void applySchedulePatch({ keep: parsed });
@@ -758,6 +831,7 @@ export function BackupsView({ initialTab, embedded = false }: BackupsViewProps) 
   const handleStepKeep = (delta: number) => {
     const current = backupsInfo?.keep ?? 14;
     const next = Math.min(100, Math.max(1, current + delta));
+    keepDirtyRef.current = false;
     setKeepRangeError(false);
     setKeepDraft(String(next));
     void applySchedulePatch({ keep: next });
@@ -770,6 +844,7 @@ export function BackupsView({ initialTab, embedded = false }: BackupsViewProps) 
         title: t('settingsBackupsFolder'),
       });
       if (picked) {
+        cancelPendingFolderSave();
         setFolderDraft(picked);
         void applySchedulePatch({ folder: picked });
       }
@@ -1024,8 +1099,18 @@ export function BackupsView({ initialTab, embedded = false }: BackupsViewProps) 
                     className="b-stepper__input"
                     data-testid="backups-keep-input"
                     value={keepDraft}
-                    onChange={(e) => setKeepDraft(e.target.value)}
-                    onBlur={(e) => handleKeepCommit(e.target.value)}
+                    onChange={(e) => {
+                      keepDirtyRef.current = true;
+                      keepDraftRef.current = e.target.value;
+                      setKeepDraft(e.target.value);
+                    }}
+                    onFocus={() => {
+                      keepFocusedRef.current = true;
+                    }}
+                    onBlur={(e) => {
+                      keepFocusedRef.current = false;
+                      handleKeepCommit(e.target.value);
+                    }}
                     onKeyDown={(e) => {
                       if (e.key === 'PageUp') {
                         e.preventDefault();
@@ -1069,13 +1154,20 @@ export function BackupsView({ initialTab, embedded = false }: BackupsViewProps) 
                       className="b-field voice-meta"
                       data-testid="backups-folder-input"
                       value={folderDraft}
+                      onFocus={() => {
+                        folderFocusedRef.current = true;
+                      }}
+                      onBlur={() => {
+                        folderFocusedRef.current = false;
+                      }}
                       onChange={(e) => {
                         const val = e.target.value;
                         setFolderDraft(val);
-                        if (folderDebounceRef.current !== null) {
-                          window.clearTimeout(folderDebounceRef.current);
-                        }
+                        cancelPendingFolderSave();
+                        pendingFolderRef.current = val;
                         folderDebounceRef.current = window.setTimeout(() => {
+                          folderDebounceRef.current = null;
+                          pendingFolderRef.current = null;
                           void applySchedulePatch({ folder: val });
                         }, 400);
                       }}
@@ -1095,6 +1187,7 @@ export function BackupsView({ initialTab, embedded = false }: BackupsViewProps) 
                       size="sm"
                       data-testid="backups-folder-reset-btn"
                       onClick={() => {
+                        cancelPendingFolderSave();
                         setFolderDraft('');
                         void applySchedulePatch({ folder: '' });
                       }}
