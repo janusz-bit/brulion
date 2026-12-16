@@ -310,7 +310,7 @@ impl ChatLineage {
     }
 
     /// Depth of `path` in the delegation tree: `0` for a root conversation, `1` for a child,
-    /// up to `MAX_DEPTH + 1` (breaks cycles safely).
+    /// counted no further than `MAX_DEPTH + 2` (breaks cycles safely).
     pub fn depth(&mut self, path: &str, host: &dyn NotebookHost) -> usize {
         if path.is_empty() {
             return 0;

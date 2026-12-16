@@ -25,7 +25,7 @@ use crate::chats::{WorkspaceChats, is_aside};
 use crate::host::{ChatHost, ChatNotification, NotebookHost};
 use crate::lineage::is_conversation_path;
 use crate::schedules::ScheduleFields;
-use crate::secrets::{ChatSecrets, DEFAULT_WAIT_MS, SecretEvent, SecretReply, SecretRequest};
+use crate::secrets::{ChatSecrets, DEFAULT_WAIT_MS, SecretReply, SecretRequest};
 
 /// Error codes matching `ipc/controlprotocol.h`.
 pub const ERR_NOT_READY: &str = "not_ready";
@@ -317,12 +317,11 @@ impl ChatControl {
     ) {
         let now_ms = host.monotonic_ms() as i64;
 
-        // 1. Forward resolved secret replies.
+        // 1. Forward resolved secret replies (only this dispatcher's: the rest are the UI's).
         secrets.tick(now_ms);
-        for ev in secrets.take_events() {
-            if let SecretEvent::Resolved { id, reply } = ev
-                && let Some(call_id) = self.secret_calls.remove(&id)
-            {
+        let calls = &self.secret_calls;
+        for (id, reply) in secrets.take_replies(|id| calls.contains_key(&id)) {
+            if let Some(call_id) = self.secret_calls.remove(&id) {
                 let ctrl_reply = match reply {
                     SecretReply::Ok(obj) => ControlReply::Ok(obj),
                     SecretReply::Err {
