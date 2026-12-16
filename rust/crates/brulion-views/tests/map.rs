@@ -351,3 +351,62 @@ fn map_view_supports_explicit_custom_coordinate_and_lat_lon_properties() {
         })
     );
 }
+
+#[test]
+fn non_ascii_strings_never_panic_and_are_not_coordinates() {
+    for raw in [
+        "Gdańsk",
+        "aąą",
+        "a😀",
+        "ąćęłńóśźż",
+        "ĄĆĘŁŃÓŚŹŻ",
+        "geo:",
+        "geo",
+        "[",
+        "]",
+        "(",
+        "[]",
+        "ń52.1, 21",
+        "52,1 N 21,0 E",
+        "geo:ąę",
+        "gęo:52,21",
+        "😀😀😀😀",
+        "Kraków, Łódź",
+        "ż",
+    ] {
+        assert_eq!(parse_coordinates_str(raw), None, "{raw:?}");
+    }
+    // A geo: URI still parses, in any case.
+    assert_eq!(
+        parse_coordinates_str("geo:52.1,21.0"),
+        Coordinates::new(52.1, 21.0)
+    );
+    assert_eq!(
+        parse_coordinates_str("GEO:52.1,21.0"),
+        Coordinates::new(52.1, 21.0)
+    );
+}
+
+#[test]
+fn base_over_a_note_with_a_polish_place_name_runs() {
+    let mut index = VaultIndex::new(VaultConfig::default());
+    index.update(
+        "Miejsca/Gdańsk.md",
+        &lines(&[
+            "---",
+            "lokalizacja: Gdańsk",
+            "location: Gdańsk",
+            "---",
+            "Port.",
+        ]),
+    );
+    index.update(
+        "Miejsca/Warszawa.md",
+        &lines(&["---", "location: \"52.2297, 21.0122\"", "---", "Stolica."]),
+    );
+    for kind in ["table", "map"] {
+        let base = parse_base(&format!("views:\n  - type: {kind}\n"), &English).expect("base");
+        let v = run_base(&base, 0, &index, &options("Miejsca/Miejsca.base")).expect("view");
+        assert_eq!(v.rows.len(), 2, "{kind}");
+    }
+}

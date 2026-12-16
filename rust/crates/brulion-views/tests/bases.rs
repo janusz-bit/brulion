@@ -398,3 +398,85 @@ fn scalar_order_string_is_treated_as_single_column() {
     assert_eq!(base.views[0].order, s(&["status"]));
     assert_eq!(base.views[1].order, s(&["kategoria_żółć"]));
 }
+
+fn grouped(notes: &[(&str, &str)]) -> ViewResult {
+    let mut index = VaultIndex::new(VaultConfig::default());
+    for (path, front) in notes {
+        index.update(path, &lines(&["---", front, "---", "Treść."]));
+    }
+    let base = parse("views:\n  - type: table\n    groupBy:\n      property: kategoria\n");
+    run_base(&base, 0, &index, &options("Zadania.base")).expect("view")
+}
+
+fn group_rows(v: &ViewResult) -> Vec<(String, Vec<String>)> {
+    v.groups
+        .iter()
+        .map(|g| {
+            (
+                g.label.clone(),
+                g.rows.iter().map(|&r| v.rows[r].path.clone()).collect(),
+            )
+        })
+        .collect()
+}
+
+#[test]
+fn a_note_is_in_a_group_once_whatever_the_case_of_its_items() {
+    let v = grouped(&[
+        ("Zadanie.md", "kategoria: [Pilne, pilne, PILNE]"),
+        ("Inne.md", "kategoria: [a, a]"),
+        ("Żółw.md", "kategoria: [Żółć, żółć, b]"),
+    ]);
+    let groups = group_rows(&v);
+    for (label, rows) in &groups {
+        let mut unique = rows.clone();
+        unique.dedup();
+        assert_eq!(&unique, rows, "group {label}: {rows:?}");
+    }
+    let pilne = groups
+        .iter()
+        .find(|(l, _)| l == "Pilne")
+        .expect("Pilne group");
+    assert_eq!(pilne.1, s(&["Zadanie.md"]));
+    let a = groups.iter().find(|(l, _)| l == "a").expect("a group");
+    assert_eq!(a.1, s(&["Inne.md"]));
+    assert_eq!(v.rows.len(), 3);
+}
+
+#[test]
+fn empty_list_and_null_form_one_no_value_group_last_in_either_order() {
+    for notes in [
+        [
+            ("A.md", "kategoria: []"),
+            ("B.md", "kategoria:"),
+            ("C.md", "kategoria: pilne"),
+            ("D.md", "kategoria: ąę"),
+            ("E.md", "kategoria: \"\""),
+        ],
+        [
+            ("A.md", "kategoria:"),
+            ("B.md", "kategoria: []"),
+            ("C.md", "kategoria: pilne"),
+            ("D.md", "kategoria: ąę"),
+            ("E.md", "kategoria: \"\""),
+        ],
+        [
+            ("A.md", "kategoria: \"\""),
+            ("B.md", "kategoria: []"),
+            ("C.md", "kategoria: pilne"),
+            ("D.md", "kategoria: ąę"),
+            ("E.md", "kategoria:"),
+        ],
+    ] {
+        let v = grouped(&notes);
+        let groups = group_rows(&v);
+        let labels: Vec<&str> = groups.iter().map(|(l, _)| l.as_str()).collect();
+        assert_eq!(labels, ["ąę", "pilne", "No value"], "{notes:?}");
+        let last = &v.groups[2];
+        assert_eq!(last.key, "");
+        assert!(last.value.is_empty(), "{notes:?}: {:?}", last.value);
+        let mut rows = groups[2].1.clone();
+        rows.sort();
+        assert_eq!(rows, s(&["A.md", "B.md", "E.md"]), "{notes:?}");
+    }
+}

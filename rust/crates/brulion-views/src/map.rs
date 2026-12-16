@@ -156,9 +156,14 @@ pub fn parse_coordinates_str(raw: &str) -> Option<Coordinates> {
     }
 
     let mut is_geo_uri = false;
-    if s.len() >= 4 && s[..4].eq_ignore_ascii_case("geo:") {
+    // `get` keeps a multi-byte character across byte 4 (as in "Gdańsk") from panicking.
+    if let Some(rest) = s
+        .get(..4)
+        .filter(|p| p.eq_ignore_ascii_case("geo:"))
+        .and_then(|_| s.get(4..))
+    {
         is_geo_uri = true;
-        s = &s[4..];
+        s = rest;
         if let Some((before_q, _)) = s.split_once('?') {
             s = before_q;
         }

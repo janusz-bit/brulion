@@ -722,14 +722,23 @@ impl<'a> Runner<'a> {
         for &i in order.iter() {
             let v = self.eval(&expr, &mut candidates[i]);
             // A list groups by its items (a note with tags a and b is in both groups).
+            // An empty list is no value, as Null is.
             let values: Vec<DvValue> = match v.as_list() {
                 Some(l) if !l.is_empty() => l.to_vec(),
-                _ => vec![v],
+                Some(_) => vec![DvValue::Null],
+                None => vec![v],
             };
             for item in values {
                 let key = self.group_key_of(&item);
                 let g = match at.get(&key) {
-                    Some(&g) => g,
+                    Some(&g) => {
+                        // An empty text shares the key of Null: the group is "No value" (its
+                        // label and its place, last) whichever note comes first.
+                        if item.is_null() {
+                            groups[g].value = DvValue::Null;
+                        }
+                        g
+                    }
                     None => {
                         at.insert(key.clone(), groups.len());
                         groups.push(G {
@@ -740,7 +749,11 @@ impl<'a> Runner<'a> {
                         groups.len() - 1
                     }
                 };
-                groups[g].members.push(i);
+                // Items equal but for case or diacritics ("Pilne", "pilne") share a group:
+                // the note is in it once.
+                if groups[g].members.last() != Some(&i) {
+                    groups[g].members.push(i);
+                }
             }
         }
         // Groups by value (ascending or descending), the one without a value last.
