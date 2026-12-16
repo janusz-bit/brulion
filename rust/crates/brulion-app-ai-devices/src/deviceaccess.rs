@@ -149,7 +149,12 @@ pub fn allow_json(allow: &BTreeMap<String, Scopes>) -> Object {
     o
 }
 
-/// Deserializes an allow map from JSON, skipping empty keys or unknown scope names (`allowFromJson`).
+/// Deserializes an allow map from JSON (`allowFromJson`), skipping only empty keys.
+///
+/// Fails closed: a present key is never dropped, since a dropped key falls back to `"*"` (or
+/// [`Scopes::ALL`]) in [`allowed_access`] and [`with_scope`]. Unknown scope names (a newer
+/// version's scope) and non-string items are ignored one by one, the known names kept; a value
+/// that is not an array gives [`Scopes::NONE`].
 pub fn allow_from_json(o: &Object) -> BTreeMap<String, Scopes> {
     let mut out = BTreeMap::new();
     for (k, v) in o.iter() {
@@ -157,15 +162,13 @@ pub fn allow_from_json(o: &Object) -> BTreeMap<String, Scopes> {
         if key.is_empty() {
             continue;
         }
-        let mut names = Vec::new();
-        if let Some(arr) = v.as_array() {
-            for item in arr {
-                names.push(item.to_qstring());
+        let mut scopes = Scopes::NONE;
+        for name in v.as_array().into_iter().flatten().filter_map(Value::as_str) {
+            if let Ok(known) = scopes_from(&[name.to_owned()]) {
+                scopes.insert(known);
             }
         }
-        if let Ok(scopes) = scopes_from(&names) {
-            out.insert(key.to_owned(), scopes);
-        }
+        out.insert(key.to_owned(), scopes);
     }
     out
 }
