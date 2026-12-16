@@ -910,9 +910,20 @@ fn read_http_request(stream: &mut TcpStream) -> Result<ParsedHttp, HttpReadError
 }
 
 fn write_http_json(stream: &mut TcpStream, status: u16, reason: &str, payload: &JsonValue) {
+    write_http_json_with_headers(stream, status, reason, "", payload);
+}
+
+/// [`write_http_json`] with extra header lines (each ending in `\r\n`).
+fn write_http_json_with_headers(
+    stream: &mut TcpStream,
+    status: u16,
+    reason: &str,
+    extra_headers: &str,
+    payload: &JsonValue,
+) {
     let body = payload.to_string();
     let resp = format!(
-        "HTTP/1.1 {status} {reason}\r\nContent-Type: application/json; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        "HTTP/1.1 {status} {reason}\r\nContent-Type: application/json; charset=utf-8\r\n{extra_headers}Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
         body.len()
     );
     let _ = stream.write_all(resp.as_bytes());
@@ -1020,6 +1031,28 @@ pub fn handle_mcp_jsonrpc_request_with_backend(
                     "error": { "code": -32002, "message": "No active notebook open" }
                 });
             }
+            // Every tool reads or writes the notebook: refuse them all while the app is locked.
+            // `append_daily` writes through its own `Vault`, so the shell's lock does not cover
+            // it; with no backend to ask, fail closed.
+            let Some(backend) = backend else {
+                return json!({
+                    "jsonrpc": "2.0",
+                    "id": id,
+                    "error": { "code": -32002, "message": "Notebook backend is unavailable" }
+                });
+            };
+            let locked = backend
+                .dispatch("lock.status", json!({}))
+                .map_or(true, |status| {
+                    status.get("locked").and_then(JsonValue::as_bool) != Some(false)
+                });
+            if locked {
+                return json!({
+                    "jsonrpc": "2.0",
+                    "id": id,
+                    "error": { "code": -32004, "message": "Application is locked. Unlock Brulion before using MCP tools." }
+                });
+            }
             match name {
                 "append_daily" => {
                     let text = req_json
@@ -1068,13 +1101,6 @@ pub fn handle_mcp_jsonrpc_request_with_backend(
                         .and_then(JsonValue::as_u64)
                         .map(|n| usize::try_from(n.clamp(1, 100)).unwrap_or(20))
                         .unwrap_or(20);
-                    let Some(backend) = backend else {
-                        return json!({
-                            "jsonrpc": "2.0",
-                            "id": id,
-                            "error": { "code": -32002, "message": "Notebook backend is unavailable" }
-                        });
-                    };
                     match backend
                         .dispatch("search.query", json!({ "query": query, "limit": limit }))
                     {
@@ -1111,13 +1137,6 @@ pub fn handle_mcp_jsonrpc_request_with_backend(
                         .and_then(JsonValue::as_str)
                         .map(str::trim)
                         .filter(|s| !s.is_empty());
-                    let Some(backend) = backend else {
-                        return json!({
-                            "jsonrpc": "2.0",
-                            "id": id,
-                            "error": { "code": -32002, "message": "Notebook backend is unavailable" }
-                        });
-                    };
                     let params = match query {
                         Some(q) => json!({ "query": q }),
                         None => json!({}),
@@ -1164,6 +1183,44 @@ pub fn handle_mcp_jsonrpc_request_with_backend(
     }
 }
 
+/// Whether a browser `Origin` may call the MCP server: the desktop app's own webview, or an
+/// `http(s)` origin whose host is one of the explicitly configured public hosts. Loopback web
+/// origins are not allowed: any local web page could otherwise write into the notebook.
+fn is_allowed_mcp_origin(origin: &str, allowed_hosts: &[String]) -> bool {
+    let origin = origin.trim();
+    if matches!(
+        origin.to_ascii_lowercase().as_str(),
+        "tauri://localhost" | "http://tauri.localhost" | "https://tauri.localhost"
+    ) {
+        return true;
+    }
+    let Some(rest) = origin
+        .strip_prefix("https://")
+        .or_else(|| origin.strip_prefix("http://"))
+    else {
+        return false;
+    };
+    if rest.is_empty() || rest.contains(['/', '@', '?', '#']) {
+        return false;
+    }
+    let host = if let Some(bracketed) = rest.strip_prefix('[') {
+        bracketed.split(']').next().unwrap_or("")
+    } else {
+        rest.rsplit_once(':').map_or(rest, |(h, _)| h)
+    };
+    !host.is_empty()
+        && allowed_hosts
+            .iter()
+            .any(|allowed| allowed.eq_ignore_ascii_case(host))
+}
+
+/// Whether `Content-Type` is `application/json`, parameters (`; charset=utf-8`) allowed.
+fn is_json_content_type(value: Option<&str>) -> bool {
+    value
+        .and_then(|v| v.split(';').next())
+        .is_some_and(|media| media.trim().eq_ignore_ascii_case("application/json"))
+}
+
 fn handle_mcp_http_stream<F>(
     stream: &mut TcpStream,
     read_only: bool,
@@ -1198,13 +1255,39 @@ where
         return None;
     }
 
-    if req.method == "GET" && req.path == "/health" {
+    // CSRF: a browser always sends `Origin` on a cross-site POST (even a no-cors "simple"
+    // request), while non-browser MCP clients send none. Only the app's own webview and
+    // explicitly configured public origins may call the server from a browser.
+    if let Some(origin) = req.header("origin")
+        && !is_allowed_mcp_origin(origin, allowed_hosts)
+    {
+        write_http_json(
+            stream,
+            403,
+            "Forbidden",
+            &json!({ "error": "Forbidden Origin header" }),
+        );
+        return None;
+    }
+
+    let path = req.path.split(['?', '#']).next().unwrap_or("");
+    let path = match path.trim_end_matches('/') {
+        "" => "/",
+        p => p,
+    };
+
+    if req.method == "GET" && path == "/health" {
         write_http_json(
             stream,
             200,
             "OK",
             &json!({ "ok": true, "service": "brulion-mcp", "readOnly": read_only }),
         );
+        return None;
+    }
+
+    if path != "/mcp" {
+        write_http_json(stream, 404, "Not Found", &json!({ "error": "Not Found" }));
         return None;
     }
 
@@ -1222,12 +1305,25 @@ where
         }
     }
 
-    if req.method == "GET" && req.path == "/mcp" {
+    if req.method != "POST" {
+        write_http_json_with_headers(
+            stream,
+            405,
+            "Method Not Allowed",
+            "Allow: POST\r\n",
+            &json!({ "error": "Method Not Allowed", "readOnly": read_only }),
+        );
+        return None;
+    }
+
+    // A JSON content type is not CORS-"simple": a browser must preflight it, and nothing here
+    // answers a preflight, so a web page can never send one.
+    if !is_json_content_type(req.header("content-type")) {
         write_http_json(
             stream,
-            200,
-            "OK",
-            &json!({ "ok": true, "service": "brulion-mcp", "readOnly": read_only }),
+            415,
+            "Unsupported Media Type",
+            &json!({ "error": "Content-Type must be application/json" }),
         );
         return None;
     }
@@ -1783,13 +1879,13 @@ mod tests {
             "expected 401 on unauthenticated GET /mcp, got: {unauth_get}"
         );
 
-        // Authenticated GET /mcp succeeds.
+        // Authenticated GET /mcp is not a JSON-RPC call: 405, only POST is dispatched.
         let auth_get = send_raw(
             b"GET /mcp HTTP/1.1\r\nHost: localhost:8780\r\nAuthorization: Bearer s3cr3t\r\n\r\n",
         );
         assert!(
-            auth_get.starts_with("HTTP/1.1 200 "),
-            "expected 200 on authenticated GET /mcp, got: {auth_get}"
+            auth_get.starts_with("HTTP/1.1 405 ") && auth_get.contains("Allow: POST\r\n"),
+            "expected 405 on authenticated GET /mcp, got: {auth_get}"
         );
 
         // DNS rebinding Host header must return 403.
@@ -1863,6 +1959,346 @@ mod tests {
             list_text.contains("AlphaPlan"),
             "list_pages must return real vault pages, got: {list_resp}"
         );
+    }
+
+    /// Every Markdown file under `root` (relative path → content), to prove a refused request
+    /// changed nothing in the notebook.
+    fn markdown_snapshot(root: &std::path::Path) -> std::collections::BTreeMap<String, String> {
+        fn walk(
+            root: &std::path::Path,
+            dir: &std::path::Path,
+            out: &mut std::collections::BTreeMap<String, String>,
+        ) {
+            let Ok(entries) = std::fs::read_dir(dir) else {
+                return;
+            };
+            for entry in entries.flatten() {
+                let path = entry.path();
+                if path.is_dir() {
+                    walk(root, &path, out);
+                } else if path.extension().is_some_and(|e| e == "md") {
+                    let rel = path
+                        .strip_prefix(root)
+                        .unwrap()
+                        .to_string_lossy()
+                        .into_owned();
+                    out.insert(rel, std::fs::read_to_string(&path).unwrap_or_default());
+                }
+            }
+        }
+        let mut out = std::collections::BTreeMap::new();
+        walk(root, root, &mut out);
+        out
+    }
+
+    /// Serves one raw HTTP request through `handle_mcp_http_stream` over a loopback socket wired
+    /// to the real `AppBackend` dispatcher (read-write, no password: the defaults), returning the
+    /// raw response and whether the JSON-RPC dispatcher ran.
+    fn serve_mcp_once(backend: &mut AppBackend, raw: &[u8]) -> (String, bool) {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let mut dispatched = false;
+        let resp = thread::scope(|scope| {
+            let server = scope.spawn(|| {
+                let (mut stream, _) = listener.accept().unwrap();
+                handle_mcp_http_stream(&mut stream, false, "", &[], |val| {
+                    dispatched = true;
+                    let vault = backend.active_vault_path().unwrap_or("").to_owned();
+                    handle_mcp_jsonrpc_request_with_backend(val, false, &vault, Some(backend))
+                });
+            });
+            let mut client = TcpStream::connect(addr).unwrap();
+            client.write_all(raw).unwrap();
+            let _ = client.shutdown(std::net::Shutdown::Write);
+            let mut resp = String::new();
+            let _ = client.read_to_string(&mut resp);
+            server.join().unwrap();
+            resp
+        });
+        (resp, dispatched)
+    }
+
+    fn mcp_request(method: &str, path: &str, extra_headers: &str, body: &str) -> Vec<u8> {
+        format!(
+            "{method} {path} HTTP/1.1\r\nHost: 127.0.0.1:8780\r\n{extra_headers}Content-Length: {}\r\n\r\n{body}",
+            body.len()
+        )
+        .into_bytes()
+    }
+
+    const CSRF_TEXT: &str = "Zażółć gęślą jaźń <img src=x onerror=alert(1)>";
+
+    fn append_daily_body() -> String {
+        json!({
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "tools/call",
+            "params": { "name": "append_daily", "arguments": { "text": CSRF_TEXT } }
+        })
+        .to_string()
+    }
+
+    fn mcp_test_vault() -> (tempfile::TempDir, PathBuf, AppBackend) {
+        let tmp = tempfile::tempdir().unwrap();
+        let vault = tmp.path().join("vault");
+        std::fs::create_dir_all(&vault).unwrap();
+        std::fs::write(vault.join("Start.md"), "# Start\n\nŁódź.\n").unwrap();
+        let backend = AppBackend::with_paths(None, Some(vault.clone()), None);
+        (tmp, vault, backend)
+    }
+
+    #[test]
+    fn mcp_origin_and_content_type_checks() {
+        let public = ["mcp.example.com".to_owned()];
+        assert!(is_allowed_mcp_origin("tauri://localhost", &[]));
+        assert!(is_allowed_mcp_origin("http://tauri.localhost", &[]));
+        assert!(is_allowed_mcp_origin("https://mcp.example.com", &public));
+        assert!(is_allowed_mcp_origin(
+            "https://MCP.example.com:8443",
+            &public
+        ));
+        assert!(!is_allowed_mcp_origin("https://evil.example", &public));
+        assert!(!is_allowed_mcp_origin("http://127.0.0.1:3000", &public));
+        assert!(!is_allowed_mcp_origin("http://localhost:8780", &[]));
+        assert!(!is_allowed_mcp_origin("null", &public));
+        assert!(!is_allowed_mcp_origin("", &public));
+        assert!(!is_allowed_mcp_origin(
+            "https://mcp.example.com.evil.test",
+            &public
+        ));
+        assert!(!is_allowed_mcp_origin(
+            "https://user@mcp.example.com",
+            &public
+        ));
+        assert!(!is_allowed_mcp_origin("file://", &public));
+
+        assert!(is_json_content_type(Some("application/json")));
+        assert!(is_json_content_type(Some(
+            "application/json; charset=utf-8"
+        )));
+        assert!(is_json_content_type(Some(
+            " Application/JSON ;charset=UTF-8"
+        )));
+        assert!(!is_json_content_type(Some("text/plain")));
+        assert!(!is_json_content_type(Some(
+            "application/x-www-form-urlencoded"
+        )));
+        assert!(!is_json_content_type(Some(
+            "multipart/form-data; boundary=x"
+        )));
+        assert!(!is_json_content_type(Some("application/jsonp")));
+        assert!(!is_json_content_type(None));
+    }
+
+    #[test]
+    fn mcp_http_refuses_cross_site_csrf_writes() {
+        let (_tmp, vault, mut backend) = mcp_test_vault();
+        let before = markdown_snapshot(&vault);
+        let body = append_daily_body();
+
+        // A web page's `fetch(…, {mode: "no-cors"})`: foreign Origin + a "simple" content type.
+        let (resp, dispatched) = serve_mcp_once(
+            &mut backend,
+            &mcp_request(
+                "POST",
+                "/mcp",
+                "Origin: https://evil.example\r\nContent-Type: text/plain;charset=UTF-8\r\n",
+                &body,
+            ),
+        );
+        assert!(resp.starts_with("HTTP/1.1 403 "), "got: {resp}");
+        assert!(!dispatched);
+        assert_eq!(
+            markdown_snapshot(&vault),
+            before,
+            "journal must be unchanged"
+        );
+
+        // A foreign Origin is refused even with the right content type.
+        let (resp, dispatched) = serve_mcp_once(
+            &mut backend,
+            &mcp_request(
+                "POST",
+                "/mcp",
+                "Origin: https://evil.example\r\nContent-Type: application/json\r\n",
+                &body,
+            ),
+        );
+        assert!(resp.starts_with("HTTP/1.1 403 "), "got: {resp}");
+        assert!(!dispatched);
+
+        // `Origin: null` (sandboxed iframe, file://) is not an allowed origin either.
+        let (resp, dispatched) = serve_mcp_once(
+            &mut backend,
+            &mcp_request(
+                "POST",
+                "/mcp",
+                "Origin: null\r\nContent-Type: application/json\r\n",
+                &body,
+            ),
+        );
+        assert!(resp.starts_with("HTTP/1.1 403 "), "got: {resp}");
+        assert!(!dispatched);
+
+        // No Origin, but a non-JSON content type → 415.
+        let (resp, dispatched) = serve_mcp_once(
+            &mut backend,
+            &mcp_request("POST", "/mcp", "Content-Type: text/plain\r\n", &body),
+        );
+        assert!(resp.starts_with("HTTP/1.1 415 "), "got: {resp}");
+        assert!(!dispatched);
+
+        // No Content-Type at all → 415.
+        let (resp, dispatched) =
+            serve_mcp_once(&mut backend, &mcp_request("POST", "/mcp", "", &body));
+        assert!(resp.starts_with("HTTP/1.1 415 "), "got: {resp}");
+        assert!(!dispatched);
+
+        // Wrong path → 404, never dispatched.
+        let (resp, dispatched) = serve_mcp_once(
+            &mut backend,
+            &mcp_request(
+                "POST",
+                "/other",
+                "Content-Type: application/json\r\n",
+                &body,
+            ),
+        );
+        assert!(resp.starts_with("HTTP/1.1 404 "), "got: {resp}");
+        assert!(!dispatched);
+
+        // Wrong method with a JSON-RPC write body → 405, never dispatched.
+        for method in ["GET", "PUT", "DELETE"] {
+            let (resp, dispatched) = serve_mcp_once(
+                &mut backend,
+                &mcp_request(method, "/mcp", "Content-Type: application/json\r\n", &body),
+            );
+            assert!(resp.starts_with("HTTP/1.1 405 "), "{method}: {resp}");
+            assert!(!dispatched, "{method} must not dispatch");
+        }
+        assert_eq!(
+            markdown_snapshot(&vault),
+            before,
+            "journal must be unchanged"
+        );
+    }
+
+    #[test]
+    fn mcp_http_accepts_json_posts_from_non_browser_clients() {
+        let (_tmp, vault, mut backend) = mcp_test_vault();
+        let before = markdown_snapshot(&vault);
+
+        let (resp, dispatched) = serve_mcp_once(
+            &mut backend,
+            &mcp_request(
+                "POST",
+                "/mcp",
+                "Content-Type: application/json\r\n",
+                &append_daily_body(),
+            ),
+        );
+        assert!(resp.starts_with("HTTP/1.1 200 "), "got: {resp}");
+        assert!(dispatched);
+        assert!(resp.contains("Appended to"), "got: {resp}");
+        let after = markdown_snapshot(&vault);
+        assert_ne!(after, before);
+        assert!(
+            after.values().any(|c| c.contains(CSRF_TEXT)),
+            "text must be appended: {after:?}"
+        );
+
+        // Parameters on the media type and a trailing slash/query are fine.
+        let second = json!({
+            "jsonrpc": "2.0",
+            "id": 2,
+            "method": "tools/call",
+            "params": { "name": "append_daily", "arguments": { "text": "Drugi wpis — źdźbło" } }
+        })
+        .to_string();
+        let (resp, dispatched) = serve_mcp_once(
+            &mut backend,
+            &mcp_request(
+                "POST",
+                "/mcp/?session=1",
+                "Content-Type: Application/JSON; charset=utf-8\r\n",
+                &second,
+            ),
+        );
+        assert!(resp.starts_with("HTTP/1.1 200 "), "got: {resp}");
+        assert!(dispatched);
+        assert!(
+            markdown_snapshot(&vault)
+                .values()
+                .any(|c| c.contains("Drugi wpis — źdźbło"))
+        );
+
+        // The desktop app's own webview origin is allowed.
+        let (resp, dispatched) = serve_mcp_once(
+            &mut backend,
+            &mcp_request(
+                "POST",
+                "/mcp",
+                "Origin: tauri://localhost\r\nContent-Type: application/json\r\n",
+                &json!({"jsonrpc": "2.0", "id": 3, "method": "ping"}).to_string(),
+            ),
+        );
+        assert!(resp.starts_with("HTTP/1.1 200 "), "got: {resp}");
+        assert!(dispatched);
+    }
+
+    #[test]
+    fn mcp_http_refuses_tool_calls_while_the_app_is_locked() {
+        let (_tmp, vault, mut backend) = mcp_test_vault();
+        backend
+            .dispatch(
+                "lock.configure",
+                json!({ "newPassphrase": "hasło-ąćę-4829" }),
+            )
+            .unwrap();
+        backend.dispatch("lock.lock", json!({})).unwrap();
+        assert_eq!(
+            backend.dispatch("lock.status", json!({})).unwrap()["locked"],
+            true
+        );
+        let before = markdown_snapshot(&vault);
+
+        let (resp, dispatched) = serve_mcp_once(
+            &mut backend,
+            &mcp_request(
+                "POST",
+                "/mcp",
+                "Content-Type: application/json\r\n",
+                &append_daily_body(),
+            ),
+        );
+        assert!(resp.starts_with("HTTP/1.1 200 "), "got: {resp}");
+        assert!(dispatched);
+        let body = resp.split("\r\n\r\n").nth(1).unwrap_or("");
+        let val: JsonValue = serde_json::from_str(body).unwrap();
+        assert!(val.get("error").is_some(), "locked write must fail: {val}");
+        assert!(val.get("result").is_none());
+        assert_eq!(
+            markdown_snapshot(&vault),
+            before,
+            "journal must be unchanged"
+        );
+
+        // Reads are refused as well while locked.
+        let (resp, _) = serve_mcp_once(
+            &mut backend,
+            &mcp_request(
+                "POST",
+                "/mcp",
+                "Content-Type: application/json\r\n",
+                &json!({
+                    "jsonrpc": "2.0", "id": 2, "method": "tools/call",
+                    "params": { "name": "list_pages", "arguments": {} }
+                })
+                .to_string(),
+            ),
+        );
+        assert!(resp.contains("\"error\""), "got: {resp}");
+        assert!(!resp.contains("Start.md"), "got: {resp}");
     }
 
     #[test]
