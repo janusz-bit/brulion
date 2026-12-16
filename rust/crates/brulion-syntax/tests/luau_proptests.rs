@@ -102,7 +102,7 @@ fn check_line_spans(line: &str, spans: &[LuauSpan]) -> Result<(), TestCaseError>
 }
 
 fn any_state() -> impl Strategy<Value = LuauState> {
-    (0..4i32, prop_oneof![0..4u32, 250..260u32, Just(300u32)])
+    (0..6i32, prop_oneof![0..4u32, 250..260u32, Just(300u32)])
         .prop_map(|(kind, level)| LuauState::new(LuauState::unpack(kind).kind, level))
 }
 
@@ -201,9 +201,92 @@ proptest! {
     }
 
     #[test]
-    fn packing_round_trips(kind in 0..4i32, level in 0..=MAX_PACKED_LEVEL) {
+    fn packing_round_trips(kind in 0..8i32, level in 0..=MAX_PACKED_LEVEL) {
         let state = LuauState::new(LuauState::unpack(kind).kind, level);
         prop_assert_eq!(LuauState::unpack(state.pack()), state);
         prop_assert!(u16::try_from(state.pack()).is_ok());
     }
+
+    #[test]
+    fn quoted_continuations_carry_the_string_to_the_next_line(
+        quote in prop_oneof![Just('"'), Just('\'')],
+        z in any::<bool>(),
+        blank_lines in 0..3usize,
+        first in safe_text(),
+        second in safe_text(),
+        br in prop_oneof![Just("\n"), Just("\r\n"), Just("\r")],
+    ) {
+        // `s = "<first>\` (or `\z`), blank lines only a `\z` skips, then `<second>" local`:
+        // everything up to the closing quote is one string per line, `local` is a keyword.
+        let escape = if z { "\\z" } else { "\\" };
+        let blanks = if z { blank_lines } else { 0 };
+        let mut code = format!("s = {quote}{first}{escape}{br}");
+        for _ in 0..blanks {
+            code += "  ";
+            code += br;
+        }
+        code += &format!("{second}{quote} local");
+        let spans = lex_luau(&code);
+        let lines = split_lines(&code);
+        prop_assert_eq!(lines.len(), blanks + 2);
+        let string_of = |(start, line): (usize, &str)| -> Vec<(usize, usize, LuauToken)> {
+            spans
+                .iter()
+                .filter(|s| start <= s.from && s.from + s.length <= start + line.len())
+                .map(|s| (s.from - start, s.length, s.kind))
+                .collect()
+        };
+        let (_, first_line) = lines[0];
+        prop_assert_eq!(string_of(lines[0]), vec![(4, first_line.len() - 4, LuauToken::String)]);
+        for &blank in &lines[1..=blanks] {
+            prop_assert_eq!(string_of(blank), vec![(0, 2, LuauToken::String)]);
+        }
+        let (_, last) = lines[blanks + 1];
+        let close = last.len() - " local".len();
+        prop_assert_eq!(
+            string_of(lines[blanks + 1]),
+            vec![(0, close, LuauToken::String), (close + 1, 5, LuauToken::Keyword)]
+        );
+        // The same through the packed state, line by line.
+        let mut packed = LuauState::default().pack();
+        let mut expected = Vec::new();
+        for (start, line) in split_lines(&code) {
+            let mut state = LuauState::unpack(packed);
+            for mut s in lex_luau_line(line, &mut state) {
+                s.from += start;
+                expected.push(s);
+            }
+            packed = state.pack();
+            prop_assert!(u16::try_from(packed).is_ok());
+        }
+        prop_assert_eq!(packed, LuauState::default().pack());
+        prop_assert_eq!(spans, expected);
+    }
+}
+
+/// Text with no quote, backslash or line break: Polish letters, emoji, code-ish words.
+fn safe_text() -> impl Strategy<Value = String> {
+    proptest::collection::vec(
+        proptest::sample::select(
+            &[
+                "zażółć",
+                " ",
+                "gęślą",
+                "jaźń",
+                "ąćęłńóśźż",
+                "🤖",
+                "local",
+                "--",
+                "[[",
+                "]]",
+                "`",
+                "{",
+                "}",
+                "x",
+                "1",
+            ][..],
+        ),
+        1..8,
+    )
+    .prop_map(|v| v.concat())
 }

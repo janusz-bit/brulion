@@ -3,6 +3,12 @@
 //! of the answer, written in the format `oracle/oracle.cpp` writes (positions in UTF-16 units:
 //! the crate's byte offsets converted). Set BRULION_CODEFILES_DUMP to a folder to have the
 //! answers that differ written there (`NNNN.txt`).
+//!
+//! Rows whose expected answer is this crate's, not the C++'s (deliberate improvements):
+//! * row 3529 (0-based; line 3530 of the file), `lex` Luau `> q )x" \` / `` `t` `` / …: Luau
+//!   continues a quoted string after a `\` (or `\z`) that ends its line, so the first line leaves
+//!   the quoted-string state (`7/4`) and the second line is inside that string; the legacy C++
+//!   highlighter ended the string with its line (`0/0`).
 
 use brulion_codefiles::*;
 use brulion_text_offsets::{utf8_offset, utf16_len, utf16_offset};

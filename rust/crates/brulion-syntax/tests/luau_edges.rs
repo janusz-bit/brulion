@@ -111,42 +111,162 @@ fn trailing_backslash_at_the_end_of_the_text() {
 }
 
 #[test]
-fn quoted_string_ends_with_its_line_even_after_a_backslash() {
-    // Pinned (intentional for now): Luau continues a quoted string after a `\` or `\z` before the
-    // line break, but this lexer — like the C++ whose highlighter output `brulion-codefiles`'s
-    // oracle test pins — ends a quoted string with its line and carries nothing. The next line is
-    // code again; its first quote opens a new (unclosed) string.
+fn quoted_string_continues_after_a_backslash_at_the_end_of_its_line() {
+    // Luau continues a quoted string after a `\` that ends its line (the line break is part of
+    // the string) — in both quotes. (The C++ highlighter ended it with its line; the oracle row of
+    // `brulion-codefiles` pins this lexer's answer now, a deliberate improvement.)
     let (got, state) = lines(&["s = \"jeden \\", "dwa\" .. x", "local y"]);
+    assert_eq!(got, ["string:\"jeden \\", "string:dwa\"", "keyword:local"]);
+    assert_eq!(state, LuauState::default());
+    let (got, state) = lines(&["s = 'zażółć \\", "gęślą' local", "jaźń"]);
     assert_eq!(
         got,
-        ["string:\"jeden \\", "string:\" .. x", "keyword:local"]
+        ["string:'zażółć \\", "string:gęślą' | keyword:local", ""]
     );
     assert_eq!(state, LuauState::default());
-    let (got, state) = lines(&["s = 'zażółć \\", "gęślą' local"]);
-    assert_eq!(got, ["string:'zażółć \\", "string:' local"]);
+    // Over several lines, Polish letters and emoji; the other quote inside is text.
+    let (got, state) = lines(&["s = \"🤖 '\\", "ąćęłńóśźż \\", "jaźń 🤖\" .. 1"]);
+    assert_eq!(
+        got,
+        [
+            "string:\"🤖 '\\",
+            "string:ąćęłńóśźż \\",
+            "string:jaźń 🤖\" | number:1"
+        ]
+    );
     assert_eq!(state, LuauState::default());
-    let (got, state) = lines(&["s = \"a\\z  ", "   b\" local"]);
-    assert_eq!(got, ["string:\"a\\z  ", "builtin:b | string:\" local"]);
+    // A continued line without a closing quote or another `\` ends the string (as in Luau, an
+    // unfinished string): an empty line too.
+    let (got, state) = lines(&["s = '\\", "", "local"]);
+    assert_eq!(got, ["string:'\\", "", "keyword:local"]);
     assert_eq!(state, LuauState::default());
+    let (got, _) = lines(&["s = \"a\\", "b local", "local"]);
+    assert_eq!(got, ["string:\"a\\", "string:b local", "keyword:local"]);
+    // A continued line may start with the closing quote, and an escape there is an escape.
+    let (got, _) = lines(&["s = \"a\\", "\" local"]);
+    assert_eq!(got, ["string:\"a\\", "string:\" | keyword:local"]);
+    let (got, _) = lines(&["s = \"a\\", "\\\" b\" 1"]);
+    assert_eq!(got, ["string:\"a\\", "string:\\\" b\" | number:1"]);
 
     // An escaped backslash at the end: the string is unclosed and ends there.
     let (got, state) = lines(&["s = \"a\\\\", "local"]);
     assert_eq!(got, ["string:\"a\\\\", "keyword:local"]);
     assert_eq!(state, LuauState::default());
+    // An odd run of backslashes ends in a continuation, an even one does not.
+    let (got, _) = lines(&["s = 'a\\\\\\", "b' 1"]);
+    assert_eq!(got, ["string:'a\\\\\\", "string:b' | number:1"]);
+    // A backslash before trailing blanks is no continuation either.
+    let (got, _) = lines(&["s = 'a\\ ", "local"]);
+    assert_eq!(got, ["string:'a\\ ", "keyword:local"]);
+    // Inside an interpolation nothing is carried (as for a backtick string there).
+    let (got, state) = lines(&["s = `{\"a\\", "local"]);
+    assert_eq!(
+        got,
+        ["string:` | interpolation:{ | string:\"a\\", "keyword:local"]
+    );
+    assert_eq!(state, LuauState::default());
+}
+
+#[test]
+fn quoted_string_continues_after_a_z_escape_over_blank_lines() {
+    // `\z` skips the white space after it, line breaks too: the string goes on at the next text.
+    let (got, state) = lines(&["s = \"a\\z  ", "   b\" local"]);
+    assert_eq!(got, ["string:\"a\\z  ", "string:   b\" | keyword:local"]);
+    assert_eq!(state, LuauState::default());
+    let (got, state) = lines(&["s = 'zażółć\\z", "", "  \t ", "  gęślą jaźń' 1", "local"]);
+    assert_eq!(
+        got,
+        [
+            "string:'zażółć\\z",
+            "",
+            "string:  \t ",
+            "string:  gęślą jaźń' | number:1",
+            "keyword:local"
+        ]
+    );
+    assert_eq!(state, LuauState::default());
+    // After the skipped blanks the line is an ordinary continued line: it ends the string unless
+    // it ends with another continuation.
+    let (got, _) = lines(&["s = \"🤖\\z", "  x", "local"]);
+    assert_eq!(got, ["string:\"🤖\\z", "string:  x", "keyword:local"]);
+    let (got, _) = lines(&["s = \"\\z", "x\\z ", "y\\", "z\" 1"]);
+    assert_eq!(
+        got,
+        [
+            "string:\"\\z",
+            "string:x\\z ",
+            "string:y\\",
+            "string:z\" | number:1"
+        ]
+    );
+    // The states the lines leave, and they survive the highlighter's 16-bit packing.
+    for (code, kind, level) in [
+        ("s = \"zażółć \\", LuauStateKind::DoubleQuoted, 0),
+        ("s = 'gęślą \\", LuauStateKind::SingleQuoted, 0),
+        ("s = \"jaźń\\z", LuauStateKind::DoubleQuoted, 1),
+        ("s = '🤖\\z \t", LuauStateKind::SingleQuoted, 1),
+    ] {
+        let mut state = LuauState::default();
+        lex_luau_line(code, &mut state);
+        assert_eq!(state, LuauState::new(kind, level), "{code:?}");
+        let packed = state.pack();
+        assert!(u16::try_from(packed).is_ok(), "{code:?}");
+        let mut state = LuauState::unpack(packed);
+        let next = "  ż' .. \"ó\" local";
+        let spans = describe(next, &lex_luau_line(next, &mut state));
+        let quote = if kind == LuauStateKind::DoubleQuoted {
+            "\""
+        } else {
+            "'"
+        };
+        let first = if quote == "'" {
+            "string:  ż'"
+        } else {
+            "string:  ż' .. \""
+        };
+        assert!(spans.starts_with(first), "{code:?}: {spans}");
+    }
+    // A blank line keeps a `\z` skipping; it ends a plain `\` continuation.
+    let mut state = LuauState::new(LuauStateKind::SingleQuoted, 1);
+    lex_luau_line("   ", &mut state);
+    assert_eq!(state, LuauState::new(LuauStateKind::SingleQuoted, 1));
+    let mut state = LuauState::new(LuauStateKind::SingleQuoted, 0);
+    lex_luau_line("   ", &mut state);
+    assert_eq!(state, LuauState::default());
 
     // A `\z` with text after it on its line is an ordinary escape.
     assert_eq!(line(r#"s = "a\z b" 1"#), r#"string:"a\z b" | number:1"#);
+    let (got, _) = lines(&["s = \"a\\z b", "local"]);
+    assert_eq!(got, ["string:\"a\\z b", "keyword:local"]);
+    // An escaped backslash before the `z` is no `\z`.
+    let (got, _) = lines(&["s = \"a\\\\z", "local"]);
+    assert_eq!(got, ["string:\"a\\\\z", "keyword:local"]);
+}
+
+#[test]
+fn quoted_continuations_over_any_line_break() {
+    for br in ["\n", "\r\n", "\r"] {
+        let code = format!(
+            "s = \"zażółć \\{br}gęślą jaźń\" 1{br}t = 'a\\z{br}{br}  🤖' local{br}u = \"x\\\\{br}local"
+        );
+        assert_eq!(
+            text(&code),
+            "string:\"zażółć \\ | string:gęślą jaźń\" | number:1 | string:'a\\z \
+             | string:  🤖' | keyword:local | string:\"x\\\\ | keyword:local",
+            "{br:?}"
+        );
+    }
 }
 
 #[test]
 fn backtick_continued_by_a_backslash_in_a_whole_text() {
     // A backtick string does go on after a `\` at the end of its line, over any line break.
     for br in ["\n", "\r\n", "\r"] {
-        let code = format!("t = `zażółć \\{br}b {{x}}` 1{br}s = \"q\\{br}local");
+        let code = format!("t = `zażółć \\{br}b {{x}}` 1{br}s = \"q\\{br}local\" 2");
         assert_eq!(
             text(&code),
             "string:`zażółć \\ | string:b  | interpolation:{ | interpolation:} | string:` \
-             | number:1 | string:\"q\\ | keyword:local",
+             | number:1 | string:\"q\\ | string:local\" | number:2",
             "{br:?}"
         );
     }
@@ -228,6 +348,8 @@ fn state_packing_round_trips() {
         LuauStateKind::LongString,
         LuauStateKind::LongComment,
         LuauStateKind::Backtick,
+        LuauStateKind::DoubleQuoted,
+        LuauStateKind::SingleQuoted,
     ] {
         for level in [0, 1, 255, 256, 300, 1000] {
             let s = LuauState::new(kind, level);

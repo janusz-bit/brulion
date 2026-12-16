@@ -255,6 +255,8 @@ fn state_packing() {
         LuauStateKind::LongString,
         LuauStateKind::LongComment,
         LuauStateKind::Backtick,
+        LuauStateKind::DoubleQuoted,
+        LuauStateKind::SingleQuoted,
     ] {
         for level in [0, 1, 7, 255, 300, MAX_PACKED_LEVEL] {
             let s = LuauState::new(kind, level);
