@@ -3225,17 +3225,28 @@ impl AppShell {
             }
             "page.merge" => {
                 let p: PageMergeParams = parse_params::<rpc_method::PageMerge>(method, params)?;
+                let src_norm = paths::normalize(&p.source_page_id);
                 let (target_id, updated_links, deleted_source, vault_path) = {
                     let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
                     let (t, u, d) = merge_pages_in_vault(&mut open.vault, &mut open.index, &p)?;
+                    // The merged-away page lives on in the target: its favourite follows it there,
+                    // as on a rename, rather than pointing at the trash.
+                    if d && open.favorites.remove(&src_norm) {
+                        save_favorite(&mut open.vault, &src_norm, false);
+                        if open.favorites.insert(t.clone()) {
+                            save_favorite(&mut open.vault, &t, true);
+                        }
+                    }
                     (t, u, d, open.vault.root_path().to_string())
                 };
                 if deleted_source {
-                    let src_norm = paths::normalize(&p.source_page_id);
                     self.sessions.remove(&src_norm);
                 }
                 self.sessions.remove(&target_id);
                 let target_page = self.page_read(&target_id)?;
+                if deleted_source {
+                    self.merge_tabs_into(&src_norm, &target_id, &target_page.title);
+                }
                 self.emit(ShellEvent::VaultChanged {
                     vault_path,
                     reason: VaultChangeReason::Pages,
@@ -9144,6 +9155,48 @@ impl AppShell {
                 tab.title = new_title.to_string();
             }
         }
+    }
+
+    /// After `page.merge` deleted `source`: its tabs show `target` instead, with `target` open in
+    /// one tab only — the target's own tab when it had one, else the first of the source's. The
+    /// active tab stays on the merged page; a pinned source tab leaves its keeper pinned.
+    fn merge_tabs_into(&mut self, source: &str, target: &str, target_title: &str) {
+        let shows = |tab: &TabItem, page: &str| {
+            tab.target.destination == DestinationKind::Page
+                && tab.target.page_id.as_deref() == Some(page)
+        };
+        let source_tabs: Vec<(String, bool)> = self
+            .tabs
+            .iter()
+            .filter(|tab| shows(tab, source))
+            .map(|tab| (tab.id.clone(), tab.pinned == Some(true)))
+            .collect();
+        if source_tabs.is_empty() {
+            return;
+        }
+        let keeper = self
+            .tabs
+            .iter()
+            .find(|tab| shows(tab, target))
+            .map(|tab| tab.id.clone())
+            .unwrap_or_else(|| source_tabs[0].0.clone());
+        let was_active = source_tabs.iter().any(|(id, _)| *id == self.active_tab_id);
+        let pinned = source_tabs.iter().any(|(_, pinned)| *pinned);
+        self.tabs
+            .retain(|tab| tab.id == keeper || !shows(tab, source));
+        if let Some(tab) = self.tabs.iter_mut().find(|tab| tab.id == keeper) {
+            if shows(tab, source) {
+                tab.target.page_id = Some(target.to_string());
+                tab.title = target_title.to_string();
+            }
+            if pinned {
+                tab.pinned = Some(true);
+            }
+        }
+        if was_active {
+            self.active_tab_id = keeper;
+        }
+        self.ensure_valid_tabs();
     }
 
     fn relocalize_tabs(&mut self) {
