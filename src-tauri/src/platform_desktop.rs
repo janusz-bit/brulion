@@ -776,8 +776,10 @@ pub fn open_code_preview_window<R: Runtime>(
                 .disable_drag_drop_handler()
                 .on_navigation(is_allowed_preview_navigation)
                 .on_new_window(|_url, _features| tauri::webview::NewWindowResponse::Deny)
+                .general_autofill_enabled(false)
                 .build()
                 .map_err(|e| format!("cannot open Code preview window: {e}"))?;
+        crate::webview_privacy::harden(&win);
         let _ = win.set_focus();
         Ok(CodeOpenPreviewResultDto {
             opened_in_app: true,
@@ -848,7 +850,7 @@ fn build_quick_capture_window<R: Runtime>(
     app: &AppHandle<R>,
     url_path: String,
 ) -> Result<tauri::WebviewWindow<R>, String> {
-    tauri::WebviewWindowBuilder::new(
+    let win = tauri::WebviewWindowBuilder::new(
         app,
         QUICK_CAPTURE_WINDOW,
         tauri::WebviewUrl::App(PathBuf::from(url_path)),
@@ -860,8 +862,11 @@ fn build_quick_capture_window<R: Runtime>(
     .always_on_top(true)
     .resizable(true)
     .disable_drag_drop_handler()
+    .general_autofill_enabled(false)
     .build()
-    .map_err(|e| format!("cannot open Quick Capture window: {e}"))
+    .map_err(|e| format!("cannot open Quick Capture window: {e}"))?;
+    crate::webview_privacy::harden(&win);
+    Ok(win)
 }
 
 #[cfg(desktop)]
@@ -888,10 +893,12 @@ pub fn open_tray_calendar_window<R: Runtime>(app: &AppHandle<R>) -> Result<(), S
     .always_on_top(true)
     .skip_taskbar(true)
     .resizable(true)
-    .disable_drag_drop_handler();
+    .disable_drag_drop_handler()
+    .general_autofill_enabled(false);
     let win = builder
         .build()
         .map_err(|e| format!("cannot open Tray Calendar window: {e}"))?;
+    crate::webview_privacy::harden(&win);
     let _ = win.set_focus();
     Ok(())
 }
@@ -1113,10 +1120,12 @@ pub fn desktop_open_page_window<R: Runtime>(
         .min_inner_size(420.0, 420.0)
         .center()
         .resizable(true)
-        .disable_drag_drop_handler();
+        .disable_drag_drop_handler()
+        .general_autofill_enabled(false);
         let win = builder
             .build()
             .map_err(|e| format!("cannot open note window: {e}"))?;
+        crate::webview_privacy::harden(&win);
         let _ = win.set_focus();
         Ok(label)
     }

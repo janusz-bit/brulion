@@ -1,6 +1,7 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 import { App } from '@/App';
+import { SearchView } from '@/views/SearchView';
 import { BrulionClient, createMockTransport } from '@/rpc';
 import { useAppStore } from '@/store/appStore';
 
@@ -138,6 +139,17 @@ describe('Wave 8 Security UI: App Lock & Real Encrypted Notes', () => {
     const modal = await screen.findByTestId('note-encryption-modal');
     fireEvent.click(within(modal).getByRole('tab', { name: /Fragment tekstu/i }));
 
+    // The WebView keeps no form history of the secret or its hint (WebView2's `Web Data`).
+    expect(modal.querySelector('form')).toHaveAttribute('autocomplete', 'off');
+    expect(within(modal).getByTestId('enc-inline-text-input')).toHaveAttribute(
+      'autocomplete',
+      'off',
+    );
+    expect(within(modal).getByTestId('enc-modal-hint-input')).toHaveAttribute(
+      'autocomplete',
+      'off',
+    );
+
     fireEvent.change(within(modal).getByTestId('enc-inline-text-input'), {
       target: { value: 'Tajne hasło 999' },
     });
@@ -179,5 +191,17 @@ describe('Wave 8 Security UI: App Lock & Real Encrypted Notes', () => {
       expect(screen.queryByTestId('inline-encrypted-spans-panel')).not.toBeInTheDocument();
       expect(useAppStore.getState().activePage?.content).toContain('Tajne hasło 999');
     });
+  });
+
+  it('keeps vault searches out of the WebView\'s form history', async () => {
+    const client = new BrulionClient(createMockTransport({ language: 'en' }));
+    await act(async () => {
+      await useAppStore.getState().bootstrap(client);
+    });
+    act(() => {
+      useAppStore.setState({ searchQuery: 'gęślą jaźń' });
+    });
+    render(<SearchView />);
+    expect(screen.getByRole('searchbox')).toHaveAttribute('autocomplete', 'off');
   });
 });

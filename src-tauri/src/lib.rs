@@ -55,6 +55,7 @@ pub mod sync;
 pub mod tray;
 pub mod watch;
 pub mod webview_capture;
+pub mod webview_privacy;
 pub mod webview_recovery;
 
 use backend::AppBackend;
@@ -441,6 +442,11 @@ pub fn run() {
             let startup_guard = app.state::<startup::StartupGate>().begin_setup();
             let mut timeline = startup::StartupTimeline::new();
             timeline.set_offset(startup::since_process_start());
+            // Before the page can take any input: no form autofill or saved passwords on disk.
+            if let Some(main) = app.get_webview_window(tray::MAIN_WINDOW) {
+                webview_privacy::harden(&main);
+                webview_privacy::forget_stored_form_data(&main);
+            }
             tray::show_main_window_at_start(app.handle());
             #[cfg(target_os = "android")]
             if let Ok(data_dir) = app.path().app_data_dir() {

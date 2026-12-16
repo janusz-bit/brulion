@@ -487,6 +487,7 @@ dependencies = [
  "urlpattern",
  "walkdir",
  "webkit2gtk",
+ "webview2-com",
  "windows",
  "windows-registry",
  "zbus 6.6.0",
