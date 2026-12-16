@@ -14,6 +14,13 @@
 //! mode), the decoded path's bytes ≥ 0x80 as U+FFFD, ports that wrap as Qt's `unsigned long`
 //! does, an empty top-level domain counting as whitelisted (Qt's `equal()`).
 //!
+//! Also Qt's on purpose (pinned by the tests): `qt_normalizePathSegments` is RFC 3986's
+//! `remove_dot_segments` for an absolute path but where a "." or ".." brings it back to the root
+//! with a slash after it (one slash is dropped: "//./a" is "/a"), a relative path stays relative
+//! ("a/.." is ""), and a file URL's repeated slashes collapse; non-canonical Punycode is shown
+//! decoded and written canonically ("xn--zzzz" is "xn--zzzza"), Punycode that does not decode is
+//! kept as ACE, and [`from_percent_encoding`] drops a leading byte order mark.
+//!
 //! # Differences
 //!
 //! * UTS #46's mapping table is approximated (lower case, then NFKC; white space, controls and

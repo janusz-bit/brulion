@@ -1656,6 +1656,7 @@ version = "0.50.1"
 dependencies = [
  "brulion-qt",
  "brulion-util",
+ "proptest",
  "unicode-normalization",
  "unicode-properties",
 ]

@@ -1161,3 +1161,267 @@ fn normalize_path_segments(path: &str, remote: bool) -> String {
 pub(crate) fn pretty_component(text: &str) -> String {
     recoded(text, Encoding::default(), &[])
 }
+
+#[cfg(test)]
+mod tests {
+    use proptest::prelude::*;
+
+    use super::*;
+
+    /// RFC 3986 §5.2.4 `remove_dot_segments`, written from the RFC's steps A–E.
+    fn remove_dot_segments(path: &str) -> String {
+        fn drop_last_segment(output: &mut String) {
+            match output.rfind('/') {
+                Some(at) => output.truncate(at),
+                None => output.clear(),
+            }
+        }
+        let mut input = path.to_owned();
+        let mut output = String::new();
+        while !input.is_empty() {
+            if input.starts_with("../") {
+                input.drain(..3);
+            } else if input.starts_with("./") {
+                input.drain(..2);
+            } else if input.starts_with("/./") {
+                input.replace_range(..3, "/");
+            } else if input == "/." {
+                input = "/".to_owned();
+            } else if input.starts_with("/../") {
+                input.replace_range(..4, "/");
+                drop_last_segment(&mut output);
+            } else if input == "/.." {
+                input = "/".to_owned();
+                drop_last_segment(&mut output);
+            } else if input == "." || input == ".." {
+                input.clear();
+            } else {
+                let from = usize::from(input.starts_with('/'));
+                let end = input[from..].find('/').map_or(input.len(), |p| p + from);
+                output.push_str(&input[..end]);
+                input.drain(..end);
+            }
+        }
+        output
+    }
+
+    fn segment() -> impl Strategy<Value = String> {
+        prop_oneof![
+            Just(String::new()),
+            Just(".".to_owned()),
+            Just("..".to_owned()),
+            Just("...".to_owned()),
+            Just(".a".to_owned()),
+            Just("a.".to_owned()),
+            Just("ż".to_owned()),
+            "[a-c]{1,3}",
+            "[a-z.ąćęłńóśźż=;]{0,4}",
+        ]
+    }
+
+    /// A path of any segments (empty ones too: "//"), absolute or not.
+    fn path() -> impl Strategy<Value = String> {
+        (any::<bool>(), prop::collection::vec(segment(), 0..8)).prop_map(|(absolute, segs)| {
+            let joined = segs.join("/");
+            if absolute {
+                format!("/{joined}")
+            } else {
+                joined
+            }
+        })
+    }
+
+    /// A path of segments without empty ones (no "//"), absolute or not.
+    fn path_without_empty_segments() -> impl Strategy<Value = String> {
+        (any::<bool>(), prop::collection::vec(segment(), 0..8)).prop_map(|(absolute, segs)| {
+            let joined = segs
+                .into_iter()
+                .filter(|s| !s.is_empty())
+                .collect::<Vec<_>>()
+                .join("/");
+            if absolute {
+                format!("/{joined}")
+            } else {
+                joined
+            }
+        })
+    }
+
+    /// `qt_normalizePathSegments` in remote mode against the rows of Qt's own tests
+    /// (`tst_QUrl::normalizeRemotePaths`, `tst_QUrl::comparison`) and the TODO's edge cases —
+    /// each also what RFC 3986 gives.
+    #[test]
+    fn remote_rows() {
+        for (path, normalized) in [
+            ("/some/long/..//path", "/some//path"),
+            ("/some//../path", "/some/path"),
+            ("/some//path/../", "/some//"),
+            ("/some/./path", "/some/path"),
+            ("/some//.//path", "/some///path"),
+            ("/some/.//path", "/some//path"),
+            ("/some////path", "/some////path"),
+            ("/path/./../", "/"),
+            ("/path//.//.//", "/path////"),
+            ("/../", "/"),
+            ("/root/test/../foo/bar", "/root/foo/bar"),
+            ("/path/../../", "/"),
+            ("/stem/path/./../tail", "/stem/tail"),
+            ("/stem/path//..//tail", "/stem/path//tail"),
+            ("/./b/../b/c/%7Bfoo%7D/", "/b/c/%7Bfoo%7D/"),
+            ("/.//b/..%2F/b/c/", "//b/..%2F/b/c/"),
+            // ".." above the root is dropped.
+            ("/..", "/"),
+            ("/../../a", "/a"),
+            ("/a/../../../b", "/b"),
+            ("//a//../b", "//a/b"),
+            ("/a/b/c/./../../g", "/a/g"),
+            ("mid/content=5/../6", "mid/6"),
+            ("/a/..", "/"),
+            ("/a/.", "/a/"),
+            ("/a/b/..", "/a/"),
+            ("/a/..//b", "//b"),
+            ("/zażółć/./gęślą/../jaźń", "/zażółć/jaźń"),
+            ("", ""),
+            ("/", "/"),
+            ("/...", "/..."),
+            ("/.a/a./..b", "/.a/a./..b"),
+        ] {
+            assert_eq!(normalize_path_segments(path, true), normalized, "{path:?}");
+            assert_eq!(
+                remove_dot_segments(path),
+                normalized,
+                "RFC 3986 of {path:?}"
+            );
+        }
+    }
+
+    /// Where Qt's algorithm is not RFC 3986's — kept on purpose (QUrl does this; traced through
+    /// `qt_normalizePathSegments` of Qt 6.12's qdir.cpp).
+    #[test]
+    fn qt_quirks_at_the_root() {
+        // A "." or ".." that brings the output back to the root eats one slash after it
+        // ("we don't turn a relative path to absolute or ... into UNC", qdir.cpp).
+        assert_eq!(normalize_path_segments("//./a", true), "/a");
+        assert_eq!(remove_dot_segments("//./a"), "//a");
+        assert_eq!(normalize_path_segments("/./a//b", true), "/a//b");
+        // A relative path stays relative (RFC 3986 makes "a/.." "/").
+        assert_eq!(normalize_path_segments("a/..", true), "");
+        assert_eq!(remove_dot_segments("a/.."), "/");
+        assert_eq!(normalize_path_segments(".//a", true), "a");
+        // Local (file URL) mode: repeated slashes collapse, ".." above a relative root stays,
+        // nothing left is ".".
+        assert_eq!(normalize_path_segments("/a//b/./c/..", false), "/a/b/");
+        assert_eq!(normalize_path_segments("../../a/../b", false), "../../b");
+        assert_eq!(normalize_path_segments("a/..", false), ".");
+        assert_eq!(normalize_path_segments("/..", false), "/..");
+        // ... and the root's quirk makes it not idempotent there, as Qt's: "/.//x" -> "//x".
+        assert_eq!(normalize_path_segments("/.//x", false), "//x");
+        assert_eq!(normalize_path_segments("//x", false), "/x");
+    }
+
+    /// Hostile and truncated escapes through the recoder with every option and table QUrl uses.
+    #[test]
+    fn recoder_takes_any_escape() {
+        let tables: [Mods; 7] = [
+            &[],
+            user_name_in_isolation(),
+            password_in_isolation(),
+            path_in_isolation(),
+            query_in_isolation(),
+            fragment_in_isolation(),
+            path_in_url(),
+        ];
+        for text in [
+            "%",
+            "%4",
+            "%zz",
+            "%e2%82",
+            "%e2%82%",
+            "%00",
+            "%25",
+            "%%",
+            "%%%",
+            "a%",
+            "a%4",
+            "%C5%BC%",
+            "%c3",
+            "%ff%fe",
+            "%ed%a0%80",
+            "%f4%90%80%80",
+            "%ef%bf%be",
+            "%ef%b7%90",
+            "ż%",
+            "ąćęłńóśźż",
+            "😀%2",
+            "\u{7f}\u{0}\u{1f}",
+            " %20+&=#",
+        ] {
+            for mods in tables {
+                for (encode_spaces, encode_unicode) in
+                    [(false, false), (true, false), (false, true), (true, true)]
+                {
+                    let encoding = Encoding {
+                        encode_spaces,
+                        encode_unicode,
+                    };
+                    let once = recoded(text, encoding, mods);
+                    // A recoded text recodes to itself.
+                    assert_eq!(recoded(&once, encoding, mods), once, "{text:?} {mods:?}");
+                }
+            }
+            let _ = fully_decoded(text);
+        }
+        // Hex digits upper-cased, unreserved decoded, a stray '%' makes every '%' "%25".
+        assert_eq!(recoded("%7e%2f%c5%bc", Encoding::default(), &[]), "~%2Fż");
+        assert_eq!(recoded("%41%", Encoding::default(), &[]), "%2541%25");
+        assert_eq!(fully_decoded("a%41%c5"), "aA\u{fffd}");
+        assert_eq!(fully_decoded("a%41%"), "a%41%");
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig::with_cases(4096))]
+
+        /// Qt's remote mode is RFC 3986's `remove_dot_segments` for an absolute path (all a URL
+        /// with an authority has) — where no "." or ".." reaches the root with a slash after
+        /// it (see `qt_quirks_at_the_root`).
+        #[test]
+        fn remote_normalization_is_rfc_3986_remove_dot_segments(p in path_without_empty_segments()) {
+            let p = if p.starts_with('/') { p } else { format!("/{p}") };
+            prop_assert_eq!(normalize_path_segments(&p, true), remove_dot_segments(&p), "path {:?}", p);
+        }
+
+        #[test]
+        fn remote_normalization_is_idempotent(p in path()) {
+            let once = normalize_path_segments(&p, true);
+            prop_assert_eq!(normalize_path_segments(&once, true), once.clone(), "path {:?}", p);
+        }
+
+        #[test]
+        fn local_normalization_is_idempotent(p in path_without_empty_segments()) {
+            let once = normalize_path_segments(&p, false);
+            prop_assert_eq!(normalize_path_segments(&once, false), once.clone(), "path {:?}", p);
+        }
+
+        #[test]
+        fn normalization_never_panics(p in "[./a-cż%]{0,24}", remote in any::<bool>()) {
+            let _ = normalize_path_segments(&p, remote);
+        }
+
+        #[test]
+        fn recoder_never_panics_and_is_stable(
+            text in "([%a-fA-F0-9zż ]|%[0-9a-fA-F]{0,2}|\\PC){0,24}",
+            encode_spaces in any::<bool>(),
+            encode_unicode in any::<bool>(),
+        ) {
+            let encoding = Encoding { encode_spaces, encode_unicode };
+            for mods in [&[][..], path_in_isolation(), query_in_isolation(), path_in_url()] {
+                let once = recoded(&text, encoding, mods);
+                prop_assert_eq!(recoded(&once, encoding, mods), once.clone());
+                if encode_unicode && encode_spaces {
+                    prop_assert!(once.is_ascii() && !once.contains(' '), "{:?} -> {:?}", text, once);
+                }
+            }
+            let _ = fully_decoded(&text);
+        }
+    }
+}

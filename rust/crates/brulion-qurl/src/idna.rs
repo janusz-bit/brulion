@@ -445,6 +445,8 @@ pub(crate) fn ace_do(domain: &str, to_ace_only: bool, forbid_leading_dot: bool) 
 
 #[cfg(test)]
 mod tests {
+    use proptest::prelude::*;
+
     use super::*;
 
     #[test]
@@ -476,5 +478,104 @@ mod tests {
         assert_eq!(ace_do("-ex.com", false, true), None);
         assert_eq!(ace_do("ex_c.com", false, true).unwrap(), "ex_c.com");
         assert_eq!(ace_do("localhost.", false, true).unwrap(), "localhost.");
+    }
+
+    /// Punycode as RFC 3492 writes it (checked against Python's `punycode` codec), Polish labels.
+    #[test]
+    fn polish_labels() {
+        for (unicode, ace) in [
+            ("zażółć", "xn--za-6ja4f8n1l"),
+            ("gęślą-jaźń", "xn--gl-ja-4wa2lnovg3l"),
+            ("ąćęłńóśźż", "xn--kda9ag6e8jma6nxjsa"),
+            ("ząb", "xn--zb-pla"),
+        ] {
+            assert_eq!(punycode_encode(unicode).as_deref(), Some(ace), "{unicode}");
+            assert_eq!(punycode_decode(ace).as_deref(), Some(unicode), "{ace}");
+        }
+        // .pl is on Qt's whitelist: shown in Unicode; .example is not: kept as ACE.
+        assert_eq!(
+            ace_do("zażółć.pl", false, true).as_deref(),
+            Some("zażółć.pl")
+        );
+        assert_eq!(
+            ace_do("zażółć.pl", true, true).as_deref(),
+            Some("xn--za-6ja4f8n1l.pl")
+        );
+        assert_eq!(
+            ace_do("Gęślą-Jaźń.example", false, true).as_deref(),
+            Some("xn--gl-ja-4wa2lnovg3l.example")
+        );
+        assert_eq!(
+            ace_do("xn--gl-ja-4wa2lnovg3l.pl", false, true).as_deref(),
+            Some("gęślą-jaźń.pl")
+        );
+    }
+
+    /// Hostile or truncated Punycode: no panic, no overflow, `None` where it does not decode.
+    #[test]
+    fn hostile_punycode() {
+        for bad in [
+            "xn--ą",
+            "xn--a-ą",
+            "xn--!",
+            "xn--99999999999",
+            "xn--zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz",
+            "xn--a-99999999999999999999999999999999999999999999999999999",
+            "xn--abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstu",
+        ] {
+            assert_eq!(punycode_decode(bad), None, "{bad}");
+        }
+        // Too long a label (more than 63 UTF-16 units) is no label.
+        assert_eq!(punycode_decode(&format!("xn--{}", "a".repeat(60))), None);
+        assert_eq!(punycode_encode(&"ż".repeat(127)), None);
+        // An empty Punycode part decodes to the basic part (or nothing).
+        assert_eq!(punycode_decode("xn--").as_deref(), Some(""));
+        assert_eq!(punycode_decode("xn--abc-").as_deref(), Some("abc"));
+        assert_eq!(punycode_decode("xn--xn---").as_deref(), Some("xn--"));
+        for name in [
+            "xn--.pl",
+            "xn--zzzz.pl",
+            "xn--99999999999.com",
+            "xn--a-ą.pl",
+            "a.xn--.xn--",
+            "xn--za-6ja4f8n1l.xn--zzz",
+        ] {
+            let _ = ace_do(name, false, true);
+            let _ = ace_do(name, true, false);
+        }
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig::with_cases(2048))]
+
+        #[test]
+        fn punycode_round_trip(label in "[a-z0-9-]{0,6}[ąćęłńóśźżÀ-ÿ\\u{370}-\\u{3ff}\\u{4e00}-\\u{4e20}\\u{1f600}-\\u{1f64f}][a-ząćęłńóśźż\\u{1f600}-\\u{1f64f}-]{0,20}") {
+            let encoded = punycode_encode(&label).expect("a short label encodes");
+            prop_assert!(encoded.starts_with("xn--"));
+            prop_assert!(encoded.is_ascii());
+            prop_assert_eq!(punycode_decode(&encoded), Some(label));
+        }
+
+        #[test]
+        fn punycode_decode_never_panics(rest in "[a-zA-Z0-9-]{0,70}|\\PC{0,30}") {
+            if let Some(decoded) = punycode_decode(&format!("xn--{rest}"))
+                && !decoded.is_ascii()
+            {
+                // What decodes encodes back to a label that decodes the same (when that label is
+                // short enough for the decoder: 63 units, the encoder takes twice as many; an
+                // ASCII label is kept as it is, without "xn--").
+                if let Some(again) = punycode_encode(&decoded).filter(|a| a.len() <= MAX_LABEL) {
+                    prop_assert_eq!(punycode_decode(&again), Some(decoded));
+                }
+            }
+        }
+
+        #[test]
+        fn ace_never_panics(name in "\\PC{0,40}", to_ace in any::<bool>(), leading in any::<bool>()) {
+            if let Some(ace) = ace_do(&name, true, leading) {
+                prop_assert!(ace.is_ascii(), "{:?} -> {:?}", name, ace);
+            }
+            let _ = ace_do(&name, to_ace, leading);
+        }
     }
 }
