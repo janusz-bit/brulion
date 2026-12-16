@@ -212,12 +212,6 @@ Fastlane changelogs, then fast-forwarding `release` and pushing tag `v0.50.2`).
     - Failing regression test first in `rust/crates/brulion-caldav/tests/alarms.rs` with Polish summaries (`ąćęłńóśźż`) covering UTC `DTSTART:20261025T014500Z` (`-PT30M` -> `01:15Z`) and `DTSTART:20261025T004500Z` (`-PT30M` -> `00:15Z`).
     - Commands: `(cd rust && cargo test -p brulion-caldav -p brulion-app-calendars)` and `(cd src-tauri && cargo test --locked integrations)`.
 
-- **[TEST] Add native unit tests for the `silownia` workout parser, weight and units** *(proposed by audit-4-rust-cli-acp-plugins, 2026-12-16)*
-  - **Scope:** `plugins/silownia/` (tests only; same wasm/`SOURCE_SHA256` rule)
-  - **Problem:** 6431 LOC. All 9 native tests are in `media.rs`. `parser.rs`, `workout.rs` (rest clamp `workout.rs:372`), `weight.rs`, `util.rs` (number formatting `util.rs:62`, month parse `util.rs:326` with an `unwrap_or(1)` fallback) and `commands.rs` (`clamp(1.0, 2000.0)` at line 384) have none.
-  - **Done when:** the set/rep/weight line formats (including the decimal comma `72,5 kg`), malformed lines, the unit and decimal formatting edges and the month/date parsing have direct tests.
-  - **Tests:** `#[cfg(test)]` modules per file. Command: `(cd plugins && cargo test -p silownia)`.
-
 - **[TEST] E2E for encrypted notes and inline encryption (WASM + desktop), with Polish passwords** *(proposed by audit-8-e2e-clipper-scripts, 2026-12-16)*
   - **Scope:** `tests/web/wasm-app.e2e.mjs` (new test block), `tests/desktop/encrypted-notes.test.mjs` (new)
   - **Problem:** `encryption.encryptNote/unlockNote/lockNote/decryptNotePermanently/encryptInline/decryptInline` (`web/src/rpc/protocol.generated.ts:4688` ff.) have no E2E test anywhere. `grep -il encrypt` finds 0 matches in `tests/desktop`, `tests/web/wasm-app.e2e.mjs` and `tests/android`. Only the app lock is touched (wasm "security lock (m5)"). `docs/MANUAL_CHECKS.md:154-156` leaves the whole feature manual, though only its biometric parts need hardware.
