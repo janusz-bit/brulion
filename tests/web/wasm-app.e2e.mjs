@@ -4149,3 +4149,345 @@ test('PWA mismatch handshake: stale WASM recovers via fresh fetch and one-shot r
     rmSync(workDir, { recursive: true, force: true });
   }
 });
+
+// ---------------------------------------------------------------------------------------------
+// Encrypted notes (`.mdenc`) and inline encrypted passages (`%%🔐…🔐%%`) with Polish text and a
+// Polish password: what the browser keeps (the IndexedDB snapshot store, localStorage and
+// sessionStorage) never holds the plaintext while it is encrypted; a reload leaves the note
+// locked; a wrong password changes nothing; the right one shows the exact text; search finds
+// nothing in a locked note; permanent decryption brings the text back byte for byte.
+// ---------------------------------------------------------------------------------------------
+
+const ENC_PASSWORD = 'Źdźbło trawy';
+const ENC_WRONG_PASSWORD = 'Zdzblo trawy';
+const ENC_HINT = 'łąka za stodołą';
+const ENC_SECRET_WORDS = ['Zażółć', 'gęślą', 'jaźń'];
+const ENC_NOTE_TEXT = '- Zażółć gęślą jaźń\n- drugi blok: pchnąć w tę łódź jeża\n';
+const ENC_WRONG_PASSWORD_MESSAGE = 'Nieprawidłowe hasło (lub zaszyfrowana treść została zmieniona).';
+
+/** Calls the real Rust shell (`window.__BRULION_WASM__.rpc`) and returns its parsed answer. */
+async function wasmRpc(page, method, params = {}) {
+  return page.evaluate(
+    async ({ m, p }) => JSON.parse(await window.__BRULION_WASM__.rpc(m, JSON.stringify(p))),
+    { m: method, p: params },
+  );
+}
+
+/**
+ * Everything the browser keeps for the app, as text: every value of the snapshot store
+ * (base64 file entries decoded as UTF-8, so an attachment or backup is read too), localStorage
+ * and sessionStorage.
+ */
+async function readBrowserStorageText(page) {
+  return page.evaluate(
+    ({ dbName, storeName }) =>
+      new Promise((resolvePromise, rejectPromise) => {
+        const decodeBase64 = (data) => {
+          try {
+            const bin = atob(data);
+            const bytes = Uint8Array.from(bin, (c) => c.charCodeAt(0));
+            return new TextDecoder('utf-8', { fatal: false }).decode(bytes);
+          } catch {
+            return '';
+          }
+        };
+        const expandSnapshot = (value) => {
+          if (typeof value !== 'string') return JSON.stringify(value ?? null);
+          const parts = [value];
+          try {
+            const parsed = JSON.parse(value);
+            const visit = (node) => {
+              if (!node || typeof node !== 'object') return;
+              if (node.encoding === 'base64' && typeof node.data === 'string') {
+                parts.push(decodeBase64(node.data));
+              }
+              Object.values(node).forEach(visit);
+            };
+            visit(parsed);
+          } catch {
+            // Not JSON: the raw text above is what there is.
+          }
+          return parts.join('\n');
+        };
+        const storage = (s) =>
+          Array.from({ length: s.length }, (_, i) => `${s.key(i)}=${s.getItem(s.key(i))}`).join('\n');
+        const req = indexedDB.open(dbName, 1);
+        req.onupgradeneeded = () => {
+          if (!req.result.objectStoreNames.contains(storeName)) {
+            req.result.createObjectStore(storeName);
+          }
+        };
+        req.onerror = () => rejectPromise(req.error);
+        req.onsuccess = () => {
+          const db = req.result;
+          const tx = db.transaction(storeName, 'readonly');
+          const all = tx.objectStore(storeName).getAll();
+          all.onerror = () => {
+            db.close();
+            rejectPromise(all.error);
+          };
+          all.onsuccess = () => {
+            db.close();
+            resolvePromise(
+              [
+                ...all.result.map(expandSnapshot),
+                storage(window.localStorage),
+                storage(window.sessionStorage),
+              ].join('\n'),
+            );
+          };
+        };
+      }),
+    { dbName: SNAPSHOT_DB_NAME, storeName: SNAPSHOT_STORE_NAME },
+  );
+}
+
+/** One file of the persisted snapshot, as stored (`null` when the snapshot has no such file). */
+async function persistedSnapshotFile(page, relPath) {
+  const raw = await readPersistedSnapshot(page);
+  if (!raw) return null;
+  const entry = JSON.parse(raw).files?.[relPath];
+  return entry ? JSON.stringify(entry) : null;
+}
+
+/** The bytes of a file of the open notebook (`MemFs`), as an array of numbers. */
+async function vaultFileBytes(page, relPath) {
+  return page.evaluate((p) => {
+    const bytes = window.__BRULION_WASM__.readVaultFile(p);
+    return bytes ? Array.from(bytes) : null;
+  }, relPath);
+}
+
+async function openPageFromAllPages(page, isMobile, title) {
+  await navigateViaChrome(page, isMobile, CORE_DESTINATIONS.find((d) => d.id === 'allPages'));
+  const row = page
+    .getByTestId('all-pages-view')
+    .getByRole('button', { name: new RegExp(`^\\s*${escapeRegExp(title)}\\b`) })
+    .first();
+  await expect(row).toBeVisible();
+  await row.click();
+  const pageView = page.getByTestId('page-view');
+  await expect(pageView).toBeVisible();
+  await expect(pageView.getByRole('textbox', { name: 'Tytuł strony' })).toHaveValue(title);
+  return pageView;
+}
+
+async function openPageEncryptModal(page, isMobile) {
+  const pageView = page.getByTestId('page-view');
+  if (isMobile) {
+    await pageView.getByTestId('page-mobile-actions-btn').click();
+    await page.getByTestId('page-mobile-menu').getByTestId('page-encrypt-btn').click();
+  } else {
+    await pageView.getByTestId('page-desktop-more-btn').click();
+    await page.getByTestId('page-desktop-more-menu').getByTestId('page-encrypt-btn').click();
+  }
+  const modal = page.getByTestId('note-encryption-modal');
+  await expect(modal).toBeVisible();
+  return modal;
+}
+
+/** No word of `words` appears anywhere in the browser's storage (polled: saves are debounced). */
+async function expectStorageFreeOf(page, words, mustContain = []) {
+  await expect
+    .poll(async () => {
+      const text = await readBrowserStorageText(page);
+      return {
+        leaked: words.filter((w) => text.includes(w) || text.includes(w.normalize('NFD'))),
+        missing: mustContain.filter((w) => !text.includes(w)),
+      };
+    })
+    .toEqual({ leaked: [], missing: [] });
+}
+
+async function searchHitsFor(page, query) {
+  const res = await wasmRpc(page, 'search.query', { query, limit: 50 });
+  return res.results.filter((r) => r.kind !== 'attachment').map((r) => r.pageId);
+}
+
+test('encrypted note: Polish text under a Polish password never reaches browser storage, stays locked across reload, refuses a wrong password, and decrypts permanently byte for byte', async ({
+  page,
+}, testInfo) => {
+  const isMobile = testInfo.project.name === 'mobile';
+  const errors = attachErrorCollectors(page);
+
+  await page.goto(`${baseUrl}/`, { waitUntil: 'domcontentloaded' });
+  await waitForWasmAppBoot(page);
+
+  const created = await wasmRpc(page, 'page.create', { title: 'Sejf' });
+  await wasmRpc(page, 'page.write', { pageId: created.id, content: ENC_NOTE_TEXT });
+  expect(created.id).toBe('Sejf.md');
+  // A control: the scanner sees the plaintext while the note is plain, and search finds it.
+  await expect
+    .poll(async () => {
+      const text = await readBrowserStorageText(page);
+      return ENC_SECRET_WORDS.every((w) => text.includes(w));
+    })
+    .toBe(true);
+  await expect.poll(() => searchHitsFor(page, 'gęślą')).toContain('Sejf.md');
+
+  // Encrypt the whole note from the page's menu, with a hint.
+  const pageView = await openPageFromAllPages(page, isMobile, 'Sejf');
+  await expect(pageView).toContainText('Zażółć gęślą jaźń');
+  const modal = await openPageEncryptModal(page, isMobile);
+  await modal.getByTestId('enc-modal-password-input').fill(ENC_PASSWORD);
+  await modal.getByTestId('enc-modal-confirm-input').fill(ENC_PASSWORD);
+  await modal.getByTestId('enc-modal-hint-input').fill(ENC_HINT);
+  await modal.getByTestId('enc-modal-submit-btn').click();
+  await expect(modal).toHaveCount(0);
+  await expect(pageView.getByTestId('encrypted-note-unlocked-banner')).toBeVisible();
+
+  // The notebook now holds `Sejf.mdenc` only, and nothing the browser keeps holds the text.
+  const files = await page.evaluate(() => window.__BRULION_WASM__.listVaultFiles());
+  const paths = (typeof files === 'string' ? JSON.parse(files) : files).map((f) => f.path ?? f);
+  expect(paths).toContain('Sejf.mdenc');
+  expect(paths).not.toContain('Sejf.md');
+  await expect.poll(() => persistedSnapshotFile(page, 'Sejf.mdenc')).not.toBeNull();
+  await expectStorageFreeOf(page, ENC_SECRET_WORDS, [ENC_HINT]);
+  const encrypted = await vaultFileBytes(page, 'Sejf.mdenc');
+  const encryptedText = Buffer.from(encrypted).toString('utf8');
+  for (const word of ENC_SECRET_WORDS) expect(encryptedText).not.toContain(word);
+
+  // Lock: the text leaves the screen at once, and search finds nothing in the note.
+  await pageView.getByTestId('page-lock-note-btn').click();
+  await expect(pageView.getByTestId('encrypted-note-lock-card')).toBeVisible();
+  await expect(pageView).not.toContainText('Zażółć');
+  expect(await searchHitsFor(page, 'gęślą')).toEqual([]);
+  expect(await searchHitsFor(page, 'Zażółć gęślą jaźń')).toEqual([]);
+
+  // Reload: the note opens locked, behind its card with the hint.
+  const storedBeforeReload = await persistedSnapshotFile(page, 'Sejf.mdenc');
+  await page.reload({ waitUntil: 'domcontentloaded' });
+  await waitForWasmAppBoot(page);
+  expect(await searchHitsFor(page, 'gęślą')).toEqual([]);
+  const reopened = await openPageFromAllPages(page, isMobile, 'Sejf');
+  const lockCard = reopened.getByTestId('encrypted-note-lock-card');
+  await expect(lockCard).toBeVisible();
+  await expect(reopened.getByTestId('encrypted-note-hint')).toHaveText(`Podpowiedź: ${ENC_HINT}`);
+  await expect(reopened).not.toContainText('Zażółć');
+  await expect(reopened.getByTestId('encrypted-note-unlocked-banner')).toHaveCount(0);
+
+  // A wrong password (the right one without its Polish letters) is refused; nothing is written.
+  await lockCard.getByTestId('encrypted-note-unlock-input').fill(ENC_WRONG_PASSWORD);
+  await lockCard.getByTestId('encrypted-note-unlock-btn').click();
+  await expect(lockCard.getByTestId('encrypted-note-unlock-error')).toHaveText(ENC_WRONG_PASSWORD_MESSAGE);
+  await expect(reopened).not.toContainText('Zażółć');
+  expect(await vaultFileBytes(page, 'Sejf.mdenc')).toEqual(encrypted);
+  expect(await persistedSnapshotFile(page, 'Sejf.mdenc')).toBe(storedBeforeReload);
+
+  // The right password shows the exact text.
+  await lockCard.getByTestId('encrypted-note-unlock-input').fill(ENC_PASSWORD);
+  await lockCard.getByTestId('encrypted-note-unlock-btn').click();
+  await expect(reopened.getByTestId('encrypted-note-unlocked-banner')).toBeVisible();
+  await expect(reopened.getByText('Zażółć gęślą jaźń', { exact: true }).first()).toBeVisible();
+  const unlocked = await wasmRpc(page, 'page.read', { pageId: 'Sejf.mdenc' });
+  expect(unlocked.content).toBe(ENC_NOTE_TEXT);
+  // Unlocking writes nothing: storage still holds no plaintext, the file is the same.
+  expect(await vaultFileBytes(page, 'Sejf.mdenc')).toEqual(encrypted);
+  await expectStorageFreeOf(page, ENC_SECRET_WORDS);
+
+  // Permanent decryption: `Sejf.md` comes back with the original text, byte for byte.
+  await reopened.getByTestId('page-decrypt-note-btn').click();
+  const decryptModal = page.getByTestId('note-encryption-modal');
+  await expect(decryptModal).toBeVisible();
+  await decryptModal.getByTestId('enc-modal-password-input').fill(ENC_WRONG_PASSWORD);
+  await decryptModal.getByTestId('enc-modal-submit-btn').click();
+  await expect(decryptModal.getByTestId('enc-modal-error')).toHaveText(ENC_WRONG_PASSWORD_MESSAGE);
+  expect(await vaultFileBytes(page, 'Sejf.mdenc')).toEqual(encrypted);
+  await decryptModal.getByTestId('enc-modal-password-input').fill(ENC_PASSWORD);
+  await decryptModal.getByTestId('enc-modal-submit-btn').click();
+  await expect(decryptModal).toHaveCount(0);
+  await expect(reopened.getByTestId('encrypted-note-unlocked-banner')).toHaveCount(0);
+  expect(await vaultFileBytes(page, 'Sejf.mdenc')).toBeNull();
+  expect(Buffer.from(await vaultFileBytes(page, 'Sejf.md')).toString('utf8')).toBe(ENC_NOTE_TEXT);
+  await expect
+    .poll(async () => {
+      const raw = await readPersistedSnapshot(page);
+      const snapshotFiles = raw ? JSON.parse(raw).files : {};
+      return {
+        plain: snapshotFiles['Sejf.md']?.data ?? null,
+        encrypted: 'Sejf.mdenc' in snapshotFiles,
+      };
+    })
+    .toEqual({ plain: ENC_NOTE_TEXT, encrypted: false });
+  await expect.poll(() => searchHitsFor(page, 'gęślą')).toContain('Sejf.md');
+
+  await assertNoObjectObjectText(page);
+  errors.assertClean();
+});
+
+test('encrypted inline passage: hidden in the note and in browser storage, refuses a wrong password, reveals and then decrypts in place', async ({
+  page,
+}, testInfo) => {
+  const isMobile = testInfo.project.name === 'mobile';
+  const errors = attachErrorCollectors(page);
+  const SECRET = 'Kod do furtki: źrebię żółwia 4711';
+  const SECRET_WORDS = ['źrebię', 'żółwia'];
+  const NOTE = '- Notatka jawna: łąka\n';
+
+  await page.goto(`${baseUrl}/`, { waitUntil: 'domcontentloaded' });
+  await waitForWasmAppBoot(page);
+  const created = await wasmRpc(page, 'page.create', { title: 'Furtka' });
+  await wasmRpc(page, 'page.write', { pageId: created.id, content: NOTE });
+
+  const pageView = await openPageFromAllPages(page, isMobile, 'Furtka');
+  const modal = await openPageEncryptModal(page, isMobile);
+  await modal.getByRole('tab', { name: /Fragment tekstu/ }).click();
+  await modal.getByTestId('enc-inline-text-input').fill(SECRET);
+  await modal.getByTestId('enc-modal-password-input').fill(ENC_PASSWORD);
+  await modal.getByTestId('enc-modal-confirm-input').fill(ENC_PASSWORD);
+  await modal.getByTestId('enc-modal-hint-input').fill(ENC_HINT);
+  await modal.getByTestId('enc-modal-submit-btn').click();
+  await expect(modal).toHaveCount(0);
+
+  // The note keeps its plain text and gains a fragment; the secret is nowhere in storage.
+  const card = pageView.getByTestId('inline-span-card-0');
+  await expect(card).toBeVisible();
+  const fileText = async () => Buffer.from(await vaultFileBytes(page, 'Furtka.md')).toString('utf8');
+  const stored = await fileText();
+  expect(stored.startsWith(NOTE)).toBe(true);
+  expect(stored).toContain('%%🔐');
+  for (const word of SECRET_WORDS) expect(stored).not.toContain(word);
+  await expectStorageFreeOf(page, SECRET_WORDS, ['Notatka jawna: łąka']);
+
+  // Reload: the passage is locked again and search does not find it.
+  await page.reload({ waitUntil: 'domcontentloaded' });
+  await waitForWasmAppBoot(page);
+  expect(await searchHitsFor(page, 'źrebię')).toEqual([]);
+  const reopened = await openPageFromAllPages(page, isMobile, 'Furtka');
+  const lockedCard = reopened.getByTestId('inline-span-card-0');
+  await expect(lockedCard).toBeVisible();
+  await expect(reopened).not.toContainText('źrebię');
+
+  // A wrong password: an error, and the note is byte-identical.
+  const before = await vaultFileBytes(page, 'Furtka.md');
+  await lockedCard.getByTestId('inline-span-password-0').fill(ENC_WRONG_PASSWORD);
+  await lockedCard.getByTestId('inline-span-reveal-0').click();
+  await expect(lockedCard.getByTestId('inline-span-error-0')).toHaveText(ENC_WRONG_PASSWORD_MESSAGE);
+  await lockedCard.getByTestId('inline-span-password-0').fill(ENC_WRONG_PASSWORD);
+  await lockedCard.getByTestId('inline-span-permanent-0').click();
+  await expect(lockedCard.getByTestId('inline-span-error-0')).toHaveText(ENC_WRONG_PASSWORD_MESSAGE);
+  expect(await vaultFileBytes(page, 'Furtka.md')).toEqual(before);
+  await expect(reopened).not.toContainText('źrebię');
+
+  // The right password reveals the exact text, still without writing it anywhere.
+  await lockedCard.getByTestId('inline-span-password-0').fill(ENC_PASSWORD);
+  await lockedCard.getByTestId('inline-span-reveal-0').click();
+  await expect(lockedCard.getByTestId('inline-span-revealed-0')).toHaveText(SECRET);
+  expect(await vaultFileBytes(page, 'Furtka.md')).toEqual(before);
+  await expectStorageFreeOf(page, SECRET_WORDS);
+
+  // Decrypt in place: the passage becomes plain text in the note (and in storage) again.
+  await lockedCard.getByTestId('inline-span-permanent-0').click();
+  await expect(reopened.getByTestId('inline-encrypted-spans-panel')).toHaveCount(0);
+  const after = await fileText();
+  expect(after).toContain(SECRET);
+  expect(after).not.toContain('🔐');
+  expect(after.startsWith(NOTE)).toBe(true);
+  await expect
+    .poll(async () => (await persistedSnapshotFile(page, 'Furtka.md')) ?? '')
+    .toContain('źrebię żółwia 4711');
+  await expect.poll(() => searchHitsFor(page, 'źrebię')).toContain('Furtka.md');
+
+  await assertNoObjectObjectText(page);
+  errors.assertClean();
+});
