@@ -8252,6 +8252,8 @@ impl AppShell {
                 return Err(RpcError::io(open.vault.error_string().to_string()));
             }
             open.sync_events();
+            purge_plaintext_traces(&mut open.vault, &norm, &target_path, &self.time_zone);
+            open.sync_events();
             if open.favorites.remove(&norm) {
                 save_favorite(&mut open.vault, &norm, false);
                 save_favorite(&mut open.vault, &target_path, true);
@@ -9177,6 +9179,82 @@ impl AppShell {
         self.id_counter += 1;
         format!("{prefix}-{}", self.id_counter)
     }
+}
+
+/// After `encryption.encryptNote` wrote `encrypted` and deleted `plain`: no plaintext copy of the
+/// note stays on this device (docs/SYNC-ENCRYPTION.md, "Encrypting a note: history and comments").
+///
+/// * The version history's snapshots of `plain` (each earlier save, and the one taken as the file
+///   was deleted) are purged: `history.list`/`history.read` of the old path find nothing.
+/// * The note's comments follow it to `encrypted`, as on a rename (comments on `.mdenc` notes are
+///   plaintext sidecars by design, written by their author), but lose their `quote` — the one
+///   field that copies the note's own text — and the history of each such comment file, which
+///   held the quote too, is purged.
+fn purge_plaintext_traces(vault: &mut Vault, plain: &str, encrypted: &str, tz: &TimeZone) {
+    let comment_ids: Vec<String> = {
+        let mut store = brulion_comments::CommentStore::new(&mut *vault, tz.clone());
+        store
+            .all()
+            .into_iter()
+            .filter(|c| c.note == plain)
+            .map(|c| c.id)
+            .collect()
+    };
+    if !comment_ids.is_empty() {
+        follow_comment_rename(vault, plain, encrypted, tz);
+    }
+    for id in &comment_ids {
+        let file = brulion_comments::comment_file(id);
+        if let Some(raw) = vault.read_text(&file)
+            && let Some(stripped) = strip_frontmatter_key(&raw, "quote")
+            && !vault.write_text(&file, &stripped, ChangeSource::User)
+        {
+            log::warn!(
+                "cannot drop the quote of comment {id}: {}",
+                vault.error_string()
+            );
+        }
+    }
+    if let Some(history) = vault.history().cloned() {
+        if !history.remove(plain) {
+            log::warn!("cannot purge the version history of {plain}");
+        }
+        for id in &comment_ids {
+            history.remove(&brulion_comments::comment_file(id));
+        }
+    }
+}
+
+/// `text` without its frontmatter's `key:` lines (any case), or `None` when it has none.
+/// Every other byte, line endings included, stays as it was.
+fn strip_frontmatter_key(text: &str, key: &str) -> Option<String> {
+    let first_end = text.find('\n')?;
+    if text[..first_end].trim_end_matches('\r') != "---" {
+        return None;
+    }
+    let mut out = String::with_capacity(text.len());
+    out.push_str(&text[..=first_end]);
+    let mut at = first_end + 1;
+    let mut removed = false;
+    while at < text.len() {
+        let end = text[at..].find('\n').map_or(text.len(), |i| at + i + 1);
+        let line = &text[at..end];
+        let trimmed = line.trim();
+        if trimmed == "---" {
+            out.push_str(&text[at..]);
+            return removed.then_some(out);
+        }
+        let named = trimmed
+            .split_once(':')
+            .is_some_and(|(k, _)| k.trim().eq_ignore_ascii_case(key));
+        if named {
+            removed = true;
+        } else {
+            out.push_str(line);
+        }
+        at = end;
+    }
+    None
 }
 
 /// The paths (and old paths of renames) the vault's events report changed.
