@@ -64,12 +64,6 @@ additional deep-dive audit waves whenever the backlog drains while quota remains
     - Failing regression test first in `rust/crates/brulion-caldav/tests/incremental_sync.rs` (asserting `report.needs_confirmation == true` and non-empty `pending_deletions` on an empty listing of >5 events with Polish titles `ąćęłńóśźż`, followed by `confirm_deletions = true` clearing them) and an end-to-end confirmation test in `rust/crates/brulion-app-calendars/tests/workspace_calendars.rs` (`needs_confirmation()` + `CalendarsEvent::DeletionsHeld` + `confirm_deletions()`).
     - Commands: `(cd rust && cargo test -p brulion-caldav -p brulion-app-calendars)`.
 
-- **[TEST] Cover `brulion-cli-serve` server modules that have no unit tests (hooks, terminals, hostsync, trust, usage)** *(proposed by audit-4-rust-cli-acp-plugins, 2026-12-16)*
-  - **Scope:** `rust/crates/brulion-cli-serve/`
-  - **Problem:** 18.8k LOC with 76 tests. `src/hooks.rs` (427 LOC), `src/acp/terminals.rs` (459), `src/hostsync.rs` (384), `src/acp/devices.rs` (682) and `src/http.rs` (1532) have no in-file tests. `tests/hooks_and_sync.rs` has only 3 tests and `tests/acp_devices.rs` only 2. `HookServer::check_headers`/`handle_request` (`hooks.rs:270-346`) and `retry_later` rate limiting (`hooks.rs:206`) have no direct coverage for: a malformed token, a `/hooks/<token>/` trailing slash, an over-limit body (413 before the body is read), `Retry-After` values, and masking in log lines.
-  - **Done when:** every listed module has deterministic tests through its R7 seams (`MemStateFs`, fake `HookAppClient`, fake clock, fake PTY spawner). This includes webhook token masking in every emitted log line, coalescing of hostsync change bursts, terminal resize/close/output-limit behaviour, and device long-poll timeouts.
-  - **Tests:** extend `tests/hooks_and_sync.rs` and `tests/acp_devices.rs`, and add `tests/acp_terminals.rs`, all driven by the pure state-machine `http::Server` with a fake clock and no sockets. Command: `(cd rust && cargo test -p brulion-cli-serve)`.
-
 - **[TEST] Test `brulion-secretdrop` lifecycle, locking and sweep edge cases** *(proposed by audit-4-rust-cli-acp-plugins, 2026-12-16)*
   - **Scope:** `rust/crates/brulion-secretdrop/`
   - **Problem:** 345 LOC of secret-handling code with 8 tests (`tests/secretdrop.rs`). Untested paths:
