@@ -44,7 +44,9 @@ fn make_shell_with_clock(files: &[(&str, &str)]) -> (AppShell, MemFs, Arc<FixedC
 }
 
 fn encrypt_inline(shell: &mut AppShell, page: &str, original: &str, secret: &str, password: &str) {
-    let start = original.find(secret).unwrap();
+    // The RPC's offsets are UTF-16 code units, not bytes.
+    let byte_start = original.find(secret).unwrap();
+    let start = original[..byte_start].encode_utf16().count();
     let enc: EncryptionEncryptInlineResult = rpc(
         shell,
         "encryption.encryptInline",
@@ -55,7 +57,7 @@ fn encrypt_inline(shell: &mut AppShell, page: &str, original: &str, secret: &str
             "hint": "Gęś",
             "hidden": true,
             "start": start,
-            "end": start + secret.len()
+            "end": start + secret.encode_utf16().count()
         }),
     );
     assert!(enc.ok);
