@@ -1022,6 +1022,64 @@ export function ImageLightbox({ images, initialIndex, onClose }: ImageLightboxPr
 
 // ---- Footnote Extraction Helper (for Reading View & Footnotes Inspector) ------------------------
 
+interface CodeFence {
+  char: '`' | '~';
+  length: number;
+}
+
+/** A CommonMark fenced-code opening line (up to 3 spaces of indent), or null. */
+function openingCodeFence(line: string): CodeFence | null {
+  const m = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(line);
+  if (!m) return null;
+  const marker = m[1]!;
+  const char = marker[0] as '`' | '~';
+  // A backtick fence's info string may not contain backticks.
+  if (char === '`' && m[2]!.includes('`')) return null;
+  return { char, length: marker.length };
+}
+
+/** Whether `line` closes `fence`: same character, at least as long, nothing after but spaces. */
+function closesCodeFence(line: string, fence: CodeFence): boolean {
+  const m = /^ {0,3}(`{3,}|~{3,})[ \t\r]*$/.exec(line);
+  return m !== null && m[1]![0] === fence.char && m[1]!.length >= fence.length;
+}
+
+/** For each line, whether it is a fence line or inside fenced code (an unclosed fence runs to the end). */
+function fencedLineMask(lines: readonly string[]): boolean[] {
+  const mask: boolean[] = [];
+  let fence: CodeFence | null = null;
+  for (const line of lines) {
+    if (fence) {
+      mask.push(true);
+      if (closesCodeFence(line, fence)) fence = null;
+    } else {
+      fence = openingCodeFence(line);
+      mask.push(fence !== null);
+    }
+  }
+  return mask;
+}
+
+/**
+ * The index just past the `]` that closes the `[` at `open`, counting nested brackets and
+ * skipping backslash-escaped ones, or -1 when the bracket is never closed on this line.
+ */
+function matchingBracketEnd(text: string, open: number): number {
+  let depth = 0;
+  for (let k = open; k < text.length; k += 1) {
+    const ch = text[k];
+    if (ch === '\\') {
+      k += 1;
+    } else if (ch === '[') {
+      depth += 1;
+    } else if (ch === ']') {
+      depth -= 1;
+      if (depth === 0) return k + 1;
+    }
+  }
+  return -1;
+}
+
 export interface ParsedFootnoteItem {
   id: string;
   index: number;
@@ -1040,16 +1098,10 @@ export function extractNoteFootnotes(markdown: string): {
   const defOrder: string[] = [];
   const defLineIndices = new Set<number>();
 
+  const fenced = fencedLineMask(lines);
   let i = 0;
-  let inFence = false;
   while (i < lines.length) {
-    const trimmed = lines[i]!.trim();
-    if (trimmed.startsWith('```') || trimmed.startsWith('~~~')) {
-      inFence = !inFence;
-      i += 1;
-      continue;
-    }
-    if (!inFence) {
+    if (!fenced[i]) {
       const m = /^\s{0,3}\[\^([^\s\]^:]+)\]:\s*(.*)$/.exec(lines[i]!);
       if (m) {
         const id = m[1]!;
@@ -1058,7 +1110,11 @@ export function extractNoteFootnotes(markdown: string): {
         const startLine = i;
         defLineIndices.add(i);
         i += 1;
-        while (i < lines.length && (lines[i]!.startsWith('    ') || lines[i]!.startsWith('\t'))) {
+        while (
+          i < lines.length &&
+          !fenced[i] &&
+          (lines[i]!.startsWith('    ') || lines[i]!.startsWith('\t'))
+        ) {
           bodyLines.push(lines[i]!.replace(/^(?:    |\t)/, ''));
           defLineIndices.add(i);
           i += 1;
@@ -1078,19 +1134,13 @@ export function extractNoteFootnotes(markdown: string): {
   let nextIdx = 1;
   let inlineSeq = 0;
 
-  inFence = false;
   for (let ln = 0; ln < lines.length; ln += 1) {
     const line = lines[ln]!;
-    const trimmed = line.trim();
-    if (trimmed.startsWith('```') || trimmed.startsWith('~~~')) {
-      inFence = !inFence;
-      continue;
-    }
-    if (inFence || defLineIndices.has(ln)) continue;
+    if (fenced[ln] || defLineIndices.has(ln)) continue;
 
     // Mask inline code
     const masked = line.replace(/`[^`]+`/g, (seg) => ' '.repeat(seg.length));
-    const re = /\[\^([^\s\]^:]+)\](?!:)|\^\[([^\]]+)\]/g;
+    const re = /\[\^([^\s\]^:]+)\](?!:)|\^(?=\[)/g;
     let match = re.exec(masked);
     while (match !== null) {
       if (match[1]) {
@@ -1107,10 +1157,23 @@ export function extractNoteFootnotes(markdown: string): {
           definitions.push(entry);
           defMap.set(id, entry);
         }
-      } else if (match[2]) {
+      } else {
+        // `^[` — an inline footnote, its brackets balanced so `[[wikilinks]]` and `[label](url)`
+        // inside stay whole. An unclosed one is plain text: scanning resumes after its `^[`.
+        const end = matchingBracketEnd(masked, match.index + 1);
+        if (end < 0) {
+          re.lastIndex = match.index + 2;
+          match = re.exec(masked);
+          continue;
+        }
+        re.lastIndex = end;
+        const rawText = line.slice(match.index + 2, end - 1).trim();
+        if (!rawText) {
+          match = re.exec(masked);
+          continue;
+        }
         inlineSeq += 1;
         const id = `inline-${inlineSeq}`;
-        const rawText = line.slice(match.index + 2, match.index + match[0].length - 1).trim();
         const entry: ParsedFootnoteItem = {
           id,
           index: nextIdx++,
@@ -1145,14 +1208,10 @@ export function extractNoteFootnotes(markdown: string): {
 
 export function extractReferenceLinks(markdown: string): Map<string, string> {
   const map = new Map<string, string>();
-  let inFence = false;
-  for (const line of markdown.split(/\r?\n/)) {
-    const trimmed = line.trim();
-    if (trimmed.startsWith('```') || trimmed.startsWith('~~~')) {
-      inFence = !inFence;
-      continue;
-    }
-    if (inFence) continue;
+  const lines = markdown.split(/\r?\n/);
+  const fenced = fencedLineMask(lines);
+  for (const [ln, line] of lines.entries()) {
+    if (fenced[ln]) continue;
     const m = /^\s{0,3}\[([^\]^][^\]]*)\]:\s*<?(\S+?)>?(?:\s+["'(].*["')])?\s*$/.exec(line);
     if (m) {
       map.set(m[1]!.trim().toLowerCase(), m[2]!);
