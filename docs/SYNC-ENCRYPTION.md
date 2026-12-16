@@ -184,6 +184,32 @@ guard changes.
 * The formats carry a version (the header's byte, the key file's `version`): a later format can be
   read next to this one.
 
+## Encrypting a note: history and comments
+
+Encrypted notes (`.mdenc`, Meld Encrypt; `encryption.encryptNote`) are the protection of the
+devices, so encrypting a note leaves no plain copy of its text behind on this device
+(`purge_plaintext_traces` in `brulion-app-shell/src/shell.rs`, tested by
+`tests/encrypt_note_history_purge.rs`):
+
+* **Version history.** Every earlier save of the `.md` note — and the version taken as the file is
+  deleted — was a plain snapshot in the device state's `history/`. Once the `.mdenc` file is
+  written and the `.md` deleted, all snapshots of the old path are deleted too: `history.list`
+  of the `.md` path answers `not_found`, `history.read` finds none of its snapshots, and no
+  file under `history/` holds the note's text. The `.mdenc` note starts a history of its own,
+  which holds only ciphertext. Other notes' histories are not touched. An encryption that fails
+  (no password, a missing page, the app locked, an already encrypted note) deletes nothing.
+  Encrypting is therefore final for the old versions: they cannot be restored afterwards.
+* **Comments.** Comments are plaintext files of the notebook (`.brulion/comments/<id>.md`), and
+  they may be written on `.mdenc` notes too — their author writes them knowing that. So the
+  note's comments follow it to the `.mdenc` path, as on a rename, keeping their text, author,
+  replies and state. What they lose is `quote`, the one field that copies the note's own text;
+  the history of each such comment file (which held the quote as well) is deleted with it. A
+  user who wants the comments gone too deletes them.
+
+Copies outside this device's state are not reached: a sync server's or another device's history,
+a backup, a conflict copy made earlier. Those are what the sync's own encryption (above) and the
+user's backups are for.
+
 ## Compared
 
 | | Brulion | Joplin | Obsidian Sync | Cryptomator |
