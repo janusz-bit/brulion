@@ -367,17 +367,63 @@ fn trailing_space(s: &str) -> usize {
     s.len() - s.trim_end().len()
 }
 
+/// The line break `text` is written with: its first one (CRLF, a lone CR or LF); LF when it has
+/// none.
+fn line_ending(text: &str) -> &'static str {
+    match text.find(['\r', '\n']) {
+        Some(i) if text[i..].starts_with("\r\n") => "\r\n",
+        Some(i) if text.as_bytes()[i] == b'\r' => "\r",
+        _ => "\n",
+    }
+}
+
+/// `s` with each of its line breaks (CRLF, a lone CR, LF) written as `eol`.
+fn with_line_ending(s: &str, eol: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    let mut chars = s.chars().peekable();
+    while let Some(c) = chars.next() {
+        match c {
+            '\r' => {
+                if chars.peek() == Some(&'\n') {
+                    chars.next();
+                }
+                out.push_str(eol);
+            }
+            '\n' => out.push_str(eol),
+            c => out.push(c),
+        }
+    }
+    out
+}
+
+/// The line breaks at the start of `s` (CRLF, a lone CR or LF each one).
+fn leading_breaks(s: &str) -> usize {
+    let bytes = s.as_bytes();
+    let (mut i, mut n) = (0, 0);
+    while i < bytes.len() && (bytes[i] == b'\n' || bytes[i] == b'\r') {
+        i += if bytes[i] == b'\r' && bytes.get(i + 1) == Some(&b'\n') {
+            2
+        } else {
+            1
+        };
+        n += 1;
+    }
+    n
+}
+
 /// Where `result` goes in `text` whose `from..to` (byte offsets) was sent: Rewrite — in place of
 /// it, the whitespace around the selection kept; Continue — at `to`, after a space or a line
 /// break as the text there wants; Summarize — after `to` as a paragraph of its own (a blank line
-/// before it, and after it when text follows). Positions are clamped to the text.
+/// before it, and after it when text follows). Positions are clamped to the text. The line breaks
+/// put in follow the note's own (CRLF, a lone CR or LF: [`line_ending`]), the answer's too.
 pub fn edit(text: &str, from: usize, to: usize, result: &str, action: Action) -> Edit {
     let mut from = floor_boundary(text, from);
     let mut to = floor_boundary(text, to);
     if from > to {
         std::mem::swap(&mut from, &mut to);
     }
-    let inserted = result.trim().to_string();
+    let eol = line_ending(text);
+    let inserted = with_line_ending(result.trim(), eol);
     match action {
         Action::Rewrite => {
             let selected = &text[from..to];
@@ -406,10 +452,10 @@ pub fn edit(text: &str, from: usize, to: usize, result: &str, action: Action) ->
             let before = &text[..to];
             let rest = &text[to..];
             let mut out = String::new();
-            if before.is_empty() || before.ends_with('\n') {
+            if before.is_empty() || before.ends_with(['\n', '\r']) {
                 // (Its own line already.)
             } else if starts_block(&inserted) {
-                out.push('\n');
+                out.push_str(eol);
             } else if before
                 .chars()
                 .next_back()
@@ -436,14 +482,14 @@ pub fn edit(text: &str, from: usize, to: usize, result: &str, action: Action) ->
             // After the paragraph the selection ends in.
             let bytes = text.as_bytes();
             let mut at = to;
-            if at > 0 && at < text.len() && bytes[at - 1] != b'\n' {
-                let blank = text[at..].find("\n\n").map(|i| at + i);
-                let cr_blank = text[at..].find("\n\r\n").map(|i| at + i);
-                let end = match (blank, cr_blank) {
-                    (Some(a), Some(b)) => Some(a.min(b)),
-                    (a, b) => a.or(b),
-                };
-                at = end.unwrap_or(text.len());
+            if at > 0 && at < text.len() && bytes[at - 1] != b'\n' && bytes[at - 1] != b'\r' {
+                // The first blank line after it: two line breaks in a row, however written.
+                let blank = ["\n\n", "\n\r\n", "\r\r"]
+                    .iter()
+                    .filter_map(|b| text[at..].find(b))
+                    .min()
+                    .map(|i| at + i);
+                at = blank.unwrap_or(text.len());
             }
             // Back before the line breaks there: the summary goes after the text, before the blank.
             while at > from && (bytes[at - 1] == b'\n' || bytes[at - 1] == b'\r') {
@@ -453,21 +499,18 @@ pub fn edit(text: &str, from: usize, to: usize, result: &str, action: Action) ->
             let rest = &text[at..];
             let mut out = String::new();
             if !before.trim().is_empty() {
-                out.push_str("\n\n");
+                out.push_str(eol);
+                out.push_str(eol);
             }
             out.push_str(&inserted);
             // What follows: a blank line between (the line breaks there now count).
-            let breaks = rest
-                .bytes()
-                .take_while(|&b| b == b'\n' || b == b'\r')
-                .filter(|&b| b == b'\n')
-                .count();
+            let breaks = leading_breaks(rest);
             if !rest.trim().is_empty() {
                 for _ in breaks..2 {
-                    out.push('\n');
+                    out.push_str(eol);
                 }
             } else if breaks == 0 && !rest.is_empty() {
-                out.push('\n');
+                out.push_str(eol);
             }
             Edit {
                 from: at,

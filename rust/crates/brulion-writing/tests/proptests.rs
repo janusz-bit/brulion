@@ -17,6 +17,39 @@ fn action() -> impl Strategy<Value = Action> {
     ]
 }
 
+/// A note with one kind of line break: LF, CRLF or lone CR, Polish letters in its lines.
+fn note() -> impl Strategy<Value = (String, &'static str)> {
+    (
+        proptest::collection::vec(
+            proptest::string::string_regex("[a-zżółćęśą0-9 .,\\-🤖#>*]{0,15}").expect("a pattern"),
+            0..6,
+        ),
+        prop_oneof![Just("\n"), Just("\r\n"), Just("\r")],
+    )
+        .prop_map(|(lines, eol)| (lines.join(eol), eol))
+}
+
+/// The line breaks of `s`, each as it is written.
+fn breaks(s: &str) -> Vec<&str> {
+    let mut out = Vec::new();
+    let bytes = s.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'\r' && bytes.get(i + 1) == Some(&b'\n') {
+            out.push("\r\n");
+            i += 2;
+        } else {
+            if bytes[i] == b'\r' {
+                out.push("\r");
+            } else if bytes[i] == b'\n' {
+                out.push("\n");
+            }
+            i += 1;
+        }
+    }
+    out
+}
+
 proptest! {
     #[test]
     fn a_diff_reads_back_as_both_texts(a in text(), b in text()) {
@@ -64,5 +97,15 @@ proptest! {
         prop_assert_eq!(r.messages.len(), 1);
         prop_assert!(r.max_tokens >= 600);
         let _ = problem(&input);
+    }
+
+    #[test]
+    fn an_edit_keeps_the_notes_line_breaks(action in action(), (original, eol) in note(), from in 0usize..120, to in 0usize..120, result in text()) {
+        let e = edit(&original, from, to, &result, action);
+        let applied = apply(&original, &e);
+        // (A note with no line break gets LF.)
+        let want = if original.contains('\r') { eol } else { "\n" };
+        prop_assert!(breaks(&e.text).iter().all(|&b| b == want), "{:?} in {:?}", e.text, original);
+        prop_assert!(breaks(&applied).iter().all(|&b| b == want), "{:?}", applied);
     }
 }
