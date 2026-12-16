@@ -879,6 +879,7 @@ impl RequestParser {
         }
     }
 
+    /// Drops already-consumed bytes from the front of the buffer.
     fn compact(&mut self) {
         if self.pos > 0 {
             self.buffer.drain(..self.pos);
@@ -1132,8 +1133,23 @@ impl Server {
             return;
         }
         if c.in_flight || c.awaiting_header_decision {
-            // Buffer bytes for the next pipelined request or after header decision.
-            c.parser.buffer.extend_from_slice(data);
+            // Buffer bytes for the next pipelined request or after header decision, but only up
+            // to a bound: timers are off and long-polls keep a request in flight for many
+            // seconds, while transports read sockets unconditionally.
+            c.parser.compact();
+            let cap = self.limits.parser.max_request_line
+                + self.limits.parser.max_header_bytes
+                + DRAIN_LIMIT as usize;
+            if c.parser.buffer.len().saturating_add(data.len()) <= cap {
+                c.parser.buffer.extend_from_slice(data);
+                return;
+            }
+            c.parser.buffer = Vec::new();
+            c.drained = data.len() as u64;
+            let mut r = Response::text(413, "Too much data sent before the response");
+            r.close = true;
+            self.write_response(conn, &r, now_ms);
+            self.close_soon(conn, now_ms);
             return;
         }
         if !data.is_empty() && c.started_at.is_none() {
@@ -1529,4 +1545,151 @@ pub fn is_loopback_peer(peer: &HostAddress) -> bool {
     }
     peer.to_ipv4_address()
         .is_some_and(|v4| HostAddress::from_ipv4(v4).is_loopback())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const CONN: ConnId = 7;
+    const CHUNK: usize = 16 * 1024;
+    const FLOOD: usize = 8 * 1024 * 1024;
+
+    fn cap() -> usize {
+        let p = ParserLimits::default();
+        p.max_request_line + p.max_header_bytes + DRAIN_LIMIT as usize
+    }
+
+    fn polish_chunk() -> Vec<u8> {
+        "ąćęłńóśźż".bytes().cycle().take(CHUNK).collect()
+    }
+
+    fn take_request(server: &mut Server) -> Option<(Reply, Request)> {
+        server.take_actions().into_iter().find_map(|a| match a {
+            ServerAction::Request { reply, request } => Some((reply, *request)),
+            _ => None,
+        })
+    }
+
+    fn take_check_headers(server: &mut Server) -> bool {
+        server
+            .take_actions()
+            .into_iter()
+            .any(|a| matches!(a, ServerAction::CheckHeaders { .. }))
+    }
+
+    /// Feeds 8 MiB in 16 KiB chunks and checks the parser buffer never grows past the cap.
+    fn flood(server: &mut Server) {
+        let chunk = polish_chunk();
+        let mut fed = 0;
+        let mut largest = 0;
+        let mut first_over = None;
+        while fed < FLOOD {
+            server.receive(CONN, &chunk, 1);
+            fed += chunk.len();
+            let len = server.connections[&CONN].parser.buffer.len();
+            largest = largest.max(len);
+            if len > cap() && first_over.is_none() {
+                first_over = Some(fed);
+            }
+        }
+        let last = server.connections[&CONN].parser.buffer.len();
+        assert!(
+            first_over.is_none(),
+            "parser buffer over the cap ({} bytes) first after {first_over:?} bytes fed; \
+             largest {largest} bytes, {last} bytes after all {FLOOD} bytes",
+            cap()
+        );
+        let c = server
+            .connections
+            .get(&CONN)
+            .expect("connection kept until the transport closes");
+        assert!(c.closing, "an over-cap connection must be closing");
+        assert!(
+            c.shut,
+            "the flood past MAX_DRAIN_BYTES must shut the connection"
+        );
+        assert!(
+            c.parser.buffer.capacity() <= cap(),
+            "buffer memory kept: {}",
+            c.parser.buffer.capacity()
+        );
+    }
+
+    fn connect() -> Server {
+        let mut server = Server::default();
+        server.accept(CONN, HostAddress::parse("192.168.1.5"), 50_000, 0);
+        server
+    }
+
+    #[test]
+    fn in_flight_flood_is_capped_and_closes() {
+        let mut server = connect();
+        server.receive(
+            CONN,
+            b"GET /terminals/t/output?wait=25 HTTP/1.1\r\nHost: x\r\n\r\n",
+            0,
+        );
+        assert!(take_check_headers(&mut server));
+        server.headers_decision(CONN, 0, None, 0);
+        let (reply, request) = take_request(&mut server).expect("request");
+        assert_eq!(request.path, "/terminals/t/output");
+        flood(&mut server);
+        let actions = server.take_actions();
+        assert!(
+            actions
+                .iter()
+                .any(|a| matches!(a, ServerAction::Disconnect { conn } if *conn == CONN))
+        );
+        assert!(!server.is_reply_alive(reply));
+        assert!(!server.respond(reply, Response::text(200, "late"), 2));
+        server.disconnect(CONN);
+        assert_eq!(server.connection_count(), 0);
+    }
+
+    #[test]
+    fn awaiting_header_decision_flood_is_capped_and_closes() {
+        let mut server = connect();
+        server.receive(
+            CONN,
+            b"POST /devices/pair HTTP/1.1\r\nHost: x\r\nContent-Length: 100000000\r\n\r\n",
+            0,
+        );
+        assert!(take_check_headers(&mut server));
+        flood(&mut server);
+        // A late decision on a closed connection changes nothing.
+        server.headers_decision(CONN, i64::MAX, None, 2);
+        assert!(take_request(&mut server).is_none());
+        server.disconnect(CONN);
+        assert_eq!(server.connection_count(), 0);
+    }
+
+    #[test]
+    fn small_pipelined_request_within_cap_still_works() {
+        let mut server = connect();
+        server.receive(CONN, b"GET /chats?wait=25 HTTP/1.1\r\nHost: x\r\n\r\n", 0);
+        assert!(take_check_headers(&mut server));
+        server.headers_decision(CONN, 0, None, 0);
+        let (reply, _) = take_request(&mut server).expect("first request");
+        // A pipelined follow-up with a Polish body, well under the cap.
+        let body = "ąćęłńóśźż".repeat(100);
+        let next = format!(
+            "POST /notatki HTTP/1.1\r\nHost: x\r\nContent-Length: {}\r\n\r\n{body}",
+            body.len()
+        );
+        for part in next.as_bytes().chunks(64) {
+            server.receive(CONN, part, 1);
+        }
+        let c = server.connections.get(&CONN).expect("open");
+        assert!(!c.closing);
+        assert!(c.parser.buffer.len() <= cap());
+        assert!(server.respond(reply, Response::text(200, "ok"), 2));
+        assert!(take_check_headers(&mut server));
+        server.headers_decision(CONN, 1 << 20, None, 2);
+        let (reply2, request2) = take_request(&mut server).expect("pipelined request");
+        assert_eq!(request2.path, "/notatki");
+        assert_eq!(request2.body, body.as_bytes());
+        assert!(server.respond(reply2, Response::text(200, "ok"), 3));
+        assert!(!server.connections[&CONN].closing);
+    }
 }
