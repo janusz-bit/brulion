@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# SPDX-License-Identifier: AGPL-3.0-or-later
+# SPDX-License-Identifier: MIT
 # Build and package the standalone Rust+WASM browser edition of Brulion
 # (src-wasm/ + wasm-bindgen + web/ Vite) into a static site and deterministic zip archive.
 #

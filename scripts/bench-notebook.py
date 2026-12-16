@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: AGPL-3.0-or-later
+# SPDX-License-Identifier: MIT
 """Writes a notebook for start-up measurements (docs/PERFORMANCE.md "Cold start").
 
     scripts/bench-notebook.py <folder> [--notes 3000] [--blocks 20]

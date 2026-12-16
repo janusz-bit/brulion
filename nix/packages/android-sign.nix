@@ -311,7 +311,7 @@ writeShellApplication {
 
   meta = {
     description = "Signs Brulion's Android APK/AAB with the release key (at run time)";
-    license = lib.licenses.agpl3Plus;
+    license = lib.licenses.mit;
     mainProgram = "brulion-android-sign";
   };
 }

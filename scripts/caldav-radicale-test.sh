@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# SPDX-License-Identifier: AGPL-3.0-or-later
+# SPDX-License-Identifier: MIT
 # Real CalDAV integration test against Radicale (via PATH or `nix build nixpkgs#radicale`) and
 # pure-Rust `brulion-caldav` + `brulion-cli-rs`.
 #

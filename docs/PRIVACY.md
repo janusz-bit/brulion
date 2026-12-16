@@ -13,7 +13,7 @@
 Effective date: 15 December 2026. [Polska wersja poniżej.](#polityka-prywatnosci)
 
 Brulion is a notes app that works offline: your notes are plain Markdown files on your device. It
-is free software (AGPL-3.0-or-later) made by an individual developer, janusz-bit
+is free software (MIT License) made by an individual developer, janusz-bit
 ([source code](https://github.com/janusz-bit/brulion)). This policy covers Brulion on every
 platform — the Android app from Google Play (`io.github.januszbit.brulion.play`), the Android app
 from GitHub and F-Droid (`io.github.januszbit.brulion`), the desktop versions and the browser
@@ -169,7 +169,7 @@ address shown on Brulion's page in Google Play.
 Obowiązuje od 15 grudnia 2026 r.
 
 Brulion to aplikacja do notatek, która działa offline: notatki są zwykłymi plikami Markdown na
-Twoim urządzeniu. To wolne oprogramowanie (AGPL-3.0-or-later) tworzone przez jedną osobę, janusz-bit
+Twoim urządzeniu. To wolne oprogramowanie (licencja MIT) tworzone przez jedną osobę, janusz-bit
 ([kod źródłowy](https://github.com/janusz-bit/brulion)). Ta polityka dotyczy Brulionu na każdej
 platformie — aplikacji na Androida z Google Play (`io.github.januszbit.brulion.play`), aplikacji na
 Androida z GitHuba i F-Droid (`io.github.januszbit.brulion`), wersji na komputer i wersji w

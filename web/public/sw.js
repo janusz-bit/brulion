@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: AGPL-3.0-or-later */
+/* SPDX-License-Identifier: MIT */
 /* Brulion offline-first PWA Service Worker (versioned WASM & hashed assets cache-first, network-first navigation). */
 
 const CACHE_VERSION = 'brulion-pwa-v0.48.0';

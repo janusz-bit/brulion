@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: AGPL-3.0-or-later
+# SPDX-License-Identifier: MIT
 """Verify bundled Hunspell dictionaries inside built Tauri desktop packages.
 
 Checks every desktop package format built by `.github/workflows/tauri-desktop.yml`:

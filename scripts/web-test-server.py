@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: AGPL-3.0-or-later
+# SPDX-License-Identifier: MIT
 """A static web server for browser tests of the web build, with a report endpoint.
 
     python3 scripts/web-test-server.py ROOT PORT REPORT.jsonl

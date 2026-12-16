@@ -95,7 +95,7 @@ rustPlatform.buildRustPackage {
   meta = {
     description = "Brulion's command line for scripts and AI agents (also an MCP server)";
     homepage = "https://github.com/janusz-bit/brulion";
-    license = lib.licenses.agpl3Plus;
+    license = lib.licenses.mit;
     mainProgram = "brulion-cli";
     platforms = lib.platforms.linux;
   };

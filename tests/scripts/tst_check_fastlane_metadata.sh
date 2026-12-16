@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# SPDX-License-Identifier: AGPL-3.0-or-later
+# SPDX-License-Identifier: MIT
 #
 # Tests scripts/check-fastlane-metadata.sh on small metadata directories — the limits of F-Droid,
 # IzzyOnDroid and Google Play it has to enforce, the Polish and German text at them it has to let

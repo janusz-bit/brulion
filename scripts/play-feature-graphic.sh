@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# SPDX-License-Identifier: AGPL-3.0-or-later
+# SPDX-License-Identifier: MIT
 #
 # Renders Google Play's feature graphic (docs/GOOGLE_PLAY.md "Store listing"): a 1024 × 500 PNG
 # without alpha for each locale, fastlane/metadata/android/<locale>/images/featureGraphic.png, from

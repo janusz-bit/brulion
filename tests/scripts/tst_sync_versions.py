@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: AGPL-3.0-or-later
+# SPDX-License-Identifier: MIT
 """Tests scripts/sync-versions.py in throwaway trees (and its --check on this repository).
 
 Each case writes every managed file into a temporary root and runs the script against it with
@@ -88,7 +88,7 @@ def fdroid_recipe(
   - Note
   - Task
   - Writing
-License: AGPL-3.0-or-later
+License: MIT
 AuthorName: janusz-bit
 SourceCode: https://github.com/janusz-bit/brulion
 IssueTracker: https://github.com/janusz-bit/brulion/issues
@@ -192,7 +192,7 @@ members = [
 [workspace.package]
 version = "{version}"
 edition = "2024"
-license = "AGPL-3.0-or-later"
+license = "MIT"
 publish = false
 
 [workspace.dependencies]

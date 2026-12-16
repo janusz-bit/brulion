@@ -22,7 +22,7 @@ BEGIN
             VALUE "FileDescription", "@BRULION_WINDOWS_DESCRIPTION@"
             VALUE "FileVersion", "@PROJECT_VERSION@"
             VALUE "InternalName", "@BRULION_WINDOWS_NAME@"
-            VALUE "LegalCopyright", "AGPL-3.0-or-later"
+            VALUE "LegalCopyright", "MIT"
             VALUE "OriginalFilename", "@BRULION_WINDOWS_NAME@.exe"
             VALUE "ProductName", "Brulion"
             VALUE "ProductVersion", "@PROJECT_VERSION@"

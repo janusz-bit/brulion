@@ -91,8 +91,8 @@
     "longDescription": "Brulion to otwartoźródłowa aplikacja do notatek w Markdown działająca offline: dokumenty jak w Obsidianie i konspekty z dziennikami jak w Logseq, zadania, kalendarz, przypomnienia z alarmami, proste obliczenia i tabele. Notatki są zwykłymi plikami .md w folderze, synchronizowanymi przez Syncthing albo Nextcloud (WebDAV). Import i eksport z innych aplikacji.",
     "publisher": "janusz-bit",
     "homepage": "https://github.com/janusz-bit/brulion",
-    "license": "AGPL-3.0-or-later",
-    "copyright": "© 2026 Brulion contributors, AGPL-3.0-or-later",
+    "license": "MIT",
+    "copyright": "© 2026 Brulion contributors, MIT",
     "linux": {
       "deb": {
         "section": "editors",

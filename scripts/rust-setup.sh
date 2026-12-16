@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# SPDX-License-Identifier: AGPL-3.0-or-later
+# SPDX-License-Identifier: MIT
 # The Rust rust/rust-toolchain.toml names, through rustup, for the builds outside Nix (CI's jobs,
 # the AppImage's containers, the Android and browser scripts; docs/RUST.md, Phase 0): rustup itself
 # first when it is missing (rustup-init of a pinned release, its SHA-256 checked), then the

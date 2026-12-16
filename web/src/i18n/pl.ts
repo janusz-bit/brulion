@@ -3341,7 +3341,7 @@ export const pl = {
   settingsSystemIntroDesc: 'Język, wygląd i notatnik, krok po kroku',
   settingsSystemRerunIntro: 'Uruchom ponownie kreator powitalny',
   settingsSystemLegalTitle: 'Licencja i kod źródłowy',
-  settingsSystemLicense: 'Licencja (AGPL-3.0)',
+  settingsSystemLicense: 'Licencja (MIT)',
   settingsSystemSource: 'Kod źródłowy',
 
   // Milestone 6A — Outliner & Editor Core Parity

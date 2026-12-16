@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: AGPL-3.0-or-later
+# SPDX-License-Identifier: MIT
 """Renders a Markdown document into an HTML page of the project's site (GitHub Pages).
 
 scripts/fdroid-repo.sh makes privacy.html of docs/PRIVACY.md with it (docs/GOOGLE_PLAY.md "Privacy

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# SPDX-License-Identifier: AGPL-3.0-or-later
+# SPDX-License-Identifier: MIT
 #
 # Tests the UX benchmark's harness (scripts/ux-bench/, docs/UX-BENCHMARK.md) without starting an
 # app: it drives the Tauri v2 desktop app through scripts/app-control.sh and names nothing of the

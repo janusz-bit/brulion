@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-License-Identifier: MIT
 //
 // Minimal Chrome DevTools Protocol client over Node 22's built-in `fetch` and `WebSocket` (no npm
 // packages). Android's WebView serves CDP on the abstract socket

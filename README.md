@@ -15,7 +15,7 @@
   <a href="https://github.com/janusz-bit/brulion/actions/workflows/rust.yml"><img src="https://github.com/janusz-bit/brulion/actions/workflows/rust.yml/badge.svg" alt="Rust CI"></a>
   <a href="https://github.com/janusz-bit/brulion/actions/workflows/tauri.yml"><img src="https://github.com/janusz-bit/brulion/actions/workflows/tauri.yml/badge.svg" alt="Tauri CI"></a>
   <a href="https://github.com/janusz-bit/brulion/releases"><img src="https://img.shields.io/github/v/release/janusz-bit/brulion?include_prereleases&label=release" alt="Release"></a>
-  <a href="LICENSE"><img src="https://img.shields.io/badge/license-AGPL--3.0-blue" alt="AGPL-3.0 licence"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue" alt="MIT licence"></a>
 </p>
 
 <p align="center"><a href="#polski">🇵🇱 Po polsku — niżej</a></p>
@@ -356,7 +356,7 @@ Developer docs: [architecture](docs/ARCHITECTURE.md), [Rust architecture](docs/R
 [Tauri v2 shell](docs/TAURI.md), [WebAssembly shell](docs/WASM.md),
 [Markdown dialect](docs/SYNTAX.md), [UI](docs/UI.md),
 [extensions (Luau scripting)](docs/EXTENSIONS.md), [releases](docs/RELEASE_TAURI.md). License:
-AGPL-3.0-or-later; icons Lucide (ISC), ZIP `miniz_oxide` (MIT/Apache-2.0), QR codes Nayuki's
+MIT; icons Lucide (ISC), ZIP `miniz_oxide` (MIT/Apache-2.0), QR codes Nayuki's
 `qrcodegen` (MIT, © Project Nayuki), the stroke outline of drawings ported from perfect-freehand
 (MIT, © Stephen Ruiz Ltd) in `rust/crates/brulion-drawing/src/stroke.rs`, the compression of
 Obsidian Excalidraw plugin drawings ported from lz-string (MIT, © 2013 Pieroxy) in
@@ -867,7 +867,7 @@ Wydajność (liczby na komputerze, telefonie i w przeglądarce, benchmarki, stra
 
 ## Licencja
 
-[AGPL-3.0-or-later](LICENSE). Ikony: [Lucide](https://lucide.dev) (ISC). Kompresja ZIP:
+[MIT](LICENSE). Ikony: [Lucide](https://lucide.dev) (ISC). Kompresja ZIP:
 `miniz_oxide` (MIT/Apache-2.0). Kody QR: [QR Code generator](https://www.nayuki.io/page/qr-code-generator-library)
 (`qrcodegen`, MIT, © Project Nayuki). Kształt linii w rysunkach: algorytm
 [perfect-freehand](https://github.com/steveruiz/perfect-freehand) (MIT, © Stephen Ruiz Ltd), przeniesiony

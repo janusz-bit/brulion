@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-License-Identifier: MIT
 //
 // End-to-end tests of the real Brulion Android app on an emulator (docs/TAURI.md "Android
 // end-to-end tests"): the BRULION_ANDROID_E2E=1 APK, driven through adb and its WebView's Chrome

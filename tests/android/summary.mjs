@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-License-Identifier: MIT
 //
 // Turns the node:test JUnit report of the Android E2E lane into a Markdown job summary that
 // names each failed step and includes cold-start timings (with and without the index cache):

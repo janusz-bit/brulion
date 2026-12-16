@@ -14,8 +14,10 @@ The files are unmodified copies of the dictionaries nixpkgs builds from their up
 | `pl_PL.aff`, `pl_PL.dic` | Polish | [sjp.pl](https://sjp.pl/slownik/en/) via [LibreOffice dictionaries](https://github.com/LibreOffice/dictionaries) `libreoffice-6.3.0.4` | generated 2017-05-14 | GPL, LGPL, MPL, Apache 2.0 and Creative Commons ShareAlike (any of them, see `README_pl_PL.txt`) |
 | `de_DE.aff`, `de_DE.dic` | German (Germany) | [igerman98](https://www.j3e.de/ispell/igerman98/) by Björn Jacke, `igerman98-20161207.tar.bz2` | 20161207 | GNU GPL version 2 or version 3 (`Copyright_de_DE.txt`, `COPYING_GPLv2`, `COPYING_GPLv3`) |
 
-Brulion is licensed under the GNU AGPL version 3 or later; it uses the Polish dictionary under
-the GPL and the German one under the GPL version 3, both compatible with it.
+Brulion is licensed under the MIT License (`LICENSE`). It distributes the Polish dictionary under
+Apache 2.0 (one of its multi-licence choices) and ships the standalone German dictionary data files
+(`de_DE.aff`, `de_DE.dic`) separately under their own GNU GPL version 2 or 3 terms (compatible with
+MIT; full licence texts are included alongside them).
 
 SHA-256 of the dictionaries:
 

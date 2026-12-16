@@ -5,7 +5,7 @@ class Brulion < Formula
   homepage "https://github.com/janusz-bit/brulion"
   url "https://github.com/janusz-bit/brulion/releases/download/v0.43.0/brulion-0.43.0-source.tar.gz"
   sha256 "0000000000000000000000000000000000000000000000000000000000000000"
-  license "AGPL-3.0-or-later"
+  license "MIT"
 
   depends_on "node" => :build
   depends_on "pkgconf" => :build

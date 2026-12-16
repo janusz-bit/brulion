@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: AGPL-3.0-or-later
+# SPDX-License-Identifier: MIT
 """Release signing for the generated Tauri Android project (src-tauri/gen/android).
 
 `tauri android init` regenerates src-tauri/gen/android (it is not committed), so the release

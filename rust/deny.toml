@@ -7,10 +7,9 @@
 all-features = true
 
 [licenses]
-# Each compatible with the AGPL-3.0-or-later Brulion is (LICENSE). A crate under another license
+# Each compatible with the MIT License Brulion uses (LICENSE). A crate under another license
 # is a decision: recorded in docs/RUST.md before it is added here.
 allow = [
-    "AGPL-3.0-or-later",
     "Apache-2.0",
     "Apache-2.0 WITH LLVM-exception",
     "BSD-2-Clause",

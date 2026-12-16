@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: AGPL-3.0-or-later
+# SPDX-License-Identifier: MIT
 """Synchronize and validate Brulion's canonical SemVer (X.Y.Z) across all manifests, lockfiles, and the F-Droid recipe.
 
 Managed files (6 manifests + 5 lockfiles + 1 F-Droid recipe):

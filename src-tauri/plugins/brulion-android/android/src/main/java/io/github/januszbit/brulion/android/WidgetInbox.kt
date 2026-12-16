@@ -1,4 +1,4 @@
-// Brulion — offline-first Markdown notes. SPDX-License-Identifier: AGPL-3.0-or-later
+// Brulion — offline-first Markdown notes. SPDX-License-Identifier: MIT
 
 package io.github.januszbit.brulion.android
 

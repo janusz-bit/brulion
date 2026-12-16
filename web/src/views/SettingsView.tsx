@@ -3161,7 +3161,7 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
         section: 'system',
         title: t('settingsSystemLegalTitle'),
         description: `${t('settingsSystemLicense')} · ${t('settingsSystemSource')}`,
-        keywords: 'license agpl source github licencja kod zrodlowy lizenz',
+        keywords: 'license mit source github licencja kod zrodlowy lizenz',
       },
       ...(!isTauriRuntime() && isWasmRuntime()
         ? [
