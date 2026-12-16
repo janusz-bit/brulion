@@ -261,6 +261,10 @@ echo "    preflights of PROPFIND, MKCOL, PUT, DELETE from $origin: 204, ETag exp
 home="$work/home"
 vault="$work/Notatnik"
 mkdir -p "$home"
+# Preserve rustup/cargo homes across HOME="$home" so the rustup cargo shim on Ubuntu CI still
+# finds its installed toolchain and crate cache when cli_with_http runs `cargo test`.
+orig_rustup_home="${RUSTUP_HOME:-$HOME/.rustup}"
+orig_cargo_home="${CARGO_HOME:-$HOME/.cargo}"
 cli_env=(env HOME="$home" XDG_CONFIG_HOME="$home/config" XDG_DATA_HOME="$home/data"
   XDG_STATE_HOME="$home/state" XDG_CACHE_HOME="$home/cache" LANGUAGE=en LC_ALL=C.UTF-8)
 cli() { "${cli_env[@]}" "$cli_bin" --vault "$vault" "$@"; }
@@ -268,9 +272,11 @@ cli() { "${cli_env[@]}" "$cli_bin" --vault "$vault" "$@"; }
 cli_with_http() {
   local args
   args="$(python3 -I -c 'import json, sys; print(json.dumps(sys.argv[1:]))' --vault "$vault" "$@")"
-  "${cli_env[@]}" BRULION_LIVE_CLI_ARGS="$args" BRULION_LIVE_CLI_OUT="$work/cli-out.json" \
-    cargo test --manifest-path "$repo_root/rust/Cargo.toml" --locked -q -p brulion-cli \
-    --test publish_live cli_over_loopback_http -- --ignored --exact > "$work/live-test.log" 2>&1 \
+  (cd "$repo_root/rust" && "${cli_env[@]}" \
+    RUSTUP_HOME="$orig_rustup_home" CARGO_HOME="$orig_cargo_home" \
+    BRULION_LIVE_CLI_ARGS="$args" BRULION_LIVE_CLI_OUT="$work/cli-out.json" \
+    cargo test --locked -q -p brulion-cli \
+    --test publish_live cli_over_loopback_http -- --ignored --exact) > "$work/live-test.log" 2>&1 \
     || { cat "$work/live-test.log" >&2; fail "brulion-cli's publish_live test failed"; }
   grep -q "^test result: ok\. 1 passed" "$work/live-test.log" \
     || { cat "$work/live-test.log" >&2; fail "brulion-cli's publish_live test did not run"; }
