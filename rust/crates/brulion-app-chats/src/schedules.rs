@@ -498,9 +498,6 @@ impl ChatSchedules {
                     "That is no webhook's address: make a new one."
                 ));
             }
-            if hook != s.hook {
-                self.hook_limit.forget(&s.id);
-            }
             s.hook = hook;
         }
 
@@ -544,6 +541,11 @@ impl ChatSchedules {
             s.enabled = enabled;
         }
 
+        // (Only a change that is saved starts a new token's rate limit afresh: a refused one
+        // leaves the old token within its one run a minute.)
+        if s.hook != self.schedules[pos].hook {
+            self.hook_limit.forget(&s.id);
+        }
         self.schedules[pos] = s;
         self.save_changed();
         Ok(())

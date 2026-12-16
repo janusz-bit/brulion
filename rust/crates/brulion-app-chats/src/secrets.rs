@@ -117,7 +117,8 @@ pub enum SecretEvent {
     Message { text: String, kind: String },
     /// A pending request completed (replaces the C++ `Reply` callbacks).
     Resolved { id: u64, reply: SecretReply },
-    /// A handed-over secret's 15-minute lifetime expired and its file was deleted.
+    /// A handed-over secret's 15-minute lifetime expired and its file was deleted (`owner`: the
+    /// drop's key for the conversation, `path`: the file, `""` for an inline value).
     Expired { owner: String, path: String },
 }
 
@@ -150,9 +151,12 @@ pub struct ChatSecrets<F: SecretFs> {
     drop: SecretDrop<F>,
     pending: HashMap<String, Pending>,
     /// lower(path) -> drop owner key (follows renames so files are discarded with their chat).
+    /// Each conversation gets an owner key of its own ([`Self::new_owner`]), never its bare path:
+    /// a new conversation under a renamed one's old name must not share the renamed one's files.
     handed: HashMap<String, String>,
     serial: u64,
     next_id: u64,
+    next_owner: u64,
     events: Vec<SecretEvent>,
 }
 
@@ -166,6 +170,7 @@ impl<F: SecretFs> ChatSecrets<F> {
             handed: HashMap::new(),
             serial: 0,
             next_id: 1,
+            next_owner: 1,
             events: Vec::new(),
         }
     }
@@ -179,6 +184,7 @@ impl<F: SecretFs> ChatSecrets<F> {
             handed: HashMap::new(),
             serial: 0,
             next_id: 1,
+            next_owner: 1,
             events: Vec::new(),
         }
     }
@@ -201,6 +207,21 @@ impl<F: SecretFs> ChatSecrets<F> {
     /// Drains pending events in order.
     pub fn take_events(&mut self) -> Vec<SecretEvent> {
         std::mem::take(&mut self.events)
+    }
+
+    /// Drains only the replies to the requests `wanted` picks (in order), leaving every other
+    /// event (cards, questions, toasts, expiries, other callers' replies) for [`Self::take_events`].
+    pub fn take_replies(&mut self, mut wanted: impl FnMut(u64) -> bool) -> Vec<(u64, SecretReply)> {
+        let mut replies = Vec::new();
+        let mut kept = Vec::with_capacity(self.events.len());
+        for event in std::mem::take(&mut self.events) {
+            match event {
+                SecretEvent::Resolved { id, reply } if wanted(id) => replies.push((id, reply)),
+                other => kept.push(other),
+            }
+        }
+        self.events = kept;
+        replies
     }
 
     /// Starts a secret request.
@@ -357,11 +378,10 @@ impl<F: SecretFs> ChatSecrets<F> {
         let Some(inline_value) = self.pending.get(&key).map(|p| p.request.inline_value) else {
             return false;
         };
-        let owner = self
-            .handed
-            .get(&key)
-            .cloned()
-            .unwrap_or_else(|| key.clone());
+        let owner = match self.handed.get(&key) {
+            Some(owner) => owner.clone(),
+            None => self.new_owner(&key),
+        };
         let mut result = Object::new();
         result.insert("expiresInMs", Value::Integer(MAX_LIFETIME_MS));
 
@@ -539,16 +559,25 @@ impl<F: SecretFs> ChatSecrets<F> {
 
     /// Files currently held on disk for `path` (useful for tests and diagnostics).
     pub fn active_files(&self, path: &str) -> Vec<String> {
-        let key = to_lower(path);
-        let owner = self.handed.get(&key).map(String::as_str).unwrap_or(&key);
-        self.drop.files(owner)
+        self.handed
+            .get(&to_lower(path))
+            .map(|owner| self.drop.files(owner))
+            .unwrap_or_default()
     }
 
     /// Whether any secret (file or inline value) is currently active for `path`.
     pub fn holds_secret(&self, path: &str) -> bool {
-        let key = to_lower(path);
-        let owner = self.handed.get(&key).map(String::as_str).unwrap_or(&key);
-        self.drop.holds(owner)
+        self.handed
+            .get(&to_lower(path))
+            .is_some_and(|owner| self.drop.holds(owner))
+    }
+
+    /// A drop owner key no other conversation has had in this run (`key` plus a serial number
+    /// after the last `#`, so two keys never meet).
+    fn new_owner(&mut self, key: &str) -> String {
+        let n = self.next_owner;
+        self.next_owner += 1;
+        format!("{key}#{n}")
     }
 
     fn finish(&mut self, key: &str, code: &str, message: &str, details: Object) {
