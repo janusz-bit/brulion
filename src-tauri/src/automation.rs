@@ -22,7 +22,7 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use brulion_automation::{
     Action as UriAction, Context as AutomationContext, Decision as UriDecision, KeyStore,
@@ -76,8 +76,14 @@ const MAX_HTTP_REQUESTS_PER_WINDOW: usize = 60;
 /// Sliding window duration in milliseconds for per-client HTTP request throttling.
 const HTTP_WINDOW_MS: i64 = 60_000;
 
-/// Read/write socket timeout for accepted loopback webhook connections.
+/// Read/write socket timeout for accepted loopback webhook connections (each single read is also
+/// cut to what is left of [`HTTP_TOTAL_DEADLINE`]).
 const HTTP_IO_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// The whole request (headers and body together) must arrive within this time, or the listener
+/// answers `408` and moves on: the listener serves one connection at a time, so a client that
+/// trickles a byte just inside [`HTTP_IO_TIMEOUT`] must not hold it for longer than this.
+const HTTP_TOTAL_DEADLINE: Duration = Duration::from_secs(10);
 
 /// Poll interval for the non-blocking loopback accept loop so shutdown finishes quickly.
 const LISTENER_POLL_INTERVAL: Duration = Duration::from_millis(40);
@@ -87,6 +93,11 @@ const MAX_PREVIEW_CHARS: usize = 240;
 
 type WebhookRequestHandler =
     Arc<dyn Fn(WebhookHttpRequest) -> WebhookHttpResponse + Send + Sync + 'static>;
+
+/// Looks at a request's method, path and client address as soon as its headers are in, before
+/// any of its body is read: `Some(response)` turns it away there (see [`webhook_head_check_for`]).
+type WebhookHeadCheck =
+    Arc<dyn Fn(&str, &str, &str) -> Option<WebhookHttpResponse> + Send + Sync + 'static>;
 
 fn default_true() -> bool {
     true
@@ -1220,7 +1231,8 @@ impl AutomationRuntime {
         if let Some(mut existing) = guard.take() {
             existing.stop();
         }
-        let handle = spawn_loopback_webhook_listener(port, handler)?;
+        let check_head = webhook_head_check_for(self.state_arc());
+        let handle = spawn_loopback_webhook_listener(port, handler, check_head)?;
         *guard = Some(handle);
         Ok(())
     }
@@ -1595,6 +1607,101 @@ where
     }
 }
 
+/// Turns a request away from its headers alone, before its body is read: a method other than
+/// `POST` (`405`), and a path with no enabled hook's token (`401`, or `429` once the client's
+/// address used up its [`Window`] — the same answers, in the same order, that
+/// [`process_webhook_http_request`] gives). A request with a known token passes (`None`) and is
+/// counted against the window only there, once.
+pub fn precheck_webhook_http_head(
+    state: &Arc<Mutex<AutomationState>>,
+    method: &str,
+    path: &str,
+    peer_addr: &str,
+    now_ms: i64,
+) -> Option<WebhookHttpResponse> {
+    if !method.eq_ignore_ascii_case("POST") {
+        return Some(WebhookHttpResponse::error(
+            405,
+            "Method Not Allowed",
+            "Only POST is allowed",
+        ));
+    }
+    let mut guard = state.lock().unwrap_or_else(|e| e.into_inner());
+    let given = token_of_path(path.as_bytes());
+    if guard.find_enabled_webhook_by_token(&given).is_some() {
+        return None;
+    }
+    if !guard.allow_http_peer(peer_addr, now_ms) {
+        return Some(WebhookHttpResponse::json(
+            429,
+            "Too Many Requests",
+            Some(60),
+            serde_json::json!({
+                "ok": false,
+                "error": "Too many requests from this address",
+                "retryAfterSeconds": 60,
+            }),
+        ));
+    }
+    log::warn!("webhook unauthorized request for path {}", mask_paths(path));
+    Some(WebhookHttpResponse::error(
+        401,
+        "Unauthorized",
+        "Unauthorized webhook token",
+    ))
+}
+
+/// The listener's [`WebhookHeadCheck`] over `state`: [`precheck_webhook_http_head`] at the
+/// current time.
+pub fn webhook_head_check_for(state: Arc<Mutex<AutomationState>>) -> WebhookHeadCheck {
+    Arc::new(move |method, path, peer| {
+        precheck_webhook_http_head(&state, method, path, peer, current_now_ms())
+    })
+}
+
+fn request_timeout() -> WebhookHttpResponse {
+    WebhookHttpResponse::error(
+        408,
+        "Request Timeout",
+        "The HTTP request did not arrive in time",
+    )
+}
+
+/// One `read` that ends no later than `deadline`: its timeout is what is left of the request's
+/// time (at most [`HTTP_IO_TIMEOUT`]), and running out of it is `408`.
+fn read_before_deadline(
+    stream: &mut TcpStream,
+    buf: &mut [u8],
+    deadline: Instant,
+    failure: &'static str,
+) -> Result<usize, WebhookHttpResponse> {
+    loop {
+        let left = deadline.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            return Err(request_timeout());
+        }
+        if stream
+            .set_read_timeout(Some(left.min(HTTP_IO_TIMEOUT)))
+            .is_err()
+        {
+            return Err(WebhookHttpResponse::error(400, "Bad Request", failure));
+        }
+        match stream.read(buf) {
+            Ok(n) => return Ok(n),
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
+            Err(e)
+                if matches!(
+                    e.kind(),
+                    io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut
+                ) =>
+            {
+                return Err(request_timeout());
+            }
+            Err(_) => return Err(WebhookHttpResponse::error(400, "Bad Request", failure)),
+        }
+    }
+}
+
 fn find_header_end(buf: &[u8]) -> Option<(usize, usize)> {
     if let Some(pos) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
         return Some((pos, pos + 4));
@@ -1605,9 +1712,13 @@ fn find_header_end(buf: &[u8]) -> Option<(usize, usize)> {
     None
 }
 
+/// Reads one request, all of it before `deadline` (else `408`). Once the headers are in,
+/// `check_head` may turn the request away before a byte of its body is read.
 fn read_http_request(
     stream: &mut TcpStream,
     peer_addr: String,
+    deadline: Instant,
+    check_head: &WebhookHeadCheck,
 ) -> Result<WebhookHttpRequest, WebhookHttpResponse> {
     let mut buf: Vec<u8> = Vec::with_capacity(1024);
     let mut chunk = [0u8; 4096];
@@ -1623,9 +1734,7 @@ fn read_http_request(
                 "HTTP headers exceed maximum size",
             ));
         }
-        let n = stream.read(&mut chunk).map_err(|_| {
-            WebhookHttpResponse::error(400, "Bad Request", "Failed to read HTTP request")
-        })?;
+        let n = read_before_deadline(stream, &mut chunk, deadline, "Failed to read HTTP request")?;
         if n == 0 {
             return Err(WebhookHttpResponse::error(
                 400,
@@ -1692,6 +1801,10 @@ fn read_http_request(
         }
     }
 
+    if let Some(rejected) = check_head(&method, &path, &peer_addr) {
+        return Err(rejected);
+    }
+
     let leftover = &buf[body_start..];
     let body = match content_length {
         Some(expected) => {
@@ -1701,13 +1814,12 @@ fn read_http_request(
             while body.len() < expected {
                 let remaining = expected - body.len();
                 let to_read = remaining.min(chunk.len());
-                let n = stream.read(&mut chunk[..to_read]).map_err(|_| {
-                    WebhookHttpResponse::error(
-                        400,
-                        "Bad Request",
-                        "Failed while reading request body",
-                    )
-                })?;
+                let n = read_before_deadline(
+                    stream,
+                    &mut chunk[..to_read],
+                    deadline,
+                    "Failed while reading request body",
+                )?;
                 if n == 0 {
                     return Err(WebhookHttpResponse::error(
                         400,
@@ -1756,10 +1868,22 @@ fn write_http_response(stream: &mut TcpStream, resp: &WebhookHttpResponse) {
     let _ = stream.flush();
 }
 
-/// Spawns a loopback-only (`127.0.0.1:<port>`) HTTP webhook listener thread.
+/// Spawns a loopback-only (`127.0.0.1:<port>`) HTTP webhook listener thread. `check_head` turns
+/// requests away from their headers alone; every request must arrive within
+/// [`HTTP_TOTAL_DEADLINE`].
 pub fn spawn_loopback_webhook_listener(
     port: u16,
     handler: WebhookRequestHandler,
+    check_head: WebhookHeadCheck,
+) -> Result<WebhookListenerHandle, String> {
+    spawn_webhook_listener_with_deadline(port, handler, check_head, HTTP_TOTAL_DEADLINE)
+}
+
+fn spawn_webhook_listener_with_deadline(
+    port: u16,
+    handler: WebhookRequestHandler,
+    check_head: WebhookHeadCheck,
+    request_deadline: Duration,
 ) -> Result<WebhookListenerHandle, String> {
     let addr = SocketAddr::from(([127, 0, 0, 1], port));
     let listener = TcpListener::bind(addr)
@@ -1785,10 +1909,12 @@ pub fn spawn_loopback_webhook_listener(
                         let _ = stream.set_read_timeout(Some(HTTP_IO_TIMEOUT));
                         let _ = stream.set_write_timeout(Some(HTTP_IO_TIMEOUT));
                         let peer_key = peer.ip().to_string();
-                        let response = match read_http_request(&mut stream, peer_key) {
-                            Ok(req) => handler(req),
-                            Err(err_resp) => err_resp,
-                        };
+                        let deadline = Instant::now() + request_deadline;
+                        let response =
+                            match read_http_request(&mut stream, peer_key, deadline, &check_head) {
+                                Ok(req) => handler(req),
+                                Err(err_resp) => err_resp,
+                            };
                         write_http_response(&mut stream, &response);
                     }
                     Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
@@ -3801,7 +3927,8 @@ mod tests {
             )
         });
 
-        let mut handle = spawn_loopback_webhook_listener(0, handler).unwrap();
+        let check_head = webhook_head_check_for(Arc::clone(&state));
+        let mut handle = spawn_loopback_webhook_listener(0, handler, check_head).unwrap();
         let port = handle.port();
         assert!(handle.is_running());
 
@@ -3945,5 +4072,298 @@ mod tests {
         assert_eq!(verdict.decision, UriDecision::Allow);
 
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    // --- Total request deadline & early token rejection (slow-client DoS) ---
+
+    const POLISH: &str = "zażółć gęślą jaźń — ąćęłńóśźż";
+
+    fn webhook_state_with_hook() -> (Arc<Mutex<AutomationState>>, String) {
+        let state = Arc::new(Mutex::new(AutomationState::with_state_path(None)));
+        let saved = state
+            .lock()
+            .unwrap()
+            .save_webhook(WebhookRuleInput {
+                name: "Czujnik łazienki".into(),
+                enabled: true,
+                prompt: "Zapisz odczyt".into(),
+                target_mode: AutomationTargetMode::Journal,
+                target_page_title: String::new(),
+                min_interval_seconds: 0,
+                rotate_token: false,
+                ..WebhookRuleInput::default()
+            })
+            .unwrap();
+        let token = saved.created_token.unwrap();
+        (state, token)
+    }
+
+    /// Starts a listener whose handler echoes the body back (so a test sees what arrived) and
+    /// whose total request deadline is `deadline`.
+    fn spawn_test_listener(
+        state: &Arc<Mutex<AutomationState>>,
+        deadline: Duration,
+    ) -> WebhookListenerHandle {
+        let state_for_srv = Arc::clone(state);
+        // Each request an hour after the last, so the per-hook rate limit never interferes.
+        let clock = Arc::new(std::sync::atomic::AtomicI64::new(1_796_743_800_000));
+        let handler: WebhookRequestHandler = Arc::new(move |req| {
+            let now = utc_now(2026, 12, 16, 10, 0);
+            let now_ms = clock.fetch_add(3_600_000, Ordering::SeqCst);
+            process_webhook_http_request(&state_for_srv, &req, &now, now_ms, |_, _, body| {
+                Ok(format!("echo:{}", body.text))
+            })
+        });
+        let precheck = webhook_head_check_for(Arc::clone(state));
+        spawn_webhook_listener_with_deadline(0, handler, precheck, deadline).unwrap()
+    }
+
+    fn connect(port: u16) -> TcpStream {
+        let stream = TcpStream::connect(SocketAddr::from(([127, 0, 0, 1], port))).unwrap();
+        stream
+            .set_read_timeout(Some(Duration::from_secs(3)))
+            .unwrap();
+        stream
+    }
+
+    /// Reads the whole response; `Err` only when the client's own 3-second read timeout ran out
+    /// (the server neither answered nor closed). A reset by the server counts as an answer.
+    fn read_response(stream: &mut TcpStream) -> Result<String, io::ErrorKind> {
+        let mut out = Vec::new();
+        let mut chunk = [0u8; 4096];
+        loop {
+            match stream.read(&mut chunk) {
+                Ok(0) => break,
+                Ok(n) => out.extend_from_slice(&chunk[..n]),
+                Err(e)
+                    if matches!(
+                        e.kind(),
+                        io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut
+                    ) =>
+                {
+                    return Err(e.kind());
+                }
+                Err(_) => break,
+            }
+        }
+        Ok(String::from_utf8_lossy(&out).into_owned())
+    }
+
+    fn send_valid(port: u16, path: &str, content_type: &str, body: &str) -> String {
+        let mut stream = connect(port);
+        let raw = format!(
+            "POST {path} HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\n\r\n{body}",
+            body.len()
+        );
+        stream.write_all(raw.as_bytes()).unwrap();
+        read_response(&mut stream).expect("valid request answered")
+    }
+
+    /// Writes `bytes` one at a time every `every`, as a stalled client would, until the server
+    /// stops taking them (it closed the connection) or `limit` passes.
+    fn trickle(mut stream: TcpStream, bytes: Vec<u8>, every: Duration, limit: Duration) {
+        let start = Instant::now();
+        for b in bytes.iter().cycle() {
+            if start.elapsed() > limit || stream.write_all(&[*b]).is_err() {
+                break;
+            }
+            thread::sleep(every);
+        }
+    }
+
+    #[test]
+    fn webhook_listener_cuts_off_slow_body_and_serves_next_client() {
+        let (state, token) = webhook_state_with_hook();
+        let deadline = Duration::from_millis(400);
+        let mut handle = spawn_test_listener(&state, deadline);
+        let port = handle.port();
+
+        let mut slow = connect(port);
+        slow.write_all(
+            format!(
+                "POST /hooks/{token} HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Type: text/plain\r\nContent-Length: 1048576\r\n\r\n"
+            )
+            .as_bytes(),
+        )
+        .unwrap();
+        let writer = slow.try_clone().unwrap();
+        let trickler = thread::spawn(move || {
+            trickle(
+                writer,
+                b"x".to_vec(),
+                Duration::from_millis(60),
+                Duration::from_secs(4),
+            );
+        });
+
+        // A legitimate client queues right behind the slow one.
+        thread::sleep(Duration::from_millis(50));
+        let started = Instant::now();
+        let legit_path = format!("/hooks/{token}");
+        let legit = thread::spawn(move || {
+            let body = format!("{{\"text\":\"{POLISH}\"}}");
+            send_valid(port, &legit_path, "application/json; charset=utf-8", &body)
+        });
+
+        let slow_started = Instant::now();
+        let slow_resp = read_response(&mut slow);
+        let slow_elapsed = slow_started.elapsed();
+        assert!(
+            slow_resp.is_ok(),
+            "slow client was never cut off (client timeout after {slow_elapsed:?})"
+        );
+        assert!(
+            slow_elapsed < deadline + Duration::from_millis(1500),
+            "slow client cut off too late: {slow_elapsed:?}"
+        );
+        let slow_resp = slow_resp.unwrap();
+        assert!(
+            slow_resp.is_empty() || slow_resp.starts_with("HTTP/1.1 408 "),
+            "{slow_resp}"
+        );
+
+        let legit_resp = legit.join().unwrap();
+        let legit_elapsed = started.elapsed();
+        assert!(legit_resp.starts_with("HTTP/1.1 200 OK"), "{legit_resp}");
+        assert!(legit_resp.contains(POLISH), "{legit_resp}");
+        assert!(
+            legit_elapsed < deadline + Duration::from_millis(1500),
+            "legitimate client waited {legit_elapsed:?}"
+        );
+
+        drop(slow);
+        trickler.join().unwrap();
+        handle.stop();
+    }
+
+    #[test]
+    fn webhook_listener_cuts_off_slow_headers() {
+        let (state, _token) = webhook_state_with_hook();
+        let deadline = Duration::from_millis(400);
+        let mut handle = spawn_test_listener(&state, deadline);
+        let port = handle.port();
+
+        let mut slow = connect(port);
+        slow.write_all(b"POST /hooks/").unwrap();
+        let writer = slow.try_clone().unwrap();
+        let trickler = thread::spawn(move || {
+            trickle(
+                writer,
+                b"X-Pad: a\r\n".to_vec(),
+                Duration::from_millis(60),
+                Duration::from_secs(4),
+            );
+        });
+
+        let started = Instant::now();
+        let resp = read_response(&mut slow);
+        let elapsed = started.elapsed();
+        assert!(resp.is_ok(), "slow headers never cut off ({elapsed:?})");
+        assert!(
+            elapsed < deadline + Duration::from_millis(1500),
+            "slow headers cut off too late: {elapsed:?}"
+        );
+        let resp = resp.unwrap();
+        assert!(
+            resp.is_empty() || resp.starts_with("HTTP/1.1 408 "),
+            "{resp}"
+        );
+
+        drop(slow);
+        trickler.join().unwrap();
+        handle.stop();
+    }
+
+    #[test]
+    fn webhook_listener_rejects_wrong_token_before_reading_body() {
+        let (state, token) = webhook_state_with_hook();
+        // A long deadline: the answer must not depend on it.
+        let mut handle = spawn_test_listener(&state, Duration::from_secs(10));
+        let port = handle.port();
+
+        for (head, expected) in [
+            (
+                "POST /hooks/AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Type: text/plain\r\nContent-Length: 65536\r\n\r\n".to_owned(),
+                "HTTP/1.1 401 ",
+            ),
+            (
+                "POST /elsewhere HTTP/1.1\r\nContent-Length: 65536\r\n\r\n".to_owned(),
+                "HTTP/1.1 401 ",
+            ),
+            (
+                format!("PUT /hooks/{token} HTTP/1.1\r\nContent-Length: 65536\r\n\r\n"),
+                "HTTP/1.1 405 ",
+            ),
+        ] {
+            let mut stream = connect(port);
+            stream.write_all(head.as_bytes()).unwrap();
+            let started = Instant::now();
+            let resp = read_response(&mut stream);
+            let elapsed = started.elapsed();
+            let resp = resp.unwrap_or_else(|k| panic!("no early answer ({k:?}, {elapsed:?})"));
+            assert!(resp.starts_with(expected), "{resp}");
+            assert!(elapsed < Duration::from_millis(1000), "answered after {elapsed:?}");
+        }
+
+        handle.stop();
+    }
+
+    #[test]
+    fn webhook_listener_keeps_serving_valid_requests() {
+        let (state, token) = webhook_state_with_hook();
+        let mut handle = spawn_test_listener(&state, Duration::from_millis(500));
+        let port = handle.port();
+
+        // JSON, form and plain text bodies with Polish diacritics; a query string after the token.
+        let json = format!("{{\"text\":\"{POLISH}\"}}");
+        let resp = send_valid(port, &format!("/hooks/{token}"), "application/json", &json);
+        assert!(resp.starts_with("HTTP/1.1 200 OK"), "{resp}");
+        assert!(resp.contains(POLISH), "{resp}");
+
+        let resp = send_valid(
+            port,
+            &format!("/hooks/{token}/?source=tasker"),
+            "text/plain; charset=utf-8",
+            POLISH,
+        );
+        assert!(resp.starts_with("HTTP/1.1 200 OK"), "{resp}");
+        assert!(resp.contains(POLISH), "{resp}");
+
+        let resp = send_valid(
+            port,
+            &format!("/hooks/{token}"),
+            "application/x-www-form-urlencoded",
+            "text=za%C5%BC%C3%B3%C5%82%C4%87",
+        );
+        assert!(resp.starts_with("HTTP/1.1 200 OK"), "{resp}");
+
+        // A body that arrives in pieces within the deadline is still read in full.
+        let mut stream = connect(port);
+        let head = format!(
+            "POST /hooks/{token} HTTP/1.1\r\nContent-Type: text/plain\r\nContent-Length: {}\r\n\r\n",
+            POLISH.len()
+        );
+        stream.write_all(head.as_bytes()).unwrap();
+        let (a, b) = POLISH.as_bytes().split_at(5);
+        thread::sleep(Duration::from_millis(100));
+        stream.write_all(a).unwrap();
+        thread::sleep(Duration::from_millis(100));
+        stream.write_all(b).unwrap();
+        let resp = read_response(&mut stream).unwrap();
+        assert!(resp.starts_with("HTTP/1.1 200 OK"), "{resp}");
+        assert!(resp.contains(POLISH), "{resp}");
+
+        // Chunked bodies stay refused (411), oversized lengths stay 413 — as before.
+        let mut stream = connect(port);
+        stream
+            .write_all(
+                format!("POST /hooks/{token} HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n")
+                    .as_bytes(),
+            )
+            .unwrap();
+        let resp = read_response(&mut stream).unwrap();
+        assert!(resp.starts_with("HTTP/1.1 411 "), "{resp}");
+
+        handle.stop();
     }
 }
