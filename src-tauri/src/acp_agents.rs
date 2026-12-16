@@ -3104,12 +3104,9 @@ impl AcpAgentsRuntime {
         if let Some(stderr) = child_stderr {
             let tx_stderr = tx.clone();
             thread::spawn(move || {
-                let reader = BufReader::new(stderr);
-                for line in reader.lines().map_while(Result::ok) {
-                    if tx_stderr.send(SessionMsg::StderrLine(line)).is_err() {
-                        break;
-                    }
-                }
+                drain_stderr_lines(stderr, |line| {
+                    tx_stderr.send(SessionMsg::StderrLine(line)).is_ok()
+                });
             });
         }
 
@@ -4646,12 +4643,9 @@ pub async fn acp_session_start<R: Runtime>(
             if let Some(stderr) = child_stderr {
                 let tx_stderr = tx.clone();
                 thread::spawn(move || {
-                    let reader = BufReader::new(stderr);
-                    for line in reader.lines().map_while(Result::ok) {
-                        if tx_stderr.send(SessionMsg::StderrLine(line)).is_err() {
-                            break;
-                        }
-                    }
+                    drain_stderr_lines(stderr, |line| {
+                        tx_stderr.send(SessionMsg::StderrLine(line)).is_ok()
+                    });
                 });
             }
 
@@ -6398,10 +6392,277 @@ pub async fn acp_share_update_scopes<R: Runtime>(
 // Unit tests
 // ---------------------------------------------------------------------------
 
+/// The longest stderr line (in bytes, before decoding) handed on; the rest of a longer line is
+/// read and dropped.
+const STDERR_LINE_CAP: usize = 64 * 1024;
+
+/// Reads an agent's stderr to EOF, handing each line to `on_line` without its `\n` / `\r\n`.
+///
+/// Never stops early, whatever the agent writes: bytes that are not UTF-8 are decoded lossily
+/// (U+FFFD), a line longer than [`STDERR_LINE_CAP`] is cut there, and once `on_line` returns
+/// `false` (its receiver is gone) further lines are read and dropped. A reader that stops early
+/// leaves the pipe full, and the agent then blocks for ever in `write(2)`.
+fn drain_stderr_lines<R: Read, F: FnMut(String) -> bool>(reader: R, mut on_line: F) {
+    let mut reader = BufReader::new(reader);
+    let mut line: Vec<u8> = Vec::new();
+    let mut wanted = true;
+    let mut cut = false;
+    loop {
+        let (used, ended) = {
+            let buf = match reader.fill_buf() {
+                Ok(buf) => buf,
+                Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+                Err(_) => break,
+            };
+            if buf.is_empty() {
+                break;
+            }
+            let (chunk, used, ended) = match buf.iter().position(|&b| b == b'\n') {
+                Some(i) => (&buf[..i], i + 1, true),
+                None => (buf, buf.len(), false),
+            };
+            if wanted {
+                let room = STDERR_LINE_CAP.saturating_sub(line.len());
+                cut |= chunk.len() > room;
+                line.extend_from_slice(&chunk[..chunk.len().min(room)]);
+            }
+            (used, ended)
+        };
+        reader.consume(used);
+        if ended {
+            if wanted {
+                // The `\r` of a cut line was dropped with its tail; a kept one is its own.
+                if !cut && line.last() == Some(&b'\r') {
+                    line.pop();
+                }
+                wanted = on_line(String::from_utf8_lossy(&line).into_owned());
+            }
+            line.clear();
+            cut = false;
+        }
+    }
+    if wanted && !line.is_empty() {
+        on_line(String::from_utf8_lossy(&line).into_owned());
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use brulion_tailscale::parse_status;
+
+    fn drained_lines(input: &[u8]) -> Vec<String> {
+        let mut lines = Vec::new();
+        drain_stderr_lines(input, |line| {
+            lines.push(line);
+            true
+        });
+        lines
+    }
+
+    #[test]
+    fn drain_stderr_lines_keeps_reading_after_invalid_utf8() {
+        let mut input = b"ok\n\xff\xfe bad\nafter\n".to_vec();
+        input.extend_from_slice(b"za\xc5\xbc\xc3\xb3\xc5\x82\xc4\x87\r\n");
+        assert_eq!(
+            drained_lines(&input),
+            vec!["ok", "\u{fffd}\u{fffd} bad", "after", "zażółć"]
+        );
+    }
+
+    #[test]
+    fn drain_stderr_lines_strips_crlf_and_keeps_unterminated_tail() {
+        assert_eq!(
+            drained_lines(b"a\r\n\x80b\r\ntail"),
+            vec!["a", "\u{fffd}b", "tail"]
+        );
+    }
+
+    #[test]
+    fn drain_stderr_lines_mixes_polish_utf8_and_cp1250_bytes() {
+        let mut input = "zażółć gęślą jaźń ąćęłńóśźż\n".as_bytes().to_vec();
+        input.extend_from_slice(b"\xb1\xe6\xea\xb3\xf1\xf3\x9c\x9f\xbf\n");
+        input.extend_from_slice("ĄĆĘŁŃÓŚŹŻ\n".as_bytes());
+        let lines = drained_lines(&input);
+        assert_eq!(lines.len(), 3);
+        assert_eq!(lines[0], "zażółć gęślą jaźń ąćęłńóśźż");
+        // Lossy decoding: the stray bytes become U+FFFD (`\xf3\x9c\x9f\xbf` happens to be one
+        // valid four-byte sequence), and the line around them survives.
+        let cp1250 = b"\xb1\xe6\xea\xb3\xf1\xf3\x9c\x9f\xbf";
+        assert_eq!(lines[1], String::from_utf8_lossy(cp1250));
+        assert!(lines[1].starts_with('\u{fffd}') && lines[1].contains('\u{dc7ff}'));
+        assert_eq!(lines[2], "ĄĆĘŁŃÓŚŹŻ");
+    }
+
+    #[test]
+    fn drain_stderr_lines_caps_overlong_line_and_reads_on() {
+        let mut input = vec![b'a'; 200 * 1024];
+        input.extend_from_slice(b"\nafter\n");
+        let lines = drained_lines(&input);
+        assert_eq!(lines.len(), 2);
+        assert_eq!(lines[0].len(), STDERR_LINE_CAP);
+        assert!(lines[0].bytes().all(|b| b == b'a'));
+        assert_eq!(lines[1], "after");
+    }
+
+    #[test]
+    fn drain_stderr_lines_empty_input_yields_nothing() {
+        assert!(drained_lines(b"").is_empty());
+        assert_eq!(drained_lines(b"\n\r\n"), vec!["", ""]);
+    }
+
+    #[test]
+    fn drain_stderr_lines_retries_interrupted_reads() {
+        struct Flaky<'a> {
+            data: &'a [u8],
+            interrupt_next: bool,
+        }
+        impl Read for Flaky<'_> {
+            fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+                self.interrupt_next = !self.interrupt_next;
+                if !self.interrupt_next {
+                    return Err(io::Error::from(io::ErrorKind::Interrupted));
+                }
+                let n = buf.len().min(3).min(self.data.len());
+                buf[..n].copy_from_slice(&self.data[..n]);
+                self.data = &self.data[n..];
+                Ok(n)
+            }
+        }
+        let mut data = "łódź\n".as_bytes().to_vec();
+        data.extend_from_slice(b"\xffx\nend");
+        let mut lines = Vec::new();
+        drain_stderr_lines(
+            Flaky {
+                data: &data,
+                interrupt_next: true,
+            },
+            |line| {
+                lines.push(line);
+                true
+            },
+        );
+        assert_eq!(lines, vec!["łódź", "\u{fffd}x", "end"]);
+    }
+
+    #[test]
+    fn drain_stderr_lines_stops_on_real_read_error() {
+        struct Broken(bool);
+        impl Read for Broken {
+            fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+                if std::mem::replace(&mut self.0, true) {
+                    return Err(io::Error::other("pipe gone"));
+                }
+                buf[..4].copy_from_slice(b"x\nyz");
+                Ok(4)
+            }
+        }
+        let mut lines = Vec::new();
+        drain_stderr_lines(Broken(false), |line| {
+            lines.push(line);
+            true
+        });
+        // The unterminated tail read before the error is still handed on.
+        assert_eq!(lines, vec!["x", "yz"]);
+    }
+
+    #[test]
+    fn drain_stderr_lines_reads_to_eof_after_consumer_stops() {
+        let mut input = b"first\n".to_vec();
+        input.extend(std::iter::repeat_n(b'x', 200 * 1024));
+        input.extend_from_slice(b"\nsecond\n");
+        let mut cursor = io::Cursor::new(input);
+        let mut seen = Vec::new();
+        drain_stderr_lines(&mut cursor, |line| {
+            seen.push(line);
+            false
+        });
+        assert_eq!(seen, vec!["first"]);
+        assert_eq!(cursor.position(), cursor.get_ref().len() as u64);
+    }
+
+    /// Runs `script` under `sh` with its stderr drained by [`drain_stderr_lines`] (whose
+    /// callback answers `keep`), and returns its stdout once it exits — or `None` when it is
+    /// still running after five seconds (blocked writing to a full stderr pipe).
+    #[cfg(unix)]
+    fn run_with_drained_stderr(
+        script: &str,
+        keep: impl FnMut(String) -> bool + Send + 'static,
+    ) -> Option<String> {
+        let mut child = Command::new("sh")
+            .arg("-c")
+            .arg(script)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("spawn sh");
+        let stderr = child.stderr.take().unwrap();
+        let drain = thread::spawn(move || drain_stderr_lines(stderr, keep));
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let status = loop {
+            if let Some(status) = child.try_wait().unwrap() {
+                break status;
+            }
+            if Instant::now() >= deadline {
+                let _ = child.kill();
+                let _ = child.wait();
+                let _ = drain.join();
+                return None;
+            }
+            thread::sleep(Duration::from_millis(20));
+        };
+        drain.join().unwrap();
+        assert!(status.success(), "sh exited with {status}");
+        let mut out = String::new();
+        child
+            .stdout
+            .take()
+            .unwrap()
+            .read_to_string(&mut out)
+            .unwrap();
+        Some(out)
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn drain_stderr_lines_child_does_not_block_after_invalid_utf8() {
+        let lines = Arc::new(Mutex::new(Vec::new()));
+        let sink = Arc::clone(&lines);
+        let out = run_with_drained_stderr(
+            r#"printf '\377\n' >&2; head -c 200000 /dev/zero | tr '\0' x >&2; printf '\nlast\n' >&2; echo done"#,
+            move |line| {
+                sink.lock().unwrap().push(line);
+                true
+            },
+        );
+        assert_eq!(
+            out.as_deref(),
+            Some("done\n"),
+            "the agent blocked writing to its stderr"
+        );
+        let lines = lines.lock().unwrap();
+        assert_eq!(lines.len(), 3);
+        assert_eq!(lines[0], "\u{fffd}");
+        assert_eq!(lines[1].len(), STDERR_LINE_CAP);
+        assert_eq!(lines[2], "last");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn drain_stderr_lines_child_does_not_block_after_receiver_closes() {
+        let (tx, rx) = mpsc::channel::<String>();
+        drop(rx);
+        let out = run_with_drained_stderr(
+            r#"echo first >&2; head -c 200000 /dev/zero | tr '\0' '\n' >&2; echo last >&2; echo done"#,
+            move |line| tx.send(line).is_ok(),
+        );
+        assert_eq!(
+            out.as_deref(),
+            Some("done\n"),
+            "the agent blocked writing to its stderr"
+        );
+    }
 
     #[test]
     fn secret_drop_writes_owner_only_file_and_expires_and_discards() {
