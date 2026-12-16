@@ -42,16 +42,6 @@ additional deep-dive audit waves whenever the backlog drains while quota remains
     - `nix-rust.yml` also triggers on `rust/Cargo.lock`, `src-tauri/Cargo.lock` and `web/package-lock.json` (or runs nightly).
   - **Tests:** On a branch, bump one dependency in `web/package-lock.json` without touching the `.nix` file. The new job must fail with "is out of date". `scripts/update-nix-npm-hash.sh --check` exits 1.
 
-- **[P1-BUG] Stop the app-lock PIN throttle from being bypassed by setting the clock forward, and throttle `AppLockController` PIN changes** *(harvested from merged PR #545, 2026-12-16)*
-  - **Scope:** `rust/crates/brulion-applock/`, `rust/crates/brulion-app-shell/src/security.rs`, `rust/crates/brulion-app-settings/src/applock.rs`
-  - **Problem:**
-    - **Forward clock jump bypass:** `brulion-applock`'s `attempt_allowed` still trusts wall time only, so advancing the system clock forward by the current delay (≤15 min jumps) before each guess lets an attacker brute-force a 4-digit PIN within a running process in ≤10,000 guesses.
-    - **Unthrottled current-PIN checks:** `AppLockController::set_pin`, `use_device`, and `turn_off` (`rust/crates/brulion-app-settings/src/applock.rs:345-432`) call `verify_pin` on `current` directly without calling `observe_wall_clock` / `attempt_allowed` or recording failures via `failed_attempt` + `store_attempts` (unlike `brulion-app-shell`'s `configure`), allowing unlimited guesses of the current PIN while unlocked.
-  - **Done when:**
-    - Within a running process, `LockState` tracks a monotonic timestamp for failures alongside the persisted wall-clock anchor, allowing an attempt only when both wall-clock and monotonic elapsed time since the last failure reach `retry_delay_ms(failures)` (while preserving wall-clock throttling across restarts).
-    - `AppLockController::set_pin`, `use_device`, and `turn_off` respect `observe_wall_clock` + `attempt_allowed` and record wrong current-PIN attempts with `failed_attempt` + `store_attempts`.
-  - **Tests:** Failing tests first: (1) proptest/unit test in `brulion-applock` with arbitrary forward wall-clock jumps while monotonic time does not advance — attempts stay blocked until real monotonic time reaches the delay; (2) caller tests in `brulion-app-shell` and `brulion-app-settings` with wall jumps and no monotonic advance; (3) tests in `brulion-app-settings` proving `set_pin`, `use_device`, and `turn_off` increment failure counts and reject when throttled. Commands: `(cd rust && CARGO_BUILD_JOBS=2 cargo test -p brulion-applock -p brulion-app-settings -p brulion-app-shell -- security applock)`.
-
 - **[P2-BUG] Make `min`/`max`/`median` order-independent with NaN; keep table formulas byte-identical on edits** *(proposed by audit-1-rust-core, 2026-12-16)*
   - **Scope:** `rust/crates/brulion-calc/`
   - **Problem:**
