@@ -167,6 +167,58 @@ fn unchanged() {
     }
 }
 
+/// Automation deep links carry the notebook's key as a bare `key` query parameter
+/// (`brulion-automation/src/uri.rs`): its value is masked, the rest of the link stays.
+#[test]
+fn automation_key_query_parameter() {
+    const KEY: &str = "abcdefghijklmnopqrstuvwxyz234567";
+    let rows = [
+        (
+            format!("brulion://task?text=Zażółć&key={KEY}"),
+            "brulion://task?text=Zażółć&key=***".to_owned(),
+        ),
+        (
+            format!("brulion://capture?key={KEY}&text=gęślą"),
+            "brulion://capture?key=***&text=gęślą".to_owned(),
+        ),
+        (
+            format!("brulion://task?text=jaźń;key={KEY}&other=1"),
+            "brulion://task?text=jaźń;key=***&other=1".to_owned(),
+        ),
+        (
+            format!("brulion://open?page=Żółw&KEY={KEY}#sekcja"),
+            "brulion://open?page=Żółw&KEY=***#sekcja".to_owned(),
+        ),
+        (
+            format!("handling brulion://task?Key={KEY} done"),
+            "handling brulion://task?Key=*** done".to_owned(),
+        ),
+        (
+            format!("a\nbrulion://task?key={KEY}\nb"),
+            "a\nbrulion://task?key=***\nb".to_owned(),
+        ),
+    ];
+    for (input, expected) in rows {
+        let once = redact_patterns(&input);
+        assert_eq!(once, expected, "{input}");
+        assert!(!once.contains(KEY), "{input}");
+        assert_eq!(redact_patterns(&once), once, "{input}: idempotent");
+    }
+    for kept in [
+        "brulion://open?keyboard=pl",
+        "brulion://open?monkey=1",
+        "brulion://open?api_keyboard=1",
+        "brulion://open?donkey=żółw",
+        "brulion://open?page=a&keyboard=pl&monkey=1;donkey=żółw",
+        "keyboard=pl",
+        "monkey=1",
+        "api_keyboard=1",
+        "donkey=żółw",
+    ] {
+        assert_eq!(redact_patterns(kept), kept);
+    }
+}
+
 fn percent(s: &str) -> String {
     s.bytes()
         .map(|b| {

@@ -81,9 +81,11 @@ fn rules() -> &'static [Rule] {
                 format!(r"(?-u:\b)(Basic|Bearer)({WS}+)[A-Za-z0-9+/=._~\-]{{8,}}"),
                 "${1}${2}***",
             ),
-            // Query parameters: "?token=abc&x=1" -> "?token=***&x=1" (OAuth codes too).
+            // Query parameters: "?token=abc&x=1" -> "?token=***&x=1" (OAuth codes too, and the bare
+            // `key` of automation deep links: `brulion://task?text=…&key=…`; "keyboard=",
+            // "monkey=" stay, as the name must run from the delimiter to the "=").
             rule(
-                format!(r#"(?i)([?&;](?:{any_key}|code)=)[^&#\t\n\x0B\x0C\r "'<>]*"#),
+                format!(r#"(?i)([?&;](?:{any_key}|code|key)=)[^&#\t\n\x0B\x0C\r "'<>]*"#),
                 "${1}***",
             ),
             // key=value pairs outside URLs: to the next separator or the end of the line.
@@ -322,7 +324,8 @@ pub fn secrets() -> &'static SecretRegistry {
 ///   key=value pairs (to the next & ; , quote or the end of the line) and `"key": "value"`:
 ///   names ending in password, passwd, pwd, passphrase, secret, token, apikey, api_key,
 ///   sessionid, session, auth, signature, credential(s) (any prefix: app_password, access_token,
-///   nc_session_id), and exactly pass, sid, sig; "code" only in a URL query (OAuth).
+///   nc_session_id), and exactly pass, sid, sig; "code" (OAuth) and "key" (automation deep
+///   links) only in a URL query.
 ///   Case-insensitive; "passage", "keyboard=pl", "monkey=1", "author=Jan" stay;
 /// * the Nextcloud app-password shape `xxxxx-xxxxx-xxxxx-xxxxx-xxxxx` and JWTs (`eyJ….….…`).
 ///
