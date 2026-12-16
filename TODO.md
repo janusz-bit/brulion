@@ -31,11 +31,150 @@ additional deep-dive audit waves whenever the backlog drains while quota remains
 
 ## Backlog
 
-- **[P2-BUG] Luau lexer: carry quoted-string `\` and `\z` continuations across line breaks** *(harvested from merged PR #658, 2026-12-16)*
-  - **Scope:** `rust/crates/brulion-syntax/src/luau.rs`, `rust/crates/brulion-syntax/tests/`, `rust/crates/brulion-codefiles/tests/qt_oracle.txt`
-  - **Problem:** In Luau, `"…\` and `\z` continue a quoted string onto the next line, but `brulion-syntax` currently ends quoted strings at the line break and highlights the next line as code (inherited from the old C++ highlighter, pinned at row 3529 of `brulion-codefiles/tests/qt_oracle.txt`).
-  - **Done when:** `LuauState` carries quoted-string continuation across line breaks (LF, CRLF, CR), the pinned `quoted_string_ends_with_its_line_even_after_a_backslash` test in `brulion-syntax` is updated to assert continuation (including Polish characters `ąćęłńóśźż`), and row 3529 of `brulion-codefiles/tests/qt_oracle.txt` is updated and documented as a deliberate improvement over the legacy C++ highlighter.
-  - **Tests:** Failing test first for single- and double-quoted `\` and `\z` multiline continuations, then `CARGO_BUILD_JOBS=1 cargo test -p brulion-syntax -p brulion-codefiles`, `cargo clippy -p brulion-syntax -p brulion-codefiles --all-targets -- -D warnings`, and `cargo fmt --all --check`.
+- **[P1-BUG] Enforce ACP device scopes on agent streams, session turns and project git/worktree endpoints** *(verified by AUDIT W2-SEC, 2026-12-16)*
+  - **Scope:** `rust/crates/brulion-cli-serve/src/acp/host.rs`, `rust/crates/brulion-cli-serve/tests/acp_host.rs`, `docs/CLI.md`, `docs/CODE.md`
+  - **Problem:** `acp grant <device> see` / `acp revoke <device> --scope start` are documented (`docs/CLI.md` "Scopes", `docs/CODE.md` §5) as limiting what a paired device may do, with "a request beyond its scopes: 403 `scope`". Only `chats/*` (`scope_for`) and terminals (`open_terminal` needs `start`, `host.rs:6591`; `terminals/<t>/*` at `host.rs:3425`) check them. The following are dispatched with no scope check:
+    - `POST streams` (`host.rs:3405` → `open_stream`, `host.rs:3747`) starts an agent process that runs commands as the server's user.
+    - `POST streams/<s>/send` forwards any JSON-RPC to the agent, including `session/prompt` and permission answers.
+    - `DELETE sessions/<s>/turn` (`host.rs:3411`) cancels a turn.
+    - `POST projects/<id>/commit|push|pr|revert` and `POST projects/<id>/worktrees` (`host.rs:3419` → `projects_request`, `host.rs:6637`; this function does not even receive `who`).
+    - `GET projects`, `projects/<id>/changes|diff|branches`.
+
+    PoC: pair device A, run `acp grant <A> ""` (no scopes). Its token still gets `201`/`200` from `POST /acp/v1/streams {"agent":"…"}`, then `streams/<s>/send` with `session/new` + `session/prompt`. It also gets `200` from `POST /acp/v1/projects/<id>/revert`. `on_headers` only authenticates and checks the method, never the scope.
+  - **Done when:**
+    - `POST streams` and `POST projects/<id>/worktrees` need `start`.
+    - `streams/<s>/send`, `DELETE sessions/<s>/turn` and `projects/<id>/commit|push|pr|revert` need `steer`.
+    - `streams/<s>/receive`, `GET sessions/<s>/turn` and `GET projects…` need `see`.
+    - A missing scope answers 403 `{"error":"scope", …}` naming it, consistent with `scope_for`.
+    - The `host` own-app identity stays limited as today.
+    - Docs (`docs/CLI.md`, `docs/CODE.md`) list which scope each endpoint needs.
+  - **Tests:** in `tests/acp_host.rs`:
+    - Pair a device named `Telefon Zażółć`, then `acp_grant(.., "")`.
+    - Assert 403 `scope` for `POST streams`, `streams/<s>/send`, `DELETE sessions/<s>/turn`, `POST projects/<id>/commit` (message `poprawka ąćęłńóśźż`), `/push`, `/pr`, `/revert`, `/worktrees`.
+    - Grant `see` only: GET endpoints answer 200 and mutating ones 403.
+    - Grant `see,steer`: send/commit are allowed and `POST streams`/`worktrees` are 403.
+    - Grant all three: everything succeeds.
+    - Verify the tests fail on current `main` (they return 200/201).
+
+- **[P1-BUG] Desktop MCP HTTP server accepts cross-site (CSRF) JSON-RPC writes and bypasses the app lock** *(verified by AUDIT W2-SEC, 2026-12-16)*
+  - **Scope:** `src-tauri/src/services.rs` (`handle_mcp_http_stream`, MCP tool dispatch), `src-tauri/src/paths.rs` (MCP config defaults)
+  - **Problem:**
+    - `handle_mcp_http_stream` (`services.rs:1167`) checks only the Host allow-list and, if set, a bearer password. Defaults are `password: ""`, `read_only: false` (`paths.rs:1119-1128`).
+    - It never checks `Origin` or `Content-Type`, and it parses any body as JSON on any path and method.
+    - A web page can therefore send a "simple" CORS request with no preflight: `fetch("http://127.0.0.1:<port>/mcp",{method:"POST",mode:"no-cors",body:'{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"append_daily","arguments":{"text":"…"}}}'})`. The browser sends `Host: 127.0.0.1:<port>`, which passes `is_allowed_http_host`, and `append_daily` (`services.rs:1024`) writes attacker Markdown into today's journal.
+    - `append_daily` writes via `write_automation_output_to_vault` (its own `Vault`, not `backend.dispatch`), so the app-shell lock is not applied.
+  - **Done when:**
+    - Requests carrying an `Origin` header that isn't explicitly allowed are refused with 403.
+    - A POST must be `Content-Type: application/json` (otherwise 415), and only `POST /mcp` is dispatched.
+    - Writes are refused while the app is locked.
+    - Preferably a password is generated on first enable, as the hook server does.
+  - **Tests:** a unit test over `handle_mcp_http_stream` with an in-memory/loopback `TcpStream` pair:
+    - `Origin: https://evil.example` + `text/plain` body calling `append_daily` with `"Zażółć gęślą jaźń <img src=x onerror=alert(1)>"` → 403, and the journal file is unchanged.
+    - The same request without `Origin` but with `text/plain` → 415.
+    - `application/json` without `Origin` → 200 and the text appended.
+    - The locked state → error and the file is unchanged.
+    - Confirm the first case writes the journal on current `main`.
+
+- **[P1-BUG] "Add tag" automation rule appends raw text to encrypted `.mdenc` notes (corrupts them) and races autosave; text templates leak decrypted plaintext** *(verified by AUDIT W2-SEC, 2026-12-16)*
+  - **Scope:** `src-tauri/src/automation.rs` (vault rule actions), `src-tauri/src/commands.rs` (`extract_vault_automation_events`)
+  - **Problem:**
+    - `commands.rs:239-283` emits NoteEdited/TagAdded events for every `page.write`/`editor.command`, with `page_path` and `text` taken from the result/params `content`.
+    - For an encrypted note, `page.write` takes plaintext and encrypts it itself (`brulion-app-shell/src/shell.rs:4842-4852` `encrypt_and_write_unlocked_note`), so the event text is decrypted plaintext.
+    - `VaultRuleActionKind::AddTag` (`automation.rs:2752-2784`) then does `std::fs::read_to_string(abs).unwrap_or_default()` + `std::fs::write(abs, current + "\n#tag\n")` straight on disk. The `.mdenc` JSON becomes `{"version":…}\n#tag\n`, which `brulion_qtjson::parse` rejects (`GarbageAtEnd`), so the note no longer opens. The tag also sits in cleartext.
+    - The write is non-atomic and outside the backend lock, so an autosave between the read and the write is lost.
+    - A failed read (`unwrap_or_default`) truncates the note to `#tag\n`.
+    - "Append to page", "Create task" and "Run AI prompt" substitute `{{text}}` (`automation.rs:~2703`), copying an encrypted note's plaintext into plain notes or to the AI provider.
+    - No guard checks `is_encrypted_note_path`: `resolve_entry` is lexical only, and `vault_rule_matches_event` filters on folder, tag and text.
+  - **Done when:**
+    - Events for encrypted paths are not emitted, or carry no `text` and are skipped by every rule.
+    - AddTag goes through the backend (`page.append` or a compare-and-swap write) with an atomic write.
+    - A failed read is an error, never an empty default.
+  - **Tests:**
+    - Rule "Add tag `#ważne`" on Note edited, no folder.
+    - Run the action for `Sejf/Hasła ąćęłńóśźż.mdenc` with valid encrypted JSON: the file bytes are unchanged and the action is refused or skipped.
+    - Plain note `Notatka żółw.md`: the tag is appended once, the CRLF line endings are kept, and the write is atomic.
+    - Read failure (missing file) → Err, no file created.
+    - "Append to page" with `{{text}}` from an encrypted event → the target is not written.
+    - The `.mdenc` test must corrupt the file on current `main`.
+
+- **[P1-BUG] Windows "Open with system default" runs `cmd /C start "" <path>`, so `&`/`|`/`%VAR%` in a project file name execute commands** *(verified by AUDIT W2-SEC, 2026-12-16)*
+  - **Scope:** `src-tauri/src/code_tools.rs` (IDE/open launcher, `resolve_ide_target_path`)
+  - **Problem:**
+    - `code_tools.rs:2389-2392` builds `Command::new("cmd").args(["/C","start",""]).arg(target)`.
+    - Rust quotes an argument only if it contains a space or tab (MSVCRT rules). Its cmd-metacharacter escaping (CVE-2024-24576) applies only to `.bat`/`.cmd` programs, not to `cmd` itself.
+    - `cmd.exe` re-parses the line, so a repo file `src\x&calc` (no spaces in the full path) runs `calc`; `%USERPROFILE%`-style names expand.
+    - `resolve_ide_target_path` (`:2278-2303`) rejects `\`, NUL and `..`, but not `& | ^ % < >`.
+    - This is also the fallback when no IDE is detected.
+  - **Done when:**
+    - Opening a path on Windows never goes through `cmd`: use `ShellExecuteW` via `tauri-plugin-opener`'s `open_path` or the `opener` crate (or `explorer.exe <path>`).
+    - Alternatively, if `cmd` must stay, quote with `raw_arg` and caret-escape every cmd metacharacter.
+  - **Tests:**
+    - A pure function that builds the launcher (program + args) is unit-tested for the targets `x&calc`, `a|b`, `%PATH%`, `zażółć&echo` and `dir^x`: on Windows it never yields program `cmd`, or the yielded command line is fully escaped.
+    - The existing launcher test is extended with these names.
+    - On current `main` the Windows builder yields `cmd /C start "" …x&calc` unquoted.
+
+- **[P2-BUG] CalDAV full listing ignores a 507-truncated PROPFIND and the 50-round sync-collection cap, so items are wrongly treated as deleted or never fetched** *(verified by AUDIT W2-SEC, 2026-12-16)*
+  - **Scope:** `rust/crates/brulion-caldav/src/client.rs` (`list_all`, `ask_changes`), `rust/crates/brulion-caldav/src/calendarsync.rs` (`fetch_changes`)
+  - **Problem:**
+    - `list_all` (`client.rs:1028-1084`) always returns `complete: true` (`:1038`) and skips the calendar's own href without looking at its status. `ask_changes` does honour `507` on the own href (`:1139`).
+    - With `complete`, `fetch_changes` (`calendarsync.rs:1533-1545`) marks every known resource missing from the listing as removed.
+    - The empty-calendar guard fires only for a completely empty listing.
+    - The task deletion hold (`tasksync.rs:~689`) fires only above `max(5, tracked/2)`, so a truncated listing (`<response><href>/cal/</href><status>HTTP/1.1 507 Insufficient Storage</status></response>` plus the first N members) silently drops cached events and up to half of the synced task lines.
+    - Separately, when `ask_changes` stops at `s.rounds < 50` (`:1159`) while the server still reports more, the last token is saved and the rest of the changes are never fetched.
+  - **Done when:**
+    - `list_all` sets `complete = false` (or returns an error) when the own href's status is 507.
+    - Hitting the 50-round cap returns an error and does not store the token.
+    - Nothing is removed locally from an incomplete listing.
+  - **Tests:** mock-transport tests in `brulion-caldav`:
+    - Seed state with 8 resources, including `Spotkanie z Łucją ąćęłńóśźż.ics`.
+    - A Depth:1 PROPFIND answer with 3 members + own href 507 → no resource removed and no tasks deleted. This removes 5 on current `main`.
+    - A sync-collection that answers 507 more than 50 times → error, and the token is unchanged.
+
+- **[P2-BUG] CalDAV `calendar-multiget` silently drops requested resources the server omits or returns without `calendar-data`, and the sync token still advances** *(verified by AUDIT W2-SEC, 2026-12-16)*
+  - **Scope:** `rust/crates/brulion-caldav/src/client.rs` (`fetch_next`), `rust/crates/brulion-caldav/src/calendarsync.rs` (`fetch_changes`)
+  - **Problem:**
+    - In the multiget branch of `fetch_next` (`client.rs:1266-1283`), a response without `calendar-data` (e.g. a 403/500 propstat) is skipped with `continue` (`:1269`). Requested hrefs absent from the 207 are never noticed.
+    - The whole batch is drained and no error is returned. By contrast, the GET branch errors on any status other than 200/404/410.
+    - `fetch_changes` (`calendarsync.rs:1559-1592`) therefore stores `next_token`. The changed resource keeps its stale data and ETag, and a new one is never added. The next `sync-collection` from the new token won't report it again.
+  - **Done when:** after each batch, every requested path that is neither returned with data nor 404/410 yields an error, so the token is not stored, or is retried with a GET.
+  - **Tests:**
+    - A mock sync-collection lists `/cal/zadanie-źdźbło.ics` with a new ETag.
+    - Case 1: the multiget 207 omits it → the run reports an error and `state.sync_token` is unchanged.
+    - Case 2: the multiget returns it with `<status>HTTP/1.1 500</status>` and no data → same outcome.
+    - Case 3: a 404 → treated as gone, and the token advances.
+    - On current `main` cases 1 and 2 advance the token.
+
+- **[P2-BUG] HTTP server buffers unbounded client bytes while a request is in flight (memory DoS through long-polls)** *(verified by AUDIT W2-SEC, 2026-12-16)*
+  - **Scope:** `rust/crates/brulion-cli-serve/src/http.rs` (`Server::receive`), used by `acp serve`, `mcp serve` and `app hooks serve`
+  - **Problem:**
+    - `Server::receive` (`http.rs:1134-1137`) appends every byte to `c.parser.buffer` with no limit while `c.in_flight || c.awaiting_header_decision`.
+    - Request timers are disarmed while a request is in flight (`arm_timer`).
+    - ACP long-polls hold a request in flight for up to `max_wait_seconds` (25 s): `terminals/<t>/output?wait=25`, `streams/<s>/receive`, `devices/inbox`, `chats?wait=`.
+    - Transports read sockets unconditionally (`brulion-cli/src/commands/serve.rs:885`).
+    - So a paired device (or a slow pre-auth pairing-trust check) can stream gigabytes into one connection per poll, times 32 connections per peer and 128 in total, until the host (e.g. a Raspberry Pi) runs out of memory. The parser limits (`max_header_bytes`, body limit) only apply once parsing resumes.
+  - **Done when:**
+    - While a request is in flight, the bytes buffered beyond the current request are capped, e.g. `max_request_line + max_header_bytes + DRAIN_LIMIT`.
+    - Exceeding the cap stops reading or closes the connection (`close_soon`, or 431/413 after the reply).
+  - **Tests:** a unit test on `Server`:
+    - Accept, feed a complete GET, take the `Request` action, and do not respond.
+    - Feed 8 MiB of `ąćęłńóśźż` bytes in 16 KiB chunks.
+    - Assert the parser buffer stays ≤ the cap and that the connection is closing after the cap.
+    - On current `main` the buffer reaches 8 MiB.
+
+- **[P2-BUG] Deep-link logging writes the notebook's automation `key` (and captured text) to `brulion.log` and diagnostic exports** *(verified by AUDIT W2-SEC, 2026-12-16)*
+  - **Scope:** `src-tauri/src/platform_desktop.rs` (`handle_incoming_urls`), `rust/crates/brulion-log/src/redact.rs`
+  - **Problem:**
+    - `platform_desktop.rs:486` logs `log::info!("handling deep link: {} ({})", action.kind, action.raw_url)` for every `brulion://` URL.
+    - Automation URIs carry `&key=<32 chars [a-z2-7]>` (`brulion-automation/src/uri.rs:420/481`). A valid key lets x-callback automation run without the "ask" prompt (`policy.rs:177`, `may_call_back`).
+    - The redaction rules (`redact.rs:42-46`, 86) cover password/secret/token/apikey/…/`code` but not a bare `key`, and the stored key is never registered as a secret. `brulion://task?text=x&key=abcdefghijklmnopqrstuvwxyz234567` therefore lands verbatim in `brulion.log`, `diag_get_logs` and `diag_export_logs` (which users attach to bug reports), along with the captured note text.
+  - **Done when:**
+    - Deep links are logged without query values (kind + host/path only).
+    - The `[?&;]key=` query parameter is redacted.
+    - The configured automation key is registered with the log's secret list.
+  - **Tests:**
+    - `brulion-log` redact test: `brulion://task?text=Zażółć&key=abcdefghijklmnopqrstuvwxyz234567` → `key=***`. Check that `keyboard=pl` and `monkey=1` stay unredacted.
+    - A Tauri unit test of the deep-link log-line formatter shows no key or text.
+    - On current `main` the key appears in the line.
 
 - **[TEST] Cover brulion-qxml's writer escaping and the reader's hostile-input limits** *(proposed by audit-2-rust-storage-sync, 2026-12-16)*
   - **Scope:** `rust/crates/brulion-qxml/`
