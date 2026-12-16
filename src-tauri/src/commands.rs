@@ -313,6 +313,9 @@ pub(crate) fn extract_vault_automation_events(
         }
         _ => {}
     }
+    // An encrypted note's content here is decrypted plaintext: it must never reach a rule's
+    // `{{text}}` (plain notes, AI providers), and its file is ciphertext no rule may rewrite.
+    events.retain(|e| !brulion_markdown::is_encrypted_note_path(e.page_path.trim()));
     events
 }
 
@@ -483,5 +486,45 @@ mod tests {
         assert_eq!(toggled[0].page_path, "Projects/Plan.md");
         assert_eq!(toggled[0].page_title, "Plan");
         assert_eq!(toggled[0].text, "Ship release");
+    }
+
+    #[test]
+    fn extract_vault_automation_events_skips_encrypted_notes() {
+        let plaintext = "tajne hasło: kot123 #ważne\n";
+        for method in ["page.write", "page.save", "editor.command"] {
+            let events = extract_vault_automation_events(
+                method,
+                &json!({ "pageId": "Sejf/Hasła ąćęłńóśźż.mdenc", "content": plaintext }),
+                &json!({
+                    "id": "Sejf/Hasła ąćęłńóśźż.mdenc",
+                    "pageId": "Sejf/Hasła ąćęłńóśźż.mdenc",
+                    "title": "Hasła ąćęłńóśźż",
+                    "content": plaintext,
+                    "source": plaintext,
+                    "tags": ["ważne"]
+                }),
+            );
+            assert!(events.is_empty(), "{method}: {events:?}");
+        }
+        let created = extract_vault_automation_events(
+            "page.create",
+            &json!({ "title": "Sejf" }),
+            &json!({ "id": "Sejf/Nowy.MDENC", "title": "Nowy", "content": plaintext }),
+        );
+        assert!(created.is_empty(), "{created:?}");
+        let toggled = extract_vault_automation_events(
+            "tasks.toggle",
+            &json!({ "done": true }),
+            &json!({ "task": { "pageId": "Sejf/Stary.encrypted", "text": plaintext, "done": true } }),
+        );
+        assert!(toggled.is_empty(), "{toggled:?}");
+
+        // A plain note next to it still fires.
+        let plain = extract_vault_automation_events(
+            "page.write",
+            &json!({ "pageId": "Notatka żółw.md", "content": "Treść #ważne\n" }),
+            &json!({ "id": "Notatka żółw.md", "title": "Notatka żółw", "content": "Treść #ważne\n" }),
+        );
+        assert_eq!(plain.len(), 2);
     }
 }

@@ -39,7 +39,7 @@ use brulion_schedule::{
     MAX_INTERVAL_MINUTES, MAX_PROMPT_CHARS, MAX_SCHEDULES, MAX_TITLE_CHARS, MIN_INTERVAL_MINUTES,
     Schedule, When, describe_when, wall_clock,
 };
-use brulion_vault::{ChangeSource, StdFs, SystemClock, Vault, VaultClock, VaultFs};
+use brulion_vault::{ChangeSource, StdFs, SystemClock, Vault, VaultClock, VaultFs, WriteOutcome};
 use brulion_webhook::{
     Body, BodyError, MAX_BODY_BYTES, MIN_INTERVAL_MS, RateLimit, Window, find_token, is_token,
     kind_name, mask_paths, masked, message as webhook_message, new_token, read_body, same_token,
@@ -2664,6 +2664,10 @@ pub fn vault_rule_matches_event(rule: &PersistedVaultRule, event: &VaultEventInp
     if !rule.enabled || rule.trigger != event.trigger {
         return false;
     }
+    // An encrypted note's event carries decrypted text and a file no rule may rewrite.
+    if is_encrypted_event(event) {
+        return false;
+    }
     if !rule.filter_folder.is_empty() {
         let prefix = rule.filter_folder.trim_matches('/').to_lowercase();
         let path_norm = event.page_path.trim_matches('/').to_lowercase();
@@ -2689,6 +2693,80 @@ pub fn vault_rule_matches_event(rule: &PersistedVaultRule, event: &VaultEventInp
     true
 }
 
+/// Whether `event` comes from an encrypted note (`.mdenc` / `.encrypted`): its text is decrypted
+/// plaintext and its file is ciphertext JSON, so no rule may read the one or rewrite the other.
+fn is_encrypted_event(event: &VaultEventInput) -> bool {
+    brulion_markdown::is_encrypted_note_path(event.page_path.trim())
+}
+
+/// Whether `text` already holds `#tag` as a whole tag (not only as the start of a longer one).
+fn note_has_tag(text: &str, tag: &str) -> bool {
+    let marker = format!("#{tag}");
+    let marker_lower = marker.to_lowercase();
+    let lower = text.to_lowercase();
+    lower.match_indices(&marker_lower).any(|(at, m)| {
+        let before_ok = lower[..at]
+            .chars()
+            .next_back()
+            .is_none_or(|c| !(c.is_alphanumeric() || c == '_' || c == '#'));
+        let after_ok = lower[at + m.len()..]
+            .chars()
+            .next()
+            .is_none_or(|c| !(c.is_alphanumeric() || matches!(c, '_' | '-' | '/')));
+        before_ok && after_ok
+    })
+}
+
+/// Appends `#tag` on a line of its own to the plain note `rel` inside `vault_root`, once.
+///
+/// The note's bytes are read exactly (a read failure or non-UTF-8 content is an error, never an
+/// empty note), its line endings are kept, and the new text goes through the vault's atomic
+/// compare-and-swap write, so a save that lands in between is never overwritten.
+fn add_tag_to_note(vault_root: &str, rel: &str, tag: &str) -> Result<(), String> {
+    if brulion_markdown::is_encrypted_note_path(rel) {
+        return Err(format!("Cannot add a tag to the encrypted note {rel}"));
+    }
+    let vault_path = validate_root(vault_root)?;
+    let resolved = crate::paths::resolve_entry(vault_root, rel)?;
+    let bytes = std::fs::read(&resolved.abs).map_err(|e| format!("Cannot read {rel}: {e}"))?;
+    let with_bom = std::str::from_utf8(&bytes)
+        .map_err(|_| format!("Cannot add a tag to {rel}: the note is not UTF-8 text"))?;
+    // The vault compares and writes text without a BOM and keeps the file's BOM itself.
+    let current = with_bom.strip_prefix('\u{feff}').unwrap_or(with_bom);
+    if note_has_tag(current, tag) {
+        return Ok(());
+    }
+    let eol = if current.contains("\r\n") {
+        "\r\n"
+    } else {
+        "\n"
+    };
+    let sep = if current.is_empty() || current.ends_with('\n') {
+        ""
+    } else {
+        eol
+    };
+    let next = format!("{current}{sep}#{tag}{eol}");
+
+    let vault_root_norm = normalize_root_str(&vault_path.to_string_lossy());
+    let fs: Arc<dyn VaultFs> = Arc::new(StdFs::new());
+    let clock: Arc<dyn VaultClock> = Arc::new(SystemClock);
+    let mut vault = Vault::new(&vault_root_norm, "", fs, clock);
+    vault
+        .open()
+        .map_err(|e| format!("Cannot open active vault: {e}"))?;
+    match vault.write_text_if_unchanged(&resolved.rel, &next, current, ChangeSource::System) {
+        WriteOutcome::Written => Ok(()),
+        WriteOutcome::Changed => Err(format!(
+            "{rel} changed while adding #{tag}; nothing was written"
+        )),
+        WriteOutcome::Failed => Err(format!(
+            "Cannot write #{tag} to {rel}: {}",
+            vault.error_string()
+        )),
+    }
+}
+
 fn expand_vault_rule_template(template: &str, event: &VaultEventInput, now: &Now) -> String {
     let dt = wall_clock(now);
     let date_str = iso_date(dt.date);
@@ -2712,6 +2790,12 @@ fn execute_single_vault_rule_sync(
     event: &VaultEventInput,
     now: &Now,
 ) -> Result<(String, String), String> {
+    if is_encrypted_event(event) {
+        return Err(format!(
+            "Automation rules never act on encrypted notes ({})",
+            event.page_path
+        ));
+    }
     let expanded = expand_vault_rule_template(
         if rule.action_payload.is_empty() {
             "- {{page}} {{text}}"
@@ -2763,20 +2847,7 @@ fn execute_single_vault_rule_sync(
             } else {
                 return Err("No target note path for AddTag rule".to_owned());
             };
-            let _ = validate_root(vault_root)?;
-            let abs = crate::paths::resolve_entry(vault_root, &target_rel)?;
-            let current = std::fs::read_to_string(&abs.abs).unwrap_or_default();
-            let marker = format!("#{tag_raw}");
-            if !current.contains(&marker) {
-                let sep = if current.ends_with('\n') || current.is_empty() {
-                    ""
-                } else {
-                    "\n"
-                };
-                let next = format!("{current}{sep}{marker}\n");
-                std::fs::write(&abs.abs, next)
-                    .map_err(|e| format!("Failed writing tag to {target_rel}: {e}"))?;
-            }
+            add_tag_to_note(vault_root, &target_rel, tag_raw)?;
             Ok((
                 target_rel.clone(),
                 format!("Added #{tag_raw} to {target_rel}"),
@@ -4365,5 +4436,184 @@ mod tests {
         assert!(resp.starts_with("HTTP/1.1 411 "), "{resp}");
 
         handle.stop();
+    }
+
+    fn mdenc_test_rule(action: &str, target: &str, payload: &str) -> PersistedVaultRule {
+        serde_json::from_value(serde_json::json!({
+            "id": "r-mdenc",
+            "name": "Add tag #ważne",
+            "enabled": true,
+            "trigger": "note_edited",
+            "action": action,
+            "actionTarget": target,
+            "actionPayload": payload,
+        }))
+        .expect("rule")
+    }
+
+    fn mdenc_test_event(path: &str, text: &str) -> VaultEventInput {
+        VaultEventInput {
+            trigger: VaultRuleTriggerKind::NoteEdited,
+            page_path: path.to_owned(),
+            page_title: "Hasła ąćęłńóśźż".to_owned(),
+            tag: String::new(),
+            text: text.to_owned(),
+        }
+    }
+
+    const MDENC_JSON: &str =
+        "{\"version\":\"2.0\",\"hint\":\"żółw\",\"encodedData\":\"QUJDREVGR0hJSktMTU5PUA==\"}";
+
+    #[test]
+    fn add_tag_rule_never_touches_encrypted_mdenc_note() {
+        let vault_dir = tempfile::tempdir().unwrap();
+        let root = vault_dir.path().to_string_lossy().into_owned();
+        fs::create_dir_all(vault_dir.path().join("Sejf")).unwrap();
+        let rel = "Sejf/Hasła ąćęłńóśźż.mdenc";
+        let abs = vault_dir.path().join(rel);
+        fs::write(&abs, MDENC_JSON).unwrap();
+
+        let rule = mdenc_test_rule("add_tag", "#ważne", "");
+        let event = mdenc_test_event(rel, "tajne hasło: kot123");
+        // Every rule skips an encrypted note's event.
+        assert!(!vault_rule_matches_event(&rule, &event));
+        // And the action itself refuses it (defence in depth).
+        let now = utc_now(2026, 12, 16, 9, 0);
+        let res = execute_single_vault_rule_sync(&root, &rule, &event, &now);
+        assert!(res.is_err(), "{res:?}");
+        assert_eq!(fs::read(&abs).unwrap(), MDENC_JSON.as_bytes());
+        // Upper-case and legacy extensions too.
+        for other in ["Sejf/Inny.MDENC", "Sejf/Stary.encrypted"] {
+            let ev = mdenc_test_event(other, "x");
+            assert!(!vault_rule_matches_event(&rule, &ev));
+            assert!(execute_single_vault_rule_sync(&root, &rule, &ev, &now).is_err());
+            assert!(!vault_dir.path().join(other).exists());
+        }
+    }
+
+    #[test]
+    fn append_to_page_rule_never_leaks_encrypted_plaintext() {
+        let vault_dir = tempfile::tempdir().unwrap();
+        let root = vault_dir.path().to_string_lossy().into_owned();
+        let rel = "Sejf/Hasła ąćęłńóśźż.mdenc";
+        fs::create_dir_all(vault_dir.path().join("Sejf")).unwrap();
+        fs::write(vault_dir.path().join(rel), MDENC_JSON).unwrap();
+
+        let now = utc_now(2026, 12, 16, 9, 0);
+        let event = mdenc_test_event(rel, "tajne hasło: kot123");
+        for action in [
+            "append_to_page",
+            "append_daily",
+            "create_task",
+            "run_ai_prompt",
+        ] {
+            let rule = mdenc_test_rule(action, "Dziennik zmian", "- {{page}}: {{text}}");
+            assert!(!vault_rule_matches_event(&rule, &event), "{action}");
+            if action != "run_ai_prompt" {
+                let res = execute_single_vault_rule_sync(&root, &rule, &event, &now);
+                assert!(res.is_err(), "{action}: {res:?}");
+            }
+        }
+        // Nothing but the encrypted note exists: no plain note received the plaintext.
+        let mut files = Vec::new();
+        let mut stack = vec![vault_dir.path().to_path_buf()];
+        while let Some(d) = stack.pop() {
+            for e in fs::read_dir(&d).unwrap() {
+                let e = e.unwrap();
+                let p = e.path();
+                if p.is_dir() {
+                    stack.push(p);
+                } else {
+                    files.push(p);
+                    assert!(
+                        !fs::read_to_string(e.path())
+                            .unwrap_or_default()
+                            .contains("kot123")
+                    );
+                }
+            }
+        }
+        assert_eq!(files, vec![vault_dir.path().join(rel)]);
+    }
+
+    #[test]
+    fn add_tag_rule_appends_once_keeping_crlf_and_bytes() {
+        let vault_dir = tempfile::tempdir().unwrap();
+        let root = vault_dir.path().to_string_lossy().into_owned();
+        let rel = "Notatka żółw.md";
+        let abs = vault_dir.path().join(rel);
+        let original = "# Notatka żółw\r\n\r\nTreść ąćęłńóśźż  \r\nOstatnia linia\r\n";
+        fs::write(&abs, original).unwrap();
+
+        let rule = mdenc_test_rule("add_tag", "#ważne", "");
+        let event = mdenc_test_event(rel, "Treść");
+        assert!(vault_rule_matches_event(&rule, &event));
+        let now = utc_now(2026, 12, 16, 9, 0);
+        let (path, msg) = execute_single_vault_rule_sync(&root, &rule, &event, &now).unwrap();
+        assert_eq!(path, rel);
+        assert!(msg.contains("#ważne"), "{msg}");
+        let after = fs::read(&abs).unwrap();
+        let expected = format!("{original}#ważne\r\n");
+        assert_eq!(after, expected.as_bytes());
+
+        // Idempotent: the tag is there already.
+        execute_single_vault_rule_sync(&root, &rule, &event, &now).unwrap();
+        assert_eq!(fs::read(&abs).unwrap(), expected.as_bytes());
+
+        // No trailing newline: a CRLF separator, then the tag.
+        let bare = "Linia pierwsza\r\nLinia bez końca";
+        fs::write(&abs, bare).unwrap();
+        execute_single_vault_rule_sync(&root, &rule, &event, &now).unwrap();
+        assert_eq!(
+            fs::read(&abs).unwrap(),
+            format!("{bare}\r\n#ważne\r\n").as_bytes()
+        );
+
+        // A longer tag that only starts with the marker does not count as present.
+        let longer = "Tekst #ważneść\n";
+        fs::write(&abs, longer).unwrap();
+        execute_single_vault_rule_sync(&root, &rule, &event, &now).unwrap();
+        assert_eq!(
+            fs::read(&abs).unwrap(),
+            format!("{longer}#ważne\n").as_bytes()
+        );
+
+        // No temp file is left behind next to the note.
+        let names: Vec<_> = fs::read_dir(vault_dir.path())
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .filter(|n| !n.starts_with('.'))
+            .collect();
+        assert_eq!(names, vec![rel.to_owned()]);
+    }
+
+    #[test]
+    fn add_tag_rule_read_failure_is_an_error_and_creates_nothing() {
+        let vault_dir = tempfile::tempdir().unwrap();
+        let root = vault_dir.path().to_string_lossy().into_owned();
+        let rule = mdenc_test_rule("add_tag", "#ważne", "");
+        let now = utc_now(2026, 12, 16, 9, 0);
+
+        // Missing note: an error, and no file is created.
+        let missing = "Brak żółwia.md";
+        let res =
+            execute_single_vault_rule_sync(&root, &rule, &mdenc_test_event(missing, ""), &now);
+        assert!(res.is_err(), "{res:?}");
+        assert!(!vault_dir.path().join(missing).exists());
+
+        // Unreadable path (a folder): an error, the folder stays a folder.
+        let folder = "Folder ąę.md";
+        fs::create_dir_all(vault_dir.path().join(folder)).unwrap();
+        let res = execute_single_vault_rule_sync(&root, &rule, &mdenc_test_event(folder, ""), &now);
+        assert!(res.is_err(), "{res:?}");
+        assert!(vault_dir.path().join(folder).is_dir());
+
+        // Not UTF-8: an error, the bytes untouched (never truncated to the tag).
+        let binary = "Zepsuta.md";
+        let bytes = b"abc\xff\xfe def\n".to_vec();
+        fs::write(vault_dir.path().join(binary), &bytes).unwrap();
+        let res = execute_single_vault_rule_sync(&root, &rule, &mdenc_test_event(binary, ""), &now);
+        assert!(res.is_err(), "{res:?}");
+        assert_eq!(fs::read(vault_dir.path().join(binary)).unwrap(), bytes);
     }
 }
