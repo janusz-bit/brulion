@@ -154,6 +154,22 @@ const FORMULAS = `<!doctype html>
 </article></main>
 </body></html>`;
 
+// A page with an article and an embedded frame (the same origin and another one: localhost) whose
+// text the user selects: "Clip selection" must clip the frame's selection, not the page's article.
+const FRAMED = (frameSrc) => `<!doctype html>
+<html lang="pl"><head><meta charset="utf-8"><title>Ogród z ramką</title></head><body>
+<main><article>
+<h1>Ogród z ramką</h1>
+<p>Artykuł strony głównej: grządki warzywne trzeba przekopać jesienią, a kompost rozłożyć cienką warstwą, żeby przez zimę zdążył się rozłożyć i wzbogacić glebę przed wiosennym siewem.</p>
+<p>Artykuł strony głównej, akapit drugi: rabaty kwiatowe okrywa się gałązkami świerku dopiero po pierwszych przymrozkach, bo wcześniej rośliny mogłyby zgnić pod okryciem.</p>
+<iframe id="ramka" src="${frameSrc}" width="600" height="200"></iframe>
+</article></main>
+</body></html>`;
+const FRAME_PAGE = `<!doctype html>
+<html lang="pl"><head><meta charset="utf-8"><title>Ramka</title></head><body>
+<p id="tekst-ramki">Zażółć gęślą jaźń — ąćęłńóśźż</p>
+</body></html>`;
+
 let server;
 let base;
 let work;
@@ -229,6 +245,15 @@ for (const ui of UI_LANGUAGES) {
         } else if (path === '/wzory.html') {
           res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
           res.end(FORMULAS);
+        } else if (path === '/ramka-strona.html' || path === '/ramka-obca.html') {
+          // The cross-origin page embeds its frame from localhost: another origin than 127.0.0.1.
+          const port = server.address().port;
+          const src = path === '/ramka-obca.html' ? `http://localhost:${port}/ramka.html` : '/ramka.html';
+          res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
+          res.end(FRAMED(src));
+        } else if (path === '/ramka.html') {
+          res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
+          res.end(FRAME_PAGE);
         } else if (path === '/zdjecia/zolw.png') {
           res.writeHead(200, { 'content-type': 'image/png' });
           res.end(picturePng());
@@ -348,6 +373,45 @@ for (const ui of UI_LANGUAGES) {
       expect(journal).toContain('  > Żółw stepowy to gad, który **źle znosi** chłodne i wilgotne jesienie');
       await page.close();
     });
+
+    for (const [name, pageName] of [
+      ['the same origin', 'ramka-strona.html'],
+      ['another origin', 'ramka-obca.html'],
+    ]) {
+      test(`a selection inside a frame of ${name} clips the frame's text, not the page's article`, async () => {
+        await setSettings({ place: 'journal', templateBlock: 'builtin:link', tags: 'gady' });
+        const page = await context.newPage();
+        const url = `${base}/${pageName}`;
+        await page.goto(url);
+        const frame = page.frames().find((f) => f.url().endsWith('/ramka.html'));
+        expect(frame, 'the frame loaded').toBeTruthy();
+        await frame.waitForSelector('#tekst-ramki');
+        const selectionText = await frame.evaluate(() => {
+          const range = document.createRange();
+          range.selectNodeContents(document.getElementById('tekst-ramki'));
+          getSelection().removeAllRanges();
+          getSelection().addRange(range);
+          return getSelection().toString();
+        });
+        expect(selectionText).toBe('Zażółć gęślą jaźń — ąćęłńóśźż');
+        const tabId = await tabOf(url);
+        // The frame's id, as the context menu's info.frameId would give it.
+        const frameId = await worker.evaluate(async (id) => {
+          const results = await chrome.scripting.executeScript({ target: { tabId: id, allFrames: true }, func: () => location.pathname });
+          return results.find((r) => r.result === '/ramka.html')?.frameId;
+        }, tabId);
+        expect(frameId).toBeGreaterThan(0);
+        const before = existsSync(join(vault, `journals/${today}.md`)) ? readNote(`journals/${today}.md`) : '';
+        await quickClip(tabId, 'selection', { frameId, selectionText, pageUrl: url });
+        const after = readNote(`journals/${today}.md`);
+        expect(after.startsWith(before), 'the clip is added after what the journal had').toBe(true);
+        const added = after.slice(before.length);
+        expect(added).toContain(`- [Ogród z ramką](${url}) #gady\n`);
+        expect(added).toContain('  > Zażółć gęślą jaźń — ąćęłńóśźż');
+        expect(added).not.toContain('Artykuł strony głównej');
+        await page.close();
+      });
+    }
 
     test('a link from its context menu', async () => {
       const page = await context.newPage();
