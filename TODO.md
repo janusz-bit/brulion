@@ -172,12 +172,6 @@ additional deep-dive audit waves whenever the backlog drains while quota remains
 
     Fixed cases: `127.1`, `0x7f.1`, `2130706433` and `0177.0.0.1` all give `127.0.0.1`; `..` above the root; `//a//../b`. Run `cargo test -p brulion-qurl`.
 
-- **[TEST] Test the publish folder backend's path safety and symlinked target folders** *(proposed by audit-2-rust-storage-sync, 2026-12-16)*
-  - **Scope:** `rust/crates/brulion-publish/`
-  - **Problem:** `src/backend_folder.rs:28` (`is_safe_relative`) is the only guard on writes (`backend_folder.rs:184`) and deletes (`:196`), and it has no table test. `walk()` (`:39-58`) does not follow symlinked folders when listing, but writes go through them: `{root}/assets/x.html` follows an `assets → /elsewhere` link. The target folder may be a Syncthing folder, and Syncthing syncs symlinks as symlinks on Unix. The WebDAV and OCS backends (`backend_webdav.rs`, `ocs.rs`, 1.2k LOC) also lack conflict and partial-failure tests.
-  - **Done when:** `is_safe_relative` has a full case table. Publishing to a folder never writes or deletes through a symlinked folder below the root; such entries are skipped and reported. WebDAV partial failures leave a manifest that matches what was really written.
-  - **Tests:** A table for `..`, `a/../b`, `/x`, `C:x`, `a\\b`, `.git/x`, `.nojekyll`, `ż/ółw.html`. A tempdir test where `assets` is a symlink to an outside dir: before the fix the file lands outside; after, nothing does (Unix only, `#[cfg(unix)]`). A mock WebDAV test where the 3rd PUT gets 507: the report lists the failure and the manifest omits that file. Run `cargo test -p brulion-publish`.
-
 - **[TEST] Cover brulion-caldav incremental sync edge cases against a mock server** *(proposed by audit-2-rust-storage-sync, 2026-12-16)*
   - **Scope:** `rust/crates/brulion-caldav/`
   - **Problem:** 13.7k LOC and 134 tests. Untested:
