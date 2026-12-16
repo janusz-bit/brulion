@@ -1,4 +1,4 @@
-// The Web Clipper in a real Chromium (docs/CLIPPER.md "Tests"): the unpacked extension (clipper/)
+// The Web Clipper in a real Chromium (docs/CLIPPER.md "Tests"): the shipped Chrome package, unzipped,
 // with brulion-cli as its native messaging host, on a local page. Run through
 // `scripts/web-test.sh --clipper` (no web build needed; $BRULION_CLI names brulion-cli).
 import { defineConfig } from '@playwright/test';

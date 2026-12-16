@@ -9,6 +9,10 @@
 #     non-ASCII digits, empty output) are rejected with non-zero exit, a clear error on stderr,
 #     and no output directory created;
 #   * malformed or missing [workspace.package] versions in rust/Cargo.toml are rejected;
+#   * each package's manifest.json has its browser's shape (Chrome: the key and the MV3 service
+#     worker, no browser_specific_settings or background scripts; Chrome Web Store: the same without
+#     the key; Firefox: browser_specific_settings and background scripts, no key or service worker)
+#     and the archives hold the extension's files without its tests;
 #   * the real repository packages cleanly and reproducibly.
 #
 # Exits 77 (skipped) without python3.
@@ -103,6 +107,63 @@ expect "... stamps 0.48.0 into Chrome manifest.json" \
 expect "... stamps 0.48.0 into Firefox manifest.json" \
   test "$(zip_manifest_version "$out_valid/brulion-clipper-0.48.0-firefox.xpi")" = "0.48.0"
 
+# 1a. Each package carries its own browser's manifest (and only the extension's files): Chromium's
+#     with the key and the MV3 service worker, without Firefox's settings or background scripts;
+#     Firefox's with its settings and background scripts, without the key or the service worker.
+manifest_shape() { # <archive_path> <chrome|firefox|chrome-store>: prints each difference, nothing when it fits
+  python3 -I - "$@" <<'PY'
+import json, sys, zipfile
+path, kind = sys.argv[1], sys.argv[2]
+with zipfile.ZipFile(path) as z:
+    names = z.namelist()
+    m = json.loads(z.read("manifest.json").decode("utf-8"))
+with open(sys.argv[3], encoding="utf-8") as f:
+    source = json.load(f)
+problems = []
+def need(ok, what):
+    if not ok:
+        problems.append(what)
+need(m.get("manifest_version") == 3, f"manifest_version {m.get('manifest_version')!r}, expected 3")
+if kind in ("chrome", "chrome-store"):
+    need("browser_specific_settings" not in m, "has browser_specific_settings")
+    need(m.get("background") == {"service_worker": "background.js", "type": "module"},
+         f"background {m.get('background')!r}, expected the module service worker alone")
+    need(m.get("minimum_chrome_version") == source["minimum_chrome_version"], "minimum_chrome_version differs")
+    if kind == "chrome":
+        need(m.get("key") == source["key"], "key missing or not the source's")
+    else:
+        need("key" not in m, "has key")
+else:
+    need("key" not in m, "has key")
+    need("minimum_chrome_version" not in m, "has minimum_chrome_version")
+    need("service_worker" not in json.dumps(m), "names a service_worker")
+    need(m.get("background") == {"scripts": ["background.js"], "type": "module"},
+         f"background {m.get('background')!r}, expected the module background scripts alone")
+    need(m.get("browser_specific_settings") == source["browser_specific_settings"],
+         "browser_specific_settings missing or not the source's")
+# Everything else is the source's manifest as it is.
+rest = lambda d: {k: v for k, v in d.items()
+                  if k not in ("version", "key", "background", "browser_specific_settings", "minimum_chrome_version")}
+need(rest(m) == rest(source), "other keys differ from clipper/manifest.json")
+need(names[0] == "manifest.json" and names.count("manifest.json") == 1, "manifest.json not the one first entry")
+need(not any(n.startswith("test/") or n == "README.md" or "/." in "/" + n for n in names),
+     "holds tests, README.md or hidden files")
+for n in ("background.js", "popup.html", "options.html", "content/extract.js", "vendor/Readability.js",
+          "_locales/pl/messages.json", "icons/brulion-128.png"):
+    need(n in names, f"lacks {n}")
+print("\n".join(problems))
+PY
+}
+expect_shape() { # <description> <archive_path> <kind>
+  local problems
+  problems=$(manifest_shape "$2" "$3" "$repo/clipper/manifest.json" 2>&1) || problems="manifest_shape failed: $problems"
+  if [[ -z $problems ]]; then pass "$1"; else fail "$1: ${problems//$'\n'/; }"; fi
+}
+expect_shape "... Chrome manifest: key and MV3 service worker, no Firefox settings or scripts" \
+  "$out_valid/brulion-clipper-0.48.0-chrome.zip" chrome
+expect_shape "... Firefox manifest: settings and scripts, no key or service worker" \
+  "$out_valid/brulion-clipper-0.48.0-firefox.xpi" firefox
+
 # 1b. A file removed from clipper/ does not linger in the staged folders (web-ext lint reads
 #     $out/firefox), and a folder of the same name that is no staged extension is left alone.
 stale_rel='lib/zażółć-ąćęłńóśźż.js'
@@ -136,6 +197,8 @@ expect "valid 12.34.56 with CRLF, inline comment, and --store succeeds" test "$s
 expect "... writes Chrome Web Store archive" test -s "$out_store/brulion-clipper-12.34.56-chrome-store.zip"
 expect "... stamps 12.34.56 into Chrome Web Store manifest.json" \
   test "$(zip_manifest_version "$out_store/brulion-clipper-12.34.56-chrome-store.zip")" = "12.34.56"
+expect_shape "... Chrome Web Store manifest: no key, MV3 service worker, no Firefox settings or scripts" \
+  "$out_store/brulion-clipper-12.34.56-chrome-store.zip" chrome-store
 
 # 2. Malformed $version values injected via a broken awk on PATH.
 write_cargo_toml '[workspace.package]\nversion = "0.48.0"\n'
@@ -226,6 +289,8 @@ if [[ -s ${chrome_a[0]} && -s ${firefox_a[0]} ]]; then
   firefox_name=$(basename -- "${firefox_a[0]}")
   expect "... Chrome zip is reproducible" cmp -s -- "$real_a/$chrome_name" "$real_b/$chrome_name"
   expect "... Firefox xpi is reproducible" cmp -s -- "$real_a/$firefox_name" "$real_b/$firefox_name"
+  repo=$root expect_shape "... real Chrome manifest has Chromium's shape" "$real_a/$chrome_name" chrome
+  repo=$root expect_shape "... real Firefox manifest has Firefox's shape" "$real_a/$firefox_name" firefox
 fi
 
 echo

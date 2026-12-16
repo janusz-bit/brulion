@@ -12,8 +12,9 @@
 #
 #   scripts/clipper-pack.sh [--out DIR] [--store] [--lint]
 #
-#   --lint   also web-ext lint the Firefox package (nixpkgs#web-ext through nix shell, else web-ext on
-#            PATH); errors fail the script, warnings are printed
+#   --lint   also web-ext lint the Firefox package (web-ext on PATH, else the flake's nixpkgs#web-ext
+#            through nix shell --inputs-from the repository); errors fail the script, warnings are
+#            printed
 #
 # One code base: each package gets its browser's manifest — Chromium's without Firefox's settings
 # and background scripts, Firefox's without the key and the service worker. The archives are
@@ -149,7 +150,8 @@ if ((lint)); then
   if command -v web-ext >/dev/null; then
     web-ext lint --source-dir "$out/firefox" --self-hosted
   else
-    nix shell nixpkgs#web-ext --command web-ext lint --source-dir "$out/firefox" --self-hosted
+    command -v nix >/dev/null || { log "web-ext lint needs web-ext on PATH or nix"; exit 2; }
+    nix shell --inputs-from "$root" nixpkgs#web-ext --command web-ext lint --source-dir "$out/firefox" --self-hosted
   fi
 fi
 log "done: $out"

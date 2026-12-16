@@ -385,7 +385,8 @@ makes `dist-clipper/brulion-clipper-<version>-chrome.zip` (with the `key`: unzip
 Store gives an id of its own — `clip install --extension-id <id>` then lets it in). Each gets its
 browser's manifest (Chromium: the service worker, no Firefox settings; Firefox: background scripts,
 no `key`), the version of CMakeLists.txt, sorted entries with fixed times. `--lint` runs Mozilla's
-`web-ext lint` (nixpkgs#web-ext): no errors; the two warnings are Readability's own `innerHTML`.
+`web-ext lint` (web-ext on `PATH`, else the flake's nixpkgs#web-ext): no errors; the two warnings
+are Readability's own `innerHTML`. CI runs it in `clipper.yml`.
 Firefox's manifest asks for Firefox 140 (`data_collection_permissions`; 142 on Android, where native
 messaging is missing anyway). Publishing in the stores (signing for Firefox) is not done.
 
@@ -420,11 +421,21 @@ say so. The store package (`--store`) is not attached: it belongs to the store l
   (`de-AT` → German, any other language → English), the translations (English, Polish and German:
   the same keys and substitutions, every key used, each language's own letters, nothing left in
   English by mistake), the page reader's `srcset` and its MathJax 2 script copies.
-* `scripts/web-test.sh --clipper` (`tests/web/clipper.e2e.mjs`, Playwright): the extension in a real
-  Chromium with brulion-cli as its host, once in Polish, in English and in German — the popup
-  clipping an article into a page with its picture (the language's texts, the page's `lang`, the
-  preview), a selection and a link from the context menus into the journal, a screenshot, the popup
-  without a host, the options page. On Linux Chromium takes an extension's language from its
+* `tests/scripts/tst_clipper_pack.sh`: the packages' versions, reproducible archives, and each
+  manifest's shape — Chrome: the `key` and the MV3 service worker, no `browser_specific_settings`
+  or background `scripts`; the store package: the same without the `key`; Firefox:
+  `browser_specific_settings` and background `scripts`, no `key` or `service_worker`.
+* `scripts/web-test.sh --clipper` (`tests/web/clipper.e2e.mjs`, Playwright): the Chrome package as
+  it ships (`brulion-clipper-<version>-chrome.zip` of `scripts/clipper-pack.sh`, unzipped;
+  `BRULION_CLIPPER_ZIP` names one already made, else the test packs it; only `host_permissions` is
+  added, since no click grants `activeTab`) in a real Chromium with brulion-cli as its host, once in
+  Polish, in English and in German — the popup clipping an article into a page with its picture
+  (the language's texts, the page's `lang`, the preview), a selection and a link from the context
+  menus into the journal, a screenshot, a whole page and a picture through a template of one's own
+  made in the options (to the byte), an article under a heading's section (CRLF kept, to the byte),
+  a hostile Polish page (scripts, event handlers, frames, `javascript:`, `data:text/html` and
+  `vbscript:` links) clipped as an article, a whole page and a selection (into a page and the
+  journal) keeping only its text, the popup without a host, the options page. On Linux Chromium takes an extension's language from its
   environment (`LANGUAGE`, then `LC_ALL`, `LC_MESSAGES`, `LANG`), not from Playwright's `locale`, so
   the test gives each browser its own and the machine's language does not matter.
   `BRULION_CLIPPER_SCREENSHOTS=<dir>` saves the popup and the options page of each language, light

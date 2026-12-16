@@ -3,9 +3,12 @@
 #     templates, the manifest's ids against the host's (rust/crates/brulion-clipper), and the
 #     English, Polish and German translations kept alike;
 #   - its packaging script tests (scripts/clipper-pack.sh via tests/scripts/tst_clipper_pack.sh):
-#     syntax, shellcheck, X.Y.Z semver validation, and reproducible archive generation;
-#   - the extension in a real Chromium with brulion-cli as its native messaging host
-#     (scripts/web-test.sh --clipper: tests/web/clipper.e2e.mjs), in each of the three languages.
+#     syntax, shellcheck, X.Y.Z semver validation, each package's manifest shape, and reproducible
+#     archive generation; then `scripts/clipper-pack.sh --lint` (web-ext lint of the Firefox package,
+#     web-ext from the flake's nixpkgs);
+#   - the shipped Chrome package (dist-clipper/brulion-clipper-*-chrome.zip, unzipped) in a real
+#     Chromium with brulion-cli as its native messaging host (scripts/web-test.sh --clipper:
+#     tests/web/clipper.e2e.mjs), in each of the three languages.
 # Changes to the extension, its tests and the host start it: brulion-cli (its src/run.rs routes the
 # browser's launch to serve_clip_host in src/commands/clip.rs), every local crate brulion-clipper and
 # clip.rs reach, and the workspace's Cargo.toml / Cargo.lock (tests/scripts/tst_workflow_paths.py
@@ -19,6 +22,7 @@ on:
     paths:
       - .github/workflows/clipper.yml
       - clipper/**
+      - flake.lock
       - rust/Cargo.lock
       - rust/Cargo.toml
       - rust/crates/brulion-calc/**
@@ -61,6 +65,7 @@ on:
     paths:
       - .github/workflows/clipper.yml
       - clipper/**
+      - flake.lock
       - rust/Cargo.lock
       - rust/Cargo.toml
       - rust/crates/brulion-calc/**
@@ -125,9 +130,9 @@ jobs:
         run: node --test clipper/test/*.test.mjs
 
   pack:
-    name: Packaging script tests (clipper-pack.sh)
+    name: Packaging script tests (clipper-pack.sh) and web-ext lint
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
 
@@ -138,6 +143,18 @@ jobs:
 
       - name: Packaging script tests
         run: bash tests/scripts/tst_clipper_pack.sh
+
+      # web-ext from the flake's nixpkgs (the version `scripts/clipper-pack.sh --lint` takes on NixOS):
+      # errors in the Firefox package fail the job, warnings (Readability's innerHTML) are printed.
+      - uses: DeterminateSystems/nix-installer-action@v23
+
+      - name: web-ext from the flake's nixpkgs
+        run: |
+          path=$(nix build --no-link --print-out-paths --inputs-from . nixpkgs#web-ext)
+          echo "$path/bin" >> "$GITHUB_PATH"
+
+      - name: Package and lint the Firefox package (web-ext lint)
+        run: scripts/clipper-pack.sh --lint
 
   e2e:
     name: Chromium E2E (English, Polish, German)
@@ -177,6 +194,14 @@ jobs:
         run: |
           sudo find /etc/apt/sources.list.d -maxdepth 1 -type f -exec grep -q 'packages\.microsoft\.com' {} \; -delete
           npx --prefix tests/web playwright install --with-deps chromium
+
+      # The tests load the Chrome package a release attaches, not clipper/ itself.
+      - name: Package the extension
+        run: |
+          scripts/clipper-pack.sh
+          zips=(dist-clipper/brulion-clipper-*-chrome.zip)
+          [[ ${#zips[@]} -eq 1 && -s ${zips[0]} ]]
+          echo "BRULION_CLIPPER_ZIP=$PWD/${zips[0]}" >> "$GITHUB_ENV"
 
       # The test gives the browser its language itself, so the machine's must not matter: once as
       # the runner is and once as an English one (docs/CLIPPER.md "Tests").
