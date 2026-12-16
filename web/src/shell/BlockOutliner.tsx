@@ -324,6 +324,54 @@ export function BlockOutliner({
   const pageComments = useAppStore((s) => s.activePageComments);
   const setPendingAgentPrompt = useAppStore((s) => s.setPendingAgentPrompt);
   const pushToast = useAppStore((s) => s.pushToast);
+  /**
+   * Says in a danger toast that a command run without waiting on it failed, as
+   * `CommandPalette.safeRun` does: `runEditorCommand` throws when `editor.command` fails, and
+   * nothing else would catch it (a drop would just snap back, with an unhandled rejection).
+   */
+  const reportCommandError = useCallback(
+    (err: unknown) => {
+      pushToast({
+        id: `outliner-err-${Date.now()}`,
+        message: err instanceof Error ? err.message : String(err),
+        tone: 'danger',
+      });
+    },
+    [pushToast],
+  );
+  /** Runs `work` without waiting on it; its failure is said by `reportCommandError`. */
+  const runSafely = useCallback(
+    (work: Promise<unknown> | undefined | void) => {
+      if (work) void work.catch(reportCommandError);
+    },
+    [reportCommandError],
+  );
+  // For callbacks made once (`splitCapture`) that must still reach today's `pushToast`.
+  const reportCommandErrorRef = useRef(reportCommandError);
+  reportCommandErrorRef.current = reportCommandError;
+  /**
+   * Applies what the AI writing dialog generated. The dialog is closed by then, so when the
+   * command fails the text must not go with it: the danger toast stays until dismissed and its
+   * action copies the generated text.
+   */
+  const applyWritingResult = useCallback(
+    (work: Promise<unknown>, generated: string) => {
+      void work.catch((err: unknown) => {
+        pushToast({
+          id: `outliner-writing-err-${Date.now()}`,
+          message: err instanceof Error ? err.message : String(err),
+          tone: 'danger',
+          durationMs: 0,
+          actionLabel: t('bulkCopy'),
+          onAction: () => {
+            const copied = navigator.clipboard?.writeText(generated);
+            if (copied) void copied.catch(() => {});
+          },
+        });
+      });
+    },
+    [pushToast, t],
+  );
   const spellEnabled = useAppStore((s) => s.spellEnabled);
   const spellRevision = useAppStore((s) => s.spellRevision);
   const checkSpelling = useAppStore((s) => s.checkSpelling);
@@ -603,7 +651,7 @@ export function BlockOutliner({
         if (anc.indent < curIndent) {
           curIndent = anc.indent;
           if (anc.collapsed) {
-            void runEditorCommand(pageId, { type: 'toggleBlockFold', blockId: anc.id });
+            runSafely(runEditorCommand(pageId, { type: 'toggleBlockFold', blockId: anc.id }));
           }
         }
       }
@@ -614,7 +662,15 @@ export function BlockOutliner({
         activeEl.scrollIntoView({ block: 'center', behavior: 'auto' });
       }
     });
-  }, [findQuery, activeFindGlobalIndex, findLocalActiveByBlockId, blocks, pageId, runEditorCommand]);
+  }, [
+    findQuery,
+    activeFindGlobalIndex,
+    findLocalActiveByBlockId,
+    blocks,
+    pageId,
+    runEditorCommand,
+    runSafely,
+  ]);
 
   // Selection helpers
   const selectedBounds = useMemo(() => {
@@ -999,7 +1055,7 @@ export function BlockOutliner({
         );
         rowEl?.scrollIntoView?.({ block: 'center', behavior: 'smooth' });
       });
-    })();
+    })().catch(reportCommandError);
   }, [
     pendingJumpLine,
     pageId,
@@ -1008,6 +1064,7 @@ export function BlockOutliner({
     zoomBlockId,
     clearPendingJumpLine,
     runEditorCommand,
+    reportCommandError,
   ]);
 
   const activateAppendRow = useCallback(
@@ -1063,12 +1120,20 @@ export function BlockOutliner({
         setAppendDraft('');
         setAppendIsTask(false);
         if (pendingText.trim().length > 0) {
-          void commitAppendDraft(pendingText, pendingIndent, pendingTask);
+          runSafely(commitAppendDraft(pendingText, pendingIndent, pendingTask));
         }
       }
       setFocusedBlockId(blockId);
     },
-    [clearSelection, appendActive, appendDraft, appendIndent, appendIsTask, commitAppendDraft],
+    [
+      clearSelection,
+      appendActive,
+      appendDraft,
+      appendIndent,
+      appendIsTask,
+      commitAppendDraft,
+      runSafely,
+    ],
   );
 
   const handleCommitText = useCallback(
@@ -1215,7 +1280,7 @@ export function BlockOutliner({
         if (!session || session.sourceBlockId !== blockId) return;
         session.composing = composing;
         if (!composing && session.resolvedCreated) {
-          void completeSplitHandoffRef.current(session);
+          void completeSplitHandoffRef.current(session).catch(reportCommandErrorRef.current);
         }
       },
       cancel: (blockId) => {
@@ -1448,11 +1513,11 @@ export function BlockOutliner({
         ephemeralEmptyBlockIdRef.current = null;
         const block = blocks.find((b) => b.id === blockId);
         if (block && block.text.trim() === '' && !block.hasChildren && blocks.length > 1) {
-          void runEditorCommand(pageId, { type: 'deleteBlock', blockId });
+          runSafely(runEditorCommand(pageId, { type: 'deleteBlock', blockId }));
         }
       }
     },
-    [blocks, pageId, runEditorCommand],
+    [blocks, pageId, runEditorCommand, runSafely],
   );
 
   const handleConsumePendingCaret = useCallback(() => {
@@ -1518,7 +1583,7 @@ export function BlockOutliner({
           tone: 'neutral',
           actionLabel: t('bulkUndo'),
           onAction: () => {
-            void handleOutlinerUndo();
+            runSafely(handleOutlinerUndo());
           },
         });
       }
@@ -1532,6 +1597,7 @@ export function BlockOutliner({
       pushToast,
       t,
       handleOutlinerUndo,
+      runSafely,
     ],
   );
 
@@ -1632,16 +1698,16 @@ export function BlockOutliner({
       }
       event.preventDefault();
       if (isUndo) {
-        void handleOutlinerUndo();
+        runSafely(handleOutlinerUndo());
       } else {
-        void handleRedo();
+        runSafely(handleRedo());
       }
     };
     window.addEventListener('keydown', onWindowKeyDown);
     return () => {
       window.removeEventListener('keydown', onWindowKeyDown);
     };
-  }, [handleOutlinerUndo, handleRedo]);
+  }, [handleOutlinerUndo, handleRedo, runSafely]);
 
   const handleListKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     if (!selectionRange || visibleEntries.length === 0) return;
@@ -1651,14 +1717,14 @@ export function BlockOutliner({
     if (mod && !event.altKey && key === 'z' && !event.shiftKey) {
       event.preventDefault();
       event.stopPropagation();
-      void handleOutlinerUndo();
+      runSafely(handleOutlinerUndo());
       return;
     }
 
     if (mod && !event.altKey && ((key === 'z' && event.shiftKey) || key === 'y')) {
       event.preventDefault();
       event.stopPropagation();
-      void handleRedo();
+      runSafely(handleRedo());
       return;
     }
 
@@ -1722,29 +1788,29 @@ export function BlockOutliner({
 
     if (mod && key === 'c') {
       event.preventDefault();
-      void copySelectedMarkdown();
+      runSafely(copySelectedMarkdown());
       return;
     }
 
     if (mod && key === 'x') {
       event.preventDefault();
-      void deleteSelectedBlocks(true);
+      runSafely(deleteSelectedBlocks(true));
       return;
     }
 
     if (event.key === 'Tab') {
       event.preventDefault();
       if (event.shiftKey) {
-        void outdentSelectedBlocks();
+        runSafely(outdentSelectedBlocks());
       } else {
-        void indentSelectedBlocks();
+        runSafely(indentSelectedBlocks());
       }
       return;
     }
 
     if (event.key === 'Delete' || event.key === 'Backspace') {
       event.preventDefault();
-      void deleteSelectedBlocks(false);
+      runSafely(deleteSelectedBlocks(false));
     }
   };
 
@@ -2097,11 +2163,13 @@ export function BlockOutliner({
                     targetGap: finalDrag.targetGap,
                     targetDepth: finalDrag.targetDepth,
                   } as const);
-            void runEditorCommand(pageId, cmd).then(() => {
-              setJustMovedIds(new Set(finalDrag.dragIds));
-              setLiveMessage(t('blockDropAnnounce', { depth: finalDrag.targetDepth }));
-              window.setTimeout(() => setJustMovedIds(new Set()), 400);
-            });
+            runSafely(
+              runEditorCommand(pageId, cmd).then(() => {
+                setJustMovedIds(new Set(finalDrag.dragIds));
+                setLiveMessage(t('blockDropAnnounce', { depth: finalDrag.targetDepth }));
+                window.setTimeout(() => setJustMovedIds(new Set()), 400);
+              }),
+            );
           }
         } else {
           setDragState(null);
@@ -2123,6 +2191,7 @@ export function BlockOutliner({
       selectedBounds,
       computeDropTarget,
       runEditorCommand,
+      runSafely,
       pageId,
       t,
     ],
@@ -2242,16 +2311,22 @@ export function BlockOutliner({
             scope: 'block',
             pageContext: pageTitle,
             onApplyReplace: (next) => {
-              void runEditorCommand(pageId, { type: 'updateBlock', blockId: block.id, text: next });
+              applyWritingResult(
+                runEditorCommand(pageId, { type: 'updateBlock', blockId: block.id, text: next }),
+                next,
+              );
             },
             onApplyInsertBelow: (next) => {
-              void runEditorCommand(pageId, {
-                type: 'insertBlockAfter',
-                afterBlockId: block.id,
-                text: next,
-                indent: block.indent,
-                isTask: false,
-              });
+              applyWritingResult(
+                runEditorCommand(pageId, {
+                  type: 'insertBlockAfter',
+                  afterBlockId: block.id,
+                  text: next,
+                  indent: block.indent,
+                  isTask: false,
+                }),
+                next,
+              );
             },
           });
           break;
@@ -2326,6 +2401,7 @@ export function BlockOutliner({
       outdentSelectedBlocks,
       deleteSelectedBlocks,
       handleCommentSelection,
+      applyWritingResult,
     ],
   );
 
@@ -2557,7 +2633,7 @@ export function BlockOutliner({
           setFocusedBlockId(destId);
           setPendingCaret({ blockId: destId, offset: res.column });
         }
-      });
+      }).catch(reportCommandError);
 
       return true;
     },
@@ -2569,6 +2645,7 @@ export function BlockOutliner({
       visibleEntries,
       feedVimKey,
       runEditorCommand,
+      reportCommandError,
       pageId,
       onVimCursorChange,
       onRequestVimPrompt,
@@ -2727,7 +2804,7 @@ export function BlockOutliner({
         pageContext: pageTitle,
         onApplyReplace: (next) => setAppendDraft(next),
         onApplyInsertBelow: (next) => {
-          void commitAppendDraft(next, appendIndent, appendIsTask);
+          applyWritingResult(commitAppendDraft(next, appendIndent, appendIsTask), next);
         },
       });
       return;
@@ -2737,7 +2814,7 @@ export function BlockOutliner({
       const cleaned = `${before}${after}`.trimEnd();
       commitAppendProgrammaticDraft(cleaned, Math.min(before.length, cleaned.length));
       setAppendDismissedTriggerKey(null);
-      void runExtensionCommand(option.extensionId, option.commandId);
+      runSafely(runExtensionCommand(option.extensionId, option.commandId));
       return;
     }
 
@@ -2824,7 +2901,7 @@ export function BlockOutliner({
         event.stopPropagation();
         const chosen = appendAutocompleteOptions[appendAcIndex] ?? appendAutocompleteOptions[0];
         if (chosen) {
-          void applyAppendAutocompleteOption(chosen);
+          runSafely(applyAppendAutocompleteOption(chosen));
         }
         return;
       }
@@ -2848,7 +2925,7 @@ export function BlockOutliner({
               if (!resolved) return null;
               return onOpenPage
                 ? () => onOpenPage(resolved.id)
-                : () => void openPage(resolved.id);
+                : () => runSafely(openPage(resolved.id));
             })();
         if (openTarget) {
           event.preventDefault();
@@ -2864,7 +2941,8 @@ export function BlockOutliner({
           setAppendCaret(0);
           setAppendDismissedTriggerKey(null);
           setAppendDatePickerOpen(false);
-          void commitAppendDraft(text, indent, isTask).then(openTarget, () => {
+          void commitAppendDraft(text, indent, isTask).then(openTarget, (err: unknown) => {
+            reportCommandError(err);
             // Keep the words when saving failed: give the row its draft back, stay on the page.
             setAppendDraft(text);
             setAppendIndent(indent);
@@ -2906,15 +2984,17 @@ export function BlockOutliner({
         setAppendCaret(0);
         setAppendDismissedTriggerKey(null);
         setAppendDatePickerOpen(false);
-        void commitAppendDraft(text, indent, isTask).then(() => {
-          requestAnimationFrame(() => {
-            const el = appendTextareaRef.current;
-            if (el) {
-              el.focus();
-              el.setSelectionRange(0, 0);
-            }
-          });
-        });
+        runSafely(
+          commitAppendDraft(text, indent, isTask).then(() => {
+            requestAnimationFrame(() => {
+              const el = appendTextareaRef.current;
+              if (el) {
+                el.focus();
+                el.setSelectionRange(0, 0);
+              }
+            });
+          }),
+        );
         return;
       }
 
@@ -2971,7 +3051,7 @@ export function BlockOutliner({
         setAppendDraft('');
         setAppendIsTask(false);
         if (text.trim().length > 0) {
-          void commitAppendDraft(text, indent, isTask);
+          runSafely(commitAppendDraft(text, indent, isTask));
         }
         setFocusedBlockId(lastVisibleEntry.block.id);
         setPendingCaret({
@@ -3005,7 +3085,7 @@ export function BlockOutliner({
     setAppendIsTask(false);
     setAppendCaret(0);
     if (text.trim().length > 0) {
-      void commitAppendDraft(text, indent, isTask);
+      runSafely(commitAppendDraft(text, indent, isTask));
     }
   };
 
@@ -3017,10 +3097,10 @@ export function BlockOutliner({
       }
       requestInlineEncrypt(pageId, selectedText);
       if (activeDestination !== 'page') {
-        void openPage(pageId);
+        runSafely(openPage(pageId));
       }
     },
-    [onEncryptSelection, requestInlineEncrypt, pageId, activeDestination, openPage],
+    [onEncryptSelection, requestInlineEncrypt, pageId, activeDestination, openPage, runSafely],
   );
 
   // A block's threads are those whose comment file names the block's `^id`.
@@ -3055,9 +3135,9 @@ export function BlockOutliner({
         return;
       }
       setPendingAgentPrompt(selectedText);
-      void navigate({ destination: 'agents' });
+      runSafely(navigate({ destination: 'agents' }));
     },
-    [onAskAiSelection, setPendingAgentPrompt, navigate],
+    [onAskAiSelection, setPendingAgentPrompt, navigate, runSafely],
   );
 
   // Build dependency candidate list from task blocks on the current page
@@ -3312,16 +3392,22 @@ export function BlockOutliner({
                   scope,
                   pageContext: pageTitle,
                   onApplyReplace: (next) => {
-                    void runEditorCommand(pageId, { type: 'updateBlock', blockId: id, text: next });
+                    applyWritingResult(
+                      runEditorCommand(pageId, { type: 'updateBlock', blockId: id, text: next }),
+                      next,
+                    );
                   },
                   onApplyInsertBelow: (next) => {
-                    void runEditorCommand(pageId, {
-                      type: 'insertBlockAfter',
-                      afterBlockId: id,
-                      text: next,
-                      indent: block.indent,
-                      isTask: false,
-                    });
+                    applyWritingResult(
+                      runEditorCommand(pageId, {
+                        type: 'insertBlockAfter',
+                        afterBlockId: id,
+                        text: next,
+                        indent: block.indent,
+                        isTask: false,
+                      }),
+                      next,
+                    );
                   },
                 })
               }
@@ -3333,7 +3419,7 @@ export function BlockOutliner({
               richOccurrenceIndex={richOccurrenceByBlockId.get(block.id) ?? 0}
               onRichBlocksReload={onRichBlocksReload}
               inlineCalcs={inlineCalcs}
-              onOpenPage={onOpenPage ?? ((id) => void openPage(id))}
+              onOpenPage={onOpenPage ?? ((id) => runSafely(openPage(id)))}
               onOpenImage={onOpenImage}
               draftSyncVersion={draftSyncVersion + (blockSyncVersions[block.id] ?? 0)}
               canNavigateUp={visIdx > 0}
@@ -3453,7 +3539,7 @@ export function BlockOutliner({
                           selectedIndex={appendAcIndex}
                           datePickerOpen={appendDatePickerOpen}
                           onHighlight={setAppendAcIndex}
-                          onSelect={(option) => void applyAppendAutocompleteOption(option)}
+                          onSelect={(option) => runSafely(applyAppendAutocompleteOption(option))}
                           onOpenDatePicker={() => setAppendDatePickerOpen(true)}
                           onCloseDatePicker={() => {
                             setAppendDatePickerOpen(false);
@@ -3467,7 +3553,7 @@ export function BlockOutliner({
                           options={appendAutocompleteOptions}
                           selectedIndex={appendAcIndex}
                           onHighlight={setAppendAcIndex}
-                          onSelect={(option) => void applyAppendAutocompleteOption(option)}
+                          onSelect={(option) => runSafely(applyAppendAutocompleteOption(option))}
                         />
                       )
                     ) : null}
@@ -3515,7 +3601,7 @@ export function BlockOutliner({
             aria-label={t('bulkCopy')}
             title={t('bulkCopy')}
             data-testid="block-bulk-copy"
-            onClick={() => void copySelectedMarkdown()}
+            onClick={() => runSafely(copySelectedMarkdown())}
           >
             <Copy size={15} aria-hidden="true" />
             <span className="block-bulk-bar__label">{t('bulkCopy')}</span>
@@ -3530,7 +3616,7 @@ export function BlockOutliner({
             aria-label={t('bulkCut')}
             title={t('bulkCut')}
             data-testid="block-bulk-cut"
-            onClick={() => void deleteSelectedBlocks(true)}
+            onClick={() => runSafely(deleteSelectedBlocks(true))}
           >
             <Scissors size={15} aria-hidden="true" />
             <span className="block-bulk-bar__label">{t('bulkCut')}</span>
@@ -3546,7 +3632,7 @@ export function BlockOutliner({
             aria-label={t('bulkIndent')}
             title={t('bulkIndent')}
             data-testid="block-bulk-indent"
-            onClick={() => void indentSelectedBlocks()}
+            onClick={() => runSafely(indentSelectedBlocks())}
           >
             <IndentIncrease size={15} aria-hidden="true" />
             <span className="block-bulk-bar__label">{t('bulkIndent')}</span>
@@ -3561,7 +3647,7 @@ export function BlockOutliner({
             aria-label={t('bulkOutdent')}
             title={t('bulkOutdent')}
             data-testid="block-bulk-outdent"
-            onClick={() => void outdentSelectedBlocks()}
+            onClick={() => runSafely(outdentSelectedBlocks())}
           >
             <IndentDecrease size={15} aria-hidden="true" />
             <span className="block-bulk-bar__label">{t('bulkOutdent')}</span>
@@ -3577,7 +3663,7 @@ export function BlockOutliner({
             aria-label={t('bulkDelete')}
             title={t('bulkDelete')}
             data-testid="block-bulk-delete"
-            onClick={() => void deleteSelectedBlocks(false)}
+            onClick={() => runSafely(deleteSelectedBlocks(false))}
           >
             <Trash2 size={15} aria-hidden="true" />
             <span className="block-bulk-bar__label">{t('bulkDelete')}</span>
@@ -3633,7 +3719,7 @@ export function BlockOutliner({
         canMoveDown={activeBlockMenuIdx >= 0 && activeBlockMenuIdx < blocks.length - 1}
         canIndent={activeBlockMenuIdx > 0}
         canOutdent={Boolean(activeBlockMenuBlock && activeBlockMenuBlock.indent > 0)}
-        onAction={(act) => void handleBlockMenuAction(act)}
+        onAction={(act) => runSafely(handleBlockMenuAction(act))}
         onClose={() => setBlockMenuState(null)}
       />
 
@@ -3643,9 +3729,9 @@ export function BlockOutliner({
         anchor={spellPopoverState?.anchor ?? null}
         word={spellPopoverState?.mark.word ?? ''}
         suggestions={spellPopoverState?.mark.suggestions ?? []}
-        onApplySuggestion={(rep) => void handleApplySpellSuggestion(rep)}
-        onAddToDictionary={(word) => void addSpellWord(word)}
-        onIgnore={(word) => void ignoreSpellWord(word)}
+        onApplySuggestion={(rep) => runSafely(handleApplySpellSuggestion(rep))}
+        onAddToDictionary={(word) => runSafely(addSpellWord(word))}
+        onIgnore={(word) => runSafely(ignoreSpellWord(word))}
         onMoreBlockActions={() => {
           if (spellPopoverState) {
             setBlockMenuState({
@@ -3666,19 +3752,23 @@ export function BlockOutliner({
         dependencyCount={activeTaskMenuBlock?.dependsOn?.length ?? 0}
         onSelectStatus={(status) => {
           if (!activeTaskMenuBlock) return;
-          void runEditorCommand(pageId, {
-            type: 'setTaskStatus',
-            blockId: activeTaskMenuBlock.id,
-            status,
-          });
+          runSafely(
+            runEditorCommand(pageId, {
+              type: 'setTaskStatus',
+              blockId: activeTaskMenuBlock.id,
+              status,
+            }),
+          );
         }}
         onSelectPriority={(priority) => {
           if (!activeTaskMenuBlock) return;
-          void runEditorCommand(pageId, {
-            type: 'setBlockPriority',
-            blockId: activeTaskMenuBlock.id,
-            priority,
-          });
+          runSafely(
+            runEditorCommand(pageId, {
+              type: 'setBlockPriority',
+              blockId: activeTaskMenuBlock.id,
+              priority,
+            }),
+          );
         }}
         onOpenDependencies={() => {
           if (activeTaskMenuBlock) {
@@ -3698,22 +3788,26 @@ export function BlockOutliner({
         candidates={dependencyCandidates}
         onAddBlocker={(candidate) => {
           if (!activeTaskDepsBlock) return;
-          void runEditorCommand(pageId, {
-            type: 'setBlockDependency',
-            blockId: activeTaskDepsBlock.id,
-            action: 'add',
-            dependencyId: candidate.taskId,
-            targetBlockId: candidate.blockId,
-          });
+          runSafely(
+            runEditorCommand(pageId, {
+              type: 'setBlockDependency',
+              blockId: activeTaskDepsBlock.id,
+              action: 'add',
+              dependencyId: candidate.taskId,
+              targetBlockId: candidate.blockId,
+            }),
+          );
         }}
         onRemoveBlocker={(depId) => {
           if (!activeTaskDepsBlock) return;
-          void runEditorCommand(pageId, {
-            type: 'setBlockDependency',
-            blockId: activeTaskDepsBlock.id,
-            action: 'remove',
-            dependencyId: depId,
-          });
+          runSafely(
+            runEditorCommand(pageId, {
+              type: 'setBlockDependency',
+              blockId: activeTaskDepsBlock.id,
+              action: 'remove',
+              dependencyId: depId,
+            }),
+          );
         }}
         onClose={() => setTaskDepsBlockId(null)}
       />
@@ -3744,27 +3838,31 @@ export function BlockOutliner({
           if (!dateChipMenuState || !activeDateChipBlock) return;
           const rpcKind =
             dateChipMenuState.kind === 'alarm' ? 'reminder' : dateChipMenuState.kind;
-          void runEditorCommand(pageId, {
-            type: 'setBlockDate',
-            blockId: activeDateChipBlock.id,
-            kind: rpcKind,
-            date: next.date,
-            time: next.time || undefined,
-            alarm: rpcKind === 'reminder' ? next.alarm : undefined,
-            recurrence: next.recurrence,
-          });
+          runSafely(
+            runEditorCommand(pageId, {
+              type: 'setBlockDate',
+              blockId: activeDateChipBlock.id,
+              kind: rpcKind,
+              date: next.date,
+              time: next.time || undefined,
+              alarm: rpcKind === 'reminder' ? next.alarm : undefined,
+              recurrence: next.recurrence,
+            }),
+          );
         }}
         onRemove={() => {
           if (!dateChipMenuState || !activeDateChipBlock) return;
           const rpcKind =
             dateChipMenuState.kind === 'alarm' ? 'reminder' : dateChipMenuState.kind;
-          void runEditorCommand(pageId, {
-            type: 'setBlockDate',
-            blockId: activeDateChipBlock.id,
-            kind: rpcKind,
-            date: '',
-            time: '',
-          });
+          runSafely(
+            runEditorCommand(pageId, {
+              type: 'setBlockDate',
+              blockId: activeDateChipBlock.id,
+              kind: rpcKind,
+              date: '',
+              time: '',
+            }),
+          );
         }}
         onClose={() => setDateChipMenuState(null)}
       />
