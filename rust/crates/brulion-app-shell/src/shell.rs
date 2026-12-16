@@ -4818,16 +4818,7 @@ impl AppShell {
                 if !reloc.path.is_empty() && reloc.path != norm {
                     let old_path = norm;
                     norm = reloc.path;
-                    self.security.renamed(&old_path, &norm);
-                    let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
-                    if open.favorites.remove(&old_path) {
-                        save_favorite(&mut open.vault, &old_path, false);
-                        save_favorite(&mut open.vault, &norm, true);
-                        open.favorites.insert(norm.clone());
-                    }
-                    if let Some(session) = self.sessions.remove(&old_path) {
-                        self.sessions.insert(norm.clone(), session);
-                    }
+                    self.migrate_relocated_page(&old_path, &norm, &reloc.rewritten)?;
                     retarget = Some((old_path, norm.clone(), new_title.to_string()));
                 }
             }
@@ -4901,21 +4892,15 @@ impl AppShell {
                     open.sync_events();
                     let old_path = norm;
                     norm = reloc.path;
-                    if open.favorites.remove(&old_path) {
-                        save_favorite(&mut open.vault, &old_path, false);
-                        save_favorite(&mut open.vault, &norm, true);
-                        open.favorites.insert(norm.clone());
-                    }
-                    if let Some(session) = self.sessions.remove(&old_path) {
-                        self.sessions.insert(norm.clone(), session);
-                    }
-                    for rewritten_path in &reloc.rewritten {
-                        if let Some(session) = self.sessions.get_mut(rewritten_path)
-                            && let Some(updated_text) = open.vault.read_text(rewritten_path)
-                        {
-                            session.sync_from_source(&updated_text);
-                        }
-                    }
+                    migrate_relocated_page_state(
+                        open,
+                        &mut self.sessions,
+                        &mut self.security,
+                        &self.time_zone,
+                        &old_path,
+                        &norm,
+                        &reloc.rewritten,
+                    );
                     retarget = Some((old_path, norm.clone(), new_title.to_string()));
                 }
             }
@@ -5239,6 +5224,27 @@ impl AppShell {
         self.finish_page_relocation(&old_path, reloc, "move")
     }
 
+    /// Moves a relocated note's state (favourite, editor session, comments, security cache)
+    /// from `old_path` to `new_path`; see [`migrate_relocated_page_state`].
+    fn migrate_relocated_page(
+        &mut self,
+        old_path: &str,
+        new_path: &str,
+        rewritten: &[String],
+    ) -> Result<(), RpcError> {
+        let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
+        migrate_relocated_page_state(
+            open,
+            &mut self.sessions,
+            &mut self.security,
+            &self.time_zone,
+            old_path,
+            new_path,
+            rewritten,
+        );
+        Ok(())
+    }
+
     fn finish_page_relocation(
         &mut self,
         old_path: &str,
@@ -5270,26 +5276,15 @@ impl AppShell {
             let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
             open.sync_events();
             let new_path = reloc.path;
-            if new_path != old_path {
-                if open.favorites.remove(old_path) {
-                    save_favorite(&mut open.vault, old_path, false);
-                    save_favorite(&mut open.vault, &new_path, true);
-                    open.favorites.insert(new_path.clone());
-                }
-                if let Some(session) = self.sessions.remove(old_path) {
-                    self.sessions.insert(new_path.clone(), session);
-                }
-                follow_comment_rename(&mut open.vault, old_path, &new_path, &self.time_zone);
-                self.security.renamed(old_path, &new_path);
-            }
-            // Re-sync any pages whose links were rewritten by `relocate`.
-            for rewritten_path in &reloc.rewritten {
-                if let Some(session) = self.sessions.get_mut(rewritten_path)
-                    && let Some(updated_text) = open.vault.read_text(rewritten_path)
-                {
-                    session.sync_from_source(&updated_text);
-                }
-            }
+            migrate_relocated_page_state(
+                open,
+                &mut self.sessions,
+                &mut self.security,
+                &self.time_zone,
+                old_path,
+                &new_path,
+                &reloc.rewritten,
+            );
             (open.vault.root_path().to_string(), new_path)
         };
 
@@ -9271,6 +9266,42 @@ impl AppShell {
     fn next_id(&mut self, prefix: &str) -> String {
         self.id_counter += 1;
         format!("{prefix}-{}", self.id_counter)
+    }
+}
+
+/// The state a note carries besides its file, moved from `old_path` to `new_path` after the
+/// note was renamed or moved (`page.rename`, `page.move` and `page.write`'s title rename alike):
+/// its favourite mark, its editor session, its comments, the security cache (an unlocked
+/// `.mdenc` note, its remembered password and decrypted inline fragments), and the sessions of
+/// the notes whose links the relocation rewrote. Nothing changes when the path stayed the same.
+fn migrate_relocated_page_state(
+    open: &mut OpenVault,
+    sessions: &mut HashMap<String, PageEditorSession>,
+    security: &mut SecurityState,
+    tz: &TimeZone,
+    old_path: &str,
+    new_path: &str,
+    rewritten: &[String],
+) {
+    if new_path != old_path {
+        if open.favorites.remove(old_path) {
+            save_favorite(&mut open.vault, old_path, false);
+            save_favorite(&mut open.vault, new_path, true);
+            open.favorites.insert(new_path.to_string());
+        }
+        if let Some(session) = sessions.remove(old_path) {
+            sessions.insert(new_path.to_string(), session);
+        }
+        follow_comment_rename(&mut open.vault, old_path, new_path, tz);
+        security.renamed(old_path, new_path);
+    }
+    // Re-sync any pages whose links were rewritten by `relocate`.
+    for rewritten_path in rewritten {
+        if let Some(session) = sessions.get_mut(rewritten_path)
+            && let Some(updated_text) = open.vault.read_text(rewritten_path)
+        {
+            session.sync_from_source(&updated_text);
+        }
     }
 }
 
