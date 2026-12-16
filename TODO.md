@@ -58,24 +58,11 @@ additional deep-dive audit waves whenever the backlog drains while quota remains
   - **Done when:** All four Enter handlers return early when `e.nativeEvent.isComposing || e.keyCode === 229` (matching PR #616's rule), while plain Enter outside composition behaves as before.
   - **Tests:** Failing Vitest tests FIRST for both `FindBar` (find + replace inputs) and `TypedPropertyRow` (chip input with/without suggestions + key rename input) asserting `isComposing: true` and `keyCode: 229` do nothing while plain Enter with Polish text (`Zażółć gęślą jaźń ąćęłńóśźż`) still acts. Then `npm --prefix web run check`.
 
-- **[TEST] Luau lexer: span invariants, multi-line state, CRLF/CR, long-bracket and escape edges** *(proposed by audit-1-rust-core, 2026-12-16)*
-  - **Scope:** `rust/crates/brulion-syntax/`
-  - **Problem:**
-    - `src/luau.rs` has 601 lines of byte-level lexing and only 10 tests (`tests/luau.rs`).
-    - `quoted` (`:308-323`) and `backtick` skip escapes with `i += 2`, which can land inside a multi-byte character after `\`.
-    - The long-bracket level is capped at 255 by the packed state (`:198`), so `[` + 300 `=` + `[` never closes and colours the rest of the file as a string.
-    - A `"…\` line continuation does not carry state to the next line.
-    - None of this is tested.
-  - **Done when:** These tests exist and pass, and the 255 cap and the `\`-continuation behaviour are either fixed or pinned as documented behaviour.
-  - **Tests:**
-    - Proptest over Luau-ish text mixed with `ąćęłńóśźż`, emoji, `\`, quotes, backticks, `[==[` and `--[[`: spans are sorted, non-overlapping, inside the line and on character boundaries.
-    - Proptest: `lex_luau(text)` equals per-line `lex_luau_line` with the state carried over.
-    - `pack`/`unpack` round-trip for levels 0, 1, 255 and 300.
-    - `\n`, `\r\n` and `\r` line breaks.
-    - Interpolation nested 31, 32 and 33 deep; `}` inside a string inside `{…}`.
-    - Numbers: `0x1F_FF`, `.5`, `1..2`, `1e+5`, `1e`.
-    - The `brulion.ui.text` field chain and `function M:go`.
-    - `cargo test -p brulion-syntax`
+- **[P2-BUG] Luau lexer: carry quoted-string `\` and `\z` continuations across line breaks** *(harvested from merged PR #658, 2026-12-16)*
+  - **Scope:** `rust/crates/brulion-syntax/src/luau.rs`, `rust/crates/brulion-syntax/tests/`, `rust/crates/brulion-codefiles/tests/qt_oracle.txt`
+  - **Problem:** In Luau, `"…\` and `\z` continue a quoted string onto the next line, but `brulion-syntax` currently ends quoted strings at the line break and highlights the next line as code (inherited from the old C++ highlighter, pinned at row 3529 of `brulion-codefiles/tests/qt_oracle.txt`).
+  - **Done when:** `LuauState` carries quoted-string continuation across line breaks (LF, CRLF, CR), the pinned `quoted_string_ends_with_its_line_even_after_a_backslash` test in `brulion-syntax` is updated to assert continuation (including Polish characters `ąćęłńóśźż`), and row 3529 of `brulion-codefiles/tests/qt_oracle.txt` is updated and documented as a deliberate improvement over the legacy C++ highlighter.
+  - **Tests:** Failing test first for single- and double-quoted `\` and `\z` multiline continuations, then `CARGO_BUILD_JOBS=1 cargo test -p brulion-syntax -p brulion-codefiles`, `cargo clippy -p brulion-syntax -p brulion-codefiles --all-targets -- -D warnings`, and `cargo fmt --all --check`.
 
 - **[TEST] Chart numeric robustness and hostile-label escaping** *(proposed by audit-1-rust-core, 2026-12-16)*
   - **Scope:** `rust/crates/brulion-chart/`
