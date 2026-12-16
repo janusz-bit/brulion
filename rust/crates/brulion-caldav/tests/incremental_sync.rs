@@ -673,8 +673,10 @@ fn full_listing_with_one_of_many_events_left_replaces_the_copy() {
     assert_eq!(dev.count_data("żółć"), KNOWN);
 }
 
-/// The events' guard is about an empty listing only: more than 5 known and none listed is an
-/// error that removes nothing (unless confirmed); 5 known and none listed is believed.
+/// The events' guard is about an empty listing only: more than 5 known and none listed is held
+/// for a confirmation — reported as `needs_confirmation` with the held events' summaries, no
+/// error, nothing removed and the token kept — and a confirmed run believes it; 5 known and none
+/// listed is believed at once.
 #[test]
 fn empty_listing_is_held_back_above_five_events() {
     for (known, held) in [(5, false), (6, true), (500, true)] {
@@ -684,19 +686,43 @@ fn empty_listing_is_held_back_above_five_events() {
             server.put_member(
                 "praca",
                 &zdarzenie(i),
-                &vevent(&format!("z{i}"), &format!("Zdarzenie {i}")),
+                &vevent(&format!("z{i}"), &format!("Zdarzenie {i} ąćęłńóśźż")),
             );
         }
         let dev = Device::new(loop_, &server, false);
         dev.ok_run();
         let before = dev.etags();
+        let token = dev.state().sync_token;
         assert_eq!(before.len(), known);
         for i in 0..known {
             server.remove_member("praca", &zdarzenie(i));
         }
         let report = dev.run(false);
+        assert!(
+            !report.error.is_error(),
+            "{known}: {}",
+            report.error.message
+        );
+        assert!(report.failed.is_empty(), "{known}");
         if held {
-            assert!(report.error.is_error(), "{known}: not held");
+            assert!(report.needs_confirmation, "{known}: not held");
+            let mut expected: Vec<String> = (0..known)
+                .map(|i| format!("Zdarzenie {i} ąćęłńóśźż"))
+                .collect();
+            expected.sort();
+            let mut pending = report.pending_deletions.clone();
+            pending.sort();
+            assert_eq!(pending, expected, "{known}");
+            assert_eq!(report.deleted_local, 0, "{known}");
+            assert!(report.changed_calendars.is_empty(), "{known}");
+            assert_eq!(dev.etags(), before, "{known}");
+            assert_eq!(dev.count_data("ąćęłńóśźż"), known, "{known}");
+            let st = dev.state();
+            assert_eq!(st.sync_token, token, "{known}");
+            assert!(st.error.is_empty(), "{known}: {}", st.error);
+            // Held again, unchanged, until confirmed.
+            let again = dev.run(false);
+            assert!(again.needs_confirmation, "{known}");
             assert_eq!(dev.etags(), before, "{known}");
             // Confirmed by hand: believed.
             let confirmed = dev.run(true);
@@ -705,14 +731,20 @@ fn empty_listing_is_held_back_above_five_events() {
                 "{known}: {}",
                 confirmed.error.message
             );
-        } else {
+            assert!(!confirmed.needs_confirmation, "{known}");
+            assert!(confirmed.pending_deletions.is_empty(), "{known}");
             assert!(
-                !report.error.is_error(),
-                "{known}: {}",
-                report.error.message
+                confirmed.changed_calendars.contains(&"c-1".to_owned()),
+                "{known}"
             );
+        } else {
+            assert!(!report.needs_confirmation, "{known}");
+            assert!(report.pending_deletions.is_empty(), "{known}");
         }
         assert!(dev.state().resources.is_empty(), "{known}");
+        // An empty calendar stays quiet afterwards.
+        let quiet = dev.ok_run();
+        assert!(!quiet.needs_confirmation, "{known}");
     }
 }
 

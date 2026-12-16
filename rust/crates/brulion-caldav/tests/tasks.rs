@@ -727,7 +727,9 @@ fn mass_deletion_waits_for_confirmation() {
         other.remove_member("praca", &format!("t{i}.ics"));
     }
     let report = dev2.run(false);
-    assert!(report.error.is_error());
+    assert!(!report.error.is_error(), "{}", report.error.message);
+    assert!(report.needs_confirmation);
+    assert_eq!(report.pending_deletions.len(), 8);
     assert_eq!(dev2.page(), before);
 }
 

@@ -18,7 +18,7 @@ use brulion_index::VaultIndex;
 use brulion_io::ical::{self, parse_date_time};
 use brulion_log::{Level, redact};
 use brulion_qt::{IsoDateTime, IsoZone, simplified};
-use brulion_qurl::Url;
+use brulion_qurl::{Url, from_percent_encoding};
 use brulion_sync::errors::{WebDavError, WebDavErrorCode, web_dav_error_code_name};
 use brulion_sync::http::HttpTransport;
 use brulion_sync::remote::{LockAttempt, Post, StoreLocker};
@@ -46,6 +46,7 @@ use crate::store::{
 };
 use crate::taskmap::{TodoContext, serialize};
 use crate::tasksync::{RemoteOp, RemoteOpKind, TaskReconciler, TaskSyncInput};
+use crate::util::compare_ignoring_case;
 
 type PasswordLookup = Rc<dyn Fn(&str) -> String>;
 type ClockFn = Rc<dyn Fn() -> Timestamp>;
@@ -1141,6 +1142,7 @@ impl CalendarSync {
             events: 0,
             events_changed: false,
             conflicts: Vec::new(),
+            held: Vec::new(),
             error: WebDavError::default(),
         }));
         send_outbox(self.clone(), job);
@@ -1313,6 +1315,9 @@ struct Job {
     events: i32,
     events_changed: bool,
     conflicts: Vec<String>,
+    /// Summaries of the resources an empty listing would have removed, held back for a
+    /// confirmation (`fetch_changes`'s `empty_guard`), sorted.
+    held: Vec<String>,
     error: WebDavError,
 }
 
@@ -1554,11 +1559,29 @@ fn fetch_changes(me: CalendarSync, job: Rc<RefCell<Job>>) {
             }
         };
         if empty_guard {
-            job2.borrow_mut().error = WebDavError::make(
-                WebDavErrorCode::NotFound,
-                "The calendar is empty on the server; nothing was deleted here",
-                url2.to_string_removing(true, false, false),
-            );
+            // Held like the task lines' guard: reported as `needs_confirmation` with what would
+            // go, not as an error. The copy and the sync token stay as they are, so the next run
+            // lists the calendar again; a confirmed run believes the empty listing.
+            {
+                let mut j = job2.borrow_mut();
+                let mut held: Vec<String> = j
+                    .state
+                    .resources
+                    .iter()
+                    .map(|(path, r)| {
+                        let summary = summary_of(&r.data);
+                        if summary.is_empty() {
+                            from_percent_encoding(
+                                path.rsplit('/').find(|p| !p.is_empty()).unwrap_or(path),
+                            )
+                        } else {
+                            summary
+                        }
+                    })
+                    .collect();
+                held.sort_by(|a, b| compare_ignoring_case(a, b).then_with(|| a.cmp(b)));
+                j.held = held;
+            }
             finish_job(me, job2);
             return;
         }
@@ -1784,6 +1807,19 @@ fn finish_job(me: CalendarSync, job: Rc<RefCell<Job>>) {
         } else {
             j.state.error.clear();
             j.state.error_text.clear();
+        }
+        if !j.held.is_empty() {
+            report.needs_confirmation = true;
+            report.pending_deletions.extend(j.held.iter().cloned());
+            logs.push(LogEntry {
+                kind: LogKind::Deleted,
+                calendar: j.entry.id.clone(),
+                name: j.entry.name.clone(),
+                code: "held".to_owned(),
+                text: j.held.join(", "),
+                deleted: j.held.len() as i32,
+                ..LogEntry::default()
+            });
         }
         let mut downloaded = j.events;
         let mut deleted_local = 0;
