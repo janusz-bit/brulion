@@ -93,18 +93,60 @@ fn stored_keys_registry() -> &'static Mutex<HashMap<String, ()>> {
     REG.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
+/// Accounts whose [`KEYCHAIN_SENTINEL`] could not be resolved because the keychain was unavailable
+/// or failed to answer. Their in-memory value is empty (never the sentinel, so it is never sent as
+/// a password), and [`offload_secret`] writes the sentinel back instead of deleting the entry.
+fn unresolved_registry() -> &'static Mutex<HashMap<String, ()>> {
+    static REG: OnceLock<Mutex<HashMap<String, ()>>> = OnceLock::new();
+    REG.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn set_unresolved(account: &str, unresolved: bool) {
+    let mut reg = unresolved_registry()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    if unresolved {
+        reg.insert(account.to_owned(), ());
+    } else {
+        reg.remove(account);
+    }
+}
+
+fn is_unresolved(account: &str) -> bool {
+    unresolved_registry()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .contains_key(account)
+}
+
+/// Outcome of reading one secret from the credential store.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum SecretLookup {
+    /// The secret exists and was read.
+    Found(String),
+    /// The store answered and holds no such secret.
+    NotFound,
+    /// The store could not be asked or failed (no backend, locked keyring, cancelled prompt,
+    /// D-Bus timeout, decryption error): nothing is known about the secret.
+    Unavailable,
+}
+
 #[cfg(test)]
-fn test_backend_override() -> &'static Mutex<Option<ActiveBackend>> {
-    static OVERRIDE: OnceLock<Mutex<Option<ActiveBackend>>> = OnceLock::new();
-    OVERRIDE.get_or_init(|| Mutex::new(Some(ActiveBackend::Memory)))
+thread_local! {
+    /// Per-test-thread backend, so a test that switches backends never disturbs tests running in
+    /// parallel on other threads.
+    static TEST_BACKEND_OVERRIDE: std::cell::Cell<Option<ActiveBackend>> =
+        const { std::cell::Cell::new(Some(ActiveBackend::Memory)) };
+}
+
+#[cfg(test)]
+fn set_test_backend_override(backend: ActiveBackend) {
+    TEST_BACKEND_OVERRIDE.with(|cell| cell.set(Some(backend)));
 }
 
 fn detect_backend() -> ActiveBackend {
     #[cfg(test)]
-    if let Some(ov) = *test_backend_override()
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-    {
+    if let Some(ov) = TEST_BACKEND_OVERRIDE.with(std::cell::Cell::get) {
         return ov;
     }
 
@@ -200,7 +242,11 @@ pub fn status() -> KeychainStatusDto {
 
 /// Offloads a single secret field to the OS keychain on save.
 ///
-/// - When `value` is empty, deletes any stored secret for `(scope_path, logical_key)`.
+/// - When `value` is empty and the field was left unresolved by [`resolve_secret`] (the keychain
+///   could not be read), writes [`KEYCHAIN_SENTINEL`] back into `*value` and touches nothing, so a
+///   save never deletes a secret it never saw.
+/// - When `value` is empty otherwise (an explicit clear), deletes any stored secret for
+///   `(scope_path, logical_key)`.
 /// - When `value` is non-empty and not already [`KEYCHAIN_SENTINEL`], stores it in the OS keychain
 ///   and replaces `*value` with [`KEYCHAIN_SENTINEL`] if storage succeeded.
 /// - When the OS keychain is unavailable (`FileFallback`), leaves `*value` unchanged so owner-only
@@ -208,6 +254,10 @@ pub fn status() -> KeychainStatusDto {
 pub fn offload_secret(scope_path: &Path, logical_key: &str, value: &mut String) {
     let account = scoped_account(scope_path, logical_key);
     if value.is_empty() {
+        if is_unresolved(&account) {
+            *value = KEYCHAIN_SENTINEL.to_string();
+            return;
+        }
         let _ = delete_secret_raw(&account);
         stored_keys_registry()
             .lock()
@@ -218,6 +268,8 @@ pub fn offload_secret(scope_path: &Path, logical_key: &str, value: &mut String) 
     if value == KEYCHAIN_SENTINEL {
         return;
     }
+    // A new value replaces whatever the unreadable entry held.
+    set_unresolved(&account, false);
     if store_secret_raw(&account, value) {
         stored_keys_registry()
             .lock()
@@ -228,21 +280,38 @@ pub fn offload_secret(scope_path: &Path, logical_key: &str, value: &mut String) 
 }
 
 /// Resolves [`KEYCHAIN_SENTINEL`] back into the live secret string on load.
+///
+/// - Found: `*value` becomes the secret.
+/// - Not found on a working keychain: the stale sentinel is cleared.
+/// - Keychain unavailable or failing: `*value` becomes empty so the sentinel is never used as a
+///   password, and the field is marked unresolved so [`offload_secret`] keeps the sentinel (and
+///   the stored secret) on the next save.
 pub fn resolve_secret(scope_path: &Path, logical_key: &str, value: &mut String) {
     if value != KEYCHAIN_SENTINEL {
         return;
     }
     let account = scoped_account(scope_path, logical_key);
     match load_secret_raw(&account) {
-        Some(secret) => {
+        SecretLookup::Found(secret) => {
+            set_unresolved(&account, false);
             stored_keys_registry()
                 .lock()
                 .unwrap_or_else(|e| e.into_inner())
                 .insert(account, ());
             *value = secret;
         }
-        None => {
+        SecretLookup::NotFound => {
             log::warn!("keychain entry missing for {logical_key}; clearing stale sentinel");
+            set_unresolved(&account, false);
+            value.clear();
+        }
+        SecretLookup::Unavailable => {
+            log::warn!(
+                "keychain unavailable ({}): cannot read {logical_key}; keeping the stored secret \
+                 and treating it as not set until the keychain can be read",
+                detect_backend().as_str()
+            );
+            set_unresolved(&account, true);
             value.clear();
         }
     }
@@ -269,14 +338,15 @@ fn store_secret_raw(account: &str, secret: &str) -> bool {
     }
 }
 
-fn load_secret_raw(account: &str) -> Option<String> {
+fn load_secret_raw(account: &str) -> SecretLookup {
     match detect_backend() {
-        ActiveBackend::FileFallback => None,
+        ActiveBackend::FileFallback => SecretLookup::Unavailable,
         ActiveBackend::Memory => memory_store()
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .get(account)
-            .cloned(),
+            .cloned()
+            .map_or(SecretLookup::NotFound, SecretLookup::Found),
         #[cfg(target_os = "linux")]
         ActiveBackend::SecretService => linux_secret_load(account),
         #[cfg(target_os = "macos")]
@@ -341,22 +411,47 @@ fn linux_secret_store(account: &str, secret: &str) -> bool {
     child.wait().is_ok_and(|s| s.success())
 }
 
+/// Classifies a credential tool's output: success with text is found, success with nothing is not
+/// found, invalid UTF-8 is a failure.
+#[cfg(any(target_os = "linux", target_os = "macos", test))]
+fn lookup_from_stdout(stdout: Vec<u8>) -> SecretLookup {
+    let Ok(text) = String::from_utf8(stdout) else {
+        return SecretLookup::Unavailable;
+    };
+    let trimmed = text.trim_end_matches(['\r', '\n']);
+    if trimmed.is_empty() {
+        SecretLookup::NotFound
+    } else {
+        SecretLookup::Found(trimmed.to_string())
+    }
+}
+
+/// `secret-tool lookup` exits 1 silently when no item matches, and prints an error to `stderr`
+/// when the Secret Service fails (locked keyring, dismissed prompt, D-Bus timeout).
+#[cfg(any(target_os = "linux", test))]
+fn classify_secret_tool_lookup(success: bool, stdout: Vec<u8>, stderr: &[u8]) -> SecretLookup {
+    if success {
+        return lookup_from_stdout(stdout);
+    }
+    if stderr.iter().all(u8::is_ascii_whitespace) {
+        SecretLookup::NotFound
+    } else {
+        SecretLookup::Unavailable
+    }
+}
+
 #[cfg(target_os = "linux")]
-fn linux_secret_load(account: &str) -> Option<String> {
+fn linux_secret_load(account: &str) -> SecretLookup {
     use std::process::{Command, Stdio};
 
-    let output = Command::new("secret-tool")
+    let Ok(output) = Command::new("secret-tool")
         .args(["lookup", "service", SERVICE_NAME, "account", account])
         .stdin(Stdio::null())
-        .stderr(Stdio::null())
         .output()
-        .ok()?;
-    if !output.status.success() {
-        return None;
-    }
-    let text = String::from_utf8(output.stdout).ok()?;
-    let trimmed = text.trim_end_matches(['\r', '\n']);
-    (!trimmed.is_empty()).then(|| trimmed.to_string())
+    else {
+        return SecretLookup::Unavailable;
+    };
+    classify_secret_tool_lookup(output.status.success(), output.stdout, &output.stderr)
 }
 
 #[cfg(target_os = "linux")]
@@ -433,14 +528,19 @@ fn macos_keychain_store(account: &str, secret: &str) -> bool {
     child.wait().is_ok_and(|s| s.success())
 }
 
+/// `security find-generic-password` exit code for "the specified item could not be found"
+/// (`errSecItemNotFound`).
 #[cfg(target_os = "macos")]
-fn macos_keychain_load(account: &str) -> Option<String> {
+const MACOS_SECURITY_ITEM_NOT_FOUND: i32 = 44;
+
+#[cfg(target_os = "macos")]
+fn macos_keychain_load(account: &str) -> SecretLookup {
     use std::process::{Command, Stdio};
 
     if !is_safe_security_input(account) {
-        return None;
+        return SecretLookup::Unavailable;
     }
-    let output = Command::new("security")
+    let Ok(output) = Command::new("security")
         .args([
             "find-generic-password",
             "-w",
@@ -452,13 +552,16 @@ fn macos_keychain_load(account: &str) -> Option<String> {
         .stdin(Stdio::null())
         .stderr(Stdio::null())
         .output()
-        .ok()?;
-    if !output.status.success() {
-        return None;
+    else {
+        return SecretLookup::Unavailable;
+    };
+    if output.status.success() {
+        lookup_from_stdout(output.stdout)
+    } else if output.status.code() == Some(MACOS_SECURITY_ITEM_NOT_FOUND) {
+        SecretLookup::NotFound
+    } else {
+        SecretLookup::Unavailable
     }
-    let text = String::from_utf8(output.stdout).ok()?;
-    let trimmed = text.trim_end_matches(['\r', '\n']);
-    (!trimmed.is_empty()).then(|| trimmed.to_string())
 }
 
 #[cfg(target_os = "macos")]
@@ -524,12 +627,16 @@ fn windows_dpapi_store(account: &str, secret: &str) -> bool {
 }
 
 #[cfg(target_os = "windows")]
-fn windows_dpapi_load(account: &str) -> Option<String> {
+fn windows_dpapi_load(account: &str) -> SecretLookup {
     use std::process::{Command, Stdio};
 
-    let file = windows_dpapi_file(account)?;
-    if !file.is_file() {
-        return None;
+    let Some(file) = windows_dpapi_file(account) else {
+        return SecretLookup::Unavailable;
+    };
+    match std::fs::metadata(&file) {
+        Ok(meta) if meta.is_file() => {}
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return SecretLookup::NotFound,
+        _ => return SecretLookup::Unavailable,
     }
     let script = concat!(
         "Add-Type -AssemblyName System.Security; ",
@@ -537,19 +644,23 @@ fn windows_dpapi_load(account: &str) -> Option<String> {
         "$dec = [Security.Cryptography.ProtectedData]::Unprotect($enc, $null, [Security.Cryptography.DataProtectionScope]::CurrentUser); ",
         "[Console]::Out.Write([Text.Encoding]::UTF8.GetString($dec))"
     );
-    let output = Command::new("powershell")
+    let Ok(output) = Command::new("powershell")
         .args(["-NoProfile", "-NonInteractive", "-Command", script])
         .env("BRULION_DPAPI_PATH", &file)
         .stdin(Stdio::null())
         .stderr(Stdio::null())
         .output()
-        .ok()?;
+    else {
+        return SecretLookup::Unavailable;
+    };
     if !output.status.success() {
-        return None;
+        return SecretLookup::Unavailable;
     }
-    String::from_utf8(output.stdout)
-        .ok()
-        .filter(|s| !s.is_empty())
+    match String::from_utf8(output.stdout) {
+        Ok(s) if !s.is_empty() => SecretLookup::Found(s),
+        Ok(_) => SecretLookup::NotFound,
+        Err(_) => SecretLookup::Unavailable,
+    }
 }
 
 #[cfg(target_os = "windows")]
@@ -627,9 +738,16 @@ fn android_keystore_store(account: &str, secret: &str) -> bool {
 }
 
 #[cfg(any(target_os = "android", test))]
-fn android_keystore_load(account: &str) -> Option<String> {
-    let file = android_keystore_file(account)?;
-    std::fs::read_to_string(file).ok().filter(|s| !s.is_empty())
+fn android_keystore_load(account: &str) -> SecretLookup {
+    let Some(file) = android_keystore_file(account) else {
+        return SecretLookup::Unavailable;
+    };
+    match std::fs::read_to_string(file) {
+        Ok(s) if !s.is_empty() => SecretLookup::Found(s),
+        Ok(_) => SecretLookup::NotFound,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => SecretLookup::NotFound,
+        Err(_) => SecretLookup::Unavailable,
+    }
 }
 
 #[cfg(any(target_os = "android", test))]
@@ -674,8 +792,8 @@ mod tests {
         set_android_data_dir(tmp.path().to_path_buf());
         assert!(android_keystore_store("acct-1", "android-secret-token"));
         assert_eq!(
-            android_keystore_load("acct-1").as_deref(),
-            Some("android-secret-token")
+            android_keystore_load("acct-1"),
+            SecretLookup::Found("android-secret-token".into())
         );
 
         #[cfg(unix)]
@@ -690,7 +808,7 @@ mod tests {
         }
 
         assert!(android_keystore_delete("acct-1"));
-        assert!(android_keystore_load("acct-1").is_none());
+        assert_eq!(android_keystore_load("acct-1"), SecretLookup::NotFound);
     }
 
     #[test]
@@ -729,5 +847,172 @@ mod tests {
             android_plaintext_status_metadata(),
             ("plaintext-fallback", false)
         );
+    }
+
+    /// Restores the `Memory` backend for this test thread even when an assertion fails.
+    struct MemoryBackendOnDrop;
+    impl Drop for MemoryBackendOnDrop {
+        fn drop(&mut self) {
+            set_test_backend_override(ActiveBackend::Memory);
+        }
+    }
+
+    fn sync_state(password: &str, passphrase: &str) -> crate::paths::PersistedVaultState {
+        crate::paths::PersistedVaultState {
+            sync: Some(crate::paths::PersistedSyncConfig {
+                server_url: "https://chmura.example.pl".into(),
+                username: "józef".into(),
+                password: password.into(),
+                e2e_enabled: true,
+                e2e_passphrase: passphrase.into(),
+                ..crate::paths::PersistedSyncConfig::default()
+            }),
+            ..crate::paths::PersistedVaultState::default()
+        }
+    }
+
+    #[test]
+    fn unavailable_keychain_on_load_never_deletes_stored_sync_secrets() {
+        let _restore = MemoryBackendOnDrop;
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let path = tmp.path().join("shell-state.json");
+        let password = "hasło-zażółć-gęślą-jaźń";
+        let passphrase = "źdźbło łąki ćma śpi nocą żółwia";
+
+        crate::paths::save_vault_state(&path, &sync_state(password, passphrase)).unwrap();
+        let disk = std::fs::read_to_string(&path).unwrap();
+        assert!(!disk.contains(password) && !disk.contains(passphrase));
+
+        // One start without a reachable keychain (no D-Bus session: ssh, systemd, `sudo -u`)…
+        set_test_backend_override(ActiveBackend::FileFallback);
+        let loaded = crate::paths::load_vault_state(&path);
+        let sync = loaded.sync.as_ref().expect("sync config");
+        // …never hands the sentinel to a consumer as a password…
+        assert_ne!(sync.password, KEYCHAIN_SENTINEL);
+        assert_ne!(sync.e2e_passphrase, KEYCHAIN_SENTINEL);
+        // …and the save that follows keeps the sentinels on disk.
+        crate::paths::save_vault_state(&path, &loaded).unwrap();
+        let disk: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        assert_eq!(disk["sync"]["password"], KEYCHAIN_SENTINEL);
+        assert_eq!(disk["sync"]["e2ePassphrase"], KEYCHAIN_SENTINEL);
+
+        // The next start with the keychain back still has both secrets.
+        set_test_backend_override(ActiveBackend::Memory);
+        let reloaded = crate::paths::load_vault_state(&path);
+        let sync = reloaded.sync.expect("sync config");
+        assert_eq!(sync.password, password);
+        assert_eq!(sync.e2e_passphrase, passphrase);
+    }
+
+    #[test]
+    fn unavailable_keychain_on_load_never_deletes_integration_secrets() {
+        let _restore = MemoryBackendOnDrop;
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let path = tmp.path().join("shell-state.json");
+        let token = "ghp_żółć-token";
+        let st_key = "klucz-syncthing-ąę";
+        let integrations = crate::paths::PersistedIntegrationsState {
+            github: Some(crate::paths::PersistedGitHubConfig {
+                token: token.into(),
+                ..crate::paths::PersistedGitHubConfig::default()
+            }),
+            syncthing: Some(crate::paths::PersistedSyncthingConfig {
+                api_url: "http://127.0.0.1:8384".into(),
+                api_key: st_key.into(),
+                folder_id: "notatki".into(),
+            }),
+            ..crate::paths::PersistedIntegrationsState::default()
+        };
+        crate::paths::save_integrations_state(&path, &integrations).unwrap();
+
+        set_test_backend_override(ActiveBackend::FileFallback);
+        let loaded = crate::paths::load_integrations_state(&path);
+        assert_ne!(loaded.github.as_ref().unwrap().token, KEYCHAIN_SENTINEL);
+        assert_ne!(
+            loaded.syncthing.as_ref().unwrap().api_key,
+            KEYCHAIN_SENTINEL
+        );
+        crate::paths::save_integrations_state(&path, &loaded).unwrap();
+
+        set_test_backend_override(ActiveBackend::Memory);
+        let reloaded = crate::paths::load_integrations_state(&path);
+        assert_eq!(reloaded.github.unwrap().token, token);
+        assert_eq!(reloaded.syncthing.unwrap().api_key, st_key);
+    }
+
+    #[test]
+    fn missing_entry_on_working_keychain_clears_the_stale_sentinel() {
+        let scope = PathBuf::from("/tmp/brulion-keychain-test/missing/shell-state.json");
+        let mut value = KEYCHAIN_SENTINEL.to_string();
+        resolve_secret(&scope, "sync.password", &mut value);
+        assert!(value.is_empty());
+        // Saving the cleared field writes nothing back: no sentinel is kept for it.
+        offload_secret(&scope, "sync.password", &mut value);
+        assert!(value.is_empty());
+    }
+
+    #[test]
+    fn explicit_clear_on_working_keychain_deletes_the_entry() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let path = tmp.path().join("shell-state.json");
+        crate::paths::save_vault_state(&path, &sync_state("stare-hasło", "stara fraza ąę"))
+            .unwrap();
+        let mut loaded = crate::paths::load_vault_state(&path);
+        let sync = loaded.sync.as_mut().unwrap();
+        assert_eq!(sync.password, "stare-hasło");
+        sync.password.clear();
+        crate::paths::save_vault_state(&path, &loaded).unwrap();
+
+        let disk = std::fs::read_to_string(&path).unwrap();
+        assert!(!disk.contains("\"password\""), "{disk}");
+        let account = scoped_account(&path, "sync.password");
+        assert_eq!(load_secret_raw(&account), SecretLookup::NotFound);
+        let reloaded = crate::paths::load_vault_state(&path).sync.unwrap();
+        assert!(reloaded.password.is_empty());
+        assert_eq!(reloaded.e2e_passphrase, "stara fraza ąę");
+    }
+
+    #[test]
+    fn secret_tool_failure_with_an_error_is_unavailable_not_missing() {
+        assert_eq!(
+            classify_secret_tool_lookup(true, b"ha\xc5\x82o\n".to_vec(), b""),
+            SecretLookup::Found("hało".into())
+        );
+        // No matching item: exit 1, nothing printed.
+        assert_eq!(
+            classify_secret_tool_lookup(false, Vec::new(), b""),
+            SecretLookup::NotFound
+        );
+        // Locked keyring / dismissed prompt / D-Bus timeout: exit 1 with an error.
+        assert_eq!(
+            classify_secret_tool_lookup(false, Vec::new(), b"secret-tool: Cannot prompt\n"),
+            SecretLookup::Unavailable
+        );
+        assert_eq!(
+            classify_secret_tool_lookup(true, vec![0xff, 0xfe], b""),
+            SecretLookup::Unavailable
+        );
+    }
+
+    #[test]
+    fn new_value_typed_while_keychain_unavailable_replaces_the_unresolved_entry() {
+        let _restore = MemoryBackendOnDrop;
+        let scope = PathBuf::from("/tmp/brulion-keychain-test/retyped/shell-state.json");
+        let mut value = "pierwsze-hasło".to_string();
+        offload_secret(&scope, "ai.api_key", &mut value);
+        assert_eq!(value, KEYCHAIN_SENTINEL);
+
+        set_test_backend_override(ActiveBackend::FileFallback);
+        resolve_secret(&scope, "ai.api_key", &mut value);
+        assert!(value.is_empty());
+        value = "nowe-hasło-żółw".into();
+        offload_secret(&scope, "ai.api_key", &mut value);
+        // No keychain to store it in: the user's new value stays in the 0600 file.
+        assert_eq!(value, "nowe-hasło-żółw");
+        // …and a later explicit clear is no longer blocked by the old unresolved mark.
+        let mut cleared = String::new();
+        offload_secret(&scope, "ai.api_key", &mut cleared);
+        assert!(cleared.is_empty());
     }
 }
