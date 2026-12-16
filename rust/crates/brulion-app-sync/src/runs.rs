@@ -819,9 +819,18 @@ impl WorkspaceSync {
         Some(inner.history_row(first))
     }
 
+    /// Forgets every run, written to the history file at once (as a finished run is): nothing
+    /// runs the store's debounce timer, so the cleared runs would otherwise come back in the
+    /// next session if this one ended without dropping the store (a killed process).
     pub fn clear_history(&self) {
         let mut inner = self.inner.borrow_mut();
-        let changed = inner.history.as_mut().is_some_and(SyncHistory::clear);
+        let changed = inner.history.as_mut().is_some_and(|history| {
+            let changed = history.clear();
+            if changed && let Some(store) = history.store_mut() {
+                store.flush();
+            }
+            changed
+        });
         if changed {
             inner.emit(SyncEvent::HistoryChanged);
         }
