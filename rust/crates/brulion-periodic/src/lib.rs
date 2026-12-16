@@ -26,6 +26,8 @@
 
 #![forbid(unsafe_code)]
 
+use std::collections::HashSet;
+
 use brulion_dates::qt_format::{
     self, QtLocale, eq_ignore_case, format_date, month_name, standalone_month_name,
 };
@@ -241,8 +243,49 @@ struct WeekFields {
 
 /// The C++'s anchored, case-insensitive `^…$` of the format (literals escaped, `(\d{4})`,
 /// `(\d{2})`, `(\d{1,2})`), as a backtracking matcher; the last of repeated fields wins.
-fn match_week(name: &str, at: usize, tokens: &[WeekToken], f: WeekFields) -> Option<WeekFields> {
-    let Some((token, rest)) = tokens.split_first() else {
+///
+/// The search order is the regex's (a `w` tries two digits before one), but whether the tokens
+/// from `index` on match the name from byte `at` on does not depend on the fields read so far, so
+/// a state that failed once is never tried again: at most `tokens × name` states instead of
+/// `2^w` tries for a format with `w` one-or-two-digit weeks.
+fn match_week(name: &str, tokens: &[WeekToken]) -> Option<WeekFields> {
+    match_week_from(
+        name,
+        0,
+        tokens,
+        0,
+        WeekFields::default(),
+        &mut HashSet::new(),
+    )
+}
+
+fn match_week_from(
+    name: &str,
+    at: usize,
+    tokens: &[WeekToken],
+    index: usize,
+    f: WeekFields,
+    failed: &mut HashSet<(usize, usize)>,
+) -> Option<WeekFields> {
+    if failed.contains(&(index, at)) {
+        return None;
+    }
+    let found = match_week_token(name, at, tokens, index, f, failed);
+    if found.is_none() {
+        failed.insert((index, at));
+    }
+    found
+}
+
+fn match_week_token(
+    name: &str,
+    at: usize,
+    tokens: &[WeekToken],
+    index: usize,
+    f: WeekFields,
+    failed: &mut HashSet<(usize, usize)>,
+) -> Option<WeekFields> {
+    let Some(token) = tokens.get(index) else {
         return (at == name.len()).then_some(f);
     };
     let digits = |n: usize| -> Option<i64> {
@@ -252,48 +295,41 @@ fn match_week(name: &str, at: usize, tokens: &[WeekToken], f: WeekFields) -> Opt
             .then(|| s.parse().ok())
             .flatten()
     };
+    let next = index + 1;
     match token {
         WeekToken::Literal(s) => {
-            let len = qt_format_starts_with_ci(&name[at..], s)?;
-            match_week(name, at + len, rest, f)
+            let len = qt_format_starts_with_ci(name.get(at..)?, s)?;
+            match_week_from(name, at + len, tokens, next, f, failed)
         }
-        WeekToken::Year4 => match_week(
-            name,
-            at + 4,
-            rest,
-            WeekFields {
-                year4: Some(digits(4)?),
-                ..f
-            },
-        ),
-        WeekToken::Year2 => match_week(
-            name,
-            at + 2,
-            rest,
-            WeekFields {
-                year2: Some(digits(2)?),
-                ..f
-            },
-        ),
-        WeekToken::Week2 => match_week(
-            name,
-            at + 2,
-            rest,
-            WeekFields {
-                week: Some(digits(2)?),
-                ..f
-            },
-        ),
-        WeekToken::Week1 => [2, 1].into_iter().find_map(|n| {
-            match_week(
+        WeekToken::Year4 => {
+            let year4 = Some(digits(4)?);
+            match_week_from(
                 name,
-                at + n,
-                rest,
-                WeekFields {
-                    week: Some(digits(n)?),
-                    ..f
-                },
+                at + 4,
+                tokens,
+                next,
+                WeekFields { year4, ..f },
+                failed,
             )
+        }
+        WeekToken::Year2 => {
+            let year2 = Some(digits(2)?);
+            match_week_from(
+                name,
+                at + 2,
+                tokens,
+                next,
+                WeekFields { year2, ..f },
+                failed,
+            )
+        }
+        WeekToken::Week2 => {
+            let week = Some(digits(2)?);
+            match_week_from(name, at + 2, tokens, next, WeekFields { week, ..f }, failed)
+        }
+        WeekToken::Week1 => [2, 1].into_iter().find_map(|n| {
+            let week = Some(digits(n)?);
+            match_week_from(name, at + n, tokens, next, WeekFields { week, ..f }, failed)
         }),
     }
 }
@@ -310,7 +346,7 @@ fn qt_format_starts_with_ci(text: &str, prefix: &str) -> Option<usize> {
 }
 
 fn parse_week_name(tokens: &[WeekToken], name: &str) -> Option<Date> {
-    let f = match_week(name, 0, tokens, WeekFields::default())?;
+    let f = match_week(name, tokens)?;
     let year = f.year4.or(f.year2.map(|y| 2000 + y))?;
     // Parts that disagree ("2026-W45 (2027)", "2026-W45-27") do not format back to the name.
     let start = iso_week_start(year, f.week?)?;
@@ -458,10 +494,14 @@ fn safe_relative_name(name: &str) -> bool {
         .all(|part| !part.trim().is_empty() && !part.starts_with('.'))
 }
 
+/// The longest usable file name format, in characters: far more than any real one, short enough
+/// that a format from a synced config cannot make each path's check slow or recurse deeply.
+pub const MAX_FORMAT_CHARS: usize = 256;
+
 /// A file name format that names every period apart and reads back (see the crate comment).
 pub fn is_usable_format(period: Period, format: &str) -> bool {
     let f = format.trim();
-    if f.is_empty() {
+    if f.is_empty() || f.chars().count() > MAX_FORMAT_CHARS {
         return false;
     }
     let date = |y, m, d| make_date(y, m, d).unwrap_or(Date::MIN);
@@ -963,4 +1003,103 @@ pub fn parse_period_phrase(
         return period_start(period, found.spec.date);
     }
     None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use proptest::prelude::*;
+
+    /// The matcher before memoization: the same search, every branch tried again.
+    fn match_week_naive(
+        name: &str,
+        at: usize,
+        tokens: &[WeekToken],
+        f: WeekFields,
+    ) -> Option<WeekFields> {
+        let Some((token, rest)) = tokens.split_first() else {
+            return (at == name.len()).then_some(f);
+        };
+        let digits = |n: usize| -> Option<i64> {
+            let s = name.get(at..at + n)?;
+            s.bytes()
+                .all(|b| b.is_ascii_digit())
+                .then(|| s.parse().ok())
+                .flatten()
+        };
+        let field = |n: usize, set: fn(WeekFields, i64) -> WeekFields| {
+            match_week_naive(name, at + n, rest, set(f, digits(n)?))
+        };
+        match token {
+            WeekToken::Literal(s) => {
+                let len = qt_format_starts_with_ci(name.get(at..)?, s)?;
+                match_week_naive(name, at + len, rest, f)
+            }
+            WeekToken::Year4 => field(4, |f, v| WeekFields {
+                year4: Some(v),
+                ..f
+            }),
+            WeekToken::Year2 => field(2, |f, v| WeekFields {
+                year2: Some(v),
+                ..f
+            }),
+            WeekToken::Week2 => field(2, |f, v| WeekFields { week: Some(v), ..f }),
+            WeekToken::Week1 => [2, 1]
+                .into_iter()
+                .find_map(|n| field(n, |f, v| WeekFields { week: Some(v), ..f })),
+        }
+    }
+
+    fn fields(f: Option<WeekFields>) -> Option<(Option<i64>, Option<i64>, Option<i64>)> {
+        f.map(|f| (f.year4, f.year2, f.week))
+    }
+
+    /// Short formats of week tokens, digits-only literals and separators: many ways to split.
+    fn small_format() -> impl Strategy<Value = String> {
+        prop::collection::vec(
+            prop::sample::select(vec!["w", "ww", "yyyy", "yy", "-", "1", "'Ż'", "ż", " "]),
+            1..9,
+        )
+        .prop_map(|parts| parts.concat())
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig::with_cases(2000))]
+
+        /// The memoized matcher finds what the naive one finds — the same fields, so the same
+        /// split of the digits — on names of digits and the format's literals.
+        #[test]
+        fn memoized_matches_naive(format in small_format(), name in "[0-9żŻ -]{0,14}") {
+            if let Some(tokens) = week_tokens(&format) {
+                prop_assert_eq!(
+                    fields(match_week(&name, &tokens)),
+                    fields(match_week_naive(&name, 0, &tokens, WeekFields::default()))
+                );
+            }
+        }
+
+        /// …and on the names a format writes, and their neighbours.
+        #[test]
+        fn memoized_matches_naive_on_written_names(
+            format in small_format(),
+            year in 1i32..=9999,
+            week in 1i32..=53,
+            cut in 0usize..3,
+        ) {
+            if let Some(tokens) = week_tokens(&format) {
+                let written = format_week(&tokens, IsoWeek { year, week });
+                for name in [
+                    written.clone(),
+                    format!("{written}1"),
+                    format!("1{written}"),
+                    written.chars().skip(cut).collect::<String>(),
+                ] {
+                    prop_assert_eq!(
+                        fields(match_week(&name, &tokens)),
+                        fields(match_week_naive(&name, 0, &tokens, WeekFields::default()))
+                    );
+                }
+            }
+        }
+    }
 }
