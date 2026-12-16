@@ -68,7 +68,7 @@ describe('Domain Views: Extensions, Projects, and Settings (Backups / Sync / IO)
     expect(within(view).getByText('t3/rust-phase9-web-m2')).toBeInTheDocument();
     expect(within(view).getByText('3 zmian')).toBeInTheDocument();
     expect(within(view).getByText('2 worktree')).toBeInTheDocument();
-    expect(within(view).getByText('2 wątków')).toBeInTheDocument();
+    expect(within(view).getByText('2 wątki')).toBeInTheDocument();
 
     // Click "Otwórz w Agenci" on the brulion project row
     const brulionRow = view.querySelector<HTMLElement>('[data-project-id="proj-brulion"]')!;

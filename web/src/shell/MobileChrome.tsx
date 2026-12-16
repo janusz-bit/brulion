@@ -54,7 +54,7 @@ function getVaultInitial(name: string): string {
 }
 
 export function MobileChrome({ title }: { title: string }) {
-  const { t } = useI18n();
+  const { t, tp } = useI18n();
   const activeDestination = useAppStore((s) => s.activeDestination);
   const activeExtensionId = useAppStore((s) => s.activeExtensionId);
   const activeExtensionViewId = useAppStore((s) => s.activeExtensionViewId);
@@ -333,7 +333,7 @@ export function MobileChrome({ title }: { title: string }) {
     syncStatus.state === 'syncing'
       ? t('syncSyncing')
       : syncStatus.state === 'conflict'
-        ? t('syncConflict', { count: syncStatus.conflictCount })
+        ? tp('syncConflict', syncStatus.conflictCount)
         : syncStatus.state === 'offline'
           ? t('syncOffline')
           : syncStatus.state === 'local'
