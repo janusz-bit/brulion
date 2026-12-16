@@ -13,5 +13,8 @@ brulion-util = { workspace = true }
 unicode-normalization = { workspace = true }
 unicode-properties = { workspace = true }
 
+[dev-dependencies]
+proptest = { workspace = true }
+
 [lints]
 workspace = true
