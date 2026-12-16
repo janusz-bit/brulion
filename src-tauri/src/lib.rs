@@ -446,6 +446,10 @@ pub fn run() {
             if let Ok(data_dir) = app.path().app_data_dir() {
                 keychain::set_android_data_dir(data_dir);
             }
+            // On Android `app_config_dir()` is `Context.getDataDir()` (the parent of `filesDir`).
+            // The Kotlin plugin reads `shell-state.json` and `secrets/automation-keys.json` from
+            // this same folder while the app is closed (`Automation.appConfigDir`, used by
+            // `AutomationReceiver`): moving them means moving that reader too.
             let state_path = app
                 .path()
                 .app_config_dir()
