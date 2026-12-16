@@ -67,16 +67,6 @@ additional deep-dive audit waves whenever the backlog drains while quota remains
   - **Done when:** the set/rep/weight line formats (including the decimal comma `72,5 kg`), malformed lines, the unit and decimal formatting edges and the month/date parsing have direct tests.
   - **Tests:** `#[cfg(test)]` modules per file. Command: `(cd plugins && cargo test -p silownia)`.
 
-- **[TEST] Add a direct behaviour suite for HabitsView** *(proposed by audit-7-web-views, 2026-12-16)*
-  - **Scope:** new `web/src/views/HabitsView.test.tsx` only
-  - **Problem:** `HabitsView.tsx` (1.2k LOC) is only touched incidentally by `ProductivitySuite.test.tsx` and `TruncationOverlapFixes.test.tsx`. Nothing directly covers:
-    - The UTC date math (`dateForDayIndex` `:12-18`, `parseIsoDate` `:20-23`, the month grid `:429-440`, the week end `:455-459`).
-    - Month navigation (`:191`) and the reset when `today` changes (`:136-141`).
-    - The numeric value popover (Escape and outside-click, `:109-127`; `niceNumericStep` `:35-44`).
-    - The keyboard handler's guards (`:206-218`).
-  - **Done when:** The suite renders 14d/month/year modes for a fixed `today` across month and year boundaries (2026-12-31 → 2027-01, 2028-02-29) and checks cell dates, including habit names with Polish diacritics. It also covers popover open/close/commit, keyboard shortcuts being ignored inside inputs and dialogs, and an empty or malformed `today` that doesn't crash.
-  - **Tests:** Vitest only, store mocked, then `npm --prefix web run check`.
-
 - **[TEST] Add a direct behaviour suite for CalendarEventDialog** *(proposed by audit-7-web-views, 2026-12-16)*
   - **Scope:** new `web/src/views/CalendarEventDialog.test.tsx` only
   - **Problem:** `CalendarEventDialog.tsx` (1.1k LOC) only appears inside `CalendarView.test.tsx`. Nothing pins down:
