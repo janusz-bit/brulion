@@ -121,12 +121,6 @@ additional deep-dive audit waves whenever the backlog drains while quota remains
   - **Done when:** tests walk both schema contracts and fail on (a) an optional output property whose schema allows `null`, (b) any `u64`/`i64` property not on a reviewed allow-list (`*_ms`, sizes, `revision`, `serial`), (c) a `ShellEvent` or method missing from the output. Each check is shown to fail once against a deliberately broken fixture type.
   - **Tests:** `cargo test -p brulion-rpc-tsgen`.
 
-- **[TEST] Cover `ChatSecrets`, `ChatSchedules` and `ChatControl` error paths in `brulion-app-chats`** *(proposed by audit-3-rust-app-shell, 2026-12-16)*
-  - **Scope:** `rust/crates/brulion-app-chats/` (12k LOC, 34 tests; `secrets.rs`, `schedules.rs`, `control.rs`, `lineage.rs` have no unit tests of their own).
-  - **Problem:** untested transitions: `ChatSecrets::send` when `drop.write` fails (`secrets.rs:378-405`), `on_renamed` followed by `turn_ended` on the new path (whether the handed file under the old owner is discarded, `:489-501`, `:469-471`), `tick` expiry clearing `handed` (`:519-524`), `drop_client` for an unknown id, `reset` with pending requests. `ChatSchedules::load` of malformed or empty JSON and the `load→serialize` round trip (`schedules.rs:182-201`).
-  - **Done when:** each listed transition has a test with a fake `SecretFs` (including a failing one) and Polish conversation names. The secret file is gone after `turn_ended`/expiry/`reset`.
-  - **Tests:** `cargo test -p brulion-app-chats`.
-
 - **[TEST] Test `brulion-app-sync` first-sync and run bookkeeping** *(proposed by audit-3-rust-app-shell, 2026-12-16)*
   - **Scope:** `rust/crates/brulion-app-sync/`.
   - **Problem:** no test mentions `first_sync.rs` (262 LOC: `DeviceFolderFirstSync::new/start/take_events/set_store_locker`) or `types.rs`. `runs.rs` (1207 LOC) is reached by only one test file.
