@@ -58,6 +58,9 @@ brulion-text-offsets = { path = "../brulion-text-offsets" }
 brulion-tr.workspace = true
 jiff = { workspace = true, features = ["tz-system", "tzdb-zoneinfo", "tzdb-bundle-platform"] }
 regex.workspace = true
+rustls.workspace = true
+rustls-native-certs.workspace = true
+ureq.workspace = true
 
 [dev-dependencies]
 brulion-crypto.workspace = true

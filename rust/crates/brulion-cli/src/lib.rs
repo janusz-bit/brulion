@@ -45,7 +45,8 @@
 //!   work: until then this binary prints English. [`run::message_language`] says which language
 //!   it will load.
 //! * **Outbound HTTPS / TLS** for remote `publish`, cloud `import`, and `acp agent` model calls
-//!   (a host or test may inject one with [`context::Context::with_http`]).
+//!   (a host or test may inject one with [`context::Context::with_http`]). The one client of its
+//!   own is `acp serve --nextcloud`'s sync (`commands::serve_sync`: `ureq` over rustls with ring).
 //! * `-v`'s diagnostics on standard error (Qt's message handler).
 //!
 //! # Differences from the C++
