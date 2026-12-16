@@ -858,14 +858,17 @@ pub(crate) mod loopback {
             }
         }
 
+        #[cfg(test)]
         pub(crate) fn len(&self) -> usize {
             self.map.len()
         }
 
+        #[cfg(test)]
         pub(crate) fn is_empty(&self) -> bool {
             self.map.is_empty()
         }
 
+        #[cfg(test)]
         pub(crate) fn values(&self) -> impl Iterator<Item = &Connection> {
             self.map.values()
         }
