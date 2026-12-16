@@ -189,16 +189,6 @@ additional deep-dive audit waves whenever the backlog drains while quota remains
 
     Run `cargo test -p brulion-caldav`.
 
-- **[TEST] Extend brulion-pdfoutline's hostile corpus to xref streams and predictors** *(proposed by audit-2-rust-storage-sync, 2026-12-16)*
-  - **Scope:** `rust/crates/brulion-pdfoutline/`
-  - **Problem:** `tests/hostile.rs` runs 64 proptest cases over whole files. These branches have no targeted cases:
-    - xref-stream decoding: `/W` widths clamped 0–8 and `xref_field` slicing in `src/document.rs:450-480`; `/Index` pairs with negative or huge counts (`document.rs:375-385`);
-    - the PNG predictor `unpredicted` (`document.rs:486-505`), with `/Columns` up to 65536 and data shorter than a row;
-    - object streams: `object_from_stream` (`document.rs:270-283`, `/First` + offset saturating) and self-referencing object streams;
-    - backward scanning: `object_header_before` (`document.rs:195-210`) at offset 0.
-  - **Done when:** Each branch has a crafted PDF that it handles without a panic, without unbounded allocation and in bounded time, and the proptest corpus mutates xref streams specifically.
-  - **Tests:** Hand-built PDFs: `/W [8 8 8]` with a 1-byte stream; `/Index [0 2147483647]`; `/Predictor 12 /Columns 65536` on 3 bytes; an object stream whose `/First` is `-5` or `1e30`; `obj` at byte 0; an object stream that contains itself. Plus a proptest that flips bytes only inside the xref stream of a valid file (≥256 cases). Run `cargo test -p brulion-pdfoutline`.
-
 - **[TEST] Enforce the TS-generator invariants that `brulion-rpc-tsgen` only documents** *(proposed by audit-3-rust-app-shell, 2026-12-16)*
   - **Scope:** `rust/crates/brulion-rpc-tsgen/`.
   - **Problem:** `src/lib.rs:17-19` says "every `skip_serializing_if` on an `Option` is `Option::is_none`" and the output optionality depends on that, but nothing checks it. Today `protocol.rs` uses only `Option::is_none`, `Vec::is_empty`, `String::is_empty` and `BTreeMap::is_empty`. `members()` panics on unknown schema types (`:376`), and integers are emitted as `number` with no guard against `u64` ids above 2^53. Only 5 tests exist.
