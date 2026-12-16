@@ -10,20 +10,32 @@ on:
     branches-ignore: [release]
     paths:
       - src-wasm/**
-      - rust/crates/brulion-app-shell/**
+      # Every rust/ crate src-wasm compiles (brulion-app-shell and its dozens of brulion-* deps)
+      # and the rust/ workspace they inherit from: no other workflow builds them for wasm32
+      # (tests/scripts/tst_workflow_paths.py).
+      - rust/crates/**
+      - rust/Cargo.toml
+      - rust/Cargo.lock
       - rust/rust-toolchain.toml
       - rust/deny.toml
       - scripts/rust-setup.sh
       - scripts/rust-bridge-check.py
+      - tests/scripts/tst_workflow_paths.py
       - .github/workflows/wasm-shell.yml
   pull_request:
     paths:
       - src-wasm/**
-      - rust/crates/brulion-app-shell/**
+      # Every rust/ crate src-wasm compiles (brulion-app-shell and its dozens of brulion-* deps)
+      # and the rust/ workspace they inherit from: no other workflow builds them for wasm32
+      # (tests/scripts/tst_workflow_paths.py).
+      - rust/crates/**
+      - rust/Cargo.toml
+      - rust/Cargo.lock
       - rust/rust-toolchain.toml
       - rust/deny.toml
       - scripts/rust-setup.sh
       - scripts/rust-bridge-check.py
+      - tests/scripts/tst_workflow_paths.py
       - .github/workflows/wasm-shell.yml
   workflow_dispatch:
 
@@ -77,6 +89,10 @@ jobs:
       - name: Cargo.lock up to date
         id: lock
         run: cargo metadata --format-version 1 --locked > /dev/null
+
+      - name: Workflow path filters cover every crate src-wasm compiles
+        working-directory: .
+        run: python3 tests/scripts/tst_workflow_paths.py
 
       - name: rustfmt
         run: cargo fmt --all --check
