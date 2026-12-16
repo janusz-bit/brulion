@@ -237,12 +237,24 @@ export function ScanView() {
     return pages.find((p) => p.id === currentId) ?? null;
   }, [draftPage, pages, currentId]);
 
+  /**
+   * Bumped by every `stopCamera()` (and so by every `startCamera()`, closing, leaving capture
+   * mode, switching cameras and unmounting). A `startCamera()` whose number is no longer current
+   * was superseded: it must not open, keep or show a camera, nor report its errors.
+   */
+  const cameraRequestRef = useRef(0);
+
   const stopCamera = useCallback(() => {
-    if (streamRef.current) {
-      for (const track of streamRef.current.getTracks()) {
+    cameraRequestRef.current += 1;
+    const stream = streamRef.current;
+    if (stream) {
+      for (const track of stream.getTracks()) {
         track.stop();
       }
       streamRef.current = null;
+      if (videoRef.current && videoRef.current.srcObject === stream) {
+        videoRef.current.srcObject = null;
+      }
     }
     setTorchOn(false);
     setTorchSupported(false);
@@ -250,6 +262,8 @@ export function ScanView() {
 
   const startCamera = useCallback(async () => {
     stopCamera();
+    const request = cameraRequestRef.current;
+    const isCurrent = () => cameraRequestRef.current === request;
     if (typeof navigator === 'undefined' || !navigator.mediaDevices?.getUserMedia) {
       setCameraState('unavailable');
       return;
@@ -257,6 +271,7 @@ export function ScanView() {
     setCameraState('requesting');
     try {
       const devices = await navigator.mediaDevices.enumerateDevices().catch(() => []);
+      if (!isCurrent()) return;
       const videoInputs = devices.filter((d) => d.kind === 'videoinput');
       setCanSwitch(videoInputs.length >= 2);
 
@@ -264,6 +279,13 @@ export function ScanView() {
         video: { facingMode: { ideal: facing }, width: { ideal: 1920 }, height: { ideal: 1440 } },
         audio: false,
       });
+      if (!isCurrent()) {
+        // Closed, unmounted, left capture mode or switched cameras meanwhile: never keep it.
+        for (const track of stream.getTracks()) {
+          track.stop();
+        }
+        return;
+      }
       streamRef.current = stream;
       const track = stream.getVideoTracks()[0];
       const caps = track?.getCapabilities?.() as { torch?: boolean } | undefined;
@@ -272,8 +294,11 @@ export function ScanView() {
         videoRef.current.srcObject = stream;
         await videoRef.current.play().catch(() => {});
       }
+      // A stop during `play()` has already stopped this stream and detached it.
+      if (!isCurrent()) return;
       setCameraState('live');
     } catch (err) {
+      if (!isCurrent()) return;
       const name = err instanceof DOMException ? err.name : '';
       if (name === 'NotAllowedError' || name === 'PermissionDeniedError') {
         setCameraState('denied');

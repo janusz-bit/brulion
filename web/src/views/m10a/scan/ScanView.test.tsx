@@ -1,0 +1,293 @@
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { useAppStore } from '@/store/appStore';
+import { ScanView } from './ScanView';
+
+// The scanner must never leave a camera track running once its request was superseded:
+// closing the view, unmounting it, leaving capture mode or switching cameras while
+// `enumerateDevices()` / `getUserMedia()` is still pending.
+
+interface Deferred<T> {
+  promise: Promise<T>;
+  resolve: (value: T) => void;
+  reject: (reason: unknown) => void;
+}
+
+function deferred<T>(): Deferred<T> {
+  let resolve!: (value: T) => void;
+  let reject!: (reason: unknown) => void;
+  const promise = new Promise<T>((res, rej) => {
+    resolve = res;
+    reject = rej;
+  });
+  return { promise, resolve, reject };
+}
+
+interface FakeStream {
+  stream: MediaStream;
+  stops: ReturnType<typeof vi.fn>[];
+  label: string;
+}
+
+function fakeStream(label: string, trackCount = 2): FakeStream {
+  const stops: ReturnType<typeof vi.fn>[] = [];
+  const tracks = Array.from({ length: trackCount }, (_, i) => {
+    const stop = vi.fn();
+    stops.push(stop);
+    return {
+      kind: i === 0 ? 'video' : 'audio',
+      label: `${label}-${i}`,
+      stop,
+      getCapabilities: () => ({}),
+      applyConstraints: vi.fn(async () => {}),
+    } as unknown as MediaStreamTrack;
+  });
+  const stream = {
+    id: label,
+    getTracks: () => tracks,
+    getVideoTracks: () => tracks.filter((t) => t.kind === 'video'),
+  } as unknown as MediaStream;
+  return { stream, stops, label };
+}
+
+function device(kind: MediaDeviceKind, id: string): MediaDeviceInfo {
+  return { kind, deviceId: id, groupId: 'g', label: id, toJSON: () => ({}) } as MediaDeviceInfo;
+}
+
+const TWO_CAMERAS = [device('videoinput', 'back'), device('videoinput', 'front'), device('audioinput', 'mic')];
+
+let enumerateDevices: ReturnType<typeof vi.fn>;
+let getUserMedia: ReturnType<typeof vi.fn>;
+let gumQueue: Deferred<MediaStream>[];
+let enumQueue: Deferred<MediaDeviceInfo[]>[];
+const originalMediaDevices = Object.getOwnPropertyDescriptor(navigator, 'mediaDevices');
+const originalPlay = HTMLMediaElement.prototype.play;
+
+/** Queue `getUserMedia()` answers; each call takes the next deferred (or creates one). */
+function nextGum(): Deferred<MediaStream> {
+  const d = deferred<MediaStream>();
+  gumQueue.push(d);
+  return d;
+}
+
+async function flush() {
+  await act(async () => {
+    for (let i = 0; i < 10; i += 1) await Promise.resolve();
+  });
+}
+
+function allStopped(s: FakeStream) {
+  return s.stops.every((stop) => stop.mock.calls.length > 0);
+}
+
+function noneStopped(s: FakeStream) {
+  return s.stops.every((stop) => stop.mock.calls.length === 0);
+}
+
+function video(): HTMLVideoElement & { srcObject: unknown } {
+  return screen.getByTestId('scan-video') as HTMLVideoElement & { srcObject: unknown };
+}
+
+function shutter(): HTMLButtonElement {
+  return screen.getByTestId('scan-shutter-btn') as HTMLButtonElement;
+}
+
+function openScanner(language: 'en' | 'pl' = 'en') {
+  useAppStore.setState({ language });
+  useAppStore.getState().openScanView();
+  return render(<ScanView />);
+}
+
+beforeEach(() => {
+  gumQueue = [];
+  enumQueue = [];
+  let gumCalls = 0;
+  let enumCalls = 0;
+  getUserMedia = vi.fn(() => {
+    const d = gumQueue[gumCalls] ?? deferred<MediaStream>();
+    gumQueue[gumCalls] = d;
+    gumCalls += 1;
+    return d.promise;
+  });
+  enumerateDevices = vi.fn(() => {
+    const d = enumQueue[enumCalls];
+    enumCalls += 1;
+    return d ? d.promise : Promise.resolve(TWO_CAMERAS);
+  });
+  Object.defineProperty(navigator, 'mediaDevices', {
+    configurable: true,
+    value: { getUserMedia, enumerateDevices },
+  });
+  HTMLMediaElement.prototype.play = vi.fn(() => Promise.resolve());
+});
+
+afterEach(() => {
+  if (originalMediaDevices) {
+    Object.defineProperty(navigator, 'mediaDevices', originalMediaDevices);
+  } else {
+    delete (navigator as { mediaDevices?: unknown }).mediaDevices;
+  }
+  HTMLMediaElement.prototype.play = originalPlay;
+});
+
+describe('ScanView camera lifecycle', () => {
+  it('stops a stream that arrives after the scanner was closed', async () => {
+    const gum = nextGum();
+    openScanner('pl');
+    await waitFor(() => expect(getUserMedia).toHaveBeenCalledTimes(1));
+    const videoEl = video();
+    expect(screen.getByText('Uruchamiam aparat…')).toBeInTheDocument();
+
+    act(() => useAppStore.getState().closeScanView());
+    expect(screen.queryByTestId('scan-view')).not.toBeInTheDocument();
+
+    const leaked = fakeStream('leaked-after-close');
+    gum.resolve(leaked.stream);
+    await flush();
+
+    expect(allStopped(leaked)).toBe(true);
+    expect(videoEl.srcObject).not.toBe(leaked.stream);
+
+    // Reopening asks for a fresh camera; the old one never comes back as "live".
+    const reopened = nextGum();
+    act(() => useAppStore.getState().openScanView());
+    await waitFor(() => expect(getUserMedia).toHaveBeenCalledTimes(2));
+    expect(shutter()).toBeDisabled();
+    expect(video().srcObject).not.toBe(leaked.stream);
+    const fresh = fakeStream('fresh');
+    reopened.resolve(fresh.stream);
+    await waitFor(() => expect(shutter()).not.toBeDisabled());
+    expect(video().srcObject).toBe(fresh.stream);
+    expect(noneStopped(fresh)).toBe(true);
+  });
+
+  it('stops a stream that arrives after the scanner was unmounted', async () => {
+    const gum = nextGum();
+    const view = openScanner();
+    await waitFor(() => expect(getUserMedia).toHaveBeenCalledTimes(1));
+    view.unmount();
+
+    const leaked = fakeStream('leaked-after-unmount', 3);
+    gum.resolve(leaked.stream);
+    await flush();
+    expect(allStopped(leaked)).toBe(true);
+  });
+
+  it('does not open the camera when closed while devices are still being listed', async () => {
+    const devices = deferred<MediaDeviceInfo[]>();
+    enumQueue.push(devices);
+    openScanner();
+    await waitFor(() => expect(enumerateDevices).toHaveBeenCalledTimes(1));
+
+    act(() => useAppStore.getState().closeScanView());
+    devices.resolve(TWO_CAMERAS);
+    await flush();
+
+    expect(getUserMedia).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['the newer camera answers first', 'newer-first'],
+    ['the older camera answers first', 'older-first'],
+  ] as const)('keeps only the last camera after two quick switches (%s)', async (_name, order) => {
+    const first = nextGum();
+    openScanner();
+    const initial = fakeStream('initial');
+    first.resolve(initial.stream);
+    await waitFor(() => expect(shutter()).not.toBeDisabled());
+    expect(video().srcObject).toBe(initial.stream);
+
+    const gumA = nextGum();
+    const gumB = nextGum();
+    fireEvent.click(screen.getByTestId('scan-switch-camera-btn'));
+    await waitFor(() => expect(getUserMedia).toHaveBeenCalledTimes(2));
+    expect(allStopped(initial)).toBe(true);
+    fireEvent.click(screen.getByTestId('scan-switch-camera-btn'));
+    await waitFor(() => expect(getUserMedia).toHaveBeenCalledTimes(3));
+
+    const a = fakeStream('A');
+    const b = fakeStream('B');
+    if (order === 'newer-first') {
+      gumB.resolve(b.stream);
+      await flush();
+      gumA.resolve(a.stream);
+    } else {
+      gumA.resolve(a.stream);
+      await flush();
+      gumB.resolve(b.stream);
+    }
+    await flush();
+
+    expect(allStopped(a)).toBe(true);
+    expect(noneStopped(b)).toBe(true);
+    expect(video().srcObject).toBe(b.stream);
+    expect(shutter()).not.toBeDisabled();
+
+    act(() => useAppStore.getState().closeScanView());
+    expect(allStopped(b)).toBe(true);
+  });
+
+  it('ignores an error from a superseded camera request', async () => {
+    const first = nextGum();
+    openScanner('pl');
+    first.resolve(fakeStream('initial').stream);
+    await waitFor(() => expect(shutter()).not.toBeDisabled());
+
+    const gumA = nextGum();
+    const gumB = nextGum();
+    fireEvent.click(screen.getByTestId('scan-switch-camera-btn'));
+    await waitFor(() => expect(getUserMedia).toHaveBeenCalledTimes(2));
+    fireEvent.click(screen.getByTestId('scan-switch-camera-btn'));
+    await waitFor(() => expect(getUserMedia).toHaveBeenCalledTimes(3));
+
+    const b = fakeStream('B');
+    gumB.resolve(b.stream);
+    await waitFor(() => expect(shutter()).not.toBeDisabled());
+
+    gumA.reject(new DOMException('Odmowa dostępu do aparatu: ąćęłńóśźż', 'NotAllowedError'));
+    await flush();
+
+    expect(shutter()).not.toBeDisabled();
+    expect(video().srcObject).toBe(b.stream);
+    expect(noneStopped(b)).toBe(true);
+    expect(screen.queryByTestId('scan-video')).toBeInTheDocument();
+  });
+
+  it('stops a stream that arrives after leaving capture mode', async () => {
+    const gum = nextGum();
+    openScanner('pl');
+    await waitFor(() => expect(getUserMedia).toHaveBeenCalledTimes(1));
+
+    const files = [
+      new File(['a'], 'skan-żółć-1.png', { type: 'image/png' }),
+      new File(['b'], 'skan-ąćęłńóśźż-2.png', { type: 'image/png' }),
+    ];
+    fireEvent.change(screen.getByTestId('scan-file-input'), { target: { files } });
+    await waitFor(() => expect(screen.queryByTestId('scan-video')).not.toBeInTheDocument());
+
+    const leaked = fakeStream('leaked-after-mode');
+    gum.resolve(leaked.stream);
+    await flush();
+    expect(allStopped(leaked)).toBe(true);
+    expect(getUserMedia).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    ['an empty device list', () => Promise.resolve([] as MediaDeviceInfo[])],
+    ['a failing device listing', () => Promise.reject(new Error('enumerateDevices failed'))],
+  ] as const)('still opens the camera with %s and hides the switch button', async (_name, devices) => {
+    enumerateDevices.mockImplementationOnce(devices);
+    const gum = nextGum();
+    openScanner('pl');
+    await waitFor(() => expect(getUserMedia).toHaveBeenCalledTimes(1));
+    const only = fakeStream('only');
+    gum.resolve(only.stream);
+    await waitFor(() => expect(shutter()).not.toBeDisabled());
+    expect(video().srcObject).toBe(only.stream);
+    expect(screen.queryByTestId('scan-switch-camera-btn')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Przełącz aparat' })).not.toBeInTheDocument();
+
+    act(() => useAppStore.getState().closeScanView());
+    expect(allStopped(only)).toBe(true);
+  });
+});
