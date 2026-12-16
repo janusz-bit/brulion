@@ -406,3 +406,204 @@ fn device_authentication_flow_and_revocation() {
         error: "The phone's unlock could not be shown.".to_owned(),
     }));
 }
+
+/// A controller with PIN `9876`, locked, after five wrong PINs (a 30-second wait).
+fn five_wrong(settings: &mut AppSettings, host: &mut MemoryLockHost) -> AppLockController {
+    let mut lock = AppLockController::new();
+    lock.set_synchronous(true);
+    lock.init(settings, host);
+    assert!(lock.set_pin(settings, host, "", "9876").ok);
+    lock.lock_now(settings, host);
+    for _ in 0..5 {
+        lock.unlock(settings, host, "0000");
+    }
+    assert_eq!(lock.failures(), 5);
+    lock
+}
+
+#[test]
+fn clock_set_forward_does_not_skip_the_wrong_pin_wait() {
+    let (store, secrets, env, mut settings, mut host) = setup();
+    let mut lock = five_wrong(&mut settings, &mut host);
+
+    // The wall clock jumps 30 s (then a whole day) ahead, real time does not move: still waiting.
+    for jump in [30_000, 24 * 60 * MINUTE] {
+        host.wall += jump;
+        assert_eq!(lock.retry_seconds(&host), 30, "jump {jump}");
+        let _ = lock.take_events();
+        lock.unlock(&mut settings, &mut host, "9876");
+        assert!(lock.locked(), "jump {jump}");
+        assert_eq!(lock.failures(), 5);
+        assert!(lock.take_events().contains(&AppLockEvent::UnlockFinished {
+            ok: false,
+            error: "Too many wrong PINs. Try again in 30 second(s).".to_owned(),
+        }));
+    }
+
+    // Brute force with the clock set forward by the current wait before each guess, real time
+    // standing still: nothing past the fifth guess is even checked.
+    for guess in 0..100 {
+        host.wall += 15 * MINUTE;
+        lock.unlock(&mut settings, &mut host, &format!("{:04}", 1000 + guess));
+        assert_eq!(lock.failures(), 5);
+        assert!(lock.locked());
+    }
+
+    // Real time passes: 29.999 s is not enough, 30 s is.
+    host.monotonic += 29_999;
+    assert_eq!(lock.retry_seconds(&host), 1);
+    lock.unlock(&mut settings, &mut host, "9876");
+    assert!(lock.locked());
+    host.monotonic += 1;
+    assert_eq!(lock.retry_seconds(&host), 0);
+
+    // A restart forgets the real-time anchor: the stored wall-clock anchor decides alone.
+    let mut settings2 = AppSettings::new(Box::new(store), Box::new(secrets), Box::new(env));
+    let mut lock2 = AppLockController::new();
+    lock2.set_synchronous(true);
+    lock2.init(&settings2, &mut host);
+    assert_eq!(lock2.failures(), 5);
+    assert_eq!(lock2.retry_seconds(&host), 0);
+    lock2.unlock(&mut settings2, &mut host, "9876");
+    assert!(!lock2.locked());
+    assert_eq!(lock2.failures(), 0);
+}
+
+/// What a current-PIN check looks like to the three PIN-guarded calls.
+#[derive(Clone, Copy, Debug)]
+enum Guarded {
+    SetPin,
+    UseDevice,
+    TurnOff,
+}
+
+fn guarded(
+    which: Guarded,
+    lock: &mut AppLockController,
+    settings: &mut AppSettings,
+    host: &mut MemoryLockHost,
+    current: &str,
+) -> brulion_app_settings::LockResult {
+    match which {
+        Guarded::SetPin => lock.set_pin(settings, host, current, "1357"),
+        Guarded::UseDevice => lock.use_device(settings, host, current),
+        Guarded::TurnOff => lock.turn_off(settings, host, current),
+    }
+}
+
+/// An unlocked controller with PIN `2468` (and a device check available).
+fn unlocked_with_pin(settings: &mut AppSettings, host: &mut MemoryLockHost) -> AppLockController {
+    host.device_auth_available = true;
+    let mut lock = AppLockController::new();
+    lock.set_synchronous(true);
+    lock.init(settings, host);
+    assert!(lock.set_pin(settings, host, "", "2468").ok);
+    assert!(!lock.locked());
+    lock
+}
+
+#[test]
+fn current_pin_checks_are_throttled_counted_and_stored() {
+    let overlong = "1".repeat(4096);
+    let wrong_pins = [
+        "0000",
+        "",
+        "żółć",
+        "２４６８", // full-width digits
+        "2468 ",
+        "24680",
+        overlong.as_str(),
+    ];
+    for which in [Guarded::SetPin, Guarded::UseDevice, Guarded::TurnOff] {
+        let (_, _, _, mut settings, mut host) = setup();
+        let mut lock = unlocked_with_pin(&mut settings, &mut host);
+
+        // Wrong (or malformed) current PINs count as failures and are stored at once.
+        for (i, wrong) in wrong_pins.iter().take(5).enumerate() {
+            let _ = lock.take_events();
+            let res = guarded(which, &mut lock, &mut settings, &mut host, wrong);
+            assert!(!res.ok, "{which:?} {wrong:?}");
+            assert_eq!(res.error, "The current PIN is wrong.", "{which:?}");
+            let failures = i32::try_from(i + 1).unwrap();
+            assert_eq!(lock.failures(), failures, "{which:?} {wrong:?}");
+            assert_eq!(
+                settings.value_i64(KEY_LOCK_FAILURES, 0),
+                i64::from(failures),
+                "{which:?}"
+            );
+            assert_eq!(settings.value_i64(KEY_LOCK_LAST_FAILURE, 0), host.wall);
+            assert!(lock.take_events().contains(&AppLockEvent::AttemptsChanged));
+        }
+        assert_eq!(lock.retry_seconds(&host), 30);
+        assert_eq!(lock.method(&settings), "pin", "{which:?}");
+
+        // During the wait even the right PIN is refused, and nothing changes; other malformed
+        // PINs are refused the same way without counting.
+        for current in ["2468", wrong_pins[5], wrong_pins[6]] {
+            let res = guarded(which, &mut lock, &mut settings, &mut host, current);
+            assert!(!res.ok, "{which:?}");
+            assert_eq!(
+                res.error, "Too many wrong PINs. Try again in 30 second(s).",
+                "{which:?}"
+            );
+            assert_eq!(lock.failures(), 5);
+            assert_eq!(lock.method(&settings), "pin");
+            assert!(lock.has_pin(&settings));
+        }
+
+        // Setting the wall clock forward (and back) changes nothing while real time stands still.
+        host.wall += 15 * MINUTE;
+        let res = guarded(which, &mut lock, &mut settings, &mut host, "2468");
+        assert!(!res.ok, "{which:?} after a forward jump");
+        host.wall -= 30 * MINUTE;
+        let res = guarded(which, &mut lock, &mut settings, &mut host, "2468");
+        assert!(!res.ok, "{which:?} after a set-back");
+        assert_eq!(
+            settings.value_i64(KEY_LOCK_LAST_FAILURE, 0),
+            host.wall,
+            "a set-back moves the stored anchor"
+        );
+
+        // Once the wait is over (on both clocks) the right PIN works and forgets the failures.
+        host.advance(30_000);
+        let res = guarded(which, &mut lock, &mut settings, &mut host, "2468");
+        assert!(res.ok, "{which:?}: {}", res.error);
+        assert_eq!(lock.failures(), 0, "{which:?}");
+        assert_eq!(settings.value_i64(KEY_LOCK_FAILURES, -1), 0, "{which:?}");
+        assert_eq!(lock.retry_seconds(&host), 0);
+        match which {
+            Guarded::SetPin => assert_eq!(lock.method(&settings), "pin"),
+            Guarded::UseDevice => assert_eq!(lock.method(&settings), "device"),
+            Guarded::TurnOff => assert_eq!(lock.method(&settings), "none"),
+        }
+    }
+}
+
+#[test]
+fn current_pin_checks_share_the_wait_with_unlock() {
+    let (_, _, _, mut settings, mut host) = setup();
+    let mut lock = unlocked_with_pin(&mut settings, &mut host);
+    // Four wrong current PINs while unlocked, then the lock engages: the fifth wrong unlock
+    // starts the wait, and the next current-PIN check is refused too.
+    for _ in 0..4 {
+        assert!(!lock.turn_off(&mut settings, &mut host, "1111").ok);
+    }
+    lock.lock_now(&settings, &mut host);
+    lock.unlock(&mut settings, &mut host, "1111");
+    assert_eq!(lock.failures(), 5);
+    assert_eq!(lock.retry_seconds(&host), 30);
+    host.advance(30_000);
+    lock.unlock(&mut settings, &mut host, "2468");
+    assert!(!lock.locked());
+    assert_eq!(lock.failures(), 0);
+    // A failure after the wait counts from 0 again: four more are free.
+    for _ in 0..4 {
+        assert_eq!(
+            lock.set_pin(&mut settings, &mut host, "9999", "1357").error,
+            "The current PIN is wrong."
+        );
+    }
+    assert_eq!(lock.retry_seconds(&host), 0);
+    assert!(lock.set_pin(&mut settings, &mut host, "2468", "1357").ok);
+    assert_eq!(lock.failures(), 0);
+}

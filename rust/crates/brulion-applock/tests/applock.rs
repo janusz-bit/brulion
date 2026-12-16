@@ -1,7 +1,7 @@
 //! The port of `tests/core/applock/tst_applock.cpp`: when the lock engages — on start, after the
 //! background, after idle time, on "Lock now" — and when it does not (off, a short absence,
-//! input), the waits after wrong PINs (also across a restart, and a clock set back never shortens
-//! them), and the PIN's
+//! input), the waits after wrong PINs (also across a restart; a clock set back never shortens
+//! them, nor does one set forward within a run), and the PIN's
 //! stored hash (valid PINs only, a wrong one refused, a malformed record matches nothing).
 
 use brulion_applock::*;
@@ -128,7 +128,7 @@ fn disable_unlocks() {
     let mut s = LockState::new();
     s.set_policy(on(0, 0, true));
     s.started(0);
-    s.failed_attempt(1000);
+    s.failed_attempt(1000, 1000);
     assert!(s.locked());
     s.disable();
     assert!(!s.locked());
@@ -167,24 +167,24 @@ fn wrong_pins() {
     s.set_policy(on(0, 0, true));
     s.started(0);
     for i in 0..4 {
-        assert!(s.attempt_allowed(t0 + i));
-        s.failed_attempt(t0 + i);
+        assert!(s.attempt_allowed(t0 + i, t0 + i));
+        s.failed_attempt(t0 + i, t0 + i);
     }
-    assert!(s.attempt_allowed(t0 + 4)); // the fifth is still free
-    s.failed_attempt(t0 + 4);
+    assert!(s.attempt_allowed(t0 + 4, t0 + 4)); // the fifth is still free
+    s.failed_attempt(t0 + 4, t0 + 4);
     assert_eq!(s.retry_at(), t0 + 4 + 30 * 1000);
-    assert!(!s.attempt_allowed(t0 + 10 * 1000));
-    assert!(s.attempt_allowed(t0 + 4 + 30 * 1000));
+    assert!(!s.attempt_allowed(t0 + 10 * 1000, t0 + 10 * 1000));
+    assert!(s.attempt_allowed(t0 + 4 + 30 * 1000, t0 + 4 + 30 * 1000));
     // Kept across a restart: the app stores attempts() and restores them.
     let saved = s.attempts();
     let mut again = LockState::new();
     again.set_policy(on(0, 0, true));
     again.started(0);
     again.restore_attempts(saved);
-    assert!(!again.attempt_allowed(t0 + 20 * 1000));
+    assert!(!again.attempt_allowed(t0 + 20 * 1000, t0 + 20 * 1000));
     // A clock set back before the last failure: still blocked (else setting the clock back
     // before each guess would skip every wait).
-    assert!(!again.attempt_allowed(t0 - MINUTE));
+    assert!(!again.attempt_allowed(t0 - MINUTE, t0 - MINUTE));
     // A success forgets them.
     again.unlocked(1);
     assert_eq!(again.attempts().failures, 0);
@@ -208,19 +208,25 @@ fn clock_set_back_restarts_the_wait() {
     let t0: i64 = 1_763_650_000_000;
     let mut s = failed(5, t0);
     // The clock goes back a minute: blocked, and the anchor moves to the rollback.
-    assert!(!s.attempt_allowed(t0 - MINUTE));
-    assert_eq!(s.retry_wait_ms(t0 - MINUTE), 30_000);
-    assert!(s.observe_wall_clock(t0 - MINUTE));
+    assert!(!s.attempt_allowed(t0 - MINUTE, t0 - MINUTE));
+    assert_eq!(s.retry_wait_ms(t0 - MINUTE, t0 - MINUTE), 30_000);
+    assert!(s.observe_wall_clock(t0 - MINUTE, t0 - MINUTE));
     assert_eq!(s.attempts().last_failure, t0 - MINUTE);
     assert_eq!(s.retry_at(), t0 - MINUTE + 30_000);
-    assert!(!s.observe_wall_clock(t0 - MINUTE)); // nothing new
-    assert!(!s.attempt_allowed(t0 - MINUTE + 29_999));
-    assert_eq!(s.retry_wait_ms(t0 - MINUTE + 29_999), 1);
-    assert!(!s.observe_wall_clock(t0 - MINUTE + 29_999)); // forward: no change
-    assert!(s.attempt_allowed(t0 - MINUTE + 30_000));
-    assert_eq!(s.retry_wait_ms(t0 - MINUTE + 30_000), 0);
+    assert!(!s.observe_wall_clock(t0 - MINUTE, t0 - MINUTE)); // nothing new
+    assert!(!s.attempt_allowed(t0 - MINUTE + 29_999, t0 - MINUTE + 29_999));
+    assert_eq!(
+        s.retry_wait_ms(t0 - MINUTE + 29_999, t0 - MINUTE + 29_999),
+        1
+    );
+    assert!(!s.observe_wall_clock(t0 - MINUTE + 29_999, t0 - MINUTE + 29_999)); // forward: no change
+    assert!(s.attempt_allowed(t0 - MINUTE + 30_000, t0 - MINUTE + 30_000));
+    assert_eq!(
+        s.retry_wait_ms(t0 - MINUTE + 30_000, t0 - MINUTE + 30_000),
+        0
+    );
     // A guess then counts from its own time.
-    s.failed_attempt(t0 - MINUTE + 30_000);
+    s.failed_attempt(t0 - MINUTE + 30_000, t0 - MINUTE + 30_000);
     assert_eq!(s.retry_at(), t0 - MINUTE + 30_000 + MINUTE);
 }
 
@@ -234,14 +240,14 @@ fn clock_set_back_on_every_tick_never_lets_a_guess_through() {
     for _ in 0..(20 * 60) {
         wall += 1000 - MINUTE;
         lowest = lowest.min(wall);
-        s.observe_wall_clock(wall);
-        assert!(!s.attempt_allowed(wall), "allowed at {wall}");
-        assert!(s.retry_wait_ms(wall) <= 15 * MINUTE);
+        s.observe_wall_clock(wall, wall);
+        assert!(!s.attempt_allowed(wall, wall), "allowed at {wall}");
+        assert!(s.retry_wait_ms(wall, wall) <= 15 * MINUTE);
     }
     assert_eq!(s.attempts().last_failure, lowest);
     // Once the clock stops going back, the full 15 minutes from the lowest time.
-    assert!(!s.attempt_allowed(lowest + 15 * MINUTE - 1));
-    assert!(s.attempt_allowed(lowest + 15 * MINUTE));
+    assert!(!s.attempt_allowed(lowest + 15 * MINUTE - 1, lowest + 15 * MINUTE - 1));
+    assert!(s.attempt_allowed(lowest + 15 * MINUTE, lowest + 15 * MINUTE));
 }
 
 #[test]
@@ -249,7 +255,7 @@ fn clock_set_back_survives_a_restart() {
     let t0: i64 = 1_763_650_000_000;
     let mut s = failed(6, t0); // a 1-minute wait
     let back = t0 - 3 * MINUTE;
-    assert!(s.observe_wall_clock(back));
+    assert!(s.observe_wall_clock(back, back));
     let saved = s.attempts();
     assert_eq!(
         saved,
@@ -261,15 +267,15 @@ fn clock_set_back_survives_a_restart() {
     // The app restarts with the clock still set back: the stored anchor holds.
     let mut again = failed(0, 0);
     again.restore_attempts(saved);
-    assert!(!again.observe_wall_clock(back + 10_000));
-    assert!(!again.attempt_allowed(back + 10_000));
-    assert_eq!(again.retry_wait_ms(back + 10_000), 50_000);
-    assert!(again.attempt_allowed(back + MINUTE));
+    assert!(!again.observe_wall_clock(back + 10_000, back + 10_000));
+    assert!(!again.attempt_allowed(back + 10_000, back + 10_000));
+    assert_eq!(again.retry_wait_ms(back + 10_000, back + 10_000), 50_000);
+    assert!(again.attempt_allowed(back + MINUTE, back + MINUTE));
     // Had the anchor not been stored, the old one only makes the wait longer, never shorter.
     let mut unsaved = failed(6, t0);
-    assert!(unsaved.observe_wall_clock(back + 10_000));
-    assert!(!unsaved.attempt_allowed(back + MINUTE));
-    assert!(unsaved.attempt_allowed(back + 10_000 + MINUTE));
+    assert!(unsaved.observe_wall_clock(back + 10_000, back + 10_000));
+    assert!(!unsaved.attempt_allowed(back + MINUTE, back + MINUTE));
+    assert!(unsaved.attempt_allowed(back + 10_000 + MINUTE, back + 10_000 + MINUTE));
 }
 
 #[test]
@@ -277,12 +283,15 @@ fn clock_set_back_without_a_wait_changes_nothing() {
     let t0: i64 = 1_763_650_000_000;
     for failures in [-3, 0, 1, 4] {
         let mut s = failed(failures, t0);
-        assert!(!s.observe_wall_clock(t0 - MINUTE), "{failures}");
+        assert!(
+            !s.observe_wall_clock(t0 - MINUTE, t0 - MINUTE),
+            "{failures}"
+        );
         assert_eq!(s.attempts().last_failure, t0, "{failures}");
-        assert!(s.attempt_allowed(t0 - MINUTE), "{failures}");
-        assert!(s.attempt_allowed(i64::MIN), "{failures}");
+        assert!(s.attempt_allowed(t0 - MINUTE, t0 - MINUTE), "{failures}");
+        assert!(s.attempt_allowed(i64::MIN, i64::MIN), "{failures}");
         assert_eq!(s.retry_at(), 0, "{failures}");
-        assert_eq!(s.retry_wait_ms(t0 - MINUTE), 0, "{failures}");
+        assert_eq!(s.retry_wait_ms(t0 - MINUTE, t0 - MINUTE), 0, "{failures}");
     }
 }
 
@@ -291,40 +300,131 @@ fn extreme_wall_times() {
     // An anchor at the end of time: the wait saturates instead of overflowing.
     let mut s = failed(5, i64::MAX);
     assert_eq!(s.retry_at(), i64::MAX);
-    assert!(!s.attempt_allowed(i64::MAX - 1));
-    assert!(s.attempt_allowed(i64::MAX));
-    assert_eq!(s.retry_wait_ms(0), 30_000);
-    assert!(s.observe_wall_clock(0));
-    assert!(!s.attempt_allowed(29_999));
-    assert!(s.attempt_allowed(30_000));
+    assert!(!s.attempt_allowed(i64::MAX - 1, i64::MAX - 1));
+    assert!(s.attempt_allowed(i64::MAX, i64::MAX));
+    assert_eq!(s.retry_wait_ms(0, 0), 30_000);
+    assert!(s.observe_wall_clock(0, 0));
+    assert!(!s.attempt_allowed(29_999, 29_999));
+    assert!(s.attempt_allowed(30_000, 30_000));
     // A clock at the start of time.
-    assert!(s.observe_wall_clock(i64::MIN));
+    assert!(s.observe_wall_clock(i64::MIN, i64::MIN));
     assert_eq!(s.retry_at(), i64::MIN + 30_000);
-    assert!(!s.attempt_allowed(i64::MIN));
-    assert_eq!(s.retry_wait_ms(i64::MIN), 30_000);
-    assert!(s.attempt_allowed(i64::MIN + 30_000));
+    assert!(!s.attempt_allowed(i64::MIN, i64::MIN));
+    assert_eq!(s.retry_wait_ms(i64::MIN, i64::MIN), 30_000);
+    assert!(s.attempt_allowed(i64::MIN + 30_000, i64::MIN + 30_000));
     // Negative and zero times: a wait ending exactly at 0 is not "no wait".
     let mut s = failed(5, -30_000);
     assert_eq!(s.retry_at(), 0);
-    assert!(!s.attempt_allowed(-1));
-    assert_eq!(s.retry_wait_ms(-1), 1);
-    assert!(s.attempt_allowed(0));
-    assert!(s.observe_wall_clock(-40_000));
-    assert!(!s.attempt_allowed(-10_001));
-    assert!(s.attempt_allowed(-10_000));
+    assert!(!s.attempt_allowed(-1, -1));
+    assert_eq!(s.retry_wait_ms(-1, -1), 1);
+    assert!(s.attempt_allowed(0, 0));
+    assert!(s.observe_wall_clock(-40_000, -40_000));
+    assert!(!s.attempt_allowed(-10_001, -10_001));
+    assert!(s.attempt_allowed(-10_000, -10_000));
     // Guesses at the extremes.
     let mut s = failed(4, 0);
-    s.failed_attempt(i64::MIN);
-    assert!(!s.attempt_allowed(i64::MIN + 29_999));
-    assert!(s.attempt_allowed(i64::MIN + 30_000));
-    s.failed_attempt(i64::MAX);
-    assert!(!s.attempt_allowed(i64::MAX - 1));
-    assert!(s.observe_wall_clock(i64::MAX - 1));
+    s.failed_attempt(i64::MIN, i64::MIN);
+    assert!(!s.attempt_allowed(i64::MIN + 29_999, i64::MIN + 29_999));
+    assert!(s.attempt_allowed(i64::MIN + 30_000, i64::MIN + 30_000));
+    s.failed_attempt(i64::MAX, i64::MAX);
+    assert!(!s.attempt_allowed(i64::MAX - 1, i64::MAX - 1));
+    assert!(s.observe_wall_clock(i64::MAX - 1, i64::MAX - 1));
     // (The end of the wait saturates at the end of time.)
     assert_eq!(s.retry_at(), i64::MAX);
-    assert_eq!(s.retry_wait_ms(i64::MAX - 1), 1);
-    assert!(s.observe_wall_clock(0));
-    assert_eq!(s.retry_wait_ms(0), MINUTE);
+    assert_eq!(s.retry_wait_ms(i64::MAX - 1, i64::MAX - 1), 1);
+    assert!(s.observe_wall_clock(0, 0));
+    assert_eq!(s.retry_wait_ms(0, 0), MINUTE);
+}
+
+#[test]
+fn clock_set_forward_does_not_end_the_wait() {
+    let t0: i64 = 1_763_650_000_000; // wall clock
+    let m0: i64 = 12_345; // monotonic clock
+    let mut s = failed(4, t0 - MINUTE);
+    s.failed_attempt(t0, m0); // the fifth: 30 s
+    // The wall clock jumps ahead, real time does not: still the full wait.
+    for jump in [30_000, MINUTE, 15 * MINUTE, 400 * 24 * 60 * MINUTE] {
+        assert!(!s.observe_wall_clock(t0 + jump, m0), "{jump}");
+        assert!(!s.attempt_allowed(t0 + jump, m0), "{jump}");
+        assert_eq!(s.retry_wait_ms(t0 + jump, m0), 30_000, "{jump}");
+    }
+    assert!(!s.attempt_allowed(i64::MAX, m0));
+    // (The wall-clock time alone says the wait is over.)
+    assert_eq!(s.retry_at(), t0 + 30_000);
+    // Real time passes: the longer of the two waits counts.
+    assert_eq!(s.retry_wait_ms(t0 + 10_000, m0 + 20_000), 20_000);
+    assert_eq!(s.retry_wait_ms(t0 + 20_000, m0 + 10_000), 20_000);
+    assert!(!s.attempt_allowed(t0 + 15 * MINUTE, m0 + 29_999));
+    assert_eq!(s.retry_wait_ms(t0 + 15 * MINUTE, m0 + 29_999), 1);
+    assert!(s.attempt_allowed(t0 + 15 * MINUTE, m0 + 30_000));
+    assert!(!s.attempt_allowed(t0 + 29_999, m0 + 30_000));
+    assert!(s.attempt_allowed(t0 + 30_000, m0 + 30_000));
+    // The next wrong PIN counts from its own times on both clocks.
+    s.failed_attempt(t0 + 15 * MINUTE, m0 + 30_000);
+    assert!(!s.attempt_allowed(t0 + 30 * MINUTE, m0 + 30_000 + MINUTE - 1));
+    assert!(s.attempt_allowed(t0 + 30 * MINUTE, m0 + 30_000 + MINUTE));
+    // A success forgets both.
+    s.unlocked(0);
+    assert!(s.attempt_allowed(i64::MIN, i64::MIN));
+}
+
+#[test]
+fn clock_set_forward_before_every_guess_never_shortens_a_wait() {
+    // The attacker sets the wall clock forward by the current wait before every guess.
+    let mut s = failed(0, 0);
+    let mut wall: i64 = 1_763_650_000_000;
+    let mut mono: i64 = 0;
+    let mut checked = 0;
+    for _ in 0..10_000 {
+        wall += retry_delay_ms(s.attempts().failures);
+        mono += 1; // a millisecond of real time per guess
+        s.observe_wall_clock(wall, mono);
+        if s.attempt_allowed(wall, mono) {
+            s.failed_attempt(wall, mono);
+            checked += 1;
+        }
+    }
+    // Five free guesses; the sixth needs 30 s of real time.
+    assert_eq!(checked, 5);
+    assert_eq!(s.retry_wait_ms(wall, mono), 30_000 - (mono - 5));
+}
+
+#[test]
+fn restart_forgets_the_monotonic_anchor_but_a_reload_does_not() {
+    let t0: i64 = 1_763_650_000_000;
+    let mut s = failed(4, t0);
+    s.failed_attempt(t0, 1_000);
+    // Loading the stored attempts again in the same run (a notebook mounted again): the real
+    // time of the wrong PIN still counts.
+    s.restore_attempts(s.attempts());
+    assert!(!s.attempt_allowed(t0 + 30_000, 1_000));
+    // A new run (a restart): only the stored wall-clock anchor is known.
+    let mut again = failed(0, 0);
+    again.restore_attempts(s.attempts());
+    assert!(!again.attempt_allowed(t0 + 29_999, 0));
+    assert!(again.attempt_allowed(t0 + 30_000, 0));
+    // A right current PIN (asked for before a change of the lock) forgets the wrong ones.
+    s.reset_attempts();
+    assert_eq!(s.attempts(), Attempts::default());
+    assert!(s.attempt_allowed(t0, 1_000));
+    assert!(s.locked(), "forgetting the wrong PINs does not unlock");
+}
+
+#[test]
+fn monotonic_clock_going_back_is_bounded() {
+    let t0: i64 = 1_763_650_000_000;
+    let mut s = failed(4, t0);
+    s.failed_attempt(t0, 50 * MINUTE);
+    // A host whose monotonic clock restarted near 0: the wait starts again from there, at most
+    // one delay, never stuck until the old anchor comes back.
+    assert!(!s.observe_wall_clock(t0 + MINUTE, 10));
+    assert!(!s.attempt_allowed(t0 + MINUTE, 10 + 29_999));
+    assert!(s.attempt_allowed(t0 + MINUTE, 10 + 30_000));
+    // Without a wait nothing moves.
+    let mut free = failed(0, 0);
+    free.failed_attempt(t0, 50 * MINUTE);
+    assert!(!free.observe_wall_clock(t0, 0));
+    assert!(free.attempt_allowed(t0, 0));
 }
 
 #[test]
@@ -418,13 +518,13 @@ mod properties {
                     }
                     Op::Guess => {
                         let before = s.attempts();
-                        s.observe_wall_clock(wall);
+                        s.observe_wall_clock(wall, real);
                         prop_assert!(s.attempts().last_failure <= before.last_failure);
                         prop_assert_eq!(s.attempts().failures, before.failures);
                         let delay = retry_delay_ms(s.attempts().failures);
-                        let wait = s.retry_wait_ms(wall);
+                        let wait = s.retry_wait_ms(wall, real);
                         prop_assert!((0..=delay).contains(&wait));
-                        let allowed = s.attempt_allowed(wall);
+                        let allowed = s.attempt_allowed(wall, real);
                         prop_assert_eq!(allowed, wait == 0);
                         if allowed {
                             if let Some(prev) = last_guess_real {
@@ -435,7 +535,78 @@ mod properties {
                                     delay
                                 );
                             }
-                            s.failed_attempt(wall);
+                            s.failed_attempt(wall, real);
+                            last_guess_real = Some(real);
+                        }
+                    }
+                }
+            }
+        }
+
+        /// Real time and the wall clock move together, but the wall clock may also be set
+        /// forward or back by any amount at any time, and the app may restart. Within one run a
+        /// wrong PIN while a wait runs is never let through before the full delay of real time
+        /// since the previous one; the wait shown is never more than the delay, and is the
+        /// longer of the wall-clock and the real-time wait.
+        #[test]
+        fn clock_set_forward_never_shortens_a_wait_within_a_run(
+            start in -1_000_000_000_000i64..4_000_000_000_000,
+            ops in prop::collection::vec(
+                prop_oneof![
+                    (0i64..20 * MINUTE).prop_map(ClockOp::Wait),
+                    (1i64..400 * 24 * 60 * MINUTE).prop_map(ClockOp::SetForward),
+                    (1i64..400 * 24 * 60 * MINUTE).prop_map(ClockOp::SetBack),
+                    Just(ClockOp::Guess),
+                    Just(ClockOp::Restart),
+                ],
+                1..200,
+            ),
+        ) {
+            let mut s = LockState::new();
+            s.set_policy(on(0, 0, true));
+            s.started(0);
+            let mut real: i64 = 0;
+            let mut wall = start;
+            // Real time of the previous checked guess in this run.
+            let mut last_guess_real: Option<i64> = None;
+            for op in ops {
+                match op {
+                    ClockOp::Wait(dt) => {
+                        real += dt;
+                        wall += dt;
+                    }
+                    ClockOp::SetForward(k) => wall += k,
+                    ClockOp::SetBack(k) => wall -= k,
+                    ClockOp::Restart => {
+                        let saved = s.attempts();
+                        s = LockState::new();
+                        s.set_policy(on(0, 0, true));
+                        s.started(real);
+                        s.restore_attempts(saved);
+                        last_guess_real = None;
+                    }
+                    ClockOp::Guess => {
+                        s.observe_wall_clock(wall, real);
+                        let delay = retry_delay_ms(s.attempts().failures);
+                        let wait = s.retry_wait_ms(wall, real);
+                        prop_assert!((0..=delay).contains(&wait));
+                        let allowed = s.attempt_allowed(wall, real);
+                        prop_assert_eq!(allowed, wait == 0);
+                        if let Some(prev) = last_guess_real {
+                            // The real-time part of the wait alone.
+                            let real_wait = (prev + delay - real).clamp(0, delay);
+                            prop_assert!(wait >= real_wait);
+                            if allowed {
+                                prop_assert!(
+                                    real - prev >= delay,
+                                    "a guess {} ms after the last, the wait is {}",
+                                    real - prev,
+                                    delay
+                                );
+                            }
+                        }
+                        if allowed {
+                            s.failed_attempt(wall, real);
                             last_guess_real = Some(real);
                         }
                     }
@@ -455,16 +626,25 @@ mod properties {
             s.restore_attempts(Attempts { failures, last_failure: anchor });
             let delay = retry_delay_ms(failures);
             prop_assert_eq!(
-                s.attempt_allowed(now),
+                s.attempt_allowed(now, now),
                 delay == 0 || i128::from(now) >= i128::from(anchor) + i128::from(delay)
             );
-            let changed = s.observe_wall_clock(now);
+            let changed = s.observe_wall_clock(now, now);
             prop_assert_eq!(changed, delay > 0 && now < anchor);
             prop_assert_eq!(s.attempts().last_failure, if changed { now } else { anchor });
             if delay > 0 && now < anchor {
-                prop_assert!(!s.attempt_allowed(now));
+                prop_assert!(!s.attempt_allowed(now, now));
             }
         }
+    }
+
+    #[derive(Clone, Debug)]
+    enum ClockOp {
+        Wait(i64),
+        SetForward(i64),
+        SetBack(i64),
+        Guess,
+        Restart,
     }
 
     #[derive(Clone, Debug)]
