@@ -1215,7 +1215,7 @@ impl NotebookBackend for FsNotebook {
         if prev.as_deref() == Some(next) {
             return Ok(false);
         }
-        self.fs.borrow_mut().write_private_atomic(&full, next)?;
+        self.fs.borrow_mut().write_atomic(&full, next)?;
         Ok(true)
     }
 }
@@ -7512,7 +7512,7 @@ impl AcpHost {
         if self
             .fs
             .borrow_mut()
-            .write_private_atomic(&file, content.as_bytes())
+            .write_atomic(&file, content.as_bytes())
             .is_err()
         {
             self.respond_agent_error(

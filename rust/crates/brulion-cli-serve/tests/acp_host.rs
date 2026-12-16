@@ -520,15 +520,27 @@ struct HostHarness {
     port: u16,
     next_conn: u64,
     conn_buffers: HashMap<ConnId, Vec<u8>>,
+    state_file: String,
 }
 
 impl HostHarness {
-    fn new(mut options: AcpHostOptions) -> Self {
+    fn new(options: AcpHostOptions) -> Self {
         let mem = Rc::new(RefCell::new(MemStateFs::new()));
         mem.borrow_mut().insert_dir("/vault");
         mem.borrow_mut()
             .insert_file("/vault/Notatka.md", "linia 1\nżółw 2\nlinia 3\n".as_bytes());
         let fs: FsHandle = mem.clone();
+        Self::on_fs(options, mem, fs, "/vault")
+    }
+
+    /// A harness whose host works on `fs` (e.g. the real disk) with the notebook at `root`;
+    /// `mem` is then only a spare in-memory file system nobody writes to.
+    fn on_fs(
+        mut options: AcpHostOptions,
+        mem: Rc<RefCell<MemStateFs>>,
+        fs: FsHandle,
+        root: &str,
+    ) -> Self {
         let clock = Arc::new(FixedClock::new(
             civil::date(2026, 11, 15).at(12, 0, 0, 0),
             1_794_744_000_000,
@@ -554,7 +566,8 @@ impl HostHarness {
         let agent_log = Rc::new(RefCell::new(FakeAgentLog::default()));
         let cmd_log = Rc::new(RefCell::new(FakeCommandLog::default()));
         let pty_log = Rc::new(RefCell::new(FakePtyLog::default()));
-        let mut host = AcpHost::new("/vault", options, fs.clone(), clock.clone());
+        let state_file = options.state_file.clone();
+        let mut host = AcpHost::new(root, options, fs.clone(), clock.clone());
         host.set_agent_spawner(Box::new(FakeAgentSpawner {
             log: agent_log.clone(),
         }));
@@ -575,6 +588,7 @@ impl HostHarness {
             port,
             next_conn: 1,
             conn_buffers: HashMap::new(),
+            state_file,
         }
     }
 
@@ -654,7 +668,7 @@ impl HostHarness {
 
     fn set_pairing_code(&mut self, code: &str) {
         let exp = self.clock.now_utc_ms() + 10 * 60 * 1000;
-        let mut store = HostStateStore::new("/state/acp-remote.json", self.fs.clone());
+        let mut store = HostStateStore::new(&self.state_file, self.fs.clone());
         store
             .update(|s| {
                 s.pairing_hash = secret_hash(code);
@@ -2869,4 +2883,211 @@ fn remote_pty_terminals_scope_reconnect_and_cleanup() {
     h.host.maintain();
     assert_eq!(h.host.terminal_count(), 0);
     assert!(h.pty_log.borrow().closed.contains(&tid_b2));
+}
+
+/// A folder of its own under the system's temporary folder, removed when dropped.
+struct DiskDir {
+    path: std::path::PathBuf,
+}
+
+impl DiskDir {
+    fn new(tag: &str) -> Self {
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static NEXT: AtomicU64 = AtomicU64::new(1);
+        let n = NEXT.fetch_add(1, Ordering::Relaxed);
+        let path =
+            std::env::temp_dir().join(format!("brulion-acp-host-{tag}-{}-{n}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&path);
+        std::fs::create_dir_all(&path).expect("create temp dir");
+        let path = std::fs::canonicalize(&path).expect("canonical temp dir");
+        Self { path }
+    }
+
+    fn file(&self, rel: &str) -> String {
+        self.path.join(rel).to_string_lossy().into_owned()
+    }
+}
+
+impl Drop for DiskDir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.path);
+    }
+}
+
+/// `fs/write_text_file` from an agent, on the real disk: an executable project file keeps its
+/// mode, a note keeps its mode, and a user's own `<file>.new` sibling is never touched.
+#[cfg(unix)]
+#[test]
+fn agent_writes_on_disk_keep_modes_and_dot_new_siblings() {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    let dir = DiskDir::new("modes");
+    let vault = dir.file("Notatnik");
+    let project = dir.file("projekty/kod");
+    let state_file = dir.file("stan/acp-remote.json");
+    let projects_file = dir.file("stan/code-projects.json");
+    std::fs::create_dir_all(dir.file("projekty/kod/scripts")).unwrap();
+    std::fs::create_dir_all(&vault).unwrap();
+    std::fs::create_dir_all(dir.file("stan")).unwrap();
+
+    let script = dir.file("projekty/kod/scripts/build.sh");
+    std::fs::write(&script, "#!/bin/sh\necho stary\n").unwrap();
+    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let script_new = format!("{script}.new");
+    std::fs::write(&script_new, "kopia użytkownika — nie ruszać\n").unwrap();
+
+    let note = dir.file("Notatnik/Żółw — łąka.md");
+    std::fs::write(&note, "stara treść\n").unwrap();
+    std::fs::set_permissions(&note, std::fs::Permissions::from_mode(0o644)).unwrap();
+    let note_new = format!("{note}.new");
+    std::fs::write(&note_new, "zażółć gęślą jaźń\n").unwrap();
+
+    let mut projects = Object::new();
+    projects.insert("id", "kod");
+    projects.insert("name", "Kod żółwia");
+    projects.insert("path", project.as_str());
+    std::fs::write(
+        &projects_file,
+        to_json(
+            &Value::Array(vec![Value::Object(projects)]),
+            JsonFormat::Compact,
+        ),
+    )
+    .unwrap();
+
+    let git_state = Rc::new(RefCell::new(FakeGitState {
+        worktrees: vec![Worktree {
+            path: project.clone(),
+            head: "1111111".to_owned(),
+            branch: "main".to_owned(),
+            ..Worktree::default()
+        }],
+        ..FakeGitState::default()
+    }));
+    let mem = Rc::new(RefCell::new(MemStateFs::new()));
+    let mut h = HostHarness::on_fs(
+        AcpHostOptions {
+            projects_file: projects_file.clone(),
+            state_file: state_file.clone(),
+            ..AcpHostOptions::default()
+        },
+        mem,
+        brulion_cli_serve::host::std_fs(),
+        &vault,
+    );
+    h.host
+        .set_git(Box::new(FakeGitBackend::new(git_state.clone())));
+    h.start();
+    let (token, _dev_id) = h.pair_device("Telefon");
+    let stream = h.open_stream(&token, "fake", &[CODE_FEATURE]);
+
+    let mut code_meta = Object::new();
+    code_meta.insert("project", "kod");
+    let mut meta = Object::new();
+    meta.insert(CODE_META_KEY, code_meta);
+    let mut new_p = Object::new();
+    new_p.insert("cwd", "/ignored");
+    new_p.insert("_meta", meta);
+    let mut new_req = Object::new();
+    new_req.insert("jsonrpc", "2.0");
+    new_req.insert("id", 1_i64);
+    new_req.insert("method", "session/new");
+    new_req.insert("params", new_p);
+    assert_eq!(
+        h.send_to_stream(&token, &stream, 0, vec![new_req]).status,
+        200
+    );
+    let mut new_res = Object::new();
+    new_res.insert("sessionId", "kod-1");
+    let mut new_ans = Object::new();
+    new_ans.insert("jsonrpc", "2.0");
+    new_ans.insert("id", 1_i64);
+    new_ans.insert("result", new_res);
+    h.agent_send(&stream, &new_ans);
+
+    let write = |h: &mut HostHarness, id: i64, session: &str, path: &str, content: &str| {
+        let mut p = Object::new();
+        if !session.is_empty() {
+            p.insert("sessionId", session);
+        }
+        p.insert("path", path);
+        p.insert("content", content);
+        let mut req = Object::new();
+        req.insert("jsonrpc", "2.0");
+        req.insert("id", id);
+        req.insert("method", "fs/write_text_file");
+        req.insert("params", p);
+        h.agent_send(&stream, &req);
+        let ans = h.agent_log.borrow().written[&stream]
+            .last()
+            .cloned()
+            .expect("fs/write answer");
+        assert!(
+            !ans.contains_key("error"),
+            "write of {path} failed: {}",
+            to_json(&Value::Object(ans), JsonFormat::Compact)
+        );
+    };
+
+    write(
+        &mut h,
+        10,
+        "kod-1",
+        "scripts/build.sh",
+        "#!/bin/sh\necho nowy — żółw\n",
+    );
+    assert_eq!(
+        std::fs::read_to_string(&script).unwrap(),
+        "#!/bin/sh\necho nowy — żółw\n"
+    );
+    assert_eq!(
+        std::fs::metadata(&script).unwrap().permissions().mode() & 0o7777,
+        0o755,
+        "an executable project file stays executable"
+    );
+    assert_eq!(
+        std::fs::read_to_string(&script_new).unwrap(),
+        "kopia użytkownika — nie ruszać\n",
+        "the user's own build.sh.new is kept"
+    );
+
+    write(&mut h, 11, "", &note, "nowa treść — łąka\n");
+    assert_eq!(
+        std::fs::read_to_string(&note).unwrap(),
+        "nowa treść — łąka\n"
+    );
+    assert_eq!(
+        std::fs::metadata(&note).unwrap().permissions().mode() & 0o7777,
+        0o644,
+        "a note keeps its mode"
+    );
+    assert_eq!(
+        std::fs::read_to_string(&note_new).unwrap(),
+        "zażółć gęślą jaźń\n",
+        "the user's own note .new file is kept"
+    );
+
+    // No temporary file is left in either folder.
+    let names = |d: &str| -> Vec<String> {
+        let mut v: Vec<String> = std::fs::read_dir(d)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        v.sort();
+        v
+    };
+    assert_eq!(
+        names(&dir.file("projekty/kod/scripts")),
+        vec!["build.sh".to_owned(), "build.sh.new".to_owned()]
+    );
+    assert_eq!(
+        names(&vault),
+        vec!["Żółw — łąka.md".to_owned(), "Żółw — łąka.md.new".to_owned()]
+    );
+
+    // Device state stays private.
+    assert_eq!(
+        std::fs::metadata(&state_file).unwrap().permissions().mode() & 0o777,
+        0o600
+    );
 }
