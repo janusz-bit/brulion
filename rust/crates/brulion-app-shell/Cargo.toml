@@ -61,6 +61,10 @@ serde_json.workspace = true
 sha2.workspace = true
 schemars = { workspace = true, optional = true }
 
+[dev-dependencies]
+# The real disk of `tests/syncthing_encrypted_live.rs` (scripts/syncthing-conflict-test.sh).
+brulion-vault = { workspace = true, features = ["std-fs"] }
+
 [features]
 # Derives `schemars::JsonSchema` on every RPC payload and `ShellEvent`, and exposes the typed
 # method table's schemas (`protocol::schema`). Only brulion-rpc-tsgen enables it.

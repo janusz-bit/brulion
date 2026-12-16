@@ -153,14 +153,14 @@ third-party accounts. Delete an entry once verified by hand.
   (600 000 rounds) timing on phone.
 * **App lock and encrypted notes** — fingerprint/face unlock on a real phone, recent apps preview
   and widget placeholders in a real launcher, sensitive clipboard behavior in Gboard, encrypted
-  page edited on two devices via Syncthing/Nextcloud, and interop with Obsidian Meld Encrypt.
+  page edited on two devices via Nextcloud, and interop with Obsidian Meld Encrypt.
 * **Backups and bounded-memory sync** — Android cloud document-tree folder backup, "Restore from a
   file…" with `content://` documents and browser picks on real devices, memory usage of large
   sync/import on a real phone, non-renaming Android document providers, and product decision on
   whether backups should also carry AI chats (`.brulion/chats/*.json`).
 * **Publishing** — github.com (Pages, custom domain, secondary rate limits with hundreds of
-  pictures, password-protected site), real Nextcloud (password policy, older OCS), Apache/nginx
-  WebDAV (lock pages, sealed files, CORS), protected pages in Safari and mobile browsers.
+  pictures, password-protected site), real Nextcloud (password policy, older OCS), nginx WebDAV
+  (`dav-ext` module), protected pages in Safari and mobile browsers.
 * **Shared notebooks** — two people editing on a real Nextcloud 28+ and Syncthing; product decision
   on whether real-time collaborative editing is needed.
 * **Notebooks from GitHub / Forgejo / GitLab** — real github.com (fresh fork + PR, CRLF/Polish blob

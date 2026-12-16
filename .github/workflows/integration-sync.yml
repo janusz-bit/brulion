@@ -4,10 +4,15 @@
 #   merging + live REST API verification via `brulion-sync` + `brulion-drawing` + `brulion-cli-rs`
 # - Those three conflicts and a JSON Canvas one resolved by `brulion-app-io`'s `ConflictResolver`
 #   over a real vault: the base picked from on-disk History, the copies moved to `.trash/`
+# - An encrypted note (`.mdenc`, Polish password) edited on both devices through `brulion-app-shell`:
+#   both versions kept and opened with the password, no plaintext on either device's disk
+# - Password-protected publishing to a real WebDAV server (Apache httpd + mod_dav): lock pages,
+#   sealed files, no plaintext, OPTIONS and CORS, the lock page's script opening it (Node's
+#   WebCrypto), an incremental re-publish sending nothing (`scripts/webdav-publish-test.sh`)
 # It starts on the scripts, on every local crate brulion-cli-rs and those live tests (with their dev
 # dependencies) reach, and on the workspace's Cargo.toml / Cargo.lock
 # (tests/scripts/tst_workflow_paths.py checks the list against `cargo metadata`).
-name: Integration Sync (Radicale & Syncthing)
+name: Integration Sync (Radicale, Syncthing & WebDAV)
 
 on:
   push:
@@ -20,17 +25,25 @@ on:
       - rust/crates/brulion-agentlimits/**
       - rust/crates/brulion-agentusage/**
       - rust/crates/brulion-ai/**
+      - rust/crates/brulion-app-attachments/**
+      - rust/crates/brulion-app-editor/**
       - rust/crates/brulion-app-io/**
+      - rust/crates/brulion-app-planning/**
+      - rust/crates/brulion-app-shell/**
       - rust/crates/brulion-app-terminal/**
+      - rust/crates/brulion-app-ui/**
+      - rust/crates/brulion-app-widgets/**
+      - rust/crates/brulion-applock/**
       - rust/crates/brulion-attachments/**
       - rust/crates/brulion-automation/**
+      - rust/crates/brulion-backup/**
       - rust/crates/brulion-calc/**
       - rust/crates/brulion-caldav/**
       - rust/crates/brulion-canvas/**
       - rust/crates/brulion-chart/**
       - rust/crates/brulion-chat/**
-      - rust/crates/brulion-cli-serve/**
       - rust/crates/brulion-cli/**
+      - rust/crates/brulion-cli-serve/**
       - rust/crates/brulion-clipper/**
       - rust/crates/brulion-cloudimport/**
       - rust/crates/brulion-comments/**
@@ -39,6 +52,7 @@ on:
       - rust/crates/brulion-dates/**
       - rust/crates/brulion-diagram/**
       - rust/crates/brulion-drawing/**
+      - rust/crates/brulion-encryption/**
       - rust/crates/brulion-extensions/**
       - rust/crates/brulion-fsrsfit/**
       - rust/crates/brulion-gitcli/**
@@ -49,6 +63,7 @@ on:
       - rust/crates/brulion-ipc/**
       - rust/crates/brulion-log/**
       - rust/crates/brulion-markdown/**
+      - rust/crates/brulion-media/**
       - rust/crates/brulion-mstodo/**
       - rust/crates/brulion-notebook/**
       - rust/crates/brulion-periodic/**
@@ -60,20 +75,26 @@ on:
       - rust/crates/brulion-qurl/**
       - rust/crates/brulion-qxml/**
       - rust/crates/brulion-reminders/**
+      - rust/crates/brulion-spell/**
+      - rust/crates/brulion-stats/**
       - rust/crates/brulion-sync/**
       - rust/crates/brulion-tailscale/**
       - rust/crates/brulion-term/**
-      - rust/crates/brulion-text-offsets/**
       - rust/crates/brulion-text/**
+      - rust/crates/brulion-text-offsets/**
       - rust/crates/brulion-tr/**
+      - rust/crates/brulion-uilayout/**
       - rust/crates/brulion-util/**
       - rust/crates/brulion-vault/**
       - rust/crates/brulion-views/**
+      - rust/crates/brulion-vim/**
       - rust/crates/brulion-wasm-plugins/**
       - rust/crates/brulion-webhook/**
       - rust/crates/brulion-webpicture/**
+      - rust/crates/brulion-writing/**
       - scripts/caldav-radicale-test.sh
       - scripts/syncthing-conflict-test.sh
+      - scripts/webdav-publish-test.sh
   pull_request:
     paths:
       - .github/workflows/integration-sync.yml
@@ -83,17 +104,25 @@ on:
       - rust/crates/brulion-agentlimits/**
       - rust/crates/brulion-agentusage/**
       - rust/crates/brulion-ai/**
+      - rust/crates/brulion-app-attachments/**
+      - rust/crates/brulion-app-editor/**
       - rust/crates/brulion-app-io/**
+      - rust/crates/brulion-app-planning/**
+      - rust/crates/brulion-app-shell/**
       - rust/crates/brulion-app-terminal/**
+      - rust/crates/brulion-app-ui/**
+      - rust/crates/brulion-app-widgets/**
+      - rust/crates/brulion-applock/**
       - rust/crates/brulion-attachments/**
       - rust/crates/brulion-automation/**
+      - rust/crates/brulion-backup/**
       - rust/crates/brulion-calc/**
       - rust/crates/brulion-caldav/**
       - rust/crates/brulion-canvas/**
       - rust/crates/brulion-chart/**
       - rust/crates/brulion-chat/**
-      - rust/crates/brulion-cli-serve/**
       - rust/crates/brulion-cli/**
+      - rust/crates/brulion-cli-serve/**
       - rust/crates/brulion-clipper/**
       - rust/crates/brulion-cloudimport/**
       - rust/crates/brulion-comments/**
@@ -102,6 +131,7 @@ on:
       - rust/crates/brulion-dates/**
       - rust/crates/brulion-diagram/**
       - rust/crates/brulion-drawing/**
+      - rust/crates/brulion-encryption/**
       - rust/crates/brulion-extensions/**
       - rust/crates/brulion-fsrsfit/**
       - rust/crates/brulion-gitcli/**
@@ -112,6 +142,7 @@ on:
       - rust/crates/brulion-ipc/**
       - rust/crates/brulion-log/**
       - rust/crates/brulion-markdown/**
+      - rust/crates/brulion-media/**
       - rust/crates/brulion-mstodo/**
       - rust/crates/brulion-notebook/**
       - rust/crates/brulion-periodic/**
@@ -123,20 +154,26 @@ on:
       - rust/crates/brulion-qurl/**
       - rust/crates/brulion-qxml/**
       - rust/crates/brulion-reminders/**
+      - rust/crates/brulion-spell/**
+      - rust/crates/brulion-stats/**
       - rust/crates/brulion-sync/**
       - rust/crates/brulion-tailscale/**
       - rust/crates/brulion-term/**
-      - rust/crates/brulion-text-offsets/**
       - rust/crates/brulion-text/**
+      - rust/crates/brulion-text-offsets/**
       - rust/crates/brulion-tr/**
+      - rust/crates/brulion-uilayout/**
       - rust/crates/brulion-util/**
       - rust/crates/brulion-vault/**
       - rust/crates/brulion-views/**
+      - rust/crates/brulion-vim/**
       - rust/crates/brulion-wasm-plugins/**
       - rust/crates/brulion-webhook/**
       - rust/crates/brulion-webpicture/**
+      - rust/crates/brulion-writing/**
       - scripts/caldav-radicale-test.sh
       - scripts/syncthing-conflict-test.sh
+      - scripts/webdav-publish-test.sh
   workflow_dispatch:
 
 concurrency:
@@ -148,9 +185,9 @@ permissions:
 
 jobs:
   integration-sync:
-    name: Real Radicale & Syncthing integration
+    name: Real Radicale, Syncthing & WebDAV integration
     runs-on: ubuntu-24.04
-    timeout-minutes: 35
+    timeout-minutes: 50
     env:
       CARGO_TERM_COLOR: always
       CARGO_INCREMENTAL: 0
@@ -166,9 +203,9 @@ jobs:
 
       - uses: DeterminateSystems/nix-installer-action@v23
 
-      - name: Install Radicale and Syncthing from the flake's nixpkgs
+      - name: Install Radicale, Syncthing, Apache httpd and Node.js from the flake's nixpkgs
         run: |
-          for pkg in radicale syncthing; do
+          for pkg in radicale syncthing apacheHttpd.out nodejs_22.out; do
             out=$(nix build --no-link --print-out-paths --inputs-from . "nixpkgs#$pkg")
             echo "$out/bin" >> "$GITHUB_PATH"
           done
@@ -188,9 +225,11 @@ jobs:
 
       - name: Check script syntax and tool versions
         run: |
-          bash -n scripts/caldav-radicale-test.sh scripts/syncthing-conflict-test.sh
+          bash -n scripts/caldav-radicale-test.sh scripts/syncthing-conflict-test.sh scripts/webdav-publish-test.sh
           radicale --version
           syncthing --version
+          httpd -v
+          node --version
 
       - name: Build brulion-cli-rs
         run: cargo build --manifest-path rust/Cargo.toml --locked -p brulion-cli --bin brulion-cli-rs
@@ -208,8 +247,16 @@ jobs:
           BRULION_CLI_BIN: ${{ github.workspace }}/rust/target/debug/brulion-cli-rs
         run: scripts/syncthing-conflict-test.sh
 
+      - name: Run password-protected publishing to a real WebDAV server (Apache httpd + mod_dav)
+        if: ${{ !cancelled() }}
+        timeout-minutes: 15
+        env:
+          BRULION_CLI_BIN: ${{ github.workspace }}/rust/target/debug/brulion-cli-rs
+        run: scripts/webdav-publish-test.sh
+
       - name: Verify no leaked background daemons
         if: always()
         run: |
           ! pgrep -x radicale
           ! pgrep -x syncthing
+          ! pgrep -x httpd
