@@ -1,0 +1,100 @@
+# Password-protected published pages in real browsers (docs/UI.md "Publishing" → "Password-protected
+# pages"): brulion-cli publishes a small Polish notebook with a protected page into a folder, served
+# on 127.0.0.1 and opened in headless Chromium and Firefox — the page decrypts with the right
+# password (WebCrypto), refuses a wrong one, keeps its key in sessionStorage, and says so on a
+# plain-http name that is no secure context (scripts/web-test.sh --publish: tests/web/publish.e2e.mjs).
+# Only changes to the publishing and encryption crates, brulion-cli, the test and its harness start
+# it. brulion-cli is built without a cache of its own (a few minutes): the repository's cache space
+# belongs to the workspace's caches (as in clipper.yml).
+# tests/scripts/tst_ci_coverage.py checks that this workflow runs the test and starts on these paths.
+name: Published pages E2E
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - rust/crates/brulion-publish/**
+      - rust/crates/brulion-crypto/**
+      - rust/crates/brulion-cli/**
+      - rust/Cargo.toml
+      - rust/Cargo.lock
+      - rust/rust-toolchain.toml
+      - scripts/rust-setup.sh
+      - scripts/web-test.sh
+      - tests/web/publish.config.mjs
+      - tests/web/publish.e2e.mjs
+      - tests/web/lib/**
+      - tests/web/package.json
+      - tests/web/package-lock.json
+      - .github/workflows/publish-e2e.yml
+  pull_request:
+    paths:
+      - rust/crates/brulion-publish/**
+      - rust/crates/brulion-crypto/**
+      - rust/crates/brulion-cli/**
+      - rust/Cargo.toml
+      - rust/Cargo.lock
+      - rust/rust-toolchain.toml
+      - scripts/rust-setup.sh
+      - scripts/web-test.sh
+      - tests/web/publish.config.mjs
+      - tests/web/publish.e2e.mjs
+      - tests/web/lib/**
+      - tests/web/package.json
+      - tests/web/package-lock.json
+      - .github/workflows/publish-e2e.yml
+  workflow_dispatch:
+
+concurrency:
+  group: publish-e2e-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  e2e:
+    name: Chromium + Firefox E2E (password-protected pages)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      CARGO_TERM_COLOR: always
+      CARGO_INCREMENTAL: 0
+      CARGO_PROFILE_DEV_DEBUG: "0"
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Rust
+        run: scripts/rust-setup.sh
+
+      - name: Build brulion-cli (publishes the site)
+        working-directory: rust
+        run: cargo build --locked -p brulion-cli --bin brulion-cli-rs
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: tests/web/package-lock.json
+
+      - name: Install Playwright test dependencies
+        run: npm --prefix tests/web ci --no-audit --no-fund
+
+      # No cache of the browsers: a second key beside web-e2e.yml's Chromium one would only take
+      # the repository's cache space; the download is quick.
+      - name: Install Playwright Chromium, Firefox and system libraries
+        run: npx --prefix tests/web playwright install --with-deps chromium firefox
+
+      - name: Run the published pages E2E tests
+        run: scripts/web-test.sh --publish --cli rust/target/debug/brulion-cli-rs
+
+      - name: Upload Playwright report and failure traces
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: publish-e2e-report
+          path: |
+            tests/web/playwright-report-publish/
+            tests/web/test-results-publish/
+          if-no-files-found: ignore
+          retention-days: 7

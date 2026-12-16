@@ -1,0 +1,88 @@
+# Quick tests that need no build, no SDK and no device:
+#   - tests/scripts/tst_ci_coverage.py: every test suite of the repository (tests/**/*.test.mjs,
+#     tests/**/*.e2e.mjs, tests/scripts/tst_*) is run by some workflow — it starts on any workflow
+#     change and on any new or changed suite;
+#   - tests/scripts/tst_markdown_page.sh: scripts/markdown-page.py, which renders docs/PRIVACY.md
+#     into the site's privacy.html (fdroid.yml);
+#   - tests/scripts/tst_store_manifests.sh: scripts/store-manifests.py, the store manifests of a
+#     release (packaging/STORES.md);
+#   - tests/android/unit/*.test.mjs: the Android E2E lane's own helpers (index cache probes, the
+#     report summary; docs/TAURI.md "Android end-to-end tests") — android-e2e.yml runs only nightly
+#     and for labelled pull requests, and its glob does not reach unit/.
+name: Script tests
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - scripts/markdown-page.py
+      - scripts/store-manifests.py
+      - docs/PRIVACY.md
+      - tests/android/**
+      - tests/**/*.test.mjs
+      - tests/**/*.e2e.mjs
+      - tests/web/*.config.mjs
+      - tests/scripts/tst_*
+      - scripts/web-test.sh
+      - scripts/desktop-test.sh
+      - .github/workflows/**
+  pull_request:
+    paths:
+      - scripts/markdown-page.py
+      - scripts/store-manifests.py
+      - docs/PRIVACY.md
+      - tests/android/**
+      - tests/**/*.test.mjs
+      - tests/**/*.e2e.mjs
+      - tests/web/*.config.mjs
+      - tests/scripts/tst_*
+      - scripts/web-test.sh
+      - scripts/desktop-test.sh
+      - .github/workflows/**
+  workflow_dispatch:
+
+concurrency:
+  group: script-tests-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  scripts:
+    name: Script tests (CI coverage, markdown-page.py, store-manifests.py)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: PyYAML
+        run: |
+          if ! python3 -c "import yaml" 2>/dev/null; then
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends python3-yaml
+          fi
+
+      - name: Every test suite runs in a workflow (tst_ci_coverage.py)
+        run: python3 tests/scripts/tst_ci_coverage.py
+
+      - name: Test scripts/markdown-page.py
+        run: bash tests/scripts/tst_markdown_page.sh
+
+      - name: Test scripts/store-manifests.py
+        run: bash tests/scripts/tst_store_manifests.sh scripts/store-manifests.py
+
+  android-unit:
+    name: Android E2E helpers' unit tests (node --test)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+
+      # The files are named: Node 22 no longer takes a folder for the tests in it.
+      - name: Unit tests
+        run: node --test tests/android/unit/*.test.mjs

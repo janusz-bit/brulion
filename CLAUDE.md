@@ -246,6 +246,16 @@ a full x86_64 workstation) run compilations and test suites.
 * `android-e2e.yml` — the real Android app on an API 34 x86_64 emulator: `tauri-android.yml` with
   `e2e: true` builds the WebView-debuggable APK, `tests/android/` drives it over adb + CDP (nightly,
   `workflow_dispatch`, PRs labelled `e2e-android`).
+* `publish-e2e.yml` — password-protected published pages (`tests/web/publish.e2e.mjs` via
+  `scripts/web-test.sh --publish`) in headless Chromium and Firefox against a freshly built
+  `brulion-cli` (PRs and pushes to `main` touching `brulion-publish`, `brulion-crypto`,
+  `brulion-cli`, the `rust/` workspace files or the test's harness).
+* `script-tests.yml` — quick tests with no build: `tests/scripts/tst_ci_coverage.py` (every
+  `tests/**/*.{test,e2e}.mjs` and `tests/scripts/tst_*` suite is run by some workflow; starts on any
+  workflow or suite change), `tests/scripts/tst_markdown_page.sh` (`scripts/markdown-page.py`),
+  `tests/scripts/tst_store_manifests.sh` (`scripts/store-manifests.py`), and the Android E2E
+  helpers' unit tests (`node --test tests/android/unit/*.test.mjs`) on every PR touching
+  `tests/android/**`.
 * `nix-rust.yml` — `pre-commit` (`nixfmt`, `statix`, `deadnix`, `gitleaks`),
   `nix flake check --no-build`, `.#brulion-cli`, `.#brulion`, and
   `.#checks.x86_64-linux.nixos-module`.
