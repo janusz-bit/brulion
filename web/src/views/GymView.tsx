@@ -117,6 +117,51 @@ export function formatGymSetsSpec(rows: LocalSetRow[], unit: GymUnit): string {
     .join('; ');
 }
 
+/** Does the set spec start at this token? The same test as `parse_exercise_line` in gym.rs. */
+function startsGymSetSpec(token: string): boolean {
+  const lower = token.toLowerCase();
+  return (
+    /^[0-9]/.test(token) ||
+    token.startsWith('@') ||
+    lower === 'mc' ||
+    lower === 'bw' ||
+    /^(?:mc|bw)[+-]/.test(lower)
+  );
+}
+
+/**
+ * Splits the text after the checkbox into the exercise's name as it is written (a `[[wiki]]` link
+ * kept verbatim, alias included) and everything after it (the set spec and trailing meta).
+ */
+function splitGymExerciseName(
+  afterCheckbox: string,
+  exerciseName: string,
+): { nameToken: string; rest: string } {
+  if (afterCheckbox.startsWith('[[')) {
+    const close = afterCheckbox.indexOf(']]', 2);
+    if (close >= 0) {
+      return {
+        nameToken: afterCheckbox.slice(0, close + 2),
+        rest: afterCheckbox.slice(close + 2),
+      };
+    }
+  }
+  const name = exerciseName.trim();
+  if (name && afterCheckbox.startsWith(name)) {
+    const rest = afterCheckbox.slice(name.length);
+    if (rest === '' || /^\s/.test(rest)) return { nameToken: name, rest };
+  }
+  // The line does not spell the name as given (e.g. runs of spaces gym.rs collapses): the name
+  // ends where the set spec starts, as gym.rs decides it.
+  const tokenRe = /\s+(\S+)/g;
+  for (let m = tokenRe.exec(afterCheckbox); m; m = tokenRe.exec(afterCheckbox)) {
+    if (startsGymSetSpec(m[1] ?? '')) {
+      return { nameToken: name, rest: afterCheckbox.slice(m.index) };
+    }
+  }
+  return { nameToken: name, rest: '' };
+}
+
 export function formatGymExerciseLine(
   existingLine: string,
   exerciseName: string,
@@ -130,9 +175,9 @@ export function formatGymExerciseLine(
   const bullet = trimmed.startsWith('* ') ? '* ' : '- ';
   const afterBullet = trimmed.replace(/^[-*]\s+/, '');
   const afterCheckbox = afterBullet.replace(/^\[[xX\s-]\]\s+/, '');
-  const hasWiki = afterCheckbox.startsWith('[[');
-  const nameToken = hasWiki ? `[[${exerciseName}]]` : exerciseName;
-  const trailingMetaMatch = /(\s+(?:✅|❌|📅|⏳|🛫|⏰|🔁|\/\/|—|\(|\^|#).*)$/.exec(afterCheckbox);
+  const { nameToken, rest } = splitGymExerciseName(afterCheckbox, exerciseName);
+  // Searched only after the name: a name may itself hold ` — `, ` (`, ` #`, ` //` or ` ^`.
+  const trailingMetaMatch = /(\s+(?:✅|❌|📅|⏳|🛫|⏰|🔁|\/\/|—|\(|\^|#).*)$/.exec(rest);
   const trailingMeta = trailingMetaMatch ? trailingMetaMatch[1] : '';
   const spec = formatGymSetsSpec(rows, unit);
   const box = done ? '[x]' : '[ ]';
