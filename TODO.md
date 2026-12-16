@@ -203,17 +203,6 @@ additional deep-dive audit waves whenever the backlog drains while quota remains
     - A Tauri unit test of the deep-link log-line formatter shows no key or text.
     - On current `main` the key appears in the line.
 
-- **[TEST] Cover brulion-qxml's writer escaping and the reader's hostile-input limits** *(proposed by audit-2-rust-storage-sync, 2026-12-16)*
-  - **Scope:** `rust/crates/brulion-qxml/`
-  - **Problem:** 4.7k LOC have 17 unit tests and no `tests/` folder. The untested paths are the ones `brulion-drawing::dark_svg` uses to rewrite untrusted SVG:
-    - `Writer::write_escaped` (`src/lib.rs`, the `&lt; &gt; &amp; &quot;` / `&#9;` table, controls and U+FFFE/U+FFFF dropped);
-    - `write_cdata`, which splits on `]]>` (`lib.rs:3204`);
-    - `write_comment` (`lib.rs:3221`), which writes the text raw, so a `-->` in it would end the comment;
-    - lone-surrogate handling in `write` (`lib.rs:~3060`);
-    - the reader's `entity_expansion_limit` (`lib.rs:858,2017`).
-  - **Done when:** Reader+writer round trips are pinned by tests. The writer's behaviour for comment text containing `--`/`-->` is either sanitized or documented and asserted.
-  - **Tests:** Proptests: for any UTF-16 text (Polish, emoji, lone surrogates, C0 controls), `write_characters` / `write_attribute` / `write_cdata`, read back, return the same text minus the characters XML forbids; the output is always well-formed. Fixed cases: a billion-laughs DTD fails within the limit with no large memory use; deep nesting (100k elements) does not overflow the stack; `<![CDATA[a]]]]><![CDATA[>b]]>` reads back as `a]]>b`; a `-->` passed to `write_comment` does not create a new element. Run `cargo test -p brulion-qxml`.
-
 - **[TEST] Add property tests for brulion-qurl's encoding, path normalisation and IDNA** *(proposed by audit-2-rust-storage-sync, 2026-12-16)*
   - **Scope:** `rust/crates/brulion-qurl/`
   - **Problem:** 1.8k LOC have 12 tests and no `tests/` folder. Sync, CalDAV and publishing build every address with it. The untested parts are `normalize_path_segments` (`src/url.rs:1051`, hand-written index arithmetic over `out_buf`), the `%`-recoding loop (`url.rs:185-258`, which reads `input[i + 1]`/`input[i + 2]`), `encode_query_value` (`src/query.rs:13`), inet_aton forms in `parse_ip4` (`url.rs:957`) and punycode/IDNA (`src/idna.rs`).
