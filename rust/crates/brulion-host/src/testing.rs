@@ -8,13 +8,15 @@ use crate::{
 };
 use std::collections::VecDeque;
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicI64, AtomicU64, Ordering};
 
-/// A clock standing still at a given local time (and its UTC milliseconds), moved by hand.
+/// A clock standing still at a given local time (and its UTC milliseconds), moved by hand. Each
+/// clock stops at the end of its range rather than wrapping (the monotonic one at `u64::MAX`, the
+/// UTC one at `i64::MIN`/`i64::MAX`, the local one at [`jiff::civil::DateTime::MIN`]/`MAX`).
 #[derive(Debug)]
 pub struct FixedClock {
     local: Mutex<jiff::civil::DateTime>,
-    utc_ms: AtomicU64,
+    utc_ms: AtomicI64,
     monotonic_ms: AtomicU64,
 }
 
@@ -22,20 +24,30 @@ impl FixedClock {
     pub fn new(local: jiff::civil::DateTime, utc_ms: i64) -> Self {
         Self {
             local: Mutex::new(local),
-            utc_ms: AtomicU64::new(utc_ms as u64),
+            utc_ms: AtomicI64::new(utc_ms),
             monotonic_ms: AtomicU64::new(0),
         }
     }
 
-    /// Moves every clock on by `ms` (the local one too, as a wall clock would).
+    /// Moves every clock on by `ms` (the local one too, as a wall clock would); a negative `ms`
+    /// moves the wall clocks back and leaves the monotonic one where it is.
     pub fn advance(&self, ms: i64) {
         let mut local = self.local.lock().unwrap_or_else(|e| e.into_inner());
         *local = local
             .checked_add(jiff::SignedDuration::from_millis(ms))
-            .unwrap_or(*local);
-        self.utc_ms.fetch_add(ms as u64, Ordering::SeqCst);
+            .unwrap_or(if ms < 0 {
+                jiff::civil::DateTime::MIN
+            } else {
+                jiff::civil::DateTime::MAX
+            });
+        // Every writer holds the local clock's lock, so a load and a store cannot interleave with
+        // another advance, and the three clocks move together.
+        let utc = self.utc_ms.load(Ordering::SeqCst);
+        self.utc_ms.store(utc.saturating_add(ms), Ordering::SeqCst);
         if ms > 0 {
-            self.monotonic_ms.fetch_add(ms as u64, Ordering::SeqCst);
+            let mono = self.monotonic_ms.load(Ordering::SeqCst);
+            self.monotonic_ms
+                .store(mono.saturating_add(ms.unsigned_abs()), Ordering::SeqCst);
         }
     }
 }
@@ -45,7 +57,7 @@ impl Clock for FixedClock {
         *self.local.lock().unwrap_or_else(|e| e.into_inner())
     }
     fn now_utc_ms(&self) -> i64 {
-        self.utc_ms.load(Ordering::SeqCst) as i64
+        self.utc_ms.load(Ordering::SeqCst)
     }
     fn monotonic_ms(&self) -> u64 {
         self.monotonic_ms.load(Ordering::SeqCst)
@@ -288,5 +300,52 @@ mod tests {
         assert_eq!(outputs[0].exit, Exit::Crashed);
         assert_eq!(outputs[1].exit, Exit::Code(0));
         assert_eq!(outputs[1].stdout, "status ąę".as_bytes());
+    }
+
+    #[test]
+    fn cancel_and_kill_take_the_entry_out_of_the_queue() {
+        let http = FakeHttp::new(|_| Ok(HttpResponse::default()));
+        let a = http.send(HttpRequest::new("GET", "https://a"), Box::new(|_| {}));
+        let b = http.send(HttpRequest::new("GET", "https://b"), Box::new(|_| {}));
+        http.cancel(a);
+        let queued: Vec<RequestId> = http.pending.lock().unwrap().iter().map(|e| e.0).collect();
+        assert_eq!(queued, [b]);
+        let c = http.send(HttpRequest::new("GET", "https://c"), Box::new(|_| {}));
+        assert_eq!(c, RequestId(3), "a cancelled id is not handed out again");
+        assert_eq!(http.run_pending(), 2);
+        assert!(http.pending.lock().unwrap().is_empty());
+
+        let spawner = FakeSpawner::new(|_| Output {
+            exit: Exit::Code(0),
+            stdout: Vec::new(),
+            stderr: Vec::new(),
+        });
+        let p = spawner.spawn(Command::new("a"), Box::new(|_| {}));
+        let q = spawner.spawn(Command::new("b"), Box::new(|_| {}));
+        spawner.kill(q);
+        let queued: Vec<ProcessId> = spawner
+            .pending
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|e| e.0)
+            .collect();
+        assert_eq!(queued, [p]);
+        assert_eq!(
+            spawner.spawn(Command::new("c"), Box::new(|_| {})),
+            ProcessId(3)
+        );
+    }
+
+    #[test]
+    fn fixed_clock_keeps_utc_as_a_signed_value() {
+        let clock = FixedClock::new(jiff::civil::date(1969, 12, 31).at(23, 0, 0, 0), -3_600_000);
+        assert_eq!(clock.utc_ms.load(Ordering::SeqCst), -3_600_000);
+        clock.advance(3_600_000);
+        assert_eq!(clock.now_utc_ms(), 0);
+        assert_eq!(
+            clock.now_local(),
+            jiff::civil::date(1970, 1, 1).at(0, 0, 0, 0)
+        );
     }
 }
