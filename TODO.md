@@ -31,19 +31,6 @@ Fastlane changelogs, then fast-forwarding `release` and pushing tag `v0.50.2`).
 
 ## Backlog
 
-- **[P1-BUG] `brulion-cli acp serve --nextcloud` never syncs (`NoopSyncRunner`)** *(verified from PR #755, 2026-12-16)*
-  - **Scope:** `rust/crates/brulion-cli/src/commands/serve.rs` (`NoopSyncRunner` `:964-970`, `:1322`), `rust/crates/brulion-cli-serve/src/hostsync.rs`, `nix/tests/acp-vm.nix`
-  - **Problem:**
-    - `serve.rs:1322` starts `HostSync` with `NoopSyncRunner` (`serve.rs:964-970`, where `start_sync` and `cancel` do nothing), so no WebDAV request ever reaches Nextcloud, the first run stays `running` forever, yet the server logs `"synced with Nextcloud"` and `services.brulion-acp.nextcloud` is documented as keeping the notebook in sync.
-    - Verified in `acp-vm`: with a fake Nextcloud (nginx logging `$http_authorization`) on `127.0.0.1:8081`, zero requests arrived in 60 s.
-  - **Done when:**
-    - `brulion-cli acp serve --nextcloud …` runs `brulion-sync`'s real WebDAV sync engine against the configured Nextcloud folder on startup, every `--sync-interval`, and around turns.
-    - `info.sync` reports real `last`/`ok`/`error` status, and sync failures are logged with their error code.
-  - **Tests:**
-    - Failing integration test first in `brulion-cli` / `brulion-cli-serve` against an in-process HTTP/WebDAV fake verifying upload of a new Polish note (`Zażółć gęślą jaźń.md`) and download of a remote note, plus error reporting on HTTP failure.
-    - Extend `nix/tests/acp-vm.nix` with the fake Nextcloud server asserting `Basic base64(jan:<password>)` on `/remote.php/dav/files/jan/<folder>` and actual upload of the note.
-    - Commands: `(cd rust && cargo test -p brulion-cli -p brulion-cli-serve)` and `nix build -L .#checks.x86_64-linux.acp-vm`.
-
 - **[P2-BUG] Browser WebDAV sync overwrites or hard-deletes notes edited while the sync runs (no local recheck)** *(audit W3-CRYPTO-SYNC-PUBLISH, 2026-12-16)*
   - **Scope:** `web/src/rpc/browserWebdavSync.ts` (download `:2108`, merge `~:1927`, delete-local `:2189`, delete-remote 412 fallback `:2217`)
   - **Problem:**
