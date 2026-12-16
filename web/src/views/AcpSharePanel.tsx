@@ -17,7 +17,7 @@ import {
 } from '@/rpc';
 import { copySecret } from '@/shell/copySecret';
 import { useAppStore } from '@/store/appStore';
-import { sanitizeSvgMarkup } from './ChatRichCards';
+import { sanitizeSvgMarkup, useSafeSvgMount } from './ChatRichCards';
 import { InlineConfirm, SettingsCard, SettingsSwitchRow } from './SettingsM7Primitives';
 
 const SCOPES = ['notes', 'code', 'agents'] as const;
@@ -389,6 +389,7 @@ export function AcpSharePanel() {
     () => (status.pairingQrSvg ? sanitizeSvgMarkup(status.pairingQrSvg) : ''),
     [status.pairingQrSvg],
   );
+  const mountQrSvg = useSafeSvgMount(safeQrSvg);
 
   const badgeState = busy
     ? 'starting'
@@ -578,7 +579,7 @@ export function AcpSharePanel() {
                     role="img"
                     aria-label={t('acpSharePairQrAlt')}
                     data-testid="acp-share-pair-qr"
-                    dangerouslySetInnerHTML={{ __html: safeQrSvg }}
+                    ref={mountQrSvg}
                   />
                 ) : null}
                 <div className="acp-pair__main">
