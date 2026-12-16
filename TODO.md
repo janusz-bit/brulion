@@ -86,12 +86,6 @@ additional deep-dive audit waves whenever the backlog drains while quota remains
 
     Run `cargo test -p brulion-caldav`.
 
-- **[TEST] Test `brulion-app-sync` first-sync and run bookkeeping** *(proposed by audit-3-rust-app-shell, 2026-12-16)*
-  - **Scope:** `rust/crates/brulion-app-sync/`.
-  - **Problem:** no test mentions `first_sync.rs` (262 LOC: `DeviceFolderFirstSync::new/start/take_events/set_store_locker`) or `types.rs`. `runs.rs` (1207 LOC) is reached by only one test file.
-  - **Done when:** tests drive `DeviceFolderFirstSync` through start → events → locker present/absent on a tempdir/MemFs host, plus a `runs.rs` cancel/retry/concurrent-run case, with Polish folder names.
-  - **Tests:** `cargo test -p brulion-app-sync`.
-
 - **[TEST] Cover `brulion-cli-serve` server modules that have no unit tests (hooks, terminals, hostsync, trust, usage)** *(proposed by audit-4-rust-cli-acp-plugins, 2026-12-16)*
   - **Scope:** `rust/crates/brulion-cli-serve/`
   - **Problem:** 18.8k LOC with 76 tests. `src/hooks.rs` (427 LOC), `src/acp/terminals.rs` (459), `src/hostsync.rs` (384), `src/acp/devices.rs` (682) and `src/http.rs` (1532) have no in-file tests. `tests/hooks_and_sync.rs` has only 3 tests and `tests/acp_devices.rs` only 2. `HookServer::check_headers`/`handle_request` (`hooks.rs:270-346`) and `retry_later` rate limiting (`hooks.rs:206`) have no direct coverage for: a malformed token, a `/hooks/<token>/` trailing slash, an over-limit body (413 before the body is read), `Retry-After` values, and masking in log lines.
