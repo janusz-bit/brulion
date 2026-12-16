@@ -31,18 +31,6 @@ additional deep-dive audit waves whenever the backlog drains while quota remains
 
 ## Backlog
 
-- **[TEST] Unit-test `nawyki` streaks and period evaluation** *(proposed by audit-4-rust-cli-acp-plugins, 2026-12-16)*
-  - **Scope:** `plugins/nawyki/` (tests only; same wasm/`SOURCE_SHA256` rule as above)
-  - **Problem:** 2988 LOC with 2 native tests. `stats_of` (`plugins/nawyki/src/model.rs:261-361`), `evaluate` (`model.rs:246-259`), `effective_start` (`model.rs:216-227`) and `schedule.rs` are covered only end to end by `rust/crates/brulion-wasm-plugins/tests/nawyki_wasm.rs`. Missing cases:
-    - skipped days in day schedules (they must neither break nor extend a run);
-    - a `Times` week/month block that is partial because of the `MAX_COUNTED_DAYS` window (`first < from`);
-    - a target lowered to 0 by skips (`excused`);
-    - a habit whose `start::` lies in the future;
-    - month blocks across a leap February;
-    - `week_start` set to Monday versus Sunday.
-  - **Done when:** each case has a test with explicit day numbers and the expected `current`/`longest`/`met`/`expected`/`due_today`.
-  - **Tests:** `#[cfg(test)]` modules in `model.rs` and `schedule.rs`. Command: `(cd plugins && cargo test -p nawyki)`.
-
 - **[TEST] Add native unit tests for `asystent` tools and excerpts** *(proposed by audit-4-rust-cli-acp-plugins, 2026-12-16)*
   - **Scope:** `plugins/asystent/` (tests only; same wasm/`SOURCE_SHA256` rule)
   - **Problem:** 4993 LOC with **zero** native unit tests. `excerpt.rs` (text cutting, where Polish diacritics and emoji are a UTF-8 slicing risk), `tools.rs` (argument clamping such as `(n as isize).clamp(1, 50)` at `tools.rs:759`, tool-call JSON parsing) and `chat.rs` (history budget) are tested only through `rust/crates/brulion-wasm-plugins/tests/asystent_wasm.rs`.
@@ -55,27 +43,11 @@ additional deep-dive audit waves whenever the backlog drains while quota remains
   - **Done when:** the set/rep/weight line formats (including the decimal comma `72,5 kg`), malformed lines, the unit and decimal formatting edges and the month/date parsing have direct tests.
   - **Tests:** `#[cfg(test)]` modules per file. Command: `(cd plugins && cargo test -p silownia)`.
 
-- **[TEST] JVM unit tests for pure Kotlin helpers that have none: WidgetDates, Automation URI building, AlarmScheduler's set merge** *(proposed by audit-5-tauri-android-wasm, 2026-12-16)*
-  - **Scope:** `src-tauri/plugins/brulion-android/android/src/test/java/io/github/januszbit/brulion/android/` (new test files); a minimal pure extraction from `AlarmScheduler.kt` if needed
-  - **Problem:** Nothing under `android/src/test` uses `WidgetDates`, `YmdDate`, `YmMonth` or `HmTime` (`WidgetDates.kt`, 271 lines), `Automation.requestUri` or `Automation.withParams` (`Automation.kt:69-111`), or `AlarmScheduler`. `AlarmScheduler.replaceAll`'s merge rule (`AlarmScheduler.kt:56-64`: the last duplicate wins, past entries are dropped, pending snoozes are kept unless re-sent, sorted and limited to `MAX_ALARMS`) is untested because it is inline with `Context`.
-  - **Done when:** Tests cover: `YmdDate.parse` (refuses 2026-02-30, accepts 2028-02-29), `plusDays` across year and DST boundaries, `YmMonth.plusMonths(-13)`, `HmTime.parse` limits, `WidgetDates.short/long/relative` in pl/de/en with Polish genitive months (`16 grudnia`), `withParams` replacing and dropping the `vault`/`notebook` aliases, and `requestUri` length limits. `AlarmScheduler`'s merge is moved into a pure `AlarmSetPlan.merge(previous, incoming, now)` and tested (duplicates, kept snoozes, the 400 cap, `at == now` dropped).
-  - **Tests:** `(cd src-tauri/gen/android && ./gradlew :tauri-plugin-brulion-android:testDebugUnitTest)`.
-
 - **[TEST] Cover the CalDAV, GitHub and Syncthing integration logic in `integrations.rs`** *(proposed by audit-5-tauri-android-wasm, 2026-12-16)*
   - **Scope:** `src-tauri/src/integrations.rs`
   - **Problem:** The module has 5181 lines and only 5 `#[test]` functions. Pure and store-backed paths that `cargo test` can check without a device or network have no tests: `resolve_target_calendar` (`:3173-3188`: an empty id falls back to the first writable event calendar, an unknown id is an error), `apply_caldav_event_intent_in_store` (`:3192-3218`: UID generation, default addresses, outbox entry), `build_create_intent` (`:3220+`: the 09:00 default, all-day events, bad dates and times), and `collect_caldav_event_alarms` (`:3149-3169`) for a temp store across a DST change.
   - **Done when:** Tests on a `tempfile` `CalendarStore` cover each function above, with Polish event titles, malformed `date`/`start_time`, a read-only calendar refused, and alarms collected for `Europe/Warsaw` on 2026-03-29 and 2026-10-25 at the correct wall-clock times.
   - **Tests:** `(cd src-tauri && cargo test --locked integrations)`.
-
-- **[TEST] Behavioural tests for the command palette** *(proposed by audit-6-web-core-editor, 2026-12-16)*
-  - **Scope:** `web/src/shell/CommandPalette.tsx` (new `shell/CommandPalette.behaviour.test.tsx`)
-  - **Problem:** The 1.3k-LOC palette is only touched by `ResponsiveAndA11y` and `designRules` render tests. Nothing tests:
-    - the typed-create prefixes (`CREATE_PREFIXES`, `:148`, `:238-245`: `nowa strona Ideas` / `neue Seite …`, folded diacritics);
-    - wrap-around ArrowUp/ArrowDown with an empty list (`:1168-1175`);
-    - the selection reset on query change (`:904-906`);
-    - `executeOption` routing (`:927+`) and its error toast (`safeRun`, `:916-925`).
-  - **Done when:** These tests cover create-from-prefix in pl, en and de, keyboard wrap, Enter on an empty list doing nothing, a rejected action producing a danger toast, and the palette closing before lifecycle actions run.
-  - **Tests:** `npm --prefix web run check`.
 
 - **[TEST] Regression tests for store navigation history** *(proposed by audit-6-web-core-editor, 2026-12-16)*
   - **Scope:** `web/src/store/appStore.ts` (new `store/appStoreNavigation.test.ts`; tests only)
