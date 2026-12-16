@@ -4,7 +4,7 @@
 // Chromium browsers, an event page in Firefox.
 
 import { api, t, isFirefox } from './lib/api.js';
-import { captureVisible, extractFromTab, openInBrulion, saveClip } from './lib/clip.js';
+import { captureVisible, extractFromTab, extractSelection, openInBrulion, saveClip } from './lib/clip.js';
 import { HostError } from './lib/host.js';
 import { buildClipRequest, chooseKind } from './lib/request.js';
 import { loadSettings, templateFor } from './lib/settings.js';
@@ -122,7 +122,11 @@ async function quickClip(tab, kind, info = {}) {
   if (!tab?.id) return;
   const settings = await loadSettings();
   const wantsPage = kind === 'page';
-  const extraction = kind === 'link' || kind === 'picture' ? null : await extractFromTab(tab.id, { page: wantsPage });
+  let extraction = null;
+  // A selection is read from the frame it was made in (info.frameId); the browser's selectionText
+  // when that frame cannot be read.
+  if (kind === 'selection') extraction = await extractSelection(tab.id, { frameId: info.frameId, selectionText: info.selectionText });
+  else if (kind !== 'link' && kind !== 'picture') extraction = await extractFromTab(tab.id, { page: wantsPage });
   const extra = {};
   if (kind === 'screenshot') {
     try {
