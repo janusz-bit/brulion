@@ -411,11 +411,7 @@ impl LogStore {
                     continue;
                 }
                 if let Some(content) = brulion::read(&name)? {
-                    for line in split_content_lines(&content) {
-                        if let Some(entry) = parse_log_line(line) {
-                            out.push(entry);
-                        }
-                    }
+                    parse_log_page(&content, &mut out);
                 }
             }
         }
@@ -951,6 +947,16 @@ fn collect_logseq_cards(
     Ok(())
 }
 
+/// Appends every review-log entry of one `Powtórki YYYY-MM` page to `out`, skipping lines that
+/// are not log entries (malformed, hand-edited or written in another script).
+fn parse_log_page(content: &str, out: &mut Vec<Entry>) {
+    out.extend(
+        split_content_lines(content)
+            .into_iter()
+            .filter_map(parse_log_line),
+    );
+}
+
 fn parse_log_line(line: &str) -> Option<Entry> {
     let b = line.as_bytes();
     let mut i = 0;
@@ -968,12 +974,14 @@ fn parse_log_line(line: &str) -> Option<Entry> {
     if i == ws0 || i + 11 > b.len() {
         return None;
     }
-    let date = &line[i..i + 10];
+    // Check the ASCII separators before slicing: `i + 10` can fall inside a multi-byte
+    // character (`- 2026-12-1ą …`), and a slice there would panic and trap the whole plugin.
     if b[i + 4] != b'-' || b[i + 7] != b'-' || b[i + 10] != b' ' {
         return None;
     }
+    let date = line.get(i..i + 10)?;
     i += 11;
-    let rest = &line[i..];
+    let rest = line.get(i..)?;
     let sp = rest.find(' ')?;
     let time = &rest[..sp];
     let tb = time.as_bytes();
@@ -2013,5 +2021,76 @@ mod tests {
         // A reviewed note keeps its own ease.
         let old = note_review(&st, &row("o.md", Some(100), 0.0, Some(290.0)), 3, 100, &h);
         assert_eq!(old.ease, 250.0);
+    }
+    fn entry(line: &str) -> Option<(i64, i32, i32)> {
+        parse_log_line(line).map(|e| (e.at, e.grade, e.state))
+    }
+
+    #[test]
+    fn a_log_line_with_polish_letters_near_the_start_is_skipped_not_a_panic() {
+        for line in [
+            "- 2026-12-1ą 18:30 dobrze · nowa · x",
+            "- aąąąąąą",
+            "- żżżżżżżżżżżż",
+            "-\tąćęłńóśźż ąćę",
+            "- 2026-12-1ą 18:30 dobrze\r\n",
+            "- 2026-12-1ą 18:30 dobrze\r",
+            "* ą026-12-15 18:30 dobrze · nowa · x",
+            "- 2026-ą2-15 18:30 dobrze · nowa · x",
+            "- 2026-12-15ą18:30 dobrze · nowa · x",
+            "- 2026-12-15 ąą:30 dobrze · nowa · x",
+            "- 2026-12-15 18:30 ąćę",
+            "- 2026-12-15 18:30 dobrze ·ą",
+            "- 2026-12-15 18:30 dobrze · nowaą",
+            "- 2026-12-15 18:30 · nowa · x",
+            "-",
+            "- ",
+            "",
+        ] {
+            assert_eq!(entry(line), None, "{line:?}");
+        }
+    }
+
+    #[test]
+    fn a_valid_log_line_parses_the_same_with_any_line_ending() {
+        let want = entry("- 2026-12-15 18:30 dobrze · nowa · Pytanie: ąćęłńóśźż");
+        let (at, grade, state) = want.expect("a valid log line parses");
+        assert_eq!(at, minutes_of("2026-12-15 18:30").unwrap());
+        assert_eq!(grade, grade_word("dobrze").unwrap());
+        assert_eq!(state, state_word("nowa").unwrap());
+        for line in [
+            "- 2026-12-15 18:30 dobrze · nowa · Pytanie: ąćęłńóśźż\r\n",
+            "- 2026-12-15 18:30 dobrze · nowa · Pytanie: ąćęłńóśźż\r",
+            "- 2026-12-15 18:30 dobrze · nowa · Pytanie: ąćęłńóśźż\n",
+            "  * 2026-12-15 18:30 dobrze · nowa · Pytanie: ąćęłńóśźż",
+            "-\t2026-12-15 18:30 dobrze·nowa·Pytanie: ąćęłńóśźż",
+        ] {
+            assert_eq!(entry(line), want, "{line:?}");
+        }
+        assert_eq!(
+            entry("- 2026-12-15 8:05 dobrze · nowa · x").map(|e| e.0),
+            Some(minutes_of("2026-12-15 08:05").unwrap())
+        );
+    }
+
+    #[test]
+    fn a_log_page_mixing_valid_and_malformed_polish_lines_keeps_the_valid_ones() {
+        let page = "# Powtórki 2026-12\r\n\
+                    - 2026-12-1ą 18:30 dobrze · nowa · x\r\n\
+                    - 2026-12-15 18:30 dobrze · nowa · Żółw\r\n\
+                    - aąąąąąą\n\
+                    - żżżżżżżżżżżż\n\
+                    -\tąćęłńóśźż ąćę\r\n\
+                    - 2026-12-16 07:05 dobrze · nowa · Gęś\n";
+        let mut out = Vec::new();
+        parse_log_page(page, &mut out);
+        let got: Vec<(i64, i32, i32)> = out.iter().map(|e| (e.at, e.grade, e.state)).collect();
+        assert_eq!(
+            got,
+            [
+                entry("- 2026-12-15 18:30 dobrze · nowa · Żółw").unwrap(),
+                entry("- 2026-12-16 07:05 dobrze · nowa · Gęś").unwrap(),
+            ]
+        );
     }
 }
