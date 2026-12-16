@@ -310,11 +310,15 @@ impl<F: SecretFs> Drop for SecretDrop<F> {
 
 /// Removes the folders that runs which ended left in `base` (their lock held by no live process;
 /// a live run's own never): how many. A lock whose folder is gone is removed when it is free.
+/// `base` is cleaned as [`SecretDrop::new`]'s is; one that is a link (or the root) is left alone.
 pub fn sweep<F: SecretFs>(fs: &mut F, base: &str) -> usize {
+    // Cleaned before the link check: `lstat("link/")` goes through the link, so a trailing
+    // slash would hide one.
+    let base = clean_path(base);
+    let base = base.trim_end_matches('/');
     if base.is_empty() || fs.is_symlink(base) || !fs.is_dir(base) {
         return 0;
     }
-    let base = base.trim_end_matches('/');
     let mut removed = 0;
     for name in fs.run_folders(base) {
         let folder = format!("{base}/{name}");
