@@ -87,18 +87,6 @@ additional deep-dive audit waves whenever the backlog drains while quota remains
   - **Done when:** The last synced set of files with their mtimes is saved per tree URI (app-private JSON). A file missing on one side that was synced last time and has not changed on the other side since is deleted on the other side and counted in `deleted`. Changed-on-the-other-side files win (they are restored). Large deletions are guarded, as `brulion-sync`'s mass-deletion guard does. `docs/ANDROID.md` describes the behaviour.
   - **Tests:** Move the decision into a pure `TreeFolderPaths.plan(previous, local, remote)` and add JVM tests in `android/src/test/.../AndroidHelpersUnitTest.kt` or a new `TreeFolderPlanTest.kt`: deleted locally gives a remote delete; deleted locally but changed remotely gives a pull; first run (no previous) gives no deletes; a mass deletion is guarded; Polish names (`żółć.md`) work. Command: `(cd src-tauri/gen/android && ./gradlew :tauri-plugin-brulion-android:testDebugUnitTest)` (CI: `tauri-android.yml:435`).
 
-- **[P2-BUG] Surface failures of fire-and-forget outliner commands** *(proposed by audit-6-web-core-editor, 2026-12-16)*
-  - **Scope:** `web/src/shell/BlockOutliner.tsx`
-  - **Problem:** `useAppStore.runEditorCommand` throws when `editor.command` fails (`store/appStore.ts:4220-4228`). Several outliner calls are `void`ed with no `.catch`, and no global `unhandledrejection` handler exists in `web/src`. Affected calls:
-    - drag-drop `moveBlockTo`/`moveRange` (`BlockOutliner.tsx:2100`);
-    - delete of an empty block on blur (`:1451`);
-    - AI-writing "Replace" and "Insert below" (`:2245`, `:2248-2254`);
-    - unfold of a find match (`:606`).
-
-    A failed drop just snaps back. A failed AI "Replace" throws away the generated text without a toast.
-  - **Done when:** Each of these calls catches the error and shows the same danger toast that `CommandPalette.safeRun` uses (`shell/CommandPalette.tsx:916-925`). After a failed AI apply, the generated text is still available (for example, it stays in the dialog or goes to the clipboard).
-  - **Tests:** Mock `editor.command` to reject for `moveBlockTo` and `updateBlock`, then drive a pointer drag and the writing dialog's apply. Assert that a toast appears and no unhandled rejection happens (`vi.fn` on `process`/`window` `unhandledrejection`). Then `npm --prefix web run check`.
-
 - **[P2-BUG] An IME-confirming Enter triggers send, commit or execute** *(proposed by audit-6-web-core-editor, 2026-12-16)*
   - **Scope:** `web/src/shell/ChatSidePane.tsx`, `web/src/shell/InteractiveTableBlock.tsx`, `web/src/shell/CommandPalette.tsx`, `web/src/shell/QuickSwitcher.tsx` (one-line guard each)
   - **Problem:** Unlike `BlockItem.tsx:1475` and `BlockOutliner.tsx:2799`, these Enter handlers never check `event.nativeEvent.isComposing`:
