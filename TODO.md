@@ -108,12 +108,6 @@ additional deep-dive audit waves whenever the backlog drains while quota remains
     - Assert that the helper refuses to delete or overwrite and that the file still holds the new text.
     - On current `main` (direct `target.delete()` / `writeAtomic`) the file is gone or overwritten.
 
-- **[P2-BUG] `asystent` `append_to_page` writes LF line endings into CRLF notes** *(verified by AUDIT W2-UI-DATA, 2026-12-16)*
-  - **Scope:** `plugins/asystent/src/tools.rs` + rebuilt built-in WASM blobs in `rust/crates/brulion-wasm-plugins/builtin/` (`scripts/build-wasm-plugins.sh`)
-  - **Problem:** At `plugins/asystent/src/tools.rs:1033-1039`, `append_to_page` hardcodes `"\n"` for the separator and trailing newline and inserts AI Markdown `\n` lines raw into CRLF notes (`"a\r\nb\r\n"` → `"a\r\nb\r\nZażółć\ngęślą\n"`), violating the line-ending preservation rule in `CLAUDE.md`.
-  - **Done when:** Appended text, separator, and trailing newline match the dominant/existing line ending of `before` (CRLF for CRLF notes), existing bytes remain unchanged, and `scripts/build-wasm-plugins.sh` updates `builtin/asystent.wasm` and `builtin/SOURCE_SHA256`.
-  - **Tests:** Failing native unit tests FIRST for a pure helper covering LF, CRLF, CR-only, empty, and no-trailing-newline notes with Polish text `ąćęłńóśźż`, asserting exact bytes and zero lone `\n` in CRLF notes.
-
 - **[P2-BUG] CalDAV `calendar-multiget` silently drops requested resources the server omits or returns without `calendar-data`, and the sync token still advances** *(verified by AUDIT W2-SEC, 2026-12-16)*
   - **Scope:** `rust/crates/brulion-caldav/src/client.rs` (`fetch_next`), `rust/crates/brulion-caldav/src/calendarsync.rs` (`fetch_changes`)
   - **Problem:**
