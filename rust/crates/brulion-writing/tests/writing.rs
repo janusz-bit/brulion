@@ -1112,3 +1112,168 @@ fn edits_keep_the_notes_line_endings() {
         assert_endings(name, text, &out);
     }
 }
+
+/// Whether `at` falls between the `\r` and the `\n` of a CRLF pair of `text`.
+fn inside_crlf(text: &str, at: usize) -> bool {
+    at > 0 && text.as_bytes().get(at - 1) == Some(&b'\r') && text.as_bytes().get(at) == Some(&b'\n')
+}
+
+#[test]
+fn an_offset_inside_a_crlf_moves_before_it() {
+    // The proptest case CI found: `to` between the last `\r` and `\n`.
+    let note = "ąó\r\nća0ó0🤖\r\nćś0\r\n*0łęś*ęażśął0\r\n";
+    assert!(inside_crlf(note, 48));
+    let e = edit(note, 0, 48, ">", Action::Continue);
+    assert_eq!(
+        e,
+        Edit {
+            from: 47,
+            to: 47,
+            text: "\r\n>".to_string()
+        }
+    );
+    assert_eq!(
+        apply(note, &e),
+        "ąó\r\nća0ó0🤖\r\nćś0\r\n*0łęś*ęażśął0\r\n>\r\n"
+    );
+
+    let (rw, more, sum) = (Action::Rewrite, Action::Continue, Action::Summarize);
+    let rows: [(&str, Action, &str, usize, usize, &str, &str); 9] = [
+        (
+            "rewrite, both inside",
+            rw,
+            "a\r\nb\r\nc",
+            2,
+            5,
+            "X",
+            "a\r\nX\r\nc",
+        ),
+        (
+            "rewrite, from inside, Polish",
+            rw,
+            "żó\r\nęś\r\n",
+            5,
+            11,
+            "ąć\nźń",
+            "żó\r\nąć\r\nźń\r\n",
+        ),
+        (
+            "rewrite, a blank selection inside",
+            rw,
+            "a\r\n\r\nb",
+            2,
+            4,
+            "X",
+            "aX\r\nb",
+        ),
+        (
+            "rewrite, a blank selection, an empty answer",
+            rw,
+            "a\r\n\r\nb",
+            2,
+            4,
+            " ",
+            "a\r\nb",
+        ),
+        (
+            "rewrite, an empty selection inside",
+            rw,
+            "ą\r\nę",
+            3,
+            3,
+            "🤖",
+            "ą🤖\r\nę",
+        ),
+        (
+            "continue, after a word",
+            more,
+            "Zażółć\r\ngęślą",
+            11,
+            11,
+            "jaźń.",
+            "Zażółć jaźń.\r\ngęślą",
+        ),
+        (
+            "continue, a list",
+            more,
+            "- mleko\r\n- jajka",
+            8,
+            8,
+            "- chleb\n- masło",
+            "- mleko\r\n- chleb\r\n- masło\r\n- jajka",
+        ),
+        (
+            "summary, to inside",
+            sum,
+            "A.\r\nB.\r\n\r\nC.",
+            0,
+            3,
+            "S.",
+            "A.\r\nB.\r\n\r\nS.\r\n\r\nC.",
+        ),
+        (
+            "summary, from and to inside a trailing CRLF",
+            sum,
+            "ą🤖\r\n",
+            7,
+            7,
+            "Ś.",
+            "ą🤖\r\n\r\nŚ.\r\n",
+        ),
+    ];
+    for (name, action, text, from, to, result, expected) in rows {
+        assert!(
+            inside_crlf(text, from) || inside_crlf(text, to),
+            "{name}: no offset inside"
+        );
+        let e = edit(text, from, to, result, action);
+        assert!(
+            !inside_crlf(text, e.from) && !inside_crlf(text, e.to),
+            "{name}: {e:?}"
+        );
+        let out = apply(text, &e);
+        assert_eq!(out, expected, "{name}");
+        assert_endings(name, text, &out);
+    }
+}
+
+#[test]
+fn no_offset_splits_a_crlf() {
+    let notes = [
+        "ąó\r\nća0ó0🤖\r\nćś0\r\n*0łęś*ęażśął0\r\n",
+        "Zażółć\r\n\r\ngęślą jaźń\r\n\r\n- ąćęłńóśźż\r\n",
+        "\r\n\r\n🤖\r\n",
+        "a\r\n b \r\n\r\n c",
+        "ąę\nźń\n\n🤖",
+        "ąę\rźń\r\r🤖\r",
+        "żółw",
+    ];
+    let results = ["", "  \n ", ">", "jaźń.\nżółw", "- ą\r\n- ę", ", koniec"];
+    for note in notes {
+        for from in 0..=note.len() + 1 {
+            for to in 0..=note.len() + 1 {
+                for action in [Action::Rewrite, Action::Continue, Action::Summarize] {
+                    for result in results {
+                        let name = format!("{action:?} {from}..{to} {result:?} in {note:?}");
+                        let e = edit(note, from, to, result, action);
+                        assert!(e.from <= e.to && e.to <= note.len(), "{name}");
+                        assert!(
+                            note.is_char_boundary(e.from) && note.is_char_boundary(e.to),
+                            "{name}"
+                        );
+                        assert!(
+                            !inside_crlf(note, e.from) && !inside_crlf(note, e.to),
+                            "{name}: {e:?}"
+                        );
+                        let out = apply(note, &e);
+                        assert!(
+                            out.starts_with(&note[..e.from]) && out.ends_with(&note[e.to..]),
+                            "{name}"
+                        );
+                        assert_endings(&name, note, &out);
+                    }
+                }
+            }
+        }
+    }
+}

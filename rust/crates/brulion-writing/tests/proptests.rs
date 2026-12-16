@@ -108,4 +108,26 @@ proptest! {
         prop_assert!(breaks(&e.text).iter().all(|&b| b == want), "{:?} in {:?}", e.text, original);
         prop_assert!(breaks(&applied).iter().all(|&b| b == want), "{:?}", applied);
     }
+
+    #[test]
+    fn an_edit_at_a_crlf_never_splits_it(action in action(), lines in proptest::collection::vec(proptest::string::string_regex("[a-zżółćęśą0-9 .,\\-🤖#>*]{0,15}").expect("a pattern"), 1..6), trailing in any::<bool>(), pick_from in any::<prop::sample::Index>(), pick_to in any::<prop::sample::Index>(), from_inside in any::<bool>(), result in text()) {
+        let mut original = lines.join("\r\n");
+        if trailing {
+            original.push_str("\r\n");
+        }
+        // Offsets between a `\r` and its `\n` (one or both), or on any byte.
+        let inside: Vec<usize> = original.match_indices("\r\n").map(|(i, _)| i + 1).collect();
+        let anywhere = original.len() + 1;
+        let to = if inside.is_empty() { pick_to.index(anywhere) } else { inside[pick_to.index(inside.len())] };
+        let from = if from_inside && !inside.is_empty() { inside[pick_from.index(inside.len())] } else { pick_from.index(anywhere) };
+        let e = edit(&original, from, to, &result, action);
+        let split = |at: usize| at > 0 && original.as_bytes().get(at - 1) == Some(&b'\r') && original.as_bytes().get(at) == Some(&b'\n');
+        prop_assert!(!split(e.from) && !split(e.to), "{:?} in {:?}", e, original);
+        let applied = apply(&original, &e);
+        prop_assert!(applied.starts_with(&original[..e.from]));
+        prop_assert!(applied.ends_with(&original[e.to..]));
+        let want = if original.contains('\r') { "\r\n" } else { "\n" };
+        prop_assert!(breaks(&e.text).iter().all(|&b| b == want), "{:?} in {:?}", e.text, original);
+        prop_assert!(breaks(&applied).iter().all(|&b| b == want), "{:?}", applied);
+    }
 }
