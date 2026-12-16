@@ -1558,13 +1558,23 @@ fn fetch_changes(me: CalendarSync, job: Rc<RefCell<Job>>) {
         let client2 = Rc::clone(&job2.borrow().client);
         let job3 = Rc::clone(&job2);
         let next_token = cs.sync_token;
-        client2.fetch(&url2, &to_fetch, move |got, e| {
+        let asked = to_fetch.clone();
+        client2.fetch(&url2, &asked, move |got, e| {
             if me.state.inner.borrow().run.is_none() {
                 return;
             }
             {
                 let mut j = job3.borrow_mut();
-                for path in &removed {
+                // Changed, then gone before it could be fetched (404, 410): removed as well.
+                let gone: Vec<&String> = if e.is_error() {
+                    Vec::new()
+                } else {
+                    to_fetch
+                        .iter()
+                        .filter(|p| !got.iter().any(|r| &r.path == *p))
+                        .collect()
+                };
+                for path in removed.iter().chain(gone) {
                     if let Some(res) = j.state.resources.remove(path)
                         && res.kind == "VEVENT"
                     {
