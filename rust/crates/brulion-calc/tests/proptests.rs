@@ -6,7 +6,9 @@ mod common;
 use brulion_calc::{
     NumberFormatOptions, Scope, SortOrder, TableAlign, TableModel, TableSortOptions, evaluate_calc,
     evaluate_inline, evaluate_table, find_calc_blocks, find_tables, format_fixed, format_number,
-    page_scope, parse_locale_number, parse_table, serialize_table, sort_table_text,
+    insert_table_column, insert_table_row, move_table_column, move_table_row, page_scope,
+    parse_locale_number, parse_table, remove_table_column, remove_table_row, serialize_table,
+    sort_table_text,
 };
 use common::{DE, EN, PL};
 use proptest::prelude::*;
@@ -50,6 +52,42 @@ fn calc_text() -> impl Strategy<Value = String> {
         "[a-zżół0-9 ]{0,3}",
     ];
     prop::collection::vec(piece, 0..40).prop_map(|pieces| pieces.concat())
+}
+
+/// Any printable text mixed with the operators, symbols and spaces notes are written with.
+fn unicode_text() -> impl Strategy<Value = String> {
+    let piece = prop_oneof![
+        "\\PC{0,300}",
+        Just("×".to_string()),
+        Just("÷".to_string()),
+        Just("−".to_string()),
+        Just("√".to_string()),
+        Just("≤".to_string()),
+        Just("∞".to_string()),
+        Just("€".to_string()),
+        Just("zł".to_string()),
+        Just("ąćęłńóśźż".to_string()),
+        Just("a\u{0328}".to_string()),
+        Just("\u{00A0}".to_string()),
+        Just("\r\n".to_string()),
+        Just("0/0".to_string()),
+        Just("A1".to_string()),
+        Just(";".to_string()),
+        Just("(".to_string()),
+        Just(")".to_string()),
+        Just("max(".to_string()),
+        Just("median(".to_string()),
+    ];
+    prop::collection::vec(piece, 0..12).prop_map(|pieces| pieces.concat())
+}
+
+/// An argument of min/max/median: NaN, an integer or a fraction (Polish decimal comma).
+fn extreme_argument() -> impl Strategy<Value = String> {
+    prop_oneof![
+        Just("0/0".to_string()),
+        (-50i32..50).prop_map(|n| n.to_string()),
+        (-50i32..50).prop_map(|n| format!("{n},5")),
+    ]
 }
 
 fn cell() -> impl Strategy<Value = String> {
@@ -148,5 +186,46 @@ proptest! {
             prop_assert!(span.from <= span.to && span.to <= text.len());
             prop_assert!(parse_table(&text[span.from..span.to]).is_some());
         }
+    }
+
+    #[test]
+    fn extremes_ignore_argument_order(
+        (items, shuffled) in prop::collection::vec(extreme_argument(), 1..45)
+            .prop_flat_map(|items| (Just(items.clone()), Just(items).prop_shuffle()))
+    ) {
+        let has_nan = items.iter().any(|i| i == "0/0");
+        for function in ["min", "max", "median"] {
+            let a = common::inl(&format!("{function}({})", items.join("; ")));
+            let b = common::inl(&format!("{function}({})", shuffled.join("; ")));
+            prop_assert_eq!(&a, &b, "{}", function);
+            prop_assert_eq!(a == "NaN", has_nan, "{} {:?}", function, items);
+        }
+    }
+
+    #[test]
+    fn calculations_never_panic_unicode(text in unicode_text()) {
+        let mut scope = Scope::default();
+        let lines = evaluate_calc(&text, &mut scope, PL);
+        for line in &lines {
+            prop_assert!(line.value.is_empty() || line.error.is_empty());
+        }
+        evaluate_inline(&text, &scope, EN);
+        evaluate_inline(&text, &scope, PL);
+        page_scope(&format!("```calc\n{text}\n```"), None, DE);
+        find_calc_blocks(&text);
+        let formula = format!("={}", text.replace(['\r', '\n', '|'], " "));
+        let mut m = TableModel {
+            header: vec!["Cena".into(), "Ilość".into()],
+            aligns: vec![TableAlign::None; 2],
+            rows: vec![vec!["1".into(), formula.clone()], vec![formula, "2".into()]],
+        };
+        evaluate_table(&m, PL, &scope);
+        insert_table_row(&mut m, 0);
+        insert_table_column(&mut m, 1, "Nowa");
+        move_table_column(&mut m, 0, 2);
+        move_table_row(&mut m, 0, 2);
+        remove_table_row(&mut m, 1);
+        remove_table_column(&mut m, 0);
+        evaluate_table(&m, EN, &scope);
     }
 }

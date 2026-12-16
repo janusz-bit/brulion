@@ -613,6 +613,88 @@ fn edits_out_of_range_change_nothing() {
 }
 
 #[test]
+fn table_edits_preserve_formulas() {
+    // Text the edit does not touch keeps its bytes: decomposed Polish ("a" + U+0328 ogonek)
+    // is not recomposed to "ą" when a reference beside it moves.
+    let decomposed = "za\u{0307}o\u{0301}\u{0142}c\u{0301} ge\u{0328}s\u{0301}la\u{0328}";
+    let formula = |a: &str, b: &str| {
+        format!("=if({a} > 0; \"{decomposed}\"; {b}) & \"a\u{0328}\" & ce\u{0328}na")
+    };
+    let fresh = || {
+        let mut m = model(&["Cena", "Ilość", "Razem"], &[N, N, N], &[]);
+        for r in 0..3 {
+            m.rows
+                .push(vec![r.to_string(), r.to_string(), String::new()]);
+        }
+        m.rows
+            .push(vec![String::new(), String::new(), formula("A1", "B2")]);
+        m
+    };
+    type Edit = fn(&mut TableModel) -> bool;
+    // The edit, the formula's place after it and its two references there.
+    type Case = (
+        &'static str,
+        Edit,
+        (usize, usize),
+        &'static str,
+        &'static str,
+    );
+    let edits: [Case; 6] = [
+        (
+            "row inserted",
+            |m| insert_table_row(m, 0),
+            (4, 2),
+            "A2",
+            "B3",
+        ),
+        (
+            "row deleted",
+            |m| remove_table_row(m, 2),
+            (2, 2),
+            "A1",
+            "B2",
+        ),
+        ("row moved", |m| move_table_row(m, 0, 1), (3, 2), "A2", "B1"),
+        (
+            "column inserted",
+            |m| insert_table_column(m, 1, "Nowa"),
+            (3, 3),
+            "A1",
+            "C2",
+        ),
+        (
+            "column deleted",
+            |m| remove_table_column(m, 0),
+            (3, 1),
+            "REF!",
+            "A2",
+        ),
+        (
+            "column moved",
+            |m| move_table_column(m, 0, 1),
+            (3, 2),
+            "B1",
+            "A2",
+        ),
+    ];
+    for (name, edit, (row, column), a, b) in edits {
+        let mut m = fresh();
+        assert!(edit(&mut m), "{name}");
+        assert_eq!(m.rows[row][column], formula(a, b), "{name}");
+    }
+    // A formula whose references stay keeps every byte, too.
+    let mut m = fresh();
+    assert!(insert_table_row(&mut m, 4));
+    assert_eq!(m.rows[3][2], formula("A1", "B2"));
+
+    // A compatibility character that NFC turns into a reference ("\u{212A}" KELVIN SIGN → "K")
+    // is rewritten with that reference; the rest still keeps its bytes.
+    let mut m = model(&["A"], &[N], &[&["1"], &["=(\u{212A}1) & \"a\u{0328}\""]]);
+    assert!(insert_table_row(&mut m, 0));
+    assert_eq!(m.rows[2][0], "=(K2) & \"a\u{0328}\"");
+}
+
+#[test]
 fn the_only_column_stays_the_last_row_goes() {
     let mut m = model(&["Jedna"], &[N], &[&["ą"]]);
     assert!(!remove_table_column(&mut m, 0));
@@ -985,6 +1067,23 @@ fn a_deleted_reference_shows_an_error() {
         evaluate_table(&m, EN, &Scope::default()).errors[0][1].as_deref(),
         Some("Reference to a deleted row or column")
     );
+}
+
+#[test]
+fn a_header_reference_to_a_deleted_column_is_an_error() {
+    // [Header] names a column, not a place (docs/SYNTAX.md §9): it is never rewritten, and once
+    // its column is deleted it names nothing, so the formula shows an error, not another column.
+    let mut m = model(
+        &["Cena", "Ilość", "Razem"],
+        &[N, N, N],
+        &[&["10", "2", "=[Cena]*[Ilość]"]],
+    );
+    assert_eq!(eval(&m).values[0][2].as_deref(), Some("20"));
+    assert!(remove_table_column(&mut m, 0));
+    assert_eq!(m.rows[0][1], "=[Cena]*[Ilość]");
+    let e = eval(&m);
+    assert_eq!(e.values[0][1].as_deref(), Some(ERROR_MARKER));
+    assert!(e.errors[0][1].is_some());
 }
 
 #[test]
