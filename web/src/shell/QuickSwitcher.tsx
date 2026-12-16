@@ -189,6 +189,9 @@ export function QuickSwitcher() {
           value={query}
           onChange={(e) => setQuery(e.target.value)}
           onKeyDown={(e) => {
+            // An IME composition owns its keys: Enter confirms the composed text (Chromium: `isComposing`;
+            // WebKit fires the confirming Enter with `keyCode` 229 after `compositionend`).
+            if (e.nativeEvent.isComposing || e.keyCode === 229) return;
             if (e.key === 'ArrowDown') {
               e.preventDefault();
               setSelectedIndex((prev) => (totalItems === 0 ? 0 : (prev + 1) % totalItems));
