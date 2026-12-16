@@ -53,6 +53,61 @@ additional deep-dive audit waves whenever the backlog drains while quota remains
     - "Append to page" with `{{text}}` from an encrypted event → the target is not written.
     - The `.mdenc` test must corrupt the file on current `main`.
 
+- **[P2-BUG] Android background automation (`RUN` broadcast while Brulion is closed) reads the automation key and `uriPolicy` from `filesDir` instead of Tauri's app config dir, so every keyed capture fails with `wrong_key`** *(verified by AUDIT W2-MOBILE-OPS, 2026-12-16)*
+  - **Scope:** `src-tauri/plugins/brulion-android/android/src/main/java/io/github/januszbit/brulion/android/AutomationReceiver.kt`, `Automation.kt` (`verifyKey`, `readUriPolicy`, `readStoredKey`), the Kotlin unit tests in `src/test/.../ShareAndAutomationTest.kt`
+  - **Problem:**
+    - `AutomationReceiver.kt:30` calls `Automation.verifyKey(app.filesDir, vaultId, uri)`. `Automation.kt:193/203` then reads `<filesDir>/shell-state.json` and `<filesDir>/secrets/automation-keys.json`.
+    - The Rust side writes both files one level up. `src-tauri/src/lib.rs:449-454` builds `state_path` from `app.path().app_config_dir()`, and on Android Tauri 2.12.7's `PathPlugin.getConfigDir` returns `activity.dataDir`, not `filesDir`. `src-tauri/src/legacy_qt.rs:227-235` and `docs/TAURI.md:603-604` both say `filesDir = <app_data_dir>/files`.
+    - The key store follows `state_path`: `src-tauri/src/automation.rs:627-631` (`keystore_file_path`) uses `KeyStore::file_in(parent of state_path)`, which is `<dataDir>/secrets/automation-keys.json` (`brulion-automation/src/policy.rs:225`).
+    - On a real device both Kotlin reads therefore find no file. `readStoredKey` returns `""` and `keyMatches` is false, so `verifyKey` gives `WRONG_KEY` for every request that carries a key.
+    - The closed-app path documented in `docs/ANDROID.md:360-364` (lossless `capture`/`append`/`note`/`task` with a valid key → `QuickAdd`) never runs. It always broadcasts `ok=false, error=wrong_key`, even with the exact key from Settings.
+    - A notebook with links set to "off" is also never reported as `links_off`: `readUriPolicy` falls back to `"ask"`.
+    - The unit tests do not catch this because they pass a temp dir as `appDataDir`.
+  - **Done when:**
+    - The Kotlin side resolves the same folder as Rust: the parent of `filesDir`, i.e. `context.dataDir` on API 24+ and `applicationInfo.dataDir` below, through one helper such as `Automation.appConfigDir(context)`, documented next to `lib.rs`'s `state_path`.
+    - A valid key captures while the app is closed.
+    - `uriPolicy: "off"` yields `links_off`.
+    - The key-store lookup id (`WidgetStore` snapshot `vault.id`) is asserted to be the same string Rust uses (`active_vault_path` / `widgets_bridge.rs:172` `root_path`).
+  - **Tests:**
+    - JVM test: build a fake data dir with `files/` beside `shell-state.json` and `secrets/automation-keys.json`, the way Rust writes them, for vault `/storage/emulated/0/Brulion ąćęłńóśźż`.
+    - Call the new path helper on a stub whose `filesDir` = `<data>/files`. Assert `verifyKey(...)` is `VALID` for the stored key and `LINKS_OFF` when `uriPolicy` is `"off"`.
+    - On current `main` (passing `filesDir`) the test fails with `WRONG_KEY` / `KEY_REQUIRED`.
+
+- **[P2-BUG] SAF folder sync treats two different copies of a file as identical when both changed (or on the first run) and their mtimes are within 2 s, so the copies silently diverge and the snapshot records them as synced** *(verified by AUDIT W2-MOBILE-OPS, 2026-12-16)*
+  - **Scope:** `src-tauri/plugins/brulion-android/android/src/main/java/io/github/januszbit/brulion/android/TreeFolder.kt` (`TreeFolderPaths.plan`)
+  - **Problem:**
+    - In `plan` (`TreeFolder.kt:700-716`), when both sides hold the file and both count as changed (always true on a first run, because `p == null`), `wanted` is decided only by mtime: `r.mtime > l.mtime + 2000 → 1`, `l.mtime > r.mtime + 2000 → -1`, `else -> 0` (`:710`).
+    - Size is ignored there. With `wanted == 0`, `:715` stores `keep[rel] = SyncedFile(l.mtime, l.size, r.mtime, r.size)`.
+    - So `a.md` as local `FileState(t0, 5)` against remote `FileState(t0 + 1500, 9)` is neither pulled nor pushed. Both differing contents are recorded as the synced baseline.
+    - On later runs neither side counts as "changed", so the divergence is permanent. The next edit on either side then overwrites the other side's different text, which was never reconciled.
+    - This happens on the first sync of a folder that already holds an older or newer copy, and with FAT/exFAT 2 s mtime granularity.
+  - **Done when:**
+    - When both sides changed (or `p == null`), sizes differ and mtimes are within the tolerance, the file is not recorded as in sync.
+    - It is copied by a deterministic rule (e.g. keep both: pull the folder's copy as `name (conflict <device>).md` and push the local one), or it is reported in `heldReason`/the error.
+    - The snapshot is never written with `localSize != remoteSize` for a `keep` entry produced from `wanted == 0`.
+  - **Tests:** a `TreeFolderPlanTest` case:
+    - `plan(null, local = {"Notatki/żółw ąćęłńóśźż.md": FileState(t0, 5)}, remote = {same: FileState(t0 + 1500, 9)}, "both")` must produce a pull, a push or a conflict copy, and must not leave a `keep` entry with mismatched sizes.
+    - The same with `previous = synced()` and both sides edited.
+    - On current `main` both cases return empty `pull`/`push` plus a `keep` entry.
+
+- **[P2-BUG] SAF folder sync deletes or overwrites local notes without rechecking them, so an edit made while the sync runs is lost** *(verified by AUDIT W2-MOBILE-OPS, 2026-12-16)*
+  - **Scope:** `src-tauri/plugins/brulion-android/android/src/main/java/io/github/januszbit/brulion/android/TreeFolder.kt` (`syncFolder`)
+  - **Problem:**
+    - `syncFolder` runs on the plugin's worker thread (`BrulionAndroidPlugin.kt:909-913`) while the app keeps autosaving into the same notebook.
+    - It plans once from listings taken at the start (`TreeFolder.kt:207-217`), then works through all pulls over SAF (up to 20 MiB per file), all pushes, and only then the local deletions.
+    - `deleteLocal` (`:261-263`) calls `target.delete()` without checking that the file still has the `localStates` mtime/size the plan judged "unchanged".
+    - The pull loop (`:224-236`) calls `TreeFolderPaths.writeAtomic(target, bytes)` over a local file the plan judged unchanged, with no recheck. By contrast, `JournalAppend.appendToFile` (`JournalAppend.kt:136-137`) does check `size`/`lastModified` before its rename.
+    - PoC: the folder deleted `Dziennik/2026-12-16.md`, unchanged locally since the last run, so the plan puts it in `deleteLocal`. The user types into that note while the pulls are running. The autosave writes it, then line 263 deletes it: the new text is gone, and the snapshot no longer lists the file.
+  - **Done when:**
+    - Just before each local delete or overwrite, `syncFolder` compares the file's current `lastModified()`/`length()` with the planned `localStates[rel]` (within `MTIME_TOLERANCE_MS`).
+    - When they differ, the action is skipped, `keepPrevious(rel)` runs and an error or "changed meanwhile" is reported. The next run then pushes the edit back.
+    - The same guard applies to `deleteRemote`/push against the remote entry where the provider exposes mtime.
+  - **Tests:**
+    - Pull the per-file actions out into a pure, injectable helper (e.g. `applyLocalDelete(target, planned: FileState)` / `applyPull(...)`).
+    - JVM test with a temp dir: create `Dziennik/żółć ąćęłńóśźż.md`, take its `FileState`, then rewrite it with new text and a newer mtime.
+    - Assert that the helper refuses to delete or overwrite and that the file still holds the new text.
+    - On current `main` (direct `target.delete()` / `writeAtomic`) the file is gone or overwritten.
+
 - **[P2-BUG] `asystent` `append_to_page` writes LF line endings into CRLF notes** *(verified by AUDIT W2-UI-DATA, 2026-12-16)*
   - **Scope:** `plugins/asystent/src/tools.rs` + rebuilt built-in WASM blobs in `rust/crates/brulion-wasm-plugins/builtin/` (`scripts/build-wasm-plugins.sh`)
   - **Problem:** At `plugins/asystent/src/tools.rs:1033-1039`, `append_to_page` hardcodes `"\n"` for the separator and trailing newline and inserts AI Markdown `\n` lines raw into CRLF notes (`"a\r\nb\r\n"` → `"a\r\nb\r\nZażółć\ngęślą\n"`), violating the line-ending preservation rule in `CLAUDE.md`.
