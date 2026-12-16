@@ -604,18 +604,34 @@ export function useCodeWorkspace() {
     void loadProjects();
   }, [loadProjects]);
 
+  // Only the newest scripts load for the still-active project may land: a slow
+  // answer for a project switched away from would show (and run) its scripts
+  // under the new one.
+  const scriptsSeqRef = useRef(0);
   const loadProjectScripts = useCallback(async (projectId: string) => {
+    const seq = ++scriptsSeqRef.current;
     if (!projectId) {
       setProjectScripts([]);
       return;
     }
+    const isCurrent = () =>
+      scriptsSeqRef.current === seq && activeProjectIdRef.current === projectId;
     try {
       const res = await codeScriptsLoad(projectId);
+      if (!isCurrent()) return;
       setProjectScripts(Array.isArray(res?.scripts) ? res.scripts : []);
     } catch {
+      if (!isCurrent()) return;
       setProjectScripts([]);
     }
   }, []);
+  useEffect(
+    () => () => {
+      // Unmounted: no answer still in flight may land.
+      scriptsSeqRef.current += 1;
+    },
+    [],
+  );
 
   const handleOpenScriptPreview = useCallback(
     async (script: Pick<CodeScriptEntryDto, 'name' | 'previewUrl'>) => {
@@ -654,9 +670,14 @@ export function useCodeWorkspace() {
       setCheckpoints([]);
       setFileList([]);
       setFileTotalCount(0);
+      scriptsSeqRef.current += 1;
       setProjectScripts([]);
+      setPendingScript(null);
       return;
     }
+    // The previous project's scripts must not stay pickable while this one's load.
+    setProjectScripts([]);
+    setPendingScript(null);
     void loadProjectGitAndCheckpoints(activeProjectId);
     void loadProjectFiles(activeProjectId, '');
     void loadProjectScripts(activeProjectId);
