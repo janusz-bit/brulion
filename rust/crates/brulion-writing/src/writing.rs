@@ -357,6 +357,19 @@ fn floor_boundary(text: &str, at: usize) -> usize {
     at
 }
 
+/// The nearest place of `text` at or before `at` where an edit may go: a character boundary
+/// (clamped to the text) that is not between the `\r` and the `\n` of a CRLF pair (such a place
+/// moves back before the `\r`, so a CRLF is never split in two line breaks).
+fn edit_boundary(text: &str, at: usize) -> usize {
+    let at = floor_boundary(text, at);
+    let bytes = text.as_bytes();
+    if at > 0 && bytes[at - 1] == b'\r' && bytes.get(at) == Some(&b'\n') {
+        at - 1
+    } else {
+        at
+    }
+}
+
 /// The bytes of the whitespace at the start of `s`.
 fn leading_space(s: &str) -> usize {
     s.len() - s.trim_start().len()
@@ -415,10 +428,13 @@ fn leading_breaks(s: &str) -> usize {
 /// it, the whitespace around the selection kept; Continue — at `to`, after a space or a line
 /// break as the text there wants; Summarize — after `to` as a paragraph of its own (a blank line
 /// before it, and after it when text follows). Positions are clamped to the text. The line breaks
-/// put in follow the note's own (CRLF, a lone CR or LF: [`line_ending`]), the answer's too.
+/// put in follow the note's own (CRLF, a lone CR or LF: [`line_ending`]), the answer's too; a
+/// position between a CRLF's `\r` and `\n` moves before the `\r`.
 pub fn edit(text: &str, from: usize, to: usize, result: &str, action: Action) -> Edit {
-    let mut from = floor_boundary(text, from);
-    let mut to = floor_boundary(text, to);
+    // (Neither inside a character nor between a CRLF's `\r` and `\n`: every place computed
+    // from them below then keeps each CRLF whole.)
+    let mut from = edit_boundary(text, from);
+    let mut to = edit_boundary(text, to);
     if from > to {
         std::mem::swap(&mut from, &mut to);
     }
