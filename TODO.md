@@ -31,6 +31,14 @@ additional deep-dive audit waves whenever the backlog drains while quota remains
 
 ## Backlog
 
+- **[P1-BUG] Stop `CanvasView`'s auto-load `canvas.list` effect from clobbering an explicitly opened `.canvas` file** *(verified from macOS Desktop E2E failures on PR #586 & PR #610, 2026-12-16)*
+  - **Scope:** `web/src/views/CanvasView.tsx` (`:612-643` auto-load effect), `web/src/store/appStore.ts` (`loadCanvas` `:6800-6808`, navigation `:3614-3618`, optional `pendingCanvasId` / `activeCanvasId` tracking), plus Vitest regression test (e.g. `web/src/views/CanvasView.autoloadRace.test.tsx`).
+  - **Problem:** When opening a specific `.canvas` file (e.g. `Projekt.canvas` via link, QuickSwitcher, file tree, or remote-control `open`), `appStore.ts:3618` sets `activeDestination = 'canvas'` and fires `void get().loadCanvas('Projekt.canvas')` asynchronously without recording that a specific board load is in flight. `CanvasView` mounts immediately and runs `client.call('canvas.list', {})` (`CanvasView.tsx:614-643`). If `canvas.list` resolves before `canvas.read({ canvasId: 'Projekt.canvas' })` finishes (observed repeatedly on macOS CI in `tests/desktop/canvas-portals-bases-map.test.mjs:127`), `activeCanvas` is still `null` or the boot-time empty synthetic `'canvas-main'`, so `isEmptySynthetic` evaluates to `true` and `CanvasView` calls `loadCanvas(res.canvases[0].path)` (alphabetically first, e.g. `Plany/Kuchnia.canvas`). That bumps `canvasLoadSeq` (`appStore.ts:6803`), causing the explicitly requested `Projekt.canvas` response to be silently dropped on `:6805` and leaving the wrong board open.
+  - **Done when:**
+    - Opening an explicit canvas (via navigation `target.canvasId`, `loadCanvas(specificId)`, or tab activation) tracks the pending/requested canvas id (or suppresses fallback auto-load whenever a non-synthetic `loadCanvas` is in flight or requested), so `CanvasView`'s `canvas.list` fallback NEVER clobbers an explicitly opened board regardless of IPC response ordering.
+    - Opening the Canvas destination with no specific board (`canvas-main` synthetic empty state, no explicit load in flight) still auto-loads the first listed canvas cleanly as before.
+  - **Tests:** Write a failing Vitest test FIRST where `canvas.read({ canvasId: 'Projekt.canvas' })` resolves AFTER `canvas.list` returns `['Plany/Kuchnia.canvas', 'Projekt.canvas']` (with Polish titles/paths like `Plany/Żółw.canvas`, `Projekt — ąćęłńóśźż.canvas`): assert `activeCanvas` ends up as `Projekt.canvas` and `Plany/Kuchnia.canvas` is never loaded over it; also assert the no-explicit-target fallback still loads the first board when switching to Canvas with an empty synthetic `canvas-main`. Run `npm --prefix web run check`.
+
 - **[P2-BUG] Make `min`/`max`/`median` order-independent with NaN; keep table formulas byte-identical on edits** *(proposed by audit-1-rust-core, 2026-12-16)*
   - **Scope:** `rust/crates/brulion-calc/`
   - **Problem:**
