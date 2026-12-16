@@ -554,3 +554,441 @@ pub fn block_of(s: &Schedule, start: i64, day: i64, week_start: i64) -> (i64, i6
     let first = add_periods(s.period, anchor, index * interval);
     (first, add_periods(s.period, first, interval) - 1)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const MON: i64 = 1;
+    const SUN: i64 = 7;
+
+    fn d(y: i64, m: i64, day: i64) -> i64 {
+        from_civil(y, m, day)
+    }
+
+    fn times(times: i64, period: Period, interval: i64) -> Schedule {
+        Schedule {
+            kind: ScheduleKind::Times,
+            times,
+            period,
+            interval,
+            ..Schedule::default()
+        }
+    }
+
+    /// What the host's `brulion.fold` does to these labels: lower case, Polish and German letters
+    /// without diacritics.
+    fn fold(s: &str) -> String {
+        s.to_lowercase()
+            .chars()
+            .map(|c| match c {
+                'ą' => 'a',
+                'ć' => 'c',
+                'ę' => 'e',
+                'ł' => 'l',
+                'ń' => 'n',
+                'ó' => 'o',
+                'ś' => 's',
+                'ź' | 'ż' => 'z',
+                'ü' => 'u',
+                'ö' => 'o',
+                'ä' => 'a',
+                other => other,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn parse_times_reads_polish_english_and_german_counts() {
+        let cases = [
+            ("3 razy w tygodniu", times(3, Period::Week, 1)),
+            ("3x/tydz", times(3, Period::Week, 1)),
+            ("3 x w tyg", times(3, Period::Week, 1)),
+            ("raz w miesiacu", times(1, Period::Month, 1)),
+            ("raz na 2 tygodnie", times(1, Period::Week, 2)),
+            ("5 razy na 2 tygodnie", times(5, Period::Week, 2)),
+            ("dwa razy w roku", times(2, Period::Year, 1)),
+            ("piec razy w miesiacu", times(5, Period::Month, 1)),
+            ("szesc dni w tygodniu", times(6, Period::Week, 1)),
+            ("twice a month", times(2, Period::Month, 1)),
+            ("3 days a week", times(3, Period::Week, 1)),
+            ("once every 3 months", times(1, Period::Month, 3)),
+            ("4 times per year", times(4, Period::Year, 1)),
+            ("3-mal pro woche", times(3, Period::Week, 1)),
+            ("einmal im monat", times(1, Period::Month, 1)),
+            ("3-mal in 2 wochen", times(3, Period::Week, 2)),
+            ("zweimal pro jahr", times(2, Period::Year, 1)),
+            ("7 razy w tygodniu", times(7, Period::Week, 1)),
+            ("14 razy na 2 tygodnie", times(14, Period::Week, 2)),
+            ("31 razy w miesiacu", times(31, Period::Month, 1)),
+            ("1 raz na 999 lat", times(1, Period::Year, 999)),
+        ];
+        for (text, want) in cases {
+            assert_eq!(parse_times(text), Some(want), "{text:?}");
+        }
+    }
+
+    #[test]
+    fn parse_times_rejects_malformed_and_impossible_counts() {
+        for text in [
+            "",
+            "razy w tygodniu",
+            "0 razy w tygodniu",
+            "8 razy w tygodniu",
+            "15 razy na 2 tygodnie",
+            "32 razy w miesiacu",
+            "367 razy w roku",
+            "3 razy na 0 tygodni",
+            "3 razy na 1000 tygodni",
+            "99999999999999999999 razy w tygodniu",
+            "3 razy na 99999999999999999999 tygodni",
+            "3 razy w dniu",
+            "3 razy w",
+            "3 razy",
+            "3",
+            "trzy",
+            "codziennie",
+            "co 2 dni",
+            "pon, sr, pt",
+            "3 razy w tygodniu!",
+            "osiem razy w tygodniu",
+            "3 razy w tygodniu ąę",
+        ] {
+            assert_eq!(parse_times(text), None, "{text:?}");
+        }
+    }
+
+    #[test]
+    fn polish_labels_with_diacritics_read_back_after_folding() {
+        let cases = [
+            (times(1, Period::Week, 1), "raz w tygodniu"),
+            (times(3, Period::Month, 1), "3 razy w miesiącu"),
+            (times(2, Period::Week, 2), "2 razy na 2 tygodnie"),
+            (times(5, Period::Week, 5), "5 razy na 5 tygodni"),
+            (times(1, Period::Month, 1), "raz w miesiącu"),
+            (times(4, Period::Month, 2), "4 razy na 2 miesiące"),
+            (times(4, Period::Month, 12), "4 razy na 12 miesięcy"),
+            (times(2, Period::Year, 22), "2 razy na 22 lata"),
+            (times(2, Period::Year, 1), "2 razy w roku"),
+        ];
+        for (s, label) in cases {
+            assert_eq!(format_times(&s, "pl"), label);
+            assert_eq!(parse_times(&fold(label)), Some(s.clone()), "{label:?}");
+        }
+        for s in [
+            times(1, Period::Week, 1),
+            times(2, Period::Month, 1),
+            times(3, Period::Year, 1),
+            times(6, Period::Week, 3),
+            times(2, Period::Month, 4),
+        ] {
+            for lang in ["pl", "en", "de", "xx"] {
+                let label = format_times(&s, lang);
+                assert_eq!(
+                    parse_times(&fold(&label)),
+                    Some(s.clone()),
+                    "{lang}: {label:?}"
+                );
+            }
+        }
+        assert_eq!(
+            format_times(&times(2, Period::Week, 1), "de"),
+            "zweimal pro Woche"
+        );
+        assert_eq!(
+            format_times(&times(3, Period::Month, 2), "de"),
+            "3-mal in 2 Monaten"
+        );
+        assert_eq!(
+            format_times(&times(3, Period::Year, 2), "en"),
+            "3 times every 2 years"
+        );
+        assert_eq!(fold("Ćwiczę źrebię żółć ŁÓDŹ"), "cwicze zrebie zolc lodz");
+    }
+
+    #[test]
+    fn from_rule_maps_recurrence_rules() {
+        let weekdays = |list: Vec<i64>, interval| Schedule {
+            kind: ScheduleKind::Weekdays,
+            interval,
+            weekdays: list,
+            ..Schedule::default()
+        };
+        let month_day = |day, interval| Schedule {
+            kind: ScheduleKind::MonthDay,
+            interval,
+            month_day: day,
+            ..Schedule::default()
+        };
+        let cases = [
+            (json!({ "every": "day" }), Some(Schedule::default())),
+            (
+                json!({ "every": "day", "interval": 3 }),
+                Some(Schedule {
+                    interval: 3,
+                    ..Schedule::default()
+                }),
+            ),
+            (
+                json!({ "every": "day", "workdays": true }),
+                Some(weekdays(vec![1, 2, 3, 4, 5], 1)),
+            ),
+            (
+                json!({ "every": "day", "workdays": true, "interval": 2 }),
+                None,
+            ),
+            (json!({ "every": "day", "interval": 0 }), None),
+            (json!({ "every": "day", "interval": -1 }), None),
+            (json!({ "every": "day", "interval": 1000 }), None),
+            (
+                json!({ "every": "day", "interval": 999 }),
+                Some(Schedule {
+                    interval: 999,
+                    ..Schedule::default()
+                }),
+            ),
+            (
+                json!({ "every": "week", "weekdays": [1, 3, 5] }),
+                Some(weekdays(vec![1, 3, 5], 1)),
+            ),
+            (
+                json!({ "every": "week", "weekdays": [2, "x", 4] }),
+                Some(weekdays(vec![2, 4], 1)),
+            ),
+            (
+                json!({ "every": "week", "interval": 2, "workdays": true }),
+                Some(weekdays(vec![1, 2, 3, 4, 5], 2)),
+            ),
+            (
+                json!({ "every": "week", "interval": 2 }),
+                Some(times(1, Period::Week, 2)),
+            ),
+            (
+                json!({ "every": "month", "monthDay": 15 }),
+                Some(month_day(15, 1)),
+            ),
+            (
+                json!({ "every": "month", "lastDay": true, "monthDay": 15 }),
+                Some(month_day(0, 1)),
+            ),
+            (
+                json!({ "every": "month", "interval": 3 }),
+                Some(times(1, Period::Month, 3)),
+            ),
+            (json!({ "every": "year" }), Some(times(1, Period::Year, 1))),
+            (json!({ "every": "hour" }), None),
+            (json!({ "interval": 2 }), None),
+            (json!({ "every": 7 }), None),
+            (json!(null), None),
+        ];
+        for (rule, want) in cases {
+            assert_eq!(from_rule(&rule), want, "{rule}");
+        }
+    }
+
+    #[test]
+    fn period_start_follows_the_week_start() {
+        let wednesday = d(2026, 3, 4);
+        let sunday = d(2026, 3, 8);
+        let monday = d(2026, 3, 9);
+        assert_eq!(period_start(Period::Week, wednesday, MON), d(2026, 3, 2));
+        assert_eq!(period_start(Period::Week, wednesday, SUN), d(2026, 3, 1));
+        assert_eq!(period_start(Period::Week, sunday, MON), d(2026, 3, 2));
+        assert_eq!(period_start(Period::Week, sunday, SUN), sunday);
+        assert_eq!(period_start(Period::Week, monday, MON), monday);
+        assert_eq!(period_start(Period::Week, monday, SUN), sunday);
+        assert_eq!(period_start(Period::Week, wednesday, 6), d(2026, 2, 28)); // Saturday
+        assert_eq!(
+            period_start(Period::Month, d(2028, 2, 29), MON),
+            d(2028, 2, 1)
+        );
+        assert_eq!(
+            period_start(Period::Year, d(2028, 2, 29), MON),
+            d(2028, 1, 1)
+        );
+        // before 1970
+        assert_eq!(
+            period_start(Period::Week, d(1969, 12, 31), MON),
+            d(1969, 12, 29)
+        );
+        assert_eq!(
+            period_start(Period::Month, d(1969, 12, 31), MON),
+            d(1969, 12, 1)
+        );
+    }
+
+    #[test]
+    fn block_of_week_month_and_year_blocks() {
+        // weeks
+        let s = times(2, Period::Week, 1);
+        assert_eq!(
+            block_of(&s, d(2026, 3, 4), d(2026, 3, 8), MON),
+            (d(2026, 3, 2), d(2026, 3, 8))
+        );
+        assert_eq!(
+            block_of(&s, d(2026, 3, 4), d(2026, 3, 8), SUN),
+            (d(2026, 3, 8), d(2026, 3, 14))
+        );
+        // every 2 weeks from Wednesday 03-04: Mon 03-02..Sun 03-15, then 03-16..03-29
+        let s = times(3, Period::Week, 2);
+        assert_eq!(
+            block_of(&s, d(2026, 3, 4), d(2026, 3, 15), MON),
+            (d(2026, 3, 2), d(2026, 3, 15))
+        );
+        assert_eq!(
+            block_of(&s, d(2026, 3, 4), d(2026, 3, 16), MON),
+            (d(2026, 3, 16), d(2026, 3, 29))
+        );
+        // Sunday weeks: Sun 03-01..Sat 03-14
+        assert_eq!(
+            block_of(&s, d(2026, 3, 4), d(2026, 3, 14), SUN),
+            (d(2026, 3, 1), d(2026, 3, 14))
+        );
+        // a day before the anchor belongs to an earlier block (floor, not truncation)
+        assert_eq!(
+            block_of(&s, d(2026, 3, 4), d(2026, 3, 1), MON),
+            (d(2026, 2, 16), d(2026, 3, 1))
+        );
+
+        // months across a leap and a non-leap February
+        let s = times(1, Period::Month, 1);
+        let start = d(2028, 1, 10);
+        assert_eq!(
+            block_of(&s, start, d(2028, 2, 28), MON),
+            (d(2028, 2, 1), d(2028, 2, 29))
+        );
+        assert_eq!(
+            block_of(&s, start, d(2028, 2, 29), MON),
+            (d(2028, 2, 1), d(2028, 2, 29))
+        );
+        assert_eq!(
+            block_of(&s, start, d(2028, 3, 1), MON),
+            (d(2028, 3, 1), d(2028, 3, 31))
+        );
+        let start = d(2026, 1, 10);
+        assert_eq!(
+            block_of(&s, start, d(2026, 2, 28), MON),
+            (d(2026, 2, 1), d(2026, 2, 28))
+        );
+        assert_eq!(
+            block_of(&s, start, d(2026, 3, 1), MON),
+            (d(2026, 3, 1), d(2026, 3, 31))
+        );
+        // two-month blocks from 31 January 2028
+        let s = times(1, Period::Month, 2);
+        let start = d(2028, 1, 31);
+        assert_eq!(
+            block_of(&s, start, d(2028, 2, 29), MON),
+            (d(2028, 1, 1), d(2028, 2, 29))
+        );
+        assert_eq!(
+            block_of(&s, start, d(2028, 3, 1), MON),
+            (d(2028, 3, 1), d(2028, 4, 30))
+        );
+        assert_eq!(
+            block_of(&s, start, d(2027, 12, 31), MON),
+            (d(2027, 11, 1), d(2027, 12, 31))
+        );
+        // years: 2028 has 366 days
+        let s = times(1, Period::Year, 1);
+        assert_eq!(
+            block_of(&s, d(2028, 2, 29), d(2028, 12, 31), MON),
+            (d(2028, 1, 1), d(2028, 12, 31))
+        );
+        let s = times(1, Period::Year, 2);
+        assert_eq!(
+            block_of(&s, d(2028, 2, 29), d(2029, 3, 1), MON),
+            (d(2028, 1, 1), d(2029, 12, 31))
+        );
+        // interval 0 is read as 1
+        let s = times(1, Period::Week, 0);
+        assert_eq!(
+            block_of(&s, d(2026, 3, 4), d(2026, 3, 4), MON),
+            (d(2026, 3, 2), d(2026, 3, 8))
+        );
+    }
+
+    #[test]
+    fn is_scheduled_due_days() {
+        let start = d(2026, 3, 2); // Monday
+        let every3 = Schedule {
+            interval: 3,
+            ..Schedule::default()
+        };
+        assert!(!is_scheduled(&every3, start, start - 3, MON)); // before the start
+        assert!(is_scheduled(&every3, start, start, MON));
+        assert!(!is_scheduled(&every3, start, start + 1, MON));
+        assert!(!is_scheduled(&every3, start, start + 2, MON));
+        assert!(is_scheduled(&every3, start, start + 3, MON));
+        let zero = Schedule {
+            interval: 0,
+            ..Schedule::default()
+        };
+        assert!(is_scheduled(&zero, start, start + 1, MON)); // interval 0 is read as 1
+
+        // the 31st falls back to a shorter month's last day; every 2 months from January
+        let s = Schedule {
+            kind: ScheduleKind::MonthDay,
+            month_day: 31,
+            interval: 2,
+            ..Schedule::default()
+        };
+        let jan = d(2028, 1, 1);
+        assert!(is_scheduled(&s, jan, d(2028, 1, 31), MON));
+        assert!(!is_scheduled(&s, jan, d(2028, 2, 29), MON)); // odd month
+        assert!(is_scheduled(&s, jan, d(2028, 3, 31), MON));
+        assert!(!is_scheduled(&s, jan, d(2028, 4, 30), MON));
+        let s = Schedule { interval: 1, ..s };
+        assert!(is_scheduled(&s, jan, d(2028, 2, 29), MON));
+        assert!(!is_scheduled(&s, jan, d(2028, 2, 28), MON));
+        assert!(!is_scheduled(&s, jan, d(2026, 2, 28), MON)); // before the start
+        assert!(is_scheduled(&s, d(2026, 1, 1), d(2026, 2, 28), MON));
+        assert!(is_scheduled(&s, jan, d(2028, 4, 30), MON));
+
+        // weekdays every other week depend on where weeks start
+        let s = Schedule {
+            kind: ScheduleKind::Weekdays,
+            weekdays: vec![7],
+            interval: 2,
+            ..Schedule::default()
+        };
+        for (day, monday_weeks, sunday_weeks) in [
+            (d(2026, 3, 8), true, false),
+            (d(2026, 3, 15), false, true),
+            (d(2026, 3, 22), true, false),
+            (d(2026, 3, 9), false, false), // a Monday
+        ] {
+            assert_eq!(is_scheduled(&s, start, day, MON), monday_weeks, "{day}");
+            assert_eq!(is_scheduled(&s, start, day, SUN), sunday_weeks, "{day}");
+        }
+        assert!(!is_scheduled(&times(1, Period::Week, 1), start, start, MON));
+    }
+
+    #[test]
+    fn periods_add_and_count() {
+        assert_eq!(add_periods(Period::Week, 10, -2), -4);
+        assert_eq!(
+            add_periods(Period::Month, d(2028, 1, 31), 1),
+            d(2028, 2, 29)
+        );
+        assert_eq!(
+            add_periods(Period::Month, d(2026, 1, 31), 1),
+            d(2026, 2, 28)
+        );
+        assert_eq!(add_periods(Period::Year, d(2028, 2, 29), 1), d(2029, 2, 28));
+        assert_eq!(add_periods(Period::Year, d(2028, 2, 29), 4), d(2032, 2, 29));
+        assert_eq!(periods_between(Period::Week, 0, 13), 1);
+        assert_eq!(periods_between(Period::Week, 0, -1), -1);
+        assert_eq!(
+            periods_between(Period::Month, d(2028, 1, 31), d(2028, 3, 1)),
+            2
+        );
+        assert_eq!(
+            periods_between(Period::Year, d(2028, 12, 31), d(2029, 1, 1)),
+            1
+        );
+        assert_eq!(Period::Month.max_days(), 31);
+        assert_eq!(Period::Year.max_days(), 366);
+        assert_eq!(ScheduleKind::MonthDay.as_str(), "monthDay");
+    }
+}
