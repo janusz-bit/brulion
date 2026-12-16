@@ -6,6 +6,6 @@
 pub mod luau;
 
 pub use luau::{
-    LuauSpan, LuauState, LuauStateKind, LuauToken, is_luau_language, lex_luau, lex_luau_line,
-    luau_token_name,
+    LuauSpan, LuauState, LuauStateKind, LuauToken, MAX_PACKED_LEVEL, is_luau_language, lex_luau,
+    lex_luau_line, luau_token_name,
 };
