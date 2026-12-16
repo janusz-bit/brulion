@@ -42,42 +42,46 @@ declare global {
 const QUIET_ZONE_MODULES = 4;
 const SENSITIVE_REVEAL_SECONDS = 60;
 
-interface ParsedQrChunk {
-  batchKey: string;
-  index: number;
-  total: number;
-  body: string;
-}
+/** The batch of headerless parts, collected in the order they are scanned. */
+const SEQUENTIAL_BATCH = 'sequential';
+
+type ParsedQrChunk =
+  | { kind: 'headered'; batchKey: string; index: number; total: number; body: string }
+  | { kind: 'sequential'; body: string };
 
 /**
- * Parses either a Brulion multi-part QR chunk header (e.g. `[1/3] ...` or `BRULION:id:1/3\n...`)
- * or treats any plain QR payload as a complete 1-of-1 payload.
+ * Parses a QR payload. One with a multi-part header (`BRULION:id:i/n\n…` or `[i/n] …`) names its
+ * place; any other is the next part of a headerless batch, the way Brulion's own codes come
+ * (`page.qr` encodes the bare parts `brulion-qr`'s `split_text` makes, cut right after a line
+ * break or a space). The body keeps every byte: boundary whitespace is part of the note.
  */
 function parseQrPayloadChunk(raw: string): ParsedQrChunk {
-  const trimmed = raw.trim();
-  const brulionMatch = /^BRULION:([^:\s]+):(\d+)\/(\d+)\r?\n([\s\S]*)$/i.exec(trimmed);
+  const brulionMatch = /^BRULION:([^:\s]+):(\d+)\/(\d+)\r?\n([\s\S]*)$/i.exec(raw);
   if (brulionMatch) {
     const total = Math.max(1, Number(brulionMatch[3]));
     const index = Math.min(total, Math.max(1, Number(brulionMatch[2])));
     return {
+      kind: 'headered',
       batchKey: brulionMatch[1] ?? 'default',
       index,
       total,
       body: brulionMatch[4] ?? '',
     };
   }
-  const bracketMatch = /^\[(\d+)\/(\d+)\]\s*([\s\S]*)$/.exec(trimmed);
+  // One space separates the header from the body; any more belong to the body.
+  const bracketMatch = /^\[(\d+)\/(\d+)\] ?([\s\S]*)$/.exec(raw);
   if (bracketMatch) {
     const total = Math.max(1, Number(bracketMatch[2]));
     const index = Math.min(total, Math.max(1, Number(bracketMatch[1])));
     return {
+      kind: 'headered',
       batchKey: `parts-${total}`,
       index,
       total,
       body: bracketMatch[3] ?? '',
     };
   }
-  return { batchKey: 'single', index: 1, total: 1, body: trimmed };
+  return { kind: 'sequential', body: raw };
 }
 
 function formatRevealTimer(secs: number): string {
@@ -310,36 +314,53 @@ export function PageQrModal({ open, pageId, pageTitle, onClose }: PageQrModalPro
     );
   };
 
+  // The batch as the last ingested part left it, ahead of the next render: two camera reads can
+  // come before React renders the first.
+  const scanBatchRef = useRef({ batchKey: scanBatchKey, total: scanTotal, chunks: scanChunks });
+  scanBatchRef.current = { batchKey: scanBatchKey, total: scanTotal, chunks: scanChunks };
+
   // Scan chunk ingestion
   const ingestDecodedText = (raw: string) => {
-    const trimmed = raw.trim();
-    if (!trimmed) return;
+    // Only the emptiness check trims: the part itself keeps its boundary whitespace.
+    if (!raw.trim()) return;
     setScanError(null);
-    const parsed = parseQrPayloadChunk(trimmed);
+    const current = scanBatchRef.current;
+    const parsed = parseQrPayloadChunk(raw);
+    const batchKey = parsed.kind === 'sequential' ? SEQUENTIAL_BATCH : parsed.batchKey;
     if (
-      scanBatchKey !== null &&
-      scanTotal > 1 &&
-      (parsed.batchKey !== scanBatchKey || parsed.total !== scanTotal)
+      current.batchKey !== null &&
+      (batchKey !== current.batchKey || (parsed.kind === 'headered' && parsed.total !== current.total))
     ) {
       setScanMismatch(true);
       return;
     }
+    let index: number;
+    let total: number;
+    if (parsed.kind === 'sequential') {
+      // The camera reads the code in view again every sweep: a part already collected is that
+      // same code again, not a new part.
+      if (Object.values(current.chunks).includes(parsed.body)) return;
+      index = Object.keys(current.chunks).length + 1;
+      total = index;
+    } else {
+      index = parsed.index;
+      total = parsed.total;
+    }
+    const chunks = { ...current.chunks, [index]: parsed.body };
+    scanBatchRef.current = { batchKey, total, chunks };
     setScanMismatch(false);
-    setScanBatchKey(parsed.batchKey);
-    setScanTotal(parsed.total);
-    setScanChunks((prev) => {
-      const next = { ...prev, [parsed.index]: parsed.body };
-      if (!saveTitle.trim() && parsed.index === 1) {
-        const firstLine = parsed.body
-          .split('\n')[0]
-          ?.replace(/^#+\s*/, '')
-          .trim()
-          .slice(0, 48);
-        if (firstLine) setSaveTitle(firstLine);
-      }
-      return next;
-    });
-    setLastChunkIdx(parsed.index);
+    setScanBatchKey(batchKey);
+    setScanTotal(total);
+    setScanChunks(chunks);
+    if (!saveTitle.trim() && index === 1) {
+      const firstLine = parsed.body
+        .split('\n')[0]
+        ?.replace(/^#+\s*/, '')
+        .trim()
+        .slice(0, 48);
+      if (firstLine) setSaveTitle(firstLine);
+    }
+    setLastChunkIdx(index);
     if (chunkFlashTimer.current !== null) {
       window.clearTimeout(chunkFlashTimer.current);
     }
@@ -353,6 +374,7 @@ export function PageQrModal({ open, pageId, pageTitle, onClose }: PageQrModalPro
   ingestDecodedTextRef.current = ingestDecodedText;
 
   const resetScan = () => {
+    scanBatchRef.current = { batchKey: null, total: 0, chunks: {} };
     setScanBatchKey(null);
     setScanTotal(0);
     setScanChunks({});
@@ -436,10 +458,26 @@ export function PageQrModal({ open, pageId, pageTitle, onClose }: PageQrModalPro
         e.preventDefault();
         void decodeImageFile(file);
       }
+      return;
+    }
+    // Pasted text is one whole part: take it as it is and leave the box empty for the next one.
+    const text = e.clipboardData?.getData('text/plain') ?? '';
+    if (text) {
+      e.preventDefault();
+      setPasteInput('');
+      ingestDecodedText(text);
     }
   };
 
+  const addTypedPart = () => {
+    if (!pasteInput.trim()) return;
+    ingestDecodedText(pasteInput);
+    setPasteInput('');
+  };
+
   const receivedCount = Object.keys(scanChunks).length;
+  const isSequentialScan = scanBatchKey === SEQUENTIAL_BATCH;
+  // A headerless batch has no count to reach: it is done when the person saves it.
   const isScanComplete = scanTotal > 0 && receivedCount >= scanTotal;
   const assembledText =
     scanTotal > 0
@@ -878,11 +916,23 @@ export function PageQrModal({ open, pageId, pageTitle, onClose }: PageQrModalPro
                   onChange={(e) => {
                     const val = e.target.value;
                     setPasteInput(val);
-                    if (val.trim()) {
+                    // A part with a header names its place, so it can be taken as it is typed;
+                    // a headerless one waits for "Add", or every keystroke would be a part.
+                    if (val.trim() && parseQrPayloadChunk(val).kind === 'headered') {
                       ingestDecodedText(val);
                     }
                   }}
                 />
+                <Button
+                  type="button"
+                  variant="secondary"
+                  size="sm"
+                  disabled={!pasteInput.trim()}
+                  data-testid="qr-scan-add-btn"
+                  onClick={addTypedPart}
+                >
+                  {t('add')}
+                </Button>
                 <input
                   ref={imageInputRef}
                   type="file"
@@ -945,7 +995,7 @@ export function PageQrModal({ open, pageId, pageTitle, onClose }: PageQrModalPro
                   >
                     {Array.from({ length: scanTotal }, (_, i) => {
                       const idx = i + 1;
-                      const done = Boolean(scanChunks[idx]);
+                      const done = scanChunks[idx] !== undefined;
                       return (
                         <li
                           key={idx}
@@ -966,7 +1016,9 @@ export function PageQrModal({ open, pageId, pageTitle, onClose }: PageQrModalPro
                     })}
                   </ul>
                   <span className="voice-meta" role="status" data-testid="qr-scan-progress">
-                    {t('lifecycleQrScanProgress', { received: receivedCount, total: scanTotal })}
+                    {isSequentialScan
+                      ? `${t('lifecycleQrScanPartsLabel')}: ${receivedCount}`
+                      : t('lifecycleQrScanProgress', { received: receivedCount, total: scanTotal })}
                   </span>
                 </div>
 
