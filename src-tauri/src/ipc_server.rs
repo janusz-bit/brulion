@@ -775,29 +775,296 @@ fn loopback_random_words() -> [u32; 8] {
     words
 }
 
-/// Sends what fits now; false when the connection is gone.
-#[cfg(any(windows, test))]
-fn flush_tcp(stream: &mut std::net::TcpStream, out: &mut Vec<u8>) -> bool {
-    use std::io::{ErrorKind, Write};
-    while !out.is_empty() {
-        match stream.write(out) {
-            Ok(0) => return false,
-            Ok(n) => {
-                out.drain(..n);
+/// The connections of a control server on a loopback port — the agent sharing's
+/// ([`LoopbackShareControl`]) and the end-to-end tests' (`crate::e2e_control`) — and the limits
+/// that keep any local user from making the app hold what it pleases: every local user can reach
+/// a loopback port before showing a token.
+///
+/// * At most [`loopback::MAX_CONNECTIONS`] connections at once; more are closed as they come.
+/// * At most [`loopback::MAX_READ_PER_POLL`] bytes read from a connection in one turn.
+/// * At most [`loopback::MAX_PENDING_OUT`] bytes of a slow reader's unsent output (beyond it the
+///   connection is dropped; only a granted connection's single answer may be larger, when nothing
+///   else waits).
+/// * Before its token is shown a connection is closed after
+///   [`loopback::MAX_UNAUTHENTICATED_ERRORS`] errors, after [`loopback::AUTH_DEADLINE`], or once
+///   a line it has not ended passes [`loopback::MAX_UNAUTHENTICATED_LINE`].
+#[cfg(any(windows, test, feature = "e2e"))]
+pub(crate) mod loopback {
+    use std::collections::HashMap;
+    use std::io::{ErrorKind, Read, Write};
+    use std::net::{Shutdown, TcpListener, TcpStream};
+    use std::time::{Duration, Instant};
+
+    use brulion_ipc::protocol::ControlRequest;
+    use brulion_ipc::server::{ConnId, ControlReply, ControlServer, ServerAction};
+
+    /// Connections served at once.
+    pub(crate) const MAX_CONNECTIONS: usize = 64;
+    /// A slow reader's unsent output.
+    pub(crate) const MAX_PENDING_OUT: usize = 1024 * 1024;
+    /// Bytes read from one connection in one turn.
+    pub(crate) const MAX_READ_PER_POLL: usize = 256 * 1024;
+    /// Errors answered to a connection that has not shown its token.
+    pub(crate) const MAX_UNAUTHENTICATED_ERRORS: u32 = 16;
+    /// A line not ended yet, before the token was shown (`hello {token}` is far shorter).
+    pub(crate) const MAX_UNAUTHENTICATED_LINE: usize = 64 * 1024;
+    /// How long a connection may stay without showing its token.
+    pub(crate) const AUTH_DEADLINE: Duration = Duration::from_secs(10);
+
+    const CHUNK: usize = 16 * 1024;
+
+    /// Sends what fits now; false when the connection is gone.
+    fn flush(stream: &mut TcpStream, out: &mut Vec<u8>) -> bool {
+        while !out.is_empty() {
+            match stream.write(out) {
+                Ok(0) => return false,
+                Ok(n) => {
+                    out.drain(..n);
+                }
+                Err(e) if e.kind() == ErrorKind::WouldBlock => return true,
+                Err(e) if e.kind() == ErrorKind::Interrupted => {}
+                Err(_) => return false,
             }
-            Err(e) if e.kind() == ErrorKind::WouldBlock => return true,
-            Err(e) if e.kind() == ErrorKind::Interrupted => {}
-            Err(_) => return false,
+        }
+        true
+    }
+
+    pub(crate) struct Connection {
+        stream: TcpStream,
+        /// What a slow reader has not taken yet.
+        pub(crate) out: Vec<u8>,
+        /// Its token was shown (a request of a grant reached the app).
+        authenticated: bool,
+        /// Errors answered before the token was shown.
+        errors: u32,
+        accepted: Instant,
+        /// Bytes read after its last line break (a line not ended yet).
+        open_line: usize,
+        /// Bytes read in the last turn.
+        pub(crate) read_last_poll: usize,
+    }
+
+    /// A transport's connections; [`ControlServer`] is told of each one that comes and goes.
+    pub(crate) struct Connections {
+        map: HashMap<ConnId, Connection>,
+        next: ConnId,
+    }
+
+    impl Connections {
+        pub(crate) fn new() -> Connections {
+            Connections {
+                map: HashMap::new(),
+                next: 1,
+            }
+        }
+
+        #[cfg(test)]
+        pub(crate) fn len(&self) -> usize {
+            self.map.len()
+        }
+
+        #[cfg(test)]
+        pub(crate) fn is_empty(&self) -> bool {
+            self.map.is_empty()
+        }
+
+        #[cfg(test)]
+        pub(crate) fn values(&self) -> impl Iterator<Item = &Connection> {
+            self.map.values()
+        }
+
+        /// Drops every connection (the server forgets them by itself).
+        pub(crate) fn clear(&mut self) {
+            self.map.clear();
+        }
+
+        /// Closes a connection: what is due is sent if it fits, the server forgets it.
+        fn drop_conn(&mut self, conn: ConnId, server: &mut ControlServer) {
+            if let Some(mut c) = self.map.remove(&conn) {
+                let _ = flush(&mut c.stream, &mut c.out);
+                let _ = c.stream.shutdown(Shutdown::Both);
+            }
+            server.disconnect(conn);
+        }
+
+        /// Takes in the connections waiting on `listener`, refusing those over the cap.
+        pub(crate) fn accept(&mut self, listener: &TcpListener, server: &mut ControlServer) {
+            loop {
+                match listener.accept() {
+                    Ok((stream, peer)) => {
+                        if !peer.ip().is_loopback() {
+                            continue;
+                        }
+                        if self.map.len() >= MAX_CONNECTIONS {
+                            let _ = stream.shutdown(Shutdown::Both);
+                            continue;
+                        }
+                        if stream.set_nonblocking(true).is_err() {
+                            continue;
+                        }
+                        let _ = stream.set_nodelay(true);
+                        let conn = self.next;
+                        self.next += 1;
+                        self.map.insert(
+                            conn,
+                            Connection {
+                                stream,
+                                out: Vec::new(),
+                                authenticated: false,
+                                errors: 0,
+                                accepted: Instant::now(),
+                                open_line: 0,
+                                read_last_poll: 0,
+                            },
+                        );
+                        // Who connects cannot be told on a port: the token lets it in.
+                        server.accept(conn, 0, 0);
+                    }
+                    Err(e) if e.kind() == ErrorKind::Interrupted => {}
+                    Err(_) => break,
+                }
+            }
+        }
+
+        /// Reads what came (at most [`MAX_READ_PER_POLL`] a connection) into the server; the
+        /// connections that ended are returned.
+        pub(crate) fn read(&mut self, server: &mut ControlServer) -> Vec<ConnId> {
+            let mut conns: Vec<ConnId> = self.map.keys().copied().collect();
+            conns.sort_unstable();
+            let mut gone = Vec::new();
+            let mut chunk = [0u8; CHUNK];
+            for conn in conns {
+                let Some(c) = self.map.get_mut(&conn) else {
+                    continue;
+                };
+                let mut data = Vec::new();
+                let closed = loop {
+                    let room = MAX_READ_PER_POLL - data.len();
+                    if room == 0 {
+                        break false;
+                    }
+                    match c.stream.read(&mut chunk[..room.min(CHUNK)]) {
+                        Ok(0) => break true,
+                        Ok(n) => data.extend_from_slice(&chunk[..n]),
+                        Err(e) if e.kind() == ErrorKind::WouldBlock => break false,
+                        Err(e) if e.kind() == ErrorKind::Interrupted => {}
+                        Err(_) => break true,
+                    }
+                };
+                c.read_last_poll = data.len();
+                if !data.is_empty() {
+                    c.open_line = match data.iter().rposition(|&b| b == b'\n') {
+                        Some(end) => data.len() - end - 1,
+                        None => c.open_line.saturating_add(data.len()),
+                    };
+                    server.receive(conn, &data);
+                }
+                if closed {
+                    gone.push(conn);
+                }
+            }
+            gone
+        }
+
+        /// Does what the server asked: writes and closes; the requests for the app are returned.
+        pub(crate) fn carry_out(
+            &mut self,
+            server: &mut ControlServer,
+        ) -> Vec<(Box<ControlRequest>, ControlReply)> {
+            let mut requests = Vec::new();
+            for action in server.take_actions() {
+                match action {
+                    ServerAction::Write { conn, bytes } => {
+                        let Some(c) = self.map.get_mut(&conn) else {
+                            continue;
+                        };
+                        // Before the token nothing is written but errors.
+                        if !c.authenticated {
+                            c.errors += 1;
+                        }
+                        let mut alive = c.out.is_empty() || flush(&mut c.stream, &mut c.out);
+                        // A slow reader holds no more than the cap (one granted answer may be
+                        // larger when nothing else waits).
+                        let fits = c.out.len() + bytes.len() <= MAX_PENDING_OUT
+                            || (c.authenticated && c.out.is_empty());
+                        if alive && fits {
+                            c.out.extend_from_slice(&bytes);
+                            alive = flush(&mut c.stream, &mut c.out);
+                        }
+                        let too_many = !c.authenticated && c.errors >= MAX_UNAUTHENTICATED_ERRORS;
+                        if !alive || !fits || too_many {
+                            self.drop_conn(conn, server);
+                        }
+                    }
+                    ServerAction::Close { conn } => {
+                        if let Some(mut c) = self.map.remove(&conn) {
+                            let _ = flush(&mut c.stream, &mut c.out);
+                            let _ = c.stream.shutdown(Shutdown::Both);
+                        }
+                    }
+                    ServerAction::Request { request, reply } => {
+                        if request.granted
+                            && let Some(c) = self.map.get_mut(&reply.conn())
+                        {
+                            c.authenticated = true;
+                        }
+                        requests.push((request, reply));
+                    }
+                    ServerAction::Refused { .. } => {}
+                }
+            }
+            for c in self.map.values_mut() {
+                if !c.out.is_empty() {
+                    let _ = flush(&mut c.stream, &mut c.out);
+                }
+            }
+            requests
+        }
+
+        /// The connection ended.
+        pub(crate) fn forget(&mut self, conn: ConnId, server: &mut ControlServer) {
+            server.disconnect(conn);
+            self.map.remove(&conn);
+        }
+
+        /// Closes the connections that have not shown their token by [`AUTH_DEADLINE`] (as of
+        /// `now`) or hold a longer line not ended than [`MAX_UNAUTHENTICATED_LINE`].
+        pub(crate) fn expire(&mut self, server: &mut ControlServer, now: Instant) {
+            let mut due: Vec<ConnId> = self
+                .map
+                .iter()
+                .filter(|(_, c)| {
+                    !c.authenticated
+                        && (now.saturating_duration_since(c.accepted) >= AUTH_DEADLINE
+                            || c.open_line > MAX_UNAUTHENTICATED_LINE)
+                })
+                .map(|(conn, _)| *conn)
+                .collect();
+            due.sort_unstable();
+            for conn in due {
+                self.drop_conn(conn, server);
+            }
+        }
+
+        /// One turn: connections taken in, read, answered, and the stale ones closed; the
+        /// requests for the app are returned.
+        pub(crate) fn poll(
+            &mut self,
+            listener: Option<&TcpListener>,
+            server: &mut ControlServer,
+        ) -> Vec<(Box<ControlRequest>, ControlReply)> {
+            if let Some(listener) = listener {
+                self.accept(listener, server);
+            }
+            let gone = self.read(server);
+            let requests = self.carry_out(server);
+            for conn in gone {
+                self.forget(conn, server);
+            }
+            self.expire(server, Instant::now());
+            requests
         }
     }
-    true
-}
-
-#[cfg(any(windows, test))]
-struct TcpConnection {
-    stream: std::net::TcpStream,
-    /// What a slow reader has not taken yet.
-    out: Vec<u8>,
 }
 
 /// The agent sharing's grants where the app has no control socket (Windows): the control
@@ -814,8 +1081,7 @@ struct TcpConnection {
 pub(crate) struct LoopbackShareControl {
     server: brulion_ipc::server::ControlServer,
     listener: Option<std::net::TcpListener>,
-    connections: HashMap<brulion_ipc::server::ConnId, TcpConnection>,
-    next_conn: brulion_ipc::server::ConnId,
+    connections: loopback::Connections,
     port: u16,
     error: String,
 }
@@ -830,8 +1096,7 @@ impl LoopbackShareControl {
         LoopbackShareControl {
             server,
             listener: None,
-            connections: HashMap::new(),
-            next_conn: 1,
+            connections: loopback::Connections::new(),
             port: 0,
             error: String::new(),
         }
@@ -847,35 +1112,7 @@ impl LoopbackShareControl {
 
     /// Does what the server asked: writes and closes; the requests for the app are returned.
     fn carry_out(&mut self) -> Vec<(Box<ControlRequest>, ControlReply)> {
-        use brulion_ipc::server::ServerAction;
-        let mut requests = Vec::new();
-        for action in self.server.take_actions() {
-            match action {
-                ServerAction::Write { conn, bytes } => {
-                    if let Some(c) = self.connections.get_mut(&conn) {
-                        c.out.extend_from_slice(&bytes);
-                        if !flush_tcp(&mut c.stream, &mut c.out) {
-                            self.connections.remove(&conn);
-                            self.server.disconnect(conn);
-                        }
-                    }
-                }
-                ServerAction::Close { conn } => {
-                    if let Some(mut c) = self.connections.remove(&conn) {
-                        let _ = flush_tcp(&mut c.stream, &mut c.out);
-                        let _ = c.stream.shutdown(std::net::Shutdown::Both);
-                    }
-                }
-                ServerAction::Request { request, reply } => requests.push((request, reply)),
-                ServerAction::Refused { .. } => {}
-            }
-        }
-        for c in self.connections.values_mut() {
-            if !c.out.is_empty() {
-                let _ = flush_tcp(&mut c.stream, &mut c.out);
-            }
-        }
-        requests
+        self.connections.carry_out(&mut self.server)
     }
 }
 
@@ -968,64 +1205,8 @@ impl ControlTransport for LoopbackShareControl {
     }
 
     fn poll(&mut self) -> Vec<(Box<ControlRequest>, ControlReply)> {
-        use std::io::{ErrorKind, Read};
-        if let Some(listener) = &self.listener {
-            loop {
-                match listener.accept() {
-                    Ok((stream, peer)) => {
-                        if !peer.ip().is_loopback() || stream.set_nonblocking(true).is_err() {
-                            continue;
-                        }
-                        let _ = stream.set_nodelay(true);
-                        let conn = self.next_conn;
-                        self.next_conn += 1;
-                        self.connections.insert(
-                            conn,
-                            TcpConnection {
-                                stream,
-                                out: Vec::new(),
-                            },
-                        );
-                        // Who connects cannot be told on a port: the grant's token lets it in.
-                        self.server.accept(conn, 0, 0);
-                    }
-                    Err(e) if e.kind() == ErrorKind::Interrupted => {}
-                    Err(_) => break,
-                }
-            }
-        }
-        let mut conns: Vec<brulion_ipc::server::ConnId> =
-            self.connections.keys().copied().collect();
-        conns.sort_unstable();
-        let mut gone = Vec::new();
-        for conn in conns {
-            let Some(c) = self.connections.get_mut(&conn) else {
-                continue;
-            };
-            let mut data = Vec::new();
-            let mut chunk = [0u8; 16 * 1024];
-            let closed = loop {
-                match c.stream.read(&mut chunk) {
-                    Ok(0) => break true,
-                    Ok(n) => data.extend_from_slice(&chunk[..n]),
-                    Err(e) if e.kind() == ErrorKind::WouldBlock => break false,
-                    Err(e) if e.kind() == ErrorKind::Interrupted => {}
-                    Err(_) => break true,
-                }
-            };
-            if !data.is_empty() {
-                self.server.receive(conn, &data);
-            }
-            if closed {
-                gone.push(conn);
-            }
-        }
-        let requests = self.carry_out();
-        for conn in gone {
-            self.server.disconnect(conn);
-            self.connections.remove(&conn);
-        }
-        requests
+        self.connections
+            .poll(self.listener.as_ref(), &mut self.server)
     }
 
     fn answer_ok(&mut self, reply: &ControlReply, result: &QtValue) -> bool {
@@ -5704,6 +5885,346 @@ mod loopback_share_tests {
             assert!(grant(&mut transport, &shared, scope).is_err(), "{scope:?}");
         }
         assert_eq!(transport.server.grant_count(), 0);
+    }
+
+    use super::loopback::{
+        AUTH_DEADLINE, MAX_CONNECTIONS as CONNECTION_CAP, MAX_PENDING_OUT as OUT_CAP,
+        MAX_READ_PER_POLL, MAX_UNAUTHENTICATED_ERRORS, MAX_UNAUTHENTICATED_LINE,
+    };
+
+    #[test]
+    fn the_limits_are_the_documented_ones() {
+        assert_eq!(OUT_CAP, 1024 * 1024);
+        assert_eq!(CONNECTION_CAP, 64);
+        assert_eq!(MAX_UNAUTHENTICATED_ERRORS, 16);
+    }
+
+    fn out_lens(transport: &LoopbackShareControl) -> Vec<usize> {
+        transport
+            .connections
+            .values()
+            .map(|c| c.out.len())
+            .collect()
+    }
+
+    fn raw_connect(address: &str) -> TcpStream {
+        let addr: SocketAddr = address
+            .strip_prefix(LOOPBACK_SHARE_SCHEME)
+            .unwrap()
+            .parse()
+            .unwrap();
+        TcpStream::connect(addr).unwrap()
+    }
+
+    /// Writes `payload` over and over without ever reading, while the transport turns, until the
+    /// connection is dropped (true) or `limit` bytes went out (false); the unsent output of every
+    /// connection stays under the cap all along.
+    fn flood(
+        transport: &mut LoopbackShareControl,
+        stream: &mut TcpStream,
+        payload: &[u8],
+        limit: usize,
+        answer: &serde_json::Value,
+    ) -> bool {
+        use std::io::ErrorKind;
+        stream.set_nonblocking(true).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(20);
+        let mut sent = 0;
+        while sent < limit {
+            match stream.write(payload) {
+                Ok(n) => sent += n,
+                Err(e) if e.kind() == ErrorKind::WouldBlock => {}
+                Err(_) => return true,
+            }
+            for (_, reply) in transport.poll() {
+                let _ = transport.answer_ok(&reply, &serde_to_qt(answer));
+            }
+            for len in out_lens(transport) {
+                assert!(len <= OUT_CAP, "{len} unsent bytes held for one connection");
+            }
+            if transport.connections.is_empty() {
+                return true;
+            }
+            assert!(Instant::now() < deadline, "the flood never ended");
+        }
+        false
+    }
+
+    #[test]
+    fn an_unauthorized_flooder_that_never_reads_is_dropped_with_its_output_bounded() {
+        let shared = shared();
+        for payload in [&b"x\n"[..], "błąd-zażółć\n".as_bytes()] {
+            let mut transport = LoopbackShareControl::new();
+            assert!(transport.listen(), "{}", transport.error());
+            let (address, _token) = grant(&mut transport, &shared, GrantScope::Share).unwrap();
+            let mut flooder = raw_connect(&address);
+            let payload = payload.repeat(4096);
+            assert!(
+                flood(
+                    &mut transport,
+                    &mut flooder,
+                    &payload,
+                    50 * 1024 * 1024,
+                    &serde_json::json!({})
+                ),
+                "the flooder is still connected"
+            );
+        }
+    }
+
+    #[test]
+    fn a_granted_client_that_never_reads_its_answers_is_dropped_at_the_output_cap() {
+        let shared = shared();
+        let mut transport = LoopbackShareControl::new();
+        assert!(transport.listen(), "{}", transport.error());
+        let (address, token) = grant(&mut transport, &shared, GrantScope::Share).unwrap();
+        let mut client = Client::connect(&address);
+        client.send("hello", serde_json::json!({ "token": token }));
+        let mut reached = Vec::new();
+        let hello = client
+            .receive(|| serve_turn(&mut transport, &mut reached, &serde_json::json!({})))
+            .unwrap();
+        assert_eq!(hello["ok"], true, "{hello}");
+        // Every answer is 64 KiB of Polish text; the client asks on and never reads.
+        let big = serde_json::json!({ "text": "zażółć gęślą jaźń — ąćęłńóśźż ".repeat(1800) });
+        let mut stream = client.reader.get_ref().try_clone().unwrap();
+        let line = format!(
+            "{}\n",
+            serde_json::json!({ "id": 7, "method": "chats", "params": {} })
+        );
+        assert!(
+            flood(
+                &mut transport,
+                &mut stream,
+                line.repeat(64).as_bytes(),
+                usize::MAX,
+                &big
+            ),
+            "the client that never reads is still connected"
+        );
+    }
+
+    #[test]
+    fn unauthorized_errors_end_the_connection_after_a_few() {
+        let shared = shared();
+        let mut transport = LoopbackShareControl::new();
+        assert!(transport.listen(), "{}", transport.error());
+        let (address, _token) = grant(&mut transport, &shared, GrantScope::Share).unwrap();
+        let mut client = Client::connect(&address);
+        let mut burst = String::new();
+        for i in 0..100 {
+            burst.push_str(if i % 2 == 0 {
+                "{\"id\":1,\"method\":\"chats\",\"params\":{}}\n"
+            } else {
+                "błąd-zażółć\n"
+            });
+        }
+        client.reader.get_mut().write_all(burst.as_bytes()).unwrap();
+        let mut reached = Vec::new();
+        let mut errors = 0;
+        while let Some(answer) =
+            client.receive(|| serve_turn(&mut transport, &mut reached, &serde_json::json!({})))
+        {
+            assert_eq!(answer["ok"], false, "{answer}");
+            errors += 1;
+            assert!(errors <= 16, "{errors} errors answered and still connected");
+        }
+        assert!(reached.is_empty(), "{reached:?}");
+    }
+
+    #[test]
+    fn a_connection_without_its_token_is_closed_after_the_deadline() {
+        let shared = shared();
+        let mut transport = LoopbackShareControl::new();
+        assert!(transport.listen(), "{}", transport.error());
+        let (address, token) = grant(&mut transport, &shared, GrantScope::Share).unwrap();
+        let mut reached = Vec::new();
+        let answer = serde_json::json!({ "text": "zażółć gęślą jaźń" });
+        let mut granted = Client::connect(&address);
+        granted.send("hello", serde_json::json!({ "token": token }));
+        assert_eq!(
+            granted
+                .receive(|| serve_turn(&mut transport, &mut reached, &answer))
+                .unwrap()["ok"],
+            true
+        );
+        let mut silent = Client::connect(&address);
+        serve_turn(&mut transport, &mut reached, &answer);
+        assert_eq!(transport.connections.len(), 2);
+
+        // Before the deadline both stay; past it, only the granted one.
+        let now = Instant::now();
+        transport
+            .connections
+            .expire(&mut transport.server, now + AUTH_DEADLINE / 2);
+        assert_eq!(transport.connections.len(), 2);
+        transport
+            .connections
+            .expire(&mut transport.server, now + AUTH_DEADLINE);
+        assert_eq!(transport.connections.len(), 1);
+        assert_eq!(
+            silent.receive(|| serve_turn(&mut transport, &mut reached, &answer)),
+            None
+        );
+        transport
+            .connections
+            .expire(&mut transport.server, now + AUTH_DEADLINE * 1000);
+        granted.send("chats", serde_json::json!({}));
+        assert_eq!(
+            granted
+                .receive(|| serve_turn(&mut transport, &mut reached, &answer))
+                .unwrap()["result"]["text"],
+            "zażółć gęślą jaźń"
+        );
+    }
+
+    #[test]
+    fn one_turn_reads_a_bounded_amount_and_long_granted_requests_still_arrive_whole() {
+        let shared = shared();
+        let mut transport = LoopbackShareControl::new();
+        assert!(transport.listen(), "{}", transport.error());
+        let (address, token) = grant(&mut transport, &shared, GrantScope::Share).unwrap();
+        let mut client = Client::connect(&address);
+        client.send("hello", serde_json::json!({ "token": token }));
+        let mut reached = Vec::new();
+        assert_eq!(
+            client
+                .receive(|| serve_turn(&mut transport, &mut reached, &serde_json::json!({})))
+                .unwrap()["ok"],
+            true
+        );
+        // A 3 MiB request of Polish text, written by a thread while the server turns.
+        let text = "zażółć gęślą jaźń — ąćęłńóśźż ".repeat(100_000);
+        let line = format!(
+            "{}\n",
+            serde_json::json!({ "id": 9, "method": "chatSend", "params": { "path": "Czaty/żółw.md", "text": text } })
+        );
+        let mut writer = client.reader.get_ref().try_clone().unwrap();
+        let sender = std::thread::spawn(move || writer.write_all(line.as_bytes()).unwrap());
+        let deadline = Instant::now() + Duration::from_secs(20);
+        let request = loop {
+            let mut got = transport.poll();
+            for c in transport.connections.values() {
+                assert!(
+                    c.read_last_poll <= MAX_READ_PER_POLL,
+                    "{}",
+                    c.read_last_poll
+                );
+            }
+            if let Some((request, reply)) = got.pop() {
+                assert!(transport.answer_ok(&reply, &QtValue::Null));
+                break request;
+            }
+            assert!(Instant::now() < deadline, "the long request never arrived");
+        };
+        sender.join().unwrap();
+        assert_eq!(request.method, "chatSend");
+        assert_eq!(
+            request.params.value("text").to_qstring(),
+            text,
+            "the request arrived whole"
+        );
+    }
+
+    #[test]
+    fn a_long_unended_line_before_the_token_closes_the_connection() {
+        let shared = shared();
+        let mut transport = LoopbackShareControl::new();
+        assert!(transport.listen(), "{}", transport.error());
+        let (address, _token) = grant(&mut transport, &shared, GrantScope::Share).unwrap();
+        let mut stream = raw_connect(&address);
+        stream
+            .write_all("ż".repeat(MAX_UNAUTHENTICATED_LINE).as_bytes())
+            .unwrap();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let _ = transport.poll();
+        while !transport.connections.is_empty() {
+            let _ = transport.poll();
+            assert!(
+                Instant::now() < deadline,
+                "the unended line is still taken in"
+            );
+        }
+    }
+
+    #[test]
+    fn several_answers_in_a_row_reach_a_granted_client_intact() {
+        let shared = shared();
+        let mut transport = LoopbackShareControl::new();
+        assert!(transport.listen(), "{}", transport.error());
+        let (address, token) = grant(&mut transport, &shared, GrantScope::Share).unwrap();
+        let mut client = Client::connect(&address);
+        let answer = serde_json::json!({ "text": "zażółć gęślą jaźń — ąćęłńóśźż" });
+        let mut reached = Vec::new();
+        // hello and five requests in one write: all answered, in order.
+        let mut ids = vec![client.send("hello", serde_json::json!({ "token": token }))];
+        for _ in 0..5 {
+            ids.push(client.send("chats", serde_json::json!({})));
+        }
+        for (i, id) in ids.iter().enumerate() {
+            let line = client
+                .receive(|| serve_turn(&mut transport, &mut reached, &answer))
+                .unwrap();
+            assert_eq!(line["id"], *id);
+            assert_eq!(line["ok"], true, "{line}");
+            if i > 0 {
+                assert_eq!(line["result"]["text"], "zażółć gęślą jaźń — ąćęłńóśźż");
+            }
+        }
+        assert_eq!(reached.len(), 6);
+    }
+
+    #[test]
+    fn connections_over_the_cap_are_refused_until_one_leaves() {
+        let shared = shared();
+        let mut transport = LoopbackShareControl::new();
+        assert!(transport.listen(), "{}", transport.error());
+        let (address, token) = grant(&mut transport, &shared, GrantScope::Share).unwrap();
+        let answer = serde_json::json!({ "chats": [{ "name": "zażółć gęślą jaźń — ąćęłńóśźż" }] });
+        let mut reached = Vec::new();
+        let mut legit = Client::connect(&address);
+        legit.send("hello", serde_json::json!({ "token": token }));
+        let hello = legit
+            .receive(|| serve_turn(&mut transport, &mut reached, &answer))
+            .unwrap();
+        assert_eq!(hello["ok"], true, "{hello}");
+        let mut idle: Vec<TcpStream> = (1..CONNECTION_CAP).map(|_| raw_connect(&address)).collect();
+        serve_turn(&mut transport, &mut reached, &answer);
+        assert_eq!(transport.connections.len(), CONNECTION_CAP);
+
+        // One more: closed at once, and the transport holds no more than the cap.
+        let mut excess = Client::connect(&address);
+        excess.send("chats", serde_json::json!({}));
+        assert_eq!(
+            excess.receive(|| serve_turn(&mut transport, &mut reached, &answer)),
+            None,
+            "the connection over the cap was served"
+        );
+        assert_eq!(transport.connections.len(), CONNECTION_CAP);
+
+        // The granted connection keeps working.
+        legit.send("chats", serde_json::json!({}));
+        let chats = legit
+            .receive(|| serve_turn(&mut transport, &mut reached, &answer))
+            .unwrap();
+        assert_eq!(
+            chats["result"]["chats"][0]["name"],
+            "zażółć gęślą jaźń — ąćęłńóśźż"
+        );
+
+        // Once one leaves, a new connection is served again.
+        drop(idle.pop());
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while transport.connections.len() == CONNECTION_CAP {
+            serve_turn(&mut transport, &mut reached, &answer);
+            assert!(Instant::now() < deadline, "the closed connection stayed");
+        }
+        let mut next = Client::connect(&address);
+        next.send("chats", serde_json::json!({}));
+        let refused = next
+            .receive(|| serve_turn(&mut transport, &mut reached, &answer))
+            .unwrap();
+        assert_eq!(refused["error"]["code"], "unauthorized", "{refused}");
     }
 
     /// [`IpcRuntime`] and [`ControlPump`] for an app on Tauri's mock runtime, its pump holding the
