@@ -6189,11 +6189,7 @@ END:VEVENT\r\nEND:VCALENDAR\r\n"
         let tz = warsaw();
         let (_dir, store_dir, mut store) = alarm_store();
         // 03:30 CET on 2026-10-25 is 02:30Z. 120 min before is 00:30Z (02:30 CEST, the first
-        // 02:30). 60 min before should be 01:30Z (02:30 CET, the second 02:30), but
-        // `brulion_caldav::eventalarms` rounds the ring time through a civil date-time and back,
-        // which picks the earlier offset of an ambiguous wall-clock time: it rings at 00:30Z, two
-        // hours before the event (a follow-up defect in that crate, out of this module's scope).
-        // Pinned here so a fix of that crate shows up as this assertion changing.
+        // 02:30); 60 min before is 01:30Z (02:30 CET, the second 02:30), not the first.
         add_event(
             &mut store,
             "c-events",
@@ -6240,8 +6236,7 @@ END:VEVENT\r\nEND:VCALENDAR\r\n"
             vec![
                 (ts("2026-10-24T06:30:00Z"), "Spacer w Żelazowej Woli"),
                 (ts("2026-10-25T00:30:00Z"), "Zmiana czasu — dwie godziny"),
-                // KNOWN DEFECT (eventalarms.rs): should be 2026-10-25T01:30:00Z.
-                (ts("2026-10-25T00:30:00Z"), "Zmiana czasu — godzina"),
+                (ts("2026-10-25T01:30:00Z"), "Zmiana czasu — godzina"),
                 (ts("2026-10-25T07:30:00Z"), "Spacer w Żelazowej Woli"),
                 (ts("2026-10-26T07:30:00Z"), "Spacer w Żelazowej Woli"),
             ]

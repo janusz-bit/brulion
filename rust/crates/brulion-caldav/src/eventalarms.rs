@@ -174,21 +174,16 @@ pub fn event_notifications(
             } else {
                 continue;
             };
-            // The local wall-clock time (seconds 0) of an instant seen in `zone`: what the
-            // reminders module calls local time.
-            let local = ring.with_time_zone(zone.clone()).datetime();
-            let Ok(local_at) = jiff::civil::DateTime::new(
-                local.year(),
-                local.month(),
-                local.day(),
-                local.hour(),
-                local.minute(),
-                0,
-                0,
-            ) else {
-                continue;
-            };
-            let Ok(at) = local_at.to_zoned_datetime(zone.clone()) else {
+            // The ring time with the seconds of its local wall-clock time dropped (what the
+            // reminders module calls local time), as an instant: subtracting them keeps the
+            // offset, so a ring in the repeated hour of a fall-back stays in the right one of the
+            // two (a round trip through a civil date-time would pick the earlier offset).
+            let ring = ring.with_time_zone(zone.clone());
+            let local = ring.datetime();
+            let Ok(at) = ring.checked_sub(SignedDuration::new(
+                i64::from(local.second()),
+                local.subsec_nanosecond(),
+            )) else {
                 continue;
             };
             if at < *from || at > *to {
