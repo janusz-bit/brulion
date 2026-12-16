@@ -31,28 +31,6 @@ additional deep-dive audit waves whenever the backlog drains while quota remains
 
 ## Backlog
 
-- **[P1-BUG] "Add tag" automation rule appends raw text to encrypted `.mdenc` notes (corrupts them) and races autosave; text templates leak decrypted plaintext** *(verified by AUDIT W2-SEC, 2026-12-16)*
-  - **Scope:** `src-tauri/src/automation.rs` (vault rule actions), `src-tauri/src/commands.rs` (`extract_vault_automation_events`)
-  - **Problem:**
-    - `commands.rs:239-283` emits NoteEdited/TagAdded events for every `page.write`/`editor.command`, with `page_path` and `text` taken from the result/params `content`.
-    - For an encrypted note, `page.write` takes plaintext and encrypts it itself (`brulion-app-shell/src/shell.rs:4842-4852` `encrypt_and_write_unlocked_note`), so the event text is decrypted plaintext.
-    - `VaultRuleActionKind::AddTag` (`automation.rs:2752-2784`) then does `std::fs::read_to_string(abs).unwrap_or_default()` + `std::fs::write(abs, current + "\n#tag\n")` straight on disk. The `.mdenc` JSON becomes `{"version":…}\n#tag\n`, which `brulion_qtjson::parse` rejects (`GarbageAtEnd`), so the note no longer opens. The tag also sits in cleartext.
-    - The write is non-atomic and outside the backend lock, so an autosave between the read and the write is lost.
-    - A failed read (`unwrap_or_default`) truncates the note to `#tag\n`.
-    - "Append to page", "Create task" and "Run AI prompt" substitute `{{text}}` (`automation.rs:~2703`), copying an encrypted note's plaintext into plain notes or to the AI provider.
-    - No guard checks `is_encrypted_note_path`: `resolve_entry` is lexical only, and `vault_rule_matches_event` filters on folder, tag and text.
-  - **Done when:**
-    - Events for encrypted paths are not emitted, or carry no `text` and are skipped by every rule.
-    - AddTag goes through the backend (`page.append` or a compare-and-swap write) with an atomic write.
-    - A failed read is an error, never an empty default.
-  - **Tests:**
-    - Rule "Add tag `#ważne`" on Note edited, no folder.
-    - Run the action for `Sejf/Hasła ąćęłńóśźż.mdenc` with valid encrypted JSON: the file bytes are unchanged and the action is refused or skipped.
-    - Plain note `Notatka żółw.md`: the tag is appended once, the CRLF line endings are kept, and the write is atomic.
-    - Read failure (missing file) → Err, no file created.
-    - "Append to page" with `{{text}}` from an encrypted event → the target is not written.
-    - The `.mdenc` test must corrupt the file on current `main`.
-
 - **[P2-BUG] Android background automation (`RUN` broadcast while Brulion is closed) reads the automation key and `uriPolicy` from `filesDir` instead of Tauri's app config dir, so every keyed capture fails with `wrong_key`** *(verified by AUDIT W2-MOBILE-OPS, 2026-12-16)*
   - **Scope:** `src-tauri/plugins/brulion-android/android/src/main/java/io/github/januszbit/brulion/android/AutomationReceiver.kt`, `Automation.kt` (`verifyKey`, `readUriPolicy`, `readStoredKey`), the Kotlin unit tests in `src/test/.../ShareAndAutomationTest.kt`
   - **Problem:**
