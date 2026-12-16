@@ -69,12 +69,6 @@ additional deep-dive audit waves whenever the backlog drains while quota remains
   - **Done when:** a mismatched range returns `page_conflict`/`invalid_params` and writes nothing. A half-given range is `invalid_params`.
   - **Tests:** failing tests: content `"Łódź tajne hasło"`, range pointing at `"Łódź"` with text `"hasło"` → error, file unchanged; correct UTF-16 range over Polish text → only that span is replaced. `cargo test -p brulion-app-shell encrypt_inline`.
 
-- **[P2-BUG] Make device allow-lists fail closed on unknown scope names** *(proposed by audit-3-rust-app-shell, 2026-12-16)*
-  - **Scope:** `rust/crates/brulion-app-ai-devices/` (not linked into the shipped app today; fix before any reuse).
-  - **Problem:** `allow_from_json` (`deviceaccess.rs:153-172`) drops a whole entry when `scopes_from` hits any unknown name (`brulion-acp/src/devices.rs:202`). `allowed_access`/`with_scope` (`deviceaccess.rs:94,114`) then fall back to `"*"` or `Scopes::ALL`. A device saved as `{"https://h#phone":["see","future"]}` (newer app, downgrade) reloads with **all** scopes (see + steer + start). The existing test (`tests/deviceaccess.rs:128-134`) asserts the entry is dropped and so locks this behaviour in.
-  - **Done when:** unknown names are ignored per name (known ones kept), or the entry becomes `Scopes::NONE`. It never widens to the fallback.
-  - **Tests:** failing test for the example above → `allowed_access` gives `See` only. Update the existing test. `cargo test -p brulion-app-ai-devices --test deviceaccess`.
-
 - **[P2-BUG] Bound per-connection buffers on the loopback control transports** *(proposed by audit-5-tauri-android-wasm, 2026-12-16)*
   - **Scope:** `src-tauri/src/ipc_server.rs` (`LoopbackShareControl`), `src-tauri/src/e2e_control.rs` (`TcpControl`)
   - **Problem:** Any local user can connect to the 127.0.0.1 share port (`ipc_server.rs:972-991`) before showing a token. Every malformed or unauthorized line gets an error reply (`brulion-ipc` `handle_line`/`unauthorized`), and `carry_out` appends it with `c.out.extend_from_slice(&bytes)` (`ipc_server.rs:855-860`). `flush_tcp` (`:780`) keeps the bytes on `WouldBlock`. A client that sends `x\n` in a loop and never reads makes `out` grow until the app runs out of memory. The read loop (`:1003-1012`) also collects all available data into an unbounded `data` Vec before `receive`, and there is no limit on connection count. `e2e_control.rs:139-148` and `:241-258` copy the same pattern.
