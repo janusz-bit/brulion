@@ -61,15 +61,6 @@ additional deep-dive audit waves whenever the backlog drains while quota remains
   - **Done when:** the set/rep/weight line formats (including the decimal comma `72,5 kg`), malformed lines, the unit and decimal formatting edges and the month/date parsing have direct tests.
   - **Tests:** `#[cfg(test)]` modules per file. Command: `(cd plugins && cargo test -p silownia)`.
 
-- **[TEST] Add a direct behaviour suite for CalendarEventDialog** *(proposed by audit-7-web-views, 2026-12-16)*
-  - **Scope:** new `web/src/views/CalendarEventDialog.test.tsx` only
-  - **Problem:** `CalendarEventDialog.tsx` (1.1k LOC) only appears inside `CalendarView.test.tsx`. Nothing pins down:
-    - Save validation (`:407-435`: empty title, end before start, same-day end time ≤ start, invalid invitee from `parseInviteesInput` `:59-71`).
-    - The `updateCaldavEvent` payload (`:448-462`: `instance` only for `editScope === 'this'`, `recurrenceRule` left out, times dropped for all-day events).
-    - RSVP rollback (`:331+`), the delete confirmation's focus (`:211-214`), re-hydrating only on an event id change (`:191-203`), and `isDirty`.
-  - **Done when:** Each validation branch shows its error and makes no RPC call. The payload is checked exactly for single and series edits. A failed RSVP or delete restores the state and shows the error. Polish titles and locations round-trip unchanged.
-  - **Tests:** Vitest with `@/rpc` mocked, then `npm --prefix web run check`.
-
 - **[TEST] E2E for encrypted notes and inline encryption (WASM + desktop), with Polish passwords** *(proposed by audit-8-e2e-clipper-scripts, 2026-12-16)*
   - **Scope:** `tests/web/wasm-app.e2e.mjs` (new test block), `tests/desktop/encrypted-notes.test.mjs` (new)
   - **Problem:** `encryption.encryptNote/unlockNote/lockNote/decryptNotePermanently/encryptInline/decryptInline` (`web/src/rpc/protocol.generated.ts:4688` ff.) have no E2E test anywhere. `grep -il encrypt` finds 0 matches in `tests/desktop`, `tests/web/wasm-app.e2e.mjs` and `tests/android`. Only the app lock is touched (wasm "security lock (m5)"). `docs/MANUAL_CHECKS.md:154-156` leaves the whole feature manual, though only its biometric parts need hardware.
