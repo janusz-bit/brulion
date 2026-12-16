@@ -734,6 +734,21 @@ function RemoteTerminalDock({
   );
 }
 
+interface ThreadTicket {
+  key: string;
+  generation: number;
+}
+
+/**
+ * The composer's text once `sent` has left: what was typed after it while it was being sent
+ * stays (an edit of the sent words themselves keeps the whole text).
+ */
+function draftAfterSend(current: string, sent: string): string {
+  if (current === sent) return '';
+  if (sent && current.startsWith(sent)) return current.slice(sent.length).replace(/^\s+/, '');
+  return current;
+}
+
 export function RemoteThreadCanvas({
   host,
   path,
@@ -760,7 +775,18 @@ export function RemoteThreadCanvas({
   const [changesError, setChangesError] = useState<string | null>(null);
   const [terminalOpen, setTerminalOpen] = useState(false);
 
-  const lastRevisionRef = useRef<number>(-1);
+  // The open thread: a host's device and the thread's path. Everything asked of the host
+  // answers for the thread that was open when it was asked: by then another one may be.
+  const threadKey = `${host.deviceId}\0${path}`;
+  const threadKeyRef = useRef(threadKey);
+  threadKeyRef.current = threadKey;
+  // Bumped each time a thread is opened (again): a ticket of an earlier opening is stale.
+  const generationRef = useRef(0);
+  const mountedRef = useRef(true);
+  const initialSummaryRef = useRef(initialSummary);
+  initialSummaryRef.current = initialSummary;
+  // The long poll's `since`, and the thread it is a revision of.
+  const lastRevisionRef = useRef<{ key: string; revision: number }>({ key: '', revision: -1 });
   const lastMsgCountRef = useRef<number>(-1);
   const prevActiveRef = useRef<boolean>(false);
   const transcriptRef = useRef<HTMLDivElement | null>(null);
@@ -769,11 +795,39 @@ export function RemoteThreadCanvas({
   picturesRef.current = pictures;
   const attachQueueRef = useRef<Promise<void>>(Promise.resolve());
 
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  /** A ticket for the thread open now, to check once an answer comes back. */
+  const currentTicket = useCallback(
+    (): ThreadTicket => ({ key: threadKeyRef.current, generation: generationRef.current }),
+    [],
+  );
+
+  /** Whether the thread `ticket` was taken for is still the one open (and shown at all). */
+  const isCurrent = useCallback(
+    (ticket: ThreadTicket): boolean =>
+      mountedRef.current &&
+      threadKeyRef.current === ticket.key &&
+      generationRef.current === ticket.generation,
+    [],
+  );
+
   const loadSnapshot = useCallback(
     async (opts?: { includePage?: boolean; waitSecs?: number }) => {
       const includePage = opts?.includePage ?? true;
       const waitSecs = opts?.waitSecs ?? 0;
-      const since = waitSecs > 0 ? lastRevisionRef.current : -1;
+      const key = `${host.deviceId}\0${path}`;
+      // (The thread this callback was made for, which may already be closed.)
+      const ticket: ThreadTicket = { key, generation: generationRef.current };
+      const stale = () => !isCurrent(ticket);
+      if (stale()) return;
+      const last = lastRevisionRef.current;
+      const since = waitSecs > 0 && last.key === key ? last.revision : -1;
       try {
         const snap = await acpRemoteThreadRead({
           deviceId: host.deviceId,
@@ -782,12 +836,13 @@ export function RemoteThreadCanvas({
           waitSecs,
           includePage,
         });
+        if (stale()) return;
         if (snap.error) {
           setError(snap.error);
           return;
         }
         setError(null);
-        lastRevisionRef.current = snap.revision;
+        lastRevisionRef.current = { key, revision: snap.revision };
         if (snap.chat) {
           setSummary(snap.chat);
         }
@@ -816,40 +871,52 @@ export function RemoteThreadCanvas({
               waitSecs: 0,
               includePage: true,
             });
+            if (stale()) return;
             if (withPage.pageLoaded) {
               setMessages(withPage.messages);
               lastMsgCountRef.current = withPage.messages.length;
             }
             if (withPage.chat) setSummary(withPage.chat);
             if (withPage.detail) setDetail(withPage.detail);
-            lastRevisionRef.current = withPage.revision;
+            lastRevisionRef.current = { key, revision: withPage.revision };
           }
         }
       } catch (err) {
+        if (stale()) return;
         setError(err instanceof Error ? err.message : String(err));
       } finally {
-        setLoading(false);
+        if (!stale()) setLoading(false);
       }
     },
-    [host.deviceId, path],
+    [host.deviceId, path, isCurrent],
   );
 
   // Initial load + responsive long-poll loop while open
+  // (Only a new thread or host starts it again: a new summary object for the same thread
+  // does not.)
   useEffect(() => {
     let cancelled = false;
-    lastRevisionRef.current = -1;
+    // Whatever the thread opened before still has in flight is dropped when it answers.
+    generationRef.current += 1;
+    lastRevisionRef.current = { key: `${host.deviceId}\0${path}`, revision: -1 };
     lastMsgCountRef.current = -1;
     prevActiveRef.current = false;
     setLoading(true);
-    setSummary(initialSummary);
+    setSummary(initialSummaryRef.current);
     setDetail(null);
     setMessages([]);
     setError(null);
     setChangesOpen(false);
+    setChangesLoading(false);
+    setChangesError(null);
     setChanges([]);
     setTerminalOpen(false);
+    setDraft('');
     setPictures([]);
+    picturesRef.current = [];
     setPictureError(null);
+    setAttaching(0);
+    setBusy(false);
 
     const run = async () => {
       await loadSnapshot({ includePage: true, waitSecs: 0 });
@@ -864,7 +931,7 @@ export function RemoteThreadCanvas({
     return () => {
       cancelled = true;
     };
-  }, [host.deviceId, path, initialSummary, loadSnapshot]);
+  }, [host.deviceId, path, loadSnapshot]);
 
   const effectiveState = detail?.state || summary?.state || 'idle';
   const isActive =
@@ -897,6 +964,7 @@ export function RemoteThreadCanvas({
 
   const loadRemoteChanges = useCallback(async () => {
     if (!project) return;
+    const ticket = currentTicket();
     setChangesLoading(true);
     setChangesError(null);
     try {
@@ -905,17 +973,19 @@ export function RemoteThreadCanvas({
         project,
         worktree || undefined,
       );
+      if (!isCurrent(ticket)) return;
       if (res.ok) {
         setChanges(res.changes);
       } else {
         setChangesError(res.error ?? 'Failed to load remote changes');
       }
     } catch (err) {
+      if (!isCurrent(ticket)) return;
       setChangesError(err instanceof Error ? err.message : String(err));
     } finally {
-      setChangesLoading(false);
+      if (isCurrent(ticket)) setChangesLoading(false);
     }
-  }, [host.deviceId, project, worktree]);
+  }, [host.deviceId, project, worktree, currentTicket, isCurrent]);
 
   const handleToggleChanges = () => {
     const next = !changesOpen;
@@ -927,18 +997,24 @@ export function RemoteThreadCanvas({
 
   const attachPictures = (files: File[]) => {
     if (files.length === 0 || !canAttachPictures) return;
+    const ticket = currentTicket();
     setAttaching((n) => n + 1);
     // One after another: each reads the pictures the one before it left.
     attachQueueRef.current = attachQueueRef.current
       .then(async () => {
+        if (!isCurrent(ticket)) return;
         const added = await addComposerPictures(picturesRef.current, files);
+        // (Pictures read for a thread no longer open are not attached to another.)
+        if (!isCurrent(ticket)) return;
         picturesRef.current = added.pictures;
         setPictures(added.pictures);
         const refusal = added.refusals[0];
         setPictureError(refusal ? pictureRefusalText(refusal, t) : null);
       })
       .catch(() => {})
-      .finally(() => setAttaching((n) => n - 1));
+      .finally(() => {
+        if (isCurrent(ticket)) setAttaching((n) => n - 1);
+      });
   };
 
   const removePicture = (id: string) => {
@@ -964,6 +1040,10 @@ export function RemoteThreadCanvas({
     event?.preventDefault();
     const text = draft.trim();
     if ((!text && pictures.length === 0) || busy || attaching > 0) return;
+    // What leaves now; the composer stays editable while it does.
+    const ticket = currentTicket();
+    const sentDraft = draft;
+    const sentPictures = pictures;
     setBusy(true);
     setError(null);
     setPictureError(null);
@@ -973,27 +1053,36 @@ export function RemoteThreadCanvas({
         path,
         text,
         ...(mode ? { mode } : {}),
-        ...(pictures.length > 0
-          ? { pictures: pictures.map((p) => ({ name: p.name, data: p.data })) }
+        ...(sentPictures.length > 0
+          ? { pictures: sentPictures.map((p) => ({ name: p.name, data: p.data })) }
           : {}),
       });
-      setDraft('');
-      setPictures([]);
+      if (!isCurrent(ticket)) {
+        // Sent to a thread no longer open: the open one's composer is not this message's.
+        onRefreshOverview();
+        return;
+      }
+      // Only what was sent leaves the composer: what was typed or attached meanwhile stays.
+      setDraft((current) => draftAfterSend(current, sentDraft));
+      const sentIds = new Set(sentPictures.map((p) => p.id));
+      picturesRef.current = picturesRef.current.filter((p) => !sentIds.has(p.id));
+      setPictures((list) => list.filter((p) => !sentIds.has(p.id)));
       await loadSnapshot({ includePage: true, waitSecs: 0 });
       onRefreshOverview();
     } catch (err) {
       const raw = err instanceof Error ? err.message : String(err);
+      const current = isCurrent(ticket);
       if (isPicturesRefusal(raw)) {
         // The host's own words are English: its refusal is said in the user's language.
         const msg = picturesRefusedText(host.name, t);
-        setPictureError(msg);
+        if (current) setPictureError(msg);
         onNotify(msg, 'danger');
       } else {
-        setError(raw);
+        if (current) setError(raw);
         onNotify(raw, 'danger');
       }
     } finally {
-      setBusy(false);
+      if (isCurrent(ticket)) setBusy(false);
     }
   };
 
@@ -1012,6 +1101,7 @@ export function RemoteThreadCanvas({
 
   const handleStop = async () => {
     if (busy) return;
+    const ticket = currentTicket();
     setBusy(true);
     try {
       await acpRemoteThreadStop(host.deviceId, path);
@@ -1020,12 +1110,13 @@ export function RemoteThreadCanvas({
     } catch (err) {
       onNotify(err instanceof Error ? err.message : String(err), 'danger');
     } finally {
-      setBusy(false);
+      if (isCurrent(ticket)) setBusy(false);
     }
   };
 
   const handleAnswer = async (option: string) => {
     if (busy) return;
+    const ticket = currentTicket();
     setBusy(true);
     try {
       await acpRemoteThreadAnswer(host.deviceId, path, option);
@@ -1034,12 +1125,13 @@ export function RemoteThreadCanvas({
     } catch (err) {
       onNotify(err instanceof Error ? err.message : String(err), 'danger');
     } finally {
-      setBusy(false);
+      if (isCurrent(ticket)) setBusy(false);
     }
   };
 
   const handleResumeQueue = async () => {
     if (busy) return;
+    const ticket = currentTicket();
     setBusy(true);
     try {
       await acpRemoteThreadResume(host.deviceId, path);
@@ -1048,12 +1140,13 @@ export function RemoteThreadCanvas({
     } catch (err) {
       onNotify(err instanceof Error ? err.message : String(err), 'danger');
     } finally {
-      setBusy(false);
+      if (isCurrent(ticket)) setBusy(false);
     }
   };
 
   const handleOptionChange = async (optionId: string, optionName: string, value: string) => {
     if (busy) return;
+    const ticket = currentTicket();
     setBusy(true);
     try {
       await acpRemoteThreadOption(host.deviceId, path, optionId, value);
@@ -1065,7 +1158,7 @@ export function RemoteThreadCanvas({
     } catch (err) {
       onNotify(err instanceof Error ? err.message : String(err), 'danger');
     } finally {
-      setBusy(false);
+      if (isCurrent(ticket)) setBusy(false);
     }
   };
 
