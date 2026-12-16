@@ -396,6 +396,99 @@ fn exact_time_across_daylight_saving() {
     );
 }
 
+/// The instants (UTC) and titles of `body`'s notifications in [from, to], sorted.
+fn instants(body: &str, from: &ZonedDateTime, to: &ZonedDateTime) -> Vec<(String, String)> {
+    let mut out: Vec<(String, String)> = ring(body, from, to)
+        .iter()
+        .map(|n| (n.at.timestamp().to_string(), n.title.clone()))
+        .collect();
+    out.sort();
+    out
+}
+
+#[test]
+fn exact_instant_inside_the_repeated_hour() {
+    // 25 October 2026 in Warsaw: 03:00 CEST becomes 02:00 CET, so 02:00–02:59 happens twice
+    // (00:00Z–00:59Z as CEST, 01:00Z–01:59Z as CET). An alarm that rings during the second 02:xx
+    // must keep that offset, not fall back to the first.
+    let (from, to) = (local(2026, 10, 24, 0, 0), local(2026, 10, 26, 0, 0));
+    let title = "Spotkanie żółwia ąćęłńóśźż";
+    let one = |uid: &str, start: &str, trigger: &str| {
+        instants(
+            &vevent(
+                uid,
+                &format!("DTSTART:{start}\r\nSUMMARY:{title}\r\n{}", display(trigger)),
+            ),
+            &from,
+            &to,
+        )
+    };
+    let at = |instant: &str| vec![(instant.to_owned(), title.to_owned())];
+    // 03:30 CET (02:30Z), an hour before: 02:30 CET, the second 02:30.
+    assert_eq!(
+        one("a", "20261025T023000Z", "TRIGGER:-PT60M"),
+        at("2026-10-25T01:30:00Z")
+    );
+    // 03:30 CET, 45 minutes before: 02:45 CET.
+    assert_eq!(
+        one("b", "20261025T023000Z", "TRIGGER:-PT45M"),
+        at("2026-10-25T01:45:00Z")
+    );
+    // Seconds are dropped without moving the alarm to the other 02:xx: 02:29:30 CET → 02:29 CET.
+    assert_eq!(
+        one("c", "20261025T023000Z", "TRIGGER:-PT60M30S"),
+        at("2026-10-25T01:29:00Z")
+    );
+    // The first 02:30 (CEST) stays the first: two hours before 03:30 CET ...
+    assert_eq!(
+        one("d", "20261025T023000Z", "TRIGGER:-PT120M"),
+        at("2026-10-25T00:30:00Z")
+    );
+    // ... and an event at 02:30 CEST with a trigger of zero.
+    assert_eq!(
+        one("e", "20261025T003000Z", "TRIGGER:-PT0M"),
+        at("2026-10-25T00:30:00Z")
+    );
+    // Just before the repeat: 01:59:45 CEST → 01:59 CEST.
+    assert_eq!(
+        one("f", "20261025T023000Z", "TRIGGER:-PT150M15S"),
+        at("2026-10-24T23:59:00Z")
+    );
+    // 29 March 2026: 02:00 CET becomes 03:00 CEST. An hour before 03:30 CEST (01:30Z) is 01:30 CET.
+    let (from, to) = (local(2026, 3, 28, 0, 0), local(2026, 3, 30, 0, 0));
+    let spring = |trigger: &str| {
+        instants(
+            &vevent(
+                "s",
+                &format!(
+                    "DTSTART;TZID=Europe/Warsaw:20260329T033000\r\nSUMMARY:{title}\r\n{}",
+                    display(trigger)
+                ),
+            ),
+            &from,
+            &to,
+        )
+    };
+    assert_eq!(spring("TRIGGER:-PT60M"), at("2026-03-29T00:30:00Z"));
+    assert_eq!(spring("TRIGGER:-PT30M10S"), at("2026-03-29T00:59:00Z"));
+    // An ordinary day: 14:00 CET, 15 minutes and 20 seconds before → 13:44 CET.
+    let (from, to) = (local(2026, 11, 19, 0, 0), local(2026, 11, 21, 0, 0));
+    assert_eq!(
+        instants(
+            &vevent(
+                "o",
+                &format!(
+                    "DTSTART;TZID=Europe/Warsaw:20261120T140000\r\nSUMMARY:{title}\r\n{}",
+                    display("TRIGGER:-PT15M20S")
+                ),
+            ),
+            &from,
+            &to,
+        ),
+        at("2026-11-20T12:44:00Z")
+    );
+}
+
 #[test]
 fn notification_fields() {
     let event = vevent(
