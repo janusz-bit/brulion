@@ -162,6 +162,8 @@ export function ChatSidePane({ compact = false }: { compact?: boolean }) {
   );
 
   const handleKeyDown = (e: KeyboardEvent) => {
+    // Escape inside an IME composition cancels the composition, not the pane.
+    if (e.nativeEvent.isComposing || e.keyCode === 229) return;
     if (e.key === 'Escape') {
       e.preventDefault();
       e.stopPropagation();
@@ -481,6 +483,9 @@ export function ChatSidePane({ compact = false }: { compact?: boolean }) {
               data-testid="chat-pane-input"
               onChange={(e) => setDraft(e.target.value)}
               onKeyDown={(e) => {
+                // An IME composition owns its keys: Enter confirms the composed text (Chromium:
+                // `isComposing`; WebKit fires the confirming Enter with `keyCode` 229).
+                if (e.nativeEvent.isComposing || e.keyCode === 229) return;
                 if (e.key === 'Enter' && !e.shiftKey) {
                   e.preventDefault();
                   void handleSend();

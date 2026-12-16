@@ -340,6 +340,9 @@ export function InteractiveTableBlock({
     col: number,
   ) => {
     event.stopPropagation();
+    // An IME composition owns its keys: Enter confirms the composed text, Tab/Escape belong to it
+    // too (Chromium: `isComposing`; WebKit fires the confirming Enter with `keyCode` 229).
+    if (event.nativeEvent.isComposing || event.keyCode === 229) return;
     if (event.key === 'Enter') {
       event.preventDefault();
       void commitCurrentCell().then(async () => {
@@ -614,6 +617,8 @@ export function InteractiveTableBlock({
             onChange={(e) => setCellDraft(e.target.value)}
             onBlur={() => void commitCurrentCell()}
             onKeyDown={(e) => {
+              // An IME composition owns its keys (see handleCellInputKeyDown).
+              if (e.nativeEvent.isComposing || e.keyCode === 229) return;
               if (e.key === 'Enter') {
                 e.preventDefault();
                 void commitCurrentCell();
