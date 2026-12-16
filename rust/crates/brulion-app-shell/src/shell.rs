@@ -8326,10 +8326,20 @@ impl AppShell {
         let hint = params.hint.as_deref().unwrap_or("").trim().to_string();
         let (plaintext, target_path) = {
             let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
-            let content = open
+            // The bytes themselves: `read_text` turns a broken character into U+FFFD, and the
+            // original file and its history are deleted below, so a page that is not UTF-8
+            // (e.g. saved in Windows-1250) would be lost for good. Refuse it before anything
+            // is written or removed.
+            let bytes = open
                 .vault
-                .read_text(&norm)
+                .read_binary(&norm)
                 .ok_or_else(|| RpcError::not_found(format!("Page not found: {norm}")))?;
+            if std::str::from_utf8(&bytes).is_err() {
+                return Err(RpcError::invalid_params(format!(
+                    "Cannot encrypt {norm}: the file is not valid UTF-8 text"
+                )));
+            }
+            let content = brulion_vault::util::decode_utf8(&bytes);
             let stem = paths::strip_markdown_extension(&norm);
             let desired = format!("{stem}.{ENCRYPTED_NOTE_EXTENSION}");
             let unique = paths::unique_path(&desired, |cand| open.vault.exists(cand));

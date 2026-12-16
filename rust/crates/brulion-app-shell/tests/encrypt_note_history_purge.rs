@@ -429,3 +429,101 @@ fn a_note_without_history_encrypts_cleanly() {
     assert_eq!(encrypted.page_id, "Sekret.mdenc");
     assert_no_plaintext(&fs, &SECRETS);
 }
+
+/// "Zażółć gęślą jaźń" in Windows-1250: not UTF-8.
+const CP1250: &[u8] = b"Za\xbf\xf3\xb3\xe6 g\xea\x9cl\xb9 ja\x9f\xf1\n";
+
+/// `encryption.encryptNote` of `page` refused as not UTF-8, its bytes and history untouched.
+fn assert_refused_as_not_utf8(shell: &mut AppShell, fs: &MemFs, page: &str, bytes: &[u8]) {
+    let history_before = history_ids(shell, page);
+    let error = shell
+        .handle_rpc(
+            "encryption.encryptNote",
+            json!({ "pageId": page, "password": PASSWORD }),
+        )
+        .expect_err("a page that is not UTF-8 is refused");
+    assert_eq!(error.code, "invalid_params", "{error:?}");
+    assert!(error.message.contains("UTF-8"), "{error:?}");
+    let stem = page.strip_suffix(".md").unwrap();
+    assert!(fs.file(&format!("{VAULT}/{stem}.mdenc")).is_none());
+    assert_eq!(
+        fs.file(&format!("{VAULT}/{page}")).as_deref(),
+        Some(bytes),
+        "the page keeps every byte"
+    );
+    assert_eq!(history_ids(shell, page), history_before);
+}
+
+#[test]
+fn a_page_that_is_not_utf8_is_refused_and_kept_with_its_history() {
+    let fs = notebook();
+    seed(&fs, "Hasło.md");
+    let mut shell = open_app(&fs);
+    write_page(&mut shell, "Hasło.md", FIRST);
+    write_page(&mut shell, "Hasło.md", SECOND);
+    let before = history_ids(&mut shell, "Hasło.md");
+    assert_eq!(before.len(), 2);
+    // Another program saves the page in Windows-1250.
+    fs.write_file(&format!("{VAULT}/Hasło.md"), CP1250, None);
+
+    assert_refused_as_not_utf8(&mut shell, &fs, "Hasło.md", CP1250);
+    assert_eq!(history_ids(&mut shell, "Hasło.md"), before);
+    for id in &before {
+        let read: HistoryReadResult = rpc(
+            &mut shell,
+            "history.read",
+            json!({ "pageId": "Hasło.md", "snapshotId": id }),
+        );
+        assert!(!read.content.is_empty());
+    }
+
+    // A character cut in half ("ż" is C5 BC) is refused too.
+    let truncated: &[u8] = b"Za\xc5";
+    fs.write_file(&format!("{VAULT}/Hasło.md"), truncated, None);
+    assert_refused_as_not_utf8(&mut shell, &fs, "Hasło.md", truncated);
+}
+
+#[test]
+fn a_page_with_the_replacement_character_itself_still_encrypts() {
+    // U+FFFD written as UTF-8 is the note's own character, not a decoding loss.
+    const TEXT: &str = "Zażółć \u{FFFD} jaźń\n";
+    let fs = notebook();
+    fs.write_file(&format!("{VAULT}/Znak.md"), TEXT.as_bytes(), None);
+    let mut shell = open_app(&fs);
+    assert_eq!(encrypt(&mut shell, "Znak.md").page_id, "Znak.mdenc");
+    assert_eq!(unlocked_content(&mut shell, "Znak.mdenc"), TEXT);
+}
+
+/// Locks `page` and unlocks it again with the password: the decrypted content.
+fn unlocked_content(shell: &mut AppShell, page: &str) -> String {
+    let locked: EncryptionLockNoteResult =
+        rpc(shell, "encryption.lockNote", json!({ "pageId": page }));
+    assert!(locked.ok);
+    let unlocked: EncryptionUnlockNoteResult = rpc(
+        shell,
+        "encryption.unlockNote",
+        json!({ "pageId": page, "password": PASSWORD }),
+    );
+    assert!(unlocked.ok);
+    unlocked.page.expect("the unlocked page").content
+}
+
+#[test]
+fn utf8_with_crlf_or_a_byte_order_mark_encrypts_as_before() {
+    const TEXT: &str = "Zażółć gęślą jaźń\r\n";
+    let fs = notebook();
+    fs.write_file(&format!("{VAULT}/Crlf.md"), TEXT.as_bytes(), None);
+    let bom = format!("\u{FEFF}{TEXT}");
+    fs.write_file(&format!("{VAULT}/Bom.md"), bom.as_bytes(), None);
+    let mut shell = open_app(&fs);
+
+    assert_eq!(encrypt(&mut shell, "Crlf.md").page_id, "Crlf.mdenc");
+    assert!(fs.file(&format!("{VAULT}/Crlf.md")).is_none());
+    assert_eq!(unlocked_content(&mut shell, "Crlf.mdenc"), TEXT);
+
+    // The vault reads text without its byte order mark, as it did before.
+    assert_eq!(encrypt(&mut shell, "Bom.md").page_id, "Bom.mdenc");
+    assert!(fs.file(&format!("{VAULT}/Bom.md")).is_none());
+    assert_eq!(unlocked_content(&mut shell, "Bom.mdenc"), TEXT);
+    assert_no_plaintext(&fs, &["zażółć", "Zażółć"]);
+}
