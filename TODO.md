@@ -98,18 +98,6 @@ additional deep-dive audit waves whenever the backlog drains while quota remains
     - A Tauri unit test of the deep-link log-line formatter shows no key or text.
     - On current `main` the key appears in the line.
 
-- **[TEST] Add property tests for brulion-qurl's encoding, path normalisation and IDNA** *(proposed by audit-2-rust-storage-sync, 2026-12-16)*
-  - **Scope:** `rust/crates/brulion-qurl/`
-  - **Problem:** 1.8k LOC have 12 tests and no `tests/` folder. Sync, CalDAV and publishing build every address with it. The untested parts are `normalize_path_segments` (`src/url.rs:1051`, hand-written index arithmetic over `out_buf`), the `%`-recoding loop (`url.rs:185-258`, which reads `input[i + 1]`/`input[i + 2]`), `encode_query_value` (`src/query.rs:13`), inet_aton forms in `parse_ip4` (`url.rs:957`) and punycode/IDNA (`src/idna.rs`).
-  - **Done when:** These paths have property tests and fixed tests that pin the current Qt-compatible behaviour. Any mismatch the tests find is fixed or written down as a known difference.
-  - **Tests:** Proptests:
-    - remote-path normalisation matches the RFC 3986 §5.2.4 `remove_dot_segments` reference and is idempotent;
-    - `from_percent_encoding(to_percent_encoding(s)) == s` for any UTF-8, including `ąćęłńóśźż`;
-    - `encode_query_value` is idempotent, and no input (`%`, `%4`, `%zz`, `%e2%82`) panics;
-    - `punycode_decode(punycode_encode(x)) == x`.
-
-    Fixed cases: `127.1`, `0x7f.1`, `2130706433` and `0177.0.0.1` all give `127.0.0.1`; `..` above the root; `//a//../b`. Run `cargo test -p brulion-qurl`.
-
 - **[TEST] Cover brulion-caldav incremental sync edge cases against a mock server** *(proposed by audit-2-rust-storage-sync, 2026-12-16)*
   - **Scope:** `rust/crates/brulion-caldav/`
   - **Problem:** 13.7k LOC and 134 tests. Untested:
