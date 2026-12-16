@@ -1458,3 +1458,71 @@ fn an_unlinked_notebook_refuses() {
     assert_eq!(error.code, ErrorCode::Validation);
     assert_eq!(github.requests().len(), 0);
 }
+
+#[test]
+fn forgejo_pull_pages_a_large_tree() {
+    // Forgejo and Gitea list a recursive tree 1000 entries a page (`[api]
+    // DEFAULT_GIT_TREES_PER_PAGE`), `truncated` while pages follow: a notebook of more files is
+    // pulled page by page, not refused as too large.
+    let github = FakeGitHub::new();
+    let mut files: Vec<(String, Bytes)> = (0..2496)
+        .map(|i| {
+            (
+                format!("Notatki/notatka-{i:04}.md"),
+                format!("- {i}\n").into_bytes(),
+            )
+        })
+        .collect();
+    files.push((
+        "Notatki/zażółć.md".to_owned(),
+        "# Zażółć gęślą jaźń\n".as_bytes().to_vec(),
+    ));
+    files.push((
+        "Notatki/Gęślą jaźń/ąćęłńóśźż.md".to_owned(),
+        "- ąćęłńóśźż\n".as_bytes().to_vec(),
+    ));
+    let borrowed: Vec<(&str, &[u8])> = files
+        .iter()
+        .map(|(p, b)| (p.as_str(), b.as_slice()))
+        .collect();
+    github.create_repo("jan", "notatki", &borrowed);
+    let mut nb = Notebook::new(&github, "Notatki");
+    let host = OtherHost::new("forgejo", &nb.lp, &github);
+    // 2498 files and 2 folders: pages of 1000, 1000 and 500 entries.
+    host.forgejo
+        .as_ref()
+        .expect("forgejo")
+        .tree_page_size
+        .set(1000);
+    host.link(&mut nb, "Notatki");
+
+    let report = nb.pull();
+    assert!(
+        !report.failed(),
+        "{:?}: {} {}",
+        report.error.code,
+        report.error.message,
+        report.refused
+    );
+    assert_eq!(report.downloaded, 2498);
+    let got = nb.files();
+    assert_eq!(got.len(), 2498);
+    let mut want: Vec<String> = files
+        .iter()
+        .map(|(p, _)| p.strip_prefix("Notatki/").expect("inside").to_owned())
+        .collect();
+    want.sort_by(|a, b| brulion_util::strings::utf16_cmp(a, b));
+    assert_eq!(got, want);
+    assert_eq!(nb.read("zażółć.md"), "# Zażółć gęślą jaźń\n".as_bytes());
+    assert_eq!(
+        nb.read("Gęślą jaźń/ąćęłńóśźż.md"),
+        "- ąćęłńóśźż\n".as_bytes()
+    );
+    let pages = host
+        .log()
+        .iter()
+        .filter(|l| l.starts_with("GET repos/jan/notatki/git/trees/"))
+        .count();
+    assert_eq!(pages, 3, "{:?}", host.log());
+    assert!(nb.changes().is_empty());
+}
