@@ -14,7 +14,10 @@
 //!   [`LockState::retry_at`] / [`LockState::retry_wait_ms`] — after 5 wrong ones a wait of 30 s,
 //!   growing to 15 minutes, kept across restarts ([`LockState::attempts`] /
 //!   [`LockState::restore_attempts`]: wall-clock times the app stores). A clock set back does
-//!   not end the wait: [`LockState::observe_wall_clock`] starts it again from the rollback.
+//!   not end the wait: [`LockState::observe_wall_clock`] starts it again from the rollback. A
+//!   clock set forward does not end it either: within one run the wait is also measured on the
+//!   monotonic clock (the time of the last wrong PIN there is kept in memory, never stored), and a
+//!   PIN may be tried only once the wait is over on both clocks.
 //! * PIN — [`is_valid_pin`] (4–16 digits), [`hash_pin`] / [`verify_pin`] — PBKDF2-SHA512,
 //!   210 000 rounds, a random salt (`brulion_crypto::hash_secret`), stored per device, never
 //!   synced.
@@ -84,7 +87,10 @@ pub fn retry_delay_ms(failures: i32) -> i64 {
 }
 
 /// The lock's state. Times of the foreground/background/idle events are a monotonic clock's (ms);
-/// times of PIN attempts are wall-clock ms (they must survive a restart).
+/// times of PIN attempts are both: wall-clock ms (stored, they must survive a restart) and the
+/// same monotonic clock's ms (in memory only: a wall clock set forward cannot shorten the wait
+/// within one run). The monotonic clock is the host's ([`brulion_host::Clock::monotonic_ms`] or
+/// the like), passed in like every other time: this crate reads no clock itself.
 #[derive(Clone, Debug, Default)]
 pub struct LockState {
     policy: Policy,
@@ -93,6 +99,9 @@ pub struct LockState {
     background_since: i64,
     last_activity: i64,
     attempts: Attempts,
+    /// Monotonic ms of the last wrong PIN in this run; `None` when there was none since the start
+    /// (or the last success), so only the stored wall-clock anchor counts — as after a restart.
+    last_failure_mono: Option<i64>,
 }
 
 impl LockState {
@@ -192,20 +201,28 @@ impl LockState {
     pub fn unlocked(&mut self, now: i64) {
         self.locked = false;
         self.last_activity = now;
-        self.attempts = Attempts::default();
+        self.reset_attempts();
     }
 
     /// The lock was switched off: never locked.
     pub fn disable(&mut self) {
         self.policy.enabled = false;
         self.locked = false;
-        self.attempts = Attempts::default();
+        self.reset_attempts();
     }
 
-    /// A wrong PIN at wall-clock `wall_now`.
-    pub fn failed_attempt(&mut self, wall_now: i64) {
-        self.attempts.failures += 1;
+    /// A right PIN that does not change whether the app is locked (the current PIN asked for
+    /// before a change of the lock's settings): wrong PINs forgotten.
+    pub fn reset_attempts(&mut self) {
+        self.attempts = Attempts::default();
+        self.last_failure_mono = None;
+    }
+
+    /// A wrong PIN at wall-clock `wall_now` and monotonic `mono_now`.
+    pub fn failed_attempt(&mut self, wall_now: i64, mono_now: i64) {
+        self.attempts.failures = self.attempts.failures.saturating_add(1);
         self.attempts.last_failure = wall_now;
+        self.last_failure_mono = Some(mono_now);
     }
 
     /// Tell the state the wall clock reads `wall_now`; call it before [`Self::attempt_allowed`]
@@ -217,39 +234,66 @@ impl LockState {
     /// the app then stores them again, so a restart with the clock still set back keeps the
     /// earlier anchor (and one that was not stored only makes the wait longer: the restored,
     /// later anchor is moved back to the new `wall_now`).
-    pub fn observe_wall_clock(&mut self, wall_now: i64) -> bool {
-        if retry_delay_ms(self.attempts.failures) == 0 || wall_now >= self.attempts.last_failure {
+    ///
+    /// The monotonic clock never goes back; should a host's do so anyway (`mono_now` before the
+    /// in-memory time of the last failure), that anchor moves back to `mono_now` the same way:
+    /// the wait is never shorter than one delay of real time, and never stuck for longer. (That
+    /// anchor is never stored, so it does not count in the result.)
+    pub fn observe_wall_clock(&mut self, wall_now: i64, mono_now: i64) -> bool {
+        if retry_delay_ms(self.attempts.failures) == 0 {
+            return false;
+        }
+        if let Some(anchor) = self.last_failure_mono
+            && mono_now < anchor
+        {
+            self.last_failure_mono = Some(mono_now);
+        }
+        if wall_now >= self.attempts.last_failure {
             return false;
         }
         self.attempts.last_failure = wall_now;
         true
     }
 
-    /// May a PIN be tried at `wall_now` (the wait after wrong ones is over)? Only once
-    /// [`retry_delay_ms`] has passed since the last failure on the wall clock: a clock set back
-    /// before the last failure is not over (see [`Self::observe_wall_clock`], which bounds that
-    /// wait to one delay from the rollback).
-    pub fn attempt_allowed(&self, wall_now: i64) -> bool {
-        match retry_delay_ms(self.attempts.failures) {
-            0 => true,
-            delay => wall_now >= self.attempts.last_failure.saturating_add(delay),
-        }
+    /// May a PIN be tried at `wall_now` / `mono_now` (the wait after wrong ones is over)? Only
+    /// once [`retry_delay_ms`] has passed since the last failure on the wall clock *and*, when
+    /// that failure happened in this run, on the monotonic clock: a wall clock set back before
+    /// the last failure is not over (see [`Self::observe_wall_clock`], which bounds that wait to
+    /// one delay from the rollback), and neither is one set forward while real time stood still.
+    pub fn attempt_allowed(&self, wall_now: i64, mono_now: i64) -> bool {
+        self.retry_wait_ms(wall_now, mono_now) == 0
     }
 
-    /// How long (ms) before the next PIN may be tried at `wall_now`, 0 when at once; never more
-    /// than the current [`retry_delay_ms`] (a clock still set back before the anchor, not yet
-    /// passed to [`Self::observe_wall_clock`], shows the full delay).
-    pub fn retry_wait_ms(&self, wall_now: i64) -> i64 {
-        if self.attempt_allowed(wall_now) {
+    /// How long (ms) before the next PIN may be tried at `wall_now` / `mono_now`, 0 when at once:
+    /// the longer of the wall-clock and the monotonic wait, never more than the current
+    /// [`retry_delay_ms`] (a clock still set back before an anchor, not yet passed to
+    /// [`Self::observe_wall_clock`], shows the full delay).
+    pub fn retry_wait_ms(&self, wall_now: i64, mono_now: i64) -> i64 {
+        let delay = retry_delay_ms(self.attempts.failures);
+        if delay == 0 {
             return 0;
         }
-        let delay = retry_delay_ms(self.attempts.failures);
-        self.retry_at().saturating_sub(wall_now).clamp(1, delay)
+        let wait_from = |anchor: i64, now: i64| {
+            if now >= anchor.saturating_add(delay) {
+                0
+            } else {
+                anchor
+                    .saturating_add(delay)
+                    .saturating_sub(now)
+                    .clamp(1, delay)
+            }
+        };
+        let wall_wait = wait_from(self.attempts.last_failure, wall_now);
+        let mono_wait = self
+            .last_failure_mono
+            .map_or(0, |anchor| wait_from(anchor, mono_now));
+        wall_wait.max(mono_wait)
     }
 
-    /// When the next PIN may be tried (wall-clock ms), 0 when at once (no wait for this many
-    /// failures). Use [`Self::attempt_allowed`] to decide, not a comparison with 0: an anchor
-    /// near the epoch can make the time itself 0.
+    /// When the next PIN may be tried on the wall clock (ms), 0 when at once (no wait for this
+    /// many failures). Within a run the monotonic wait may end later (a clock set forward): use
+    /// [`Self::attempt_allowed`] / [`Self::retry_wait_ms`] to decide, not this time (and not a
+    /// comparison with 0: an anchor near the epoch can make the time itself 0).
     pub fn retry_at(&self) -> i64 {
         match retry_delay_ms(self.attempts.failures) {
             0 => 0,
@@ -261,6 +305,9 @@ impl LockState {
         self.attempts
     }
 
+    /// Restore the stored attempts (at the start, or when a notebook's are loaded again). The
+    /// in-memory monotonic time of a wrong PIN in this run is kept: loading the stored attempts
+    /// again never ends a wait early (it can only keep one delay of real time running).
     pub fn restore_attempts(&mut self, attempts: Attempts) {
         self.attempts = attempts;
     }

@@ -319,8 +319,11 @@ impl AppLockController {
     /// Seconds before the next PIN may be tried (`0` when allowed immediately).
     /// Never more than the current step's wait: a clock set back before the last wrong PIN shows
     /// the full wait (the next [`Self::unlock`] restarts it from then).
+    /// Nor is a clock set forward: within a run the wait is also measured on the monotonic clock.
     pub fn retry_seconds(&self, host: &dyn AppLockHost) -> i32 {
-        let wait_ms = self.state.retry_wait_ms(host.wall_ms());
+        let wait_ms = self
+            .state
+            .retry_wait_ms(host.wall_ms(), host.monotonic_ms());
         i32::try_from((wait_ms + 999) / 1000).unwrap_or(i32::MAX)
     }
 
@@ -339,7 +342,8 @@ impl AppLockController {
     // ---- Mutations & unlocking ------------------------------------------------------------------
 
     /// Enables the lock with `pin` or changes an existing PIN (`current` must match when a PIN is
-    /// already set). Also switches the method to `"pin"`.
+    /// already set — a check throttled and counted like [`Self::unlock`]). Also switches the
+    /// method to `"pin"`.
     pub fn set_pin(
         &mut self,
         settings: &mut AppSettings,
@@ -347,12 +351,10 @@ impl AppLockController {
         current: &str,
         pin: &str,
     ) -> LockResult {
-        if self.has_pin(settings) && !verify_pin(&settings.value_string(KEY_LOCK_PIN, ""), current)
+        if self.has_pin(settings)
+            && let Err(refused) = self.check_current_pin(settings, host, current)
         {
-            return LockResult::err(tr!(
-                "brulion::shell::AppLockController",
-                "The current PIN is wrong."
-            ));
+            return refused;
         }
         if !is_valid_pin(pin) {
             return LockResult::err(tr!(
@@ -376,7 +378,7 @@ impl AppLockController {
     }
 
     /// Switches to the device's screen lock / biometrics (`current` must match if currently using
-    /// a PIN).
+    /// a PIN — a check throttled and counted like [`Self::unlock`]).
     pub fn use_device(
         &mut self,
         settings: &mut AppSettings,
@@ -391,19 +393,17 @@ impl AppLockController {
         }
         if self.method(settings) == "pin"
             && self.has_pin(settings)
-            && !verify_pin(&settings.value_string(KEY_LOCK_PIN, ""), current)
+            && let Err(refused) = self.check_current_pin(settings, host, current)
         {
-            return LockResult::err(tr!(
-                "brulion::shell::AppLockController",
-                "The current PIN is wrong."
-            ));
+            return refused;
         }
         settings.set_value(KEY_LOCK_METHOD, SettingValue::String("device".to_owned()));
         self.apply_policy(settings, host);
         LockResult::ok()
     }
 
-    /// Disables the app lock (`current` must match when the method is `"pin"`).
+    /// Disables the app lock (`current` must match when the method is `"pin"` — a check throttled
+    /// and counted like [`Self::unlock`]).
     pub fn turn_off(
         &mut self,
         settings: &mut AppSettings,
@@ -412,12 +412,9 @@ impl AppLockController {
     ) -> LockResult {
         if self.method(settings) == "pin"
             && self.has_pin(settings)
-            && !verify_pin(&settings.value_string(KEY_LOCK_PIN, ""), current)
+            && let Err(refused) = self.check_current_pin(settings, host, current)
         {
-            return LockResult::err(tr!(
-                "brulion::shell::AppLockController",
-                "The current PIN is wrong."
-            ));
+            return refused;
         }
         settings.set_value(KEY_LOCK_PIN, SettingValue::String(String::new()));
         settings.set_value(KEY_LOCK_METHOD, SettingValue::String("none".to_owned()));
@@ -443,20 +440,9 @@ impl AppLockController {
         }
         // A clock set back while a wait runs restarts the wait instead of ending it; the moved
         // anchor is stored at once so a restart keeps it.
-        if self.state.observe_wall_clock(host.wall_ms()) {
-            self.store_attempts(settings);
-        }
-        if !self.state.attempt_allowed(host.wall_ms()) {
-            let wait = self.retry_seconds(host);
-            let msg = tr!(
-                "brulion::shell::AppLockController",
-                "Too many wrong PINs. Try again in %n second(s)."
-            )
-            .replace("%n", &wait.to_string());
-            self.events.push(AppLockEvent::UnlockFinished {
-                ok: false,
-                error: msg,
-            });
+        if let Err(error) = self.throttle(settings, host) {
+            self.events
+                .push(AppLockEvent::UnlockFinished { ok: false, error });
             return;
         }
         if self.checking {
@@ -499,7 +485,8 @@ impl AppLockController {
             });
             return;
         }
-        self.state.failed_attempt(host.wall_ms());
+        self.state
+            .failed_attempt(host.wall_ms(), host.monotonic_ms());
         self.store_attempts(settings);
         let wait = self.retry_seconds(host);
         let error = if wait > 0 {
@@ -623,6 +610,56 @@ impl AppLockController {
     }
 
     // ---- Internal -------------------------------------------------------------------------------
+
+    /// The wrong-PIN wait before any PIN check: a wall clock set back while a wait runs restarts
+    /// the wait instead of ending it (the moved anchor is stored at once so a restart keeps it),
+    /// and one set forward does not end it either (the monotonic wait). `Err` with the message
+    /// while the wait runs.
+    fn throttle(
+        &mut self,
+        settings: &mut AppSettings,
+        host: &dyn AppLockHost,
+    ) -> Result<(), String> {
+        let (wall, mono) = (host.wall_ms(), host.monotonic_ms());
+        if self.state.observe_wall_clock(wall, mono) {
+            self.store_attempts(settings);
+        }
+        if self.state.attempt_allowed(wall, mono) {
+            return Ok(());
+        }
+        let wait = self.retry_seconds(host);
+        Err(tr!(
+            "brulion::shell::AppLockController",
+            "Too many wrong PINs. Try again in %n second(s)."
+        )
+        .replace("%n", &wait.to_string()))
+    }
+
+    /// The current PIN asked for before a change of the lock (while unlocked): refused during the
+    /// wrong-PIN wait (even the right one), a wrong one counted and stored as by [`Self::unlock`],
+    /// the right one forgets the wrong ones.
+    fn check_current_pin(
+        &mut self,
+        settings: &mut AppSettings,
+        host: &dyn AppLockHost,
+        current: &str,
+    ) -> Result<(), LockResult> {
+        self.throttle(settings, host).map_err(LockResult::err)?;
+        if verify_pin(&settings.value_string(KEY_LOCK_PIN, ""), current) {
+            if self.state.attempts() != Attempts::default() {
+                self.state.reset_attempts();
+                self.store_attempts(settings);
+            }
+            return Ok(());
+        }
+        self.state
+            .failed_attempt(host.wall_ms(), host.monotonic_ms());
+        self.store_attempts(settings);
+        Err(LockResult::err(tr!(
+            "brulion::shell::AppLockController",
+            "The current PIN is wrong."
+        )))
+    }
 
     fn policy(&self, settings: &AppSettings, host: &dyn AppLockHost) -> Policy {
         Policy {
