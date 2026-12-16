@@ -263,6 +263,9 @@ export function TypedPropertyRow({
     kind === 'tags' || kind === 'list' || kind === 'links' || kind === 'aliases';
 
   const handleChipInputKeyDown = (e: KeyboardEvent<HTMLInputElement>) => {
+    // An IME composition owns its keys: Enter or a comma confirms the composed text and Escape
+    // cancels it (Chromium: `isComposing`; WebKit fires the confirming key with `keyCode` 229).
+    if (e.nativeEvent.isComposing || e.keyCode === 229) return;
     if (suggestOpen && suggestions.length > 0) {
       if (e.key === 'ArrowDown') {
         e.preventDefault();
@@ -369,6 +372,8 @@ export function TypedPropertyRow({
             onChange={(e) => setKeyDraft(e.target.value)}
             onBlur={commitRenameKey}
             onKeyDown={(e) => {
+              // Enter or Escape inside an IME composition belongs to the composition.
+              if (e.nativeEvent.isComposing || e.keyCode === 229) return;
               if (e.key === 'Enter') commitRenameKey();
               if (e.key === 'Escape') {
                 e.preventDefault();
