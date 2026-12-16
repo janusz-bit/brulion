@@ -39,6 +39,11 @@ struct Location {
     stream: i32,
 }
 
+/// Objects being loaded at once, one inside another (an object in an object stream, its
+/// /Length…): a file's chain of object streams each inside the next is cut there, not followed
+/// down the stack.
+const MAX_LOADING: usize = 32;
+
 const NOWHERE: Location = Location {
     offset: -1,
     stream: 0,
@@ -105,7 +110,10 @@ impl<'a> Document<'a> {
         if let Some(o) = self.cache.get(&num) {
             return o.clone();
         }
-        if self.cache.len() >= self.limits.max_objects || self.loading.contains(&num) {
+        if self.cache.len() >= self.limits.max_objects
+            || self.loading.len() >= MAX_LOADING
+            || self.loading.contains(&num)
+        {
             return Object::Null;
         }
         self.loading.insert(num);
@@ -359,7 +367,10 @@ impl<'a> Document<'a> {
                 return false;
             };
             let num = start.wrapping_add(i);
-            if kind == b"n" && !self.xref.contains_key(&num) {
+            if kind == b"n"
+                && !self.xref.contains_key(&num)
+                && self.xref.len() < self.limits.max_objects
+            {
                 self.xref.insert(num, Location { offset, stream: 0 });
             }
         }
@@ -374,11 +385,17 @@ impl<'a> Document<'a> {
         let widths = xref_widths(o.dict());
         let (data, widths) = (data?, widths?);
         let index = xref_index(o.dict());
+        // At most the limits' objects of rows (a few kilobytes of Flate unpack to millions).
+        let mut rows = 0;
         let mut at = 0;
-        for &[first, count] in index.as_chunks::<2>().0 {
+        'pairs: for &[first, count] in index.as_chunks::<2>().0 {
             let mut i = 0;
             while i < count && at + widths.row <= data.len() {
+                if rows >= self.limits.max_objects || self.xref.len() >= self.limits.max_objects {
+                    break 'pairs;
+                }
                 self.add_xref_row(first.wrapping_add(i), &data, at, &widths);
+                rows += 1;
                 i += 1;
                 at += widths.row;
             }
@@ -533,5 +550,155 @@ fn paeth(left: i32, up: i32, up_left: i32) -> i32 {
         up
     } else {
         up_left
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn zlib_stored(data: &[u8]) -> Vec<u8> {
+        // A zlib stream of stored blocks (no compressor in the library's own dependencies).
+        let mut out = vec![0x78, 0x01];
+        let chunks: Vec<&[u8]> = data.chunks(0xffff).collect();
+        for (i, chunk) in chunks.iter().enumerate() {
+            out.push(u8::from(i + 1 == chunks.len()));
+            let len = chunk.len() as u16;
+            out.extend(len.to_le_bytes());
+            out.extend((!len).to_le_bytes());
+            out.extend_from_slice(chunk);
+        }
+        if chunks.is_empty() {
+            out.extend([1, 0, 0, 0xff, 0xff]);
+        }
+        let (mut a, mut b) = (1u32, 0u32);
+        for &x in data {
+            a = (a + u32::from(x)) % 65521;
+            b = (b + a) % 65521;
+        }
+        out.extend(((b << 16) | a).to_be_bytes());
+        out
+    }
+
+    /// A cross-reference stream of more one-byte rows than the limits' objects: no more entries
+    /// than those (it was one per row).
+    #[test]
+    fn rows_of_a_cross_reference_stream_stay_within_the_limits() {
+        let packed = zlib_stored(&vec![1u8; 100_000]);
+        let mut pdf = format!(
+            "%PDF-1.5\n5 0 obj\n<< /Type /XRef /Size 2147483647 /Index [0 2147483647] /W [1 0 0] /Filter /FlateDecode /Length {} >>\nstream\n",
+            packed.len()
+        )
+        .into_bytes();
+        pdf.extend(&packed);
+        pdf.extend(b"\nendstream\nendobj\nstartxref\n9\n%%EOF\n");
+        let limits = Limits {
+            max_objects: 500,
+            ..Limits::default()
+        };
+        let doc = Document::new(&pdf, &limits);
+        assert_eq!(doc.xref.len(), 500);
+    }
+
+    /// The same for a classic table's rows.
+    #[test]
+    fn rows_of_a_table_stay_within_the_limits() {
+        // Four sections of 250 rows (each within the limits on its own).
+        let mut pdf = b"%PDF-1.4\nxref\n".to_vec();
+        for section in 0..4 {
+            pdf.extend(format!("{} 250\n", section * 250).into_bytes());
+            for _ in 0..250 {
+                pdf.extend(b"0000000009 00000 n \n");
+            }
+        }
+        pdf.extend(b"trailer\n<< /Size 1000 >>\nstartxref\n9\n%%EOF\n");
+        let limits = Limits {
+            max_objects: 500,
+            ..Limits::default()
+        };
+        let doc = Document::new(&pdf, &limits);
+        assert_eq!(doc.xref.len(), 500);
+        assert!(doc.trailer.dict().is_some());
+    }
+
+    /// "obj" at the file's first byte: no header before it, no panic going back past offset 0.
+    #[test]
+    fn an_object_header_before_offset_zero() {
+        for (data, at, want) in [
+            (&b"obj"[..], 0, None),
+            (b"1 0 obj", 4, Some((1, 0))),
+            (b"0 obj", 2, None),
+            (b" 7 0 obj", 5, Some((7, 1))),
+            (b"x7 0 obj", 5, None),
+        ] {
+            let doc = Document::new(data, &Limits::default());
+            assert_eq!(doc.object_header_before(at), want, "{data:?}");
+        }
+    }
+
+    fn parms(predictor: i32, columns: i64) -> Dict {
+        let mut d = Dict::new();
+        d.insert(b"Predictor".to_vec(), Object::Number(f64::from(predictor)));
+        d.insert(b"Columns".to_vec(), Object::Number(columns as f64));
+        d
+    }
+
+    /// PNG predictors over data shorter than a row, wide columns and filter bytes of no PNG
+    /// filter: the output a row per (columns + 1) bytes, never more.
+    #[test]
+    fn unpredicted_is_bounded_by_its_rows() {
+        for predictor in [1, 2, 10, 11, 12, 13, 14, 15, 99] {
+            for columns in [-5, 0, 1, 7, 65536, 1 << 40] {
+                for data in [&[][..], &[2][..], &[4, 9, 9][..], &[255; 100][..]] {
+                    let p = parms(predictor, columns);
+                    let out = unpredicted(data.to_vec(), Some(&p));
+                    if predictor < 10 {
+                        assert_eq!(out, data);
+                        continue;
+                    }
+                    let columns = columns.clamp(1, 1 << 16) as usize;
+                    assert_eq!(out.len(), data.len().div_ceil(columns + 1) * columns);
+                }
+            }
+        }
+        // Up (2) over two rows; an unknown filter (7) as None.
+        let p = parms(12, 2);
+        assert_eq!(unpredicted(vec![0, 1, 2, 2, 1, 1], Some(&p)), [1, 2, 2, 3]);
+        assert_eq!(unpredicted(vec![7, 1, 2, 7, 5], Some(&p)), [1, 2, 5, 0]);
+    }
+
+    #[test]
+    fn xref_widths_and_fields() {
+        let w = |items: &[f64]| {
+            let mut d = Dict::new();
+            let array = items.iter().map(|&n| Object::Number(n)).collect();
+            d.insert(b"W".to_vec(), Object::Array(std::rc::Rc::new(array)));
+            xref_widths(Some(&d)).map(|w| (w.w, w.row))
+        };
+        assert_eq!(w(&[8.0, 8.0, 8.0]), Some(([8, 8, 8], 24)));
+        assert_eq!(w(&[99.0, -1.0, 1e30]), Some(([8, 0, 8], 16)));
+        assert_eq!(w(&[0.0, 0.0, 0.0]), None);
+        assert_eq!(w(&[1.0, 4.0]), None);
+        let widths = XrefWidths {
+            w: [8, 8, 8],
+            row: 24,
+        };
+        let row = [0xffu8; 24];
+        assert_eq!(xref_field(&row, 0, &widths, 2, 0), -1);
+        let widths = XrefWidths {
+            w: [0, 2, 0],
+            row: 2,
+        };
+        assert_eq!(xref_field(&[1, 2], 0, &widths, 0, 1), 1);
+        assert_eq!(xref_field(&[1, 2], 0, &widths, 1, 0), 0x102);
+    }
+
+    #[test]
+    fn offsets_in_object_streams_out_of_range() {
+        let data = b"1 -5 2 99999999999999999999 3 9223372036854775807 ";
+        assert_eq!(offset_in_object_stream(data, 3, 1), Some(-5));
+        assert_eq!(offset_in_object_stream(data, 3, 2), None);
+        assert_eq!(offset_in_object_stream(data, i32::MAX, 9), None);
+        assert_eq!(offset_in_object_stream(data, -5, 1), None);
     }
 }
