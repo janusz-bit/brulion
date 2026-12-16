@@ -3169,7 +3169,8 @@ pub fn collect_caldav_event_alarms(
 }
 
 /// Resolves an optional `calendar_id` against `settings` (falling back to the first writable
-/// event calendar when `calendar_id` is empty).
+/// event calendar when `calendar_id` is empty: not read-only, its events shown, and not a
+/// task-only collection — the checks `planned_change` makes of an explicit id).
 fn resolve_target_calendar<'a>(
     settings: &'a CalendarSettings,
     calendar_id: &str,
@@ -3183,7 +3184,11 @@ fn resolve_target_calendar<'a>(
     settings
         .calendars
         .iter()
-        .find(|c| c.show_events && !c.read_only)
+        .find(|c| {
+            c.show_events
+                && !c.read_only
+                && (c.components.is_empty() || c.components.iter().any(|k| k == "VEVENT"))
+        })
         .ok_or_else(|| "No writable CalDAV calendar is configured".to_owned())
 }
 
@@ -5177,5 +5182,2492 @@ END:VCALENDAR\r\n";
         assert_eq!(status.global_bytes, 10_000);
         assert_eq!(status.connected_devices, 2);
         assert_eq!(status.errors, 0);
+    }
+}
+
+/// Offline coverage of the CalDAV, GitHub and Syncthing helpers: a temporary `CalendarStore`,
+/// fixed clocks and zones, hand-built reports and transports — no network, no device.
+#[cfg(test)]
+mod logic_tests {
+    use brulion_caldav::store::{CalendarState, EventChangeKind};
+
+    use super::*;
+
+    const POLISH: &str = "Zażółć gęślą jaźń — ąćęłńóśźż ĄĆĘŁŃÓŚŹŻ";
+
+    fn warsaw() -> TimeZone {
+        TimeZone::get("Europe/Warsaw").expect("Europe/Warsaw zone")
+    }
+
+    fn ts(text: &str) -> Timestamp {
+        text.parse().expect("RFC 3339 timestamp")
+    }
+
+    fn zoned(y: i16, m: i8, d: i8, h: i8, min: i8, tz: &TimeZone) -> ZonedDateTime {
+        jiff::civil::date(y, m, d)
+            .at(h, min, 0, 0)
+            .to_zoned_datetime(tz.clone())
+            .expect("zoned time")
+    }
+
+    fn event_entry(id: &str, account: &str) -> CalendarEntry {
+        CalendarEntry {
+            id: id.to_owned(),
+            account: account.to_owned(),
+            url: format!("https://dav.example.org/cal/jan/{id}/"),
+            name: id.to_owned(),
+            show_events: true,
+            alarms: true,
+            visible: true,
+            ..CalendarEntry::default()
+        }
+    }
+
+    fn account(id: &str, addresses: &[&str]) -> Account {
+        Account {
+            id: id.to_owned(),
+            server: "https://dav.example.org".to_owned(),
+            user: "jan".to_owned(),
+            name: "Konto główne".to_owned(),
+            addresses: addresses.iter().map(|a| (*a).to_owned()).collect(),
+            ..Account::default()
+        }
+    }
+
+    fn settings_of(calendars: Vec<CalendarEntry>, accounts: Vec<Account>) -> CalendarSettings {
+        CalendarSettings {
+            accounts,
+            calendars,
+            subscriptions: Vec::new(),
+        }
+    }
+
+    fn temp_store(settings: &CalendarSettings) -> (tempfile::TempDir, PathBuf, CalendarStore) {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let store_dir = dir.path().join("calendars").join("vault-ąę");
+        let folder = store_dir.to_string_lossy().into_owned();
+        let mut store = CalendarStore::new(&folder, Rc::new(StdFiles));
+        assert!(store.save_settings(settings));
+        (dir, store_dir, store)
+    }
+
+    fn create_args(date: &str, title: &str) -> CalDavCreateEventArgs {
+        CalDavCreateEventArgs {
+            calendar_id: String::new(),
+            title: title.to_owned(),
+            date: date.to_owned(),
+            end_date: None,
+            all_day: false,
+            start_time: None,
+            end_time: None,
+            location: String::new(),
+            description: String::new(),
+            recurrence_rule: String::new(),
+            reminder_minutes: None,
+            invitees: Vec::new(),
+        }
+    }
+
+    fn update_args(uid: &str) -> CalDavUpdateEventArgs {
+        CalDavUpdateEventArgs {
+            calendar_id: "c-events".to_owned(),
+            uid: uid.to_owned(),
+            instance: None,
+            title: None,
+            date: None,
+            end_date: None,
+            all_day: None,
+            start_time: None,
+            end_time: None,
+            location: None,
+            description: None,
+            recurrence_rule: None,
+            reminder_minutes: None,
+            invitees: None,
+        }
+    }
+
+    fn day(y: i16, m: i8, d: i8, time: Option<(i8, i8)>) -> EventMoment {
+        EventMoment::Day(DateSpec::new(
+            jiff::civil::date(y, m, d),
+            time.map(|(h, min)| Time::new(h, min, 0, 0).unwrap()),
+        ))
+    }
+
+    fn now_utc() -> ZonedDateTime {
+        ZonedDateTime::new(ts("2026-03-01T12:00:00Z"), TimeZone::UTC)
+    }
+
+    // ---------------------------------------------------------------------------------------
+    // resolve_target_calendar
+    // ---------------------------------------------------------------------------------------
+
+    #[test]
+    fn resolve_target_calendar_falls_back_to_first_writable_event_calendar() {
+        let read_only = CalendarEntry {
+            read_only: true,
+            ..event_entry("c-ro", "a-primary")
+        };
+        let hidden_tasks = CalendarEntry {
+            components: vec!["VTODO".to_owned()],
+            show_events: false,
+            ..event_entry("c-tasks", "a-primary")
+        };
+        let settings = settings_of(
+            vec![
+                read_only,
+                hidden_tasks,
+                event_entry("c-events", "a-primary"),
+                event_entry("c-later", "a-primary"),
+            ],
+            Vec::new(),
+        );
+        assert_eq!(
+            resolve_target_calendar(&settings, "").unwrap().id,
+            "c-events"
+        );
+        assert_eq!(
+            resolve_target_calendar(&settings, "  \t ").unwrap().id,
+            "c-events"
+        );
+    }
+
+    #[test]
+    fn resolve_target_calendar_fallback_skips_task_only_calendars_that_show_events() {
+        // `showEvents` defaults to true when a store's settings leave it out, so a task list
+        // can carry `show_events: true` while holding VTODOs only.
+        let task_only = CalendarEntry {
+            components: vec!["VTODO".to_owned()],
+            ..event_entry("c-tasks", "a-primary")
+        };
+        let with_events = CalendarEntry {
+            components: vec!["VEVENT".to_owned(), "VTODO".to_owned()],
+            ..event_entry("c-events", "a-primary")
+        };
+        let settings = settings_of(vec![task_only, with_events], Vec::new());
+        assert_eq!(
+            resolve_target_calendar(&settings, "").unwrap().id,
+            "c-events"
+        );
+    }
+
+    #[test]
+    fn resolve_target_calendar_explicit_id_wins_and_unknown_ids_fail() {
+        let settings = CalendarSettings {
+            subscriptions: vec![Subscription {
+                id: "s-święta".to_owned(),
+                url: "https://example.org/święta.ics".to_owned(),
+                ..Subscription::default()
+            }],
+            ..settings_of(
+                vec![
+                    event_entry("c-first", "a-primary"),
+                    event_entry("c-drugi-łąka", "a-primary"),
+                ],
+                Vec::new(),
+            )
+        };
+        assert_eq!(
+            resolve_target_calendar(&settings, "c-drugi-łąka")
+                .unwrap()
+                .id,
+            "c-drugi-łąka"
+        );
+        assert_eq!(
+            resolve_target_calendar(&settings, "  c-drugi-łąka \n")
+                .unwrap()
+                .id,
+            "c-drugi-łąka"
+        );
+        assert_eq!(
+            resolve_target_calendar(&settings, "c-nieznany").unwrap_err(),
+            "CalDAV calendar 'c-nieznany' not found"
+        );
+        // A subscription is no CalDAV calendar: it cannot be written to.
+        assert_eq!(
+            resolve_target_calendar(&settings, "s-święta").unwrap_err(),
+            "CalDAV calendar 's-święta' not found"
+        );
+    }
+
+    #[test]
+    fn resolve_target_calendar_without_writable_event_calendar_is_an_error() {
+        let settings = settings_of(
+            vec![
+                CalendarEntry {
+                    read_only: true,
+                    ..event_entry("c-ro", "a-primary")
+                },
+                CalendarEntry {
+                    show_events: false,
+                    ..event_entry("c-hidden", "a-primary")
+                },
+            ],
+            Vec::new(),
+        );
+        assert_eq!(
+            resolve_target_calendar(&settings, "").unwrap_err(),
+            "No writable CalDAV calendar is configured"
+        );
+        assert_eq!(
+            resolve_target_calendar(&settings_of(Vec::new(), Vec::new()), "").unwrap_err(),
+            "No writable CalDAV calendar is configured"
+        );
+    }
+
+    // ---------------------------------------------------------------------------------------
+    // apply_caldav_event_intent_in_store
+    // ---------------------------------------------------------------------------------------
+
+    #[test]
+    fn apply_intent_refuses_explicit_read_only_and_task_only_calendars_without_queueing() {
+        let settings = settings_of(
+            vec![
+                CalendarEntry {
+                    read_only: true,
+                    ..event_entry("c-ro", "a-primary")
+                },
+                CalendarEntry {
+                    components: vec!["VTODO".to_owned()],
+                    ..event_entry("c-tasks", "a-primary")
+                },
+                CalendarEntry {
+                    show_events: false,
+                    ..event_entry("c-hidden", "a-primary")
+                },
+            ],
+            vec![account("a-primary", &["jan@example.org"])],
+        );
+        let (_dir, _store_dir, mut store) = temp_store(&settings);
+        for (id, reason) in [
+            (
+                "c-ro",
+                "The server does not let this account change the calendar",
+            ),
+            ("c-tasks", "The calendar holds tasks only"),
+            ("c-hidden", "The calendar's events are not shown"),
+        ] {
+            let mut args = create_args("2026-05-04", POLISH);
+            args.calendar_id = id.to_owned();
+            let intent = build_create_intent(&args).unwrap();
+            let err = apply_caldav_event_intent_in_store(&mut store, intent, &warsaw(), now_utc())
+                .unwrap_err();
+            assert_eq!(err, reason, "calendar {id}");
+            assert_eq!(store.state(id), CalendarState::default(), "calendar {id}");
+        }
+    }
+
+    #[test]
+    fn apply_intent_generates_unique_uids_and_queues_creates_in_the_outbox() {
+        let settings = settings_of(
+            vec![event_entry("c-events", "a-primary")],
+            vec![account("a-primary", &["jan@example.org"])],
+        );
+        let (_dir, store_dir, mut store) = temp_store(&settings);
+
+        let mut uids = HashSet::new();
+        for n in 0..3 {
+            let intent = EventIntent {
+                kind: IntentKind::Create,
+                calendar_id: String::new(),
+                uid: "   ".to_owned(),
+                patch: EventPatch {
+                    title: Some(format!("{POLISH} #{n}")),
+                    times: EventTimes {
+                        start: Some(day(2026, 5, 4 + n, Some((10, 0)))),
+                        ..EventTimes::default()
+                    },
+                    ..EventPatch::default()
+                },
+                ..EventIntent::default()
+            };
+            let (cal, uid) =
+                apply_caldav_event_intent_in_store(&mut store, intent, &warsaw(), now_utc())
+                    .unwrap();
+            assert_eq!(cal, "c-events");
+            let suffix = uid.strip_prefix("brulion-event-").expect("uid prefix");
+            assert_eq!(suffix.len(), 16, "{uid}");
+            assert!(suffix.chars().all(|c| c.is_ascii_alphanumeric()), "{uid}");
+            assert!(uids.insert(uid), "UIDs must be unique");
+        }
+
+        let state = store.state("c-events");
+        assert_eq!(state.outbox.len(), 3);
+        for change in &state.outbox {
+            assert_eq!(change.kind, EventChangeKind::Create);
+            assert!(uids.contains(&change.uid));
+            assert!(
+                change.path.starts_with("/cal/jan/c-events/") && change.path.ends_with(".ics"),
+                "{}",
+                change.path
+            );
+            assert_eq!(state.resources[&change.path].uid, change.uid);
+            assert_eq!(state.resources[&change.path].kind, "VEVENT");
+        }
+
+        let listed =
+            list_caldav_events_from_store(&store_dir, "2026-05-04", "2026-05-06", &warsaw())
+                .unwrap();
+        let titles: Vec<&str> = listed.events.iter().map(|e| e.title.as_str()).collect();
+        assert_eq!(
+            titles,
+            vec![
+                format!("{POLISH} #0"),
+                format!("{POLISH} #1"),
+                format!("{POLISH} #2")
+            ]
+        );
+    }
+
+    #[test]
+    fn apply_intent_keeps_the_uid_and_polish_fields_of_a_built_create_intent() {
+        let settings = settings_of(
+            vec![event_entry("c-events", "a-primary")],
+            vec![account("a-primary", &["jan@example.org"])],
+        );
+        let (_dir, store_dir, mut store) = temp_store(&settings);
+        let mut args = create_args("2026-06-15", "Spotkanie w Łodzi — żółć");
+        args.start_time = Some("17:45".to_owned());
+        args.location = "Łódź, ul. Piotrkowska 1".to_owned();
+        args.description = "Omówić źródła błędów: ąćęłńóśźż".to_owned();
+        let intent = build_create_intent(&args).unwrap();
+        let built_uid = intent.uid.clone();
+        let (cal, uid) =
+            apply_caldav_event_intent_in_store(&mut store, intent, &warsaw(), now_utc()).unwrap();
+        assert_eq!(cal, "c-events");
+        assert_eq!(uid, built_uid);
+
+        let listed =
+            list_caldav_events_from_store(&store_dir, "2026-06-15", "2026-06-15", &warsaw())
+                .unwrap();
+        assert_eq!(listed.events.len(), 1);
+        let ev = &listed.events[0];
+        assert_eq!(ev.uid, uid);
+        assert_eq!(ev.title, "Spotkanie w Łodzi — żółć");
+        assert_eq!(ev.location, "Łódź, ul. Piotrkowska 1");
+        assert_eq!(ev.description, "Omówić źródła błędów: ąćęłńóśźż");
+        assert_eq!(ev.start_time.as_deref(), Some("17:45"));
+        // No end given: a timed event lasts an hour.
+        assert_eq!(ev.end_time.as_deref(), Some("18:45"));
+        assert!(!ev.all_day);
+        assert_eq!(ev.reminder_minutes, None);
+        assert!(ev.organizer.is_none());
+    }
+
+    #[test]
+    fn apply_intent_fills_default_addresses_from_the_calendars_account() {
+        let settings = settings_of(
+            vec![
+                event_entry("c-events", "a-primary"),
+                event_entry("c-bare", "a-bare"),
+            ],
+            vec![
+                account("a-primary", &["jan.kowalski@example.org"]),
+                account("a-bare", &[]),
+            ],
+        );
+        let (_dir, store_dir, mut store) = temp_store(&settings);
+
+        let mut args = create_args("2026-07-01", "Narada zespołu");
+        args.start_time = Some("08:00".to_owned());
+        args.invitees = vec![
+            " zofia@example.org ".to_owned(),
+            "   ".to_owned(),
+            "mailto:łukasz@example.org".to_owned(),
+        ];
+        let intent = build_create_intent(&args).unwrap();
+        assert!(intent.addresses.is_empty());
+        apply_caldav_event_intent_in_store(&mut store, intent, &warsaw(), now_utc()).unwrap();
+        let listed =
+            list_caldav_events_from_store(&store_dir, "2026-07-01", "2026-07-01", &warsaw())
+                .unwrap();
+        let ev = &listed.events[0];
+        assert_eq!(
+            ev.organizer.as_ref().map(|o| o.address.as_str()),
+            Some("jan.kowalski@example.org")
+        );
+        assert!(ev.is_organizer);
+        let attendees: Vec<&str> = ev.attendees.iter().map(|a| a.address.as_str()).collect();
+        assert_eq!(attendees, vec!["zofia@example.org", "łukasz@example.org"]);
+
+        // Explicit addresses are not replaced by the account's.
+        let mut args = create_args("2026-07-02", "Inny organizator");
+        args.invitees = vec!["zofia@example.org".to_owned()];
+        let mut intent = build_create_intent(&args).unwrap();
+        intent.addresses = vec!["sekretariat@example.org".to_owned()];
+        apply_caldav_event_intent_in_store(&mut store, intent, &warsaw(), now_utc()).unwrap();
+        let listed =
+            list_caldav_events_from_store(&store_dir, "2026-07-02", "2026-07-02", &warsaw())
+                .unwrap();
+        assert_eq!(
+            listed.events[0]
+                .organizer
+                .as_ref()
+                .map(|o| o.address.as_str()),
+            Some("sekretariat@example.org")
+        );
+
+        // An account without addresses cannot organize invitations.
+        let mut args = create_args("2026-07-03", "Bez adresu");
+        args.calendar_id = "c-bare".to_owned();
+        args.invitees = vec!["zofia@example.org".to_owned()];
+        let intent = build_create_intent(&args).unwrap();
+        assert_eq!(
+            apply_caldav_event_intent_in_store(&mut store, intent, &warsaw(), now_utc())
+                .unwrap_err(),
+            "The account names no address to invite people with"
+        );
+        assert!(store.state("c-bare").outbox.is_empty());
+    }
+
+    #[test]
+    fn apply_intent_handles_change_and_delete_of_known_and_unknown_events() {
+        let settings = settings_of(
+            vec![event_entry("c-events", "a-primary")],
+            vec![account("a-primary", &["jan@example.org"])],
+        );
+        let (_dir, store_dir, mut store) = temp_store(&settings);
+
+        let unknown = build_update_intent(&update_args("brak-takiego")).unwrap();
+        assert_eq!(
+            apply_caldav_event_intent_in_store(&mut store, unknown, &warsaw(), now_utc())
+                .unwrap_err(),
+            "No event of that UID in the calendar"
+        );
+
+        let mut args = create_args("2026-08-10", "Wizyta u lekarza");
+        args.start_time = Some("11:00".to_owned());
+        let (_, uid) = apply_caldav_event_intent_in_store(
+            &mut store,
+            build_create_intent(&args).unwrap(),
+            &warsaw(),
+            now_utc(),
+        )
+        .unwrap();
+
+        let mut change = update_args(&format!("  {uid}  "));
+        change.title = Some("Wizyta u lekarza — przełożona".to_owned());
+        change.start_time = Some("13:30".to_owned());
+        change.end_time = Some("14:15".to_owned());
+        change.location = Some("Przychodnia „Zdrój”".to_owned());
+        apply_caldav_event_intent_in_store(
+            &mut store,
+            build_update_intent(&change).unwrap(),
+            &warsaw(),
+            now_utc(),
+        )
+        .unwrap();
+        let state = store.state("c-events");
+        // A change of a create never sent replaces it in the outbox: still one create.
+        assert_eq!(state.outbox.len(), 1);
+        assert_eq!(state.outbox[0].kind, EventChangeKind::Create);
+        let listed =
+            list_caldav_events_from_store(&store_dir, "2026-08-10", "2026-08-10", &warsaw())
+                .unwrap();
+        assert_eq!(listed.events[0].title, "Wizyta u lekarza — przełożona");
+        assert_eq!(listed.events[0].start_time.as_deref(), Some("13:30"));
+        assert_eq!(listed.events[0].end_time.as_deref(), Some("14:15"));
+        assert_eq!(listed.events[0].location, "Przychodnia „Zdrój”");
+
+        let delete = build_delete_intent(&CalDavDeleteEventArgs {
+            calendar_id: " c-events ".to_owned(),
+            uid: uid.clone(),
+            instance: None,
+        })
+        .unwrap();
+        apply_caldav_event_intent_in_store(&mut store, delete, &warsaw(), now_utc()).unwrap();
+        // Deleting an event never sent drops both changes.
+        let state = store.state("c-events");
+        assert!(state.outbox.is_empty());
+        assert!(state.resources.is_empty());
+        let listed =
+            list_caldav_events_from_store(&store_dir, "2026-08-10", "2026-08-10", &warsaw())
+                .unwrap();
+        assert!(listed.events.is_empty());
+    }
+
+    #[test]
+    fn apply_intent_deletes_a_synced_event_with_an_if_match_delete() {
+        let settings = settings_of(
+            vec![event_entry("c-events", "a-primary")],
+            vec![account("a-primary", &["jan@example.org"])],
+        );
+        let (_dir, _store_dir, mut store) = temp_store(&settings);
+        let mut state = store.state("c-events");
+        state.resources.insert(
+            "/cal/jan/c-events/imieniny.ics".to_owned(),
+            brulion_caldav::store::Resource {
+                etag: "\"etag-ż\"".to_owned(),
+                uid: "imieniny@example.org".to_owned(),
+                kind: "VEVENT".to_owned(),
+                data: "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//T//EN\r\nBEGIN:VEVENT\r\n\
+UID:imieniny@example.org\r\nDTSTART;VALUE=DATE:20260919\r\nSUMMARY:Imieniny Grażyny\r\n\
+END:VEVENT\r\nEND:VCALENDAR\r\n"
+                    .as_bytes()
+                    .to_vec(),
+            },
+        );
+        assert!(store.save_state("c-events", &state));
+
+        let delete = build_delete_intent(&CalDavDeleteEventArgs {
+            calendar_id: String::new(),
+            uid: "imieniny@example.org".to_owned(),
+            instance: None,
+        })
+        .unwrap();
+        let (cal, uid) =
+            apply_caldav_event_intent_in_store(&mut store, delete, &warsaw(), now_utc()).unwrap();
+        assert_eq!(
+            (cal.as_str(), uid.as_str()),
+            ("c-events", "imieniny@example.org")
+        );
+        let state = store.state("c-events");
+        assert_eq!(state.outbox.len(), 1);
+        assert_eq!(state.outbox[0].kind, EventChangeKind::Delete);
+        assert_eq!(state.outbox[0].path, "/cal/jan/c-events/imieniny.ics");
+        assert_eq!(state.outbox[0].if_match, "\"etag-ż\"");
+        assert!(state.resources.is_empty());
+    }
+
+    // ---------------------------------------------------------------------------------------
+    // Intent builders and their parsers
+    // ---------------------------------------------------------------------------------------
+
+    #[test]
+    fn build_create_intent_defaults_to_nine_oclock_and_keeps_polish_text() {
+        for start in [None, Some(String::new()), Some("   ".to_owned())] {
+            let mut args = create_args(" 2026-03-29 ", POLISH);
+            args.start_time = start.clone();
+            args.calendar_id = "  c-events  ".to_owned();
+            let intent = build_create_intent(&args).unwrap();
+            assert_eq!(intent.kind, IntentKind::Create, "{start:?}");
+            assert_eq!(intent.calendar_id, "c-events");
+            assert_eq!(intent.patch.title.as_deref(), Some(POLISH));
+            assert_eq!(
+                intent.patch.times,
+                EventTimes {
+                    start: Some(day(2026, 3, 29, Some((9, 0)))),
+                    end: None,
+                    all_day: Some(false),
+                },
+                "{start:?}"
+            );
+            assert_eq!(intent.patch.location, None);
+            assert_eq!(intent.patch.description, None);
+            assert_eq!(intent.patch.rule, None);
+            assert_eq!(intent.patch.invitees, None);
+            assert_eq!(intent.patch.reminder_minutes, None);
+            assert!(intent.uid.starts_with("brulion-event-"));
+        }
+        let a = build_create_intent(&create_args("2026-03-29", "a")).unwrap();
+        let b = build_create_intent(&create_args("2026-03-29", "a")).unwrap();
+        assert_ne!(a.uid, b.uid);
+    }
+
+    #[test]
+    fn build_create_intent_explicit_times_end_and_rules() {
+        let mut args = create_args("2026-10-24", "Wyjazd w Bieszczady");
+        args.start_time = Some(" 7:05 ".to_owned());
+        args.end_date = Some("2026-10-25".to_owned());
+        args.end_time = Some("23:59".to_owned());
+        args.location = "  Ustrzyki Górne  ".to_owned();
+        args.description = "Zabrać śpiwór".to_owned();
+        args.recurrence_rule = "co tydzień".to_owned();
+        args.reminder_minutes = Some(-1);
+        let intent = build_create_intent(&args).unwrap();
+        assert_eq!(
+            intent.patch.times,
+            EventTimes {
+                start: Some(day(2026, 10, 24, Some((7, 5)))),
+                end: Some(day(2026, 10, 25, Some((23, 59)))),
+                all_day: Some(false),
+            }
+        );
+        // Kept as typed (not trimmed) once not blank.
+        assert_eq!(intent.patch.location.as_deref(), Some("  Ustrzyki Górne  "));
+        assert_eq!(intent.patch.description.as_deref(), Some("Zabrać śpiwór"));
+        assert_eq!(intent.patch.rule.as_deref(), Some("co tydzień"));
+        assert_eq!(intent.patch.reminder_minutes, Some(-1));
+
+        // An end time alone is a time on the start's day; an end day alone has no time.
+        let mut args = create_args("2026-10-24", "x");
+        args.end_time = Some("10:30".to_owned());
+        assert_eq!(
+            build_create_intent(&args).unwrap().patch.times.end,
+            Some(EventMoment::Time(Time::new(10, 30, 0, 0).unwrap()))
+        );
+        let mut args = create_args("2026-10-24", "x");
+        args.end_date = Some("2026-10-26".to_owned());
+        assert_eq!(
+            build_create_intent(&args).unwrap().patch.times.end,
+            Some(day(2026, 10, 26, None))
+        );
+    }
+
+    #[test]
+    fn build_create_intent_all_day_drops_times() {
+        let mut args = create_args("2026-11-01", "Wszystkich Świętych");
+        args.all_day = true;
+        args.start_time = Some("10:00".to_owned());
+        args.end_time = Some("11:00".to_owned());
+        args.end_date = Some("2026-11-02".to_owned());
+        let intent = build_create_intent(&args).unwrap();
+        assert_eq!(
+            intent.patch.times,
+            EventTimes {
+                start: Some(day(2026, 11, 1, None)),
+                end: Some(day(2026, 11, 2, None)),
+                all_day: Some(true),
+            }
+        );
+        // Blank (white-space) location and description are left out.
+        let mut blank = create_args("2026-11-01", "x");
+        blank.location = " \t ".to_owned();
+        blank.description = "\n".to_owned();
+        blank.recurrence_rule = "  ".to_owned();
+        let patch = build_create_intent(&blank).unwrap().patch;
+        assert_eq!(
+            (patch.location, patch.description, patch.rule),
+            (None, None, None)
+        );
+        // Times are not even parsed for an all-day event.
+        let mut args = create_args("2026-11-01", "x");
+        args.all_day = true;
+        args.start_time = Some("nie-godzina".to_owned());
+        args.end_time = Some("99:99".to_owned());
+        assert!(build_create_intent(&args).is_ok());
+    }
+
+    #[test]
+    fn build_create_intent_rejects_malformed_dates_and_times_cleanly() {
+        for bad_date in [
+            "",
+            "   ",
+            "2026/03/29",
+            "29-03-2026x",
+            "2026-02-29",
+            "2026-13-01",
+            "2026-00-10",
+            "2026-04-31",
+            "2026-03",
+            "2026-03-29-01",
+            "dwa tysiące",
+            "2026-0x-01",
+            "99999-01-01",
+            "2026-03-29T09:00",
+        ] {
+            let err = build_create_intent(&create_args(bad_date, "x")).unwrap_err();
+            assert!(err.contains("date"), "{bad_date:?}: {err}");
+        }
+        for bad_time in [
+            "24:00",
+            "9",
+            "09:60",
+            "ab:cd",
+            "09:00:00",
+            "-1:00",
+            "12:-5",
+            "1200",
+            "ąę:óź",
+            ":",
+        ] {
+            let mut args = create_args("2026-03-29", "x");
+            args.start_time = Some(bad_time.to_owned());
+            let err = build_create_intent(&args).unwrap_err();
+            assert!(err.contains("time"), "{bad_time:?}: {err}");
+            let mut args = create_args("2026-03-29", "x");
+            args.end_time = Some(bad_time.to_owned());
+            assert!(build_create_intent(&args).is_err(), "end {bad_time:?}");
+        }
+        let mut args = create_args("2026-03-29", "x");
+        args.end_date = Some("2026-02-30".to_owned());
+        assert_eq!(
+            build_create_intent(&args).unwrap_err(),
+            "Out-of-range date '2026-02-30'"
+        );
+    }
+
+    #[test]
+    fn parse_ymd_date_and_parse_hm_time_messages_and_edges() {
+        assert_eq!(
+            parse_ymd_date(" 2028-02-29 ").unwrap(),
+            jiff::civil::date(2028, 2, 29)
+        );
+        assert_eq!(
+            parse_ymd_date("2026/03/29").unwrap_err(),
+            "Invalid date '2026/03/29': expected YYYY-MM-DD"
+        );
+        assert_eq!(
+            parse_ymd_date("rok-03-29").unwrap_err(),
+            "Invalid year in date 'rok-03-29'"
+        );
+        assert_eq!(
+            parse_ymd_date("2026-marzec-29").unwrap_err(),
+            "Invalid month in date '2026-marzec-29'"
+        );
+        assert_eq!(
+            parse_ymd_date("2026-03-ś").unwrap_err(),
+            "Invalid day in date '2026-03-ś'"
+        );
+        assert_eq!(
+            parse_ymd_date("2027-02-29").unwrap_err(),
+            "Out-of-range date '2027-02-29'"
+        );
+        assert_eq!(parse_hm_time(" 00:00 ").unwrap(), Time::midnight());
+        assert_eq!(
+            parse_hm_time("23:59").unwrap(),
+            Time::new(23, 59, 0, 0).unwrap()
+        );
+        assert_eq!(
+            parse_hm_time("9.30").unwrap_err(),
+            "Invalid time '9.30': expected HH:MM"
+        );
+        assert_eq!(
+            parse_hm_time("dziewiąta:00").unwrap_err(),
+            "Invalid hour in time 'dziewiąta:00'"
+        );
+        assert_eq!(
+            parse_hm_time("09:pół").unwrap_err(),
+            "Invalid minute in time '09:pół'"
+        );
+        assert_eq!(
+            parse_hm_time("24:00").unwrap_err(),
+            "Out-of-range time '24:00'"
+        );
+        assert_eq!(
+            parse_hm_time("300:00").unwrap_err(),
+            "Invalid hour in time '300:00'"
+        );
+    }
+
+    #[test]
+    fn build_update_delete_and_rsvp_intents_parse_their_fields() {
+        let mut args = update_args("  uid-ż@example.org ");
+        args.calendar_id = " c-events ".to_owned();
+        args.date = Some("2026-03-30".to_owned());
+        args.start_time = Some("08:15".to_owned());
+        args.end_time = Some("09:00".to_owned());
+        args.title = Some(POLISH.to_owned());
+        args.invitees = Some(vec![" ala@example.org".to_owned(), String::new()]);
+        let intent = build_update_intent(&args).unwrap();
+        assert_eq!(intent.kind, IntentKind::Change);
+        assert_eq!(intent.calendar_id, "c-events");
+        assert_eq!(intent.uid, "uid-ż@example.org");
+        assert_eq!(intent.patch.title.as_deref(), Some(POLISH));
+        assert_eq!(
+            intent.patch.times,
+            EventTimes {
+                start: Some(day(2026, 3, 30, Some((8, 15)))),
+                end: Some(EventMoment::Time(Time::new(9, 0, 0, 0).unwrap())),
+                all_day: None,
+            }
+        );
+        assert_eq!(
+            intent.patch.invitees,
+            Some(vec!["ala@example.org".to_owned()])
+        );
+
+        // A time alone moves the time; all-day ignores (and does not parse) the times.
+        let mut args = update_args("u");
+        args.start_time = Some("18:00".to_owned());
+        assert_eq!(
+            build_update_intent(&args).unwrap().patch.times.start,
+            Some(EventMoment::Time(Time::new(18, 0, 0, 0).unwrap()))
+        );
+        let mut args = update_args("u");
+        args.all_day = Some(true);
+        args.date = Some("2026-04-01".to_owned());
+        args.start_time = Some("zła".to_owned());
+        args.end_time = Some("godzina".to_owned());
+        let times = build_update_intent(&args).unwrap().patch.times;
+        assert_eq!(times.start, Some(day(2026, 4, 1, None)));
+        assert_eq!(times.end, None);
+        assert_eq!(times.all_day, Some(true));
+        assert_eq!(
+            build_update_intent(&update_args("u")).unwrap().patch.times,
+            EventTimes::default()
+        );
+
+        for (field, value) in [("date", "2026-02-30"), ("start", "25:00"), ("end", "x")] {
+            let mut args = update_args("u");
+            match field {
+                "date" => args.date = Some(value.to_owned()),
+                "start" => args.start_time = Some(value.to_owned()),
+                _ => args.end_time = Some(value.to_owned()),
+            }
+            assert!(build_update_intent(&args).is_err(), "{field}={value}");
+        }
+        let mut args = update_args("u");
+        args.instance = Some("nie-data".to_owned());
+        assert_eq!(
+            build_update_intent(&args).unwrap_err(),
+            "Invalid recurrence instance key 'nie-data'"
+        );
+        let mut args = update_args("u");
+        args.instance = Some("20260329T090000@Europe/Warsaw".to_owned());
+        let instance = build_update_intent(&args)
+            .unwrap()
+            .instance
+            .expect("instance");
+        assert_eq!(instance_text(&instance), "20260329T090000@Europe/Warsaw");
+
+        let delete = build_delete_intent(&CalDavDeleteEventArgs {
+            calendar_id: " c ".to_owned(),
+            uid: " u ".to_owned(),
+            instance: Some("  ".to_owned()),
+        })
+        .unwrap();
+        assert_eq!(delete.kind, IntentKind::Delete);
+        assert_eq!(
+            (delete.calendar_id.as_str(), delete.uid.as_str()),
+            ("c", "u")
+        );
+        assert!(delete.instance.is_none());
+        assert!(
+            build_delete_intent(&CalDavDeleteEventArgs {
+                calendar_id: "c".to_owned(),
+                uid: "u".to_owned(),
+                instance: Some("wczoraj".to_owned()),
+            })
+            .is_err()
+        );
+
+        for (raw, want) in [
+            ("accepted", Participation::Accepted),
+            (" ACCEPT ", Participation::Accepted),
+            ("maybe", Participation::Tentative),
+            ("Tentative", Participation::Tentative),
+            ("DECLINE", Participation::Declined),
+            ("declined", Participation::Declined),
+        ] {
+            let rsvp = build_rsvp_intent(&CalDavRsvpEventArgs {
+                calendar_id: "c".to_owned(),
+                uid: "u".to_owned(),
+                instance: None,
+                status: raw.to_owned(),
+            })
+            .unwrap();
+            assert_eq!(rsvp.kind, IntentKind::Answer);
+            assert_eq!(rsvp.answer, Some(want), "{raw}");
+        }
+        for raw in ["needsAction", "", "tak", "przyjęte", "delegated"] {
+            let err = build_rsvp_intent(&CalDavRsvpEventArgs {
+                calendar_id: "c".to_owned(),
+                uid: "u".to_owned(),
+                instance: None,
+                status: raw.to_owned(),
+            })
+            .unwrap_err();
+            assert!(err.starts_with("Unsupported RSVP status"), "{raw}: {err}");
+        }
+        assert_eq!(
+            participation_to_str(Participation::NeedsAction),
+            "needsAction"
+        );
+        assert_eq!(participation_to_str(Participation::Delegated), "delegated");
+        assert_eq!(participation_to_str(Participation::Tentative), "tentative");
+    }
+
+    // ---------------------------------------------------------------------------------------
+    // collect_caldav_event_alarms across Europe/Warsaw's DST changes
+    // ---------------------------------------------------------------------------------------
+
+    fn alarm_store() -> (tempfile::TempDir, PathBuf, CalendarStore) {
+        temp_store(&settings_of(
+            vec![
+                event_entry("c-events", "a-primary"),
+                CalendarEntry {
+                    alarms: false,
+                    ..event_entry("c-quiet", "a-primary")
+                },
+            ],
+            vec![account("a-primary", &["jan@example.org"])],
+        ))
+    }
+
+    fn add_event(
+        store: &mut CalendarStore,
+        calendar: &str,
+        date: &str,
+        start: &str,
+        title: &str,
+        reminder: i32,
+        rule: &str,
+    ) -> String {
+        let mut args = create_args(date, title);
+        args.calendar_id = calendar.to_owned();
+        args.start_time = Some(start.to_owned());
+        args.reminder_minutes = Some(reminder);
+        args.recurrence_rule = rule.to_owned();
+        let intent = build_create_intent(&args).unwrap();
+        apply_caldav_event_intent_in_store(store, intent, &warsaw(), now_utc())
+            .unwrap()
+            .1
+    }
+
+    #[test]
+    fn caldav_alarms_ring_at_the_right_instant_across_spring_forward() {
+        let tz = warsaw();
+        let (_dir, store_dir, mut store) = alarm_store();
+        // 03:30 CEST on 2026-03-29 is 01:30Z; an hour before is 00:30Z = 01:30 CET (02:30 never
+        // happens that night).
+        add_event(
+            &mut store,
+            "c-events",
+            "2026-03-29",
+            "03:30",
+            "Pobudka po zmianie czasu",
+            60,
+            "",
+        );
+        // Daily 09:00 across the change: 08:45 wall-clock every day, its UTC hour shifting.
+        add_event(
+            &mut store,
+            "c-events",
+            "2026-03-28",
+            "09:00",
+            "Codzienna kawa ☕ — źdźbło",
+            15,
+            "every day",
+        );
+        // Calendars with alarms off ring nothing.
+        add_event(&mut store, "c-quiet", "2026-03-29", "10:00", "Cicho", 5, "");
+
+        let alarms = collect_caldav_event_alarms(
+            &store_dir,
+            &zoned(2026, 3, 28, 0, 0, &tz),
+            &zoned(2026, 3, 30, 23, 59, &tz),
+            &tz,
+            UiLocale::Polish,
+        );
+        let got: Vec<(Timestamp, String, String, (i8, i8))> = alarms
+            .iter()
+            .map(|a| {
+                (
+                    a.at.timestamp(),
+                    a.title.clone(),
+                    a.path.clone(),
+                    (a.at.hour(), a.at.minute()),
+                )
+            })
+            .collect();
+        let kawa = "Codzienna kawa ☕ — źdźbło".to_owned();
+        assert_eq!(
+            got,
+            vec![
+                (
+                    ts("2026-03-28T07:45:00Z"),
+                    kawa.clone(),
+                    "calendar:2026-03-28".to_owned(),
+                    (8, 45)
+                ),
+                (
+                    ts("2026-03-29T00:30:00Z"),
+                    "Pobudka po zmianie czasu".to_owned(),
+                    "calendar:2026-03-29".to_owned(),
+                    (1, 30)
+                ),
+                (
+                    ts("2026-03-29T06:45:00Z"),
+                    kawa.clone(),
+                    "calendar:2026-03-29".to_owned(),
+                    (8, 45)
+                ),
+                (
+                    ts("2026-03-30T06:45:00Z"),
+                    kawa,
+                    "calendar:2026-03-30".to_owned(),
+                    (8, 45)
+                ),
+            ]
+        );
+        assert!(alarms.iter().all(|a| a.at.time_zone() == &tz));
+    }
+
+    #[test]
+    fn caldav_alarms_ring_at_the_right_instant_across_fall_back() {
+        let tz = warsaw();
+        let (_dir, store_dir, mut store) = alarm_store();
+        // 03:30 CET on 2026-10-25 is 02:30Z. 120 min before is 00:30Z (02:30 CEST, the first
+        // 02:30). 60 min before should be 01:30Z (02:30 CET, the second 02:30), but
+        // `brulion_caldav::eventalarms` rounds the ring time through a civil date-time and back,
+        // which picks the earlier offset of an ambiguous wall-clock time: it rings at 00:30Z, two
+        // hours before the event (a follow-up defect in that crate, out of this module's scope).
+        // Pinned here so a fix of that crate shows up as this assertion changing.
+        add_event(
+            &mut store,
+            "c-events",
+            "2026-10-25",
+            "03:30",
+            "Zmiana czasu — godzina",
+            60,
+            "",
+        );
+        add_event(
+            &mut store,
+            "c-events",
+            "2026-10-25",
+            "03:30",
+            "Zmiana czasu — dwie godziny",
+            120,
+            "",
+        );
+        add_event(
+            &mut store,
+            "c-events",
+            "2026-10-24",
+            "09:00",
+            "Spacer w Żelazowej Woli",
+            30,
+            "every day",
+        );
+
+        let alarms = collect_caldav_event_alarms(
+            &store_dir,
+            &zoned(2026, 10, 24, 0, 0, &tz),
+            &zoned(2026, 10, 26, 12, 0, &tz),
+            &tz,
+            UiLocale::Polish,
+        );
+        let mut got: Vec<(Timestamp, &str)> = alarms
+            .iter()
+            .map(|a| (a.at.timestamp(), a.title.as_str()))
+            .collect();
+        // Alarms at one instant are ordered by their (hashed) ids: compare by title instead.
+        got.sort();
+        assert_eq!(
+            got,
+            vec![
+                (ts("2026-10-24T06:30:00Z"), "Spacer w Żelazowej Woli"),
+                (ts("2026-10-25T00:30:00Z"), "Zmiana czasu — dwie godziny"),
+                // KNOWN DEFECT (eventalarms.rs): should be 2026-10-25T01:30:00Z.
+                (ts("2026-10-25T00:30:00Z"), "Zmiana czasu — godzina"),
+                (ts("2026-10-25T07:30:00Z"), "Spacer w Żelazowej Woli"),
+                (ts("2026-10-26T07:30:00Z"), "Spacer w Żelazowej Woli"),
+            ]
+        );
+        // Every walk alarm is at 08:30 wall-clock, the DST change notwithstanding.
+        for a in alarms.iter().filter(|a| a.title.starts_with("Spacer")) {
+            assert_eq!((a.at.hour(), a.at.minute()), (8, 30), "{}", a.at);
+        }
+    }
+
+    #[test]
+    fn caldav_alarms_respect_the_window_and_a_missing_store() {
+        let tz = warsaw();
+        let (dir, store_dir, mut store) = alarm_store();
+        add_event(
+            &mut store,
+            "c-events",
+            "2026-03-29",
+            "12:00",
+            "Obiad u babci",
+            10,
+            "",
+        );
+
+        // Inclusive at both ends: 11:50 local.
+        let at = zoned(2026, 3, 29, 11, 50, &tz);
+        let exact = collect_caldav_event_alarms(&store_dir, &at, &at, &tz, UiLocale::Polish);
+        assert_eq!(exact.len(), 1);
+        assert_eq!(exact[0].title, "Obiad u babci");
+        assert_eq!(exact[0].at.timestamp(), ts("2026-03-29T09:50:00Z"));
+        // The window before and after the alarm holds nothing (the event itself is no alarm).
+        let before = collect_caldav_event_alarms(
+            &store_dir,
+            &zoned(2026, 3, 29, 0, 0, &tz),
+            &zoned(2026, 3, 29, 11, 49, &tz),
+            &tz,
+            UiLocale::Polish,
+        );
+        assert!(before.is_empty());
+        let after = collect_caldav_event_alarms(
+            &store_dir,
+            &zoned(2026, 3, 29, 11, 51, &tz),
+            &zoned(2026, 3, 29, 23, 0, &tz),
+            &tz,
+            UiLocale::Polish,
+        );
+        assert!(after.is_empty());
+
+        // Without a store folder there is nothing (and nothing is created).
+        let missing = dir.path().join("brak-katalogu-ąę");
+        assert!(collect_caldav_event_alarms(&missing, &at, &at, &tz, UiLocale::Polish).is_empty());
+        assert!(!missing.exists());
+    }
+
+    #[test]
+    fn caldav_alarms_of_utc_feed_events_land_on_local_wall_clock() {
+        // An ICS subscription with UTC times and a VALARM: rung in Warsaw time on both sides of
+        // the spring change.
+        let tz = warsaw();
+        let dir = tempfile::tempdir().unwrap();
+        let store_dir = dir.path().join("calendars").join("feed");
+        let mut store = CalendarStore::new(&store_dir.to_string_lossy(), Rc::new(StdFiles));
+        assert!(store.save_settings(&CalendarSettings {
+            subscriptions: vec![Subscription {
+                id: "s-feed".to_owned(),
+                url: "https://example.org/święta.ics".to_owned(),
+                name: "Święta".to_owned(),
+                visible: true,
+                alarms: true,
+                ..Subscription::default()
+            }],
+            ..CalendarSettings::default()
+        }));
+        let ics = "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//T//EN\r\n\
+BEGIN:VEVENT\r\nUID:feed-1@example.org\r\nDTSTART:20260328T090000Z\r\n\
+DTEND:20260328T100000Z\r\nRRULE:FREQ=DAILY;COUNT=2\r\nSUMMARY:Wielkanocne porządki\r\n\
+BEGIN:VALARM\r\nACTION:DISPLAY\r\nDESCRIPTION:x\r\nTRIGGER:-PT30M\r\nEND:VALARM\r\n\
+END:VEVENT\r\nEND:VCALENDAR\r\n";
+        assert!(store.save_feed(
+            "s-feed",
+            Some(ics.as_bytes()),
+            &brulion_caldav::store::FeedMeta::default()
+        ));
+        let alarms = collect_caldav_event_alarms(
+            &store_dir,
+            &zoned(2026, 3, 28, 0, 0, &tz),
+            &zoned(2026, 3, 30, 0, 0, &tz),
+            &tz,
+            UiLocale::Polish,
+        );
+        let got: Vec<(Timestamp, (i8, i8), &str)> = alarms
+            .iter()
+            .map(|a| {
+                (
+                    a.at.timestamp(),
+                    (a.at.hour(), a.at.minute()),
+                    a.title.as_str(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            got,
+            vec![
+                (ts("2026-03-28T08:30:00Z"), (9, 30), "Wielkanocne porządki"),
+                (ts("2026-03-29T08:30:00Z"), (10, 30), "Wielkanocne porządki"),
+            ]
+        );
+    }
+
+    // ---------------------------------------------------------------------------------------
+    // GitHub / GitLab / Forgejo helpers
+    // ---------------------------------------------------------------------------------------
+
+    fn gh_error(code: GitHubErrorCode, status: i32, message: &str) -> GitHubError {
+        GitHubError {
+            code,
+            status,
+            message: message.to_owned(),
+            ..GitHubError::default()
+        }
+    }
+
+    #[test]
+    fn format_github_error_maps_every_code_to_a_readable_message() {
+        use GitHubErrorCode as C;
+        let cases = [
+            (
+                C::Auth,
+                401,
+                "x",
+                "Authentication failed (401): check your personal access token",
+            ),
+            (
+                C::Forbidden,
+                403,
+                "x",
+                "Access denied (403): token lacks repository permissions",
+            ),
+            (
+                C::RateLimited,
+                429,
+                "x",
+                "API rate limit exceeded — please wait and try again",
+            ),
+            (
+                C::NotFound,
+                404,
+                "x",
+                "Repository or branch not found (404): verify owner, repository, branch, and token access",
+            ),
+            (
+                C::EmptyRepository,
+                409,
+                "x",
+                "Repository is empty (no commits yet)",
+            ),
+            (C::Timeout, 0, "x", "Connection timed out"),
+            (C::Network, 0, "", "Network error: unable to reach Git host"),
+            (
+                C::Network,
+                0,
+                "DNS: brak hosta żółw.example",
+                "Network error: DNS: brak hosta żółw.example",
+            ),
+            (C::Server, 502, "", "Git host error (HTTP 502)"),
+            (
+                C::Validation,
+                422,
+                "Gałąź już istnieje",
+                "Gałąź już istnieje",
+            ),
+            (C::Conflict, 409, "", "Git host error (HTTP 409)"),
+        ];
+        for (code, status, message, want) in cases {
+            assert_eq!(
+                format_github_error(&gh_error(code, status, message)),
+                want,
+                "{code:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn format_github_refusal_explains_every_known_reason_and_echoes_unknown_ones() {
+        let known = [
+            "no-token",
+            "read-only",
+            "conflicts",
+            "pull-incomplete",
+            "local-empty",
+            "remote-empty",
+            "busy",
+            "not-linked",
+            "vault-unavailable",
+        ];
+        let mut texts = HashSet::new();
+        for reason in known {
+            let text = format_github_refusal(reason);
+            assert!(!text.starts_with("Repository sync refused:"), "{reason}");
+            assert!(texts.insert(text), "{reason} shares its text");
+        }
+        assert_eq!(
+            format_github_refusal("no-token"),
+            "A personal access token is required to commit or push changes"
+        );
+        assert_eq!(
+            format_github_refusal("remote-empty"),
+            "Safety guard stopped pull because the remote branch folder appears empty"
+        );
+        assert_eq!(
+            format_github_refusal("zajęte-ąę"),
+            "Repository sync refused: zajęte-ąę"
+        );
+        assert_eq!(format_github_refusal(""), "Repository sync refused: ");
+    }
+
+    #[test]
+    fn summarize_pull_report_counts_files_and_picks_the_message() {
+        let clean = PullReport {
+            commit: "abc123".to_owned(),
+            downloaded: 2,
+            merged: 1,
+            deleted_local: 1,
+            renamed: 1,
+            kept: 40,
+            ..PullReport::default()
+        };
+        let dto = summarize_pull_report(&clean, "fallback");
+        assert!(dto.ok);
+        assert_eq!(dto.pulled_files, 5);
+        assert_eq!(dto.pushed_files, 0);
+        assert_eq!(dto.head_sha, "abc123");
+        assert_eq!(dto.message, "Pulled 5 file(s)");
+        assert_eq!(dto.proposal_url, None);
+
+        // Negative counters never subtract; an empty commit falls back to the known head.
+        let odd = PullReport {
+            downloaded: -3,
+            merged: 2,
+            up_to_date: false,
+            ..PullReport::default()
+        };
+        let dto = summarize_pull_report(&odd, "head-ż");
+        assert_eq!(dto.pulled_files, 2);
+        assert_eq!(dto.head_sha, "head-ż");
+
+        let up_to_date = PullReport {
+            up_to_date: true,
+            ..PullReport::default()
+        };
+        assert_eq!(
+            summarize_pull_report(&up_to_date, "h").message,
+            "Already up to date"
+        );
+        // "Up to date" with files written (a first pull of the head) still reports them.
+        let first_pull = PullReport {
+            up_to_date: true,
+            downloaded: 2,
+            ..PullReport::default()
+        };
+        assert_eq!(
+            summarize_pull_report(&first_pull, "h").message,
+            "Pulled 2 file(s)"
+        );
+        let empty = PullReport {
+            empty_repository: true,
+            ..PullReport::default()
+        };
+        assert_eq!(
+            summarize_pull_report(&empty, "h").message,
+            "Remote repository is empty"
+        );
+
+        let conflicted = PullReport {
+            downloaded: 1,
+            conflicts: vec![
+                "Notatki/żółw.md".to_owned(),
+                "Dziennik/2026-03-29.md".to_owned(),
+            ],
+            up_to_date: true,
+            ..PullReport::default()
+        };
+        let dto = summarize_pull_report(&conflicted, "h");
+        assert!(dto.ok);
+        assert_eq!(dto.message, "Pulled 1 file(s) with 2 conflict(s)");
+        assert_eq!(dto.conflicts, conflicted.conflicts);
+
+        let file_errors = PullReport {
+            downloaded: 1,
+            errors: vec![brulion_github::reposync::FileProblem {
+                path: "Zdjęcia/łąka.png".to_owned(),
+                code: "write-failed".to_owned(),
+                message: "disk full".to_owned(),
+            }],
+            ..PullReport::default()
+        };
+        let dto = summarize_pull_report(&file_errors, "h");
+        assert!(!dto.ok);
+        assert_eq!(dto.message, "Pull finished with 1 file error(s): disk full");
+
+        let refused = PullReport {
+            refused: "remote-empty".to_owned(),
+            downloaded: 3,
+            ..PullReport::default()
+        };
+        let dto = summarize_pull_report(&refused, "h");
+        assert!(!dto.ok);
+        assert_eq!(dto.pulled_files, 3);
+        assert_eq!(dto.message, format_github_refusal("remote-empty"));
+
+        // An error outranks a refusal.
+        let errored = PullReport {
+            refused: "busy".to_owned(),
+            error: gh_error(GitHubErrorCode::Auth, 401, ""),
+            ..PullReport::default()
+        };
+        assert_eq!(
+            summarize_pull_report(&errored, "h").message,
+            format_github_error(&errored.error)
+        );
+    }
+
+    #[test]
+    fn summarize_commit_report_merges_pull_and_push_results() {
+        let synced = CommitReport {
+            pull: PullReport {
+                commit: "pull-sha".to_owned(),
+                downloaded: 2,
+                conflicts: vec!["a.md".to_owned()],
+                ..PullReport::default()
+            },
+            commit: "push-sha".to_owned(),
+            committed: vec![
+                "Notatki/ćma.md".to_owned(),
+                "b.md".to_owned(),
+                "c.md".to_owned(),
+            ],
+            conflicts_pending: vec!["a.md".to_owned(), "Notatki/źrebię.md".to_owned()],
+            ..CommitReport::default()
+        };
+        let dto = summarize_commit_report(&synced, "fallback");
+        assert!(dto.ok);
+        assert_eq!((dto.pulled_files, dto.pushed_files), (2, 3));
+        assert_eq!(dto.head_sha, "push-sha");
+        assert_eq!(dto.message, "Synced (↓2 ↑3)");
+        assert_eq!(
+            dto.conflicts,
+            vec!["a.md".to_owned(), "Notatki/źrebię.md".to_owned()]
+        );
+
+        let pulled_only = CommitReport {
+            pull: PullReport {
+                commit: "pull-sha".to_owned(),
+                merged: 4,
+                ..PullReport::default()
+            },
+            nothing_to_commit: true,
+            ..CommitReport::default()
+        };
+        let dto = summarize_commit_report(&pulled_only, "fallback");
+        assert_eq!(dto.head_sha, "pull-sha");
+        assert_eq!(dto.message, "Pulled 4 file(s); no local changes to push");
+
+        let idle = CommitReport {
+            nothing_to_commit: true,
+            ..CommitReport::default()
+        };
+        let dto = summarize_commit_report(&idle, "fallback");
+        assert_eq!(dto.head_sha, "fallback");
+        assert_eq!(dto.message, "Already up to date");
+
+        let proposed = CommitReport {
+            committed: vec!["x.md".to_owned()],
+            proposal: Some(brulion_github::reposync::Proposal {
+                url: QUrl::new("https://github.com/jan/notatki/pull/7"),
+                ..brulion_github::reposync::Proposal::default()
+            }),
+            ..CommitReport::default()
+        };
+        let dto = summarize_commit_report(&proposed, "h");
+        assert_eq!(
+            dto.proposal_url.as_deref(),
+            Some("https://github.com/jan/notatki/pull/7")
+        );
+        assert_eq!(
+            dto.message,
+            "Proposal created (1 file(s)): https://github.com/jan/notatki/pull/7"
+        );
+        let no_url = CommitReport {
+            proposal: Some(brulion_github::reposync::Proposal::default()),
+            nothing_to_commit: true,
+            ..CommitReport::default()
+        };
+        assert_eq!(summarize_commit_report(&no_url, "h").proposal_url, None);
+
+        // Failure precedence: own error, own refusal, the pull's error, the pull's refusal.
+        let mut failed = CommitReport {
+            error: gh_error(GitHubErrorCode::Forbidden, 403, ""),
+            refused: "read-only".to_owned(),
+            pull: PullReport {
+                error: gh_error(GitHubErrorCode::Timeout, 0, ""),
+                refused: "busy".to_owned(),
+                ..PullReport::default()
+            },
+            ..CommitReport::default()
+        };
+        let messages = [
+            format_github_error(&failed.error),
+            format_github_refusal("read-only"),
+            format_github_error(&failed.pull.error),
+            format_github_refusal("busy"),
+        ];
+        for (step, want) in messages.iter().enumerate() {
+            let dto = summarize_commit_report(&failed, "h");
+            assert!(!dto.ok, "step {step}");
+            assert_eq!(&dto.message, want, "step {step}");
+            match step {
+                0 => failed.error = GitHubError::default(),
+                1 => failed.refused.clear(),
+                2 => failed.pull.error = GitHubError::default(),
+                _ => {}
+            }
+        }
+    }
+
+    #[test]
+    fn validate_http_url_accepts_http_and_rejects_other_schemes() {
+        assert_eq!(
+            validate_http_url("  https://dav.example.org/remote.php/// ", "X").unwrap(),
+            "https://dav.example.org/remote.php"
+        );
+        assert_eq!(
+            validate_http_url("dav.example.org/cal", "X").unwrap(),
+            "https://dav.example.org/cal"
+        );
+        assert_eq!(
+            validate_http_url("//dav.example.org", "X").unwrap(),
+            "https://dav.example.org"
+        );
+        assert_eq!(
+            validate_http_url("http://127.0.0.1:8384/", "X").unwrap(),
+            "http://127.0.0.1:8384"
+        );
+        assert_eq!(
+            validate_http_url("https://zażółć.example.pl/kalendarz", "X").unwrap(),
+            "https://zażółć.example.pl/kalendarz"
+        );
+        assert_eq!(
+            validate_http_url("   ", "Adres").unwrap_err(),
+            "Adres is required"
+        );
+        for bad in [
+            "file:/etc/passwd",
+            "FTP:host",
+            "javascript:alert(1)",
+            "data:text/html,x",
+        ] {
+            assert_eq!(
+                validate_http_url(bad, "Adres").unwrap_err(),
+                "Adres: only https:// and http:// URLs are allowed",
+                "{bad}"
+            );
+        }
+        for bad in [
+            "file:///etc/passwd",
+            "ftp://example.org",
+            "ws://example.org",
+        ] {
+            assert!(
+                validate_http_url(bad, "Adres")
+                    .unwrap_err()
+                    .starts_with("Unsupported URL scheme"),
+                "{bad}"
+            );
+        }
+        assert!(validate_http_url("https://", "Adres").is_err());
+        assert!(
+            validate_http_url("https://exa mple.org", "Adres")
+                .unwrap_err()
+                .starts_with("Invalid Adres")
+        );
+    }
+
+    fn gh_cfg(kind: GitHostKind, api: &str, owner: &str, repo: &str) -> PersistedGitHubConfig {
+        PersistedGitHubConfig {
+            host_kind: kind,
+            api_base_url: api.to_owned(),
+            owner: owner.to_owned(),
+            repo: repo.to_owned(),
+            branch: "main".to_owned(),
+            ..PersistedGitHubConfig::default()
+        }
+    }
+
+    #[test]
+    fn resolve_git_server_url_strips_api_prefixes_and_defaults_per_host() {
+        let url = |cfg: &PersistedGitHubConfig| resolve_git_server_url(cfg).map(|u| u.to_encoded());
+        assert_eq!(
+            url(&gh_cfg(GitHostKind::Github, "", "jan", "r")).unwrap(),
+            "https://github.com"
+        );
+        // GitHub ignores a (valid) custom address but still refuses a bad one.
+        assert_eq!(
+            url(&gh_cfg(
+                GitHostKind::Github,
+                "https://ghe.example.org/api/v3",
+                "jan",
+                "r"
+            ))
+            .unwrap(),
+            "https://github.com"
+        );
+        assert!(url(&gh_cfg(GitHostKind::Github, "ftp://x", "jan", "r")).is_err());
+        assert_eq!(
+            url(&gh_cfg(GitHostKind::Gitlab, "", "jan", "r")).unwrap(),
+            "https://gitlab.com"
+        );
+        assert_eq!(
+            url(&gh_cfg(GitHostKind::Forgejo, "", "jan", "r")).unwrap(),
+            "https://codeberg.org"
+        );
+        assert_eq!(
+            url(&gh_cfg(
+                GitHostKind::Gitlab,
+                "git.example.org/api/v4/",
+                "jan",
+                "r"
+            ))
+            .unwrap(),
+            "https://git.example.org"
+        );
+        assert_eq!(
+            url(&gh_cfg(
+                GitHostKind::Forgejo,
+                "https://forgejo.example.org/sub/api/v1",
+                "jan",
+                "r"
+            ))
+            .unwrap(),
+            "https://forgejo.example.org/sub"
+        );
+        // The other host's prefix is not stripped.
+        assert_eq!(
+            url(&gh_cfg(
+                GitHostKind::Gitlab,
+                "https://git.example.org/api/v1",
+                "jan",
+                "r"
+            ))
+            .unwrap(),
+            "https://git.example.org/api/v1"
+        );
+        assert!(
+            url(&gh_cfg(
+                GitHostKind::Forgejo,
+                "javascript:alert(1)",
+                "jan",
+                "r"
+            ))
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn validate_github_config_checks_names_per_host() {
+        let ok = |cfg: PersistedGitHubConfig| validate_github_config(&cfg, true);
+        assert!(validate_github_config(&gh_cfg(GitHostKind::Github, "", "", ""), false).is_ok());
+        assert_eq!(
+            ok(gh_cfg(GitHostKind::Github, "", "", "notatki")).unwrap_err(),
+            "Repository owner / namespace is required"
+        );
+        assert_eq!(
+            ok(gh_cfg(GitHostKind::Github, "", "jan", "  ")).unwrap_err(),
+            "Repository name is required"
+        );
+        // Not required, yet half filled in: still checked.
+        assert_eq!(
+            validate_github_config(&gh_cfg(GitHostKind::Github, "", "jan", ""), false).unwrap_err(),
+            "Repository name is required"
+        );
+        assert_eq!(
+            ok(gh_cfg(GitHostKind::Github, "", "jan kowalski", "r")).unwrap_err(),
+            "Invalid GitHub owner name"
+        );
+        assert_eq!(
+            ok(gh_cfg(GitHostKind::Github, "", "jan", "notatki/x")).unwrap_err(),
+            "Invalid GitHub repository name"
+        );
+        assert!(
+            ok(gh_cfg(
+                GitHostKind::Gitlab,
+                "",
+                "grupa/podgrupa/zespół",
+                "notatki"
+            ))
+            .is_ok()
+        );
+        for owner in ["grupa//x", "grupa/../x", "grupa/./x", "grupa\\x"] {
+            assert_eq!(
+                ok(gh_cfg(GitHostKind::Gitlab, "", owner, "r")).unwrap_err(),
+                "Invalid GitLab group/owner path",
+                "{owner}"
+            );
+        }
+        for repo in ["a/b", "a\\b", ".", ".."] {
+            assert_eq!(
+                ok(gh_cfg(GitHostKind::Gitlab, "", "g", repo)).unwrap_err(),
+                "Invalid GitLab repository name",
+                "{repo}"
+            );
+            assert_eq!(
+                ok(gh_cfg(GitHostKind::Forgejo, "", "g", repo)).unwrap_err(),
+                "Invalid Forgejo/Codeberg repository name",
+                "{repo}"
+            );
+        }
+        for owner in ["a/b", "a\\b", ".", ".."] {
+            assert_eq!(
+                ok(gh_cfg(GitHostKind::Forgejo, "", owner, "r")).unwrap_err(),
+                "Invalid Forgejo/Codeberg owner name",
+                "{owner}"
+            );
+        }
+        let mut cfg = gh_cfg(GitHostKind::Github, "", "jan", "notatki");
+        cfg.branch = "zła..gałąź".to_owned();
+        assert_eq!(
+            ok(cfg.clone()).unwrap_err(),
+            "Invalid Git branch name 'zła..gałąź'"
+        );
+        cfg.branch = String::new();
+        assert!(ok(cfg.clone()).is_ok());
+        cfg.subdir = "Notatki/Żółwie".to_owned();
+        assert!(ok(cfg.clone()).is_ok());
+        for subdir in ["../x", "a/../b", "a\\b", "./a"] {
+            cfg.subdir = subdir.to_owned();
+            assert_eq!(
+                ok(cfg.clone()).unwrap_err(),
+                "Repository subfolder must not contain '.', '..', or backslashes",
+                "{subdir}"
+            );
+        }
+        // A bad API address of a non-GitHub host fails before the names are looked at.
+        assert!(
+            ok(gh_cfg(GitHostKind::Gitlab, "file:///etc", "", ""))
+                .unwrap_err()
+                .starts_with("Unsupported URL scheme")
+        );
+    }
+
+    #[test]
+    fn merge_configs_trim_preserve_and_clear_secrets() {
+        let existing = PersistedGitHubConfig {
+            token: "stary-token".to_owned(),
+            last_synced_at: "12:00".to_owned(),
+            last_commit_sha: "sha-ą".to_owned(),
+            ..gh_cfg(GitHostKind::Github, "", "jan", "notatki")
+        };
+        let merged = merge_github_config(
+            &existing,
+            SaveGitHubConfigArgs {
+                host_kind: GitHostKind::Gitlab,
+                api_base_url: " https://git.example.org/api/v4/ ".to_owned(),
+                owner: " /grupa/zespół/ ".to_owned(),
+                repo: " /notatki/ ".to_owned(),
+                branch: " główna ".to_owned(),
+                subdir: " Notatki ".to_owned(),
+                token: Some("  nowy-token  ".to_owned()),
+                commit_author_name: " Jan Kowalski ".to_owned(),
+                commit_author_email: " jan@example.org ".to_owned(),
+                ..SaveGitHubConfigArgs::default()
+            },
+        );
+        assert_eq!(merged.token, "nowy-token");
+        assert_eq!(merged.api_base_url, "https://git.example.org/api/v4");
+        assert_eq!(merged.owner, "grupa/zespół");
+        assert_eq!(merged.repo, "notatki");
+        assert_eq!(merged.branch, "główna");
+        assert_eq!(merged.subdir, "Notatki");
+        assert_eq!(merged.commit_author_name, "Jan Kowalski");
+        assert_eq!(merged.last_synced_at, "12:00");
+        assert_eq!(merged.last_commit_sha, "sha-ą");
+        let kept = merge_github_config(
+            &existing,
+            SaveGitHubConfigArgs {
+                token: Some("   ".to_owned()),
+                ..SaveGitHubConfigArgs::default()
+            },
+        );
+        assert_eq!(kept.token, "stary-token");
+        let cleared = merge_github_config(
+            &existing,
+            SaveGitHubConfigArgs {
+                token: Some("nowy".to_owned()),
+                clear_token: true,
+                ..SaveGitHubConfigArgs::default()
+            },
+        );
+        assert_eq!(cleared.token, "");
+
+        let st = PersistedSyncthingConfig {
+            api_url: "http://127.0.0.1:8384".to_owned(),
+            api_key: "klucz".to_owned(),
+            folder_id: "notatki".to_owned(),
+        };
+        let merged = merge_syncthing_config(
+            &st,
+            SaveSyncthingConfigArgs {
+                api_url: "  ".to_owned(),
+                api_key: Some("  ".to_owned()),
+                folder_id: " folder-ż ".to_owned(),
+                ..SaveSyncthingConfigArgs::default()
+            },
+        );
+        assert_eq!(merged.api_key, "klucz");
+        assert_eq!(merged.api_url, syncthing_default_url());
+        assert_eq!(merged.folder_id, "folder-ż");
+        let merged = merge_syncthing_config(
+            &st,
+            SaveSyncthingConfigArgs {
+                api_url: "http://nas.local:8384///".to_owned(),
+                api_key: Some(" nowy-klucz ".to_owned()),
+                ..SaveSyncthingConfigArgs::default()
+            },
+        );
+        assert_eq!(merged.api_key, "nowy-klucz");
+        assert_eq!(merged.api_url, "http://nas.local:8384");
+        let cleared = merge_syncthing_config(
+            &st,
+            SaveSyncthingConfigArgs {
+                api_key: Some("nowy".to_owned()),
+                clear_api_key: true,
+                ..SaveSyncthingConfigArgs::default()
+            },
+        );
+        assert_eq!(cleared.api_key, "");
+    }
+
+    fn caldav_account(id: &str, password: &str) -> PersistedCalDavAccount {
+        PersistedCalDavAccount {
+            id: id.to_owned(),
+            label: format!("Konto {id}"),
+            enabled: true,
+            server_url: format!("https://{id}.example.org"),
+            username: format!("jan@{id}.example.org"),
+            password: password.to_owned(),
+            email_addresses: Vec::new(),
+            calendar_url: format!("https://{id}.example.org/cal/jan/"),
+            calendar_name: String::new(),
+            task_list_url: String::new(),
+            sync_tasks_bidirectional: false,
+            alarms_enabled: true,
+        }
+    }
+
+    fn account_args(id: &str, password: Option<&str>, clear: bool) -> SaveCalDavAccountArgs {
+        let a = caldav_account(id, "");
+        SaveCalDavAccountArgs {
+            id: id.to_owned(),
+            label: a.label,
+            enabled: true,
+            server_url: a.server_url,
+            username: a.username,
+            password: password.map(str::to_owned),
+            clear_password: clear,
+            email_addresses: Vec::new(),
+            calendar_url: a.calendar_url,
+            calendar_name: String::new(),
+            task_list_url: String::new(),
+            sync_tasks_bidirectional: false,
+            alarms_enabled: true,
+        }
+    }
+
+    #[test]
+    fn merge_caldav_config_keeps_each_accounts_password_by_id() {
+        let existing = PersistedCalDavConfig {
+            password: "hasło-główne".to_owned(),
+            email_addresses: vec!["jan@example.org".to_owned()],
+            alarms_enabled: false,
+            extra_accounts: vec![
+                caldav_account("praca", "hasło-praca"),
+                caldav_account("dom", "hasło-dom"),
+            ],
+            last_synced_at: "07:15".to_owned(),
+            ..PersistedCalDavConfig::default()
+        };
+        let merged = merge_caldav_config(
+            &existing,
+            SaveCalDavConfigArgs {
+                password: Some(String::new()),
+                extra_accounts: Some(vec![
+                    account_args(" praca ", None, false),
+                    account_args("dom", Some(""), true),
+                    account_args("nowe", None, false),
+                    account_args("", Some("tajne-źdźbło"), false),
+                ]),
+                ..SaveCalDavConfigArgs::default()
+            },
+        );
+        assert_eq!(merged.password, "hasło-główne");
+        assert_eq!(merged.email_addresses, vec!["jan@example.org".to_owned()]);
+        assert!(!merged.alarms_enabled);
+        assert_eq!(merged.last_synced_at, "07:15");
+        let by_id: HashMap<&str, &str> = merged
+            .extra_accounts
+            .iter()
+            .map(|a| (a.id.as_str(), a.password.as_str()))
+            .collect();
+        assert_eq!(by_id["praca"], "hasło-praca");
+        assert_eq!(by_id["dom"], "");
+        assert_eq!(by_id["nowe"], "");
+        let generated = merged
+            .extra_accounts
+            .iter()
+            .find(|a| a.id.starts_with("acct-"))
+            .expect("generated id");
+        assert_eq!(generated.password, "tajne-źdźbło");
+
+        // `None` keeps the accounts; an explicit list replaces them.
+        let kept = merge_caldav_config(&existing, SaveCalDavConfigArgs::default());
+        assert_eq!(kept.extra_accounts.len(), 2);
+        let none = merge_caldav_config(
+            &existing,
+            SaveCalDavConfigArgs {
+                extra_accounts: Some(Vec::new()),
+                clear_password: true,
+                alarms_enabled: Some(true),
+                email_addresses: Some(vec![" mailto:Zofia@Example.org ".to_owned()]),
+                ..SaveCalDavConfigArgs::default()
+            },
+        );
+        assert!(none.extra_accounts.is_empty());
+        assert_eq!(none.password, "");
+        assert!(none.alarms_enabled);
+        assert_eq!(none.email_addresses, vec!["zofia@example.org".to_owned()]);
+    }
+
+    #[test]
+    fn validate_caldav_and_syncthing_configs_reject_bad_addresses() {
+        let mut cfg = PersistedCalDavConfig {
+            server_url: "https://dav.example.org".to_owned(),
+            calendar_url: "dav.example.org/cal/jan/".to_owned(),
+            ics_feed_urls: vec![
+                "  ".to_owned(),
+                "webcal://example.org/święta.ics".to_owned(),
+            ],
+            extra_accounts: vec![caldav_account("praca", "")],
+            ..PersistedCalDavConfig::default()
+        };
+        assert!(validate_caldav_config(&cfg).is_ok());
+        assert!(validate_caldav_config(&PersistedCalDavConfig::default()).is_ok());
+        cfg.task_list_url = "file:///etc/zadania".to_owned();
+        assert!(
+            validate_caldav_config(&cfg)
+                .unwrap_err()
+                .starts_with("Unsupported URL scheme")
+        );
+        cfg.task_list_url.clear();
+        cfg.extra_accounts[0].calendar_url = "javascript:alert(1)".to_owned();
+        assert_eq!(
+            validate_caldav_config(&cfg).unwrap_err(),
+            "CalDAV account calendar URL: only https:// and http:// URLs are allowed"
+        );
+        cfg.extra_accounts[0].calendar_url.clear();
+        cfg.ics_feed_urls.push("ftp://example.org/x.ics".to_owned());
+        assert!(
+            validate_caldav_config(&cfg)
+                .unwrap_err()
+                .starts_with("Invalid ICS feed URL 'ftp://example.org/x.ics'")
+        );
+
+        let st = |url: &str| {
+            validate_syncthing_config(&PersistedSyncthingConfig {
+                api_url: url.to_owned(),
+                ..PersistedSyncthingConfig::default()
+            })
+        };
+        assert_eq!(
+            st("").unwrap(),
+            syncthing_default_url().trim_end_matches('/')
+        );
+        assert_eq!(
+            st(" http://nas.local:8384/ ").unwrap(),
+            "http://nas.local:8384"
+        );
+        assert_eq!(st("nas.local:8384").unwrap(), "https://nas.local:8384");
+        assert!(st("ftp://nas.local").is_err());
+        assert!(st("file:/rest").is_err());
+    }
+
+    #[test]
+    fn build_file_diff_preview_of_added_and_deleted_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = normalize_root_str(&dir.path().to_string_lossy());
+        let fs: Arc<dyn VaultFs> = Arc::new(StdFs::new());
+        let clock: Arc<dyn VaultClock> = Arc::new(SystemClock);
+        let mut vault = Vault::new(&root, "", fs, clock);
+        vault.open().unwrap();
+        let body: String = (1..=100)
+            .map(|n| format!("Linia {n}: ąćęłńóśźż\n"))
+            .collect();
+        fs::write(dir.path().join("Żółw.md"), &body).unwrap();
+
+        let added = build_file_diff_preview(&mut vault, "Żółw.md", ChangeKind::Added);
+        let lines: Vec<&str> = added.lines().collect();
+        assert_eq!(lines[0], "--- /dev/null");
+        assert_eq!(lines[1], "+++ b/Żółw.md");
+        assert_eq!(lines[2], "+Linia 1: ąćęłńóśźż");
+        // At most 80 lines of content.
+        assert_eq!(lines.len(), 2 + 80);
+        assert_eq!(lines[81], "+Linia 80: ąćęłńóśźż");
+
+        assert_eq!(
+            build_file_diff_preview(&mut vault, "Notatki/źrebię.md", ChangeKind::Deleted),
+            "--- a/Notatki/źrebię.md\n+++ /dev/null\n@@ deleted file @@"
+        );
+        // A file that cannot be read previews as empty.
+        assert_eq!(
+            build_file_diff_preview(&mut vault, "brak.md", ChangeKind::Added),
+            "--- /dev/null\n+++ b/brak.md\n"
+        );
+    }
+
+    // ---------------------------------------------------------------------------------------
+    // CalDAV configuration → calendar store
+    // ---------------------------------------------------------------------------------------
+
+    #[test]
+    fn caldav_small_helpers() {
+        assert_eq!(ensure_trailing_slash(" https://x/cal "), "https://x/cal/");
+        assert_eq!(ensure_trailing_slash("https://x/cal/"), "https://x/cal/");
+        assert_eq!(
+            caldav_store_dir(Some(Path::new("/stan")), "/notatki", "vault-ż"),
+            PathBuf::from("/stan/calendars/vault-ż")
+        );
+        assert_eq!(
+            caldav_store_dir(None, "/notatki/Zeszyt", "vault-ż"),
+            PathBuf::from("/notatki/Zeszyt/.brulion/calendars")
+        );
+
+        let mut cfg = PersistedCalDavConfig {
+            password: "główne".to_owned(),
+            extra_accounts: vec![caldav_account("praca", "p"), caldav_account("dom", "d")],
+            ..PersistedCalDavConfig::default()
+        };
+        let passwords = caldav_account_passwords(&cfg);
+        assert_eq!(passwords.len(), 3);
+        assert_eq!(passwords["a-primary"], "główne");
+        assert_eq!(passwords["praca"], "p");
+        assert_eq!(passwords["dom"], "d");
+
+        // Sources: the extra accounts count only while enabled.
+        assert!(caldav_has_any_sources(&cfg));
+        assert!(!caldav_any_tasks_bidirectional(&cfg));
+        for a in &mut cfg.extra_accounts {
+            a.enabled = false;
+        }
+        assert!(!caldav_has_any_sources(&cfg));
+        cfg.task_list_url = "https://x/tasks/".to_owned();
+        assert!(
+            !caldav_has_any_sources(&cfg),
+            "a task list without two-way sync is no source"
+        );
+        assert!(!caldav_any_tasks_bidirectional(&cfg));
+        cfg.sync_tasks_bidirectional = true;
+        assert!(caldav_has_any_sources(&cfg));
+        assert!(caldav_any_tasks_bidirectional(&cfg));
+        cfg.task_list_url.clear();
+        assert!(!caldav_any_tasks_bidirectional(&cfg));
+        cfg.calendar_url = "https://x/cal/".to_owned();
+        assert!(
+            caldav_any_tasks_bidirectional(&cfg),
+            "tasks in the calendar's own collection"
+        );
+        cfg.calendar_url.clear();
+        cfg.sync_tasks_bidirectional = false;
+        cfg.ics_feed_urls = vec!["  ".to_owned()];
+        assert!(!caldav_has_any_sources(&cfg));
+        cfg.ics_feed_urls
+            .push("https://example.org/święta.ics".to_owned());
+        assert!(caldav_has_any_sources(&cfg));
+        cfg.extra_accounts[1].enabled = true;
+        cfg.extra_accounts[1].sync_tasks_bidirectional = true;
+        assert!(caldav_any_tasks_bidirectional(&cfg));
+    }
+
+    #[test]
+    fn sync_store_settings_from_config_builds_calendars_feeds_and_forgets_removed_ones() {
+        let dir = tempfile::tempdir().unwrap();
+        let store_dir = dir.path().join("calendars").join("v");
+        let mut store = CalendarStore::new(&store_dir.to_string_lossy(), Rc::new(StdFiles));
+
+        let mut work = caldav_account("praca", "p");
+        work.calendar_name = "Kalendarz pracy".to_owned();
+        work.task_list_url = "https://praca.example.org/zadania".to_owned();
+        work.sync_tasks_bidirectional = true;
+        let mut off = caldav_account("wyłączone", "x");
+        off.enabled = false;
+        let cfg = PersistedCalDavConfig {
+            enabled: true,
+            server_url: String::new(),
+            username: "jan@example.org".to_owned(),
+            calendar_url: "dav.example.org/cal/jan".to_owned(),
+            sync_tasks_bidirectional: true,
+            alarms_enabled: true,
+            ics_feed_urls: vec![
+                "https://example.org/święta.ics".to_owned(),
+                " https://example.org/święta.ics ".to_owned(),
+                String::new(),
+            ],
+            extra_accounts: vec![work, off],
+            ..PersistedCalDavConfig::default()
+        };
+        let ids = sync_store_settings_from_config(&mut store, &cfg).unwrap();
+        assert_eq!(ids, vec!["c-events", "c-events-praca"]);
+        let settings = store.settings();
+        let primary = settings.calendar("c-events").unwrap();
+        assert_eq!(primary.url, "https://dav.example.org/cal/jan/");
+        assert_eq!(primary.name, "CalDAV");
+        // Tasks in the same collection as the events.
+        assert!(primary.sync_tasks);
+        assert_eq!(primary.task_page, DEFAULT_CALDAV_TASK_PAGE);
+        assert!(primary.alarms);
+        assert!(settings.calendar("c-tasks").is_none());
+        let primary_account = settings.account("a-primary").unwrap();
+        assert_eq!(primary_account.server, "https://dav.example.org/cal/jan");
+        assert!(
+            primary_account
+                .addresses
+                .contains(&"jan@example.org".to_owned())
+        );
+
+        let work_events = settings.calendar("c-events-praca").unwrap();
+        assert_eq!(work_events.name, "Kalendarz pracy");
+        assert!(!work_events.sync_tasks);
+        let work_tasks = settings.calendar("c-tasks-praca").unwrap();
+        assert_eq!(work_tasks.url, "https://praca.example.org/zadania/");
+        assert_eq!(work_tasks.name, "Konto praca Tasks");
+        assert_eq!(work_tasks.components, vec!["VTODO".to_owned()]);
+        assert!(!work_tasks.show_events);
+        assert!(settings.calendar("c-events-wyłączone").is_none());
+        assert!(settings.account("wyłączone").is_none());
+
+        assert_eq!(
+            settings.subscriptions.len(),
+            1,
+            "duplicate feed URLs collapse"
+        );
+        let sub = &settings.subscriptions[0];
+        assert!(sub.id.starts_with("s-") && sub.id.len() == 14, "{}", sub.id);
+        assert!(sub.alarms);
+
+        // The default calendar for a new event is the primary one; a renamed calendar keeps its
+        // name, colour and read-only flag across a re-sync.
+        assert_eq!(
+            resolve_target_calendar(&settings, "").unwrap().id,
+            "c-events"
+        );
+        let mut renamed = settings.clone();
+        for c in &mut renamed.calendars {
+            if c.id == "c-events" {
+                c.name = "Mój kalendarz ąę".to_owned();
+                c.color = "#ff8800".to_owned();
+                c.read_only = true;
+            }
+        }
+        assert!(store.save_settings(&renamed));
+        let mut state = store.state("c-events-praca");
+        state.ctag = "ctag-1".to_owned();
+        assert!(store.save_state("c-events-praca", &state));
+
+        let mut cfg2 = cfg.clone();
+        cfg2.extra_accounts.clear();
+        cfg2.ics_feed_urls.clear();
+        assert_eq!(
+            sync_store_settings_from_config(&mut store, &cfg2).unwrap(),
+            vec!["c-events"]
+        );
+        let settings = store.settings();
+        let primary = settings.calendar("c-events").unwrap();
+        assert_eq!(primary.name, "Mój kalendarz ąę");
+        assert_eq!(primary.color, "#ff8800");
+        assert!(primary.read_only);
+        assert!(settings.calendar("c-events-praca").is_none());
+        assert!(settings.subscriptions.is_empty());
+        assert_eq!(
+            store.state("c-events-praca"),
+            CalendarState::default(),
+            "forgotten"
+        );
+        // With the only event calendar read-only, nothing is writable by default.
+        assert!(resolve_target_calendar(&settings, "").is_err());
+
+        // A bad feed address fails the whole update and leaves the settings as they were.
+        let mut bad = cfg2.clone();
+        bad.ics_feed_urls = vec!["ftp://example.org/x.ics".to_owned()];
+        assert!(sync_store_settings_from_config(&mut store, &bad).is_err());
+        assert_eq!(store.settings(), settings);
+    }
+
+    #[test]
+    fn sync_store_settings_puts_tasks_in_the_calendar_when_both_urls_match() {
+        let dir = tempfile::tempdir().unwrap();
+        let store_dir = dir.path().join("calendars").join("v");
+        let mut store = CalendarStore::new(&store_dir.to_string_lossy(), Rc::new(StdFiles));
+        let cfg = PersistedCalDavConfig {
+            server_url: "https://dav.example.org".to_owned(),
+            calendar_url: "https://dav.example.org/cal/jan/osobisty".to_owned(),
+            task_list_url: "https://dav.example.org/cal/jan/osobisty/".to_owned(),
+            sync_tasks_bidirectional: true,
+            ..PersistedCalDavConfig::default()
+        };
+        assert_eq!(
+            sync_store_settings_from_config(&mut store, &cfg).unwrap(),
+            vec!["c-events"]
+        );
+        let settings = store.settings();
+        assert_eq!(settings.calendars.len(), 1);
+        assert!(settings.calendars[0].sync_tasks);
+        assert_eq!(settings.calendars[0].task_page, DEFAULT_CALDAV_TASK_PAGE);
+        assert!(settings.calendar("c-tasks").is_none());
+    }
+
+    #[test]
+    fn format_caldav_error_maps_codes() {
+        let e = |code, status, message: &str| WebDavError {
+            code,
+            status,
+            message: message.to_owned(),
+            url: String::new(),
+        };
+        use WebDavErrorCode as C;
+        assert!(format_caldav_error(&e(C::Auth, 401, "")).contains("(401)"));
+        assert!(format_caldav_error(&e(C::Forbidden, 403, "")).contains("(403)"));
+        assert!(format_caldav_error(&e(C::NotFound, 404, "")).contains("(404)"));
+        assert_eq!(
+            format_caldav_error(&e(C::Timeout, 0, "")),
+            "CalDAV connection timed out"
+        );
+        assert_eq!(
+            format_caldav_error(&e(C::Parse, 200, "")),
+            "Server did not return a valid CalDAV / iCalendar response"
+        );
+        assert_eq!(
+            format_caldav_error(&e(C::Network, 0, "")),
+            "Network error: unable to reach CalDAV server"
+        );
+        assert_eq!(
+            format_caldav_error(&e(C::Network, 0, "odmowa połączenia")),
+            "Network error: odmowa połączenia"
+        );
+        assert_eq!(
+            format_caldav_error(&e(C::Server, 503, "")),
+            "CalDAV error (HTTP 503)"
+        );
+        assert_eq!(
+            format_caldav_error(&e(C::Locked, 423, "zablokowane")),
+            "zablokowane"
+        );
+    }
+
+    // ---------------------------------------------------------------------------------------
+    // Syncthing
+    // ---------------------------------------------------------------------------------------
+
+    type Responder = Box<dyn Fn(&str) -> (i32, String)>;
+
+    struct ScriptedTransport {
+        respond: Responder,
+        urls: Rc<RefCell<Vec<String>>>,
+    }
+
+    impl HttpTransport for ScriptedTransport {
+        fn send(&self, request: TransportRequest, done: Callback<TransportResponse>) {
+            self.urls.borrow_mut().push(request.url.clone());
+            let (status, body) = (self.respond)(&request.url);
+            done(TransportResponse {
+                status,
+                body: body.into_bytes(),
+                ..TransportResponse::default()
+            });
+        }
+    }
+
+    fn syncthing_status_with(
+        cfg: &PersistedSyncthingConfig,
+        vault_root: Option<&str>,
+        respond: Responder,
+    ) -> (SyncthingStatusDto, Vec<String>) {
+        let lp = SyncEventLoop::new();
+        let counts = Rc::new(RefCell::new(SyncthingFileCounts::default()));
+        let urls = Rc::new(RefCell::new(Vec::new()));
+        let inner: Rc<dyn HttpTransport> = Rc::new(ScriptedTransport {
+            respond,
+            urls: Rc::clone(&urls),
+        });
+        let transport: Rc<dyn HttpTransport> = Rc::new(ObservingTransport {
+            inner,
+            observer: syncthing_counts_observer(Rc::clone(&counts)),
+        });
+        let status =
+            query_syncthing_status_with_transport(cfg, vault_root, transport, &lp, &counts);
+        let urls = urls.borrow().clone();
+        (status, urls)
+    }
+
+    #[test]
+    fn syncthing_counts_observer_reads_only_successful_db_status_answers() {
+        let counts = Rc::new(RefCell::new(SyncthingFileCounts::default()));
+        let observe = syncthing_counts_observer(Rc::clone(&counts));
+        let resp = |status: i32, body: &str| TransportResponse {
+            status,
+            body: body.as_bytes().to_vec(),
+            ..TransportResponse::default()
+        };
+        let body = r#"{"needFiles": 7, "globalFiles": 99}"#;
+        observe(
+            "http://127.0.0.1:8384/rest/system/connections",
+            &resp(200, body),
+        );
+        observe(
+            "http://127.0.0.1:8384/rest/db/status?folder=a",
+            &resp(500, body),
+        );
+        observe(
+            "http://127.0.0.1:8384/rest/db/status?folder=a",
+            &resp(199, body),
+        );
+        assert_eq!(counts.borrow().need_files, 0);
+        assert_eq!(counts.borrow().global_files, 0);
+        observe(
+            "http://127.0.0.1:8384/rest/db/status?folder=a",
+            &resp(200, body),
+        );
+        assert_eq!(
+            (counts.borrow().need_files, counts.borrow().global_files),
+            (7, 99)
+        );
+        // Malformed JSON keeps the last counts; missing or negative fields count as 0.
+        observe(
+            "http://127.0.0.1:8384/rest/db/status?folder=a",
+            &resp(200, "<html>błąd"),
+        );
+        assert_eq!(
+            (counts.borrow().need_files, counts.borrow().global_files),
+            (7, 99)
+        );
+        observe(
+            "http://127.0.0.1:8384/rest/db/status?folder=a",
+            &resp(299, r#"{"needFiles": -4, "globalFiles": "dużo"}"#),
+        );
+        assert_eq!(
+            (counts.borrow().need_files, counts.borrow().global_files),
+            (0, 0)
+        );
+    }
+
+    #[test]
+    fn syncthing_status_with_a_bad_url_is_offline_without_requests() {
+        let cfg = PersistedSyncthingConfig {
+            api_url: "ftp://nas.local".to_owned(),
+            api_key: "k".to_owned(),
+            folder_id: "notatki-ż".to_owned(),
+        };
+        let (status, urls) =
+            syncthing_status_with(&cfg, Some("/tmp"), Box::new(|_| (200, "{}".to_owned())));
+        assert!(urls.is_empty());
+        assert!(!status.ok);
+        assert_eq!(status.state, "offline");
+        assert_eq!(status.folder_id, "notatki-ż");
+        assert!(
+            status.message.starts_with("Unsupported URL scheme"),
+            "{}",
+            status.message
+        );
+    }
+
+    #[test]
+    fn syncthing_status_of_an_unreachable_daemon_is_offline() {
+        let cfg = PersistedSyncthingConfig {
+            api_url: "http://127.0.0.1:8384".to_owned(),
+            api_key: "k".to_owned(),
+            folder_id: "notatki".to_owned(),
+        };
+        let (status, _) = syncthing_status_with(&cfg, None, Box::new(|_| (0, String::new())));
+        assert!(!status.ok, "{status:?}");
+        assert_eq!(status.state, "offline");
+        assert_eq!(status.folder_id, "notatki");
+        assert!(!status.message.is_empty());
+        assert_eq!(
+            (
+                status.need_files,
+                status.global_files,
+                status.connected_devices
+            ),
+            (0, 0, 0)
+        );
+    }
+
+    #[test]
+    fn syncthing_status_with_a_configured_folder_skips_the_lookup_and_clamps_counts() {
+        let dir = tempfile::tempdir().unwrap();
+        let vault = dir.path().join("Dokumenty").join("Notatki źdźbło");
+        fs::create_dir_all(&vault).unwrap();
+        let vault_str = vault.to_string_lossy().into_owned();
+        let cfg = PersistedSyncthingConfig {
+            api_url: "http://127.0.0.1:8384".to_owned(),
+            api_key: " klucz ".to_owned(),
+            folder_id: "  notatki-ąę  ".to_owned(),
+        };
+        let (status, urls) = syncthing_status_with(
+            &cfg,
+            Some(&vault_str),
+            Box::new(|url| {
+                if url.contains("/rest/db/status") {
+                    (
+                        200,
+                        r#"{"state":"idle","needFiles":0,"globalFiles":12,"needBytes":-5,"globalBytes":4096,"errors":-2,"pullErrors":0}"#
+                            .to_owned(),
+                    )
+                } else if url.contains("/rest/system/connections") {
+                    (200, r#"{"connections":{}}"#.to_owned())
+                } else {
+                    (404, String::new())
+                }
+            }),
+        );
+        assert!(
+            urls.iter().all(|u| !u.contains("/rest/config/folders")),
+            "a configured folder needs no lookup: {urls:?}"
+        );
+        assert!(status.ok, "{status:?}");
+        assert_eq!(status.folder_id, "notatki-ąę");
+        assert_eq!(status.state, "idle");
+        assert_eq!(status.need_bytes, 0);
+        assert_eq!(status.global_bytes, 4096);
+        assert_eq!(status.errors, 0);
+        assert_eq!(status.global_files, 12);
+        assert_eq!(status.connected_devices, 0);
+        assert!(
+            status
+                .message
+                .starts_with("Folder 'notatki-ąę': idle (100.0% in sync"),
+            "{}",
+            status.message
+        );
+    }
+
+    #[test]
+    fn syncthing_status_without_a_matching_folder_reports_the_daemon_only() {
+        let dir = tempfile::tempdir().unwrap();
+        let vault_str = dir
+            .path()
+            .join("Notatki żółwia")
+            .to_string_lossy()
+            .into_owned();
+        let cfg = PersistedSyncthingConfig {
+            api_url: "http://127.0.0.1:8384".to_owned(),
+            api_key: "k".to_owned(),
+            folder_id: String::new(),
+        };
+        let (status, urls) = syncthing_status_with(
+            &cfg,
+            Some(&vault_str),
+            Box::new(|url| {
+                if url.contains("/rest/config/folders") {
+                    (
+                        200,
+                        r#"[{"id":"inny","label":"Inny","path":"/gdzie/indziej"}]"#.to_owned(),
+                    )
+                } else if url.contains("/rest/system/connections") {
+                    (
+                        200,
+                        r#"{"connections":{"A":{"connected":true}}}"#.to_owned(),
+                    )
+                } else if url.contains("/rest/system/ping") || url.contains("/rest/system/status") {
+                    (200, r#"{"ping":"pong"}"#.to_owned())
+                } else {
+                    (404, String::new())
+                }
+            }),
+        );
+        assert!(
+            urls.iter().any(|u| u.contains("/rest/config/folders")),
+            "{urls:?}"
+        );
+        assert!(status.ok, "{status:?}");
+        assert_eq!(status.state, "idle");
+        assert_eq!(status.folder_id, "");
+        assert_eq!(status.folder_label, "");
+        assert_eq!(status.connected_devices, 1);
+        assert_eq!(
+            status.message,
+            "Syncthing daemon reachable (1 connected peer(s); no matching folder detected)"
+        );
+    }
+
+    #[test]
+    fn stignore_helpers_refuse_missing_vaults() {
+        assert!(!vault_has_stignore(None));
+        let dir = tempfile::tempdir().unwrap();
+        let missing = dir.path().join("brak-zeszytu-ąę");
+        let missing_str = missing.to_string_lossy().into_owned();
+        assert!(!vault_has_stignore(Some(&missing_str)));
+        assert!(write_stignore_to_vault(&missing_str, true).is_err());
+        assert!(!missing.exists());
+
+        // A Polish vault path works and leaves no temporary file behind.
+        let vault = dir.path().join("Zeszyt żółwia");
+        fs::create_dir_all(&vault).unwrap();
+        let vault_str = vault.to_string_lossy().into_owned();
+        let written = write_stignore_to_vault(&vault_str, false).unwrap();
+        assert!(written.written && !written.already_existed);
+        assert!(
+            written.path.ends_with("Zeszyt żółwia/.stignore"),
+            "{}",
+            written.path
+        );
+        let names: Vec<String> = fs::read_dir(&vault)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(names, vec![".stignore".to_owned()]);
+        // A directory named .stignore is not a file.
+        let other = dir.path().join("inny");
+        fs::create_dir_all(other.join(".stignore")).unwrap();
+        assert!(!vault_has_stignore(Some(&other.to_string_lossy())));
     }
 }
