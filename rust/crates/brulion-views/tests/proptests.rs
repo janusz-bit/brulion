@@ -208,3 +208,20 @@ proptest! {
         }
     }
 }
+
+proptest! {
+    #[test]
+    fn coordinates_never_panic_on_any_text(raw in any::<String>()) {
+        let _ = parse_coordinates_str(&raw);
+        let _ = parse_coordinates_str(&format!("geo:{raw}"));
+        let _ = parse_coordinates_str(&format!("[{raw}]"));
+        let _ = parse_coordinates_yaml_value(&Value::String(raw));
+    }
+
+    #[test]
+    fn coordinates_never_panic_on_polish_mixed_text(
+        raw in "[gGeEoO:ąćęłńóśźż😀\\[\\]()0-9.,; NSEW°+-]{0,12}"
+    ) {
+        let _ = parse_coordinates_str(&raw);
+    }
+}

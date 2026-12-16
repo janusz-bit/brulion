@@ -436,8 +436,10 @@ fn session(script: &str) -> String {
 /// Legacy Qt 6 `QVariant::toList()` iterated a scalar `QString` `order:` value as individual
 /// `QChar`s (splitting `"status"` into `["s","t","a","t","u","s"]`), and legacy C++ fell back
 /// `type: map` views to `ViewKind::Table` with `"Map views are shown as a table: Brulion has no
-/// maps."`. Rust intentionally fixes both; accept those exact divergences in the frozen C++ oracle
-/// fixture while still checking every other field byte-for-byte.
+/// maps."`, and legacy C++ listed a note twice in a group when two list items differed only by
+/// case or diacritics (`[Pilne, pilne]` gave rows `0,0`). Rust intentionally fixes all three;
+/// accept those exact divergences in the frozen C++ oracle fixture while still checking every
+/// other field byte-for-byte.
 fn matches_ignoring_legacy_scalar_order_split(cpp: &str, rust: &str) -> bool {
     if cpp == rust {
         return true;
@@ -467,6 +469,24 @@ fn matches_ignoring_legacy_scalar_order_split(cpp: &str, rust: &str) -> bool {
                     .iter()
                     .enumerate()
                     .all(|(i, v)| i == 0 || i == 4 || *v == rf[i])
+            {
+                continue;
+            }
+            return false;
+        }
+        if cl.starts_with('G') && rl.starts_with('G') {
+            let cf: Vec<&str> = cl.split(F).collect();
+            let rf: Vec<&str> = rl.split(F).collect();
+            if cf.len() != rf.len() || cf.len() < 4 {
+                return false;
+            }
+            let mut once: Vec<&str> = Vec::new();
+            for r in cf[3].split(',') {
+                if !once.contains(&r) {
+                    once.push(r);
+                }
+            }
+            if once.join(",") == rf[3] && cf.iter().enumerate().all(|(i, v)| i == 3 || *v == rf[i])
             {
                 continue;
             }
