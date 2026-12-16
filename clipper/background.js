@@ -26,8 +26,53 @@ async function createMenus() {
 api.runtime.onInstalled.addListener(() => createMenus());
 api.runtime.onStartup?.addListener(() => createMenus());
 
-/** Where finished clips can be opened from their notification: id → {vault, path, line}. */
+/**
+ * Where finished clips can be opened from their notification: id → {vault, path, line}. The
+ * browser stops the background when it is idle (a Manifest V3 service worker after ~30 s, a Firefox
+ * event page when it unloads) while the notification stays on screen, so the pages are kept in
+ * storage.session (until the browser quits; nothing written to disk), keyed by the notification;
+ * the map only serves a browser without storage.session while this background lives.
+ */
 const notified = new Map();
+const NOTIFIED_PREFIX = 'notified:';
+/** The most pages remembered: notifications the browser drops without onClosed do not pile up. */
+const NOTIFIED_MAX = 50;
+
+async function rememberTarget(id, target) {
+  notified.set(id, target);
+  const session = api.storage?.session;
+  if (!session) return;
+  try {
+    await session.set({ [NOTIFIED_PREFIX + id]: { ...target, at: Date.now() } });
+    const all = Object.entries(await session.get(null)).filter(([key]) => key.startsWith(NOTIFIED_PREFIX));
+    if (all.length > NOTIFIED_MAX) {
+      all.sort(([, a], [, b]) => (a?.at ?? 0) - (b?.at ?? 0));
+      await session.remove(all.slice(0, all.length - NOTIFIED_MAX).map(([key]) => key));
+    }
+  } catch {
+    // Only the map then: the notification opens while this background lives.
+  }
+}
+
+async function recallTarget(id) {
+  if (notified.has(id)) return notified.get(id);
+  try {
+    const stored = (await api.storage?.session?.get(NOTIFIED_PREFIX + id))?.[NOTIFIED_PREFIX + id];
+    if (stored?.path) return { vault: stored.vault ?? '', path: stored.path, line: stored.line ?? 0 };
+  } catch {
+    // Not known: nothing to open.
+  }
+  return undefined;
+}
+
+async function forgetTarget(id) {
+  notified.delete(id);
+  try {
+    await api.storage?.session?.remove(NOTIFIED_PREFIX + id);
+  } catch {
+    // Gone with the browser's session anyway.
+  }
+}
 
 function notify(id, title, message, openable) {
   const options = { type: 'basic', iconUrl: api.runtime.getURL('icons/brulion-128.png'), title, message };
@@ -59,7 +104,7 @@ async function runClip({ vault, clip, notifyAlways, token }) {
     const result = await saveClip(vault, clip, (done, total) => {
       api.runtime.sendMessage({ type: 'clip-progress', token, done, total }).catch(() => {});
     });
-    notified.set(id, { vault, path: result.open?.path ?? result.path, line: result.open?.line ?? 0 });
+    await rememberTarget(id, { vault, path: result.open?.path ?? result.path, line: result.open?.line ?? 0 });
     if (notifyAlways || popups.size === 0) {
       const failed = result.pictures?.failed?.length ?? 0;
       const message = failed > 0 ? t('savedWithFailedPictures', [result.path, String(failed)]) : t('savedTo', [result.path]);
@@ -128,18 +173,26 @@ api.commands.onCommand.addListener(async (command, tab) => {
   quickClip(active, 'auto');
 });
 
+/**
+ * A click on a notification (or its "Open in Brulion"): open its clip's page, and clear it — also
+ * one whose page is not known (a failure's notification, or one from before the browser restarted).
+ */
 async function openFromNotification(id) {
-  const target = notified.get(id);
-  if (!target) return;
-  try {
-    await openInBrulion(target.vault, target.path, target.line);
-  } catch (error) {
-    notify(`${id}-open`, t('failedTitle'), errorText(error), false);
+  const target = await recallTarget(id);
+  if (target) {
+    try {
+      await openInBrulion(target.vault, target.path, target.line);
+    } catch (error) {
+      notify(`${id}-open`, t('failedTitle'), errorText(error), false);
+    }
   }
-  api.notifications.clear(id);
+  await forgetTarget(id);
+  await api.notifications.clear(id);
 }
+// The listeners are added at once when the background starts, so a click wakes it up.
 api.notifications.onClicked.addListener((id) => openFromNotification(id));
 api.notifications.onButtonClicked?.addListener((id) => openFromNotification(id));
+api.notifications.onClosed?.addListener((id) => forgetTarget(id));
 
 api.runtime.onMessage.addListener((message, sender, sendResponse) => {
   if (sender.id !== api.runtime.id || message?.type !== 'clip') return false;
@@ -147,5 +200,6 @@ api.runtime.onMessage.addListener((message, sender, sendResponse) => {
   return true; // the answer comes later
 });
 
-// Tests (tests/web/clipper.spec.mjs) start a clip as a context menu would.
-globalThis.brulionClipper = { quickClip, runClip };
+// Tests (tests/web/clipper.e2e.mjs, clipper/test/notification.test.mjs) start a clip as a context menu
+// would and click a notification.
+globalThis.brulionClipper = { quickClip, runClip, openFromNotification };
