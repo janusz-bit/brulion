@@ -3002,6 +3002,31 @@ impl Reader {
 // ---------------------------------------------------------------------------------------------
 // The writer (`QXmlStreamWriter` on a QByteArray: UTF-8).
 
+/// The text without the characters XML 1.0 does not allow at all (the C0 controls but tab, line
+/// feed and carriage return, U+FFFE and U+FFFF) and as well-formed UTF-16: a lone surrogate as
+/// U+FFFD, but a high surrogate at the very end left out as [`Writer::write`] leaves it out.
+/// Done before a comment, a CDATA section or a processing instruction is checked for its end, so
+/// that nothing [`Writer::write`] drops afterwards can make one.
+fn without_forbidden(s: &[u16]) -> Vec<u16> {
+    let kept: Vec<u16> = s
+        .iter()
+        .copied()
+        .filter(|&c| !matches!(c, 0x00..=0x08 | 0x0b | 0x0c | 0x0e..=0x1f | 0xfffe | 0xffff))
+        .collect();
+    let end = if kept.last().is_some_and(|c| (0xd800..0xdc00).contains(c)) {
+        kept.len() - 1
+    } else {
+        kept.len()
+    };
+    let mut out = Vec::with_capacity(end);
+    for c in char::decode_utf16(kept[..end].iter().copied()) {
+        let c = c.unwrap_or('\u{fffd}');
+        let mut buf = [0; 2];
+        out.extend_from_slice(c.encode_utf16(&mut buf));
+    }
+    out
+}
+
 /// `QXmlStreamWriter` writing UTF-8 into bytes ([`Writer::bytes`]).
 #[derive(Debug, Default)]
 pub struct Writer {
@@ -3146,11 +3171,14 @@ impl Writer {
         self.did_write_start_document = true;
     }
 
+    /// `writeDTD`: written as given (the caller passes a DTD a reader read).
     pub fn write_dtd(&mut self, dtd: &[u16]) {
         self.finish_start_element(true);
         self.write(dtd);
     }
 
+    /// `writeStartElement`: the name is written as given, not checked (a name a reader read is
+    /// a valid one).
     pub fn write_start_element(&mut self, qualified_name: &[u16]) {
         if !self.finish_start_element(false) && self.auto_formatting {
             self.indent(self.tag_stack.len());
@@ -3163,6 +3191,7 @@ impl Writer {
         self.did_write_any_token = true;
     }
 
+    /// `writeAttribute`: the name as given, the value escaped (see `write_escaped`).
     pub fn write_attribute(&mut self, qualified_name: &[u16], value: &[u16]) {
         self.write_str(" ");
         self.write(qualified_name);
@@ -3196,16 +3225,22 @@ impl Writer {
         self.write_str(">");
     }
 
+    /// `writeCharacters`: the text escaped (see `write_escaped`); a carriage return is written
+    /// as is, and a reader reads it back as a line feed.
     pub fn write_characters(&mut self, text: &[u16]) {
         self.finish_start_element(true);
         self.write_escaped(text, false);
     }
 
+    /// `writeCDATA`: `]]>` in the text closes the section after `]]` and opens the next with
+    /// `>`. Characters XML 1.0 does not allow are left out first (Qt writes them, which is not
+    /// well-formed), so that leaving one out cannot make a `]]>`.
     pub fn write_cdata(&mut self, text: &[u16]) {
         self.finish_start_element(true);
         self.write_str("<![CDATA[");
         let end: Vec<u16> = utf16("]]>");
-        let mut text = text;
+        let allowed = without_forbidden(text);
+        let mut text = allowed.as_slice();
         while !text.is_empty() {
             let Some(idx) = text.windows(3).position(|w| w == end.as_slice()) else {
                 break;
@@ -3218,27 +3253,53 @@ impl Writer {
         self.write_str("]]>");
     }
 
+    /// `writeComment`. Qt requires a text with no `--` and no `-` at its end (a debug-build
+    /// assertion only: a release build writes it raw, and `-->` in it ends the comment and makes
+    /// the rest markup). Here a space parts every two dashes and follows a last one, and
+    /// characters XML 1.0 does not allow are left out, so the comment is always one well-formed
+    /// comment. A text a reader returned never needs either and is written unchanged.
     pub fn write_comment(&mut self, text: &[u16]) {
         self.finish_start_element(false);
         self.write_str("<!--");
-        self.write(text);
+        let mut safe = Vec::with_capacity(text.len());
+        for c in without_forbidden(text) {
+            if c == u16::from(b'-') && safe.last() == Some(&u16::from(b'-')) {
+                safe.push(u16::from(b' '));
+            }
+            safe.push(c);
+        }
+        if safe.last() == Some(&u16::from(b'-')) {
+            safe.push(u16::from(b' '));
+        }
+        self.write(&safe);
         self.write_str("-->");
         self.in_start_element = false;
         self.last_was_start_element = false;
     }
 
+    /// `writeProcessingInstruction`. Qt requires data with no `?>` (a debug-build assertion
+    /// only); here a space parts `?` from a following `>`, and characters XML 1.0 does not allow
+    /// are left out, so the data cannot end the instruction early. The target is written as given.
     pub fn write_processing_instruction(&mut self, target: &[u16], data: Option<&[u16]>) {
         self.finish_start_element(false);
         self.write_str("<?");
         self.write(target);
         if let Some(data) = data {
             self.write_str(" ");
-            self.write(data);
+            let mut safe = Vec::with_capacity(data.len());
+            for c in without_forbidden(data) {
+                if c == u16::from(b'>') && safe.last() == Some(&u16::from(b'?')) {
+                    safe.push(u16::from(b' '));
+                }
+                safe.push(c);
+            }
+            self.write(&safe);
         }
         self.write_str("?>");
         self.did_write_any_token = true;
     }
 
+    /// `writeEntityReference`: `&name;` with the name as given.
     pub fn write_entity_reference(&mut self, name: &[u16]) {
         self.finish_start_element(true);
         self.write_str("&");
