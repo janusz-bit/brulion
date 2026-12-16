@@ -12,7 +12,7 @@
 use std::collections::HashMap;
 use std::io::{Read, Write};
 use std::path::PathBuf;
-use std::process::{Child, ChildStdin, Command, Stdio};
+use std::process::{Child, ChildStdin, Command, ExitStatus, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, TryLockError, mpsc};
 use std::thread;
@@ -242,7 +242,8 @@ except subprocess.TimeoutExpired:
         except OSError:
             pass
         rc = proc.wait()
-sys.exit(rc or 0)
+# A signal death comes back as -sig: report it the way shells do (128 + sig), not `rc & 0xff`.
+sys.exit(128 - rc if rc < 0 else rc)
 "#;
 
 // ---------------------------------------------------------------------------
@@ -694,6 +695,22 @@ pub fn encode_dom_key_input(
 // Session Runtime
 // ---------------------------------------------------------------------------
 
+/// The exit code a terminal reports for `status`: the process's own code, or on Unix `128 + sig`
+/// for a signal death (as shells report it); `None` when there is neither, never an invented `0`.
+fn exit_status_to_code(status: ExitStatus) -> Option<i32> {
+    if let Some(code) = status.code() {
+        return Some(code);
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::ExitStatusExt;
+        if let Some(sig) = status.signal() {
+            return Some(128 + sig);
+        }
+    }
+    None
+}
+
 struct PtySessionHandle {
     session_id: String,
     project_id: String,
@@ -744,7 +761,42 @@ fn spawn_input_writer(stdin: Arc<Mutex<Option<ChildStdin>>>) -> mpsc::Sender<Vec
 }
 
 impl PtySessionHandle {
+    /// Records that the child ended with `status` (the first record wins).
+    fn record_exit(&self, status: ExitStatus) {
+        let mut ec = self.exit_code.lock().unwrap_or_else(|e| e.into_inner());
+        if ec.is_none() {
+            *ec = exit_status_to_code(status);
+        }
+        self.running.store(false, Ordering::SeqCst);
+    }
+
+    /// Reaps the child if it has exited, without blocking. Returns `true` once there is no child
+    /// left to wait for (reaped now or before, or taken by `terminate`).
+    fn poll_exit(&self) -> bool {
+        let mut guard = self.child.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(child) = guard.as_mut() else {
+            return true;
+        };
+        match child.try_wait() {
+            Ok(Some(status)) => {
+                *guard = None;
+                drop(guard);
+                self.record_exit(status);
+                true
+            }
+            Ok(None) => false,
+            Err(_) => {
+                // The status can no longer be had (nothing to report); stop waiting for it.
+                *guard = None;
+                drop(guard);
+                self.running.store(false, Ordering::SeqCst);
+                true
+            }
+        }
+    }
+
     fn info(&self) -> PtySessionInfoDto {
+        self.poll_exit();
         let term = self.terminal.lock().unwrap_or_else(|e| e.into_inner());
         let screen = term.screen();
         let title = if term.title().is_empty() {
@@ -773,6 +825,7 @@ impl PtySessionHandle {
     }
 
     fn snapshot(&self) -> PtyScreenSnapshotDto {
+        self.poll_exit();
         let term = self.terminal.lock().unwrap_or_else(|e| e.into_inner());
         let exit = *self.exit_code.lock().unwrap_or_else(|e| e.into_inner());
         snapshot_screen(
@@ -819,20 +872,23 @@ impl PtySessionHandle {
         // `self.child` across blocking waits or sleeps.
         let taken_child = self.child.lock().ok().and_then(|mut g| g.take());
         if let Some(mut child) = taken_child {
-            let mut exited = false;
+            let mut status = None;
             for _ in 0..15 {
                 match child.try_wait() {
-                    Ok(Some(_)) => {
-                        exited = true;
+                    Ok(Some(s)) => {
+                        status = Some(s);
                         break;
                     }
                     Ok(None) => thread::sleep(Duration::from_millis(10)),
                     Err(_) => break,
                 }
             }
-            if !exited {
+            if status.is_none() {
                 let _ = child.kill();
-                let _ = child.wait();
+                status = child.wait().ok();
+            }
+            if let Some(status) = status {
+                self.record_exit(status);
             }
         }
     }
@@ -1137,38 +1193,15 @@ impl PtyTerminalRuntime {
                         let _ = tx.try_send(());
                     }
                 }
-                // Poll child exit status without holding `h.child` lock across a blocking wait so
-                // `terminate()` can always take and reap the child immediately without stalling.
-                let mut code = None;
-                for _ in 0..200 {
-                    let step = {
-                        let mut cg = h.child.lock().unwrap_or_else(|e| e.into_inner());
-                        match cg.as_mut() {
-                            Some(c) => match c.try_wait() {
-                                Ok(Some(status)) => {
-                                    let exit = status.code();
-                                    *cg = None;
-                                    Ok(Some(exit))
-                                }
-                                Ok(None) => Ok(None),
-                                Err(_) => Err(()),
-                            },
-                            None => Err(()),
-                        }
-                    };
-                    match step {
-                        Ok(Some(exit)) => {
-                            code = exit;
-                            break;
-                        }
-                        Ok(None) => thread::sleep(Duration::from_millis(10)),
-                        Err(()) => break,
-                    }
+                // stdout's EOF is not the child's exit (it may have closed stdout and go on):
+                // reap it without holding `h.child` across a sleep (so `terminate()` can always
+                // take it at once), quickly at first, then less often, until it really exits or
+                // `terminate()` takes it. Until then it stays running with no exit code.
+                let mut delay = Duration::from_millis(10);
+                while !h.poll_exit() {
+                    thread::sleep(delay);
+                    delay = (delay * 2).min(Duration::from_millis(100));
                 }
-                if let Ok(mut ec) = h.exit_code.lock() {
-                    *ec = code.or(Some(0));
-                }
-                h.running.store(false, Ordering::SeqCst);
                 drop(flush_tx);
             });
         }
@@ -1880,6 +1913,180 @@ mod tests {
         let got = wait_for_file(&dir.path().join("piped.txt"), &want);
         assert_eq!(got, want);
         assert!(rt.close_session(&info.session_id));
+    }
+
+    /// The session's info as `code_pty_list` reports it (polls the child's exit).
+    fn session_info(rt: &PtyTerminalRuntime, id: &str) -> PtySessionInfoDto {
+        rt.get_session(id).expect("session").info()
+    }
+
+    /// Polls the session's info until it reports `running == false` (or `limit` passes).
+    fn wait_until_exited(rt: &PtyTerminalRuntime, id: &str, limit: Duration) -> PtySessionInfoDto {
+        let started = Instant::now();
+        loop {
+            let info = session_info(rt, id);
+            if !info.running || started.elapsed() >= limit {
+                return info;
+            }
+            thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    fn spawn_command(
+        rt: &PtyTerminalRuntime,
+        dir: &std::path::Path,
+        command: &str,
+        allow_pty: bool,
+    ) -> PtySessionInfoDto {
+        rt.spawn_session_inner(
+            "proj-exit",
+            &dir.to_path_buf(),
+            Some("/bin/sh"),
+            Some(command),
+            Some(80),
+            Some(24),
+            Some("Exit Status Test"),
+            None,
+            allow_pty,
+        )
+        .expect("spawn session")
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn exit_status_to_code_maps_codes_and_signals_never_inventing_zero() {
+        use std::os::unix::process::ExitStatusExt;
+        use std::process::ExitStatus;
+        // wait(2) status words: exit code in bits 8..15, signal number in bits 0..6.
+        assert_eq!(exit_status_to_code(ExitStatus::from_raw(0)), Some(0));
+        assert_eq!(exit_status_to_code(ExitStatus::from_raw(7 << 8)), Some(7));
+        assert_eq!(
+            exit_status_to_code(ExitStatus::from_raw(255 << 8)),
+            Some(255)
+        );
+        assert_eq!(exit_status_to_code(ExitStatus::from_raw(9)), Some(137));
+        assert_eq!(exit_status_to_code(ExitStatus::from_raw(15)), Some(143));
+        assert_eq!(exit_status_to_code(ExitStatus::from_raw(2)), Some(130));
+        // Stopped (not exited, not killed): no code at all, never `0`.
+        assert_eq!(exit_status_to_code(ExitStatus::from_raw(0x137f)), None);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn pty_bridge_reports_signal_death_as_128_plus_signal() {
+        if PtyTerminalRuntime::probe_python3().is_none() {
+            return;
+        }
+        let dir = tempfile::tempdir().expect("tempdir");
+        let rt = PtyTerminalRuntime::new();
+        for (command, want) in [("kill -9 $$", 137), ("kill -TERM $$", 143)] {
+            let info = spawn_command(&rt, dir.path(), command, true);
+            assert!(info.uses_pty, "test must exercise the PTY bridge");
+            let done = wait_until_exited(&rt, &info.session_id, Duration::from_secs(10));
+            assert!(!done.running, "`{command}` still running");
+            assert_eq!(done.exit_code, Some(want), "`{command}`");
+            assert!(rt.close_session(&info.session_id));
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn pipe_fallback_reports_signal_death_as_128_plus_signal() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let rt = PtyTerminalRuntime::new();
+        let info = spawn_command(&rt, dir.path(), "kill -9 $$", false);
+        assert!(!info.uses_pty, "test must exercise pipe-fallback mode");
+        let done = wait_until_exited(&rt, &info.session_id, Duration::from_secs(10));
+        assert!(!done.running);
+        assert_eq!(done.exit_code, Some(137));
+        assert!(rt.close_session(&info.session_id));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn child_that_closes_stdout_early_stays_running_until_it_really_exits() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let rt = PtyTerminalRuntime::new();
+        let started = Instant::now();
+        let info = spawn_command(&rt, dir.path(), "exec >&- 2>&-; sleep 3; exit 42", false);
+        assert!(!info.uses_pty, "test must exercise pipe-fallback mode");
+        // Past the old 2 s wait after stdout's EOF, the shell is still alive.
+        thread::sleep(Duration::from_millis(2300).saturating_sub(started.elapsed()));
+        let mid = session_info(&rt, &info.session_id);
+        assert!(mid.running, "reported exited while the child still runs");
+        assert_eq!(
+            mid.exit_code, None,
+            "invented an exit code for a live child"
+        );
+        let done = wait_until_exited(&rt, &info.session_id, Duration::from_secs(10));
+        assert!(!done.running, "never noticed the child exit");
+        assert_eq!(done.exit_code, Some(42));
+        let elapsed = started.elapsed();
+        assert!(
+            elapsed >= Duration::from_millis(2900) && elapsed < Duration::from_millis(6000),
+            "exit noticed after {elapsed:?}"
+        );
+        let closing = Instant::now();
+        assert!(rt.close_session(&info.session_id));
+        assert!(closing.elapsed() < Duration::from_secs(2));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn closing_a_live_session_with_closed_stdout_reaps_it_without_stalling() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let rt = PtyTerminalRuntime::new();
+        let info = spawn_command(&rt, dir.path(), "exec >&- 2>&-; exec sleep 30", false);
+        thread::sleep(Duration::from_millis(300));
+        let handle = rt.get_session(&info.session_id).expect("session");
+        assert!(handle.info().running);
+        let closing = Instant::now();
+        assert!(rt.close_session(&info.session_id));
+        assert!(closing.elapsed() < Duration::from_secs(2), "close stalled");
+        assert!(!handle.info().running);
+        assert!(
+            handle
+                .child
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .is_none(),
+            "child left unreaped"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn non_zero_and_zero_exits_are_reported_with_polish_output_intact() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let rt = PtyTerminalRuntime::new();
+        let text = "Zażółć gęślą jaźń — ąćęłńóśźż";
+        for allow_pty in [true, false] {
+            let info = spawn_command(
+                &rt,
+                dir.path(),
+                &format!("printf '%s\\n' '{text}'; exit 7"),
+                allow_pty,
+            );
+            let done = wait_until_exited(&rt, &info.session_id, Duration::from_secs(10));
+            assert!(!done.running);
+            assert_eq!(done.exit_code, Some(7), "uses_pty={}", info.uses_pty);
+            let snap = rt.snapshot(&info.session_id).expect("snapshot");
+            assert!(
+                snap.screen_rows
+                    .iter()
+                    .chain(snap.history_rows.iter())
+                    .any(|r| r.text.contains(text)),
+                "Polish output lost (uses_pty={})",
+                info.uses_pty
+            );
+            assert!(rt.close_session(&info.session_id));
+
+            let info = spawn_command(&rt, dir.path(), "exit 0", allow_pty);
+            let done = wait_until_exited(&rt, &info.session_id, Duration::from_secs(10));
+            assert!(!done.running);
+            assert_eq!(done.exit_code, Some(0), "uses_pty={}", info.uses_pty);
+            assert!(rt.close_session(&info.session_id));
+        }
     }
 
     #[test]
