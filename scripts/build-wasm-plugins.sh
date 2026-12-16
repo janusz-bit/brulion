@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# SPDX-License-Identifier: AGPL-3.0-or-later
+# SPDX-License-Identifier: MIT
 # Compiles Brulion's built-in Rust WebAssembly plugins (`plugins/`) for `wasm32-unknown-unknown`,
 # stages the `.wasm` binaries into `rust/crates/brulion-wasm-plugins/builtin/` (and the
 # `example_hello.wasm` test fixture), and writes a deterministic `builtin/SOURCE_SHA256` manifest.

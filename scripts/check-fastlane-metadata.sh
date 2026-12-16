@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# SPDX-License-Identifier: AGPL-3.0-or-later
+# SPDX-License-Identifier: MIT
 #
 # Checks the store texts and pictures that F-Droid, IzzyOnDroid and Google Play read from
 # fastlane/metadata/android (docs/ANDROID.md, "F-Droid and IzzyOnDroid"; docs/GOOGLE_PLAY.md,

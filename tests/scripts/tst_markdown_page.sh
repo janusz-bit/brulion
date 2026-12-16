@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# SPDX-License-Identifier: AGPL-3.0-or-later
+# SPDX-License-Identifier: MIT
 #
 # Tests scripts/markdown-page.py, which renders docs/PRIVACY.md into the site's privacy.html
 # (docs/GOOGLE_PLAY.md "Privacy policy"): the Markdown it knows (headings with ids made of Polish

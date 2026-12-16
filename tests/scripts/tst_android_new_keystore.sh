@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# SPDX-License-Identifier: AGPL-3.0-or-later
+# SPDX-License-Identifier: MIT
 #
 # Tests scripts/android-new-keystore.sh (the release key and, with --play, Google Play's upload key
 # of the Android app) and the documents that send a reader to it: docs/GOOGLE_PLAY.md and

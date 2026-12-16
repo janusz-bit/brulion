@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# SPDX-License-Identifier: AGPL-3.0-or-later
+# SPDX-License-Identifier: MIT
 #
 # Tests `nix run .#brulion-android-sign` (nix/packages/android-sign.nix), which signs an APK or an
 # AAB of the Tauri v2 Android app with the release key or Google Play's upload key at run time.

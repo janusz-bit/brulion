@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-License-Identifier: MIT
 //
 // Thin `adb` wrapper for the Android end-to-end lane (docs/TAURI.md "Android end-to-end tests").
 // Every call names its device (`adb -s <serial>`): the lane never touches the default device, so a

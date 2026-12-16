@@ -33,6 +33,13 @@ project, add a line here in the same commit.
 
 ## Chosen
 
+* **2026-12-16 — Relicensed from AGPL-3.0-or-later to the MIT License.** Verified sole human
+  copyright ownership (`janusz-bit`), zero third-party GPL/AGPL/LGPL-only Rust/npm/Gradle
+  dependencies (only weak file-level `MPL-2.0` crates from crates.io, `r-efi` dual-licensed under
+  MIT/Apache-2.0, and `CDLA-Permissive-2.0` for `webpki-roots`), switched the multi-licensed Polish
+  Hunspell dictionary (`pl_PL`) to Apache 2.0, and kept the bundled standalone German Hunspell data
+  files (`de_DE`, `igerman98`) separately under their own GPL-2.0/GPL-3.0 terms in
+  `THIRD_PARTY_NOTICES.md`. Removed `AGPL-3.0-or-later` from `rust/deny.toml` (`R13`).
 * **2026-12-08 — WebAssembly plugins (`wasmi`) alongside Luau, with all 4 built-in plugins ported to WASM.**
   Quick inline notebook scripts remain in Luau (`brulion-extensions`), while heavier binary
   plugins and all four built-in modules (`nawyki`, `silownia`, `fiszki`, `asystent`) run as

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: AGPL-3.0-or-later
+# SPDX-License-Identifier: MIT
 """Tests how .github/workflows/ deploy to GitHub Pages (docs/RELEASE_TAURI.md, "GitHub Pages"),
 what tauri-release.yml's preflight checks before a release is built, and how rust.yml /
 tauri-desktop.yml guard the bundled Hunspell dictionaries.

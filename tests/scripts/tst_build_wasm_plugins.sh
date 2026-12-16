@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# SPDX-License-Identifier: AGPL-3.0-or-later
+# SPDX-License-Identifier: MIT
 #
 # Tests that scripts/build-wasm-plugins.sh is reproducible (docs/WASM-PLUGINS.md, "Rebuilding the
 # Built-in WASM Plugins"): it copies the plugins/ workspace and the script into two checkouts at

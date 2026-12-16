@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: AGPL-3.0-or-later
+# SPDX-License-Identifier: MIT
 """Tests scripts/rust-bridge-check.py on synthetic repositories and the real repository.
 
 Verifies R11 (core crate `#![forbid(unsafe_code)]` and workspace lints) and R13 (`cargo-deny`
@@ -39,7 +39,7 @@ def expect(what: str, ok: object, detail: str = "") -> None:
 
 VALID_DENY_TOML = """\
 [licenses]
-allow = ["AGPL-3.0-or-later", "MIT"]
+allow = ["Apache-2.0", "MIT"]
 
 [bans]
 wildcards = "deny"

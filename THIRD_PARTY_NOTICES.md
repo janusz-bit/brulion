@@ -1,6 +1,6 @@
 # Third-party notices
 
-Brulion is licensed under the GNU Affero General Public License version 3 or later (`LICENSE`).
+Brulion is licensed under the MIT License (`LICENSE`).
 Its packages also carry the works of others listed here, each under its own licence.
 
 ## Spelling dictionaries (desktop packages)
@@ -31,7 +31,7 @@ Granada Hills, CA; BSD licence with clause 4 removed). The full notices are in
 Polish dictionary from sjp.pl (<https://sjp.pl/slownik/en/>), maintained by Marek Futrega,
 generated 2017-05-14, as shipped by LibreOffice 6.3.0.4. It is licensed under the GPL, LGPL,
 MPL (Mozilla Public License), Apache 2.0 and Creative Commons ShareAlike licences, at the
-recipient's choice; Brulion distributes it under the GPL. See
+recipient's choice; Brulion distributes it under Apache 2.0. See
 `src-tauri/resources/dictionaries/README_pl_PL.txt`.
 
 ### German (Germany) — `de_DE.aff`, `de_DE.dic`
@@ -44,6 +44,7 @@ igerman98, version 20161207, <https://www.j3e.de/ispell/igerman98/>.
 > This program is free software; you can redistribute it and/or modify it under the terms of
 > the GNU General Public License version 2 or 3 as published by the Free Software Foundation.
 
-Brulion distributes it under the GNU GPL version 3. Both licence texts ship with it
+Brulion ships these standalone Hunspell data files separately under their own GNU GPL version 3
+terms (compatible with MIT). Both licence texts ship with it
 (`src-tauri/resources/dictionaries/COPYING_GPLv2`, `COPYING_GPLv3`, `Copyright_de_DE.txt`,
 `README_de_DE.txt`).

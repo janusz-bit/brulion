@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# SPDX-License-Identifier: AGPL-3.0-or-later
+# SPDX-License-Identifier: MIT
 #
 # Recompute the hash of the npm dependencies in nix/packages/tauri-npm-deps.nix from web/package-lock.json.
 # The root version fields (.version and .packages[""].version) are normalized to "0.0.0" in a

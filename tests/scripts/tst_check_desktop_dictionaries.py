@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: AGPL-3.0-or-later
+# SPDX-License-Identifier: MIT
 """Unit tests for scripts/check-desktop-dictionaries.py.
 
 Uses only Python's standard library (zero external binaries required): constructs synthetic

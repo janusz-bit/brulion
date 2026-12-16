@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: AGPL-3.0-or-later
+# SPDX-License-Identifier: MIT
 """Tests that CI catches Nix package hash/lock drift before it lands on main.
 
 nix/packages/tauri-npm-deps.nix pins a fixed-output hash of web/package-lock.json, and

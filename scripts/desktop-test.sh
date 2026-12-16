@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# SPDX-License-Identifier: AGPL-3.0-or-later
+# SPDX-License-Identifier: MIT
 #
 # End-to-end tests of the real desktop app (tests/desktop: Node's own test runner, no npm
 # packages): the built Tauri binary is started with a profile and a notebook of its own and

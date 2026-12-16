@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# SPDX-License-Identifier: AGPL-3.0-or-later
+# SPDX-License-Identifier: MIT
 #
 # Creates the release keystore of the Brulion Android app OUTSIDE the repository and prints the
 # `gh secret set` commands that hand it to GitHub Actions (.github/workflows/tauri-android.yml,

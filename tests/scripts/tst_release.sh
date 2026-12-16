@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# SPDX-License-Identifier: AGPL-3.0-or-later
+# SPDX-License-Identifier: MIT
 #
 # Tests scripts/release.sh in throwaway repositories: a local bare repository is origin, so
 # nothing goes over the network. Each case starts from the state after the switch to releases
@@ -1057,7 +1057,7 @@ synced() {
   cat >"$dir/packaging/fdroid/io.github.januszbit.brulion.yml" <<'EOF'
 Categories:
   - Note
-License: AGPL-3.0-or-later
+License: MIT
 AutoName: Brulion
 RepoType: git
 Repo: https://github.com/janusz-bit/brulion.git

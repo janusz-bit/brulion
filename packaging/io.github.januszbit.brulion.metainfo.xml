@@ -6,7 +6,7 @@
 <component type="desktop-application">
   <id>io.github.januszbit.brulion</id>
   <metadata_license>CC0-1.0</metadata_license>
-  <project_license>AGPL-3.0-or-later</project_license>
+  <project_license>MIT</project_license>
 
   <name>Brulion</name>
   <summary>Offline-first Markdown notes with an outliner, journals and reminders</summary>

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# SPDX-License-Identifier: AGPL-3.0-or-later
+# SPDX-License-Identifier: MIT
 # (The checks run through wait_for, which shellcheck cannot follow.)
 # shellcheck disable=SC2329
 #

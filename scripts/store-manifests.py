@@ -38,7 +38,7 @@ DESCRIPTION_PL = (
     "przypomnieniami i alarmami, a obliczenia liczysz wprost w notatkach. Synchronizacja przez "
     "Syncthing albo Nextcloud, także zaszyfrowana end-to-end."
 )
-LICENSE = "AGPL-3.0-or-later"
+LICENSE = "MIT"
 # The Inno Setup AppId of packaging/windows/brulion.iss: the uninstall entry's key is "<AppId>_is1".
 INNO_APP_ID = "{5E3B8C1A-7F42-4D6B-9A0E-2C8D4B6F1E37}"
 

@@ -14,7 +14,7 @@ members = ["crates/brulion-*"]
 version = "0.50.1"
 edition = "2024"
 rust-version = "1.99"
-license = "AGPL-3.0-or-later"
+license = "MIT"
 repository = "https://github.com/janusz-bit/brulion"
 publish = false
 

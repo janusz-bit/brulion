@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: AGPL-3.0-or-later
+# SPDX-License-Identifier: MIT
 """Writes a minimal, unsigned Android package for tests/scripts/tst_fdroid_repo.sh.
 
 The package holds a binary AndroidManifest.xml (package, versionCode, versionName, uses-sdk and an

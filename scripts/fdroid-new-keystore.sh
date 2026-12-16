@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# SPDX-License-Identifier: AGPL-3.0-or-later
+# SPDX-License-Identifier: MIT
 #
 # Creates the signing key of Brulion's own F-Droid repository (its index, not the APKs: those keep
 # the release key of scripts/android-new-keystore.sh) OUTSIDE the repository, and prints the

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# SPDX-License-Identifier: AGPL-3.0-or-later
+# SPDX-License-Identifier: MIT
 #
 # Tests scripts/clipper-pack.sh:
 #   * valid X.Y.Z versions in rust/Cargo.toml (including inline comments, CRLF, and --store)

@@ -201,7 +201,7 @@ rustPlatform.buildRustPackage (finalAttrs: {
     description = "Offline-first Markdown notes: outliner + journals, calendar, reminders, calculations (Tauri v2)";
     homepage = "https://github.com/janusz-bit/brulion";
     changelog = "https://github.com/janusz-bit/brulion/releases";
-    license = lib.licenses.agpl3Plus;
+    license = lib.licenses.mit;
     mainProgram = "brulion";
     platforms = lib.platforms.linux;
   };

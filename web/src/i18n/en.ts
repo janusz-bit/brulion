@@ -3312,7 +3312,7 @@ export const en: TranslationDict = {
   settingsSystemIntroDesc: 'Language, look and notebook, step by step',
   settingsSystemRerunIntro: 'Re-run welcome wizard',
   settingsSystemLegalTitle: 'Licence and source',
-  settingsSystemLicense: 'License (AGPL-3.0)',
+  settingsSystemLicense: 'License (MIT)',
   settingsSystemSource: 'Source code',
 
   // Milestone 6A — Outliner & Editor Core Parity

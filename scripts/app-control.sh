@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# SPDX-License-Identifier: AGPL-3.0-or-later
+# SPDX-License-Identifier: MIT
 #
 # The real desktop app, started aside for an agent (or a person) to look at and drive: a profile
 # and a notebook of its own, on Linux a display nobody sees (Xvfb) and a session bus of its own,

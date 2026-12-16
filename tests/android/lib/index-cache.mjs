@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-License-Identifier: MIT
 //
 // Helpers for the Android E2E index-cache test and job summary (docs/TAURI.md "The index cache",
 // "Android end-to-end tests"): parsing `startup: index:` lines from logcat or `diag_get_logs`,

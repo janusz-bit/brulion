@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-License-Identifier: MIT
 //
 // Drives the real Brulion Android app (Tauri v2: Rust library + system WebView + the
 // brulion-android Kotlin plugin) through adb and the WebView's Chrome DevTools Protocol.
