@@ -211,7 +211,7 @@ function formatBytes(bytes: number): string {
 }
 
 export function SettingsView({ compact = false }: { compact?: boolean }) {
-  const { t, language } = useI18n();
+  const { t, tp, language } = useI18n();
   const platform = useAppStore((s) => s.platform);
   const dark = useAppStore((s) => s.dark);
   const newLook = useAppStore((s) => s.newLook);
@@ -2317,7 +2317,7 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
       case 'syncing':
         return t('syncSyncing');
       case 'conflict':
-        return t('syncConflict', { count: syncStatus.conflictCount });
+        return tp('syncConflict', syncStatus.conflictCount);
       case 'offline':
         return t('syncOffline');
       case 'local':
@@ -4768,7 +4768,7 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
                   <div className="settings-conflicts-actions">
                     <Chip kind={syncStatus.conflictCount > 0 ? 'overdue' : 'done'}>
                       <span className="voice-meta">
-                        {t('settingsSyncConflicts', { count: syncStatus.conflictCount })}
+                        {tp('settingsSyncConflicts', syncStatus.conflictCount)}
                       </span>
                     </Chip>
                     <Button

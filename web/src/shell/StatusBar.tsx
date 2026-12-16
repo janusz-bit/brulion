@@ -262,7 +262,7 @@ export function countFullDocumentWords(content: string): number {
 }
 
 export function StatusBar() {
-  const { t } = useI18n();
+  const { t, tp } = useI18n();
   const syncStatus = useAppStore((s) => s.syncStatus);
   const syncProgress = useAppStore((s) => s.syncProgress);
   const syncPendingDeletions = useAppStore((s) => s.syncPendingDeletions);
@@ -339,7 +339,7 @@ export function StatusBar() {
   const syncLabel = isSyncing
     ? t('syncSyncing')
     : syncStatus.state === 'conflict'
-      ? t('syncConflict', { count: syncStatus.conflictCount })
+      ? tp('syncConflict', syncStatus.conflictCount)
       : syncStatus.state === 'offline'
         ? t('syncOffline')
         : syncStatus.state === 'local'
@@ -464,7 +464,7 @@ export function StatusBar() {
             aria-label={t('conflictsOpenResolver')}
           >
             <BrulionIcon name="file-diff" size={13} />
-            <span>{t('syncConflict', { count: conflicts.length })}</span>
+            <span>{tp('syncConflict', conflicts.length)}</span>
           </button>
         ) : null}
 

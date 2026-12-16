@@ -138,6 +138,40 @@ export function pluralizePolish(count: number, one: string, few: string, many: s
   return many;
 }
 
+/** Plural category used as a key suffix: Polish has one / few / many, English and German one / other. */
+export type PluralForm = 'One' | 'Few' | 'Many';
+
+/**
+ * Base keys whose count string has `One`, `Few` and `Many` forms in every dictionary
+ * (`syncConflictOne`, `syncConflictFew`, `syncConflictMany` → `syncConflict`).
+ */
+export type PluralKey = {
+  [K in TranslationKey]: K extends `${infer Base}One`
+    ? `${Base}Few` extends TranslationKey
+      ? `${Base}Many` extends TranslationKey
+        ? Base
+        : never
+      : never
+    : never;
+}[TranslationKey];
+
+/** The plural category of `count` in `language` (non-Polish languages use only One and Many). */
+export function pluralForm(language: UiLanguage, count: number): PluralForm {
+  if (language === 'pl') return pluralizePolish(count, 'One', 'Few', 'Many') as PluralForm;
+  return pluralizeSimple(count, 'One', 'Many') as PluralForm;
+}
+
+/** Translates the count string `key` in the form `count` needs; `{count}` is filled in. */
+export function translatePlural(
+  language: UiLanguage,
+  key: PluralKey,
+  count: number,
+  params?: Record<string, string | number>,
+): string {
+  const form: TranslationKey = `${key}${pluralForm(language, count)}`;
+  return translate(language, form, { ...params, count });
+}
+
 function pluralizeSimple(count: number, one: string, other: string): string {
   return Math.abs(Math.trunc(count)) === 1 ? one : other;
 }
@@ -240,3 +274,4 @@ export function translate(
   }
   return text;
 }
+

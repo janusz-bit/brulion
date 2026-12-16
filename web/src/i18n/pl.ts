@@ -62,7 +62,9 @@ export const pl = {
   // Status bar
   syncSynced: 'Zsynchronizowano',
   syncSyncing: 'Synchronizacja…',
-  syncConflict: '{count} konflikt',
+  syncConflictOne: '{count} konflikt',
+  syncConflictFew: '{count} konflikty',
+  syncConflictMany: '{count} konfliktów',
   syncOffline: 'Offline',
   syncLocal: 'To urządzenie',
   statusPagesCount: '{count} str.',
@@ -346,7 +348,9 @@ export const pl = {
   searchEmptyPrompt: 'Wpisz frazę, aby przeszukać brulion',
   searchNoResults: 'Brak wyników dla „{query}”',
   searchMoreInNote: '+{count} więcej w tej notatce',
-  searchResultsCount: '{count} wyników',
+  searchResultsCountOne: '{count} wynik',
+  searchResultsCountFew: '{count} wyniki',
+  searchResultsCountMany: '{count} wyników',
 
   // All Pages
   allPagesFilterAll: 'Wszystkie',
@@ -362,7 +366,9 @@ export const pl = {
 
   // Graph
   graphSubtitle: 'Połączenia między stronami i dziennikiem',
-  graphConnections: '{count} połączeń',
+  graphConnectionsOne: '{count} połączenie',
+  graphConnectionsFew: '{count} połączenia',
+  graphConnectionsMany: '{count} połączeń',
 
   // Agents
   agentsWaitingGroup: 'Czeka na Ciebie',
@@ -410,7 +416,9 @@ export const pl = {
   projectsClean: 'Czyste drzewo',
   projectsDirtyFiles: '{count} zmian',
   projectsWorktrees: '{count} worktree',
-  projectsOpenThreads: '{count} wątków',
+  projectsOpenThreadsOne: '{count} wątek',
+  projectsOpenThreadsFew: '{count} wątki',
+  projectsOpenThreadsMany: '{count} wątków',
   projectsOpenAgents: 'Otwórz w Agenci',
   projectsEmpty: 'Brak zarejestrowanych projektów kodu',
 
@@ -441,7 +449,9 @@ export const pl = {
   settingsSyncStatusTitle: 'Stan synchronizacji',
   settingsSyncNow: 'Synchronizuj teraz',
   settingsLastSync: 'Ostatnia synchronizacja: {time}',
-  settingsSyncConflicts: '{count} konfliktów',
+  settingsSyncConflictsOne: '{count} konflikt',
+  settingsSyncConflictsFew: '{count} konflikty',
+  settingsSyncConflictsMany: '{count} konfliktów',
   settingsSyncProvider: 'Dostawca',
   settingsSyncConfigTitle: 'Konfiguracja zdalnej synchronizacji',
   settingsSyncConfigDesc: 'Synchronizuj notatki przez Nextcloud, WebDAV lub współdzielony folder lokalny',

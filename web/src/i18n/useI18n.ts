@@ -6,6 +6,8 @@ import {
   loadLanguage,
   subscribeDictionaries,
   translate,
+  translatePlural,
+  type PluralKey,
   type TranslationKey,
 } from './index';
 
@@ -28,5 +30,10 @@ export function useI18n() {
     return (key: TranslationKey, params?: Record<string, string | number>) =>
       translate(language, key, params);
   }, [language, revision]);
-  return { language, t };
+  const tp = useMemo(() => {
+    void revision;
+    return (key: PluralKey, count: number, params?: Record<string, string | number>) =>
+      translatePlural(language, key, count, params);
+  }, [language, revision]);
+  return { language, t, tp };
 }

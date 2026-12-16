@@ -187,7 +187,7 @@ function formatCommitDate(unixSeconds: number): string {
 }
 
 export function LegacyProjectsFallback() {
-  const { t } = useI18n();
+  const { t, tp } = useI18n();
   const projects = useAppStore((s) => s.projects);
   const navigate = useAppStore((s) => s.navigate);
 
@@ -237,7 +237,7 @@ export function LegacyProjectsFallback() {
                     </Chip>
                     <Chip kind={project.openThreads > 0 ? 'agent' : 'neutral'} icon={<BrulionIcon name="sparkles" size={12} />}>
                       <span className="voice-meta">
-                        {t('projectsOpenThreads', { count: project.openThreads })}
+                        {tp('projectsOpenThreads', project.openThreads)}
                       </span>
                     </Chip>
                   </div>

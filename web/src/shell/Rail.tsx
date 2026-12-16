@@ -53,7 +53,7 @@ function renderDestinationIcon(icon: string, size = 19) {
 }
 
 export function Rail({ tablet = false }: RailProps) {
-  const { t } = useI18n();
+  const { t, tp } = useI18n();
   const activeDestination = useAppStore((s) => s.activeDestination);
   const activeExtensionId = useAppStore((s) => s.activeExtensionId);
   const activeExtensionViewId = useAppStore((s) => s.activeExtensionViewId);
@@ -382,7 +382,7 @@ export function Rail({ tablet = false }: RailProps) {
               syncStatus.state === 'syncing'
                 ? t('syncSyncing')
                 : syncStatus.state === 'conflict'
-                  ? t('syncConflict', { count: syncStatus.conflictCount })
+                  ? tp('syncConflict', syncStatus.conflictCount)
                   : syncStatus.state === 'offline'
                     ? t('syncOffline')
                     : syncStatus.state === 'local'
