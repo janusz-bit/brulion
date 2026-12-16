@@ -459,6 +459,10 @@ export const de: TranslationDict = {
   settingsSyncTestBtn: 'Verbindung testen',
   settingsSyncSaveBtn: 'Konfiguration speichern',
   settingsSyncSavedToast: 'Synchronisierungskonfiguration gespeichert ({provider})',
+  settingsConfigLoadError:
+    'Die gespeicherten Einstellungen konnten nicht geladen werden ({detail}). Speichern ist deaktiviert, damit die hier angezeigten Standardwerte sie nicht ersetzen.',
+  settingsConfigLoadSaveBlocked: 'Speichern ist deaktiviert, bis die gespeicherten Einstellungen geladen sind',
+  settingsGithubLocalChangesLoadError: 'Die lokalen Änderungen konnten nicht gezählt werden ({detail}).',
   settingsSyncTestOk: 'Verbunden',
   settingsSyncTestFailed: 'Verbindung fehlgeschlagen',
   settingsSyncE2eTitle: 'Ende-zu-Ende-Verschlüsselung (Zero-Knowledge)',
