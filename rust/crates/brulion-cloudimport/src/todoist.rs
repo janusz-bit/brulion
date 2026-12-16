@@ -23,13 +23,17 @@
 //! comments stay within the download's [`crate::FileBudget`]: once `todoist.json` would outgrow
 //! it, the older tasks, or the comments not downloaded yet, are left out (a warning).
 //!
+//! Every listing (the archived projects, each window of the completed tasks, each task's
+//! comments) has a page budget of its own, so that a server that keeps sending cursors ends one
+//! listing without cutting the next; a listing cut while it goes on warns like the budget does.
+//!
 //! The files: `todoist.json` (the answers, marked `{"brulion": "todoist-export"}`) and
 //! `_attachments/<hash>/<name>`.
 //!
 //! Only api.todoist.com and other *.todoist.com hosts are asked, with the token; a file stored
 //! elsewhere stays linked.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::{HashSet, VecDeque};
 use std::rc::Rc;
 
@@ -51,7 +55,8 @@ const PAGE_LIMIT: usize = 200;
 const WINDOW_MS: i64 = 84 * 86_400_000;
 /// 2007-01-01T00:00:00Z: no Todoist account is older (the floor when `joined_at` is unknown).
 const EARLIEST_MS: i64 = 1_167_609_600_000;
-/// Pages of one listing at most (a server that keeps sending cursors ends here).
+/// Pages of one listing at most — the archived projects, one window of the completed tasks
+/// (a server that keeps sending cursors ends here, with a warning).
 const MAX_PAGES: usize = 10_000;
 /// Pages of one task's comments at most (20 000 comments).
 const MAX_COMMENT_PAGES: usize = 100;
@@ -65,6 +70,8 @@ pub struct TodoistDownload {
     download: Download,
     core: Rc<Core>,
     now_ms: NowMs,
+    /// `(MAX_PAGES, MAX_COMMENT_PAGES)` unless a test lowers them.
+    max_pages: Cell<(usize, usize)>,
 }
 
 impl std::fmt::Debug for TodoistDownload {
@@ -94,7 +101,10 @@ struct Export {
     /// `(since, until)` in ms, newest first.
     windows: Vec<(i64, i64)>,
     completed: usize,
-    pages: usize,
+    /// Pages of one listing at most ([`MAX_PAGES`] unless a test lowers it).
+    max_pages: usize,
+    /// Pages of one task's comments at most ([`MAX_COMMENT_PAGES`] unless a test lowers it).
+    max_comment_pages: usize,
     /// The ids of the comments in `notes` (the Sync API's and those downloaded since).
     note_ids: HashSet<String>,
     /// The tasks the Sync API's `notes` already have comments of.
@@ -121,7 +131,16 @@ impl TodoistDownload {
             download: Download::new(core.clone()),
             core,
             now_ms,
+            max_pages: Cell::new((MAX_PAGES, MAX_COMMENT_PAGES)),
         }
+    }
+
+    /// Lowers the page guards of the next [`start`](Self::start): `listing` pages of the
+    /// archived projects and of each window of the completed tasks, `comments` pages of each
+    /// task's comments (at least 1 each). For tests, which cannot page 10 000 times.
+    #[doc(hidden)]
+    pub fn set_max_pages(&self, listing: usize, comments: usize) {
+        self.max_pages.set((listing.max(1), comments.max(1)));
     }
 
     pub fn start(&self, api_token: &str) {
@@ -157,6 +176,7 @@ impl TodoistDownload {
         let generation = core.generation();
         let weak = Rc::downgrade(core);
         let now_ms = (self.now_ms)();
+        let (max_pages, max_comment_pages) = self.max_pages.get();
         core.client.send(
             request,
             Box::new(move |response| {
@@ -202,7 +222,8 @@ impl TodoistDownload {
                     bytes,
                     windows: completed_windows(now_ms, &joined),
                     completed: 0,
-                    pages: 0,
+                    max_pages,
+                    max_comment_pages,
                     note_ids: notes
                         .iter()
                         .map(id_key)
@@ -213,7 +234,7 @@ impl TodoistDownload {
                     comment_tasks: Vec::new(),
                     comments: Vec::new(),
                 }));
-                fetch_archived(&core, run, String::new());
+                fetch_archived(&core, run, String::new(), 0);
             }),
         );
     }
@@ -315,21 +336,55 @@ fn get_page(core: &Rc<Core>, url: Url, done: PageFn) {
     );
 }
 
-/// The next page's cursor, "" when the listing is over (no cursor, the same one again, too many
-/// pages).
-fn next_cursor(run: &Run, page: &Object, cursor: &str) -> String {
-    let mut r = run.borrow_mut();
-    r.pages += 1;
+/// The warning about the archived projects left out (a failed or a cut listing).
+fn archived_left_out() -> String {
+    tr!(
+        "CloudMessages",
+        "Todoist's archived projects could not be downloaded: their completed tasks were left out."
+    )
+}
+
+/// The warning about the older completed tasks left out (over the budget, or a cut window).
+fn older_completed_left_out() -> String {
+    tr!(
+        "CloudMessages",
+        "Todoist's older completed tasks were left out: together they are too large to import at once."
+    )
+}
+
+/// The warning about comments of completed tasks left out (over the budget, or a cut listing).
+fn comments_left_out() -> String {
+    tr!(
+        "CloudMessages",
+        "Some of Todoist's comments of completed tasks were left out: together they are too large to import at once."
+    )
+}
+
+/// The next page's cursor of a listing, "" when the listing is over: no cursor, the same one
+/// again, or `max` pages of this listing (`pages`, this one included) — a listing cut there
+/// while it goes on warns with `cut`. Each listing counts its own pages: one that never ends
+/// cuts only itself.
+fn next_cursor(
+    core: &Core,
+    page: &Object,
+    cursor: &str,
+    pages: usize,
+    max: usize,
+    cut: fn() -> String,
+) -> String {
     let next = page.value("next_cursor").to_qstring();
-    if next == cursor || r.pages >= MAX_PAGES {
+    if next.is_empty() || next == cursor {
+        String::new()
+    } else if pages >= max {
+        core.warn(cut());
         String::new()
     } else {
         next
     }
 }
 
-/// The archived projects, page after page, then the completed tasks.
-fn fetch_archived(core: &Rc<Core>, run: Run, cursor: String) {
+/// The archived projects, page after page (`pages` of them so far), then the completed tasks.
+fn fetch_archived(core: &Rc<Core>, run: Run, cursor: String, pages: usize) {
     let mut address = format!("{ARCHIVED_URL}?limit={PAGE_LIMIT}");
     if !cursor.is_empty() {
         address.push_str("&cursor=");
@@ -340,11 +395,8 @@ fn fetch_archived(core: &Rc<Core>, run: Run, cursor: String) {
         Url::new(&address),
         Box::new(move |core, page| {
             let Some(page) = page.filter(|p| p.value("results").is_array()) else {
-                core.warn(tr!(
-                    "CloudMessages",
-                    "Todoist's archived projects could not be downloaded: their completed tasks were left out."
-                ));
-                fetch_completed(core, run, 0, String::new());
+                core.warn(archived_left_out());
+                fetch_completed(core, run, 0, String::new(), 0);
                 return;
             };
             {
@@ -359,19 +411,21 @@ fn fetch_archived(core: &Rc<Core>, run: Run, cursor: String) {
                     r.projects.push(v.clone());
                 }
             }
-            let more = next_cursor(&run, &page, &cursor);
+            let pages = pages + 1;
+            let max = run.borrow().max_pages;
+            let more = next_cursor(core, &page, &cursor, pages, max, archived_left_out);
             if more.is_empty() {
-                fetch_completed(core, run, 0, String::new());
+                fetch_completed(core, run, 0, String::new(), 0);
             } else {
-                fetch_archived(core, run, more);
+                fetch_archived(core, run, more, pages);
             }
         }),
     );
 }
 
-/// The completed tasks of window `window`, page after page, then the next window; after the
-/// last, `todoist.json` and the files.
-fn fetch_completed(core: &Rc<Core>, run: Run, window: usize, cursor: String) {
+/// The completed tasks of window `window`, page after page (`pages` of this window so far), then
+/// the next window; after the last, `todoist.json` and the files.
+fn fetch_completed(core: &Rc<Core>, run: Run, window: usize, cursor: String, pages: usize) {
     let current = {
         let r = run.borrow();
         r.windows
@@ -447,18 +501,17 @@ fn fetch_completed(core: &Rc<Core>, run: Run, window: usize, cursor: String) {
                 }
             }
             if over_budget {
-                core.warn(tr!(
-                    "CloudMessages",
-                    "Todoist's older completed tasks were left out: together they are too large to import at once."
-                ));
+                core.warn(older_completed_left_out());
                 fetch_comments(core, run, 0, String::new(), 0);
                 return;
             }
-            let more = next_cursor(&run, &page, &cursor);
+            let pages = pages + 1;
+            let max = run.borrow().max_pages;
+            let more = next_cursor(core, &page, &cursor, pages, max, older_completed_left_out);
             if more.is_empty() {
-                fetch_completed(core, run, window + 1, String::new());
+                fetch_completed(core, run, window + 1, String::new(), 0);
             } else {
-                fetch_completed(core, run, window, more);
+                fetch_completed(core, run, window, more, pages);
             }
         }),
     );
@@ -538,16 +591,14 @@ fn fetch_comments(core: &Rc<Core>, run: Run, task: usize, cursor: String, pages:
                 }
             }
             if over_budget {
-                core.warn(tr!(
-                    "CloudMessages",
-                    "Some of Todoist's comments of completed tasks were left out: together they are too large to import at once."
-                ));
+                core.warn(comments_left_out());
                 finish_export(core, &run);
                 return;
             }
             let pages = pages + 1;
-            let next = page.value("next_cursor").to_qstring();
-            if next.is_empty() || next == cursor || pages >= MAX_COMMENT_PAGES {
+            let max = run.borrow().max_comment_pages;
+            let next = next_cursor(core, &page, &cursor, pages, max, comments_left_out);
+            if next.is_empty() {
                 fetch_comments(core, run, task + 1, String::new(), 0);
             } else {
                 fetch_comments(core, run, task, next, pages);
