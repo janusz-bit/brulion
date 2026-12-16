@@ -18,7 +18,6 @@ import {
   useState,
   type KeyboardEvent,
   type PointerEvent,
-  type WheelEvent,
 } from 'react';
 import { Badge, Button, Chip, EmptyState } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
@@ -598,6 +597,26 @@ export function GraphView() {
     });
   }, [graph.nodes, timelapseAllowedIds, depthAllowedIds, selectedTag, nodeTagsMap, normalizedQuery]);
 
+  const hasCanvas = visibleNodes.length > 0;
+  // Wheel zoom needs a native non-passive listener: React attaches `onWheel` as
+  // passive, so its preventDefault() cannot stop the surrounding panel scrolling.
+  useEffect(() => {
+    const svg = svgRef.current;
+    if (!hasCanvas || !svg) return;
+    const onWheel = (event: globalThis.WheelEvent) => {
+      event.preventDefault();
+      const delta = event.deltaY < 0 ? 0.15 : -0.15;
+      setZoom((prev) => clampZoom(prev + delta));
+    };
+    svg.addEventListener('wheel', onWheel, { passive: false });
+    return () => {
+      svg.removeEventListener('wheel', onWheel);
+      // The canvas is gone: a drag it was tracking can never end on it.
+      dragRef.current = null;
+      setIsPanning(false);
+    };
+  }, [hasCanvas]);
+
   const visibleNodeIds = useMemo(() => new Set(visibleNodes.map((n) => n.id)), [visibleNodes]);
 
   const visibleEdges = useMemo(
@@ -691,9 +710,30 @@ export function GraphView() {
     };
   };
 
+  /**
+   * Whether another pointer still drags. A drag whose pointer the canvas no longer
+   * captures (its pointerup was lost) is stale and may be replaced; the same pointer
+   * pressing again (a mouse's id never changes) always replaces its own drag.
+   */
+  const hasLiveDrag = (pointerId: number) => {
+    const drag = dragRef.current;
+    if (!drag || drag.pointerId === pointerId) return false;
+    const svg = svgRef.current;
+    if (svg && typeof svg.hasPointerCapture === 'function') {
+      try {
+        return svg.hasPointerCapture(drag.pointerId);
+      } catch {
+        return true;
+      }
+    }
+    return true;
+  };
+
   const handleCanvasPointerDown = (event: PointerEvent<SVGSVGElement>) => {
     if (typeof event.button === 'number' && event.button !== 0) return;
     if ((event.target as Element | null)?.closest('[data-graph-node]')) return;
+    // One drag at a time: a second finger must not take over the first one's drag.
+    if (hasLiveDrag(event.pointerId)) return;
     dragRef.current = {
       kind: 'pan',
       pointerId: event.pointerId,
@@ -718,6 +758,7 @@ export function GraphView() {
   ) => {
     if (typeof event.button === 'number' && event.button !== 0) return;
     event.stopPropagation();
+    if (hasLiveDrag(event.pointerId)) return;
     dragRef.current = {
       kind: 'node',
       nodeId,
@@ -737,7 +778,7 @@ export function GraphView() {
 
   const handleCanvasPointerMove = (event: PointerEvent<SVGSVGElement>) => {
     const drag = dragRef.current;
-    if (!drag) return;
+    if (!drag || event.pointerId !== drag.pointerId) return;
     const { sx, sy } = getSvgScale();
     const dx = (event.clientX - drag.startClientX) * sx;
     const dy = (event.clientY - drag.startClientY) * sy;
@@ -761,6 +802,7 @@ export function GraphView() {
 
   const handleCanvasPointerUp = (event: PointerEvent<SVGSVGElement>) => {
     const drag = dragRef.current;
+    if (!drag || event.pointerId !== drag.pointerId) return;
     dragRef.current = null;
     setIsPanning(false);
     try {
@@ -768,7 +810,7 @@ export function GraphView() {
     } catch {
       // Ignore synthetic PointerEvents without active capture.
     }
-    if (drag?.kind === 'node' && drag.moved) {
+    if (drag.kind === 'node' && drag.moved) {
       const draggedId = drag.nodeId;
       suppressClickNodeIdRef.current = draggedId;
       window.setTimeout(() => {
@@ -779,11 +821,6 @@ export function GraphView() {
     }
   };
 
-  const handleWheel = (event: WheelEvent<SVGSVGElement>) => {
-    event.preventDefault();
-    const delta = event.deltaY < 0 ? 0.15 : -0.15;
-    setZoom((prev) => clampZoom(prev + delta));
-  };
 
   const handleSelectNode = (nodeId: string) => {
     if (suppressClickNodeIdRef.current === nodeId) {
@@ -1120,7 +1157,7 @@ export function GraphView() {
                   ref={svgRef}
                   viewBox={`0 0 ${VIEWBOX_W} ${VIEWBOX_H}`}
                   className={`graph-canvas graph-canvas--cockpit ${isPanning ? 'graph-canvas--panning' : ''}`.trim()}
-                  role="img"
+                  role="group"
                   aria-label={t('navGraph')}
                   data-testid="graph-svg"
                   data-zoom={zoomPercent}
@@ -1128,7 +1165,6 @@ export function GraphView() {
                   onPointerMove={handleCanvasPointerMove}
                   onPointerUp={handleCanvasPointerUp}
                   onPointerCancel={handleCanvasPointerUp}
-                  onWheel={handleWheel}
                 >
                   <defs>
                     <clipPath id="brulion-graph-viewport-clip">

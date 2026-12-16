@@ -201,6 +201,6 @@ describe('Core Views: Journal, Page, Tasks, Agents, Settings', () => {
     // Graph view
     fireEvent.click(screen.getByRole('button', { name: 'Graf' }));
     const graphView = await screen.findByTestId('graph-view');
-    expect(within(graphView).getByRole('img', { name: 'Graf' })).toBeInTheDocument();
+    expect(within(graphView).getByRole('group', { name: 'Graf' })).toBeInTheDocument();
   });
 });
