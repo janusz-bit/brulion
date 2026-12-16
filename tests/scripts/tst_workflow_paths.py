@@ -13,6 +13,12 @@ would merge green on rust.yml and tauri.yml and break the browser build on main.
     web-e2e.yml (push to main and pull_request) and wasm-pages.yml (pull_request);
   * web-e2e.yml also starts on its own test harness (tests/web/lib/**, tests/web/package*.json,
     scripts/web-test.sh, scripts/wasm-web-pack.sh) and on wasm-pages.yml, which it calls;
+  * clipper.yml (push and pull_request) starts on every local crate brulion-clipper reaches, on
+    the crates brulion-cli's native messaging entry (src/run.rs, src/commands/clip.rs) uses, on
+    brulion-cli itself, the extension, its E2E/pack scripts and on itself;
+  * integration-sync.yml (push and pull_request) starts on every local crate brulion-cli-rs and
+    the live tests it runs (brulion-caldav, brulion-sync, brulion-app-io with their dev
+    dependencies) reach, on the scripts it runs and on itself;
   * wasm-shell.yml runs this test, and starts when it changes;
   * the GitHub Actions path-filter matcher used here (`*`, `**`, `?`, `[...]`, `!` negation,
     last match wins), on its own cases.
@@ -170,13 +176,13 @@ expect("matcher: branches [main] keeps feature branches out", not branch_allowed
 
 
 # --- crates src-wasm compiles -----------------------------------------------------------------------
-def local_crates() -> "list[pathlib.Path]":
-    """Directories (relative to ROOT) of every local package reachable from src-wasm's root."""
+def metadata(manifest: str) -> dict:
+    """`cargo metadata` of the workspace of `manifest` (relative to ROOT)."""
     cmd = [
         "cargo",
         "metadata",
         "--manifest-path",
-        str(ROOT / "src-wasm" / "Cargo.toml"),
+        str(ROOT / manifest),
         "--format-version",
         "1",
         "--locked",
@@ -189,6 +195,12 @@ def local_crates() -> "list[pathlib.Path]":
     except subprocess.CalledProcessError as err:
         print(f"tst_workflow_paths: {' '.join(cmd)} failed:\n{err.stderr}", file=sys.stderr)
         sys.exit(2)
+    return meta
+
+
+def local_crates() -> "list[pathlib.Path]":
+    """Directories (relative to ROOT) of every local package reachable from src-wasm's root."""
+    meta = metadata("src-wasm/Cargo.toml")
     packages = {p["id"]: p for p in meta["packages"]}
     nodes = {n["id"]: n for n in meta["resolve"]["nodes"]}
     seen, todo = set(), [meta["resolve"]["root"]]
@@ -291,6 +303,95 @@ expect("web-e2e.yml builds the bundle with wasm-pages.yml", any(
 
 # --- wasm-pages.yml: the bundle itself ---------------------------------------------------------------
 check("wasm-pages.yml", ["pull_request"], paths + ["scripts/wasm-web-pack.sh", ".github/workflows/wasm-pages.yml"])
+
+# --- crates of the rust/ workspace a test runs ------------------------------------------------------
+RUST = metadata("rust/Cargo.toml")
+RUST_PACKAGES = {p["id"]: p for p in RUST["packages"] if p.get("source") is None}
+RUST_BY_NAME = {p["name"]: pid for pid, p in RUST_PACKAGES.items()}
+RUST_NODES = {n["id"]: n for n in RUST["resolve"]["nodes"]}
+
+
+def rust_closure(roots: "list[str]", with_dev: "list[str]" = ()) -> "dict[str, pathlib.Path]":
+    """Local crates (name -> directory relative to ROOT) that `roots` reach through normal and build
+    dependencies; the dev dependencies of the crates in `with_dev` too (their tests run)."""
+    seen: "dict[str, pathlib.Path]" = {}
+    todo = [(RUST_BY_NAME[name], name in with_dev) for name in roots]
+    while todo:
+        pid, dev = todo.pop()
+        pkg = RUST_PACKAGES.get(pid)
+        if pkg is None or pkg["name"] in seen:
+            continue  # a registry crate is not ours to filter
+        seen[pkg["name"]] = pathlib.Path(pkg["manifest_path"]).resolve().parent.relative_to(ROOT)
+        for dep in RUST_NODES[pid]["deps"]:
+            kinds = {k.get("kind") for k in dep.get("dep_kinds", [])}
+            if kinds == {"dev"} and not dev:
+                continue
+            todo.append((dep["pkg"], False))
+    return seen
+
+
+def crate_paths(closure: "dict[str, pathlib.Path]") -> "list[str]":
+    return [representative(c) for c in closure.values()] + [(c / "Cargo.toml").as_posix() for c in closure.values()]
+
+
+# --- clipper.yml: the extension with brulion-cli as its native messaging host -----------------------
+# The browser starts brulion-cli; src/run.rs sends it to serve_clip_host (src/commands/clip.rs), which
+# reads the frames with brulion-clipper and writes the note with the crates clip.rs uses.
+CLI_SRC = ROOT / "rust" / "crates" / "brulion-cli" / "src"
+host_uses = sorted({
+    m.replace("_", "-")
+    for f in (CLI_SRC / "run.rs", CLI_SRC / "commands" / "clip.rs")
+    for m in re.findall(r"\b(brulion_[a-z0-9_]+)::", f.read_text(encoding="utf-8"))
+} & set(RUST_BY_NAME))
+expect(f"brulion-cli's native messaging entry uses brulion-clipper ({len(host_uses)} crates)", "brulion-clipper" in host_uses)
+clipper_crates = rust_closure(host_uses)
+for name in ("brulion-clipper", "brulion-markdown", "brulion-qtjson", "brulion-webpicture", "brulion-qurl", "brulion-io", "brulion-util"):
+    expect(f"clipper.yml: {name} is among the {len(clipper_crates)} crates the clip host reaches", name in clipper_crates)
+check(
+    "clipper.yml",
+    ["push", "pull_request"],
+    crate_paths(clipper_crates)
+    + shared
+    + [
+        "rust/crates/brulion-cli/Cargo.toml",
+        "rust/crates/brulion-cli/src/main.rs",
+        "rust/crates/brulion-cli/src/run.rs",
+        "rust/crates/brulion-cli/src/commands/clip.rs",
+        "clipper/manifest.json",
+        "clipper/test/request.test.mjs",
+        "tests/web/clipper.e2e.mjs",
+        "tests/web/clipper.config.mjs",
+        "tests/web/lib/servers.mjs",
+        "tests/web/package.json",
+        "tests/web/package-lock.json",
+        "scripts/web-test.sh",
+        "scripts/clipper-pack.sh",
+        "tests/scripts/tst_clipper_pack.sh",
+        ".github/workflows/clipper.yml",
+    ],
+)
+
+# --- integration-sync.yml: real Radicale and Syncthing ----------------------------------------------
+# It builds brulion-cli-rs and runs the live tests of brulion-caldav (radicale_live), brulion-sync
+# (syncthing_live) and brulion-app-io (conflicts) through the two scripts.
+sync_text = (WORKFLOWS / "integration-sync.yml").read_text(encoding="utf-8")
+# scripts/rust-setup.sh only installs the pinned toolchain, as in every Rust workflow.
+sync_scripts = sorted(set(re.findall(r"scripts/[A-Za-z0-9_./-]+\.sh", sync_text)) - {"scripts/rust-setup.sh"})
+expect(f"integration-sync.yml runs its scripts ({sync_scripts})", len(sync_scripts) >= 2)
+tested = sorted({
+    name
+    for script in sync_scripts
+    for name in re.findall(r"-p\s+(brulion-[a-z0-9-]+)\s+--test", (ROOT / script).read_text(encoding="utf-8"))
+})
+expect(f"integration-sync.yml's scripts run the live tests of {tested}", {"brulion-caldav", "brulion-sync"} <= set(tested))
+sync_crates = rust_closure(["brulion-cli", *tested, "brulion-app-io"], [*tested, "brulion-app-io"])
+for name in ("brulion-cli", "brulion-drawing", "brulion-canvas", "brulion-vault", "brulion-app-io", "brulion-caldav", "brulion-sync"):
+    expect(f"integration-sync.yml: {name} is among the {len(sync_crates)} crates it builds", name in sync_crates)
+check(
+    "integration-sync.yml",
+    ["push", "pull_request"],
+    crate_paths(sync_crates) + shared + sync_scripts + [".github/workflows/integration-sync.yml"],
+)
 
 print()
 print(f"tst_workflow_paths: {'FAILED, ' + str(failed) + ' failure(s)' if failed else 'all passed'}")
