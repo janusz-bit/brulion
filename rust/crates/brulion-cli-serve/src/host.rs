@@ -42,6 +42,10 @@ pub trait StateFs {
     /// Atomically writes `bytes` to `path` creating parent folders as needed, with owner-only
     /// permissions (0600 on Unix).
     fn write_private_atomic(&mut self, path: &str, bytes: &[u8]) -> Result<(), String>;
+    /// Atomically writes a regular notebook or project file `bytes` to `path`, creating parent
+    /// folders as needed: an existing file keeps its permission bits (an executable script stays
+    /// executable), a new one gets the default permissions (umask).
+    fn write_atomic(&mut self, path: &str, bytes: &[u8]) -> Result<(), String>;
     fn modified_ms(&self, path: &str) -> Option<i64>;
     fn file_size(&self, path: &str) -> Option<u64>;
     fn mkdir_all(&mut self, path: &str) -> Result<(), String>;
@@ -79,37 +83,11 @@ impl StateFs for StdStateFs {
     }
 
     fn write_private_atomic(&mut self, path: &str, bytes: &[u8]) -> Result<(), String> {
-        let target = Path::new(path);
-        if let Some(parent) = target.parent()
-            && !parent.as_os_str().is_empty()
-        {
-            std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
-        }
-        let temp = format!("{path}.new");
-        let write_result = (|| -> std::io::Result<()> {
-            let mut options = std::fs::OpenOptions::new();
-            options.write(true).create(true).truncate(true);
-            #[cfg(unix)]
-            {
-                use std::os::unix::fs::OpenOptionsExt as _;
-                options.mode(0o600);
-            }
-            let mut file = options.open(&temp)?;
-            file.write_all(bytes)?;
-            file.sync_all()?;
-            drop(file);
-            std::fs::rename(&temp, target)
-        })();
-        if let Err(err) = write_result {
-            let _ = std::fs::remove_file(&temp);
-            return Err(err.to_string());
-        }
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt as _;
-            let _ = std::fs::set_permissions(target, std::fs::Permissions::from_mode(0o600));
-        }
-        Ok(())
+        atomic_write(Path::new(path), bytes, AtomicMode::Private).map_err(|e| e.to_string())
+    }
+
+    fn write_atomic(&mut self, path: &str, bytes: &[u8]) -> Result<(), String> {
+        atomic_write(Path::new(path), bytes, AtomicMode::Regular).map_err(|e| e.to_string())
     }
 
     fn modified_ms(&self, path: &str) -> Option<i64> {
@@ -154,6 +132,97 @@ impl StateFs for StdStateFs {
     }
 }
 
+/// What [`atomic_write`] gives the file it writes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum AtomicMode {
+    /// Owner-only (0600 on Unix) from before the first byte is written.
+    Private,
+    /// The permission bits of the file it replaces, else the default ones (umask).
+    Regular,
+}
+
+/// How many unique temporary names [`atomic_write`] tries before giving up.
+const TEMP_ATTEMPTS: u32 = 16;
+
+/// Writes `bytes` to a new temporary file beside `target` and renames it over `target`.
+///
+/// The temporary file has an unpredictable name (`.brulion-tmp-<pid>-<random>`) and is created
+/// with `create_new` (`O_CREAT | O_EXCL`), which never opens an existing file and never follows a
+/// symlink, even a dangling one: nothing a synced or cloned folder holds (a user's `<file>.new`, a
+/// planted symlink) is truncated, written through or renamed away. A symlink at `target` itself is
+/// replaced by the rename, not followed, and its mode is never read through it. The temporary file
+/// is removed when writing, syncing or renaming fails.
+fn atomic_write(target: &Path, bytes: &[u8], mode: AtomicMode) -> std::io::Result<()> {
+    let parent = match target.parent() {
+        Some(p) if !p.as_os_str().is_empty() => p,
+        _ => Path::new("."),
+    };
+    std::fs::create_dir_all(parent)?;
+    #[cfg(unix)]
+    let final_mode = match mode {
+        AtomicMode::Private => Some(0o600),
+        AtomicMode::Regular => {
+            use std::os::unix::fs::PermissionsExt as _;
+            std::fs::symlink_metadata(target)
+                .ok()
+                .filter(std::fs::Metadata::is_file)
+                .map(|m| m.permissions().mode() & 0o777)
+        }
+    };
+    // A file whose final bits are known starts owner-only and gets them before the rename, so
+    // private bytes are never readable by others, not even for a moment; a new regular file is
+    // created with the default permissions (umask).
+    #[cfg(unix)]
+    let (temp, mut file) = create_temp(parent, final_mode.is_some())?;
+    #[cfg(not(unix))]
+    let (temp, mut file) = create_temp(parent, mode == AtomicMode::Private)?;
+    let written = (|| -> std::io::Result<()> {
+        #[cfg(unix)]
+        if let Some(bits) = final_mode {
+            use std::os::unix::fs::PermissionsExt as _;
+            file.set_permissions(std::fs::Permissions::from_mode(bits))?;
+        }
+        file.write_all(bytes)?;
+        file.sync_all()
+    })();
+    drop(file);
+    let renamed = written.and_then(|()| std::fs::rename(&temp, target));
+    if renamed.is_err() {
+        let _ = std::fs::remove_file(&temp);
+    }
+    renamed
+}
+
+/// Creates a new, empty temporary file with a unique random name inside `dir`.
+/// `owner_only` creates it with mode 0600 on Unix (ignored elsewhere).
+fn create_temp(
+    dir: &Path,
+    owner_only: bool,
+) -> std::io::Result<(std::path::PathBuf, std::fs::File)> {
+    let mut last = None;
+    for _ in 0..TEMP_ATTEMPTS {
+        let mut random = [0_u8; 8];
+        brulion_crypto::system_random(&mut random);
+        let suffix: String = random.iter().map(|b| format!("{b:02x}")).collect();
+        let temp = dir.join(format!(".brulion-tmp-{}-{suffix}", std::process::id()));
+        let mut options = std::fs::OpenOptions::new();
+        options.write(true).create_new(true);
+        #[cfg(unix)]
+        if owner_only {
+            use std::os::unix::fs::OpenOptionsExt as _;
+            options.mode(0o600);
+        }
+        #[cfg(not(unix))]
+        let _ = owner_only;
+        match options.open(&temp) {
+            Ok(file) => return Ok((temp, file)),
+            Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => last = Some(err),
+            Err(err) => return Err(err),
+        }
+    }
+    Err(last.unwrap_or_else(|| std::io::Error::other("no unique temporary file name")))
+}
+
 /// One file stored inside [`MemStateFs`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MemFile {
@@ -180,6 +249,36 @@ impl MemStateFs {
         };
         fs.dirs.insert("/".to_owned());
         fs
+    }
+
+    /// Stores `bytes` at `path`; `private` marks the file owner-only, `None` keeps the mark of
+    /// the file it replaces (a new file is not private), like [`StateFs::write_atomic`].
+    fn write_file(
+        &mut self,
+        path: &str,
+        bytes: &[u8],
+        private: Option<bool>,
+    ) -> Result<(), String> {
+        if let Some(err) = &self.fail_writes {
+            return Err(err.clone());
+        }
+        let p = clean_path(path);
+        if let Some(slash) = p.rfind('/')
+            && slash > 0
+        {
+            self.insert_dir(&p[..slash]);
+        }
+        self.now_ms += 1;
+        let private = private.unwrap_or_else(|| self.files.get(&p).is_some_and(|f| f.private));
+        self.files.insert(
+            p,
+            MemFile {
+                bytes: bytes.to_vec(),
+                modified_ms: self.now_ms,
+                private,
+            },
+        );
+        Ok(())
     }
 
     pub fn set_time_ms(&mut self, ms: i64) {
@@ -312,25 +411,11 @@ impl StateFs for MemStateFs {
     }
 
     fn write_private_atomic(&mut self, path: &str, bytes: &[u8]) -> Result<(), String> {
-        if let Some(err) = &self.fail_writes {
-            return Err(err.clone());
-        }
-        let p = clean_path(path);
-        if let Some(slash) = p.rfind('/')
-            && slash > 0
-        {
-            self.insert_dir(&p[..slash]);
-        }
-        self.now_ms += 1;
-        self.files.insert(
-            p,
-            MemFile {
-                bytes: bytes.to_vec(),
-                modified_ms: self.now_ms,
-                private: true,
-            },
-        );
-        Ok(())
+        self.write_file(path, bytes, Some(true))
+    }
+
+    fn write_atomic(&mut self, path: &str, bytes: &[u8]) -> Result<(), String> {
+        self.write_file(path, bytes, None)
     }
 
     fn modified_ms(&self, path: &str) -> Option<i64> {
