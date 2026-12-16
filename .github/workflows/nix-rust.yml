@@ -3,7 +3,9 @@
 # flake evaluation across every output/check, builds the Android signing helper
 # (.#brulion-android-sign) and signs fixture packages with it (tests/scripts/tst_android_sign.sh),
 # and builds nixos-module, brulion-cli, and brulion (including cargo test --workspace and
-# desktop-file-validate).
+# desktop-file-validate). It also starts for the lockfiles the packages vendor (rust/Cargo.lock,
+# src-tauri/Cargo.lock, web/package-lock.json), so a dependency bump that breaks a Nix build is
+# caught before it lands on main; nix-lock-drift.yml checks the npm hash in a few minutes.
 name: Nix Rust & Tauri Packages
 
 on:
@@ -14,6 +16,10 @@ on:
       - flake.lock
       - .gitleaks.toml
       - nix/**
+      # The Nix packages vendor these lockfiles (nix/packages/{cli-rs,tauri,tauri-npm-deps}.nix).
+      - rust/Cargo.lock
+      - src-tauri/Cargo.lock
+      - web/package-lock.json
       - scripts/update-nix-npm-hash.sh
       - tests/scripts/tst_android_sign.sh
       - tests/scripts/fdroid-fixture-apk.py
@@ -24,6 +30,10 @@ on:
       - flake.lock
       - .gitleaks.toml
       - nix/**
+      # The Nix packages vendor these lockfiles (nix/packages/{cli-rs,tauri,tauri-npm-deps}.nix).
+      - rust/Cargo.lock
+      - src-tauri/Cargo.lock
+      - web/package-lock.json
       - scripts/update-nix-npm-hash.sh
       - tests/scripts/tst_android_sign.sh
       - tests/scripts/fdroid-fixture-apk.py

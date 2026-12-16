@@ -1,0 +1,57 @@
+# Fast check that nix/packages/tauri-npm-deps.nix's fixed-output hash still matches
+# web/package-lock.json (scripts/update-nix-npm-hash.sh --check), so a dependency bump without
+# the regenerated hash fails in its pull request instead of breaking `nix build .#brulion` on main.
+# Also runs tests/scripts/tst_nix_lock_drift.py (the workflow triggers and the script's behaviour).
+# The full package builds that vendor rust/Cargo.lock and src-tauri/Cargo.lock run in nix-rust.yml.
+name: Nix Lockfile Drift
+
+on:
+  push:
+    branches-ignore: [release]
+    paths:
+      - web/package-lock.json
+      - nix/packages/tauri-npm-deps.nix
+      - scripts/update-nix-npm-hash.sh
+      - flake.lock
+      - tests/scripts/tst_nix_lock_drift.py
+      - .github/workflows/nix-lock-drift.yml
+      - .github/workflows/nix-rust.yml
+  pull_request:
+    paths:
+      - web/package-lock.json
+      - nix/packages/tauri-npm-deps.nix
+      - scripts/update-nix-npm-hash.sh
+      - flake.lock
+      - tests/scripts/tst_nix_lock_drift.py
+      - .github/workflows/nix-lock-drift.yml
+      - .github/workflows/nix-rust.yml
+  workflow_dispatch:
+
+concurrency:
+  group: nix-lock-drift-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  npm-hash:
+    name: Nix npm hash matches web/package-lock.json
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: DeterminateSystems/nix-installer-action@v23
+
+      - name: Test the workflow triggers and update-nix-npm-hash.sh (tests/scripts/tst_nix_lock_drift.py)
+        run: |
+          python3 -c 'import yaml' 2>/dev/null || {
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends python3-yaml
+          }
+          bash -n scripts/update-nix-npm-hash.sh
+          python3 tests/scripts/tst_nix_lock_drift.py
+
+      - name: Check nix/packages/tauri-npm-deps.nix against web/package-lock.json
+        run: bash scripts/update-nix-npm-hash.sh --check

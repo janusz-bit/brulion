@@ -92,6 +92,8 @@ rustPlatform.buildRustPackage (finalAttrs: {
       ../../docs/guide
       # IPC contract checked by src-tauri's and brulion-android's unit tests (include_str!).
       ../../docs/TAURI.md
+      # Privacy contract checked by brulion-android's unit tests (include_str!).
+      ../../docs/PRIVACY.md
     ];
   };
 
