@@ -65,6 +65,16 @@ pub fn handle_variable(
 
 // ---- Commands ---------------------------------------------------------------------------------
 
+/// Reads a whole-number count argument (`limit`, `weeks`) floored and clamped to `1..=max`;
+/// `default` when the argument is missing or not a number.
+fn count_arg(args: Option<&Value>, key: &str, default: f64, max: f64) -> usize {
+    args.and_then(|a| a.get(key))
+        .and_then(val_to_f64)
+        .unwrap_or(default)
+        .floor()
+        .clamp(1.0, max) as usize
+}
+
 fn cmd_start(plugin: &mut SilowniaPlugin, env: &Env) -> Result<Value, String> {
     let plans = plan_pages(env.w)?;
     if plans.is_empty() {
@@ -376,12 +386,7 @@ fn cmd_catalog_search(
         .and_then(Value::as_str)
         .unwrap_or("");
     let found = cat.search(query, &filters, &env.ui_lang)?;
-    let limit = args
-        .and_then(|a| a.get("limit"))
-        .and_then(val_to_f64)
-        .unwrap_or(20.0)
-        .floor()
-        .clamp(1.0, 2000.0) as usize;
+    let limit = count_arg(args, "limit", 20.0, 2000.0);
 
     let rows: Vec<Value> = found
         .iter()
@@ -397,12 +402,7 @@ fn cmd_volume_report(
     params: &Value,
 ) -> Result<Value, String> {
     let args = params.get("args");
-    let weeks = args
-        .and_then(|a| a.get("weeks"))
-        .and_then(val_to_f64)
-        .unwrap_or(12.0)
-        .floor()
-        .clamp(1.0, 104.0) as usize;
+    let weeks = count_arg(args, "weeks", 12.0, 104.0);
 
     plugin.ensure_catalog()?;
     let _ = plugin.sessions.get(env.w)?;
@@ -606,4 +606,99 @@ fn var_plan(plugin: &mut SilowniaPlugin, env: &Env, params: &Value) -> Result<Va
         }
     }
     Ok(json!(""))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn args(key: &str, value: Value) -> Value {
+        json!({ key: value })
+    }
+
+    #[test]
+    fn count_arg_defaults_floors_and_clamps() {
+        assert_eq!(count_arg(None, "limit", 20.0, 2000.0), 20);
+        assert_eq!(count_arg(Some(&json!({})), "limit", 20.0, 2000.0), 20);
+        assert_eq!(
+            count_arg(Some(&args("limit", json!(50))), "limit", 20.0, 2000.0),
+            50
+        );
+        assert_eq!(
+            count_arg(Some(&args("limit", json!(7.9))), "limit", 20.0, 2000.0),
+            7
+        );
+        assert_eq!(
+            count_arg(Some(&args("limit", json!("12"))), "limit", 20.0, 2000.0),
+            12
+        );
+        assert_eq!(
+            count_arg(Some(&args("limit", json!(0))), "limit", 20.0, 2000.0),
+            1
+        );
+        assert_eq!(
+            count_arg(Some(&args("limit", json!(0.5))), "limit", 20.0, 2000.0),
+            1
+        );
+        assert_eq!(
+            count_arg(Some(&args("limit", json!(-3))), "limit", 20.0, 2000.0),
+            1
+        );
+        assert_eq!(
+            count_arg(Some(&args("limit", json!(2000))), "limit", 20.0, 2000.0),
+            2000
+        );
+        assert_eq!(
+            count_arg(Some(&args("limit", json!(1e300))), "limit", 20.0, 2000.0),
+            2000
+        );
+        assert_eq!(
+            count_arg(Some(&args("weeks", json!(105))), "weeks", 12.0, 104.0),
+            104
+        );
+        // Not a number: the default.
+        assert_eq!(
+            count_arg(Some(&args("limit", json!("dużo"))), "limit", 20.0, 2000.0),
+            20
+        );
+        assert_eq!(
+            count_arg(Some(&args("limit", json!("2,5"))), "limit", 20.0, 2000.0),
+            20
+        );
+        assert_eq!(
+            count_arg(Some(&args("limit", json!(null))), "limit", 20.0, 2000.0),
+            20
+        );
+        assert_eq!(
+            count_arg(Some(&args("limit", json!([5]))), "limit", 20.0, 2000.0),
+            20
+        );
+        assert_eq!(
+            count_arg(Some(&args("weeks", json!(true))), "weeks", 12.0, 104.0),
+            12
+        );
+        // The key is looked up as given.
+        assert_eq!(
+            count_arg(Some(&args("Limit", json!(5))), "limit", 20.0, 2000.0),
+            20
+        );
+    }
+
+    #[test]
+    fn count_arg_is_never_zero_for_non_finite_text() {
+        // `f64::NAN.clamp(1.0, max)` is NaN and `NaN as usize` is 0: `weeks: "NaN"` made
+        // `volume-report` index `totals[weeks - 1]` and trap.
+        for text in ["NaN", "nan", "inf", "-inf", "Infinity", "1e999"] {
+            assert_eq!(
+                count_arg(Some(&args("weeks", json!(text))), "weeks", 12.0, 104.0),
+                12,
+                "{text}"
+            );
+            assert_eq!(
+                count_arg(Some(&args("limit", json!(text))), "limit", 20.0, 2000.0),
+                20,
+                "{text}"
+            );
+        }
+    }
 }
