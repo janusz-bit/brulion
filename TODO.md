@@ -37,14 +37,6 @@ additional deep-dive audit waves whenever the backlog drains while quota remains
   - **Done when:** Scripts are only applied when `projectId === activeProjectIdRef.current` (or the latest sequence number). The test proves A's scripts never show under B.
   - **Tests:** Write a failing Vitest first: deferred `codeScriptsLoad` for A, switch to B, resolve B then A; assert the list. Run `npm --prefix web run check`.
 
-- **[P2-BUG] SearchView: keep late reindex results and "+K more" expansions from overwriting a newer query** *(proposed by audit-7-web-views, 2026-12-16)*
-  - **Scope:** `web/src/views/SearchView.tsx`, `web/src/views/SearchView.races.test.tsx`
-  - **Problem:**
-    - `handleReindex` (`:552-590`) captures `query` and `mode`. After the long `semanticReindex()` it runs `semanticSearch(query.trim())` and `setHybridHits(refreshed.hits)` (`:567-571`) with no check that the query hasn't changed. If the user types a new query during the reindex, the effect at `:406-450` shows its hits, and the late reindex callback then replaces them with hits for the old query.
-    - `handleToggleExtraMatches` (`:592-641`) works the same way. The effect at `:353-357` resets on a query change, but the in-flight `page.read` still writes `extraLinesByPage` computed from the old query's terms. It also ignores `caseSensitive` and `regexMode`.
-  - **Done when:** Late results are dropped unless the query is unchanged (and, for the extra lines, the options too).
-  - **Tests:** Write failing Vitest first: deferred `semanticReindex`, change the query, resolve; assert the hits belong to the new query. Do the same for the extra lines. Run `npm --prefix web run check`.
-
 - **[P2-BUG] GraphView: track a single pointer, make wheel zoom actually prevent scrolling, and expose the nodes to screen readers** *(proposed by audit-7-web-views, 2026-12-16)*
   - **Scope:** `web/src/views/GraphView.tsx` (plus `web/src/styles/views/GraphView.css` if needed), `web/src/views/GraphView.pointer.test.tsx`
   - **Problem:**
