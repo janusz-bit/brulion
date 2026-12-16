@@ -38,7 +38,7 @@ All other workflows under `.github/workflows/` verify code, packages, metadata, 
 | `.github/workflows/clipper.yml` | Web Clipper browser extension (`clipper/` unit tests, `tests/scripts/tst_clipper_pack.sh`, and Chromium E2E with `brulion-cli` in English, Polish, and German via `scripts/web-test.sh --clipper`) |
 | `.github/workflows/android-e2e.yml` | Real Tauri Android app on an API 34 `x86_64` emulator (`tests/android/` over adb + CDP; nightly, `workflow_dispatch`, PRs labelled `e2e-android`; [docs/TAURI.md](TAURI.md#android-end-to-end-tests)) |
 | `.github/workflows/fastlane-metadata.yml` | `scripts/check-fastlane-metadata.sh`, `tests/scripts/tst_check_fastlane_metadata.sh` against `fastlane/metadata/android/`, and `tests/scripts/tst_android_new_keystore.sh` (`scripts/android-new-keystore.sh` + store doc links/paths) |
-| `.github/workflows/nix-rust.yml` | Nix `pre-commit` (`nixfmt`, `statix`, `deadnix`, `gitleaks`), `nix flake check --no-build`, `.#brulion-cli`, `.#brulion`, and `.#checks.x86_64-linux.nixos-module` |
+| `.github/workflows/nix-rust.yml` | Nix `pre-commit` (`nixfmt`, `statix`, `deadnix`, `gitleaks`), `nix flake check --no-build`, `.#brulion-cli`, `.#brulion`, and `.#checks.x86_64-linux.nixos-module`; the KVM NixOS VM tests `.#checks.x86_64-linux.{web-vm,acp-vm}` (also nightly) |
 | `.github/workflows/integration-sync.yml` | Real Radicale (CalDAV) and two-instance Syncthing conflict integration tests (`scripts/caldav-radicale-test.sh`, `scripts/syncthing-conflict-test.sh`) |
 
 `ubuntu-24.04-arm` runners (used for Linux `aarch64` desktop packages and `brulion-cli`) are free for

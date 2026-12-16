@@ -11,7 +11,7 @@ The repository is a Nix flake. It provides:
 | `nixosModules.default` (alias `nixosModules.brulion`) | NixOS module (`modules.nixos.{options,desktop,web,mcp,acp}`): `programs.brulion` (the desktop app, `brulion-cli`, Web Clipper manifests, autostart in the tray), `services.brulion-web` (the Rust+WASM browser edition through nginx), `services.brulion-mcp` (the remote MCP server for claude.ai and ChatGPT), and `services.brulion-acp` (AI agents of this machine for the app on a phone) |
 | `overlays.default` | adds `pkgs.brulion`, `pkgs.brulion-tauri`, `pkgs.brulion-cli`, and `pkgs.brulion-cli-rs` (built with the nixpkgs of whoever uses the overlay) |
 | `devShells.<system>.default` | developer environment (pinned Rust toolchain with all targets, `cargo-deny`, `nodejs_22`, `pkg-config`, Linux Tauri/WebKitGTK/GTK3 libraries from `nix/packages/tauri.nix`, and `git-hooks-nix` pre-commit hooks: `gitleaks`, `nixfmt`, `statix`, `deadnix`) |
-| `checks.<system>.*` | `brulion` (Tauri v2 desktop package + Rust workspace tests + `.desktop` validation), `brulion-cli` (CLI package + end-to-end `installCheckPhase`), `nixos-module` (module evaluation + nginx/systemd/autostart checks), `pre-commit` (`gitleaks`, `nixfmt`, `statix`, `deadnix`), and `web-vm` (x86_64-linux NixOS VM test) |
+| `checks.<system>.*` | `brulion` (Tauri v2 desktop package + Rust workspace tests + `.desktop` validation), `brulion-cli` (CLI package + end-to-end `installCheckPhase`), `nixos-module` (module evaluation + nginx/systemd/autostart checks), `pre-commit` (`gitleaks`, `nixfmt`, `statix`, `deadnix`), and `web-vm` and `acp-vm` (x86_64-linux NixOS VM tests) |
 | `formatter.<system>` | `nix fmt` (`nixfmt-tree` for all `.nix` files) |
 
 Systems: `x86_64-linux` and `aarch64-linux` (e.g. Raspberry Pi). `nixpkgs` is pinned in
@@ -444,7 +444,11 @@ no system call filter or namespace restriction (the agents run programs and may 
 | `extraArgs` | `[ ]` | more options of `acp serve` |
 
 `checks.<system>.nixos-module` evaluates the module with the service and builds its unit and admin
-command.
+command; `checks.x86_64-linux.acp-vm` runs it in virtual machines with a scripted agent
+(`scripts/ux-bench/fake-agent.mjs`): the hardening as configured and in force, `brulion-acp
+pair | clients | revoke | login`, a device on another machine pairing and running a turn of the agent,
+the Nextcloud app password read from the service's credentials only, and the firewall (`openFirewall`,
+with `tailscale` on `tailscale0` only).
 
 ## The browser version on your own server (`services.brulion-web`)
 
@@ -589,10 +593,12 @@ nix flake check -L --no-build                 # evaluate every flake output and 
 nix flake check -L                            # packages, tests, NixOS module, formatting, VM test (x86_64)
 nix build -L .#checks.x86_64-linux.nixos-module   # NixOS module evaluation & nginx/systemd checks only
 nix build -L .#checks.x86_64-linux.web-vm     # full NixOS VM test (x86_64 with KVM)
+nix build -L .#checks.x86_64-linux.acp-vm     # services.brulion-acp in NixOS VMs (x86_64 with KVM)
 nix fmt                                       # format all .nix files (nixfmt)
 ```
 
-What `nix flake check` checks (also verified in CI by `.github/workflows/nix-rust.yml`):
+What `nix flake check` checks (also verified in CI by `.github/workflows/nix-rust.yml`; its
+`nixos-vm` job runs the VM tests under KVM, on the same paths and nightly):
 
 | Check | What it does |
 |---|---|
@@ -601,6 +607,7 @@ What `nix flake check` checks (also verified in CI by `.github/workflows/nix-rus
 | `nixos-module` | evaluates minimal NixOS configurations with `programs.brulion` (+ autostart & Web Clipper), `services.brulion-web` (+ Nextcloud proxy, `basePath`, `release`, `frameAncestors`, missing-package assertion), `services.brulion-mcp`, and `services.brulion-acp`; validates `nginx.conf` (`gixy`), the autostart entry (`desktop-file-validate`), systemd units, and admin wrappers |
 | `pre-commit` | runs `git-hooks-nix` hooks: `nixfmt`, `statix`, `deadnix`, and `gitleaks` |
 | `web-vm` (x86_64 only, needs KVM) | boots a NixOS VM testing `services.brulion-web` (MIME types, gzip/brotli precompression, cache headers & ETag, `basePath` redirect, Nextcloud WebDAV proxy with Polish paths, cookie stripping, and large `PUT`), `programs.brulion` (`brulion`, `brulion-cli`, desktop/autostart files), and `services.brulion-mcp` (hardened systemd service, password, OAuth sign-in, write tool call, revoke) |
+| `acp-vm` (x86_64 only, needs KVM) | boots NixOS VMs testing `services.brulion-acp` with the scripted agent `scripts/ux-bench/fake-agent.mjs`: the unit's hardening (`systemctl show` and `/proc` of the server and its agent), `brulion-acp` (root only, `pair`, `clients`, `revoke`, `login`), pairing a device with a Polish name from another machine, a whole agent turn in a notebook with a Polish name, the pairing kept across a restart and refused once revoked, `KillMode`, the Nextcloud app password from `%d` (sent to a fake Nextcloud, nowhere else), and the firewall (`openFirewall`; with `tailscale`, `tailscale0` only) |
 
 **Constrained dev machines (e.g. Raspberry Pi 4, 3.7 GB RAM) must not run heavy local builds** —
 stick to lightweight checks locally (`nix fmt`, `nix flake check --no-build`) and let
@@ -622,7 +629,7 @@ stick to lightweight checks locally (`nix fmt`, `nix flake check --no-build`) an
 | `nix/packages/android-sign.nix` | `packages.<system>.brulion-android-sign`: runtime APK/AAB signing helper (keystores never enter the Nix store) |
 | `nix/packages/web-release.nix` | fetches `brulion-web-wasm-<version>.zip` from a GitHub release |
 | `nix/packages/web-site.nix` | copies a Rust+WASM browser build with precompressed `.gz`/`.br` files |
-| `nix/tests/` | `module-eval.nix`, `web-vm.nix`, `fake-web-build.nix` (stand-in Rust+WASM site for tests), `mcp-flow.py` |
+| `nix/tests/` | `module-eval.nix`, `web-vm.nix`, `acp-vm.nix`, `fake-web-build.nix` (stand-in Rust+WASM site for tests), `mcp-flow.py`, `acp-flow.py` |
 | `packaging/` | `io.github.januszbit.brulion.desktop`, `.metainfo.xml`, 256 px PNG icon, `agent/brulion/SKILL.md` (guide for AI agents) |
 
 The PNG icon is generated from `assets/logo.svg`; after a logo change:

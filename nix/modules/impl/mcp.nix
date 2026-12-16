@@ -14,6 +14,10 @@ _: {
       cfg = config.services.brulion-mcp;
 
       stateDir = "/var/lib/brulion-mcp";
+      # A path in a systemd list setting (BindPaths=, ReadWritePaths=): quoted, or systemd splits a
+      # notebook such as "/srv/Moje notatki" at the space (and the unit fails at NAMESPACE), with
+      # backslashes and quotes escaped and % doubled (a specifier otherwise).
+      unitPath = p: ''"${lib.replaceStrings [ "\\" "\"" "%" ] [ "\\\\" "\\\"" "%%" ] p}"'';
       authFile = "${stateDir}/mcp-remote.json";
       loopback = lib.elem cfg.listenAddress [
         "127.0.0.1"
@@ -111,6 +115,14 @@ _: {
 
         environment.systemPackages = [ adminCmd ];
 
+        # The state folder from boot on, not only once the service first started: the admin
+        # command works in it (`brulion-mcp password` comes before the first start, or after a
+        # failed one).
+        systemd.tmpfiles.settings."10-brulion-mcp".${stateDir}.d = {
+          inherit (cfg) user group;
+          mode = "0700";
+        };
+
         users = {
           users = mkIf (cfg.user == "brulion-mcp") {
             brulion-mcp = {
@@ -156,14 +168,15 @@ _: {
             # only unless readOnly is off), no privileges, network sockets only.
             ProtectSystem = "strict";
             ProtectHome = "tmpfs";
-            BindPaths = lib.optional (!cfg.readOnly) cfg.vault;
-            BindReadOnlyPaths =
+            BindPaths = lib.optional (!cfg.readOnly) (unitPath cfg.vault);
+            BindReadOnlyPaths = map unitPath (
               lib.optional cfg.readOnly cfg.vault
               ++ lib.optionals (cfg.tls != null) [
                 (dirOf cfg.tls.certFile)
                 (dirOf cfg.tls.keyFile)
-              ];
-            ReadWritePaths = lib.optional (!cfg.readOnly) cfg.vault;
+              ]
+            );
+            ReadWritePaths = lib.optional (!cfg.readOnly) (unitPath cfg.vault);
             PrivateTmp = true;
             PrivateDevices = true;
             NoNewPrivileges = true;

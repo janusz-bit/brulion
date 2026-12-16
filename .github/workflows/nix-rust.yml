@@ -6,6 +6,9 @@
 # desktop-file-validate). It also starts for the lockfiles the packages vendor (rust/Cargo.lock,
 # src-tauri/Cargo.lock, web/package-lock.json), so a dependency bump that breaks a Nix build is
 # caught before it lands on main; nix-lock-drift.yml checks the npm hash in a few minutes.
+# The nixos-vm job boots the NixOS VM tests under KVM (checks.x86_64-linux.web-vm: services.brulion-web,
+# programs.brulion, services.brulion-mcp; checks.x86_64-linux.acp-vm: services.brulion-acp with the
+# scripted agent scripts/ux-bench/fake-agent.mjs), on the same paths and nightly.
 name: Nix Rust & Tauri Packages
 
 on:
@@ -23,6 +26,8 @@ on:
       - scripts/update-nix-npm-hash.sh
       - tests/scripts/tst_android_sign.sh
       - tests/scripts/fdroid-fixture-apk.py
+      # The agent checks.x86_64-linux.acp-vm runs (nix/tests/acp-vm.nix).
+      - scripts/ux-bench/fake-agent.mjs
       - .github/workflows/nix-rust.yml
   pull_request:
     paths:
@@ -37,7 +42,12 @@ on:
       - scripts/update-nix-npm-hash.sh
       - tests/scripts/tst_android_sign.sh
       - tests/scripts/fdroid-fixture-apk.py
+      # The agent checks.x86_64-linux.acp-vm runs (nix/tests/acp-vm.nix).
+      - scripts/ux-bench/fake-agent.mjs
       - .github/workflows/nix-rust.yml
+  # The VM tests nightly (the nixos-vm job only): they boot what nixpkgs' kernel and systemd do today.
+  schedule:
+    - cron: "17 2 * * *"
   workflow_dispatch:
 
 concurrency:
@@ -50,6 +60,7 @@ permissions:
 jobs:
   nix-rust:
     name: Nix Rust CLI & Tauri v2 (x86_64-linux)
+    if: github.event_name != 'schedule'
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
@@ -83,3 +94,42 @@ jobs:
 
       - name: Build and verify NixOS module check
         run: nix build -L --no-link --print-out-paths .#checks.x86_64-linux.nixos-module
+
+  nixos-vm:
+    name: NixOS VM tests (web-vm, acp-vm; KVM)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - name: Free runner disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/lib/android /opt/hostedtoolcache/CodeQL /usr/share/swift
+          df -h /
+
+      # GitHub's ubuntu-24.04 runners have /dev/kvm, but only for root and the kvm group: open it
+      # to the Nix build users that run the VMs.
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' |
+            sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          ls -l /dev/kvm
+          test -r /dev/kvm && test -w /dev/kvm
+
+      - uses: actions/checkout@v7
+
+      # runNixOSTest needs the `kvm` and `nixos-test` system features; without `kvm` Nix refuses
+      # to build the check instead of running the VMs slowly.
+      - uses: DeterminateSystems/nix-installer-action@v23
+        with:
+          extra-conf: |
+            system-features = nixos-test benchmark big-parallel kvm
+
+      - name: Check the KVM system feature
+        run: nix config show system-features | grep -qw kvm
+
+      - name: NixOS VM test of services.brulion-acp (acp-vm)
+        run: nix build -L --no-link .#checks.x86_64-linux.acp-vm
+
+      - name: NixOS VM test of services.brulion-web, programs.brulion, services.brulion-mcp (web-vm)
+        run: nix build -L --no-link .#checks.x86_64-linux.web-vm
