@@ -184,6 +184,11 @@ internal object TreeFolder {
   /**
    * Synchronises files between a SAF document tree ([treeUri]) and the local vault folder
    * ([localDir]). `direction`: `"both"` (default), `"pull"` (tree -> local), or `"push"` (local -> tree).
+   *
+   * What both sides held after the last run is kept in an app-private snapshot (one per folder and
+   * notebook, in `noBackupFilesDir/saf-sync/`), so a file deleted on one side since then is deleted
+   * on the other too, unless it was edited there ([TreeFolderPaths.plan] decides, guarding against
+   * mass deletions).
    */
   fun syncFolder(context: Context, treeUri: String, localDir: String, direction: String = "both"): SyncOutcome {
     val syncedAt = isoNow()
@@ -194,87 +199,153 @@ internal object TreeFolder {
     if (!hasAccess(context, treeUri)) {
       return SyncOutcome(0, 0, 0, syncedAt, "not-allowed")
     }
-    val pull = direction != "push"
-    val push = direction != "pull"
     var toLocal = 0
     var toTree = 0
+    var deleted = 0
     return try {
       val tree = Uri.parse(treeUri)
       val remoteFiles = LinkedHashMap<String, Entry>()
-      collectTree(context, tree, "", remoteFiles)
+      val remoteComplete = collectTree(context, tree, "", remoteFiles)
 
       val localFiles = LinkedHashMap<String, File>()
-      collectLocal(localRoot, "", localFiles)
+      val localComplete = collectLocal(localRoot, "", localFiles)
 
-      val pulledPaths = HashSet<String>()
+      val snapshotFile = snapshotFile(context, treeUri, localRoot)
+      val previous = TreeFolderPaths.loadSnapshot(snapshotFile)
+      val remoteStates = remoteFiles.mapValues { TreeFolderPaths.FileState(it.value.mtime, it.value.size) }
+      val localStates = localFiles.mapValues { TreeFolderPaths.FileState(it.value.lastModified(), it.value.length()) }
+      val plan = TreeFolderPaths.plan(previous, localStates, remoteStates, direction, remoteComplete && localComplete)
+
+      val next = HashMap(plan.keep)
+      fun keepPrevious(rel: String) {
+        previous?.get(rel)?.let { next[rel] = it }
+      }
       var firstError: String? = null
-      if (pull) {
-        for ((rel, entry) in remoteFiles) {
-          val local = localFiles[rel]
-          if (local == null || entry.mtime > local.lastModified() + 2000L) {
-            val bytes = read(context, treeUri, rel, MAX_SYNC_FILE_BYTES)
-            if (bytes == null) {
-              if (firstError == null) {
-                firstError = TreeFolderPaths.parseError(lastErrorText.get()) ?: "cannot read $rel"
-              }
-              continue
-            }
-            val target = JournalAppend.resolveInside(localRoot, rel) ?: continue
-            target.parentFile?.mkdirs()
-            TreeFolderPaths.writeAtomic(target, bytes)
-            if (entry.mtime > 0L) target.setLastModified(entry.mtime)
-            pulledPaths.add(rel)
-            toLocal++
+      for (rel in plan.pull) {
+        val entry = remoteFiles.getValue(rel)
+        val bytes = read(context, treeUri, rel, MAX_SYNC_FILE_BYTES)
+        val target = JournalAppend.resolveInside(localRoot, rel)
+        if (bytes == null || target == null) {
+          if (firstError == null) {
+            firstError = TreeFolderPaths.parseError(lastErrorText.get()) ?: "cannot read $rel"
           }
+          keepPrevious(rel)
+          continue
+        }
+        target.parentFile?.mkdirs()
+        TreeFolderPaths.writeAtomic(target, bytes)
+        if (entry.mtime > 0L) target.setLastModified(entry.mtime)
+        next[rel] = TreeFolderPaths.SyncedFile(target.lastModified(), target.length(), entry.mtime, entry.size)
+        toLocal++
+      }
+      for (rel in plan.push) {
+        val file = localFiles.getValue(rel)
+        if (file.length() > MAX_SYNC_FILE_BYTES) {
+          keepPrevious(rel)
+          continue
+        }
+        val local = localStates.getValue(rel)
+        ensureTreeDirs(context, treeUri, rel)
+        val resultJson = write(context, treeUri, rel, file.readBytes())
+        val pushError = TreeFolderPaths.parseError(resultJson)
+        if (pushError != null) {
+          if (firstError == null) firstError = "$rel: $pushError"
+          keepPrevious(rel)
+        } else {
+          val after = JSONObject(resultJson)
+          next[rel] =
+            TreeFolderPaths.SyncedFile(local.mtime, local.size, after.optLong("mtime", 0L), after.optLong("size", local.size))
+          toTree++
         }
       }
-      if (push) {
-        for ((rel, file) in localFiles) {
-          if (file.length() > MAX_SYNC_FILE_BYTES) continue
-          val remote = remoteFiles[rel]
-          if (TreeFolderPaths.shouldPush(rel, pulledPaths, file.lastModified(), remote?.mtime)) {
-            ensureTreeDirs(context, treeUri, rel)
-            val resultJson = write(context, treeUri, rel, file.readBytes())
-            val pushError = TreeFolderPaths.parseError(resultJson)
-            if (pushError != null) {
-              if (firstError == null) firstError = "$rel: $pushError"
-            } else {
-              toTree++
-            }
-          }
+      for (rel in plan.deleteLocal) {
+        val target = JournalAppend.resolveInside(localRoot, rel)
+        if (target != null && (target.delete() || !target.exists())) {
+          deleted++
+        } else {
+          if (firstError == null) firstError = "cannot delete $rel"
+          keepPrevious(rel)
         }
       }
-      SyncOutcome(toLocal, toTree, 0, syncedAt, firstError)
+      for (rel in plan.deleteRemote) {
+        val deleteError = deleteInTree(context, tree, rel)
+        if (deleteError == null) {
+          deleted++
+        } else {
+          if (firstError == null) firstError = "$rel: $deleteError"
+          keepPrevious(rel)
+        }
+      }
+      try {
+        TreeFolderPaths.saveSnapshot(snapshotFile, next)
+      } catch (e: Exception) {
+        Log.w(TAG, "could not save the sync snapshot", e)
+        if (firstError == null) firstError = "cannot save the sync state: ${e.message}"
+      }
+      SyncOutcome(toLocal, toTree, deleted, syncedAt, firstError ?: plan.heldReason)
     } catch (e: Exception) {
       Log.w(TAG, "SAF sync failed", e)
-      SyncOutcome(toLocal, toTree, 0, syncedAt, e.message ?: e.toString())
+      SyncOutcome(toLocal, toTree, deleted, syncedAt, e.message ?: e.toString())
     }
   }
 
-  private fun collectTree(context: Context, tree: Uri, relDir: String, out: MutableMap<String, Entry>) {
-    val children = listChildren(context, tree, relDir) ?: return
+  private fun snapshotFile(context: Context, treeUri: String, localRoot: File): File {
+    val local =
+      try {
+        localRoot.canonicalPath
+      } catch (_: Exception) {
+        localRoot.absolutePath
+      }
+    return File(context.noBackupFilesDir, "saf-sync/${TreeFolderPaths.snapshotKey(treeUri, local)}.json")
+  }
+
+  /** Deletes the file [path] in the picked folder; null when it is gone, else the error. */
+  private fun deleteInTree(context: Context, tree: Uri, path: String): String? =
+    try {
+      val entry = statEntry(context, tree, path)
+      when {
+        entry == null -> null
+        entry.dir -> "is a folder"
+        DocumentsContract.deleteDocument(context.contentResolver, DocumentsContract.buildDocumentUriUsingTree(tree, entry.id)) -> {
+          forget(tree.toString(), path)
+          null
+        }
+        else -> "the folder's app did not delete it"
+      }
+    } catch (e: Exception) {
+      TreeFolderPaths.parseError(failure(e).toString())
+    }
+
+  /** Lists the files below [relDir] into [out]; false when a folder could not be listed. */
+  private fun collectTree(context: Context, tree: Uri, relDir: String, out: MutableMap<String, Entry>): Boolean {
+    val children = listChildren(context, tree, relDir) ?: return false
+    var complete = true
     for (child in children) {
       if (child.name.startsWith(".brulion-tmp-") || child.name == ".git") continue
       val rel = TreeFolderPaths.join(relDir, child.name)
       if (child.dir) {
-        collectTree(context, tree, rel, out)
+        if (!collectTree(context, tree, rel, out)) complete = false
       } else {
         out[rel] = child
       }
     }
+    return complete
   }
 
-  private fun collectLocal(dir: File, relDir: String, out: MutableMap<String, File>) {
-    val entries = dir.listFiles() ?: return
+  /** Lists the files below [dir] into [out]; false when a folder could not be listed. */
+  private fun collectLocal(dir: File, relDir: String, out: MutableMap<String, File>): Boolean {
+    val entries = dir.listFiles() ?: return false
+    var complete = true
     for (child in entries) {
       if (child.name.startsWith(".brulion-tmp-") || child.name == ".git") continue
       val rel = TreeFolderPaths.join(relDir, child.name)
       if (child.isDirectory) {
-        collectLocal(child, rel, out)
+        if (!collectLocal(child, rel, out)) complete = false
       } else if (child.isFile) {
         out[rel] = child
       }
     }
+    return complete
   }
 
   private fun ensureTreeDirs(context: Context, treeUri: String, relFile: String) {
@@ -466,7 +537,7 @@ internal object TreeFolder {
   }
 }
 
-/** Pure path helpers of [TreeFolder] (tested on JVM in `TreeFolderPathsTest`). */
+/** Pure helpers of [TreeFolder] (tested on JVM in `AndroidHelpersUnitTest` and `TreeFolderPlanTest`). */
 internal object TreeFolderPaths {
   const val EXTERNAL_STORAGE = "com.android.externalstorage.documents"
 
@@ -545,5 +616,198 @@ internal object TreeFolderPaths {
   fun shouldPush(rel: String, pulledPaths: Set<String>, localMtime: Long, remoteMtime: Long?): Boolean {
     if (rel in pulledPaths) return false
     return remoteMtime == null || localMtime > remoteMtime + 2000L
+  }
+
+  /** Modification-time tolerance: FAT/exFAT cards keep times in 2 s steps. */
+  const val MTIME_TOLERANCE_MS = 2000L
+
+  /** Mass-deletion guard, as `brulion-sync`'s: a side loses more than this share of its files ... */
+  const val MASS_DELETION_RATIO = 0.25
+
+  /** ... and at least this many files ... */
+  const val MASS_DELETION_MIN_FILES = 10
+
+  /** ... or every file it has, at least this many (also: a side keeps none of the synced files). */
+  const val EMPTY_SIDE_GUARD_MIN = 2
+
+  private const val SNAPSHOT_VERSION = 1
+
+  /** A file as one side lists it. */
+  data class FileState(val mtime: Long, val size: Long)
+
+  /** A file both sides held after the last run, as each side listed it. */
+  data class SyncedFile(val localMtime: Long, val localSize: Long, val remoteMtime: Long, val remoteSize: Long)
+
+  /**
+   * What one run does: copy [pull] (folder -> local) and [push] (local -> folder), delete
+   * [deleteLocal] and [deleteRemote]; [held] are deletions the guard kept back ([heldReason]).
+   * [keep] is the next snapshot of the files this run leaves as they are (copies and deletions add
+   * or drop theirs once done).
+   */
+  data class SyncPlan(
+    val pull: List<String>,
+    val push: List<String>,
+    val deleteLocal: List<String>,
+    val deleteRemote: List<String>,
+    val held: List<String>,
+    val heldReason: String?,
+    val keep: Map<String, SyncedFile>
+  )
+
+  /** A relative path inside the notebook: no empty, `.` or `..` segment, no leading `/`. */
+  fun safeRelative(rel: String): Boolean = rel.isNotEmpty() && rel.split('/').all { validName(it) }
+
+  private fun changed(now: FileState, mtime: Long, size: Long): Boolean =
+    now.size != size || kotlin.math.abs(now.mtime - mtime) > MTIME_TOLERANCE_MS
+
+  fun tripsMassDeletionGuard(deletions: Int, files: Int): Boolean {
+    if (deletions <= 0) return false
+    if (deletions >= files && deletions >= EMPTY_SIDE_GUARD_MIN) return true
+    return deletions >= MASS_DELETION_MIN_FILES && deletions > files * MASS_DELETION_RATIO
+  }
+
+  /**
+   * The three-way decision of a sync run. [previous] is what both sides held after the last run
+   * (null on the first run: nothing is deleted then). A file gone from one side since then is
+   * deleted on the other if it is unchanged there, otherwise the edit wins and it is copied back.
+   * `"pull"` never deletes in the folder and `"push"` never deletes locally: the copy is restored
+   * instead. Deletions are held when they trip the mass-deletion guard, when a side keeps none of
+   * the synced files, or when a listing was not complete.
+   */
+  fun plan(
+    previous: Map<String, SyncedFile>?,
+    local: Map<String, FileState>,
+    remote: Map<String, FileState>,
+    direction: String,
+    listingsComplete: Boolean = true
+  ): SyncPlan {
+    val pullOk = direction != "push"
+    val pushOk = direction != "pull"
+    val prev = previous.orEmpty().filterKeys { safeRelative(it) }
+    val localSafe = local.filterKeys { safeRelative(it) }
+    val remoteSafe = remote.filterKeys { safeRelative(it) }
+    val pull = ArrayList<String>()
+    val push = ArrayList<String>()
+    val deleteLocal = ArrayList<String>()
+    val deleteRemote = ArrayList<String>()
+    val keep = HashMap<String, SyncedFile>()
+    for (rel in (localSafe.keys + remoteSafe.keys + prev.keys).toSortedSet()) {
+      val l = localSafe[rel]
+      val r = remoteSafe[rel]
+      val p = prev[rel]
+      when {
+        l != null && r != null -> {
+          val localChanged = p == null || changed(l, p.localMtime, p.localSize)
+          val remoteChanged = p == null || changed(r, p.remoteMtime, p.remoteSize)
+          // +1: the folder's copy goes to the notebook, -1: the other way, 0: they are the same.
+          val wanted =
+            when {
+              !localChanged && !remoteChanged -> 0
+              localChanged && !remoteChanged -> -1
+              remoteChanged && !localChanged -> 1
+              r.mtime > l.mtime + MTIME_TOLERANCE_MS -> 1
+              l.mtime > r.mtime + MTIME_TOLERANCE_MS -> -1
+              else -> 0
+            }
+          when {
+            wanted == 1 && pullOk -> pull.add(rel)
+            wanted == -1 && pushOk -> push.add(rel)
+            wanted == 0 -> keep[rel] = SyncedFile(l.mtime, l.size, r.mtime, r.size)
+            p != null -> keep[rel] = p
+          }
+        }
+        l != null -> {
+          val unchanged = p != null && !changed(l, p.localMtime, p.localSize)
+          when {
+            unchanged && pullOk -> deleteLocal.add(rel)
+            pushOk -> push.add(rel)
+            p != null -> keep[rel] = p
+          }
+        }
+        r != null -> {
+          val unchanged = p != null && !changed(r, p.remoteMtime, p.remoteSize)
+          when {
+            unchanged && pushOk -> deleteRemote.add(rel)
+            pullOk -> pull.add(rel)
+            p != null -> keep[rel] = p
+          }
+        }
+      }
+    }
+    val heldReason =
+      when {
+        deleteLocal.isEmpty() && deleteRemote.isEmpty() -> null
+        !listingsComplete -> "a folder could not be listed"
+        deleteLocal.isNotEmpty() && prev.size >= EMPTY_SIDE_GUARD_MIN && prev.keys.none { it in remoteSafe } ->
+          "none of the ${prev.size} files synced before are in the picked folder"
+        deleteRemote.isNotEmpty() && prev.size >= EMPTY_SIDE_GUARD_MIN && prev.keys.none { it in localSafe } ->
+          "none of the ${prev.size} files synced before are in the notebook"
+        tripsMassDeletionGuard(deleteLocal.size, localSafe.size) ->
+          "${deleteLocal.size} of ${localSafe.size} notebook files would be deleted"
+        tripsMassDeletionGuard(deleteRemote.size, remoteSafe.size) ->
+          "${deleteRemote.size} of ${remoteSafe.size} files in the picked folder would be deleted"
+        else -> null
+      }
+    val held = ArrayList<String>()
+    if (heldReason != null) {
+      held.addAll((deleteLocal + deleteRemote).sorted())
+      for (rel in held) keep[rel] = prev.getValue(rel)
+      deleteLocal.clear()
+      deleteRemote.clear()
+    }
+    return SyncPlan(
+      pull,
+      push,
+      deleteLocal,
+      deleteRemote,
+      held,
+      heldReason?.let { "deletions held: $it; nothing was deleted (${held.size} files)" },
+      keep
+    )
+  }
+
+  /** The snapshot file's name for the folder [treeUri] synced with the notebook [localDir]. */
+  fun snapshotKey(treeUri: String, localDir: String): String =
+    java.security.MessageDigest.getInstance("SHA-256")
+      .digest("$treeUri\n$localDir".toByteArray(Charsets.UTF_8))
+      .joinToString("") { "%02x".format(it) }
+
+  fun encodeSnapshot(files: Map<String, SyncedFile>): String {
+    val entries = JSONObject()
+    for ((rel, f) in files.toSortedMap()) {
+      entries.put(rel, JSONObject().put("lm", f.localMtime).put("ls", f.localSize).put("rm", f.remoteMtime).put("rs", f.remoteSize))
+    }
+    return JSONObject().put("version", SNAPSHOT_VERSION).put("files", entries).toString()
+  }
+
+  /** The snapshot in [text]; null (a first run) when it is missing or not readable. */
+  fun decodeSnapshot(text: String?): Map<String, SyncedFile>? {
+    if (text.isNullOrBlank()) return null
+    return try {
+      val obj = JSONObject(text)
+      if (obj.optInt("version", -1) != SNAPSHOT_VERSION) return null
+      val entries = obj.getJSONObject("files")
+      val out = HashMap<String, SyncedFile>()
+      for (rel in entries.keys()) {
+        val f = entries.getJSONObject(rel)
+        val file = SyncedFile(f.getLong("lm"), f.getLong("ls"), f.getLong("rm"), f.getLong("rs"))
+        if (safeRelative(rel)) out[rel] = file
+      }
+      out
+    } catch (_: Exception) {
+      null
+    }
+  }
+
+  fun loadSnapshot(file: File): Map<String, SyncedFile>? =
+    try {
+      if (file.isFile) decodeSnapshot(file.readText(Charsets.UTF_8)) else null
+    } catch (_: Exception) {
+      null
+    }
+
+  /** Saves the snapshot atomically (sibling temp file + rename). */
+  fun saveSnapshot(file: File, files: Map<String, SyncedFile>) {
+    writeAtomic(file, encodeSnapshot(files).toByteArray(Charsets.UTF_8))
   }
 }
