@@ -1,0 +1,7 @@
+What's new in 0.50.2:
+• Relicensed to MIT
+• Security, encryption & privacy hardening
+• Sync, CalDAV, Android & reliability fixes
+• Expanded autonomous tests & CI coverage
+
+Full release notes: https://github.com/janusz-bit/brulion/releases/tag/v0.50.2
