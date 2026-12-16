@@ -1502,6 +1502,11 @@ pub trait SyncHook {
     fn sync_before_turn(&mut self) -> Option<SyncTicket>;
     fn sync_after_turn(&mut self);
     fn changed(&mut self);
+    /// Advances the sync's timers and takes the results of finished runs; returns the tickets of
+    /// [`SyncHook::sync_before_turn`] whose sync ended (called from [`AcpHost::poll`]).
+    fn poll(&mut self) -> Vec<SyncTicket> {
+        Vec::new()
+    }
 }
 
 /// Ticket for an asynchronous [`PairTrustChecker`] verdict.
@@ -2283,6 +2288,12 @@ impl AcpHost {
         self.http.poll(now_mono);
         self.terminals.poll();
         self.devices.poll();
+
+        // Nextcloud sync: its timers, finished runs, and the turns waiting for them.
+        let done_tickets = self.sync.as_mut().map(|s| s.poll()).unwrap_or_default();
+        for ticket in done_tickets {
+            self.on_sync_done(ticket);
+        }
 
         // Stream long-poll waiters & sync hold deadlines.
         let due_waiters: Vec<String> = self

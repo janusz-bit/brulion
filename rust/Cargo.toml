@@ -142,6 +142,11 @@ jiff = { version = "1.1", default-features = false, features = ["std", "alloc"] 
 proptest = "1.12"
 rand = "0.9"
 regex = "1.13"
+# `acp serve --nextcloud`'s HTTPS client (brulion-cli): pure Rust, rustls over ring (no OpenSSL,
+# no CMake), the system's root certificates with webpki-roots as the fallback.
+rustls = { version = "0.23.48", default-features = false, features = ["ring", "std", "tls12", "logging"] }
+rustls-native-certs = "0.8.5"
+ureq = { version = "3.6", default-features = false, features = ["rustls-no-provider", "rustls-webpki-roots"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 # JSON Schema of the RPC contract (brulion-app-shell's `schema` feature), the source the

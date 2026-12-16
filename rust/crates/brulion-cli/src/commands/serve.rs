@@ -28,7 +28,7 @@ use brulion_cli_serve::cli_types::{
     CliError as ServeCliError, CommandResult as ServeCommandResult,
 };
 use brulion_cli_serve::host::{ClockHandle, StateFs, StdStateFs, SystemClock, std_fs};
-use brulion_cli_serve::hostsync::{HostSync, HostSyncOptions, SyncRunner};
+use brulion_cli_serve::hostsync::{HostSync, HostSyncOptions, SyncOutcomeReport};
 use brulion_cli_serve::http::ConnId;
 use brulion_cli_serve::mcpremote::{
     AUTH_FILE_NAME, McpBackend, McpPolicy as ServeMcpPolicy, Outcome as ServeOutcome,
@@ -54,6 +54,7 @@ use crate::commands::serve_runtime::{
     AppSocketBridge, ProcEvent, StdAgentSpawner, StdCommandSpawner, StdGitBackend, StdPtyFactory,
     drain_proc_events, probe_tailscale,
 };
+use crate::commands::serve_sync::{NextcloudPass, NextcloudSyncRunner};
 use crate::context::{Call, Context, parse_fixed_now};
 use crate::mcp::{McpDispatcher, McpPolicy, Outcome, find_tool};
 use crate::registry::{Command, tool_name};
@@ -961,16 +962,18 @@ fn run_mcp_tcp_loop(
 
 // ---- `acp serve` daemon entrypoint --------------------------------------------------------------
 
-#[derive(Debug)]
-struct NoopSyncRunner;
+/// `acp serve --nextcloud`'s sync bookkeeping in the device's state folder (its own file: the
+/// notebook's `store.json` belongs to the notebook the server keeps open).
+const SYNC_STORE_FILE_NAME: &str = "acp-nextcloud-sync.json";
 
-impl SyncRunner for NoopSyncRunner {
-    fn start_sync(&mut self) {}
-    fn cancel(&mut self) {}
-}
-
+/// [`SyncHook`] over [`HostSync`] with the real Nextcloud runner: finished passes come back over
+/// `results` and are delivered on the server's loop ([`SyncHook::poll`]); a turn waits for the
+/// pass started before it (its ticket is released when that pass ends).
 struct HostSyncAdapter {
     sync: HostSync,
+    results: std::sync::mpsc::Receiver<SyncOutcomeReport>,
+    done_tickets: Rc<RefCell<Vec<SyncTicket>>>,
+    last_ticket: SyncTicket,
 }
 
 impl SyncHook for HostSyncAdapter {
@@ -979,8 +982,12 @@ impl SyncHook for HostSyncAdapter {
     }
 
     fn sync_before_turn(&mut self) -> Option<SyncTicket> {
-        self.sync.sync_now(None);
-        None
+        self.last_ticket += 1;
+        let ticket = self.last_ticket;
+        let done = Rc::clone(&self.done_tickets);
+        self.sync
+            .sync_now(Some(Box::new(move |_ok| done.borrow_mut().push(ticket))));
+        Some(ticket)
     }
 
     fn sync_after_turn(&mut self) {
@@ -989,6 +996,14 @@ impl SyncHook for HostSyncAdapter {
 
     fn changed(&mut self) {
         self.sync.changed();
+    }
+
+    fn poll(&mut self) -> Vec<SyncTicket> {
+        while let Ok(report) = self.results.try_recv() {
+            self.sync.on_finished(&report);
+        }
+        self.sync.poll();
+        std::mem::take(&mut *self.done_tickets.borrow_mut())
     }
 }
 
@@ -1281,6 +1296,7 @@ pub(crate) fn serve_acp_host(
     }
 
     let clock = host_clock(ctx);
+    let log_buf: Rc<RefCell<Vec<String>>> = Rc::new(RefCell::new(Vec::new()));
     let mut sync_hook: Option<Box<dyn SyncHook>> = None;
     let nextcloud = args.value("nextcloud").to_qstring();
     if !nextcloud.trim().is_empty() {
@@ -1319,7 +1335,26 @@ pub(crate) fn serve_acp_host(
             }
         }
         let mut sync = HostSync::new(sync_opts, clock.clone());
-        if let Err(err) = sync.start(Box::new(NoopSyncRunner)) {
+        let state = ctx.state_dir();
+        let pass = NextcloudPass {
+            vault_root: ctx.vault_root().to_owned(),
+            dav_url: sync.dav_url().to_owned(),
+            user: sync.options().user.trim().to_owned(),
+            password: sync.options().password.clone(),
+            device: sync.device_name().to_owned(),
+            // The pass's own bookkeeping: the notebook's LocalStore is the open notebook's.
+            store_path: if state.is_empty() {
+                String::new()
+            } else {
+                dir_file_path(&state, SYNC_STORE_FILE_NAME)
+            },
+        };
+        let sync_log = Rc::clone(&log_buf);
+        sync.set_log(Box::new(move |line| {
+            sync_log.borrow_mut().push(line.to_owned());
+        }));
+        let (results_tx, results) = std::sync::mpsc::channel();
+        if let Err(err) = sync.start(Box::new(NextcloudSyncRunner::new(pass, results_tx))) {
             return fail_run(
                 ctx,
                 command,
@@ -1327,7 +1362,12 @@ pub(crate) fn serve_acp_host(
                 streams,
             );
         }
-        sync_hook = Some(Box::new(HostSyncAdapter { sync }));
+        sync_hook = Some(Box::new(HostSyncAdapter {
+            sync,
+            results,
+            done_tickets: Rc::new(RefCell::new(Vec::new())),
+            last_ticket: 0,
+        }));
     }
 
     let Some(ip) = host_address_to_ip(&options.address) else {
@@ -1383,7 +1423,6 @@ pub(crate) fn serve_acp_host(
     let vault_root = ctx.vault_root().to_owned();
 
     let (proc_tx, proc_rx) = std::sync::mpsc::channel::<ProcEvent>();
-    let log_buf: Rc<RefCell<Vec<String>>> = Rc::new(RefCell::new(Vec::new()));
     let log_sink_buf = Rc::clone(&log_buf);
     let mut host = AcpHost::new(vault_root.as_str(), options, std_fs(), clock);
     host.set_log(Box::new(move |line| {

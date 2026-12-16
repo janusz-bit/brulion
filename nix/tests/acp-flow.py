@@ -6,6 +6,9 @@
 #
 #   python3 acp-flow.py pair <base> <code> <device name>   # prints {"token": …, "id": …}
 #   python3 acp-flow.py info <base> <token>                # prints the info JSON
+#   python3 acp-flow.py synced <base> <token> <after>      # waits for a finished Nextcloud run
+#                                                          # whose `last` is after <after> ("" =
+#                                                          # any), prints info's `sync`
 #   python3 acp-flow.py turn <base> <token> <agent>        # prints the agent's answer
 #   python3 acp-flow.py refused <base> <token>
 import json
@@ -50,6 +53,20 @@ elif step == "info":
     status, answer = request("GET", "info", token=sys.argv[3])
     expect(status, 200, "info", answer)
     print(json.dumps(answer, ensure_ascii=False))
+
+elif step == "synced":
+    token, after = sys.argv[3], sys.argv[4]
+    deadline = time.monotonic() + 150
+    while True:
+        status, answer = request("GET", "info", token=token)
+        expect(status, 200, "info", answer)
+        sync = answer["sync"]
+        if not sync.get("running") and sync.get("last", "") > after:
+            print(json.dumps(sync, ensure_ascii=False))
+            break
+        if time.monotonic() > deadline:
+            sys.exit(f"no finished sync run after {after!r}: {sync}")
+        time.sleep(1)
 
 elif step == "turn":
     token, agent = sys.argv[3], sys.argv[4]

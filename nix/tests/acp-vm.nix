@@ -8,8 +8,12 @@
 #   restart of the server and is refused once revoked;
 # * the Nextcloud app password: read from the service's credentials (%d) — the server refuses to
 #   start once that credential is empty — and nowhere else (not readable by the service user at its
-#   source, not in logs, state, the notebook, world-readable files or /proc). (`acp serve` does not
-#   reach Nextcloud yet: its sync runner is a no-op, brulion-cli/src/commands/serve.rs.)
+#   source, not in logs, state, the notebook, world-readable files or /proc);
+# * the notebook really synced with Nextcloud (a WsgiDAV stand-in on 127.0.0.1:8081,
+#   nix/tests/fake-nextcloud.py): every request under /remote.php/dav/files/jan/<folder> with Basic
+#   auth of jan and that password, a Polish note of the notebook uploaded, the server's note
+#   downloaded, `info.sync` reporting the finished run (`ok`, `last`), and a refused password
+#   reported as a failed run (`ok: false`, its code logged) without the password anywhere;
 # * KillMode: stopping the server ends the agent;
 # * the firewall: `openFirewall` opens the port to the network, and with `tailscale` on
 #   `tailscale0` only.
@@ -19,6 +23,14 @@ let
   fakeAgent = ../../scripts/ux-bench/fake-agent.mjs;
   vault = "/srv/Notatki zażółć";
   secret = "/run/keys/brulion-acp-nextcloud";
+  # The fake Nextcloud's files of jan, and the notebook's folder there.
+  davRoot = "/srv/nextcloud/jan";
+  davFolder = "Notatki gęślą";
+  davLog = "/run/fake-nextcloud/requests.jsonl";
+  davPython = pkgs.python3.withPackages (ps: [
+    ps.wsgidav
+    ps.cheroot
+  ]);
   acpBase =
     { lib, ... }:
     {
@@ -52,31 +64,58 @@ pkgs.testers.runNixOSTest {
           nextcloud = {
             url = "http://127.0.0.1:8081";
             user = "jan";
-            folder = "Notatki gęślą";
+            folder = davFolder;
             passwordFile = secret;
             deviceName = "Serwer ąćęłńóśźż";
             interval = 30;
           };
         };
 
-        # The notebook: a folder of the service user's, with a Polish name and a space.
-        systemd.tmpfiles.rules = [ ''d "${vault}" 0700 brulion-acp brulion-acp -'' ];
+        systemd = {
+          # The notebook: a folder of the service user's, with a Polish name and a space.
+          tmpfiles.rules = [
+            ''d "${vault}" 0700 brulion-acp brulion-acp -''
+            ''d "${davRoot}/${davFolder}" 0700 root root -''
+          ];
 
-        # The app password, as a secret manager leaves it: made at boot (never in the store),
-        # readable by root only.
-        systemd.services.brulion-acp-test-secret = {
-          wantedBy = [ "brulion-acp.service" ];
-          before = [ "brulion-acp.service" ];
-          serviceConfig = {
-            Type = "oneshot";
-            RemainAfterExit = true;
+          # Nextcloud's WebDAV, as far as sync needs it: jan's files, his app password, a log of
+          # every request (root only: it holds the Authorization header).
+          services.fake-nextcloud = {
+            wantedBy = [ "brulion-acp.service" ];
+            before = [ "brulion-acp.service" ];
+            after = [ "brulion-acp-test-secret.service" ];
+            requires = [ "brulion-acp-test-secret.service" ];
+            serviceConfig = {
+              RuntimeDirectory = "fake-nextcloud";
+              RuntimeDirectoryMode = "0700";
+              UMask = "0077";
+            };
+            script = ''
+              exec ${lib.getExe davPython} ${./fake-nextcloud.py} \
+                ${davRoot} jan ${secret} ${davLog} 8081
+            '';
+            postStart = ''
+              ${lib.getExe pkgs.curl} -s --retry 30 --retry-connrefused --retry-delay 1 \
+                -o /dev/null http://127.0.0.1:8081/
+            '';
           };
-          script = ''
-            install -d -m 0700 /run/keys
-            umask 0377
-            ${lib.getExe' pkgs.coreutils "head"} -c 24 /dev/urandom \
-              | ${lib.getExe' pkgs.coreutils "base64"} > ${secret}
-          '';
+
+          # The app password, as a secret manager leaves it: made at boot (never in the store),
+          # readable by root only.
+          services.brulion-acp-test-secret = {
+            wantedBy = [ "brulion-acp.service" ];
+            before = [ "brulion-acp.service" ];
+            serviceConfig = {
+              Type = "oneshot";
+              RemainAfterExit = true;
+            };
+            script = ''
+              install -d -m 0700 /run/keys
+              umask 0377
+              ${lib.getExe' pkgs.coreutils "head"} -c 24 /dev/urandom \
+                | ${lib.getExe' pkgs.coreutils "base64"} > ${secret}
+            '';
+          };
         };
       };
 
@@ -241,6 +280,51 @@ pkgs.testers.runNixOSTest {
         info = json.loads(client.succeed(f"{flow} info {base} {token}"))
         assert [(a["id"], a["name"]) for a in info["agents"]] == [("bench", "Agent ławkowy")], info
         assert info["sync"]["enabled"], info
+
+    with subtest("the notebook synced with Nextcloud: requests, Basic auth, upload, download, info"):
+        import base64
+        note = "Zażółć gęślą jaźń.md"
+        remote = "${davRoot}/${davFolder}"
+        dav_path = "/remote.php/dav/files/jan/${davFolder}"
+        stamp = server.succeed("date +%Y-%m-%dT%H:%M:%S").strip()
+        server.succeed(f"printf '# Łódź\\n\\nNotatka z telefonu.\\n' > '{remote}/Z chmury łódź.md'")
+        server.succeed(
+            f"printf '# Zażółć\\n\\nTreść z serwera agentów.\\n' > '${vault}/{note}'"
+            f" && chown brulion-acp:brulion-acp '${vault}/{note}'"
+        )
+        # A run every 30 s (`interval`).
+        server.wait_until_succeeds(f"test -f '{remote}/{note}'", timeout=150)
+        server.wait_until_succeeds("test -f '${vault}/Z chmury łódź.md'", timeout=150)
+        sync = json.loads(client.succeed(f"{flow} synced {base} {token} {stamp}"))
+        assert sync["enabled"] and sync["ok"] is True and "error" not in sync, sync
+        assert server.succeed(f"cat '{remote}/{note}'") == "# Zażółć\n\nTreść z serwera agentów.\n"
+        assert server.succeed("cat '${vault}/Z chmury łódź.md'") == "# Łódź\n\nNotatka z telefonu.\n"
+        requests = [json.loads(line) for line in server.succeed("cat ${davLog}").splitlines()]
+        # Less fake-nextcloud's own readiness probe (postStart: GET / without credentials).
+        requests = [r for r in requests if (r["method"], r["path"], r["authorization"]) != ("GET", "/", "")]
+        assert requests, "no request reached Nextcloud"
+        basic = "Basic " + base64.b64encode(f"jan:{password}".encode()).decode()
+        wrong = [r for r in requests if r["authorization"] != basic or not r["path"].startswith(dav_path)]
+        assert not wrong, wrong
+        puts = [r for r in requests if r["method"] == "PUT" and r["path"] == f"{dav_path}/{note}"]
+        assert puts and puts[0]["status"] in (201, 204), requests
+        assert any(r["method"] == "PROPFIND" for r in requests), requests
+        assert password not in server.succeed("journalctl -b --no-pager")
+
+    with subtest("a refused app password: a failed run in info and the log, the password nowhere"):
+        bad = "zle-haslo-Zazolc-123456"
+        server.succeed(f"cp -p ${secret} /run/keys/saved && printf '{bad}' > ${secret}")
+        stamp = server.succeed("date +%Y-%m-%dT%H:%M:%S").strip()
+        server.succeed("systemctl restart brulion-acp.service")
+        server.wait_for_open_port(8790)
+        sync = json.loads(client.succeed(f"{flow} synced {base} {token} {stamp}"))
+        assert sync["ok"] is False and sync.get("error"), sync
+        journal = server.succeed("journalctl -u brulion-acp.service --no-pager")
+        assert f"failed: {sync['error']}" in journal, journal
+        assert bad not in journal and password not in journal, journal
+        assert bad not in server.succeed("journalctl -b --no-pager")
+        server.succeed("mv /run/keys/saved ${secret} && systemctl restart brulion-acp.service")
+        server.wait_for_open_port(8790)
 
     with subtest("a turn of the agent, in the notebook, under the server's hardening"):
         answer = client.succeed(f"{flow} turn {base} {token} bench")

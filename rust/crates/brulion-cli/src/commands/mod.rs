@@ -23,6 +23,7 @@ mod pages;
 mod publish;
 pub mod serve;
 mod serve_runtime;
+mod serve_sync;
 mod tasks;
 mod tools;
 mod uri;
