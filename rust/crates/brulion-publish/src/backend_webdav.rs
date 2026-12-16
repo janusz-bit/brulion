@@ -125,8 +125,26 @@ impl WebDavBackend {
 
     fn fail(&self, code: &str, message: &str) {
         let job = self.job();
-        let plan = self.st.borrow().plan.clone();
-        job.done(failed(&job, code, message, &plan));
+        let st = self.st.borrow();
+        let mut r = failed(&job, code, message, &st.plan);
+        // Stopped part way (the sign-in refused, the connection lost): what did go up or away is
+        // recorded, else the next publish takes our own files for someone else's (conflicts).
+        if !st.written.is_empty() || !st.deleted.is_empty() {
+            r.failures = st.failures.clone();
+            r.conflicts.extend(st.late_conflicts.iter().cloned());
+            count_done(&mut r, &st.plan, &st.written, &st.deleted);
+            r.manifest = manifest_after(
+                &job,
+                &st.plan,
+                &st.written,
+                &st.deleted,
+                VersionKind::Opaque,
+            );
+            r.manifest.published_at = Some(job.now);
+            r.manifest_changed = true;
+        }
+        drop(st);
+        job.done(r);
     }
 
     /// A callback with one value, for as long as the backend lives.
