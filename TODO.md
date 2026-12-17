@@ -84,19 +84,15 @@ orchestrator runs.
     - Failing-first Rust tests in `src-tauri/src/acp_agents.rs` (and `brulion-secretdrop` if changed): a leftover `run-*` folder with a Polish secret (`Zażółć gęślą jaźń`) and unheld/dead lock is swept on `AcpAgentsRuntime` init, while a lock held by a live child/file handle is kept.
     - Commands: `(cd src-tauri && cargo test --locked secret_drop)`, `(cd rust && cargo test -p brulion-secretdrop)`.
 
-- **[P1-BUG] Android widget inbox loses failed entries on dismiss/error, drains across wrong notebooks, and checks off wrong task when snapshot line shifted** *(verified from PR #816, 2026-12-17)*
-  - **Scope:** `web/src/shell/AndroidPlatformBridge.tsx` (`drainWidgetInbox` `:417-459`, `:843`), `web/src/views/SettingsAndroidSection.tsx` (`:470`), `src-tauri/plugins/brulion-android/android/src/main/java/io/github/januszbit/brulion/android/BrulionAndroidPlugin.kt` (`takeWidgetInbox` `:638-658`), `WidgetInbox.kt`, `DoneQueue.kt`, `rust/crates/brulion-app-shell/src/widgets_bridge.rs` (`apply_widget_inbox`)
+- **[P1-BUG] Notification "Done" and "Snooze" corrupt a note that is not UTF-8** *(verified from PR #828, 2026-12-17)*
+  - **Scope:** `rust/crates/brulion-app-shell/src/shell.rs` (`snooze_reminder_at` `:1747`, `complete_task_at` `:1795`; reached from `src-tauri/src/backend.rs:808` and `:823`)
   - **Problem:**
-    - `takeWidgetInbox` calls `WidgetInbox.take` / `DoneQueue.take`, deleting entries from native preferences before `widgets.applyInbox` runs; failed entries (e.g. deferred CP1250 quick add) only live in memory `failedRetryRef` and are permanently lost when closing the summary sheet or on RPC error.
-    - Both `AndroidPlatformBridge.tsx:421` and `SettingsAndroidSection.tsx:470` call `takeAndroidWidgetInbox()` without passing the active notebook id, so entries queued for notebook A get drained into notebook B.
-    - `BrulionAndroidPlugin.kt:647` formats `doneKeys` as `${item.path}:${item.line}`, dropping `DoneRequest.title`, so if sync inserts a line above the task before drain, `widgets_bridge.rs` checks off the neighboring task instead.
+    - Both `snooze_reminder_at` (`:1766`) and `complete_task_at` (`:1808`) read the note via `Vault::read_text`, which lossily decodes non-UTF-8 bytes into `\u{FFFD}`, and write the mutated result back with `write_text`, permanently corrupting Windows-1250 / non-UTF-8 notes while returning `Ok(true)` (the existing P2 item on these functions covers only stale line numbers).
   - **Done when:**
-    - Entries remain durably in native `WidgetInbox`/`DoneQueue` until explicitly acknowledged as applied (or explicitly discarded by the user), surviving sheet close / app restart / RPC errors.
-    - Both JS callers pass the active notebook id so entries for other notebooks stay queued.
-    - `DoneRequest.title` travels with each done key and `widgets_bridge.rs` verifies/relocates the matching task line before marking it done (failing safely without mutating neighbors if not found).
+    - A note that is not valid UTF-8 stays byte-identical on disk and `snooze_reminder_at` / `complete_task_at` return an error; valid UTF-8 notes preserve their BOM and line endings (`\r\n` / `\n`).
   - **Tests:**
-    - Failing-first Vitest (`AndroidParityM8.test.tsx`: failed `applyInbox` / RPC rejection retains queued entries across remount; vault id is passed), Rust (`widgets_bridge.rs`: Polish task shifted by an inserted line checks off only the matching task), and Kotlin JVM tests (selective ack keeps failed ids).
-    - Commands: `npm --prefix web run check`, `(cd rust && cargo test -p brulion-app-shell widgets)`.
+    - Failing-first Rust tests in `brulion-app-shell` for both `snooze_reminder_at` and `complete_task_at` with a CP1250 note containing Polish text (`Żół`), comparing raw bytes before/after, plus a UTF-8 CRLF/BOM preservation check.
+    - Command: `(cd rust && cargo test -p brulion-app-shell)`.
 
 - **[P2-BUG] Notification "Done"/"Snooze" matches task by stale line number without checking content, potentially completing wrong task** *(council-audit-4 Sonnet 5.5, 2026-12-17)*
   - **Scope:** `src-tauri/src/reminders.rs` (`:1747`, `:1998`), `rust/crates/brulion-app-shell/src/shell.rs` (`complete_task_at` `:1795`)
