@@ -54,6 +54,7 @@ import { ShellPwaBanner } from './ShellPwaBanner';
 import { ShellTimerBanner } from './ShellTimerBanner';
 import { ShellUpdateBanner } from './ShellUpdateBanner';
 import { TrayCalendarPreviewModal } from './TrayCalendarPopup';
+import { WritingDialog } from './WritingDialog';
 import { useNativeAppEvents } from './useNativeAppEvents';
 import { useViewport } from './useViewport';
 import { useWebviewRecoveryNotice } from './useWebviewRecoveryNotice';
@@ -212,6 +213,7 @@ export function AppShell() {
   const scanViewOpen = useAppStore((s) => s.scanViewOpen);
   const folderModal = useAppStore((s) => s.folderModal);
   const aiReportTarget = useAppStore((s) => s.aiReportTarget);
+  const writingDialog = useAppStore((s) => s.writingDialog);
   const macroDialog = useAppStore((s) => s.macroDialog);
   const extensionApprovalTarget = useAppStore((s) => s.extensionApprovalTarget);
   const extensionQuestion = useAppStore((s) => s.extensionQuestion);
@@ -704,6 +706,7 @@ export function AppShell() {
           scanViewOpen ||
           Boolean(folderModal) ||
           Boolean(aiReportTarget) ||
+          Boolean(writingDialog?.open) ||
           Boolean(macroDialog) ||
           Boolean(extensionApprovalTarget) ||
           Boolean(extensionQuestion) ||
@@ -743,6 +746,7 @@ export function AppShell() {
     scanViewOpen,
     folderModal,
     aiReportTarget,
+    writingDialog,
     macroDialog,
     extensionApprovalTarget,
     extensionQuestion,
@@ -1254,6 +1258,12 @@ export function AppShell() {
         Boolean(aiReportTarget),
         () => store().closeAiReportDialog(),
         <ShellAiReportDialog />,
+      )}
+      {overlay(
+        'writing-dialog',
+        Boolean(writingDialog?.open),
+        () => store().closeWritingDialog(),
+        <WritingDialog />,
       )}
       {overlay('macro', Boolean(macroDialog), () => store().closeMacroDialog(), <ShellMacroDialog />)}
       {overlay(

@@ -7,6 +7,8 @@ import { useAppStore } from '@/store/appStore';
 import { PageView } from '@/views/PageView';
 import { ViewErrorBoundary } from './ErrorBoundary';
 import { LockScreenOverlay } from './LockScreenOverlay';
+import { OverlayErrorBoundary } from './OverlayErrorBoundary';
+import { WritingDialog } from './WritingDialog';
 
 export interface PageWindowShellProps {
   initialPageId: string;
@@ -39,6 +41,8 @@ export function PageWindowShell({ initialPageId }: PageWindowShellProps) {
   const activePage = useAppStore((s) => s.activePage);
   const openPage = useAppStore((s) => s.openPage);
   const isLocked = useAppStore((s) => s.lockStatus.locked);
+  const writingDialog = useAppStore((s) => s.writingDialog);
+  const closeWritingDialog = useAppStore((s) => s.closeWritingDialog);
 
   const [history, setHistory] = useState<string[]>([initialPageId]);
   const [historyIdx, setHistoryIdx] = useState(0);
@@ -254,6 +258,13 @@ export function PageWindowShell({ initialPageId }: PageWindowShellProps) {
         )}
       </main>
 
+      <OverlayErrorBoundary
+        name="writing-dialog"
+        open={Boolean(writingDialog?.open)}
+        onClose={closeWritingDialog}
+      >
+        <WritingDialog />
+      </OverlayErrorBoundary>
       {isLocked ? <LockScreenOverlay /> : null}
     </div>
   );

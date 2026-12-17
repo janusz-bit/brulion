@@ -48,6 +48,7 @@ import {
   isAndroidTauri,
   isDesktopTauri,
   isTauriRuntime,
+  isWasmRuntime,
   normalizeRpcError,
   rpcConflictOf,
   runNativeSync,
@@ -254,6 +255,23 @@ function omitKey<T>(record: Record<string, T>, key: string): Record<string, T> {
   const next = { ...record };
   delete next[key];
   return next;
+}
+
+/**
+ * Whether an `AiConfigDto` is configured enough to run AI actions (`WritingDialog`,
+ * `ChatSidePane`, `runWritingAssistant`).
+ *
+ * - `'none'` is never configured.
+ * - `'local'` runs on-device GGUF via `llama-server` without an API key or remote base URL;
+ *   when no explicit `localModelId` is persisted yet, the backend resolves the catalog default
+ *   model (`src-tauri/src/ai.rs::effective_model_for`).
+ * - Remote providers (`'anthropic'`, `'openai'`) require either an API key or a custom `baseUrl`
+ *   (e.g. a local Ollama / OpenAI-compatible server).
+ */
+export function isAiConfigConfigured(aiConfig: AiConfigDto | null | undefined): boolean {
+  if (!aiConfig || aiConfig.provider === 'none') return false;
+  if (aiConfig.provider === 'local') return true;
+  return aiConfig.hasApiKey || Boolean(aiConfig.baseUrl?.trim());
 }
 
 export type InspectorTab = 'outline' | 'links' | 'comments' | 'day' | 'graph' | 'stack';
@@ -575,6 +593,8 @@ export interface AppState {
   agentThreads: AgentThread[];
   agentDevices: LinkedDevice[];
   aiConfig: AiConfigDto;
+  aiConfigLoading: boolean;
+  aiConfigHydrated: boolean;
   scheduledRules: ScheduleRuleDto[];
   scheduledDueCount: number;
   webhookState: WebhookListDto;
@@ -1429,6 +1449,7 @@ async function relistTasks(
  * in charge — or another notebook, or a disposed store — is dropped.
  */
 let bootstrapGeneration = 0;
+let aiConfigLoadSeq = 0;
 let editorMutationSeq = 0;
 
 interface InFlightEditorCommand {
@@ -1999,6 +2020,7 @@ function createVaultScopedResetState() {
     pendingAgentPrompt: null as string | null,
     pendingInlineEncrypt: null as { pageId: string; text: string } | null,
     folderModal: null as FolderModalState,
+    writingDialog: null as AppState['writingDialog'],
     userMacros: [] as UserMacroEntry[],
   };
 }
@@ -2019,8 +2041,19 @@ async function hydrateBootstrapData(args: {
   todayIso: string;
   extensionsKnown: boolean;
   pageStarts: boolean;
+  hasAiConfigStore: boolean;
 }): Promise<void> {
-  const { client, get, set, generation, vaultPath, todayIso, extensionsKnown, pageStarts } = args;
+  const {
+    client,
+    get,
+    set,
+    generation,
+    vaultPath,
+    todayIso,
+    extensionsKnown,
+    pageStarts,
+    hasAiConfigStore,
+  } = args;
   const current = () =>
     generation === bootstrapGeneration &&
     get().client === client &&
@@ -2047,6 +2080,9 @@ async function hydrateBootstrapData(args: {
 
   // In the order the views are likely to be wanted: the shell answers one call at a time.
   const jobs: Array<Promise<void>> = [];
+  if (hasAiConfigStore) {
+    jobs.push(get().loadAiConfig().catch(() => {}));
+  }
   // First: the journal and pages shown now wait on it to place their pictures (a bare
   // `![[photo.png]]` lives in `assets/`, the browser's pictures are its `previewUrl`s). Settled
   // either way, so a file that is really missing shows its error after it.
@@ -2611,6 +2647,8 @@ const INITIAL_DATA_STATE = {
   agentThreads: [] as AgentThread[],
   agentDevices: [] as LinkedDevice[],
   aiConfig: DEFAULT_AI_CONFIG as AiConfigDto,
+  aiConfigLoading: false,
+  aiConfigHydrated: false,
   scheduledRules: [] as ScheduleRuleDto[],
   scheduledDueCount: 0,
   webhookState: { ...DEFAULT_WEBHOOK_LIST, hooks: [] } as WebhookListDto,
@@ -2701,6 +2739,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     // one (the browser build after a notebook was restored from a file) keeps that view.
     const pageStarts = !get().ready;
     const myBootstrap = ++bootstrapGeneration;
+    aiConfigLoadSeq += 1;
     get().unsubscribe?.();
     get().nativeCleanup?.();
     if (providedClient) {
@@ -2970,6 +3009,10 @@ export const useAppStore = create<AppState>((set, get) => ({
         };
       };
 
+      const hasAiConfigStore =
+        (client.transportKind === 'tauri' && isTauriRuntime()) ||
+        (client.transportKind === 'wasm' && isWasmRuntime());
+
       if (!boot.vaultPath) {
         const emptyCleanups: Array<() => void> = [subscribeSystemColorScheme()];
         if (isDesktopTauri(boot.platform)) {
@@ -3004,6 +3047,8 @@ export const useAppStore = create<AppState>((set, get) => ({
           previousVaultPath: null,
           vaultSwitcherOpen: true,
           agentDevices: [],
+          aiConfigLoading: hasAiConfigStore,
+          aiConfigHydrated: !hasAiConfigStore,
           calendarToday: todayIso,
           selectedCalendarDate: todayIso,
           commands: [],
@@ -3019,6 +3064,9 @@ export const useAppStore = create<AppState>((set, get) => ({
             encryptedVault: false,
           },
         });
+        if (hasAiConfigStore) {
+          await get().loadAiConfig().catch(() => {});
+        }
         return;
       }
 
@@ -3116,6 +3164,8 @@ export const useAppStore = create<AppState>((set, get) => ({
         attachmentsKind: 'all',
         attachmentsQuery: '',
         attachmentsHydrated: false,
+        aiConfigLoading: hasAiConfigStore,
+        aiConfigHydrated: !hasAiConfigStore,
         settings: settingsRes,
         ...(extensionsRes
           ? {
@@ -3183,6 +3233,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         todayIso,
         extensionsKnown: extensionsRes !== null,
         pageStarts,
+        hasAiConfigStore,
       });
 
       if (resolvedDefaultVaultDir) {
@@ -3284,6 +3335,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   dispose: () => {
     const { unsubscribe, nativeCleanup, client } = get();
     bootstrapGeneration += 1;
+    aiConfigLoadSeq += 1;
     docsVaultTransitionInFlight = false;
     cleanupActiveAcpThreadStream();
     resetCoreRefreshCoordination();
@@ -3638,6 +3690,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       appLockModalOpen: false,
       themePagesModalOpen: false,
       drawingBoardOpen: false,
+      writingDialog: null,
     });
 
     let tabTitle: string | undefined;
@@ -5211,11 +5264,24 @@ export const useAppStore = create<AppState>((set, get) => ({
   setActiveProjectFilter: (project) => set({ activeProjectFilter: project }),
 
   loadAiConfig: async () => {
-    const cfg = await getAiConfig();
-    set({ aiConfig: cfg });
+    const req = ++aiConfigLoadSeq;
+    set({ aiConfigLoading: true });
+    try {
+      const cfg = await getAiConfig();
+      if (req !== aiConfigLoadSeq) return;
+      set({ aiConfig: cfg, aiConfigLoading: false, aiConfigHydrated: true });
+    } catch (err) {
+      if (req === aiConfigLoadSeq) {
+        set({ aiConfigLoading: false, aiConfigHydrated: true });
+      }
+      throw err;
+    }
   },
 
-  setAiConfig: (config) => set({ aiConfig: config }),
+  setAiConfig: (config) => {
+    aiConfigLoadSeq += 1;
+    set({ aiConfig: config, aiConfigLoading: false, aiConfigHydrated: true });
+  },
 
   loadAutomations: async () => {
     if (!isTauriRuntime()) {
@@ -5657,7 +5723,8 @@ export const useAppStore = create<AppState>((set, get) => ({
       }
 
       const aiCfg = await getAiConfig();
-      set({ aiConfig: aiCfg });
+      aiConfigLoadSeq += 1;
+      set({ aiConfig: aiCfg, aiConfigLoading: false, aiConfigHydrated: true });
       if (aiCfg.provider !== 'none') {
         const now = new Date();
         const timestamp = `${pad2(now.getHours())}:${pad2(now.getMinutes())}`;
@@ -8199,6 +8266,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       appLockModalOpen: false,
       themePagesModalOpen: false,
       drawingBoardOpen: false,
+      writingDialog: null,
     });
     if (tab === 'backups') {
       await get().loadBackups();
@@ -9011,10 +9079,7 @@ export const useAppStore = create<AppState>((set, get) => ({
           : payload.instruction;
       return await aiWritingRun({ ...payload, instruction });
     }
-    const configured =
-      Boolean(aiConfig) &&
-      aiConfig.provider !== 'none' &&
-      (aiConfig.hasApiKey || Boolean(aiConfig.baseUrl?.trim()));
+    const configured = isAiConfigConfigured(aiConfig);
     if (!configured) {
       return {
         ok: false,
@@ -9056,7 +9121,13 @@ export const useAppStore = create<AppState>((set, get) => ({
             : ('same' as const),
       text: change.text,
     }));
-    return { ok: true, configured: true, result, diff, model: aiConfig.model || 'local' };
+    return {
+      ok: true,
+      configured: true,
+      result,
+      diff,
+      model: aiConfig.effectiveModel || aiConfig.localModelId || aiConfig.model || 'local',
+    };
   },
 
   openWritingDialog: (opts) => set({ writingDialog: { open: true, ...opts } }),
