@@ -16,11 +16,13 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Environment
+import android.os.Looper
 import android.provider.MediaStore
 import android.provider.Settings
 import android.util.Log
 import android.view.View
 import android.view.WindowManager
+import android.webkit.JavascriptInterface
 import android.webkit.WebView
 import androidx.activity.result.ActivityResult
 import androidx.annotation.RequiresApi
@@ -41,13 +43,19 @@ import app.tauri.plugin.JSArray
 import app.tauri.plugin.JSObject
 import app.tauri.plugin.Plugin
 import org.json.JSONArray
+import org.json.JSONException
 import org.json.JSONObject
 import java.io.File
 import java.util.Locale
 import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executor
 import java.util.concurrent.Executors
 import java.util.concurrent.RejectedExecutionException
+import java.util.concurrent.ScheduledExecutorService
+import java.util.concurrent.ScheduledFuture
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 
 private const val ALIAS_NOTIFICATIONS = "notifications"
 private const val ALIAS_STORAGE = "storage"
@@ -56,6 +64,7 @@ private const val EVENT_ACTIVATED = "notification-activated"
 private const val EVENT_SHARE_RECEIVED = "share-received"
 private const val EVENT_AUTOMATION_URI = "automation-uri"
 private const val EVENT_WIDGET_INBOX = "widget-inbox-updated"
+private const val JS_AUTOMATION_INTERFACE = "__BRULION_ANDROID_AUTOMATION__"
 
 private const val PLUGIN_PREFS = "io.github.januszbit.brulion.android.plugin"
 private const val KEY_PENDING_RINGTONE_KIND = "pendingRingtoneKind"
@@ -274,10 +283,12 @@ class BrulionAndroidPlugin(private val activity: Activity) : Plugin(activity) {
   private val worker = Executors.newCachedThreadPool()
   private val shortcutsLock = Any()
   private var shortcutsLabelled = false
+  private val automationJsBridge = AutomationJsBridge(automationCalls)
 
   override fun load(webView: WebView) {
     super.load(webView)
     hostWebView = webView
+    webView.addJavascriptInterface(automationJsBridge, JS_AUTOMATION_INTERFACE)
     synchronized(pluginLock) { activePlugin = this }
     configureNativeChrome(webView)
     applySystemBars(light = !isSystemDark(), background = null)
@@ -336,8 +347,16 @@ class BrulionAndroidPlugin(private val activity: Activity) : Plugin(activity) {
           SpellCheck.closeAll()
           worker.shutdownNow()
           hostWebView = null
-          synchronized(pluginLock) {
-            if (activePlugin === this@BrulionAndroidPlugin) activePlugin = null
+          val clearedActive = synchronized(pluginLock) {
+            if (activePlugin === this@BrulionAndroidPlugin) {
+              activePlugin = null
+              true
+            } else {
+              false
+            }
+          }
+          if (clearedActive) {
+            automationCalls.drainUnavailable()
           }
           a.application?.unregisterActivityLifecycleCallbacks(this)
           lifecycleCallbacks = null
@@ -1240,13 +1259,164 @@ class BrulionAndroidPlugin(private val activity: Activity) : Plugin(activity) {
     return false
   }
 
+  internal class AutomationJsBridge(private val registry: AutomationCallRegistry) {
+    @JavascriptInterface
+    fun reportResult(token: String?, resultJson: String?) {
+      if (token.isNullOrBlank()) return
+      registry.onReportResult(token, resultJson.orEmpty())
+    }
+  }
+
+  internal class AutomationCallRegistry(private val scheduler: ScheduledExecutorService) {
+    private class PendingCall(
+      val onDone: (AutomationReceiver.LiveDispatchState, JSONObject?) -> Unit,
+    ) {
+      val done = AtomicBoolean(false)
+      @Volatile var future: ScheduledFuture<*>? = null
+
+      fun cancelFuture() {
+        future?.cancel(false)
+      }
+
+      fun complete(state: AutomationReceiver.LiveDispatchState, result: JSONObject?) {
+        if (done.compareAndSet(false, true)) {
+          onDone(state, result)
+        }
+      }
+    }
+
+    private val pending = ConcurrentHashMap<String, PendingCall>()
+
+    fun begin(
+      timeoutMs: Long,
+      onDone: (AutomationReceiver.LiveDispatchState, JSONObject?) -> Unit,
+    ): String {
+      val token = UUID.randomUUID().toString()
+      val call = PendingCall(onDone)
+      pending[token] = call
+      val scheduled = try {
+        scheduler.schedule(
+          {
+            val expired = pending.remove(token) ?: return@schedule
+            expired.complete(
+              AutomationReceiver.LiveDispatchState.DISPATCHED,
+              JSONObject().put("ok", false).put("error", "timeout"),
+            )
+          },
+          timeoutMs,
+          TimeUnit.MILLISECONDS,
+        )
+      } catch (_: RejectedExecutionException) {
+        null
+      }
+      call.future = scheduled
+      if (call.done.get()) {
+        scheduled?.cancel(false)
+      }
+      return token
+    }
+
+    fun onEvaluateResult(token: String, rawResult: String?) {
+      if (rawResult?.trim() == "\"dispatched\"") return
+      failUnavailable(token)
+    }
+
+    fun onReportResult(token: String, resultJson: String) {
+      val call = pending.remove(token) ?: return
+      call.cancelFuture()
+      val parsed = try {
+        JSONObject(resultJson)
+      } catch (_: JSONException) {
+        JSONObject().put("ok", false).put("error", "bad_result")
+      }
+      call.complete(AutomationReceiver.LiveDispatchState.DISPATCHED, parsed)
+    }
+
+    fun failUnavailable(token: String) {
+      val call = pending.remove(token) ?: return
+      call.cancelFuture()
+      call.complete(AutomationReceiver.LiveDispatchState.UNAVAILABLE, null)
+    }
+
+    fun drainUnavailable() {
+      for (token in pending.keys.toList()) {
+        failUnavailable(token)
+      }
+    }
+
+    companion object {
+      private fun quoteJsString(value: String): String =
+        JSONObject.quote(value)
+          .replace("\u2028", "\\u2028")
+          .replace("\u2029", "\\u2029")
+
+      fun buildDispatchScript(uri: String, token: String): String {
+        val quotedUri = quoteJsString(uri)
+        val quotedToken = quoteJsString(token)
+        return "(function(u,tok){try{var fn=window.__BRULION_RUN_AUTOMATION_URI__;" +
+          "if(typeof fn!=='function')return 'unavailable';" +
+          "Promise.resolve(fn(u,true)).then(function(res){" +
+          "if(window.$JS_AUTOMATION_INTERFACE){" +
+          "window.$JS_AUTOMATION_INTERFACE.reportResult(tok,JSON.stringify(res||{ok:false,error:'failed'}));" +
+          "}},function(err){" +
+          "if(window.$JS_AUTOMATION_INTERFACE){" +
+          "window.$JS_AUTOMATION_INTERFACE.reportResult(tok,JSON.stringify({ok:false,error:'failed',message:String(err)}));" +
+          "}});return 'dispatched';}catch(e){return 'unavailable';}})($quotedUri,$quotedToken)"
+      }
+    }
+  }
+
   companion object {
     private val pluginLock = Any()
     private var activePlugin: BrulionAndroidPlugin? = null
     private var pendingShareJson: String? = null
     private var pendingAutomationUri: String? = null
+    private val automationTimer: ScheduledExecutorService =
+      Executors.newSingleThreadScheduledExecutor { runnable ->
+        Thread(runnable, "brulion-automation-timeout").apply { isDaemon = true }
+      }
+    private val automationCalls = AutomationCallRegistry(automationTimer)
 
     internal fun isAttached(): Boolean = synchronized(pluginLock) { activePlugin != null }
+
+    internal fun dispatchAutomationUriForResult(
+      uri: String,
+      timeoutMs: Long = AutomationReceiver.LIVE_RESULT_TIMEOUT_MS,
+      onDone: (AutomationReceiver.LiveDispatchState, JSONObject?) -> Unit,
+    ) {
+      val (plugin, webView) = synchronized(pluginLock) {
+        val p = activePlugin
+        p to p?.hostWebView
+      }
+      if (plugin == null || webView == null) {
+        onDone(AutomationReceiver.LiveDispatchState.UNAVAILABLE, null)
+        return
+      }
+      val token = automationCalls.begin(timeoutMs, onDone)
+      val script = AutomationCallRegistry.buildDispatchScript(uri, token)
+      val eval = Runnable {
+        val stillAttached = synchronized(pluginLock) {
+          activePlugin === plugin && plugin.hostWebView === webView
+        }
+        if (!stillAttached) {
+          automationCalls.failUnavailable(token)
+          return@Runnable
+        }
+        try {
+          webView.evaluateJavascript(script) { rawResult ->
+            automationCalls.onEvaluateResult(token, rawResult)
+          }
+        } catch (e: RuntimeException) {
+          Log.w(TAG, "failed to dispatch automation URI to WebView", e)
+          automationCalls.failUnavailable(token)
+        }
+      }
+      if (Looper.myLooper() == Looper.getMainLooper()) {
+        eval.run()
+      } else {
+        plugin.activity.runOnUiThread(eval)
+      }
+    }
 
     internal fun deliverShare(json: String) {
       val target = synchronized(pluginLock) {
