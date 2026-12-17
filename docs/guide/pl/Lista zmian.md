@@ -7,6 +7,15 @@ brulion: document
 
 Tu znajdziesz zmiany w każdej wersji Brulionu, od najnowszej. Pełne opisy wydań z plikami do pobrania są na GitHubie: https://github.com/janusz-bit/brulion/releases
 
+## 0.50.3 — 17 grudnia 2026
+
+**Agenci AI i zdalne wątki (przebudowa na wzór T3 Code)**
+- **Układ T3 Code na desktopie i w motywach ciemnym/jasnym (`AgentsView`, `agentsUnified`, `ChatRichCards`)** — zastąpiono piętrowe paski zakładek i stały pasek automatyzacji jednym nagłówkiem 48 px (zmiana nazwy wątku dwuklikiem i subtelne przełączniki `Kod`/`Zmiany`/`Terminal`); przebudowano pasek boczny z wyraźnym podziałem powierzchni, wyszukiwarką wątków na żywo, zwijanymi sekcjami **Projekty → Urządzenia → Notatki**, neutralnym zaznaczeniem aktywnego wątku bez koralowego paska, akcjami zmiany nazwy/usuwania po najechaniu oraz smukłą dwuwierszową stopką narzędzi; dodano wyśrodkowany Draft Hero bezpośrednio nad pływającym kompozytorem `rounded-2xl` (wybór modelu/agenta ACP, trybu, okrągły przycisk `↑`/`■` i pasek `BranchToolbar`); dosunięto pasek przewijania do krawędzi okna wokół kolumny 736 px oraz dopracowano dymki użytkownika, wcięcia list, jednowierszowe wiersze `WorkLog`/myślenia i kartę Plan + Zgoda.
+- **Zdalne wątki i widok mobilny (`RemoteThreadCanvas`)** — dopasowano `RemoteThreadCanvas` 1:1 do wyglądu i zachowania T3 Code (pojedynczy nagłówek bez dublowania na desktopie, wyśrodkowana oś czasu, ciche wiersze aktywności, pływający kompozytor, panel `Zmiany` i dok terminala PTY) oraz zwinięto górną część Agentów na telefonie (`412×915`) z pięciu wierszy do jednego paska 46 px z wysuwaną szufladą wątków/zakładek i jednowierszową stopką kompozytora.
+
+**Parowanie ACP przez Tailscale**
+- **Bezkodowe parowanie w tailnecie i schemat `http://` (`brulion-cli`, `src-tauri`)** — podpięto `LocalApiWhois` i `TailnetTrust` w `brulion-cli acp serve` dla `--tailscale` i `--tailscale-serve` (z poszanowaniem `--no-tailnet-trust`, `--tailnet-user` i domyślnym `https://{dns}` dla `--tailscale-serve`); poprawiono adresy hosta Tailscale, URI parowania, kody QR i oferty `.brulion/config.json` na `http://` przez WireGuard; dodano trwały zapis przełączników Tailscale/Zaufaj w `AcpSharePanel` przez `acp_share_configure` z natychmiastowym restartem przy zmianie podczas pracy oraz przyciskiem restartu po edycji portu; dodano jawny przycisk **Sprawdź Tailscale** na czystym profilu przy zachowaniu domyślnej prywatności bez automatycznego sondowania.
+
 ## 0.50.2 — 16 grudnia 2026
 
 **Licencja**

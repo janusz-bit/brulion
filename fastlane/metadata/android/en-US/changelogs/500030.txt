@@ -1,0 +1,6 @@
+What's new in 0.50.3:
+• T3 Code look & workflow for AI Agents
+• Cohesive remote threads & streamlined mobile Agents
+• Fixed Tailscale ACP pairing
+
+Full release notes: https://github.com/janusz-bit/brulion/releases/tag/v0.50.3
