@@ -104,18 +104,6 @@ orchestrator runs.
     - Failing-first Rust test with two Polish tasks (`Zadanie ąę`, `Inne zadanie`) and a line inserted between firing and clicking Done.
     - Commands: `(cd src-tauri && cargo test --locked reminders)`, `(cd rust && cargo test -p brulion-app-shell)`.
 
-- **[P2-BUG] Android Tasker/`brulion://` links bypass `uriPolicy` & drop params while app is running, and `brulion://pair` drops code & URL** *(council-audit-2 Fable 5.2, 2026-12-17)*
-  - **Scope:** `src-tauri/plugins/brulion-android/android/src/main/java/io/github/januszbit/brulion/android/AutomationReceiver.kt` (`:38-51`), `web/src/shell/AndroidPlatformBridge.tsx` (`handleAutomationUri` `:475`, `:549`)
-  - **Problem:**
-    - While the app runs, `AutomationReceiver` returns `ok: true` immediately and `handleAutomationUri` bypasses `uriPolicy`/key checks while dropping `due`, `remind`, `time`, `alarm`, `priority`, and `heading`.
-    - `brulion://pair` at `:549` only navigates to `agents` without calling `setPendingPairOffer`, leaving QR-scanned pairing offers empty.
-  - **Done when:**
-    - Automation URIs route through `automation_uri_execute` respecting `uriPolicy` and all task/note parameters, returning truthful results.
-    - `brulion://pair` populates `pendingPairOffer` and opens the pairing panel pre-filled.
-  - **Tests:**
-    - Failing-first Vitest tests in `AndroidParityM8.test.tsx` for `task?text=Żółw&remind=2027-01-02 09:00&alarm=true`, `uriPolicy: 'off'`, and `brulion://pair?url=...&code=ABCD-EFGH`.
-    - Command: `npm --prefix web run check`.
-
 - **[P2-BUG] Android reminder settings (Silent/Vibrate, snooze duration, missed toggle) and CalDAV event alarms do not reach native Android scheduler** *(council-audit-2 Fable 5.2, 2026-12-17)*
   - **Scope:** `web/src/views/SettingsRemindersSection.tsx` (`:517`), `web/src/store/appStore.ts` (`:1666-1690`), `src-tauri/src/reminders.rs`, `src-tauri/plugins/brulion-android/android/src/main/java/io/github/januszbit/brulion/android/Receivers.kt` (`:67`), `src-tauri/plugins/brulion-android/android/src/main/java/io/github/januszbit/brulion/android/ReminderSounds.kt`
   - **Problem:**
