@@ -126,6 +126,8 @@ interface SyncVaultBackend {
   vaultPath: string;
   supportsBinary: boolean;
   listFiles(): Promise<{ files: Map<string, LocalVaultFile>; skippedLocalPaths: string[] }>;
+  /** Content hash of the file as it is now, or `null` when it does not exist. */
+  readCurrentHash(relPath: string): Promise<string | null>;
   writeFile(relPath: string, bytes: Uint8Array): Promise<void>;
   deleteFile(relPath: string): Promise<boolean>;
   finalize(): Promise<void>;
@@ -1170,6 +1172,10 @@ async function createSyncVaultBackend(
         }
         return { files, skippedLocalPaths: [] };
       },
+      async readCurrentHash(relPath: string) {
+        const bytes = bridge.readVaultFile(relPath);
+        return bytes ? contentHashBytes(new Uint8Array(bytes)) : null;
+      },
       async writeFile(relPath: string, bytes: Uint8Array) {
         bridge.writeVaultFile(relPath, bytes);
         dirty = true;
@@ -1258,6 +1264,30 @@ async function createSyncVaultBackend(
       }
 
       return { files, skippedLocalPaths };
+    },
+    async readCurrentHash(relPath: string) {
+      let pageId = pageIdByRelPath.get(relPath);
+      if (!pageId) {
+        // Not seen at listing time: it may have been created since.
+        const tree = await client.call('tree.list', {});
+        for (const folder of tree.folders) {
+          const hit = folder.pages.find(
+            (page) => resolveRpcPageRelativePath(page, folder.id) === relPath,
+          );
+          if (hit) {
+            pageId = hit.id;
+            break;
+          }
+        }
+        if (!pageId) return null;
+      }
+      let detail;
+      try {
+        detail = await client.call('page.read', { pageId });
+      } catch {
+        return null;
+      }
+      return contentHashBytes(new TextEncoder().encode(extractPageMarkdown(detail)));
     },
     async writeFile(relPath: string, bytes: Uint8Array) {
       const content = decodeStrictUtf8(bytes);
@@ -1909,6 +1939,15 @@ export async function browserRunWebdavSync(
     const takenPaths = new Set<string>([...localFiles.keys(), ...activeRemoteEntries.keys()]);
     const nowFn = options.now ?? (() => new Date());
 
+    // Re-check a local file right before the sync writes or deletes it: the user may have
+    // edited, created or removed it during the network round trips since `listFiles()`
+    // (mirrors `check_local_unchanged` in brulion-sync's syncrun.rs). When it changed, the
+    // path is left alone and its sync state is not advanced, so the next run picks it up.
+    const localUnchanged = async (relPath: string): Promise<boolean> => {
+      const expected = localFiles.get(relPath)?.hash ?? null;
+      return (await vault!.readCurrentHash(relPath)) === expected;
+    };
+
     // Helper: reconcile a file where both sides exist and differ (or after HTTP 412)
     const reconcileFile = async (
       relPath: string,
@@ -1935,6 +1974,10 @@ export async function browserRunWebdavSync(
             activeRemoteEntries.get(relPath)?.lastModified,
           ));
         currentRemote = null;
+
+        if (!(await localUnchanged(relPath))) {
+          return;
+        }
 
         if (remote.hash === currentLocal.hash) {
           nextState!.files[relPath] = makeBaseEntry(
@@ -1968,6 +2011,9 @@ export async function browserRunWebdavSync(
             );
             if (putRes.preconditionFailed) {
               continue;
+            }
+            if (!(await localUnchanged(relPath))) {
+              return;
             }
             await vault!.writeFile(relPath, mergedBytes);
             nextState!.files[relPath] = makeBaseEntry(
@@ -2150,6 +2196,9 @@ export async function browserRunWebdavSync(
           );
           continue;
         }
+        if (!(await localUnchanged(relPath))) {
+          continue;
+        }
         await vault.writeFile(relPath, fetched.bytes);
         nextState.files[relPath] = makeBaseEntry(
           fetched.bytes,
@@ -2238,6 +2287,9 @@ export async function browserRunWebdavSync(
       }
       const action = planned.get(relPath);
       if (action === 'delete-local') {
+        if (!(await localUnchanged(relPath))) {
+          continue;
+        }
         const removed = await vault.deleteFile(relPath);
         delete nextState.files[relPath];
         if (removed) {
@@ -2266,6 +2318,9 @@ export async function browserRunWebdavSync(
             authHeaders,
             runHandle.controller.signal,
           );
+          if (!(await localUnchanged(relPath))) {
+            continue;
+          }
           await vault.writeFile(relPath, fetched.bytes);
           nextState.files[relPath] = makeBaseEntry(
             fetched.bytes,
