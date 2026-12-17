@@ -71,18 +71,6 @@ orchestrator runs.
     - Failing-first Vitest tests in `CommandPalette.behaviour.test.tsx`, `AppShell.shortcuts.test.tsx`, and a dictation-in-Journal Vitest test using `"Zażółć gęślą jaźń"`.
     - Command: `npm --prefix web run check`.
 
-- **[P1-BUG] Graph View loses saved color groups/settings on re-entry (wiping `.brulion/graph.json` on add) and mobile preview hint clips behind bottom pill** *(council-audit-3 Gemini 4 Neon + live-QA Android, 2026-12-17)*
-  - **Scope:** `web/src/views/GraphView.tsx` (`:260-276`, `:334-360`), `web/src/styles/views/GraphView.css`
-  - **Problem:**
-    - `GraphView` reads `storeGraph.config` only once on mount (while `graph.data` is still in flight or stale) and never updates `storeGraph` on save; adding a new color group overwrites `.brulion/graph.json` with only the new group, deleting prior saved groups. Display toggles (`showTags`, `showAttachments`, `showOrphans`, `showArrows`) ignore `storeGraph.config`.
-    - On Android (`Pixel_API_36`), the bottom preview hint (`"Kliknij dowolny węzeł..."`) is overlapped/clipped behind `.mobile-pill-wrap`.
-  - **Done when:**
-    - `GraphView` hydrates color groups and display toggles whenever fresh `graph.config` arrives (without clobbering in-progress edits) and syncs saved config back into `storeGraph`.
-    - Mobile Graph view clears `.mobile-pill-wrap` cleanly.
-  - **Tests:**
-    - Failing-first Vitest test in `GraphView.pointer.test.tsx` (mount with empty `storeGraph`, resolve `graph.data` with `tag:#ważne`, add `path:Projekty`, assert both groups are sent to `graph.saveConfig`).
-    - Command: `npm --prefix web run check`.
-
 - **[P1-BUG] `CodeView` workspace shortcuts hijack `Ctrl+P`, `Ctrl+Shift+F`, `Alt+T`, and `Alt+1..4` from the live PTY terminal** *(council-audit-3 Gemini 4 Neon, 2026-12-17)*
   - **Scope:** `web/src/views/CodeView.tsx` (`handleWorkspaceKeyDown` `:1912-1931`), `web/src/views/m10a/code/CodeTerminalPanel.tsx` (`:508-520`)
   - **Problem:**
