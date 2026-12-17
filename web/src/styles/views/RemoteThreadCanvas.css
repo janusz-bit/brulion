@@ -1,0 +1,2036 @@
+/*
+ * RemoteThreadCanvas — T3 Code visual & behavioral parity for remote computer agent threads.
+ * Uses Brulion design tokens (--brulion-*) exclusively (Nocny 2 dark & Papier 2 light).
+ */
+
+/* ---------------------------------------------------------------------------------------- */
+/* Root Canvas & Surface Hierarchy (matches AgentsView 1:1)                                 */
+/* ---------------------------------------------------------------------------------------- */
+
+.rtc-canvas {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  background: color-mix(in srgb, var(--brulion-bg-pane) 78%, var(--brulion-bg));
+  color: var(--brulion-fg);
+  font-family: var(--brulion-font-ui);
+}
+
+:root[data-theme='light'] .rtc-canvas {
+  background: var(--brulion-bg);
+}
+
+/* ---------------------------------------------------------------------------------------- */
+/* 1. T3 Code Top Bar (48px desktop, 44px compact/mobile)                                   */
+/* ---------------------------------------------------------------------------------------- */
+
+.rtc-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--brulion-space-2);
+  height: 48px;
+  min-height: 48px;
+  max-height: 48px;
+  padding: 0 var(--brulion-space-4);
+  border-bottom: 1px solid var(--brulion-border-subtle);
+  background: transparent;
+  flex-shrink: 0;
+}
+
+.rtc-canvas--compact .rtc-header {
+  height: 44px;
+  min-height: 44px;
+  max-height: 44px;
+  padding: 0 var(--brulion-space-3);
+}
+
+.rtc-header__left {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.rtc-header__back {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  flex-shrink: 0;
+  padding: 0;
+  border: none;
+  border-radius: var(--brulion-radius-sm);
+  background: transparent;
+  color: var(--brulion-fg-muted);
+  cursor: pointer;
+  transition:
+    background var(--brulion-duration-fast) var(--brulion-ease-enter),
+    color var(--brulion-duration-fast) var(--brulion-ease-enter);
+}
+
+.rtc-header__back:hover {
+  background: var(--brulion-bg-hover);
+  color: var(--brulion-fg);
+}
+
+.rtc-header__back:focus-visible {
+  outline: 2px solid var(--brulion-focus-ring);
+  outline-offset: -2px;
+}
+
+/* Quiet live connection status dot */
+.rtc-conn-dot {
+  position: relative;
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  border-radius: var(--brulion-radius-full);
+  flex-shrink: 0;
+  background: var(--brulion-success);
+}
+
+.rtc-conn-dot[data-state='running'] {
+  background: var(--brulion-info);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--brulion-info) 22%, transparent);
+  animation: rtc-pulse 1.8s ease-in-out infinite;
+}
+
+.rtc-conn-dot[data-state='asking'] {
+  background: var(--brulion-warning-text);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--brulion-warning-text) 22%, transparent);
+  animation: rtc-pulse 1.8s ease-in-out infinite;
+}
+
+.rtc-conn-dot[data-state='failed'] {
+  background: var(--brulion-danger);
+}
+
+.rtc-conn-dot[data-state='offline'] {
+  background: var(--brulion-fg-faint);
+  opacity: 0.65;
+}
+
+@keyframes rtc-pulse {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.45;
+  }
+}
+
+/* Clean T3 Code breadcrumb: Device · Project / Thread Title */
+.rtc-breadcrumb {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  flex: 1 1 auto;
+  overflow: hidden;
+  font-size: 13.5px;
+  line-height: 1.3;
+}
+
+.rtc-breadcrumb__host {
+  flex-shrink: 0;
+  max-width: 140px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--brulion-fg-muted);
+  font-weight: 500;
+}
+
+.rtc-breadcrumb__dot,
+.rtc-breadcrumb__sep {
+  flex-shrink: 0;
+  color: var(--brulion-fg-faint);
+  user-select: none;
+}
+
+.rtc-breadcrumb__project {
+  flex-shrink: 0;
+  max-width: 150px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--brulion-fg-muted);
+  font-weight: 500;
+}
+
+.rtc-breadcrumb__title {
+  margin: 0;
+  min-width: 0;
+  flex: 1 1 auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--brulion-font-ui);
+  font-size: 13.5px;
+  font-weight: 500;
+  color: var(--brulion-fg);
+}
+
+/* PanelLayoutControls-style right toggles (30x30 ghost icons, neutral active fill) */
+.rtc-header__controls {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.rtc-panel-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  min-width: 30px;
+  height: 30px;
+  padding: 0 7px;
+  border: 1px solid transparent;
+  border-radius: var(--brulion-radius-sm);
+  background: transparent;
+  color: var(--brulion-fg-muted);
+  font-family: var(--brulion-font-ui);
+  font-size: 12.5px;
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+  transition:
+    background var(--brulion-duration-fast) var(--brulion-ease-enter),
+    color var(--brulion-duration-fast) var(--brulion-ease-enter);
+}
+
+.rtc-panel-btn--icon {
+  width: 30px;
+  padding: 0;
+}
+
+.rtc-panel-btn:hover {
+  background: var(--brulion-bg-hover);
+  color: var(--brulion-fg);
+}
+
+.rtc-panel-btn[aria-pressed='true'] {
+  background: var(--brulion-bg-selected);
+  color: var(--brulion-fg);
+}
+
+.rtc-panel-btn:focus-visible {
+  outline: 2px solid var(--brulion-focus-ring);
+  outline-offset: -2px;
+}
+
+.rtc-panel-btn__badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 17px;
+  height: 17px;
+  padding: 0 5px;
+  border-radius: var(--brulion-radius-full);
+  background: var(--brulion-bg-elevated2);
+  color: var(--brulion-fg-muted);
+  font-size: 11px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+}
+
+:root[data-theme='light'] .rtc-panel-btn__badge {
+  background: var(--brulion-bg-pane);
+  border: 1px solid var(--brulion-border-subtle);
+}
+
+.rtc-panel-btn[aria-pressed='true'] .rtc-panel-btn__badge {
+  background: var(--brulion-bg-elevated);
+  color: var(--brulion-fg);
+}
+
+.rtc-spin {
+  animation: rtc-spin 0.9s linear infinite;
+}
+
+@keyframes rtc-spin {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+/* ---------------------------------------------------------------------------------------- */
+/* Workspace Grid: Center Timeline/Composer + Right Changes Panel                           */
+/* ---------------------------------------------------------------------------------------- */
+
+.rtc-workspace {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  overflow: hidden;
+}
+
+.rtc-workspace--with-changes {
+  grid-template-columns: minmax(0, 1fr) minmax(300px, 38%);
+}
+
+.rtc-center {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.rtc-error-strip {
+  margin: var(--brulion-space-2) auto 0;
+  max-width: 736px;
+  width: calc(100% - 32px);
+  padding: 8px 12px;
+  border-radius: var(--brulion-radius-md);
+  border: 1px solid color-mix(in srgb, var(--brulion-danger) 30%, var(--brulion-border-subtle));
+  background: var(--brulion-danger-bg);
+  color: var(--brulion-danger-text);
+  font-size: 13px;
+  line-height: 1.45;
+  flex-shrink: 0;
+}
+
+/* ---------------------------------------------------------------------------------------- */
+/* 2. Centered Thread Timeline (Scrollbar flush to viewport right edge!)                    */
+/* ---------------------------------------------------------------------------------------- */
+
+.rtc-timeline-wrap {
+  position: relative;
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+/* Full-width scroll container so the scrollbar sits cleanly at the right edge */
+.rtc-timeline {
+  flex: 1 1 auto;
+  min-height: 0;
+  width: 100%;
+  overflow-y: auto;
+  overflow-x: hidden;
+  scrollbar-width: thin;
+  scrollbar-color: var(--brulion-scrollbar) transparent;
+}
+
+.rtc-timeline__inner {
+  max-width: 736px;
+  width: 100%;
+  min-height: 100%;
+  margin: 0 auto;
+  padding: 24px 20px 28px;
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+
+.rtc-canvas--compact .rtc-timeline__inner {
+  padding: 16px 12px 24px;
+  gap: 16px;
+}
+
+/* Floating scroll-to-bottom circular button */
+.rtc-scroll-bottom {
+  position: absolute;
+  left: 50%;
+  bottom: 12px;
+  transform: translateX(-50%);
+  z-index: 15;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border: 1px solid var(--brulion-border);
+  border-radius: var(--brulion-radius-full);
+  background: var(--brulion-bg-elevated);
+  color: var(--brulion-fg-muted);
+  box-shadow: var(--brulion-shadow-float);
+  cursor: pointer;
+  transition:
+    background var(--brulion-duration-fast) var(--brulion-ease-enter),
+    color var(--brulion-duration-fast) var(--brulion-ease-enter),
+    transform var(--brulion-duration-fast) var(--brulion-ease-enter);
+}
+
+.rtc-scroll-bottom:hover {
+  background: var(--brulion-bg-elevated2);
+  color: var(--brulion-fg);
+  transform: translateX(-50%) translateY(-1px);
+}
+
+.rtc-scroll-bottom:focus-visible {
+  outline: 2px solid var(--brulion-focus-ring);
+  outline-offset: 2px;
+}
+
+/* Empty / New Remote Thread Centered Hero (no heavy bordered card) */
+.rtc-empty-hero {
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  gap: 8px;
+  padding: 40px 16px 24px;
+}
+
+.rtc-empty-hero__eyebrow {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--brulion-fg-muted);
+}
+
+.rtc-empty-hero__title {
+  margin: 0;
+  font-family: var(--brulion-font-ui);
+  font-size: 24px;
+  font-weight: 600;
+  line-height: 1.25;
+  letter-spacing: -0.02em;
+  color: var(--brulion-fg);
+  max-width: 560px;
+}
+
+.rtc-empty-hero__sub {
+  margin: 0;
+  font-size: 14px;
+  line-height: 1.5;
+  color: var(--brulion-fg-muted);
+  max-width: 480px;
+}
+
+/* User Message Row: right-aligned rounded-2xl bubble + sibling hover meta */
+.rtc-user-row {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 4px;
+  min-width: 0;
+}
+
+.rtc-user-bubble {
+  max-width: 80%;
+  min-width: 0;
+  padding: 10px 14px;
+  border-radius: 16px;
+  border: 1px solid var(--brulion-border-subtle);
+  background: var(--brulion-bg-sunken);
+  color: var(--brulion-fg);
+  font-family: var(--brulion-font-ui);
+  font-size: 14.5px;
+  line-height: 1.55;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+:root[data-theme='light'] .rtc-user-bubble {
+  background: var(--brulion-bg-pane);
+  border-color: var(--brulion-border);
+}
+
+.rtc-user-bubble .chat-pictures {
+  margin-bottom: 6px;
+}
+
+.rtc-user-bubble .chat-pictures:last-child {
+  margin-bottom: 0;
+}
+
+.rtc-user-bubble .chat-picture {
+  border-radius: 12px;
+  border: 1px solid var(--brulion-border-subtle);
+}
+
+/* Assistant Message Row: full-width clean unboxed prose */
+.rtc-assistant-row {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: 100%;
+  min-width: 0;
+  padding: 2px 4px;
+  font-family: var(--brulion-font-ui);
+  font-size: 14.5px;
+  line-height: 1.6;
+  color: var(--brulion-fg);
+}
+
+.rtc-prose {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.rtc-prose__lines {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.rtc-prose__spacer {
+  height: 6px;
+}
+
+.rtc-prose__heading {
+  margin: 8px 0 2px;
+  font-weight: 600;
+  line-height: 1.35;
+  color: var(--brulion-fg);
+}
+
+.rtc-prose__heading--lg {
+  font-size: 16px;
+}
+
+.rtc-prose__heading--sm {
+  font-size: 14.5px;
+}
+
+.rtc-prose__list {
+  margin: 2px 0;
+  padding-inline-start: 1.35em;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.rtc-prose__list li {
+  line-height: 1.6;
+}
+
+.rtc-prose__p {
+  margin: 0;
+}
+
+/* Hover-revealed message meta bar (timestamp + copy) */
+.rtc-msg-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+  color: var(--brulion-fg-faint);
+  opacity: 0;
+  transition: opacity var(--brulion-duration-fast) var(--brulion-ease-enter);
+}
+
+.rtc-msg-meta--user {
+  justify-content: flex-end;
+  padding-inline-end: 4px;
+}
+
+.rtc-msg-meta--assistant {
+  justify-content: flex-start;
+  padding-top: 2px;
+}
+
+.rtc-user-row:hover .rtc-msg-meta,
+.rtc-user-row:focus-within .rtc-msg-meta,
+.rtc-assistant-row:hover .rtc-msg-meta,
+.rtc-assistant-row:focus-within .rtc-msg-meta {
+  opacity: 1;
+}
+
+@media (pointer: coarse) {
+  .rtc-msg-meta {
+    opacity: 0.85;
+  }
+}
+
+.rtc-msg-copy {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: none;
+  border-radius: var(--brulion-radius-sm);
+  background: transparent;
+  color: var(--brulion-fg-muted);
+  cursor: pointer;
+  transition:
+    background var(--brulion-duration-fast) var(--brulion-ease-enter),
+    color var(--brulion-duration-fast) var(--brulion-ease-enter);
+}
+
+.rtc-msg-copy:hover {
+  background: var(--brulion-bg-hover);
+  color: var(--brulion-fg);
+}
+
+.rtc-msg-copy:focus-visible {
+  outline: 2px solid var(--brulion-focus-ring);
+  outline-offset: -2px;
+}
+
+.rtc-msg-copy[data-copied='true'] {
+  color: var(--brulion-success-text);
+}
+
+/* ---------------------------------------------------------------------------------------- */
+/* WorkLog: T3 Code ultra-compact quiet rows for thinking, plan & tools                     */
+/* ---------------------------------------------------------------------------------------- */
+
+.rtc-worklog {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.rtc-worklog .chat-thinking {
+  border: none;
+  background: transparent;
+  padding: 0;
+  margin: 0;
+}
+
+.rtc-worklog .chat-thinking > summary {
+  min-height: 26px;
+  padding: 2px 4px;
+  border-radius: var(--brulion-radius-sm);
+  font-size: 13px;
+  color: var(--brulion-fg-muted);
+}
+
+.rtc-worklog .chat-thinking > summary:hover {
+  background: var(--brulion-bg-hover);
+  color: var(--brulion-fg);
+}
+
+.rtc-worklog .chat-thinking__body {
+  margin-inline-start: 24px;
+  padding: 6px 10px;
+  border-left: 1px solid var(--brulion-border-subtle);
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--brulion-fg-muted);
+}
+
+.rtc-worklog-group {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+
+.rtc-worklog-entry {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.rtc-worklog-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 26px;
+  padding: 2px 6px 2px 2px;
+  border: none;
+  border-radius: var(--brulion-radius-sm);
+  background: transparent;
+  color: var(--brulion-fg-muted);
+  font-family: var(--brulion-font-ui);
+  font-size: 13px;
+  line-height: 1.4;
+  text-align: left;
+  transition: background var(--brulion-duration-fast) var(--brulion-ease-enter);
+}
+
+button.rtc-worklog-row {
+  cursor: pointer;
+}
+
+button.rtc-worklog-row:hover {
+  background: var(--brulion-bg-hover);
+  color: var(--brulion-fg);
+}
+
+button.rtc-worklog-row:focus-visible {
+  outline: 2px solid var(--brulion-focus-ring);
+  outline-offset: -2px;
+}
+
+.rtc-worklog-row__icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  flex-shrink: 0;
+  color: var(--brulion-fg-faint);
+}
+
+.rtc-worklog-row__icon[data-tone='done'] {
+  color: var(--brulion-success-text);
+}
+
+.rtc-worklog-row__icon[data-tone='active'] {
+  color: var(--brulion-info-text);
+}
+
+.rtc-worklog-row__icon[data-tone='failed'] {
+  color: var(--brulion-danger-text);
+}
+
+.rtc-worklog-row__label {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.rtc-worklog-row__label--done {
+  color: var(--brulion-fg-muted);
+}
+
+.rtc-worklog-row__label--active {
+  color: var(--brulion-fg);
+  font-weight: 500;
+}
+
+.rtc-worklog-row__status {
+  flex-shrink: 0;
+  font-size: 11.5px;
+  color: var(--brulion-fg-faint);
+  font-variant-numeric: tabular-nums;
+}
+
+.rtc-worklog-row__chev {
+  flex-shrink: 0;
+  color: var(--brulion-fg-faint);
+  transition: transform var(--brulion-duration-fast) var(--brulion-ease-enter);
+}
+
+.rtc-worklog-row[aria-expanded='true'] .rtc-worklog-row__chev {
+  transform: rotate(90deg);
+}
+
+.rtc-worklog-detail {
+  margin: 2px 0 6px 26px;
+  padding: 6px 10px;
+  border-left: 1px solid var(--brulion-border);
+  font-family: var(--brulion-font-mono);
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--brulion-fg-muted);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.rtc-worklog-detail__meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 4px;
+  font-family: var(--brulion-font-ui);
+  font-size: 11px;
+  color: var(--brulion-fg-faint);
+}
+
+/* Quiet T3 Code-style working indicator row */
+.rtc-working-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 2px;
+  font-size: 13px;
+  color: var(--brulion-fg-muted);
+}
+
+.rtc-working-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: var(--brulion-radius-full);
+  background: var(--brulion-fg-muted);
+  flex-shrink: 0;
+  animation: rtc-pulse 1.5s ease-in-out infinite;
+}
+
+/* ---------------------------------------------------------------------------------------- */
+/* Calm Inline Approval Card (T3 Code TimelinePendingApprovalRow aesthetic)                 */
+/* ---------------------------------------------------------------------------------------- */
+
+.rtc-approval {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 14px;
+  border-radius: 14px;
+  border: 1px solid var(--brulion-border);
+  background: var(--brulion-bg-elevated);
+}
+
+.rtc-approval__head {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  min-width: 0;
+}
+
+.rtc-approval__icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  flex-shrink: 0;
+  color: var(--brulion-warning-text);
+  margin-top: 1px;
+}
+
+.rtc-approval__title-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.rtc-approval__eyebrow {
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--brulion-warning-text);
+}
+
+.rtc-approval__question {
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.4;
+  color: var(--brulion-fg);
+}
+
+.rtc-approval__details,
+.rtc-approval__diff-pre {
+  margin: 0;
+  padding: 8px 10px;
+  border-radius: var(--brulion-radius-sm);
+  border: 1px solid var(--brulion-border-subtle);
+  background: var(--brulion-bg-sunken);
+  color: var(--brulion-fg-muted);
+  font-family: var(--brulion-font-mono);
+  font-size: 12px;
+  line-height: 1.45;
+  white-space: pre-wrap;
+  overflow-x: auto;
+  max-height: 220px;
+}
+
+.rtc-approval__diff-file {
+  font-family: var(--brulion-font-mono);
+  font-size: 11.5px;
+  color: var(--brulion-fg-muted);
+  margin-bottom: 4px;
+}
+
+.rtc-approval__diff-line {
+  padding: 0 4px;
+}
+
+.rtc-approval__diff-line[data-diff-kind='add'] {
+  background: var(--brulion-diff-add-bg);
+  color: var(--brulion-success-text);
+}
+
+.rtc-approval__diff-line[data-diff-kind='del'] {
+  background: var(--brulion-diff-del-bg);
+  color: var(--brulion-danger-text);
+}
+
+.rtc-approval__actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+/* ---------------------------------------------------------------------------------------- */
+/* 3. T3 Code Floating Composer + Quiet BranchToolbar Context Strip                         */
+/* ---------------------------------------------------------------------------------------- */
+
+.rtc-composer-dock {
+  flex-shrink: 0;
+  width: 100%;
+  padding: 4px 16px calc(12px + max(env(safe-area-inset-bottom, 0px), var(--brulion-safe-bottom)));
+}
+
+.rtc-canvas--compact .rtc-composer-dock {
+  padding: 4px 10px calc(10px + max(env(safe-area-inset-bottom, 0px), var(--brulion-safe-bottom)));
+}
+
+/* Clear the floating Android / mobile shell bottom navigation pill when keyboard is closed */
+:root[data-mobile-shell='true'] .rtc-canvas .rtc-composer-dock {
+  padding-bottom: calc(82px + max(env(safe-area-inset-bottom, 0px), var(--brulion-safe-bottom)));
+}
+
+:root[data-mobile-shell='true'].mobile-keyboard-open .rtc-canvas .rtc-composer-dock {
+  padding-bottom: max(10px, env(safe-area-inset-bottom, 0px), var(--brulion-safe-bottom));
+}
+
+:root[data-mobile-shell='true'][data-android-ime='open'] .rtc-canvas .rtc-composer-dock {
+  padding-bottom: 8px;
+}
+
+.rtc-composer-shell {
+  max-width: 736px;
+  width: 100%;
+  margin: 0 auto;
+  display: flex;
+  flex-direction: column;
+}
+
+/* Queued messages banner attached quietly above the floating composer */
+.rtc-queued-banner {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0 12px;
+  padding: 8px 12px 10px;
+  border: 1px solid var(--brulion-border);
+  border-bottom: none;
+  border-radius: 12px 12px 0 0;
+  background: var(--brulion-bg-sunken);
+  font-size: 12.5px;
+}
+
+:root[data-theme='light'] .rtc-queued-banner {
+  background: var(--brulion-bg-pane);
+}
+
+.rtc-queued-banner__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  color: var(--brulion-fg-muted);
+}
+
+.rtc-queued-banner__hint {
+  font-size: 12px;
+  color: var(--brulion-warning-text);
+}
+
+.rtc-queued-banner__list {
+  margin: 0;
+  padding-inline-start: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  color: var(--brulion-fg-muted);
+  font-size: 12px;
+}
+
+/* Floating rounded-2xl composer card */
+.rtc-composer-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 12px 8px;
+  border-radius: 16px;
+  border: 1px solid var(--brulion-border);
+  background: var(--brulion-bg-elevated);
+  box-shadow: 0 4px 16px color-mix(in srgb, var(--brulion-shadow) 38%, transparent);
+  transition:
+    border-color var(--brulion-duration-fast) var(--brulion-ease-enter),
+    box-shadow var(--brulion-duration-fast) var(--brulion-ease-enter);
+}
+
+.rtc-composer-card:focus-within {
+  border-color: color-mix(in srgb, var(--brulion-border-control) 70%, var(--brulion-border));
+  box-shadow:
+    0 0 0 2px color-mix(in srgb, var(--brulion-focus-ring) 22%, transparent),
+    0 6px 20px color-mix(in srgb, var(--brulion-shadow) 45%, transparent);
+}
+
+.rtc-composer-card[data-drag-over='true'] {
+  border-color: var(--brulion-focus-ring);
+  background: color-mix(in srgb, var(--brulion-bg-elevated) 92%, var(--brulion-info-bg));
+}
+
+.rtc-composer-card .remote-composer-pictures {
+  padding-bottom: 4px;
+  border-bottom: 1px solid var(--brulion-border-subtle);
+}
+
+.rtc-composer-card .remote-composer-picture {
+  width: 54px;
+  height: 54px;
+  border-radius: 10px;
+  border-color: var(--brulion-border);
+}
+
+.rtc-composer__input {
+  width: 100%;
+  min-height: 40px;
+  max-height: 180px;
+  padding: 2px 2px 4px;
+  border: none;
+  outline: none;
+  background: transparent;
+  color: var(--brulion-fg);
+  font-family: var(--brulion-font-ui);
+  font-size: 14.5px;
+  line-height: 1.5;
+  resize: none;
+}
+
+.rtc-composer__input::placeholder {
+  color: var(--brulion-fg-faint);
+}
+
+/* Integrated Composer Footer inside rounded card */
+.rtc-composer__footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 34px;
+  padding-top: 2px;
+}
+
+.rtc-composer__left {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.rtc-composer__right {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.rtc-attach-icon {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  flex-shrink: 0;
+  padding: 0;
+  border: none;
+  border-radius: var(--brulion-radius-sm);
+  background: transparent;
+  color: var(--brulion-fg-muted);
+  cursor: pointer;
+  transition:
+    background var(--brulion-duration-fast) var(--brulion-ease-enter),
+    color var(--brulion-duration-fast) var(--brulion-ease-enter);
+}
+
+/* Keep 44px touch hit target */
+.rtc-attach-icon::before {
+  content: '';
+  position: absolute;
+  inset: -8px;
+}
+
+.rtc-attach-icon:hover:not(:disabled) {
+  background: var(--brulion-bg-hover);
+  color: var(--brulion-fg);
+}
+
+.rtc-attach-icon:focus-visible {
+  outline: 2px solid var(--brulion-focus-ring);
+  outline-offset: -2px;
+}
+
+.rtc-attach-icon:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.rtc-meta-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 26px;
+  max-width: 180px;
+  padding: 0 8px;
+  border-radius: var(--brulion-radius-sm);
+  background: transparent;
+  color: var(--brulion-fg-muted);
+  font-size: 12px;
+  font-weight: 500;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.rtc-meta-pill > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Inline remote options tucked quietly inside composer footer */
+.rtc-options-inline {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+  min-width: 0;
+}
+
+.rtc-option-control {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 26px;
+  padding: 0 6px;
+  border-radius: var(--brulion-radius-sm);
+  color: var(--brulion-fg-muted);
+  font-size: 12px;
+  transition: background var(--brulion-duration-fast) var(--brulion-ease-enter);
+}
+
+.rtc-option-control:hover {
+  background: var(--brulion-bg-hover);
+  color: var(--brulion-fg);
+}
+
+.rtc-option-control__label {
+  font-size: 11.5px;
+  color: var(--brulion-fg-faint);
+}
+
+.rtc-option-select {
+  height: 24px;
+  min-height: 24px;
+  padding: 0 22px 0 6px;
+  border: 1px solid transparent;
+  border-radius: var(--brulion-radius-sm);
+  background-color: transparent;
+  color: var(--brulion-fg-muted);
+  font-family: var(--brulion-font-ui);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.rtc-option-select:hover:not(:disabled) {
+  background-color: var(--brulion-bg-hover);
+  color: var(--brulion-fg);
+}
+
+.rtc-option-select:focus-visible {
+  outline: 2px solid var(--brulion-focus-ring);
+  outline-offset: -1px;
+}
+
+.rtc-option-select option,
+.rtc-new-select option {
+  background: var(--brulion-bg-elevated);
+  color: var(--brulion-fg);
+}
+
+/* Secondary active-turn composer pills (Queue / Steer) */
+.rtc-action-pill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  height: 28px;
+  padding: 0 10px;
+  border: 1px solid var(--brulion-border);
+  border-radius: var(--brulion-radius-full);
+  background: transparent;
+  color: var(--brulion-fg-muted);
+  font-family: var(--brulion-font-ui);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+  transition:
+    background var(--brulion-duration-fast) var(--brulion-ease-enter),
+    color var(--brulion-duration-fast) var(--brulion-ease-enter),
+    border-color var(--brulion-duration-fast) var(--brulion-ease-enter);
+}
+
+.rtc-action-pill:hover:not(:disabled) {
+  background: var(--brulion-bg-hover);
+  color: var(--brulion-fg);
+}
+
+.rtc-action-pill--steer:not(:disabled) {
+  background: var(--brulion-bg-selected);
+  border-color: var(--brulion-border-strong);
+  color: var(--brulion-fg);
+}
+
+.rtc-action-pill:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.rtc-action-pill:focus-visible {
+  outline: 2px solid var(--brulion-focus-ring);
+  outline-offset: 1px;
+}
+
+/* Iconic T3 Code 32x32 circular Send (↑) / Stop (■) button */
+.rtc-circle-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  flex-shrink: 0;
+  padding: 0;
+  border: none;
+  border-radius: var(--brulion-radius-full);
+  cursor: pointer;
+  transition:
+    background var(--brulion-duration-fast) var(--brulion-ease-enter),
+    transform var(--brulion-duration-fast) var(--brulion-ease-enter),
+    opacity var(--brulion-duration-fast) var(--brulion-ease-enter);
+}
+
+.rtc-circle-btn--send {
+  background: var(--brulion-bg-inverse);
+  color: var(--brulion-fg-inverse);
+}
+
+.rtc-circle-btn--send:hover:not(:disabled) {
+  transform: scale(1.04);
+  opacity: 0.92;
+}
+
+.rtc-circle-btn--send:disabled {
+  background: color-mix(in srgb, var(--brulion-fg) 12%, transparent);
+  color: var(--brulion-fg-faint);
+  cursor: default;
+}
+
+.rtc-circle-btn--stop {
+  background: var(--brulion-danger);
+  color: var(--brulion-danger-fg);
+}
+
+.rtc-circle-btn--stop:hover:not(:disabled) {
+  background: var(--brulion-danger-hover);
+}
+
+.rtc-circle-btn--stop:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.rtc-circle-btn:focus-visible {
+  outline: 2px solid var(--brulion-focus-ring);
+  outline-offset: 2px;
+}
+
+/* Quiet BranchToolbar-style Context Strip directly below composer */
+.rtc-context-strip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  min-height: 30px;
+  padding: 6px 8px 0;
+  font-size: 12px;
+  color: var(--brulion-fg-muted);
+}
+
+.rtc-context-strip__left {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  flex: 1 1 auto;
+  overflow: hidden;
+}
+
+.rtc-context-strip__item {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  color: var(--brulion-fg-muted);
+}
+
+.rtc-context-strip__item > svg {
+  flex-shrink: 0;
+  color: var(--brulion-fg-faint);
+}
+
+.rtc-context-strip__item > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.rtc-context-strip__path {
+  font-family: var(--brulion-font-mono);
+  font-size: 11.5px;
+  color: var(--brulion-fg-faint);
+}
+
+.rtc-context-strip__branch {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  max-width: 180px;
+  font-family: var(--brulion-font-mono);
+  font-size: 11.5px;
+  color: var(--brulion-fg-muted);
+}
+
+.rtc-context-strip__branch > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.rtc-context-strip__right {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+  font-size: 11.5px;
+  color: var(--brulion-fg-faint);
+  white-space: nowrap;
+}
+
+/* ---------------------------------------------------------------------------------------- */
+/* 4. Refined Changes Panel (T3 Code DiffPanel aesthetic)                                   */
+/* ---------------------------------------------------------------------------------------- */
+
+.rtc-changes-panel {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  border-left: 1px solid var(--brulion-border-subtle);
+  background: var(--brulion-bg-pane);
+  overflow: hidden;
+}
+
+.rtc-changes-panel__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  height: 40px;
+  min-height: 40px;
+  padding: 0 10px 0 14px;
+  border-bottom: 1px solid var(--brulion-border-subtle);
+  flex-shrink: 0;
+}
+
+.rtc-changes-panel__title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--brulion-fg);
+}
+
+.rtc-changes-panel__title > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.rtc-changes-panel__totals {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-family: var(--brulion-font-mono);
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+}
+
+.rtc-stat-add {
+  color: var(--brulion-success-text);
+}
+
+.rtc-stat-del {
+  color: var(--brulion-danger-text);
+}
+
+.rtc-changes-panel__actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  flex-shrink: 0;
+}
+
+.rtc-changes-panel__body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 8px;
+  scrollbar-width: thin;
+}
+
+.rtc-changes-empty {
+  margin: 16px 8px;
+  font-size: 12.5px;
+  color: var(--brulion-fg-faint);
+  text-align: center;
+}
+
+.rtc-changes-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.rtc-change-item {
+  display: flex;
+  flex-direction: column;
+  border-radius: var(--brulion-radius-sm);
+}
+
+.rtc-change-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 30px;
+  padding: 4px 8px;
+  border: none;
+  border-radius: var(--brulion-radius-sm);
+  background: transparent;
+  color: var(--brulion-fg);
+  font-family: var(--brulion-font-ui);
+  font-size: 12.5px;
+  text-align: left;
+  cursor: pointer;
+  transition: background var(--brulion-duration-fast) var(--brulion-ease-enter);
+}
+
+.rtc-change-row:hover {
+  background: var(--brulion-bg-hover);
+}
+
+.rtc-change-row:focus-visible {
+  outline: 2px solid var(--brulion-focus-ring);
+  outline-offset: -2px;
+}
+
+.rtc-change-row__chev {
+  flex-shrink: 0;
+  color: var(--brulion-fg-faint);
+  transition: transform var(--brulion-duration-fast) var(--brulion-ease-enter);
+}
+
+.rtc-change-row[aria-expanded='true'] .rtc-change-row__chev {
+  transform: rotate(90deg);
+}
+
+.rtc-change-row__kind {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 17px;
+  height: 17px;
+  flex-shrink: 0;
+  border-radius: var(--brulion-radius-xs);
+  background: var(--brulion-bg-elevated);
+  font-family: var(--brulion-font-mono);
+  font-size: 10.5px;
+  font-weight: 600;
+  color: var(--brulion-fg-muted);
+}
+
+.rtc-change-row__kind[data-change='added'] {
+  color: var(--brulion-success-text);
+  background: var(--brulion-success-bg);
+}
+
+.rtc-change-row__kind[data-change='deleted'] {
+  color: var(--brulion-danger-text);
+  background: var(--brulion-danger-bg);
+}
+
+.rtc-change-row__kind[data-change='modified'] {
+  color: var(--brulion-info-text);
+  background: var(--brulion-info-bg);
+}
+
+.rtc-change-row__kind[data-change='renamed'] {
+  color: var(--brulion-warning-text);
+  background: var(--brulion-warning-bg);
+}
+
+.rtc-change-row__name-wrap {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.rtc-change-row__base {
+  font-family: var(--brulion-font-mono);
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--brulion-fg);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.rtc-change-row__dir {
+  font-family: var(--brulion-font-mono);
+  font-size: 11px;
+  color: var(--brulion-fg-faint);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.rtc-change-row__stats {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex-shrink: 0;
+  font-family: var(--brulion-font-mono);
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+}
+
+.rtc-change-detail {
+  margin: 2px 8px 6px 32px;
+  padding: 6px 8px;
+  border-radius: var(--brulion-radius-sm);
+  border: 1px solid var(--brulion-border-subtle);
+  background: var(--brulion-bg-sunken);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-family: var(--brulion-font-mono);
+  font-size: 11.5px;
+  color: var(--brulion-fg-muted);
+  overflow-wrap: anywhere;
+}
+
+/* ---------------------------------------------------------------------------------------- */
+/* Refined Remote Terminal Dock (T3 Code ThreadTerminalDrawer aesthetic)                    */
+/* ---------------------------------------------------------------------------------------- */
+
+.rtc-canvas .rtc-terminal-dock {
+  display: flex;
+  flex-direction: column;
+  flex: 0 0 auto;
+  height: 260px;
+  min-height: 176px;
+  max-height: 52vh;
+  margin: 0;
+  border: none;
+  border-top: 1px solid var(--brulion-border-subtle);
+  border-radius: 0;
+  background: var(--brulion-bg-sunken);
+  overflow: hidden;
+}
+
+.rtc-canvas .rtc-terminal-dock[data-maximized='true'] {
+  position: fixed;
+  inset: var(--brulion-space-3);
+  z-index: 65;
+  height: auto;
+  max-height: none;
+  border: 1px solid var(--brulion-border);
+  border-radius: var(--brulion-radius-lg);
+  box-shadow: var(--brulion-shadow-sheet);
+}
+
+.rtc-terminal__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  height: 36px;
+  min-height: 36px;
+  padding: 0 8px 0 12px;
+  border-bottom: 1px solid var(--brulion-border-subtle);
+  background: var(--brulion-bg-pane);
+  flex-shrink: 0;
+}
+
+.rtc-terminal__title {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--brulion-fg);
+}
+
+.rtc-terminal__title-text,
+.rtc-terminal__meta {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.rtc-terminal__meta {
+  font-family: var(--brulion-font-mono);
+  font-size: 11px;
+  color: var(--brulion-fg-faint);
+}
+
+.rtc-terminal__live {
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--brulion-success-text);
+}
+
+.rtc-terminal__actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  flex-shrink: 0;
+}
+
+.rtc-terminal__status {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 12px;
+  border-bottom: 1px solid var(--brulion-border-subtle);
+  background: var(--brulion-warning-bg);
+  color: var(--brulion-warning-text);
+  font-size: 12px;
+  flex-shrink: 0;
+}
+
+.rtc-terminal__status > :last-child {
+  margin-left: auto;
+}
+
+.rtc-terminal__body {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.rtc-terminal__connecting {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  flex: 1 1 auto;
+  padding: 16px;
+  font-size: 12.5px;
+  color: var(--brulion-fg-muted);
+}
+
+.rtc-terminal__screen {
+  flex: 1 1 auto;
+  min-height: 0;
+  padding: 8px 12px;
+  overflow-y: auto;
+  overflow-x: auto;
+  font-family: var(--brulion-font-mono);
+  font-size: var(--m10a-term-font, 13px);
+  line-height: 1.42;
+  white-space: pre;
+  color: var(--brulion-fg);
+  outline: none;
+  scrollbar-width: thin;
+}
+
+.rtc-terminal__exit {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 12px;
+  border-top: 1px solid var(--brulion-border-subtle);
+  background: var(--brulion-bg-pane);
+  color: var(--brulion-fg-muted);
+  font-size: 12px;
+  flex-shrink: 0;
+}
+
+.rtc-terminal__exit[data-failed='true'] {
+  color: var(--brulion-danger-text);
+}
+
+.rtc-terminal__controls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px;
+  border-top: 1px solid var(--brulion-border-subtle);
+  background: var(--brulion-bg-pane);
+  flex-shrink: 0;
+}
+
+.rtc-terminal__keys {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.rtc-terminal__keys::-webkit-scrollbar {
+  display: none;
+}
+
+.rtc-term-key {
+  height: 24px;
+  padding: 0 7px;
+  border: 1px solid var(--brulion-border);
+  border-radius: var(--brulion-radius-sm);
+  background: var(--brulion-bg-elevated);
+  color: var(--brulion-fg-muted);
+  font-family: var(--brulion-font-mono);
+  font-size: 11px;
+  line-height: 1;
+  cursor: pointer;
+  white-space: nowrap;
+  transition:
+    background var(--brulion-duration-fast) var(--brulion-ease-enter),
+    color var(--brulion-duration-fast) var(--brulion-ease-enter);
+}
+
+.rtc-term-key:hover:not(:disabled) {
+  background: var(--brulion-bg-hover);
+  color: var(--brulion-fg);
+}
+
+.rtc-term-key:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.rtc-terminal__form {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.rtc-terminal__input {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 26px;
+  padding: 0 8px;
+  border: 1px solid var(--brulion-border-subtle);
+  border-radius: var(--brulion-radius-sm);
+  background: var(--brulion-bg-sunken);
+  color: var(--brulion-fg);
+  font-family: var(--brulion-font-mono);
+  font-size: 12px;
+}
+
+.rtc-terminal__input:focus {
+  outline: none;
+  border-color: var(--brulion-border-strong);
+}
+
+/* ---------------------------------------------------------------------------------------- */
+/* 5. New Remote Thread Composer (T3 Code Draft Hero + Floating Composer + Context Strip)   */
+/* ---------------------------------------------------------------------------------------- */
+
+.rtc-new-canvas {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  background: color-mix(in srgb, var(--brulion-bg-pane) 78%, var(--brulion-bg));
+  color: var(--brulion-fg);
+  font-family: var(--brulion-font-ui);
+}
+
+:root[data-theme='light'] .rtc-new-canvas {
+  background: var(--brulion-bg);
+}
+
+.rtc-new-stage {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 24px 20px calc(24px + max(env(safe-area-inset-bottom, 0px), var(--brulion-safe-bottom)));
+}
+
+.rtc-new-hero {
+  width: 100%;
+  max-width: 736px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 20px;
+}
+
+.rtc-new-hero__heading {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 6px;
+}
+
+.rtc-new-hero__title {
+  margin: 0;
+  font-family: var(--brulion-font-ui);
+  font-size: 24px;
+  font-weight: 600;
+  line-height: 1.25;
+  letter-spacing: -0.02em;
+  color: var(--brulion-fg);
+}
+
+.rtc-new-hero__sub {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13.5px;
+  color: var(--brulion-fg-muted);
+}
+
+.rtc-new-selects {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+}
+
+.rtc-new-select-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 28px;
+  padding: 0 6px;
+  border-radius: var(--brulion-radius-sm);
+  color: var(--brulion-fg-muted);
+  font-size: 12.5px;
+  transition: background var(--brulion-duration-fast) var(--brulion-ease-enter);
+}
+
+.rtc-new-select-wrap:hover {
+  background: var(--brulion-bg-hover);
+  color: var(--brulion-fg);
+}
+
+.rtc-new-select {
+  height: 26px;
+  min-height: 26px;
+  padding: 0 22px 0 4px;
+  border: none;
+  border-radius: var(--brulion-radius-sm);
+  background-color: transparent;
+  color: var(--brulion-fg);
+  font-family: var(--brulion-font-ui);
+  font-size: 12.5px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.rtc-new-select:focus-visible {
+  outline: 2px solid var(--brulion-focus-ring);
+  outline-offset: -1px;
+}
+
+.rtc-new-branch-strip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+  width: 100%;
+  padding: 8px 6px 0;
+}
+
+.rtc-new-branch-strip__group {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+/* ---------------------------------------------------------------------------------------- */
+/* Responsive & Compact / Phone (412x915) Polish                                            */
+/* ---------------------------------------------------------------------------------------- */
+
+@media (max-width: 900px) {
+  .rtc-workspace--with-changes {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr) minmax(180px, 42%);
+  }
+
+  .rtc-changes-panel {
+    border-left: none;
+    border-top: 1px solid var(--brulion-border-subtle);
+  }
+}
+
+@media (max-width: 640px) {
+  .rtc-header {
+    height: 44px;
+    min-height: 44px;
+    max-height: 44px;
+    padding: 0 10px;
+  }
+
+  .rtc-panel-btn__label {
+    display: none;
+  }
+
+  .rtc-breadcrumb {
+    gap: 5px;
+    font-size: 13px;
+  }
+
+  .rtc-breadcrumb__host {
+    flex-shrink: 1;
+    min-width: 36px;
+    max-width: 72px;
+    font-size: 12px;
+  }
+
+  .rtc-breadcrumb__project {
+    flex-shrink: 1;
+    min-width: 36px;
+    max-width: 68px;
+    font-size: 12px;
+  }
+
+  .rtc-breadcrumb__title {
+    flex: 2 1 90px;
+    font-size: 13px;
+  }
+
+  .rtc-timeline__inner {
+    padding: 14px 12px 22px;
+    gap: 16px;
+  }
+
+  .rtc-user-bubble {
+    max-width: 88%;
+  }
+
+  .rtc-composer-dock {
+    padding: 4px 10px calc(10px + max(env(safe-area-inset-bottom, 0px), var(--brulion-safe-bottom)));
+  }
+
+  .rtc-composer-card {
+    padding: 8px 10px 7px;
+  }
+
+  .rtc-action-pill__label {
+    display: none;
+  }
+
+  .rtc-action-pill {
+    padding: 0 8px;
+  }
+
+  .rtc-context-strip__path {
+    display: none;
+  }
+
+  .rtc-canvas .rtc-terminal-dock {
+    height: 220px;
+    min-height: 168px;
+    max-height: 46vh;
+  }
+
+  .rtc-canvas .rtc-terminal-dock[data-maximized='true'] {
+    inset: 8px 8px calc(76px + max(env(safe-area-inset-bottom, 0px), var(--brulion-safe-bottom)));
+  }
+
+  .rtc-terminal__meta {
+    display: none;
+  }
+
+  .rtc-terminal__controls {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 6px;
+    padding: 6px 8px;
+  }
+
+  .rtc-terminal__keys {
+    width: 100%;
+  }
+
+  .rtc-term-key {
+    height: 28px;
+    padding: 0 9px;
+  }
+
+  .rtc-new-stage {
+    justify-content: flex-start;
+    padding: 20px 12px calc(104px + max(env(safe-area-inset-bottom, 0px), var(--brulion-safe-bottom)));
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .rtc-conn-dot,
+  .rtc-working-dot,
+  .rtc-spin {
+    animation: none;
+  }
+
+  .rtc-header__back,
+  .rtc-panel-btn,
+  .rtc-scroll-bottom,
+  .rtc-msg-meta,
+  .rtc-msg-copy,
+  .rtc-worklog-row,
+  .rtc-worklog-row__chev,
+  .rtc-composer-card,
+  .rtc-circle-btn,
+  .rtc-change-row,
+  .rtc-change-row__chev {
+    transition: none;
+  }
+}
