@@ -499,4 +499,157 @@ describe('Wave 11B: Scheduled AI Conversations & Webhook Automation UI', () => {
     expect(await within(automationSection).findByTestId('settings-schedules-card')).toBeInTheDocument();
     expect(await within(automationSection).findByTestId('settings-webhooks-card')).toBeInTheDocument();
   });
+
+  it('blocks saving VaultRulesCard rules with empty or whitespace-only actionTarget for target-requiring actions', async () => {
+    let savedRules: Array<Record<string, unknown>> = [];
+    const invoke = installMockTauriInvoke((cmd, args) => {
+      switch (cmd) {
+        case 'ai_get_config':
+          return {
+            provider: 'none',
+            baseUrl: '',
+            model: '',
+            hasApiKey: false,
+            systemPrompt: '',
+            effectiveModel: '',
+          };
+        case 'schedule_list':
+          return { rules: [], dueCount: 0 };
+        case 'webhook_list':
+          return {
+            listenerEnabled: false,
+            listenerRunning: false,
+            listenPort: 39481,
+            baseUrl: 'http://127.0.0.1:39481',
+            hooks: [],
+          };
+        case 'automation_rules_list':
+          return {
+            rules: savedRules,
+            backgroundLoopActive: true,
+            lastScheduleCheckAt: '',
+          };
+        case 'automation_rules_save': {
+          const rule = args.rule as Record<string, unknown>;
+          const dto = {
+            id: 'rule_1',
+            name: String(rule.name ?? ''),
+            enabled: rule.enabled !== false,
+            trigger: rule.trigger ?? 'task_completed',
+            filterFolder: String(rule.filterFolder ?? ''),
+            filterTag: String(rule.filterTag ?? ''),
+            filterContains: String(rule.filterContains ?? ''),
+            action: rule.action ?? 'append_to_page',
+            actionTarget: String(rule.actionTarget ?? ''),
+            actionPayload: String(rule.actionPayload ?? ''),
+            cooldownSeconds: Number(rule.cooldownSeconds ?? 10),
+            runCount: 0,
+            lastTriggeredAt: '',
+            lastStatus: '',
+            lastError: '',
+          };
+          savedRules = [dto];
+          return dto;
+        }
+        case 'automation_uri_status':
+          return { policy: 'ask', hasKey: false, key: '', vaultPath: '/vault' };
+        case 'hook_server_status':
+          return {
+            enabled: false,
+            running: false,
+            port: 39482,
+            baseUrl: 'http://127.0.0.1:39482',
+            hasToken: false,
+            maskedToken: '',
+            log: [],
+          };
+        default:
+          return undefined;
+      }
+    });
+
+    const client = new BrulionClient(createSpyPlatformTransport('linux'));
+    render(<App client={client} />);
+    const automationSection = await openSettingsAutomationSection();
+
+    // Seed an extension command so run_extension_command has selectable commands as well
+    useAppStore.setState((state) => ({
+      extensions: [
+        ...state.extensions,
+        {
+          id: 'silownia',
+          name: 'Siłownia',
+          description: '',
+          builtIn: true,
+          enabled: true,
+          trusted: true,
+          views: [],
+          commands: [{ id: 'log', title: 'Dodaj serię' }],
+        },
+      ],
+    }));
+
+    const rulesCard = await within(automationSection).findByTestId('vault-rules-card');
+    fireEvent.click(within(rulesCard).getByTestId('vault-rules-new-btn'));
+    const form = await within(rulesCard).findByTestId('vault-rule-form');
+
+    fireEvent.change(within(form).getByTestId('vault-rule-name'), {
+      target: { value: 'Reguła żółć' },
+    });
+
+    // All three target-requiring actions must block empty or whitespace targets even when actionPayload defaults non-empty
+    for (const action of ['append_to_page', 'add_tag', 'run_extension_command'] as const) {
+      fireEvent.change(within(form).getByTestId('vault-rule-action'), {
+        target: { value: action },
+      });
+
+      const saveBtn = within(form).getByTestId('vault-rule-save');
+      expect(saveBtn).toBeDisabled();
+      fireEvent.submit(form);
+      expect(invoke).not.toHaveBeenCalledWith(
+        'automation_rules_save',
+        expect.anything(),
+        undefined,
+      );
+
+      if (action !== 'run_extension_command') {
+        fireEvent.change(within(form).getByTestId('vault-rule-target'), {
+          target: { value: '   \t  ' },
+        });
+        expect(saveBtn).toBeDisabled();
+        fireEvent.submit(form);
+        expect(invoke).not.toHaveBeenCalledWith(
+          'automation_rules_save',
+          expect.anything(),
+          undefined,
+        );
+      }
+    }
+
+    // Providing a valid Polish target enables saving and submits trimmed target
+    fireEvent.change(within(form).getByTestId('vault-rule-action'), {
+      target: { value: 'append_to_page' },
+    });
+    fireEvent.change(within(form).getByTestId('vault-rule-target'), {
+      target: { value: '  Notatki/Żółć  ' },
+    });
+
+    const saveBtn = within(form).getByTestId('vault-rule-save');
+    expect(saveBtn).not.toBeDisabled();
+    fireEvent.click(saveBtn);
+
+    await waitFor(() => {
+      expect(invoke).toHaveBeenCalledWith(
+        'automation_rules_save',
+        {
+          rule: expect.objectContaining({
+            name: 'Reguła żółć',
+            action: 'append_to_page',
+            actionTarget: 'Notatki/Żółć',
+          }),
+        },
+        undefined,
+      );
+    });
+  });
 });
