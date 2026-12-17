@@ -249,6 +249,7 @@ describe('AgentsView Devices panel: Tailscale identity isolation', () => {
     render(<App client={client} />);
 
     const agents = await openAgentsViewMobile();
+    fireEvent.click(within(agents).getByTestId('agents-mobile-threads-btn'));
     fireEvent.click(within(agents).getByRole('tab', { name: 'Sekrety i urządzenia' }));
 
     const devicesCard = await within(agents).findByTestId('acp-devices-card');
