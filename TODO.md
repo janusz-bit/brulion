@@ -31,16 +31,18 @@ orchestrator runs.
 
 ## Backlog
 
-- **[P1-BUG] Starting a gym plan, logging weight, or toggling an exercise can overwrite an unreadable journal or corrupt a non-UTF-8 note** *(verified from PR #850, 2026-12-17)*
-  - **Scope:** `rust/crates/brulion-app-shell/src/gym.rs` (`start_gym_plan` `:362`, `toggle_gym_exercise` `:399-401`, `log_gym_weight` `:501`)
+- **[P1-BUG] QR receive, append-mode import, habit markdown append, and flashcard review log can overwrite an unreadable note or corrupt a non-UTF-8 note** *(verified from PR #861, 2026-12-17)*
+  - **Scope:** `rust/crates/brulion-app-shell/src/io_bridge.rs` (`receive_qr_into_vault` `:226`, `import_files` append `:553`), `rust/crates/brulion-app-shell/src/study.rs` (`append_review_log_entry` `:1009`, `create_habit` `:4535`)
   - **Problem:**
-    - `start_gym_plan` (`:362`) and `log_gym_weight` (`:501`) call `vault.read_text(&path).unwrap_or_default()` and then write `append_block(&existing, ...)` back to disk. If today's journal exists but cannot be read (I/O error, lock, over the read limit), `existing` silently becomes `""` and the write replaces the entire journal with only the new block.
-    - All three functions (`start_gym_plan` `:362`, `toggle_gym_exercise` `:399-400`, `log_gym_weight` `:501`) use `Vault::read_text` (lossy UTF-8 decoding into `\u{FFFD}`) and write the decoded string back, permanently corrupting Windows-1250 / non-UTF-8 journals while returning `Ok`.
+    - All four write paths call `vault.read_text(&path).unwrap_or_default()` and write the appended string back via `vault.write_text`.
+    - When an existing target note cannot be read (I/O error, permissions), `unwrap_or_default()` treats it as empty and overwrites the entire note with only the new entry.
+    - When an existing target note is Windows-1250 / non-UTF-8, lossy `read_text` decodes bytes into `U+FFFD` and writes them back, permanently corrupting the file while succeeding.
   - **Done when:**
-    - `start_gym_plan`, `toggle_gym_exercise`, and `log_gym_weight` read the note through `read_utf8_for_edit` (already used by `log_gym_set` in `gym.rs:174`), returning an error and leaving existing bytes untouched whenever the note is unreadable or not valid UTF-8, while valid UTF-8 notes (including BOM and CRLF) and brand-new journals continue to work as before.
+    - `receive_qr_into_vault` and append-mode `io.importFiles` refuse unreadable or non-UTF-8 existing target notes (returning an error / skipping with a warning in import), and best-effort `create_habit` (`writeToMarkdown`) / `append_review_log_entry` skip writing when the existing note is unreadable or not valid UTF-8, leaving raw bytes untouched on disk.
+    - Brand-new targets and valid UTF-8 notes (including Polish `ąćęłńóśźż`, BOM, and CRLF) continue to work as before.
   - **Tests:**
-    - Failing-first Rust tests in `rust/crates/brulion-app-shell/src/gym.rs` covering Windows-1250 (`Żółw`) non-UTF-8 rejection for all three functions and unreadable-journal rejection (`VaultFs` read failure) for `start_gym_plan` and `log_gym_weight`, asserting exact raw bytes before and after, plus valid UTF-8 Polish (`ąćęłńóśźż`) / CRLF preservation.
-    - Command: `(cd rust && cargo test --locked -p brulion-app-shell gym)`.
+    - Failing-first Rust tests in `rust/crates/brulion-app-shell/tests/` covering all four paths with Windows-1250 (`Żółw`) bytes and unreadable files (`MemFs::set_permissions`), asserting exact raw bytes before and after, plus valid UTF-8 Polish/CRLF preservation.
+    - Command: `(cd rust && cargo test --locked -p brulion-app-shell)`.
 
 - **[P1-BUG] WebDAV/Nextcloud sync and Syncthing keep and send stored passwords / API keys for a newly entered server** *(verified from PR #844, 2026-12-17)*
   - **Scope:** `src-tauri/src/sync.rs` (`merge_sync_config` `:353-388`, `sync_test_connection` `:1910-1925`), `web/src/rpc/browserWebdavSync.ts` (`saveBrowserSyncConfig` `:1589-1605`, `browserTestSyncConnection` `:1607-1645`), `src-tauri/src/integrations.rs` (`merge_syncthing_config`, `syncthing_status`)
