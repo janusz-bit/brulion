@@ -38,7 +38,7 @@ use brulion_markdown::{
     strip_inline_markup,
 };
 use brulion_notebook::{create_page, delete_path, dialect_config, planned_page};
-use brulion_text::{compare_names, fold_key, fold_key_with_map};
+use brulion_text::{compare_names, detect_eol, fold_key, fold_key_with_map};
 use brulion_util::paths;
 use brulion_util::unicode::{nfc, to_lower};
 use brulion_vault::{ChangeSource, Vault, VaultFs};
@@ -68,6 +68,7 @@ use crate::protocol::{
     UiLanguage, VaultPropertySummaryDto, WorkspaceLayoutDto, WorkspacesListResult,
     WorkspacesSaveParams,
 };
+use crate::unwritten::read_utf8_for_edit;
 use crate::utf16::byte_to_utf16_offset;
 use crate::vault_ops::{ViewContext, folder_meta_for_path, format_updated_at, sync_vault_events};
 
@@ -664,8 +665,13 @@ pub fn save_base_cells(
         let Some(indices) = grouped.remove(&norm_page_id) else {
             continue;
         };
-        let Some(original_content) = vault.read_text(&norm_page_id) else {
-            let err = format!("Page not found: {norm_page_id}");
+        // Strict: a note that is not UTF-8 would be written back with U+FFFD in its letters.
+        let read = read_utf8_for_edit(vault, &norm_page_id);
+        let Ok(Some(original_content)) = read else {
+            let err = match read {
+                Err(error) => error.message,
+                _ => format!("Page not found: {norm_page_id}"),
+            };
             for idx in indices {
                 let cell = &params.cells[idx];
                 results[idx] = Some(BaseCellSaveOutcomeDto {
@@ -1167,12 +1173,14 @@ pub fn merge_pages_in_vault(
             "Cannot merge an encrypted .mdenc note; decrypt it first",
         ));
     }
-    let src_content = vault
-        .read_text(&source)
+    // Strict: a note that is not UTF-8 would be pasted (source) or written back (target) with
+    // U+FFFD in place of its letters, and the source then moved to the trash.
+    let src_content = read_utf8_for_edit(vault, &source)?
         .ok_or_else(|| RpcError::not_found(format!("Source page not found: {source}")))?;
-    let mut dst_content = vault
-        .read_text(&target)
+    let mut dst_content = read_utf8_for_edit(vault, &target)?
         .ok_or_else(|| RpcError::not_found(format!("Target page not found: {target}")))?;
+    // The source's section is written with the target's line ending (CRLF stays CRLF).
+    let eol = detect_eol(&dst_content).as_str();
 
     // Merge non-conflicting properties & union tags/aliases from source into target
     let src_props = read_page_properties(&src_content);
@@ -1244,14 +1252,17 @@ pub fn merge_pages_in_vault(
             .note(&source)
             .map(|n| n.title.clone())
             .unwrap_or_else(|| paths::page_title(&source).to_string());
-        if !dst_content.ends_with('\n') && !dst_content.is_empty() {
-            dst_content.push('\n');
+        if !dst_content.ends_with(['\n', '\r']) && !dst_content.is_empty() {
+            dst_content.push_str(eol);
         }
-        dst_content.push_str("\n## ");
+        dst_content.push_str(eol);
+        dst_content.push_str("## ");
         dst_content.push_str(&src_title);
-        dst_content.push_str("\n\n");
-        dst_content.push_str(src_body);
-        dst_content.push('\n');
+        dst_content.push_str(eol);
+        dst_content.push_str(eol);
+        let body: Vec<&str> = src_body.lines().collect();
+        dst_content.push_str(&body.join(eol));
+        dst_content.push_str(eol);
     }
 
     // Plan link rewrites across the vault before deleting source
@@ -1265,7 +1276,8 @@ pub fn merge_pages_in_vault(
         if file.path == source || file.path == target {
             continue;
         }
-        if let Some(raw) = vault.read_text(&file.path) {
+        // A note that is not UTF-8 (or cannot be read) keeps its links rather than its letters.
+        if let Ok(Some(raw)) = read_utf8_for_edit(vault, &file.path) {
             let rewritten = plan.rewrite(&file.path, &raw);
             if rewritten != raw && vault.write_text(&file.path, &rewritten, ChangeSource::User) {
                 updated_links += file.links.max(1);
@@ -1310,8 +1322,8 @@ pub fn extract_selection_in_vault(
             "Cannot extract from an encrypted .mdenc note; decrypt it first",
         ));
     }
-    let src_content = vault
-        .read_text(&source)
+    // Strict: the source is written back (the selection becomes a link).
+    let src_content = read_utf8_for_edit(vault, &source)?
         .ok_or_else(|| RpcError::not_found(format!("Source page not found: {source}")))?;
 
     // `folderId` given: that folder ("" the root); otherwise the notebook's new-pages folder.
@@ -1548,8 +1560,8 @@ pub fn link_unlinked_mention(
 ) -> Result<PageLinkMentionResult, RpcError> {
     let source = paths::normalize(&params.source_page_id);
     let target = paths::normalize(&params.target_page_id);
-    let content = vault
-        .read_text(&source)
+    // Strict: the source is written back with the link.
+    let content = read_utf8_for_edit(vault, &source)?
         .ok_or_else(|| RpcError::not_found(format!("Source page not found: {source}")))?;
     let target_title = index
         .note(&target)

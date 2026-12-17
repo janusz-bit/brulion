@@ -40,6 +40,7 @@ use crate::protocol::{
     TodaySummary, UiLanguage, UpcomingReminder,
 };
 use crate::unwritten::UnwrittenNotes;
+use crate::unwritten::read_utf8_for_edit;
 use crate::vault_ops::sync_vault_events;
 
 const SAVED_TASK_QUERIES_KEY: &str = "shell/tasks/saved_queries";
@@ -281,8 +282,7 @@ pub fn update_task_item(
 
     let (path, line) = parse_task_id(&params.task_id)
         .ok_or_else(|| RpcError::not_found(format!("Task not found: {}", params.task_id)))?;
-    let original = vault
-        .read_text(&path)
+    let original = read_utf8_for_edit(vault, &path)?
         .ok_or_else(|| RpcError::not_found(format!("Page not found: {path}")))?;
 
     let existing_task = index
@@ -1024,8 +1024,7 @@ pub fn toggle_task_item(
     let language = ctx.language;
     let (path, line) = parse_task_id(&params.task_id)
         .ok_or_else(|| RpcError::not_found(format!("Task not found: {}", params.task_id)))?;
-    let content = vault
-        .read_text(&path)
+    let content = read_utf8_for_edit(vault, &path)?
         .ok_or_else(|| RpcError::not_found(format!("Page not found: {path}")))?;
 
     // Verify a task exists at that line before modifying the file.
@@ -1160,7 +1159,14 @@ pub fn add_task_item(
         line.push_str(emoji);
     }
 
-    let existing = vault.read_text(&target_path).unwrap_or_default();
+    // The target is there (`page.id` checked, `ensure_journal` made it): a file that cannot be
+    // read is never taken for an empty one the task would replace, nor one that is not UTF-8
+    // written back with U+FFFD in its letters.
+    let existing = read_utf8_for_edit(vault, &target_path)?.ok_or_else(|| {
+        RpcError::io(format!(
+            "Cannot read the note {target_path}: nothing was written"
+        ))
+    })?;
     let updated = append_block(&existing, &line);
     let appended_line_num = updated.lines().count().saturating_sub(1);
     if !vault.write_text(&target_path, &updated, ChangeSource::User) {
