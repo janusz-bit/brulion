@@ -1761,10 +1761,7 @@ impl AppShell {
 
         let (changed, vault_path) = {
             let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
-            let content = open
-                .vault
-                .read_text(&norm)
-                .ok_or_else(|| RpcError::not_found(format!("Page not found: {norm}")))?;
+            let content = read_utf8_for_edit(&mut open.vault, &norm)?;
             let updated = brulion_reminders::snooze_reminder(&content, line, &new_at, &tz);
             if updated == content {
                 (false, open.vault.root_path().to_string())
@@ -1803,10 +1800,7 @@ impl AppShell {
 
         let (changed, vault_path) = {
             let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
-            let content = open
-                .vault
-                .read_text(&norm)
-                .ok_or_else(|| RpcError::not_found(format!("Page not found: {norm}")))?;
+            let content = read_utf8_for_edit(&mut open.vault, &norm)?;
             let updated = set_task_status(&content, task_line, TaskStatus::Done, effective_day);
             if updated == content {
                 (false, open.vault.root_path().to_string())
@@ -9555,6 +9549,21 @@ fn is_dangerous_delete_root(clean: &str) -> bool {
         return true;
     }
     false
+}
+
+/// The text of the note at `path` for an edit that writes it back. [`Vault::read_text`] decodes
+/// lossily (a Windows-1250 note would be saved with U+FFFD in place of its letters), so a file
+/// that is not UTF-8 is refused. A BOM is left out here; the vault's write puts it back.
+fn read_utf8_for_edit(vault: &mut Vault, path: &str) -> Result<String, RpcError> {
+    let bytes = vault
+        .read_binary(path)
+        .ok_or_else(|| RpcError::not_found(format!("Page not found: {path}")))?;
+    if std::str::from_utf8(&bytes).is_err() {
+        return Err(RpcError::invalid_params(format!(
+            "Cannot change {path}: the file is not valid UTF-8 text"
+        )));
+    }
+    Ok(brulion_vault::util::decode_utf8(&bytes))
 }
 
 fn normalize_page_id(raw: &str) -> Result<String, RpcError> {
