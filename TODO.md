@@ -45,18 +45,6 @@ orchestrator runs.
     - Failing-first Vitest tests in `AppShell.test.tsx` and `EditorOutlinerM6A.test.tsx` covering startup hydration, `local` provider, and opening `WritingDialog` directly in `JournalView` with `Zażółć gęślą jaźń`.
     - Command: `npm --prefix web run check`.
 
-- **[P1-BUG] Opening Docs vault on Android wipes all user alarms and redirects Quick Add widget to Docs; widgets stay stale after in-app edits** *(council-audit-2 Fable 5.2, 2026-12-17)*
-  - **Scope:** `web/src/store/appStore.ts` (`openDocsVault` `:7343`, `syncAndroidRemindersFromBackend` `:1666`), `web/src/shell/AndroidPlatformBridge.tsx` (`publishWidgets` `:276-291`)
-  - **Problem:**
-    - `openDocsVault` calls `refreshCoreData`, which replaces native Android alarms with the Docs vault's empty set and publishes a widget snapshot pointing `QuickAdd` at the Docs folder.
-    - `publishWidgets` only re-runs when `client`/`vaultPath`/lock changes, leaving home-screen widgets stale after in-app task/page edits until next cold start.
-  - **Done when:**
-    - While `isDocsVault` is true, Android alarms and widget snapshots remain pinned to the user's vault (never overwritten by Docs).
-    - Task, page, or setting edits trigger a debounced `publish_widget_snapshot` (plus on app background/suspend).
-  - **Tests:**
-    - Failing-first Vitest tests in `AndroidParityM8.test.tsx`: `openDocsVault` emits zero `schedule_reminders` / `publish_widget_snapshot` calls with Docs data; editing tasks/pages coalesces into one `publish_widget_snapshot`.
-    - Command: `npm --prefix web run check`.
-
 - **[P1-BUG] `page.create` silently returns existing case-insensitive note and AI proposal / Android share / browser import overwrite its contents (+ browserParity API key leak)** *(council-audit-4 Sonnet 5.5, 2026-12-17)*
   - **Scope:** `rust/crates/brulion-app-shell/src/shell.rs` (`page_create` `:5004`), `src-tauri/src/ai.rs` (`:2833-2858`), `web/src/shell/androidShareSave.ts` (`:76-81`), `web/src/rpc/browserParity.ts` (`:204`, `:692-693`)
   - **Problem:**
