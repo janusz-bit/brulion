@@ -30,6 +30,7 @@ use brulion_media::transcript::{MomentLinks, moment_link, place_transcript, tran
 use brulion_media::{
     Kind as MediaKind, TimeRange, format_time, kind_of, parse_time_fragment, time_fragment,
 };
+use brulion_notebook::append_block;
 use brulion_pdfoutline::{
     Limits as PdfLimits, NewAnnotation, NewAnnotationKind, add_annotations, read_annotations,
     read_outline,
@@ -45,7 +46,7 @@ use brulion_semantic::{
 };
 use brulion_text::{fnv1a64, fold_key};
 use brulion_util::paths as vault_paths;
-use brulion_vault::{ChangeSource, StdFs, SystemClock, Vault, VaultClock, VaultFs};
+use brulion_vault::{ChangeSource, StdFs, SystemClock, Vault, VaultClock, VaultFs, WriteOutcome};
 use brulion_webpicture::{
     MAX_BYTES as WEBPICTURE_MAX_BYTES, MAX_REDIRECTS as WEBPICTURE_MAX_REDIRECTS,
     TIMEOUT_MS as WEBPICTURE_TIMEOUT_MS, Url as WebPictureUrl, attachment_name, is_private_host,
@@ -458,6 +459,20 @@ fn open_native_vault(vault_root: &str) -> Result<Vault, String> {
     Ok(vault)
 }
 
+/// Test seam: runs between reading a note and writing it back, so tests can play "another
+/// program edits the note right now".
+#[cfg(test)]
+fn before_note_write(abs: &Path) {
+    tests::BEFORE_NOTE_WRITE.with(|hook| {
+        if let Some(hook) = hook.borrow_mut().as_mut() {
+            hook(abs);
+        }
+    });
+}
+
+#[cfg(not(test))]
+fn before_note_write(_abs: &Path) {}
+
 fn append_markdown_embed_to_page(
     vault_root: &str,
     page_id: &str,
@@ -485,20 +500,68 @@ fn append_markdown_embed_to_page(
     }
 
     let mut vault = open_native_vault(vault_root)?;
-    let existing = vault.read_text(&resolved.rel).unwrap_or_default();
-    let updated = if existing.trim().is_empty() {
-        format!("{markdown_embed}\n")
-    } else {
-        format!("{}\n\n{markdown_embed}\n", existing.trim_end())
-    };
-    if !vault.write_text(&resolved.rel, &updated, ChangeSource::System) {
-        return Err(format!(
-            "Cannot write target page {}: {}",
-            resolved.rel,
-            vault.error_string()
-        ));
-    }
+    update_note_text(&mut vault, &resolved.rel, &resolved.abs, true, |existing| {
+        append_block(existing, &separated_block(existing, markdown_embed))
+    })?;
     Ok(resolved.rel)
+}
+
+/// How often a note update is tried when another program keeps changing the note between our
+/// read and our compare-and-swap write.
+const NOTE_UPDATE_ATTEMPTS: usize = 3;
+
+/// `block` to append to `existing` with a blank line above it (none in an empty note).
+fn separated_block(existing: &str, block: &str) -> String {
+    if existing.trim().is_empty() {
+        block.to_owned()
+    } else {
+        format!("\n{block}")
+    }
+}
+
+/// Rewrites the note `rel` (at `abs`) as `edit` of its current text with a compare-and-swap
+/// write, so a change another program makes meanwhile is never overwritten: the edit is made
+/// again on the new text, and after [`NOTE_UPDATE_ATTEMPTS`] an error is returned. A missing note
+/// is edited from "" (and so created) when `create` is set; an existing note that cannot be read
+/// is an error and stays as it is.
+fn update_note_text(
+    vault: &mut Vault,
+    rel: &str,
+    abs: &Path,
+    create: bool,
+    mut edit: impl FnMut(&str) -> String,
+) -> Result<(), String> {
+    for _ in 0..NOTE_UPDATE_ATTEMPTS {
+        let existing = match vault.read_text(rel) {
+            Some(text) => text,
+            None => match fs::metadata(abs) {
+                Err(e) if e.kind() == io::ErrorKind::NotFound && create => String::new(),
+                Err(e) => return Err(io_err(&e, rel)),
+                Ok(_) => {
+                    return Err(match File::open(abs) {
+                        Err(e) => io_err(&e, rel),
+                        Ok(_) => format!("EIO: cannot read target page: {rel}"),
+                    });
+                }
+            },
+        };
+        let updated = edit(&existing);
+        before_note_write(abs);
+        match vault.write_text_if_unchanged(rel, &updated, &existing, ChangeSource::System) {
+            WriteOutcome::Written => return Ok(()),
+            WriteOutcome::Changed => continue,
+            WriteOutcome::Failed => {
+                return Err(format!(
+                    "Cannot write target page {rel}: {}",
+                    vault.error_string()
+                ));
+            }
+        }
+    }
+    Err(format!(
+        "EAGAIN: target page {rel} kept being changed by another program; nothing was \
+         inserted, try again"
+    ))
 }
 
 fn current_local_timestamp_string() -> String {
@@ -897,29 +960,23 @@ pub fn media_save_transcript_blocking(
     };
 
     let mut vault = open_native_vault(vault_root)?;
-    let existing = vault
-        .read_text(&page_resolved.rel)
-        .ok_or_else(|| format!("ENOENT: cannot read target page: {}", page_resolved.rel))?;
-
-    let updated = if let Some(placed) = place_transcript(&existing, &media_rel, None, &block_text) {
-        placed.content
-    } else {
-        let with_embed = if existing.trim().is_empty() {
-            format!("![[{media_rel}]]\n")
-        } else {
-            format!("{}\n\n![[{media_rel}]]\n", existing.trim_end())
-        };
-        place_transcript(&with_embed, &media_rel, None, &block_text)
-            .map_or_else(|| format!("{with_embed}\n{block_text}\n"), |p| p.content)
-    };
-
-    if !vault.write_text(&page_resolved.rel, &updated, ChangeSource::System) {
-        return Err(format!(
-            "Cannot write transcript to {}: {}",
-            page_resolved.rel,
-            vault.error_string()
-        ));
-    }
+    let embed = format!("![[{media_rel}]]");
+    update_note_text(
+        &mut vault,
+        &page_resolved.rel,
+        &page_resolved.abs,
+        false,
+        |existing| {
+            if let Some(placed) = place_transcript(existing, &media_rel, None, &block_text) {
+                return placed.content;
+            }
+            let with_embed = append_block(existing, &separated_block(existing, &embed));
+            place_transcript(&with_embed, &media_rel, None, &block_text).map_or_else(
+                || append_block(&with_embed, &format!("\n{block_text}")),
+                |p| p.content,
+            )
+        },
+    )?;
 
     Ok(MediaSaveTranscriptResultDto {
         ok: true,
@@ -2377,6 +2434,31 @@ pub async fn semantic_search<R: Runtime>(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::cell::RefCell;
+
+    type NoteWriteHook = Box<dyn FnMut(&Path)>;
+
+    thread_local! {
+        /// Called by `before_note_write` (each test runs on a thread of its own).
+        pub(super) static BEFORE_NOTE_WRITE: RefCell<Option<NoteWriteHook>> =
+            const { RefCell::new(None) };
+    }
+
+    /// Installs a `before_note_write` hook for the current thread until dropped.
+    struct NoteWriteHookGuard;
+
+    impl NoteWriteHookGuard {
+        fn install(hook: impl FnMut(&Path) + 'static) -> Self {
+            BEFORE_NOTE_WRITE.with(|h| *h.borrow_mut() = Some(Box::new(hook)));
+            Self
+        }
+    }
+
+    impl Drop for NoteWriteHookGuard {
+        fn drop(&mut self) {
+            BEFORE_NOTE_WRITE.with(|h| *h.borrow_mut() = None);
+        }
+    }
 
     fn minimal_jpeg(width: u16, height: u16) -> Vec<u8> {
         let mut bytes = vec![
@@ -2656,5 +2738,263 @@ mod tests {
         assert_eq!(res.hits[0].page_id, "pages/Rust.md");
         assert_eq!(res.hits[0].semantic_score, 0.0);
         assert!(res.hits[0].lexical_score > 0.0);
+    }
+
+    const BOM: &str = "\u{feff}";
+
+    /// Every line break in `bytes` is "\r\n" (no bare "\n" or "\r").
+    fn assert_all_crlf(bytes: &[u8]) {
+        for (i, b) in bytes.iter().enumerate() {
+            if *b == b'\n' {
+                assert!(
+                    i > 0 && bytes[i - 1] == b'\r',
+                    "bare LF at byte {i} in {:?}",
+                    String::from_utf8_lossy(bytes)
+                );
+            }
+            if *b == b'\r' {
+                assert_eq!(
+                    bytes.get(i + 1),
+                    Some(&b'\n'),
+                    "bare CR at byte {i} in {:?}",
+                    String::from_utf8_lossy(bytes)
+                );
+            }
+        }
+    }
+
+    fn vault_with_scan_source() -> (tempfile::TempDir, String) {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let root = dir.path().to_string_lossy().into_owned();
+        fs::create_dir_all(dir.path().join("assets")).expect("create assets");
+        fs::write(dir.path().join("assets/strona.jpg"), minimal_jpeg(800, 600))
+            .expect("write jpeg");
+        fs::write(dir.path().join("assets/rozmowa.m4a"), b"not really audio")
+            .expect("write recording");
+        (dir, root)
+    }
+
+    fn scan_into(root: &str, name: &str, page: &str) -> Result<DocScanToPdfResultDto, String> {
+        docscan_to_pdf_blocking(
+            root,
+            &["assets/strona.jpg".to_owned()],
+            Some(name),
+            Some(page),
+        )
+    }
+
+    fn picture_into(
+        root: &str,
+        name: &str,
+        page: &str,
+    ) -> Result<WebPictureDownloadResultDto, String> {
+        let mut png = b"\x89PNG\r\n\x1a\n".to_vec();
+        png.extend_from_slice(&minimal_png()[8..]);
+        let url = web_url("https://example.com/obrazek.png").expect("url");
+        save_webpicture_to_vault_blocking(root, &url, &png, Some(name), Some(page))
+    }
+
+    #[test]
+    fn embed_insertion_keeps_crlf_bom_and_untouched_bytes() {
+        let (dir, root) = vault_with_scan_source();
+        let original = format!("{BOM}# Zażółć gęślą jaźń\r\n\r\n- ąćęłńóśźż\r\n- druga linia\r\n");
+        let note = dir.path().join("Notatka.md");
+        fs::write(&note, &original).expect("write note");
+
+        let scanned = scan_into(&root, "skan", "Notatka.md").expect("docscan into note");
+        let after_scan = fs::read(&note).expect("read note");
+        assert!(
+            after_scan.starts_with(original.as_bytes()),
+            "untouched bytes changed"
+        );
+        assert_eq!(
+            &after_scan[original.len()..],
+            format!("\r\n{}\r\n", scanned.markdown_embed).as_bytes()
+        );
+        assert_all_crlf(&after_scan);
+
+        let picture = picture_into(&root, "obrazek", "Notatka.md").expect("picture into note");
+        let after_picture = fs::read(&note).expect("read note");
+        assert!(
+            after_picture.starts_with(&after_scan),
+            "untouched bytes changed"
+        );
+        assert_eq!(
+            &after_picture[after_scan.len()..],
+            format!("\r\n{}\r\n", picture.markdown_embed).as_bytes()
+        );
+        assert!(after_picture.starts_with(BOM.as_bytes()));
+        assert_all_crlf(&after_picture);
+    }
+
+    #[test]
+    fn embed_insertion_creates_a_missing_note() {
+        let (dir, root) = vault_with_scan_source();
+        let scanned = scan_into(&root, "nowy skan", "Nowa notatka ąę.md").expect("docscan");
+        let created = fs::read_to_string(dir.path().join("Nowa notatka ąę.md")).expect("note");
+        assert_eq!(created, format!("{}\n", scanned.markdown_embed));
+    }
+
+    #[test]
+    fn transcript_insertion_keeps_crlf_bom_and_untouched_bytes() {
+        let (dir, root) = vault_with_scan_source();
+
+        // No embed of the recording yet: the embed and the transcript are appended.
+        let original = format!("{BOM}# Spotkanie — Zażółć\r\n\r\nNotatki: ąćęłńóśźż\r\n");
+        let note = dir.path().join("Spotkanie.md");
+        fs::write(&note, &original).expect("write note");
+        media_save_transcript_blocking(
+            &root,
+            "assets/rozmowa.m4a",
+            "Spotkanie.md",
+            "Zażółć gęślą jaźń",
+            None,
+        )
+        .expect("transcript into note");
+        let after = fs::read(&note).expect("read note");
+        assert!(
+            after.starts_with(original.as_bytes()),
+            "untouched bytes changed"
+        );
+        let tail = String::from_utf8(after[original.len()..].to_vec()).expect("utf-8");
+        assert!(tail.contains("![[assets/rozmowa.m4a]]"), "{tail:?}");
+        assert!(tail.contains("Zażółć gęślą jaźń"), "{tail:?}");
+        assert_all_crlf(&after);
+
+        // The recording is embedded already: the transcript goes under it.
+        let original = format!("{BOM}- ![[assets/rozmowa.m4a]]\r\n- ąćęłńóśźż\r\n");
+        let note = dir.path().join("Druga.md");
+        fs::write(&note, &original).expect("write note");
+        media_save_transcript_blocking(
+            &root,
+            "assets/rozmowa.m4a",
+            "Druga.md",
+            "Gęślą jaźń",
+            Some(3.0),
+        )
+        .expect("transcript under embed");
+        let after = fs::read(&note).expect("read note");
+        assert!(after.starts_with(format!("{BOM}- ![[assets/rozmowa.m4a]]\r\n").as_bytes()));
+        assert!(after.ends_with("- ąćęłńóśźż\r\n".as_bytes()));
+        assert!(String::from_utf8_lossy(&after).contains("Gęślą jaźń"));
+        assert_all_crlf(&after);
+    }
+
+    #[cfg(unix)]
+    struct RestorePermissions(PathBuf);
+
+    #[cfg(unix)]
+    impl Drop for RestorePermissions {
+        fn drop(&mut self) {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = fs::set_permissions(&self.0, fs::Permissions::from_mode(0o644));
+        }
+    }
+
+    /// `path` made unreadable (`chmod 000`) until the guard drops; `None` when the process can
+    /// read it anyway (root).
+    #[cfg(unix)]
+    fn make_unreadable(path: &Path) -> Option<RestorePermissions> {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(path, fs::Permissions::from_mode(0o000)).expect("chmod 000");
+        let guard = RestorePermissions(path.to_path_buf());
+        if fs::read(path).is_ok() {
+            return None;
+        }
+        Some(guard)
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn unreadable_note_is_an_error_and_left_untouched() {
+        let (dir, root) = vault_with_scan_source();
+        let original = format!("{BOM}# Zażółć gęślą jaźń\r\n- ąćęłńóśźż\r\n");
+        for (name, transcript) in [("Obraz.md", false), ("Nagranie.md", true)] {
+            let note = dir.path().join(name);
+            fs::write(&note, &original).expect("write note");
+            let Some(guard) = make_unreadable(&note) else {
+                eprintln!("skipped: the process can read a chmod 000 file (root?)");
+                return;
+            };
+            let result = if transcript {
+                media_save_transcript_blocking(&root, "assets/rozmowa.m4a", name, "Gęślą", None)
+                    .map(|_| ())
+            } else {
+                scan_into(&root, name.trim_end_matches(".md"), name).map(|_| ())
+            };
+            drop(guard);
+            assert!(
+                result.is_err(),
+                "{name}: an unreadable note must be an error"
+            );
+            assert_eq!(
+                fs::read(&note).expect("read note"),
+                original.as_bytes(),
+                "{name}: an unreadable note must not be changed"
+            );
+        }
+    }
+
+    #[test]
+    fn concurrent_edit_is_kept_and_the_insertion_retried() {
+        let (dir, root) = vault_with_scan_source();
+        let original = "# Zażółć\r\n- ąćęłńóśźż\r\n";
+        let concurrent = "# Zażółć\r\n- ąćęłńóśźż\r\n- dopisane w tej chwili\r\n";
+        for (name, transcript) in [("Obraz.md", false), ("Nagranie.md", true)] {
+            let note = dir.path().join(name);
+            fs::write(&note, original).expect("write note");
+            let mut fired = false;
+            let guard = NoteWriteHookGuard::install(move |abs| {
+                if !fired {
+                    fired = true;
+                    fs::write(abs, concurrent).expect("concurrent write");
+                }
+            });
+            let result = if transcript {
+                media_save_transcript_blocking(&root, "assets/rozmowa.m4a", name, "Gęślą", None)
+                    .map(|_| ())
+            } else {
+                scan_into(&root, name.trim_end_matches(".md"), name).map(|_| ())
+            };
+            drop(guard);
+            result.expect("insertion after a concurrent edit");
+            let after = fs::read_to_string(&note).expect("read note");
+            assert!(
+                after.starts_with(concurrent),
+                "{name}: concurrent edit lost: {after:?}"
+            );
+            assert!(after.len() > concurrent.len(), "{name}: nothing inserted");
+            assert_all_crlf(after.as_bytes());
+        }
+    }
+
+    #[test]
+    fn note_that_keeps_changing_is_an_error_not_clobbered() {
+        let (dir, root) = vault_with_scan_source();
+        for (name, transcript) in [("Obraz.md", false), ("Nagranie.md", true)] {
+            let note = dir.path().join(name);
+            fs::write(&note, "# Zażółć\r\n").expect("write note");
+            let mut round = 0;
+            let guard = NoteWriteHookGuard::install(move |abs| {
+                round += 1;
+                fs::write(abs, format!("# Zażółć\r\n- edycja {round} ąę\r\n"))
+                    .expect("concurrent write");
+            });
+            let result = if transcript {
+                media_save_transcript_blocking(&root, "assets/rozmowa.m4a", name, "Gęślą", None)
+                    .map(|_| ())
+            } else {
+                scan_into(&root, name.trim_end_matches(".md"), name).map(|_| ())
+            };
+            drop(guard);
+            let err = result.expect_err("a note that never settles must be an error");
+            assert!(err.contains("changed"), "{name}: {err}");
+            let after = fs::read_to_string(&note).expect("read note");
+            assert!(
+                after.starts_with("# Zażółć\r\n- edycja "),
+                "{name}: clobbered: {after:?}"
+            );
+            assert!(!after.contains("![["), "{name}: {after:?}");
+        }
     }
 }
