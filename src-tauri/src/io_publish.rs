@@ -25,7 +25,7 @@ use brulion_app_shell::{
     CsvImportOptionsDto, IoCsvAnalysisResult, PaperPdfOptions, PaperPdfRenderer, ShellEvent,
     VaultChangeReason,
 };
-use brulion_crypto::{encode_base64, sha256_hex};
+use brulion_crypto::{Base64Mode, decode_base64, encode_base64, sha256_hex};
 use brulion_github::{FILE_MODE, FileChange, HostKind as GhHostKind, RepoId, blob_sha, make_host};
 use brulion_index::{Links, VaultIndex, reads_text};
 use brulion_io::exportdocx::paper_file_name;
@@ -57,10 +57,13 @@ use brulion_publish::selection::{
 };
 use brulion_publish::site::{SiteBuild, SiteInput, build_site, files_to_read};
 use brulion_publish::target::{
-    PublishTarget, SiteContent, TargetKind, default_pages_url, identity, local_time, new_target_id,
+    PublishTarget, SiteContent, TargetKind, default_pages_url, ensure_protect_salt, identity,
+    local_time, new_target_id,
 };
 use brulion_qt::from_utf8;
-use brulion_qtjson::{JsonFormat, Value as QtJsonValue, parse as parse_qt_json, to_json};
+use brulion_qtjson::{
+    JsonFormat, Object as QtJsonObject, Value as QtJsonValue, parse as parse_qt_json, to_json,
+};
 use brulion_qurl::Url;
 use brulion_util::paths as vault_paths;
 use brulion_vault::{StdFs, SystemClock, Vault, VaultClock, VaultFs};
@@ -1499,6 +1502,7 @@ fn build_protected_entries_with_hint(
     site_input: &SiteInput,
     password: &str,
     password_hint: Option<&str>,
+    salt: &[u8],
     excluded_paths: &mut HashSet<String>,
 ) -> Result<Vec<FileEntry>, String> {
     let mut export = ExportInput {
@@ -1554,7 +1558,7 @@ fn build_protected_entries_with_hint(
 
     let protection = SiteProtection {
         password: password.to_owned(),
-        salt: Vec::new(),
+        salt: salt.to_vec(),
         iterations: PROTECT_ITERATIONS,
         random: None,
     };
@@ -1566,6 +1570,69 @@ fn build_protected_entries_with_hint(
         ));
     }
     Ok(protected.files)
+}
+
+fn build_site_with_protection(
+    prepared: &mut PreparedPublish,
+    password: Option<&str>,
+    password_hint: Option<&str>,
+    salt: &[u8],
+) -> Result<SiteBuild, String> {
+    let mut build = if let Some(pw) = password {
+        let hint = password_hint.map(str::trim).filter(|h| !h.is_empty());
+        if hint.is_some() {
+            let entries = build_protected_entries_with_hint(
+                &prepared.site_input,
+                pw,
+                hint,
+                salt,
+                &mut prepared.excluded_paths,
+            )?;
+            let mut sb = SiteBuild::default();
+            for entry in entries {
+                let sha = sha256_hex(&entry.data);
+                let gsha = blob_sha(&entry.data);
+                let len = i64::try_from(entry.data.len()).unwrap_or(i64::MAX);
+                sb.bytes += len;
+                sb.files.push(brulion_publish::site::SiteFile {
+                    path: entry.path,
+                    data: entry.data,
+                    sha256: sha,
+                    git_sha: gsha,
+                });
+            }
+            sb
+        } else {
+            let mut protected_input = prepared.site_input.clone();
+            protected_input.protect = true;
+            protected_input.protection = SiteProtection {
+                password: pw.to_owned(),
+                salt: salt.to_vec(),
+                iterations: PROTECT_ITERATIONS,
+                random: None,
+            };
+            let sb = build_site(&protected_input);
+            if !sb.error_code.is_empty() {
+                return Err(format!(
+                    "Failed to password-protect site: {}",
+                    sb.error_code
+                ));
+            }
+            sb
+        }
+    } else {
+        build_site(&prepared.site_input)
+    };
+
+    for enc in &build.encrypted_pages {
+        prepared.excluded_paths.insert(enc.clone());
+    }
+    for file in &mut build.files {
+        if file.sha256.is_empty() {
+            file.sha256 = sha256_hex(&file.data);
+        }
+    }
+    Ok(build)
 }
 
 /// Is `path` (from a previous folder manifest) safe to delete below the destination: relative,
@@ -1601,22 +1668,29 @@ fn published_file_without_links(root: &Path, relative: &str) -> bool {
     true
 }
 
-/// The manifest a previous publish left in `canonical_dest`; empty when there is none, when it is
-/// not a regular file (a symbolic link is never followed) or when it cannot be read or parsed —
-/// then nothing is removed.
-fn read_previous_folder_manifest(canonical_dest: &Path) -> PublishManifest {
+/// The manifest and optional `protectSalt` a previous publish left in `canonical_dest`; empty
+/// when there is none, when it is not a regular file (a symbolic link is never followed) or when
+/// it cannot be read or parsed — then nothing is removed.
+fn read_previous_folder_manifest_with_salt(canonical_dest: &Path) -> (PublishManifest, String) {
     let path = canonical_dest.join(PUBLISH_MANIFEST_FILE);
     match fs::symlink_metadata(&path) {
         Ok(meta) if meta.file_type().is_file() => {}
-        _ => return PublishManifest::default(),
+        _ => return (PublishManifest::default(), String::new()),
     }
     let Ok(bytes) = fs::read(&path) else {
-        return PublishManifest::default();
+        return (PublishManifest::default(), String::new());
     };
     match parse_qt_json(&bytes) {
-        Ok(value) => manifest_from_json(&value),
-        Err(_) => PublishManifest::default(),
+        Ok(value) => (
+            manifest_from_json(&value),
+            value.get("protectSalt").to_qstring().trim().to_owned(),
+        ),
+        Err(_) => (PublishManifest::default(), String::new()),
     }
+}
+
+fn read_previous_folder_manifest(canonical_dest: &Path) -> PublishManifest {
+    read_previous_folder_manifest_with_salt(canonical_dest).0
 }
 
 /// Removes the files `previous` listed that `current` no longer does, then every folder that
@@ -1694,75 +1768,49 @@ pub fn publish_to_folder_blocking(
     let password = request.password.as_deref().filter(|p| !p.is_empty());
     let is_protected = password.is_some();
 
-    let output_entries: Vec<(String, Vec<u8>, String)> = if let Some(pw) = password {
-        let hint = request
-            .password_hint
-            .as_deref()
-            .map(str::trim)
-            .filter(|h| !h.is_empty());
-        if hint.is_some() {
-            let protected_files = build_protected_entries_with_hint(
-                &prepared.site_input,
-                pw,
-                hint,
-                &mut prepared.excluded_paths,
-            )?;
-            protected_files
-                .into_iter()
-                .map(|f| {
-                    let digest = sha256_hex(&f.data);
-                    (f.path, f.data, digest)
-                })
-                .collect()
-        } else {
-            let mut protected_input = prepared.site_input.clone();
-            protected_input.protect = true;
-            protected_input.protection = SiteProtection {
-                password: pw.to_owned(),
-                salt: Vec::new(),
-                iterations: PROTECT_ITERATIONS,
-                random: None,
-            };
-            let build = build_site(&protected_input);
-            if !build.error_code.is_empty() {
-                return Err(format!(
-                    "Failed to password-protect site: {}",
-                    build.error_code
-                ));
-            }
-            for enc in &build.encrypted_pages {
-                prepared.excluded_paths.insert(enc.clone());
-            }
-            build
-                .files
-                .into_iter()
-                .map(|f| (f.path, f.data, f.sha256))
-                .collect()
-        }
+    let dest_norm = normalize_root_str(&dest_path.to_string_lossy());
+    let existing_salt = if is_protected && dest_path.is_dir() {
+        fs::canonicalize(&dest_path)
+            .ok()
+            .map(|canon| read_previous_folder_manifest_with_salt(&canon).1)
+            .unwrap_or_default()
     } else {
-        let build = build_site(&prepared.site_input);
-        for enc in &build.encrypted_pages {
-            prepared.excluded_paths.insert(enc.clone());
-        }
-        build
-            .files
-            .into_iter()
-            .map(|f| (f.path, f.data, f.sha256))
-            .collect()
+        String::new()
     };
+    let mut folder_target = PublishTarget {
+        kind: TargetKind::Folder,
+        path: dest_norm.clone(),
+        protect: is_protected,
+        protect_salt: existing_salt,
+        ..PublishTarget::default()
+    };
+    ensure_protect_salt(&mut folder_target);
+    let protect_salt = if is_protected {
+        decode_base64(&folder_target.protect_salt, Base64Mode::Strict)
+            .ok_or_else(|| "Invalid folder publish protection salt".to_owned())?
+    } else {
+        Vec::new()
+    };
+
+    let build = build_site_with_protection(
+        &mut prepared,
+        password,
+        request.password_hint.as_deref(),
+        &protect_salt,
+    )?;
+    let output_entries: Vec<(String, Vec<u8>, String)> = build
+        .files
+        .into_iter()
+        .map(|f| (f.path, f.data, f.sha256))
+        .collect();
 
     fs::create_dir_all(&dest_path).map_err(|e| io_err(&e, &dest_path.to_string_lossy()))?;
     let canonical_dest =
         fs::canonicalize(&dest_path).map_err(|e| io_err(&e, &dest_path.to_string_lossy()))?;
-    let dest_norm = normalize_root_str(&dest_path.to_string_lossy());
     let previous_manifest = read_previous_folder_manifest(&canonical_dest);
 
     let mut manifest = PublishManifest {
-        identity: identity(&PublishTarget {
-            kind: TargetKind::Folder,
-            path: dest_norm.clone(),
-            ..PublishTarget::default()
-        }),
+        identity: identity(&folder_target),
         published_at: Some(local_time(prepared.now)),
         url: format!("{dest_norm}/index.html"),
         ..PublishManifest::default()
@@ -1805,10 +1853,11 @@ pub fn publish_to_folder_blocking(
 
     let manifest_resolved = resolve_entry(&dest_norm, PUBLISH_MANIFEST_FILE)?;
     ensure_parent_within_canonical(&manifest_resolved.abs, &canonical_dest)?;
-    let manifest_json = to_json(
-        &QtJsonValue::Object(manifest_to_json(&manifest)),
-        JsonFormat::Indented,
-    );
+    let mut manifest_obj = manifest_to_json(&manifest);
+    if is_protected && !folder_target.protect_salt.is_empty() {
+        manifest_obj.insert("protectSalt", folder_target.protect_salt.as_str());
+    }
+    let manifest_json = to_json(&QtJsonValue::Object(manifest_obj), JsonFormat::Indented);
     write_bytes_atomic(&manifest_resolved.abs, manifest_json.as_bytes())?;
     if !failed_removals.is_empty() {
         let details: Vec<String> = failed_removals.into_iter().map(|(_, e)| e).collect();
@@ -2226,6 +2275,67 @@ fn save_target_manifest(
     write_bytes_atomic(&path, json.as_bytes())
 }
 
+fn protect_salt_file_for_target(state_path: &Path, target_id: &str) -> Result<PathBuf, String> {
+    let safe_id = validate_publish_target_id(target_id)?;
+    let base = state_path
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    Ok(base
+        .join("publish-manifests")
+        .join(format!("{safe_id}.protect-salt.json")))
+}
+
+fn load_target_protect_salt(state_path: &Path, target_id: &str) -> String {
+    let Ok(path) = protect_salt_file_for_target(state_path, target_id) else {
+        return String::new();
+    };
+    let Ok(bytes) = fs::read(path) else {
+        return String::new();
+    };
+    match parse_qt_json(&bytes) {
+        Ok(val) => val.get("protectSalt").to_qstring().trim().to_owned(),
+        Err(_) => String::new(),
+    }
+}
+
+fn save_target_protect_salt(
+    state_path: &Path,
+    target_id: &str,
+    protect_salt: &str,
+) -> Result<(), String> {
+    let path = protect_salt_file_for_target(state_path, target_id)?;
+    let mut obj = QtJsonObject::new();
+    obj.insert("version", 1);
+    obj.insert("protectSalt", protect_salt);
+    let json = to_json(&QtJsonValue::Object(obj), JsonFormat::Indented);
+    write_bytes_atomic(&path, json.as_bytes())
+}
+
+fn remove_target_protect_salt(state_path: &Path, target_id: &str) {
+    if let Ok(path) = protect_salt_file_for_target(state_path, target_id) {
+        let _ = fs::remove_file(path);
+    }
+}
+
+fn resolve_target_protect_salt(
+    state_path: &Path,
+    target: &PersistedPublishTarget,
+    is_protected: bool,
+) -> Result<Vec<u8>, String> {
+    if !is_protected {
+        return Ok(Vec::new());
+    }
+    let (mut pt, _) = to_brulion_publish_target(target);
+    pt.protect = true;
+    pt.protect_salt = load_target_protect_salt(state_path, &target.id);
+    if ensure_protect_salt(&mut pt) {
+        save_target_protect_salt(state_path, &target.id, &pt.protect_salt)?;
+    }
+    decode_base64(&pt.protect_salt, Base64Mode::Strict)
+        .ok_or_else(|| "Invalid persisted publish protection salt".to_owned())
+}
+
 fn is_nextcloud_server(dav_url: &str, nextcloud_share: bool) -> bool {
     let lower = dav_url.to_ascii_lowercase();
     nextcloud_share
@@ -2364,6 +2474,7 @@ fn validate_publish_target_request(t: &PersistedPublishTarget) -> Result<(), Str
 fn build_site_for_target(
     vault_root: &str,
     request: &PublishTargetRunRequest,
+    protect_salt: &[u8],
 ) -> Result<(SiteBuild, bool, usize), String> {
     let mut prepared = prepare_publish_input(
         vault_root,
@@ -2377,66 +2488,14 @@ fn build_site_for_target(
     let password = request.password.as_deref().filter(|p| !p.is_empty());
     let is_protected = password.is_some();
 
-    let mut build = if let Some(pw) = password {
-        let hint = request
-            .password_hint
-            .as_deref()
-            .map(str::trim)
-            .filter(|h| !h.is_empty());
-        if hint.is_some() {
-            let entries = build_protected_entries_with_hint(
-                &prepared.site_input,
-                pw,
-                hint,
-                &mut prepared.excluded_paths,
-            )?;
-            let mut sb = SiteBuild::default();
-            for entry in entries {
-                let sha = sha256_hex(&entry.data);
-                let gsha = blob_sha(&entry.data);
-                let len = i64::try_from(entry.data.len()).unwrap_or(i64::MAX);
-                sb.bytes += len;
-                sb.files.push(brulion_publish::site::SiteFile {
-                    path: entry.path,
-                    data: entry.data,
-                    sha256: sha,
-                    git_sha: gsha,
-                });
-            }
-            sb
-        } else {
-            let mut protected_input = prepared.site_input.clone();
-            protected_input.protect = true;
-            protected_input.protection = SiteProtection {
-                password: pw.to_owned(),
-                salt: Vec::new(),
-                iterations: PROTECT_ITERATIONS,
-                random: None,
-            };
-            let sb = build_site(&protected_input);
-            if !sb.error_code.is_empty() {
-                return Err(format!(
-                    "Failed to password-protect site: {}",
-                    sb.error_code
-                ));
-            }
-            sb
-        }
-    } else {
-        build_site(&prepared.site_input)
-    };
-
-    for enc in &build.encrypted_pages {
-        prepared.excluded_paths.insert(enc.clone());
-    }
+    let build = build_site_with_protection(
+        &mut prepared,
+        password,
+        request.password_hint.as_deref(),
+        protect_salt,
+    )?;
     if build.files.is_empty() {
         return Err("No publishable pages matched the selected scope".to_owned());
-    }
-    // Ensure SHA-256 populated for every entry.
-    for file in &mut build.files {
-        if file.sha256.is_empty() {
-            file.sha256 = sha256_hex(&file.data);
-        }
     }
     Ok((build, is_protected, prepared.excluded_paths.len()))
 }
@@ -2448,13 +2507,14 @@ fn run_publisher_blocking(
     manifest: &PublishManifest,
     op: &str,
     force: bool,
-    handle: tauri::async_runtime::RuntimeHandle,
+    handle: Option<tauri::async_runtime::RuntimeHandle>,
 ) -> Result<PublishReport, String> {
-    let client = build_http_client()?;
     let lp = SyncEventLoop::new();
     let http: Option<Rc<dyn brulion_host::Http>> = if target.kind == TargetKind::Folder {
         None
     } else {
+        let handle = handle.ok_or_else(|| "Missing async runtime handle".to_owned())?;
+        let client = build_http_client()?;
         Some(Rc::new(ReqwestHostHttp::new(
             client,
             Rc::new(handle),
@@ -2819,6 +2879,7 @@ pub fn publish_delete_target<R: Runtime>(
         save_publish_targets(&state_path, &targets)?;
         let mf = manifest_file_for_target(&state_path, &safe_id)?;
         let _ = fs::remove_file(mf);
+        remove_target_protect_salt(&state_path, &safe_id);
     }
     Ok(removed)
 }
@@ -2952,7 +3013,7 @@ pub async fn publish_test_target<R: Runtime>(
                 &PublishManifest::default(),
                 "preview",
                 false,
-                handle,
+                Some(handle),
             )?;
             if !report.error_code.is_empty() {
                 Ok(PublishTargetTestResult {
@@ -2977,6 +3038,112 @@ pub async fn publish_test_target<R: Runtime>(
     })
     .await
     .map_err(|e| format!("Publish connection test failed: {e}"))?
+}
+
+fn publish_target_blocking(
+    vault_root: &str,
+    state_path: &Path,
+    target: &PersistedPublishTarget,
+    request: &PublishTargetRunRequest,
+    handle: Option<tauri::async_runtime::RuntimeHandle>,
+) -> Result<PublishTargetRunResult, String> {
+    let is_protected = request.password.as_deref().is_some_and(|p| !p.is_empty());
+    let protect_salt = resolve_target_protect_salt(state_path, target, is_protected)?;
+    let (site, is_protected, excluded_count) =
+        build_site_for_target(vault_root, request, &protect_salt)?;
+    let manifest = load_target_manifest(state_path, &target.id);
+
+    let (mut res, next_manifest) = if target.kind == SavedPublishTargetKind::Git
+        && target.host_kind != GitHostKind::Github
+    {
+        let handle = handle.ok_or_else(|| "Missing async runtime handle".to_owned())?;
+        let (mut r, mf) =
+            run_gitlab_or_forgejo_publish_blocking(target, &site, &manifest, false, handle)?;
+        r.protected = is_protected;
+        r.excluded_count = excluded_count;
+        (r, mf)
+    } else {
+        let (pt, creds) = to_brulion_publish_target(target);
+        let report = run_publisher_blocking(
+            &pt,
+            &creds,
+            Some(&site),
+            &manifest,
+            "publish",
+            request.force,
+            handle,
+        )?;
+        let err_msg = if !report.ok {
+            Some(error_text(&report.error_code, &report.error))
+        } else {
+            None
+        };
+        let share_url = if pt.kind == TargetKind::Nextcloud && pt.share && !report.url.is_empty() {
+            Some(report.url.clone())
+        } else {
+            None
+        };
+        let r = PublishTargetRunResult {
+            ok: report.ok,
+            target_id: target.id.clone(),
+            url: report.url.clone(),
+            share_url,
+            files_written: report.uploaded + report.updated,
+            uploaded: report.uploaded,
+            updated: report.updated,
+            deleted: report.deleted,
+            unchanged: report.unchanged,
+            conflicts: report.conflicts.len(),
+            protected: is_protected,
+            excluded_count,
+            warnings: report
+                .warning_codes
+                .iter()
+                .zip(report.warning_details.iter())
+                .map(|(c, d)| {
+                    if d.is_empty() {
+                        c.clone()
+                    } else {
+                        format!("{c}: {d}")
+                    }
+                })
+                .collect(),
+            error: err_msg,
+        };
+        (r, report.manifest)
+    };
+
+    if res.ok {
+        let _ = save_target_manifest(state_path, &target.id, &next_manifest);
+        if !is_protected {
+            remove_target_protect_salt(state_path, &target.id);
+        }
+    }
+
+    let now_str = format!("{}", TimeZone::system().to_datetime(Timestamp::now()));
+    let mut all = load_publish_targets(state_path);
+    if let Some(entry) = all.iter_mut().find(|t| t.id == target.id) {
+        if res.ok {
+            entry.last_published_at = Some(now_str);
+            entry.last_url = if res.url.is_empty() {
+                None
+            } else {
+                Some(res.url.clone())
+            };
+            entry.last_share_url.clone_from(&res.share_url);
+            entry.last_status = "published".to_owned();
+            entry.last_error = None;
+        } else {
+            entry.last_status = "failed".to_owned();
+            entry.last_error.clone_from(&res.error);
+        }
+        let _ = save_publish_targets(state_path, &all);
+    }
+
+    if !res.ok && res.error.is_none() {
+        res.error = Some("Publishing failed".to_owned());
+    }
+    Ok(res)
 }
 
 #[tauri::command]
@@ -3005,97 +3172,13 @@ pub async fn publish_run_target<R: Runtime>(
     let state_path_for_work = state_path.clone();
 
     tauri::async_runtime::spawn_blocking(move || {
-        let (site, is_protected, excluded_count) = build_site_for_target(&vault_root, &request)?;
-        let manifest = load_target_manifest(&state_path_for_work, &target.id);
-
-        let (mut res, next_manifest) = if target.kind == SavedPublishTargetKind::Git
-            && target.host_kind != GitHostKind::Github
-        {
-            let (mut r, mf) =
-                run_gitlab_or_forgejo_publish_blocking(&target, &site, &manifest, false, handle)?;
-            r.protected = is_protected;
-            r.excluded_count = excluded_count;
-            (r, mf)
-        } else {
-            let (pt, creds) = to_brulion_publish_target(&target);
-            let report = run_publisher_blocking(
-                &pt,
-                &creds,
-                Some(&site),
-                &manifest,
-                "publish",
-                request.force,
-                handle,
-            )?;
-            let err_msg = if !report.ok {
-                Some(error_text(&report.error_code, &report.error))
-            } else {
-                None
-            };
-            let share_url =
-                if pt.kind == TargetKind::Nextcloud && pt.share && !report.url.is_empty() {
-                    Some(report.url.clone())
-                } else {
-                    None
-                };
-            let r = PublishTargetRunResult {
-                ok: report.ok,
-                target_id: target.id.clone(),
-                url: report.url.clone(),
-                share_url,
-                files_written: report.uploaded + report.updated,
-                uploaded: report.uploaded,
-                updated: report.updated,
-                deleted: report.deleted,
-                unchanged: report.unchanged,
-                conflicts: report.conflicts.len(),
-                protected: is_protected,
-                excluded_count,
-                warnings: report
-                    .warning_codes
-                    .iter()
-                    .zip(report.warning_details.iter())
-                    .map(|(c, d)| {
-                        if d.is_empty() {
-                            c.clone()
-                        } else {
-                            format!("{c}: {d}")
-                        }
-                    })
-                    .collect(),
-                error: err_msg,
-            };
-            (r, report.manifest)
-        };
-
-        if res.ok {
-            let _ = save_target_manifest(&state_path_for_work, &target.id, &next_manifest);
-        }
-
-        let now_str = format!("{}", TimeZone::system().to_datetime(Timestamp::now()));
-        let mut all = load_publish_targets(&state_path_for_work);
-        if let Some(entry) = all.iter_mut().find(|t| t.id == target.id) {
-            if res.ok {
-                entry.last_published_at = Some(now_str);
-                entry.last_url = if res.url.is_empty() {
-                    None
-                } else {
-                    Some(res.url.clone())
-                };
-                entry.last_share_url.clone_from(&res.share_url);
-                entry.last_status = "published".to_owned();
-                entry.last_error = None;
-            } else {
-                entry.last_status = "failed".to_owned();
-                entry.last_error.clone_from(&res.error);
-            }
-            let _ = save_publish_targets(&state_path_for_work, &all);
-        }
-
-        if !res.ok && res.error.is_none() {
-            res.error = Some("Publishing failed".to_owned());
-        }
-        Ok(res)
+        publish_target_blocking(
+            &vault_root,
+            &state_path_for_work,
+            &target,
+            &request,
+            Some(handle),
+        )
     })
     .await
     .map_err(|e| format!("Remote publish task failed: {e}"))?
@@ -3138,7 +3221,7 @@ pub async fn publish_unpublish_target<R: Runtime>(
                 &manifest,
                 "unpublish",
                 force_flag,
-                handle,
+                Some(handle),
             )?;
             let err_msg = if !report.ok {
                 Some(error_text(&report.error_code, &report.error))
@@ -3939,6 +4022,7 @@ mod tests {
         let state_path = dir.path().join("shell-state.json");
 
         assert!(manifest_file_for_target(&state_path, "target-abc_123").is_ok());
+        assert!(protect_salt_file_for_target(&state_path, "target-abc_123").is_ok());
         for bad in [
             "",
             "   ",
@@ -3957,9 +4041,241 @@ mod tests {
                 "expected rejection for target_id={bad:?}"
             );
             assert!(
+                protect_salt_file_for_target(&state_path, bad).is_err(),
+                "expected salt path rejection for target_id={bad:?}"
+            );
+            assert!(
                 save_target_manifest(&state_path, bad, &PublishManifest::default()).is_err(),
                 "expected save rejection for target_id={bad:?}"
             );
         }
+    }
+
+    #[test]
+    fn protected_saved_target_reuses_salt_for_incremental_publish_and_changes_on_new_password() {
+        let tmp = tempfile::tempdir().unwrap();
+        let vault_dir = tmp.path().join("Notatnik");
+        let dest_dir = tmp.path().join("wydane");
+        let state_path = tmp.path().join("config").join("shell-state.json");
+        fs::create_dir_all(vault_dir.join("assets")).unwrap();
+        fs::create_dir_all(state_path.parent().unwrap()).unwrap();
+        fs::write(
+            vault_dir.join("Notatka ąćęłńóśźż.md"),
+            "# Notatka ąćęłńóśźż\nZażółć gęślą jaźń.\n\n![[obraz.png]]\n",
+        )
+        .unwrap();
+        fs::write(
+            vault_dir.join("assets").join("obraz.png"),
+            b"\x89PNG\r\n\x1a\nobraz",
+        )
+        .unwrap();
+
+        let target = PersistedPublishTarget {
+            id: "t-protected-1".to_owned(),
+            name: "Lokalny chroniony".to_owned(),
+            kind: SavedPublishTargetKind::Local,
+            local_path: dest_dir.to_string_lossy().into_owned(),
+            ..PersistedPublishTarget::default()
+        };
+        save_publish_targets(&state_path, std::slice::from_ref(&target)).expect("save target");
+
+        let vault_str = vault_dir.to_string_lossy().into_owned();
+        let req_pw1 = PublishTargetRunRequest {
+            target_id: target.id.clone(),
+            scope: PublishScopeKind::Vault,
+            page_id: None,
+            tag: None,
+            site_title: "Mój Brulion".to_owned(),
+            include_attachments: true,
+            password: Some("zażółć".to_owned()),
+            password_hint: None,
+            force: false,
+        };
+
+        // 1. First protected publish generates and persists the target's salt.
+        let first = publish_target_blocking(&vault_str, &state_path, &target, &req_pw1, None)
+            .expect("first protected publish");
+        assert!(first.ok, "unexpected error: {:?}", first.error);
+        assert!(first.protected);
+        assert!(first.uploaded >= 3);
+        let salt_file = protect_salt_file_for_target(&state_path, &target.id).unwrap();
+        assert!(
+            salt_file.is_file(),
+            "persisted protect salt file must exist"
+        );
+        let saved_salt_b64 = load_target_protect_salt(&state_path, &target.id);
+        assert!(
+            decode_base64(&saved_salt_b64, Base64Mode::Strict)
+                .is_some_and(|bytes| bytes.len() >= brulion_publish::protect::PROTECT_SALT_SIZE)
+        );
+        let first_manifest = load_target_manifest(&state_path, &target.id);
+        let first_files: Vec<(String, String)> = first_manifest
+            .files
+            .iter()
+            .map(|(p, f)| (p.clone(), f.sha256.clone()))
+            .collect();
+        assert!(first_files.iter().any(|(p, _)| p.starts_with("p/")));
+        assert!(first_files.iter().any(|(p, _)| p.starts_with("f/")));
+
+        // 2. Second publish with the same target and password must reuse the salt:
+        //    identical paths and sha256, 0 uploaded, 0 deleted.
+        let second = publish_target_blocking(&vault_str, &state_path, &target, &req_pw1, None)
+            .expect("second protected publish");
+        assert!(second.ok, "unexpected error: {:?}", second.error);
+        assert!(second.protected);
+        assert_eq!(second.uploaded, 0, "incremental publish re-uploaded files");
+        assert_eq!(second.updated, 0, "incremental publish re-updated files");
+        assert_eq!(second.deleted, 0, "incremental publish re-deleted files");
+        assert_eq!(second.unchanged, first_files.len());
+        assert_eq!(
+            load_target_protect_salt(&state_path, &target.id),
+            saved_salt_b64
+        );
+        let second_manifest = load_target_manifest(&state_path, &target.id);
+        let second_files: Vec<(String, String)> = second_manifest
+            .files
+            .iter()
+            .map(|(p, f)| (p.clone(), f.sha256.clone()))
+            .collect();
+        assert_eq!(second_files, first_files);
+
+        // 3. Changing the password (with the same persisted salt) produces new HMAC paths.
+        let req_pw2 = PublishTargetRunRequest {
+            password: Some("inne-hasło-ąę".to_owned()),
+            password_hint: Some("Podpowiedź ąę".to_owned()),
+            ..req_pw1.clone()
+        };
+        let third = publish_target_blocking(&vault_str, &state_path, &target, &req_pw2, None)
+            .expect("password change publish");
+        assert!(third.ok, "unexpected error: {:?}", third.error);
+        assert!(third.protected);
+        assert!(third.uploaded > 0);
+        assert!(third.deleted > 0);
+        assert_eq!(
+            load_target_protect_salt(&state_path, &target.id),
+            saved_salt_b64
+        );
+        let third_manifest = load_target_manifest(&state_path, &target.id);
+        let third_paths: HashSet<String> = third_manifest.files.keys().cloned().collect();
+        let first_paths: HashSet<String> = first_files.iter().map(|(p, _)| p.clone()).collect();
+        assert_ne!(
+            third_paths
+                .iter()
+                .filter(|p| p.starts_with("p/"))
+                .collect::<Vec<_>>(),
+            first_paths
+                .iter()
+                .filter(|p| p.starts_with("p/"))
+                .collect::<Vec<_>>(),
+            "password change must yield new HMAC page paths"
+        );
+        assert_ne!(
+            third_paths
+                .iter()
+                .filter(|p| p.starts_with("f/"))
+                .collect::<Vec<_>>(),
+            first_paths
+                .iter()
+                .filter(|p| p.starts_with("f/"))
+                .collect::<Vec<_>>(),
+            "password change must yield new HMAC asset paths"
+        );
+
+        // 4. Removing password protection publishes cleanly without leaking any password/salt.
+        let req_plain = PublishTargetRunRequest {
+            password: None,
+            ..req_pw1
+        };
+        let plain = publish_target_blocking(&vault_str, &state_path, &target, &req_plain, None)
+            .expect("unprotected publish");
+        assert!(plain.ok, "unexpected error: {:?}", plain.error);
+        assert!(!plain.protected);
+        assert!(
+            !salt_file.exists(),
+            "protect salt file must be removed when protection is disabled"
+        );
+        assert!(dest_dir.join("Notatka ąćęłńóśźż.html").is_file());
+        assert!(!dest_dir.join("p").exists());
+        assert!(!dest_dir.join("f").exists());
+        let state_text = fs::read_to_string(&state_path).unwrap();
+        assert!(!state_text.contains("zażółć"));
+        assert!(!state_text.contains("inne-hasło-ąę"));
+        let salt_file_text = fs::read_to_string(&salt_file);
+        assert!(salt_file_text.is_err());
+
+        // 5. Corrupted persisted salt recovers cleanly with a valid new salt via ensure_protect_salt.
+        fs::write(&salt_file, b"{\"version\":1,\"protectSalt\":\"too-short\"}").unwrap();
+        let recovered = publish_target_blocking(&vault_str, &state_path, &target, &req_pw2, None)
+            .expect("recovered protected publish");
+        assert!(recovered.ok);
+        assert!(recovered.protected);
+        let recovered_salt = load_target_protect_salt(&state_path, &target.id);
+        assert_ne!(recovered_salt, "too-short");
+        assert!(
+            decode_base64(&recovered_salt, Base64Mode::Strict)
+                .is_some_and(|bytes| bytes.len() >= brulion_publish::protect::PROTECT_SALT_SIZE)
+        );
+        remove_target_protect_salt(&state_path, &target.id);
+        assert!(!salt_file.exists());
+    }
+
+    #[test]
+    fn protected_folder_publish_reuses_salt_and_hashes_across_runs() {
+        let tmp = tempfile::tempdir().unwrap();
+        let vault_dir = tmp.path().join("Notatnik");
+        let dest_dir = tmp.path().join("folder-chroniony");
+        fs::create_dir_all(vault_dir.join("assets")).unwrap();
+        fs::write(
+            vault_dir.join("Notatka ąćęłńóśźż.md"),
+            "# Notatka ąćęłńóśźż\nZażółć gęślą jaźń.\n\n![[kot.png]]\n",
+        )
+        .unwrap();
+        fs::write(
+            vault_dir.join("assets").join("kot.png"),
+            b"\x89PNG\r\n\x1a\nkot",
+        )
+        .unwrap();
+
+        let vault_str = vault_dir.to_string_lossy().into_owned();
+        let req1 = PublishFolderRequest {
+            destination_dir: dest_dir.to_string_lossy().into_owned(),
+            scope: PublishScopeKind::Vault,
+            page_id: None,
+            tag: None,
+            site_title: "Ogród".to_owned(),
+            include_attachments: true,
+            password: Some("zażółć".to_owned()),
+            password_hint: Some("Podpowiedź".to_owned()),
+        };
+
+        publish_to_folder_blocking(&vault_str, &req1).expect("first folder publish");
+        let m1 = read_previous_folder_manifest(&dest_dir);
+        let files1: Vec<(String, String)> = m1
+            .files
+            .iter()
+            .map(|(p, f)| (p.clone(), f.sha256.clone()))
+            .collect();
+
+        publish_to_folder_blocking(&vault_str, &req1).expect("second folder publish");
+        let m2 = read_previous_folder_manifest(&dest_dir);
+        let files2: Vec<(String, String)> = m2
+            .files
+            .iter()
+            .map(|(p, f)| (p.clone(), f.sha256.clone()))
+            .collect();
+        assert_eq!(
+            files2, files1,
+            "second protected folder publish must preserve paths and sha256"
+        );
+
+        let req2 = PublishFolderRequest {
+            password: Some("inne-hasło".to_owned()),
+            ..req1
+        };
+        publish_to_folder_blocking(&vault_str, &req2).expect("password change folder publish");
+        let m3 = read_previous_folder_manifest(&dest_dir);
+        let paths1: HashSet<&String> = m1.files.keys().collect();
+        let paths3: HashSet<&String> = m3.files.keys().collect();
+        assert_ne!(paths3, paths1);
     }
 }
