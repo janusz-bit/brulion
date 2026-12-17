@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react';
 import { Button } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
 import { normalizeRpcError, openExternalUrl } from '@/rpc';
+import { createNewPage } from '@/rpc/createNewPage';
 import { useAppStore } from '@/store/appStore';
 
 export function normalizeWebViewerUrl(raw: string): string {
@@ -73,7 +74,7 @@ export function WebViewerView() {
       } catch {
         // fallback host title
       }
-      const created = await client.call('page.create', { title: `Clip — ${host}` });
+      const created = await createNewPage(client, `Clip — ${host}`);
       const escapedSource = escapeYamlDoubleQuoted(currentUrl);
       await client.call('page.write', {
         pageId: created.id,
