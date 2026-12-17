@@ -1,41 +1,43 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Polish is Brulion's default language; English is in values-en, German in values-de. -->
+<!-- English is the default (docs/DECISIONS.md, "English first"): a phone in any other language than
+     Polish (values-pl) or German (values-de) sees these. The in-app language picks one of the three
+     (AppLanguage.kt). tests/scripts/tst_android_resources.py keeps the three key sets equal. -->
 <resources>
-    <string name="brulion_channel_reminders">Przypomnienia</string>
-    <string name="brulion_channel_reminders_description">Przypomnienia z notatek i zadań Brulionu</string>
-    <string name="brulion_channel_alarms">Alarmy</string>
-    <string name="brulion_channel_alarms_description">Przypomnienia oznaczone jako alarm: dźwięk budzika, dzwoni do reakcji (domyślnie najwyżej 10 minut)</string>
-    <string name="brulion_channel_missed_alarms">Przegapione alarmy</string>
-    <string name="brulion_channel_missed_alarms_description">Alarmy, które przestały dzwonić bez reakcji — ciche powiadomienie, stuknięcie otwiera notatkę</string>
-    <string name="brulion_reminder_default_title">Przypomnienie</string>
-    <string name="brulion_action_snooze">Drzemka 10 min</string>
-    <string name="brulion_action_done">Gotowe</string>
-    <string name="brulion_action_ok">Wyłącz</string>
-    <string name="brulion_action_open">Otwórz notatkę</string>
+    <string name="brulion_channel_reminders">Reminders</string>
+    <string name="brulion_channel_reminders_description">Reminders from Brulion notes and tasks</string>
+    <string name="brulion_channel_alarms">Alarms</string>
+    <string name="brulion_channel_alarms_description">Reminders marked as alarms: alarm sound, rings until you react (10 minutes at most by default)</string>
+    <string name="brulion_channel_missed_alarms">Missed alarms</string>
+    <string name="brulion_channel_missed_alarms_description">Alarms that stopped ringing with no reaction — a silent notification, tap to open the note</string>
+    <string name="brulion_reminder_default_title">Reminder</string>
+    <string name="brulion_action_snooze">Snooze 10 min</string>
+    <string name="brulion_action_done">Done</string>
+    <string name="brulion_action_ok">Dismiss</string>
+    <string name="brulion_action_open">Open note</string>
     <!-- %1$s: time of the reminder, e.g. 09:00 -->
-    <string name="brulion_missed">Przegapione · %1$s</string>
+    <string name="brulion_missed">Missed · %1$s</string>
     <!-- %1$s: time of the alarm, e.g. 06:30; shown when it rang out with no reaction -->
-    <string name="brulion_missed_alarm">Przegapiony alarm · %1$s</string>
+    <string name="brulion_missed_alarm">Missed alarm · %1$s</string>
     <!-- %1$s: time of the alarm, e.g. 09:00 -->
     <string name="brulion_alarm_label">Alarm · %1$s</string>
     <string name="brulion_alarm_heading">Alarm</string>
-    <string name="brulion_alarm_slide_hint">Przesuń w lewo, aby odłożyć, w prawo, aby wyłączyć</string>
-    <string name="brulion_pick_reminder_sound">Dźwięk przypomnienia</string>
-    <string name="brulion_pick_alarm_sound">Dźwięk alarmu</string>
+    <string name="brulion_alarm_slide_hint">Slide left to snooze, right to dismiss</string>
+    <string name="brulion_pick_reminder_sound">Reminder sound</string>
+    <string name="brulion_pick_alarm_sound">Alarm sound</string>
     <string name="brulion_share_label">Brulion</string>
-    <string name="brulion_share_nothing">Nic do zapisania</string>
+    <string name="brulion_share_nothing">Nothing to save</string>
     <string name="brulion_automation_label">Brulion</string>
-    <string name="brulion_automation_unusable">To nie jest żądanie dla Brulionu</string>
+    <string name="brulion_automation_unusable">This is not a Brulion request</string>
     <!-- %1$s: error code -->
-    <string name="brulion_automation_failed">Brulion nie mógł tego zrobić: %1$s</string>
-    <string name="brulion_tile_note">Szybka notatka</string>
-    <string name="brulion_tile_task">Nowe zadanie</string>
-    <string name="brulion_shortcut_note">Szybka notatka</string>
-    <string name="brulion_shortcut_task">Nowe zadanie</string>
-    <string name="brulion_shortcut_today">Dzisiejszy dziennik</string>
-    <string name="brulion_shortcut_search">Szukaj</string>
-    <string name="brulion_channel_agents">AI przy pracy</string>
-    <string name="brulion_channel_agents_description">Aktywne sesje agentów AI działają dalej przy wygaszonym ekranie</string>
-    <string name="brulion_agent_working">Agent AI odpowiada…</string>
-    <string name="brulion_agent_stop">Zatrzymaj</string>
+    <string name="brulion_automation_failed">Brulion could not do it: %1$s</string>
+    <string name="brulion_tile_note">Quick note</string>
+    <string name="brulion_tile_task">New task</string>
+    <string name="brulion_shortcut_note">Quick note</string>
+    <string name="brulion_shortcut_task">New task</string>
+    <string name="brulion_shortcut_today">Today\'s journal</string>
+    <string name="brulion_shortcut_search">Search</string>
+    <string name="brulion_channel_agents">AI at work</string>
+    <string name="brulion_channel_agents_description">Active AI agent sessions keep running while the screen is off</string>
+    <string name="brulion_agent_working">An AI agent is answering…</string>
+    <string name="brulion_agent_stop">Stop</string>
 </resources>

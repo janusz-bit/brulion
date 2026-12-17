@@ -27,7 +27,11 @@ class AutomationActivity : Activity() {
     val uri = Automation.requestUri(intent)
     if (uri == null) {
       Log.w(TAG, "an intent without a brulion:// request")
-      Toast.makeText(applicationContext, R.string.brulion_automation_unusable, Toast.LENGTH_SHORT).show()
+      Toast.makeText(
+        applicationContext,
+        AppLanguage.localized(applicationContext).getString(R.string.brulion_automation_unusable),
+        Toast.LENGTH_SHORT
+      ).show()
       finish()
       return
     }

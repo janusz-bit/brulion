@@ -268,16 +268,24 @@ class AgentService : Service() {
       }
     }
 
+    /** Re-creates the agents' channel with its name in the app's language, if it exists. */
+    fun renameChannel(context: Context) {
+      if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
+      val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
+      if (manager.getNotificationChannel(CHANNEL_AGENTS) != null) ensureChannel(context)
+    }
+
     fun ensureChannel(context: Context) {
       if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
       val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
+      val text = AppLanguage.localized(context)
       val channel =
         NotificationChannel(
           CHANNEL_AGENTS,
-          context.getString(R.string.brulion_channel_agents),
+          text.getString(R.string.brulion_channel_agents),
           NotificationManager.IMPORTANCE_LOW
         )
-      channel.description = context.getString(R.string.brulion_channel_agents_description)
+      channel.description = text.getString(R.string.brulion_channel_agents_description)
       channel.setShowBadge(false)
       manager.createNotificationChannel(channel)
     }
@@ -287,7 +295,7 @@ class AgentService : Service() {
       val builder =
         NotificationCompat.Builder(context, CHANNEL_AGENTS)
           .setSmallIcon(R.drawable.ic_stat_brulion)
-          .setContentTitle(work.title.ifEmpty { context.getString(R.string.brulion_agent_working) })
+          .setContentTitle(work.title.ifEmpty { AppLanguage.localized(context).getString(R.string.brulion_agent_working) })
           .setOngoing(true)
           .setOnlyAlertOnce(true)
           .setSilent(true)

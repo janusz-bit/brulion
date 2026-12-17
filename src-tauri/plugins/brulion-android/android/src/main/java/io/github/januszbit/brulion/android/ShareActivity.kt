@@ -59,7 +59,11 @@ class ShareActivity : Activity() {
 
   private fun finishWith(json: String?) {
     if (json == null) {
-      Toast.makeText(applicationContext, R.string.brulion_share_nothing, Toast.LENGTH_SHORT).show()
+      Toast.makeText(
+        applicationContext,
+        AppLanguage.localized(applicationContext).getString(R.string.brulion_share_nothing),
+        Toast.LENGTH_SHORT
+      ).show()
     } else {
       BrulionAndroidPlugin.deliverShare(json)
       packageManager.getLaunchIntentForPackage(packageName)?.let { launch ->

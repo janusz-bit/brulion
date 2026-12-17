@@ -548,7 +548,8 @@ export function AndroidPlatformBridge() {
     });
   }, [isAndroid, settings, settings?.androidBackgroundCheckEnabled, settings?.androidBackgroundCheckMinutes]);
 
-  // 2. Keep dynamic launcher shortcuts synced with localized labels.
+  // 2. Keep dynamic launcher shortcuts synced with localized labels, and the plugin with the
+  // in-app language for its own notifications, alarms and toasts.
   useEffect(() => {
     if (!isAndroid) return;
     return deferStartupSync(() => {
@@ -557,6 +558,7 @@ export function AndroidPlatformBridge() {
         taskLabel: t('androidSetTileQuickTask'),
         todayLabel: t('androidSetShortcutToday'),
         searchLabel: t('androidSetShortcutSearch'),
+        language,
       });
     });
   }, [isAndroid, language, t]);

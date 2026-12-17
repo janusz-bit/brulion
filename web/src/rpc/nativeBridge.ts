@@ -7095,6 +7095,11 @@ export interface AndroidRefreshShortcutsArgs {
   noteLabel?: string;
   taskLabel?: string;
   searchLabel?: string;
+  /**
+   * The in-app language (`en`, `pl`, `de`). The plugin keeps it for the native texts it shows
+   * while the page is not running: notifications, alarms, toasts (`AppLanguage.kt`).
+   */
+  language?: string;
 }
 
 export type AndroidBiometricCode =

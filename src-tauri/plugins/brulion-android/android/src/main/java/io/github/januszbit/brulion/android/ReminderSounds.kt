@@ -239,7 +239,7 @@ internal object ReminderSounds {
   fun pickerIntent(context: Context, kind: SoundKind, current: SoundChoice): Intent {
     val type = if (kind == SoundKind.ALARM) RingtoneManager.TYPE_ALARM else RingtoneManager.TYPE_NOTIFICATION
     val title =
-      context.getString(
+      AppLanguage.localized(context).getString(
         if (kind == SoundKind.ALARM) R.string.brulion_pick_alarm_sound else R.string.brulion_pick_reminder_sound
       )
     val intent =

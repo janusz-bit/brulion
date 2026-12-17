@@ -535,6 +535,43 @@ describe('AndroidPlatformBridge Docs vault isolation and debounced widget refres
     expect(resumedVaultRoot).toBe(userVaultRoot);
   });
 
+  it('sends the in-app language with the launcher labels so native notifications and alarms follow it', async () => {
+    const shortcuts: Array<Record<string, unknown>> = [];
+    setupAndroidTauriInternals({
+      native: (command, args) => {
+        if (command !== `plugin:${ANDROID_PLUGIN_NAME}|refresh_shortcuts`) return undefined;
+        shortcuts.push(args);
+        return { count: 4 };
+      },
+    });
+    const client = createAndroidMockClient();
+
+    await act(async () => {
+      await useAppStore.getState().bootstrap(client);
+    });
+    render(<AndroidPlatformBridge />);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(600);
+      await flushMicrotasks();
+    });
+
+    // The deferred start sends the notebook's language (Polish here) with Polish labels.
+    expect(shortcuts.length).toBeGreaterThanOrEqual(1);
+    expect(shortcuts[shortcuts.length - 1]).toMatchObject({ language: 'pl', noteLabel: 'Szybka notatka' });
+
+    // Each change of the in-app language reaches Kotlin (AppLanguage.kt) again.
+    for (const language of ['de', 'en', 'pl'] as const) {
+      shortcuts.length = 0;
+      await act(async () => {
+        await useAppStore.getState().updateSettings({ language });
+        await vi.advanceTimersByTimeAsync(600);
+        await flushMicrotasks();
+      });
+      expect(shortcuts.length).toBeGreaterThanOrEqual(1);
+      expect(shortcuts[shortcuts.length - 1]?.language).toBe(language);
+    }
+  });
+
   it('coalesces rapid in-app task, page, and setting edits into one debounced publish_widget_snapshot with Polish diacritics', async () => {
     const natives = setupAndroidTauriInternals();
     const client = createAndroidMockClient();

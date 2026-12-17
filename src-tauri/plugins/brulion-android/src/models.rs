@@ -240,6 +240,10 @@ pub struct RefreshShortcutsArgs {
     pub task_label: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub search_label: Option<String>,
+    /// The app's language (`en`, `pl`, `de`): Kotlin keeps it for the native texts (notifications,
+    /// alarms, toasts) shown while the page is not running (`AppLanguage.kt`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub language: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -535,6 +539,33 @@ mod tests {
             line: 3,
             ring_minutes: None,
         }
+    }
+
+    /// The app's language reaches Kotlin's `RefreshShortcutsArgs.language` with the labels.
+    #[test]
+    fn refresh_shortcuts_args_carry_the_app_language() {
+        let args = RefreshShortcutsArgs {
+            today_label: Some("Dzisiejszy dziennik".into()),
+            note_label: Some("Szybka notatka".into()),
+            task_label: None,
+            search_label: None,
+            language: Some("pl".into()),
+        };
+        assert_eq!(
+            serde_json::to_value(&args).unwrap(),
+            json!({
+                "todayLabel": "Dzisiejszy dziennik",
+                "noteLabel": "Szybka notatka",
+                "language": "pl",
+            })
+        );
+        // Without one (an older page) nothing is sent and Kotlin keeps what it has.
+        let none: RefreshShortcutsArgs = serde_json::from_value(json!({})).unwrap();
+        assert_eq!(none.language, None);
+        assert!(serde_json::to_value(&none)
+            .unwrap()
+            .get("language")
+            .is_none());
     }
 
     /// The notification's Stop button reaches the Kotlin plugin with the page's own label.

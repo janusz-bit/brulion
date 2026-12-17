@@ -155,6 +155,7 @@ pub(crate) async fn refresh_shortcuts<R: Runtime>(
     note_label: Option<String>,
     task_label: Option<String>,
     search_label: Option<String>,
+    language: Option<String>,
 ) -> Result<RefreshShortcutsResult, String> {
     platform::refresh_shortcuts(
         &app,
@@ -163,6 +164,7 @@ pub(crate) async fn refresh_shortcuts<R: Runtime>(
             note_label,
             task_label,
             search_label,
+            language,
         },
     )
     .await
