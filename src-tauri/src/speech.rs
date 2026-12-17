@@ -630,31 +630,15 @@ pub async fn speech_transcribe_file<R: Runtime>(
         let formatted = transcript_text(&raw_texts);
         let mut saved_page_id = None;
         if save_to_note.unwrap_or(true) && !formatted.trim().is_empty() {
-            let stem = Path::new(path.trim())
-                .file_stem()
-                .and_then(|s| s.to_str())
-                .unwrap_or("Transcript");
-            let state = app_for_work.state::<Mutex<AppBackend>>();
-            let mut backend = state.lock().unwrap_or_else(|e| e.into_inner());
-            if let Ok(created) = backend.dispatch(
-                "page.create",
-                serde_json::json!({ "title": format!("Transcript — {stem}") }),
-            ) && let Some(pid) = created.get("id").and_then(serde_json::Value::as_str)
-            {
-                let initial = format!("# Transcript — {stem}\n\n![{stem}]({})\n", path.trim());
-                let body = place_timed_transcript(&initial, path.trim(), None, &segments, None)
-                    .or_else(|| place_transcript(&initial, path.trim(), None, &formatted))
-                    .map(|placed| placed.content)
-                    .unwrap_or_else(|| format!("{initial}\n{formatted}\n"));
-                let _ = backend.dispatch(
-                    "page.write",
-                    serde_json::json!({ "pageId": pid, "content": body }),
-                );
-                for ev in backend.drain_events() {
-                    let _ = app_for_work.emit(crate::rpc::SHELL_EVENT, &ev);
-                }
-                saved_page_id = Some(pid.to_owned());
+            let (pid, events) = {
+                let state = app_for_work.state::<Mutex<AppBackend>>();
+                let mut backend = state.lock().unwrap_or_else(|e| e.into_inner());
+                save_transcript_note(&mut backend, &path, &segments, &formatted)
+            };
+            for ev in events {
+                let _ = app_for_work.emit(crate::rpc::SHELL_EVENT, &ev);
             }
+            saved_page_id = pid;
         }
 
         let _ = app_for_work.emit(
@@ -870,6 +854,101 @@ pub async fn speech_dictation_stop<R: Runtime>(
     Ok(update)
 }
 
+/// Maximum numbered transcript page attempts (`Transcript — {stem}`, then `2..=100`), matching
+/// `web/src/rpc/createNewPage.ts`.
+const MAX_TRANSCRIPT_PAGE_NUMBER: usize = 100;
+
+/// Maximum UTF-8 bytes kept in the base title before appending `" 100"` so `brulion-notebook`'s
+/// 200-byte filename limit never truncates the disambiguating number off an overlong stem.
+const MAX_NUMBERED_TRANSCRIPT_BASE_BYTES: usize = 195;
+
+fn truncate_utf8_bytes(s: &str, max_bytes: usize) -> &str {
+    if s.len() <= max_bytes {
+        return s;
+    }
+    let mut end = max_bytes;
+    while !s.is_char_boundary(end) {
+        end -= 1;
+    }
+    s[..end].trim_end()
+}
+
+/// Creates a fresh transcript note (`Transcript — {stem}`, or `Transcript — {stem} 2..=100` when
+/// an existing note differs only in letter case) and writes the timestamped transcript body into
+/// it without ever overwriting an existing case-twin note.
+fn save_transcript_note(
+    backend: &mut AppBackend,
+    media_path: &str,
+    segments: &[Segment],
+    formatted: &str,
+) -> (Option<String>, Vec<brulion_app_shell::ShellEvent>) {
+    let mut events = backend.drain_events();
+    let trimmed_path = media_path.trim();
+    let stem = Path::new(trimmed_path)
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or("Transcript");
+    let base_title = format!("Transcript — {stem}");
+    let numbered_base = truncate_utf8_bytes(&base_title, MAX_NUMBERED_TRANSCRIPT_BASE_BYTES);
+
+    for n in 1..=MAX_TRANSCRIPT_PAGE_NUMBER {
+        let candidate_title = if n == 1 {
+            base_title.clone()
+        } else {
+            format!("{numbered_base} {n}")
+        };
+        let create_outcome = backend.dispatch_with_effects(
+            "page.create",
+            serde_json::json!({ "title": candidate_title }),
+        );
+        let Ok(created) = create_outcome.result else {
+            return (None, events);
+        };
+        if created.get("existing").and_then(serde_json::Value::as_bool) == Some(true) {
+            continue;
+        }
+        let Some(pid) = created
+            .get("id")
+            .and_then(serde_json::Value::as_str)
+            .filter(|id| !id.is_empty())
+        else {
+            return (None, events);
+        };
+        events.extend(create_outcome.events);
+
+        let chosen_title = created
+            .get("title")
+            .and_then(serde_json::Value::as_str)
+            .filter(|t| !t.is_empty())
+            .unwrap_or(&candidate_title);
+        let base_content = created
+            .get("content")
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or("");
+        let initial = format!("# {chosen_title}\n\n![{stem}]({trimmed_path})\n");
+        let body = place_timed_transcript(&initial, trimmed_path, None, segments, None)
+            .or_else(|| place_transcript(&initial, trimmed_path, None, formatted))
+            .map(|placed| placed.content)
+            .unwrap_or_else(|| format!("{initial}\n{formatted}\n"));
+        let write_outcome = backend.dispatch_with_effects(
+            "page.write",
+            serde_json::json!({
+                "pageId": pid,
+                "content": body,
+                "baseContent": base_content,
+            }),
+        );
+        if write_outcome.result.is_ok() {
+            events.extend(write_outcome.events);
+            return (Some(pid.to_owned()), events);
+        }
+        return (None, events);
+    }
+
+    (None, events)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -948,5 +1027,177 @@ mod tests {
         assert!(!win.is_null());
         live.heard(&win, &[Segment::new(0, 3500, "Zrób notatkę ze spotkania")]);
         assert!(live.text().contains("Zrób notatkę ze spotkania"));
+    }
+
+    fn test_backend_with_vault() -> (tempfile::TempDir, PathBuf, AppBackend) {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let state_path = tmp.path().join("config").join("shell-state.json");
+        let vault_dir = tmp.path().join("Brulion");
+        let mut backend = AppBackend::with_state_path_and_default_vault(
+            Some(state_path),
+            Some(vault_dir.clone()),
+        );
+        let _ = backend.drain_events();
+        (tmp, vault_dir, backend)
+    }
+
+    fn seed_note(backend: &mut AppBackend, title: &str, content: &str) -> String {
+        let created = backend
+            .dispatch("page.create", serde_json::json!({ "title": title }))
+            .expect("page.create seed note");
+        assert_ne!(
+            created.get("existing").and_then(serde_json::Value::as_bool),
+            Some(true),
+            "seed note '{title}' unexpectedly matched an existing twin"
+        );
+        let pid = created["id"].as_str().expect("seed page id").to_owned();
+        backend
+            .dispatch(
+                "page.write",
+                serde_json::json!({ "pageId": pid, "content": content }),
+            )
+            .expect("page.write seed note");
+        let _ = backend.drain_events();
+        pid
+    }
+
+    #[test]
+    fn save_transcript_note_numbers_case_twins_and_preserves_existing_polish_crlf_bytes() {
+        let (_tmp, vault_dir, mut backend) = test_backend_with_vault();
+
+        // 1. Fresh creation when no case-twin exists (`Transcript — Nowe` without suffix).
+        let fresh_segs = vec![Segment::new(0, 2100, "Świeża notatka głosowa ąćęłńóśźż.")];
+        let fresh_text = transcript_text(&["Świeża notatka głosowa ąćęłńóśźż."]);
+        let (fresh_id, fresh_events) =
+            save_transcript_note(&mut backend, "Nowe.m4a", &fresh_segs, &fresh_text);
+        assert_eq!(fresh_id.as_deref(), Some("Transcript — Nowe.md"));
+        assert!(!fresh_events.is_empty());
+        let fresh_content = fs::read_to_string(vault_dir.join("Transcript — Nowe.md")).unwrap();
+        assert!(
+            fresh_content.starts_with("# Transcript — Nowe\n\n![Nowe](Nowe.m4a)\n"),
+            "unexpected fresh note content: {fresh_content:?}"
+        );
+        assert!(fresh_content.contains("Świeża notatka głosowa ąćęłńóśźż."));
+
+        // 2. Pre-existing `Transcript — Żółć` with known Polish bytes and CRLF line ending.
+        let original_crlf = "Poprzednia transkrypcja: ąćęłńóśźż\r\n";
+        let first_id = seed_note(&mut backend, "Transcript — Żółć", original_crlf);
+        assert_eq!(first_id, "Transcript — Żółć.md");
+        let first_path = vault_dir.join(&first_id);
+        assert_eq!(fs::read(&first_path).unwrap(), original_crlf.as_bytes());
+
+        // Saving a transcript for lowercase stem `żółć` must create `Transcript — żółć 2` and
+        // leave `Transcript — Żółć.md` byte-identical.
+        let second_segs = vec![Segment::new(0, 2400, "Nowe nagranie o żółci i gęślach.")];
+        let second_text = transcript_text(&["Nowe nagranie o żółci i gęślach."]);
+        let (second_id, second_events) = save_transcript_note(
+            &mut backend,
+            "Załączniki/żółć.m4a",
+            &second_segs,
+            &second_text,
+        );
+        assert_eq!(second_id.as_deref(), Some("Transcript — żółć 2.md"));
+        assert_ne!(second_id.as_deref(), Some(first_id.as_str()));
+        assert!(!second_events.is_empty());
+        assert_eq!(
+            fs::read(&first_path).unwrap(),
+            original_crlf.as_bytes(),
+            "existing case-twin note must remain byte-identical (including CRLF)"
+        );
+        let second_path = vault_dir.join("Transcript — żółć 2.md");
+        let second_bytes = fs::read(&second_path).unwrap();
+        let second_content = std::str::from_utf8(&second_bytes).unwrap();
+        assert!(
+            second_content.starts_with("# Transcript — żółć 2\n\n![żółć](Załączniki/żółć.m4a)\n"),
+            "unexpected second note content: {second_content:?}"
+        );
+        assert!(second_content.contains("Nowe nagranie o żółci i gęślach."));
+
+        // 3. Saving a third transcript for uppercase stem `ŻÓŁĆ` must advance to `Transcript — ŻÓŁĆ 3`.
+        let third_segs = vec![Segment::new(0, 1800, "Trzecie podejście: źdźbło i ćma.")];
+        let third_text = transcript_text(&["Trzecie podejście: źdźbło i ćma."]);
+        let (third_id, third_events) =
+            save_transcript_note(&mut backend, "ŻÓŁĆ.wav", &third_segs, &third_text);
+        assert_eq!(third_id.as_deref(), Some("Transcript — ŻÓŁĆ 3.md"));
+        assert!(!third_events.is_empty());
+        assert_eq!(fs::read(&first_path).unwrap(), original_crlf.as_bytes());
+        assert_eq!(fs::read(&second_path).unwrap(), second_bytes);
+        let third_content = fs::read_to_string(vault_dir.join("Transcript — ŻÓŁĆ 3.md")).unwrap();
+        assert!(
+            third_content.starts_with("# Transcript — ŻÓŁĆ 3\n\n![ŻÓŁĆ](ŻÓŁĆ.wav)\n"),
+            "unexpected third note content: {third_content:?}"
+        );
+        assert!(third_content.contains("Trzecie podejście: źdźbło i ćma."));
+    }
+
+    #[test]
+    fn save_transcript_note_leaves_all_notes_untouched_when_number_cap_is_exhausted() {
+        let (_tmp, vault_dir, mut backend) = test_backend_with_vault();
+
+        let mut expected_files: Vec<(PathBuf, Vec<u8>)> = Vec::with_capacity(100);
+        for n in 1..=100usize {
+            let title = if n == 1 {
+                "Transcript — Żółć".to_owned()
+            } else {
+                format!("Transcript — Żółć {n}")
+            };
+            let body = format!("Notatka nr {n}: zażółć gęślą jaźń\r\n");
+            let pid = seed_note(&mut backend, &title, &body);
+            let path = vault_dir.join(&pid);
+            let raw = fs::read(&path).unwrap();
+            assert_eq!(raw, body.as_bytes());
+            expected_files.push((path, raw));
+        }
+
+        let segs = vec![Segment::new(0, 1500, "Nadmiarowa transkrypcja 101.")];
+        let formatted = transcript_text(&["Nadmiarowa transkrypcja 101."]);
+        let (saved_id, events) = save_transcript_note(&mut backend, "żółć.m4a", &segs, &formatted);
+
+        assert_eq!(saved_id, None, "cap exhaustion must return None");
+        assert!(
+            events.is_empty(),
+            "cap exhaustion must not emit spurious shell events"
+        );
+        assert!(backend.drain_events().is_empty());
+        assert!(!vault_dir.join("Transcript — żółć 101.md").exists());
+        assert!(!vault_dir.join("Transcript — Żółć 101.md").exists());
+
+        for (path, expected_bytes) in &expected_files {
+            assert_eq!(
+                &fs::read(path).unwrap(),
+                expected_bytes,
+                "existing file {} was modified on cap exhaustion",
+                path.display()
+            );
+        }
+    }
+
+    #[test]
+    fn save_transcript_note_disambiguates_overlong_polish_stem_case_twin() {
+        let (_tmp, vault_dir, mut backend) = test_backend_with_vault();
+        let upper_stem = format!("ŻÓŁĆ-{}", "ĄĆĘŁŃÓŚŹŻ".repeat(15));
+        let lower_stem = upper_stem.to_lowercase();
+        let original = "Długa nazwa pliku: ąćęłńóśźż\r\n";
+        let first_id = seed_note(
+            &mut backend,
+            &format!("Transcript — {upper_stem}"),
+            original,
+        );
+        let first_path = vault_dir.join(&first_id);
+        assert_eq!(fs::read(&first_path).unwrap(), original.as_bytes());
+
+        let segs = vec![Segment::new(0, 1000, "Druga długa transkrypcja.")];
+        let formatted = transcript_text(&["Druga długa transkrypcja."]);
+        let media = format!("{lower_stem}.m4a");
+        let (second_id, events) = save_transcript_note(&mut backend, &media, &segs, &formatted);
+
+        let second_id = second_id.expect("overlong case-twin should still find numbered slot 2");
+        assert_ne!(second_id, first_id);
+        assert!(
+            second_id.ends_with(" 2.md"),
+            "expected numbered suffix on {second_id}"
+        );
+        assert!(!events.is_empty());
+        assert_eq!(fs::read(&first_path).unwrap(), original.as_bytes());
     }
 }
