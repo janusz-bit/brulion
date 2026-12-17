@@ -11,7 +11,7 @@ use brulion_dates::{Date, Now, add_days, days_to, iso_date, parse_iso_date};
 use brulion_index::VaultIndex;
 use brulion_markdown::{TaskStatus, set_task_status};
 use brulion_notebook::{append_block, ensure_journal};
-use brulion_text::fold_key;
+use brulion_text::{fold_key, preferred_eol, split_lines};
 use brulion_util::paths;
 use brulion_vault::{ChangeSource, Vault};
 
@@ -171,18 +171,22 @@ pub fn log_gym_set(
         "[ ]"
     };
     let ex_key = fold_key(exercise_name);
-    let existing = vault.read_text(&path).unwrap_or_default();
-    let mut lines: Vec<String> = existing.lines().map(ToOwned::to_owned).collect();
+    let existing = read_utf8_for_edit(vault, &path)?;
+    // Each line with its own terminator: the edit below splices into `existing`, so every other
+    // byte of the note stays as it was.
+    let lines = split_lines(&existing);
 
     // Find an existing `#trening` / `#workout` block in this daily note.
-    let workout_idx = lines.iter().position(|line| is_workout_header_line(line));
+    let workout_idx = lines
+        .iter()
+        .position(|line| is_workout_header_line(line.text));
 
     let updated = if let Some(w_idx) = workout_idx {
-        let base_indent = leading_indent(&lines[w_idx]);
+        let base_indent = leading_indent(lines[w_idx].text);
         let mut end_idx = w_idx + 1;
         let mut matched_ex_idx: Option<usize> = None;
         while end_idx < lines.len() {
-            let l = &lines[end_idx];
+            let l = lines[end_idx].text;
             if l.trim().is_empty() {
                 break;
             }
@@ -198,26 +202,33 @@ pub fn log_gym_set(
             end_idx += 1;
         }
 
+        let mut out = existing.clone();
         if let Some(ex_idx) = matched_ex_idx {
-            let current = lines[ex_idx].trim_end().to_string();
+            let line = lines[ex_idx];
+            let current = line.text.trim_end().to_string();
             let with_done = if params.done.unwrap_or(true) {
                 current.replacen("- [ ] ", "- [x] ", 1)
             } else {
                 current
             };
-            lines[ex_idx] = format!("{with_done}; {set_spec}");
+            out.replace_range(
+                line.start..line.start + line.text.len(),
+                &format!("{with_done}; {set_spec}"),
+            );
         } else {
             let child_indent = " ".repeat(base_indent + 2);
-            lines.insert(
-                end_idx,
-                format!("{child_indent}- {check_mark} [[{exercise_name}]] {set_spec}"),
-            );
+            let new_line = format!("{child_indent}- {check_mark} [[{exercise_name}]] {set_spec}");
+            let eol = preferred_eol(&lines, end_idx - 1).as_str();
+            match lines.get(end_idx) {
+                Some(next) => out.insert_str(next.start, &format!("{new_line}{eol}")),
+                // The block ends a note without a trailing newline: it stays without one.
+                None => {
+                    out.push_str(eol);
+                    out.push_str(&new_line);
+                }
+            }
         }
-        let mut joined = lines.join("\n");
-        if !joined.ends_with('\n') {
-            joined.push('\n');
-        }
-        joined
+        out
     } else {
         let tag = workout_tag(ctx.language);
         let default_title = match ctx.language {
@@ -259,6 +270,22 @@ pub fn log_gym_set(
         page_id: path,
         summary,
     })
+}
+
+/// The text of the note at `path` for an edit that writes it back. [`Vault::read_text`] decodes
+/// lossily (a Windows-1250 note would be saved with U+FFFD in place of its letters), so a file
+/// that is not UTF-8 is refused, as is one that cannot be read (an empty text would replace it).
+/// A BOM is left out here; the vault's write puts it back.
+fn read_utf8_for_edit(vault: &mut Vault, path: &str) -> Result<String, RpcError> {
+    let bytes = vault
+        .read_binary(path)
+        .ok_or_else(|| RpcError::io(format!("Cannot read {path}")))?;
+    if std::str::from_utf8(&bytes).is_err() {
+        return Err(RpcError::invalid_params(format!(
+            "Cannot change {path}: the file is not valid UTF-8 text"
+        )));
+    }
+    Ok(brulion_vault::util::decode_utf8(&bytes))
 }
 
 /// Start a workout from a `#plan-treningowy` / `#workout-plan` page by appending its exercises
@@ -1862,7 +1889,192 @@ fn is_workout_plan_tag(tag: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::is_workout_plan_tag;
+    use std::collections::HashMap;
+    use std::sync::Arc;
+
+    use brulion_index::VaultIndex;
+    use brulion_notebook::journal_file_for;
+    use brulion_vault::{MemFs, SystemClock, Vault, VaultFs};
+    use jiff::civil::date;
+    use jiff::tz::TimeZone;
+
+    use super::{is_workout_plan_tag, log_gym_set};
+    use crate::planning::PlanningContext;
+    use crate::protocol::{GymLogSetParams, GymMutationResult, RpcError, UiLanguage};
+
+    /// A notebook whose journal of 2026-12-17 holds `note`, byte for byte.
+    struct Day {
+        fs: MemFs,
+        vault: Vault,
+        index: VaultIndex,
+        path: String,
+    }
+
+    impl Day {
+        fn new(note: &[u8]) -> Self {
+            let fs = MemFs::new();
+            fs.mkdir_p("/vault");
+            let mut vault = Vault::new(
+                "/vault",
+                "test",
+                Arc::new(fs.clone()),
+                Arc::new(SystemClock),
+            );
+            assert!(vault.open().is_ok());
+            let path = journal_file_for(&mut vault, date(2026, 12, 17));
+            assert!(fs.write_file(&format!("/vault/{path}"), note, None));
+            Day {
+                fs,
+                vault,
+                index: VaultIndex::new(brulion_markdown::VaultConfig::default()),
+                path,
+            }
+        }
+
+        fn log(&mut self, exercise: &str, weight: f64) -> Result<GymMutationResult, RpcError> {
+            let params = GymLogSetParams {
+                exercise: exercise.to_owned(),
+                weight: Some(weight),
+                reps: Some(5),
+                sets_count: None,
+                rpe: None,
+                bodyweight: false,
+                duration_sec: None,
+                distance_km: None,
+                unit: None,
+                done: None,
+                workout_title: None,
+                date: None,
+            };
+            let ctx = PlanningContext {
+                now_local: date(2026, 12, 17).at(18, 0, 0, 0),
+                tz: TimeZone::UTC,
+                language: UiLanguage::Pl,
+                waiting_agents_count: 0,
+            };
+            log_gym_set(
+                &mut self.vault,
+                &mut self.index,
+                &mut HashMap::new(),
+                &params,
+                &ctx,
+            )
+        }
+
+        fn bytes(&self) -> Vec<u8> {
+            let mut out = Vec::new();
+            let mut file = self
+                .fs
+                .open_read(&format!("/vault/{}", self.path))
+                .expect("journal");
+            std::io::Read::read_to_end(&mut file, &mut out).expect("read");
+            out
+        }
+
+        fn text(&self) -> String {
+            String::from_utf8(self.bytes()).expect("UTF-8")
+        }
+    }
+
+    #[test]
+    fn logging_sets_keeps_a_crlf_journal_crlf() {
+        let mut day = Day::new(
+            "- Trening #trening\r\n  - [ ] [[Przysiad]] 60 kg 5×5\r\n- Zażółć gęślą jaźń  \r\n"
+                .as_bytes(),
+        );
+
+        day.log("Przysiad", 70.0).expect("first set");
+        day.log("Przysiad", 75.0).expect("second set");
+        day.log("Martwy ciąg ąćęłńóśźż", 100.0)
+            .expect("new exercise");
+
+        assert_eq!(
+            day.text(),
+            "- Trening #trening\r\n  \
+             - [x] [[Przysiad]] 60 kg 5×5; 70 kg × 5; 75 kg × 5\r\n  \
+             - [x] [[Martwy ciąg ąćęłńóśźż]] 100 kg × 5\r\n\
+             - Zażółć gęślą jaźń  \r\n"
+        );
+    }
+
+    #[test]
+    fn logging_sets_adds_no_trailing_newline_to_a_crlf_journal() {
+        let mut day = Day::new(
+            "- Trening #trening\r\n  - [ ] [[Przysiad]] 60 kg 5×5\r\n- Zażółć gęślą jaźń"
+                .as_bytes(),
+        );
+
+        day.log("Przysiad", 70.0).expect("existing exercise");
+        day.log("Wiosłowanie", 40.0).expect("new exercise");
+
+        assert_eq!(
+            day.text(),
+            "- Trening #trening\r\n  \
+             - [x] [[Przysiad]] 60 kg 5×5; 70 kg × 5\r\n  \
+             - [x] [[Wiosłowanie]] 40 kg × 5\r\n\
+             - Zażółć gęślą jaźń"
+        );
+    }
+
+    #[test]
+    fn logging_a_set_at_the_end_of_a_journal_without_a_trailing_newline() {
+        let mut day =
+            Day::new("- Zażółć\r\n- Trening #trening\r\n  - [ ] [[Przysiad]] 60 kg 5×5".as_bytes());
+
+        day.log("Przysiad", 70.0).expect("existing exercise");
+        day.log("Wiosłowanie", 40.0).expect("new exercise");
+
+        assert_eq!(
+            day.text(),
+            "- Zażółć\r\n- Trening #trening\r\n  \
+             - [x] [[Przysiad]] 60 kg 5×5; 70 kg × 5\r\n  \
+             - [x] [[Wiosłowanie]] 40 kg × 5"
+        );
+    }
+
+    #[test]
+    fn logging_a_set_starts_a_workout_block_with_crlf() {
+        let note = "- Zażółć gęślą jaźń  \r\n\t- wcięcie\r\n";
+        let mut day = Day::new(note.as_bytes());
+
+        day.log("Przysiad", 60.0).expect("new block");
+
+        assert_eq!(
+            day.text(),
+            format!("{note}- Trening #trening\r\n  - [x] [[Przysiad]] 60 kg × 5\r\n")
+        );
+    }
+
+    #[test]
+    fn logging_sets_keeps_the_bom_and_lf_of_a_journal() {
+        let mut day = Day::new(
+            "\u{feff}- Trening #trening\n  - [ ] [[Przysiad]] 60 kg 5×5\n- Zażółć\n".as_bytes(),
+        );
+
+        day.log("Przysiad", 70.0).expect("existing exercise");
+        day.log("Wiosłowanie", 40.0).expect("new exercise");
+
+        assert_eq!(
+            day.text(),
+            "\u{feff}- Trening #trening\n  \
+             - [x] [[Przysiad]] 60 kg 5×5; 70 kg × 5\n  \
+             - [x] [[Wiosłowanie]] 40 kg × 5\n\
+             - Zażółć\n"
+        );
+    }
+
+    #[test]
+    fn logging_a_set_refuses_a_journal_that_is_not_utf8() {
+        // "- Zażółć" in Windows-1250.
+        let note: &[u8] = b"- Trening #trening\r\n- Za\xBF\xF3\xB3\xE6\r\n";
+        let mut day = Day::new(note);
+
+        let result = day.log("Przysiad", 60.0);
+
+        assert_eq!(day.bytes(), note);
+        let error = result.expect_err("a note that is not UTF-8 is refused");
+        assert!(error.message.contains("not valid UTF-8"), "{error:?}");
+    }
 
     #[test]
     fn recognizes_localized_workout_plan_tags() {
