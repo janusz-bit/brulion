@@ -14,6 +14,7 @@ use brulion_io::ical::{
 };
 use brulion_qt::{simplified, starts_with_ignoring_case, string_to_i32};
 use brulion_util::unicode::to_lower;
+use jiff::Timestamp;
 use jiff::civil::{Date, Time};
 use jiff::tz::TimeZone;
 
@@ -397,6 +398,12 @@ pub struct Occurrence {
     /// Exclusive: an all-day event of one day ends at 00:00 of the next day; an event without
     /// DTEND / DURATION ends where it starts (all-day ones after one day).
     pub end: NaiveDateTime,
+    /// Exact start instant when the event carries UTC or a resolved TZID; `None` for all-day or
+    /// floating/unknown-TZID times.
+    pub start_instant: Option<Timestamp>,
+    /// Exact end instant when the event carries UTC or a resolved TZID; `None` for all-day or
+    /// floating/unknown-TZID times.
+    pub end_instant: Option<Timestamp>,
     pub all_day: bool,
     /// Part of a series (also an override).
     pub recurring: bool,
@@ -445,33 +452,49 @@ impl Builder<'_> {
         let data = self.data;
         let e = &data.events[index];
         let all_day = start_value.time.is_none();
-        let (start, end) = if all_day {
+        let (start, end, start_instant, end_instant) = if all_day {
             let Some(last) = brulion_dates::add_days(start_value.date, span.days.max(1)) else {
                 return;
             };
             (
                 NaiveDateTime::midnight(start_value.date),
                 NaiveDateTime::midnight(last),
+                None,
+                None,
             )
         } else {
             let start = data.zones.to_target(start_value, self.target);
+            let start_ms = data.zones.instant(start_value);
+            let start_instant = start_ms.and_then(|ms| Timestamp::from_millisecond(ms).ok());
             // Nominal days on the series' clock, then exact seconds.
             let mut end_value = start_value.clone();
             let Some(end_date) = brulion_dates::add_days(start_value.date, span.days) else {
                 return;
             };
             end_value.date = end_date;
-            let end = match data.zones.instant(&end_value) {
-                Some(ms) => match local_in(ms + span.secs * 1000, self.target) {
-                    Some(t) => NaiveDateTime {
-                        date: t.date,
-                        time: Time::new(t.time.hour(), t.time.minute(), 0, 0).expect("a time"),
-                    },
-                    None => start,
-                },
-                None => shifted(&data.zones.to_target(&end_value, self.target), span.secs),
+            let (end, end_instant) = match data.zones.instant(&end_value) {
+                Some(ms) => {
+                    let raw_end_ms = ms + span.secs * 1000;
+                    let clamped_end_ms = start_ms.map_or(raw_end_ms, |s| raw_end_ms.max(s));
+                    match local_in(raw_end_ms, self.target) {
+                        Some(t) => (
+                            NaiveDateTime {
+                                date: t.date,
+                                time: Time::new(t.time.hour(), t.time.minute(), 0, 0)
+                                    .expect("a time"),
+                            }
+                            .max(start),
+                            Timestamp::from_millisecond(clamped_end_ms).ok(),
+                        ),
+                        None => (start, start_instant),
+                    }
+                }
+                None => (
+                    shifted(&data.zones.to_target(&end_value, self.target), span.secs).max(start),
+                    None,
+                ),
             };
-            (start, end.max(start))
+            (start, end, start_instant, end_instant)
         };
         let overlaps = start < self.window_to
             && (end > self.window_from || (end == start && start >= self.window_from));
@@ -482,6 +505,8 @@ impl Builder<'_> {
                 instance,
                 start,
                 end,
+                start_instant,
+                end_instant,
                 all_day,
                 recurring,
             });
