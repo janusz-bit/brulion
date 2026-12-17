@@ -30,7 +30,7 @@ use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, mpsc};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, mpsc};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -876,6 +876,10 @@ struct SecretDropManager {
     drop: SecretDrop<OsSecretFs>,
     started: Instant,
     metas: Vec<SecretDropInfoDto>,
+    /// The sweeper thread of [`SecretDropStore`] runs.
+    sweeping: bool,
+    /// The app ends: what is written from now on nobody would wipe.
+    closed: bool,
 }
 
 impl fmt::Debug for SecretDropManager {
@@ -911,6 +915,8 @@ impl SecretDropManager {
             drop: SecretDrop::new(OsSecretFs::default(), base_dir),
             started: Instant::now(),
             metas: Vec::new(),
+            sweeping: false,
+            closed: false,
         }
     }
 
@@ -1009,6 +1015,90 @@ impl SecretDropManager {
             drops: Vec::new(),
             discarded_count: expired + active,
         }
+    }
+
+    /// Wipes every file of this run with the run's folder and lock, and takes no more secrets.
+    fn close(&mut self) {
+        self.closed = true;
+        self.metas.clear();
+        let base = self.drop.base().to_owned();
+        // (The old one removes its files, its folder and its lock as it is dropped.)
+        self.drop = SecretDrop::new(OsSecretFs::default(), &base);
+    }
+}
+
+/// The Secret Drops of this run, with the thread that deletes each when its time is up. The
+/// thread lives only while a secret does: it is started by the first one, sleeps until the
+/// nearest deadline and ends with the last one.
+#[derive(Debug)]
+struct SecretDropStore {
+    manager: Mutex<SecretDropManager>,
+    /// A secret came (perhaps with a nearer deadline) or the store was closed.
+    changed: Condvar,
+}
+
+impl SecretDropStore {
+    fn new(base_dir: &str) -> Self {
+        Self {
+            manager: Mutex::new(SecretDropManager::new(base_dir)),
+            changed: Condvar::new(),
+        }
+    }
+
+    fn lock(&self) -> MutexGuard<'_, SecretDropManager> {
+        self.manager.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn create(
+        self: &Arc<Self>,
+        owner: &str,
+        label: &str,
+        secret_value: &str,
+        lifetime_seconds: Option<u64>,
+    ) -> Result<SecretDropInfoDto, String> {
+        let mut manager = self.lock();
+        if manager.closed {
+            return Err("Brulion is closing: the secret was not written".to_owned());
+        }
+        // Before the file: a secret nobody would delete in time is not written at all.
+        if !manager.sweeping {
+            let store = Arc::clone(self);
+            thread::Builder::new()
+                .name("brulion-secret-sweeper".to_owned())
+                .spawn(move || store.sweep_until_empty())
+                .map_err(|e| format!("Cannot start the Secret Drop sweeper: {e}"))?;
+            manager.sweeping = true;
+        }
+        let clock = DropClock {
+            mono_ms: manager.mono_now_ms(),
+            wall_ms: current_utc_ms(),
+        };
+        let created = manager.create_at(owner, label, secret_value, lifetime_seconds, clock);
+        self.changed.notify_all();
+        created
+    }
+
+    fn sweep_until_empty(&self) {
+        let mut manager = self.lock();
+        loop {
+            let now = manager.mono_now_ms();
+            manager.tick_at(now);
+            let Some(deadline) = manager.drop.next_deadline() else {
+                manager.sweeping = false;
+                return;
+            };
+            let wait = u64::try_from(deadline.saturating_sub(now)).unwrap_or(0);
+            manager = self
+                .changed
+                .wait_timeout(manager, Duration::from_millis(wait.max(1)))
+                .unwrap_or_else(|e| e.into_inner())
+                .0;
+        }
+    }
+
+    fn close(&self) {
+        self.lock().close();
+        self.changed.notify_all();
     }
 }
 
@@ -2709,7 +2799,7 @@ pub struct AcpAgentsRuntime {
     state_path: Option<PathBuf>,
     cache_dir: Option<PathBuf>,
     sessions: SessionRegistry,
-    secret_drops: Arc<Mutex<SecretDropManager>>,
+    secret_drops: Arc<SecretDropStore>,
     share_host: Arc<Mutex<AcpShareHostState>>,
     tailscale_probe_enabled: AtomicBool,
 }
@@ -2742,10 +2832,16 @@ impl AcpAgentsRuntime {
             state_path,
             cache_dir,
             sessions: Arc::new(Mutex::new(HashMap::new())),
-            secret_drops: Arc::new(Mutex::new(SecretDropManager::new(&base_str))),
+            secret_drops: Arc::new(SecretDropStore::new(&base_str)),
             share_host: Arc::new(Mutex::new(initial_host)),
             tailscale_probe_enabled: AtomicBool::new(false),
         }
+    }
+
+    /// Wipes every Secret Drop file now, whatever is left of its time, and refuses new ones: the
+    /// app ends.
+    pub(crate) fn close_secret_drops(&self) {
+        self.secret_drops.close();
     }
 
     fn is_tailscale_probe_opted_in(&self) -> bool {
@@ -2819,6 +2915,12 @@ impl AcpAgentsRuntime {
         }
         let token = host.own_token.clone().filter(|t| !t.is_empty())?;
         Some((format!("http://127.0.0.1:{}", host.port), token))
+    }
+}
+
+impl Drop for AcpAgentsRuntime {
+    fn drop(&mut self) {
+        self.close_secret_drops();
     }
 }
 
@@ -4928,10 +5030,7 @@ pub async fn acp_session_stop<R: Runtime>(
         }
         // Always discard any ephemeral Secret Drops owned by this session.
         {
-            let mut drops = runtime
-                .secret_drops
-                .lock()
-                .unwrap_or_else(|e| e.into_inner());
+            let mut drops = runtime.secret_drops.lock();
             let now = drops.mono_now_ms();
             let _ = drops.discard_owner_at(&sid, now);
         }
@@ -5008,8 +5107,9 @@ pub async fn agent_limits_status() -> Result<AgentLimitsStatusDto, String> {
 }
 
 /// 9. Creates an owner-only (`0o600` on Unix) ephemeral Secret Drop file backed by
-/// `brulion_secretdrop::SecretDrop` with bounded lifetime (`<= MAX_LIFETIME_MS`). Never returns
-/// or persists the secret value.
+/// `brulion_secretdrop::SecretDrop` with bounded lifetime (`<= MAX_LIFETIME_MS`), deleted when
+/// that is up by a thread of its own and at the latest when the app ends. Never returns or
+/// persists the secret value.
 #[tauri::command]
 pub async fn secret_drop_create<R: Runtime>(
     app: AppHandle<R>,
@@ -5021,15 +5121,9 @@ pub async fn secret_drop_create<R: Runtime>(
     let app_for_work = app.clone();
     tauri::async_runtime::spawn_blocking(move || {
         let runtime = app_for_work.state::<AcpAgentsRuntime>();
-        let mut drops = runtime
+        runtime
             .secret_drops
-            .lock()
-            .unwrap_or_else(|e| e.into_inner());
-        let clock = DropClock {
-            mono_ms: drops.mono_now_ms(),
-            wall_ms: current_utc_ms(),
-        };
-        drops.create_at(&owner, &label, &secret_value, lifetime_seconds, clock)
+            .create(&owner, &label, &secret_value, lifetime_seconds)
     })
     .await
     .map_err(|e| format!("Secret drop create task failed: {e}"))?
@@ -5046,10 +5140,7 @@ pub async fn secret_drop_list_or_discard<R: Runtime>(
     let app_for_work = app.clone();
     tauri::async_runtime::spawn_blocking(move || {
         let runtime = app_for_work.state::<AcpAgentsRuntime>();
-        let mut drops = runtime
-            .secret_drops
-            .lock()
-            .unwrap_or_else(|e| e.into_inner());
+        let mut drops = runtime.secret_drops.lock();
         let mono_now = drops.mono_now_ms();
         match action.trim() {
             "list" => Ok(drops.list_at(owner.as_deref(), mono_now)),
@@ -7167,6 +7258,88 @@ mod tests {
         assert!(
             !second_path.exists(),
             "discarded secret file must be deleted from disk"
+        );
+    }
+
+    /// Waits (at most `limit`) until `path` is gone from the disk, asking nothing of the app.
+    fn wait_until_gone(path: &Path, limit: Duration) -> bool {
+        let started = Instant::now();
+        while path.exists() {
+            if started.elapsed() >= limit {
+                return false;
+            }
+            thread::sleep(Duration::from_millis(20));
+        }
+        true
+    }
+
+    fn app_with_secret_drops(base: &Path) -> tauri::App<tauri::test::MockRuntime> {
+        let app = tauri::test::mock_app();
+        app.manage(AcpAgentsRuntime::with_paths(
+            None,
+            Some(base.to_path_buf()),
+            None,
+        ));
+        app
+    }
+
+    fn drop_secret(
+        app: &tauri::App<tauri::test::MockRuntime>,
+        owner: &str,
+        value: &str,
+        lifetime_seconds: u64,
+    ) -> Result<SecretDropInfoDto, String> {
+        tauri::async_runtime::block_on(secret_drop_create(
+            app.handle().clone(),
+            owner.to_owned(),
+            "Hasło do źródła — żółw".to_owned(),
+            value.to_owned(),
+            Some(lifetime_seconds),
+        ))
+    }
+
+    #[test]
+    fn secret_drop_sweeper_purges_an_expired_file_without_any_list_or_create() {
+        // Values of this test alone: while a secret lives the process's log redaction masks it,
+        // in the lines of the tests running beside this one too.
+        let short_value = "Zażółć gęślą jaźń — sekret krótki";
+        let long_value = "Pchnąć w tę łódź jeża — sekret długi";
+        let dir = tempfile::tempdir().unwrap();
+        let app = app_with_secret_drops(&dir.path().join("drops"));
+
+        // The long-lived one comes first: the sweeper already waits for its far deadline when
+        // the short one arrives, and has to be told of the nearer one.
+        let long = drop_secret(&app, "sesja-długa", long_value, 600)
+            .expect("long-lived secret drop created");
+        let long_path = PathBuf::from(&long.file_path);
+        let short = drop_secret(&app, "sesja-krótka", short_value, 1)
+            .expect("short-lived secret drop created");
+        let short_path = PathBuf::from(&short.file_path);
+        assert_eq!(fs::read_to_string(&short_path).unwrap(), short_value);
+
+        assert!(
+            wait_until_gone(&short_path, Duration::from_secs(10)),
+            "the expired secret must leave the disk with nobody listing or creating drops"
+        );
+        assert_eq!(
+            fs::read_to_string(&long_path).unwrap(),
+            long_value,
+            "a secret whose time is not up stays"
+        );
+
+        // A sweeper that ran out of work serves the next secret too.
+        tauri::async_runtime::block_on(secret_drop_list_or_discard(
+            app.handle().clone(),
+            "discardAll".to_owned(),
+            None,
+        ))
+        .expect("discarded");
+        assert!(!long_path.exists());
+        let again =
+            drop_secret(&app, "sesja-krótka", short_value, 1).expect("a later secret drop created");
+        assert!(
+            wait_until_gone(Path::new(&again.file_path), Duration::from_secs(10)),
+            "a secret created after the sweeper went idle must be purged as well"
         );
     }
 

@@ -66,6 +66,50 @@
   flex-shrink: 0;
 }
 
+/* A row whose control can be wider than the card (an address): it drops under its title when the
+   two do not fit side by side, and breaks inside itself before it leaves the card. */
+.sp-row--wrap {
+  flex-wrap: wrap;
+}
+
+.sp-row--wrap > :first-child {
+  flex-basis: auto;
+}
+
+.sp-row--wrap > .sp-row__control {
+  flex-shrink: 1;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.sp-row--wrap > .sp-row__control > button,
+.sp-card .acp-pair__uri-row > button {
+  flex-shrink: 0;
+}
+
+/* The pairing link carries the same address: centred on a phone, its column would be as wide as
+   the link in one line instead of cutting it with an ellipsis. */
+.sp-card .acp-pair__main {
+  max-width: 100%;
+}
+
+/* A card is painted with the same layer as a field and a secondary button, so both would be words
+   on the card. A field there is a sunken well whose edge is its only mark (3:1 or more, DESIGN.md
+   "Do"); a secondary button looks as in the sync and AI cards (`.settings-sync-config`). */
+.sp-card .b-field {
+  border: 1px solid var(--brulion-border-control);
+  background: var(--brulion-bg-sunken);
+}
+
+.sp-card .b-btn--secondary {
+  border: 1px solid var(--brulion-border-strong);
+  background: var(--brulion-bg-elevated2);
+}
+
+.sp-card .b-btn--secondary:hover:not(:disabled) {
+  background: var(--brulion-bg-hover);
+}
+
 .sp-subgroup {
   display: flex;
   flex-direction: column;
@@ -139,6 +183,11 @@
   gap: 6px;
   font-size: var(--brulion-text-label);
   color: var(--brulion-danger-text);
+}
+
+.sp-inline-error > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .sp-sr {
