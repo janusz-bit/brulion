@@ -62,6 +62,17 @@ orchestrator runs.
     - Failing-first Rust tests in `brulion-app-shell` for both `page.setProperty` and `page.deleteProperty` on a CP1250 note containing Polish letters (`Żółw`), comparing raw bytes before/after, plus unwritten journal day and UTF-8 CRLF/BOM preservation cases.
     - Command: `(cd rust && cargo test -p brulion-app-shell)`.
 
+- **[P1-BUG] Starting a gym plan, logging weight, or toggling an exercise can overwrite an unreadable journal or corrupt a non-UTF-8 note** *(verified from PR #850, 2026-12-17)*
+  - **Scope:** `rust/crates/brulion-app-shell/src/gym.rs` (`start_gym_plan` `:362`, `toggle_gym_exercise` `:399-401`, `log_gym_weight` `:501`)
+  - **Problem:**
+    - `start_gym_plan` (`:362`) and `log_gym_weight` (`:501`) call `vault.read_text(&path).unwrap_or_default()` and then write `append_block(&existing, ...)` back to disk. If today's journal exists but cannot be read (I/O error, lock, over the read limit), `existing` silently becomes `""` and the write replaces the entire journal with only the new block.
+    - All three functions (`start_gym_plan` `:362`, `toggle_gym_exercise` `:399-400`, `log_gym_weight` `:501`) use `Vault::read_text` (lossy UTF-8 decoding into `\u{FFFD}`) and write the decoded string back, permanently corrupting Windows-1250 / non-UTF-8 journals while returning `Ok`.
+  - **Done when:**
+    - `start_gym_plan`, `toggle_gym_exercise`, and `log_gym_weight` read the note through `read_utf8_for_edit` (already used by `log_gym_set` in `gym.rs:174`), returning an error and leaving existing bytes untouched whenever the note is unreadable or not valid UTF-8, while valid UTF-8 notes (including BOM and CRLF) and brand-new journals continue to work as before.
+  - **Tests:**
+    - Failing-first Rust tests in `rust/crates/brulion-app-shell/src/gym.rs` covering Windows-1250 (`Żółw`) non-UTF-8 rejection for all three functions and unreadable-journal rejection (`VaultFs` read failure) for `start_gym_plan` and `log_gym_weight`, asserting exact raw bytes before and after, plus valid UTF-8 Polish (`ąćęłńóśźż`) / CRLF preservation.
+    - Command: `(cd rust && cargo test --locked -p brulion-app-shell gym)`.
+
 - **[P2-BUG] Notification "Done"/"Snooze" matches task by stale line number without checking content, potentially completing wrong task** *(council-audit-4 Sonnet 5.5, 2026-12-17)*
   - **Scope:** `src-tauri/src/reminders.rs` (`:1747`, `:1998`), `rust/crates/brulion-app-shell/src/shell.rs` (`complete_task_at` `:1795`)
   - **Problem:**
@@ -181,16 +192,6 @@ orchestrator runs.
     - Assert that neither `history.read` nor any file under `history/` contains `Zażółć-1234`.
     - Assert that `ąćęłńóśźż` is still in the page.
     - Command: `(cd rust && cargo test -p brulion-app-shell --test encrypt_inline)`.
-
-- **[P2-BUG] Logging a gym set rewrites a CRLF daily note as LF** *(audit W3-SHELL-EDITOR-ACP-TAURI, 2026-12-16; Android widget half fixed in #816)*
-  - **Scope:** `rust/crates/brulion-app-shell/src/gym.rs` (`log_gym_set`, `:174-220`)
-  - **Problem:**
-    - `gym.rs:175` splits the whole daily note with `existing.lines()`, which strips `\r\n`. When the day already has a `#trening`/`#workout` block, `gym.rs:216` joins it back with `lines.join("\n")`, converting the whole CRLF journal (from Windows, Obsidian, or Syncthing) to LF.
-    - This violates the `CLAUDE.md` invariant ("Content edits… preserving line endings and untouched bytes byte-for-byte") and causes full-file sync churn across devices.
-  - **Done when:** `log_gym_set` modifies only the affected line or inserts the new line using the note's own line ending (`detect_eol`, `split_lines` from `brulion-notebook`, as `append_block` does). Every untouched byte, including `\r\n` endings and trailing-newline presence, stays byte-identical.
-  - **Tests:**
-    - Failing regression test first in `gym.rs`: a journal `"- Trening #trening\r\n  - [ ] [[Przysiad]] 60 kg 5×5\r\n- Zażółć gęślą jaźń\r\n"`, then two `log_gym_set` calls for `Przysiad`. Assert every line ends in `\r\n` and `Zażółć gęślą jaźń` is byte-identical.
-    - Command: `(cd rust && cargo test -p brulion-app-shell gym)`.
 
 - **[P2-BUG] Automation and Chat Hook output into the journal: a failed read wipes the note, the write is blind and mixes in LF** *(audit W3-SHELL-EDITOR-ACP-TAURI, 2026-12-16)*
   - **Scope:** `src-tauri/src/automation.rs` (`write_automation_output_to_vault`, `:1343-1413`), callers in `automation.rs` and `src-tauri/src/services.rs:1501`
