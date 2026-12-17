@@ -84,12 +84,48 @@ pub fn dir_is_writable(dir: &Path) -> bool {
     ok
 }
 
-/// Synchronous helper granting recursive read-only asset-protocol access to a validated vault root.
+/// Resolves `<app_data_dir>/files/share-in` (or `<app_data_dir>/share-in` when `app_data_dir`
+/// already ends with `files`), matching Android `ShareActivity`'s `files/share-in` inbox.
+pub fn share_in_dir_from_app_data(app_data_dir: &Path) -> PathBuf {
+    let files_dir = if app_data_dir.file_name().and_then(|n| n.to_str()) == Some("files") {
+        app_data_dir.to_path_buf()
+    } else {
+        app_data_dir.join("files")
+    };
+    files_dir.join("share-in")
+}
+
+/// Grants recursive read-only asset-protocol access strictly to `<app_data_dir>/files/share-in`
+/// (never the parent `app_data_dir` or `files` directory).
+pub fn allow_share_in_assets_for_dir<R: Runtime>(
+    app: &AppHandle<R>,
+    app_data_dir: &Path,
+) -> Result<(), String> {
+    let share_in = share_in_dir_from_app_data(app_data_dir);
+    app.asset_protocol_scope()
+        .allow_directory(&share_in, true)
+        .map_err(|e| err("EINVAL", e, &share_in.to_string_lossy()))
+}
+
+/// Grants recursive read-only asset-protocol access to the app's `files/share-in` directory.
+pub fn allow_share_in_assets_sync<R: Runtime>(app: &AppHandle<R>) -> Result<(), String> {
+    let Ok(data_dir) = app.path().app_data_dir() else {
+        return Ok(());
+    };
+    allow_share_in_assets_for_dir(app, &data_dir)
+}
+
+/// Synchronous helper granting recursive read-only asset-protocol access to a validated vault root
+/// and the narrow `files/share-in` intake directory.
 pub fn allow_vault_assets_sync<R: Runtime>(app: &AppHandle<R>, root: &str) -> Result<(), String> {
     let path = validate_root(root)?;
     app.asset_protocol_scope()
         .allow_directory(&path, true)
-        .map_err(|e| err("EINVAL", e, root))
+        .map_err(|e| err("EINVAL", e, root))?;
+    if let Err(e) = allow_share_in_assets_sync(app) {
+        log::warn!("cannot allow share-in assets: {e}");
+    }
+    Ok(())
 }
 
 /// Lets the webview load files of the vault through the asset protocol (`convertFileSrc`),
@@ -239,5 +275,133 @@ mod tests {
         fs::remove_dir(app_data.join("vault/journals")).unwrap();
         fs::create_dir(app_data.join("vault/.brulion")).unwrap();
         assert_eq!(resolve_private_app_vault(app_data), app_data.join("vault"));
+    }
+
+    #[test]
+    fn asset_protocol_scope_allows_share_in_and_rejects_siblings() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let vault_dir = tmp.path().join("Notatnik");
+        fs::create_dir_all(&vault_dir).expect("vault dir");
+
+        let app = tauri::test::mock_app();
+        allow_vault_assets_sync(app.handle(), vault_dir.to_str().unwrap())
+            .expect("allow vault assets");
+
+        let app_data = app.path().app_data_dir().expect("app_data_dir");
+        let files_dir = if app_data.file_name().and_then(|n| n.to_str()) == Some("files") {
+            app_data.clone()
+        } else {
+            app_data.join("files")
+        };
+        let share_in_img = files_dir.join("share-in/1700000000-1/0/zdjęcie ż.png");
+        let share_in_pdf = files_dir.join("share-in/1700000000-1/1/zażółć.pdf");
+        let sibling_in_files = files_dir.join("secret.png");
+        let sibling_prefix = files_dir.join("share-in-evil/payload.png");
+        let sibling_in_data = app_data.join("shell-state.json");
+        let sibling_vaults = app_data.join("vaults/deadbeef/applock.json");
+
+        let scope = app.asset_protocol_scope();
+        assert!(
+            scope.is_allowed(&share_in_img),
+            "shared image in share-in/ must be allowed: {}",
+            share_in_img.display()
+        );
+        assert!(
+            scope.is_allowed(&share_in_pdf),
+            "shared PDF in share-in/ must be allowed: {}",
+            share_in_pdf.display()
+        );
+        assert!(
+            !scope.is_allowed(&sibling_in_files),
+            "sibling file under files/ outside share-in/ must be rejected"
+        );
+        assert!(
+            !scope.is_allowed(&sibling_prefix),
+            "sibling share-in-evil/ directory must be rejected"
+        );
+        assert!(
+            !scope.is_allowed(&sibling_in_data),
+            "shell-state.json in app_data_dir must be rejected"
+        );
+        assert!(
+            !scope.is_allowed(&sibling_vaults),
+            "vaults/applock.json in app_data_dir must be rejected"
+        );
+    }
+
+    #[test]
+    fn allow_share_in_assets_for_dir_allows_existing_and_future_files_and_symlinks() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let real_data = tmp.path().join("data_real/io.github.januszbit.brulion");
+        fs::create_dir_all(&real_data).expect("real_data");
+        fs::write(real_data.join("shell-state.json"), b"{}").expect("shell-state");
+        fs::create_dir_all(real_data.join("files/share-in-evil")).expect("evil dir");
+        fs::write(real_data.join("files/share-in-evil/bad.png"), b"x").expect("bad");
+        fs::write(real_data.join("files/outside.pdf"), b"pdf").expect("outside");
+
+        #[cfg(unix)]
+        let data_dir = {
+            let link_parent = tmp.path().join("user0");
+            fs::create_dir_all(&link_parent).expect("link_parent");
+            let link = link_parent.join("io.github.januszbit.brulion");
+            std::os::unix::fs::symlink(&real_data, &link).expect("symlink");
+            link
+        };
+        #[cfg(not(unix))]
+        let data_dir = real_data.clone();
+
+        let app = tauri::test::mock_app();
+        // Scoped BEFORE `files/share-in` directory exists on disk.
+        allow_share_in_assets_for_dir(app.handle(), &data_dir).expect("scope share-in");
+
+        let batch_dir = data_dir.join("files/share-in/1700000001-2/0");
+        fs::create_dir_all(&batch_dir).expect("batch dir");
+        let img = batch_dir.join("zdjęcie ż.png");
+        fs::write(&img, b"\x89PNG\r\n").expect("img");
+        let pdf = data_dir.join("files/share-in/1700000001-2/1/zażółć.pdf");
+        fs::create_dir_all(pdf.parent().unwrap()).expect("pdf dir");
+        fs::write(&pdf, b"%PDF-1.4").expect("pdf");
+
+        let scope = app.asset_protocol_scope();
+        assert!(
+            scope.is_allowed(&img),
+            "image via symlinked dataDir allowed"
+        );
+        assert!(
+            scope.is_allowed(real_data.join("files/share-in/1700000001-2/0/zdjęcie ż.png")),
+            "image via canonical dataDir allowed"
+        );
+        assert!(scope.is_allowed(&pdf), "PDF inside share-in allowed");
+        assert!(
+            !scope.is_allowed(data_dir.join("shell-state.json")),
+            "shell-state.json outside share-in rejected"
+        );
+        assert!(
+            !scope.is_allowed(data_dir.join("files/outside.pdf")),
+            "files/outside.pdf outside share-in rejected"
+        );
+        assert!(
+            !scope.is_allowed(data_dir.join("files/share-in-evil/bad.png")),
+            "share-in-evil outside share-in rejected"
+        );
+
+        let conf: serde_json::Value =
+            serde_json::from_str(include_str!("../tauri.conf.json")).expect("valid tauri.conf");
+        let allow = conf["app"]["security"]["assetProtocol"]["scope"]["allow"]
+            .as_array()
+            .expect("assetProtocol.scope.allow array");
+        assert!(
+            allow
+                .iter()
+                .any(|v| v.as_str() == Some("$APPDATA/files/share-in/**")),
+            "tauri.conf.json must allow $APPDATA/files/share-in/**"
+        );
+        assert!(
+            !allow.iter().any(|v| matches!(
+                v.as_str(),
+                Some("$APPDATA" | "$APPDATA/**" | "$APPCONFIG/**")
+            )),
+            "tauri.conf.json must never expose all of $APPDATA"
+        );
     }
 }
