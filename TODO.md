@@ -31,21 +31,6 @@ orchestrator runs.
 
 ## Backlog
 
-- **[P0-BUG] `page.extract` overwrites existing notes, swaps folder/content args, and corrupts `.mdenc` encrypted notes (+ `page.createUnique` writes folder name as note body)** *(council-audit-4 Sonnet 5.5, 2026-12-17)*
-  - **Scope:** `rust/crates/brulion-app-shell/src/obsidian_features.rs` (`extract_selection_in_vault` `:1292-1342`, `create_unique_note` `:1424`), `rust/crates/brulion-notebook/src/pages.rs` (`:270-305`), `web/src/views/PageView.tsx` (hide extract action for `.mdenc`)
-  - **Problem:**
-    - When `Zakupy.md` exists and the user extracts a selection titled `zakupy`, `planned_page` (`pages.rs:270-305`) returns the existing page; `obsidian_features.rs:1317` overwrites the entire `Zakupy.md` with the selection. On exact-case collision, `Zakupy 2.md` is created while the source note gets `[[Zakupy]]` pointing at the old page.
-    - `obsidian_features.rs:1310` and `:1424` pass `folder` in the `content` parameter slot of `create_page(vault, title, folder, mode, content, source)`, ignoring `folderId` and writing the folder name as the new note's body.
-    - Unlike `merge_pages_in_vault` (`:1163-1170`), `extract_selection_in_vault` does not reject `.mdenc` encrypted notes: it reads ciphertext, fails to match selection, appends `[[title]]` onto ciphertext (permanently corrupting decryption), and writes decrypted plaintext to an unencrypted `.md` file.
-  - **Done when:**
-    - `page.extract` rejects `.mdenc` with `invalid_params` before any read/write, and `PageView` hides extract on encrypted pages.
-    - Existing pages (including case-insensitive collisions) are never overwritten; the inserted `[[wiki-link]]` points to the actual created page title.
-    - Both `page.extract` and `page.createUnique` pass `folder` in the `folder` argument slot so notes land in the requested folder with expected content.
-  - **Tests:**
-    - Failing-first Rust tests in `rust/crates/brulion-app-shell/tests/obsidian_parity.rs` covering case-insensitive collision (`Zakupy.md` vs `zakupy`), exact collision, Polish `folderId` (`Zapiski/Żółte`), `page.createUnique`, and `.mdenc` rejection with password `zażółć`.
-    - Vitest check that extract action is hidden on encrypted notes.
-    - Commands: `(cd rust && cargo test -p brulion-app-shell --test obsidian_parity)`, `npm --prefix web run check`.
-
 - **[P1-BUG] `aiConfig` never loads on startup; `WritingDialog` is unreachable from Journal view and rejects Local GGUF provider** *(council-audit-1 Opus 5.5 + council-audit-2 Fable 5.2 + council-audit-3 Gemini 4 Neon, 2026-12-17)*
   - **Scope:** `web/src/store/appStore.ts` (`:2598`, `:8935-8938`, bootstrap), `web/src/shell/AppShell.tsx`, `web/src/shell/PageWindowShell.tsx`, `web/src/shell/WritingDialog.tsx` (`:45-48`), `web/src/shell/ChatSidePane.tsx` (`:301`), `web/src/views/PageView.tsx` (`:4368`)
   - **Problem:**
