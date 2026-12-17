@@ -74,16 +74,6 @@ orchestrator runs.
     - Failing-first Rust tests in `src-tauri/src/integrations.rs` covering `merge_github_config`, `merge_caldav_config`, and connection-test config resolution (GitHub/GitLab/Forgejo, primary + extra CalDAV accounts with Polish labels like `Kalendarz żółć`, malformed URLs).
     - Command: `(cd src-tauri && cargo test --locked integrations)`.
 
-- **[P1-BUG] Secret Drop files left by a crash are never removed on Windows and macOS** *(verified from PR #815, 2026-12-17)*
-  - **Scope:** `src-tauri/src/acp_agents.rs` (`OsSecretFs::lock_pid_is_stale` `:718-737`, `try_lock`, start-up sweep), `rust/crates/brulion-secretdrop/src/lib.rs` (`:330`)
-  - **Problem:**
-    - `OsSecretFs::lock_pid_is_stale` returns `false` on all platforms other than Linux and Android (`acp_agents.rs:732-736`), so after a crash/kill/power cut on Windows or macOS, `try_lock` fails on the dead run's lock file and startup `sweep` skips its folder, leaving `0600` plaintext secret files on disk indefinitely.
-  - **Done when:**
-    - On every desktop OS (Linux, Windows, macOS), startup sweep detects stale/unheld locks (e.g., via OS file lock `std::fs::File::try_lock` or equivalent non-PID-reuse-prone mechanism), removes abandoned `run-*` folders and lock files, and preserves active lock folders held by live processes.
-  - **Tests:**
-    - Failing-first Rust tests in `src-tauri/src/acp_agents.rs` (and `brulion-secretdrop` if changed): a leftover `run-*` folder with a Polish secret (`Zażółć gęślą jaźń`) and unheld/dead lock is swept on `AcpAgentsRuntime` init, while a lock held by a live child/file handle is kept.
-    - Commands: `(cd src-tauri && cargo test --locked secret_drop)`, `(cd rust && cargo test -p brulion-secretdrop)`.
-
 - **[P1-BUG] Notification "Done" and "Snooze" corrupt a note that is not UTF-8** *(verified from PR #828, 2026-12-17)*
   - **Scope:** `rust/crates/brulion-app-shell/src/shell.rs` (`snooze_reminder_at` `:1747`, `complete_task_at` `:1795`; reached from `src-tauri/src/backend.rs:808` and `:823`)
   - **Problem:**
@@ -124,16 +114,6 @@ orchestrator runs.
     - Active remote running threads keep `AgentService` alive; the notification displays the localized Stop button which cancels the active turn cleanly.
   - **Tests:**
     - Failing-first Vitest with remote `running` thread + JVM test verifying Stop action label on notification.
-    - Command: `npm --prefix web run check`.
-
-- **[P2-BUG] `MobileKeyboardBar` reminder, bullet, and image buttons insert invalid reminder syntax, double bullets (`- -`), or drop image insertion** *(council-audit-2 Fable 5.2, 2026-12-17)*
-  - **Scope:** `web/src/shell/MobileKeyboardBar.tsx` (`:571`)
-  - **Problem:**
-    - Reminder button inserts `⏰ 09:00` without a date (parser requires a date, so it never rings); bullet button prepends `- `/`1. ` inside block content producing `- - text` in Markdown; image button dispatches an unhandled event and navigates to Attachments without inserting anything.
-  - **Done when:**
-    - Reminder inserts full `YYYY-MM-DD HH:MM` (nearest future time); bullet toggles block list style cleanly without double prefixes; image button inserts the chosen/created image into the active block.
-  - **Tests:**
-    - Failing-first Vitest tests in `web/src/shell/` covering all three toolbar actions with Polish text.
     - Command: `npm --prefix web run check`.
 
 - **[P2-BUG] Android system Back exits the whole view instead of closing open panels in Bases, Search, Tasks, Agents, and PDF viewer** *(council-audit-2 Fable 5.2, 2026-12-17)*
