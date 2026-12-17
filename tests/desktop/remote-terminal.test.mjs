@@ -650,7 +650,15 @@ test(
     );
 
     // Send a shell command via the inline command bar to verify both the real shell PTY and mobile input bar.
-    await app.waitFor({ objectName: 'remote-terminal-input' }, 15_000);
+    // Wait until the input is enabled (session live) and clear of the bottom-right pairing toast.
+    await until(
+      async () => {
+        const [input] = await app.find({ objectName: 'remote-terminal-input' });
+        return input?.enabled && !input.obscured ? input : null;
+      },
+      'remote terminal input is enabled and clear',
+      15_000,
+    );
     await app.click({ objectName: 'remote-terminal-input' });
     await app.type("printf 'zażółć-%s\\n' livepty");
     await app.key('Return');
