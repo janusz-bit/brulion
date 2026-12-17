@@ -70,18 +70,29 @@ orchestrator runs.
     - Failing-first Vitest tests in `web/src/rpc/browserParity.overwrite.test.ts` mirroring the AI-key origin-scoping tests for GitHub/GitLab/Forgejo and CalDAV (primary + extra accounts, including Polish labels).
     - Command: `npm --prefix web run check`.
 
-- **[P2-BUG] `AcpSharePanel` Error Retry toggles sharing ON/OFF, address row overflows mobile, and Secret Drop files outlive TTL and app exit** *(council-audit-1 Opus 5.5 + council-audit-4 Sonnet 5.5 + council-audit-5 Gemini 4 Hydrogen, 2026-12-17)*
-  - **Scope:** `web/src/views/AcpSharePanel.tsx` (`:580-594`, `:687-703`), `web/src/styles/settings-parity.css` (`:62-67`), `src-tauri/src/acp_agents.rs` (`:921`), `src-tauri/src/lib.rs`
+- **[P1-BUG] Secret Drop files left by a crash are never removed on Windows and macOS** *(verified from PR #815, 2026-12-17)*
+  - **Scope:** `src-tauri/src/acp_agents.rs` (`OsSecretFs::lock_pid_is_stale` `:718-737`, `try_lock`, start-up sweep), `rust/crates/brulion-secretdrop/src/lib.rs` (`:330`)
   - **Problem:**
-    - Clicking "Retry" in `acp-share-error` calls `handleToggleSharing()`, stopping active sharing or unexpectedly starting LAN sharing when stopped.
-    - Long Tailscale addresses inside `.sp-row__control` (`flex-shrink: 0`) overflow narrow mobile cards; secondary buttons/port inputs in `.sp-card` lack clear control borders.
-    - Secret Drop files (`0600` plaintext secrets) are only purged lazily on create/list calls and survive past TTL and app exit.
+    - `OsSecretFs::lock_pid_is_stale` returns `false` on all platforms other than Linux and Android (`acp_agents.rs:732-736`), so after a crash/kill/power cut on Windows or macOS, `try_lock` fails on the dead run's lock file and startup `sweep` skips its folder, leaving `0600` plaintext secret files on disk indefinitely.
   - **Done when:**
-    - Retry refreshes status/retries safely without toggling `running`; address row shrinks/wraps cleanly at `412px`.
-    - Backend sweeps expired Secret Drop files on a timer without UI involvement and wipes all active drops on `RunEvent::Exit`.
+    - On every desktop OS (Linux, Windows, macOS), startup sweep detects stale/unheld locks (e.g., via OS file lock `std::fs::File::try_lock` or equivalent non-PID-reuse-prone mechanism), removes abandoned `run-*` folders and lock files, and preserves active lock folders held by live processes.
   - **Tests:**
-    - Failing-first Vitest in `AcpSharePanel.test.tsx` (`running: true` + revoke error + Retry does not call `acpShareStop`) and Rust test in `acp_agents.rs` (1s TTL expires without list call).
-    - Commands: `npm --prefix web run check`, `(cd src-tauri && cargo test --locked secret_drop)`.
+    - Failing-first Rust tests in `src-tauri/src/acp_agents.rs` (and `brulion-secretdrop` if changed): a leftover `run-*` folder with a Polish secret (`Zażółć gęślą jaźń`) and unheld/dead lock is swept on `AcpAgentsRuntime` init, while a lock held by a live child/file handle is kept.
+    - Commands: `(cd src-tauri && cargo test --locked secret_drop)`, `(cd rust && cargo test -p brulion-secretdrop)`.
+
+- **[P1-BUG] Android widget inbox loses failed entries on dismiss/error, drains across wrong notebooks, and checks off wrong task when snapshot line shifted** *(verified from PR #816, 2026-12-17)*
+  - **Scope:** `web/src/shell/AndroidPlatformBridge.tsx` (`drainWidgetInbox` `:417-459`, `:843`), `web/src/views/SettingsAndroidSection.tsx` (`:470`), `src-tauri/plugins/brulion-android/android/src/main/java/io/github/januszbit/brulion/android/BrulionAndroidPlugin.kt` (`takeWidgetInbox` `:638-658`), `WidgetInbox.kt`, `DoneQueue.kt`, `rust/crates/brulion-app-shell/src/widgets_bridge.rs` (`apply_widget_inbox`)
+  - **Problem:**
+    - `takeWidgetInbox` calls `WidgetInbox.take` / `DoneQueue.take`, deleting entries from native preferences before `widgets.applyInbox` runs; failed entries (e.g. deferred CP1250 quick add) only live in memory `failedRetryRef` and are permanently lost when closing the summary sheet or on RPC error.
+    - Both `AndroidPlatformBridge.tsx:421` and `SettingsAndroidSection.tsx:470` call `takeAndroidWidgetInbox()` without passing the active notebook id, so entries queued for notebook A get drained into notebook B.
+    - `BrulionAndroidPlugin.kt:647` formats `doneKeys` as `${item.path}:${item.line}`, dropping `DoneRequest.title`, so if sync inserts a line above the task before drain, `widgets_bridge.rs` checks off the neighboring task instead.
+  - **Done when:**
+    - Entries remain durably in native `WidgetInbox`/`DoneQueue` until explicitly acknowledged as applied (or explicitly discarded by the user), surviving sheet close / app restart / RPC errors.
+    - Both JS callers pass the active notebook id so entries for other notebooks stay queued.
+    - `DoneRequest.title` travels with each done key and `widgets_bridge.rs` verifies/relocates the matching task line before marking it done (failing safely without mutating neighbors if not found).
+  - **Tests:**
+    - Failing-first Vitest (`AndroidParityM8.test.tsx`: failed `applyInbox` / RPC rejection retains queued entries across remount; vault id is passed), Rust (`widgets_bridge.rs`: Polish task shifted by an inserted line checks off only the matching task), and Kotlin JVM tests (selective ack keeps failed ids).
+    - Commands: `npm --prefix web run check`, `(cd rust && cargo test -p brulion-app-shell widgets)`.
 
 - **[P2-BUG] Notification "Done"/"Snooze" matches task by stale line number without checking content, potentially completing wrong task** *(council-audit-4 Sonnet 5.5, 2026-12-17)*
   - **Scope:** `src-tauri/src/reminders.rs` (`:1747`, `:1998`), `rust/crates/brulion-app-shell/src/shell.rs` (`complete_task_at` `:1795`)
@@ -104,18 +115,6 @@ orchestrator runs.
   - **Tests:**
     - Failing-first Vitest tests in `AndroidParityM8.test.tsx` for `task?text=Żółw&remind=2027-01-02 09:00&alarm=true`, `uriPolicy: 'off'`, and `brulion://pair?url=...&code=ABCD-EFGH`.
     - Command: `npm --prefix web run check`.
-
-- **[P2-BUG] Android widget Quick Add corrupts non-UTF-8/unreadable journal and Tasks widget cannot check off tasks (missing `DoneQueue` wiring + line off-by-one)** *(council-audit-2 Fable 5.2, 2026-12-17)*
-  - **Scope:** `rust/crates/brulion-app-shell/src/widgets_bridge.rs` (`:261-285`, `:318`), `src-tauri/plugins/brulion-android/android/src/main/java/io/github/januszbit/brulion/android/WidgetListService.kt`, `src-tauri/plugins/brulion-android/android/src/main/java/io/github/januszbit/brulion/android/DoneQueue.kt`
-  - **Problem:**
-    - When Kotlin defers a non-UTF-8 (CP1250) journal append to the inbox, `widgets_bridge.rs:261-285` reads it lossily via `read_text` (turning Polish bytes into `U+FFFD`) or overwrites an unreadable file with a template via `unwrap_or_else`.
-    - In `WidgetListService.kt`, the task checkbox `○` is plain text and never calls `DoneQueue.add`; furthermore Kotlin emits 0-based line indices while `widgets_bridge.rs:318` subtracts 1 (off-by-one completing the line above).
-  - **Done when:**
-    - Non-UTF-8 and unreadable journals stay byte-identical and queue into `failed_ids`.
-    - Tapping `○` in Tasks widget enqueues `DoneQueue.add` with a consistent 1-based (or aligned) index and checks off the exact intended task.
-  - **Tests:**
-    - Failing-first Rust tests in `widgets_bridge.rs` (CP1250 file, `chmod 000` file, two adjacent tasks checking off the second) and JVM test for `DoneQueue` key formatting.
-    - Command: `(cd rust && cargo test -p brulion-app-shell widgets)`.
 
 - **[P2-BUG] Android reminder settings (Silent/Vibrate, snooze duration, missed toggle) and CalDAV event alarms do not reach native Android scheduler** *(council-audit-2 Fable 5.2, 2026-12-17)*
   - **Scope:** `web/src/views/SettingsRemindersSection.tsx` (`:517`), `web/src/store/appStore.ts` (`:1666-1690`), `src-tauri/src/reminders.rs`, `src-tauri/plugins/brulion-android/android/src/main/java/io/github/januszbit/brulion/android/Receivers.kt` (`:67`), `src-tauri/plugins/brulion-android/android/src/main/java/io/github/januszbit/brulion/android/ReminderSounds.kt`
@@ -273,18 +272,15 @@ orchestrator runs.
     - Assert that `ąćęłńóśźż` is still in the page.
     - Command: `(cd rust && cargo test -p brulion-app-shell --test encrypt_inline)`.
 
-- **[P2-BUG] Logging a gym set and checking tasks off in the Android widget rewrite a CRLF note as LF** *(audit W3-SHELL-EDITOR-ACP-TAURI, 2026-12-16)*
-  - **Scope:** `rust/crates/brulion-app-shell/src/gym.rs` (`log_gym_set`, `:174-220`), `rust/crates/brulion-app-shell/src/widgets_bridge.rs` (`apply_widget_inbox`, `:322-335`)
+- **[P2-BUG] Logging a gym set rewrites a CRLF daily note as LF** *(audit W3-SHELL-EDITOR-ACP-TAURI, 2026-12-16; Android widget half fixed in #816)*
+  - **Scope:** `rust/crates/brulion-app-shell/src/gym.rs` (`log_gym_set`, `:174-220`)
   - **Problem:**
     - `gym.rs:175` splits the whole daily note with `existing.lines()`, which strips `\r\n`. When the day already has a `#trening`/`#workout` block, `gym.rs:216` joins it back with `lines.join("\n")`, converting the whole CRLF journal (from Windows, Obsidian, or Syncthing) to LF.
-    - `widgets_bridge.rs:322-335` does the same for every `done_keys` entry from the Android widget (`text.lines()` then `lines.join("\n")`).
     - This violates the `CLAUDE.md` invariant ("Content edits… preserving line endings and untouched bytes byte-for-byte") and causes full-file sync churn across devices.
-  - **Done when:** Both paths modify only the affected line or insert the new line using the note's own line ending (`detect_eol`, `split_lines` from `brulion-notebook`, as `append_block` does). Every untouched byte, including `\r\n` endings and trailing-newline presence, stays byte-identical.
+  - **Done when:** `log_gym_set` modifies only the affected line or inserts the new line using the note's own line ending (`detect_eol`, `split_lines` from `brulion-notebook`, as `append_block` does). Every untouched byte, including `\r\n` endings and trailing-newline presence, stays byte-identical.
   - **Tests:**
-    - Failing regression tests first:
-      - In `gym.rs`: a journal `"- Trening #trening\r\n  - [ ] [[Przysiad]] 60 kg 5×5\r\n- Zażółć gęślą jaźń\r\n"`, then two `log_gym_set` calls for `Przysiad`. Assert every line ends in `\r\n` and `Zażółć gęślą jaźń` is byte-identical.
-      - In `widgets_bridge.rs`: a CRLF note with `- [ ] Kupić żółty ser` plus a done key `path:1`. Assert only that line changed and all line endings remain `\r\n`.
-    - Command: `(cd rust && cargo test -p brulion-app-shell gym widgets)`.
+    - Failing regression test first in `gym.rs`: a journal `"- Trening #trening\r\n  - [ ] [[Przysiad]] 60 kg 5×5\r\n- Zażółć gęślą jaźń\r\n"`, then two `log_gym_set` calls for `Przysiad`. Assert every line ends in `\r\n` and `Zażółć gęślą jaźń` is byte-identical.
+    - Command: `(cd rust && cargo test -p brulion-app-shell gym)`.
 
 - **[P2-BUG] Automation and Chat Hook output into the journal: a failed read wipes the note, the write is blind and mixes in LF** *(audit W3-SHELL-EDITOR-ACP-TAURI, 2026-12-16)*
   - **Scope:** `src-tauri/src/automation.rs` (`write_automation_output_to_vault`, `:1343-1413`), callers in `automation.rs` and `src-tauri/src/services.rs:1501`
