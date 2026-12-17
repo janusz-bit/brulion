@@ -37,6 +37,7 @@ interface FakeWebdavOptions {
     headers: Record<string, string>,
     server: FakeWebdavServer,
   ) => void;
+  onBeforeGet?: (relPath: string, server: FakeWebdavServer) => void;
 }
 
 class FakeWebdavServer {
@@ -50,6 +51,7 @@ class FakeWebdavServer {
   private omitEtagOnPut: boolean;
   private onBeforePut?: FakeWebdavOptions['onBeforePut'];
   private onBeforeDelete?: FakeWebdavOptions['onBeforeDelete'];
+  private onBeforeGet?: FakeWebdavOptions['onBeforeGet'];
 
   constructor(options: FakeWebdavOptions = {}) {
     this.basePath = (options.basePath ?? '/dav/Vault').replace(/\/+$/, '');
@@ -58,6 +60,7 @@ class FakeWebdavServer {
     this.omitEtagOnPut = Boolean(options.omitEtagOnPut);
     this.onBeforePut = options.onBeforePut;
     this.onBeforeDelete = options.onBeforeDelete;
+    this.onBeforeGet = options.onBeforeGet;
   }
 
   private nextEtag(): string {
@@ -266,6 +269,9 @@ class FakeWebdavServer {
     }
 
     if (method === 'GET' || method === 'HEAD') {
+      if (method === 'GET') {
+        this.onBeforeGet?.(relPath, this);
+      }
       const entry = this.files.get(relPath);
       if (!entry) {
         return new Response('Not Found', { status: 404 });
@@ -1083,5 +1089,207 @@ describe('Browser WebDAV sync engine', () => {
       expect(again.ok).toBe(false);
       expect(again.deleted).toBe(0);
     });
+  });
+});
+
+describe('Browser WebDAV sync: local edits made while the sync runs', () => {
+  const enc = new TextEncoder();
+  const dec = new TextDecoder();
+  const FRESH = 'Zażółć gęślą jaźń — świeża edycja';
+  const MEETING = 'Projekty/Spotkanie ąćęłńóśźż.md';
+
+  beforeEach(() => {
+    window.localStorage.clear();
+    window.sessionStorage.clear();
+    delete window.__BRULION_WASM__;
+  });
+
+  afterEach(() => {
+    delete window.__BRULION_WASM__;
+    vi.restoreAllMocks();
+  });
+
+  it('download: keeps a note edited during the GET and merges it on the next run', async () => {
+    let onGet: ((relPath: string) => void) | null = null;
+    const server = new FakeWebdavServer({ onBeforeGet: (relPath) => onGet?.(relPath) });
+    vi.stubGlobal('fetch', server.fetch);
+    configureWebdav();
+
+    const base = 'Linia 1\nLinia 2\nLinia 3\nLinia 4\n';
+    const { bridge, files } = createInMemoryWasmVaultBridge({ [MEETING]: base, 'Inna.md': '# Inna\n' });
+    window.__BRULION_WASM__ = bridge;
+    expect((await browserRunWebdavSync(null)).ok).toBe(true);
+
+    server.putText(MEETING, 'Linia 1\nLinia 2\nLinia 3\nLinia 4 zdalna łódź\n');
+    const fresh = `${FRESH}\nLinia 2\nLinia 3\nLinia 4\n`;
+    onGet = (relPath) => {
+      if (relPath === MEETING) {
+        onGet = null;
+        files.set(MEETING, enc.encode(fresh));
+      }
+    };
+
+    const run2 = await browserRunWebdavSync(null);
+    expect(run2.ok).toBe(true);
+    expect(run2.downloaded).toBe(0);
+    expect(dec.decode(files.get(MEETING))).toBe(fresh);
+
+    const run3 = await browserRunWebdavSync(null);
+    expect(run3.ok).toBe(true);
+    expect(run3.merged).toBe(1);
+    const merged = `${FRESH}\nLinia 2\nLinia 3\nLinia 4 zdalna łódź\n`;
+    expect(dec.decode(files.get(MEETING))).toBe(merged);
+    expect(server.getText(MEETING)).toBe(merged);
+  });
+
+  it('download: keeps a note created locally during the GET of a new remote note', async () => {
+    let onGet: ((relPath: string) => void) | null = null;
+    const server = new FakeWebdavServer({ onBeforeGet: (relPath) => onGet?.(relPath) });
+    vi.stubGlobal('fetch', server.fetch);
+    configureWebdav();
+
+    const { bridge, files } = createInMemoryWasmVaultBridge({ 'Inna.md': '# Inna\n' });
+    window.__BRULION_WASM__ = bridge;
+    server.putText(MEETING, '# Zdalna notatka\n');
+    onGet = (relPath) => {
+      if (relPath === MEETING) {
+        onGet = null;
+        files.set(MEETING, enc.encode(`${FRESH}\r\n`));
+      }
+    };
+
+    const run1 = await browserRunWebdavSync(null);
+    expect(run1.ok).toBe(true);
+    expect(dec.decode(files.get(MEETING))).toBe(`${FRESH}\r\n`);
+
+    // The next run sees both sides and keeps both versions.
+    const run2 = await browserRunWebdavSync(null);
+    expect(run2.ok).toBe(true);
+    expect(dec.decode(files.get(MEETING))).toBe(`${FRESH}\r\n`);
+    expect(server.getText(MEETING)).toBe(`${FRESH}\r\n`);
+  });
+
+  it('merge: keeps a note edited while the remote GET is in flight and does not advance its state', async () => {
+    let onGet: ((relPath: string) => void) | null = null;
+    const server = new FakeWebdavServer({ onBeforeGet: (relPath) => onGet?.(relPath) });
+    vi.stubGlobal('fetch', server.fetch);
+    configureWebdav();
+
+    const { bridge, files } = createInMemoryWasmVaultBridge({ [MEETING]: 'A\nB\nC\nD\nE\n' });
+    window.__BRULION_WASM__ = bridge;
+    expect((await browserRunWebdavSync(null)).ok).toBe(true);
+
+    files.set(MEETING, enc.encode('A-lokalna\nB\nC\nD\nE\n'));
+    server.putText(MEETING, 'A\nB\nC\nD\nE-zdalna\n');
+    const fresh = `A-lokalna\n${FRESH}\nC\nD\nE\n`;
+    onGet = (relPath) => {
+      if (relPath === MEETING) {
+        onGet = null;
+        files.set(MEETING, enc.encode(fresh));
+      }
+    };
+
+    server.clearRequests();
+    const run2 = await browserRunWebdavSync(null);
+    expect(run2.ok).toBe(true);
+    expect(run2.merged).toBe(0);
+    expect(run2.conflicts).toBe(0);
+    expect(dec.decode(files.get(MEETING))).toBe(fresh);
+    expect(server.getText(MEETING)).toBe('A\nB\nC\nD\nE-zdalna\n');
+    expect(server.requests.filter((r) => r.method === 'PUT')).toEqual([]);
+    expect(Array.from(files.keys()).filter((p) => p.includes('sync-conflict'))).toEqual([]);
+
+    // State was not advanced: the next run merges the fresh edit against the old base.
+    const run3 = await browserRunWebdavSync(null);
+    expect(run3.ok).toBe(true);
+    expect(run3.merged).toBe(1);
+    const merged = `A-lokalna\n${FRESH}\nC\nD\nE-zdalna\n`;
+    expect(dec.decode(files.get(MEETING))).toBe(merged);
+    expect(server.getText(MEETING)).toBe(merged);
+  });
+
+  it('delete-local: does not hard-delete a note edited before the deletion runs', async () => {
+    let onGet: ((relPath: string) => void) | null = null;
+    const server = new FakeWebdavServer({ onBeforeGet: (relPath) => onGet?.(relPath) });
+    vi.stubGlobal('fetch', server.fetch);
+    configureWebdav();
+
+    const { bridge, files } = createInMemoryWasmVaultBridge({
+      [MEETING]: '# Spotkanie\r\n',
+      'A.md': '# A\n',
+      'B.md': '# B\n',
+      'C.md': '# C\n',
+      'D.md': '# D\n',
+    });
+    window.__BRULION_WASM__ = bridge;
+    expect((await browserRunWebdavSync(null)).ok).toBe(true);
+
+    server.deleteFile(MEETING);
+    server.putText('A.md', '# A zdalnie\n');
+    const fresh = `# Spotkanie\r\n${FRESH}\r\n`;
+    onGet = (relPath) => {
+      if (relPath === 'A.md') {
+        onGet = null;
+        files.set(MEETING, enc.encode(fresh));
+      }
+    };
+
+    const run2 = await browserRunWebdavSync(null);
+    expect(run2.ok).toBe(true);
+    expect(run2.downloaded).toBe(1);
+    expect(run2.deleted).toBe(0);
+    expect(Array.from(files.get(MEETING) ?? [])).toEqual(Array.from(enc.encode(fresh)));
+
+    // The next run uploads the edit (modification wins over the remote deletion).
+    const run3 = await browserRunWebdavSync(null);
+    expect(run3.ok).toBe(true);
+    expect(run3.uploaded).toBe(1);
+    expect(run3.deleted).toBe(0);
+    expect(Array.from(server.getBytes(MEETING) ?? [])).toEqual(Array.from(enc.encode(fresh)));
+    expect(Array.from(files.get(MEETING) ?? [])).toEqual(Array.from(enc.encode(fresh)));
+  });
+
+  it('412 fallback: keeps a note recreated locally while its DELETE is in flight', async () => {
+    let onDelete: ((relPath: string, srv: FakeWebdavServer) => void) | null = null;
+    const server = new FakeWebdavServer({
+      onBeforeDelete: (relPath, _headers, srv) => onDelete?.(relPath, srv),
+    });
+    vi.stubGlobal('fetch', server.fetch);
+    configureWebdav();
+
+    const { bridge, files } = createInMemoryWasmVaultBridge({
+      [MEETING]: '# Oryginał\n',
+      'A.md': '# A\n',
+      'B.md': '# B\n',
+      'C.md': '# C\n',
+    });
+    window.__BRULION_WASM__ = bridge;
+    expect((await browserRunWebdavSync(null)).ok).toBe(true);
+
+    files.delete(MEETING);
+    const fresh = `${FRESH}\n`;
+    onDelete = (relPath, srv) => {
+      if (relPath === MEETING) {
+        onDelete = null;
+        srv.putText(MEETING, '# Zmienione na serwerze\n');
+        files.set(MEETING, enc.encode(fresh));
+      }
+    };
+
+    const run2 = await browserRunWebdavSync(null);
+    expect(run2.ok).toBe(true);
+    expect(run2.downloaded).toBe(0);
+    expect(run2.deleted).toBe(0);
+    expect(dec.decode(files.get(MEETING))).toBe(fresh);
+
+    // The next run reconciles: the local note stays at its path and is uploaded, the
+    // server's version is kept as a conflict copy.
+    const run3 = await browserRunWebdavSync(null);
+    expect(run3.ok).toBe(true);
+    expect(dec.decode(files.get(MEETING))).toBe(fresh);
+    expect(server.getText(MEETING)).toBe(fresh);
+    const copies = Array.from(files.keys()).filter((p) => p.includes('.sync-conflict-'));
+    expect(copies.length).toBe(1);
+    expect(dec.decode(files.get(copies[0]!))).toBe('# Zmienione na serwerze\n');
   });
 });
