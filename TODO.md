@@ -43,18 +43,17 @@ orchestrator runs.
     - Failing-first Rust tests in `rust/crates/brulion-app-shell/tests/` covering all eight paths with Windows-1250 (`Żółw`) bytes and unreadable files (`MemFs::set_permissions`), asserting exact raw bytes before and after, plus valid UTF-8 Polish/CRLF preservation.
     - Command: `(cd rust && cargo test --locked -p brulion-app-shell)`.
 
-- **[P1-BUG] WebDAV/Nextcloud sync and Syncthing keep and send stored passwords / API keys for a newly entered server** *(verified from PR #844, 2026-12-17)*
-  - **Scope:** `src-tauri/src/sync.rs` (`merge_sync_config` `:353-388`, `sync_test_connection` `:1910-1925`), `web/src/rpc/browserWebdavSync.ts` (`saveBrowserSyncConfig` `:1589-1605`, `browserTestSyncConnection` `:1607-1645`), `src-tauri/src/integrations.rs` (`merge_syncthing_config`, `syncthing_status`)
+- **[P1-BUG] Saved publish targets (`publish_save_target` / `publish_test_target`) keep and send stored Git tokens and WebDAV/Nextcloud passwords when edited to a new server** *(verified from PR #866, 2026-12-17)*
+  - **Scope:** `src-tauri/src/io_publish.rs` (`publish_save_target` `:2848-2919`, `publish_test_target` `:2942-2986`)
   - **Problem:**
-    - `merge_sync_config` (`src-tauri/src/sync.rs:362`) preserves `existing.password` regardless of `args.server_url` or `args.provider`, and `sync_test_connection` (`:1919`) merges unsaved `args` the same way before connecting, leaking the stored WebDAV/Nextcloud password to a newly entered server origin.
-    - `saveBrowserSyncConfig` (`web/src/rpc/browserWebdavSync.ts:1590`) and `browserTestSyncConnection` (`:1607-1645`) read and send `KEY_SYNC_SECRET` without binding it to `(provider, normalized origin)` (unlike PR #825 for Git/CalDAV/AI in `browserParity.ts`).
-    - `merge_syncthing_config` (`src-tauri/src/integrations.rs`) preserves `existing.api_key` regardless of `args.api_url`, and `syncthing_status` merges unsaved `args` the same way, leaking the stored Syncthing API key to a newly entered `api_url` origin.
+    - When editing an existing saved publish target by `id`, `publish_save_target` (`src-tauri/src/io_publish.rs:2866-2896`) unconditionally carries over `existing.token`, `existing.password`, and `existing.share_password` whenever the incoming field is omitted/empty, regardless of changes to `kind`, `host_kind`, `api_base`, or `dav_url`.
+    - `publish_test_target` (`:2962-2981`) merges `existing.token`, `existing.password`, and `existing.share_password` by `request.id` without checking origin or target kind, transmitting the stored Git PAT or WebDAV/Nextcloud password directly to an unsaved newly entered server origin during a connection test.
   - **Done when:**
-    - Stored WebDAV/Nextcloud passwords (desktop/Android and browser) are bound to `(provider, normalized HTTP(S) origin)` and Syncthing API keys are bound to the normalized HTTP(S) origin of `api_url` (defaulting blank `api_url` to `syncthing_default_url()`), cleared on origin/provider change without a replacement secret, never sent to unsaved different origins during connection/status tests, and never given to malformed/non-HTTP(S) URLs.
-    - Changing unrelated fields (`remote_folder`, `username`, `sync_interval_minutes`, `e2e_enabled`, `folder_id`, path on same origin) preserves the stored secret.
+    - Stored Git tokens are bound to `(SavedPublishTargetKind::Git, host_kind, normalized HTTP(S) API origin)` (defaulting blank `api_base` per `host_kind` to its default API origin), and WebDAV/Nextcloud `password` / `share_password` are bound to `(SavedPublishTargetKind::Webdav, normalized HTTP(S) origin of dav_url)` (reusing `crate::integrations::http_origin`), fail-closed on malformed/non-HTTP(S) URLs, cleared on kind/host_kind/origin change without a replacement secret, and never sent to unsaved different origins in `publish_test_target`.
+    - Editing unrelated fields (`name`, `owner`, `repo`, `branch`, `subpath`, `remote_path`, `username`, `custom_url`, `nextcloud_share`, `share_expiry`, path on same origin) preserves the stored secrets.
   - **Tests:**
-    - Failing-first Rust tests in `src-tauri/src/sync.rs` and `src-tauri/src/integrations.rs` (including Polish paths/usernames `ąćęłńóśźż`, scheme/port/host changes, malformed URLs) plus failing-first Vitest tests in `web/src/rpc/` covering `saveBrowserSyncConfig` and `browserTestSyncConnection`.
-    - Commands: `(cd src-tauri && cargo test --locked sync && cargo test --locked integrations)`, `npm --prefix web run check`.
+    - Extract pure helpers for merging saved publish targets and resolving `publish_test_target` candidates in `src-tauri/src/io_publish.rs` and write failing-first Rust unit tests covering `Git` (`Github`, `Gitlab`, `Forgejo` default vs custom `api_base`), `Webdav` (`dav_url` scheme/host/port changes, `kind` switches `Git` <-> `Webdav` <-> `Local`, malformed/non-HTTP(S) URLs, and same-origin updates with Polish names `Publikacje żółć`).
+    - Command: `(cd src-tauri && cargo test --locked io_publish)`.
 
 - **[P2-BUG] Notification "Done"/"Snooze" matches task by stale line number without checking content, potentially completing wrong task** *(council-audit-4 Sonnet 5.5, 2026-12-17)*
   - **Scope:** `src-tauri/src/reminders.rs` (`:1747`, `:1998`), `rust/crates/brulion-app-shell/src/shell.rs` (`complete_task_at` `:1795`)
@@ -121,18 +120,6 @@ orchestrator runs.
   - **Tests:**
     - Failing Vitest test first in `web/src/views/PageView.test.tsx`: type into Source draft (`Zażółć gęślą jaźń`), before debounce fires swap `activePage.content` to a version with `- Notatka z telefonu: żółw`, advance timers, assert `page.write` sends `baseContent` and the outside line is preserved (merged or surfaced as conflict).
     - Command: `npm --prefix web run check`.
-
-- **[P2-BUG] CalDAV event alarms of an event that starts inside the repeated hour use the first offset** *(verified from PR #757, 2026-12-16)*
-  - **Scope:** `rust/crates/brulion-caldav/src/events.rs` (`Occurrence::start`/`end` are `NaiveDateTime`, `:396-399`), `rust/crates/brulion-caldav/src/eventalarms.rs` (`in_zone`, `:50-55`)
-  - **Problem:**
-    - `Occurrence` stores only naive local wall-clock `start`/`end` (`NaiveDateTime`), and `eventalarms.rs:50` converts them via `in_zone` (`to_zoned_datetime`), which picks the earlier offset on autumn DST fall-back ambiguity.
-    - An event whose UTC or TZID `DTSTART` falls inside the second (standard-time) occurrence of the repeated hour loses its offset before the alarm trigger is subtracted: e.g. `DTSTART:20261025T014500Z` (`02:45 CET` in `Europe/Warsaw`) with `TRIGGER:-PT30M` rings at `2026-10-25T00:15:00Z` instead of `2026-10-25T01:15:00Z` (one hour early).
-  - **Done when:**
-    - The occurrence retains its exact instant/offset when `DTSTART` is UTC or carries a TZID whose instant falls in the second repeated hour, so `-PT30M` before `20261025T014500Z` rings at `2026-10-25T01:15:00Z`.
-    - Events in the first repeated hour, all existing `tests/alarms.rs` cases, and calendar wall-clock display remain unchanged.
-  - **Tests:**
-    - Failing regression test first in `rust/crates/brulion-caldav/tests/alarms.rs` with Polish summaries (`ąćęłńóśźż`) covering UTC `DTSTART:20261025T014500Z` (`-PT30M` -> `01:15Z`) and `DTSTART:20261025T004500Z` (`-PT30M` -> `00:15Z`).
-    - Commands: `(cd rust && cargo test -p brulion-caldav -p brulion-app-calendars)` and `(cd src-tauri && cargo test --locked integrations)`.
 
 - **[P2-BUG] `brulion-cli` cannot publish to remote targets or import from cloud APIs (`Context::new()` has no default HTTP driver)** *(verified from PR #762, 2026-12-16)*
   - **Scope:** `rust/crates/brulion-cli/src/main.rs` (`:29`), `rust/crates/brulion-cli/src/context.rs`, `scripts/webdav-publish-test.sh`
