@@ -31,18 +31,6 @@ orchestrator runs.
 
 ## Backlog
 
-- **[P1-BUG] `page.create` silently returns existing case-insensitive note and AI proposal / Android share / browser import overwrite its contents (+ browserParity API key leak)** *(council-audit-4 Sonnet 5.5, 2026-12-17)*
-  - **Scope:** `rust/crates/brulion-app-shell/src/shell.rs` (`page_create` `:5004`), `src-tauri/src/ai.rs` (`:2833-2858`), `web/src/shell/androidShareSave.ts` (`:76-81`), `web/src/rpc/browserParity.ts` (`:204`, `:692-693`)
-  - **Problem:**
-    - `page_create` returns an existing case-insensitive match without signaling `created: false` / already-existed, so AI proposal approval (`create`), Android share as new note, and browser import silently replace the existing note's entire text.
-    - `browserParity.ts:204` also preserves the previous API key when switching AI provider or `baseUrl` origin.
-  - **Done when:**
-    - Callers distinguish existing vs newly created pages and never clobber an existing note's content (disambiguating title or refusing/appending safely).
-    - `browserParity.ts` clears stored API key when `provider` or `baseUrl` origin changes without a new key.
-  - **Tests:**
-    - Failing-first Rust & Vitest tests where `Zakupy.md` exists and `zakupy` is created via AI proposal, Android share, or browser import (asserting original bytes survive), plus Vitest for `browserParity` API key clearing.
-    - Commands: `(cd rust && cargo test -p brulion-app-shell)`, `(cd src-tauri && cargo test --locked ai)`, `npm --prefix web run check`.
-
 - **[P1-BUG] Command Palette "Sync now" bypasses remote sync, `F2`/Rename page is a dead no-op, and live dictation in Journal silently discards text** *(council-audit-3 Gemini 4 Neon, 2026-12-17)*
   - **Scope:** `web/src/store/appStore.ts` (`runCommand` `:4821-4951`), `web/src/shell/AppShell.tsx` (`:659-663`), `web/src/shell/CommandPalette.tsx` (`:1026-1028`), `web/src/shell/LiveDictationBar.tsx` (`:257-272`), `web/src/views/JournalView.tsx`, `web/src/views/PageView.tsx` (`:1162`, `:1188-1202`)
   - **Problem:**
@@ -75,6 +63,26 @@ orchestrator runs.
     - Without adding any forbidden Android manifest permission, Android (`platform === 'android'`) never calls WebView `getUserMedia`, hides the dead retry button and misleading system-settings advice, and opens cleanly onto photo import (or system camera intent `captureAndroidCameraPhoto` if available) while keeping desktop and browser live-camera behavior unchanged.
   - **Tests:**
     - Failing-first Vitest in `ScanView.test.tsx` with `platform: 'android'` (asserts `getUserMedia` is never called, no dead retry/settings hint, photo import works with Polish filename `Faktura żółć.jpg`) and `linux` (live camera stays intact); `npm --prefix web run check`.
+
+- **[P1-BUG] Audio transcription overwrites an earlier transcript note that differs only in letter case** *(verified from PR #795, 2026-12-17)*
+  - **Scope:** `src-tauri/src/speech.rs` (`:638-657`)
+  - **Problem:**
+    - `speech.rs:639-652` dispatches `page.create` for `Transcript — {stem}` and immediately overwrites it via `page.write` without checking `created.get("existing")` or passing `baseContent`. Transcribing `nagranie.m4a` when `Transcript — Nagranie` already exists silently replaces the first transcript note.
+  - **Done when:**
+    - An existing case-twin transcript note is never overwritten; `speech.rs` checks `existing` and creates a numbered new note (`Transcript — {stem} 2`, etc.) whose id is returned as `saved_page_id`, leaving the original file byte-identical.
+  - **Tests:**
+    - Failing-first Rust test in `src-tauri/src/speech.rs` with existing `Transcript — Żółć` and incoming stem `żółć` asserting original bytes stay untouched and a new numbered transcript page is created.
+    - Command: `(cd src-tauri && cargo test --locked speech)`.
+
+- **[P1-BUG] Browser edition sends stored GitHub token and CalDAV password to a newly entered server origin** *(verified from PR #795, 2026-12-17)*
+  - **Scope:** `web/src/rpc/browserParity.ts` (`saveBrowserGithubConfig`, `browserTestGithubConnection` `:455`, `saveBrowserCaldavConfig` `:537-581`, `browserTestCaldavConnection` `:583-605`), `web/src/rpc/browserParity.overwrite.test.ts`
+  - **Problem:**
+    - `saveBrowserGithubConfig` and `saveBrowserCaldavConfig` (including `extraAccounts`) keep the stored secret when `apiBaseUrl`/`hostKind` or `serverUrl` changes origin without a new secret; `browserTestGithubConnection` and `browserTestCaldavConnection` send the stored token/password to an unsaved different origin.
+  - **Done when:**
+    - Stored GitHub tokens and CalDAV passwords (primary and extra accounts) are bound to their origin (and `hostKind` for Git), cleared on origin/host change without a replacement secret, and never sent to an unsaved different origin during connection tests; changing unrelated fields keeps the secret.
+  - **Tests:**
+    - Failing-first Vitest tests in `web/src/rpc/browserParity.overwrite.test.ts` mirroring the AI-key origin-scoping tests for GitHub/GitLab/Forgejo and CalDAV (primary + extra accounts, including Polish labels).
+    - Command: `npm --prefix web run check`.
 
 - **[P2-BUG] `AcpSharePanel` Error Retry toggles sharing ON/OFF, address row overflows mobile, and Secret Drop files outlive TTL and app exit** *(council-audit-1 Opus 5.5 + council-audit-4 Sonnet 5.5 + council-audit-5 Gemini 4 Hydrogen, 2026-12-17)*
   - **Scope:** `web/src/views/AcpSharePanel.tsx` (`:580-594`, `:687-703`), `web/src/styles/settings-parity.css` (`:62-67`), `src-tauri/src/acp_agents.rs` (`:921`), `src-tauri/src/lib.rs`
