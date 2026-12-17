@@ -57,18 +57,6 @@ orchestrator runs.
     - Failing-first Rust & Vitest tests where `Zakupy.md` exists and `zakupy` is created via AI proposal, Android share, or browser import (asserting original bytes survive), plus Vitest for `browserParity` API key clearing.
     - Commands: `(cd rust && cargo test -p brulion-app-shell)`, `(cd src-tauri && cargo test --locked ai)`, `npm --prefix web run check`.
 
-- **[P1-BUG] Code mode git discard/stage/unstage treat filenames as globs, and hunk staging corrupts CRLF and `-- `/`++ ` lines** *(council-audit-4 Sonnet 5.5, 2026-12-17)*
-  - **Scope:** `src-tauri/src/code_mode.rs` (`:1290-1320`, `:1393`), `src-tauri/src/code_tools.rs` (`:763-766`)
-  - **Problem:**
-    - `git checkout -- 'pages/[id].tsx'` (`code_mode.rs:1393`) and `add`/`restore`/`rm` use glob pathspecs, reverting/staging unrelated files like `pages/i.tsx`.
-    - `code_tools.rs:763` uses `.lines()` (stripping `\r` so CRLF hunk `git apply` fails) and `:766` treats removed `-- comment` (SQL/Lua/Haskell) or added `++ ...` inside hunks as `--- `/`+++ ` diff headers, dropping lines from diff & patch.
-  - **Done when:**
-    - Git path operations pass `--literal-pathspecs`.
-    - Hunk parser preserves original `\r\n` bytes and recognizes `--- `/`+++ ` headers only before the first `@@`.
-  - **Tests:**
-    - Failing-first Rust tests in `code_mode.rs` (`pages/[id].tsx` + `pages/i.tsx`) and `code_tools.rs` (CRLF Polish diff + SQL `-- komentarz` line).
-    - Command: `(cd src-tauri && cargo test --locked code_)`.
-
 - **[P1-BUG] Command Palette "Sync now" bypasses remote sync, `F2`/Rename page is a dead no-op, and live dictation in Journal silently discards text** *(council-audit-3 Gemini 4 Neon, 2026-12-17)*
   - **Scope:** `web/src/store/appStore.ts` (`runCommand` `:4821-4951`), `web/src/shell/AppShell.tsx` (`:659-663`), `web/src/shell/CommandPalette.tsx` (`:1026-1028`), `web/src/shell/LiveDictationBar.tsx` (`:257-272`), `web/src/views/JournalView.tsx`, `web/src/views/PageView.tsx` (`:1162`, `:1188-1202`)
   - **Problem:**
