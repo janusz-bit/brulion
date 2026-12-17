@@ -1,11 +1,21 @@
+import { existsSync, readFileSync } from 'node:fs';
+import { dirname, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { BrulionClient, createMockTransport, type RichBaseBlock, type RichTableBlock } from '@/rpc';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import {
+  BrulionClient,
+  createMockTransport,
+  type RichBaseBlock,
+  type RichTableBlock,
+  type RpcTransport,
+} from '@/rpc';
 import { InlineRichBlock, detectInlineRichBlock } from '@/shell/InlineRichBlock';
 import { InteractiveTableBlock } from '@/shell/InteractiveTableBlock';
 import { ImageEmbed, MediaEmbedTile, PdfEmbedTile } from '@/shell/MediaEmbedTiles';
 import { MobileKeyboardBar } from '@/shell/MobileKeyboardBar';
 import { useAppStore } from '@/store/appStore';
+import { readStylesheet } from '@/test/stylesheets';
 import { App } from '../App';
 import { AllPagesView } from './AllPagesView';
 import { BaseBlockRenderer } from './BasesView';
@@ -407,5 +417,275 @@ describe('Milestone 6B — Rich Inline Blocks, Tables, Bases, Properties, Media,
     await waitFor(() => {
       expect(screen.getByTestId('search-saved-strip')).toHaveTextContent('Open work');
     });
+  });
+});
+
+// ---------------------------------------------------------------------------------------------
+// The Bases destination: a Kanban card added from the board stays on the board (it used to go
+// through `appStore.createPage`, which navigates to the new page and unmounts BasesView), and the
+// six view-kind tabs of a one-view base all stay visible and reachable.
+
+interface KanbanCard {
+  id: string;
+  title: string;
+  status: string;
+}
+
+const KANBAN_COLUMNS = ['Do zrobienia', 'W toku'];
+
+function kanbanBlock(cards: KanbanCard[]): RichBaseBlock {
+  const rows = cards.map((c) => ({
+    path: c.id,
+    title: c.title,
+    cells: [
+      { text: c.title, pageId: c.id, empty: false, markdown: `[[${c.title}]]`, error: false },
+      { text: c.status, empty: !c.status, markdown: c.status, error: false },
+    ],
+  }));
+  return {
+    index: 0,
+    startLine: 0,
+    title: 'Zadania',
+    path: 'Zadania.base',
+    kind: 'board',
+    activeView: 0,
+    // One view: the header offers the six view kinds (Tabela … Mapa) as local tabs.
+    views: [{ index: 0, name: 'Tablica', kind: 'board' }],
+    columns: [
+      { id: 'file.name', label: 'Strona', property: 'file.name', typeName: '', editable: false },
+      { id: 'note.status', label: 'Status', property: 'status', typeName: 'text', editable: true },
+    ],
+    rows,
+    groups: KANBAN_COLUMNS.map((value) => ({
+      key: value.toLowerCase(),
+      label: value,
+      value,
+      droppable: true,
+      rows: cards.flatMap((c, idx) => (c.status === value ? [idx] : [])),
+    })),
+    groupProperty: 'status',
+    total: rows.length,
+    limited: false,
+  };
+}
+
+/** The mock backend with one base, `Zadania.base`, whose board is built from `cards`. */
+function kanbanTransport(state: {
+  cards: KanbanCard[];
+  calls: Array<{ method: string; params: unknown }>;
+  failCreate?: string;
+}): RpcTransport {
+  const inner = createMockTransport({ language: 'pl' });
+  return {
+    kind: inner.kind,
+    subscribe: (listener) => inner.subscribe(listener),
+    async call(method, params) {
+      state.calls.push({ method, params });
+      if (method === 'bases.list') {
+        return {
+          bases: [{ path: 'Zadania.base', name: 'Zadania', viewCount: 1, updatedAt: 'teraz' }],
+        } as never;
+      }
+      if (method === 'bases.evaluate') {
+        return {
+          path: 'Zadania.base',
+          yaml: 'filters:\n  and:\n    - file.hasTag("zadanie")\nviews:\n  - type: kanban\n    name: Tablica\n    groupBy: status\n',
+          result: kanbanBlock(state.cards),
+        } as never;
+      }
+      if (method === 'page.create' && state.failCreate) {
+        throw new Error(state.failCreate);
+      }
+      const result = await inner.call(method, params);
+      if (method === 'page.create') {
+        const created = result as unknown as { id: string; title: string };
+        state.cards.push({ id: created.id, title: created.title, status: '' });
+      }
+      if (method === 'page.setProperty') {
+        const p = params as { pageId: string; key: string; value: string };
+        const card = state.cards.find((c) => c.id === p.pageId);
+        if (card && p.key === 'status') card.status = p.value;
+      }
+      return result;
+    },
+  } as RpcTransport;
+}
+
+describe('BasesView — Kanban card creation stays on the board, view-kind tabs never clip', () => {
+  const originalCreatePage = useAppStore.getState().createPage;
+
+  beforeEach(() => {
+    window.localStorage.clear();
+    Object.defineProperty(window, 'innerWidth', { value: 1280, configurable: true });
+    Object.defineProperty(window, 'innerHeight', { value: 900, configurable: true });
+  });
+
+  afterEach(() => {
+    useAppStore.setState({ createPage: originalCreatePage });
+  });
+
+  async function openKanbanBase(state: Parameters<typeof kanbanTransport>[0]) {
+    const createPageSpy = vi.fn(originalCreatePage);
+    useAppStore.setState({ createPage: createPageSpy });
+    render(<App client={new BrulionClient(kanbanTransport(state))} />);
+    await screen.findByTestId('journal-view');
+    await act(async () => {
+      await useAppStore.getState().navigate({ destination: 'bases' });
+    });
+    await screen.findByTestId('base-board-view');
+    return createPageSpy;
+  }
+
+  async function addCard(column: string, title: string) {
+    const col = screen.getByTestId(`base-board-col-${column}`);
+    fireEvent.click(within(col).getByTestId(`base-board-add-${column}`));
+    fireEvent.change(screen.getByTestId('base-board-add-input'), { target: { value: title } });
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('base-board-add-confirm'));
+    });
+  }
+
+  it('creates "Zadanie żółć" in "W toku" through page.create without leaving the board', async () => {
+    const state = { cards: [] as KanbanCard[], calls: [] as Array<{ method: string; params: unknown }> };
+    const createPageSpy = await openKanbanBase(state);
+    const evaluatesBefore = state.calls.filter((c) => c.method === 'bases.evaluate').length;
+
+    await addCard('W toku', 'Zadanie żółć');
+
+    await waitFor(() => {
+      expect(
+        within(screen.getByTestId('base-board-col-W toku')).getByText('Zadanie żółć'),
+      ).toBeInTheDocument();
+    }, { timeout: 2000 });
+    expect(within(screen.getByTestId('base-board-col-Do zrobienia')).queryByText('Zadanie żółć')).toBeNull();
+
+    // The page was made with page.create, not appStore.createPage (which navigates away).
+    expect(createPageSpy).not.toHaveBeenCalled();
+    const create = state.calls.find((c) => c.method === 'page.create');
+    expect(create?.params).toEqual({ title: 'Zadanie żółć' });
+    const created = state.cards.find((c) => c.title === 'Zadanie żółć');
+    expect(created).toBeDefined();
+    // It gets the tag the base's filter asks for and the column's value.
+    expect(state.calls.filter((c) => c.method === 'page.setProperty').map((c) => c.params)).toEqual([
+      { pageId: created!.id, key: 'tags', value: 'zadanie', valueType: 'tags' },
+      { pageId: created!.id, key: 'status', value: 'W toku' },
+    ]);
+    // The board was evaluated again after the card was added.
+    const createIdx = state.calls.indexOf(create!);
+    expect(state.calls.slice(createIdx).some((c) => c.method === 'bases.evaluate')).toBe(true);
+    expect(state.calls.filter((c) => c.method === 'bases.evaluate').length).toBeGreaterThan(evaluatesBefore);
+
+    // Still on Bases: no page was opened, the board is still mounted.
+    expect(useAppStore.getState().activeDestination).toBe('bases');
+    expect(useAppStore.getState().activePage?.id).not.toBe(created!.id);
+    expect(screen.getByTestId('bases-view')).toBeInTheDocument();
+    expect(screen.queryByTestId('page-view')).toBeNull();
+  });
+
+  it('ignores a blank card title and stays on the board when page.create fails', async () => {
+    const state = {
+      cards: [] as KanbanCard[],
+      calls: [] as Array<{ method: string; params: unknown }>,
+      failCreate: 'Brak miejsca na dysku — ąćęłńóśźż',
+    };
+    const createPageSpy = await openKanbanBase(state);
+
+    await addCard('W toku', '   ');
+    expect(state.calls.some((c) => c.method === 'page.create')).toBe(false);
+
+    // The form stays open after a blank title; type a real one into it.
+    fireEvent.change(screen.getByTestId('base-board-add-input'), {
+      target: { value: 'Zadanie żółć' },
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('base-board-add-confirm'));
+    });
+    await waitFor(() => {
+      expect(
+        useAppStore.getState().toasts.some((t) => t.tone === 'danger' && t.message.includes('ąćęłńóśźż')),
+      ).toBe(true);
+    });
+    expect(createPageSpy).not.toHaveBeenCalled();
+    expect(state.calls.some((c) => c.method === 'page.setProperty')).toBe(false);
+    expect(useAppStore.getState().activeDestination).toBe('bases');
+    expect(screen.getByTestId('base-board-view')).toBeInTheDocument();
+    expect(screen.queryByTestId('page-view')).toBeNull();
+  });
+
+  it('shows all six view-kind tabs (Tabela … Mapa) and switches between them', async () => {
+    const state = {
+      cards: [{ id: 'kanban-1', title: 'Zadanie żółć', status: 'W toku' }],
+      calls: [] as Array<{ method: string; params: unknown }>,
+    };
+    await openKanbanBase(state);
+
+    const tablist = screen.getByRole('tablist', { name: /widok|view/i });
+    const tabs = within(tablist).getAllByRole('tab');
+    expect(tabs.map((t) => t.textContent)).toEqual([
+      'Tabela',
+      'Tablica',
+      'Galeria',
+      'Kalendarz',
+      'Lista',
+      'Mapa',
+    ]);
+
+    const views: Array<[string, string]> = [
+      ['table', 'base-table-view'],
+      ['gallery', 'base-gallery-view'],
+      ['calendar', 'base-calendar-view'],
+      ['list', 'base-list-view'],
+      ['map', 'base-map-view'],
+      ['board', 'base-board-view'],
+    ];
+    for (const [kind, testId] of views) {
+      fireEvent.click(screen.getByTestId(`base-view-tab-${kind}`));
+      expect(screen.getByTestId(`base-view-tab-${kind}`)).toHaveAttribute('aria-selected', 'true');
+      expect(within(tablist).getAllByRole('tab', { selected: true })).toHaveLength(1);
+      expect(screen.getByTestId(testId)).toBeInTheDocument();
+    }
+    expect(useAppStore.getState().activeDestination).toBe('bases');
+  });
+
+  it('lets the view-kind tabs wrap instead of clipping them in a hidden scroller', async () => {
+    const state = { cards: [] as KanbanCard[], calls: [] as Array<{ method: string; params: unknown }> };
+    await openKanbanBase(state);
+    const tablist = screen.getByRole('tablist', { name: /widok|view/i });
+
+    // jsdom lays nothing out, so apply the sheets the tabs get their layout from (in the order
+    // the app loads them) and read the cascaded values — on a desktop width and a phone width.
+    const sheets = ['app.css', 'views-polish.css', 'rich-blocks-views.css'].map(readStylesheet);
+    // BasesView's own sheet (imported by the view).
+    const basesSheet = resolve(dirname(fileURLToPath(import.meta.url)), '../styles/views/BasesView.css');
+    sheets.push(existsSync(basesSheet) ? readFileSync(basesSheet, 'utf8') : '');
+    const style = document.createElement('style');
+    document.head.appendChild(style);
+    try {
+      for (const width of [1200, 412]) {
+        style.textContent = sheets
+          .join('\n')
+          // jsdom applies only `@media screen` blocks (and cascades by source order): keep the
+          // max-width blocks that hold at this width as `screen`, turn the others off.
+          .replace(/@media\s*\(max-width:\s*(\d+)px\)\s*\{/g, (_m, px: string) =>
+            width <= Number(px) ? '@media screen {' : '@media print {',
+          );
+        const css = getComputedStyle(tablist);
+        // A wrapping row of tabs, or (on a phone) a grid of cells: never one clipped row.
+        if (css.display === 'grid') {
+          expect(css.gridTemplateColumns, `grid at ${width}px`).toMatch(/repeat\(auto-fit/);
+        } else {
+          expect(css.flexWrap, `flex-wrap at ${width}px`).toBe('wrap');
+        }
+        expect(css.overflowX, `overflow-x at ${width}px`).not.toMatch(/auto|scroll|hidden/);
+        expect(css.minWidth, `min-width at ${width}px`).toMatch(/^0(px)?$/);
+        for (const tab of within(tablist).getAllByRole('tab')) {
+          const tabCss = getComputedStyle(tab);
+          expect(tabCss.whiteSpace).toBe('nowrap');
+          expect(tabCss.minWidth, `tab min-width at ${width}px`).toMatch(/^0(px)?$/);
+        }
+      }
+    } finally {
+      style.remove();
+    }
   });
 });
