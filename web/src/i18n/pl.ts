@@ -5072,6 +5072,8 @@ export const pl = {
     scanCameraUnavailableTitle: 'To urządzenie nie ma aparatu',
     scanCameraUnavailableHint: 'Upuść tu zdjęcia albo zaimportuj je z plików.',
     scanCameraErrorTitle: 'Aparat przestał działać',
+    scanAndroidTitle: 'Skanuj ze zdjęcia',
+    scanAndroidHint: 'Zrób zdjęcie w aplikacji aparatu albo zaimportuj obraz z plików.',
     scanTryCameraAgain: 'Spróbuj ponownie z aparatem',
     scanImportPhotos: 'Importuj zdjęcia',
     scanDropHint: 'Upuść tu zdjęcia lub skany',

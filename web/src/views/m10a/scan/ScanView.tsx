@@ -195,6 +195,9 @@ async function renderPageClientCanvas(page: ScanPage, asJpeg = false): Promise<s
 
 export function ScanView() {
   const { t } = useI18n();
+  // The Android app omits CAMERA on purpose (docs/PRIVACY.md), so WebView getUserMedia()
+  // always rejects with NotAllowedError; import photos instead without touching WebView camera.
+  const isAndroid = useAppStore((s) => s.platform === 'android');
   const open = useAppStore((s) => s.scanViewOpen);
   const insertTargetPageId = useAppStore((s) => s.scanInsertTargetPageId);
   const closeScanView = useAppStore((s) => s.closeScanView);
@@ -209,7 +212,9 @@ export function ScanView() {
   const [draftPage, setDraftPage] = useState<ScanPage | null>(null);
   const [insertLink, setInsertLink] = useState<boolean>(Boolean(insertTargetPageId));
 
-  const [cameraState, setCameraState] = useState<CameraState>('requesting');
+  const [cameraState, setCameraState] = useState<CameraState>(
+    isAndroid ? 'unavailable' : 'requesting',
+  );
   const [facing, setFacing] = useState<'environment' | 'user'>('environment');
   const [canSwitch, setCanSwitch] = useState(false);
   const [torchSupported, setTorchSupported] = useState(false);
@@ -262,6 +267,10 @@ export function ScanView() {
 
   const startCamera = useCallback(async () => {
     stopCamera();
+    if (isAndroid) {
+      setCameraState('unavailable');
+      return;
+    }
     const request = cameraRequestRef.current;
     const isCurrent = () => cameraRequestRef.current === request;
     if (typeof navigator === 'undefined' || !navigator.mediaDevices?.getUserMedia) {
@@ -308,7 +317,7 @@ export function ScanView() {
         setCameraState('error');
       }
     }
-  }, [facing, stopCamera]);
+  }, [facing, isAndroid, stopCamera]);
 
   useEffect(() => {
     if (!open) {
@@ -317,15 +326,18 @@ export function ScanView() {
     }
     setInsertLink(Boolean(insertTargetPageId));
     setConfirmDiscard(false);
-    if (mode === 'capture') {
+    if (mode === 'capture' && !isAndroid) {
       void startCamera();
     } else {
       stopCamera();
+      if (isAndroid) {
+        setCameraState('unavailable');
+      }
     }
     return () => {
       stopCamera();
     };
-  }, [open, mode, insertTargetPageId, startCamera, stopCamera]);
+  }, [open, mode, isAndroid, insertTargetPageId, startCamera, stopCamera]);
 
   const resetAndClose = useCallback(() => {
     stopCamera();
@@ -841,19 +853,25 @@ export function ScanView() {
                   </>
                 ) : (
                   <div className="scan-dropzone" data-testid="scan-dropzone">
-                    <CameraOff size={28} aria-hidden="true" />
+                    {isAndroid ? (
+                      <ImagePlus size={28} aria-hidden="true" />
+                    ) : (
+                      <CameraOff size={28} aria-hidden="true" />
+                    )}
                     <strong className="scan-dropzone__title">
-                      {cameraState === 'denied'
-                        ? t('scanCameraDeniedTitle')
-                        : cameraState === 'unavailable'
-                          ? t('scanCameraUnavailableTitle')
-                          : t('scanCameraErrorTitle')}
+                      {isAndroid
+                        ? t('scanAndroidTitle')
+                        : cameraState === 'denied'
+                          ? t('scanCameraDeniedTitle')
+                          : cameraState === 'unavailable'
+                            ? t('scanCameraUnavailableTitle')
+                            : t('scanCameraErrorTitle')}
                     </strong>
                     <p className="scan-dropzone__hint">
-                      {cameraState === 'denied'
-                        ? t('scanCameraDeniedHint')
-                        : cameraState === 'unavailable'
-                          ? t('scanCameraUnavailableHint')
+                      {isAndroid
+                        ? t('scanAndroidHint')
+                        : cameraState === 'denied'
+                          ? t('scanCameraDeniedHint')
                           : t('scanCameraUnavailableHint')}
                     </p>
                     <div className="scan-dropzone__actions">
@@ -861,11 +879,12 @@ export function ScanView() {
                         variant="primary"
                         size="sm"
                         icon={<ImagePlus size={15} />}
+                        data-testid={isAndroid ? 'scan-import-btn' : undefined}
                         onClick={() => fileInputRef.current?.click()}
                       >
                         {t('scanImportPhotos')}
                       </Button>
-                      {cameraState !== 'unavailable' ? (
+                      {!isAndroid && cameraState !== 'unavailable' ? (
                         <Button
                           variant="secondary"
                           size="sm"
@@ -942,7 +961,8 @@ export function ScanView() {
             </div>
 
             {mode === 'capture' ? (
-              <div className="scan-capturebar">
+              isAndroid ? null : (
+                <div className="scan-capturebar">
                 <Button
                   variant="secondary"
                   size="sm"
@@ -986,7 +1006,8 @@ export function ScanView() {
                     </button>
                   ) : null}
                 </div>
-              </div>
+                </div>
+              )
             ) : (
               <div className="scan-toolrow">
                 <Button
