@@ -6,7 +6,20 @@
  * model chooser, the live plan checklist, the inline approval card with `1 / 2 / 3` key caps and
  * the compact usage / limits footer.
  */
-import { Database } from 'lucide-react';
+import {
+  ChevronDown,
+  Code2,
+  Database,
+  Gauge,
+  KeyRound,
+  MessageSquare,
+  Search,
+  ShieldCheck,
+  Sparkles,
+  Terminal,
+  X,
+  Zap,
+} from 'lucide-react';
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
   BRULION_ICONS,
@@ -237,13 +250,22 @@ export interface AgentsSidebarSectionProps {
   title: string;
   icon: BrulionIconName;
   count?: number;
+  defaultOpen?: boolean;
   action?: ReactNode;
   children: ReactNode;
 }
 
-export function AgentsSidebarSection({ id, title, icon, count, action, children }: AgentsSidebarSectionProps) {
+export function AgentsSidebarSection({
+  id,
+  title,
+  icon,
+  count,
+  defaultOpen = true,
+  action,
+  children,
+}: AgentsSidebarSectionProps) {
   const { t } = useI18n();
-  const [open, setOpen] = useState(true);
+  const [open, setOpen] = useState(defaultOpen);
   const bodyId = `agents-section-body-${id}`;
   return (
     <section
@@ -261,10 +283,10 @@ export function AgentsSidebarSection({ id, title, icon, count, action, children 
           data-testid={`agents-section-toggle-${id}`}
           onClick={() => setOpen((prev) => !prev)}
         >
-          <BrulionIcon name="chevron-down" size={12} className="agents-unified-section__chevron" />
-          <BrulionIcon name={icon} size={14} />
+          <BrulionIcon name="chevron-down" size={11} className="agents-unified-section__chevron" />
+          <BrulionIcon name={icon} size={13} />
           <span className="agents-unified-section__title">{title}</span>
-          {typeof count === 'number' ? (
+          {typeof count === 'number' && !open ? (
             <span className="agents-unified-section__count voice-meta">{count}</span>
           ) : null}
         </button>
@@ -276,6 +298,61 @@ export function AgentsSidebarSection({ id, title, icon, count, action, children 
         </div>
       ) : null}
     </section>
+  );
+}
+
+/* ------------------------------------------------------------------------------------------ */
+/* T3 Code live sidebar thread search                                                          */
+/* ------------------------------------------------------------------------------------------ */
+
+export interface AgentsSidebarSearchProps {
+  value: string;
+  onChange: (value: string) => void;
+  testId?: string;
+}
+
+export function AgentsSidebarSearch({
+  value,
+  onChange,
+  testId = 'agents-sidebar-search',
+}: AgentsSidebarSearchProps) {
+  const { t } = useI18n();
+  const inputRef = useRef<HTMLInputElement>(null);
+
+  return (
+    <div className="t3-sidebar-search" data-searching={value.trim().length > 0 ? 'true' : 'false'}>
+      <Search size={14} className="t3-sidebar-search__icon" aria-hidden="true" />
+      <input
+        ref={inputRef}
+        type="search"
+        className="t3-sidebar-search__input"
+        data-testid={testId}
+        aria-label={t('agentsSearchThreadsAria')}
+        placeholder={t('agentsSearchThreadsPlaceholder')}
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.key === 'Escape' && value) {
+            e.preventDefault();
+            onChange('');
+          }
+        }}
+      />
+      {value.length > 0 ? (
+        <button
+          type="button"
+          className="t3-sidebar-search__clear"
+          data-testid={`${testId}-clear`}
+          aria-label={t('agentsSearchThreadsClear')}
+          onClick={() => {
+            onChange('');
+            inputRef.current?.focus();
+          }}
+        >
+          <X size={12} aria-hidden="true" />
+        </button>
+      ) : null}
+    </div>
   );
 }
 
@@ -395,9 +472,16 @@ export interface AgentsModelPickerProps {
   options: ModelOption[];
   value: string;
   onChange: (option: ModelOption) => void;
+  /** Opens upward when housed inside the bottom floating composer (T3 Code default). */
+  placement?: 'up' | 'down';
 }
 
-export function AgentsModelPicker({ options, value, onChange }: AgentsModelPickerProps) {
+export function AgentsModelPicker({
+  options,
+  value,
+  onChange,
+  placement = 'up',
+}: AgentsModelPickerProps) {
   const { t } = useI18n();
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
@@ -433,22 +517,25 @@ export function AgentsModelPicker({ options, value, onChange }: AgentsModelPicke
   };
 
   return (
-    <div className="agents-unified-model" ref={rootRef}>
+    <div
+      className={`agents-unified-model agents-unified-model--${placement}`}
+      ref={rootRef}
+    >
       <button
         type="button"
-        className="agents-unified-chip-btn agents-unified-model__trigger"
+        className="t3-composer-control agents-unified-model__trigger"
         data-testid="agents-model-picker-btn"
         aria-haspopup="listbox"
         aria-expanded={open}
         aria-label={t('agentsUnifiedModelPickerAria', { model: value })}
         onClick={() => (open ? close() : setOpen(true))}
       >
-        <BrulionIcon name="cpu" size={13} />
+        <BrulionIcon name={activeOption?.provider === 'acp' ? 'terminal' : 'cpu'} size={13} />
         <span className="agents-unified-model__value">{value}</span>
         {activeOption?.reasoning ? (
           <span className="agents-unified-effort-badge">{t('agentsUnifiedModelThinkingBadge')}</span>
         ) : null}
-        <BrulionIcon name="chevron-down" size={12} />
+        <ChevronDown size={12} className="t3-composer-control__chev" aria-hidden="true" />
       </button>
       {open ? (
         <div
@@ -550,6 +637,83 @@ export function AgentsModelPicker({ options, value, onChange }: AgentsModelPicke
 }
 
 /* ------------------------------------------------------------------------------------------ */
+/* T3 Code Permissions / Mode selector inside floating composer footer                         */
+/* ------------------------------------------------------------------------------------------ */
+
+export type ComposerModeValue = 'ask' | 'auto' | 'notes' | 'build';
+
+export interface AgentsModePickerProps {
+  value: ComposerModeValue;
+  onChange: (next: ComposerModeValue) => void;
+}
+
+export function AgentsModePicker({ value, onChange }: AgentsModePickerProps) {
+  const { t } = useI18n();
+  const [open, setOpen] = useState(false);
+  const rootRef = useRef<HTMLDivElement>(null);
+  const close = useMemo(() => () => setOpen(false), []);
+  useDismissablePopover(open, rootRef, close);
+
+  const items: Array<{ id: ComposerModeValue; label: string; Icon: typeof ShieldCheck }> = [
+    { id: 'ask', label: t('agentsModeAsk'), Icon: ShieldCheck },
+    { id: 'auto', label: t('agentsModeAuto'), Icon: Zap },
+    { id: 'notes', label: t('agentsModeNotes'), Icon: Sparkles },
+    { id: 'build', label: t('agentsModeBuild'), Icon: Code2 },
+  ];
+  const current = items.find((item) => item.id === value) ?? items[0]!;
+  const CurrentIcon = current.Icon;
+
+  return (
+    <div className="t3-mode-picker" ref={rootRef}>
+      <button
+        type="button"
+        className="t3-composer-control"
+        data-testid="agents-mode-picker-btn"
+        aria-haspopup="menu"
+        aria-expanded={open}
+        aria-label={`${t('agentsModePickerAria')}: ${current.label}`}
+        onClick={() => setOpen((prev) => !prev)}
+      >
+        <CurrentIcon size={13} aria-hidden="true" />
+        <span>{current.label}</span>
+        <ChevronDown size={12} className="t3-composer-control__chev" aria-hidden="true" />
+      </button>
+      {open ? (
+        <div
+          className="t3-composer-popover"
+          role="menu"
+          aria-label={t('agentsModePickerAria')}
+          data-testid="agents-mode-picker"
+        >
+          {items.map((item) => {
+            const Icon = item.Icon;
+            const active = item.id === value;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                role="menuitemradio"
+                aria-checked={active}
+                className={`t3-composer-popover__item ${active ? 't3-composer-popover__item--active' : ''}`.trim()}
+                data-testid={`agents-mode-opt-${item.id}`}
+                onClick={() => {
+                  onChange(item.id);
+                  close();
+                }}
+              >
+                <Icon size={14} aria-hidden="true" />
+                <span className="t3-composer-popover__label">{item.label}</span>
+                {active ? <BrulionIcon name="check" size={13} /> : null}
+              </button>
+            );
+          })}
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+/* ------------------------------------------------------------------------------------------ */
 /* Live plan checklist + progress bar                                                          */
 /* ------------------------------------------------------------------------------------------ */
 
@@ -610,9 +774,14 @@ export function AgentsPlanChecklist({ steps, renderAfterStep }: AgentsPlanCheckl
               </span>
               <span className="agents-unified-plan__label">{step.label}</span>
               {step.status === 'waiting' ? (
-                <Chip kind="agent">{t('agentsWaitingChip')}</Chip>
+                <span className="t3-plan-status t3-plan-status--waiting">
+                  <span className="t3-status-dot t3-status-dot--warning" aria-hidden="true" />
+                  <span>{t('agentsWaitingChip')}</span>
+                </span>
               ) : step.status === 'active' ? (
-                <Chip kind="neutral">{t('agentsUnifiedPlanInProgress')}</Chip>
+                <span className="t3-plan-status t3-plan-status--active">
+                  {t('agentsUnifiedPlanInProgress')}
+                </span>
               ) : null}
             </div>
             {renderAfterStep ? renderAfterStep(step) : null}
@@ -636,51 +805,57 @@ export function AgentsApprovalCard({ approval, onDecision }: AgentsApprovalCardP
   const { t } = useI18n();
   return (
     <div
-      className="agent-approval agents-unified-approval"
+      className="agent-approval agents-unified-approval t3-approval-card"
       data-testid="agent-approval-card"
       data-resolved={approval.resolved ?? 'pending'}
     >
       <div className="agents-unified-approval__title">
-        <BrulionIcon name="shield-check" size={16} />
-        <span>{approval.summary}</span>
+        <span className="t3-approval-card__badge" aria-hidden="true">
+          <BrulionIcon name="shield-check" size={14} />
+        </span>
+        <span className="t3-approval-card__heading">{approval.summary}</span>
       </div>
-      <div className="agents-unified-approval__reason">{approval.reason}</div>
+      {approval.reason ? (
+        <div className="agents-unified-approval__reason">{approval.reason}</div>
+      ) : null}
       <code className="agent-approval__cmd">$ {approval.command}</code>
 
       {approval.resolved ? (
-        <Chip kind={approval.resolved === 'reject' ? 'overdue' : 'done'}>
-          {approval.resolved === 'reject' ? t('agentsRejectedLabel') : t('agentsApprovedLabel')}
-        </Chip>
+        <div className="t3-approval-card__resolved">
+          <Chip kind={approval.resolved === 'reject' ? 'overdue' : 'done'}>
+            {approval.resolved === 'reject' ? t('agentsRejectedLabel') : t('agentsApprovedLabel')}
+          </Chip>
+        </div>
       ) : (
-        <>
-          <div className="agent-approval__actions">
-            <Button
-              variant="primary"
-              className="agents-unified-approval__btn"
-              data-testid="agent-approval-once"
-              onClick={() => onDecision('once')}
-            >
-              {t('agentsAllowOnce')} <Kbd>1</Kbd>
-            </Button>
-            <Button
-              variant="secondary"
-              className="agents-unified-approval__btn"
-              data-testid="agent-approval-always"
-              onClick={() => onDecision('always')}
-            >
-              {t('agentsAlwaysAllow')} <Kbd>2</Kbd>
-            </Button>
-            <Button
-              variant="danger"
-              className="agents-unified-approval__btn"
-              data-testid="agent-approval-reject"
-              onClick={() => onDecision('reject')}
-            >
-              {t('agentsReject')} <Kbd>3</Kbd>
-            </Button>
-          </div>
-          <div className="agents-unified-approval__hint voice-meta">{t('agentsUnifiedApprovalKeysHint')}</div>
-        </>
+        <div className="agent-approval__actions t3-approval-card__actions">
+          <Button
+            variant="primary"
+            size="sm"
+            className="agents-unified-approval__btn t3-approval-btn t3-approval-btn--primary"
+            data-testid="agent-approval-once"
+            onClick={() => onDecision('once')}
+          >
+            {t('agentsAllowOnce')} <Kbd>1</Kbd>
+          </Button>
+          <Button
+            variant="secondary"
+            size="sm"
+            className="agents-unified-approval__btn t3-approval-btn t3-approval-btn--secondary"
+            data-testid="agent-approval-always"
+            onClick={() => onDecision('always')}
+          >
+            {t('agentsAlwaysAllow')} <Kbd>2</Kbd>
+          </Button>
+          <Button
+            variant="ghost"
+            size="sm"
+            className="agents-unified-approval__btn t3-approval-btn t3-approval-btn--danger"
+            data-testid="agent-approval-reject"
+            onClick={() => onDecision('reject')}
+          >
+            {t('agentsReject')} <Kbd>3</Kbd>
+          </Button>
+        </div>
       )}
     </div>
   );
@@ -728,13 +903,31 @@ function formatCompactTokens(n: number): string {
   return String(Math.round(n));
 }
 
+export type AgentsUtilityTabId = 'chat' | 'acp' | 'usage' | 'security';
+
 export interface AgentsUsageFooterProps {
   limits: AgentLimitsStatusDto;
   usage: AgentUsageSummaryDto;
   onOpenDetails: () => void;
+  activeTab?: AgentsUtilityTabId;
+  onSelectTab?: (tab: AgentsUtilityTabId) => void;
+  acpRunning?: boolean;
+  automationsOpen?: boolean;
+  automationsActiveCount?: number;
+  onToggleAutomations?: () => void;
 }
 
-export function AgentsUsageFooter({ limits, usage, onOpenDetails }: AgentsUsageFooterProps) {
+export function AgentsUsageFooter({
+  limits,
+  usage,
+  onOpenDetails,
+  activeTab = 'chat',
+  onSelectTab,
+  acpRunning = false,
+  automationsOpen = false,
+  automationsActiveCount = 0,
+  onToggleAutomations,
+}: AgentsUsageFooterProps) {
   const { t } = useI18n();
   const summary = summarizeLimitWindows(limits);
   const idle = !summary.fiveHour && !summary.sevenDay;
@@ -743,58 +936,128 @@ export function AgentsUsageFooter({ limits, usage, onOpenDetails }: AgentsUsageF
     { id: '7d', label: t('agentsUnifiedUsage7d'), win: summary.sevenDay },
   ];
 
+  const idleNote =
+    usage.totalTokens > 0
+      ? t('agentsUnifiedUsageTokens', {
+          tokens: formatCompactTokens(usage.totalTokens),
+          days: usage.days,
+        })
+      : t('agentsUnifiedUsageIdle');
+
+  const utilityTabs: Array<{
+    id: AgentsUtilityTabId;
+    label: string;
+    Icon: typeof MessageSquare;
+    dot?: boolean;
+  }> = [
+    { id: 'chat', label: t('agentsTabChat'), Icon: MessageSquare },
+    { id: 'acp', label: t('agentsTabAcp'), Icon: Terminal, dot: acpRunning },
+    { id: 'usage', label: t('agentsTabUsageLimits'), Icon: Gauge },
+    { id: 'security', label: t('agentsTabSecretDevices'), Icon: KeyRound },
+  ];
+
   return (
-    <footer className="agents-unified-usage" data-testid="agents-usage-footer" data-idle={idle ? 'true' : 'false'}>
+    <footer
+      className="agents-unified-usage t3-sidebar-footer"
+      data-testid="agents-usage-footer"
+      data-idle={idle ? 'true' : 'false'}
+    >
       <button
         type="button"
-        className="agents-unified-usage__head"
+        className="t3-usage-strip"
         aria-label={t('agentsUnifiedUsageOpenAria')}
+        title={idle ? `${t('agentsUnifiedUsageTitle')} — ${idleNote}` : t('agentsUnifiedUsageTitle')}
         onClick={onOpenDetails}
       >
-        <BrulionIcon name="gauge" size={13} />
-        <span className="agents-unified-usage__title">{t('agentsUnifiedUsageTitle')}</span>
-        {summary.provider ? (
-          <span className="agents-unified-usage__provider voice-meta">{summary.provider}</span>
-        ) : null}
+        <span className="t3-usage-strip__title">
+          <Gauge size={12} aria-hidden="true" />
+          <span>{t('agentsUnifiedUsageTitle')}</span>
+        </span>
+        <span className="t3-usage-strip__metrics">
+          {rows.map((row) => {
+            const pct = row.win ? Math.max(0, Math.min(100, Math.round(row.win.usedPercent))) : 0;
+            const level =
+              row.win?.level === 'danger'
+                ? 'danger'
+                : row.win?.level === 'warning'
+                  ? 'warning'
+                  : 'normal';
+            return (
+              <span
+                key={row.id}
+                className={`t3-usage-pill t3-usage-pill--${level}`}
+                data-testid={`agents-usage-${row.id}`}
+                title={
+                  row.win?.resetsAt ? t('acpLimitsResetsAt', { time: row.win.resetsAt }) : undefined
+                }
+              >
+                <span className="t3-usage-pill__label">{row.label}</span>
+                {row.win ? (
+                  <span
+                    className="t3-usage-pill__bar"
+                    role="progressbar"
+                    aria-label={row.label}
+                    aria-valuenow={pct}
+                    aria-valuemin={0}
+                    aria-valuemax={100}
+                  >
+                    <span
+                      className={`t3-usage-pill__fill agents-unified-usage__fill--${level}`}
+                      style={{ width: `${pct}%` }}
+                    />
+                  </span>
+                ) : null}
+                <span className="t3-usage-pill__val">{row.win ? `${pct}%` : '—'}</span>
+              </span>
+            );
+          })}
+        </span>
+        {idle ? <span className="sp-sr">{idleNote}</span> : null}
       </button>
-      {rows.map((row) => {
-        const pct = row.win ? Math.max(0, Math.min(100, Math.round(row.win.usedPercent))) : 0;
-        const level = row.win?.level === 'danger' ? 'danger' : row.win?.level === 'warning' ? 'warning' : 'normal';
-        return (
+
+      {onSelectTab ? (
+        <div className="t3-sidebar-utility-bar" data-testid="agents-utility-footer">
           <div
-            key={row.id}
-            className="agents-unified-usage__row"
-            data-testid={`agents-usage-${row.id}`}
-            title={row.win?.resetsAt ? t('acpLimitsResetsAt', { time: row.win.resetsAt }) : undefined}
+            className="t3-sidebar-utility-tabs"
+            role="tablist"
+            aria-label={t('agentsTabsAria')}
           >
-            <span className="agents-unified-usage__label voice-meta">{row.label}</span>
-            <div
-              className="agents-unified-usage__track"
-              role="progressbar"
-              aria-label={row.label}
-              aria-valuenow={pct}
-              aria-valuemin={0}
-              aria-valuemax={100}
-            >
-              <div
-                className={`agents-unified-usage__fill agents-unified-usage__fill--${level}`}
-                style={{ width: `${pct}%` }}
-              />
-            </div>
-            <span className="agents-unified-usage__value voice-meta">{row.win ? `${pct}%` : '—'}</span>
+            {utilityTabs.map(({ id, label, Icon, dot }) => {
+              const selected = activeTab === id;
+              return (
+                <button
+                  key={id}
+                  type="button"
+                  role="tab"
+                  aria-selected={selected}
+                  aria-label={label}
+                  title={label}
+                  data-testid={`agents-utility-tab-${id}`}
+                  className={`t3-sidebar-utility-btn ${selected ? 't3-sidebar-utility-btn--active' : ''}`.trim()}
+                  onClick={() => onSelectTab(id)}
+                >
+                  <Icon size={15} aria-hidden="true" />
+                  {dot ? <span className="t3-utility-dot" aria-hidden="true" /> : null}
+                </button>
+              );
+            })}
           </div>
-        );
-      })}
-      {idle ? (
-        <div
-          className={`agents-unified-usage__idle ${usage.totalTokens > 0 ? 'voice-meta' : ''}`.trim()}
-        >
-          {usage.totalTokens > 0
-            ? t('agentsUnifiedUsageTokens', {
-                tokens: formatCompactTokens(usage.totalTokens),
-                days: usage.days,
-              })
-            : t('agentsUnifiedUsageIdle')}
+          {onToggleAutomations ? (
+            <button
+              type="button"
+              className={`t3-sidebar-utility-btn ${automationsOpen ? 't3-sidebar-utility-btn--active' : ''}`.trim()}
+              data-testid="agents-toggle-automations"
+              aria-pressed={automationsOpen}
+              aria-label={t('agentsUtilityAutomations')}
+              title={t('agentsUtilityAutomations')}
+              onClick={onToggleAutomations}
+            >
+              <Zap size={15} aria-hidden="true" />
+              {automationsActiveCount > 0 ? (
+                <span className="t3-utility-dot t3-utility-dot--warning" aria-hidden="true" />
+              ) : null}
+            </button>
+          ) : null}
         </div>
       ) : null}
     </footer>

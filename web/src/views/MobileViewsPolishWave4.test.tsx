@@ -45,27 +45,32 @@ describe('Wave 4 Mobile Views Polish (Agents, Search, Bases, Calendar, Canvas, G
     vi.restoreAllMocks();
   });
 
-  it('AgentsView places Projects button inside agents-mobile-bar (not overflowing tabs bar) and defines 2x2 mobile tab grid + ACP bottom clearance', () => {
+  it('AgentsView uses a single-row mobile top bar (no stacked tabs bar), puts utility tabs in the drawer, and defines ACP bottom clearance', () => {
     setViewportSize(412, 915);
     render(<AgentsView compact />);
 
     const mobileBar = screen.getByTestId('agents-mobile-bar');
-    const tabsBar = screen.getByTestId('agents-tabs-bar');
+    expect(screen.queryByTestId('agents-tabs-bar')).toBeNull();
 
-    // Projects button lives visibly inside agents-mobile-bar beside Threads, never inside tabs bar
+    // Projects button and new thread button live cleanly inside the single-row agents-mobile-bar beside Threads
     const projectsBtn = within(mobileBar).getByTestId('agents-mobile-projects-btn');
     expect(projectsBtn).toBeInTheDocument();
-    expect(within(tabsBar).queryByTestId('agents-mobile-projects-btn')).toBeNull();
     expect(within(mobileBar).getByTestId('agents-mobile-threads-btn')).toBeInTheDocument();
+    expect(within(mobileBar).getByTestId('agents-mobile-new-thread-btn')).toBeInTheDocument();
+
+    // Opening the threads drawer exposes the 2x2 utility tabs cleanly without crowding the chat canvas
+    fireEvent.click(within(mobileBar).getByTestId('agents-mobile-threads-btn'));
+    expect(screen.getByTestId('agents-mobile-utility-tabs')).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId('agents-mobile-threads-close'));
 
     // Tapping Projects button enters code workspace
     fireEvent.click(projectsBtn);
     expect(screen.getByTestId('agents-code-workspace')).toBeInTheDocument();
 
-    // CSS defines 2x2 grid under @media (max-width: 640px) and 104px bottom clearance on ACP panels
+    // CSS defines mobile layout under @media (max-width: 640px), 2x2 drawer utility tabs, and 104px bottom clearance on ACP panels
     const agentsCss = readStyle('agents-unified.css');
     expect(agentsCss).toMatch(/@media \(max-width: 640px\)/);
-    expect(agentsCss).toMatch(/\.agents-tabs-bar\s*\.b-segmented[\s\S]*?display:\s*grid/);
+    expect(agentsCss).toMatch(/\.t3-mobile-utility-tabs[\s\S]*?display:\s*grid/);
     expect(agentsCss).toMatch(/grid-template-columns:\s*repeat\(2,\s*minmax\(0,\s*1fr\)\)/);
     expect(agentsCss).toMatch(/\.agents-acp-panel[\s\S]*?calc\(104px \+ env\(safe-area-inset-bottom, 0px\)\)/);
   });

@@ -179,8 +179,9 @@ describe('Wave 13B: Unified Agents + Code Mode (T3 Code layout)', () => {
     expect(projects).toHaveTextContent('Projects');
     expect(within(projects).getByText('Mapowanie tokenów Nocny 2 do zmiennych CSS')).toBeInTheDocument();
     expect(within(projects).getByTestId('agents-unified-project-proj-brulion')).toHaveTextContent('brulion');
-    expect(within(projects).getByTestId('agents-project-select')).toBeInTheDocument();
-    expect(within(projects).getByTestId('agents-project-branch')).toHaveTextContent('t3/rust-phase9-web-m2');
+    const branchToolbar = within(agents).getByTestId('agents-branch-toolbar');
+    expect(within(branchToolbar).getByTestId('agents-project-select')).toBeInTheDocument();
+    expect(within(branchToolbar).getByTestId('agents-project-branch')).toHaveTextContent('t3/rust-phase9-web-m2');
     expect(within(projects).getByTestId('agents-new-project-thread-btn')).toHaveTextContent('New project thread');
 
     const devices = within(sidebar).getByTestId('agents-section-devices');
