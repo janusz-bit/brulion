@@ -1,7 +1,11 @@
 import { convertFileSrc } from '@tauri-apps/api/core';
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { Button, Modal } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
 import {
+  automationUriExecute,
+  automationUriPreview,
+  automationUriStatus,
   isTauriRuntime,
   publishAndroidWidgetSnapshot,
   refreshAndroidShortcuts,
@@ -16,7 +20,10 @@ import {
   takeAndroidWidgetInbox,
   type AndroidSharePayload,
   type AndroidSharedFileDto,
+  type AutomationUriExecuteDto,
+  type AutomationUriPreviewDto,
   type BrulionClient,
+  type DestinationKind,
 } from '@/rpc';
 import { useAppStore } from '@/store/appStore';
 import { widgetInboxSavedCount, widgetInboxSummaryItems } from './widgetInbox';
@@ -209,6 +216,286 @@ function filterFailedInboxPayload(
   return null;
 }
 
+export interface AndroidAutomationRunResult {
+  ok: boolean;
+  action: string;
+  error?: string;
+  path?: string;
+  /** 1-based line number reported to Android `ACTION_RESULT` consumers. */
+  line?: number;
+  kind?: string;
+  message?: string;
+  keyed?: boolean;
+}
+
+interface ParsedBrulionUri {
+  rawUri: string;
+  scheme: string;
+  action: string;
+  tailPath: string;
+  searchParams: URLSearchParams;
+}
+
+interface PendingUriConfirmation {
+  execUri: string;
+  canonicalAction: string;
+  shouldOpenAfterWrite: boolean;
+  hasKeyParam: boolean;
+  preview: AutomationUriPreviewDto;
+}
+
+function decodeUriSegment(segment: string): string {
+  try {
+    return decodeURIComponent(segment);
+  } catch {
+    return segment;
+  }
+}
+
+function parseIncomingBrulionUri(rawUri: string): ParsedBrulionUri | null {
+  const trimmed = rawUri.trim();
+  const schemeMatch = /^(web\+brulion|brulion):/i.exec(trimmed);
+  if (!schemeMatch) return null;
+  const scheme = schemeMatch[1]!.toLowerCase();
+  const afterScheme = trimmed.slice(schemeMatch[0].length).replace(/^\/+/, '');
+  const withoutHash = afterScheme.split('#')[0] ?? '';
+  const qIndex = withoutHash.indexOf('?');
+  const rawPath = qIndex >= 0 ? withoutHash.slice(0, qIndex) : withoutHash;
+  const rawQuery = qIndex >= 0 ? withoutHash.slice(qIndex + 1) : '';
+  const segments = rawPath.split('/').filter(Boolean);
+  if (segments[0]?.toLowerCase() === 'x-callback-url') {
+    segments.shift();
+  }
+  const action = decodeUriSegment(segments[0] ?? '')
+    .trim()
+    .toLowerCase();
+  if (!action) return null;
+  const tailPath = segments.slice(1).map(decodeUriSegment).join('/').trim();
+  return {
+    rawUri: trimmed,
+    scheme,
+    action,
+    tailPath,
+    searchParams: new URLSearchParams(rawQuery),
+  };
+}
+
+function localTodayIso(): string {
+  const now = new Date();
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
+}
+
+function serializeQueryEntries(entries: Array<[string, string]>): string {
+  if (entries.length === 0) return '';
+  return `?${entries
+    .map(([k, v]) => `${encodeURIComponent(k)}=${encodeURIComponent(v)}`)
+    .join('&')}`;
+}
+
+function canonicalActionName(action: string): string {
+  switch (action) {
+    case 'add-task':
+      return 'task';
+    case 'note':
+    case 'add-note':
+      return 'append';
+    case 'today':
+    case 'journal':
+      return 'daily';
+    case 'create':
+      return 'new';
+    case 'command':
+      return 'run';
+    case 'tasks':
+    case 'calendar':
+      return 'view';
+    default:
+      return action;
+  }
+}
+
+function normalizeUriForExecution(parsed: ParsedBrulionUri): {
+  execUri: string;
+  canonicalAction: string;
+} {
+  const canonicalAction = canonicalActionName(parsed.action);
+  const scheme = parsed.scheme || 'brulion';
+
+  if (parsed.action === 'task' || parsed.action === 'add-task') {
+    if (parsed.action === 'task' && !parsed.searchParams.has('time')) {
+      return { execUri: parsed.rawUri, canonicalAction: 'task' };
+    }
+    const timeVal = (parsed.searchParams.get('time') ?? '').trim();
+    const remindVal = (parsed.searchParams.get('remind') ?? '').trim();
+    const dueVal = (
+      parsed.searchParams.get('due') ??
+      parsed.searchParams.get('date') ??
+      ''
+    ).trim();
+    const entries: Array<[string, string]> = [];
+    let wroteRemind = false;
+    for (const [k, v] of parsed.searchParams.entries()) {
+      const lower = k.toLowerCase();
+      if (lower === 'time') continue;
+      if (lower === 'remind' && timeVal && /^\d{4}-\d{2}-\d{2}$/.test(remindVal)) {
+        entries.push([k, `${remindVal} ${timeVal}`]);
+        wroteRemind = true;
+      } else {
+        if (lower === 'remind') wroteRemind = true;
+        entries.push([k, v]);
+      }
+    }
+    if (timeVal && !wroteRemind) {
+      entries.push(['remind', `${dueVal || localTodayIso()} ${timeVal}`]);
+    }
+    if (parsed.tailPath && !parsed.searchParams.has('page')) {
+      entries.unshift(['page', parsed.tailPath]);
+    }
+    return {
+      execUri: `${scheme}://task${serializeQueryEntries(entries)}`,
+      canonicalAction: 'task',
+    };
+  }
+
+  if (parsed.action === 'note' || parsed.action === 'add-note') {
+    const entries = Array.from(parsed.searchParams.entries());
+    if (parsed.tailPath && !parsed.searchParams.has('page')) {
+      entries.unshift(['page', parsed.tailPath]);
+    }
+    return {
+      execUri: `${scheme}://append${serializeQueryEntries(entries)}`,
+      canonicalAction: 'append',
+    };
+  }
+
+  if (parsed.action === 'tasks' || parsed.action === 'calendar') {
+    const entries: Array<[string, string]> = [['name', parsed.action]];
+    for (const [k, v] of parsed.searchParams.entries()) {
+      if (k.toLowerCase() === 'name' || k.toLowerCase() === 'view') continue;
+      entries.push([k, v]);
+    }
+    return {
+      execUri: `${scheme}://view${serializeQueryEntries(entries)}`,
+      canonicalAction: 'view',
+    };
+  }
+
+  if (
+    parsed.action === 'capture' &&
+    !parsed.searchParams.has('text') &&
+    parsed.searchParams.has('content')
+  ) {
+    const entries: Array<[string, string]> = [];
+    for (const [k, v] of parsed.searchParams.entries()) {
+      entries.push([k.toLowerCase() === 'content' ? 'text' : k, v]);
+    }
+    return {
+      execUri: `${scheme}://capture${serializeQueryEntries(entries)}`,
+      canonicalAction: 'capture',
+    };
+  }
+
+  return { execUri: parsed.rawUri, canonicalAction };
+}
+
+function extractPairOfferFromUri(
+  parsed: ParsedBrulionUri,
+  allowNested = true,
+): { host?: string; code?: string; raw?: string } | null {
+  const rawParam = (
+    parsed.searchParams.get('raw') ??
+    parsed.searchParams.get('offer') ??
+    ''
+  ).trim();
+  let host = (
+    parsed.searchParams.get('url') ??
+    parsed.searchParams.get('host') ??
+    parsed.searchParams.get('address') ??
+    parsed.searchParams.get('addr') ??
+    parsed.tailPath ??
+    ''
+  ).trim();
+  let code = (
+    parsed.searchParams.get('code') ??
+    parsed.searchParams.get('token') ??
+    ''
+  ).trim();
+  const name = (parsed.searchParams.get('name') ?? '').trim();
+  const agents = (parsed.searchParams.get('agents') ?? '').trim();
+
+  if (allowNested && !host && !code && rawParam) {
+    const nested = parseIncomingBrulionUri(rawParam);
+    if (nested && nested.action === 'pair') {
+      const nestedOffer = extractPairOfferFromUri(nested, false);
+      if (nestedOffer?.host) host = nestedOffer.host;
+      if (nestedOffer?.code) code = nestedOffer.code;
+    }
+  }
+
+  let raw = '';
+  if (rawParam) {
+    raw = rawParam;
+  } else if (host) {
+    if (code || name || agents) {
+      const extras = [
+        `url=${encodeURIComponent(host)}`,
+        ...(code ? [`code=${encodeURIComponent(code)}`] : []),
+        ...(name ? [`name=${encodeURIComponent(name)}`] : []),
+        ...(agents ? [`agents=${encodeURIComponent(agents)}`] : []),
+      ];
+      raw = `brulion://pair?${extras.join('&')}`;
+    } else {
+      raw = host;
+    }
+  } else if (code) {
+    raw = code;
+  }
+
+  if (!host && !code && !raw) return null;
+  return {
+    ...(host ? { host } : {}),
+    ...(code ? { code } : {}),
+    ...(raw ? { raw } : {}),
+  };
+}
+
+function shouldOpenWrittenNote(canonicalAction: string, params: URLSearchParams): boolean {
+  const defaultOpen = canonicalAction === 'new';
+  if (!params.has('open')) return defaultOpen;
+  const raw = (params.get('open') ?? '').trim().toLowerCase();
+  if (raw === '' || raw === '1' || raw === 'yes' || raw === 'true' || raw === 'on' || raw === 'tak') {
+    return true;
+  }
+  if (raw === '0' || raw === 'no' || raw === 'false' || raw === 'off' || raw === 'nie') {
+    return false;
+  }
+  return defaultOpen;
+}
+
+function extractAutomationErrorCode(message: string): string {
+  const trimmed = message.trim();
+  if (trimmed === 'Confirmation required before writing') return 'confirm_required';
+  const policyMatch = /Refused by policy \(([a-z0-9_]+)\)/i.exec(trimmed);
+  if (policyMatch?.[1]) return policyMatch[1].toLowerCase();
+  const invalidMatch = /Invalid URI:\s*([a-z0-9_]+)/i.exec(trimmed);
+  if (invalidMatch?.[1]) return invalidMatch[1].toLowerCase();
+  if (/Open a vault before executing/i.test(trimmed)) return 'no_notebook';
+  const planMatch = /^([a-z0-9_]+):/i.exec(trimmed);
+  if (planMatch?.[1]) return planMatch[1].toLowerCase();
+  return 'failed';
+}
+
+const DIRECT_VIEW_DESTINATIONS = new Set<DestinationKind>([
+  'calendar',
+  'tasks',
+  'habits',
+  'graph',
+  'search',
+  'allPages',
+  'tags',
+]);
+
 export function AndroidPlatformBridge() {
   const { t, language } = useI18n();
   const platform = useAppStore((s) => s.platform);
@@ -233,6 +520,9 @@ export function AndroidPlatformBridge() {
   );
   const [summaryItems, setSummaryItems] = useState<AndroidInboxSummaryItem[]>([]);
   const [summaryOpen, setSummaryOpen] = useState(false);
+  const [pendingUriConfirm, setPendingUriConfirm] = useState<PendingUriConfirmation | null>(null);
+  const [uriConfirmBusy, setUriConfirmBusy] = useState(false);
+  const [uriConfirmError, setUriConfirmError] = useState<string | null>(null);
   const failedRetryRef = useRef<{ actionsJson: string; doneKeys: string[] } | null>(null);
   const immediateInFlightRef = useRef<AndroidSharePayload | null>(null);
   const mountedRef = useRef(true);
@@ -648,101 +938,332 @@ export function AndroidPlatformBridge() {
   ]);
 
   // 8. Route incoming brulion:// automation deep links (including x-callback-url/<action>).
-  const handleAutomationUri = useCallback(
-    async (uri: string) => {
+  const applyAutomationRoute = useCallback(
+    async (routeJson: string, fallbackPath: string, fallbackLine: number | null) => {
+      let route: Record<string, unknown> = {};
       try {
-        const parsed = new URL(uri);
-        const host = parsed.hostname.toLowerCase();
-        const pathSegments = parsed.pathname
-          .replace(/^\/+/, '')
-          .split('/')
-          .map((seg) => seg.trim().toLowerCase())
-          .filter(Boolean);
-        const action =
-          host === 'x-callback-url'
-            ? (pathSegments[0] ?? '')
-            : host || (pathSegments[0] ?? '');
-        const textParam = (
-          parsed.searchParams.get('text') ??
-          parsed.searchParams.get('content') ??
-          ''
-        ).trim();
-        const pageParam = (
-          parsed.searchParams.get('page') ??
-          parsed.searchParams.get('file') ??
-          parsed.searchParams.get('path') ??
-          ''
-        ).trim();
-        const titleParam = (parsed.searchParams.get('title') ?? '').trim();
-
-        if (action === 'today' || action === 'daily' || action === 'journal') {
-          await navigate({ destination: 'journal' });
-        } else if (action === 'search') {
-          await navigate({ destination: 'search' });
-        } else if (action === 'tasks') {
-          await navigate({ destination: 'tasks' });
-        } else if (action === 'calendar') {
-          await navigate({ destination: 'calendar' });
-        } else if (action === 'open' && pageParam) {
-          const allPages = useAppStore.getState().tree?.folders.flatMap((f) => f.pages) ?? [];
-          const normalized = pageParam.replace(/\.md$/i, '').toLowerCase();
-          const match = allPages.find(
-            (p) =>
-              p.id === pageParam ||
-              p.id.replace(/\.md$/i, '').toLowerCase() === normalized ||
-              p.title.toLowerCase() === normalized,
-          );
-          await openPage(match ? match.id : pageParam);
-        } else if (
-          action === 'add-task' ||
-          action === 'task' ||
-          action === 'add-note' ||
-          action === 'note' ||
-          action === 'append' ||
-          action === 'capture' ||
-          action === 'new'
-        ) {
-          const isTaskAction = action === 'add-task' || action === 'task';
-          const alreadyTask = /^(?:-\s+\[[ xX]\]\s+|TODO\s+)/.test(textParam);
-          const formatted =
-            isTaskAction && textParam && !alreadyTask
-              ? `- [ ] ${textParam}`
-              : textParam;
-          if (action === 'append' && pageParam) {
-            const allPages = useAppStore.getState().tree?.folders.flatMap((f) => f.pages) ?? [];
-            const normalized = pageParam.replace(/\.md$/i, '').toLowerCase();
-            const match = allPages.find(
-              (p) =>
-                p.id === pageParam ||
-                p.id.replace(/\.md$/i, '').toLowerCase() === normalized ||
-                p.title.toLowerCase() === normalized,
-            );
-            if (match) {
-              await openPage(match.id);
-            }
-          }
-          if (formatted || titleParam) {
-            enqueueShare({
-              subject: titleParam || undefined,
-              text: formatted || titleParam,
-            });
-          } else {
-            await navigate({ destination: 'journal' });
-          }
-        } else if (action === 'pair') {
-          await navigate({ destination: 'agents' });
+        const parsed = JSON.parse(routeJson || '{}');
+        if (parsed && typeof parsed === 'object') {
+          route = parsed as Record<string, unknown>;
         }
       } catch {
-        const lower = uri.toLowerCase();
-        if (lower.includes('today') || lower.includes('daily')) {
-          await navigate({ destination: 'journal' });
-        } else if (lower.includes('search')) {
-          await navigate({ destination: 'search' });
+        route = {};
+      }
+      const view = typeof route.view === 'string' ? route.view : '';
+      const routeDate =
+        typeof route.date === 'string' && route.date.trim() ? route.date.trim() : undefined;
+
+      if (view === 'capture') {
+        useAppStore.getState().openQuickCapture('');
+        return;
+      }
+      if (view === 'journal' || view === 'journals') {
+        await navigate({
+          destination: 'journal',
+          ...(routeDate ? { date: routeDate } : {}),
+        });
+        return;
+      }
+      if (view === 'search') {
+        const query = typeof route.query === 'string' ? route.query.trim() : '';
+        if (query) {
+          void useAppStore.getState().runSearch(query);
         }
+        await navigate({ destination: 'search' });
+        return;
+      }
+      if (view === 'page') {
+        const targetPath =
+          (typeof route.path === 'string' && route.path.trim()) || fallbackPath.trim();
+        const line =
+          typeof route.line === 'number' && Number.isFinite(route.line)
+            ? route.line
+            : fallbackLine;
+        const blockId =
+          typeof route.blockId === 'string' && route.blockId.trim()
+            ? route.blockId.trim()
+            : undefined;
+        if (targetPath && blockId) {
+          await navigate({ destination: 'page', pageId: targetPath, blockId });
+        } else if (targetPath) {
+          await openPage(
+            targetPath,
+            typeof line === 'number' && line >= 0 ? { line } : undefined,
+          );
+        }
+        return;
+      }
+      if (view === 'chat') {
+        await navigate({ destination: 'agents' });
+        return;
+      }
+      if (
+        view === 'settings' ||
+        view === 'sync' ||
+        view === 'importExport' ||
+        view === 'trash' ||
+        view === 'cleanup' ||
+        view === 'logs'
+      ) {
+        await navigate({ destination: 'settings' });
+        return;
+      }
+      if (DIRECT_VIEW_DESTINATIONS.has(view as DestinationKind)) {
+        await navigate({
+          destination: view as DestinationKind,
+          ...(routeDate ? { date: routeDate } : {}),
+        });
+        return;
+      }
+      if (fallbackPath.trim()) {
+        await openPage(
+          fallbackPath.trim(),
+          typeof fallbackLine === 'number' && fallbackLine >= 0
+            ? { line: fallbackLine }
+            : undefined,
+        );
       }
     },
-    [enqueueShare, navigate, openPage],
+    [navigate, openPage],
   );
+
+  const completeExecutedAutomationUri = useCallback(
+    async (
+      res: AutomationUriExecuteDto,
+      canonicalAction: string,
+      shouldOpenAfterWrite: boolean,
+      hasKeyParam: boolean,
+      fromBroadcast: boolean,
+    ): Promise<AndroidAutomationRunResult> => {
+      const effectiveAction = res.action || canonicalAction;
+      const isWrite =
+        effectiveAction === 'task' ||
+        effectiveAction === 'append' ||
+        effectiveAction === 'prepend' ||
+        effectiveAction === 'new' ||
+        (effectiveAction === 'capture' && Boolean(res.path));
+
+      if (isWrite) {
+        await refreshCoreData();
+        await publishWidgets();
+        if (shouldOpenAfterWrite) {
+          await applyAutomationRoute(res.routeJson, res.path, res.line);
+          if (!fromBroadcast) {
+            pushToast({
+              id: `android-uri-done-${Date.now()}`,
+              message: t('uriLinkDone'),
+              tone: 'success',
+            });
+          }
+        } else if (!fromBroadcast) {
+          const targetPath = res.path.trim();
+          const jumpLine = res.line;
+          pushToast({
+            id: `android-uri-done-${Date.now()}`,
+            message: targetPath ? `${t('uriLinkDone')}: ${targetPath}` : t('uriLinkDone'),
+            tone: 'success',
+            actionLabel: targetPath ? t('androidShareOpenAction') : undefined,
+            onAction: targetPath
+              ? () => {
+                  void openPage(
+                    targetPath,
+                    typeof jumpLine === 'number' && jumpLine >= 0
+                      ? { line: jumpLine }
+                      : undefined,
+                  );
+                }
+              : undefined,
+          });
+        }
+      } else {
+        await applyAutomationRoute(res.routeJson, res.path, res.line);
+      }
+
+      return {
+        ok: true,
+        action: effectiveAction,
+        ...(res.path ? { path: res.path } : {}),
+        ...(typeof res.line === 'number' ? { line: res.line + 1 } : {}),
+        ...(res.message ? { message: res.message } : {}),
+        keyed: hasKeyParam,
+      };
+    },
+    [applyAutomationRoute, openPage, publishWidgets, pushToast, refreshCoreData, t],
+  );
+
+  const handleAutomationUri = useCallback(
+    async (
+      uri: string,
+      options?: { fromBroadcast?: boolean },
+    ): Promise<AndroidAutomationRunResult> => {
+      const fromBroadcast = Boolean(options?.fromBroadcast);
+      const parsed = parseIncomingBrulionUri(uri);
+      if (!parsed) {
+        return { ok: false, action: '', error: 'not_brulion', keyed: false };
+      }
+      const hasKeyParam = Boolean((parsed.searchParams.get('key') ?? '').trim());
+
+      if (parsed.action === 'pair') {
+        const status = await automationUriStatus().catch(() => null);
+        if (status?.policy === 'off') {
+          return {
+            ok: false,
+            action: 'pair',
+            error: 'links_off',
+            message: 'Refused by policy (links_off)',
+            keyed: false,
+          };
+        }
+        const offer = extractPairOfferFromUri(parsed);
+        if (hasKeyParam || offer?.host) {
+          const checkParams: Array<[string, string]> = [
+            ['url', offer?.host || 'https://localhost'],
+            ...(offer?.code ? [['code', offer.code] as [string, string]] : []),
+            ...(hasKeyParam
+              ? [['key', (parsed.searchParams.get('key') ?? '').trim()] as [string, string]]
+              : []),
+          ];
+          const checkRes = await automationUriExecute(
+            `brulion://pair${serializeQueryEntries(checkParams)}`,
+            false,
+          ).catch(() => null);
+          if (checkRes && !checkRes.ok && checkRes.message.startsWith('Refused by policy')) {
+            const errCode = extractAutomationErrorCode(checkRes.message);
+            if (!fromBroadcast && errCode !== 'links_off') {
+              pushToast({
+                id: `android-uri-pair-err-${Date.now()}`,
+                message: checkRes.message,
+                tone: 'warning',
+              });
+            }
+            return {
+              ok: false,
+              action: 'pair',
+              error: errCode,
+              message: checkRes.message,
+              keyed: false,
+            };
+          }
+        }
+        if (offer) {
+          useAppStore.getState().setPendingPairOffer(offer);
+        }
+        await navigate({ destination: 'agents' });
+        return { ok: true, action: 'pair', keyed: hasKeyParam };
+      }
+
+      const { execUri, canonicalAction } = normalizeUriForExecution(parsed);
+      const shouldOpenAfterWrite = shouldOpenWrittenNote(canonicalAction, parsed.searchParams);
+
+      let res: AutomationUriExecuteDto;
+      try {
+        res = await automationUriExecute(execUri, false);
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
+        if (!fromBroadcast) {
+          pushToast({
+            id: `android-uri-err-${Date.now()}`,
+            message,
+            tone: 'danger',
+          });
+        }
+        return {
+          ok: false,
+          action: canonicalAction,
+          error: 'failed',
+          message,
+          keyed: false,
+        };
+      }
+
+      if (!res.ok) {
+        const errorCode = extractAutomationErrorCode(res.message);
+        if (errorCode === 'confirm_required') {
+          if (fromBroadcast) {
+            return {
+              ok: false,
+              action: res.action || canonicalAction,
+              error: 'key_required',
+              message: 'Refused by policy (key_required)',
+              keyed: false,
+            };
+          }
+          const preview = await automationUriPreview(execUri).catch(() => null);
+          if (!preview || !preview.ok || preview.verdict === 'refuse') {
+            const errMsg = preview?.error || res.message;
+            if (preview?.error !== 'links_off') {
+              pushToast({
+                id: `android-uri-preview-err-${Date.now()}`,
+                message: errMsg,
+                tone: 'warning',
+              });
+            }
+            return {
+              ok: false,
+              action: preview?.action || res.action || canonicalAction,
+              error: preview?.error || 'refused',
+              message: errMsg,
+              keyed: false,
+            };
+          }
+          setUriConfirmError(null);
+          setPendingUriConfirm({
+            execUri,
+            canonicalAction: preview.action || res.action || canonicalAction,
+            shouldOpenAfterWrite,
+            hasKeyParam,
+            preview,
+          });
+          return {
+            ok: false,
+            action: preview.action || res.action || canonicalAction,
+            error: 'confirm_required',
+            message: res.message,
+            keyed: false,
+          };
+        }
+
+        if (!fromBroadcast && errorCode !== 'links_off') {
+          pushToast({
+            id: `android-uri-refused-${Date.now()}`,
+            message: res.message,
+            tone: 'warning',
+          });
+        }
+        return {
+          ok: false,
+          action: res.action || canonicalAction,
+          error: errorCode,
+          message: res.message,
+          keyed: false,
+        };
+      }
+
+      return completeExecutedAutomationUri(
+        res,
+        canonicalAction,
+        shouldOpenAfterWrite,
+        hasKeyParam,
+        fromBroadcast,
+      );
+    },
+    [completeExecutedAutomationUri, navigate, pushToast],
+  );
+
+  useEffect(() => {
+    if (!isAndroid || lockStatus.locked) return;
+    const win = window as Window & {
+      __BRULION_RUN_AUTOMATION_URI__?: (
+        uri: string,
+        fromBroadcast?: boolean,
+      ) => Promise<AndroidAutomationRunResult>;
+    };
+    win.__BRULION_RUN_AUTOMATION_URI__ = (uri: string, fromBroadcast = true) =>
+      handleAutomationUri(uri, { fromBroadcast });
+    return () => {
+      delete win.__BRULION_RUN_AUTOMATION_URI__;
+    };
+  }, [isAndroid, lockStatus.locked, handleAutomationUri]);
 
   useEffect(() => {
     if (!isAndroid || lockStatus.locked) return;
@@ -845,6 +1366,88 @@ export function AndroidPlatformBridge() {
           setSummaryItems([]);
         }}
       />
+    );
+  }
+
+  if (pendingUriConfirm) {
+    return (
+      <Modal
+        open
+        ariaLabel={t('uriLinkCardTitle')}
+        onClose={() => {
+          if (uriConfirmBusy) return;
+          setUriConfirmError(null);
+          setPendingUriConfirm(null);
+        }}
+      >
+        <div className="m9b-plan" data-testid="android-uri-confirm-modal">
+          <div className="m9b-plan__text">
+            <div>
+              <strong>{pendingUriConfirm.preview.action}</strong> →{' '}
+              <code>{pendingUriConfirm.preview.targetPath || 'notebook'}</code>
+            </div>
+            {pendingUriConfirm.preview.previewText ? (
+              <div className="m9b-plan__quote">{pendingUriConfirm.preview.previewText}</div>
+            ) : null}
+            {uriConfirmError ? (
+              <div className="sp-inline-error" data-testid="android-uri-confirm-error">
+                {uriConfirmError}
+              </div>
+            ) : null}
+          </div>
+          <div className="m9b-actions">
+            <Button
+              variant="ghost"
+              size="sm"
+              disabled={uriConfirmBusy}
+              onClick={() => {
+                setUriConfirmError(null);
+                setPendingUriConfirm(null);
+              }}
+              data-testid="android-uri-confirm-cancel"
+            >
+              {t('commonCancel')}
+            </Button>
+            <Button
+              variant="primary"
+              size="sm"
+              loading={uriConfirmBusy}
+              onClick={() => {
+                const current = pendingUriConfirm;
+                if (!current || uriConfirmBusy) return;
+                setUriConfirmBusy(true);
+                setUriConfirmError(null);
+                void automationUriExecute(current.execUri, true)
+                  .then(async (res) => {
+                    if (!res.ok) {
+                      setUriConfirmError(res.message);
+                      return;
+                    }
+                    setPendingUriConfirm(null);
+                    await completeExecutedAutomationUri(
+                      res,
+                      current.canonicalAction,
+                      current.shouldOpenAfterWrite,
+                      current.hasKeyParam,
+                      false,
+                    );
+                  })
+                  .catch((err) => {
+                    setUriConfirmError(err instanceof Error ? err.message : String(err));
+                  })
+                  .finally(() => {
+                    if (mountedRef.current) {
+                      setUriConfirmBusy(false);
+                    }
+                  });
+              }}
+              data-testid="android-uri-confirm-accept"
+            >
+              {t('uriLinkPlanConfirm')}
+            </Button>
+          </div>
+        </div>
+      </Modal>
     );
   }
 
