@@ -31,20 +31,6 @@ orchestrator runs.
 
 ## Backlog
 
-- **[P1-BUG] `aiConfig` never loads on startup; `WritingDialog` is unreachable from Journal view and rejects Local GGUF provider** *(council-audit-1 Opus 5.5 + council-audit-2 Fable 5.2 + council-audit-3 Gemini 4 Neon, 2026-12-17)*
-  - **Scope:** `web/src/store/appStore.ts` (`:2598`, `:8935-8938`, bootstrap), `web/src/shell/AppShell.tsx`, `web/src/shell/PageWindowShell.tsx`, `web/src/shell/WritingDialog.tsx` (`:45-48`), `web/src/shell/ChatSidePane.tsx` (`:301`), `web/src/views/PageView.tsx` (`:4368`)
-  - **Problem:**
-    - `loadAiConfig()` is only called when `AgentsView` mounts (and only on native Tauri), so `WritingDialog` and `ChatSidePane` report "AI not configured" right after startup (and always in WASM).
-    - `isAiConfigured` (`WritingDialog.tsx:45-48`, `appStore.ts:8935-8938`) requires `hasApiKey || baseUrl`, rejecting `provider === 'local'` even though `ai.rs:1365` supports Local AI without key/URL.
-    - `<WritingDialog />` is mounted only inside `PageView.tsx:4368` (`!isSplitPane`), so triggering AI rewrite from `JournalView` (`BlockOutliner` / `MobileKeyboardBar`) or a split pane sets `writingDialog.open = true` with nothing rendered, then pops up stale on the next opened page.
-  - **Done when:**
-    - `loadAiConfig()` runs during app startup on both Tauri and WASM (and shows loading state before hydrated).
-    - `provider === 'local'` counts as configured when local model is selected/defaulted.
-    - `<WritingDialog />` mounts once at shell level (`AppShell.tsx` and `PageWindowShell.tsx`), opens immediately from Journal/Page/split panes, and closes on `navigate(...)`.
-  - **Tests:**
-    - Failing-first Vitest tests in `AppShell.test.tsx` and `EditorOutlinerM6A.test.tsx` covering startup hydration, `local` provider, and opening `WritingDialog` directly in `JournalView` with `Zażółć gęślą jaźń`.
-    - Command: `npm --prefix web run check`.
-
 - **[P1-BUG] `page.create` silently returns existing case-insensitive note and AI proposal / Android share / browser import overwrite its contents (+ browserParity API key leak)** *(council-audit-4 Sonnet 5.5, 2026-12-17)*
   - **Scope:** `rust/crates/brulion-app-shell/src/shell.rs` (`page_create` `:5004`), `src-tauri/src/ai.rs` (`:2833-2858`), `web/src/shell/androidShareSave.ts` (`:76-81`), `web/src/rpc/browserParity.ts` (`:204`, `:692-693`)
   - **Problem:**
