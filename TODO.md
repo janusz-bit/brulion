@@ -41,16 +41,6 @@ orchestrator runs.
     - Failing-first test/repro where `follow()` fires before `GET devices/inbox` connects (confirming the 25s stall vs immediate wakeup), plus repeated runs of `node --test tests/desktop/remote-threads.test.mjs` (or unit tests on `brulion-acp-serve` if changed).
     - Commands: `node --test tests/desktop/remote-threads.test.mjs` (via `scripts/desktop-test.sh` or targeted runner), `(cd rust && cargo test -p brulion-acp-serve)` if Rust touched.
 
-- **[P1-BUG] A question whose AI answer failed with no content disappears after the next successful answer** *(verified from PR #822, 2026-12-17)*
-  - **Scope:** `web/src/store/appStore.ts` (`sendAgentMessage` empty-failure branch `:6159-6183` and ACP sibling if applicable), `web/src/store/aiStreamPartialOnError.test.ts`
-  - **Problem:**
-    - When an AI turn fails without producing partial content (e.g., auth error, rate limit, or timeout before first token), `appStore.ts:6159-6183` appends the error message only in memory and never calls `agents.recordTurn`. The next successful turn (`appStore.ts:6071`, `:6136`) replaces the whole thread with the persisted backend copy (`rust/crates/brulion-app-shell/src/shell.rs:7029`), wiping the user's failed question and error reply (and a reload via `agents.list` drops the failed turn or entire new thread).
-  - **Done when:**
-    - A failed AI turn with no partial content is persisted via `agents.recordTurn` (while keeping the thread marked `failed` in memory and preserving existing error text/toast) so subsequent successful turns and `agents.list` reloads retain the user's question and error reply in order, and a failed first turn on a new thread preserves that thread.
-  - **Tests:**
-    - Failing-first Vitest store tests in `web/src/store/aiStreamPartialOnError.test.ts`: fail-with-no-content followed by a successful turn in the same thread retains both turns in order (with Polish diacritics `Pierwsze pytanie żółć` / `Drugie pytanie`), and a failed first turn in a new thread survives `agents.list` reload.
-    - Command: `npm --prefix web run check`.
-
 - **[P1-BUG] Browser AI `create` proposals, `WebViewerView` "Save to Vault", and `BasesView` row/card creation overwrite or mutate existing case-twin notes** *(verified from PR #821, 2026-12-17)*
   - **Scope:** `web/src/store/appStore.ts` (`applyAiProposedChange` `:6335-6341`), `web/src/views/WebViewerView.tsx` (`handleSaveToVault` `:76-82`), `web/src/views/BasesView.tsx` (`handleCreateNewRow` `:1456-1461`, `handleCreateCard` `:3340-3350`, `handleCreateRow` `:3359-3365`)
   - **Problem:**
