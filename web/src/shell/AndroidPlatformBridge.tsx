@@ -67,22 +67,23 @@ function arrayBufferToBase64(buffer: ArrayBuffer): string {
   return btoa(binary);
 }
 
-function isEphemeralAndroidSharePath(path: string): boolean {
-  const trimmed = path.trim();
-  return (
-    trimmed.startsWith('/data/') ||
-    trimmed.startsWith('/storage/') ||
-    trimmed.startsWith('/cache/') ||
-    trimmed.startsWith('/tmp/') ||
-    trimmed.startsWith('file://') ||
-    trimmed.includes('/share-in/') ||
-    trimmed.includes('\\share-in\\')
-  );
-}
-
 function sanitizeAttachmentName(name: string): string {
   const base = name.split(/[\\/]/).pop()?.trim() || 'attachment';
   return base.replace(/[^\p{L}\p{N}._-]+/gu, '-').replace(/^-+|-+$/g, '') || 'attachment';
+}
+
+function formatShareErrorWithSkipped(
+  baseError: string | undefined,
+  skippedFiles: AndroidSharedFileDto[],
+): string {
+  const message = baseError?.trim() || 'error';
+  const skippedNames = skippedFiles
+    .map((f) => f.name?.trim())
+    .filter((name): name is string => Boolean(name));
+  if (skippedNames.length === 0) return message;
+  const missing = skippedNames.filter((name) => !message.includes(name));
+  if (missing.length === 0) return message;
+  return `${message} (${missing.join(', ')})`;
 }
 
 async function importSharedFileToVault(
@@ -93,7 +94,7 @@ async function importSharedFileToVault(
   const label = file.name?.trim() || file.path?.split(/[\\/]/).pop()?.trim() || 'attachment';
   const rawPath = file.path?.trim() ?? '';
   if (!rawPath) {
-    return `- ${label}`;
+    throw new Error(`Missing file path for "${label}"`);
   }
 
   // Already a vault-relative asset path.
@@ -101,53 +102,54 @@ async function importSharedFileToVault(
     return `- ![[${rawPath}]]`;
   }
 
-  try {
-    let base64Data: string | null = null;
-    if (rawPath.startsWith('data:')) {
-      const comma = rawPath.indexOf(',');
-      if (comma !== -1 && rawPath.slice(0, comma).includes(';base64')) {
-        base64Data = rawPath.slice(comma + 1);
-      }
-    } else if (typeof fetch === 'function') {
-      const cleanFsPath = rawPath.replace(/^file:\/\//i, '');
-      const fetchUrl =
-        /^(?:blob:|asset:|https?:)/i.test(rawPath)
-          ? rawPath
-          : isTauriRuntime()
-            ? convertFileSrc(cleanFsPath)
-            : null;
-      if (fetchUrl) {
-        const resp = await fetch(fetchUrl);
-        if (resp.ok) {
-          const buf = await resp.arrayBuffer();
-          if (buf.byteLength > 0) {
-            base64Data = arrayBufferToBase64(buf);
-          }
-        }
-      }
+  let base64Data: string | null = null;
+  if (rawPath.startsWith('data:')) {
+    const comma = rawPath.indexOf(',');
+    if (comma === -1 || !rawPath.slice(0, comma).includes(';base64')) {
+      throw new Error(`Unsupported data URL for "${label}"`);
     }
-
-    if (base64Data) {
-      const saved = await client.call('page.saveAttachment', {
-        filename: sanitizeAttachmentName(label),
-        base64Data,
-        ...(pageId ? { pageId } : {}),
-      });
-      if (saved.embedMarkdown) {
-        return `- ${saved.embedMarkdown}`;
-      }
-      if (saved.path) {
-        return `- [${label}](${saved.path})`;
-      }
+    base64Data = rawPath.slice(comma + 1);
+  } else {
+    if (typeof fetch !== 'function') {
+      throw new Error(`Cannot read shared file "${label}": fetch is unavailable`);
     }
-  } catch {
-    // Never fall through to writing ephemeral /data/user/0/.../share-in/... paths.
+    const cleanFsPath = rawPath.replace(/^file:\/\//i, '');
+    const fetchUrl =
+      /^(?:blob:|asset:|https?:)/i.test(rawPath)
+        ? rawPath
+        : isTauriRuntime()
+          ? convertFileSrc(cleanFsPath)
+          : null;
+    if (!fetchUrl) {
+      throw new Error(`Cannot resolve shared file URL for "${label}"`);
+    }
+    const resp = await fetch(fetchUrl);
+    if (!resp.ok) {
+      throw new Error(`Could not read shared file "${label}" (HTTP ${resp.status})`);
+    }
+    const buf = await resp.arrayBuffer();
+    if (buf.byteLength === 0) {
+      throw new Error(`Shared file "${label}" is empty`);
+    }
+    base64Data = arrayBufferToBase64(buf);
   }
 
-  if (!isEphemeralAndroidSharePath(rawPath) && !rawPath.startsWith('/')) {
-    return `- [${label}](${rawPath})`;
+  if (!base64Data) {
+    throw new Error(`Shared file "${label}" has no data`);
   }
-  return `- ${label}`;
+
+  const saved = await client.call('page.saveAttachment', {
+    filename: sanitizeAttachmentName(label),
+    base64Data,
+    ...(pageId ? { pageId } : {}),
+  });
+  if (saved.embedMarkdown) {
+    return `- ${saved.embedMarkdown}`;
+  }
+  if (saved.path) {
+    return `- [${label}](${saved.path})`;
+  }
+  throw new Error(`Could not save attachment "${label}"`);
 }
 
 async function formatShareContentWithAssets(
@@ -221,9 +223,21 @@ export function AndroidPlatformBridge() {
   const [shareQueue, setShareQueue] = useState<AndroidSharePayload[]>([]);
   const [shareSaving, setShareSaving] = useState(false);
   const [shareError, setShareError] = useState<string | null>(null);
+  const [failedImmediateShare, setFailedImmediateShare] = useState<AndroidSharePayload | null>(
+    null,
+  );
   const [summaryItems, setSummaryItems] = useState<AndroidInboxSummaryItem[]>([]);
   const [summaryOpen, setSummaryOpen] = useState(false);
   const failedRetryRef = useRef<{ actionsJson: string; doneKeys: string[] } | null>(null);
+  const immediateInFlightRef = useRef<AndroidSharePayload | null>(null);
+  const mountedRef = useRef(true);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   const isAndroid = platform === 'android';
 
@@ -444,21 +458,62 @@ export function AndroidPlatformBridge() {
   useEffect(() => {
     if (!isAndroid || lockStatus.locked || !settings?.androidShareImmediate) return;
     const head = shareQueue[0];
-    if (!head || shareSaving) return;
+    if (
+      !head ||
+      shareSaving ||
+      failedImmediateShare === head ||
+      immediateInFlightRef.current === head
+    ) {
+      return;
+    }
+    immediateInFlightRef.current = head;
     setShareSaving(true);
+    setShareError(null);
     const defaultTarget =
       settings?.androidShareTargetMode === 'newNote' ? 'newPage' : 'journal';
+    const validFiles = (head.files ?? []).filter((f) => !f.error && Boolean(f.path || f.name));
+    const skippedFiles = (head.files ?? []).filter((f) => Boolean(f.error));
     void saveShareRequest(
       {
         target: defaultTarget,
         title: head.subject?.trim() || t('androidShareTitlePlaceholder'),
         text: head.text ?? '',
-        files: (head.files ?? []).filter((f) => !f.error),
+        files: validFiles,
       },
       { undoable: true },
-    ).finally(() => {
+    ).then((result) => {
+      if (immediateInFlightRef.current === head) {
+        immediateInFlightRef.current = null;
+      }
+      if (!mountedRef.current) return;
       setShareSaving(false);
-      setShareQueue((prev) => prev.slice(1));
+      if (result.ok) {
+        setFailedImmediateShare((prev) => (prev === head ? null : prev));
+        setShareQueue((prev) => prev.filter((item) => item !== head));
+        if (skippedFiles.length > 0) {
+          const skippedMsg = skippedFiles
+            .map((f) =>
+              f.error === 'tooLarge'
+                ? t('androidShareTooLarge', { name: f.name || 'file' })
+                : `${f.name || 'file'}: ${t('androidShareUnsupported')}`,
+            )
+            .join(' · ');
+          pushToast({
+            id: `android-share-skipped-${Date.now()}`,
+            message: skippedMsg,
+            tone: 'warning',
+          });
+        }
+      } else {
+        const fullError = formatShareErrorWithSkipped(result.error, skippedFiles);
+        setShareError(fullError);
+        setFailedImmediateShare(head);
+        pushToast({
+          id: `android-share-failed-${Date.now()}`,
+          message: t('androidShareSaveFailed', { error: fullError }),
+          tone: 'danger',
+        });
+      }
     });
   }, [
     isAndroid,
@@ -467,6 +522,8 @@ export function AndroidPlatformBridge() {
     settings?.androidShareTargetMode,
     shareQueue,
     shareSaving,
+    failedImmediateShare,
+    pushToast,
     saveShareRequest,
     t,
   ]);
@@ -582,7 +639,11 @@ export function AndroidPlatformBridge() {
     return null;
   }
 
-  const activeShare = !settings?.androidShareImmediate ? shareQueue[0] ?? null : null;
+  const headShare = shareQueue[0] ?? null;
+  const activeShare =
+    headShare && (!settings?.androidShareImmediate || failedImmediateShare === headShare)
+      ? headShare
+      : null;
   const todayLabel = new Date().toLocaleDateString(undefined, {
     weekday: 'long',
     month: 'long',
@@ -590,6 +651,7 @@ export function AndroidPlatformBridge() {
   });
 
   if (activeShare) {
+    const activeSkipped = (activeShare.files ?? []).filter((f) => Boolean(f.error));
     return (
       <AndroidShareSheet
         mode="review"
@@ -607,14 +669,16 @@ export function AndroidPlatformBridge() {
           const result = await saveShareRequest(req);
           setShareSaving(false);
           if (result.ok) {
-            setShareQueue((prev) => prev.slice(1));
+            setFailedImmediateShare((prev) => (prev === activeShare ? null : prev));
+            setShareQueue((prev) => prev.filter((item) => item !== activeShare));
           } else {
-            setShareError(result.error ?? 'error');
+            setShareError(formatShareErrorWithSkipped(result.error, activeSkipped));
           }
         }}
         onClose={() => {
           setShareError(null);
-          setShareQueue((prev) => prev.slice(1));
+          setFailedImmediateShare((prev) => (prev === activeShare ? null : prev));
+          setShareQueue((prev) => prev.filter((item) => item !== activeShare));
         }}
       />
     );
