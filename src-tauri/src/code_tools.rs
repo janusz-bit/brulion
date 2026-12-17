@@ -686,7 +686,7 @@ pub fn git_diff_base_blocking(
         .map(validate_git_ref)
         .transpose()?;
 
-    let mut args: Vec<&str> = vec!["diff", "--no-color", "-U3"];
+    let mut args: Vec<&str> = vec!["--literal-pathspecs", "diff", "--no-color", "-U3"];
     if let Some(ref base) = base_clean {
         args.push(base.as_str());
     } else if staged {
@@ -722,7 +722,9 @@ pub fn git_diff_base_blocking(
         }
     }
 
-    // Parse unified diff headers and hunks with syntax tokens
+    // Parse unified diff headers and hunks with syntax tokens.
+    // Split strictly on `\n` (not `.lines()`) so `\r` bytes in CRLF files are preserved
+    // byte-for-byte in `raw_patch` for `git apply`.
     let mut file_headers: Vec<String> = Vec::new();
     let mut hunks: Vec<DiffHunkDto> = Vec::new();
     let mut added_lines = 0usize;
@@ -747,9 +749,10 @@ pub fn git_diff_base_blocking(
             patch_lines.append(cur_raw);
             let mut raw_patch = patch_lines.join("\n");
             raw_patch.push('\n');
+            let display_header = hdr.strip_suffix('\r').unwrap_or(&hdr).to_owned();
             hunks.push(DiffHunkDto {
                 index: hunks.len(),
-                header: hdr,
+                header: display_header,
                 old_start: cur_meta.0,
                 old_count: cur_meta.1,
                 new_start: cur_meta.2,
@@ -760,19 +763,9 @@ pub fn git_diff_base_blocking(
         }
     };
 
-    for raw_line in diff_text.lines() {
-        if raw_line.starts_with("diff --git ")
-            || raw_line.starts_with("index ")
-            || raw_line.starts_with("--- ")
-            || raw_line.starts_with("+++ ")
-            || raw_line.starts_with("new file mode ")
-            || raw_line.starts_with("deleted file mode ")
-        {
-            if cur_header.is_none() {
-                file_headers.push(raw_line.to_owned());
-            }
-            continue;
-        }
+    for raw_with_nl in diff_text.split_inclusive('\n') {
+        let raw_line = raw_with_nl.strip_suffix('\n').unwrap_or(raw_with_nl);
+
         if raw_line.starts_with("@@ ") {
             flush_hunk(
                 &mut hunks,
@@ -788,50 +781,89 @@ pub fn git_diff_base_blocking(
             cur_header = Some(raw_line.to_owned());
             continue;
         }
-        if cur_header.is_none() {
+
+        if raw_line.starts_with("diff --git ") {
+            flush_hunk(
+                &mut hunks,
+                &file_headers,
+                &mut cur_header,
+                cur_meta,
+                &mut cur_lines,
+                &mut cur_raw,
+            );
+            file_headers.clear();
+            file_headers.push(raw_line.to_owned());
             continue;
         }
+
+        if cur_header.is_none() {
+            // File headers (`--- `, `+++ `, `index `, mode/rename metadata) are only valid
+            // BEFORE the first `@@` hunk header; inside hunk bodies `--- ` is a deleted `-- `
+            // line (e.g. SQL/Lua/Haskell comment) and `+++ ` is an added `++ ` line.
+            if raw_line.starts_with("index ")
+                || raw_line.starts_with("--- ")
+                || raw_line.starts_with("+++ ")
+                || raw_line.starts_with("new file mode ")
+                || raw_line.starts_with("deleted file mode ")
+                || raw_line.starts_with("old mode ")
+                || raw_line.starts_with("new mode ")
+                || raw_line.starts_with("rename from ")
+                || raw_line.starts_with("rename to ")
+                || raw_line.starts_with("copy from ")
+                || raw_line.starts_with("copy to ")
+                || raw_line.starts_with("similarity index ")
+                || raw_line.starts_with("dissimilarity index ")
+            {
+                file_headers.push(raw_line.to_owned());
+            }
+            continue;
+        }
+
         cur_raw.push(raw_line.to_owned());
         let mut st = CodeState::default();
         if let Some(body) = raw_line.strip_prefix('+') {
+            let display_body = body.strip_suffix('\r').unwrap_or(body);
             added_lines += 1;
-            let tokens = highlight_single_line(&language, body, &mut st);
+            let tokens = highlight_single_line(&language, display_body, &mut st);
             cur_lines.push(DiffHunkLineDto {
                 kind: "add".to_owned(),
                 old_line: None,
                 new_line: Some(new_ln),
-                text: body.to_owned(),
+                text: display_body.to_owned(),
                 tokens,
             });
             new_ln += 1;
         } else if let Some(body) = raw_line.strip_prefix('-') {
+            let display_body = body.strip_suffix('\r').unwrap_or(body);
             removed_lines += 1;
-            let tokens = highlight_single_line(&language, body, &mut st);
+            let tokens = highlight_single_line(&language, display_body, &mut st);
             cur_lines.push(DiffHunkLineDto {
                 kind: "del".to_owned(),
                 old_line: Some(old_ln),
                 new_line: None,
-                text: body.to_owned(),
+                text: display_body.to_owned(),
                 tokens,
             });
             old_ln += 1;
         } else if let Some(body) = raw_line.strip_prefix(' ') {
-            let tokens = highlight_single_line(&language, body, &mut st);
+            let display_body = body.strip_suffix('\r').unwrap_or(body);
+            let tokens = highlight_single_line(&language, display_body, &mut st);
             cur_lines.push(DiffHunkLineDto {
                 kind: "context".to_owned(),
                 old_line: Some(old_ln),
                 new_line: Some(new_ln),
-                text: body.to_owned(),
+                text: display_body.to_owned(),
                 tokens,
             });
             old_ln += 1;
             new_ln += 1;
         } else {
+            let display_text = raw_line.strip_suffix('\r').unwrap_or(raw_line);
             cur_lines.push(DiffHunkLineDto {
                 kind: "meta".to_owned(),
                 old_line: None,
                 new_line: None,
-                text: raw_line.to_owned(),
+                text: display_text.to_owned(),
                 tokens: Vec::new(),
             });
         }
@@ -871,7 +903,12 @@ pub fn git_stage_hunk_blocking(
     if !normalized.ends_with('\n') {
         normalized.push('\n');
     }
-    let mut args = vec!["apply", "--unidiff-zero", "--recount"];
+    let mut args = vec![
+        "apply",
+        "--unidiff-zero",
+        "--recount",
+        "--whitespace=nowarn",
+    ];
     if cached {
         args.push("--cached");
     }
@@ -3478,6 +3515,265 @@ mod tests {
         let popped =
             git_stash_blocking(root, "pop", None, Some("stash@{0}"), true).expect("stash pop");
         assert!(popped.stashes.is_empty());
+    }
+
+    #[test]
+    fn git_diff_base_treats_glob_filename_literally() {
+        if Command::new("git").arg("--version").status().is_err() {
+            return;
+        }
+        let dir = tempfile::tempdir().expect("tempdir");
+        let root = dir.path();
+        for args in [
+            &["init", "-b", "main"][..],
+            &["config", "user.name", "Test"][..],
+            &["config", "user.email", "t@example.com"][..],
+            &["config", "commit.gpgsign", "false"][..],
+        ] {
+            let out = run_cmd("git", Some(root), args, None, MAX_GIT_TIMEOUT).expect("git setup");
+            assert_eq!(out.exit_code, 0, "git {args:?}: {}", out.stderr);
+        }
+
+        fs::create_dir_all(root.join("pages")).expect("mkdir pages");
+        fs::write(root.join("pages/[id].tsx"), "export const id = 1;\n").expect("write [id]");
+        fs::write(root.join("pages/i.tsx"), "export const i = 1;\n").expect("write i");
+        let _ = run_cmd("git", Some(root), &["add", "."], None, MAX_GIT_TIMEOUT);
+        let _ = run_cmd(
+            "git",
+            Some(root),
+            &["commit", "-m", "init"],
+            None,
+            MAX_GIT_TIMEOUT,
+        );
+
+        fs::write(root.join("pages/[id].tsx"), "export const id = 2;\n").expect("edit [id]");
+        fs::write(root.join("pages/i.tsx"), "export const i = 999;\n").expect("edit i");
+
+        let diff = git_diff_base_blocking(root, "pages/[id].tsx", None, false).expect("diff base");
+        assert!(diff.diff_text.contains("pages/[id].tsx"));
+        assert!(
+            !diff.diff_text.contains("pages/i.tsx"),
+            "git_diff_base_blocking must not glob-match pages/i.tsx: {}",
+            diff.diff_text
+        );
+        assert_eq!(diff.hunks.len(), 1);
+    }
+
+    #[test]
+    fn git_hunk_stage_and_discard_preserve_crlf_bytes_with_polish_text() {
+        if Command::new("git").arg("--version").status().is_err() {
+            return;
+        }
+        let dir = tempfile::tempdir().expect("tempdir");
+        let root = dir.path();
+        for args in [
+            &["init", "-b", "main"][..],
+            &["config", "user.name", "Test"][..],
+            &["config", "user.email", "t@example.com"][..],
+            &["config", "commit.gpgsign", "false"][..],
+            &["config", "core.autocrlf", "false"][..],
+            &["config", "apply.whitespace", "error"][..],
+        ] {
+            let out = run_cmd("git", Some(root), args, None, MAX_GIT_TIMEOUT).expect("git setup");
+            assert_eq!(out.exit_code, 0, "git {args:?}: {}", out.stderr);
+        }
+
+        let original = "Zażółć gęślą jaźń\r\nDruga linia przed zmianą\r\nTrzecia linia\r\n";
+        let edited = "Zażółć gęślą jaźń\r\nDruga linia po zmianie ąćęłńóśźż\r\nTrzecia linia\r\n";
+        fs::write(root.join("notatka.txt"), original.as_bytes()).expect("write original CRLF");
+        let _ = run_cmd(
+            "git",
+            Some(root),
+            &["add", "--", "notatka.txt"],
+            None,
+            MAX_GIT_TIMEOUT,
+        );
+        let commit_out = run_cmd(
+            "git",
+            Some(root),
+            &["commit", "-m", "init CRLF"],
+            None,
+            MAX_GIT_TIMEOUT,
+        )
+        .expect("commit");
+        assert_eq!(commit_out.exit_code, 0, "{}", commit_out.stderr);
+
+        fs::write(root.join("notatka.txt"), edited.as_bytes()).expect("write edited CRLF");
+
+        let diff = git_diff_base_blocking(root, "notatka.txt", None, false).expect("diff CRLF");
+        assert_eq!(diff.hunks.len(), 1);
+        assert!(
+            diff.hunks[0].raw_patch.contains("\r\n"),
+            "raw_patch must preserve CRLF bytes: {:?}",
+            diff.hunks[0].raw_patch
+        );
+        assert!(
+            diff.hunks[0].lines.iter().all(|l| !l.text.ends_with('\r')),
+            "UI display lines should strip trailing CR"
+        );
+
+        // Stage hunk into the index via `git apply --cached` and verify exact CRLF bytes in index.
+        let staged = git_stage_hunk_blocking(root, &diff.hunks[0].raw_patch, false, true)
+            .expect("stage CRLF hunk");
+        assert!(staged.staged.iter().any(|f| f.path == "notatka.txt"));
+        let index_bytes = Command::new("git")
+            .args(["show", ":notatka.txt"])
+            .current_dir(root)
+            .output()
+            .expect("git show index")
+            .stdout;
+        assert_eq!(
+            index_bytes,
+            edited.as_bytes(),
+            "staged CRLF file must preserve exact \\r\\n bytes"
+        );
+
+        // Unstage hunk via `git apply --cached --reverse`.
+        let unstaged = git_stage_hunk_blocking(root, &diff.hunks[0].raw_patch, true, true)
+            .expect("unstage CRLF hunk");
+        assert!(unstaged.staged.is_empty());
+
+        // Discard hunk in working tree via `git apply --reverse` and verify exact CRLF bytes.
+        let discarded = git_stage_hunk_blocking(root, &diff.hunks[0].raw_patch, true, false)
+            .expect("discard CRLF hunk");
+        assert!(discarded.unstaged.is_empty());
+        assert_eq!(
+            fs::read(root.join("notatka.txt")).expect("read restored CRLF"),
+            original.as_bytes(),
+            "discarding CRLF hunk must restore exact \\r\\n bytes"
+        );
+
+        // Also verify a CRLF file with no trailing newline on the last line (`\ No newline at end of file`).
+        let no_eol_orig = "Zażółć gęślą jaźń\r\nOstatnia linia bez EOL";
+        let no_eol_edit = "Zażółć gęślą jaźń\r\nZmieniona linia bez EOL";
+        fs::write(root.join("no_eol.txt"), no_eol_orig.as_bytes()).expect("write no_eol");
+        let _ = run_cmd(
+            "git",
+            Some(root),
+            &["add", "--", "no_eol.txt"],
+            None,
+            MAX_GIT_TIMEOUT,
+        );
+        let commit_out2 = run_cmd(
+            "git",
+            Some(root),
+            &["commit", "-m", "add CRLF without trailing newline"],
+            None,
+            MAX_GIT_TIMEOUT,
+        )
+        .expect("commit no_eol");
+        assert_eq!(commit_out2.exit_code, 0, "{}", commit_out2.stderr);
+
+        fs::write(root.join("no_eol.txt"), no_eol_edit.as_bytes()).expect("edit no_eol");
+        let diff_no_eol =
+            git_diff_base_blocking(root, "no_eol.txt", None, false).expect("diff no_eol");
+        assert_eq!(diff_no_eol.hunks.len(), 1);
+        git_stage_hunk_blocking(root, &diff_no_eol.hunks[0].raw_patch, false, true)
+            .expect("stage no_eol CRLF hunk");
+        let staged_no_eol = Command::new("git")
+            .args(["show", ":no_eol.txt"])
+            .current_dir(root)
+            .output()
+            .expect("git show no_eol")
+            .stdout;
+        assert_eq!(staged_no_eol, no_eol_edit.as_bytes());
+        git_stage_hunk_blocking(root, &diff_no_eol.hunks[0].raw_patch, true, true)
+            .expect("unstage no_eol CRLF hunk");
+        git_stage_hunk_blocking(root, &diff_no_eol.hunks[0].raw_patch, true, false)
+            .expect("discard no_eol CRLF hunk");
+        assert_eq!(
+            fs::read(root.join("no_eol.txt")).expect("read restored no_eol"),
+            no_eol_orig.as_bytes()
+        );
+    }
+
+    #[test]
+    fn git_hunk_parser_and_apply_preserve_deleted_double_dash_and_added_double_plus_lines() {
+        if Command::new("git").arg("--version").status().is_err() {
+            return;
+        }
+        let dir = tempfile::tempdir().expect("tempdir");
+        let root = dir.path();
+        for args in [
+            &["init", "-b", "main"][..],
+            &["config", "user.name", "Test"][..],
+            &["config", "user.email", "t@example.com"][..],
+            &["config", "commit.gpgsign", "false"][..],
+            &["config", "core.autocrlf", "false"][..],
+            &["config", "apply.whitespace", "error"][..],
+        ] {
+            let out = run_cmd("git", Some(root), args, None, MAX_GIT_TIMEOUT).expect("git setup");
+            assert_eq!(out.exit_code, 0, "git {args:?}: {}", out.stderr);
+        }
+
+        let original = "SELECT 1;\n-- komentarz żółć\nSELECT 2;\n";
+        let edited = "SELECT 1;\n++ licznik\nSELECT 2;\n";
+        fs::write(root.join("query.sql"), original).expect("write original sql");
+        let _ = run_cmd(
+            "git",
+            Some(root),
+            &["add", "--", "query.sql"],
+            None,
+            MAX_GIT_TIMEOUT,
+        );
+        let commit_out = run_cmd(
+            "git",
+            Some(root),
+            &["commit", "-m", "init sql"],
+            None,
+            MAX_GIT_TIMEOUT,
+        )
+        .expect("commit");
+        assert_eq!(commit_out.exit_code, 0, "{}", commit_out.stderr);
+
+        fs::write(root.join("query.sql"), edited).expect("write edited sql");
+
+        let diff = git_diff_base_blocking(root, "query.sql", None, false).expect("diff sql");
+        assert_eq!(diff.hunks.len(), 1);
+        assert_eq!(diff.removed_lines, 1);
+        assert_eq!(diff.added_lines, 1);
+        assert!(
+            diff.hunks[0]
+                .lines
+                .iter()
+                .any(|l| l.kind == "del" && l.text == "-- komentarz żółć"),
+            "deleted '-- komentarz żółć' line must not be dropped as a file header: {:?}",
+            diff.hunks[0].lines
+        );
+        assert!(
+            diff.hunks[0]
+                .lines
+                .iter()
+                .any(|l| l.kind == "add" && l.text == "++ licznik"),
+            "added '++ licznik' line must not be dropped as a file header: {:?}",
+            diff.hunks[0].lines
+        );
+
+        // Stage the hunk and verify exact staged contents.
+        let staged = git_stage_hunk_blocking(root, &diff.hunks[0].raw_patch, false, true)
+            .expect("stage sql hunk");
+        assert!(staged.staged.iter().any(|f| f.path == "query.sql"));
+        let index_text = String::from_utf8(
+            Command::new("git")
+                .args(["show", ":query.sql"])
+                .current_dir(root)
+                .output()
+                .expect("git show index")
+                .stdout,
+        )
+        .expect("utf8");
+        assert_eq!(index_text, edited);
+
+        // Unstage and then discard the hunk cleanly.
+        git_stage_hunk_blocking(root, &diff.hunks[0].raw_patch, true, true)
+            .expect("unstage sql hunk");
+        let discarded = git_stage_hunk_blocking(root, &diff.hunks[0].raw_patch, true, false)
+            .expect("discard sql hunk");
+        assert!(discarded.unstaged.is_empty());
+        assert_eq!(
+            fs::read_to_string(root.join("query.sql")).expect("read restored sql"),
+            original
+        );
     }
 
     #[cfg(unix)]
