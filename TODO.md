@@ -31,20 +31,6 @@ orchestrator runs.
 
 ## Backlog
 
-- **[P1-BUG] Command Palette "Sync now" bypasses remote sync, `F2`/Rename page is a dead no-op, and live dictation in Journal silently discards text** *(council-audit-3 Gemini 4 Neon, 2026-12-17)*
-  - **Scope:** `web/src/store/appStore.ts` (`runCommand` `:4821-4951`), `web/src/shell/AppShell.tsx` (`:659-663`), `web/src/shell/CommandPalette.tsx` (`:1026-1028`), `web/src/shell/LiveDictationBar.tsx` (`:257-272`), `web/src/views/JournalView.tsx`, `web/src/views/PageView.tsx` (`:1162`, `:1188-1202`)
-  - **Problem:**
-    - `runCommand('sync-now')` falls through to the Rust local-only stub instead of calling `get().triggerSync()`, so Nextcloud/WebDAV/GitHub/Syncthing sync never runs from `Ctrl+K` and falsely reports no remote server.
-    - `F2` and `page-rename` dispatch `brulion:focus-page-title` without setting `pendingTitleFocusPageId`, so `PageView.tsx:1189` immediately returns and never focuses the title input.
-    - `LiveDictationBar.handleInsert` dispatches `brulion:dictation-insert` (`target: 'editor'`), clears the buffer, and toasts success, but `JournalView` has no listener (and `:258` uses `(committed || interim)` instead of `fullText`, dropping provisional tail text).
-  - **Done when:**
-    - `runCommand('sync-now')` delegates to `get().triggerSync()`.
-    - `F2` and Command Palette "Rename page" focus and select the page title input (exiting Reading mode if needed).
-    - Dictation insert in Journal appends `fullText` to today's journal note (and never clears buffer on unhandled target).
-  - **Tests:**
-    - Failing-first Vitest tests in `CommandPalette.behaviour.test.tsx`, `AppShell.shortcuts.test.tsx`, and a dictation-in-Journal Vitest test using `"Zażółć gęślą jaźń"`.
-    - Command: `npm --prefix web run check`.
-
 - **[P1-BUG] A failed AI stream's partial answer disappears from the chat** *(verified from PR #784, 2026-12-17)*
   - **Scope:** `web/src/store/appStore.ts` (`:5842`, `:5990-5997`)
   - **Problem:**
