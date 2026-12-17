@@ -504,4 +504,379 @@ describe('Wave 12A: Real Code Mode, Git & Terminal UI', () => {
     fireEvent.click(within(termPanel).getByTestId('code-terminal-clear-btn'));
     expect(output).not.toHaveTextContent('ran: git status -s');
   });
+
+  it('routes Ctrl+P, Ctrl+Shift+F, Alt+T, Alt+1..4, and Polish input to the focused live PTY terminal while keeping workspace shortcuts active outside it', async () => {
+    const project: CodeProjectDto = {
+      id: 'proj_pty',
+      name: 'brulion',
+      rootPath: '/home/jan/brulion',
+      addedAt: '2026-12-17 14:00',
+      isGitRepo: true,
+      currentBranch: 'main',
+      dirtyCount: 0,
+    };
+
+    const allFiles = [
+      { path: 'src/zażółć.rs', name: 'zażółć.rs', language: 'rust', score: 1000, sizeBytes: 128 },
+    ];
+
+    const ptyInputs: Array<Record<string, unknown>> = [];
+
+    installMockTauriInvoke((cmd, args) => {
+      switch (cmd) {
+        case 'code_projects_list':
+          return [project];
+        case 'code_git_status':
+          return {
+            isGitRepo: true,
+            branch: 'main',
+            detached: false,
+            initial: false,
+            upstream: '',
+            ahead: 0,
+            behind: 0,
+            staged: [],
+            unstaged: [],
+            untracked: [],
+            branches: [
+              {
+                name: 'main',
+                current: true,
+                remote: false,
+                upstream: '',
+                ahead: 0,
+                behind: 0,
+                oid: 'aaaa1111bbbb2222',
+              },
+            ],
+            worktrees: [],
+            recentCommits: [],
+          };
+        case 'code_git_checkpoint':
+          return { ok: true, checkpoints: [], message: '0 checkpoints' };
+        case 'code_files_list':
+          return { files: allFiles, totalCount: allFiles.length, truncated: false };
+        case 'code_file_read':
+          return {
+            relativePath: String(args.relativePath ?? ''),
+            content: 'pub fn zażółć() {\n    println!("gęślą jaźń");\n}\n',
+            lineCount: 3,
+            language: 'rust',
+            truncated: false,
+          };
+        case 'code_threads_list':
+          return {
+            threads: [
+              {
+                path: 'AI/2026-12-17 Napraw terminal.md',
+                title: 'Napraw terminal',
+                project: 'brulion',
+                section: 'active',
+                neverAutoSettle: false,
+                updatedAtMs: 1_765_900_000_000,
+              },
+            ],
+          };
+        case 'code_repo_search':
+          return {
+            query: String(args.query ?? ''),
+            totalMatches: 0,
+            filesScanned: 1,
+            truncated: false,
+            matches: [],
+          };
+        case 'code_pty_spawn':
+          return {
+            sessionId: 'pty-live-1',
+            projectId: 'proj_pty',
+            title: 'Terminal 1',
+            cwd: '/home/jan/brulion',
+            shell: '/bin/zsh',
+            cols: 100,
+            rows: 28,
+            running: true,
+            exitCode: null,
+            usesPty: true,
+            altScreen: false,
+          };
+        case 'code_pty_snapshot':
+        case 'code_pty_resize':
+          return {
+            sessionId: 'pty-live-1',
+            projectId: 'proj_pty',
+            title: 'Terminal 1',
+            cwd: '/home/jan/brulion',
+            cols: 100,
+            rows: 28,
+            running: true,
+            exitCode: null,
+            usesPty: true,
+            altScreen: false,
+            cursorRow: 0,
+            cursorCol: 2,
+            cursorVisible: true,
+            cursorShape: 'block',
+            historySize: 0,
+            historyRows: [],
+            screenRows: [{ index: 0, text: '$ ', spans: [{ text: '$ ' }] }],
+          };
+        case 'code_pty_search':
+          return { hits: [] };
+        case 'code_pty_close':
+          return { ok: true };
+        case 'code_pty_input':
+          ptyInputs.push(args);
+          return { ok: true };
+        default:
+          return { ok: true };
+      }
+    });
+
+    const client = new BrulionClient(createSpyPlatformTransport('linux'));
+    render(<App client={client} />);
+    const view = await openCodeModeView();
+    await within(view).findByTestId('code-project-proj_pty');
+
+    // Switch to Terminal tab and wait for live PTY screen (.cide-term__screen)
+    fireEvent.click(within(view).getByRole('tab', { name: 'Terminal' }));
+    const termPanel = await within(view).findByTestId('code-terminal-panel');
+    const termScreen = await waitFor(() => {
+      const el = within(termPanel).getByTestId('code-terminal-output');
+      expect(el).toHaveClass('cide-term__screen');
+      return el;
+    });
+
+    termScreen.focus();
+    expect(document.activeElement).toBe(termScreen);
+
+    // 1. Ctrl+P inside focused terminal goes to PTY and must NOT open File Picker
+    fireEvent.keyDown(termScreen, { key: 'p', ctrlKey: true });
+    expect(screen.queryByTestId('code-picker-input')).not.toBeInTheDocument();
+    expect(within(view).getByTestId('code-terminal-panel')).toBeInTheDocument();
+    expect(termScreen).toHaveAttribute('data-keys-owner', 'terminal');
+
+    // 2. Alt+T inside focused terminal goes to PTY and must NOT open Threads Drawer
+    fireEvent.keyDown(termScreen, { key: 't', altKey: true });
+    expect(screen.queryByTestId('code-threads-drawer')).not.toBeInTheDocument();
+
+    // 3. Alt+1..4 inside focused terminal go to PTY and must NOT switch workspace tabs
+    for (const digit of ['1', '2', '3', '4']) {
+      fireEvent.keyDown(termScreen, { key: digit, altKey: true });
+      expect(within(view).getByTestId('code-terminal-panel')).toBeInTheDocument();
+      expect(within(view).queryByTestId('code-changes-panel')).not.toBeInTheDocument();
+      expect(within(view).queryByTestId('code-files-panel')).not.toBeInTheDocument();
+      expect(within(view).queryByTestId('code-history-panel')).not.toBeInTheDocument();
+    }
+
+    // 4. Polish diacritics (plain & AltGr) still stream in order to the PTY
+    for (const ch of 'Zażółć gęślą jaźń') {
+      fireEvent.keyDown(termScreen, { key: ch });
+    }
+    fireEvent.keyDown(termScreen, { key: 'ą', ctrlKey: true, altKey: true });
+
+    await waitFor(() => {
+      expect(ptyInputs).toEqual([
+        {
+          sessionId: 'pty-live-1',
+          keyName: 'p',
+          modifiers: { shift: false, ctrl: true, alt: false, meta: false },
+        },
+        {
+          sessionId: 'pty-live-1',
+          keyName: 't',
+          modifiers: { shift: false, ctrl: false, alt: true, meta: false },
+        },
+        {
+          sessionId: 'pty-live-1',
+          keyName: '1',
+          modifiers: { shift: false, ctrl: false, alt: true, meta: false },
+        },
+        {
+          sessionId: 'pty-live-1',
+          keyName: '2',
+          modifiers: { shift: false, ctrl: false, alt: true, meta: false },
+        },
+        {
+          sessionId: 'pty-live-1',
+          keyName: '3',
+          modifiers: { shift: false, ctrl: false, alt: true, meta: false },
+        },
+        {
+          sessionId: 'pty-live-1',
+          keyName: '4',
+          modifiers: { shift: false, ctrl: false, alt: true, meta: false },
+        },
+        ...Array.from('Zażółć gęślą jaźń', (ch) => ({
+          sessionId: 'pty-live-1',
+          data: ch,
+        })),
+        {
+          sessionId: 'pty-live-1',
+          keyName: 'ą',
+          modifiers: { shift: false, ctrl: true, alt: true, meta: false },
+        },
+      ]);
+    });
+
+    // 5. Ctrl+Shift+F inside focused terminal opens terminal scrollback search, NOT workspace Search or global Search
+    fireEvent.keyDown(termScreen, { key: 'F', ctrlKey: true, shiftKey: true });
+    expect(within(view).getByTestId('code-terminal-panel')).toBeInTheDocument();
+    expect(within(view).queryByTestId('code-files-panel')).not.toBeInTheDocument();
+    expect(within(view).queryByTestId('code-search-panel')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('search-view')).not.toBeInTheDocument();
+    const termFindInput = within(termPanel).getByTestId('code-terminal-search-input');
+    fireEvent.keyDown(termFindInput, { key: 'Escape' });
+    expect(within(termPanel).queryByTestId('code-terminal-search-bar')).not.toBeInTheDocument();
+
+    // 6. When focus moves OUTSIDE .cide-term__screen, workspace shortcuts still work
+    const projectSwitcher = within(view).getByTestId('code-project-switcher');
+    projectSwitcher.focus();
+
+    // Alt+2 -> Files, Alt+3 -> History, Alt+1 -> Changes, Alt+4 -> Terminal
+    fireEvent.keyDown(projectSwitcher, { key: '2', altKey: true });
+    const filesPanel = await within(view).findByTestId('code-files-panel');
+    const filesSearchInput = within(filesPanel).getByTestId('code-files-search-input');
+    filesSearchInput.focus();
+
+    fireEvent.keyDown(filesSearchInput, { key: '3', altKey: true });
+    await within(view).findByTestId('code-history-panel');
+
+    fireEvent.keyDown(projectSwitcher, { key: '1', altKey: true });
+    await within(view).findByTestId('code-changes-panel');
+
+    fireEvent.keyDown(projectSwitcher, { key: '4', altKey: true });
+    await within(view).findByTestId('code-terminal-panel');
+
+    // Ctrl+P outside terminal opens File Picker and opens the selected Polish-named file
+    fireEvent.keyDown(projectSwitcher, { key: 'p', ctrlKey: true });
+    await screen.findByTestId('code-picker-input');
+    fireEvent.click(screen.getByTestId('code-picker-row-0'));
+    const fileSource = await within(view).findByTestId('code-file-source');
+    expect(fileSource).toHaveTextContent('gęślą jaźń');
+
+    // Ctrl+Shift+F outside terminal opens workspace Search panel
+    fireEvent.keyDown(fileSource, { key: 'F', ctrlKey: true, shiftKey: true });
+    const repoSearchInput = await within(view).findByTestId('code-search-input');
+    repoSearchInput.focus();
+
+    // Alt+T outside terminal toggles Threads Drawer open and closed
+    fireEvent.keyDown(repoSearchInput, { key: 't', altKey: true });
+    await screen.findByTestId('code-threads-drawer');
+    fireEvent.keyDown(repoSearchInput, { key: 't', altKey: true });
+    expect(screen.queryByTestId('code-threads-drawer')).not.toBeInTheDocument();
+  });
+
+  it('ignores workspace shortcuts when defaultPrevented is already set or target is inside an exited terminal screen', async () => {
+    const project: CodeProjectDto = {
+      id: 'proj_exited',
+      name: 'brulion',
+      rootPath: '/home/jan/brulion',
+      addedAt: '2026-12-17 14:15',
+      isGitRepo: true,
+      currentBranch: 'main',
+      dirtyCount: 0,
+    };
+
+    installMockTauriInvoke((cmd) => {
+      switch (cmd) {
+        case 'code_projects_list':
+          return [project];
+        case 'code_git_status':
+          return {
+            isGitRepo: true,
+            branch: 'main',
+            detached: false,
+            initial: false,
+            upstream: '',
+            ahead: 0,
+            behind: 0,
+            staged: [],
+            unstaged: [],
+            untracked: [],
+            branches: [],
+            worktrees: [],
+            recentCommits: [],
+          };
+        case 'code_git_checkpoint':
+          return { ok: true, checkpoints: [], message: '0 checkpoints' };
+        case 'code_files_list':
+          return { files: [], totalCount: 0, truncated: false };
+        case 'code_pty_spawn':
+          return {
+            sessionId: 'pty-exited-1',
+            projectId: 'proj_exited',
+            title: 'Terminal 1',
+            cwd: '/home/jan/brulion',
+            shell: '/bin/zsh',
+            cols: 100,
+            rows: 28,
+            running: false,
+            exitCode: 0,
+            usesPty: true,
+            altScreen: false,
+          };
+        case 'code_pty_snapshot':
+          return {
+            sessionId: 'pty-exited-1',
+            projectId: 'proj_exited',
+            title: 'Terminal 1',
+            cwd: '/home/jan/brulion',
+            cols: 100,
+            rows: 28,
+            running: false,
+            exitCode: 0,
+            usesPty: true,
+            altScreen: false,
+            cursorRow: 0,
+            cursorCol: 0,
+            cursorVisible: false,
+            cursorShape: 'block',
+            historySize: 0,
+            historyRows: [],
+            screenRows: [{ index: 0, text: 'zakończono ąę', spans: [{ text: 'zakończono ąę' }] }],
+          };
+        default:
+          return { ok: true };
+      }
+    });
+
+    const client = new BrulionClient(createSpyPlatformTransport('linux'));
+    render(<App client={client} />);
+    const view = await openCodeModeView();
+    await within(view).findByTestId('code-project-proj_exited');
+
+    // A key event whose default was already prevented by a child control must not trigger File Picker
+    const projectSwitcher = within(view).getByTestId('code-project-switcher');
+    const prePrevented = new KeyboardEvent('keydown', {
+      key: 'p',
+      ctrlKey: true,
+      bubbles: true,
+      cancelable: true,
+    });
+    prePrevented.preventDefault();
+    fireEvent(projectSwitcher, prePrevented);
+    expect(screen.queryByTestId('code-picker-input')).not.toBeInTheDocument();
+
+    // Inside an exited .cide-term__screen (where PTY input forwarding returns early without stopPropagation),
+    // CodeView.handleWorkspaceKeyDown must still ignore Ctrl+P, Alt+T, and Alt+1..3 because target is inside terminal.
+    fireEvent.click(within(view).getByRole('tab', { name: 'Terminal' }));
+    const termPanel = await within(view).findByTestId('code-terminal-panel');
+    const termScreen = await waitFor(() => {
+      const el = within(termPanel).getByTestId('code-terminal-output');
+      expect(el).toHaveClass('cide-term__screen');
+      return el;
+    });
+    termScreen.focus();
+
+    fireEvent.keyDown(termScreen, { key: 'p', ctrlKey: true });
+    expect(screen.queryByTestId('code-picker-input')).not.toBeInTheDocument();
+
+    fireEvent.keyDown(termScreen, { key: 't', altKey: true });
+    expect(screen.queryByTestId('code-threads-drawer')).not.toBeInTheDocument();
+
+    for (const digit of ['1', '2', '3']) {
+      fireEvent.keyDown(termScreen, { key: digit, altKey: true });
+      expect(within(view).getByTestId('code-terminal-panel')).toBeInTheDocument();
+    }
+  });
 });

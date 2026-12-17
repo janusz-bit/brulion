@@ -458,36 +458,43 @@ export function EnhancedCodeTerminalPanel({
       const k = e.key.toLowerCase();
       if (k === 'f') {
         e.preventDefault();
+        e.stopPropagation();
         setSearchOpen(true);
         return;
       }
       if (k === 't') {
         e.preventDefault();
+        e.stopPropagation();
         void spawnTab();
         return;
       }
       if (k === 'w') {
         e.preventDefault();
+        e.stopPropagation();
         requestCloseTab(tb);
         return;
       }
       if (k === 'd') {
         e.preventDefault();
+        e.stopPropagation();
         void spawnTab({ openInSplit: 'right' });
         return;
       }
       if (k === 'e') {
         e.preventDefault();
+        e.stopPropagation();
         void spawnTab({ openInSplit: 'down' });
         return;
       }
       if (k === 'm') {
         e.preventDefault();
+        e.stopPropagation();
         setMaximized((v) => !v);
         return;
       }
       if (k === 'v' && typeof navigator !== 'undefined' && navigator.clipboard?.readText) {
         e.preventDefault();
+        e.stopPropagation();
         if (tb.sessionId) {
           // The paste keeps its place among the keys while the clipboard answers (if it does not
           // within a few seconds, the keys after it go on without it).
@@ -505,7 +512,9 @@ export function EnhancedCodeTerminalPanel({
 
     if (!tb.sessionId || tb.state !== 'running') return;
     if (e.key === 'Shift' || e.key === 'Control' || e.key === 'Alt' || e.key === 'Meta') return;
+    if (e.ctrlKey && !e.altKey && !e.metaKey && e.key === 'Tab') return;
     e.preventDefault();
+    e.stopPropagation();
 
     const modifiers = {
       shift: e.shiftKey,
@@ -576,6 +585,7 @@ export function EnhancedCodeTerminalPanel({
         ) : (
           <div
             className="cide-term__screen"
+            data-keys-owner="terminal"
             tabIndex={0}
             role="textbox"
             aria-multiline="true"

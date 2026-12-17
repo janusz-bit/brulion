@@ -1910,20 +1910,37 @@ export function CodeWorkspaceBody({
   const branchNames = gitStatus.branches.map((b) => b.name);
 
   const handleWorkspaceKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
-    if ((e.ctrlKey || e.metaKey) && !e.shiftKey && e.key.toLowerCase() === 'p') {
+    if (e.defaultPrevented || e.isDefaultPrevented()) return;
+    const target =
+      e.target instanceof HTMLElement
+        ? e.target
+        : e.target instanceof Node
+          ? e.target.parentElement
+          : null;
+    if (target?.closest('.cide-term__screen, [data-keys-owner="terminal"]')) {
+      return;
+    }
+    if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'p') {
       e.preventDefault();
       setPickerOpen(true);
-    } else if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === 'f') {
+    } else if ((e.ctrlKey || e.metaKey) && e.shiftKey && !e.altKey && e.key.toLowerCase() === 'f') {
       e.preventDefault();
       setActiveTab('files');
       setFilesSideTab('search');
-    } else if ((e.ctrlKey || e.metaKey) && !e.shiftKey && e.key.toLowerCase() === 'f' && activeTab === 'files' && openedFile) {
+    } else if (
+      (e.ctrlKey || e.metaKey) &&
+      !e.shiftKey &&
+      !e.altKey &&
+      e.key.toLowerCase() === 'f' &&
+      activeTab === 'files' &&
+      openedFile
+    ) {
       e.preventDefault();
       setFileFindOpen(true);
-    } else if (e.altKey && e.key.toLowerCase() === 't') {
+    } else if (e.altKey && !e.ctrlKey && !e.metaKey && e.key.toLowerCase() === 't') {
       e.preventDefault();
       setThreadsOpen((v) => !v);
-    } else if (e.altKey && ['1', '2', '3', '4'].includes(e.key)) {
+    } else if (e.altKey && !e.ctrlKey && !e.metaKey && ['1', '2', '3', '4'].includes(e.key)) {
       e.preventDefault();
       const map: CodeTabId[] = ['changes', 'files', 'history', 'terminal'];
       setActiveTab(map[Number(e.key) - 1]!);
