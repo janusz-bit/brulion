@@ -2,9 +2,11 @@
 
 package io.github.januszbit.brulion.android
 
+import android.app.Activity
 import android.appwidget.AppWidgetManager
 import android.content.Context
 import android.content.Intent
+import android.os.Bundle
 import android.text.SpannableString
 import android.text.Spanned
 import android.text.style.StrikethroughSpan
@@ -27,6 +29,12 @@ class WidgetListService : RemoteViewsService() {
     const val EXTRA_KIND = "io.github.januszbit.brulion.android.extra.WIDGET_KIND"
 
     fun fillIn(path: String, line: Int): Intent = Intent().putExtra(Extras.PATH, path).putExtra(Extras.LINE, line)
+
+    /** The fill-in of a task's status mark: check it off instead of opening its note. */
+    fun completeFillIn(task: WidgetTask): Intent =
+      fillIn(task.path, task.line)
+        .putExtra(WidgetTaskActivity.EXTRA_DONE, true)
+        .putExtra(WidgetTaskActivity.EXTRA_TITLE, task.text)
   }
 
   internal class Factory(private val context: Context, private val kind: WidgetKind, private val widgetId: Int) :
@@ -34,6 +42,7 @@ class WidgetListService : RemoteViewsService() {
     private var rows: List<WidgetRow> = emptyList()
     private var snapshot: WidgetSnapshot = WidgetSnapshot.EMPTY
     private var today: YmdDate = YmdDate.today()
+    private var doneLabel: String = ""
 
     override fun onCreate() = Unit
 
@@ -45,6 +54,7 @@ class WidgetListService : RemoteViewsService() {
         return
       }
       val text = WidgetDates.localized(context, snapshot.locale)
+      doneLabel = text.getString(R.string.brulion_action_done)
       rows =
         when (kind) {
           WidgetKind.TASKS -> {
@@ -97,6 +107,8 @@ class WidgetListService : RemoteViewsService() {
       views.setViewVisibility(R.id.row_detail, if (detail.isEmpty()) View.GONE else View.VISIBLE)
       WidgetViews.textColor(context, views, R.id.row_detail, if (overdue) R.color.widget_overdue else R.color.widget_muted)
       views.setOnClickFillInIntent(R.id.row_root, fillIn(task.path, task.line))
+      views.setOnClickFillInIntent(R.id.row_mark, completeFillIn(task))
+      views.setContentDescription(R.id.row_mark, doneLabel)
       return views
     }
 
@@ -127,6 +139,42 @@ class WidgetListService : RemoteViewsService() {
     override fun getItemId(position: Int): Long = position.toLong()
 
     override fun hasStableIds(): Boolean = false
+  }
+}
+
+/**
+ * Where a tap on a row of the Tasks widget lands: the list has one PendingIntent template for all
+ * its rows, so this tells the status mark (check the task off, the app stays closed) from the rest
+ * of the row (open the note at that line). Not exported, draws nothing (`Theme.NoDisplay`).
+ */
+class WidgetTaskActivity : Activity() {
+  override fun onCreate(savedInstanceState: Bundle?) {
+    super.onCreate(savedInstanceState)
+    val path = intent.getStringExtra(Extras.PATH)
+    if (path != null) {
+      val line = intent.getIntExtra(Extras.LINE, 0)
+      if (intent.getBooleanExtra(EXTRA_DONE, false)) {
+        complete(path, line, intent.getStringExtra(EXTRA_TITLE).orEmpty())
+      } else {
+        startActivity(WidgetViews.launchIntent(this).putExtra(Extras.PATH, path).putExtra(Extras.LINE, line))
+      }
+    }
+    finish()
+  }
+
+  /** Queues the completion for the Rust shell and takes the task off the widgets right away. */
+  private fun complete(path: String, line: Int, title: String) {
+    val app = applicationContext
+    val snapshot = WidgetStore.snapshot(app)
+    DoneQueue.add(app, DoneRequest.ofWidgetTask(path, line, title, YmdDate.today(), snapshot.vault?.id ?: ""))
+    WidgetStore.saveSnapshot(app, snapshot.withoutTask(path, line).toString())
+    BrulionAndroidPlugin.notifyWidgetInboxUpdated()
+    WidgetUpdater.refreshAll(app)
+  }
+
+  internal companion object {
+    const val EXTRA_DONE = "io.github.januszbit.brulion.android.extra.TASK_DONE"
+    const val EXTRA_TITLE = "io.github.januszbit.brulion.android.extra.TASK_TITLE"
   }
 }
 

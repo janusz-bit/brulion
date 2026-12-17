@@ -231,6 +231,14 @@
             android:exported="false"
             android:permission="android.permission.BIND_REMOTEVIEWS" />
 
+        <!-- Taps on the Tasks widget's rows: check the task off, or open its note. -->
+        <activity
+            android:name="io.github.januszbit.brulion.android.WidgetTaskActivity"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:taskAffinity=""
+            android:theme="@android:style/Theme.NoDisplay" />
+
         <!-- Quick add dialog over the home screen -->
         <activity
             android:name="io.github.januszbit.brulion.android.QuickAddActivity"

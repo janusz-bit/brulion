@@ -308,6 +308,17 @@ internal class WidgetSnapshot private constructor(val json: JSONObject) {
     return WidgetSnapshot(copy)
   }
 
+  /** Without the open task at [path]:[line]: just checked off in a widget, not applied yet. */
+  fun withoutTask(path: String, line: Int): WidgetSnapshot {
+    val copy = JSONObject(json.toString())
+    val kept = JSONArray()
+    for (task in objects(copy.optJSONArray("tasks"))) {
+      if (task.optString("path", "") != path || task.optInt("line", 0) != line) kept.put(task)
+    }
+    copy.put("tasks", kept)
+    return WidgetSnapshot(copy)
+  }
+
   override fun toString(): String = json.toString()
 
   companion object {

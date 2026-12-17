@@ -319,6 +319,15 @@ Whenever the notebook or App Lock state changes, `AndroidPlatformBridge.tsx` cal
 `widgets.snapshot` and pushes the JSON payload to `publish_widget_snapshot`. While **App Lock** is
 locked, the published snapshot hides note content.
 
+### Checking a task off
+
+The Tasks list has one `PendingIntent` template for all its rows, so it points at the invisible,
+non-exported **`WidgetTaskActivity`**: a tap on a row opens the note at its line; a tap on the status
+mark queues the task in `DoneQueue` as `path:line` and takes it off the widget, without opening the
+app. Lines are 0-based from the snapshot to `widgets.applyInbox`, which completes the task as the app
+does (`✅` date, next occurrence of a recurring task). A note that cannot be read as UTF-8 is never
+written: the entry is reported as failed.
+
 ### Quick add
 
 Tapping **+** on a widget (or using a Quick Settings tile / launcher shortcut) opens the native

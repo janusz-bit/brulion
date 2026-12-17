@@ -236,10 +236,10 @@ internal object WidgetViews {
     service.data = Uri.parse(service.toUri(Intent.URI_INTENT_SCHEME))
     views.setRemoteAdapter(R.id.widget_list, service)
     views.setEmptyView(R.id.widget_list, R.id.widget_empty)
-    views.setPendingIntentTemplate(R.id.widget_list, rowTemplate(context, widgetId))
+    views.setPendingIntentTemplate(R.id.widget_list, rowTemplate(context, kind, widgetId))
   }
 
-  private fun launchIntent(context: Context): Intent =
+  fun launchIntent(context: Context): Intent =
     (context.packageManager.getLaunchIntentForPackage(context.packageName)
       ?: Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER).setPackage(context.packageName))
       .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
@@ -255,9 +255,15 @@ internal object WidgetViews {
       PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
     )
 
-  private fun rowTemplate(context: Context, widgetId: Int): PendingIntent {
+  private fun rowTemplate(context: Context, kind: WidgetKind, widgetId: Int): PendingIntent {
     val flags = PendingIntent.FLAG_UPDATE_CURRENT or (if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) PendingIntent.FLAG_MUTABLE else 0)
-    return PendingIntent.getActivity(context, 0x6000 + widgetId, launchIntent(context), flags)
+    val target =
+      if (kind == WidgetKind.TASKS) {
+        Intent(context, WidgetTaskActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+      } else {
+        launchIntent(context)
+      }
+    return PendingIntent.getActivity(context, 0x6000 + widgetId, target, flags)
   }
 
   fun quickAdd(context: Context, kind: String): PendingIntent {
