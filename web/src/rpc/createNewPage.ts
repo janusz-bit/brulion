@@ -11,17 +11,27 @@ const NUMBERED_NAME_CHARS = 45;
  * from it only in letter case; that note is left alone and the new one is numbered ("zakupy 2"),
  * as the backend numbers a name taken as written.
  */
-export async function createNewPage(client: BrulionClient, title: string): Promise<PageDetail> {
-  let page = await client.call('page.create', { title });
+export async function createNewPage(
+  client: BrulionClient,
+  title?: string,
+  folderId?: string,
+): Promise<PageDetail> {
+  const normalizedFolderId = folderId?.trim() || undefined;
+  const folderParam = normalizedFolderId ? { folderId: normalizedFolderId } : {};
+  let page = await client.call('page.create', {
+    ...(title !== undefined ? { title } : {}),
+    ...folderParam,
+  });
   if (!page.existing) return page;
 
-  const path = title.replace(/\/+$/, '').replace(/\.md$/i, '');
+  const baseTitle = title?.trim() || page.title;
+  const path = baseTitle.replace(/\/+$/, '').replace(/\.md$/i, '');
   const leaf = path.lastIndexOf('/') + 1;
   const stem =
     path.slice(0, leaf) +
     Array.from(path.slice(leaf)).slice(0, NUMBERED_NAME_CHARS).join('').trimEnd();
   for (let n = 2; n <= 100; n += 1) {
-    page = await client.call('page.create', { title: `${stem} ${n}` });
+    page = await client.call('page.create', { title: `${stem} ${n}`, ...folderParam });
     if (!page.existing) return page;
   }
   throw new Error(`A note already exists: ${page.id}. Nothing was written.`);

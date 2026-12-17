@@ -2,6 +2,7 @@ import { invoke } from '@tauri-apps/api/core';
 import { create } from 'zustand';
 import type { ToastItem } from '@/components';
 import { normalizePolishCountdown, translate } from '@/i18n';
+import { createNewPage as createNewPageRpc } from '@/rpc/createNewPage';
 import { findVaultAttachment } from '@/shell/assetUrls';
 import { flushActiveEdits, settleWithin } from '@/shell/draftFlush';
 import { slugifyHeading } from '@/shell/OfmBlocks';
@@ -740,6 +741,11 @@ export interface AppState {
   /** Rich blocks (calc results, tables, embeds…) of any page, without touching the active page. */
   fetchPageRichBlocks: (pageId: string) => Promise<PageRichBlocksResult | null>;
   createPage: (title?: string, folderId?: string) => Promise<PageDetail | null>;
+  /**
+   * Like `createPage`, but always makes a fresh note instead of reusing a case-twin (`existing`),
+   * numbering `2..=100` when needed. Use whenever the caller is about to write content into it.
+   */
+  createNewPage: (title?: string, folderId?: string) => Promise<PageDetail | null>;
   createFolder: (name: string, parentFolderId?: string) => Promise<FolderCreateResult | null>;
   renamePage: (pageId: string, title: string) => Promise<void>;
   movePage: (pageId: string, folderId: string) => Promise<PageDetail | null>;
@@ -4204,6 +4210,16 @@ export const useAppStore = create<AppState>((set, get) => ({
     const { client } = get();
     if (!client) return null;
     const created = await client.call('page.create', { title, folderId });
+    set((state) => nextWidgetRevisionPatch(state));
+    await get().refreshCoreData();
+    await get().navigate({ destination: 'page', pageId: created.id });
+    return created;
+  },
+
+  createNewPage: async (title, folderId) => {
+    const { client } = get();
+    if (!client) return null;
+    const created = await createNewPageRpc(client, title, folderId);
     set((state) => nextWidgetRevisionPatch(state));
     await get().refreshCoreData();
     await get().navigate({ destination: 'page', pageId: created.id });

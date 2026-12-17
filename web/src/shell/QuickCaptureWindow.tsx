@@ -97,7 +97,7 @@ export function QuickCaptureBody({
   const { t, language } = useI18n();
   const client = useAppStore((s) => s.client);
   const quickCapture = useAppStore((s) => s.quickCapture);
-  const createPage = useAppStore((s) => s.createPage);
+  const createNewPage = useAppStore((s) => s.createNewPage);
   const savePageContent = useAppStore((s) => s.savePageContent);
   const addTask = useAppStore((s) => s.addTask);
   const openPage = useAppStore((s) => s.openPage);
@@ -257,6 +257,7 @@ export function QuickCaptureBody({
     setSaveError(null);
     try {
       let createdPageId: string | null = null;
+      let createdPageTitle: string | null = null;
       // What a line of the journal became when a date was written into it (docs/SYNTAX.md §8).
       let understood: string | null = null;
       if (target === 'journal') {
@@ -276,16 +277,17 @@ export function QuickCaptureBody({
           );
         }
       } else if (target === 'page') {
-        const page = await createPage(resolvedPageTitle);
+        const page = await createNewPage(resolvedPageTitle);
         if (page) {
           createdPageId = page.id;
+          createdPageTitle = page.title;
           let body = trimmed;
           if (recorded) {
             const embed = await uploadVoiceAttachment(recorded, page.id);
             if (embed) body = body ? `${body}\n\n${embed}` : embed;
           }
           if (body) {
-            await savePageContent(page.id, body, resolvedPageTitle);
+            await savePageContent(page.id, body, page.title);
           }
         }
       } else {
@@ -315,11 +317,19 @@ export function QuickCaptureBody({
       setVoiceNote(null);
       setDraftRestored(false);
 
+      const savedDestination =
+        target === 'page' && createdPageTitle
+          ? t('captureDestPage', { title: createdPageTitle }) +
+            (recorded
+              ? ` ${t('captureDestVoice', { duration: formatVoiceDuration(recorded.durationSec) })}`
+              : '')
+          : destinationLabel;
+
       pushToast({
         id: `capture-saved-${Date.now()}`,
         message:
           understood ??
-          t('captureSavedToast', { destination: destinationLabel.replace(/^→\s*/, '') }),
+          t('captureSavedToast', { destination: savedDestination.replace(/^→\s*/, '') }),
         tone: 'success',
         actionLabel: t('captureSavedOpen'),
         onAction: () => {
@@ -341,7 +351,7 @@ export function QuickCaptureBody({
   }, [
     addTask,
     quickCapture,
-    createPage,
+    createNewPage,
     destinationLabel,
     finishClose,
     language,
