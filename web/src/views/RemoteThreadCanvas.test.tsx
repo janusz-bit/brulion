@@ -1,4 +1,6 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { loadLanguage } from '@/i18n';
 import type {
@@ -458,6 +460,75 @@ describe('RemoteThreadCanvas T3 Code header, timeline, WorkLog & composer', () =
 
     fireEvent.click(within(panel).getByTestId('remote-changes-close-btn'));
     expect(screen.queryByTestId('remote-changes-panel')).toBeNull();
+  });
+
+  it('names the device in the empty Changes panel', async () => {
+    await loadLanguage('pl');
+    useAppStore.setState({ language: 'pl' });
+    installTauriMock({ changes: [] });
+
+    render(
+      <RemoteThreadCanvas
+        host={makeHost({ name: 'Biurko Żółć' })}
+        path={THREAD_PATH}
+        initialSummary={makeSummary({ changed: 0 })}
+        onBack={vi.fn()}
+        onRefreshOverview={vi.fn()}
+        onNotify={vi.fn()}
+      />,
+    );
+
+    fireEvent.click(await screen.findByTestId('remote-toggle-changes-btn'));
+    const panel = await screen.findByTestId('remote-changes-panel');
+    await waitFor(() => expect(panel).toHaveTextContent('Brak niezatwierdzonych zmian'));
+    expect(panel).toHaveTextContent('Brak niezatwierdzonych zmian na Biurko Żółć.');
+    expect(panel).not.toHaveTextContent('{device}');
+  });
+
+  it('gives the pill clearance to the lowest dock on the phone and leaves no gap above it', async () => {
+    installTauriMock();
+    render(
+      <RemoteThreadCanvas
+        host={makeHost({ name: 'Biurko Żółć' })}
+        path={THREAD_PATH}
+        initialSummary={makeSummary()}
+        compact
+        onBack={vi.fn()}
+        onRefreshOverview={vi.fn()}
+        onNotify={vi.fn()}
+      />,
+    );
+    const toggle = await screen.findByTestId('remote-toggle-terminal-btn');
+    const center = document.querySelector('.rtc-center')!;
+    expect(center).not.toHaveAttribute('data-terminal-open');
+    fireEvent.click(toggle);
+    expect(center).toHaveAttribute('data-terminal-open', 'true');
+
+    const css = readFileSync(
+      resolve(process.cwd(), 'src/styles/views/RemoteThreadCanvas.css'),
+      'utf8',
+    );
+    const mobile = String.raw`:root\[data-mobile-shell='true'\] `;
+    const rule = (selector: string, declaration: string) =>
+      new RegExp(`${mobile}${selector}\\s*\\{[^}]*${declaration}`);
+    expect(css).toMatch(
+      rule(
+        String.raw`\.rtc-canvas \.rtc-terminal-dock:not\(\[data-maximized='true'\]\)`,
+        String.raw`padding-bottom:\s*var\(--rtc-pill-clearance\)`,
+      ),
+    );
+    expect(css).toMatch(
+      rule(
+        String.raw`\.rtc-canvas \.rtc-changes-panel__body`,
+        String.raw`padding-bottom:\s*var\(--rtc-pill-clearance\)`,
+      ),
+    );
+    expect(css).toMatch(
+      rule(
+        String.raw`\.rtc-center\[data-terminal-open='true'\] \.rtc-composer-dock`,
+        String.raw`padding-bottom:\s*8px`,
+      ),
+    );
   });
 
   it('renders RemoteNewThreadComposer with centered hero heading, floating composer, and BranchToolbar workspace strip', async () => {

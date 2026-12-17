@@ -888,16 +888,48 @@ button.rtc-worklog-row:focus-visible {
   padding: 4px 10px calc(10px + max(env(safe-area-inset-bottom, 0px), var(--brulion-safe-bottom)));
 }
 
-/* Clear the floating Android / mobile shell bottom navigation pill when keyboard is closed */
+/* What the lowest element leaves free for the mobile shell's floating navigation pill; the
+   keyboard puts the pill away, and then only the system's own inset is left */
+:root[data-mobile-shell='true'] .rtc-canvas {
+  --rtc-pill-clearance: calc(82px + max(env(safe-area-inset-bottom, 0px), var(--brulion-safe-bottom)));
+}
+
+:root[data-mobile-shell='true'].mobile-keyboard-open .rtc-canvas {
+  --rtc-pill-clearance: max(10px, env(safe-area-inset-bottom, 0px), var(--brulion-safe-bottom));
+}
+
+:root[data-mobile-shell='true'][data-android-ime='open'] .rtc-canvas {
+  --rtc-pill-clearance: 8px;
+}
+
 :root[data-mobile-shell='true'] .rtc-canvas .rtc-composer-dock {
-  padding-bottom: calc(82px + max(env(safe-area-inset-bottom, 0px), var(--brulion-safe-bottom)));
+  padding-bottom: var(--rtc-pill-clearance);
 }
 
-:root[data-mobile-shell='true'].mobile-keyboard-open .rtc-canvas .rtc-composer-dock {
-  padding-bottom: max(10px, env(safe-area-inset-bottom, 0px), var(--brulion-safe-bottom));
+:root[data-mobile-shell='true'] .rtc-canvas .rtc-changes-panel__body {
+  padding-bottom: var(--rtc-pill-clearance);
 }
 
-:root[data-mobile-shell='true'][data-android-ime='open'] .rtc-canvas .rtc-composer-dock {
+:root[data-mobile-shell='true'] .rtc-canvas .rtc-terminal-dock:not([data-maximized='true']) {
+  height: calc(220px + var(--rtc-pill-clearance));
+  max-height: calc(46vh + var(--rtc-pill-clearance));
+  padding-bottom: var(--rtc-pill-clearance);
+}
+
+/* A phone on its side has no height for the conversation and the terminal at once */
+:root[data-landscape-phone='true'] .rtc-center[data-terminal-open='true'] > :not(.rtc-terminal-dock) {
+  display: none;
+}
+
+:root[data-landscape-phone='true'] .rtc-canvas .rtc-terminal-dock:not([data-maximized='true']) {
+  flex: 1 1 auto;
+  height: auto;
+  min-height: 0;
+  max-height: none;
+}
+
+/* With a dock open below it the composer is not the lowest element any more */
+:root[data-mobile-shell='true'] .rtc-center[data-terminal-open='true'] .rtc-composer-dock {
   padding-bottom: 8px;
 }
 
@@ -1909,6 +1941,11 @@ button.rtc-worklog-row:focus-visible {
   .rtc-changes-panel {
     border-left: none;
     border-top: 1px solid var(--brulion-border-subtle);
+  }
+
+  /* Here the Changes panel lies below the composer and the terminal */
+  :root[data-mobile-shell='true'] .rtc-workspace--with-changes .rtc-center {
+    --rtc-pill-clearance: 8px;
   }
 }
 

@@ -446,9 +446,6 @@ describe('Wave 11B: Scheduled AI Conversations & Webhook Automation UI', () => {
 
     fireEvent.click(within(strip).getByTestId('agents-manage-automations-btn'));
     const settings = await screen.findByTestId('settings-view');
-    if (!within(settings).queryByTestId('settings-automation-section')) {
-      fireEvent.click(within(settings).getByTestId('settings-nav-automation'));
-    }
     const automationSection = await within(settings).findByTestId('settings-automation-section');
     await within(automationSection).findByTestId('settings-schedules-card');
     await within(automationSection).findByTestId('settings-webhooks-card');

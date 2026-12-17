@@ -1525,7 +1525,10 @@ export function RemoteThreadCanvas({
 
       {/* Main Split Workspace: Center Timeline/Composer/Terminal + Sleek Side Changes Panel */}
       <div className={`rtc-workspace${changesOpen && project ? ' rtc-workspace--with-changes' : ''}`}>
-        <div className="rtc-center">
+        <div
+          className="rtc-center"
+          data-terminal-open={terminalOpen && canUseTerminal ? 'true' : undefined}
+        >
           {error ? (
             <div className="rtc-error-strip" role="alert" data-testid="remote-thread-error">
               {error}
@@ -2168,7 +2171,7 @@ export function RemoteThreadCanvas({
                   {changesError}
                 </div>
               ) : changes.length === 0 ? (
-                <p className="rtc-changes-empty">{t('agentsRemoteChangesEmpty')}</p>
+                <p className="rtc-changes-empty">{t('agentsRemoteChangesEmpty', { device: host.name })}</p>
               ) : (
                 <ul className="rtc-changes-list">
                   {changes.map((item, idx) => {
