@@ -2797,9 +2797,12 @@ export function PageView({
                                   toggleChatSidePane,
                                   { checked: chatSidePaneOpen },
                                 )}
-                                {moreItem('page-composer-btn', <GitMerge size={15} />, t('composerBtn'), () =>
-                                  setComposerModalOpen(true),
-                                )}
+                                {/* Extract and merge refuse a .mdenc note (its file is ciphertext). */}
+                                {!isEncryptedNote
+                                  ? moreItem('page-composer-btn', <GitMerge size={15} />, t('composerBtn'), () =>
+                                      setComposerModalOpen(true),
+                                    )
+                                  : null}
                                 <ShellContributionItems
                                   slot="pageMenu"
                                   pagePath={page.id}
@@ -4313,7 +4316,7 @@ export function PageView({
             onClose={() => setPropertiesModalOpen(false)}
           />
           <NoteComposerModal
-            open={composerModalOpen}
+            open={composerModalOpen && !isEncryptedNote}
             sourcePageId={page.id}
             initialSelection={selectedSourceText || readingSelection}
             onClose={() => setComposerModalOpen(false)}

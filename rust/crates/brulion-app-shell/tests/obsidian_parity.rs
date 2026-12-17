@@ -10,7 +10,8 @@ use std::sync::Arc;
 
 use brulion_app_shell::{
     AppShell, BackupsCreateResult, BackupsRestoreResult, BasesEvaluateResult, BasesListResult,
-    BasesSaveResult, BookmarksListResult, CanvasDocument, CanvasListResult, FormatConvertResult,
+    BasesSaveResult, BookmarksListResult, CanvasDocument, CanvasListResult,
+    EncryptionNoteTransformResult, EncryptionUnlockNoteResult, FormatConvertResult,
     GraphDataResult, HotkeysListResult, PageBacklinksResult, PageDetail, PageExtractResult,
     PageLinkMentionResult, PageMergeResult, PageRandomResult, PageRichBlocksResult,
     PageSaveAttachmentResult, PlatformKind, PropertiesListResult, PropertiesManageResult,
@@ -607,4 +608,232 @@ fn composer_unique_random_mentions_attachments_templates_format_tabs_and_backup_
     .unwrap();
     assert!(restored.ok);
     assert!(restored.restored_files > 0);
+}
+
+// ---- page.extract / page.createUnique: no overwrite, folder slot, encrypted notes ---------------
+
+const COMPOSER_VAULT: &str = "/vault";
+const LIST: &str = "Lista dnia — ćma.md";
+const SHOPPING: &str = "Zakupy.md";
+const SHOPPING_TEXT: &str = "- mleko\n- chleb żytni ąę\n";
+const PICKED: &str = "jajka, masło żółte";
+
+fn composer_shell(pages: &[(&str, &str)]) -> (AppShell, MemFs) {
+    let fs = MemFs::new();
+    fs.mkdir_p(COMPOSER_VAULT);
+    for (page, content) in pages {
+        fs.write_file(
+            &format!("{COMPOSER_VAULT}/{page}"),
+            content.as_bytes(),
+            None,
+        );
+    }
+    let clock = Arc::new(FixedClock {
+        utc_ms: 1_780_000_000_000,
+        local: date(2026, 6, 15).at(14, 30, 0, 0),
+    });
+    let shell = AppShell::new(
+        Arc::new(fs.clone()),
+        clock,
+        ShellConfig {
+            platform: PlatformKind::Linux,
+            language: UiLanguage::Pl,
+            vault_path: Some(COMPOSER_VAULT.to_string()),
+            time_zone: TimeZone::UTC,
+            ..ShellConfig::default()
+        },
+    );
+    (shell, fs)
+}
+
+fn shopping_shell() -> (AppShell, MemFs) {
+    composer_shell(&[
+        (SHOPPING, SHOPPING_TEXT),
+        (LIST, "Dziś kupić: jajka, masło żółte\nKoniec listy\n"),
+    ])
+}
+
+fn vault_bytes(fs: &MemFs, page: &str) -> Option<Vec<u8>> {
+    fs.file(&format!("{COMPOSER_VAULT}/{page}"))
+}
+
+fn extract(shell: &mut AppShell, params: serde_json::Value) -> PageExtractResult {
+    serde_json::from_value(
+        shell
+            .handle_rpc("page.extract", params.clone())
+            .unwrap_or_else(|e| panic!("page.extract {params}: {e:?}")),
+    )
+    .unwrap()
+}
+
+/// The source links to the page `page.extract` created (and to no other).
+fn assert_links_to_created(shell: &mut AppShell, extracted: &PageExtractResult) {
+    let backlinks: PageBacklinksResult = serde_json::from_value(
+        shell
+            .handle_rpc("page.backlinks", json!({ "pageId": LIST }))
+            .unwrap(),
+    )
+    .unwrap();
+    let targets: Vec<&str> = backlinks
+        .outgoing
+        .iter()
+        .map(|b| b.page_id.as_str())
+        .collect();
+    assert_eq!(
+        targets,
+        vec![extracted.created_page.id.as_str()],
+        "the source links only to the created page: {:?}",
+        extracted.source_page.content
+    );
+}
+
+#[test]
+fn extract_never_overwrites_a_page_differing_only_in_letter_case() {
+    let (mut shell, fs) = shopping_shell();
+    let extracted = extract(
+        &mut shell,
+        json!({ "sourcePageId": LIST, "title": "zakupy", "selection": PICKED }),
+    );
+    assert_eq!(
+        vault_bytes(&fs, SHOPPING).as_deref(),
+        Some(SHOPPING_TEXT.as_bytes()),
+        "Zakupy.md is byte-for-byte unchanged"
+    );
+    assert_ne!(extracted.created_page.id, SHOPPING);
+    assert!(
+        !extracted.created_page.id.eq_ignore_ascii_case(SHOPPING),
+        "a new page, not the case twin: {}",
+        extracted.created_page.id
+    );
+    assert_eq!(extracted.created_page.content, format!("{PICKED}\n"));
+    assert!(!extracted.source_page.content.contains(PICKED));
+    assert_links_to_created(&mut shell, &extracted);
+}
+
+#[test]
+fn extract_onto_an_existing_title_links_to_the_page_it_created() {
+    let (mut shell, fs) = shopping_shell();
+    let extracted = extract(
+        &mut shell,
+        json!({ "sourcePageId": LIST, "title": "Zakupy", "selection": PICKED }),
+    );
+    assert_eq!(
+        vault_bytes(&fs, SHOPPING).as_deref(),
+        Some(SHOPPING_TEXT.as_bytes()),
+        "Zakupy.md is byte-for-byte unchanged"
+    );
+    assert_eq!(extracted.created_page.id, "Zakupy 2.md");
+    assert_eq!(extracted.created_page.content, format!("{PICKED}\n"));
+    assert_eq!(
+        extracted.source_page.content,
+        "Dziś kupić: [[Zakupy 2]]\nKoniec listy\n"
+    );
+    assert_links_to_created(&mut shell, &extracted);
+}
+
+#[test]
+fn extract_puts_the_new_page_in_the_folder_asked_for_with_the_selection_as_its_text() {
+    let (mut shell, fs) = shopping_shell();
+    let extracted = extract(
+        &mut shell,
+        json!({
+            "sourcePageId": LIST,
+            "title": "Nabiał źdźbło",
+            "selection": PICKED,
+            "folderId": "Zapiski/Żółte"
+        }),
+    );
+    assert_eq!(extracted.created_page.id, "Zapiski/Żółte/Nabiał źdźbło.md");
+    assert_eq!(
+        vault_bytes(&fs, "Zapiski/Żółte/Nabiał źdźbło.md").as_deref(),
+        Some(format!("{PICKED}\n").as_bytes())
+    );
+    assert!(
+        vault_bytes(&fs, "Nabiał źdźbło.md").is_none(),
+        "nothing at the root"
+    );
+    assert_links_to_created(&mut shell, &extracted);
+}
+
+#[test]
+fn create_unique_puts_the_note_in_the_folder_asked_for_without_the_folder_name_as_text() {
+    let (mut shell, fs) = composer_shell(&[]);
+    let uniq: PageDetail = serde_json::from_value(
+        shell
+            .handle_rpc(
+                "page.createUnique",
+                json!({ "titleSuffix": "Pomysł", "folder": "Zapiski/Żółte" }),
+            )
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(uniq.id, "Zapiski/Żółte/202606151430 Pomysł.md");
+    assert!(!uniq.content.contains("Zapiski"), "{:?}", uniq.content);
+    let on_disk = vault_bytes(&fs, "Zapiski/Żółte/202606151430 Pomysł.md").expect("the note");
+    assert!(
+        !String::from_utf8(on_disk).unwrap().contains("Zapiski"),
+        "the folder name is not the note's text"
+    );
+}
+
+#[test]
+fn extract_from_an_encrypted_note_is_refused_before_any_read_or_write() {
+    const SECRET_PLAIN: &str = "Sekret gęślą.md";
+    let (mut shell, fs) = composer_shell(&[(SECRET_PLAIN, "- PIN 1234 zażółć gęślą jaźń\n")]);
+    let encrypted: EncryptionNoteTransformResult = serde_json::from_value(
+        shell
+            .handle_rpc(
+                "encryption.encryptNote",
+                json!({ "pageId": SECRET_PLAIN, "password": "zażółć" }),
+            )
+            .unwrap(),
+    )
+    .unwrap();
+    assert!(encrypted.ok, "{encrypted:?}");
+    let secret = encrypted.page_id;
+    assert!(secret.ends_with(".mdenc"), "{secret}");
+    let files_before = fs.files_below(COMPOSER_VAULT);
+    let cipher_before = vault_bytes(&fs, &secret).expect("the encrypted note");
+
+    let error = shell
+        .handle_rpc(
+            "page.extract",
+            json!({
+                "sourcePageId": secret,
+                "title": "Wyciek",
+                "selection": "PIN 1234 zażółć"
+            }),
+        )
+        .expect_err("page.extract of an encrypted note is refused");
+    assert_eq!(error.code, "invalid_params", "{error:?}");
+    assert!(error.message.contains(".mdenc"), "{error:?}");
+    assert_eq!(
+        vault_bytes(&fs, &secret),
+        Some(cipher_before),
+        "the ciphertext is unchanged"
+    );
+    assert_eq!(
+        fs.files_below(COMPOSER_VAULT),
+        files_before,
+        "no file created"
+    );
+
+    let _ = shell.handle_rpc("encryption.lockNote", json!({ "pageId": secret }));
+    let unlocked: EncryptionUnlockNoteResult = serde_json::from_value(
+        shell
+            .handle_rpc(
+                "encryption.unlockNote",
+                json!({ "pageId": secret, "password": "zażółć" }),
+            )
+            .unwrap(),
+    )
+    .unwrap();
+    assert!(unlocked.ok, "the note still unlocks");
+    assert!(
+        unlocked
+            .page
+            .expect("the unlocked page")
+            .content
+            .contains("PIN 1234 zażółć gęślą jaźń")
+    );
 }

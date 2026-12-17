@@ -257,3 +257,24 @@ describe('c2: wiki-links to pages that do not exist look different', () => {
     expect(isUnresolvedWikiTarget(null, 'Nowa Strona')).toBe(false);
   });
 });
+
+describe('Note Composer is not offered on an encrypted note', () => {
+  it('hides extract/merge for a .mdenc note, locked and unlocked', async () => {
+    const { pageView } = await openPageInApp('page-secret.mdenc');
+    await within(pageView).findByTestId('encrypted-note-lock-card');
+    fireEvent.click(within(pageView).getByTestId('page-desktop-more-btn'));
+    let menu = within(pageView).getByTestId('page-desktop-more-menu');
+    expect(within(menu).queryByTestId('page-composer-btn')).not.toBeInTheDocument();
+    fireEvent.keyDown(window, { key: 'Escape' });
+
+    const unlockInput = within(pageView).getByTestId('encrypted-note-unlock-input');
+    fireEvent.change(unlockInput, { target: { value: 'brulion' } });
+    fireEvent.click(within(pageView).getByTestId('encrypted-note-unlock-btn'));
+    await screen.findByTestId('encrypted-note-unlocked-banner');
+    fireEvent.click(within(screen.getByTestId('page-view')).getByTestId('page-desktop-more-btn'));
+    menu = within(screen.getByTestId('page-view')).getByTestId('page-desktop-more-menu');
+    // The menu is the full one (AI group shown), only the composer is left out.
+    expect(within(menu).getByTestId('page-chat-toggle')).toBeInTheDocument();
+    expect(within(menu).queryByTestId('page-composer-btn')).not.toBeInTheDocument();
+  });
+});
