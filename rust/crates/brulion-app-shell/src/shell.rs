@@ -181,7 +181,7 @@ use crate::theme::{
     normalize_light_surface, theme_changed_event,
 };
 use crate::tracking_fs::TrackingFs;
-use crate::unwritten::{UnwrittenNotes, on_disk};
+use crate::unwritten::{UnwrittenNotes, on_disk, utf8_for_edit};
 use crate::vault_ops::{
     ViewContext, build_backlinks, build_locked_encrypted_page_detail, build_page_detail,
     build_tree, build_unlocked_encrypted_page_detail, delete_property_in_content,
@@ -5591,8 +5591,7 @@ impl AppShell {
         let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
         let content = self
             .unwritten
-            .read_or_start(&mut open.vault, &norm, &now, locale)
-            .ok_or_else(|| RpcError::not_found(format!("Page not found: {norm}")))?
+            .read_utf8_or_start(&mut open.vault, &norm, &now, locale)?
             .text;
         let (updated, properties) = set_property_in_content(
             &content,
@@ -5651,8 +5650,7 @@ impl AppShell {
         let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
         let content = self
             .unwritten
-            .read_or_start(&mut open.vault, &norm, &now, locale)
-            .ok_or_else(|| RpcError::not_found(format!("Page not found: {norm}")))?
+            .read_utf8_or_start(&mut open.vault, &norm, &now, locale)?
             .text;
         let (updated, properties) = delete_property_in_content(&content, &params.key)?;
         if updated != content {
@@ -9551,19 +9549,13 @@ fn is_dangerous_delete_root(clean: &str) -> bool {
     false
 }
 
-/// The text of the note at `path` for an edit that writes it back. [`Vault::read_text`] decodes
-/// lossily (a Windows-1250 note would be saved with U+FFFD in place of its letters), so a file
-/// that is not UTF-8 is refused. A BOM is left out here; the vault's write puts it back.
+/// The text of the note at `path` for an edit that writes it back; a file that is not UTF-8 is
+/// refused ([`utf8_for_edit`]).
 fn read_utf8_for_edit(vault: &mut Vault, path: &str) -> Result<String, RpcError> {
     let bytes = vault
         .read_binary(path)
         .ok_or_else(|| RpcError::not_found(format!("Page not found: {path}")))?;
-    if std::str::from_utf8(&bytes).is_err() {
-        return Err(RpcError::invalid_params(format!(
-            "Cannot change {path}: the file is not valid UTF-8 text"
-        )));
-    }
-    Ok(brulion_vault::util::decode_utf8(&bytes))
+    utf8_for_edit(path, &bytes)
 }
 
 fn normalize_page_id(raw: &str) -> Result<String, RpcError> {
