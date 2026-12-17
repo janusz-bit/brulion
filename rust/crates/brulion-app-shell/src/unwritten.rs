@@ -217,6 +217,22 @@ pub(crate) fn utf8_for_edit(path: &str, bytes: &[u8]) -> Result<String, RpcError
     Ok(brulion_vault::util::decode_utf8(bytes))
 }
 
+/// The text of the note at `path` for an edit that writes it back: `None` when there is no such
+/// file; an error when the file is there and cannot be read (never taken for an empty note) or
+/// is not UTF-8 ([`utf8_for_edit`]).
+pub(crate) fn read_utf8_for_edit(
+    vault: &mut Vault,
+    path: &str,
+) -> Result<Option<String>, RpcError> {
+    match vault.read_binary(path) {
+        Some(bytes) => utf8_for_edit(path, &bytes).map(Some),
+        None if vault.exists(path) || on_disk(vault, path) => Err(RpcError::io(format!(
+            "Cannot read the note {path}: nothing was written"
+        ))),
+        None => Ok(None),
+    }
+}
+
 /// A file is at `path` on disk, also one the vault has not listed yet (it just arrived).
 pub(crate) fn on_disk(vault: &Vault, path: &str) -> bool {
     vault

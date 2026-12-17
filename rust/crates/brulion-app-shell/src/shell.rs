@@ -459,11 +459,13 @@ fn append_capture_to_journal(
 ) -> Result<(usize, String), RpcError> {
     let mut existing = String::new();
     for _ in 0..CAPTURE_WRITE_ATTEMPTS {
-        existing = vault.read_text(path).ok_or_else(|| {
+        let bytes = vault.read_binary(path).ok_or_else(|| {
             RpcError::io(format!(
                 "Cannot read today's journal {path}: nothing was written"
             ))
         })?;
+        // A journal that is not UTF-8 would be written back with U+FFFD in place of its letters.
+        existing = utf8_for_edit(path, &bytes)?;
         let line = if existing.trim().is_empty() {
             0
         } else {
@@ -4737,16 +4739,11 @@ impl AppShell {
         }
         let (now, locale) = self.now_and_locale();
         let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
-        match self
+        // Strict: a file that is not UTF-8 would be written back with U+FFFD in its letters.
+        let note = self
             .unwritten
-            .read_or_start(&mut open.vault, norm, &now, locale)
-        {
-            Some(note) => Ok((note.text, note.unwritten)),
-            None if open.vault.exists(norm) || on_disk(&open.vault, norm) => Err(RpcError::io(
-                format!("Cannot read the note {norm}: nothing was written"),
-            )),
-            None => Err(RpcError::not_found(format!("Page not found: {norm}"))),
-        }
+            .read_utf8_or_start(&mut open.vault, norm, &now, locale)?;
+        Ok((note.text, note.unwritten))
     }
 
     fn page_append(&mut self, params: &PageAppendParams) -> Result<PageAppendResult, RpcError> {
@@ -4905,6 +4902,12 @@ impl AppShell {
             let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
             let dialect = dialect_config(open.vault.config());
             let is_journal = journal_date_from_path(&norm, &dialect).is_some();
+            // The file there is replaced whole, but never one that is not UTF-8 (the text the
+            // client has is `page.read`'s lossy one, U+FFFD in place of its letters) or one that
+            // cannot be read. With a `baseContent` it was read strictly above.
+            if params.base_content.is_none() {
+                crate::unwritten::read_utf8_for_edit(&mut open.vault, &norm)?;
+            }
             // A journal day without a note is written by this, its first change.
             if !open.vault.exists(&norm)
                 && self
@@ -5732,8 +5735,15 @@ impl AppShell {
         if let Some(target_mode) = params.mode
             && target_mode != current_mode
         {
-            let updated = set_note_mode_key(&content, Some(target_mode.into()));
+            let mut updated = set_note_mode_key(&content, Some(target_mode.into()));
             if updated != content {
+                // The switch writes the note: read it again strictly, as `content` is decoded
+                // lossily (for looking only) and a file that is not UTF-8 must not be written.
+                let strict = self
+                    .unwritten
+                    .read_utf8_or_start(&mut open.vault, &norm, &now, locale)?
+                    .text;
+                updated = set_note_mode_key(&strict, Some(target_mode.into()));
                 if !open.vault.write_text(&norm, &updated, ChangeSource::User) {
                     return Err(RpcError::io(open.vault.error_string().to_string()));
                 }
@@ -5877,11 +5887,11 @@ impl AppShell {
         let is_journal = journal_date_from_path(&norm, &dialect).is_some();
 
         // A journal day without a note is edited from what it starts with, and the first
-        // change writes its file (`crate::unwritten`).
+        // change writes its file (`crate::unwritten`). Strict: a file that is not UTF-8 or cannot
+        // be read is refused, never written back with U+FFFD in its letters or taken for empty.
         let existing = self
             .unwritten
-            .read_or_start(&mut open.vault, &norm, &now, locale)
-            .ok_or_else(|| RpcError::not_found(format!("Page not found: {norm}")))?
+            .read_utf8_or_start(&mut open.vault, &norm, &now, locale)?
             .text;
 
         let current_mode: NoteMode = resolve_note_mode(&existing, is_journal, &dialect)
@@ -9549,13 +9559,11 @@ fn is_dangerous_delete_root(clean: &str) -> bool {
     false
 }
 
-/// The text of the note at `path` for an edit that writes it back; a file that is not UTF-8 is
-/// refused ([`utf8_for_edit`]).
+/// The text of the note at `path` for an edit that writes it back; a file that is not UTF-8 or
+/// cannot be read is refused ([`crate::unwritten::read_utf8_for_edit`]).
 fn read_utf8_for_edit(vault: &mut Vault, path: &str) -> Result<String, RpcError> {
-    let bytes = vault
-        .read_binary(path)
-        .ok_or_else(|| RpcError::not_found(format!("Page not found: {path}")))?;
-    utf8_for_edit(path, &bytes)
+    crate::unwritten::read_utf8_for_edit(vault, path)?
+        .ok_or_else(|| RpcError::not_found(format!("Page not found: {path}")))
 }
 
 fn normalize_page_id(raw: &str) -> Result<String, RpcError> {

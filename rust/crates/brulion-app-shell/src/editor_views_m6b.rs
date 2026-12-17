@@ -38,6 +38,7 @@ use crate::protocol::{
     SearchSaveParams, SearchSavedListResult, TableExportCsvResult, TableOp, TagBlockPreviewDto,
     TagsBlocksResult, UiLanguage,
 };
+use crate::unwritten::read_utf8_for_edit;
 
 const SAVED_SEARCHES_PATH: &str = ".brulion/saved_searches.json";
 const JOURNAL_DISMISSED_MISSED_KEY: &str = "reminders/journalDismissedMissed";
@@ -796,7 +797,9 @@ pub fn rename_vault_tag(
         if is_encrypted_note_path(&path_str) {
             continue;
         }
-        let Some(content) = vault.read_text(&path_str) else {
+        // A note that is not UTF-8 (or cannot be read) keeps its tag rather than its letters:
+        // the lossy text would be written back with U+FFFD in their place.
+        let Ok(Some(content)) = read_utf8_for_edit(vault, &path_str) else {
             continue;
         };
         let (rewritten, count) = replace_tag_in_markdown(&content, old_tag, new_tag);

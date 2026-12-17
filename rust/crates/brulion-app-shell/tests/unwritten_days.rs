@@ -475,7 +475,8 @@ fn a_note_that_cannot_be_read_is_not_taken_for_an_empty_day() {
         "editor.command",
         json!({ "pageId": path, "command": { "type": "appendBlock", "text": "nadpisane" } }),
     );
-    assert_eq!(err.code, "not_found");
+    // An edit says why it wrote nothing: the file is there and cannot be read.
+    assert_eq!(err.code, "io_error");
 
     assert!(fs.set_permissions(disk, true, true, false));
     assert_eq!(file(&fs, disk).as_deref(), Some("- Ważne: gęślą jaźń\n"));
