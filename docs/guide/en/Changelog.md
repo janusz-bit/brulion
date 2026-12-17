@@ -7,6 +7,15 @@ brulion: document
 
 Here you'll find what changed in every version of Brulion, newest first. Full release notes with downloads are on GitHub: https://github.com/janusz-bit/brulion/releases
 
+## 0.50.3 — December 17, 2026
+
+**AI Agents & Remote Threads (T3 Code Redesign)**
+- **T3 Code desktop & light/dark hierarchy (`AgentsView`, `agentsUnified`, `ChatRichCards`)** — replaced stacked chat tabs and always-visible automation strips with a single 48 px header (inline double-click thread rename and ghost `Code`/`Changes`/`Terminal` panel toggles); rebuilt the sidebar with distinct surface contrast, live thread search, collapsible **Projects → Devices → Notes** folders, neutral active selection without coral striping, hover-revealed rename/delete actions with clean ellipsis, and a slim 2-tier utility footer; added a centered Draft Hero directly above the elevated `rounded-2xl` floating composer (upward model/ACP agent picker, mode selector, circular `↑`/`■` send/stop button, and quiet `BranchToolbar`); moved the scrollbar flush to the viewport edge around the 736 px reading column; and refined user bubbles, semantic list indentation, collapsible single-line `WorkLog`/thinking disclosures, and the Plan + Approval card.
+- **Remote threads & mobile polish (`RemoteThreadCanvas`)** — aligned `RemoteThreadCanvas` 1:1 with T3 Code visuals and behavior (single desktop header without stacking, centered timeline, quiet activity rows, floating composer, `DiffPanel`-style changes drawer, and flush remote PTY dock) and collapsed the `412×915` phone Agents chrome from five rows to one 46 px top bar with a slide-over thread/utility drawer and single-row composer footer.
+
+**Tailscale ACP Pairing**
+- **Codeless tailnet pairing & HTTP scheme (`brulion-cli`, `src-tauri`)** — wired `LocalApiWhois` and `TailnetTrust` into `brulion-cli acp serve` for `--tailscale` and `--tailscale-serve` (honoring `--no-tailnet-trust` and `--tailnet-user` and defaulting `--tailscale-serve` `public_url` to `https://{dns}`); fixed Tailscale host sharing URLs, pairing URIs, QR codes, and `.brulion/config.json` offers to emit plain `http://` over WireGuard; persisted `AcpSharePanel` Tailscale/Trust settings via `acp_share_configure` with live restart on toggle while running and one-click restart on port edits; and added an explicit **Check Tailscale** opt-in probe for fresh profiles while keeping non-probing privacy defaults intact.
+
 ## 0.50.2 — December 16, 2026
 
 **License**

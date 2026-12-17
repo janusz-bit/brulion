@@ -1,0 +1,6 @@
+Nowości w 0.50.3:
+• Wygląd i działanie Agentów AI jak w T3 Code
+• Spójne wątki zdalne i odchudzony widok mobilny
+• Naprawione parowanie ACP przez Tailscale
+
+Pełny opis: https://github.com/janusz-bit/brulion/releases/tag/v0.50.3

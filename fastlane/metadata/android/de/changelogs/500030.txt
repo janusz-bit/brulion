@@ -1,0 +1,6 @@
+Neu in 0.50.3:
+• T3-Code-Design & -Workflow für KI-Agenten
+• Einheitliche Remote-Threads & schlanke mobile Agenten
+• Korrigierte Tailscale-ACP-Kopplung
+
+Vollständige Versionshinweise: https://github.com/janusz-bit/brulion/releases/tag/v0.50.3

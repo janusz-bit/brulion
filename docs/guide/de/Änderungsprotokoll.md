@@ -7,6 +7,15 @@ brulion: document
 
 Hier findest du, was sich in jeder Version von Brulion geändert hat, die neueste zuerst. Die vollständigen Versionshinweise mit Downloads stehen auf GitHub: https://github.com/janusz-bit/brulion/releases
 
+## 0.50.3 — 17. Dezember 2026
+
+**KI-Agenten & Remote-Threads (T3-Code-Neugestaltung)**
+- **T3-Code-Desktop-Layout & Hell-/Dunkel-Hierarchie (`AgentsView`, `agentsUnified`, `ChatRichCards`)** — gestapelte Chat-Tabs und dauerhafte Automatisierungsleisten durch eine einzelne 48-px-Kopfzeile ersetzt (Doppelklick-Umbenennung und dezente `Code`/`Änderungen`/`Terminal`-Schalter); Seitenleiste mit klarer Flächentrennung, Live-Thread-Suche, einklappbaren Ordnern **Projekte → Geräte → Notizen**, neutraler aktiver Auswahl ohne Korallenstreifen, Hover-Aktionen mit sauberer Auslassung und schlanker zweizeiliger Fußleiste neu aufgebaut; zentrierten Draft-Hero direkt über dem schwebenden `rounded-2xl`-Composer ergänzt (Modell-/ACP-Agentenauswahl, Moduswähler, runder `↑`/`■`-Senden-/Stopp-Knopf und ruhige `BranchToolbar`); Bildlaufleiste bündig an den Fensterrand der 736-px-Spalte gerückt sowie Nutzerblasen, Listeneinzüge, einzeilige `WorkLog`-/Denkzeilen und Plan- + Freigabekarte verfeinert.
+- **Remote-Threads & Mobil-Feinschliff (`RemoteThreadCanvas`)** — `RemoteThreadCanvas` 1:1 an T3 Code angeglichen (einzelne Desktop-Kopfzeile ohne Doppelung, zentrierte Zeitleiste, ruhige Aktivitätszeilen, schwebender Composer, `DiffPanel`-Änderungsansicht und bündiges Remote-PTY-Dock) und die Smartphone-Agenten-Ansicht (`412×915`) von fünf Zeilen auf eine 46-px-Leiste mit Schublade und einzeiliger Composer-Fußzeile verdichtet.
+
+**Tailscale-ACP-Kopplung**
+- **Codefreies Tailnet-Pairing & `http://`-Schema (`brulion-cli`, `src-tauri`)** — `LocalApiWhois` und `TailnetTrust` in `brulion-cli acp serve` für `--tailscale` und `--tailscale-serve` verdrahtet (inkl. `--no-tailnet-trust`, `--tailnet-user` und Standard-`public_url` `https://{dns}` für `--tailscale-serve`); Tailscale-Host-URLs, Kopplungs-URIs, QR-Codes und `.brulion/config.json`-Angebote auf `http://` über WireGuard korrigiert; `AcpSharePanel`-Schalter dauerhaft über `acp_share_configure` gespeichert, Live-Neustart beim Umschalten im laufenden Betrieb und Ein-Klick-Neustart nach Port-Änderung ergänzt sowie explizite Schaltfläche **Tailscale prüfen** für neue Profile ohne Verletzung der Datenschutz-Voreinstellung hinzugefügt.
+
 ## 0.50.2 — 16. Dezember 2026
 
 **Lizenz**
