@@ -51,16 +51,6 @@ orchestrator runs.
     - Failing-first Rust tests in `src-tauri/src/integrations.rs` covering `merge_github_config`, `merge_caldav_config`, and connection-test config resolution (GitHub/GitLab/Forgejo, primary + extra CalDAV accounts with Polish labels like `Kalendarz żółć`, malformed URLs).
     - Command: `(cd src-tauri && cargo test --locked integrations)`.
 
-- **[P1-BUG] Notification "Done" and "Snooze" corrupt a note that is not UTF-8** *(verified from PR #828, 2026-12-17)*
-  - **Scope:** `rust/crates/brulion-app-shell/src/shell.rs` (`snooze_reminder_at` `:1747`, `complete_task_at` `:1795`; reached from `src-tauri/src/backend.rs:808` and `:823`)
-  - **Problem:**
-    - Both `snooze_reminder_at` (`:1766`) and `complete_task_at` (`:1808`) read the note via `Vault::read_text`, which lossily decodes non-UTF-8 bytes into `\u{FFFD}`, and write the mutated result back with `write_text`, permanently corrupting Windows-1250 / non-UTF-8 notes while returning `Ok(true)` (the existing P2 item on these functions covers only stale line numbers).
-  - **Done when:**
-    - A note that is not valid UTF-8 stays byte-identical on disk and `snooze_reminder_at` / `complete_task_at` return an error; valid UTF-8 notes preserve their BOM and line endings (`\r\n` / `\n`).
-  - **Tests:**
-    - Failing-first Rust tests in `brulion-app-shell` for both `snooze_reminder_at` and `complete_task_at` with a CP1250 note containing Polish text (`Żół`), comparing raw bytes before/after, plus a UTF-8 CRLF/BOM preservation check.
-    - Command: `(cd rust && cargo test -p brulion-app-shell)`.
-
 - **[P1-BUG] Quick capture to a new page and `brulion://new` links overwrite an existing case-twin note** *(verified from PR #837, 2026-12-17)*
   - **Scope:** `web/src/shell/QuickCaptureWindow.tsx` (`:278-290`), `web/src/shell/useNativeAppEvents.ts` (`:78-85`), and `web/src/store/appStore.ts` (`createPage` `:4202-4210`, or a `createUniquePage` / `createNewPage` helper)
   - **Problem:**
@@ -71,6 +61,16 @@ orchestrator runs.
   - **Tests:**
     - Failing-first Vitest cases using `createCaseTwinTransport()` with Polish case-twins (`Żółć` vs `żółć`) covering quick capture to a page (with and without a voice recording) and the `brulion://new` native event, plus the happy path.
     - Command: `npm --prefix web run check`.
+
+- **[P1-BUG] Setting or deleting a page property corrupts a note that is not UTF-8** *(verified from PR #841, 2026-12-17)*
+  - **Scope:** `rust/crates/brulion-app-shell/src/shell.rs` (`page_set_property` `:5561`, `page_delete_property` `:5626`), `rust/crates/brulion-app-shell/src/unwritten.rs` (`read_or_start` `:104-123`)
+  - **Problem:**
+    - Both `page_set_property` (`:5598-5612`) and `page_delete_property` read existing notes via `UnwrittenNotes::read_or_start` (`unwritten.rs:111`), which calls `Vault::read_text` (lossy UTF-8 decoding into `\u{FFFD}`) and then writes the result back with `open.vault.write_text`, permanently corrupting Windows-1250 / non-UTF-8 notes while returning `Ok`.
+  - **Done when:**
+    - `page.setProperty` and `page.deleteProperty` return an error for any existing note that is not valid UTF-8 and leave the file byte-identical on disk; an unwritten journal day/week/month still materializes its starting text and valid UTF-8 notes preserve their BOM and line endings.
+  - **Tests:**
+    - Failing-first Rust tests in `brulion-app-shell` for both `page.setProperty` and `page.deleteProperty` on a CP1250 note containing Polish letters (`Żółw`), comparing raw bytes before/after, plus unwritten journal day and UTF-8 CRLF/BOM preservation cases.
+    - Command: `(cd rust && cargo test -p brulion-app-shell)`.
 
 - **[P2-BUG] Notification "Done"/"Snooze" matches task by stale line number without checking content, potentially completing wrong task** *(council-audit-4 Sonnet 5.5, 2026-12-17)*
   - **Scope:** `src-tauri/src/reminders.rs` (`:1747`, `:1998`), `rust/crates/brulion-app-shell/src/shell.rs` (`complete_task_at` `:1795`)
