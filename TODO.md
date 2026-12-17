@@ -31,16 +31,6 @@ orchestrator runs.
 
 ## Backlog
 
-- **[P1-BUG] Desktop and Android keep and send stored Git token / CalDAV password for a newly entered server** *(verified from PR #825, 2026-12-17)*
-  - **Scope:** `src-tauri/src/integrations.rs` (`merge_github_config` `:878`, `merge_caldav_config` `:910`, `github_test_connection` `:3812`, `caldav_test_connection` `:4180`)
-  - **Problem:**
-    - `merge_github_config` (`:887`) and `merge_caldav_config` (`:919`, extra accounts `:935`) preserve the stored Git token or CalDAV password regardless of how `api_base_url` / `host_kind` or `server_url` changes; `github_test_connection` (`:3821`) and `caldav_test_connection` (`:4207`, `:4218`) merge the unsaved config the same way before connecting, leaking stored secrets to a newly entered server origin.
-  - **Done when:**
-    - Stored Git tokens and CalDAV passwords (primary and extra accounts) are bound to their server origin (and `host_kind` for Git), cleared on origin/host change without a replacement secret, and never sent to an unsaved different origin during connection tests; changing unrelated fields keeps the secret; malformed URLs never receive a stored secret.
-  - **Tests:**
-    - Failing-first Rust tests in `src-tauri/src/integrations.rs` covering `merge_github_config`, `merge_caldav_config`, and connection-test config resolution (GitHub/GitLab/Forgejo, primary + extra CalDAV accounts with Polish labels like `Kalendarz żółć`, malformed URLs).
-    - Command: `(cd src-tauri && cargo test --locked integrations)`.
-
 - **[P1-BUG] Setting or deleting a page property corrupts a note that is not UTF-8** *(verified from PR #841, 2026-12-17)*
   - **Scope:** `rust/crates/brulion-app-shell/src/shell.rs` (`page_set_property` `:5561`, `page_delete_property` `:5626`), `rust/crates/brulion-app-shell/src/unwritten.rs` (`read_or_start` `:104-123`)
   - **Problem:**
@@ -61,6 +51,19 @@ orchestrator runs.
   - **Tests:**
     - Failing-first Rust tests in `rust/crates/brulion-app-shell/src/gym.rs` covering Windows-1250 (`Żółw`) non-UTF-8 rejection for all three functions and unreadable-journal rejection (`VaultFs` read failure) for `start_gym_plan` and `log_gym_weight`, asserting exact raw bytes before and after, plus valid UTF-8 Polish (`ąćęłńóśźż`) / CRLF preservation.
     - Command: `(cd rust && cargo test --locked -p brulion-app-shell gym)`.
+
+- **[P1-BUG] WebDAV/Nextcloud sync and Syncthing keep and send stored passwords / API keys for a newly entered server** *(verified from PR #844, 2026-12-17)*
+  - **Scope:** `src-tauri/src/sync.rs` (`merge_sync_config` `:353-388`, `sync_test_connection` `:1910-1925`), `web/src/rpc/browserWebdavSync.ts` (`saveBrowserSyncConfig` `:1589-1605`, `browserTestSyncConnection` `:1607-1645`), `src-tauri/src/integrations.rs` (`merge_syncthing_config`, `syncthing_status`)
+  - **Problem:**
+    - `merge_sync_config` (`src-tauri/src/sync.rs:362`) preserves `existing.password` regardless of `args.server_url` or `args.provider`, and `sync_test_connection` (`:1919`) merges unsaved `args` the same way before connecting, leaking the stored WebDAV/Nextcloud password to a newly entered server origin.
+    - `saveBrowserSyncConfig` (`web/src/rpc/browserWebdavSync.ts:1590`) and `browserTestSyncConnection` (`:1607-1645`) read and send `KEY_SYNC_SECRET` without binding it to `(provider, normalized origin)` (unlike PR #825 for Git/CalDAV/AI in `browserParity.ts`).
+    - `merge_syncthing_config` (`src-tauri/src/integrations.rs`) preserves `existing.api_key` regardless of `args.api_url`, and `syncthing_status` merges unsaved `args` the same way, leaking the stored Syncthing API key to a newly entered `api_url` origin.
+  - **Done when:**
+    - Stored WebDAV/Nextcloud passwords (desktop/Android and browser) are bound to `(provider, normalized HTTP(S) origin)` and Syncthing API keys are bound to the normalized HTTP(S) origin of `api_url` (defaulting blank `api_url` to `syncthing_default_url()`), cleared on origin/provider change without a replacement secret, never sent to unsaved different origins during connection/status tests, and never given to malformed/non-HTTP(S) URLs.
+    - Changing unrelated fields (`remote_folder`, `username`, `sync_interval_minutes`, `e2e_enabled`, `folder_id`, path on same origin) preserves the stored secret.
+  - **Tests:**
+    - Failing-first Rust tests in `src-tauri/src/sync.rs` and `src-tauri/src/integrations.rs` (including Polish paths/usernames `ąćęłńóśźż`, scheme/port/host changes, malformed URLs) plus failing-first Vitest tests in `web/src/rpc/` covering `saveBrowserSyncConfig` and `browserTestSyncConnection`.
+    - Commands: `(cd src-tauri && cargo test --locked sync && cargo test --locked integrations)`, `npm --prefix web run check`.
 
 - **[P2-BUG] Notification "Done"/"Snooze" matches task by stale line number without checking content, potentially completing wrong task** *(council-audit-4 Sonnet 5.5, 2026-12-17)*
   - **Scope:** `src-tauri/src/reminders.rs` (`:1747`, `:1998`), `rust/crates/brulion-app-shell/src/shell.rs` (`complete_task_at` `:1795`)
