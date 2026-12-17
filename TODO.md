@@ -41,15 +41,18 @@ orchestrator runs.
     - Failing-first Vitest store tests in `web/src/store/aiStreamPartialOnError.test.ts`: fail-with-no-content followed by a successful turn in the same thread retains both turns in order (with Polish diacritics `Pierwsze pytanie żółć` / `Drugie pytanie`), and a failed first turn in a new thread survives `agents.list` reload.
     - Command: `npm --prefix web run check`.
 
-- **[P1-BUG] Audio transcription overwrites an earlier transcript note that differs only in letter case** *(verified from PR #795, 2026-12-17)*
-  - **Scope:** `src-tauri/src/speech.rs` (`:638-657`)
+- **[P1-BUG] Browser AI `create` proposals, `WebViewerView` "Save to Vault", and `BasesView` row/card creation overwrite or mutate existing case-twin notes** *(verified from PR #821, 2026-12-17)*
+  - **Scope:** `web/src/store/appStore.ts` (`applyAiProposedChange` `:6335-6341`), `web/src/views/WebViewerView.tsx` (`handleSaveToVault` `:76-82`), `web/src/views/BasesView.tsx` (`handleCreateNewRow` `:1456-1461`, `handleCreateCard` `:3340-3350`, `handleCreateRow` `:3359-3365`)
   - **Problem:**
-    - `speech.rs:639-652` dispatches `page.create` for `Transcript — {stem}` and immediately overwrites it via `page.write` without checking `created.get("existing")` or passing `baseContent`. Transcribing `nagranie.m4a` when `Transcript — Nagranie` already exists silently replaces the first transcript note.
+    - In `web/src/store/appStore.ts:6335-6341`, the non-Tauri/browser `isCreate` branch calls `page.create` and immediately writes `change.after` with `baseContent: created.content` without checking `created.existing`, silently overwriting an existing case-twin note (unlike desktop `src-tauri/src/ai.rs:3026`, which refuses when `existing == Some(true)`).
+    - In `web/src/views/WebViewerView.tsx:76-81`, "Save to Vault" calls `page.create` for `Clip — ${host}` and immediately overwrites `created.id` via `page.write` instead of using `createNewPage`, clobbering any prior clipping note from the same host or case-twin.
+    - In `web/src/views/BasesView.tsx:1456-1461`, `:3340-3350`, and `:3359-3365`, adding a new table row or Kanban card calls `page.create` directly without `createNewPage` and immediately calls `setPageProperty(created.id, ...)`, mutating frontmatter tags/group fields on an existing case-twin note.
   - **Done when:**
-    - An existing case-twin transcript note is never overwritten; `speech.rs` checks `existing` and creates a numbered new note (`Transcript — {stem} 2`, etc.) whose id is returned as `saved_page_id`, leaving the original file byte-identical.
+    - Browser `applyAiProposedChange` (`isCreate`) refuses and marks a conflict without calling `page.write` when `created.existing === true` (matching desktop `ai.rs:3026`).
+    - `WebViewerView` and `BasesView` row/card creation use `createNewPage(client, ...)` so existing case-twin notes stay byte-identical and new clippings/rows/cards get numbered titles (`2..=100`).
   - **Tests:**
-    - Failing-first Rust test in `src-tauri/src/speech.rs` with existing `Transcript — Żółć` and incoming stem `żółć` asserting original bytes stay untouched and a new numbered transcript page is created.
-    - Command: `(cd src-tauri && cargo test --locked speech)`.
+    - Failing-first Vitest tests using `createCaseTwinTransport()` with Polish case-twins (`Żółć` vs `żółć`, `Clip — Źródło.pl` vs `Clip — źródło.pl`) covering browser `applyAiProposedChange` (`action: 'create'`), `WebViewerView` save, and `BasesView` row + Kanban card creation.
+    - Command: `npm --prefix web run check`.
 
 - **[P1-BUG] Browser edition sends stored GitHub token and CalDAV password to a newly entered server origin** *(verified from PR #795, 2026-12-17)*
   - **Scope:** `web/src/rpc/browserParity.ts` (`saveBrowserGithubConfig`, `browserTestGithubConnection` `:455`, `saveBrowserCaldavConfig` `:537-581`, `browserTestCaldavConnection` `:583-605`), `web/src/rpc/browserParity.overwrite.test.ts`
