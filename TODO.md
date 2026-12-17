@@ -41,15 +41,6 @@ orchestrator runs.
     - Failing-first Vitest store tests in `web/src/store/aiStreamPartialOnError.test.ts`: fail-with-no-content followed by a successful turn in the same thread retains both turns in order (with Polish diacritics `Pierwsze pytanie żółć` / `Drugie pytanie`), and a failed first turn in a new thread survives `agents.list` reload.
     - Command: `npm --prefix web run check`.
 
-- **[P1-BUG] Document scanner (`ScanView`) calls `getUserMedia` on Android where `CAMERA` is intentionally omitted, trapping users in a dead "Allow in system settings" state** *(verified from PR #801, 2026-12-17)*
-  - **Scope:** `web/src/views/m10a/scan/ScanView.tsx` (`:263-328`, denied state UI), `web/src/i18n/{en,pl,de}.ts`
-  - **Problem:**
-    - Opening "Scan with camera" immediately invokes `navigator.mediaDevices.getUserMedia({ video: ... })` (`ScanView.tsx:278`, `:321`). Because Android intentionally omits the `CAMERA` permission per `docs/PRIVACY.md`, WebView always rejects with `NotAllowedError`, landing in `cameraState === 'denied'` with a dead "Try the camera again" button and `scanCameraDeniedHint` ("Allow the camera in the system settings…"), which cannot be granted.
-  - **Done when:**
-    - Without adding any forbidden Android manifest permission, Android (`platform === 'android'`) never calls WebView `getUserMedia`, hides the dead retry button and misleading system-settings advice, and opens cleanly onto photo import (or system camera intent `captureAndroidCameraPhoto` if available) while keeping desktop and browser live-camera behavior unchanged.
-  - **Tests:**
-    - Failing-first Vitest in `ScanView.test.tsx` with `platform: 'android'` (asserts `getUserMedia` is never called, no dead retry/settings hint, photo import works with Polish filename `Faktura żółć.jpg`) and `linux` (live camera stays intact); `npm --prefix web run check`.
-
 - **[P1-BUG] Audio transcription overwrites an earlier transcript note that differs only in letter case** *(verified from PR #795, 2026-12-17)*
   - **Scope:** `src-tauri/src/speech.rs` (`:638-657`)
   - **Problem:**
