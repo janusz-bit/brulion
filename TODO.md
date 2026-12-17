@@ -6,27 +6,371 @@ orchestrator runs.
 
 ## Rules for AI agents
 
-* **Bug-hunt & test-expansion bar:** During this active orchestrator loop, every bug fix MUST start
-  with a failing regression test that reproduces the defect before applying the fix, and every test
-  item MUST add substantive, behavior-verifying autonomous tests (including Polish diacritics
-  `ąćęłńóśźż`, edge cases, and malformed inputs where relevant — never trivial smoke padding).
-  Report any newly discovered, code-verified out-of-scope defects (`P0/P1/P2` with `**Scope:**`,
-  `file:line`, acceptance criteria, and autonomous test plan) under `## Follow-up TODO Proposals`
-  in the PR body. Deduplicate against existing entries before adding.
+* **Bug-hunt & convergence bar (anti-Hydra):** During this active orchestrator loop, every bug fix
+  MUST start with a failing regression test that reproduces the defect before applying the fix, and
+  every test item MUST add substantive, behavior-verifying autonomous tests (including Polish
+  diacritics `ąćęłńóśźż`, edge cases, and malformed inputs where relevant — never trivial smoke
+  padding). Once the backlog is executing, report **only** code-verified out-of-scope **P0/P1
+  defects** (crash, data loss/corruption, sync/concurrency race, security/privacy flaw, or broken
+  build/CI/packaging — with `**Scope:**`, `file:line`, acceptance criteria, and autonomous test
+  plan) under `## Follow-up TODO Proposals` in the PR body. Do not pad with cosmetic polish,
+  refactors, or speculative enhancements. Deduplicate against existing entries before adding.
 * **Parallel orchestrator ownership (`maxConcurrent > 1`):** When running as a parallel worker, do
   **not** edit `TODO.md` or `docs/MANUAL_CHECKS.md` in your PR (otherwise parallel PRs conflict on
   every merge); put `Implements TODO: <exact item title>` at the top of the PR body and list any
-  verified out-of-scope defects under `## Follow-up TODO Proposals` (or `None verified.`). The
-  orchestrator updates `TODO.md` centrally in batches after PRs merge.
-* **Respect settled decisions:** Read `docs/DECISIONS.md` and `CLAUDE.md` first. Never propose
-  dropped, paused, or rejected directions (C++/Qt/QML/CMake, `atrament-rs`, model fine-tuning, PR
-  #55 Nix compiler flags) and do not touch release version-bump files while a release PR is open.
+  verified out-of-scope P0/P1 defects under `## Follow-up TODO Proposals` (or `None verified.`).
+  The orchestrator updates `TODO.md` centrally in batches after PRs merge.
+* **Respect settled decisions:** Read `docs/DECISIONS.md`, `docs/PRIVACY.md`, `docs/GOOGLE_PLAY.md`,
+  and `CLAUDE.md` first. Never propose dropped, paused, or rejected directions (C++/Qt/QML/CMake,
+  `atrament-rs`, model fine-tuning, PR #55 Nix compiler flags) and never add forbidden Android
+  manifest permissions (`RECORD_AUDIO`, `MODIFY_AUDIO_SETTINGS`, `CAMERA`, `ACCESS_NETWORK_STATE`).
 * **Keep this list 100% agent-executable and autonomously verified:** Verify all changes
   autonomously (Rust `cargo test`, Vitest, Playwright WASM E2E, desktop Xvfb E2E, JVM Kotlin unit
   tests, script tests) without human intervention. Put only true physical-device, real-account,
   code-signing, and store-submission checks in `docs/MANUAL_CHECKS.md`.
 
 ## Backlog
+
+- **[P0-BUG] `page.extract` overwrites existing notes, swaps folder/content args, and corrupts `.mdenc` encrypted notes (+ `page.createUnique` writes folder name as note body)** *(council-audit-4 Sonnet 5.5, 2026-12-17)*
+  - **Scope:** `rust/crates/brulion-app-shell/src/obsidian_features.rs` (`extract_selection_in_vault` `:1292-1342`, `create_unique_note` `:1424`), `rust/crates/brulion-notebook/src/pages.rs` (`:270-305`), `web/src/views/PageView.tsx` (hide extract action for `.mdenc`)
+  - **Problem:**
+    - When `Zakupy.md` exists and the user extracts a selection titled `zakupy`, `planned_page` (`pages.rs:270-305`) returns the existing page; `obsidian_features.rs:1317` overwrites the entire `Zakupy.md` with the selection. On exact-case collision, `Zakupy 2.md` is created while the source note gets `[[Zakupy]]` pointing at the old page.
+    - `obsidian_features.rs:1310` and `:1424` pass `folder` in the `content` parameter slot of `create_page(vault, title, folder, mode, content, source)`, ignoring `folderId` and writing the folder name as the new note's body.
+    - Unlike `merge_pages_in_vault` (`:1163-1170`), `extract_selection_in_vault` does not reject `.mdenc` encrypted notes: it reads ciphertext, fails to match selection, appends `[[title]]` onto ciphertext (permanently corrupting decryption), and writes decrypted plaintext to an unencrypted `.md` file.
+  - **Done when:**
+    - `page.extract` rejects `.mdenc` with `invalid_params` before any read/write, and `PageView` hides extract on encrypted pages.
+    - Existing pages (including case-insensitive collisions) are never overwritten; the inserted `[[wiki-link]]` points to the actual created page title.
+    - Both `page.extract` and `page.createUnique` pass `folder` in the `folder` argument slot so notes land in the requested folder with expected content.
+  - **Tests:**
+    - Failing-first Rust tests in `rust/crates/brulion-app-shell/tests/obsidian_parity.rs` covering case-insensitive collision (`Zakupy.md` vs `zakupy`), exact collision, Polish `folderId` (`Zapiski/Żółte`), `page.createUnique`, and `.mdenc` rejection with password `zażółć`.
+    - Vitest check that extract action is hidden on encrypted notes.
+    - Commands: `(cd rust && cargo test -p brulion-app-shell --test obsidian_parity)`, `npm --prefix web run check`.
+
+- **[P1-BUG] SettingsView AI & Sync discoverability, search-triggered config wipe, mobile segmented-control crush, and Android dead-end local/MCP cards** *(live-QA Linux+Android + council-audit-1 Opus 5.5 + council-audit-3 Gemini 4 Neon + council-audit-5 Gemini 4 Hydrogen, 2026-12-17)*
+  - **Scope:** `web/src/views/SettingsView.tsx`, `web/src/views/SettingsAiLocalSection.tsx`, `web/src/views/SettingsMcpSupervisorCard.tsx`, `web/src/styles/views/SettingsView.css`, `web/src/rpc/nativeBridge.ts` (`getAiConfig`), `web/src/shell/CommandPalette.tsx`
+  - **Problem:**
+    - **Config wipe on Search (`SettingsView.tsx:775-806`, `:867-913`, `:1848-1860`, `:3396-3399`):** typing `"openai"`/`"claude"`/`"nextcloud"` in Settings search switches `effectiveSection` while `section` remains `'appearance'`. Config loaders depend on `section`, so forms render unhydrated defaults (`provider: 'none'`, empty model/URL); clicking Save overwrites saved AI/Sync config. Furthermore `getAiConfig` (`nativeBridge.ts:2291-2296`) swallows errors returning `DEFAULT_AI_CONFIG` and `openSettingsSection('ai')` (`SettingsView.tsx:808-816`) does not clear `searchQuery`.
+    - **Discoverability & IA (`SettingsView.tsx:2676-2735`, `:2433-2447`, `CommandPalette.tsx:1091-1097`):** `"About"` (`O aplikacji`) sits at the bottom of group 2 *above* `"Integrations & Tools"`, pushing `"AI Assistant"` below the fold (`y=807` on `1200x800` desktop and off-screen on phone). `openSettingsSection` does not scroll the active nav item into view. Unsaved `aiProvider` draft leaks into the sidebar status pill (`:2433`). `CommandPalette` has no "AI Settings" command, and `searchableSettings` (`:2970-2976`, `:3259-3272`) omits Local AI/GGUF, ACP Share/Tailscale, MCP Server, Vault Rules, URI Automation, and Chat Hooks.
+    - **Duplicated Automation cards (`SettingsView.tsx:5176`):** `automation-section-stack` (Schedules, Webhooks, Automation M9b) lacks `effectiveSection === 'automation'` guard, rendering 5 extra cards inside `'ai'`.
+    - **Mobile provider selector crushed (`SettingsView.css:2223-2225`):** `@media (max-width: 560px)` applies `display: grid; grid-template-columns: repeat(2, minmax(0, 1fr))` to `.ai-provider-seg` (which has 1 child `.b-segmented`) instead of `.ai-provider-seg .b-segmented`, crushing the pill box to 50% width while Anthropic/OpenAI spill out on Android & 412px phone.
+    - **Android dead-end local LLM & MCP cards + unhandled rejections (`SettingsAiLocalSection.tsx:121-160`, `SettingsMcpSupervisorCard.tsx:40-141`):** Android ships neither `llama-server` nor `brulion-cli`, yet allows multi-GB GGUF downloads/binary picking and toggles MCP server; RPC errors leave unhandled rejections and stuck downloading/loading states.
+  - **Done when:**
+    - All section-gated config loaders depend on `effectiveSection`; `openSettingsSection` clears `searchQuery` and calls `scrollIntoView({ block: 'nearest' })` on the active nav item; `getAiConfig` propagates errors and blocks AI Save with an inline retry banner until loaded.
+    - `"About"` moves to the bottom of Settings navigation (after `"Integrations & Tools"`); sidebar AI pill reflects saved `aiConfigStore.provider`; `"AI Settings"` is in Command Palette; `searchableSettings` covers Local AI/GGUF, ACP/Tailscale, MCP, Vault Rules, URI Automation, Chat Hooks.
+    - `automation-section-stack` renders only when `effectiveSection === 'automation'`.
+    - `.ai-provider-seg .b-segmented` forms a clean 2-col grid at `<= 560px` with zero horizontal overflow at `412px`.
+    - On Android (`isAndroid`), `local` provider hides/disables GGUF download & binary picker with clear unavailability copy and `SettingsMcpSupervisorCard` shows unavailable notice; all RPC handlers in both cards catch errors cleanly and reset loading/downloading state.
+  - **Tests:**
+    - Failing-first Vitest tests in `SettingsView.configLoad.test.tsx`, `SettingsParityM7.test.tsx`, `MobileViewsPolishWave4.test.tsx`, and `AutomationUi.test.tsx` (updating `:447-450` to expect `settings-automation-section` and asserting `settings-ai-section` excludes `settings-schedules-card`).
+    - Command: `npm --prefix web run check`.
+
+- **[P1-BUG] AgentsView & RemoteThreadCanvas regressions (#781): buried Configure AI button, fake model label when AI off, off-screen/clipped model picker, mobile composer & terminal-dock overlap, and raw `{device}`** *(live-QA Linux+Android + council-audit-1 Opus 5.5 + council-audit-2 Fable 5.2 + council-audit-5 Gemini 4 Hydrogen, 2026-12-17)*
+  - **Scope:** `web/src/views/AgentsView.tsx`, `web/src/views/RemoteThreadCanvas.tsx`, `web/src/views/ChatRichCards.tsx`, `web/src/styles/views/AgentsView.css`, `web/src/styles/views/RemoteThreadCanvas.css`, `web/src/styles/agents-unified.css`
+  - **Problem:**
+    - **Configure AI & fake model (`AgentsView.tsx:2057-2059`, `:2976-2998`, `:3722`):** "Configure AI" is only a faint 12px text button (24px tall on phone) under the chat composer, missing in ACP/Usage/Security/Code/Remote tabs and hidden in WASM. When `provider === 'none'` and no ACP agent is active, the picker displays `"Claude Sonnet · Myślenie"`. `agents-manage-automations-btn` (`:3722`) opens `'ai'` instead of `'automation'`.
+    - **Model & mode picker positioning (`AgentsView.css:1175-1187`, `:1865`):** desktop centered draft composer clips the top of the upward model popover (`Szukaj modelu...`) under the header; mobile `:1865` sets `position: relative` without resetting `bottom: auto`, pushing the entire sheet to `y = -548..-8` (completely off-screen, showing only a dark scrim!); mode menu overflows right at `360px`.
+    - **Mobile composer & docks (`AgentsView.css:1710-1719`, `RemoteThreadCanvas.css:892-894`, `:1397-1403`, `:1903-1913`, `agents-unified.css:738-745`):** `.t3-composer__controls` forces `flex-wrap: nowrap` at `<= 640px`, colliding `Notatki` with mic and overflowing with target-device chip; `.rtc-terminal-dock`, `.rtc-changes-panel__body`, and `.agents-unified-terminal` lack bottom-pill clearance on mobile (`z-index: 45` covers terminal input/controls).
+    - **Raw `{device}` & worklog CSS (`RemoteThreadCanvas.tsx:2171`, `AgentsView.css:807`):** empty Changes panel calls `t('agentsRemoteChangesEmpty')` without `{ device: host.name }`; `.t3-worklog > summary` misses `<div className="t3-worklog__summary t3-worklog__summary--static">`.
+  - **Done when:**
+    - Prominent "Configure AI" button (`>= 44px` tall on mobile, visible in header and across tabs + WASM) appears when `provider === 'none'`; model picker does not claim "Claude Sonnet" when unconfigured; `agents-manage-automations-btn` opens `'automation'`.
+    - Model and mode popovers fit cleanly inside the viewport on desktop (`1200x800`) and mobile (`360px`, `412px`, `700px`) with `bottom: auto` on mobile sheets.
+    - Mobile composer controls wrap/truncate cleanly within `412px`; mobile terminal dock & changes panel clear `.mobile-pill-wrap` without dead gap above them.
+    - Empty Changes panel renders `{device}` properly and `.t3-worklog__summary` is styled consistently.
+  - **Tests:**
+    - Failing-first Vitest tests in `AgentsView.t3code.test.tsx` and `RemoteThreadCanvas.test.tsx` (with Polish host `"Biurko Żółć"`), plus Playwright mobile check (`scripts/web-test.sh -- --project=mobile`) and desktop `app-control` before/after screenshots.
+    - Commands: `npm --prefix web run check`, `scripts/web-test.sh -- --project=mobile`.
+
+- **[P1-BUG] Built-in AI backend: `search_notes` always returns 0 hits, `propose_note_edit` silently truncates >8000-char notes, 5-min total timeout kills active streams, and API key leaks across providers/base URLs** *(council-audit-4 Sonnet 5.5 + council-audit-1 Opus 5.5, 2026-12-17)*
+  - **Scope:** `src-tauri/src/ai.rs` (`merge_ai_config` `:508-516`, `search_notes` `:2059`, `read_note` `:2110` / `:316`, streaming reqwest timeout `:2394`)
+  - **Problem:**
+    - `ai.rs:2059` reads JSON keys `hits` and `title` from `search.query`, whereas `SearchQueryResult` (`protocol.rs:2052`) returns `results` and `pageTitle`, so the assistant's `search_notes` tool always returns `[]`.
+    - `read_note` (`:2110`) and active-page context truncate notes at 8000 chars (`:316`), while `propose_note_edit` expects full file content and passes the full original `baseContent`, silently deleting the tail of long notes upon Apply.
+    - `ai.rs:2394` sets a total-request reqwest timeout (5 min) instead of an idle/chunk timeout, aborting active slow/local streams and discarding partial text.
+    - `merge_ai_config` (`:508-516`) preserves `existing.api_key` even when `provider` or `base_url` origin changes, leaking an Anthropic key to an OpenAI/custom `http://` endpoint.
+  - **Done when:**
+    - `search_notes` reads `results`/`pageTitle` and returns real matches (including Polish diacritics).
+    - `propose_note_edit` refuses full-file replacement of truncated notes (or supports chunked/range reading & patching) so unseen tails can never be silently deleted.
+    - Active SSE streams use idle-read timeout (not whole-request timeout) and preserve partial output on mid-stream error.
+    - Changing `provider` or `base_url` origin without supplying a new `api_key` clears the old key (while changing only `model` keeps it).
+  - **Tests:**
+    - Failing-first Rust unit/integration tests in `src-tauri/src/ai.rs` covering `search_notes` on `Żółć.md`, >8000-char note edit safety, loopback SSE stream exceeding total `timeout_ms` while staying active, and `merge_ai_config` provider/origin change clearing `api_key`.
+    - Command: `(cd src-tauri && cargo test --locked ai)`.
+
+- **[P1-BUG] `aiConfig` never loads on startup; `WritingDialog` is unreachable from Journal view and rejects Local GGUF provider** *(council-audit-1 Opus 5.5 + council-audit-2 Fable 5.2 + council-audit-3 Gemini 4 Neon, 2026-12-17)*
+  - **Scope:** `web/src/store/appStore.ts` (`:2598`, `:8935-8938`, bootstrap), `web/src/shell/AppShell.tsx`, `web/src/shell/PageWindowShell.tsx`, `web/src/shell/WritingDialog.tsx` (`:45-48`), `web/src/shell/ChatSidePane.tsx` (`:301`), `web/src/views/PageView.tsx` (`:4368`)
+  - **Problem:**
+    - `loadAiConfig()` is only called when `AgentsView` mounts (and only on native Tauri), so `WritingDialog` and `ChatSidePane` report "AI not configured" right after startup (and always in WASM).
+    - `isAiConfigured` (`WritingDialog.tsx:45-48`, `appStore.ts:8935-8938`) requires `hasApiKey || baseUrl`, rejecting `provider === 'local'` even though `ai.rs:1365` supports Local AI without key/URL.
+    - `<WritingDialog />` is mounted only inside `PageView.tsx:4368` (`!isSplitPane`), so triggering AI rewrite from `JournalView` (`BlockOutliner` / `MobileKeyboardBar`) or a split pane sets `writingDialog.open = true` with nothing rendered, then pops up stale on the next opened page.
+  - **Done when:**
+    - `loadAiConfig()` runs during app startup on both Tauri and WASM (and shows loading state before hydrated).
+    - `provider === 'local'` counts as configured when local model is selected/defaulted.
+    - `<WritingDialog />` mounts once at shell level (`AppShell.tsx` and `PageWindowShell.tsx`), opens immediately from Journal/Page/split panes, and closes on `navigate(...)`.
+  - **Tests:**
+    - Failing-first Vitest tests in `AppShell.test.tsx` and `EditorOutlinerM6A.test.tsx` covering startup hydration, `local` provider, and opening `WritingDialog` directly in `JournalView` with `Zażółć gęślą jaźń`.
+    - Command: `npm --prefix web run check`.
+
+- **[P1-BUG] Android shared images/PDFs drop file content and save only filename (asset-protocol denies `share-in/`) + "Save immediately" drops failed shares** *(council-audit-2 Fable 5.2, 2026-12-17)*
+  - **Scope:** `web/src/shell/AndroidPlatformBridge.tsx` (`:121-150`, `:444-462`), `src-tauri/src/shell.rs` (`:88`), `src-tauri/tauri.conf.json`
+  - **Problem:**
+    - `AndroidPlatformBridge.tsx:121` fetches shared files via `convertFileSrc('<dataDir>/files/share-in/...')`, which Tauri rejects because `assetProtocol.scope.allow` is `[]` and `shell.rs` only allows the vault and gym photo cache; the catch falls back to `"- <filename>"` with a green success toast, losing the attachment.
+    - When "Save immediately" fails (`{ ok: false }` at `:444-462`), `finally` clears the pending queue anyway and silently discards the shared item.
+  - **Done when:**
+    - `src-tauri/src/shell.rs` scopes `assetProtocol` narrowly to `<dataDir>/files/share-in` (or reads shared bytes through a scoped Tauri command), saving shared images/PDFs into `assets/` and embedding them.
+    - Failed import or failed `page.append` displays an error and keeps the share visible in the share sheet instead of clearing it.
+  - **Tests:**
+    - Failing-first Vitest test (`fetch` 403 and `page.append` rejection leave share open with error) and Rust scope test confirming only `share-in` is allowed.
+    - Commands: `npm --prefix web run check`, `(cd src-tauri && cargo test --locked --workspace)`.
+
+- **[P1-BUG] Android late reminders disappear permanently on app open (`AlarmScheduler.replaceAll` cancels `at <= now` without firing missed)** *(council-audit-2 Fable 5.2, 2026-12-17)*
+  - **Scope:** `src-tauri/plugins/brulion-android/android/src/main/java/io/github/januszbit/brulion/android/AlarmScheduler.kt` (`replaceAll` `:70-92`, `AlarmSetPlan.merge`)
+  - **Problem:**
+    - When exact-alarm permission is absent (default on Android 14+ Play builds) or the app was force-stopped, opening the app invokes `schedule_reminders` -> `replaceAll`, which cancels every stored entry with `at <= now` without posting a missed notification (`rearmFromStore` at `:98` does, `replaceAll` does not).
+  - **Done when:**
+    - Undelivered entries up to 24 h past due in `replaceAll` are surfaced once as missed reminders and never re-fired after already being shown.
+  - **Tests:**
+    - Failing-first JVM unit test in `AlarmSetPlanTest`: entry in `previous` with `at = now - 5 min` lands in the immediate-show/missed bucket, while already-delivered entries do not repeat.
+    - Command: `(cd src-tauri/gen/android && ./gradlew :tauri-plugin-brulion-android:testDebugUnitTest)` (or JVM test runner per `docs/ANDROID.md:805`).
+
+- **[P1-BUG] Opening Docs vault on Android wipes all user alarms and redirects Quick Add widget to Docs; widgets stay stale after in-app edits** *(council-audit-2 Fable 5.2, 2026-12-17)*
+  - **Scope:** `web/src/store/appStore.ts` (`openDocsVault` `:7343`, `syncAndroidRemindersFromBackend` `:1666`), `web/src/shell/AndroidPlatformBridge.tsx` (`publishWidgets` `:276-291`)
+  - **Problem:**
+    - `openDocsVault` calls `refreshCoreData`, which replaces native Android alarms with the Docs vault's empty set and publishes a widget snapshot pointing `QuickAdd` at the Docs folder.
+    - `publishWidgets` only re-runs when `client`/`vaultPath`/lock changes, leaving home-screen widgets stale after in-app task/page edits until next cold start.
+  - **Done when:**
+    - While `isDocsVault` is true, Android alarms and widget snapshots remain pinned to the user's vault (never overwritten by Docs).
+    - Task, page, or setting edits trigger a debounced `publish_widget_snapshot` (plus on app background/suspend).
+  - **Tests:**
+    - Failing-first Vitest tests in `AndroidParityM8.test.tsx`: `openDocsVault` emits zero `schedule_reminders` / `publish_widget_snapshot` calls with Docs data; editing tasks/pages coalesces into one `publish_widget_snapshot`.
+    - Command: `npm --prefix web run check`.
+
+- **[P1-BUG] `page.create` silently returns existing case-insensitive note and AI proposal / Android share / browser import overwrite its contents (+ browserParity API key leak)** *(council-audit-4 Sonnet 5.5, 2026-12-17)*
+  - **Scope:** `rust/crates/brulion-app-shell/src/shell.rs` (`page_create` `:5004`), `src-tauri/src/ai.rs` (`:2833-2858`), `web/src/shell/androidShareSave.ts` (`:76-81`), `web/src/rpc/browserParity.ts` (`:204`, `:692-693`)
+  - **Problem:**
+    - `page_create` returns an existing case-insensitive match without signaling `created: false` / already-existed, so AI proposal approval (`create`), Android share as new note, and browser import silently replace the existing note's entire text.
+    - `browserParity.ts:204` also preserves the previous API key when switching AI provider or `baseUrl` origin.
+  - **Done when:**
+    - Callers distinguish existing vs newly created pages and never clobber an existing note's content (disambiguating title or refusing/appending safely).
+    - `browserParity.ts` clears stored API key when `provider` or `baseUrl` origin changes without a new key.
+  - **Tests:**
+    - Failing-first Rust & Vitest tests where `Zakupy.md` exists and `zakupy` is created via AI proposal, Android share, or browser import (asserting original bytes survive), plus Vitest for `browserParity` API key clearing.
+    - Commands: `(cd rust && cargo test -p brulion-app-shell)`, `(cd src-tauri && cargo test --locked ai)`, `npm --prefix web run check`.
+
+- **[P1-BUG] Code mode git discard/stage/unstage treat filenames as globs, and hunk staging corrupts CRLF and `-- `/`++ ` lines** *(council-audit-4 Sonnet 5.5, 2026-12-17)*
+  - **Scope:** `src-tauri/src/code_mode.rs` (`:1290-1320`, `:1393`), `src-tauri/src/code_tools.rs` (`:763-766`)
+  - **Problem:**
+    - `git checkout -- 'pages/[id].tsx'` (`code_mode.rs:1393`) and `add`/`restore`/`rm` use glob pathspecs, reverting/staging unrelated files like `pages/i.tsx`.
+    - `code_tools.rs:763` uses `.lines()` (stripping `\r` so CRLF hunk `git apply` fails) and `:766` treats removed `-- comment` (SQL/Lua/Haskell) or added `++ ...` inside hunks as `--- `/`+++ ` diff headers, dropping lines from diff & patch.
+  - **Done when:**
+    - Git path operations pass `--literal-pathspecs`.
+    - Hunk parser preserves original `\r\n` bytes and recognizes `--- `/`+++ ` headers only before the first `@@`.
+  - **Tests:**
+    - Failing-first Rust tests in `code_mode.rs` (`pages/[id].tsx` + `pages/i.tsx`) and `code_tools.rs` (CRLF Polish diff + SQL `-- komentarz` line).
+    - Command: `(cd src-tauri && cargo test --locked code_)`.
+
+- **[P1-BUG] Command Palette "Sync now" bypasses remote sync, `F2`/Rename page is a dead no-op, and live dictation in Journal silently discards text** *(council-audit-3 Gemini 4 Neon, 2026-12-17)*
+  - **Scope:** `web/src/store/appStore.ts` (`runCommand` `:4821-4951`), `web/src/shell/AppShell.tsx` (`:659-663`), `web/src/shell/CommandPalette.tsx` (`:1026-1028`), `web/src/shell/LiveDictationBar.tsx` (`:257-272`), `web/src/views/JournalView.tsx`, `web/src/views/PageView.tsx` (`:1162`, `:1188-1202`)
+  - **Problem:**
+    - `runCommand('sync-now')` falls through to the Rust local-only stub instead of calling `get().triggerSync()`, so Nextcloud/WebDAV/GitHub/Syncthing sync never runs from `Ctrl+K` and falsely reports no remote server.
+    - `F2` and `page-rename` dispatch `brulion:focus-page-title` without setting `pendingTitleFocusPageId`, so `PageView.tsx:1189` immediately returns and never focuses the title input.
+    - `LiveDictationBar.handleInsert` dispatches `brulion:dictation-insert` (`target: 'editor'`), clears the buffer, and toasts success, but `JournalView` has no listener (and `:258` uses `(committed || interim)` instead of `fullText`, dropping provisional tail text).
+  - **Done when:**
+    - `runCommand('sync-now')` delegates to `get().triggerSync()`.
+    - `F2` and Command Palette "Rename page" focus and select the page title input (exiting Reading mode if needed).
+    - Dictation insert in Journal appends `fullText` to today's journal note (and never clears buffer on unhandled target).
+  - **Tests:**
+    - Failing-first Vitest tests in `CommandPalette.behaviour.test.tsx`, `AppShell.shortcuts.test.tsx`, and a dictation-in-Journal Vitest test using `"Zażółć gęślą jaźń"`.
+    - Command: `npm --prefix web run check`.
+
+- **[P1-BUG] Graph View loses saved color groups/settings on re-entry (wiping `.brulion/graph.json` on add) and mobile preview hint clips behind bottom pill** *(council-audit-3 Gemini 4 Neon + live-QA Android, 2026-12-17)*
+  - **Scope:** `web/src/views/GraphView.tsx` (`:260-276`, `:334-360`), `web/src/styles/views/GraphView.css`
+  - **Problem:**
+    - `GraphView` reads `storeGraph.config` only once on mount (while `graph.data` is still in flight or stale) and never updates `storeGraph` on save; adding a new color group overwrites `.brulion/graph.json` with only the new group, deleting prior saved groups. Display toggles (`showTags`, `showAttachments`, `showOrphans`, `showArrows`) ignore `storeGraph.config`.
+    - On Android (`Pixel_API_36`), the bottom preview hint (`"Kliknij dowolny węzeł..."`) is overlapped/clipped behind `.mobile-pill-wrap`.
+  - **Done when:**
+    - `GraphView` hydrates color groups and display toggles whenever fresh `graph.config` arrives (without clobbering in-progress edits) and syncs saved config back into `storeGraph`.
+    - Mobile Graph view clears `.mobile-pill-wrap` cleanly.
+  - **Tests:**
+    - Failing-first Vitest test in `GraphView.pointer.test.tsx` (mount with empty `storeGraph`, resolve `graph.data` with `tag:#ważne`, add `path:Projekty`, assert both groups are sent to `graph.saveConfig`).
+    - Command: `npm --prefix web run check`.
+
+- **[P1-BUG] `CodeView` workspace shortcuts hijack `Ctrl+P`, `Ctrl+Shift+F`, `Alt+T`, and `Alt+1..4` from the live PTY terminal** *(council-audit-3 Gemini 4 Neon, 2026-12-17)*
+  - **Scope:** `web/src/views/CodeView.tsx` (`handleWorkspaceKeyDown` `:1912-1931`), `web/src/views/m10a/code/CodeTerminalPanel.tsx` (`:508-520`)
+  - **Problem:**
+    - `CodeTerminalPanel` calls `e.preventDefault()` without `e.stopPropagation()`, and `CodeView.handleWorkspaceKeyDown` ignores neither `e.isDefaultPrevented()` nor `.cide-term__screen`/`[data-keys-owner="terminal"]`, hijacking bash/vim/tmux shortcuts (`Ctrl+P` pops File Picker, `Alt+1..3` switches away from Terminal).
+  - **Done when:**
+    - PTY-consumed keys stop propagation and `handleWorkspaceKeyDown` ignores `e.isDefaultPrevented()` and terminal-owned targets.
+  - **Tests:**
+    - Failing-first Vitest test in `web/src/shell/CodeModeUi.test.tsx` focusing `.cide-term__screen` and dispatching `Ctrl+P`, `Ctrl+Shift+F`, `Alt+1`, `Alt+T`.
+    - Command: `npm --prefix web run check`.
+
+- **[P1-BUG] Android UI exposes live mic/camera WebView controls that always fail with Permission Denied (`RECORD_AUDIO`/`CAMERA` intentionally absent per `docs/PRIVACY.md`)** *(council-audit-2 Fable 5.2, 2026-12-17)*
+  - **Scope:** `web/src/shell/VoiceNoteStrip.tsx` (`:135`), `web/src/shell/LiveDictationBar.tsx` (`:169`), `web/src/views/PageQrModal.tsx` (`:400`), `web/src/views/AgentsView.tsx` (dictate button on Android)
+  - **Problem:**
+    - Per `docs/PRIVACY.md` and `docs/GOOGLE_PLAY.md:382` (enforced by `brulion-android/src/lib.rs:597-607`), the Android manifest intentionally omits `RECORD_AUDIO`, `MODIFY_AUDIO_SETTINGS`, and `CAMERA`, so WebView `getUserMedia` is always rejected without prompt. Yet the Android UI displays live mic/dictation/camera QR buttons that always end in "Permission denied".
+  - **Done when:**
+    - Without adding forbidden manifest permissions, Android hides or gracefully replaces unsupported WebView `getUserMedia` mic/camera controls (e.g., QR code scan via file/image upload or system share/camera intent where applicable, and clear platform gating for WebView mic capture).
+  - **Tests:**
+    - Failing-first Vitest tests with `platform: 'android'` verifying no dead `getUserMedia`-only mic/camera buttons fail silently, while desktop/browser behavior stays intact.
+    - Commands: `npm --prefix web run check`, `(cd src-tauri && cargo test --locked --workspace privacy)`.
+
+- **[P2-BUG] Local LLM: picked `llama-server` path isn't reflected before/after Save, `llama-server` survives app exit as orphan, and concurrent start hits 503** *(council-audit-1 Opus 5.5 + council-audit-4 Sonnet 5.5, 2026-12-17)*
+  - **Scope:** `src-tauri/src/local_ai.rs` (`:1006`, `:1046-1062`, `:1339-1354`), `src-tauri/src/lib.rs` (`RunEvent::Exit` `:604-611`), `web/src/views/SettingsAiLocalSection.tsx` (`:73-76`)
+  - **Problem:**
+    - `ai_local_models_status` only checks persisted `cfg.local_runtime_path`, ignoring the newly picked draft path before and after Save.
+    - `RunEvent::Exit` never calls `local_ai.stop_all()`, leaving `llama-server` running with GBs of RAM after closing Brulion.
+    - `ensure_chat_server` (`:1046-1062`) returns the endpoint while the process is still loading without waiting for `/health`, causing concurrent callers to fail with 503.
+  - **Done when:**
+    - `ai_local_models_status` accepts an optional draft runtime path override; `RunEvent::Exit` calls `stop_all()`; concurrent `ensure_chat_server` callers await the same readiness gate.
+  - **Tests:**
+    - Failing-first Rust tests in `src-tauri/src/local_ai.rs` (explicit runtime path status, concurrent `ensure_chat_server` with delayed `/health`) + desktop test checking child cleanup on exit.
+    - Commands: `(cd src-tauri && cargo test --locked local_ai)`, `npm --prefix web run check`.
+
+- **[P2-BUG] `AcpSharePanel` Error Retry toggles sharing ON/OFF, address row overflows mobile, and Secret Drop files outlive TTL and app exit** *(council-audit-1 Opus 5.5 + council-audit-4 Sonnet 5.5 + council-audit-5 Gemini 4 Hydrogen, 2026-12-17)*
+  - **Scope:** `web/src/views/AcpSharePanel.tsx` (`:580-594`, `:687-703`), `web/src/styles/settings-parity.css` (`:62-67`), `src-tauri/src/acp_agents.rs` (`:921`), `src-tauri/src/lib.rs`
+  - **Problem:**
+    - Clicking "Retry" in `acp-share-error` calls `handleToggleSharing()`, stopping active sharing or unexpectedly starting LAN sharing when stopped.
+    - Long Tailscale addresses inside `.sp-row__control` (`flex-shrink: 0`) overflow narrow mobile cards; secondary buttons/port inputs in `.sp-card` lack clear control borders.
+    - Secret Drop files (`0600` plaintext secrets) are only purged lazily on create/list calls and survive past TTL and app exit.
+  - **Done when:**
+    - Retry refreshes status/retries safely without toggling `running`; address row shrinks/wraps cleanly at `412px`.
+    - Backend sweeps expired Secret Drop files on a timer without UI involvement and wipes all active drops on `RunEvent::Exit`.
+  - **Tests:**
+    - Failing-first Vitest in `AcpSharePanel.test.tsx` (`running: true` + revoke error + Retry does not call `acpShareStop`) and Rust test in `acp_agents.rs` (1s TTL expires without list call).
+    - Commands: `npm --prefix web run check`, `(cd src-tauri && cargo test --locked secret_drop)`.
+
+- **[P2-BUG] Notification "Done"/"Snooze" matches task by stale line number without checking content, potentially completing wrong task** *(council-audit-4 Sonnet 5.5, 2026-12-17)*
+  - **Scope:** `src-tauri/src/reminders.rs` (`:1747`, `:1998`), `rust/crates/brulion-app-shell/src/shell.rs` (`complete_task_at` `:1795`)
+  - **Problem:**
+    - Notification actions pass the line index captured when the reminder fired without checking task text; inserting a line above the task before clicking Done/Snooze mutates the neighboring task instead.
+  - **Done when:**
+    - Done/Snooze verify task text (re-locating the matching line if shifted) and refuse to modify any line if no match exists.
+  - **Tests:**
+    - Failing-first Rust test with two Polish tasks (`Zadanie ąę`, `Inne zadanie`) and a line inserted between firing and clicking Done.
+    - Commands: `(cd src-tauri && cargo test --locked reminders)`, `(cd rust && cargo test -p brulion-app-shell)`.
+
+- **[P2-BUG] Image, DocScan, and transcription note insertion uses `unwrap_or_default` and mixes LF into CRLF without compare-and-swap** *(council-audit-4 Sonnet 5.5, 2026-12-17)*
+  - **Scope:** `src-tauri/src/media_semantic.rs` (`:461-503`, `:900-915`)
+  - **Problem:**
+    - `:488` uses `unwrap_or_default()` when reading an existing note (wiping the note on read error), and both `:488` and transcription `:900-915` use `trim_end()` + `\n` + blind `write_text`, corrupting CRLF and losing concurrent edits.
+  - **Done when:**
+    - Both paths return `Err` on unreadable existing files, append via `brulion_notebook::append_block` preserving EOL/BOM, and write via `write_text_if_unchanged`.
+  - **Tests:**
+    - Failing-first Rust tests in `src-tauri/src/media_semantic.rs` covering CRLF preservation with Polish text, `chmod 000` unreadable file, and concurrent modification.
+    - Command: `(cd src-tauri && cargo test --locked media_semantic)`.
+
+- **[P2-BUG] Android Tasker/`brulion://` links bypass `uriPolicy` & drop params while app is running, and `brulion://pair` drops code & URL** *(council-audit-2 Fable 5.2, 2026-12-17)*
+  - **Scope:** `src-tauri/plugins/brulion-android/android/src/main/java/io/github/januszbit/brulion/android/AutomationReceiver.kt` (`:38-51`), `web/src/shell/AndroidPlatformBridge.tsx` (`handleAutomationUri` `:475`, `:549`)
+  - **Problem:**
+    - While the app runs, `AutomationReceiver` returns `ok: true` immediately and `handleAutomationUri` bypasses `uriPolicy`/key checks while dropping `due`, `remind`, `time`, `alarm`, `priority`, and `heading`.
+    - `brulion://pair` at `:549` only navigates to `agents` without calling `setPendingPairOffer`, leaving QR-scanned pairing offers empty.
+  - **Done when:**
+    - Automation URIs route through `automation_uri_execute` respecting `uriPolicy` and all task/note parameters, returning truthful results.
+    - `brulion://pair` populates `pendingPairOffer` and opens the pairing panel pre-filled.
+  - **Tests:**
+    - Failing-first Vitest tests in `AndroidParityM8.test.tsx` for `task?text=Żółw&remind=2027-01-02 09:00&alarm=true`, `uriPolicy: 'off'`, and `brulion://pair?url=...&code=ABCD-EFGH`.
+    - Command: `npm --prefix web run check`.
+
+- **[P2-BUG] Android widget Quick Add corrupts non-UTF-8/unreadable journal and Tasks widget cannot check off tasks (missing `DoneQueue` wiring + line off-by-one)** *(council-audit-2 Fable 5.2, 2026-12-17)*
+  - **Scope:** `rust/crates/brulion-app-shell/src/widgets_bridge.rs` (`:261-285`, `:318`), `src-tauri/plugins/brulion-android/android/src/main/java/io/github/januszbit/brulion/android/WidgetListService.kt`, `src-tauri/plugins/brulion-android/android/src/main/java/io/github/januszbit/brulion/android/DoneQueue.kt`
+  - **Problem:**
+    - When Kotlin defers a non-UTF-8 (CP1250) journal append to the inbox, `widgets_bridge.rs:261-285` reads it lossily via `read_text` (turning Polish bytes into `U+FFFD`) or overwrites an unreadable file with a template via `unwrap_or_else`.
+    - In `WidgetListService.kt`, the task checkbox `○` is plain text and never calls `DoneQueue.add`; furthermore Kotlin emits 0-based line indices while `widgets_bridge.rs:318` subtracts 1 (off-by-one completing the line above).
+  - **Done when:**
+    - Non-UTF-8 and unreadable journals stay byte-identical and queue into `failed_ids`.
+    - Tapping `○` in Tasks widget enqueues `DoneQueue.add` with a consistent 1-based (or aligned) index and checks off the exact intended task.
+  - **Tests:**
+    - Failing-first Rust tests in `widgets_bridge.rs` (CP1250 file, `chmod 000` file, two adjacent tasks checking off the second) and JVM test for `DoneQueue` key formatting.
+    - Command: `(cd rust && cargo test -p brulion-app-shell widgets)`.
+
+- **[P2-BUG] Android reminder settings (Silent/Vibrate, snooze duration, missed toggle) and CalDAV event alarms do not reach native Android scheduler** *(council-audit-2 Fable 5.2, 2026-12-17)*
+  - **Scope:** `web/src/views/SettingsRemindersSection.tsx` (`:517`), `web/src/store/appStore.ts` (`:1666-1690`), `src-tauri/src/reminders.rs`, `src-tauri/plugins/brulion-android/android/src/main/java/io/github/januszbit/brulion/android/Receivers.kt` (`:67`), `src-tauri/plugins/brulion-android/android/src/main/java/io/github/januszbit/brulion/android/ReminderSounds.kt`
+  - **Problem:**
+    - Silent/Vibrate selection never updates native `ReminderSounds`, snooze duration is hardcoded to 10 min in `Receivers.kt:67`, and `notifyMissed` toggle is ignored in Kotlin.
+    - Android alarm collection only reads note `calendar.range`, never `collect_caldav_event_alarms`, so CalDAV `VALARM` reminders never fire on Android despite the visible toggle.
+  - **Done when:**
+    - Silent/Vibrate, snooze minutes (1–120, reflected on notification action label), and `notifyMissed` sync to the Android plugin, and cached CalDAV `VALARM` entries are included in the Android alarm schedule when enabled.
+  - **Tests:**
+    - Failing-first Vitest (settings invoke plugin), Rust test (`reminders` builds Android schedule including CalDAV `"Wizyta u dentysty ąę"` `-PT30M`), and JVM test (30 min snooze -> `now + 30 min`).
+    - Commands: `npm --prefix web run check`, `(cd src-tauri && cargo test --locked reminders)`.
+
+- **[P2-BUG] Android foreground `AgentService` misses remote paired-device running threads and lacks working "Stop" button** *(council-audit-2 Fable 5.2, 2026-12-17)*
+  - **Scope:** `web/src/shell/AndroidPlatformBridge.tsx` (`:264-273`), `web/src/views/AgentsView.tsx`, `src-tauri/plugins/brulion-android/android/src/main/java/io/github/januszbit/brulion/android/BrulionAndroidPlugin.kt`, `src-tauri/plugins/brulion-android/android/src/main/java/io/github/januszbit/brulion/android/AgentService.kt`
+  - **Problem:**
+    - `AndroidPlatformBridge` only counts `agentThreads`, ignoring remote paired-device threads in `AgentsView` so Android can freeze the WebView mid-turn when the screen turns off.
+    - `BrulionAndroidPlugin.setAgentService` always passes `stop = ""` (omitting the Stop action promised in `docs/ANDROID.md`), and `stopRequested` does not cancel the active turn.
+  - **Done when:**
+    - Active remote running threads keep `AgentService` alive; the notification displays the localized Stop button which cancels the active turn cleanly.
+  - **Tests:**
+    - Failing-first Vitest with remote `running` thread + JVM test verifying Stop action label on notification.
+    - Command: `npm --prefix web run check`.
+
+- **[P2-BUG] `MobileKeyboardBar` reminder, bullet, and image buttons insert invalid reminder syntax, double bullets (`- -`), or drop image insertion** *(council-audit-2 Fable 5.2, 2026-12-17)*
+  - **Scope:** `web/src/shell/MobileKeyboardBar.tsx` (`:571`)
+  - **Problem:**
+    - Reminder button inserts `⏰ 09:00` without a date (parser requires a date, so it never rings); bullet button prepends `- `/`1. ` inside block content producing `- - text` in Markdown; image button dispatches an unhandled event and navigates to Attachments without inserting anything.
+  - **Done when:**
+    - Reminder inserts full `YYYY-MM-DD HH:MM` (nearest future time); bullet toggles block list style cleanly without double prefixes; image button inserts the chosen/created image into the active block.
+  - **Tests:**
+    - Failing-first Vitest tests in `web/src/shell/` covering all three toolbar actions with Polish text.
+    - Command: `npm --prefix web run check`.
+
+- **[P2-BUG] Android system Back exits the whole view instead of closing open panels in Bases, Search, Tasks, Agents, and PDF viewer** *(council-audit-2 Fable 5.2, 2026-12-17)*
+  - **Scope:** `web/src/views/BasesView.tsx` (`:2009`), `web/src/views/SearchView.tsx` (`:898`), `web/src/views/TasksView.tsx`, `web/src/views/AgentsView.tsx`, `web/src/views/m10a/pdf/PdfViewer.tsx`
+  - **Problem:**
+    - Open popovers/panels (Bases columns, Search filters, Tasks date popover, Agents Projects/Code mode, PDF menu) do not register `useAndroidBackHandler`, so pressing Android Back leaves the entire view back to Journal.
+  - **Done when:**
+    - First system Back closes the active panel/popover; second Back navigates away.
+  - **Tests:**
+    - Failing-first Vitest / Playwright mobile tests triggering `__BRULION_HANDLE_ANDROID_BACK__()` on each open panel.
+    - Commands: `npm --prefix web run check`, `scripts/web-test.sh -- --project=mobile`.
+
+- **[P2-BUG] Default Android resources (`values/strings.xml`, `widget_strings.xml`) are Polish instead of English and ignore in-app language** *(council-audit-2 Fable 5.2, 2026-12-17)*
+  - **Scope:** `src-tauri/plugins/brulion-android/android/src/main/res/`, `src-tauri/plugins/brulion-android/android/src/main/java/io/github/januszbit/brulion/android/`
+  - **Problem:**
+    - Default `res/values/` contains Polish strings (violating `docs/DECISIONS.md` "English first"), so non-PL/EN/DE phones show Polish alarm/notification labels, and notifications ignore the in-app language choice.
+  - **Done when:**
+    - `res/values/` is English, Polish lives in `res/values-pl/`, German in `res/values-de/`, key sets match across all three, and notifications/alarms respect the in-app language.
+  - **Tests:**
+    - Failing-first script/unit test verifying identical key sets across `values`, `values-pl`, `values-de` and zero Polish strings in default `values/`.
+    - Command: `python3` / `node --test` resource parity check + CI `script-tests.yml`.
+
+- **[P2-BUG] `BasesView` Kanban card creation kicks user out to `PageView`, and view-kind tabs clip `Lista`/`Mapa` on narrow screens** *(council-audit-3 Gemini 4 Neon + live-QA Linux+Android, 2026-12-17)*
+  - **Scope:** `web/src/views/BasesView.tsx` (`handleCreateCard` `:3320-3330`, `:1925`), `web/src/styles/views/BasesView.css`
+  - **Problem:**
+    - `handleCreateCard` calls `appStore.createPage(title)` which immediately navigates away to `PageView` and unmounts `BasesView` (unlike `handleCreateRow` at `:3332`).
+    - `.base-card__tabs.b-segmented` clips `Lista` and `Mapa` on narrow/Android viewports (`412px`) and slightly clips `Mapa` on desktop `1200x800`.
+  - **Done when:**
+    - `handleCreateCard` uses `client.call('page.create', { title })`, sets `groupProperty = groupValue`, and stays on `BasesView` with the new card visible.
+    - All 6 view tabs (`Tabela`, `Tablica`, `Galeria`, `Kalendarz`, `Lista`, `Mapa`) are reachable without broken clipping on desktop and mobile.
+  - **Tests:**
+    - Failing-first Vitest test in `RichBlocksViewsM6B.test.tsx` creating Kanban card `"Zadanie żółć"` in `"W toku"` and asserting `activeDestination === 'bases'`.
+    - Command: `npm --prefix web run check`.
+
+- **[P2-BUG] `appStore` state bugs: CalDAV mutations reload wrong month, `loadAttachments` ignores sequence counter, Back/Forward drops PDF/WebViewer target, and `openGymShortcut` hijacks `ExtensionsView`** *(council-audit-3 Gemini 4 Neon, 2026-12-17)*
+  - **Scope:** `web/src/store/appStore.ts` (`currentTargetFromState` `:1313-1333`, `navigate` `:3516-3525`, CalDAV `:4705-4782`, `openGymShortcut` `:5205-5208`, `loadAttachments` `:7437-7458`)
+  - **Problem:**
+    - `syncCaldavNow`, `createCaldavEvent`, `updateCaldavEvent`, `deleteCaldavEvent`, `rsvpCaldavEvent` reload `monthRangeForIsoDate(selectedCalendarDate)` instead of visible `calendarRange`, making events in another visible month disappear.
+    - `loadAttachments` increments `attachmentsLoadSeq` without capturing/checking it after `await`, letting stale filter responses overwrite newer ones.
+    - `currentTargetFromState` and `sameSpot` omit `filePath` and `url`, breaking Back/Forward for PDF and WebViewer tabs.
+    - `openGymShortcut` sets stale `preferredExtensionId: 'gym'` which `GymView` never clears, hijacking the next visit to `ExtensionsView`.
+  - **Done when:**
+    - All five CalDAV actions reload `get().calendarRange`; `loadAttachments` drops stale sequence/vault responses; Back/Forward preserves and compares PDF `filePath` and WebViewer `url`; `openGymShortcut` navigates to `'gym'` without setting `preferredExtensionId`.
+  - **Tests:**
+    - Failing-first Vitest tests in `CalendarView.test.tsx`, `AttachmentsView.test.tsx`, `appStore` navigation history test, and `ExtensionsVmUi.test.tsx` with Polish paths/titles (`Załączniki/umowa-źródłowa.pdf#page=3`, `Spotkanie żółw`).
+    - Command: `npm --prefix web run check`.
+
+- **[P2-BUG] `VaultRulesCard` allows saving empty-target rules, German `captureDestJournal` is untranslated, and `IntroView` leaves background nav accessible & accent swatches unlabeled** *(council-audit-5 Gemini 4 Hydrogen + live-QA Android, 2026-12-17)*
+  - **Scope:** `web/src/views/SettingsAutomationM9b.tsx` (`:330-341`, `:507-513`), `web/src/i18n/de.ts` (`:3198`), `web/src/views/IntroView.tsx`
+  - **Problem:**
+    - `VaultRulesCard`'s `targetEmpty` (`:511-512`) checks `actionTarget` AND `actionPayload` (which defaults non-empty), allowing empty-target `append_to_page`/`add_tag`/`run_extension_command` saves.
+    - `de.ts:3198` has `'→ Journal · {date}'` instead of `'→ Tagebuch · {date}'`.
+    - Live Android accessibility snapshot showed `IntroView` wizard leaving underlying shell nav buttons exposed in the accessibility tree and rendering 7 unlabeled accent color toggle buttons.
+  - **Done when:**
+    - `targetEmpty` validates `draft.actionTarget.trim().length === 0`; `de.captureDestJournal` uses `Tagebuch`; `IntroView` labels every accent swatch (`aria-label`) and hides background shell content (`aria-hidden`/`inert`) while the wizard is open.
+  - **Tests:**
+    - Failing-first Vitest tests in `AutomationUi.test.tsx`, `i18n.test.ts`, and `IntroView` accessibility check.
+    - Command: `npm --prefix web run check`.
 
 - **[P2-BUG] Browser WebDAV sync overwrites or hard-deletes notes edited while the sync runs (no local recheck)** *(audit W3-CRYPTO-SYNC-PUBLISH, 2026-12-16)*
   - **Scope:** `web/src/rpc/browserWebdavSync.ts` (download `:2108`, merge `~:1927`, delete-local `:2189`, delete-remote 412 fallback `:2217`)
