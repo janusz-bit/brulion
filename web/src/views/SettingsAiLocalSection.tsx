@@ -19,6 +19,7 @@ import {
   type LocalLlmStatusDto,
   type LocalModelProgressDto,
 } from '@/rpc';
+import { useAppStore } from '@/store/appStore';
 import { InlineConfirm, SettingsCard } from './SettingsM7Primitives';
 
 type ContextOption = '4096' | '8192' | '16384' | '32768';
@@ -56,26 +57,36 @@ export function SettingsAiLocalSection({
   onChangeRuntimePath,
 }: SettingsAiLocalSectionProps) {
   const { t } = useI18n();
+  const isAndroid = useAppStore((s) => s.platform === 'android');
   const runtimeDescId = useId();
   const [status, setStatus] = useState<LocalLlmStatusDto>(DEFAULT_LOCAL_LLM_STATUS);
   const [progressByModel, setProgressByModel] = useState<Record<string, LocalModelProgressDto>>({});
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [inspectingCustom, setInspectingCustom] = useState(false);
   const [customError, setCustomError] = useState<string | null>(null);
+  const [runtimeError, setRuntimeError] = useState<string | null>(null);
   const [unloading, setUnloading] = useState(false);
-  const native = isTauriRuntime();
+  const native = isTauriRuntime() && !isAndroid;
   const radioRefs = useRef<Map<string, HTMLButtonElement | null>>(new Map());
 
   const refresh = useCallback(async () => {
-    const next = await aiLocalModelsStatus();
-    setStatus(next);
-  }, []);
+    if (isAndroid) return;
+    try {
+      const next = await aiLocalModelsStatus();
+      setStatus(next);
+      setRuntimeError(null);
+    } catch (err) {
+      setRuntimeError(err instanceof Error ? err.message : String(err));
+    }
+  }, [isAndroid]);
 
   useEffect(() => {
+    if (isAndroid) return;
     void refresh();
-  }, [refresh, runtimePath, activeModelId, contextTokens]);
+  }, [isAndroid, refresh, runtimePath, activeModelId, contextTokens]);
 
   useEffect(() => {
+    if (isAndroid) return;
     const unsub = subscribeLocalModelProgress((ev) => {
       if (ev.kind !== 'llm') return;
       setProgressByModel((prev) => ({ ...prev, [ev.modelId]: ev }));
@@ -84,7 +95,7 @@ export function SettingsAiLocalSection({
       }
     });
     return unsub;
-  }, [refresh]);
+  }, [isAndroid, refresh]);
 
   const curatedModels = status.models.filter((m) => !m.own);
   const customModels = status.models.filter((m) => m.own);
@@ -113,23 +124,33 @@ export function SettingsAiLocalSection({
   })();
 
   const handlePickBinary = async () => {
-    const picked = await pickLocalFile({ title: t('aiLocalRuntimePick') });
-    if (picked) {
-      onChangeRuntimePath(picked);
+    if (!native) return;
+    setRuntimeError(null);
+    try {
+      const picked = await pickLocalFile({ title: t('aiLocalRuntimePick') });
+      if (picked) {
+        onChangeRuntimePath(picked);
+      }
+    } catch (err) {
+      setRuntimeError(err instanceof Error ? err.message : String(err));
     }
   };
 
   const handleUnload = async () => {
     setUnloading(true);
+    setRuntimeError(null);
     try {
       await aiLocalStopServer();
       await refresh();
+    } catch (err) {
+      setRuntimeError(err instanceof Error ? err.message : String(err));
     } finally {
       setUnloading(false);
     }
   };
 
   const handleDownload = async (modelId: string) => {
+    if (!native) return;
     setProgressByModel((prev) => ({
       ...prev,
       [modelId]: {
@@ -141,35 +162,73 @@ export function SettingsAiLocalSection({
         percent: prev[modelId]?.percent ?? 0,
       },
     }));
-    const res = await aiLocalModelDownload(modelId);
-    setProgressByModel((prev) => ({ ...prev, [modelId]: res }));
-    await refresh();
+    try {
+      const res = await aiLocalModelDownload(modelId);
+      setProgressByModel((prev) => ({ ...prev, [modelId]: res }));
+      await refresh();
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      setProgressByModel((prev) => ({
+        ...prev,
+        [modelId]: {
+          kind: 'llm',
+          modelId,
+          status: 'error',
+          receivedBytes: prev[modelId]?.receivedBytes ?? 0,
+          totalBytes: prev[modelId]?.totalBytes ?? 0,
+          percent: prev[modelId]?.percent ?? 0,
+          error: message,
+        },
+      }));
+    }
   };
 
   const handlePause = async (modelId: string) => {
-    await aiLocalModelPause(modelId);
-    await refresh();
+    try {
+      await aiLocalModelPause(modelId);
+      await refresh();
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      setProgressByModel((prev) => ({
+        ...prev,
+        [modelId]: {
+          kind: 'llm',
+          modelId,
+          status: 'error',
+          receivedBytes: prev[modelId]?.receivedBytes ?? 0,
+          totalBytes: prev[modelId]?.totalBytes ?? 0,
+          percent: prev[modelId]?.percent ?? 0,
+          error: message,
+        },
+      }));
+    }
   };
 
   const handleDelete = async (modelId: string) => {
-    const next = await aiLocalModelDelete(modelId);
-    setStatus(next);
-    setConfirmDeleteId(null);
-    if (effectiveActiveId === modelId) {
-      onSelectModel('');
+    try {
+      const next = await aiLocalModelDelete(modelId);
+      setStatus(next);
+      setConfirmDeleteId(null);
+      if (effectiveActiveId === modelId) {
+        onSelectModel('');
+      }
+    } catch (err) {
+      setCustomError(err instanceof Error ? err.message : String(err));
+      setConfirmDeleteId(null);
     }
   };
 
   const handleAddCustom = async () => {
+    if (!native) return;
     setCustomError(null);
-    const picked = await pickLocalFile({
-      title: t('aiLocalCustomAdd'),
-      extensions: ['gguf'],
-      filterName: 'GGUF',
-    });
-    if (!picked) return;
-    setInspectingCustom(true);
     try {
+      const picked = await pickLocalFile({
+        title: t('aiLocalCustomAdd'),
+        extensions: ['gguf'],
+        filterName: 'GGUF',
+      });
+      if (!picked) return;
+      setInspectingCustom(true);
       const next = await aiLocalModelAddCustom(picked);
       setStatus(next);
     } catch (err) {
@@ -180,14 +239,15 @@ export function SettingsAiLocalSection({
   };
 
   const handleAttachProjector = async (modelId: string) => {
+    if (!native) return;
     setCustomError(null);
-    const picked = await pickLocalFile({
-      title: t('aiLocalAttachProjector'),
-      extensions: ['gguf'],
-      filterName: 'GGUF Projector',
-    });
-    if (!picked) return;
     try {
+      const picked = await pickLocalFile({
+        title: t('aiLocalAttachProjector'),
+        extensions: ['gguf'],
+        filterName: 'GGUF Projector',
+      });
+      if (!picked) return;
       const next = await aiLocalModelSetProjector(modelId, picked);
       setStatus(next);
     } catch (err) {
@@ -229,6 +289,20 @@ export function SettingsAiLocalSection({
     onSelectModel(nextId);
     radioRefs.current.get(nextId)?.focus();
   };
+
+  if (isAndroid) {
+    return (
+      <div className="ai-local" data-testid="settings-ai-local">
+        <div
+          className="sp-hint"
+          role="status"
+          data-testid="settings-ai-local-android-unavailable"
+        >
+          {t('aiLocalAndroidUnavailable')}
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="ai-local" data-testid="settings-ai-local">
@@ -273,7 +347,11 @@ export function SettingsAiLocalSection({
                 variant="ghost"
                 size="sm"
                 data-testid="settings-ai-local-runtime-guide"
-                onClick={() => void openExternalUrl('https://github.com/ggml-org/llama.cpp')}
+                onClick={() =>
+                  void openExternalUrl('https://github.com/ggml-org/llama.cpp').catch((err) => {
+                    setRuntimeError(err instanceof Error ? err.message : String(err));
+                  })
+                }
               >
                 <ExternalLink size={13} aria-hidden="true" />
                 <span>{t('aiLocalRuntimeGuide')}</span>
@@ -324,6 +402,17 @@ export function SettingsAiLocalSection({
           />
         </div>
       </div>
+
+      {runtimeError ? (
+        <div
+          className="sp-inline-error"
+          role="alert"
+          data-testid="settings-ai-local-runtime-error"
+        >
+          <CircleAlert size={13} aria-hidden="true" />
+          <span>{runtimeError}</span>
+        </div>
+      ) : null}
 
       {/* Curated GGUF catalog */}
       <SettingsCard

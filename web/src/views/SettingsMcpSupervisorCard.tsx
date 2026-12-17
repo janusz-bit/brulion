@@ -17,6 +17,8 @@ import { InlineConfirm, SettingsCard, SettingsSwitchRow } from './SettingsM7Prim
 export function SettingsMcpSupervisorCard({ nativeTauri }: { nativeTauri: boolean }) {
   const { t } = useI18n();
   const pushToast = useAppStore((s) => s.pushToast);
+  const isAndroid = useAppStore((s) => s.platform === 'android');
+  const mcpSupported = nativeTauri && !isAndroid;
 
   const [status, setStatus] = useState<McpSupervisorStatusDto | null>(null);
   const [portDraft, setPortDraft] = useState('8780');
@@ -28,6 +30,17 @@ export function SettingsMcpSupervisorCard({ nativeTauri }: { nativeTauri: boolea
   const [copiedEndpoint, setCopiedEndpoint] = useState(false);
   const copiedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
+  const reportError = useCallback(
+    (err: unknown, prefix: string) => {
+      pushToast({
+        id: `${prefix}-${Date.now()}`,
+        message: err instanceof Error ? err.message : String(err),
+        tone: 'danger',
+      });
+    },
+    [pushToast],
+  );
+
   useEffect(() => {
     return () => {
       if (copiedTimerRef.current !== null) {
@@ -38,18 +51,22 @@ export function SettingsMcpSupervisorCard({ nativeTauri }: { nativeTauri: boolea
   }, []);
 
   const loadStatus = useCallback(async () => {
-    if (!nativeTauri) return;
-    const s = await mcpSupervisorStatus();
-    setStatus(s);
-    setPortDraft(String(s.port));
-    setPublicUrlDraft(s.publicUrl);
-  }, [nativeTauri]);
+    if (!mcpSupported) return;
+    try {
+      const s = await mcpSupervisorStatus();
+      setStatus(s);
+      setPortDraft(String(s.port));
+      setPublicUrlDraft(s.publicUrl);
+    } catch (err) {
+      reportError(err, 'mcp-status-err');
+    }
+  }, [mcpSupported, reportError]);
 
   useEffect(() => {
     void loadStatus();
-    if (!nativeTauri) return;
+    if (!mcpSupported) return;
     return subscribeMcpStatus((s) => setStatus(s));
-  }, [loadStatus, nativeTauri]);
+  }, [loadStatus, mcpSupported]);
 
   const portNum = Number.parseInt(portDraft, 10);
   const portInvalid = Number.isNaN(portNum) || portNum < 1024 || portNum > 65535;
@@ -72,7 +89,7 @@ export function SettingsMcpSupervisorCard({ nativeTauri }: { nativeTauri: boolea
   };
 
   const handleToggle = async () => {
-    if (!nativeTauri || busy) return;
+    if (!mcpSupported || busy) return;
     setBusy(true);
     try {
       const next = await mcpSupervisorConfigure({
@@ -82,67 +99,85 @@ export function SettingsMcpSupervisorCard({ nativeTauri }: { nativeTauri: boolea
       });
       setStatus(next);
     } catch (err) {
-      pushToast({
-        id: `mcp-err-${Date.now()}`,
-        message: err instanceof Error ? err.message : String(err),
-        tone: 'danger',
-      });
+      reportError(err, 'mcp-err');
     } finally {
       setBusy(false);
     }
   };
 
   const handleApplyConfig = async () => {
-    if (!nativeTauri || portInvalid || publicUrlInvalid) return;
-    const next = await mcpSupervisorConfigure({
-      port: portNum,
-      publicUrl: trimmedPublic,
-    });
-    setStatus(next);
+    if (!mcpSupported || portInvalid || publicUrlInvalid) return;
+    try {
+      const next = await mcpSupervisorConfigure({
+        port: portNum,
+        publicUrl: trimmedPublic,
+      });
+      setStatus(next);
+    } catch (err) {
+      reportError(err, 'mcp-config-err');
+    }
   };
 
   const handleReadOnlyChange = async (readOnly: boolean) => {
-    if (!nativeTauri) return;
-    const next = await mcpSupervisorConfigure({ readOnly });
-    setStatus(next);
+    if (!mcpSupported) return;
+    try {
+      const next = await mcpSupervisorConfigure({ readOnly });
+      setStatus(next);
+    } catch (err) {
+      reportError(err, 'mcp-readonly-err');
+    }
   };
 
   const handleSavePassword = async () => {
-    if (!nativeTauri || !passwordDraft.trim()) return;
-    const next = await mcpSupervisorConfigure({ password: passwordDraft.trim() });
-    setStatus(next);
-    setPasswordDraft('');
-    setEditingPassword(false);
+    if (!mcpSupported || !passwordDraft.trim()) return;
+    try {
+      const next = await mcpSupervisorConfigure({ password: passwordDraft.trim() });
+      setStatus(next);
+      setPasswordDraft('');
+      setEditingPassword(false);
+    } catch (err) {
+      reportError(err, 'mcp-pw-save-err');
+    }
   };
 
   const handleClearPassword = async () => {
-    if (!nativeTauri) return;
-    const next = await mcpSupervisorConfigure({ clearPassword: true });
-    setStatus(next);
-    setConfirmClearPw(false);
+    if (!mcpSupported) return;
+    try {
+      const next = await mcpSupervisorConfigure({ clearPassword: true });
+      setStatus(next);
+      setConfirmClearPw(false);
+    } catch (err) {
+      reportError(err, 'mcp-pw-clear-err');
+    }
   };
 
   const handleRestart = async () => {
-    if (!nativeTauri || busy) return;
+    if (!mcpSupported || busy) return;
     setBusy(true);
     try {
       const next = await mcpSupervisorRestart();
       setStatus(next);
+    } catch (err) {
+      reportError(err, 'mcp-restart-err');
     } finally {
       setBusy(false);
     }
   };
 
   const handleClearLog = async () => {
-    if (!nativeTauri) return;
-    const next = await mcpSupervisorClearLog();
-    setStatus(next);
+    if (!mcpSupported) return;
+    try {
+      const next = await mcpSupervisorClearLog();
+      setStatus(next);
+    } catch (err) {
+      reportError(err, 'mcp-log-clear-err');
+    }
   };
 
   const handleCopyEndpoint = () => {
     const url = status?.endpoint ?? 'http://127.0.0.1:8780/mcp';
     if (navigator.clipboard?.writeText) {
-      void navigator.clipboard.writeText(url);
+      void navigator.clipboard.writeText(url).catch(() => {});
     }
     setCopiedEndpoint(true);
     pushToast({ id: `mcp-copy-${Date.now()}`, message: t('commonCopied'), tone: 'success' });
@@ -174,7 +209,7 @@ export function SettingsMcpSupervisorCard({ nativeTauri }: { nativeTauri: boolea
             label={stateLabel(currentState)}
             testId="mcp-remote-status"
           />
-          {nativeTauri ? (
+          {mcpSupported ? (
             <button
               type="button"
               role="switch"
@@ -194,8 +229,13 @@ export function SettingsMcpSupervisorCard({ nativeTauri }: { nativeTauri: boolea
         </div>
       }
     >
-      {!nativeTauri ? (
-        <p className="sp-hint">{t('commonUnavailableInBuild')}</p>
+      {!mcpSupported ? (
+        <p
+          className="sp-hint"
+          data-testid={isAndroid ? 'mcp-remote-android-unavailable' : undefined}
+        >
+          {isAndroid ? t('mcpRemoteAndroidUnavailable') : t('commonUnavailableInBuild')}
+        </p>
       ) : (
         <div className="m9b-server">
           <div className="m9b-field">

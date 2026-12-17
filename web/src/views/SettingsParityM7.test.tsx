@@ -6,7 +6,9 @@ import { en } from '@/i18n/en';
 import { BrulionClient, createMockTransport, type AppSettingsSnapshot } from '@/rpc';
 import { mockAppSettings } from '@/rpc/transports/mock';
 import { useAppStore } from '@/store/appStore';
+import { SettingsAiLocalSection } from './SettingsAiLocalSection';
 import { SettingsEditorSection } from './SettingsEditorSection';
+import { SettingsMcpSupervisorCard } from './SettingsMcpSupervisorCard';
 
 function setViewportWidth(width: number) {
   Object.defineProperty(window, 'innerWidth', {
@@ -488,6 +490,229 @@ describe('Milestone 7: Full Settings, Themes, Layout & Shortcuts Parity', () => 
       expect(ocrCard.querySelector('.io-web-notice')).toBeInTheDocument();
     } finally {
       spy.mockRestore();
+    }
+  });
+
+  it('places About at the bottom of Settings navigation after Integrations & Tools and indexes Local AI, ACP, MCP, Vault Rules, URI links, and Chat Hooks', async () => {
+    const { settings } = await renderSettings({ language: 'en' });
+
+    const navButtons = Array.from(settings.querySelectorAll('.settings-nav-btn')).map((el) =>
+      el.getAttribute('data-testid'),
+    );
+    const aiIdx = navButtons.indexOf('settings-nav-ai');
+    const aboutIdx = navButtons.indexOf('settings-nav-about');
+    expect(aiIdx).toBeGreaterThan(-1);
+    expect(aboutIdx).toBeGreaterThan(aiIdx);
+    expect(navButtons[navButtons.length - 1]).toBe('settings-nav-about');
+
+    const integrationsGroup = within(settings).getByTestId('settings-group-integrations');
+    const aboutNav = within(settings).getByTestId('settings-nav-about');
+    expect(
+      integrationsGroup.compareDocumentPosition(aboutNav) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+
+    const searchInput = within(settings).getByTestId('settings-search-input');
+    const expectedMatches: Array<{ query: string; section: string; matchId: string }> = [
+      { query: 'gguf', section: 'settings-nav-ai', matchId: 'settings-search-match-ai-local' },
+      { query: 'tailscale', section: 'settings-nav-ai', matchId: 'settings-search-match-ai-acp-share' },
+      { query: 'mcp', section: 'settings-nav-ai', matchId: 'settings-search-match-ai-mcp-server' },
+      {
+        query: 'vault rules',
+        section: 'settings-nav-automation',
+        matchId: 'settings-search-match-automation-vault-rules',
+      },
+      {
+        query: 'brulion://',
+        section: 'settings-nav-automation',
+        matchId: 'settings-search-match-automation-uri-links',
+      },
+      {
+        query: 'chat hooks',
+        section: 'settings-nav-automation',
+        matchId: 'settings-search-match-automation-chat-hooks',
+      },
+    ];
+
+    for (const item of expectedMatches) {
+      fireEvent.change(searchInput, { target: { value: item.query } });
+      expect(within(settings).getByTestId(item.section)).toBeInTheDocument();
+      expect(within(settings).getByTestId(item.matchId)).toBeInTheDocument();
+    }
+  });
+
+  it('exposes AI Settings in Command Palette and opens Settings directly on the AI section', async () => {
+    setViewportWidth(1280);
+    const client = new BrulionClient(createMockTransport({ language: 'en', platform: 'linux' }));
+    render(<App client={client} />);
+    await screen.findByTestId('journal-view');
+
+    act(() => {
+      useAppStore.getState().setPaletteOpen(true);
+    });
+    const input = await screen.findByLabelText(en.palettePlaceholder);
+    fireEvent.change(input, { target: { value: 'AI settings' } });
+
+    const option = await screen.findByRole('option', { name: /AI settings/i });
+    fireEvent.click(option);
+
+    const settings = await screen.findByTestId('settings-view');
+    expect(within(settings).getByTestId('settings-ai-section')).toBeInTheDocument();
+  });
+
+  it('hides dead-end Local LLM downloads/pickers and MCP server toggle on Android and catches RPC rejections cleanly', async () => {
+    const unhandled: unknown[] = [];
+    const onUnhandled = (reason: unknown) => unhandled.push(reason);
+    process.on('unhandledRejection', onUnhandled);
+
+    let cbId = 1;
+    const invoke = vi.fn(async (cmd: string) => {
+      if (cmd === 'plugin:event|listen') return cbId++;
+      if (cmd === 'ai_local_models_status') {
+        return {
+          runtimeAvailable: true,
+          runtimePath: '/usr/bin/llama-server',
+          runningModelId: 'qwen-3b',
+          activeModelId: 'qwen-3b',
+          contextTokens: 8192,
+          recommendedThreads: 4,
+          models: [
+            {
+              id: 'qwen-3b',
+              name: 'Qwen 3B Żółć',
+              bytes: 2_000_000_000,
+              quantization: 'Q4_K_M',
+              format: 'GGUF',
+              installed: false,
+              own: false,
+              sees: false,
+              status: 'missing',
+              percent: 0,
+              receivedBytes: 0,
+              totalBytes: 2_000_000_000,
+              trainedContext: 8192,
+            },
+          ],
+        };
+      }
+      if (cmd === 'ai_local_model_download') {
+        throw new Error('Brak miejsca na dysku: żółć');
+      }
+      if (cmd === 'ai_local_stop_server') {
+        throw new Error('Nie można zatrzymać serwera');
+      }
+      if (cmd === 'mcp_supervisor_status') {
+        return {
+          enabled: true,
+          state: 'running',
+          port: 8780,
+          publicUrl: '',
+          endpoint: 'http://127.0.0.1:8780/mcp',
+          readOnly: false,
+          hasPassword: false,
+          failures: 0,
+          maxFailures: 5,
+          nextRestartDelayMs: 0,
+          log: ['started'],
+        };
+      }
+      if (cmd === 'mcp_supervisor_restart' || cmd === 'mcp_supervisor_clear_log' || cmd === 'mcp_supervisor_configure') {
+        throw new Error('brulion-cli nie znaleziono');
+      }
+      return undefined;
+    });
+
+    window.__TAURI_INTERNALS__ = {
+      invoke,
+      convertFileSrc: vi.fn((p: string) => p),
+      transformCallback: vi.fn(() => cbId++),
+      unregisterCallback: vi.fn(),
+    };
+    window.__TAURI_EVENT_PLUGIN_INTERNALS__ = {
+      unregisterListener: vi.fn(),
+    };
+
+    try {
+      // 1. Android: local LLM hides binary picker & GGUF download; MCP hides toggle & shows unavailable notice
+      useAppStore.setState({ platform: 'android', language: 'en', toasts: [] });
+      const androidView = render(
+        <div>
+          <SettingsAiLocalSection
+            activeModelId=""
+            contextTokens={8192}
+            runtimePath=""
+            onSelectModel={vi.fn()}
+            onChangeContextTokens={vi.fn()}
+            onChangeRuntimePath={vi.fn()}
+          />
+          <SettingsMcpSupervisorCard nativeTauri />
+        </div>,
+      );
+      await act(settle);
+
+      expect(screen.getByTestId('settings-ai-local-android-unavailable')).toBeInTheDocument();
+      expect(screen.queryByTestId('settings-ai-local-runtime-pick')).not.toBeInTheDocument();
+      expect(screen.queryByTestId('settings-ai-local-catalog')).not.toBeInTheDocument();
+      expect(screen.queryByTestId('settings-ai-local-custom-add')).not.toBeInTheDocument();
+
+      expect(screen.getByTestId('mcp-remote-android-unavailable')).toBeInTheDocument();
+      expect(screen.queryByTestId('mcp-remote-toggle')).not.toBeInTheDocument();
+      expect(invoke).not.toHaveBeenCalledWith('mcp_supervisor_status', expect.anything(), undefined);
+      androidView.unmount();
+
+      // 2. Desktop: RPC rejections are caught cleanly, reset downloading/busy state, and leave 0 unhandled rejections
+      useAppStore.setState({ platform: 'linux', language: 'en', toasts: [] });
+      render(
+        <div>
+          <SettingsAiLocalSection
+            activeModelId="qwen-3b"
+            contextTokens={8192}
+            runtimePath="/usr/bin/llama-server"
+            onSelectModel={vi.fn()}
+            onChangeContextTokens={vi.fn()}
+            onChangeRuntimePath={vi.fn()}
+          />
+          <SettingsMcpSupervisorCard nativeTauri />
+        </div>,
+      );
+      await act(settle);
+
+      // Failed download resets out of 'downloading' into 'failed' with inline alert
+      fireEvent.click(screen.getByTestId('settings-ai-local-model-qwen-3b-download'));
+      await act(settle);
+      expect(screen.getByTestId('settings-ai-local-model-qwen-3b')).toHaveAttribute(
+        'data-state',
+        'failed',
+      );
+      expect(screen.getByTestId('settings-ai-local-model-qwen-3b-error')).toHaveTextContent(
+        'Brak miejsca na dysku: żółć',
+      );
+
+      // Failed unload catches cleanly and resets unloading state
+      const unloadBtn = screen.getByTestId('settings-ai-local-runtime-unload');
+      fireEvent.click(unloadBtn);
+      await act(settle);
+      expect(unloadBtn).not.toBeDisabled();
+      expect(screen.getByTestId('settings-ai-local-runtime-error')).toHaveTextContent(
+        'Nie można zatrzymać serwera',
+      );
+
+      // MCP restart and read-only toggle rejections are caught cleanly and reset busy state
+      const restartBtn = screen.getByTestId('mcp-remote-restart');
+      fireEvent.click(restartBtn);
+      await act(settle);
+      expect(restartBtn).not.toBeDisabled();
+
+      fireEvent.click(screen.getByTestId('mcp-remote-readonly-toggle'));
+      await act(settle);
+
+      await new Promise((r) => setTimeout(r, 0));
+      expect(unhandled).toEqual([]);
+      expect(useAppStore.getState().toasts.some((t) => t.tone === 'danger')).toBe(true);
+    } finally {
+      process.off('unhandledRejection', onUnhandled);
+      delete window.__TAURI_INTERNALS__;
+      delete (window as { __TAURI_EVENT_PLUGIN_INTERNALS__?: unknown })
+        .__TAURI_EVENT_PLUGIN_INTERNALS__;
     }
   });
 });

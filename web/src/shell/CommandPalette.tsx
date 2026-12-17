@@ -130,6 +130,7 @@ interface PaletteOption {
     | 'theme-system'
     | 'language-settings'
     | 'sync-settings'
+    | 'ai-settings'
     | 'about';
 }
 
@@ -699,6 +700,31 @@ export function CommandPalette() {
         lifecycleAction: 'sync-settings',
       },
       {
+        id: 'restored-ai-settings',
+        title: t('palCmdAiSettings'),
+        description: '',
+        group: t('paletteGroupActions'),
+        keywords: [
+          'ai',
+          'assistant',
+          'asystent',
+          'ki',
+          'claude',
+          'anthropic',
+          'openai',
+          'ollama',
+          'llm',
+          'local',
+          'gguf',
+          'mcp',
+          'acp',
+          'model',
+          'ustawienia ai',
+          'einstellungen',
+        ],
+        lifecycleAction: 'ai-settings',
+      },
+      {
         id: 'restored-about',
         title: t('palCmdAbout'),
         description: '',
@@ -1092,6 +1118,9 @@ export function CommandPalette() {
           break;
         case 'sync-settings':
           safeRun(openSettingsSection('sync'));
+          break;
+        case 'ai-settings':
+          safeRun(openSettingsSection('ai'));
           break;
         case 'about':
           safeRun(openSettingsSection('about'));

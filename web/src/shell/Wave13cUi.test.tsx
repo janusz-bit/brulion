@@ -85,21 +85,23 @@ describe('Wave 13C: Settings Search & Pills, Graph Cockpit, Calendar/Tasks/Searc
     fireEvent.click(within(screen.getByTestId('desktop-rail')).getByRole('button', { name: 'Settings' }));
     const settings = await screen.findByTestId('settings-view');
 
-    // Grouped rounded-card sidebar navigation: Connections, Core, and Integrations & Tools
+    // Grouped rounded-card sidebar navigation: Connections, Core, Integrations & Tools, and About
     const connectionsGroup = within(settings).getByTestId('settings-group-connections');
     const coreGroup = within(settings).getByTestId('settings-group-core');
     const integrationsGroup = within(settings).getByTestId('settings-group-integrations');
+    const aboutGroup = within(settings).getByTestId('settings-group-about');
     expect(within(connectionsGroup).getByTestId('settings-nav-vault')).toBeInTheDocument();
     expect(within(connectionsGroup).getByTestId('settings-nav-sync')).toBeInTheDocument();
     expect(within(connectionsGroup).getByTestId('settings-nav-reminders')).toBeInTheDocument();
     expect(within(coreGroup).getByTestId('settings-nav-appearance')).toBeInTheDocument();
     expect(within(coreGroup).getByTestId('settings-nav-security')).toBeInTheDocument();
-    expect(within(coreGroup).getByTestId('settings-nav-about')).toBeInTheDocument();
+    expect(within(coreGroup).queryByTestId('settings-nav-about')).not.toBeInTheDocument();
     expect(within(integrationsGroup).getByTestId('settings-nav-ai')).toBeInTheDocument();
     expect(within(integrationsGroup).getByTestId('settings-nav-integrations')).toBeInTheDocument();
     expect(within(integrationsGroup).getByTestId('settings-nav-automation')).toBeInTheDocument();
     expect(within(integrationsGroup).getByTestId('settings-nav-publish')).toBeInTheDocument();
     expect(within(integrationsGroup).getByTestId('settings-nav-extensions')).toBeInTheDocument();
+    expect(within(aboutGroup).getByTestId('settings-nav-about')).toBeInTheDocument();
 
     // Live status pills
     expect(within(settings).getByTestId('settings-status-pill-appearance')).toHaveTextContent(

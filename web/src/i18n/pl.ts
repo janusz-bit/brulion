@@ -128,6 +128,7 @@ export const pl = {
   palCmdThemeSystem: 'Motyw jak w systemie',
   palCmdLanguage: 'Zmień język',
   palCmdSyncCenter: 'Centrum synchronizacji',
+  palCmdAiSettings: 'Ustawienia AI',
   palCmdAbout: 'O Brulionie',
   modeOutline: 'Konspekt',
   modeSource: 'Źródło',
@@ -4421,6 +4422,8 @@ export const pl = {
   settingsAiProviderOff: 'Wyłączone',
   settingsAiProviderLocal: 'Na urządzeniu',
   aiLocalIntro: 'Uruchamia model GGUF na tym urządzeniu przez llama.cpp. Notatki go nie opuszczają.',
+  aiLocalAndroidUnavailable:
+    'Lokalne modele GGUF wymagają desktopowego środowiska llama-server i nie są dostępne na Androidzie. Użyj Anthropic, API zgodnego z OpenAI albo połącz się z komputerem przez ACP.',
   aiLocalRuntimeReady: 'Gotowe',
   aiLocalRuntimeStarting: 'Uruchamianie {model}…',
   aiLocalRuntimeRunning: 'Działa {model}',
@@ -4887,6 +4890,8 @@ export const pl = {
   // Remote MCP server
   mcpRemoteCardTitle: 'Zdalny serwer MCP',
   mcpRemoteCardDesc: 'Dla claude.ai i ChatGPT: udostępnia im narzędzia tego notatnika przez HTTP.',
+  mcpRemoteAndroidUnavailable:
+    'Zdalny serwer MCP wymaga desktopowego pliku binarnego brulion-cli i nie jest dostępny na Androidzie.',
   mcpRemoteToggleAria: 'Zdalny serwer MCP',
   mcpRemoteStateOff: 'Wyłączony',
   mcpRemoteStateStarting: 'Uruchamianie',
