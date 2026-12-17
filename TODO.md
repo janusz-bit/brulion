@@ -116,19 +116,6 @@ orchestrator runs.
     - Failing-first Vitest tests in `CalendarView.test.tsx`, `AttachmentsView.test.tsx`, `appStore` navigation history test, and `ExtensionsVmUi.test.tsx` with Polish paths/titles (`Załączniki/umowa-źródłowa.pdf#page=3`, `Spotkanie żółw`).
     - Command: `npm --prefix web run check`.
 
-- **[P2-BUG] Browser WebDAV sync overwrites or hard-deletes notes edited while the sync runs (no local recheck)** *(audit W3-CRYPTO-SYNC-PUBLISH, 2026-12-16)*
-  - **Scope:** `web/src/rpc/browserWebdavSync.ts` (download `:2108`, merge `~:1927`, delete-local `:2189`, delete-remote 412 fallback `:2217`)
-  - **Problem:**
-    - Local files are read once (`vault.listFiles()`, `:1848`). After many network awaits, the code calls `vault.writeFile` or deletes with no re-check.
-    - The bridge writes and deletes directly on `MemFs` (`src-wasm/src/bridge.rs:343-385`), with no trash and no history.
-    - The Rust engine calls `check_local_unchanged` before each of these steps (`syncrun.rs:1537`).
-    - Trigger: `Projekty/Spotkanie ąćęłńóśźż.md` is planned for download, and the user keeps typing during the GET. The autosave is overwritten by the server version. For delete-local, the fresh edit is hard-deleted.
-  - **Done when:** before each write or delete, the file is re-read with `bridge.readVaultFile` and compared with the listed hash. If it differs, the path is skipped without updating its state, so the next run uploads or merges it.
-  - **Tests:**
-    - First a failing Vitest case in `browserWebdavSync.test.ts`: the fake `fetch` for the GET writes new bytes into the mock vault before answering.
-    - Assert that the edit survives and the next run uploads it. Repeat for merge and delete-local.
-    - Command: `npm --prefix web run check`.
-
 - **[P2-BUG] "Cancel" in the deletion-guard modal fails on desktop and leaves the modal open** *(audit W3-CRYPTO-SYNC-PUBLISH, 2026-12-16)*
   - **Scope:** `src-tauri/src/sync.rs` (`sync_resolve_deletion_guard`, `:2050-2060`), `web/src/store/appStore.ts` (`resolveSyncDeletionGuard`, `:5067-5072`)
   - **Problem:**
