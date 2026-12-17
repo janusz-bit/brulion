@@ -297,25 +297,56 @@
     margin-bottom: var(--brulion-space-2);
     gap: var(--brulion-space-2);
   }
-  .graph-view .graph-canvas-wrap,
-  :root[data-mobile-shell='true'] .shell-sheet .graph-view .graph-canvas-wrap {
-    display: flex;
-    flex-direction: column;
-    min-height: 440px;
-    height: max(440px, calc(100dvh - 230px));
-  }
-  .graph-view .graph-cockpit-body--with-preview .graph-canvas-wrap,
-  :root[data-mobile-shell='true'] .shell-sheet .graph-view .graph-cockpit-body--with-preview .graph-canvas-wrap {
-    height: 440px;
-  }
-  .graph-view .graph-canvas--cockpit,
-  :root[data-mobile-shell='true'] .shell-sheet .graph-view .graph-canvas--cockpit {
-    flex: 1 1 auto;
-    height: 100%;
-    min-height: 400px;
-  }
 }
-/* From android-mobile.css */
-:root[data-mobile-shell='true'] .graph-canvas-wrap {
-  min-height: 56dvh;
+/* Mobile: clear the floating bottom pill (.mobile-pill-wrap: fixed, z-index 45, a 14px fade, the
+ * 60px capsule and max(12px, the bottom safe area) below it). The view fills the sheet below the
+ * top bar and keeps the pill's room as its bottom padding; the canvas takes what the header and
+ * the toolbars leave, so its hint ends above the pill whatever the device's safe areas are. */
+:root[data-mobile-shell='true'] .graph-view {
+  --graph-pill-clearance: calc(
+    116px + max(env(safe-area-inset-bottom, 0px), var(--brulion-safe-bottom))
+  );
+  --graph-top-bar: calc(56px + max(env(safe-area-inset-top, 0px), var(--brulion-safe-top)));
+}
+:root[data-mobile-shell='true'] .graph-view.view-container,
+:root[data-mobile-shell='true'] .shell-sheet .graph-view.view-container {
+  display: flex;
+  flex-direction: column;
+  box-sizing: border-box;
+  min-width: 0;
+  min-height: calc(100dvh - var(--graph-top-bar));
+  padding-bottom: var(--graph-pill-clearance);
+}
+:root[data-mobile-shell='true'] .graph-view .graph-cockpit-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  grid-template-rows: minmax(0, 1fr);
+}
+:root[data-mobile-shell='true'] .graph-view .graph-cockpit-body--with-preview {
+  grid-template-rows: auto auto;
+}
+:root[data-mobile-shell='true'] .graph-view .graph-canvas-wrap {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 300px;
+  height: auto;
+}
+:root[data-mobile-shell='true'] .graph-view .graph-cockpit-body--with-preview .graph-canvas-wrap {
+  /* With a node picked the preview card comes below: the canvas leaves it room on screen. */
+  height: min(440px, calc(100dvh - var(--graph-top-bar) - var(--graph-pill-clearance)));
+}
+:root[data-mobile-shell='true'] .graph-view .graph-canvas--cockpit {
+  flex: 1 1 auto;
+  height: auto;
+  min-height: 240px;
+}
+:root[data-mobile-shell='true'] .graph-view .graph-cockpit-hint {
+  flex: none;
+  overflow-wrap: anywhere;
+}
+:root[data-mobile-shell='true'] .graph-view .graph-preview-pane {
+  min-width: 0;
+  min-height: 0;
+  overflow-wrap: anywhere;
 }

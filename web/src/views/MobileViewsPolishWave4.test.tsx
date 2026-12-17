@@ -245,7 +245,8 @@ describe('Wave 4 Mobile Views Polish (Agents, Search, Bases, Calendar, Canvas, G
     expect(richCss).toMatch(/\.canvas-view \.view-subtitle\s*\{\s*display:\s*none;/);
     expect(richCss).toMatch(/\.canvas-view[\s\S]*?calc\(96px \+ env\(safe-area-inset-bottom, 0px\)\)/);
     expect(richCss).toMatch(/\.graph-view \.view-subtitle[\s\S]*?display:\s*none;/);
-    expect(richCss).toMatch(/\.graph-view \.graph-canvas-wrap[\s\S]*?min-height:\s*440px;/);
+    // The phone's canvas fills what is left above the floating pill (GraphView.config.test.tsx).
+    expect(richCss).toMatch(/\.graph-view \.graph-canvas-wrap \{[^}]*min-height:\s*300px;/);
   });
 
   it('SettingsView mobile CSS grids .ai-provider-seg .b-segmented (not the outer .ai-provider-seg wrapper) at <= 560px', () => {

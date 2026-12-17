@@ -12,6 +12,7 @@ import {
   X,
 } from 'lucide-react';
 import {
+  useCallback,
   useEffect,
   useMemo,
   useRef,
@@ -21,7 +22,12 @@ import {
 } from 'react';
 import { Badge, Button, Chip, EmptyState } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
-import type { GraphColorGroupDto, GraphDataResult, PageDetail } from '@/rpc';
+import type {
+  GraphColorGroupDto,
+  GraphConfigDto,
+  GraphDataResult,
+  PageDetail,
+} from '@/rpc';
 import { useViewport } from '@/shell/useViewport';
 import { useAppStore } from '@/store/appStore';
 import '@/styles/views/GraphView.css';
@@ -201,6 +207,83 @@ export function computeRelaxedGraphLayout(
   return result;
 }
 
+/** What `.brulion/graph.json` means when it is missing (the Rust side's `default_graph_config`). */
+export const DEFAULT_GRAPH_CONFIG: GraphConfigDto = {
+  colorGroups: [],
+  showTags: false,
+  showAttachments: false,
+  showOrphans: true,
+  showArrows: false,
+  centerStrength: 0.45,
+  repelStrength: 10,
+  linkStrength: 0.8,
+  linkDistance: 140,
+};
+
+/** The colour of a group whose colour cannot be read (the accent, like a new group's). */
+const FALLBACK_GROUP_COLOR = 'var(--brulion-accent)';
+
+/** Force sliders write the config once they rest this long, not on every step of a drag. */
+const SLIDER_SAVE_DELAY_MS = 350;
+
+function finiteOr(value: unknown, fallback: number): number {
+  return typeof value === 'number' && Number.isFinite(value) ? value : fallback;
+}
+
+function boolOr(value: unknown, fallback: boolean): boolean {
+  return typeof value === 'boolean' ? value : fallback;
+}
+
+function normalizeColorGroups(raw: unknown): GraphColorGroupDto[] | null {
+  if (!Array.isArray(raw)) return null;
+  const groups: GraphColorGroupDto[] = [];
+  for (const entry of raw) {
+    if (!entry || typeof entry !== 'object') continue;
+    const { query, color } = entry as { query?: unknown; color?: unknown };
+    if (typeof query !== 'string' || query.trim().length === 0) continue;
+    groups.push({
+      query: query.trim(),
+      color: typeof color === 'string' && color.trim().length > 0 ? color : FALLBACK_GROUP_COLOR,
+    });
+  }
+  return groups;
+}
+
+/**
+ * The graph settings a payload carries, every field checked (the file comes from sync and from
+ * Obsidian), or `null` when it carries none — then nothing is known about the file yet.
+ */
+export function normalizeGraphConfig(
+  rawConfig: unknown,
+  rawGroups?: unknown,
+): GraphConfigDto | null {
+  if (!rawConfig || typeof rawConfig !== 'object' || Array.isArray(rawConfig)) return null;
+  const c = rawConfig as Record<string, unknown>;
+  const d = DEFAULT_GRAPH_CONFIG;
+  return {
+    colorGroups: normalizeColorGroups(c.colorGroups) ?? normalizeColorGroups(rawGroups) ?? [],
+    showTags: boolOr(c.showTags, d.showTags),
+    showAttachments: boolOr(c.showAttachments, d.showAttachments),
+    showOrphans: boolOr(c.showOrphans, d.showOrphans),
+    showArrows: boolOr(c.showArrows, d.showArrows),
+    centerStrength: finiteOr(c.centerStrength, d.centerStrength),
+    repelStrength: finiteOr(c.repelStrength, d.repelStrength),
+    linkStrength: finiteOr(c.linkStrength, d.linkStrength),
+    linkDistance: finiteOr(c.linkDistance, d.linkDistance),
+  };
+}
+
+function graphConfigKey(config: GraphConfigDto): string {
+  return JSON.stringify(config);
+}
+
+/** Tells the store what the file now holds, so the next visit to the graph starts from it. */
+function publishGraphConfig(config: GraphConfigDto) {
+  useAppStore.setState((s) => ({
+    graph: { ...s.graph, config, colorGroups: config.colorGroups },
+  }));
+}
+
 function clampZoom(value: number): number {
   return Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, Math.round(value * 100) / 100));
 }
@@ -241,7 +324,6 @@ export function GraphView() {
   const tags = useAppStore((s) => s.tags);
   const client = useAppStore((s) => s.client);
   const openPage = useAppStore((s) => s.openPage);
-  const pushToast = useAppStore((s) => s.pushToast);
   const { usesPill: compact } = useViewport();
 
   const [hoveredId, setHoveredId] = useState<string | null>(null);
@@ -257,27 +339,46 @@ export function GraphView() {
 
   // Obsidian Graph parity state
   const [localOnly, setLocalOnly] = useState(false);
-  const [showTags, setShowTags] = useState(false);
-  const [showAttachments, setShowAttachments] = useState(false);
-  const [showOrphans, setShowOrphans] = useState(true);
-  const [showArrows, setShowArrows] = useState(false);
   const [colorGroupsOpen, setColorGroupsOpen] = useState(false);
-  const [colorGroups, setColorGroups] = useState<GraphColorGroupDto[]>(
-    () => storeGraph.colorGroups ?? storeGraph.config?.colorGroups ?? [],
-  );
   const [newGroupQuery, setNewGroupQuery] = useState('');
   const [newGroupColor, setNewGroupColor] = useState(GROUP_COLOR_OPTIONS[0]!.value);
-  const [centerStrength, setCenterStrength] = useState(
-    () => storeGraph.config?.centerStrength ?? 0.4,
-  );
-  const [repelStrength, setRepelStrength] = useState(
-    () => storeGraph.config?.repelStrength ?? 10,
-  );
-  const [linkStrength, setLinkStrength] = useState(() => storeGraph.config?.linkStrength ?? 0.6);
   const [remoteGraph, setRemoteGraph] = useState<GraphDataResult | null>(null);
   const [configVersion, setConfigVersion] = useState(0);
   const [timelapseActive, setTimelapseActive] = useState(false);
   const [timelapseStep, setTimelapseStep] = useState<number>(0);
+
+  // The settings kept in `.brulion/graph.json`. `graph.saveConfig` replaces the whole file, so every
+  // write starts from what the file holds: the view takes each config that arrives (from the store
+  // or its own `graph.data`) unless the user's own edit is still on its way to the file.
+  const [initialConfig] = useState(() =>
+    normalizeGraphConfig(storeGraph.config, storeGraph.colorGroups),
+  );
+  const [graphConfig, setGraphConfig] = useState<GraphConfigDto>(
+    () => initialConfig ?? DEFAULT_GRAPH_CONFIG,
+  );
+  const configRef = useRef<GraphConfigDto>(graphConfig);
+  /** The key of the last config known to be in the file; `null` until one is known. */
+  const fileConfigKeyRef = useRef<string | null>(
+    initialConfig ? graphConfigKey(initialConfig) : null,
+  );
+  /** Edits made here that the file does not hold yet. */
+  const unsavedEditsRef = useRef(0);
+  const saveChainRef = useRef<Promise<void>>(Promise.resolve());
+  const sliderTimerRef = useRef<number | null>(null);
+  const baseFetchRef = useRef<Promise<void> | null>(null);
+  /** Counts writes of the config: a fetch begun before a write carries the file as it was. */
+  const configWritesRef = useRef(0);
+  const mountedRef = useRef(true);
+  const {
+    colorGroups,
+    showTags,
+    showAttachments,
+    showOrphans,
+    showArrows,
+    centerStrength,
+    repelStrength,
+    linkStrength,
+  } = graphConfig;
 
   const [previewPage, setPreviewPage] = useState<PageDetail | null>(null);
   const [previewLoading, setPreviewLoading] = useState(false);
@@ -295,6 +396,7 @@ export function GraphView() {
       return;
     }
     let cancelled = false;
+    const writesAtStart = configWritesRef.current;
     const centerId = localOnly ? selectedNodeId ?? activePageId ?? undefined : undefined;
     void client
       .call('graph.data', {
@@ -308,7 +410,14 @@ export function GraphView() {
         neighborLinks: true,
       })
       .then((res) => {
-        if (!cancelled) setRemoteGraph(res);
+        if (cancelled) return;
+        // The settings this answer read may be older than a write made meanwhile: keep its
+        // nodes, not its config.
+        setRemoteGraph(
+          configWritesRef.current === writesAtStart
+            ? res
+            : { nodes: res.nodes, edges: res.edges },
+        );
       })
       .catch(() => {
         if (!cancelled) setRemoteGraph(null);
@@ -331,40 +440,155 @@ export function GraphView() {
 
   const graph = remoteGraph ?? storeGraph;
 
-  const saveGraphSettings = async (nextGroups: GraphColorGroupDto[]) => {
-    setColorGroups(nextGroups);
-    if (!client) return;
-    try {
-      await client.call('graph.saveConfig', {
-        config: {
-          colorGroups: nextGroups,
-          showTags,
-          showAttachments,
-          showOrphans,
-          showArrows,
-          centerStrength,
-          repelStrength,
-          linkStrength,
-          linkDistance: 120,
-        },
+  const adoptFileConfig = useCallback((incoming: GraphConfigDto | null) => {
+    if (!incoming) return;
+    const key = graphConfigKey(incoming);
+    if (key === fileConfigKeyRef.current) return;
+    // An edit of the user's is on its way to the file: what arrives now is older than it.
+    if (unsavedEditsRef.current > 0) return;
+    fileConfigKeyRef.current = key;
+    configRef.current = incoming;
+    setGraphConfig(incoming);
+  }, []);
+
+  const storeConfig = useMemo(
+    () => normalizeGraphConfig(storeGraph.config, storeGraph.colorGroups),
+    [storeGraph.config, storeGraph.colorGroups],
+  );
+  const remoteConfig = useMemo(
+    () => normalizeGraphConfig(remoteGraph?.config, remoteGraph?.colorGroups),
+    [remoteGraph],
+  );
+  useEffect(() => adoptFileConfig(storeConfig), [adoptFileConfig, storeConfig]);
+  useEffect(() => adoptFileConfig(remoteConfig), [adoptFileConfig, remoteConfig]);
+
+  /** Writes what the view now shows; writes run one after another, each with the latest settings. */
+  const persistGraphConfig = useCallback((): Promise<void> => {
+    const run = async () => {
+      const covered = unsavedEditsRef.current;
+      const config = configRef.current;
+      const { client: rpc, pushToast: toast } = useAppStore.getState();
+      try {
+        if (!rpc) return;
+        if (fileConfigKeyRef.current === null) {
+          // Writing now could replace colour groups this view has never seen.
+          throw new Error('graph settings are not loaded yet');
+        }
+        configWritesRef.current += 1;
+        const saved = await rpc.call('graph.saveConfig', { config });
+        const fileConfig = normalizeGraphConfig(saved) ?? config;
+        fileConfigKeyRef.current = graphConfigKey(fileConfig);
+        publishGraphConfig(fileConfig);
+        if (mountedRef.current) {
+          setRemoteGraph((prev) =>
+            prev ? { ...prev, config: fileConfig, colorGroups: fileConfig.colorGroups } : prev,
+          );
+          setConfigVersion((v) => v + 1);
+        }
+      } catch (err) {
+        toast({ id: `graph-cfg-${Date.now()}`, message: String(err), tone: 'danger' });
+      } finally {
+        unsavedEditsRef.current = Math.max(0, unsavedEditsRef.current - covered);
+      }
+    };
+    saveChainRef.current = saveChainRef.current.then(run, run);
+    return saveChainRef.current;
+  }, []);
+
+  /** Learns what the file holds before the first edit when no config has arrived yet. */
+  const loadFileConfig = useCallback((): Promise<void> => {
+    const rpc = useAppStore.getState().client;
+    if (fileConfigKeyRef.current !== null || !rpc) return Promise.resolve();
+    baseFetchRef.current ??= rpc
+      .call('graph.data', {})
+      .then((res) => {
+        const fileConfig = normalizeGraphConfig(res.config, res.colorGroups);
+        if (fileConfig && fileConfigKeyRef.current === null) {
+          fileConfigKeyRef.current = graphConfigKey(fileConfig);
+          configRef.current = fileConfig;
+        }
+      })
+      .catch(() => undefined)
+      .finally(() => {
+        baseFetchRef.current = null;
       });
-      setConfigVersion((v) => v + 1);
-    } catch (err) {
-      pushToast({ id: `graph-cfg-${Date.now()}`, message: String(err), tone: 'danger' });
+    return baseFetchRef.current;
+  }, []);
+
+  const editGraphConfig = (
+    edit: (config: GraphConfigDto) => GraphConfigDto,
+    when: 'now' | 'debounced',
+  ) => {
+    unsavedEditsRef.current += 1;
+    const apply = () => {
+      const next = edit(configRef.current);
+      configRef.current = next;
+      if (mountedRef.current) setGraphConfig(next);
+      if (sliderTimerRef.current !== null) window.clearTimeout(sliderTimerRef.current);
+      sliderTimerRef.current = null;
+      if (when === 'now') {
+        void persistGraphConfig();
+      } else {
+        sliderTimerRef.current = window.setTimeout(() => {
+          sliderTimerRef.current = null;
+          void persistGraphConfig();
+        }, SLIDER_SAVE_DELAY_MS);
+      }
+    };
+    if (fileConfigKeyRef.current === null && client) {
+      void loadFileConfig().then(apply);
+    } else {
+      apply();
     }
+  };
+
+  // A slider moved just before leaving the view is still written.
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      if (sliderTimerRef.current !== null) {
+        window.clearTimeout(sliderTimerRef.current);
+        sliderTimerRef.current = null;
+        void persistGraphConfig();
+      }
+    };
+  }, [persistGraphConfig]);
+
+  const setGraphFlag = (
+    flag: 'showTags' | 'showAttachments' | 'showOrphans' | 'showArrows',
+    value: boolean,
+  ) => editGraphConfig((c) => ({ ...c, [flag]: value }), 'now');
+
+  const setGraphForce = (
+    force: 'centerStrength' | 'repelStrength' | 'linkStrength',
+    value: number,
+  ) => {
+    if (!Number.isFinite(value)) return;
+    editGraphConfig((c) => ({ ...c, [force]: value }), 'debounced');
   };
 
   const handleAddColorGroup = () => {
     const q = newGroupQuery.trim();
     if (!q) return;
-    const next = [...colorGroups, { query: q, color: newGroupColor }];
+    const color = newGroupColor;
     setNewGroupQuery('');
-    void saveGraphSettings(next);
+    editGraphConfig(
+      (c) => ({ ...c, colorGroups: [...c.colorGroups, { query: q, color }] }),
+      'now',
+    );
   };
 
-  const handleRemoveColorGroup = (idx: number) => {
-    const next = colorGroups.filter((_, i) => i !== idx);
-    void saveGraphSettings(next);
+  const handleRemoveColorGroup = (group: GraphColorGroupDto, idx: number) => {
+    editGraphConfig((c) => {
+      // Find the group by what it is: the list may have changed since it was drawn.
+      const at =
+        c.colorGroups[idx]?.query === group.query && c.colorGroups[idx]?.color === group.color
+          ? idx
+          : c.colorGroups.findIndex((g) => g.query === group.query && g.color === group.color);
+      if (at < 0) return c;
+      return { ...c, colorGroups: c.colorGroups.filter((_, i) => i !== at) };
+    }, 'now');
   };
 
   const baseLayout = useMemo(
@@ -994,7 +1218,7 @@ export function GraphView() {
                   type="checkbox"
                   checked={showTags}
                   data-testid="graph-show-tags"
-                  onChange={(e) => setShowTags(e.target.checked)}
+                  onChange={(e) => setGraphFlag('showTags', e.target.checked)}
                 />
                 <span>{t('graphShowTags')}</span>
               </label>
@@ -1003,7 +1227,7 @@ export function GraphView() {
                   type="checkbox"
                   checked={showAttachments}
                   data-testid="graph-show-attachments"
-                  onChange={(e) => setShowAttachments(e.target.checked)}
+                  onChange={(e) => setGraphFlag('showAttachments', e.target.checked)}
                 />
                 <span>{t('graphShowAttachments')}</span>
               </label>
@@ -1012,7 +1236,7 @@ export function GraphView() {
                   type="checkbox"
                   checked={showOrphans}
                   data-testid="graph-show-orphans"
-                  onChange={(e) => setShowOrphans(e.target.checked)}
+                  onChange={(e) => setGraphFlag('showOrphans', e.target.checked)}
                 />
                 <span>{t('graphShowOrphans')}</span>
               </label>
@@ -1021,7 +1245,7 @@ export function GraphView() {
                   type="checkbox"
                   checked={showArrows}
                   data-testid="graph-show-arrows"
-                  onChange={(e) => setShowArrows(e.target.checked)}
+                  onChange={(e) => setGraphFlag('showArrows', e.target.checked)}
                 />
                 <span>{t('graphShowArrows')}</span>
               </label>
@@ -1065,6 +1289,7 @@ export function GraphView() {
                   type="text"
                   className="b-field"
                   placeholder="tag:#work or path:Projects"
+                  data-testid="graph-group-query"
                   value={newGroupQuery}
                   onChange={(e) => setNewGroupQuery(e.target.value)}
                 />
@@ -1079,14 +1304,23 @@ export function GraphView() {
                     </option>
                   ))}
                 </select>
-                <Button variant="primary" size="sm" onClick={handleAddColorGroup}>
+                <Button
+                  variant="primary"
+                  size="sm"
+                  data-testid="graph-group-add"
+                  onClick={handleAddColorGroup}
+                >
                   {t('graphAddGroup')}
                 </Button>
               </div>
               {colorGroups.length > 0 ? (
-                <div className="graph-groups-list">
+                <div className="graph-groups-list" data-testid="graph-groups-list">
                   {colorGroups.map((g, idx) => (
-                    <span key={`${g.query}-${idx}`} className="graph-group-pill">
+                    <span
+                      key={`${g.query}-${idx}`}
+                      className="graph-group-pill"
+                      data-testid="graph-group-pill"
+                    >
                       <span
                         className="graph-group-swatch"
                         style={{ backgroundColor: g.color }}
@@ -1097,7 +1331,7 @@ export function GraphView() {
                         type="button"
                         className="graph-group-del"
                         aria-label={t('delete')}
-                        onClick={() => handleRemoveColorGroup(idx)}
+                        onClick={() => handleRemoveColorGroup(g, idx)}
                       >
                         <Trash2 size={11} />
                       </button>
@@ -1113,8 +1347,9 @@ export function GraphView() {
                     min={0}
                     max={1}
                     step={0.1}
+                    data-testid="graph-force-center"
                     value={centerStrength}
-                    onChange={(e) => setCenterStrength(Number(e.target.value))}
+                    onChange={(e) => setGraphForce('centerStrength', Number(e.target.value))}
                   />
                 </label>
                 <label className="graph-force-slider">
@@ -1124,8 +1359,9 @@ export function GraphView() {
                     min={2}
                     max={20}
                     step={1}
+                    data-testid="graph-force-repel"
                     value={repelStrength}
-                    onChange={(e) => setRepelStrength(Number(e.target.value))}
+                    onChange={(e) => setGraphForce('repelStrength', Number(e.target.value))}
                   />
                 </label>
                 <label className="graph-force-slider">
@@ -1135,8 +1371,9 @@ export function GraphView() {
                     min={0.1}
                     max={1.5}
                     step={0.1}
+                    data-testid="graph-force-link"
                     value={linkStrength}
-                    onChange={(e) => setLinkStrength(Number(e.target.value))}
+                    onChange={(e) => setGraphForce('linkStrength', Number(e.target.value))}
                   />
                 </label>
                 <Button variant="secondary" size="sm" onClick={runForceStep}>
