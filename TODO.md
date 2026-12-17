@@ -31,17 +31,16 @@ orchestrator runs.
 
 ## Backlog
 
-- **[P1-BUG] QR receive, append-mode import, habit markdown append, and flashcard review log can overwrite an unreadable note or corrupt a non-UTF-8 note** *(verified from PR #861, 2026-12-17)*
-  - **Scope:** `rust/crates/brulion-app-shell/src/io_bridge.rs` (`receive_qr_into_vault` `:226`, `import_files` append `:553`), `rust/crates/brulion-app-shell/src/study.rs` (`append_review_log_entry` `:1009`, `create_habit` `:4535`)
+- **[P1-BUG] Remaining `brulion-app-shell` note writes (`io_bridge`, `study`, `obsidian_features`) can overwrite an unreadable note or corrupt a non-UTF-8 note** *(verified from PR #861 & #868, 2026-12-17)*
+  - **Scope:** `rust/crates/brulion-app-shell/src/io_bridge.rs` (`receive_qr_into_vault` `:226`, `import_files` append `:553`), `rust/crates/brulion-app-shell/src/study.rs` (`append_review_log_entry` `:1009`, `create_habit` `:4535`), `rust/crates/brulion-app-shell/src/obsidian_features.rs` (`bases.save` row edit `:536`, `properties.manage` `:925/:963`, `page.saveAttachment` `:2025`, `format.convert` `:4034`)
   - **Problem:**
-    - All four write paths call `vault.read_text(&path).unwrap_or_default()` and write the appended string back via `vault.write_text`.
-    - When an existing target note cannot be read (I/O error, permissions), `unwrap_or_default()` treats it as empty and overwrites the entire note with only the new entry.
-    - When an existing target note is Windows-1250 / non-UTF-8, lossy `read_text` decodes bytes into `U+FFFD` and writes them back, permanently corrupting the file while succeeding.
+    - `io_bridge.rs` (`receive_qr_into_vault`, append-mode `import_files`) and `study.rs` (`append_review_log_entry`, `create_habit` with `writeToMarkdown`) call `vault.read_text(&path).unwrap_or_default()` and write the appended string back via `vault.write_text`: an unreadable existing target is wiped and replaced with only the new entry, and a Windows-1250 / non-UTF-8 note is rewritten lossily with `U+FFFD`.
+    - `obsidian_features.rs` (`bases.save` row edit, `properties.manage` rename/delete across all notes, `page.saveAttachment` with `pageId`, and `format.convert` non-dry-run) read via lossy `vault.read_text` and write back via `vault.write_text`, permanently corrupting non-UTF-8 notes with `U+FFFD` while succeeding.
   - **Done when:**
-    - `receive_qr_into_vault` and append-mode `io.importFiles` refuse unreadable or non-UTF-8 existing target notes (returning an error / skipping with a warning in import), and best-effort `create_habit` (`writeToMarkdown`) / `append_review_log_entry` skip writing when the existing note is unreadable or not valid UTF-8, leaving raw bytes untouched on disk.
+    - Reuse `crate::unwritten::read_utf8_for_edit`: single-note RPCs (`receive_qr_into_vault`, `bases.save` row edit, `page.saveAttachment` — refused before writing the attachment file) return `invalid_params`/`io_error` with the note untouched; append-mode `io.importFiles` skips unreadable/non-UTF-8 targets with a warning; best-effort / whole-notebook operations (`create_habit` markdown append, `append_review_log_entry`, `properties.manage`, `format.convert`) skip unreadable/non-UTF-8 notes while still processing valid UTF-8 notes.
     - Brand-new targets and valid UTF-8 notes (including Polish `ąćęłńóśźż`, BOM, and CRLF) continue to work as before.
   - **Tests:**
-    - Failing-first Rust tests in `rust/crates/brulion-app-shell/tests/` covering all four paths with Windows-1250 (`Żółw`) bytes and unreadable files (`MemFs::set_permissions`), asserting exact raw bytes before and after, plus valid UTF-8 Polish/CRLF preservation.
+    - Failing-first Rust tests in `rust/crates/brulion-app-shell/tests/` covering all eight paths with Windows-1250 (`Żółw`) bytes and unreadable files (`MemFs::set_permissions`), asserting exact raw bytes before and after, plus valid UTF-8 Polish/CRLF preservation.
     - Command: `(cd rust && cargo test --locked -p brulion-app-shell)`.
 
 - **[P1-BUG] WebDAV/Nextcloud sync and Syncthing keep and send stored passwords / API keys for a newly entered server** *(verified from PR #844, 2026-12-17)*
@@ -56,17 +55,6 @@ orchestrator runs.
   - **Tests:**
     - Failing-first Rust tests in `src-tauri/src/sync.rs` and `src-tauri/src/integrations.rs` (including Polish paths/usernames `ąćęłńóśźż`, scheme/port/host changes, malformed URLs) plus failing-first Vitest tests in `web/src/rpc/` covering `saveBrowserSyncConfig` and `browserTestSyncConnection`.
     - Commands: `(cd src-tauri && cargo test --locked sync && cargo test --locked integrations)`, `npm --prefix web run check`.
-
-- **[P1-BUG] Other note edits in `brulion-app-shell` still corrupt non-UTF-8 notes, and `tasks.add` wipes an unreadable note** *(verified from PR #855, 2026-12-17)*
-  - **Scope:** `rust/crates/brulion-app-shell/src/{shell.rs,planning.rs,obsidian_features.rs,editor_views_m6b.rs}` (and `unwritten.rs` if shared helper needed)
-  - **Problem:**
-    - Multiple mutating RPCs still perform a lossy `Vault::read_text` / `read_or_start` read followed by `write_text`, permanently replacing Windows-1250 / non-UTF-8 bytes with `U+FFFD` while returning `Ok`: `editor.open` with mutating mode (`shell.rs:5724`), `editor.command` (`shell.rs:5883`), `page.append` (`shell.rs:4742`), `page.write` (`shell.rs:4821`), `tasks.update` (`planning.rs:285`), `tasks.toggle` (`planning.rs:1028`), `tasks.add` (`planning.rs:1163`), `bases.saveCells` (`obsidian_features.rs:667`), `page.merge` (`:1174`), `page.extract` (`:1314`), `page.linkMention` (`:1552`), and `tags.rename` (`editor_views_m6b.rs:799`, which rewrites every matching note in the notebook).
-    - In addition, `planning.rs:1163` (`add_task_item`) uses `vault.read_text(&target_path).unwrap_or_default()`, so when an existing target page/journal cannot be read (I/O error / permissions), it treats the file as empty and overwrites the entire note with just the new task.
-  - **Done when:**
-    - Every mutating RPC above uses strict UTF-8 / unreadable-file guards (`utf8_for_edit` / `read_utf8_or_start`), refuses non-UTF-8 or unreadable existing notes (`tags.rename` skips them cleanly), and leaves raw file bytes untouched on disk; `page.read` and `editor.blocks` still view non-UTF-8 notes, missing targets in `tasks.add` are still created, and valid UTF-8 notes preserve BOM and CRLF.
-  - **Tests:**
-    - Failing-first Rust test suite in `rust/crates/brulion-app-shell/tests/` covering every RPC above with CP1250 bytes (`Żółw`), unreadable-target `tasks.add` (page + journal via `MemFs::set_permissions`), and valid UTF-8 BOM + CRLF preservation (`ąćęłńóśźż`).
-    - Command: `(cd rust && cargo test --locked -p brulion-app-shell)`.
 
 - **[P2-BUG] Notification "Done"/"Snooze" matches task by stale line number without checking content, potentially completing wrong task** *(council-audit-4 Sonnet 5.5, 2026-12-17)*
   - **Scope:** `src-tauri/src/reminders.rs` (`:1747`, `:1998`), `rust/crates/brulion-app-shell/src/shell.rs` (`complete_task_at` `:1795`)
