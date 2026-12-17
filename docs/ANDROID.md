@@ -323,10 +323,12 @@ locked, the published snapshot hides note content.
 
 The Tasks list has one `PendingIntent` template for all its rows, so it points at the invisible,
 non-exported **`WidgetTaskActivity`**: a tap on a row opens the note at its line; a tap on the status
-mark queues the task in `DoneQueue` as `path:line` and takes it off the widget, without opening the
-app. Lines are 0-based from the snapshot to `widgets.applyInbox`, which completes the task as the app
-does (`✅` date, next occurrence of a recurring task). A note that cannot be read as UTF-8 is never
-written: the entry is reported as failed.
+mark queues the task in `DoneQueue` (path, line and text) and takes it off the widget, without
+opening the app. Lines are 0-based from the snapshot to `widgets.applyInbox`, which completes the
+task as the app does (`✅` date, next occurrence of a recurring task). When the note has changed
+since the snapshot, the task is the nearest open one with the same text; when there is none, no
+other task is touched and the entry is reported as failed (a task closed in the meantime is simply
+done). A note that cannot be read as UTF-8 is never written: the entry is reported as failed.
 
 ### Quick add
 
@@ -340,9 +342,13 @@ Tapping **+** on a widget (or using a Quick Settings tile / launcher shortcut) o
 * **Queued inbox fallback (`WidgetInbox.kt` & `DoneQueue.kt`):** if the app is locked or the
   folder cannot be written directly (for example SAF-only or a busy file), quick-add items and
   widget task check-offs are queued in `WidgetInbox` / `DoneQueue`. The next time Brulion opens
-  (or unlocks), `AndroidPlatformBridge.tsx` drains `take_widget_inbox` → `widgets.applyInbox`,
-  refreshes the notebook, and republishes the widgets (you can also trigger this manually under
-  *Settings → Android → Home-screen widgets → Process widget inbox*).
+  (or unlocks), `AndroidPlatformBridge.tsx` runs `take_widget_inbox` → `widgets.applyInbox` →
+  `ack_widget_inbox` for the open notebook, refreshes it, and republishes the widgets (you can also
+  trigger this manually under *Settings → Android → Home-screen widgets → Process widget inbox*).
+* **Nothing is lost:** an entry leaves the queue only when it is acknowledged, i.e. once it is in
+  the notebook. A failed one stays queued — also when its summary sheet is closed or the app
+  restarts — and is tried again at each drain; after *Process widget inbox* the same settings card
+  offers to discard it. Entries of another notebook wait until that notebook is open.
 
 ## Automation
 

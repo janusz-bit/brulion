@@ -35,6 +35,9 @@ pub mod host;
 pub mod publisher;
 pub mod snapshot;
 
+/// The text of a task (`Task::text`) as the snapshot shows it, for finding a widget's task again.
+pub use brulion_app_planning::util::plain_text as snapshot_task_text;
+
 pub use actions::{
     WidgetAction, WidgetActionKind, widget_action_block, widget_action_failed_message,
     widget_action_from_json, widget_action_to_json, widget_actions, widget_actions_added_message,

@@ -17,7 +17,6 @@ import {
   subscribeAndroidWidgetInbox,
   takeAndroidAutomationUri,
   takeAndroidSharePayload,
-  takeAndroidWidgetInbox,
   type AndroidSharePayload,
   type AndroidSharedFileDto,
   type AutomationUriExecuteDto,
@@ -26,7 +25,11 @@ import {
   type DestinationKind,
 } from '@/rpc';
 import { useAppStore } from '@/store/appStore';
-import { widgetInboxSavedCount, widgetInboxSummaryItems } from './widgetInbox';
+import {
+  applyAndroidWidgetInbox,
+  widgetInboxSavedCount,
+  widgetInboxSummaryItems,
+} from './widgetInbox';
 import {
   AndroidShareSheet,
   type AndroidInboxSummaryItem,
@@ -178,42 +181,6 @@ async function formatShareContentWithAssets(
     lines.push(await importSharedFileToVault(client, file, pageId));
   }
   return lines.join('\n').trim();
-}
-
-function filterFailedInboxPayload(
-  actionsJson: string,
-  doneKeys: string[],
-  failedIds: string[],
-  savedCount: number,
-): { actionsJson: string; doneKeys: string[] } | null {
-  if (failedIds.length > 0) {
-    const failedSet = new Set(failedIds);
-    let failedActions: unknown[] = [];
-    try {
-      const parsed = JSON.parse(actionsJson);
-      if (Array.isArray(parsed)) {
-        failedActions = parsed.filter((item) => {
-          if (!item || typeof item !== 'object') return false;
-          const id = (item as { id?: unknown }).id;
-          return typeof id === 'string' && failedSet.has(id);
-        });
-      }
-    } catch {
-      failedActions = [];
-    }
-    const failedDoneKeys = doneKeys.filter((k) => failedSet.has(k));
-    if (failedActions.length > 0 || failedDoneKeys.length > 0) {
-      return {
-        actionsJson: JSON.stringify(failedActions),
-        doneKeys: failedDoneKeys,
-      };
-    }
-  }
-  // Only fall back to retrying the raw payload when nothing succeeded at all (prevents duplicates).
-  if (savedCount === 0) {
-    return { actionsJson, doneKeys };
-  }
-  return null;
 }
 
 export interface AndroidAutomationRunResult {
@@ -523,7 +490,9 @@ export function AndroidPlatformBridge() {
   const [pendingUriConfirm, setPendingUriConfirm] = useState<PendingUriConfirmation | null>(null);
   const [uriConfirmBusy, setUriConfirmBusy] = useState(false);
   const [uriConfirmError, setUriConfirmError] = useState<string | null>(null);
-  const failedRetryRef = useRef<{ actionsJson: string; doneKeys: string[] } | null>(null);
+  /** The failed widget entries the summary sheet shows, and those it was closed on. */
+  const shownFailedIdsRef = useRef<string[]>([]);
+  const dismissedFailedIdsRef = useRef(new Set<string>());
   const immediateInFlightRef = useRef<AndroidSharePayload | null>(null);
   const mountedRef = useRef(true);
   const widgetStartupCancelRef = useRef<(() => void) | null>(null);
@@ -703,48 +672,52 @@ export function AndroidPlatformBridge() {
     };
   }, [isAndroid, clearWidgetTimers, publishWidgets]);
 
-  // 5. Drain Android widget inbox on boot/unlock and live widget-inbox-updated events.
+  // 5. Save what the widgets queued for this notebook on boot/unlock and on live
+  // widget-inbox-updated events. Failed entries stay queued on the device and are tried again
+  // each time; the summary sheet opens for those it was not closed on yet.
+  const closeInboxSummary = useCallback(() => {
+    shownFailedIdsRef.current = [];
+    setSummaryOpen(false);
+    setSummaryItems([]);
+  }, []);
+
+  useEffect(() => {
+    dismissedFailedIdsRef.current.clear();
+    closeInboxSummary();
+  }, [vaultPath, closeInboxSummary]);
+
   const drainWidgetInbox = useCallback(
-    async (options?: { forceRefresh?: boolean }) => {
+    async (options?: { forceRefresh?: boolean; fromSheet?: boolean }) => {
       if (!isAndroid || !client || !vaultPath || lockStatus.locked || isDocsVault) return;
       try {
-        const inbox = await takeAndroidWidgetInbox();
-        if (inbox.pendingCount <= 0 && inbox.doneKeys.length === 0) {
-          if (options?.forceRefresh) {
-            await refreshCoreData();
-            await publishWidgets();
-          }
-          return;
-        }
-        const applied = await client.call('widgets.applyInbox', {
-          actionsJson: inbox.actionsJson,
-          doneKeys: inbox.doneKeys,
-        });
-        const totalOk = widgetInboxSavedCount(applied);
-        if (applied.failed > 0) {
-          failedRetryRef.current = filterFailedInboxPayload(
-            inbox.actionsJson,
-            inbox.doneKeys,
-            applied.failedIds ?? [],
-            totalOk,
-          );
-          const items = widgetInboxSummaryItems(applied, t);
-          setSummaryItems(items);
+        const { result, names } = await applyAndroidWidgetInbox(client, vaultPath);
+        if (useAppStore.getState().vaultPath !== vaultPath) return;
+        const saved = result ? widgetInboxSavedCount(result) : 0;
+        const failedIds = result?.failedIds ?? [];
+        if (
+          result &&
+          failedIds.length > 0 &&
+          (options?.fromSheet || failedIds.some((id) => !dismissedFailedIdsRef.current.has(id)))
+        ) {
+          shownFailedIdsRef.current = failedIds;
+          setSummaryItems(widgetInboxSummaryItems(result, t, names));
           setSummaryOpen(true);
-        } else if (totalOk > 0) {
-          failedRetryRef.current = null;
-          pushToast({
-            id: `android-widget-inbox-${Date.now()}`,
-            message: t('androidShareInboxDone', { count: totalOk }),
-            tone: 'success',
-          });
+        } else {
+          if (failedIds.length === 0) closeInboxSummary();
+          if (saved > 0 && !options?.fromSheet) {
+            pushToast({
+              id: `android-widget-inbox-${Date.now()}`,
+              message: t('androidShareInboxDone', { count: saved }),
+              tone: 'success',
+            });
+          }
         }
-        if (totalOk > 0 || options?.forceRefresh) {
+        if (saved > 0 || options?.forceRefresh) {
           await refreshCoreData();
           await publishWidgets();
         }
       } catch {
-        // Ignore transient inbox drain errors.
+        // Nothing was removed from the device's queue: the next drain tries it again.
       }
     },
     [
@@ -756,6 +729,7 @@ export function AndroidPlatformBridge() {
       pushToast,
       refreshCoreData,
       publishWidgets,
+      closeInboxSummary,
       t,
     ],
   );
@@ -1331,39 +1305,10 @@ export function AndroidPlatformBridge() {
         todayLabel={todayLabel}
         summaryItems={summaryItems}
         onSave={() => {}}
-        onRetryFailed={
-          failedRetryRef.current
-            ? async () => {
-                const retry = failedRetryRef.current;
-                if (!client || !retry) return;
-                const res = await client.call('widgets.applyInbox', retry);
-                const retrySaved = widgetInboxSavedCount(res);
-                if (res.failed === 0) {
-                  failedRetryRef.current = null;
-                  setSummaryOpen(false);
-                  setSummaryItems([]);
-                  await refreshCoreData();
-                  await publishWidgets();
-                } else {
-                  failedRetryRef.current = filterFailedInboxPayload(
-                    retry.actionsJson,
-                    retry.doneKeys,
-                    res.failedIds ?? [],
-                    retrySaved,
-                  );
-                  setSummaryItems(widgetInboxSummaryItems(res, t));
-                  if (retrySaved > 0) {
-                    await refreshCoreData();
-                    await publishWidgets();
-                  }
-                }
-              }
-            : undefined
-        }
+        onRetryFailed={() => drainWidgetInbox({ fromSheet: true })}
         onClose={() => {
-          failedRetryRef.current = null;
-          setSummaryOpen(false);
-          setSummaryItems([]);
+          for (const id of shownFailedIdsRef.current) dismissedFailedIdsRef.current.add(id);
+          closeInboxSummary();
         }}
       />
     );

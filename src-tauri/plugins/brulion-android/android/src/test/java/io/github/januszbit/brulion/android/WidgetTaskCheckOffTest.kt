@@ -11,7 +11,7 @@ import java.io.File
 
 /**
  * Checking a task off in the Tasks widget. Lines are 0-based from the snapshot to
- * `widgets_bridge.rs`, which applies the `path:line` keys of [DoneQueue].
+ * `widgets_bridge.rs`, which finds the tasks of [DoneQueue] by line and text.
  */
 class WidgetTaskCheckOffTest {
   private val path = "Notatki/Żółw.md"
@@ -43,8 +43,10 @@ class WidgetTaskCheckOffTest {
     val queued = DoneQueue.parse(DoneQueue.appended(null, request)).single()
 
     assertEquals("Notatki/Żółw.md:1", queued.key)
-    // The plugin's takeWidgetInbox sends "path:line" of the queued entry to Rust.
-    assertEquals(queued.key, "${queued.path}:${queued.line}")
+    // What the plugin's takeWidgetInbox sends to Rust.
+    val sent = queued.toDoneItem()
+    assertEquals(queued.key, "${sent.getString("path")}:${sent.getInt("line")}")
+    assertEquals("Drugie zadanie żółw", sent.getString("title"))
     assertEquals("/vault", queued.vault)
     assertEquals("Drugie zadanie żółw", queued.title)
   }

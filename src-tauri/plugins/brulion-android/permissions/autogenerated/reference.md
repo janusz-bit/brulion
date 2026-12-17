@@ -24,6 +24,7 @@ return neutral values.
 - `allow-set-back-handler-enabled`
 - `allow-publish-widget-snapshot`
 - `allow-take-widget-inbox`
+- `allow-ack-widget-inbox`
 - `allow-widget-status`
 - `allow-take-share-payload`
 - `allow-take-automation-uri`
@@ -56,6 +57,32 @@ return neutral values.
 <th>Description</th>
 </tr>
 
+
+<tr>
+<td>
+
+`brulion-android:allow-ack-widget-inbox`
+
+</td>
+<td>
+
+Enables the ack_widget_inbox command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`brulion-android:deny-ack-widget-inbox`
+
+</td>
+<td>
+
+Denies the ack_widget_inbox command without any pre-configured scope.
+
+</td>
+</tr>
 
 <tr>
 <td>

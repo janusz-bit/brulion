@@ -60,7 +60,7 @@ describe('Milestone 8: Android Platform Parity UI', () => {
       });
       const inboxSpy = vi.spyOn(rpc, 'takeAndroidWidgetInbox').mockResolvedValue({
         actionsJson: JSON.stringify([{ id: 'a1', kind: 'task', text: 'Buy milk' }]),
-        doneKeys: [],
+        doneItems: [],
         pendingCount: 1,
       });
       const bgRunSpy = vi.spyOn(rpc, 'runAndroidBackgroundCheckNow').mockResolvedValue({
@@ -128,6 +128,9 @@ describe('Milestone 8: Android Platform Parity UI', () => {
       await waitFor(() => {
         expect(inboxSpy).toHaveBeenCalledTimes(1);
       });
+      // Only the open notebook's entries: those of others wait for it to be opened.
+      expect(useAppStore.getState().vaultPath).not.toBe('');
+      expect(inboxSpy).toHaveBeenCalledWith(useAppStore.getState().vaultPath);
 
       // Deep link copy button marks copied
       const copyTodayBtn = screen.getByTestId('settings-android-copy-today');
@@ -155,6 +158,68 @@ describe('Milestone 8: Android Platform Parity UI', () => {
       await waitFor(() => {
         expect(useAppStore.getState().settings?.androidReminderRingtoneUri).toBe('');
       });
+    });
+
+    it('acknowledges what was saved, and drops a failed widget entry only when the user discards it', async () => {
+      vi.spyOn(rpc, 'isAndroidPlayBuild').mockResolvedValue(false);
+      const statusSpy = vi.spyOn(rpc, 'getAndroidWidgetStatus').mockResolvedValue({
+        tasksCount: 1,
+        calendarCount: 0,
+        notesCount: 0,
+        pendingInbox: 2,
+      });
+      vi.spyOn(rpc, 'takeAndroidWidgetInbox').mockResolvedValue({
+        actionsJson: JSON.stringify([{ id: 'a1', kind: 'task', text: 'Kupić żółty ser ąę' }]),
+        doneItems: [{ id: 'd1', path: 'Dom.md', line: 3, title: 'Zadzwonić do Łucji' }],
+        pendingCount: 2,
+      });
+      const ackSpy = vi.spyOn(rpc, 'ackAndroidWidgetInbox').mockResolvedValue(1);
+      const client = useAppStore.getState().client!;
+      const call = client.call.bind(client);
+      vi.spyOn(client, 'call').mockImplementation((async (method: never, params: never) =>
+        method === 'widgets.applyInbox'
+          ? {
+              applied: 1,
+              doneToggled: 0,
+              failed: 1,
+              message: '',
+              modifiedPaths: [],
+              appliedIds: ['a1'],
+              failedIds: ['d1'],
+            }
+          : call(method, params)) as typeof client.call);
+
+      render(
+        <SettingsAndroidSection
+          isAndroid
+          permissions={{
+            allFiles: true,
+            notifications: true,
+            exactAlarms: true,
+            fullScreenIntent: true,
+          }}
+          requestingPermission={null}
+          onRequestPermission={vi.fn()}
+        />,
+      );
+      const process = screen.getByTestId('settings-android-widgets-process-btn');
+      await waitFor(() => expect(process).not.toBeDisabled());
+      expect(statusSpy).toHaveBeenLastCalledWith(useAppStore.getState().vaultPath);
+      fireEvent.click(process);
+
+      const failed = await screen.findByTestId('settings-android-widgets-inbox-failed');
+      expect(failed).toHaveTextContent('Zadzwonić do Łucji');
+      expect(ackSpy.mock.calls).toEqual([[['a1']]]);
+
+      fireEvent.click(screen.getByTestId('settings-android-widgets-inbox-discard'));
+      expect(ackSpy).toHaveBeenCalledTimes(1);
+      fireEvent.click(screen.getByTestId('settings-android-widgets-inbox-discard-yes'));
+      await waitFor(() => expect(ackSpy).toHaveBeenLastCalledWith(['d1']));
+      await waitFor(() =>
+        expect(
+          screen.queryByTestId('settings-android-widgets-inbox-failed'),
+        ).not.toBeInTheDocument(),
+      );
     });
   });
 

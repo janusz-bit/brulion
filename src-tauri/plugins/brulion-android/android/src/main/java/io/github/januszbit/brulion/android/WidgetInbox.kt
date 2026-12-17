@@ -7,6 +7,7 @@ import android.content.Context
 import org.json.JSONArray
 import org.json.JSONException
 import org.json.JSONObject
+import java.util.UUID
 
 /**
  * An entry of a widget's quick add ([QuickAddActivity]) or background automation: a task or a note
@@ -22,6 +23,9 @@ internal data class WidgetAction(
   val vault: String = "",
   val added: String = ""
 ) {
+  /** The id the app sees and acknowledges the entry by ([queueEntryId]), not the sender's [id]. */
+  val entryId: String get() = queueEntryId(this)
+
   fun toJson(): JSONObject =
     JSONObject()
       .put("id", id)
@@ -55,8 +59,17 @@ internal data class WidgetAction(
 }
 
 /**
+ * Names a queued entry by its content (a data class). The sender's own id would not do: Tasker may
+ * send the same one every time, and an entry that replaced the one the app has read must not be
+ * taken off the queue with it.
+ */
+internal fun queueEntryId(entry: Any): String =
+  UUID.nameUUIDFromBytes(entry.toString().toByteArray(Charsets.UTF_8)).toString()
+
+/**
  * Quick-add entries queued until the Tauri shell opens and applies them (`takeWidgetInbox` ->
- * `widgets.applyInbox`). Persisted synchronously via `commit()`.
+ * `widgets.applyInbox` -> `ackWidgetInbox`): reading leaves an entry queued, only [acknowledge]
+ * removes it. Persisted synchronously via `commit()`.
  */
 internal object WidgetInbox {
   const val MAX_ENTRIES = 200
@@ -81,22 +94,37 @@ internal object WidgetInbox {
     }
   }
 
+  /** The entries queued for the notebook [vault] (all of them when empty); they stay queued. */
+  fun peek(context: Context, vault: String): List<WidgetAction> =
+    split(
+      context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).getString(KEY_QUEUE, null),
+      vault
+    ).first
+
+  /** Takes the entries named by [ids] ([WidgetAction.entryId]) off the queue; how many it were. */
   @SuppressLint("ApplySharedPref")
-  fun take(context: Context, vault: String = ""): String =
+  fun acknowledge(context: Context, ids: Set<String>): Int =
     synchronized(AlarmScheduler.lock) {
       val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-      val raw = prefs.getString(KEY_QUEUE, null) ?: return "[]"
-      val (taken, kept) = split(raw, vault)
-      val edit = prefs.edit()
-      if (kept.isEmpty()) edit.remove(KEY_QUEUE) else edit.putString(KEY_QUEUE, toJson(kept))
-      edit.commit()
-      toJson(taken)
+      val raw = prefs.getString(KEY_QUEUE, null)
+      val kept = without(raw, ids)
+      val removed = parse(raw).size - kept.size
+      if (removed > 0) {
+        val edit = prefs.edit()
+        if (kept.isEmpty()) edit.remove(KEY_QUEUE) else edit.putString(KEY_QUEUE, toJson(kept))
+        check(edit.commit()) { "could not write the widget inbox" }
+      }
+      removed
     }
 
-  fun size(context: Context): Int =
-    parse(
-      context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).getString(KEY_QUEUE, null)
-    ).size
+  fun without(raw: String?, ids: Set<String>): List<WidgetAction> = parse(raw).filterNot { it.entryId in ids }
+
+  /** [items] as `widgets.applyInbox` takes them, each under its [WidgetAction.entryId]. */
+  fun payload(items: List<WidgetAction>): String {
+    val array = JSONArray()
+    for (item in items) array.put(item.toJson().put("id", item.entryId))
+    return array.toString()
+  }
 
   fun split(raw: String?, vault: String): Pair<List<WidgetAction>, List<WidgetAction>> =
     parse(raw).partition { vault.isEmpty() || it.vault.isEmpty() || it.vault == vault }

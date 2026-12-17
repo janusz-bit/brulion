@@ -15,6 +15,7 @@ const result = (over: Partial<WidgetsApplyInboxResult>): WidgetsApplyInboxResult
   doneToggled: 0,
   message: '',
   modifiedPaths: [],
+  appliedIds: [],
   failedIds: [],
   ...over,
 });
@@ -40,6 +41,15 @@ describe('widget inbox summary', () => {
         error: 'w-3',
       },
     ]);
+  });
+
+  it('names the failed entries by their text', () => {
+    const items = widgetInboxSummaryItems(
+      result({ doneToggled: 1, failed: 2, failedIds: ['w-1', 'w-2'] }),
+      t,
+      new Map([['w-1', 'Kupić żółty ser ąę']]),
+    );
+    expect(items[1]).toMatchObject({ ok: false, error: 'Kupić żółty ser ąę, w-2' });
   });
 
   it("names the failed entry with Rust's message when nothing was saved", () => {

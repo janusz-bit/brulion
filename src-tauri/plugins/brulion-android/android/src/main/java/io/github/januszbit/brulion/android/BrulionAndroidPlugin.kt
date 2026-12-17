@@ -42,7 +42,6 @@ import app.tauri.plugin.Invoke
 import app.tauri.plugin.JSArray
 import app.tauri.plugin.JSObject
 import app.tauri.plugin.Plugin
-import org.json.JSONArray
 import org.json.JSONException
 import org.json.JSONObject
 import java.io.File
@@ -167,6 +166,16 @@ class PublishWidgetSnapshotArgs {
 
 @InvokeArg
 class TakeWidgetInboxArgs {
+  var vault: String? = null
+}
+
+@InvokeArg
+class AckWidgetInboxArgs {
+  var ids: Array<String> = emptyArray()
+}
+
+@InvokeArg
+class WidgetStatusArgs {
   var vault: String? = null
 }
 
@@ -653,26 +662,36 @@ class BrulionAndroidPlugin(private val activity: Activity) : Plugin(activity) {
     }
   }
 
+  /** Reads what is queued for a notebook. Nothing is removed until [ackWidgetInbox] names it. */
   @Command
   fun takeWidgetInbox(invoke: Invoke) {
     try {
       val args = invoke.parseArgs(TakeWidgetInboxArgs::class.java)
       val vault = args.vault.orEmpty()
-      val actionsJson = WidgetInbox.take(activity, vault)
-      val doneRaw = DoneQueue.take(activity, vault)
-      val doneKeys = JSArray()
-      val doneItems = DoneQueue.parse(doneRaw)
-      for (item in doneItems) {
-        doneKeys.put(if (item.path.isNotEmpty()) "${item.path}:${item.line}" else item.key)
-      }
-      val actionsCount = try { JSONArray(actionsJson).length() } catch (_: Exception) { 0 }
+      val actions = WidgetInbox.peek(activity, vault)
+      val done = DoneQueue.peek(activity, vault)
+      val doneItems = JSArray()
+      for (request in done) doneItems.put(request.toDoneItem())
       val answer = JSObject()
-      answer.put("actionsJson", actionsJson)
-      answer.put("doneKeys", doneKeys)
-      answer.put("pendingCount", actionsCount + doneItems.size)
+      answer.put("actionsJson", WidgetInbox.payload(actions))
+      answer.put("doneItems", doneItems)
+      answer.put("pendingCount", actions.size + done.size)
       invoke.resolve(answer)
     } catch (e: Exception) {
       invoke.reject("takeWidgetInbox failed: ${e.message}", e)
+    }
+  }
+
+  /** Removes the entries the app has saved (or the user discarded) from the queues. */
+  @Command
+  fun ackWidgetInbox(invoke: Invoke) {
+    try {
+      val ids = invoke.parseArgs(AckWidgetInboxArgs::class.java).ids.toSet()
+      val answer = JSObject()
+      answer.put("removed", WidgetInbox.acknowledge(activity, ids) + DoneQueue.acknowledge(activity, ids))
+      invoke.resolve(answer)
+    } catch (e: Exception) {
+      invoke.reject("ackWidgetInbox failed: ${e.message}", e)
     }
   }
 
@@ -680,7 +699,8 @@ class BrulionAndroidPlugin(private val activity: Activity) : Plugin(activity) {
   fun widgetStatus(invoke: Invoke) {
     try {
       val counts = WidgetUpdater.counts(activity)
-      val pending = WidgetInbox.size(activity) + DoneQueue.size(activity)
+      val vault = invoke.parseArgs(WidgetStatusArgs::class.java).vault.orEmpty()
+      val pending = WidgetInbox.peek(activity, vault).size + DoneQueue.peek(activity, vault).size
       val lastPublished = WidgetStore.lastPublishedAt(activity)
       val answer = JSObject()
       answer.put("tasksCount", counts.tasks)

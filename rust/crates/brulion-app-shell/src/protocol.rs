@@ -7519,9 +7519,33 @@ pub struct WidgetsApplyInboxParams {
     /// JSON array of queued widget entries (`WidgetInbox.kt` / `QuickAddActivity` format).
     #[serde(default)]
     pub actions_json: String,
-    /// Optional task keys (`path:line`) checked off directly in `TasksWidget` (`DoneQueue.kt`).
+    /// Task keys (`path:line`, the line 0-based) of tasks to check off, without the tasks' text:
+    /// whatever open task stands on the line is completed. `done_items` is what the app sends.
     #[serde(default)]
     pub done_keys: Vec<String>,
+    /// Tasks checked off in `TasksWidget` (`DoneQueue.kt`).
+    #[serde(default)]
+    pub done_items: Vec<WidgetDoneItem>,
+    /// Root path of the notebook the entries were queued for (the snapshot's `vault.id`). When
+    /// another notebook is open, nothing is applied and the call fails.
+    #[serde(default)]
+    pub vault: Option<String>,
+}
+
+/// A task checked off in the Tasks widget: where the widget's snapshot had it, and its text — the
+/// note may have changed since, so the task is found again by it.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct WidgetDoneItem {
+    /// Names the entry in `applied_ids` and `failed_ids`.
+    pub id: String,
+    pub path: String,
+    /// 0-based, as in the snapshot.
+    pub line: usize,
+    /// The task's text as the widget showed it; empty when unknown (then only `line` counts).
+    #[serde(default)]
+    pub title: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -7533,6 +7557,10 @@ pub struct WidgetsApplyInboxResult {
     pub done_toggled: usize,
     pub message: String,
     pub modified_paths: Vec<String>,
+    /// Entries that are settled and can leave the device's queue: written to the notebook, or a
+    /// task that was already closed.
+    pub applied_ids: Vec<String>,
+    /// Entries that were not applied; they stay queued.
     pub failed_ids: Vec<String>,
 }
 

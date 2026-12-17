@@ -16,6 +16,7 @@ import type {
   PlatformKind,
   ReminderSoundConfig,
   ReminderSoundMode,
+  WidgetDoneItem,
 } from './protocol';
 import { loadBrowserParity } from './browserClient';
 import { isTauriRuntime } from './transports/tauri';
@@ -7055,9 +7056,12 @@ export interface AndroidPublishWidgetSnapshotResult {
   notesWidgets: number;
 }
 
+/** What the widgets queued for one notebook; entries stay on the device until acknowledged. */
 export interface AndroidWidgetInboxPayload {
+  /** JSON array of quick-add entries (`WidgetInbox.kt`). */
   actionsJson: string;
-  doneKeys: string[];
+  /** Tasks checked off in the Tasks widget (`DoneQueue.kt`). */
+  doneItems: WidgetDoneItem[];
   pendingCount: number;
 }
 
@@ -7191,24 +7195,39 @@ export async function publishAndroidWidgetSnapshot(
   );
 }
 
-export async function takeAndroidWidgetInbox(
-  vault?: string,
-): Promise<AndroidWidgetInboxPayload> {
+/**
+ * Reads the widget entries queued for the notebook `vault` (its path, the widget snapshot's
+ * `vault.id`) without removing them: {@link ackAndroidWidgetInbox} does that once they are saved.
+ */
+export async function takeAndroidWidgetInbox(vault: string): Promise<AndroidWidgetInboxPayload> {
   if (!isTauriRuntime()) {
-    return { actionsJson: '[]', doneKeys: [], pendingCount: 0 };
+    return { actionsJson: '[]', doneItems: [], pendingCount: 0 };
   }
   return invoke<AndroidWidgetInboxPayload>(
     `plugin:${ANDROID_PLUGIN_NAME}|take_widget_inbox`,
-    vault ? { vault } : {},
+    { vault },
   );
 }
 
-export async function getAndroidWidgetStatus(): Promise<AndroidWidgetStatus> {
+/** Removes the widget entries `ids` (saved, or discarded by the user) from the device's queue. */
+export async function ackAndroidWidgetInbox(ids: string[]): Promise<number> {
+  if (!isTauriRuntime() || ids.length === 0) return 0;
+  const res = await invoke<{ removed: number }>(
+    `plugin:${ANDROID_PLUGIN_NAME}|ack_widget_inbox`,
+    { ids },
+  );
+  return res.removed;
+}
+
+/** The placed widgets, and how many entries wait for the notebook `vault`. */
+export async function getAndroidWidgetStatus(vault: string): Promise<AndroidWidgetStatus> {
   if (!isTauriRuntime()) {
     return { tasksCount: 0, calendarCount: 0, notesCount: 0, pendingInbox: 0 };
   }
   try {
-    return await invoke<AndroidWidgetStatus>(`plugin:${ANDROID_PLUGIN_NAME}|widget_status`);
+    return await invoke<AndroidWidgetStatus>(`plugin:${ANDROID_PLUGIN_NAME}|widget_status`, {
+      vault,
+    });
   } catch {
     return { tasksCount: 0, calendarCount: 0, notesCount: 0, pendingInbox: 0 };
   }

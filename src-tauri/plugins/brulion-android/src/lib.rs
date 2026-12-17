@@ -38,17 +38,19 @@ use desktop as platform;
 
 pub use command_names::COMMANDS;
 pub use models::{
-    normalize_channel_id, normalize_reminders, normalize_sound_kind, Activation, AgentServiceArgs,
-    AgentServiceResult, AndroidReminder, AutomationUriResult, BackHandlerArgs, BackgroundCheckArgs,
-    BackgroundCheckRunResult, BackgroundCheckStatusResult, BiometricAuthArgs, BiometricAuthResult,
-    CaptureCameraPhotoArgs, CaptureCameraPhotoResult, EncodeWavToM4aArgs, EncodeWavToM4aResult,
-    Granted, NativeSpellCheckArgs, NativeSpellCheckResult, NotificationChannelArgs,
-    OpenWithFileArgs, OpenWithFileResult, PickRingtoneArgs, PickRingtoneResult, PrintPdfArgs,
-    PrintPdfResult, PublishWidgetSnapshotArgs, PublishWidgetSnapshotResult, RefreshShortcutsArgs,
+    normalize_channel_id, normalize_reminders, normalize_sound_kind, AckWidgetInboxArgs,
+    AckWidgetInboxResult, Activation, AgentServiceArgs, AgentServiceResult, AndroidReminder,
+    AutomationUriResult, BackHandlerArgs, BackgroundCheckArgs, BackgroundCheckRunResult,
+    BackgroundCheckStatusResult, BiometricAuthArgs, BiometricAuthResult, CaptureCameraPhotoArgs,
+    CaptureCameraPhotoResult, EncodeWavToM4aArgs, EncodeWavToM4aResult, Granted,
+    NativeSpellCheckArgs, NativeSpellCheckResult, NotificationChannelArgs, OpenWithFileArgs,
+    OpenWithFileResult, PickRingtoneArgs, PickRingtoneResult, PrintPdfArgs, PrintPdfResult,
+    PublishWidgetSnapshotArgs, PublishWidgetSnapshotResult, RefreshShortcutsArgs,
     RefreshShortcutsResult, SafListTreeArgs, SafListTreeResult, SafSyncFolderArgs,
     SafSyncFolderResult, SafTreeResult, ScheduleArgs, ScheduleResult, SecureWindowArgs,
     SensitiveClipboardArgs, SharePayloadResult, SystemBarsArgs, TakeWidgetInboxArgs,
-    WidgetInboxPayload, WidgetStatusResult, DEFAULT_RING_MINUTES, MAX_REMINDERS, MAX_RING_MINUTES,
+    WidgetDoneItem, WidgetInboxPayload, WidgetStatusArgs, WidgetStatusResult, DEFAULT_RING_MINUTES,
+    MAX_REMINDERS, MAX_RING_MINUTES,
 };
 
 /// Plugin name (`plugin:brulion-android|...`, capability `brulion-android:default`).
@@ -91,6 +93,7 @@ pub fn init<R: Runtime>() -> TauriPlugin<R> {
         commands::set_back_handler_enabled,
         commands::publish_widget_snapshot,
         commands::take_widget_inbox,
+        commands::ack_widget_inbox,
         commands::widget_status,
         commands::take_share_payload,
         commands::take_automation_uri,
@@ -131,6 +134,7 @@ pub fn init<R: Runtime>() -> TauriPlugin<R> {
         commands::set_back_handler_enabled,
         commands::publish_widget_snapshot,
         commands::take_widget_inbox,
+        commands::ack_widget_inbox,
         commands::widget_status,
         commands::take_share_payload,
         commands::take_automation_uri,
@@ -181,6 +185,8 @@ mod contract_tests {
     );
     const KOTLIN_REMINDER: &str =
         include_str!("../android/src/main/java/io/github/januszbit/brulion/android/Reminder.kt");
+    const KOTLIN_DONE_QUEUE: &str =
+        include_str!("../android/src/main/java/io/github/januszbit/brulion/android/DoneQueue.kt");
     const KOTLIN_RING_TIMEOUT: &str =
         include_str!("../android/src/main/java/io/github/januszbit/brulion/android/RingTimeout.kt");
     const MANIFEST: &str = include_str!("../android/src/main/AndroidManifest.xml");
@@ -296,6 +302,34 @@ mod contract_tests {
                 "Reminder.toJson (Reminder.kt) does not persist {name}"
             );
         }
+    }
+
+    /// Every field of the widget inbox comes from Kotlin under the name Rust reads it by: a field
+    /// missing on the way would be read as empty, and the entry silently not applied.
+    #[test]
+    fn widget_inbox_fields_match_kotlin() {
+        let names = |value: serde_json::Value| -> Vec<String> {
+            value.as_object().unwrap().keys().cloned().collect()
+        };
+        for name in names(serde_json::to_value(crate::WidgetInboxPayload::default()).unwrap()) {
+            assert!(
+                KOTLIN_PLUGIN.contains(&format!("answer.put(\"{name}\"")),
+                "takeWidgetInbox (BrulionAndroidPlugin.kt) does not answer {name}"
+            );
+        }
+        let (_, done_item) = KOTLIN_DONE_QUEUE
+            .split_once("fun toDoneItem()")
+            .expect("DoneRequest.toDoneItem");
+        let done_item = done_item.split("\n\n").next().unwrap();
+        for name in names(serde_json::to_value(crate::WidgetDoneItem::default()).unwrap()) {
+            assert!(
+                done_item.contains(&format!(".put(\"{name}\"")),
+                "DoneRequest.toDoneItem (DoneQueue.kt) lacks {name}"
+            );
+        }
+        let args = names(serde_json::to_value(crate::AckWidgetInboxArgs::default()).unwrap());
+        assert_eq!(args, ["ids"]);
+        assert!(KOTLIN_PLUGIN.contains("var ids: Array<String>"));
     }
 
     /// Rust documents the ring-time defaults, Kotlin applies them: they must agree.
