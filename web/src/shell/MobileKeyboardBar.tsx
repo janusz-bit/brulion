@@ -14,6 +14,12 @@ import { BrulionIcon } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
 import { useAppStore } from '@/store/appStore';
 import { BACK_PRIORITY, useAndroidBackHandler } from './androidBack';
+import {
+  insertionSnippet,
+  requestMobileBlockTarget,
+  type MobileBlockTarget,
+} from './mobileBlockTarget';
+import { cycleSourceLine } from './mobileListStyle';
 import { ShellContributionItems } from './ShellContributionItems';
 import { readCurrentViewport } from './useViewport';
 
@@ -145,6 +151,44 @@ function insertAtCaret(field: EditableField, snippet: string): void {
   }
 }
 
+/** The next 09:00 on the wall clock, as a reminder writes it: today's while it is still ahead. */
+function nextReminderStamp(now: Date): string {
+  const daysAhead = now.getHours() < 9 ? 0 : 1;
+  const day = new Date(now.getFullYear(), now.getMonth(), now.getDate() + daysAhead);
+  return `${isoDay(day)} 09:00`;
+}
+
+function isoDay(date: Date): string {
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
+}
+
+/** The picked file's content in base64, and a name that says it is a picture. */
+async function readPicture(file: File): Promise<{ filename: string; base64Data: string }> {
+  const url = await new Promise<string>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result));
+    reader.onerror = () => reject(reader.error ?? new Error(`Cannot read ${file.name}`));
+    reader.readAsDataURL(file);
+  });
+  let filename = file.name.replace(/[/\\]/g, '_') || 'image';
+  // Android's content pickers may name a picture without its extension.
+  const subtype = /^image\/([a-z0-9]+)/.exec(file.type)?.[1];
+  if (subtype && !/\.[a-z0-9]{2,5}$/i.test(filename)) {
+    filename += `.${subtype === 'jpeg' ? 'jpg' : subtype}`;
+  }
+  return { filename, base64Data: url.slice(url.indexOf(',') + 1) };
+}
+
+/** Where the picture being picked goes: the field and caret at the time of the tap. */
+interface PictureTarget {
+  field: EditableField;
+  block: MobileBlockTarget | null;
+  release: () => void;
+  draft: string;
+  start: number;
+  vaultPath: string | null;
+}
+
 export function MobileKeyboardBar() {
   const { t } = useI18n();
   const activePage = useAppStore((s) => s.activePage);
@@ -152,7 +196,7 @@ export function MobileKeyboardBar() {
   const openWritingDialog = useAppStore((s) => s.openWritingDialog);
   const openDrawingBoard = useAppStore((s) => s.openDrawingBoard);
   const runExtensionCommand = useAppStore((s) => s.runExtensionCommand);
-  const navigate = useAppStore((s) => s.navigate);
+  const pushToast = useAppStore((s) => s.pushToast);
   const dictationOpen = useAppStore((s) => s.dictationOpen);
   const startDictation = useAppStore((s) => s.startDictation);
   const stopDictation = useAppStore((s) => s.stopDictation);
@@ -175,6 +219,8 @@ export function MobileKeyboardBar() {
   const activeEditorRef = useRef<EditableField | null>(null);
   const nextCellLongPressRef = useRef<number | null>(null);
   const nextCellLongPressFiredRef = useRef<boolean>(false);
+  const imageInputRef = useRef<HTMLInputElement | null>(null);
+  const pictureTargetRef = useRef<PictureTarget | null>(null);
 
   useEffect(() => {
     const evaluateActiveElement = (candidate: EventTarget | null) => {
@@ -423,9 +469,80 @@ export function MobileKeyboardBar() {
     };
   }, [isShown]);
 
-  if (!isShown) {
-    return null;
-  }
+  /** Ends the wait for a picture: the editor may close again. */
+  const finishPicking = (target: PictureTarget) => {
+    target.release();
+    if (target.field.isConnected && document.activeElement !== target.field) {
+      target.field.focus();
+    }
+  };
+
+  const cancelPicking = () => {
+    const target = pictureTargetRef.current;
+    pictureTargetRef.current = null;
+    if (target) finishPicking(target);
+  };
+  const cancelPickingRef = useRef(cancelPicking);
+  cancelPickingRef.current = cancelPicking;
+
+  useEffect(() => {
+    // The file input's `cancel` event: React only listens for a dialog's.
+    const input = imageInputRef.current;
+    const onCancel = () => cancelPickingRef.current();
+    input?.addEventListener('cancel', onCancel);
+    return () => input?.removeEventListener('cancel', onCancel);
+  }, []);
+
+  const insertPicture = async (file: File, target: PictureTarget) => {
+    const { client, vaultPath, runEditorCommand, activePage: page } = useAppStore.getState();
+    // Never into another notebook than the one the tap was made in.
+    if (!client || vaultPath !== target.vaultPath) return;
+    const saved = await client.call('page.saveAttachment', await readPicture(file));
+    const { field, start, draft, block } = target;
+    if (field.isConnected) {
+      const at = field.value === draft ? start : (field.selectionStart ?? field.value.length);
+      field.focus();
+      field.setSelectionRange(at, at);
+      insertAtCaret(field, insertionSnippet(field.value, at, saved.embedMarkdown));
+    } else if (block) {
+      await block.insertDetached(saved.embedMarkdown, start, draft);
+    } else if (page) {
+      await runEditorCommand(page.id, { type: 'appendBlock', text: saved.embedMarkdown });
+    }
+  };
+
+  const handlePictureChosen = (event: React.ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    const target = pictureTargetRef.current;
+    pictureTargetRef.current = null;
+    event.target.value = '';
+    if (!target) return;
+    if (!file) {
+      finishPicking(target);
+      return;
+    }
+    void insertPicture(file, target)
+      .catch((err: unknown) => {
+        pushToast({
+          id: `mobile-image-err-${Date.now()}`,
+          message: err instanceof Error ? err.message : String(err),
+          tone: 'danger',
+        });
+      })
+      .finally(() => finishPicking(target));
+  };
+
+  // Outside the bar: the keyboard, and with it the bar, goes away while the picker is open.
+  const imageInput = (
+    <input
+      ref={imageInputRef}
+      type="file"
+      accept="image/*"
+      hidden
+      data-testid="mkb-image-input"
+      onChange={handlePictureChosen}
+    />
+  );
 
   const getActiveField = (): EditableField | null => {
     if (isNoteEditorElement(document.activeElement)) {
@@ -458,8 +575,7 @@ export function MobileKeyboardBar() {
   const handleInsertDate = () => {
     const field = getActiveField();
     if (!field) return;
-    const now = new Date();
-    const iso = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+    const iso = isoDay(new Date());
     const start = field.selectionStart ?? field.value.length;
     const prevChar = start > 0 ? field.value[start - 1] : '';
     const prefix = prevChar && !/\s/.test(prevChar) ? ' ' : '';
@@ -472,7 +588,7 @@ export function MobileKeyboardBar() {
     const start = field.selectionStart ?? field.value.length;
     const prevChar = start > 0 ? field.value[start - 1] : '';
     const prefix = prevChar && !/\s/.test(prevChar) ? ' ' : '';
-    insertAtCaret(field, `${prefix}⏰ 09:00 `);
+    insertAtCaret(field, `${prefix}⏰ ${nextReminderStamp(new Date())} `);
   };
 
   const handleInsertSnippet = (snippet: string) => {
@@ -553,16 +669,31 @@ export function MobileKeyboardBar() {
 
   const handleToggleBullet = () => {
     const field = getActiveField();
-    setBulletActive((v) => !v);
     if (!field) return;
-    const val = field.value;
-    if (/^\s*-\s+/.test(val)) {
-      setNativeFieldValue(field, val.replace(/^(\s*)-\s+/, '$11. '));
-    } else if (/^\s*\d+\.\s+/.test(val)) {
-      setNativeFieldValue(field, val.replace(/^(\s*)\d+\.\s+/, '$1'));
-    } else {
-      setNativeFieldValue(field, `- ${val}`);
+    if (field.classList.contains('page-source-editor')) {
+      // Raw Markdown: the line the caret is on.
+      const caret = field.selectionStart ?? field.value.length;
+      const from = field.value.lastIndexOf('\n', caret - 1) + 1;
+      const newline = field.value.indexOf('\n', from);
+      const to = newline < 0 ? field.value.length : newline;
+      const line = field.value.slice(from, to);
+      const next = cycleSourceLine(line);
+      setNativeFieldValue(field, field.value.slice(0, from) + next + field.value.slice(to));
+      const nextCaret = from + Math.max(0, caret - from + next.length - line.length);
+      field.setSelectionRange(nextCaret, nextCaret);
+      setBulletActive(/^\s*(?:[-*+]|\d+[.)])\s/.test(next));
+      return;
     }
+    void requestMobileBlockTarget(field)
+      ?.cycleList(field.value)
+      .then(setBulletActive)
+      .catch((err: unknown) => {
+        pushToast({
+          id: `mobile-list-err-${Date.now()}`,
+          message: err instanceof Error ? err.message : String(err),
+          tone: 'danger',
+        });
+      });
   };
 
   const handleToggleSelectMode = () => {
@@ -571,8 +702,20 @@ export function MobileKeyboardBar() {
   };
 
   const handleInsertImage = () => {
-    window.dispatchEvent(new CustomEvent('brulion:mobile-insert-image'));
-    void navigate({ destination: 'attachments' });
+    const field = getActiveField();
+    const input = imageInputRef.current;
+    if (!field || !input) return;
+    cancelPicking();
+    const block = requestMobileBlockTarget(field);
+    pictureTargetRef.current = {
+      field,
+      block,
+      release: block?.hold(field.value) ?? (() => {}),
+      draft: field.value,
+      start: field.selectionStart ?? field.value.length,
+      vaultPath: useAppStore.getState().vaultPath,
+    };
+    input.click();
   };
 
   const handleInsertDrawing = () => {
@@ -646,7 +789,7 @@ export function MobileKeyboardBar() {
   };
 
   // Matches v0.38.3 MobileEditToolbar.qml: sleek monochrome icon strip docked flush above keyboard.
-  return (
+  const bar = !isShown ? null : (
     <div
       ref={barRef}
       className="mobile-keyboard-bar"
@@ -1023,5 +1166,12 @@ export function MobileKeyboardBar() {
         <BrulionIcon name="keyboard-off" size={18} />
       </button>
     </div>
+  );
+
+  return (
+    <>
+      {imageInput}
+      {bar}
+    </>
   );
 }
