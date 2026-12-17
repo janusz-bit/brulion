@@ -2,8 +2,13 @@ import { AlertCircle, RefreshCw, Sparkles, X } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Button, Chip, EmptyState, Modal, SegmentedControl, Spinner } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
-import type { AiWritingMode, WritingDiffChangeDto } from '@/rpc';
-import { useAppStore } from '@/store/appStore';
+import {
+  isTauriRuntime,
+  isWasmRuntime,
+  type AiWritingMode,
+  type WritingDiffChangeDto,
+} from '@/rpc';
+import { isAiConfigConfigured, useAppStore } from '@/store/appStore';
 
 const PRESET_IDS = ['shorter', 'clearer', 'grammar', 'formal', 'casual', 'translate'] as const;
 type PresetId = (typeof PRESET_IDS)[number];
@@ -22,6 +27,9 @@ export function WritingDialog() {
   const closeWritingDialog = useAppStore((s) => s.closeWritingDialog);
   const runWritingAssistant = useAppStore((s) => s.runWritingAssistant);
   const aiConfig = useAppStore((s) => s.aiConfig);
+  const aiConfigLoading = useAppStore((s) => s.aiConfigLoading);
+  const aiConfigHydrated = useAppStore((s) => s.aiConfigHydrated);
+  const loadAiConfig = useAppStore((s) => s.loadAiConfig);
   const openSettingsSection = useAppStore((s) => s.openSettingsSection);
 
   const [mode, setMode] = useState<AiWritingMode>('rewrite');
@@ -42,10 +50,16 @@ export function WritingDialog() {
   const sourceText = writingDialog?.sourceText ?? '';
   const isEmptySource = sourceText.trim().length === 0;
 
-  const isAiConfigured = useMemo(() => {
-    if (!aiConfig || aiConfig.provider === 'none') return false;
-    return aiConfig.hasApiKey || Boolean(aiConfig.baseUrl?.trim());
-  }, [aiConfig]);
+  const isAiConfigPending =
+    aiConfigLoading ||
+    ((isTauriRuntime() || isWasmRuntime()) && !aiConfigHydrated && aiConfig.provider === 'none');
+  const isAiConfigured = useMemo(() => isAiConfigConfigured(aiConfig), [aiConfig]);
+
+  useEffect(() => {
+    if (!open || aiConfigHydrated || aiConfigLoading) return;
+    if (!isTauriRuntime() && !isWasmRuntime()) return;
+    void loadAiConfig().catch(() => {});
+  }, [open, aiConfigHydrated, aiConfigLoading, loadAiConfig]);
 
   useEffect(() => {
     if (!open) {
@@ -179,7 +193,15 @@ export function WritingDialog() {
         </div>
 
         <div className="writing-dialog__body">
-          {!isAiConfigured ? (
+          {isAiConfigPending ? (
+            <div
+              className="shell-lazy-fallback"
+              data-testid="writing-config-loading"
+              role="status"
+            >
+              <Spinner size={18} label={t('loading')} />
+            </div>
+          ) : !isAiConfigured ? (
             <div data-testid="writing-not-configured">
               <EmptyState
                 message={t('writingNotConfigured')}
@@ -396,7 +418,7 @@ export function WritingDialog() {
             >
               {status === 'streaming' ? t('writingStop') : t('cancel')}
             </Button>
-            {isAiConfigured ? (
+            {!isAiConfigPending && isAiConfigured ? (
               <Button
                 ref={retryBtnRef}
                 variant="ghost"
@@ -411,7 +433,7 @@ export function WritingDialog() {
             ) : null}
           </div>
 
-          {isAiConfigured ? (
+          {!isAiConfigPending && isAiConfigured ? (
             <div className="writing-dialog__footer-right">
               <Button
                 variant="secondary"

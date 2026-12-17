@@ -17,11 +17,16 @@ import {
   type FormEvent,
   type KeyboardEvent,
 } from 'react';
-import { Button, Chip } from '@/components';
+import { Button, Chip, Spinner } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
-import type { AgentDrawingPreview, AgentMessage } from '@/rpc';
+import {
+  isTauriRuntime,
+  isWasmRuntime,
+  type AgentDrawingPreview,
+  type AgentMessage,
+} from '@/rpc';
 import { BACK_PRIORITY, useAndroidBackHandler } from '@/shell/androidBack';
-import { useAppStore } from '@/store/appStore';
+import { isAiConfigConfigured, useAppStore } from '@/store/appStore';
 import {
   ChatChanges,
   ChatDrawingPreview,
@@ -41,6 +46,9 @@ export function ChatSidePane({ compact = false }: { compact?: boolean }) {
   const activeThreadId = useAppStore((s) => s.activeThreadId);
   const activeAiStream = useAppStore((s) => s.activeAiStream);
   const aiConfig = useAppStore((s) => s.aiConfig);
+  const aiConfigLoading = useAppStore((s) => s.aiConfigLoading);
+  const aiConfigHydrated = useAppStore((s) => s.aiConfigHydrated);
+  const loadAiConfig = useAppStore((s) => s.loadAiConfig);
   const sendAgentMessage = useAppStore((s) => s.sendAgentMessage);
   const cancelActiveAiStream = useAppStore((s) => s.cancelActiveAiStream);
   const forkAgentThread = useAppStore((s) => s.forkAgentThread);
@@ -89,6 +97,12 @@ export function ChatSidePane({ compact = false }: { compact?: boolean }) {
       requestAnimationFrame(() => inputRef.current?.focus());
     }
   }, [open]);
+
+  useEffect(() => {
+    if (!open || aiConfigHydrated || aiConfigLoading) return;
+    if (!isTauriRuntime() && !isWasmRuntime()) return;
+    void loadAiConfig().catch(() => {});
+  }, [open, aiConfigHydrated, aiConfigLoading, loadAiConfig]);
 
   useEffect(() => {
     if (!open || !logRef.current) return;
@@ -205,6 +219,10 @@ export function ChatSidePane({ compact = false }: { compact?: boolean }) {
   const hasWaitingQuestion = messages.some(
     (m) => m.question && !m.question.selectedOptionId && !m.question.customAnswer,
   );
+  const isAiConfigPending =
+    aiConfigLoading ||
+    ((isTauriRuntime() || isWasmRuntime()) && !aiConfigHydrated && aiConfig.provider === 'none');
+  const aiConfigured = isAiConfigConfigured(aiConfig);
 
   return (
     <>
@@ -298,7 +316,11 @@ export function ChatSidePane({ compact = false }: { compact?: boolean }) {
         >
           {messages.length === 0 && !isStreamingThis ? (
             <div className="chat-pane__empty">
-              {aiConfig.provider === 'none' ? (
+              {isAiConfigPending ? (
+                <div data-testid="chat-pane-config-loading" role="status">
+                  <Spinner size={18} label={t('loading')} />
+                </div>
+              ) : !aiConfigured ? (
                 <>
                   <p>{t('aiChatPaneNoProvider')}</p>
                   <Button

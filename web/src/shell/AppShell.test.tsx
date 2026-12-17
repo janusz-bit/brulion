@@ -1,5 +1,5 @@
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { describe, expect, it } from 'vitest';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { App } from '@/App';
 import {
   BrulionClient,
@@ -9,6 +9,8 @@ import {
   type RpcResult,
   type RpcTransport,
 } from '@/rpc';
+import { useAppStore } from '@/store/appStore';
+import { PageWindowShell } from './PageWindowShell';
 import { buildSuggestedVaultPath } from './VaultSwitcherModal';
 
 function setViewportWidth(width: number) {
@@ -21,6 +23,12 @@ function setViewportWidth(width: number) {
 }
 
 describe('Responsive AppShell', () => {
+  afterEach(() => {
+    delete window.__TAURI_INTERNALS__;
+    delete window.__BRULION_WASM__;
+    window.localStorage.clear();
+    useAppStore.getState().dispose();
+  });
   it('renders desktop shell chrome, keeps rail narrow on focus, toggles inspector (Ctrl+\\) and focus mode (F8)', async () => {
     setViewportWidth(1280);
     const client = new BrulionClient(createMockTransport());
@@ -206,5 +214,204 @@ describe('Responsive AppShell', () => {
       expect(screen.getByText('Permission denied creating vault folder')).toBeInTheDocument();
     });
     expect(screen.queryByText('[object Object]')).not.toBeInTheDocument();
+  });
+
+  it('hydrates aiConfig on Tauri startup without flashing unconfigured state in WritingDialog or ChatSidePane', async () => {
+    setViewportWidth(1280);
+    let resolveAiConfig!: (value: unknown) => void;
+    const aiConfigPromise = new Promise((resolve) => {
+      resolveAiConfig = resolve;
+    });
+
+    const invoke = vi.fn(async (cmd: string) => {
+      if (cmd === 'ai_get_config') {
+        return aiConfigPromise;
+      }
+      return undefined;
+    });
+    window.__TAURI_INTERNALS__ = {
+      invoke,
+      transformCallback: vi.fn(() => 0),
+    };
+
+    const base = createMockTransport({ language: 'en' });
+    const tauriTransport: RpcTransport = {
+      kind: 'tauri',
+      call: (method, params) => base.call(method, params),
+      subscribe: (listener) => base.subscribe(listener),
+    };
+    const client = new BrulionClient(tauriTransport);
+
+    render(<App client={client} />);
+    await screen.findByTestId('journal-view');
+
+    // Open both WritingDialog and a fresh ChatSidePane thread BEFORE ai_get_config resolves
+    act(() => {
+      useAppStore.getState().openWritingDialog({
+        blockId: 'blk-loading',
+        sourceText: 'Zażółć gęślą jaźń',
+        scope: 'block',
+      });
+      useAppStore.getState().setChatSidePaneOpen(true);
+    });
+
+    expect(await screen.findByTestId('writing-dialog')).toBeInTheDocument();
+    expect(screen.getByTestId('writing-config-loading')).toBeInTheDocument();
+    expect(screen.queryByTestId('writing-not-configured')).not.toBeInTheDocument();
+
+    expect(await screen.findByTestId('chat-pane')).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId('chat-pane-new'));
+    expect(screen.getByTestId('chat-pane-config-loading')).toBeInTheDocument();
+    expect(screen.queryByTestId('chat-pane-open-settings')).not.toBeInTheDocument();
+
+    // Resolve ai_get_config with Local GGUF provider (no API key, no baseUrl)
+    await act(async () => {
+      resolveAiConfig({
+        provider: 'local',
+        baseUrl: '',
+        model: '',
+        hasApiKey: false,
+        systemPrompt: '',
+        effectiveModel: 'qwen2.5-3b-instruct-q4',
+        localModelId: 'qwen2.5-3b-instruct-q4',
+      });
+      await aiConfigPromise;
+    });
+
+    await waitFor(() => {
+      expect(screen.queryByTestId('writing-config-loading')).not.toBeInTheDocument();
+      expect(screen.getByTestId('writing-preset-shorter')).toBeInTheDocument();
+    });
+    expect(screen.queryByTestId('writing-not-configured')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('chat-pane-config-loading')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('chat-pane-open-settings')).not.toBeInTheDocument();
+    expect(invoke).toHaveBeenCalledWith('ai_get_config', {}, undefined);
+  });
+
+  it('hydrates aiConfig on WASM startup so WritingDialog and ChatSidePane see configured provider immediately', async () => {
+    setViewportWidth(1280);
+    window.localStorage.setItem(
+      'brulion:browser-ai-cfg',
+      JSON.stringify({
+        provider: 'openai',
+        baseUrl: 'http://127.0.0.1:11434/v1',
+        model: 'llama3.2',
+        hasApiKey: false,
+        systemPrompt: '',
+        effectiveModel: 'llama3.2',
+      }),
+    );
+    window.__BRULION_WASM__ = {
+      rpc: () => '{}',
+      subscribe: () => () => {},
+    };
+
+    const base = createMockTransport({ language: 'en' });
+    const wasmTransport: RpcTransport = {
+      kind: 'wasm',
+      call: (method, params) => base.call(method, params),
+      subscribe: (listener) => base.subscribe(listener),
+    };
+    const client = new BrulionClient(wasmTransport);
+
+    render(<App client={client} />);
+    await screen.findByTestId('journal-view');
+
+    await waitFor(() => {
+      expect(useAppStore.getState().aiConfig.provider).toBe('openai');
+      expect(useAppStore.getState().aiConfig.baseUrl).toBe('http://127.0.0.1:11434/v1');
+    });
+
+    act(() => {
+      useAppStore.getState().openWritingDialog({
+        blockId: 'blk-wasm',
+        sourceText: 'Zażółć gęślą jaźń',
+        scope: 'block',
+      });
+      useAppStore.getState().setChatSidePaneOpen(true);
+    });
+
+    expect(await screen.findByTestId('writing-dialog')).toBeInTheDocument();
+    expect(screen.getByTestId('writing-preset-shorter')).toBeInTheDocument();
+    expect(screen.queryByTestId('writing-not-configured')).not.toBeInTheDocument();
+    expect(await screen.findByTestId('chat-pane')).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId('chat-pane-new'));
+    expect(screen.queryByTestId('chat-pane-open-settings')).not.toBeInTheDocument();
+  });
+
+  it('mounts WritingDialog at shell level for JournalView, split panes, and PageWindowShell and closes on navigate', async () => {
+    setViewportWidth(1280);
+    const client = new BrulionClient(createMockTransport({ language: 'en' }));
+    render(<App client={client} />);
+    await screen.findByTestId('journal-view');
+    expect(screen.queryByTestId('page-view')).not.toBeInTheDocument();
+
+    act(() => {
+      useAppStore.getState().setAiConfig({
+        provider: 'local',
+        baseUrl: '',
+        model: '',
+        hasApiKey: false,
+        systemPrompt: '',
+        effectiveModel: 'qwen2.5-3b-instruct-q4',
+        localModelId: 'qwen2.5-3b-instruct-q4',
+      });
+      useAppStore.getState().openWritingDialog({
+        blockId: 'blk-journal-pl',
+        sourceText: 'Zażółć gęślą jaźń',
+        scope: 'block',
+      });
+    });
+
+    // Opens immediately while still on JournalView
+    expect(screen.getAllByTestId('writing-dialog')).toHaveLength(1);
+    expect(screen.getByTestId('writing-preset-shorter')).toBeInTheDocument();
+
+    // Calling navigate(...) closes the open WritingDialog
+    await act(async () => {
+      await useAppStore.getState().navigate({ destination: 'tasks' });
+    });
+    expect(screen.queryByTestId('writing-dialog')).not.toBeInTheDocument();
+    expect(useAppStore.getState().writingDialog).toBeNull();
+
+    // Opening a split pane alongside a page renders exactly one shell-level WritingDialog
+    const pages = useAppStore.getState().tree?.folders.flatMap((f) => f.pages) ?? [];
+    expect(pages.length).toBeGreaterThanOrEqual(2);
+    await act(async () => {
+      await useAppStore.getState().openPage(pages[0]!.id);
+      await useAppStore.getState().openInSplitPane(pages[1]!.id);
+    });
+    expect(screen.getByTestId('page-view')).toBeInTheDocument();
+    expect(screen.getByTestId('split-view-pane')).toBeInTheDocument();
+
+    act(() => {
+      useAppStore.getState().openWritingDialog({
+        blockId: 'blk-split-pl',
+        sourceText: 'Zażółć gęślą jaźń',
+        scope: 'selection',
+      });
+    });
+    expect(screen.getAllByTestId('writing-dialog')).toHaveLength(1);
+
+    await act(async () => {
+      await useAppStore.getState().navigate({ destination: 'journal' });
+    });
+    expect(screen.queryByTestId('writing-dialog')).not.toBeInTheDocument();
+
+    // Standalone PageWindowShell also mounts WritingDialog at shell level
+    const pageId = pages[0]!.id;
+    const standalone = render(<PageWindowShell initialPageId={pageId} />);
+    await waitFor(() => {
+      expect(within(standalone.container).getByTestId('page-window-shell')).toBeInTheDocument();
+    });
+    act(() => {
+      useAppStore.getState().openWritingDialog({
+        blockId: 'blk-standalone-pl',
+        sourceText: 'Zażółć gęślą jaźń',
+        scope: 'block',
+      });
+    });
+    expect(within(standalone.container).getByTestId('writing-dialog')).toBeInTheDocument();
+    standalone.unmount();
   });
 });

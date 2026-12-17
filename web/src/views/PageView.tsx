@@ -92,7 +92,6 @@ import {
   findMatchesInText,
 } from '@/shell/sourceHighlight';
 import { VimStatusBar } from '@/shell/VimStatusBar';
-import { WritingDialog } from '@/shell/WritingDialog';
 import {
   CalloutCard,
   CodeBlockView,
@@ -4368,7 +4367,6 @@ export function PageView({
               setEncModalInitialText('');
             }}
           />
-          <WritingDialog />
         </>
       ) : null}
 

@@ -4,6 +4,7 @@ import { App } from '@/App';
 import { BrulionClient, createMockTransport } from '@/rpc';
 import { useAppStore } from '@/store/appStore';
 import { BlockMenu } from './BlockMenu';
+import { ChatSidePane } from './ChatSidePane';
 import { DateChipMenu } from './DateChipMenu';
 import {
   buildAutocompleteOptions,
@@ -383,6 +384,104 @@ describe('Milestone 6A — Outliner & Editor Core Parity', () => {
     fireEvent.click(screen.getByTestId('writing-replace'));
     expect(onReplace).toHaveBeenCalledTimes(1);
     client.dispose();
+  });
+
+  it('recognizes Local GGUF provider (selected or defaulted) as configured in WritingDialog and ChatSidePane without API key or baseUrl', async () => {
+    const onReplace = vi.fn();
+    const client = new BrulionClient(createMockTransport({ language: 'en' }));
+    await useAppStore.getState().bootstrap(client);
+
+    // Local GGUF with selected localModelId and empty API key / baseUrl
+    useAppStore.setState({
+      agentThreads: [],
+      activeThreadId: null,
+      aiConfig: {
+        provider: 'local',
+        baseUrl: '',
+        model: '',
+        hasApiKey: false,
+        systemPrompt: '',
+        effectiveModel: 'qwen2.5-3b-instruct-q4',
+        localModelId: 'qwen2.5-3b-instruct-q4',
+      },
+      writingDialog: {
+        open: true,
+        blockId: 'b-local-pl',
+        sourceText: 'Zażółć gęślą jaźń w lokalnym modelu GGUF',
+        scope: 'block',
+        onApplyReplace: onReplace,
+      },
+      chatSidePaneOpen: true,
+    });
+
+    const { rerender } = render(
+      <>
+        <WritingDialog />
+        <ChatSidePane />
+      </>,
+    );
+
+    expect(screen.queryByTestId('writing-not-configured')).not.toBeInTheDocument();
+    expect(screen.getByTestId('writing-preset-shorter')).toBeInTheDocument();
+    expect(screen.queryByTestId('chat-pane-open-settings')).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByTestId('writing-preset-shorter'));
+    await waitFor(() => {
+      expect(screen.getByTestId('writing-replace')).not.toBeDisabled();
+    });
+    fireEvent.click(screen.getByTestId('writing-replace'));
+    expect(onReplace).toHaveBeenCalledTimes(1);
+    expect(onReplace.mock.calls[0]?.[0]).toContain('Zażółć');
+
+    // Local GGUF with defaulted model (empty localModelId/model/effectiveModel) also counts as configured
+    useAppStore.setState({
+      aiConfig: {
+        provider: 'local',
+        baseUrl: '',
+        model: '',
+        hasApiKey: false,
+        systemPrompt: '',
+        effectiveModel: '',
+      },
+      writingDialog: {
+        open: true,
+        blockId: 'b-local-default',
+        sourceText: 'Zażółć gęślą jaźń',
+        scope: 'block',
+        onApplyReplace: onReplace,
+      },
+    });
+    rerender(
+      <>
+        <WritingDialog />
+        <ChatSidePane />
+      </>,
+    );
+    expect(screen.queryByTestId('writing-not-configured')).not.toBeInTheDocument();
+    expect(screen.getByTestId('writing-preset-shorter')).toBeInTheDocument();
+    expect(screen.queryByTestId('chat-pane-open-settings')).not.toBeInTheDocument();
+
+    // provider: 'none' still reports unconfigured in both WritingDialog and ChatSidePane
+    useAppStore.setState({
+      aiConfig: {
+        provider: 'none',
+        baseUrl: '',
+        model: '',
+        hasApiKey: false,
+        systemPrompt: '',
+        effectiveModel: '',
+      },
+    });
+    rerender(
+      <>
+        <WritingDialog />
+        <ChatSidePane />
+      </>,
+    );
+    expect(screen.getByTestId('writing-not-configured')).toBeInTheDocument();
+    expect(screen.getByTestId('chat-pane-open-settings')).toBeInTheDocument();
+
+    useAppStore.getState().dispose();
   });
 
   it('renders VimStatusBar Ex command completion, history, and FindBar options', () => {
