@@ -31,16 +31,6 @@ orchestrator runs.
 
 ## Backlog
 
-- **[P1-CI] Flaky Desktop E2E test `remote-threads.test.mjs:419` (`the followed thread's details published: not within 20000 ms`)** *(recurring CI flake across PR #810 macOS and PR #827 Linux, 2026-12-17)*
-  - **Scope:** `tests/desktop/remote-threads.test.mjs` (`startFakeHost` `devices/inbox` & `follow()` `:240-284`, `:404-424`), plus verify real host `devices/inbox` watch-change wakeup in `rust/crates/brulion-acp-serve/` and `src-tauri/src/remote_threads.rs` (`poll_host_inbox`)
-  - **Problem:**
-    - After `POST devices/publish` completes (`:406`), the test calls `host.follow([own.path])` (`:418`), which mutates `state.watch` and calls `flushInbox()`. If the app has not yet opened its `GET devices/inbox?wait=25` long-poll (or is between polls), `flushInbox()` wakes nobody; when the next `GET devices/inbox` arrives (`:244`), `state.queue.length === 0`, so the fake host parks the poll on a 25-second `setTimeout` (`:249-255`) instead of returning the unseen `state.watch` update immediately, causing `until(..., 20_000)` at `:422` to time out before the poll returns.
-  - **Done when:**
-    - Track unacknowledged `watch` changes in `startFakeHost` (and verify/fix the real `devices/inbox` long-poll handler if it has the same lost-wakeup window between `publish` and `inbox`) so `GET devices/inbox` returns immediately when `watch` changed since the device last received it, eliminating the 20s vs 25s race.
-  - **Tests:**
-    - Failing-first test/repro where `follow()` fires before `GET devices/inbox` connects (confirming the 25s stall vs immediate wakeup), plus repeated runs of `node --test tests/desktop/remote-threads.test.mjs` (or unit tests on `brulion-acp-serve` if changed).
-    - Commands: `node --test tests/desktop/remote-threads.test.mjs` (via `scripts/desktop-test.sh` or targeted runner), `(cd rust && cargo test -p brulion-acp-serve)` if Rust touched.
-
 - **[P1-CI] Flaky Vitest 5000ms default timeout on full-`<App />` jsdom tests under CI load** *(recurring CI flake across PR #833 `LifecycleTools.test.tsx:133` and PR #836 `CommandPalette.behaviour.test.tsx:520` + `SettingsParityM7.test.tsx:63`, 2026-12-17)*
   - **Scope:** `web/vitest.config.ts` (`:15-24`), plus check `web/src/shell/LifecycleTools.test.tsx`, `web/src/shell/CommandPalette.behaviour.test.tsx`, `web/src/views/SettingsParityM7.test.tsx` (and `.github/workflows/web.yml` if needed)
   - **Problem:**
