@@ -592,6 +592,8 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
   const pendingPairOffer = useAppStore((s) => s.pendingPairOffer);
   const setPendingPairOffer = useAppStore((s) => s.setPendingPairOffer);
   const startDictation = useAppStore((s) => s.startDictation);
+  // No microphone permission on Android (docs/PRIVACY.md): the keyboard's own dictation stays.
+  const canDictate = useAppStore((s) => s.platform !== 'android');
 
   const [renamingThreadId, setRenamingThreadId] = useState<string | null>(null);
   const [renameDraft, setRenameDraft] = useState('');
@@ -2932,16 +2934,18 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
                 ) : null}
               </div>
               <div className="t3-composer__primary">
-                <button
-                  type="button"
-                  className="t3-composer-icon-btn"
-                  aria-label={t('dictationStart')}
-                  title={t('dictationStart')}
-                  data-testid="agents-dictate-btn"
-                  onClick={() => startDictation('chat')}
-                >
-                  <Mic size={15} aria-hidden="true" />
-                </button>
+                {canDictate ? (
+                  <button
+                    type="button"
+                    className="t3-composer-icon-btn"
+                    aria-label={t('dictationStart')}
+                    title={t('dictationStart')}
+                    data-testid="agents-dictate-btn"
+                    onClick={() => startDictation('chat')}
+                  >
+                    <Mic size={15} aria-hidden="true" />
+                  </button>
+                ) : null}
                 {showStreamingStop ? (
                   <button
                     type="button"

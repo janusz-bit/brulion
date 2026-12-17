@@ -9,6 +9,8 @@ import {
 } from 'react';
 import { Button } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
+import type { PlatformKind } from '@/rpc';
+import { useAppStore } from '@/store/appStore';
 import { canPlayEmbeddedMedia } from './MediaEmbedTiles';
 
 export interface RecordedVoiceNote {
@@ -41,8 +43,13 @@ export function formatVoiceDuration(totalSeconds: number): string {
   return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
 }
 
-function isMediaRecordingSupported(): boolean {
+/**
+ * The Android app asks for no microphone permission on purpose (docs/PRIVACY.md), so its WebView
+ * refuses every `getUserMedia()` although the API is there.
+ */
+function isMediaRecordingSupported(platform: PlatformKind): boolean {
   return (
+    platform !== 'android' &&
     typeof navigator !== 'undefined' &&
     Boolean(navigator.mediaDevices?.getUserMedia) &&
     typeof MediaRecorder !== 'undefined'
@@ -61,7 +68,8 @@ function blobToDataUrl(blob: Blob): Promise<string> {
 export const VoiceNoteStrip = forwardRef<VoiceNoteStripHandle, VoiceNoteStripProps>(
   function VoiceNoteStrip({ recording, onChange, onRecordingStateChange }, ref) {
     const { t } = useI18n();
-    const supported = isMediaRecordingSupported();
+    const platform = useAppStore((s) => s.platform);
+    const supported = isMediaRecordingSupported(platform);
     // A WebView without a media backend gets no `Audio` at all: loading a recording there ends
     // the page's process (`canPlayEmbeddedMedia`). The strip says that it cannot be played.
     const canPlay = canPlayEmbeddedMedia();
@@ -266,6 +274,10 @@ export const VoiceNoteStrip = forwardRef<VoiceNoteStripHandle, VoiceNoteStripPro
       recording && recording.durationSec > 0
         ? Math.min(100, (playbackSec / recording.durationSec) * 100)
         : 0;
+
+    // Nothing to record with and nothing recorded: on Android that is always so, not a fault to
+    // report under every quick capture.
+    if (platform === 'android' && state === 'unsupported') return null;
 
     return (
       <div className="voice-strip" data-testid="voice-strip" data-state={state}>

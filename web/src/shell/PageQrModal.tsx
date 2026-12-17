@@ -117,11 +117,16 @@ export function PageQrModal({ open, pageId, pageTitle, onClose }: PageQrModalPro
   const [revealSecondsLeft, setRevealSecondsLeft] = useState(SENSITIVE_REVEAL_SECONDS);
 
   // Scan / Receive state
+  // The Android app asks for no camera permission on purpose (docs/PRIVACY.md), so its WebView
+  // refuses every `getUserMedia()`: a code is read from a photo taken with the camera app.
+  const isAndroid = useAppStore((s) => s.platform === 'android');
+  const canDecodeImage =
+    typeof window !== 'undefined' && typeof window.BarcodeDetector === 'function';
   const hasLiveScan =
+    !isAndroid &&
+    canDecodeImage &&
     typeof navigator !== 'undefined' &&
-    Boolean(navigator.mediaDevices?.getUserMedia) &&
-    typeof window !== 'undefined' &&
-    typeof window.BarcodeDetector === 'function';
+    Boolean(navigator.mediaDevices?.getUserMedia);
   const [cameraState, setCameraState] = useState<CameraState>(
     hasLiveScan ? 'idle' : 'unsupported',
   );
@@ -900,7 +905,7 @@ export function PageQrModal({ open, pageId, pageTitle, onClose }: PageQrModalPro
               </>
             ) : (
               <div className="voice-meta" data-testid="qr-scan-camera-status">
-                {t('lifecycleQrScanUnsupported')}
+                {t(isAndroid && canDecodeImage ? 'lifecycleQrScanAndroidHint' : 'lifecycleQrScanUnsupported')}
               </div>
             )}
 

@@ -2954,6 +2954,8 @@ export const pl = {
   lifecycleQrScanDenied:
     'Brak dostępu do kamery. Zezwól w ustawieniach przeglądarki lub systemu albo wklej kod poniżej.',
   lifecycleQrScanUnsupported: 'Skanowanie na żywo nie jest tu dostępne.',
+  lifecycleQrScanAndroidHint:
+    'Zrób zdjęcie kodu w aplikacji aparatu i wybierz „Odczytaj z obrazu…” albo wklej tekst kodu.',
   lifecycleQrScanOr: 'lub',
   lifecycleQrScanPastePlaceholder: 'Wklej tekst kodu…',
   lifecycleQrScanImageBtn: 'Odczytaj z obrazu…',

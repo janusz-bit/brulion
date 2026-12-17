@@ -45,7 +45,11 @@ function encodeFloat32PcmBase64(samples: Float32Array): string {
 
 export function LiveDictationBar() {
   const { t } = useI18n();
-  const open = useAppStore((s) => s.dictationOpen);
+  // The Android app asks for no microphone permission on purpose (docs/PRIVACY.md), so its WebView
+  // refuses every `getUserMedia()` and speech recognition: there is nothing to dictate with.
+  const unavailable = useAppStore((s) => s.platform === 'android');
+  const requested = useAppStore((s) => s.dictationOpen);
+  const open = requested && !unavailable;
   const target = useAppStore((s) => s.dictationTarget);
   const settings = useAppStore((s) => s.settings);
   const stopDictation = useAppStore((s) => s.stopDictation);
@@ -227,6 +231,10 @@ export function LiveDictationBar() {
 
     startWebSpeechFallback();
   }, [lang, settings?.whisperModel, t, teardownCapture]);
+
+  useEffect(() => {
+    if (requested && unavailable) stopDictation();
+  }, [requested, unavailable, stopDictation]);
 
   useEffect(() => {
     if (!open) {
