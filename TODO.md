@@ -87,16 +87,6 @@ orchestrator runs.
     - Failing-first Vitest (settings invoke plugin), Rust test (`reminders` builds Android schedule including CalDAV `"Wizyta u dentysty ąę"` `-PT30M`), and JVM test (30 min snooze -> `now + 30 min`).
     - Commands: `npm --prefix web run check`, `(cd src-tauri && cargo test --locked reminders)`.
 
-- **[P2-BUG] Android system Back exits the whole view instead of closing open panels in Bases, Search, Tasks, Agents, and PDF viewer** *(council-audit-2 Fable 5.2, 2026-12-17)*
-  - **Scope:** `web/src/views/BasesView.tsx` (`:2009`), `web/src/views/SearchView.tsx` (`:898`), `web/src/views/TasksView.tsx`, `web/src/views/AgentsView.tsx`, `web/src/views/m10a/pdf/PdfViewer.tsx`
-  - **Problem:**
-    - Open popovers/panels (Bases columns, Search filters, Tasks date popover, Agents Projects/Code mode, PDF menu) do not register `useAndroidBackHandler`, so pressing Android Back leaves the entire view back to Journal.
-  - **Done when:**
-    - First system Back closes the active panel/popover; second Back navigates away.
-  - **Tests:**
-    - Failing-first Vitest / Playwright mobile tests triggering `__BRULION_HANDLE_ANDROID_BACK__()` on each open panel.
-    - Commands: `npm --prefix web run check`, `scripts/web-test.sh -- --project=mobile`.
-
 - **[P2-BUG] Default Android resources (`values/strings.xml`, `widget_strings.xml`) are Polish instead of English and ignore in-app language** *(council-audit-2 Fable 5.2, 2026-12-17)*
   - **Scope:** `src-tauri/plugins/brulion-android/android/src/main/res/`, `src-tauri/plugins/brulion-android/android/src/main/java/io/github/januszbit/brulion/android/`
   - **Problem:**
