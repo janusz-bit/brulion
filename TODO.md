@@ -76,16 +76,6 @@ orchestrator runs.
     - Failing-first Vitest tests in `AppShell.test.tsx` and `EditorOutlinerM6A.test.tsx` covering startup hydration, `local` provider, and opening `WritingDialog` directly in `JournalView` with `Zażółć gęślą jaźń`.
     - Command: `npm --prefix web run check`.
 
-- **[P1-BUG] Android late reminders disappear permanently on app open (`AlarmScheduler.replaceAll` cancels `at <= now` without firing missed)** *(council-audit-2 Fable 5.2, 2026-12-17)*
-  - **Scope:** `src-tauri/plugins/brulion-android/android/src/main/java/io/github/januszbit/brulion/android/AlarmScheduler.kt` (`replaceAll` `:70-92`, `AlarmSetPlan.merge`)
-  - **Problem:**
-    - When exact-alarm permission is absent (default on Android 14+ Play builds) or the app was force-stopped, opening the app invokes `schedule_reminders` -> `replaceAll`, which cancels every stored entry with `at <= now` without posting a missed notification (`rearmFromStore` at `:98` does, `replaceAll` does not).
-  - **Done when:**
-    - Undelivered entries up to 24 h past due in `replaceAll` are surfaced once as missed reminders and never re-fired after already being shown.
-  - **Tests:**
-    - Failing-first JVM unit test in `AlarmSetPlanTest`: entry in `previous` with `at = now - 5 min` lands in the immediate-show/missed bucket, while already-delivered entries do not repeat.
-    - Command: `(cd src-tauri/gen/android && ./gradlew :tauri-plugin-brulion-android:testDebugUnitTest)` (or JVM test runner per `docs/ANDROID.md:805`).
-
 - **[P1-BUG] Opening Docs vault on Android wipes all user alarms and redirects Quick Add widget to Docs; widgets stay stale after in-app edits** *(council-audit-2 Fable 5.2, 2026-12-17)*
   - **Scope:** `web/src/store/appStore.ts` (`openDocsVault` `:7343`, `syncAndroidRemindersFromBackend` `:1666`), `web/src/shell/AndroidPlatformBridge.tsx` (`publishWidgets` `:276-291`)
   - **Problem:**
