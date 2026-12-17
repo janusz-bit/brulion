@@ -3,9 +3,14 @@ import {
   ChevronRight,
   CircleAlert,
   CircleX,
+  FilePen,
   FileText,
   Maximize2,
   RefreshCw,
+  Search,
+  Sparkles,
+  Terminal,
+  Wrench,
   X,
 } from 'lucide-react';
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type FormEvent } from 'react';
@@ -274,6 +279,23 @@ function isEditableTarget(target: EventTarget | null): boolean {
   );
 }
 
+function inferWorklogIcon(summary: string) {
+  const lower = summary.toLowerCase();
+  if (/\b(run|exec|bash|shell|cargo|npm|git|pytest|test|terminal|cmd|command)\b/.test(lower)) {
+    return Terminal;
+  }
+  if (/\b(search|grep|find|rg|glob|lookup|query|scan)\b/.test(lower)) {
+    return Search;
+  }
+  if (/\b(edit|write|patch|create|update|modify|save|delete|remove|rename)\b/.test(lower)) {
+    return FilePen;
+  }
+  if (/\b(read|open|view|inspect|list|cat|file|note|page)\b/.test(lower)) {
+    return FileText;
+  }
+  return Wrench;
+}
+
 export function ChatWorklog({
   steps,
   streaming,
@@ -290,26 +312,37 @@ export function ChatWorklog({
     startedAtMs,
   );
   const durSec = Math.max(0.1, (lastMs - startedAtMs) / 1000).toFixed(1);
+  const activeStep = steps.find((s) => s.status === 'running') ?? steps[steps.length - 1];
+  const SummaryIcon = activeStep ? inferWorklogIcon(activeStep.summary) : Wrench;
 
   return (
-    <details className="chat-worklog" open={streaming} data-testid="chat-worklog">
-      <summary>
-        <ChevronRight size={13} className="chat-worklog__chevron" aria-hidden="true" />
-        <span>
+    <details
+      className="chat-worklog t3-worklog"
+      open={streaming}
+      data-testid="chat-worklog"
+      data-streaming={streaming ? 'true' : 'false'}
+    >
+      <summary className="t3-worklog__summary">
+        <span className="t3-worklog__lead-icon" aria-hidden="true">
+          {streaming ? <Spinner size={12} /> : <SummaryIcon size={13} />}
+        </span>
+        <span className="t3-worklog__label">
           {t('aiChatWorklog')} ·{' '}
           {t('aiChatWorklogSummary', { count: steps.length, duration: `${durSec} s` })}
         </span>
+        <ChevronRight size={12} className="chat-worklog__chevron" aria-hidden="true" />
       </summary>
-      <ol>
+      <ol className="t3-worklog__list">
         {steps.map((step, idx) => {
           const stepSec = Math.max(
             0.1,
             ((step.finishedAtMs ?? Date.now()) - step.startedAtMs) / 1000,
           ).toFixed(1);
+          const StepIcon = inferWorklogIcon(step.summary);
           return (
             <li
               key={step.id}
-              className="chat-tool"
+              className="chat-tool t3-worklog__row"
               data-testid={`chat-tool-${idx}`}
               data-status={step.status}
             >
@@ -319,11 +352,81 @@ export function ChatWorklog({
                 ) : step.status === 'failed' ? (
                   <CircleX size={13} />
                 ) : (
-                  <Check size={13} />
+                  <StepIcon size={13} />
                 )}
               </span>
               <span className="chat-tool__label">{step.summary}</span>
               <span className="chat-tool__time">{stepSec} s</span>
+            </li>
+          );
+        })}
+      </ol>
+    </details>
+  );
+}
+
+/**
+ * T3 Code quiet WorkLog row for persisted `msg.workLog` strings (e.g. "Read 4 files · edited 2 files · 12s").
+ */
+export function ChatWorklogSummary({ workLog }: { workLog?: string }) {
+  if (!workLog || workLog.trim().length === 0) return null;
+  const rawLines = workLog
+    .split('\n')
+    .map((line) => line.trim())
+    .filter(Boolean);
+  const segments =
+    rawLines.length > 1
+      ? rawLines
+      : rawLines[0]!
+          .split(/\s+·\s+/)
+          .map((part) => part.trim())
+          .filter(Boolean);
+
+  const durationPattern = /^\d+(?:\.\d+)?\s*(?:ms|s|m|min|sec)$/i;
+  const trailingDuration =
+    segments.length > 1 && durationPattern.test(segments[segments.length - 1]!)
+      ? segments[segments.length - 1]!
+      : null;
+  const actionSteps = trailingDuration ? segments.slice(0, -1) : segments;
+  const headline = actionSteps.join(' · ') || workLog.trim();
+  const LeadIcon = inferWorklogIcon(actionSteps[0] ?? headline);
+
+  if (actionSteps.length <= 1) {
+    return (
+      <div className="t3-worklog t3-worklog--inline" data-testid="chat-worklog-summary">
+        <div className="t3-worklog__summary t3-worklog__summary--static">
+          <span className="t3-worklog__lead-icon" aria-hidden="true">
+            <LeadIcon size={13} />
+          </span>
+          <span className="t3-worklog__label">{headline}</span>
+          {trailingDuration ? <span className="chat-tool__time">{trailingDuration}</span> : null}
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <details className="chat-worklog t3-worklog" data-testid="chat-worklog-summary">
+      <summary className="t3-worklog__summary">
+        <span className="t3-worklog__lead-icon" aria-hidden="true">
+          <LeadIcon size={13} />
+        </span>
+        <span className="t3-worklog__label">{headline}</span>
+        {trailingDuration ? <span className="chat-tool__time">{trailingDuration}</span> : null}
+        <ChevronRight size={12} className="chat-worklog__chevron" aria-hidden="true" />
+      </summary>
+      <ol className="t3-worklog__list">
+        {actionSteps.map((step, idx) => {
+          const StepIcon = inferWorklogIcon(step);
+          return (
+            <li key={`${idx}-${step}`} className="chat-tool t3-worklog__row" data-status="done">
+              <span className="chat-tool__icon" aria-hidden="true">
+                <StepIcon size={13} />
+              </span>
+              <span className="chat-tool__label">{step}</span>
+              <span className="chat-tool__time" aria-hidden="true">
+                <Check size={11} />
+              </span>
             </li>
           );
         })}
@@ -344,15 +447,26 @@ export function ChatThinking({
   const { t } = useI18n();
   if (!thinking || thinking.trim().length === 0) return null;
   return (
-    <details className="chat-thinking" open={streaming} data-testid="chat-thinking">
-      <summary>
-        <ChevronRight size={13} className="chat-thinking__chevron" aria-hidden="true" />
-        {streaming ? <span className="chat-thinking__live" aria-hidden="true" /> : null}
-        <span>
+    <details
+      className="chat-thinking t3-thinking"
+      open={streaming}
+      data-testid="chat-thinking"
+      data-streaming={streaming ? 'true' : 'false'}
+    >
+      <summary className="t3-worklog__summary">
+        <span className="t3-worklog__lead-icon" aria-hidden="true">
+          {streaming ? (
+            <span className="chat-thinking__live" />
+          ) : (
+            <Sparkles size={13} />
+          )}
+        </span>
+        <span className="t3-worklog__label">
           {streaming
             ? t('aiChatThinking')
             : t('aiChatThought', { duration: `${Math.max(1, Math.round(durationSec ?? 1))} s` })}
         </span>
+        <ChevronRight size={12} className="chat-thinking__chevron" aria-hidden="true" />
       </summary>
       <div className="chat-thinking__body">{thinking}</div>
     </details>

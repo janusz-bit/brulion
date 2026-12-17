@@ -67,7 +67,8 @@ use tauri::{AppHandle, Emitter, Manager, Runtime};
 
 use crate::backend::AppBackend;
 use crate::paths::{
-    PersistedAcpAgentConfig, PersistedAcpDevice, PersistedAcpState, load_acp_state, save_acp_state,
+    PersistedAcpAgentConfig, PersistedAcpDevice, PersistedAcpShareConfig, PersistedAcpState,
+    load_acp_state, save_acp_state,
 };
 use crate::sync::{build_http_client, execute_http_request};
 
@@ -2719,6 +2720,15 @@ impl AcpAgentsRuntime {
         secret_base_dir: Option<PathBuf>,
         cache_dir: Option<PathBuf>,
     ) -> Self {
+        let persisted_share = state_path
+            .as_deref()
+            .map(load_acp_state)
+            .map(|s| s.acp_share)
+            .unwrap_or_default();
+        let mut initial_host = AcpShareHostState::default();
+        initial_host.port = persisted_share.port;
+        initial_host.use_tailscale = persisted_share.use_tailscale;
+        initial_host.trust_tailnet = persisted_share.trust_tailnet;
         let base_dir = secret_base_dir
             .or_else(|| {
                 state_path
@@ -2733,7 +2743,7 @@ impl AcpAgentsRuntime {
             cache_dir,
             sessions: Arc::new(Mutex::new(HashMap::new())),
             secret_drops: Arc::new(Mutex::new(SecretDropManager::new(&base_str))),
-            share_host: Arc::new(Mutex::new(AcpShareHostState::default())),
+            share_host: Arc::new(Mutex::new(initial_host)),
             tailscale_probe_enabled: AtomicBool::new(false),
         }
     }
@@ -2768,6 +2778,15 @@ impl AcpAgentsRuntime {
             return Err("Persisted shell state directory is unavailable".to_owned());
         };
         save_acp_state(path, state)
+    }
+
+    fn save_share_config(&self, config: PersistedAcpShareConfig) -> Result<(), String> {
+        if self.state_path.is_none() {
+            return Ok(());
+        }
+        let mut persisted = self.load_persisted_state();
+        persisted.acp_share = config;
+        self.save_persisted_state(&persisted)
     }
 
     fn acp_remote_state_path(&self) -> PathBuf {
@@ -5764,7 +5783,7 @@ fn build_acp_share_serve_args_full(
         args.push(pub_url.to_owned());
         args.push("--allow-http".to_owned());
     }
-    if !trust_tailnet {
+    if !use_tailscale || !trust_tailnet {
         args.push("--no-tailnet-trust".to_owned());
     }
     for agent in agents {
@@ -5862,16 +5881,37 @@ fn detect_local_host_url(port: u16) -> String {
 }
 
 fn build_share_status<R: Runtime>(app: &AppHandle<R>) -> AcpShareStatusDto {
-    build_share_status_with(
+    build_share_status_explicit(app, false)
+}
+
+fn build_share_status_explicit<R: Runtime>(
+    app: &AppHandle<R>,
+    explicit_probe: bool,
+) -> AcpShareStatusDto {
+    build_share_status_with_explicit(
         app,
         is_host_tailscale_probe_disabled(),
+        explicit_probe,
         probe_tailscale_status,
     )
 }
 
+#[cfg(test)]
 fn build_share_status_with<R: Runtime, F>(
     app: &AppHandle<R>,
     env_disabled: bool,
+    probe_ts: F,
+) -> AcpShareStatusDto
+where
+    F: FnOnce() -> (Option<TailscaleStatus>, TailscaleStatusDto),
+{
+    build_share_status_with_explicit(app, env_disabled, false, probe_ts)
+}
+
+fn build_share_status_with_explicit<R: Runtime, F>(
+    app: &AppHandle<R>,
+    env_disabled: bool,
+    explicit_probe: bool,
     probe_ts: F,
 ) -> AcpShareStatusDto
 where
@@ -5942,13 +5982,17 @@ where
         )
     };
 
+    if explicit_probe && !env_disabled {
+        runtime.set_tailscale_probe_opted_in(true);
+    }
+
     let probe_ctx = TailscaleProbeContext {
         env_disabled,
         has_paired_devices: !persisted_devices.is_empty(),
         has_notebook_offers: !notebook_offers.is_empty(),
         has_share_activity: running || use_tailscale || !paired_clients.is_empty(),
         session_opted_in: runtime.is_tailscale_probe_opted_in(),
-        explicit_request: false,
+        explicit_request: explicit_probe,
     };
     let (_ts_raw, ts_dto) = probe_tailscale_status_with(probe_ctx, probe_ts);
 
@@ -5956,7 +6000,7 @@ where
     let trimmed_dns = ts_dto.dns_name.trim();
     let tailscale_url = if !trimmed_dns.is_empty() {
         Some(format!(
-            "https://{}:{}",
+            "http://{}:{}",
             trimmed_dns.trim_end_matches('.'),
             port
         ))
@@ -6004,13 +6048,133 @@ where
     }
 }
 
+fn remove_share_host_offer_from_vault(vault_root: &str, prev_status: &AcpShareStatusDto) {
+    let cfg_path = Path::new(vault_root).join(".brulion").join("config.json");
+    if let Ok(raw) = fs::read(&cfg_path)
+        && let Ok(QtValue::Object(obj)) = parse_qtjson(&raw)
+    {
+        let mut updated = hostoffer::without_host_offer(&obj, &prev_status.lan_url);
+        if let Some(ref ts_url) = prev_status.tailscale_url {
+            updated = hostoffer::without_host_offer(&updated, ts_url);
+        }
+        let out = brulion_qtjson::to_json(
+            &QtValue::Object(updated),
+            brulion_qtjson::JsonFormat::Indented,
+        );
+        let _ = fs::write(&cfg_path, out);
+    }
+}
+
+fn publish_share_host_offer_to_vault(
+    vault_root: &str,
+    prev_status: Option<&AcpShareStatusDto>,
+    status: &AcpShareStatusDto,
+    share_agents: &[String],
+    discovered: &[AcpAgentInfoDto],
+) {
+    let offer_url = if status.use_tailscale {
+        status
+            .tailscale_url
+            .clone()
+            .unwrap_or_else(|| status.lan_url.clone())
+    } else {
+        status.lan_url.clone()
+    };
+    let cfg_path = Path::new(vault_root).join(".brulion").join("config.json");
+    if let Ok(raw) = fs::read(&cfg_path)
+        && let Ok(QtValue::Object(obj)) = parse_qtjson(&raw)
+    {
+        let mut base = obj;
+        if let Some(prev) = prev_status {
+            base = hostoffer::without_host_offer(&base, &prev.lan_url);
+            if let Some(ref ts_url) = prev.tailscale_url {
+                base = hostoffer::without_host_offer(&base, ts_url);
+            }
+        }
+        let offered_agents: Vec<remote::RemoteAgent> = share_agents
+            .iter()
+            .map(|id| {
+                let name = discovered
+                    .iter()
+                    .find(|a| &a.id == id)
+                    .map(|a| a.name.clone())
+                    .unwrap_or_else(|| id.clone());
+                remote::RemoteAgent {
+                    id: id.clone(),
+                    name,
+                    command: String::new(),
+                }
+            })
+            .collect();
+        let offer = hostoffer::HostOffer {
+            url: offer_url,
+            host: env::var("HOSTNAME")
+                .or_else(|_| env::var("COMPUTERNAME"))
+                .unwrap_or_else(|_| "Brulion Host".to_owned()),
+            agents: offered_agents,
+        };
+        let updated = hostoffer::with_host_offer(&base, &offer);
+        let out = brulion_qtjson::to_json(
+            &QtValue::Object(updated),
+            brulion_qtjson::JsonFormat::Indented,
+        );
+        let _ = fs::write(&cfg_path, out);
+    }
+}
+
 /// 12. Returns current GUI Host Sharing (`acpShare`) server status, Tailscale/LAN URLs, active
 /// pairing code/QR, and paired client scopes.
+///
+/// On fresh unenabled profiles `tailscaled` is not probed automatically unless `probe_tailscale`
+/// is explicitly `Some(true)` (and probing is not blocked by process environment).
 #[tauri::command]
-pub async fn acp_share_status<R: Runtime>(app: AppHandle<R>) -> Result<AcpShareStatusDto, String> {
-    tauri::async_runtime::spawn_blocking(move || build_share_status(&app))
+pub async fn acp_share_status<R: Runtime>(
+    app: AppHandle<R>,
+    probe_tailscale: Option<bool>,
+) -> Result<AcpShareStatusDto, String> {
+    let explicit_probe = probe_tailscale.unwrap_or(false);
+    tauri::async_runtime::spawn_blocking(move || build_share_status_explicit(&app, explicit_probe))
         .await
         .map_err(|e| format!("ACP share status task failed: {e}"))
+}
+
+/// 12b. Persists GUI Host Sharing (`acpShare`) preferences (`port`, `useTailscale`,
+/// `trustTailnet`) without starting or stopping the server, returning the refreshed status.
+#[tauri::command]
+pub async fn acp_share_configure<R: Runtime>(
+    app: AppHandle<R>,
+    port: Option<u16>,
+    use_tailscale: Option<bool>,
+    trust_tailnet: Option<bool>,
+) -> Result<AcpShareStatusDto, String> {
+    let app_for_work = app.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let runtime = app_for_work.state::<AcpAgentsRuntime>();
+        let next_config = {
+            let mut host = runtime.share_host.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some(p) = port {
+                host.port = p.clamp(1024, 65535);
+            }
+            if let Some(ts) = use_tailscale {
+                host.use_tailscale = ts;
+            }
+            if let Some(trust) = trust_tailnet {
+                host.trust_tailnet = trust;
+            }
+            PersistedAcpShareConfig {
+                port: host.port,
+                use_tailscale: host.use_tailscale,
+                trust_tailnet: host.trust_tailnet,
+            }
+        };
+        if next_config.use_tailscale && !is_host_tailscale_probe_disabled() {
+            runtime.set_tailscale_probe_opted_in(true);
+        }
+        runtime.save_share_config(next_config)?;
+        Ok::<_, String>(build_share_status(&app_for_work))
+    })
+    .await
+    .map_err(|e| format!("ACP share configure task failed: {e}"))?
 }
 
 /// 13. Starts sharing this computer's ACP agents (`brulion-cli acp serve` + vault host-offer
@@ -6035,12 +6199,25 @@ pub async fn acp_share_start<R: Runtime>(
         let discovered = discover_agents_in_dirs(&dirs, &persisted.acp_agents);
         let share_agents = select_share_agents(&discovered);
 
+        let prev_status = {
+            let running_now = runtime
+                .share_host
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .running;
+            if running_now {
+                Some(build_share_status(&app_for_work))
+            } else {
+                None
+            }
+        };
+
         let projects_file = export_shared_projects_file(&app_for_work);
         let share_grant = app_for_work
             .try_state::<crate::ipc_server::IpcRuntime>()
             .and_then(|ipc| ipc.issue_share_grant("acp-serve"));
 
-        let started_ok = {
+        let (started_ok, saved_config) = {
             let mut host = runtime.share_host.lock().unwrap_or_else(|e| e.into_inner());
             if let Some(p) = port {
                 host.port = p.clamp(1024, 65535);
@@ -6051,6 +6228,11 @@ pub async fn acp_share_start<R: Runtime>(
             if let Some(trust) = trust_tailnet {
                 host.trust_tailnet = trust;
             }
+            let next_config = PersistedAcpShareConfig {
+                port: host.port,
+                use_tailscale: host.use_tailscale,
+                trust_tailnet: host.trust_tailnet,
+            };
             host.error = None;
             host.running = false;
             host.own_token = None;
@@ -6068,7 +6250,7 @@ pub async fn acp_share_start<R: Runtime>(
             }
             host.child_stderr = None;
 
-            if let Some(cli) = cli_path {
+            let ok = if let Some(cli) = cli_path {
                 if share_agents.is_empty() && share_grant.is_none() {
                     host.error = Some(
                         "No installed ACP coding agent found and desktop share bridge is unavailable"
@@ -6173,55 +6355,28 @@ pub async fn acp_share_start<R: Runtime>(
                     ipc.revoke_share_grant(grant_token);
                 }
                 false
-            }
+            };
+            (ok, next_config)
         };
 
+        let _ = runtime.save_share_config(saved_config.clone());
+
         // Publish/update host offer inside `<vault>/.brulion/config.json` only when actually running.
-        if started_ok && !is_host_tailscale_probe_disabled() {
+        if (started_ok || saved_config.use_tailscale) && !is_host_tailscale_probe_disabled() {
             runtime.set_tailscale_probe_opted_in(true);
         }
-        if started_ok && let Some(ref root) = vault_root {
-            let status = build_share_status(&app_for_work);
-            let offer_url = if status.use_tailscale {
-                status
-                    .tailscale_url
-                    .clone()
-                    .unwrap_or(status.lan_url.clone())
-            } else {
-                status.lan_url.clone()
-            };
-            let cfg_path = Path::new(root).join(".brulion").join("config.json");
-            if let Ok(raw) = fs::read(&cfg_path)
-                && let Ok(QtValue::Object(obj)) = parse_qtjson(&raw)
-            {
-                let offered_agents: Vec<remote::RemoteAgent> = share_agents
-                    .iter()
-                    .map(|id| {
-                        let name = discovered
-                            .iter()
-                            .find(|a| &a.id == id)
-                            .map(|a| a.name.clone())
-                            .unwrap_or_else(|| id.clone());
-                        remote::RemoteAgent {
-                            id: id.clone(),
-                            name,
-                            command: String::new(),
-                        }
-                    })
-                    .collect();
-                let offer = hostoffer::HostOffer {
-                    url: offer_url,
-                    host: env::var("HOSTNAME")
-                        .or_else(|_| env::var("COMPUTERNAME"))
-                        .unwrap_or_else(|_| "Brulion Host".to_owned()),
-                    agents: offered_agents,
-                };
-                let updated = hostoffer::with_host_offer(&obj, &offer);
-                let out = brulion_qtjson::to_json(
-                    &QtValue::Object(updated),
-                    brulion_qtjson::JsonFormat::Indented,
+        if let Some(ref root) = vault_root {
+            if started_ok {
+                let status = build_share_status(&app_for_work);
+                publish_share_host_offer_to_vault(
+                    root,
+                    prev_status.as_ref(),
+                    &status,
+                    &share_agents,
+                    &discovered,
                 );
-                let _ = fs::write(&cfg_path, out);
+            } else if let Some(ref prev) = prev_status {
+                remove_share_host_offer_from_vault(root, prev);
             }
         }
 
@@ -6257,20 +6412,7 @@ pub async fn acp_share_stop<R: Runtime>(app: AppHandle<R>) -> Result<AcpShareSta
             host.error = None;
         }
         if let Some(root) = read_active_vault_path(&app_for_work) {
-            let cfg_path = Path::new(&root).join(".brulion").join("config.json");
-            if let Ok(raw) = fs::read(&cfg_path)
-                && let Ok(QtValue::Object(obj)) = parse_qtjson(&raw)
-            {
-                let mut updated = hostoffer::without_host_offer(&obj, &prev_status.lan_url);
-                if let Some(ref ts_url) = prev_status.tailscale_url {
-                    updated = hostoffer::without_host_offer(&updated, ts_url);
-                }
-                let out = brulion_qtjson::to_json(
-                    &QtValue::Object(updated),
-                    brulion_qtjson::JsonFormat::Indented,
-                );
-                let _ = fs::write(&cfg_path, out);
-            }
+            remove_share_host_offer_from_vault(&root, &prev_status);
         }
         build_share_status(&app_for_work)
     })
@@ -7702,8 +7844,9 @@ mod tests {
             devices_res.tailscale.dns_name
         );
 
-        let share_res = tauri::async_runtime::block_on(acp_share_status(app.handle().clone()))
-            .expect("acp_share_status must succeed");
+        let share_res =
+            tauri::async_runtime::block_on(acp_share_status(app.handle().clone(), None))
+                .expect("acp_share_status must succeed");
         assert!(
             !share_res.tailscale_available,
             "fresh unenabled profile share status must not probe host tailscale"
@@ -8042,7 +8185,7 @@ mod tests {
         assert!(share_enabled.tailscale_available);
         assert_eq!(
             share_enabled.tailscale_url.as_deref(),
-            Some("https://laptop.tail1ea20e.ts.net:8790")
+            Some("http://laptop.tail1ea20e.ts.net:8790")
         );
 
         let calls_share_iso = Arc::new(AtomicUsize::new(0));
@@ -8054,5 +8197,204 @@ mod tests {
         assert_eq!(calls_share_iso.load(Ordering::SeqCst), 0);
         assert!(!share_iso.tailscale_available);
         assert!(share_iso.tailscale_url.is_none());
+    }
+
+    #[test]
+    fn tailscale_share_uses_http_for_status_pairing_uri_and_host_offer() {
+        let mock_status_json = br#"{
+            "BackendState": "Running",
+            "Self": {
+                "DNSName": "laptop.tail1ea20e.ts.net.",
+                "HostName": "laptop",
+                "TailscaleIPs": ["100.98.93.10"],
+                "UserID": 42
+            },
+            "CurrentTailnet": { "Name": "jan.github" },
+            "User": { "42": { "LoginName": "jan@github", "DisplayName": "Jan" } }
+        }"#;
+        let sample_status = parse_status(mock_status_json).expect("valid mock status");
+
+        let dir = tempfile::tempdir().unwrap();
+        let state_path = dir.path().join("shell-state.json");
+        let vault_dir = dir.path().join("vault");
+        fs::create_dir_all(vault_dir.join(".brulion")).unwrap();
+        fs::write(vault_dir.join(".brulion").join("config.json"), "{}").unwrap();
+
+        let app = tauri::test::mock_app();
+        app.manage(Mutex::new(AppBackend::new()));
+        app.manage(AcpAgentsRuntime::with_paths(
+            Some(state_path),
+            Some(dir.path().join("secret-drops")),
+            Some(dir.path().join("cache")),
+        ));
+
+        {
+            let rt = app.state::<AcpAgentsRuntime>();
+            let mut host = rt.share_host.lock().unwrap();
+            host.port = 8790;
+            host.use_tailscale = true;
+            host.trust_tailnet = true;
+            host.pairing_code = Some("ABCD-EFGH".to_owned());
+            host.pairing_expires_at_ms = Some(current_utc_ms() + 600_000);
+        }
+
+        let status = build_share_status_with_explicit(app.handle(), false, false, || {
+            let dto = tailscale_status_to_dto(&sample_status);
+            (Some(sample_status.clone()), dto)
+        });
+        assert!(status.tailscale_available);
+        assert_eq!(
+            status.tailscale_url.as_deref(),
+            Some("http://laptop.tail1ea20e.ts.net:8790")
+        );
+        assert_eq!(
+            status.pairing_uri.as_deref(),
+            Some("brulion://pair?url=http%3A%2F%2Flaptop.tail1ea20e.ts.net%3A8790&code=ABCD-EFGH")
+        );
+        assert!(status.pairing_qr_svg.is_some());
+
+        // Host offer published into `<vault>/.brulion/config.json` uses `http://` too.
+        let discovered = vec![AcpAgentInfoDto {
+            id: "claude".to_owned(),
+            name: "Claude Code".to_owned(),
+            command: "claude".to_owned(),
+            args: Vec::new(),
+            installed: true,
+            resolved_path: Some("/usr/bin/claude".to_owned()),
+            protocol: "acp".to_owned(),
+            note: None,
+        }];
+        publish_share_host_offer_to_vault(
+            vault_dir.to_str().unwrap(),
+            None,
+            &status,
+            &["claude".to_owned()],
+            &discovered,
+        );
+        let offers = read_notebook_host_offers(vault_dir.to_str());
+        assert_eq!(offers.len(), 1);
+        assert_eq!(offers[0].url, "http://laptop.tail1ea20e.ts.net:8790");
+    }
+
+    #[test]
+    fn acp_share_configure_persists_across_reloads_and_explicit_probe_unlocks_fresh_profile() {
+        use std::sync::atomic::AtomicUsize;
+
+        let mock_status_json = br#"{
+            "BackendState": "Running",
+            "Self": {
+                "DNSName": "nixos.tail1ea20e.ts.net.",
+                "HostName": "nixos",
+                "TailscaleIPs": ["100.108.227.25"],
+                "UserID": 42
+            },
+            "CurrentTailnet": { "Name": "jan.github" },
+            "User": { "42": { "LoginName": "jan@github", "DisplayName": "Jan" } }
+        }"#;
+        let sample_status = parse_status(mock_status_json).expect("valid mock status");
+        let make_probe = |counter: &Arc<AtomicUsize>, st: &TailscaleStatus| {
+            let counter = Arc::clone(counter);
+            let st = st.clone();
+            move || {
+                counter.fetch_add(1, Ordering::SeqCst);
+                let dto = tailscale_status_to_dto(&st);
+                (Some(st), dto)
+            }
+        };
+
+        let dir = tempfile::tempdir().unwrap();
+        let state_path = dir.path().join("shell-state.json");
+
+        let app = tauri::test::mock_app();
+        app.manage(Mutex::new(AppBackend::new()));
+        app.manage(AcpAgentsRuntime::with_paths(
+            Some(state_path.clone()),
+            Some(dir.path().join("secret-drops")),
+            Some(dir.path().join("cache")),
+        ));
+
+        // 1. Fresh profile with default non-probing status skips tailscaled probe.
+        let calls = Arc::new(AtomicUsize::new(0));
+        let fresh = build_share_status_with_explicit(
+            app.handle(),
+            false,
+            false,
+            make_probe(&calls, &sample_status),
+        );
+        assert_eq!(calls.load(Ordering::SeqCst), 0);
+        assert!(!fresh.tailscale_available);
+        assert!(fresh.tailscale_url.is_none());
+
+        // 2. Isolated profile (env_disabled=true) skips even when explicit_probe=true.
+        let iso_calls = Arc::new(AtomicUsize::new(0));
+        let iso = build_share_status_with_explicit(
+            app.handle(),
+            true,
+            true,
+            make_probe(&iso_calls, &sample_status),
+        );
+        assert_eq!(iso_calls.load(Ordering::SeqCst), 0);
+        assert!(!iso.tailscale_available);
+
+        // 3. Explicit user request on non-isolated fresh profile probes tailscaled and opts in.
+        let explicit = build_share_status_with_explicit(
+            app.handle(),
+            false,
+            true,
+            make_probe(&calls, &sample_status),
+        );
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+        assert!(explicit.tailscale_available);
+        assert_eq!(
+            explicit.tailscale_url.as_deref(),
+            Some("http://nixos.tail1ea20e.ts.net:8790")
+        );
+
+        // Subsequent non-explicit status in the same session remains opted in.
+        let followup = build_share_status_with_explicit(
+            app.handle(),
+            false,
+            false,
+            make_probe(&calls, &sample_status),
+        );
+        assert_eq!(calls.load(Ordering::SeqCst), 2);
+        assert!(followup.tailscale_available);
+
+        // 4. `acp_share_configure` persists port, use_tailscale, and trust_tailnet to disk.
+        let configured = tauri::async_runtime::block_on(acp_share_configure(
+            app.handle().clone(),
+            Some(8891),
+            Some(true),
+            Some(false),
+        ))
+        .expect("acp_share_configure must succeed");
+        assert_eq!(configured.port, 8891);
+        assert!(configured.use_tailscale);
+        assert!(!configured.trust_tailnet);
+
+        // 5. Reloading into a brand-new AcpAgentsRuntime hydrates the persisted share config.
+        let reloaded_app = tauri::test::mock_app();
+        reloaded_app.manage(Mutex::new(AppBackend::new()));
+        reloaded_app.manage(AcpAgentsRuntime::with_paths(
+            Some(state_path),
+            Some(dir.path().join("secret-drops")),
+            Some(dir.path().join("cache")),
+        ));
+        let reload_calls = Arc::new(AtomicUsize::new(0));
+        let reloaded = build_share_status_with_explicit(
+            reloaded_app.handle(),
+            false,
+            false,
+            make_probe(&reload_calls, &sample_status),
+        );
+        assert_eq!(reloaded.port, 8891);
+        assert!(reloaded.use_tailscale);
+        assert!(!reloaded.trust_tailnet);
+        assert_eq!(reload_calls.load(Ordering::SeqCst), 1);
+        assert!(reloaded.tailscale_available);
+        assert_eq!(
+            reloaded.tailscale_url.as_deref(),
+            Some("http://nixos.tail1ea20e.ts.net:8891")
+        );
     }
 }

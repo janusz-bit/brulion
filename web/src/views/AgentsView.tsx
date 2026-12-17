@@ -1,4 +1,27 @@
-import { Check, Copy, Flag, GitBranch, Mic, Pencil, Trash2 } from 'lucide-react';
+import {
+  ArrowDown,
+  ArrowUp,
+  Check,
+  ChevronDown,
+  Code2,
+  Copy,
+  Flag,
+  Folder,
+  FolderGit2,
+  Gauge,
+  GitBranch,
+  KeyRound,
+  MessageSquare,
+  Mic,
+  PanelBottom,
+  PanelRight,
+  Pencil,
+  Plus,
+  SquarePen,
+  Terminal,
+  Trash2,
+  X,
+} from 'lucide-react';
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import { Badge, BrulionIcon, Button, Chip, Kbd, SegmentedControl, Spinner } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
@@ -50,8 +73,10 @@ import { useAppStore } from '@/store/appStore';
 import {
   AgentsApprovalCard,
   AgentsDestinationSwitcher,
+  AgentsModePicker,
   AgentsModelPicker,
   AgentsPlanChecklist,
+  AgentsSidebarSearch,
   AgentsSidebarSection,
   AgentsUsageFooter,
   buildModelOptions,
@@ -61,6 +86,7 @@ import {
   type AgentsScope,
   type ApprovalDecision,
   type ApprovalShortcutKey,
+  type ComposerModeValue,
 } from './agentsUnified';
 import {
   CodeChangesPanel,
@@ -79,6 +105,7 @@ import {
   ChatQuestionOptions,
   ChatThinking,
   ChatWorklog,
+  ChatWorklogSummary,
   computeSimpleDiff,
   sanitizeSvgMarkup,
 } from './ChatRichCards';
@@ -347,8 +374,55 @@ function AcpMarkdownBody({
   }
   if (parts.length === 0) return <div className="acp-msg-body">{text}</div>;
 
+  type TextBlock =
+    | { kind: 'blank' }
+    | { kind: 'heading'; level: number; text: string }
+    | { kind: 'ul'; items: string[] }
+    | { kind: 'ol'; items: string[] }
+    | { kind: 'line'; text: string };
+
+  const parseBlocks = (content: string): TextBlock[] => {
+    const out: TextBlock[] = [];
+    for (const rawLine of content.split('\n')) {
+      const trimmed = rawLine.trim();
+      if (!trimmed) {
+        if (out.length > 0 && out[out.length - 1]!.kind !== 'blank') {
+          out.push({ kind: 'blank' });
+        }
+        continue;
+      }
+      const headingMatch = /^(#{1,4})\s+(.+)$/.exec(trimmed);
+      if (headingMatch) {
+        out.push({ kind: 'heading', level: headingMatch[1]!.length, text: headingMatch[2]! });
+        continue;
+      }
+      const ulMatch = /^[-*+]\s+(.+)$/.exec(trimmed);
+      if (ulMatch) {
+        const prev = out[out.length - 1];
+        if (prev && prev.kind === 'ul') {
+          prev.items.push(ulMatch[1]!);
+        } else {
+          out.push({ kind: 'ul', items: [ulMatch[1]!] });
+        }
+        continue;
+      }
+      const olMatch = /^\d+[.)]\s+(.+)$/.exec(trimmed);
+      if (olMatch) {
+        const prev = out[out.length - 1];
+        if (prev && prev.kind === 'ol') {
+          prev.items.push(olMatch[1]!);
+        } else {
+          out.push({ kind: 'ol', items: [olMatch[1]!] });
+        }
+        continue;
+      }
+      out.push({ kind: 'line', text: rawLine });
+    }
+    return out;
+  };
+
   return (
-    <div className="acp-msg-body" data-testid={testId}>
+    <div className="acp-msg-body t3-prose" data-testid={testId}>
       {parts.map((part, pIdx) => {
         if (part.kind === 'code') {
           return (
@@ -359,45 +433,89 @@ function AcpMarkdownBody({
             />
           );
         }
-        const lines = part.content.split('\n');
+        const blocks = parseBlocks(part.content);
         return (
           <div key={`txt-${pIdx}`} className="acp-msg-md-lines">
-            {lines.map((line, lIdx) => {
-              const trimmed = line.trim();
-              if (!trimmed) return <div key={lIdx} style={{ height: 6 }} />;
-              const headingMatch = /^(#{1,4})\s+(.+)$/.exec(trimmed);
-              if (headingMatch) {
+            {blocks.map((block, bIdx) => {
+              if (block.kind === 'blank') {
+                return <div key={bIdx} className="t3-prose__gap" />;
+              }
+              if (block.kind === 'heading') {
                 return (
                   <div
-                    key={lIdx}
-                    style={{
-                      fontWeight: 600,
-                      fontSize: headingMatch[1]!.length <= 2 ? 15 : 14,
-                      marginTop: 6,
-                    }}
+                    key={bIdx}
+                    className={`t3-prose__heading t3-prose__heading--h${Math.min(4, block.level)}`}
                   >
-                    <InlineMarkdown text={headingMatch[2]!} />
+                    <InlineMarkdown text={block.text} />
                   </div>
                 );
               }
-              const listMatch = /^[-*+]\s+(.+)$/.exec(trimmed);
-              if (listMatch) {
+              if (block.kind === 'ul') {
                 return (
-                  <div key={lIdx} style={{ paddingLeft: 14 }}>
-                    {'• '}
-                    <InlineMarkdown text={listMatch[1]!} />
-                  </div>
+                  <ul key={bIdx} className="t3-prose__list t3-prose__list--ul">
+                    {block.items.map((item, iIdx) => (
+                      <li key={iIdx}>
+                        <InlineMarkdown text={item} />
+                      </li>
+                    ))}
+                  </ul>
+                );
+              }
+              if (block.kind === 'ol') {
+                return (
+                  <ol key={bIdx} className="t3-prose__list t3-prose__list--ol">
+                    {block.items.map((item, iIdx) => (
+                      <li key={iIdx}>
+                        <InlineMarkdown text={item} />
+                      </li>
+                    ))}
+                  </ol>
                 );
               }
               return (
-                <div key={lIdx}>
-                  <InlineMarkdown text={line} />
+                <div key={bIdx} className="t3-prose__line">
+                  <InlineMarkdown text={block.text} />
                 </div>
               );
             })}
           </div>
         );
       })}
+    </div>
+  );
+}
+
+/** Renders user prompt text with inline markdown (backtick code, bold, links) while preserving newlines. */
+function UserPromptText({ text }: { text: string }) {
+  const lines = text.split('\n');
+  return (
+    <div className="t3-user-bubble__text">
+      {lines.map((line, idx) => (
+        <div key={idx} className="t3-user-bubble__line">
+          {line.length > 0 ? <InlineMarkdown text={line} /> : '\u00A0'}
+        </div>
+      ))}
+    </div>
+  );
+}
+
+/** Quiet T3 Code elapsed timer shown while an agent turn is working. */
+function WorkingElapsedIndicator({ label }: { label: string }) {
+  const [elapsedSec, setElapsedSec] = useState(0);
+  useEffect(() => {
+    setElapsedSec(0);
+    const id = window.setInterval(() => {
+      setElapsedSec((prev) => prev + 1);
+    }, 1000);
+    return () => window.clearInterval(id);
+  }, []);
+  return (
+    <div className="agent-msg-working t3-working-row" data-testid="agent-working-indicator" role="status">
+      <span className="t3-working-row__dot" aria-hidden="true" />
+      <span className="t3-working-row__label">{label}</span>
+      {elapsedSec > 0 ? (
+        <span className="t3-working-row__timer">{elapsedSec}s</span>
+      ) : null}
     </div>
   );
 }
@@ -557,7 +675,7 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
     project?: string;
   } | null>(null);
 
-  // Wave 13B: unified Agents + Code Mode (T3 Code layout) state
+  // Wave 13B / T3 Code redesign state
   const [scope, setScope] = useState<AgentsScope>(initialScope);
   const [mainView, setMainView] = useState<AgentsMainView>(
     initialScope === 'projects' ? 'code' : 'thread',
@@ -567,6 +685,16 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
   const [selectedModel, setSelectedModel] = useState<string | null>(null);
   const [targetDeviceId, setTargetDeviceId] = useState<string | null>(null);
   const [legacyActiveProjectId, setLegacyActiveProjectId] = useState<string | null>(null);
+  const [threadSearch, setThreadSearch] = useState('');
+  const [collapsedProjects, setCollapsedProjects] = useState<Record<string, boolean>>({});
+  const [automationsOpen, setAutomationsOpen] = useState(false);
+  const [composerModeOverride, setComposerModeOverride] = useState<ComposerModeValue | null>(null);
+  const [envMode, setEnvMode] = useState<'local' | 'worktree'>('local');
+  const [headerRenaming, setHeaderRenaming] = useState(false);
+  const [headerRenameDraft, setHeaderRenameDraft] = useState('');
+  const [showScrollToBottom, setShowScrollToBottom] = useState(false);
+  const transcriptScrollRef = useRef<HTMLDivElement>(null);
+  const composerTextareaRef = useRef<HTMLTextAreaElement>(null);
   const codeWs = useCodeWorkspace();
   const {
     activeProjectId: codeActiveProjectId,
@@ -1353,6 +1481,41 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
   const configuredModel =
     aiConfig.provider !== 'none' ? (aiConfig.effectiveModel || aiConfig.model || '').trim() : '';
   const defaultThreadModel = configuredModel || 'Claude Sonnet';
+  const activeComposerMode: ComposerModeValue =
+    composerModeOverride ??
+    (activeThread
+      ? activeThread.mode === 'notes'
+        ? 'notes'
+        : 'build'
+      : scope === 'projects'
+        ? 'build'
+        : 'notes');
+
+  useEffect(() => {
+    const el = composerTextareaRef.current;
+    if (!el) return;
+    el.style.height = 'auto';
+    el.style.height = `${Math.min(el.scrollHeight, 200)}px`;
+  }, [draft]);
+
+  useEffect(() => {
+    setHeaderRenaming(false);
+    setComposerModeOverride(null);
+  }, [activeThread?.id]);
+
+  const handleTranscriptScroll = () => {
+    const el = transcriptScrollRef.current;
+    if (!el) return;
+    const distanceFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
+    setShowScrollToBottom(distanceFromBottom > 120);
+  };
+
+  const scrollTranscriptToBottom = () => {
+    const el = transcriptScrollRef.current;
+    if (!el) return;
+    el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' });
+    setShowScrollToBottom(false);
+  };
 
   const handleSend = async (event: FormEvent) => {
     event.preventDefault();
@@ -1361,15 +1524,25 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
     }
     const submittedText = draft;
     setDraft('');
+    const resolvedMode: AgentThread['mode'] =
+      activeComposerMode === 'notes'
+        ? 'notes'
+        : activeComposerMode === 'ask'
+          ? (activeThread?.mode ?? 'plan')
+          : 'build';
+    const fallbackProject =
+      resolvedMode === 'notes'
+        ? (activeProjectFilter ?? t('agentsUnifiedSectionNotes'))
+        : (activeSidebarProject?.name ?? activeProjectFilter ?? t('agentsUnifiedSectionNotes'));
     try {
       await sendAgentMessage({
         threadId: activeThread?.id,
         message: submittedText,
-        project: activeThread?.project ?? activeProjectFilter ?? t('agentsUnifiedSectionNotes'),
+        project: activeThread?.project ?? fallbackProject,
         model:
           selectedModel ??
           (linkedThreadAcpSession?.agentName || configuredModel || activeThread?.model || 'Claude Sonnet'),
-        mode: activeThread?.mode ?? 'notes',
+        mode: activeThread ? (composerModeOverride ? resolvedMode : activeThread.mode) : resolvedMode,
       });
     } catch (err) {
       setDraft((cur) => (cur ? cur : submittedText));
@@ -1657,9 +1830,29 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
     }
   };
 
-  // ---- Wave 13B: unified sidebar, breadcrumb, model chooser and approval shortcuts ----------
-  const noteThreads = filteredThreads.filter((th) => threadHasVaultAccess(th));
-  const projectThreads = filteredThreads.filter((th) => !threadHasVaultAccess(th));
+  // ---- Wave 13B / T3 Code: unified sidebar, search filter, project folders and approval shortcuts ----
+  const normalizedThreadSearch = threadSearch.trim().toLowerCase();
+  const matchesThreadSearch = (th: AgentThread) => {
+    if (!normalizedThreadSearch) return true;
+    return (
+      th.title.toLowerCase().includes(normalizedThreadSearch) ||
+      th.project.toLowerCase().includes(normalizedThreadSearch) ||
+      (th.branch ?? '').toLowerCase().includes(normalizedThreadSearch)
+    );
+  };
+  const matchesRemoteChatSearch = (host: RemoteHostStateDto, chat: RemoteThreadSummaryDto) => {
+    if (!normalizedThreadSearch) return true;
+    return (
+      chat.name.toLowerCase().includes(normalizedThreadSearch) ||
+      (chat.project ?? '').toLowerCase().includes(normalizedThreadSearch) ||
+      (chat.branch ?? '').toLowerCase().includes(normalizedThreadSearch) ||
+      host.name.toLowerCase().includes(normalizedThreadSearch)
+    );
+  };
+  const allNoteThreads = filteredThreads.filter((th) => threadHasVaultAccess(th));
+  const allProjectThreads = filteredThreads.filter((th) => !threadHasVaultAccess(th));
+  const noteThreads = allNoteThreads.filter(matchesThreadSearch);
+  const projectThreads = allProjectThreads.filter(matchesThreadSearch);
 
   const sidebarProjects: SidebarProject[] = nativeTauri
     ? codeWs.projects.map((project) => ({
@@ -1924,18 +2117,48 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
     setMainView('code');
   };
 
-  const startNewProjectThread = async () => {
+  const startNewProjectThread = async (projectNameOverride?: string) => {
     setActiveRemoteThread(null);
     setNewRemoteDraft(null);
+    const chosenProject =
+      projectNameOverride ?? activeSidebarProject?.name ?? activeProjectFilter ?? t('agentsUnifiedSectionNotes');
     await sendAgentMessage({
       message: '',
-      project: activeSidebarProject?.name ?? activeProjectFilter ?? t('agentsUnifiedSectionNotes'),
+      project: chosenProject,
       model: selectedModel ?? defaultThreadModel,
       mode: 'build',
     });
     setScope('projects');
     setMainView('thread');
     setActiveTab('chat');
+  };
+
+  const handleModelOptionChange = (option: { label: string; provider: string }) => {
+    setSelectedModel(option.label);
+    if (option.provider === 'acp') {
+      const matched = acpAgents.find(
+        (agent) => agent.name.toLowerCase() === option.label.toLowerCase(),
+      );
+      if (matched) {
+        setSelectedAgentId(matched.id);
+      }
+    }
+  };
+
+  const toggleProjectFolder = (projectId: string) => {
+    setCollapsedProjects((prev) => ({ ...prev, [projectId]: !prev[projectId] }));
+  };
+
+  const commitHeaderRename = () => {
+    if (!activeThread) {
+      setHeaderRenaming(false);
+      return;
+    }
+    const next = headerRenameDraft.trim();
+    setHeaderRenaming(false);
+    if (next && next !== activeThread.title) {
+      void renameAgentThread(activeThread.id, next);
+    }
   };
 
   const openAgentsTab = (tab: AgentsPanelTab) => {
@@ -2258,7 +2481,7 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
   };
 
   const renderThreadRow = (thread: AgentThread) => {
-    const active = thread.id === activeThread?.id;
+    const active = !activeRemoteThread && !newRemoteDraft && thread.id === activeThread?.id;
     const isRenaming = renamingThreadId === thread.id;
     const isConfirmingDelete = confirmDeleteThreadId === thread.id;
     const parentTitle = thread.parentThreadId
@@ -2269,7 +2492,11 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
 
     if (isConfirmingDelete) {
       return (
-        <div key={thread.id} className="agents-thread-row" data-testid={`agents-thread-row-${thread.id}`}>
+        <div
+          key={thread.id}
+          className="agents-thread-row t3-thread-row"
+          data-testid={`agents-thread-row-${thread.id}`}
+        >
           <InlineConfirm
             prompt={t('aiChatThreadDeleteConfirm', { name: thread.title })}
             confirmLabel={t('delete')}
@@ -2289,9 +2516,15 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
         key={thread.id}
         role="button"
         tabIndex={0}
-        className={`agents-thread-row ${active ? 'agents-thread-row--active' : ''}`.trim()}
+        className={`agents-thread-row t3-thread-row ${active ? 'agents-thread-row--active' : ''}`.trim()}
         data-testid={`agents-thread-row-${thread.id}`}
+        data-state={thread.state}
         aria-current={active ? 'true' : undefined}
+        title={
+          parentTitle
+            ? `${thread.title} · ${t('aiChatForkedFrom', { parent: parentTitle })}`
+            : thread.title
+        }
         onClick={() => {
           if (isRenaming) return;
           handleSelectThread(thread);
@@ -2313,7 +2546,7 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
           }
         }}
       >
-        <div className="agents-unified-thread__top">
+        <div className="agents-unified-thread__top t3-thread-row__line">
           {isRenaming ? (
             <input
               type="text"
@@ -2346,57 +2579,523 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
             />
           ) : (
             <span
-              className="agents-unified-thread__title"
+              className="agents-unified-thread__title t3-thread-row__title"
               data-unread={thread.unread || active ? 'true' : 'false'}
             >
-              {thread.state === 'working' ? (
-                <Spinner size={12} />
-              ) : (
-                <BrulionIcon name="sparkles" size={13} className="agents-unified-thread__icon" />
-              )}
-              <span>{thread.title}</span>
+              <span className="t3-thread-row__lead" aria-hidden="true">
+                {thread.state === 'working' ? (
+                  <Spinner size={11} />
+                ) : thread.state === 'waiting' ? (
+                  <span
+                    className="t3-status-dot t3-status-dot--warning"
+                    title={t('agentsNeedsApproval')}
+                  />
+                ) : thread.state === 'failed' ? (
+                  <span className="t3-status-dot t3-status-dot--danger" />
+                ) : parentTitle ? (
+                  <GitBranch size={12} className="t3-thread-row__icon" />
+                ) : (
+                  <span className="t3-status-dot t3-status-dot--idle" />
+                )}
+              </span>
+              <span className="t3-thread-row__label">{thread.title}</span>
             </span>
           )}
-          <div className="chat-thread-actions" onClick={(e) => e.stopPropagation()}>
-            <button
-              type="button"
-              className="asm-icon-btn"
-              aria-label={t('aiChatThreadRename')}
-              data-testid="thread-rename"
-              onClick={() => {
-                setRenamingThreadId(thread.id);
-                setRenameDraft(thread.title);
-              }}
-            >
-              <Pencil size={12} />
-            </button>
-            <button
-              type="button"
-              className="asm-icon-btn"
-              aria-label={t('aiChatThreadDelete')}
-              data-testid="thread-delete"
-              onClick={() => setConfirmDeleteThreadId(thread.id)}
-            >
-              <Trash2 size={12} />
-            </button>
+          <div className="t3-thread-row__trailing">
+            <span className="voice-meta agents-unified-thread__ago t3-thread-row__ago">
+              {thread.updatedAgo}
+            </span>
+            <div className="chat-thread-actions t3-thread-row__actions" onClick={(e) => e.stopPropagation()}>
+              <button
+                type="button"
+                className="asm-icon-btn"
+                aria-label={t('aiChatThreadRename')}
+                data-testid="thread-rename"
+                onClick={() => {
+                  setRenamingThreadId(thread.id);
+                  setRenameDraft(thread.title);
+                }}
+              >
+                <Pencil size={12} />
+              </button>
+              <button
+                type="button"
+                className="asm-icon-btn"
+                aria-label={t('aiChatThreadDelete')}
+                data-testid="thread-delete"
+                onClick={() => setConfirmDeleteThreadId(thread.id)}
+              >
+                <Trash2 size={12} />
+              </button>
+            </div>
           </div>
-          <span className="voice-meta agents-unified-thread__ago">{thread.updatedAgo}</span>
         </div>
-        <div className="agents-unified-thread__meta">
-          <span>{formatProjectLabel(thread.project)}</span>
-          {parentTitle ? (
+        {parentTitle ? (
+          <div className="t3-thread-row__sub">
             <span className="chat-fork-chip" data-testid="thread-fork-chip">
-              <GitBranch size={11} aria-hidden="true" />
+              <GitBranch size={10} aria-hidden="true" />
               <span>{t('aiChatForkedFrom', { parent: parentTitle })}</span>
             </span>
-          ) : null}
-          {thread.branch ? (
-            <span className="agents-unified-thread__branch voice-meta">
-              <BrulionIcon name="git-branch" size={11} />
-              {thread.branch}
-            </span>
-          ) : null}
-          {thread.state === 'waiting' ? <Chip kind="agent">{t('agentsNeedsApproval')}</Chip> : null}
+          </div>
+        ) : null}
+        <span className="agents-unified-thread__meta sp-sr">
+          {formatProjectLabel(thread.project)}
+          {thread.branch ? ` · ${thread.branch}` : ''}
+          {thread.state === 'waiting' ? ` · ${t('agentsNeedsApproval')}` : ''}
+        </span>
+      </div>
+    );
+  };
+
+  const sidebarProjectNames = new Set(sidebarProjects.map((project) => project.name));
+  const orphanProjectThreads = projectThreads.filter(
+    (th) => !sidebarProjectNames.has(th.project),
+  );
+  const totalSearchMatches =
+    noteThreads.length +
+    projectThreads.length +
+    remoteHosts.reduce(
+      (sum, host) =>
+        sum +
+        (host.online
+          ? host.chats.filter((chat) => matchesRemoteChatSearch(host, chat)).length
+          : 0),
+      0,
+    );
+
+  const renderProjectFolders = (mobilePrefix = false) => {
+    const projectMatchesSearch = (project: SidebarProject, children: AgentThread[]) => {
+      if (!normalizedThreadSearch) return true;
+      return (
+        project.name.toLowerCase().includes(normalizedThreadSearch) ||
+        project.branch.toLowerCase().includes(normalizedThreadSearch) ||
+        children.length > 0
+      );
+    };
+    return (
+      <>
+        {sidebarProjects.map((project) => {
+          const folderThreads = projectThreads.filter((th) => th.project === project.name);
+          if (!projectMatchesSearch(project, folderThreads)) return null;
+          const collapsed = Boolean(collapsedProjects[project.id]) && !normalizedThreadSearch;
+          const activeCode = mainView === 'code' && project.id === activeSidebarProjectId;
+          const folderDotState = folderThreads.some((th) => th.state === 'failed')
+            ? 'danger'
+            : folderThreads.some((th) => th.state === 'waiting')
+              ? 'warning'
+              : folderThreads.some((th) => th.state === 'working')
+                ? 'working'
+                : null;
+          return (
+            <div
+              key={project.id}
+              className="t3-project-folder"
+              data-testid={
+                mobilePrefix
+                  ? `agents-mobile-project-folder-${project.id}`
+                  : `agents-project-folder-${project.id}`
+              }
+              data-collapsed={collapsed ? 'true' : 'false'}
+            >
+              <div
+                className={`t3-project-folder__head ${activeCode ? 't3-project-folder__head--active' : ''}`.trim()}
+              >
+                <button
+                  type="button"
+                  className="t3-project-folder__chevron-btn"
+                  aria-expanded={!collapsed}
+                  aria-label={t('agentsProjectFolderToggle', { project: project.name })}
+                  data-testid={
+                    mobilePrefix
+                      ? `agents-mobile-project-folder-toggle-${project.id}`
+                      : `agents-project-folder-toggle-${project.id}`
+                  }
+                  onClick={() => toggleProjectFolder(project.id)}
+                >
+                  <ChevronDown
+                    size={12}
+                    className={`t3-project-folder__chevron ${collapsed ? 't3-project-folder__chevron--collapsed' : ''}`.trim()}
+                    aria-hidden="true"
+                  />
+                </button>
+                <button
+                  type="button"
+                  className={`agents-unified-project-row t3-project-folder__btn ${activeCode ? 'agents-unified-project-row--active' : ''}`.trim()}
+                  data-testid={
+                    mobilePrefix
+                      ? `agents-mobile-project-${project.id}`
+                      : `agents-unified-project-${project.id}`
+                  }
+                  title={project.path}
+                  onClick={() => {
+                    handleOpenProject(project.id);
+                    setMobileThreadsOpen(false);
+                  }}
+                >
+                  <Folder size={14} className="t3-project-folder__icon" aria-hidden="true" />
+                  <span className="agents-unified-project-row__name">{project.name}</span>
+                  {folderDotState ? (
+                    <span
+                      className={`t3-status-dot t3-status-dot--${folderDotState}`}
+                      aria-hidden="true"
+                    />
+                  ) : null}
+                  {collapsed && folderThreads.length > 0 ? (
+                    <span className="t3-project-folder__count voice-meta">{folderThreads.length}</span>
+                  ) : project.dirtyCount > 0 ? (
+                    <span className="agents-unified-project-row__dirty voice-meta">
+                      {project.dirtyCount}
+                    </span>
+                  ) : null}
+                </button>
+                <button
+                  type="button"
+                  className="t3-project-folder__add"
+                  aria-label={t('agentsNewThreadInProject', { project: project.name })}
+                  title={t('agentsNewThreadInProject', { project: project.name })}
+                  data-testid={
+                    mobilePrefix
+                      ? `agents-mobile-project-new-${project.id}`
+                      : `agents-project-new-thread-${project.id}`
+                  }
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    handleSelectProject(project.id);
+                    setMobileThreadsOpen(false);
+                    void startNewProjectThread(project.name);
+                  }}
+                >
+                  <Plus size={13} aria-hidden="true" />
+                </button>
+              </div>
+              {!collapsed && folderThreads.length > 0 ? (
+                <div className="t3-project-folder__threads">
+                  {folderThreads.map(renderThreadRow)}
+                </div>
+              ) : null}
+            </div>
+          );
+        })}
+      </>
+    );
+  };
+
+  const renderFloatingComposer = () => {
+    const showStreamingStop = Boolean(
+      activeThread && (activeAiStream?.threadId === activeThread.id || isLinkedAcpBusy),
+    );
+    const activeBranchLabel =
+      activeSidebarProject?.branch || breadcrumbBranch || (activeSidebarProject ? 'HEAD' : '');
+    const showEnvToggle = Boolean(
+      sidebarProjects.length > 0 && (breadcrumbScope === 'projects' || activeComposerMode !== 'notes'),
+    );
+
+    return (
+      <div className="t3-composer-shell">
+        <form
+          className="agents-composer-wrap t3-composer-form"
+          onSubmit={(e) => void handleSend(e)}
+        >
+          <div className="agents-composer t3-composer" data-testid="agents-floating-composer">
+            <textarea
+              ref={composerTextareaRef}
+              rows={1}
+              className="agents-composer__input t3-composer__input"
+              data-testid="chat-composer-input"
+              placeholder={t('agentsComposerPlaceholder')}
+              aria-label={t('agentsComposerPlaceholder')}
+              value={draft}
+              onChange={(e) => setDraft(e.target.value)}
+              onKeyDown={(e) => {
+                // A key that confirms or cancels an IME candidate is neither a send nor a stop.
+                if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+                if (
+                  e.key === 'Escape' &&
+                  activeThread &&
+                  (activeAiStream?.threadId === activeThread.id || isLinkedAcpBusy)
+                ) {
+                  e.preventDefault();
+                  void handleCancelActiveThreadTurn();
+                  return;
+                }
+                if (e.key === 'Enter' && !e.shiftKey) {
+                  e.preventDefault();
+                  if (!isActiveThreadBusy) {
+                    void handleSend(e);
+                  }
+                }
+              }}
+            />
+            <div className="agents-composer__foot t3-composer__foot">
+              <div className="agents-composer__chips t3-composer__controls">
+                <AgentsModelPicker
+                  options={modelOptions}
+                  value={effectiveModel}
+                  placement="up"
+                  onChange={handleModelOptionChange}
+                />
+                <AgentsModePicker
+                  value={activeComposerMode}
+                  onChange={(nextMode) => setComposerModeOverride(nextMode)}
+                />
+                {targetDevice ? (
+                  <button
+                    type="button"
+                    className="t3-composer-control t3-composer-control--device"
+                    data-testid="agents-target-device-chip"
+                    onClick={() => setTargetDeviceId(null)}
+                    title={targetDevice.name}
+                  >
+                    <BrulionIcon name={targetDevice.icon} size={12} />
+                    <span>{t('agentsUnifiedRunOnDevice', { device: targetDevice.name })}</span>
+                    <X size={11} aria-hidden="true" />
+                  </button>
+                ) : null}
+              </div>
+              <div className="t3-composer__primary">
+                <button
+                  type="button"
+                  className="t3-composer-icon-btn"
+                  aria-label={t('dictationStart')}
+                  title={t('dictationStart')}
+                  data-testid="agents-dictate-btn"
+                  onClick={() => startDictation('chat')}
+                >
+                  <Mic size={15} aria-hidden="true" />
+                </button>
+                {showStreamingStop ? (
+                  <button
+                    type="button"
+                    className="t3-composer-circle-btn t3-composer-circle-btn--stop chat-stop-btn"
+                    aria-label={t('aiChatStop')}
+                    title={t('aiChatStop')}
+                    data-testid="chat-stop"
+                    onClick={() => void handleCancelActiveThreadTurn()}
+                  >
+                    <span className="t3-stop-square" aria-hidden="true" />
+                  </button>
+                ) : (
+                  <button
+                    type="submit"
+                    className="t3-composer-circle-btn t3-composer-circle-btn--send"
+                    disabled={!draft.trim() || isActiveThreadBusy}
+                    aria-label={t('agentsSend')}
+                    title={t('agentsSend')}
+                    data-testid="chat-send"
+                  >
+                    {activeThread?.state === 'working' ? (
+                      <Spinner size={14} />
+                    ) : (
+                      <ArrowUp size={16} strokeWidth={2.2} aria-hidden="true" />
+                    )}
+                  </button>
+                )}
+              </div>
+            </div>
+          </div>
+
+          <div
+            className="t3-branch-toolbar"
+            data-testid="agents-branch-toolbar"
+            aria-label={t('agentsBranchToolbarAria')}
+          >
+            <div className="t3-branch-toolbar__left">
+              {showEnvToggle ? (
+                <button
+                  type="button"
+                  className="t3-context-pill"
+                  data-testid="agents-env-mode-toggle"
+                  aria-label={t('agentsEnvModeAria')}
+                  onClick={() => setEnvMode((prev) => (prev === 'local' ? 'worktree' : 'local'))}
+                >
+                  {envMode === 'worktree' ? (
+                    <FolderGit2 size={12} aria-hidden="true" />
+                  ) : (
+                    <Folder size={12} aria-hidden="true" />
+                  )}
+                  <span>{envMode === 'worktree' ? t('agentsEnvWorktree') : t('agentsEnvLocal')}</span>
+                </button>
+              ) : null}
+
+              {sidebarProjects.length > 0 ? (
+                <label className="t3-context-select-wrap">
+                  <Folder size={12} className="t3-context-select-wrap__icon" aria-hidden="true" />
+                  <select
+                    className="t3-context-select"
+                    aria-label={t('agentsUnifiedProjectSelectAria')}
+                    data-testid="agents-project-select"
+                    value={activeSidebarProject?.id ?? ''}
+                    onChange={(e) => handleSelectProject(e.target.value)}
+                  >
+                    {sidebarProjects.map((project) => (
+                      <option key={project.id} value={project.id}>
+                        {project.name}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              ) : (
+                <span className="t3-context-label">
+                  <BrulionIcon name="book-open" size={12} />
+                  <span>
+                    {formatProjectLabel(activeThread?.project ?? t('agentsUnifiedSectionNotes'))}
+                  </span>
+                </span>
+              )}
+
+              {activeBranchLabel ? (
+                <span className="t3-context-branch" data-testid="agents-project-branch">
+                  <GitBranch size={12} aria-hidden="true" />
+                  <span>{activeBranchLabel}</span>
+                </span>
+              ) : null}
+
+              {worktrees.length > 1 ? (
+                <label className="t3-context-select-wrap">
+                  <FolderGit2 size={12} className="t3-context-select-wrap__icon" aria-hidden="true" />
+                  <select
+                    className="t3-context-select"
+                    aria-label={t('agentsUnifiedWorktreeSelectAria')}
+                    data-testid="agents-worktree-select"
+                    value={currentWorktreePath}
+                    onChange={(e) => void codeWs.activateWorktree(e.target.value)}
+                  >
+                    {worktrees.some((wt) => wt.path === currentWorktreePath) ? null : (
+                      <option value={currentWorktreePath}>{currentWorktreePath}</option>
+                    )}
+                    {worktrees.map((wt) => (
+                      <option key={wt.path} value={wt.path}>
+                        {wt.branch || (wt.detached ? 'detached' : wt.path)}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              ) : null}
+            </div>
+
+            <div className="t3-branch-toolbar__right">
+              {nativeTauri ? (
+                aiProviderBadgeLabel ? (
+                  <button
+                    type="button"
+                    className="t3-context-provider-btn"
+                    data-testid="agents-ai-provider-badge"
+                    onClick={() => void openSettingsSection('ai')}
+                  >
+                    <BrulionIcon name="sparkles" size={11} />
+                    <span>{aiProviderBadgeLabel}</span>
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    className="t3-context-provider-btn t3-context-provider-btn--configure"
+                    data-testid="agents-configure-ai-btn"
+                    onClick={() => void openSettingsSection('ai')}
+                  >
+                    <BrulionIcon name="settings" size={11} />
+                    <span>{t('agentsConfigureAiBtn')}</span>
+                  </button>
+                )
+              ) : null}
+            </div>
+          </div>
+        </form>
+      </div>
+    );
+  };
+
+  const renderDraftHero = (isEmptyNoThreads: boolean) => {
+    const showProjectHero = sidebarProjects.length > 0 && (scope === 'projects' || activeComposerMode !== 'notes');
+    const starterPrompts = showProjectHero
+      ? [
+          t('agentsHeroStarterExplain'),
+          t('agentsHeroStarterReview'),
+          t('agentsHeroStarterTests'),
+        ]
+      : [
+          t('agentsHeroStarterNotes'),
+          t('agentsHeroStarterReview'),
+        ];
+
+    return (
+      <div
+        className={`agents-empty-canvas t3-draft-hero ${isEmptyNoThreads ? 't3-draft-hero--no-threads' : ''}`.trim()}
+        data-testid={isEmptyNoThreads ? 'agents-empty-canvas' : 'agents-draft-hero'}
+      >
+        <div className="t3-draft-hero__inner">
+          <div className="agents-empty-canvas__card t3-draft-hero__head">
+            <div className="agents-empty-canvas__icon" aria-hidden="true">
+              <BrulionIcon name="sparkles" size={24} />
+            </div>
+            {showProjectHero ? (
+              <h2 className="agents-empty-canvas__title t3-draft-hero__title">
+                <span>{t('agentsHeroBuildIn')}</span>{' '}
+                <span className="t3-hero-project-inline">
+                  <select
+                    className="t3-hero-project-select"
+                    aria-label={t('agentsHeroChooseProject')}
+                    data-testid="agents-hero-project-select"
+                    value={activeSidebarProject?.id ?? ''}
+                    onChange={(e) => {
+                      handleSelectProject(e.target.value);
+                      setScope('projects');
+                    }}
+                  >
+                    {sidebarProjects.map((project) => (
+                      <option key={project.id} value={project.id}>
+                        {project.name}
+                      </option>
+                    ))}
+                  </select>
+                </span>
+                <span>?</span>
+              </h2>
+            ) : (
+              <h2 className="agents-empty-canvas__title t3-draft-hero__title">
+                {isEmptyNoThreads ? t('agentsEmptyCanvasTitle') : t('agentsHeroWorkOn')}
+              </h2>
+            )}
+            <div className="t3-draft-hero__starters" data-testid="agents-draft-starters">
+              {starterPrompts.map((prompt) => (
+                <button
+                  key={prompt}
+                  type="button"
+                  className="t3-starter-chip"
+                  onClick={() => {
+                    setDraft(prompt);
+                    composerTextareaRef.current?.focus();
+                  }}
+                >
+                  {prompt}
+                </button>
+              ))}
+            </div>
+            {isEmptyNoThreads ? (
+              <div className="agents-empty-canvas__actions t3-draft-hero__quick-actions">
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  icon={<BrulionIcon name="plus" size={14} />}
+                  data-testid="agents-empty-new-thread-btn"
+                  onClick={() => void startNewThread()}
+                >
+                  {t('agentsUnifiedNewNoteThread')}
+                </Button>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  icon={<BrulionIcon name="code" size={14} />}
+                  data-testid="agents-empty-new-project-thread-btn"
+                  onClick={() => void startNewProjectThread()}
+                >
+                  {t('agentsUnifiedNewProjectThread')}
+                </Button>
+              </div>
+            ) : null}
+          </div>
+          {renderFloatingComposer()}
         </div>
       </div>
     );
@@ -2419,6 +3118,27 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
     }
   })();
 
+  const automationsActiveCount =
+    scheduledRules.length + (webhookState.listenerRunning ? 1 : 0) + webhookState.hooks.length;
+  const showAutomationsStrip =
+    nativeTauri && !compact && activeTab === 'chat' && (automationsOpen || automationsActiveCount > 0);
+  const activeTabLabel =
+    activeTab === 'acp'
+      ? t('agentsTabAcp')
+      : activeTab === 'usage'
+        ? t('agentsTabUsageLimits')
+        : activeTab === 'security'
+          ? t('agentsTabSecretDevices')
+          : t('agentsTabChat');
+  const activeThreadIsEmptyDraft = Boolean(
+    activeThread &&
+      activeThread.messages.length === 0 &&
+      activeAiStream?.threadId !== activeThread.id &&
+      !isLinkedAcpBusy &&
+      activeThread.state !== 'working' &&
+      !(linkedThreadAcpSession && linkedThreadAcpSession.pendingApprovals.length > 0),
+  );
+
   return (
     <div
       className={`agents-layout agents-unified ${compact ? 'agents-layout--mobile' : ''}`.trim()}
@@ -2433,8 +3153,28 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
           aria-label={t('navAgents')}
           data-testid="agents-unified-sidebar"
         >
-          <div className="agents-unified-sidebar__header">
+          <div className="agents-unified-sidebar__header t3-sidebar-header">
             <AgentsDestinationSwitcher />
+            <button
+              type="button"
+              className="t3-sidebar-new-btn"
+              data-testid="agents-sidebar-new-thread-btn"
+              aria-label={t('agentsNewThreadBtn')}
+              title={t('agentsNewThreadBtn')}
+              onClick={() => {
+                if (breadcrumbScope === 'projects' || (sidebarProjects.length > 0 && !activeThread)) {
+                  void startNewProjectThread();
+                } else {
+                  void startNewThread();
+                }
+              }}
+            >
+              <SquarePen size={15} aria-hidden="true" />
+            </button>
+          </div>
+
+          <div className="t3-sidebar-search-wrap">
+            <AgentsSidebarSearch value={threadSearch} onChange={setThreadSearch} />
           </div>
 
           {activeProjectFilter ? (
@@ -2452,28 +3192,6 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
           ) : null}
 
           <div className="agents-unified-sidebar__scroll">
-            <AgentsSidebarSection
-              id="notes"
-              title={t('agentsUnifiedSectionNotes')}
-              icon="book-open"
-              count={noteThreads.length}
-            >
-              {noteThreads.length === 0 ? (
-                <p className="agents-unified-empty">{t('agentsUnifiedNotesEmpty')}</p>
-              ) : (
-                noteThreads.map(renderThreadRow)
-              )}
-              <button
-                type="button"
-                className="agents-unified-new-row"
-                data-testid="agents-new-note-thread-btn"
-                onClick={() => void startNewThread()}
-              >
-                <BrulionIcon name="plus" size={13} />
-                <span>{t('agentsUnifiedNewNoteThread')}</span>
-              </button>
-            </AgentsSidebarSection>
-
             <AgentsSidebarSection
               id="projects"
               title={t('agentsUnifiedSectionProjects')}
@@ -2493,108 +3211,42 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
                 </button>
               }
             >
-              {sidebarProjects.length > 0 ? (
-                <div className="agents-unified-project-controls">
-                  <select
-                    className="b-input agents-unified-select"
-                    aria-label={t('agentsUnifiedProjectSelectAria')}
-                    data-testid="agents-project-select"
-                    value={activeSidebarProject?.id ?? ''}
-                    onChange={(e) => handleSelectProject(e.target.value)}
-                  >
-                    {sidebarProjects.map((project) => (
-                      <option key={project.id} value={project.id}>
-                        {project.name}
-                      </option>
-                    ))}
-                  </select>
-                  {activeSidebarProject ? (
-                    <div className="agents-unified-project-meta">
-                      <span className="agents-unified-branch-badge" data-testid="agents-project-branch">
-                        <BrulionIcon name="git-branch" size={12} />
-                        <span>{activeSidebarProject.branch || 'HEAD'}</span>
-                      </span>
-                      {activeSidebarProject.worktreeCount !== null ? (
-                        <span className="agents-unified-meta-pill voice-meta">
-                          <BrulionIcon name="layers" size={11} />
-                          {t('projectsWorktrees', { count: activeSidebarProject.worktreeCount })}
-                        </span>
-                      ) : null}
-                      {activeSidebarProject.dirtyCount > 0 ? (
-                        <span className="agents-unified-meta-pill agents-unified-meta-pill--dirty voice-meta">
-                          {t('projectsDirtyFiles', { count: activeSidebarProject.dirtyCount })}
-                        </span>
-                      ) : null}
-                    </div>
-                  ) : null}
-                  {worktrees.length > 1 ? (
-                    <select
-                      className="b-input agents-unified-select"
-                      aria-label={t('agentsUnifiedWorktreeSelectAria')}
-                      data-testid="agents-worktree-select"
-                      value={currentWorktreePath}
-                      onChange={(e) => void codeWs.activateWorktree(e.target.value)}
-                    >
-                      {worktrees.some((wt) => wt.path === currentWorktreePath) ? null : (
-                        <option value={currentWorktreePath}>{currentWorktreePath}</option>
-                      )}
-                      {worktrees.map((wt) => (
-                        <option key={wt.path} value={wt.path}>
-                          {wt.branch || (wt.detached ? 'detached' : wt.path)}
-                        </option>
-                      ))}
-                    </select>
-                  ) : null}
-                </div>
-              ) : projectThreads.length === 0 && remoteProjectsList.length === 0 ? (
-                <p
-                  className="agents-unified-empty"
-                  data-testid="agents-projects-empty"
-                >
+              {renderProjectFolders(false)}
+
+              {!normalizedThreadSearch &&
+              sidebarProjects.length === 0 &&
+              allProjectThreads.length === 0 &&
+              remoteProjectsList.length === 0 ? (
+                <p className="agents-unified-empty" data-testid="agents-projects-empty">
                   {t('agentsUnifiedProjectsEmpty')}
                 </p>
               ) : null}
 
-              {sidebarProjects.map((project) => {
-                const active = mainView === 'code' && project.id === activeSidebarProjectId;
-                return (
+              {remoteProjectsList
+                .filter(
+                  ({ host, project }) =>
+                    !normalizedThreadSearch ||
+                    project.name.toLowerCase().includes(normalizedThreadSearch) ||
+                    host.name.toLowerCase().includes(normalizedThreadSearch),
+                )
+                .map(({ host, project }) => (
                   <button
-                    key={project.id}
+                    key={`remote-proj-${host.deviceId}-${project.id}`}
                     type="button"
-                    className={`agents-unified-project-row ${active ? 'agents-unified-project-row--active' : ''}`.trim()}
-                    data-testid={`agents-unified-project-${project.id}`}
-                    title={project.path}
-                    onClick={() => handleOpenProject(project.id)}
+                    className="agents-unified-project-row agents-remote-project-row"
+                    data-testid={`agents-remote-project-${host.deviceId}-${project.id}`}
+                    title={project.path || host.name}
+                    onClick={() => openNewRemoteThread(host.deviceId, project.id)}
                   >
                     <BrulionIcon name="folder" size={14} />
                     <span className="agents-unified-project-row__name">{project.name}</span>
-                    {project.dirtyCount > 0 ? (
-                      <span className="agents-unified-project-row__dirty voice-meta">
-                        {project.dirtyCount}
-                      </span>
-                    ) : null}
+                    <span className="agents-remote-project-row__host voice-meta">
+                      {t('agentsRemoteProjectTag', { device: host.name })}
+                    </span>
                   </button>
-                );
-              })}
+                ))}
 
-              {remoteProjectsList.map(({ host, project }) => (
-                <button
-                  key={`remote-proj-${host.deviceId}-${project.id}`}
-                  type="button"
-                  className="agents-unified-project-row agents-remote-project-row"
-                  data-testid={`agents-remote-project-${host.deviceId}-${project.id}`}
-                  title={project.path || host.name}
-                  onClick={() => openNewRemoteThread(host.deviceId, project.id)}
-                >
-                  <BrulionIcon name="folder" size={14} />
-                  <span className="agents-unified-project-row__name">{project.name}</span>
-                  <span className="agents-remote-project-row__host voice-meta">
-                    {t('agentsRemoteProjectTag', { device: host.name })}
-                  </span>
-                </button>
-              ))}
-
-              {projectThreads.map(renderThreadRow)}
+              {orphanProjectThreads.map(renderThreadRow)}
 
               <button
                 type="button"
@@ -2654,6 +3306,12 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
               ) : (
                 sidebarDevices.map((dev) => {
                   const remoteHost = remoteHostMap.get(dev.id) ?? null;
+                  const filteredRemoteChats =
+                    remoteHost && remoteHost.online
+                      ? remoteHost.chats
+                          .map((chat, idx) => ({ chat, idx }))
+                          .filter(({ chat }) => matchesRemoteChatSearch(remoteHost, chat))
+                      : [];
                   return (
                     <div key={dev.id} className="agents-device-group">
                       {renderDeviceRow(dev, 'agents', () =>
@@ -2673,12 +3331,14 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
                             </p>
                           ) : (
                             <>
-                              {remoteHost.chats.length === 0 ? (
-                                <p className="agents-unified-empty">
-                                  {t('agentsRemoteNoThreads', { device: remoteHost.name })}
-                                </p>
+                              {filteredRemoteChats.length === 0 ? (
+                                !normalizedThreadSearch ? (
+                                  <p className="agents-unified-empty">
+                                    {t('agentsRemoteNoThreads', { device: remoteHost.name })}
+                                  </p>
+                                ) : null
                               ) : (
-                                remoteHost.chats.map((chat, idx) =>
+                                filteredRemoteChats.map(({ chat, idx }) =>
                                   renderRemoteThreadRow(remoteHost, chat, idx),
                                 )
                               )}
@@ -2702,12 +3362,55 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
                 })
               )}
             </AgentsSidebarSection>
+
+            <AgentsSidebarSection
+              id="notes"
+              title={t('agentsUnifiedSectionNotes')}
+              icon="book-open"
+              count={noteThreads.length}
+            >
+              {noteThreads.length === 0 ? (
+                !normalizedThreadSearch ? (
+                  <p className="agents-unified-empty">{t('agentsUnifiedNotesEmpty')}</p>
+                ) : null
+              ) : (
+                noteThreads.map(renderThreadRow)
+              )}
+              <button
+                type="button"
+                className="agents-unified-new-row"
+                data-testid="agents-new-note-thread-btn"
+                onClick={() => void startNewThread()}
+              >
+                <BrulionIcon name="plus" size={13} />
+                <span>{t('agentsUnifiedNewNoteThread')}</span>
+              </button>
+            </AgentsSidebarSection>
+
+            {normalizedThreadSearch && totalSearchMatches === 0 ? (
+              <p className="agents-unified-empty t3-search-empty" data-testid="agents-sidebar-search-empty">
+                {t('agentsSearchThreadsEmpty')}
+              </p>
+            ) : null}
           </div>
 
           <AgentsUsageFooter
             limits={limitsStatus}
             usage={usageSummary}
             onOpenDetails={() => openAgentsTab('usage')}
+            activeTab={activeTab}
+            onSelectTab={openAgentsTab}
+            acpRunning={Boolean(acpSessionId && acpSessionStatus !== 'stopped')}
+            automationsOpen={automationsOpen}
+            automationsActiveCount={automationsActiveCount}
+            onToggleAutomations={
+              nativeTauri
+                ? () => {
+                    if (activeTab !== 'chat') openAgentsTab('chat');
+                    setAutomationsOpen((prev) => !prev);
+                  }
+                : undefined
+            }
           />
         </aside>
       ) : null}
@@ -2762,61 +3465,63 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
         ) : (
           <>
         {compact ? (
-          <header className="agents-mobile-bar" data-testid="agents-mobile-bar">
-            <div className="agents-mobile-bar__top">
-              <button
-                type="button"
-                className="agents-mobile-bar__thread-btn"
-                data-testid="agents-mobile-threads-btn"
-                aria-label={t('agentsMobileThreadsTitle')}
-                onClick={() => setMobileThreadsOpen(true)}
-              >
-                <BrulionIcon name="panel-left" size={16} />
-                <span className="agents-mobile-bar__thread-title">
-                  {activeRemoteHost && activeRemoteThread
+          <header className="agents-mobile-bar t3-mobile-bar" data-testid="agents-mobile-bar">
+            <button
+              type="button"
+              className="agents-mobile-bar__thread-btn t3-mobile-bar__thread-btn"
+              data-testid="agents-mobile-threads-btn"
+              aria-label={t('agentsMobileThreadsTitle')}
+              onClick={() => setMobileThreadsOpen(true)}
+            >
+              <BrulionIcon name="panel-left" size={16} />
+              <span className="agents-mobile-bar__thread-title">
+                {activeTab !== 'chat'
+                  ? activeTabLabel
+                  : activeRemoteHost && activeRemoteThread
                     ? `${activeRemoteHost.name} · ${activeRemoteSummary?.name || activeRemoteThread.path.split('/').pop()?.replace(/\.md$/i, '')}`
                     : newRemoteHost
                       ? t('agentsRemoteStartTitle', { device: newRemoteHost.name })
                       : (activeThread?.title ?? t('agentsMobileThreadsBtn'))}
-                </span>
-                {remoteActiveCount > 0 ? <Badge kind="info">{remoteActiveCount}</Badge> : null}
-                <BrulionIcon name="chevron-down" size={14} className="agents-mobile-bar__chev" />
-              </button>
+              </span>
+              {remoteActiveCount > 0 ? <Badge kind="info">{remoteActiveCount}</Badge> : null}
+              <BrulionIcon name="chevron-down" size={13} className="agents-mobile-bar__chev" />
+            </button>
+
+            <div className="t3-mobile-bar__right">
               <button
                 type="button"
-                className="agents-unified-chip-btn agents-mobile-projects-pill"
+                className="t3-panel-btn t3-mobile-projects-btn"
                 data-testid="agents-mobile-projects-btn"
+                aria-label={t('agentsUnifiedSectionProjects')}
+                title={t('agentsUnifiedSectionProjects')}
                 onClick={() => {
                   setScope('projects');
                   setMainView('code');
                 }}
               >
-                <BrulionIcon name="code" size={13} />
+                <Code2 size={15} aria-hidden="true" />
                 <span>{t('agentsUnifiedSectionProjects')}</span>
               </button>
-            </div>
-
-            <div className="agents-mobile-bar__actions">
-              <AgentsModelPicker
-                options={modelOptions}
-                value={effectiveModel}
-                onChange={(option) => setSelectedModel(option.label)}
-              />
               <button
                 type="button"
-                className="b-btn b-btn--icon agents-mobile-bar__new-btn"
+                className="t3-panel-btn t3-panel-btn--icon agents-mobile-bar__new-btn"
                 data-testid="agents-mobile-new-thread-btn"
                 aria-label={t('agentsUnifiedNewNoteThread')}
-                onClick={() => void startNewThread()}
+                title={t('agentsUnifiedNewNoteThread')}
+                onClick={() => {
+                  if (activeTab !== 'chat') setActiveTab('chat');
+                  void startNewThread();
+                }}
               >
-                <BrulionIcon name="plus" size={17} />
+                <SquarePen size={15} aria-hidden="true" />
               </button>
             </div>
           </header>
-        ) : (
-        <header className="agents-unified-head" data-testid="agents-unified-head">
+        ) : activeTab === 'chat' &&
+          ((activeRemoteHost && activeRemoteThread) || (newRemoteHost && newRemoteDraft)) ? null : (
+        <header className="agents-unified-head t3-chat-header" data-testid="agents-unified-head">
           <nav
-            className="agents-unified-crumbs"
+            className="agents-unified-crumbs t3-chat-header__crumbs"
             aria-label={t('agentsUnifiedBreadcrumbAria')}
             data-testid="agents-breadcrumb"
           >
@@ -2852,75 +3557,117 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
                 {breadcrumbProject ? (
                   <>
                     <span className="agents-unified-crumbs__sep" aria-hidden="true">/</span>
-                    <span className="agents-unified-crumbs__project">{breadcrumbProject}</span>
+                    <span className="agents-unified-crumbs__project">
+                      <Folder size={13} aria-hidden="true" />
+                      <span>{breadcrumbProject}</span>
+                    </span>
                   </>
                 ) : null}
                 <span className="agents-unified-crumbs__sep" aria-hidden="true">/</span>
-                <strong className="agents-unified-crumbs__title">
-                  {activeThread?.title ?? t('agentsUnifiedNoThread')}
-                </strong>
+                {headerRenaming && activeThread ? (
+                  <input
+                    type="text"
+                    className="t3-header-rename-input"
+                    data-testid="agents-header-rename-input"
+                    aria-label={t('agentsHeaderRenameAria')}
+                    value={headerRenameDraft}
+                    autoFocus
+                    onChange={(e) => setHeaderRenameDraft(e.target.value)}
+                    onBlur={commitHeaderRename}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        e.preventDefault();
+                        commitHeaderRename();
+                      } else if (e.key === 'Escape') {
+                        e.preventDefault();
+                        setHeaderRenaming(false);
+                      }
+                    }}
+                  />
+                ) : (
+                  <strong
+                    className="agents-unified-crumbs__title"
+                    title={activeThread ? activeThread.title : undefined}
+                    onDoubleClick={() => {
+                      if (!activeThread) return;
+                      setHeaderRenameDraft(activeThread.title);
+                      setHeaderRenaming(true);
+                    }}
+                  >
+                    {activeThread?.title ?? t('agentsUnifiedNoThread')}
+                  </strong>
+                )}
                 {breadcrumbBranch ? (
                   <span className="agents-unified-branch-badge" data-testid="agents-branch-pill">
-                    <BrulionIcon name="git-branch" size={12} />
+                    <GitBranch size={12} aria-hidden="true" />
                     <span>{breadcrumbBranch}</span>
                   </span>
                 ) : null}
               </>
             )}
-          </nav>
-          <div className="agents-unified-head__actions agents-thread-head__meta">
-            {nativeTauri ? (
-              aiProviderBadgeLabel ? (
-                <button
-                  type="button"
-                  className="agents-ai-badge-btn"
-                  data-testid="agents-ai-provider-badge"
-                  onClick={() => void openSettingsSection('ai')}
-                >
-                  <Chip kind="agent" icon={<BrulionIcon name="sparkles" size={12} />}>
-                    <span className="voice-meta">{aiProviderBadgeLabel}</span>
-                  </Chip>
-                </button>
-              ) : (
-                <Button
-                  type="button"
-                  variant="secondary"
-                  size="sm"
-                  icon={<BrulionIcon name="settings" size={13} />}
-                  data-testid="agents-configure-ai-btn"
-                  onClick={() => void openSettingsSection('ai')}
-                >
-                  {t('agentsConfigureAiBtn')}
-                </Button>
-              )
+            {activeTab !== 'chat' ? (
+              <button
+                type="button"
+                className="t3-header-tab-pill"
+                data-testid="agents-header-back-to-chat"
+                onClick={() => openAgentsTab('chat')}
+              >
+                <span>{activeTabLabel}</span>
+                <X size={11} aria-hidden="true" />
+              </button>
             ) : null}
-            <AgentsModelPicker
-              options={modelOptions}
-              value={effectiveModel}
-              onChange={(option) => setSelectedModel(option.label)}
-            />
+          </nav>
+
+          <div className="agents-unified-head__actions t3-panel-controls">
+            {acpSessionId && acpSessionStatus !== 'stopped' ? (
+              <button
+                type="button"
+                className="t3-head-status"
+                data-testid="agents-acp-status-pill"
+                onClick={() => openAgentsTab('acp')}
+              >
+                <span className="t3-status-dot t3-status-dot--working" aria-hidden="true" />
+                <span>
+                  {acpSessionAgentName || selectedAgentId} · {acpStatusLabel}
+                </span>
+              </button>
+            ) : null}
             <button
               type="button"
-              className={`agents-unified-chip-btn ${diffOpen ? 'agents-unified-chip-btn--active' : ''}`.trim()}
-              data-testid="agents-toggle-diff"
-              aria-pressed={diffOpen}
-              aria-label={t('agentsUnifiedToggleDiffAria')}
-              onClick={() => setDiffOpen((prev) => !prev)}
+              className="t3-panel-btn"
+              data-testid="agents-header-code-btn"
+              aria-label={t('agentsUnifiedOpenCodeWorkspace')}
+              title={t('agentsUnifiedOpenCodeWorkspace')}
+              onClick={handleOpenCodeWorkspace}
             >
-              <BrulionIcon name="file-diff" size={13} />
-              <span>{t('agentsUnifiedToggleDiff')}</span>
-              {changedCount > 0 ? <Badge>{changedCount}</Badge> : null}
+              <Code2 size={15} aria-hidden="true" />
             </button>
             <button
               type="button"
-              className={`agents-unified-chip-btn ${terminalOpen ? 'agents-unified-chip-btn--active' : ''}`.trim()}
+              className={`t3-panel-btn ${diffOpen ? 't3-panel-btn--active' : ''}`.trim()}
+              data-testid="agents-toggle-diff"
+              aria-pressed={diffOpen}
+              aria-label={t('agentsUnifiedToggleDiffAria')}
+              title={t('agentsUnifiedToggleDiff')}
+              onClick={() => setDiffOpen((prev) => !prev)}
+            >
+              <PanelRight size={15} aria-hidden="true" />
+              {changedCount > 0 ? (
+                <span className="t3-panel-btn__count" data-testid="agents-diff-count">
+                  {changedCount}
+                </span>
+              ) : null}
+            </button>
+            <button
+              type="button"
+              className={`t3-panel-btn ${terminalOpen ? 't3-panel-btn--active' : ''}`.trim()}
               data-testid="agents-toggle-terminal"
               aria-pressed={terminalOpen}
               aria-label={t('agentsUnifiedToggleTerminalAria')}
+              title={t('agentsUnifiedToggleTerminal')}
               onClick={() => setTerminalOpen((prev) => !prev)}
             >
-              <BrulionIcon name="terminal" size={13} />
-              <span>{t('agentsUnifiedToggleTerminal')}</span>
+              <PanelBottom size={15} aria-hidden="true" />
             </button>
           </div>
         </header>
@@ -2928,26 +3675,67 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
 
         <div className={`agents-unified-body ${diffOpen ? 'agents-unified-body--with-diff' : ''}`.trim()}>
           <div className="agents-unified-center">
-        <div className="agents-tabs-bar" data-testid="agents-tabs-bar">
-          <SegmentedControl<AgentsPanelTab>
-            ariaLabel={t('agentsTabsAria')}
-            value={activeTab}
-            onChange={setActiveTab}
-            options={[
-              { value: 'chat', label: t('agentsTabChat'), icon: <BrulionIcon name="sparkles" size={13} /> },
-              { value: 'acp', label: t('agentsTabAcp'), icon: <BrulionIcon name="terminal" size={13} /> },
-              { value: 'usage', label: t('agentsTabUsageLimits'), icon: <BrulionIcon name="gauge" size={13} /> },
-              { value: 'security', label: t('agentsTabSecretDevices'), icon: <BrulionIcon name="key-round" size={13} /> },
-            ]}
-          />
-          {acpSessionId && acpSessionStatus !== 'stopped' ? (
-            <Chip kind="agent" icon={<BrulionIcon name="terminal" size={12} />}>
-              <span className="voice-meta">
-                {acpSessionAgentName || selectedAgentId} · {acpStatusLabel}
-              </span>
-            </Chip>
-          ) : null}
-        </div>
+        {showAutomationsStrip ? (
+          <div className="agents-automations-strip" data-testid="agents-automations-strip">
+            <div className="agents-automations-strip__stats">
+              <Chip
+                kind={scheduledDueCount > 0 ? 'reminder' : 'neutral'}
+                icon={<BrulionIcon name="clock" size={12} />}
+              >
+                <span className="voice-meta">
+                  {t('agentsAutomationsSchedulesCount', { count: scheduledRules.length })}
+                </span>
+              </Chip>
+              <Chip
+                kind={webhookState.listenerRunning ? 'done' : 'neutral'}
+                icon={<BrulionIcon name="zap" size={12} />}
+              >
+                <span className="voice-meta">
+                  {webhookState.listenerRunning
+                    ? t('agentsAutomationsListenerOn', { port: webhookState.listenPort })
+                    : t('agentsAutomationsWebhooksCount', {
+                        count: webhookState.hooks.length,
+                      })}
+                </span>
+              </Chip>
+            </div>
+            <div className="agents-automations-strip__actions">
+              {quickRunRule ? (
+                <Button
+                  type="button"
+                  variant="secondary"
+                  size="sm"
+                  icon={<BrulionIcon name="play" size={12} />}
+                  loading={quickRunningId === quickRunRule.id}
+                  data-testid="agents-quick-run-schedule-btn"
+                  onClick={() => void handleQuickRunSchedule()}
+                >
+                  {t('agentsAutomationsQuickRunBtn', { name: quickRunRule.name })}
+                </Button>
+              ) : null}
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                icon={<BrulionIcon name="settings" size={12} />}
+                data-testid="agents-manage-automations-btn"
+                onClick={() => void openSettingsSection('ai')}
+              >
+                {t('agentsAutomationsManageBtn')}
+              </Button>
+              {automationsOpen ? (
+                <button
+                  type="button"
+                  className="agents-unified-icon-btn"
+                  aria-label={t('close')}
+                  onClick={() => setAutomationsOpen(false)}
+                >
+                  <X size={13} aria-hidden="true" />
+                </button>
+              ) : null}
+            </div>
+          </div>
+        ) : null}
 
         {activeTab === 'chat' && newRemoteHost && newRemoteDraft ? (
           <RemoteNewThreadComposer
@@ -2984,478 +3772,348 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
               })
             }
           />
+        ) : activeTab === 'chat' && activeThread && activeThreadIsEmptyDraft ? (
+          renderDraftHero(false)
         ) : activeTab === 'chat' && activeThread ? (
           <>
-            {nativeTauri && !compact ? (
-              <div className="agents-automations-strip" data-testid="agents-automations-strip">
-                <div className="agents-automations-strip__stats">
-                  <Chip
-                    kind={scheduledDueCount > 0 ? 'reminder' : 'neutral'}
-                    icon={<BrulionIcon name="clock" size={12} />}
-                  >
-                    <span className="voice-meta">
-                      {t('agentsAutomationsSchedulesCount', { count: scheduledRules.length })}
-                    </span>
-                  </Chip>
-                  <Chip
-                    kind={webhookState.listenerRunning ? 'done' : 'neutral'}
-                    icon={<BrulionIcon name="zap" size={12} />}
-                  >
-                    <span className="voice-meta">
-                      {webhookState.listenerRunning
-                        ? t('agentsAutomationsListenerOn', { port: webhookState.listenPort })
-                        : t('agentsAutomationsWebhooksCount', {
-                            count: webhookState.hooks.length,
-                          })}
-                    </span>
-                  </Chip>
-                </div>
-                <div className="agents-automations-strip__actions">
-                  {quickRunRule ? (
-                    <Button
-                      type="button"
-                      variant="secondary"
-                      size="sm"
-                      icon={<BrulionIcon name="play" size={12} />}
-                      loading={quickRunningId === quickRunRule.id}
-                      data-testid="agents-quick-run-schedule-btn"
-                      onClick={() => void handleQuickRunSchedule()}
-                    >
-                      {t('agentsAutomationsQuickRunBtn', { name: quickRunRule.name })}
-                    </Button>
-                  ) : null}
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="sm"
-                    icon={<BrulionIcon name="settings" size={12} />}
-                    data-testid="agents-manage-automations-btn"
-                    onClick={() => void openSettingsSection('ai')}
-                  >
-                    {t('agentsAutomationsManageBtn')}
-                  </Button>
-                </div>
-              </div>
-            ) : null}
-
-            <div
-              className="agents-transcript"
-              role="log"
-              aria-live="polite"
-              aria-relevant="additions"
-              onKeyDown={(e) => {
-                if (
-                  e.key === 'Escape' &&
-                  (activeAiStream?.threadId === activeThread.id || isLinkedAcpBusy)
-                ) {
-                  e.preventDefault();
-                  void handleCancelActiveThreadTurn();
-                }
-              }}
-            >
-              {activeThread.messages.map((msg, msgIdx) => {
-                const isLast =
-                  msgIdx === activeThread.messages.length - 1 &&
-                  activeAiStream?.threadId !== activeThread.id;
-                const precedingPrompt =
-                  msgIdx > 0 && activeThread.messages[msgIdx - 1]?.role === 'user'
-                    ? activeThread.messages[msgIdx - 1]!.text
-                    : undefined;
-                const forkedChild = threads.find(
-                  (th) =>
-                    th.parentThreadId === activeThread.id && th.forkFromMessageId === msg.id,
-                );
-                // (Pictures another device sent with the message: shown, not named.)
-                const own = msg.role === 'user' ? splitChatPictures(msg.text) : null;
-                return msg.role === 'user' ? (
-                  <div key={msg.id} className="agent-msg-user">
-                    {own && own.pictures.length > 0 ? (
-                      <OwnMessagePictures pictures={own.pictures} />
-                    ) : null}
-                    {own ? own.text : msg.text}
-                  </div>
-                ) : (
-                  <article
-                    key={msg.id}
-                    className="agent-msg-assistant chat-msg"
-                    data-testid={`chat-msg-${msg.id}`}
-                    data-streaming="false"
-                    data-last={isLast ? 'true' : 'false'}
-                  >
-                    {msg.workLog ? (
-                      <div
-                        className="chat-worklog-summary"
-                        style={{
-                          fontSize: 12,
-                          lineHeight: 1.45,
-                          color: 'var(--brulion-fg-muted)',
-                          whiteSpace: 'pre-line',
-                          fontFamily: 'var(--brulion-font-mono)',
-                          marginBottom: 6,
-                        }}
-                      >
-                        {msg.workLog}
-                      </div>
-                    ) : null}
-
-                    <ChatThinking thinking={msg.thinking} streaming={false} />
-
-                    {(() => {
-                      const approval = msg.approval;
-                      const anchorStepId =
-                        approval && msg.plan
-                          ? msg.plan.find((step) => step.status === 'waiting')?.id
-                          : undefined;
-                      const approvalCard = approval ? (
-                        <AgentsApprovalCard
-                          approval={approval}
-                          onDecision={(decision) => decideThreadApproval(approval.id, decision)}
-                        />
-                      ) : null;
-                      return (
-                        <>
-                          {msg.plan && msg.plan.length > 0 ? (
-                            <AgentsPlanChecklist
-                              steps={msg.plan}
-                              renderAfterStep={(step) =>
-                                step.id === anchorStepId ? (
-                                  <div className="agents-unified-approval-anchor">
-                                    {approvalCard}
-                                  </div>
-                                ) : null
-                              }
-                            />
-                          ) : null}
-                          <div className="chat-msg__body">
-                            <AcpMarkdownBody text={msg.text} testId="chat-msg-markdown" />
-                          </div>
-                          {anchorStepId ? null : approvalCard}
-                        </>
-                      );
-                    })()}
-
-                    {msg.proposedChanges && msg.proposedChanges.length > 0 ? (
-                      <ChatChanges
-                        changes={msg.proposedChanges}
-                        onOpenPage={(pid) => void openPage(pid)}
-                        onApply={(c, o) => applyAiProposedChange(activeThread.id, msg.id, c, o)}
-                        onReject={(cid) => rejectAiProposedChange(activeThread.id, msg.id, cid)}
-                        onApplyAll={async () => {
-                          for (const c of msg.proposedChanges ?? []) {
-                            if (c.status !== 'applied' && c.status !== 'rejected') {
-                              await applyAiProposedChange(activeThread.id, msg.id, c);
-                            }
-                          }
-                        }}
-                        onDismissAll={async () => {
-                          for (const c of msg.proposedChanges ?? []) {
-                            if (c.status !== 'applied' && c.status !== 'rejected') {
-                              await rejectAiProposedChange(activeThread.id, msg.id, c.id);
-                            }
-                          }
-                        }}
-                      />
-                    ) : null}
-
-                    {msg.question ? (
-                      <ChatQuestionOptions
-                        question={msg.question}
-                        isLatest={isLast}
-                        onAnswer={(ans) => void answerAiQuestion(activeThread.id, msg.id, ans)}
-                      />
-                    ) : null}
-
-                    {msg.drawings?.map((d) => (
-                      <ChatDrawingPreview
-                        key={d.id}
-                        drawing={d}
-                        onSaveToNote={handleSaveDrawingToNote}
-                      />
-                    ))}
-
-                    {forkedChild ? (
-                      <button
-                        type="button"
-                        className="chat-fork-chip chat-fork-mark"
-                        data-testid="chat-fork-mark"
-                        onClick={() => handleSelectThread(forkedChild)}
-                      >
-                        <GitBranch size={11} aria-hidden="true" />
-                        <span>{t('aiChatForkMark', { thread: forkedChild.title })}</span>
-                      </button>
-                    ) : null}
-
-                    <div
-                      className="chat-msg__actions"
-                      role="toolbar"
-                      aria-label={t('aiChatMessageActions')}
-                    >
-                      <button
-                        type="button"
-                        className="asm-icon-btn"
-                        aria-label={t('aiChatCopy')}
-                        title={t('aiChatCopy')}
-                        data-testid="chat-msg-copy"
-                        onClick={() => {
-                          void navigator.clipboard?.writeText(msg.text).catch(() => {});
-                          setCopiedMsgId(msg.id);
-                          window.setTimeout(
-                            () => setCopiedMsgId((cur) => (cur === msg.id ? null : cur)),
-                            2000,
-                          );
-                        }}
-                      >
-                        {copiedMsgId === msg.id ? <Check size={14} /> : <Copy size={14} />}
-                      </button>
-                      <button
-                        type="button"
-                        className="asm-icon-btn"
-                        aria-label={t('aiChatForkHere')}
-                        title={t('aiChatForkHere')}
-                        data-testid="chat-msg-fork"
-                        onClick={() => void forkAgentThread(activeThread.id, msg.id)}
-                      >
-                        <GitBranch size={14} />
-                      </button>
-                      <button
-                        type="button"
-                        className="asm-icon-btn"
-                        aria-label={t('aiChatReport')}
-                        title={t('aiChatReport')}
-                        data-testid="chat-msg-report"
-                        onClick={() =>
-                          openAiReportDialog({
-                            responseText: msg.text,
-                            promptText: precedingPrompt,
-                            modelName: activeThread.model,
-                            placeCode: 'chat',
-                          })
-                        }
-                      >
-                        <Flag size={14} />
-                      </button>
-                    </div>
-                  </article>
-                );
-              })}
-
-              {activeAiStream && activeAiStream.threadId === activeThread.id ? (
-                <article
-                  className="agent-msg-assistant chat-msg"
-                  data-testid={`chat-msg-${activeAiStream.messageId}`}
-                  data-streaming="true"
-                  aria-busy="true"
-                >
-                  <span className="sp-sr" role="status">
-                    {t('aiChatStreamingAria')}
-                  </span>
-                  <ChatWorklog
-                    steps={activeAiStream.toolSteps}
-                    streaming={true}
-                    startedAtMs={activeAiStream.startedAtMs}
-                  />
-                  <ChatThinking thinking={activeAiStream.thinking} streaming={true} />
-                  <div className="chat-msg__body">
-                    {activeAiStream.text}
-                    <span className="chat-caret" data-testid="chat-caret" aria-hidden="true" />
-                  </div>
-                  {activeAiStream.proposedChanges.length > 0 ? (
-                    <ChatChanges
-                      changes={activeAiStream.proposedChanges}
-                      streaming={true}
-                      onOpenPage={(pid) => void openPage(pid)}
-                      onApply={(c, o) =>
-                        applyAiProposedChange(activeThread.id, activeAiStream.messageId, c, o)
-                      }
-                      onReject={(cid) =>
-                        rejectAiProposedChange(activeThread.id, activeAiStream.messageId, cid)
-                      }
-                    />
-                  ) : null}
-                </article>
-              ) : isLinkedAcpBusy && linkedThreadAcpSession ? (
-                <article
-                  className="agent-msg-assistant chat-msg"
-                  data-testid="chat-msg-acp-live"
-                  data-streaming="true"
-                  aria-busy="true"
-                >
-                  <span className="sp-sr" role="status">
-                    {t('aiChatStreamingAria')}
-                  </span>
-                  <ChatThinking thinking={linkedThreadAcpSession.streamingThoughts} streaming={true} />
-                  {linkedThreadAcpSession.activity && linkedThreadAcpSession.activity.plan.length > 0 ? (
-                    <AgentsPlanChecklist
-                      steps={linkedThreadAcpSession.activity.plan.map((entry, idx) => ({
-                        id: `thread-acp-plan-${idx}`,
-                        label: entry.content,
-                        status:
-                          entry.status === 'completed' || entry.status === 'done'
-                            ? 'done'
-                            : entry.status === 'in_progress' || entry.status === 'active'
-                              ? 'active'
-                              : entry.status === 'failed' || entry.status === 'error'
-                                ? 'failed'
-                                : 'pending',
-                      }))}
-                    />
-                  ) : null}
-                  {linkedThreadAcpSession.streamingText ? (
-                    <div className="chat-msg__body">
-                      {linkedThreadAcpSession.streamingText}
-                      <span className="chat-caret" data-testid="chat-caret" aria-hidden="true" />
-                    </div>
-                  ) : (
-                    <div className="agent-msg-working" data-testid="agent-working-indicator" role="status">
-                      <Spinner size={14} />
-                      <span>{t('agentsAiWorkingLabel')}</span>
-                    </div>
-                  )}
-                </article>
-              ) : activeThread.state === 'working' ? (
-                <div className="agent-msg-working" data-testid="agent-working-indicator" role="status">
-                  <Spinner size={14} />
-                  <span>{t('agentsAiWorkingLabel')}</span>
-                </div>
-              ) : null}
-
-              {linkedThreadAcpSession && linkedThreadAcpSession.pendingApprovals.length > 0
-                ? linkedThreadAcpSession.pendingApprovals.map((approval) =>
-                    renderAcpApprovalCard(
-                      approval,
-                      (reqId, approved, optionId) =>
-                        void handleRespondThreadAcpPermission(
-                          linkedThreadAcpSession.sessionId,
-                          reqId,
-                          approved,
-                          optionId,
-                        ),
-                      (approvalItem, decision) =>
-                        decideLinkedAcpApproval(
-                          linkedThreadAcpSession.sessionId,
-                          approvalItem,
-                          decision,
-                        ),
-                    ),
-                  )
-                : null}
-            </div>
-
-            <form className="agents-composer-wrap" onSubmit={(e) => void handleSend(e)}>
-              <div className="agents-composer">
-                <textarea
-                  className="agents-composer__input"
-                  data-testid="chat-composer-input"
-                  placeholder={t('agentsComposerPlaceholder')}
-                  aria-label={t('agentsComposerPlaceholder')}
-                  value={draft}
-                  onChange={(e) => setDraft(e.target.value)}
+            <div className="agents-transcript-wrap">
+              <div
+                ref={transcriptScrollRef}
+                className="agents-transcript-scroll"
+                onScroll={handleTranscriptScroll}
+              >
+                <div
+                  className="agents-transcript"
+                  role="log"
+                  aria-live="polite"
+                  aria-relevant="additions"
                   onKeyDown={(e) => {
-                    // A key that confirms or cancels an IME candidate is neither a send nor a stop.
-                    if (e.nativeEvent.isComposing || e.keyCode === 229) return;
                     if (
                       e.key === 'Escape' &&
                       (activeAiStream?.threadId === activeThread.id || isLinkedAcpBusy)
                     ) {
                       e.preventDefault();
                       void handleCancelActiveThreadTurn();
-                      return;
-                    }
-                    if (e.key === 'Enter' && !e.shiftKey) {
-                      e.preventDefault();
-                      if (!isActiveThreadBusy) {
-                        void handleSend(e);
-                      }
                     }
                   }}
-                />
-                <div className="agents-composer__foot">
-                  <div className="agents-composer__chips">
-                    {!compact ? (
-                      <Chip kind="agent" icon={<BrulionIcon name="sparkles" size={12} />}>
-                        {effectiveModel}
-                      </Chip>
-                    ) : null}
-                    <Chip kind="neutral">{activeThread.mode}</Chip>
-                    <Chip kind="neutral">{formatProjectLabel(activeThread.project)}</Chip>
-                    {targetDevice ? (
-                      <Chip kind="neutral" icon={<BrulionIcon name={targetDevice.icon} size={12} />}>
-                        {t('agentsUnifiedRunOnDevice', { device: targetDevice.name })}
-                      </Chip>
-                    ) : null}
-                    <button
-                      type="button"
-                      className="asm-icon-btn"
-                      aria-label={t('dictationStart')}
-                      title={t('dictationStart')}
-                      data-testid="agents-dictate-btn"
-                      onClick={() => startDictation('chat')}
+                >
+                  {activeThread.messages.map((msg, msgIdx) => {
+                    const isLast =
+                      msgIdx === activeThread.messages.length - 1 &&
+                      activeAiStream?.threadId !== activeThread.id;
+                    const precedingPrompt =
+                      msgIdx > 0 && activeThread.messages[msgIdx - 1]?.role === 'user'
+                        ? activeThread.messages[msgIdx - 1]!.text
+                        : undefined;
+                    const forkedChild = threads.find(
+                      (th) =>
+                        th.parentThreadId === activeThread.id && th.forkFromMessageId === msg.id,
+                    );
+                    // (Pictures another device sent with the message: shown, not named.)
+                    const own = msg.role === 'user' ? splitChatPictures(msg.text) : null;
+                    const userCopyText = own ? own.text : msg.text;
+                    return msg.role === 'user' ? (
+                      <div key={msg.id} className="t3-user-row">
+                        <div className="agent-msg-user">
+                          {own && own.pictures.length > 0 ? (
+                            <OwnMessagePictures pictures={own.pictures} />
+                          ) : null}
+                          <UserPromptText text={userCopyText} />
+                        </div>
+                        <div className="t3-user-row__meta">
+                          {msg.timestamp ? (
+                            <span className="t3-msg-timestamp">{msg.timestamp}</span>
+                          ) : null}
+                          <button
+                            type="button"
+                            className="asm-icon-btn"
+                            aria-label={t('agentsCopyUserMessage')}
+                            title={t('agentsCopyUserMessage')}
+                            data-testid="chat-user-msg-copy"
+                            onClick={() => {
+                              void navigator.clipboard?.writeText(userCopyText).catch(() => {});
+                              setCopiedMsgId(msg.id);
+                              window.setTimeout(
+                                () => setCopiedMsgId((cur) => (cur === msg.id ? null : cur)),
+                                2000,
+                              );
+                            }}
+                          >
+                            {copiedMsgId === msg.id ? <Check size={13} /> : <Copy size={13} />}
+                          </button>
+                        </div>
+                      </div>
+                    ) : (
+                      <article
+                        key={msg.id}
+                        className="agent-msg-assistant chat-msg"
+                        data-testid={`chat-msg-${msg.id}`}
+                        data-streaming="false"
+                        data-last={isLast ? 'true' : 'false'}
+                      >
+                        <ChatWorklogSummary workLog={msg.workLog} />
+
+                        <ChatThinking thinking={msg.thinking} streaming={false} />
+
+                        {(() => {
+                          const approval = msg.approval;
+                          const anchorStepId =
+                            approval && msg.plan
+                              ? msg.plan.find((step) => step.status === 'waiting')?.id
+                              : undefined;
+                          const approvalCard = approval ? (
+                            <AgentsApprovalCard
+                              approval={approval}
+                              onDecision={(decision) => decideThreadApproval(approval.id, decision)}
+                            />
+                          ) : null;
+                          return (
+                            <>
+                              {msg.plan && msg.plan.length > 0 ? (
+                                <AgentsPlanChecklist
+                                  steps={msg.plan}
+                                  renderAfterStep={(step) =>
+                                    step.id === anchorStepId ? (
+                                      <div className="agents-unified-approval-anchor">
+                                        {approvalCard}
+                                      </div>
+                                    ) : null
+                                  }
+                                />
+                              ) : null}
+                              <div className="chat-msg__body">
+                                <AcpMarkdownBody text={msg.text} testId="chat-msg-markdown" />
+                              </div>
+                              {anchorStepId ? null : approvalCard}
+                            </>
+                          );
+                        })()}
+
+                        {msg.proposedChanges && msg.proposedChanges.length > 0 ? (
+                          <ChatChanges
+                            changes={msg.proposedChanges}
+                            onOpenPage={(pid) => void openPage(pid)}
+                            onApply={(c, o) => applyAiProposedChange(activeThread.id, msg.id, c, o)}
+                            onReject={(cid) => rejectAiProposedChange(activeThread.id, msg.id, cid)}
+                            onApplyAll={async () => {
+                              for (const c of msg.proposedChanges ?? []) {
+                                if (c.status !== 'applied' && c.status !== 'rejected') {
+                                  await applyAiProposedChange(activeThread.id, msg.id, c);
+                                }
+                              }
+                            }}
+                            onDismissAll={async () => {
+                              for (const c of msg.proposedChanges ?? []) {
+                                if (c.status !== 'applied' && c.status !== 'rejected') {
+                                  await rejectAiProposedChange(activeThread.id, msg.id, c.id);
+                                }
+                              }
+                            }}
+                          />
+                        ) : null}
+
+                        {msg.question ? (
+                          <ChatQuestionOptions
+                            question={msg.question}
+                            isLatest={isLast}
+                            onAnswer={(ans) => void answerAiQuestion(activeThread.id, msg.id, ans)}
+                          />
+                        ) : null}
+
+                        {msg.drawings?.map((d) => (
+                          <ChatDrawingPreview
+                            key={d.id}
+                            drawing={d}
+                            onSaveToNote={handleSaveDrawingToNote}
+                          />
+                        ))}
+
+                        {forkedChild ? (
+                          <button
+                            type="button"
+                            className="chat-fork-chip chat-fork-mark"
+                            data-testid="chat-fork-mark"
+                            onClick={() => handleSelectThread(forkedChild)}
+                          >
+                            <GitBranch size={11} aria-hidden="true" />
+                            <span>{t('aiChatForkMark', { thread: forkedChild.title })}</span>
+                          </button>
+                        ) : null}
+
+                        <div
+                          className="chat-msg__actions"
+                          role="toolbar"
+                          aria-label={t('aiChatMessageActions')}
+                        >
+                          <button
+                            type="button"
+                            className="asm-icon-btn"
+                            aria-label={t('aiChatCopy')}
+                            title={t('aiChatCopy')}
+                            data-testid="chat-msg-copy"
+                            onClick={() => {
+                              void navigator.clipboard?.writeText(msg.text).catch(() => {});
+                              setCopiedMsgId(msg.id);
+                              window.setTimeout(
+                                () => setCopiedMsgId((cur) => (cur === msg.id ? null : cur)),
+                                2000,
+                              );
+                            }}
+                          >
+                            {copiedMsgId === msg.id ? <Check size={14} /> : <Copy size={14} />}
+                          </button>
+                          <button
+                            type="button"
+                            className="asm-icon-btn"
+                            aria-label={t('aiChatForkHere')}
+                            title={t('aiChatForkHere')}
+                            data-testid="chat-msg-fork"
+                            onClick={() => void forkAgentThread(activeThread.id, msg.id)}
+                          >
+                            <GitBranch size={14} />
+                          </button>
+                          <button
+                            type="button"
+                            className="asm-icon-btn"
+                            aria-label={t('aiChatReport')}
+                            title={t('aiChatReport')}
+                            data-testid="chat-msg-report"
+                            onClick={() =>
+                              openAiReportDialog({
+                                responseText: msg.text,
+                                promptText: precedingPrompt,
+                                modelName: activeThread.model,
+                                placeCode: 'chat',
+                              })
+                            }
+                          >
+                            <Flag size={14} />
+                          </button>
+                          {msg.timestamp ? (
+                            <span className="t3-msg-timestamp">{msg.timestamp}</span>
+                          ) : null}
+                        </div>
+                      </article>
+                    );
+                  })}
+
+                  {activeAiStream && activeAiStream.threadId === activeThread.id ? (
+                    <article
+                      className="agent-msg-assistant chat-msg"
+                      data-testid={`chat-msg-${activeAiStream.messageId}`}
+                      data-streaming="true"
+                      aria-busy="true"
                     >
-                      <Mic size={14} />
-                    </button>
-                  </div>
-                  {activeAiStream?.threadId === activeThread.id || isLinkedAcpBusy ? (
-                    <Button
-                      type="button"
-                      variant="secondary"
-                      size="sm"
-                      className="chat-stop-btn"
-                      aria-label={t('aiChatStop')}
-                      data-testid="chat-stop"
-                      onClick={() => void handleCancelActiveThreadTurn()}
+                      <span className="sp-sr" role="status">
+                        {t('aiChatStreamingAria')}
+                      </span>
+                      <ChatWorklog
+                        steps={activeAiStream.toolSteps}
+                        streaming={true}
+                        startedAtMs={activeAiStream.startedAtMs}
+                      />
+                      <ChatThinking thinking={activeAiStream.thinking} streaming={true} />
+                      <div className="chat-msg__body">
+                        {activeAiStream.text ? (
+                          <AcpMarkdownBody text={activeAiStream.text} />
+                        ) : null}
+                        <span className="chat-caret" data-testid="chat-caret" aria-hidden="true" />
+                      </div>
+                      {activeAiStream.proposedChanges.length > 0 ? (
+                        <ChatChanges
+                          changes={activeAiStream.proposedChanges}
+                          streaming={true}
+                          onOpenPage={(pid) => void openPage(pid)}
+                          onApply={(c, o) =>
+                            applyAiProposedChange(activeThread.id, activeAiStream.messageId, c, o)
+                          }
+                          onReject={(cid) =>
+                            rejectAiProposedChange(activeThread.id, activeAiStream.messageId, cid)
+                          }
+                        />
+                      ) : null}
+                    </article>
+                  ) : isLinkedAcpBusy && linkedThreadAcpSession ? (
+                    <article
+                      className="agent-msg-assistant chat-msg"
+                      data-testid="chat-msg-acp-live"
+                      data-streaming="true"
+                      aria-busy="true"
                     >
-                      <span className="chat-stop-btn__glyph" aria-hidden="true" />
-                      <span className="chat-stop-btn__label">{t('aiChatStop')}</span>
-                    </Button>
-                  ) : (
-                    <Button
-                      type="submit"
-                      variant={draft.trim() ? 'primary' : 'secondary'}
-                      size="sm"
-                      disabled={!draft.trim() || isActiveThreadBusy}
-                      loading={activeThread.state === 'working'}
-                      data-testid="chat-send"
-                      icon={<BrulionIcon name="corner-down-left" size={14} />}
-                    >
-                      {t('agentsSend')}
-                    </Button>
-                  )}
+                      <span className="sp-sr" role="status">
+                        {t('aiChatStreamingAria')}
+                      </span>
+                      <ChatThinking thinking={linkedThreadAcpSession.streamingThoughts} streaming={true} />
+                      {linkedThreadAcpSession.activity && linkedThreadAcpSession.activity.plan.length > 0 ? (
+                        <AgentsPlanChecklist
+                          steps={linkedThreadAcpSession.activity.plan.map((entry, idx) => ({
+                            id: `thread-acp-plan-${idx}`,
+                            label: entry.content,
+                            status:
+                              entry.status === 'completed' || entry.status === 'done'
+                                ? 'done'
+                                : entry.status === 'in_progress' || entry.status === 'active'
+                                  ? 'active'
+                                  : entry.status === 'failed' || entry.status === 'error'
+                                    ? 'failed'
+                                    : 'pending',
+                          }))}
+                        />
+                      ) : null}
+                      {linkedThreadAcpSession.streamingText ? (
+                        <div className="chat-msg__body">
+                          <AcpMarkdownBody text={linkedThreadAcpSession.streamingText} />
+                          <span className="chat-caret" data-testid="chat-caret" aria-hidden="true" />
+                        </div>
+                      ) : (
+                        <WorkingElapsedIndicator label={t('agentsAiWorkingLabel')} />
+                      )}
+                    </article>
+                  ) : activeThread.state === 'working' ? (
+                    <WorkingElapsedIndicator label={t('agentsAiWorkingLabel')} />
+                  ) : null}
+
+                  {linkedThreadAcpSession && linkedThreadAcpSession.pendingApprovals.length > 0
+                    ? linkedThreadAcpSession.pendingApprovals.map((approval) =>
+                        renderAcpApprovalCard(
+                          approval,
+                          (reqId, approved, optionId) =>
+                            void handleRespondThreadAcpPermission(
+                              linkedThreadAcpSession.sessionId,
+                              reqId,
+                              approved,
+                              optionId,
+                            ),
+                          (approvalItem, decision) =>
+                            decideLinkedAcpApproval(
+                              linkedThreadAcpSession.sessionId,
+                              approvalItem,
+                              decision,
+                            ),
+                        ),
+                      )
+                    : null}
                 </div>
               </div>
-            </form>
+
+              {showScrollToBottom ? (
+                <button
+                  type="button"
+                  className="t3-scroll-bottom-btn"
+                  data-testid="agents-scroll-bottom-btn"
+                  aria-label={t('agentsScrollToBottom')}
+                  title={t('agentsScrollToBottom')}
+                  onClick={scrollTranscriptToBottom}
+                >
+                  <ArrowDown size={15} aria-hidden="true" />
+                </button>
+              ) : null}
+            </div>
+
+            {renderFloatingComposer()}
           </>
         ) : activeTab === 'chat' ? (
-          <div className="agents-empty-canvas" data-testid="agents-empty-canvas">
-            <div className="agents-empty-canvas__card">
-              <div className="agents-empty-canvas__icon" aria-hidden="true">
-                <BrulionIcon name="sparkles" size={24} />
-              </div>
-              <h2 className="agents-empty-canvas__title">{t('agentsEmptyCanvasTitle')}</h2>
-              <p className="agents-empty-canvas__desc">{t('agentsEmptyCanvasDesc')}</p>
-              <div className="agents-empty-canvas__actions">
-                <Button
-                  type="button"
-                  variant="primary"
-                  size="md"
-                  icon={<BrulionIcon name="plus" size={15} />}
-                  data-testid="agents-empty-new-thread-btn"
-                  onClick={() => void startNewThread()}
-                >
-                  {t('agentsUnifiedNewNoteThread')}
-                </Button>
-                <Button
-                  type="button"
-                  variant="secondary"
-                  size="md"
-                  icon={<BrulionIcon name="code" size={15} />}
-                  data-testid="agents-empty-new-project-thread-btn"
-                  onClick={() => void startNewProjectThread()}
-                >
-                  {t('agentsUnifiedNewProjectThread')}
-                </Button>
-              </div>
-            </div>
-          </div>
+          renderDraftHero(true)
         ) : null}
 
         {activeTab === 'acp' ? (
@@ -4549,7 +5207,124 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
               />
             </div>
 
+            <div className="t3-mobile-sheet-search">
+              <AgentsSidebarSearch
+                value={threadSearch}
+                onChange={setThreadSearch}
+                testId="agents-mobile-search"
+              />
+            </div>
+
             <div className="agents-mobile-threads-sheet__scroll">
+              <div className="agents-mobile-threads-sheet__section">
+                <div className="agents-mobile-threads-sheet__label">
+                  <span>{t('agentsUnifiedSectionProjects')}</span>
+                  <span className="voice-meta">
+                    {projectThreads.length + remoteProjectsList.length}
+                  </span>
+                </div>
+                <div className="agents-mobile-threads-sheet__card">
+                  {renderProjectFolders(true)}
+                  {remoteProjectsList
+                    .filter(
+                      ({ host, project }) =>
+                        !normalizedThreadSearch ||
+                        project.name.toLowerCase().includes(normalizedThreadSearch) ||
+                        host.name.toLowerCase().includes(normalizedThreadSearch),
+                    )
+                    .map(({ host, project }) => (
+                      <button
+                        key={`mobile-remote-proj-${host.deviceId}-${project.id}`}
+                        type="button"
+                        className="agents-unified-project-row agents-remote-project-row"
+                        data-testid={`agents-mobile-remote-project-${host.deviceId}-${project.id}`}
+                        onClick={() => openNewRemoteThread(host.deviceId, project.id)}
+                      >
+                        <BrulionIcon name="folder" size={14} />
+                        <span className="agents-unified-project-row__name">{project.name}</span>
+                        <span className="agents-remote-project-row__host voice-meta">
+                          {t('agentsRemoteProjectTag', { device: host.name })}
+                        </span>
+                      </button>
+                    ))}
+                  {orphanProjectThreads.map(renderThreadRow)}
+                  <button
+                    type="button"
+                    className="agents-unified-new-row"
+                    onClick={() => {
+                      setMobileThreadsOpen(false);
+                      void startNewProjectThread();
+                    }}
+                  >
+                    <BrulionIcon name="plus" size={14} />
+                    <span>{t('agentsUnifiedNewProjectThread')}</span>
+                  </button>
+                </div>
+              </div>
+
+              {sidebarDevices.length > 0 ? (
+                <div className="agents-mobile-threads-sheet__section">
+                  <div className="agents-mobile-threads-sheet__label">
+                    <span>{t('agentsUnifiedSectionDevices')}</span>
+                    <span className="voice-meta">
+                      {sidebarDevices.filter((d) => d.online).length}
+                    </span>
+                  </div>
+                  <div className="agents-mobile-threads-sheet__card">
+                    {sidebarDevices.map((dev) => {
+                      const remoteHost = remoteHostMap.get(dev.id) ?? null;
+                      const filteredRemoteChats =
+                        remoteHost && remoteHost.online
+                          ? remoteHost.chats
+                              .map((chat, idx) => ({ chat, idx }))
+                              .filter(({ chat }) => matchesRemoteChatSearch(remoteHost, chat))
+                          : [];
+                      return (
+                        <div key={dev.id} className="agents-device-group">
+                          {renderDeviceRow(dev, 'agents-mobile', () => {
+                            setTargetDeviceId((prev) => (prev === dev.id ? null : dev.id));
+                            if (!remoteHost?.online) {
+                              setMobileThreadsOpen(false);
+                            }
+                          })}
+                          {remoteHost && remoteHost.online ? (
+                            <div
+                              className="agents-remote-device-threads"
+                              data-testid={`agents-mobile-remote-threads-${dev.id}`}
+                            >
+                              {!remoteHost.appAvailable ? (
+                                <p className="agents-unified-empty">
+                                  {t('agentsRemoteAppClosed', { device: remoteHost.name })}
+                                </p>
+                              ) : (
+                                <>
+                                  {filteredRemoteChats.map(({ chat, idx }) =>
+                                    renderRemoteThreadRow(remoteHost, chat, idx),
+                                  )}
+                                  {canStartOn(remoteHost) ? (
+                                    <button
+                                      type="button"
+                                      className="agents-unified-new-row"
+                                      data-testid={`agents-mobile-remote-new-${dev.id}`}
+                                      onClick={() => openNewRemoteThread(dev.id)}
+                                    >
+                                      <BrulionIcon name="plus" size={13} />
+                                      <span>
+                                        {t('agentsRemoteNewThread', { device: remoteHost.name })}
+                                      </span>
+                                    </button>
+                                  ) : null}
+                                </>
+                              )}
+                            </div>
+                          ) : null}
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              ) : null}
+
               <div className="agents-mobile-threads-sheet__section">
                 <div className="agents-mobile-threads-sheet__label">
                   <span>{t('agentsUnifiedSectionNotes')}</span>
@@ -4576,99 +5351,38 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
               </div>
 
               <div className="agents-mobile-threads-sheet__section">
-                <div className="agents-mobile-threads-sheet__label">
-                  <span>{t('agentsUnifiedSectionProjects')}</span>
-                  <span className="voice-meta">
-                    {projectThreads.length + remoteProjectsList.length}
-                  </span>
-                </div>
-                <div className="agents-mobile-threads-sheet__card">
-                  {remoteProjectsList.map(({ host, project }) => (
+                <div
+                  className="t3-mobile-utility-tabs"
+                  role="tablist"
+                  aria-label={t('agentsTabsAria')}
+                  data-testid="agents-mobile-utility-tabs"
+                >
+                  {(
+                    [
+                      { id: 'chat' as const, label: t('agentsTabChat'), Icon: MessageSquare },
+                      { id: 'acp' as const, label: t('agentsTabAcp'), Icon: Terminal },
+                      { id: 'usage' as const, label: t('agentsTabUsageLimits'), Icon: Gauge },
+                      { id: 'security' as const, label: t('agentsTabSecretDevices'), Icon: KeyRound },
+                    ] as const
+                  ).map(({ id, label, Icon }) => (
                     <button
-                      key={`mobile-remote-proj-${host.deviceId}-${project.id}`}
+                      key={id}
                       type="button"
-                      className="agents-unified-project-row agents-remote-project-row"
-                      data-testid={`agents-mobile-remote-project-${host.deviceId}-${project.id}`}
-                      onClick={() => openNewRemoteThread(host.deviceId, project.id)}
+                      role="tab"
+                      aria-selected={activeTab === id}
+                      data-testid={`agents-mobile-tab-${id}`}
+                      className={`t3-mobile-utility-tab ${activeTab === id ? 't3-mobile-utility-tab--active' : ''}`.trim()}
+                      onClick={() => {
+                        openAgentsTab(id);
+                        setMobileThreadsOpen(false);
+                      }}
                     >
-                      <BrulionIcon name="folder" size={14} />
-                      <span className="agents-unified-project-row__name">{project.name}</span>
-                      <span className="agents-remote-project-row__host voice-meta">
-                        {t('agentsRemoteProjectTag', { device: host.name })}
-                      </span>
+                      <Icon size={14} aria-hidden="true" />
+                      <span>{label}</span>
                     </button>
                   ))}
-                  {projectThreads.map(renderThreadRow)}
-                  <button
-                    type="button"
-                    className="agents-unified-new-row"
-                    onClick={() => {
-                      setMobileThreadsOpen(false);
-                      void startNewProjectThread();
-                    }}
-                  >
-                    <BrulionIcon name="plus" size={14} />
-                    <span>{t('agentsUnifiedNewProjectThread')}</span>
-                  </button>
                 </div>
               </div>
-
-              {sidebarDevices.length > 0 ? (
-                <div className="agents-mobile-threads-sheet__section">
-                  <div className="agents-mobile-threads-sheet__label">
-                    <span>{t('agentsUnifiedSectionDevices')}</span>
-                    <span className="voice-meta">
-                      {sidebarDevices.filter((d) => d.online).length}
-                    </span>
-                  </div>
-                  <div className="agents-mobile-threads-sheet__card">
-                    {sidebarDevices.map((dev) => {
-                      const remoteHost = remoteHostMap.get(dev.id) ?? null;
-                      return (
-                        <div key={dev.id} className="agents-device-group">
-                          {renderDeviceRow(dev, 'agents-mobile', () => {
-                            setTargetDeviceId((prev) => (prev === dev.id ? null : dev.id));
-                            if (!remoteHost?.online) {
-                              setMobileThreadsOpen(false);
-                            }
-                          })}
-                          {remoteHost && remoteHost.online ? (
-                            <div
-                              className="agents-remote-device-threads"
-                              data-testid={`agents-mobile-remote-threads-${dev.id}`}
-                            >
-                              {!remoteHost.appAvailable ? (
-                                <p className="agents-unified-empty">
-                                  {t('agentsRemoteAppClosed', { device: remoteHost.name })}
-                                </p>
-                              ) : (
-                                <>
-                                  {remoteHost.chats.map((chat, idx) =>
-                                    renderRemoteThreadRow(remoteHost, chat, idx),
-                                  )}
-                                  {canStartOn(remoteHost) ? (
-                                    <button
-                                      type="button"
-                                      className="agents-unified-new-row"
-                                      data-testid={`agents-mobile-remote-new-${dev.id}`}
-                                      onClick={() => openNewRemoteThread(dev.id)}
-                                    >
-                                      <BrulionIcon name="plus" size={13} />
-                                      <span>
-                                        {t('agentsRemoteNewThread', { device: remoteHost.name })}
-                                      </span>
-                                    </button>
-                                  ) : null}
-                                </>
-                              )}
-                            </div>
-                          ) : null}
-                        </div>
-                      );
-                    })}
-                  </div>
-                </div>
-              ) : null}
 
               {nativeTauri ? (
                 <div className="agents-mobile-threads-sheet__foot">

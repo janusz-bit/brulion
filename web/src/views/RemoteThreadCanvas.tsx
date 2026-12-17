@@ -1,15 +1,32 @@
 import {
+  ArrowDown,
+  ArrowLeft,
+  ArrowUp,
   Check,
+  ChevronLeft,
+  ChevronRight,
+  CircleAlert,
+  Copy,
+  CornerUpRight,
+  Eye,
+  FileDiff,
+  FilePenLine,
+  FolderGit2,
   GitBranch,
   ImagePlus,
+  ListPlus,
   Maximize2,
   Minimize2,
   Play,
   RefreshCw,
   RotateCcw,
+  Search,
   Send,
+  Server,
+  ShieldAlert,
   Square,
   Terminal,
+  Wrench,
   X,
 } from 'lucide-react';
 import {
@@ -22,8 +39,9 @@ import {
   type DragEvent as ReactDragEvent,
   type FormEvent,
   type KeyboardEvent as ReactKeyboardEvent,
+  type ReactNode,
 } from 'react';
-import { Badge, BrulionIcon, Button, Chip, SegmentedControl, Spinner } from '@/components';
+import { Button, SegmentedControl, Spinner } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
 import {
   acpRemoteProjectBranches,
@@ -49,9 +67,11 @@ import {
   type RemoteThreadDetailDto,
   type RemoteThreadMessageDto,
   type RemoteThreadSummaryDto,
+  type RemoteThreadToolDto,
 } from '@/rpc';
 import { InlineMarkdown } from '@/shell/InlineMarkdown';
 import { CodeBlockView } from '@/shell/OfmBlocks';
+import '@/styles/views/RemoteThreadCanvas.css';
 import {
   computeTerminalGrid,
   openSafeTerminalUrl,
@@ -76,6 +96,55 @@ import {
   type ComposerPicture,
 } from './remotePictures';
 
+type TextBlock =
+  | { kind: 'spacer' }
+  | { kind: 'heading'; level: number; text: string }
+  | { kind: 'ul'; items: string[] }
+  | { kind: 'ol'; items: string[] }
+  | { kind: 'line'; text: string };
+
+function parseTextBlocks(content: string): TextBlock[] {
+  const blocks: TextBlock[] = [];
+  for (const line of content.split('\n')) {
+    const trimmed = line.trim();
+    if (!trimmed) {
+      blocks.push({ kind: 'spacer' });
+      continue;
+    }
+    const headingMatch = /^(#{1,4})\s+(.+)$/.exec(trimmed);
+    if (headingMatch) {
+      blocks.push({
+        kind: 'heading',
+        level: headingMatch[1]!.length,
+        text: headingMatch[2]!,
+      });
+      continue;
+    }
+    const ulMatch = /^[-*+]\s+(.+)$/.exec(trimmed);
+    if (ulMatch) {
+      const prev = blocks[blocks.length - 1];
+      if (prev && prev.kind === 'ul') {
+        prev.items.push(ulMatch[1]!);
+      } else {
+        blocks.push({ kind: 'ul', items: [ulMatch[1]!] });
+      }
+      continue;
+    }
+    const olMatch = /^\d+\.\s+(.+)$/.exec(trimmed);
+    if (olMatch) {
+      const prev = blocks[blocks.length - 1];
+      if (prev && prev.kind === 'ol') {
+        prev.items.push(olMatch[1]!);
+      } else {
+        blocks.push({ kind: 'ol', items: [olMatch[1]!] });
+      }
+      continue;
+    }
+    blocks.push({ kind: 'line', text: line });
+  }
+  return blocks;
+}
+
 function RemoteMarkdownBody({ text }: { text: string }) {
   const parts: Array<{ kind: 'text' | 'code'; content: string; lang?: string }> = [];
   const fenceRe = /```([^\n`]*)\n([\s\S]*?)```/g;
@@ -92,11 +161,11 @@ function RemoteMarkdownBody({ text }: { text: string }) {
     parts.push({ kind: 'text', content: text.slice(last) });
   }
   if (parts.length === 0) {
-    return <div className="acp-msg-body">{text}</div>;
+    return <div className="rtc-prose">{text}</div>;
   }
 
   return (
-    <div className="acp-msg-body" data-testid="remote-msg-markdown">
+    <div className="rtc-prose" data-testid="remote-msg-markdown">
       {parts.map((part, pIdx) => {
         if (part.kind === 'code') {
           return (
@@ -107,40 +176,51 @@ function RemoteMarkdownBody({ text }: { text: string }) {
             />
           );
         }
-        const lines = part.content.split('\n');
+        const blocks = parseTextBlocks(part.content);
         return (
-          <div key={`txt-${pIdx}`} className="acp-msg-md-lines">
-            {lines.map((line, lIdx) => {
-              const trimmed = line.trim();
-              if (!trimmed) return <div key={lIdx} style={{ height: 6 }} />;
-              const headingMatch = /^(#{1,4})\s+(.+)$/.exec(trimmed);
-              if (headingMatch) {
+          <div key={`txt-${pIdx}`} className="rtc-prose__lines">
+            {blocks.map((block, bIdx) => {
+              if (block.kind === 'spacer') {
+                return <div key={bIdx} className="rtc-prose__spacer" />;
+              }
+              if (block.kind === 'heading') {
                 return (
                   <div
-                    key={lIdx}
-                    style={{
-                      fontWeight: 600,
-                      fontSize: headingMatch[1]!.length <= 2 ? 15 : 14,
-                      marginTop: 6,
-                    }}
+                    key={bIdx}
+                    className={`rtc-prose__heading ${
+                      block.level <= 2 ? 'rtc-prose__heading--lg' : 'rtc-prose__heading--sm'
+                    }`}
                   >
-                    <InlineMarkdown text={headingMatch[2]!} />
+                    <InlineMarkdown text={block.text} />
                   </div>
                 );
               }
-              const listMatch = /^[-*+]\s+(.+)$/.exec(trimmed);
-              if (listMatch) {
+              if (block.kind === 'ul') {
                 return (
-                  <div key={lIdx} style={{ paddingLeft: 14 }}>
-                    {'• '}
-                    <InlineMarkdown text={listMatch[1]!} />
-                  </div>
+                  <ul key={bIdx} className="rtc-prose__list">
+                    {block.items.map((item, iIdx) => (
+                      <li key={iIdx}>
+                        <InlineMarkdown text={item} />
+                      </li>
+                    ))}
+                  </ul>
+                );
+              }
+              if (block.kind === 'ol') {
+                return (
+                  <ol key={bIdx} className="rtc-prose__list">
+                    {block.items.map((item, iIdx) => (
+                      <li key={iIdx}>
+                        <InlineMarkdown text={item} />
+                      </li>
+                    ))}
+                  </ol>
                 );
               }
               return (
-                <div key={lIdx}>
-                  <InlineMarkdown text={line} />
-                </div>
+                <p key={bIdx} className="rtc-prose__p">
+                  <InlineMarkdown text={block.text} />
+                </p>
               );
             })}
           </div>
@@ -148,6 +228,94 @@ function RemoteMarkdownBody({ text }: { text: string }) {
       })}
     </div>
   );
+}
+
+function RemoteCopyButton({ text, label }: { text: string; label: string }) {
+  const { t } = useI18n();
+  const [copied, setCopied] = useState(false);
+  const timerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (timerRef.current !== null) {
+        window.clearTimeout(timerRef.current);
+      }
+    };
+  }, []);
+
+  const handleCopy = async () => {
+    try {
+      await navigator.clipboard?.writeText(text);
+      setCopied(true);
+      if (timerRef.current !== null) {
+        window.clearTimeout(timerRef.current);
+      }
+      timerRef.current = window.setTimeout(() => {
+        timerRef.current = null;
+        setCopied(false);
+      }, 1500);
+    } catch {
+      // Clipboard unavailable in restricted context
+    }
+  };
+
+  return (
+    <button
+      type="button"
+      className="rtc-msg-copy"
+      data-testid="remote-msg-copy-btn"
+      data-copied={copied ? 'true' : undefined}
+      aria-label={copied ? t('commonCopied') : label}
+      title={copied ? t('commonCopied') : label}
+      onClick={() => void handleCopy()}
+    >
+      {copied ? <Check size={12} aria-hidden="true" /> : <Copy size={12} aria-hidden="true" />}
+    </button>
+  );
+}
+
+function workLogToolIcon(tool: RemoteThreadToolDto): { icon: ReactNode; tone: string } {
+  const status = tool.status.trim().toLowerCase();
+  if (status === 'in_progress' || status === 'pending' || status === 'running') {
+    return { icon: <Spinner size={12} />, tone: 'active' };
+  }
+  if (status === 'failed' || status === 'error') {
+    return { icon: <CircleAlert size={13} aria-hidden="true" />, tone: 'failed' };
+  }
+  const kind = tool.kind.trim().toLowerCase();
+  if (kind.includes('read') || kind.includes('view')) {
+    return { icon: <Eye size={13} aria-hidden="true" />, tone: 'default' };
+  }
+  if (kind.includes('edit') || kind.includes('write') || kind.includes('patch')) {
+    return { icon: <FilePenLine size={13} aria-hidden="true" />, tone: 'default' };
+  }
+  if (kind.includes('search') || kind.includes('grep') || kind.includes('find')) {
+    return { icon: <Search size={13} aria-hidden="true" />, tone: 'default' };
+  }
+  if (kind.includes('term') || kind.includes('bash') || kind.includes('shell') || kind.includes('exec')) {
+    return { icon: <Terminal size={13} aria-hidden="true" />, tone: 'default' };
+  }
+  return { icon: <Wrench size={13} aria-hidden="true" />, tone: 'default' };
+}
+
+function splitFilePath(filePath: string): { dir: string; base: string } {
+  const idx = filePath.lastIndexOf('/');
+  if (idx === -1) return { dir: '', base: filePath };
+  return { dir: filePath.slice(0, idx), base: filePath.slice(idx + 1) };
+}
+
+function normalizeChangeKind(change: string): { code: string; kind: string } {
+  const lower = change.trim().toLowerCase();
+  if (lower.startsWith('add') || lower === 'untracked' || lower === 'new') {
+    return { code: 'A', kind: 'added' };
+  }
+  if (lower.startsWith('del') || lower.startsWith('rem')) {
+    return { code: 'D', kind: 'deleted' };
+  }
+  if (lower.startsWith('ren') || lower.startsWith('mov')) {
+    return { code: 'R', kind: 'renamed' };
+  }
+  return { code: 'M', kind: 'modified' };
 }
 
 export interface RemoteThreadCanvasProps {
@@ -465,12 +633,12 @@ function RemoteTerminalDock({
 
   const dotState =
     termState === 'running'
-      ? 'running'
+      ? 'online'
       : termState === 'reconnecting' || termState === 'starting'
-        ? 'bell'
+        ? 'asking'
         : termState === 'failed' || termState === 'disconnected'
           ? 'failed'
-          : 'idle';
+          : 'offline';
 
   const showExitRow =
     termState === 'stopped' ||
@@ -481,78 +649,90 @@ function RemoteTerminalDock({
 
   return (
     <section
-      className="remote-terminal-dock"
+      className="rtc-terminal-dock remote-terminal-dock"
       data-maximized={maximized ? 'true' : undefined}
       data-testid="remote-terminal-dock"
       aria-label={t('agentsRemoteTerminalScreenAria', { device: host.name, project })}
     >
-      <div className="remote-terminal-dock__head">
-        <div className="remote-terminal-dock__title">
-          <span className="cide-term__tab-dot" data-state={dotState} aria-hidden="true" />
+      <div className="rtc-terminal__head">
+        <div className="rtc-terminal__title">
+          <span className="rtc-conn-dot" data-state={dotState} aria-hidden="true" />
           <Terminal size={13} aria-hidden="true" />
-          <span className="remote-terminal-dock__title-text">
+          <span className="rtc-terminal__title-text">
             {t('agentsRemoteTerminalTitle', { project })}
           </span>
-          <span className="voice-meta remote-terminal-dock__host">
+          <span className="rtc-terminal__meta">
             {host.name}
             {snapshot ? ` · ${snapshot.cols}×${snapshot.rows}` : ''}
           </span>
           {termState === 'running' ? (
-            <Badge kind="success">{t('agentsRemoteTerminalStatusConnected')}</Badge>
+            <span className="rtc-terminal__live">{t('agentsRemoteTerminalStatusConnected')}</span>
           ) : null}
         </div>
-        <div className="remote-terminal-dock__actions">
+        <div className="rtc-terminal__actions">
           {isLive ? (
-            <Button
+            <button
               type="button"
-              variant="danger"
-              size="sm"
+              className="rtc-panel-btn"
               data-testid="remote-terminal-stop-btn"
-              icon={<Square size={11} />}
+              aria-label={t('agentsRemoteTerminalStopBtn')}
+              title={t('agentsRemoteTerminalStopBtn')}
               onClick={handleStop}
             >
-              {t('agentsRemoteTerminalStopBtn')}
-            </Button>
+              <Square size={11} aria-hidden="true" />
+              <span className="rtc-panel-btn__label">{t('agentsRemoteTerminalStopBtn')}</span>
+            </button>
           ) : termState !== 'starting' && !showExitRow ? (
-            <Button
+            <button
               type="button"
-              variant="secondary"
-              size="sm"
+              className="rtc-panel-btn"
               data-testid="remote-terminal-header-reconnect-btn"
-              icon={<RotateCcw size={12} />}
+              aria-label={t('agentsRemoteTerminalReconnectBtn')}
+              title={t('agentsRemoteTerminalReconnectBtn')}
               onClick={() => void openSession()}
             >
-              {t('agentsRemoteTerminalReconnectBtn')}
-            </Button>
+              <RotateCcw size={12} aria-hidden="true" />
+              <span className="rtc-panel-btn__label">{t('agentsRemoteTerminalReconnectBtn')}</span>
+            </button>
           ) : null}
-          <Button
+          <button
             type="button"
-            variant="ghost"
-            size="sm"
+            className="rtc-panel-btn rtc-panel-btn--icon"
             aria-label={
               maximized
                 ? t('agentsRemoteTerminalRestoreAria')
                 : t('agentsRemoteTerminalMaximizeAria')
             }
+            title={
+              maximized
+                ? t('agentsRemoteTerminalRestoreAria')
+                : t('agentsRemoteTerminalMaximizeAria')
+            }
             data-testid="remote-terminal-maximize-btn"
-            icon={maximized ? <Minimize2 size={13} /> : <Maximize2 size={13} />}
             onClick={() => setMaximized((v) => !v)}
-          />
-          <Button
+          >
+            {maximized ? (
+              <Minimize2 size={13} aria-hidden="true" />
+            ) : (
+              <Maximize2 size={13} aria-hidden="true" />
+            )}
+          </button>
+          <button
             type="button"
-            variant="ghost"
-            size="sm"
+            className="rtc-panel-btn rtc-panel-btn--icon"
             aria-label={t('agentsRemoteTerminalCloseAria')}
+            title={t('agentsRemoteTerminalCloseAria')}
             data-testid="remote-terminal-close-btn"
-            icon={<X size={13} />}
             onClick={handleClose}
-          />
+          >
+            <X size={13} aria-hidden="true" />
+          </button>
         </div>
       </div>
 
       {termState === 'reconnecting' ? (
         <div
-          className="remote-terminal-dock__status"
+          className="rtc-terminal__status"
           role="status"
           data-testid="remote-terminal-status"
         >
@@ -574,18 +754,16 @@ function RemoteTerminalDock({
         </div>
       ) : null}
 
-      <div className="remote-terminal-dock__body">
+      <div className="rtc-terminal__body">
         {termState === 'starting' && rows.length === 0 ? (
-          <div className="remote-terminal-dock__connecting" data-testid="remote-terminal-connecting">
-            <Spinner size={15} />
-            <span className="voice-meta">
-              {t('agentsRemoteTerminalConnecting', { device: host.name })}
-            </span>
+          <div className="rtc-terminal__connecting" data-testid="remote-terminal-connecting">
+            <Spinner size={14} />
+            <span>{t('agentsRemoteTerminalConnecting', { device: host.name })}</span>
           </div>
         ) : (
           <div
             ref={screenRef}
-            className="cide-term__screen remote-terminal-dock__screen"
+            className="cide-term__screen rtc-terminal__screen"
             tabIndex={0}
             role="textbox"
             aria-multiline="true"
@@ -630,11 +808,11 @@ function RemoteTerminalDock({
 
       {showExitRow ? (
         <div
-          className="cide-term__exit remote-terminal-dock__exit"
+          className="rtc-terminal__exit"
           data-failed={termState === 'failed' || termState === 'disconnected' ? 'true' : undefined}
           data-testid="remote-terminal-exit-row"
         >
-          <span className="voice-meta">
+          <span>
             {termState === 'exited'
               ? t('codeModeTermExited', { code: exitCode ?? 0 })
               : formatRemoteTerminalError(errorText, errorCode, termState, host.name, t)}
@@ -652,11 +830,11 @@ function RemoteTerminalDock({
         </div>
       ) : null}
 
-      <div className="remote-terminal-dock__controls">
-        <div className="remote-terminal-dock__keys" role="toolbar" aria-label="Terminal keys">
+      <div className="rtc-terminal__controls">
+        <div className="rtc-terminal__keys" role="toolbar" aria-label="Terminal keys">
           <button
             type="button"
-            className="remote-term-key"
+            className="rtc-term-key"
             disabled={!isLive}
             data-testid="remote-terminal-key-ctrlc"
             onClick={() =>
@@ -667,7 +845,7 @@ function RemoteTerminalDock({
           </button>
           <button
             type="button"
-            className="remote-term-key"
+            className="rtc-term-key"
             disabled={!isLive}
             data-testid="remote-terminal-key-tab"
             onClick={() => sendQuickKey('Tab')}
@@ -676,7 +854,7 @@ function RemoteTerminalDock({
           </button>
           <button
             type="button"
-            className="remote-term-key"
+            className="rtc-term-key"
             disabled={!isLive}
             data-testid="remote-terminal-key-esc"
             onClick={() => sendQuickKey('Escape')}
@@ -685,7 +863,7 @@ function RemoteTerminalDock({
           </button>
           <button
             type="button"
-            className="remote-term-key"
+            className="rtc-term-key"
             disabled={!isLive}
             data-testid="remote-terminal-key-up"
             aria-label="Up"
@@ -695,7 +873,7 @@ function RemoteTerminalDock({
           </button>
           <button
             type="button"
-            className="remote-term-key"
+            className="rtc-term-key"
             disabled={!isLive}
             data-testid="remote-terminal-key-down"
             aria-label="Down"
@@ -705,12 +883,12 @@ function RemoteTerminalDock({
           </button>
         </div>
         <form
-          className="remote-terminal-dock__form"
+          className="rtc-terminal__form"
           onSubmit={(e) => void handleCommandSubmit(e)}
         >
           <input
             type="text"
-            className="b-input remote-terminal-dock__input"
+            className="rtc-terminal__input"
             placeholder={t('agentsRemoteTerminalInputPlaceholder', { device: host.name })}
             aria-label={t('agentsRemoteTerminalInputPlaceholder', { device: host.name })}
             data-testid="remote-terminal-input"
@@ -773,7 +951,11 @@ export function RemoteThreadCanvas({
   const [changesLoading, setChangesLoading] = useState(false);
   const [changes, setChanges] = useState<RemoteFileChangeDto[]>([]);
   const [changesError, setChangesError] = useState<string | null>(null);
+  const [expandedChanges, setExpandedChanges] = useState<Record<string, boolean>>({});
+  const [expandedTools, setExpandedTools] = useState<Record<string, boolean>>({});
   const [terminalOpen, setTerminalOpen] = useState(false);
+  const [showScrollBottom, setShowScrollBottom] = useState(false);
+  const [dragOver, setDragOver] = useState(false);
 
   // The open thread: a host's device and the thread's path. Everything asked of the host
   // answers for the thread that was open when it was asked: by then another one may be.
@@ -790,6 +972,8 @@ export function RemoteThreadCanvas({
   const lastMsgCountRef = useRef<number>(-1);
   const prevActiveRef = useRef<boolean>(false);
   const transcriptRef = useRef<HTMLDivElement | null>(null);
+  const pinnedBottomRef = useRef(true);
+  const composerInputRef = useRef<HTMLTextAreaElement | null>(null);
   const pictureInputRef = useRef<HTMLInputElement | null>(null);
   const picturesRef = useRef<ComposerPicture[]>([]);
   picturesRef.current = pictures;
@@ -901,6 +1085,7 @@ export function RemoteThreadCanvas({
     lastRevisionRef.current = { key: `${host.deviceId}\0${path}`, revision: -1 };
     lastMsgCountRef.current = -1;
     prevActiveRef.current = false;
+    pinnedBottomRef.current = true;
     setLoading(true);
     setSummary(initialSummaryRef.current);
     setDetail(null);
@@ -910,7 +1095,10 @@ export function RemoteThreadCanvas({
     setChangesLoading(false);
     setChangesError(null);
     setChanges([]);
+    setExpandedChanges({});
+    setExpandedTools({});
     setTerminalOpen(false);
+    setShowScrollBottom(false);
     setDraft('');
     setPictures([]);
     picturesRef.current = [];
@@ -933,6 +1121,16 @@ export function RemoteThreadCanvas({
     };
   }, [host.deviceId, path, loadSnapshot]);
 
+  // Auto-grow composer textarea up to 180px
+  useEffect(() => {
+    const el = composerInputRef.current;
+    if (!el) return;
+    el.style.height = 'auto';
+    if (el.scrollHeight > 0) {
+      el.style.height = `${Math.min(el.scrollHeight, 180)}px`;
+    }
+  }, [draft]);
+
   const effectiveState = detail?.state || summary?.state || 'idle';
   const isActive =
     effectiveState === 'running' || effectiveState === 'queued' || effectiveState === 'asking';
@@ -946,6 +1144,15 @@ export function RemoteThreadCanvas({
   // (A message does not leave while a file attached to it is still being read.)
   const canSend = (draft.trim().length > 0 || pictures.length > 0) && !busy && attaching === 0;
   const title = summary?.name || path.split('/').pop()?.replace(/\.md$/i, '') || path;
+  const changedCount = changes.length > 0 ? changes.length : (summary?.changed ?? 0);
+
+  const connectionDotState = (() => {
+    if (!host.online || host.connection === 'asleep') return 'offline';
+    if (effectiveState === 'asking') return 'asking';
+    if (effectiveState === 'failed') return 'failed';
+    if (isActive) return 'running';
+    return 'online';
+  })();
 
   const stateLabel = (() => {
     switch (effectiveState) {
@@ -961,6 +1168,12 @@ export function RemoteThreadCanvas({
         return t('agentsRemoteStateIdle');
     }
   })();
+
+  const syncStatusText = !host.online
+    ? t('agentsDeviceOffline')
+    : host.connection === 'asleep'
+      ? t('agentsDeviceAsleep')
+      : stateLabel;
 
   const loadRemoteChanges = useCallback(async () => {
     if (!project) return;
@@ -1030,6 +1243,7 @@ export function RemoteThreadCanvas({
   };
 
   const handleComposerDrop = (e: ReactDragEvent<HTMLFormElement>) => {
+    setDragOver(false);
     const files = pictureFilesOf(e.dataTransfer);
     if (files.length === 0 || !canAttachPictures) return;
     e.preventDefault();
@@ -1067,6 +1281,7 @@ export function RemoteThreadCanvas({
       const sentIds = new Set(sentPictures.map((p) => p.id));
       picturesRef.current = picturesRef.current.filter((p) => !sentIds.has(p.id));
       setPictures((list) => list.filter((p) => !sentIds.has(p.id)));
+      pinnedBottomRef.current = true;
       await loadSnapshot({ includePage: true, waitSecs: 0 });
       onRefreshOverview();
     } catch (err) {
@@ -1166,530 +1381,866 @@ export function RemoteThreadCanvas({
 
   useEffect(() => {
     const el = transcriptRef.current;
-    if (!el) return;
+    if (!el || !pinnedBottomRef.current) return;
     el.scrollTop = el.scrollHeight;
   }, [path, messages.length, detail?.partial, detail?.state, pendingQuestion?.text]);
+
+  const handleTimelineScroll = () => {
+    const el = transcriptRef.current;
+    if (!el) return;
+    const dist = el.scrollHeight - el.scrollTop - el.clientHeight;
+    pinnedBottomRef.current = dist < 80;
+    setShowScrollBottom(dist > 140);
+  };
+
+  const scrollToBottom = () => {
+    const el = transcriptRef.current;
+    if (!el) return;
+    el.scrollTop = el.scrollHeight;
+    pinnedBottomRef.current = true;
+    setShowScrollBottom(false);
+  };
+
   const questionDiffLines =
     pendingQuestion && pendingQuestion.file && (pendingQuestion.oldText || pendingQuestion.newText)
       ? computeSimpleDiff(pendingQuestion.oldText, pendingQuestion.newText)
       : [];
 
+  const totalAdditions = changes.reduce((sum, item) => sum + item.additions, 0);
+  const totalDeletions = changes.reduce((sum, item) => sum + item.deletions, 0);
+  const hasLiveTurn = Boolean(
+    detail &&
+      (isActive ||
+        detail.partial ||
+        detail.thoughts ||
+        detail.tools.length > 0 ||
+        detail.plan.length > 0),
+  );
+  const isEmptyThread =
+    !loading && messages.length === 0 && !detail?.partial && !isActive && !hasLiveTurn;
+  const workingStatusText = detail?.status || summary?.status || t('agentsAiWorkingLabel');
+
   return (
-    <div className="remote-thread-canvas" data-testid="remote-thread-canvas">
-      <div className="remote-thread-banner" data-testid="remote-thread-banner">
-        <div className="remote-thread-banner__main">
-          <div className="remote-thread-banner__top">
-            <Chip
-              kind={
-                effectiveState === 'asking'
-                  ? 'reminder'
-                  : effectiveState === 'failed'
-                    ? 'overdue'
-                    : isActive
-                      ? 'agent'
-                      : 'done'
-              }
-              icon={isActive ? <Spinner size={11} /> : <BrulionIcon name="server" size={11} />}
-            >
-              <span>
-                {isActive
-                  ? t('agentsRemoteRunningOn', { device: host.name })
-                  : t('agentsRemoteConnectedTo', { device: host.name })}
-              </span>
-            </Chip>
-            <Badge
-              kind={
-                effectiveState === 'asking'
-                  ? 'warning'
-                  : effectiveState === 'failed'
-                    ? 'danger'
-                    : isActive
-                      ? 'info'
-                      : 'success'
-              }
-            >
-              {stateLabel}
-            </Badge>
+    <div
+      className={`rtc-canvas remote-thread-canvas${compact ? ' rtc-canvas--compact' : ''}`}
+      data-testid="remote-thread-canvas"
+    >
+      {/* 1. T3 Code Crisp 48px Top Bar */}
+      <header className="rtc-header" data-testid="remote-thread-banner">
+        <div className="rtc-header__left">
+          <button
+            type="button"
+            className="rtc-header__back"
+            aria-label={t('agentsRemoteBackLocal')}
+            title={t('agentsRemoteBackLocal')}
+            data-testid="remote-thread-back-btn"
+            onClick={onBack}
+          >
+            {compact ? (
+              <ChevronLeft size={16} aria-hidden="true" />
+            ) : (
+              <ArrowLeft size={14} aria-hidden="true" />
+            )}
+          </button>
+
+          <span
+            className="rtc-conn-dot"
+            data-state={connectionDotState}
+            data-testid="remote-connection-dot"
+            title={`${host.name} · ${syncStatusText}`}
+            aria-label={syncStatusText}
+          />
+
+          <nav className="rtc-breadcrumb" aria-label={t('agentsUnifiedBreadcrumbAria')}>
+            <span className="rtc-breadcrumb__host" data-testid="remote-thread-host">
+              {host.name}
+            </span>
             {project ? (
-              <span className="agents-unified-branch-badge" data-testid="remote-thread-project">
-                <BrulionIcon name="folder" size={11} />
-                <span>{project}</span>
-              </span>
+              <>
+                <span className="rtc-breadcrumb__dot" aria-hidden="true">
+                  ·
+                </span>
+                <span className="rtc-breadcrumb__project" data-testid="remote-thread-project">
+                  {project}
+                </span>
+              </>
             ) : null}
-            {branch ? (
-              <span className="agents-unified-branch-badge" data-testid="remote-thread-branch">
-                <GitBranch size={11} aria-hidden="true" />
-                <span>{branch}</span>
-              </span>
-            ) : null}
-          </div>
-          <div className="remote-thread-banner__title" data-testid="remote-thread-title">
-            {title}
-          </div>
-          {detail?.status || summary?.status ? (
-            <div className="voice-meta remote-thread-banner__status">
-              {detail?.status || summary?.status}
-            </div>
-          ) : null}
+            <span className="rtc-breadcrumb__sep" aria-hidden="true">
+              /
+            </span>
+            <h2 className="rtc-breadcrumb__title" data-testid="remote-thread-title" title={title}>
+              {title}
+            </h2>
+          </nav>
         </div>
-        <div className="remote-thread-banner__actions">
+
+        <div className="rtc-header__controls" data-panel-layout-controls="true">
           {project ? (
-            <Button
+            <button
               type="button"
-              variant={changesOpen ? 'primary' : 'secondary'}
-              size="sm"
+              className="rtc-panel-btn"
+              aria-pressed={changesOpen}
+              aria-label={t('agentsUnifiedToggleDiffAria')}
+              title={t('agentsUnifiedToggleDiff')}
               data-testid="remote-toggle-changes-btn"
-              icon={<BrulionIcon name="file-diff" size={13} />}
               onClick={handleToggleChanges}
             >
-              {t('agentsUnifiedToggleDiff')}
-              {summary && summary.changed > 0 ? ` (${summary.changed})` : ''}
-            </Button>
+              <FileDiff size={14} aria-hidden="true" />
+              <span className="rtc-panel-btn__label">{t('agentsUnifiedToggleDiff')}</span>
+              {changedCount > 0 ? (
+                <span className="rtc-panel-btn__badge" data-testid="remote-changes-count">
+                  {changedCount}
+                </span>
+              ) : null}
+            </button>
           ) : null}
+
           {canUseTerminal ? (
-            <Button
+            <button
               type="button"
-              variant={terminalOpen ? 'primary' : 'secondary'}
-              size="sm"
+              className="rtc-panel-btn"
+              aria-pressed={terminalOpen}
+              aria-label={t('agentsUnifiedToggleTerminalAria')}
+              title={t('agentsUnifiedToggleTerminal')}
               data-testid="remote-toggle-terminal-btn"
-              icon={<Terminal size={13} />}
               onClick={() => setTerminalOpen((v) => !v)}
             >
-              {t('agentsUnifiedToggleTerminal')}
-            </Button>
+              <Terminal size={14} aria-hidden="true" />
+              <span className="rtc-panel-btn__label">{t('agentsUnifiedToggleTerminal')}</span>
+            </button>
           ) : null}
-          <Button
+
+          <button
             type="button"
-            variant="ghost"
-            size="sm"
+            className="rtc-panel-btn rtc-panel-btn--icon"
             aria-label={t('agentsRemoteRefresh')}
+            title={t('agentsRemoteRefresh')}
             data-testid="remote-thread-refresh-btn"
-            icon={<RefreshCw size={13} />}
             onClick={() => void loadSnapshot({ includePage: true, waitSecs: 0 })}
-          />
-          {!compact ? (
-            <Button
-              type="button"
-              variant="ghost"
-              size="sm"
-              data-testid="remote-thread-back-btn"
-              icon={<X size={13} />}
-              onClick={onBack}
-            >
-              {t('agentsRemoteBackLocal')}
-            </Button>
-          ) : (
-            <Button
-              type="button"
-              variant="icon"
-              aria-label={t('agentsRemoteBackLocal')}
-              data-testid="remote-thread-back-btn"
-              icon={<X size={15} />}
-              onClick={onBack}
-            />
-          )}
-        </div>
-      </div>
-
-      {changesOpen && project ? (
-        <div className="remote-changes-panel" data-testid="remote-changes-panel">
-          <div className="remote-changes-panel__head">
-            <strong>{t('agentsRemoteChangesTitle', { device: host.name })}</strong>
-            <Button
-              type="button"
-              variant="ghost"
-              size="sm"
-              loading={changesLoading}
-              icon={<RefreshCw size={12} />}
-              onClick={() => void loadRemoteChanges()}
-            />
-          </div>
-          {changesError ? (
-            <div className="acp-error-banner" role="alert">
-              {changesError}
-            </div>
-          ) : changes.length === 0 ? (
-            <p className="voice-meta">{t('agentsRemoteChangesEmpty')}</p>
-          ) : (
-            <ul className="remote-changes-list">
-              {changes.map((item) => (
-                <li key={item.path} className="remote-changes-item">
-                  <span className="remote-changes-item__path">{item.path}</span>
-                  <span className="voice-meta">
-                    {item.additions > 0 ? `+${item.additions} ` : ''}
-                    {item.deletions > 0 ? `-${item.deletions}` : ''}
-                  </span>
-                </li>
-              ))}
-            </ul>
-          )}
-        </div>
-      ) : null}
-
-      {error ? (
-        <div className="acp-error-banner" role="alert" data-testid="remote-thread-error">
-          {error}
-        </div>
-      ) : null}
-
-      <div
-        ref={transcriptRef}
-        className="agents-transcript remote-thread-transcript"
-        role="log"
-        aria-live="polite"
-        data-testid="remote-thread-transcript"
-      >
-        {loading && messages.length === 0 && !detail ? (
-          <div className="agent-msg-working">
-            <Spinner size={14} />
-            <span>{t('agentsAiWorkingLabel')}</span>
-          </div>
-        ) : messages.length === 0 && !detail?.partial && !isActive ? (
-          <p className="agents-unified-empty">{t('agentsRemoteNoMessages')}</p>
-        ) : null}
-
-        {messages.map((msg) =>
-          msg.role === 'user' ? (
-            <div key={msg.id} className="agent-msg-user" data-testid="remote-msg-user">
-              {msg.pictures && msg.pictures.length > 0 ? (
-                <RemoteMessagePictures
-                  deviceId={host.deviceId}
-                  pictures={msg.pictures}
-                  onShown={keepTranscriptAtEnd}
-                />
-              ) : null}
-              {msg.text}
-            </div>
-          ) : (
-            <article
-              key={msg.id}
-              className="agent-msg-assistant chat-msg"
-              data-testid="remote-msg-assistant"
-            >
-              <div className="chat-msg__body">
-                <RemoteMarkdownBody text={msg.text} />
-              </div>
-            </article>
-          ),
-        )}
-
-        {detail && (isActive || detail.partial || detail.thoughts || detail.tools.length > 0 || detail.plan.length > 0) ? (
-          <article
-            className="agent-msg-assistant chat-msg remote-live-turn"
-            data-testid="remote-live-turn"
-            data-streaming={isActive ? 'true' : 'false'}
           >
-            {detail.thoughts ? (
-              <ChatThinking thinking={detail.thoughts} streaming={isActive} />
-            ) : null}
+            <RefreshCw size={13} className={loading ? 'rtc-spin' : undefined} aria-hidden="true" />
+          </button>
+        </div>
+      </header>
 
-            {detail.plan.length > 0 ? (
-              <div className="remote-plan-list" data-testid="remote-plan-list">
-                {detail.plan.map((step, idx) => (
-                  <div key={`plan-${idx}`} className="remote-plan-step">
-                    <span className="remote-plan-step__icon">
-                      {step.status === 'completed' ? (
-                        <Check size={12} />
-                      ) : step.status === 'in_progress' ? (
-                        <Spinner size={11} />
-                      ) : (
-                        '•'
-                      )}
-                    </span>
-                    <span>{step.content}</span>
-                  </div>
-                ))}
-              </div>
-            ) : null}
-
-            {detail.tools.length > 0 ? (
-              <div className="remote-tools-list" data-testid="remote-tools-list">
-                {detail.tools.map((tool, idx) => (
-                  <div key={`tool-${idx}`} className="remote-tool-row voice-meta">
-                    {tool.status === 'in_progress' || tool.status === 'pending' ? (
-                      <Spinner size={11} />
-                    ) : (
-                      <Terminal size={11} aria-hidden="true" />
-                    )}
-                    <span>{tool.title}</span>
-                    <span className="remote-tool-row__status">{tool.status}</span>
-                  </div>
-                ))}
-              </div>
-            ) : null}
-
-            {detail.partial ? (
-              <div className="chat-msg__body">
-                <RemoteMarkdownBody text={detail.partial} />
-                {isActive ? <span className="chat-caret" aria-hidden="true" /> : null}
-              </div>
-            ) : isActive ? (
-              <div className="agent-msg-working" role="status">
-                <Spinner size={14} />
-                <span>{detail.status || t('agentsAiWorkingLabel')}</span>
-              </div>
-            ) : null}
-          </article>
-        ) : null}
-
-        {detail?.failure || summary?.failure ? (
-          <div className="acp-error-banner" role="alert" data-testid="remote-thread-failure">
-            {detail?.failure || summary?.failure}
-          </div>
-        ) : null}
-
-        {pendingQuestion ? (
-          <section className="remote-approval-card" data-testid="remote-approval-card">
-            <div className="remote-approval-card__head">
-              <Chip kind="reminder">{t('agentsRemoteStateAsking')}</Chip>
-              <strong>{pendingQuestion.text}</strong>
+      {/* Main Split Workspace: Center Timeline/Composer/Terminal + Sleek Side Changes Panel */}
+      <div className={`rtc-workspace${changesOpen && project ? ' rtc-workspace--with-changes' : ''}`}>
+        <div className="rtc-center">
+          {error ? (
+            <div className="rtc-error-strip" role="alert" data-testid="remote-thread-error">
+              {error}
             </div>
-            {pendingQuestion.details ? (
-              <pre className="remote-approval-card__details">{pendingQuestion.details}</pre>
-            ) : null}
-            {pendingQuestion.plan ? (
-              <div className="remote-approval-card__plan">
-                <RemoteMarkdownBody text={pendingQuestion.plan} />
-              </div>
-            ) : null}
-            {questionDiffLines.length > 0 ? (
-              <div className="remote-approval-card__diff">
-                <div className="voice-meta">{pendingQuestion.file}</div>
-                <pre className="remote-diff-pre">
-                  {questionDiffLines.slice(0, 40).map((line, i) => (
-                    <div key={i} data-diff-kind={line.kind}>
-                      {line.sign} {line.text}
+          ) : null}
+
+          {/* 2. Centered Thread Timeline (full-width scroll pane so scrollbar sits flush to edge) */}
+          <div className="rtc-timeline-wrap">
+            <div
+              ref={transcriptRef}
+              className="rtc-timeline"
+              role="log"
+              aria-live="polite"
+              data-testid="remote-thread-transcript"
+              onScroll={handleTimelineScroll}
+            >
+              <div className="rtc-timeline__inner">
+                {loading && messages.length === 0 && !detail ? (
+                  <div className="rtc-working-row" role="status">
+                    <span className="rtc-working-dot" aria-hidden="true" />
+                    <span>{t('agentsAiWorkingLabel')}</span>
+                  </div>
+                ) : isEmptyThread ? (
+                  <div className="rtc-empty-hero" data-testid="remote-empty-hero">
+                    <div className="rtc-empty-hero__eyebrow">
+                      <Server size={13} aria-hidden="true" />
+                      <span>
+                        {host.name}
+                        {project ? ` · ${project}` : ''}
+                      </span>
                     </div>
-                  ))}
-                </pre>
-              </div>
-            ) : null}
-            <div className="remote-approval-card__actions">
-              {pendingQuestion.options.map((opt, idx) => (
-                <Button
-                  key={opt}
-                  type="button"
-                  variant={idx === 0 ? 'primary' : 'secondary'}
-                  size="sm"
-                  disabled={busy}
-                  data-testid={`remote-answer-btn-${idx}`}
-                  onClick={() => void handleAnswer(opt)}
-                >
-                  {opt}
-                </Button>
-              ))}
-            </div>
-          </section>
-        ) : null}
-      </div>
+                    <h1 className="rtc-empty-hero__title">{title}</h1>
+                    <p className="rtc-empty-hero__sub">{t('agentsRemoteNoMessages')}</p>
+                  </div>
+                ) : null}
 
-      {detail && detail.waiting.length > 0 ? (
-        <div className="remote-queued-strip" data-testid="remote-queued-strip">
-          <div className="remote-queued-strip__head">
-            <span className="voice-meta">
-              {t('agentsRemoteQueuedTitle', { device: host.name, count: detail.waiting.length })}
-            </span>
-            {detail.held ? (
-              <Button
+                {messages.map((msg) =>
+                  msg.role === 'user' ? (
+                    <div key={msg.id} className="rtc-user-row">
+                      <div className="rtc-user-bubble" data-testid="remote-msg-user">
+                        {msg.pictures && msg.pictures.length > 0 ? (
+                          <RemoteMessagePictures
+                            deviceId={host.deviceId}
+                            pictures={msg.pictures}
+                            onShown={keepTranscriptAtEnd}
+                          />
+                        ) : null}
+                        {msg.text}
+                      </div>
+                      <div className="rtc-msg-meta rtc-msg-meta--user">
+                        {msg.timestamp ? <span>{msg.timestamp}</span> : null}
+                        {msg.text ? (
+                          <RemoteCopyButton text={msg.text} label={t('bulkCopy')} />
+                        ) : null}
+                      </div>
+                    </div>
+                  ) : (
+                    <article
+                      key={msg.id}
+                      className="rtc-assistant-row"
+                      data-testid="remote-msg-assistant"
+                    >
+                      <RemoteMarkdownBody text={msg.text} />
+                      <div className="rtc-msg-meta rtc-msg-meta--assistant">
+                        {msg.text ? (
+                          <RemoteCopyButton text={msg.text} label={t('aiChatCopy')} />
+                        ) : null}
+                        {msg.timestamp ? <span>{msg.timestamp}</span> : null}
+                      </div>
+                    </article>
+                  ),
+                )}
+
+                {hasLiveTurn && detail ? (
+                  <article
+                    className="rtc-assistant-row rtc-live-turn"
+                    data-testid="remote-live-turn"
+                    data-streaming={isActive ? 'true' : 'false'}
+                  >
+                    {detail.thoughts || detail.plan.length > 0 || detail.tools.length > 0 ? (
+                      <div className="rtc-worklog">
+                        {detail.thoughts ? (
+                          <ChatThinking thinking={detail.thoughts} streaming={isActive} />
+                        ) : null}
+
+                        {detail.plan.length > 0 ? (
+                          <div
+                            className="rtc-worklog-group"
+                            data-testid="remote-plan-list"
+                            aria-label={t('agentsUnifiedPlanProgressAria')}
+                          >
+                            {detail.plan.map((step, idx) => {
+                              const done = step.status === 'completed';
+                              const running = step.status === 'in_progress';
+                              return (
+                                <div key={`plan-${idx}`} className="rtc-worklog-row">
+                                  <span
+                                    className="rtc-worklog-row__icon"
+                                    data-tone={done ? 'done' : running ? 'active' : 'default'}
+                                    aria-hidden="true"
+                                  >
+                                    {done ? (
+                                      <Check size={13} />
+                                    ) : running ? (
+                                      <Spinner size={11} />
+                                    ) : (
+                                      '·'
+                                    )}
+                                  </span>
+                                  <span
+                                    className={`rtc-worklog-row__label ${
+                                      running
+                                        ? 'rtc-worklog-row__label--active'
+                                        : done
+                                          ? 'rtc-worklog-row__label--done'
+                                          : ''
+                                    }`}
+                                  >
+                                    {step.content}
+                                  </span>
+                                </div>
+                              );
+                            })}
+                          </div>
+                        ) : null}
+
+                        {detail.tools.length > 0 ? (
+                          <div
+                            className="rtc-worklog-group"
+                            data-testid="remote-tools-list"
+                            aria-label={t('aiChatWorklog')}
+                          >
+                            {detail.tools.map((tool, idx) => {
+                              const toolKey = `${idx}:${tool.title}`;
+                              const expanded = Boolean(expandedTools[toolKey]);
+                              const { icon, tone } = workLogToolIcon(tool);
+                              return (
+                                <div key={`tool-${idx}`} className="rtc-worklog-entry">
+                                  <button
+                                    type="button"
+                                    className="rtc-worklog-row"
+                                    aria-expanded={expanded}
+                                    onClick={() =>
+                                      setExpandedTools((prev) => ({
+                                        ...prev,
+                                        [toolKey]: !prev[toolKey],
+                                      }))
+                                    }
+                                  >
+                                    <span
+                                      className="rtc-worklog-row__icon"
+                                      data-tone={tone}
+                                      aria-hidden="true"
+                                    >
+                                      {icon}
+                                    </span>
+                                    <span className="rtc-worklog-row__label">{tool.title}</span>
+                                    <span className="rtc-worklog-row__status">{tool.status}</span>
+                                    <ChevronRight
+                                      size={12}
+                                      className="rtc-worklog-row__chev"
+                                      aria-hidden="true"
+                                    />
+                                  </button>
+                                  {expanded ? (
+                                    <div
+                                      className="rtc-worklog-detail"
+                                      data-testid={`remote-tool-detail-${idx}`}
+                                    >
+                                      <div>{tool.title}</div>
+                                      <div className="rtc-worklog-detail__meta">
+                                        {tool.kind ? <span>{tool.kind}</span> : null}
+                                        <span>{tool.status}</span>
+                                      </div>
+                                    </div>
+                                  ) : null}
+                                </div>
+                              );
+                            })}
+                          </div>
+                        ) : null}
+                      </div>
+                    ) : null}
+
+                    {detail.partial ? (
+                      <div className="rtc-prose">
+                        <RemoteMarkdownBody text={detail.partial} />
+                        {isActive ? <span className="chat-caret" aria-hidden="true" /> : null}
+                      </div>
+                    ) : null}
+
+                    {isActive ? (
+                      <div
+                        className="rtc-working-row"
+                        role="status"
+                        data-testid="remote-working-indicator"
+                      >
+                        <span className="rtc-working-dot" aria-hidden="true" />
+                        <span>{workingStatusText}</span>
+                      </div>
+                    ) : null}
+                  </article>
+                ) : null}
+
+                {detail?.failure || summary?.failure ? (
+                  <div className="rtc-error-strip" role="alert" data-testid="remote-thread-failure">
+                    {detail?.failure || summary?.failure}
+                  </div>
+                ) : null}
+
+                {pendingQuestion ? (
+                  <section className="rtc-approval" data-testid="remote-approval-card">
+                    <div className="rtc-approval__head">
+                      <span className="rtc-approval__icon" aria-hidden="true">
+                        <ShieldAlert size={15} />
+                      </span>
+                      <div className="rtc-approval__title-wrap">
+                        <span className="rtc-approval__eyebrow">{t('agentsRemoteStateAsking')}</span>
+                        <strong className="rtc-approval__question">{pendingQuestion.text}</strong>
+                      </div>
+                    </div>
+                    {pendingQuestion.details ? (
+                      <pre className="rtc-approval__details">{pendingQuestion.details}</pre>
+                    ) : null}
+                    {pendingQuestion.plan ? (
+                      <div className="rtc-prose">
+                        <RemoteMarkdownBody text={pendingQuestion.plan} />
+                      </div>
+                    ) : null}
+                    {questionDiffLines.length > 0 ? (
+                      <div>
+                        <div className="rtc-approval__diff-file">{pendingQuestion.file}</div>
+                        <pre className="rtc-approval__diff-pre">
+                          {questionDiffLines.slice(0, 40).map((line, i) => (
+                            <div
+                              key={i}
+                              className="rtc-approval__diff-line"
+                              data-diff-kind={line.kind}
+                            >
+                              {line.sign} {line.text}
+                            </div>
+                          ))}
+                        </pre>
+                      </div>
+                    ) : null}
+                    <div className="rtc-approval__actions">
+                      {pendingQuestion.options.map((opt, idx) => (
+                        <Button
+                          key={opt}
+                          type="button"
+                          variant={idx === 0 ? 'primary' : 'secondary'}
+                          size="sm"
+                          disabled={busy}
+                          data-testid={`remote-answer-btn-${idx}`}
+                          onClick={() => void handleAnswer(opt)}
+                        >
+                          {opt}
+                        </Button>
+                      ))}
+                    </div>
+                  </section>
+                ) : null}
+              </div>
+            </div>
+
+            {showScrollBottom ? (
+              <button
                 type="button"
-                variant="primary"
-                size="sm"
-                disabled={busy}
-                data-testid="remote-resume-queue-btn"
-                icon={<Play size={12} />}
-                onClick={() => void handleResumeQueue()}
+                className="rtc-scroll-bottom"
+                aria-label={t('mobileKbMoveDown')}
+                title={t('mobileKbMoveDown')}
+                data-testid="remote-scroll-bottom-btn"
+                onClick={scrollToBottom}
               >
-                {t('agentsRemoteResumeQueueBtn')}
-              </Button>
+                <ArrowDown size={15} aria-hidden="true" />
+              </button>
             ) : null}
           </div>
-          {detail.held ? (
-            <div className="voice-meta">{t('agentsRemoteQueueHeldHint')}</div>
-          ) : null}
-          <ul className="remote-queued-list">
-            {detail.waiting.map((item, idx) => (
-              <li key={`q-${idx}`} className="voice-meta">
-                {item}
-              </li>
-            ))}
-          </ul>
-        </div>
-      ) : null}
 
-      {detail && detail.options.length > 0 ? (
-        <div className="remote-options-bar" data-testid="remote-options-bar">
-          {detail.options.map((opt) => (
-            <label key={opt.id} className="remote-option-item">
-              <span className="voice-meta">{opt.name}</span>
-              {opt.boolean ? (
-                <input
-                  type="checkbox"
-                  checked={opt.current === 'true'}
-                  disabled={busy}
-                  onChange={(e) =>
-                    void handleOptionChange(opt.id, opt.name, e.target.checked ? 'true' : 'false')
+          {/* 3. T3 Code Floating Composer + Quiet BranchToolbar Context Strip */}
+          <div className="rtc-composer-dock">
+            <div className="rtc-composer-shell">
+              {detail && detail.waiting.length > 0 ? (
+                <div className="rtc-queued-banner" data-testid="remote-queued-strip">
+                  <div className="rtc-queued-banner__head">
+                    <span>
+                      {t('agentsRemoteQueuedTitle', {
+                        device: host.name,
+                        count: detail.waiting.length,
+                      })}
+                    </span>
+                    {detail.held ? (
+                      <Button
+                        type="button"
+                        variant="secondary"
+                        size="sm"
+                        disabled={busy}
+                        data-testid="remote-resume-queue-btn"
+                        icon={<Play size={12} />}
+                        onClick={() => void handleResumeQueue()}
+                      >
+                        {t('agentsRemoteResumeQueueBtn')}
+                      </Button>
+                    ) : null}
+                  </div>
+                  {detail.held ? (
+                    <div className="rtc-queued-banner__hint">{t('agentsRemoteQueueHeldHint')}</div>
+                  ) : null}
+                  <ul className="rtc-queued-banner__list">
+                    {detail.waiting.map((item, idx) => (
+                      <li key={`q-${idx}`}>{item}</li>
+                    ))}
+                  </ul>
+                </div>
+              ) : null}
+
+              <form
+                className="rtc-composer-form"
+                data-testid="remote-thread-composer"
+                onSubmit={(e) => void handleSend(isActive ? 'queue' : '', e)}
+                onDragEnter={(e) => {
+                  if (canAttachPictures && Array.from(e.dataTransfer.types).includes('Files')) {
+                    setDragOver(true);
                   }
-                />
-              ) : (
-                <select
-                  className="b-input remote-option-select"
-                  value={opt.current}
-                  disabled={busy}
-                  data-testid={`remote-option-${opt.id}`}
-                  onChange={(e) => void handleOptionChange(opt.id, opt.name, e.target.value)}
+                }}
+                onDragLeave={(e) => {
+                  if (e.currentTarget === e.target) {
+                    setDragOver(false);
+                  }
+                }}
+                onDragOver={(e) => {
+                  if (canAttachPictures && Array.from(e.dataTransfer.types).includes('Files')) {
+                    e.preventDefault();
+                    if (!dragOver) setDragOver(true);
+                  }
+                }}
+                onDrop={handleComposerDrop}
+              >
+                <div
+                  className="rtc-composer-card"
+                  data-drag-over={dragOver ? 'true' : undefined}
                 >
-                  {opt.choices.map((ch) => (
-                    <option key={ch.value} value={ch.value}>
-                      {ch.name}
-                    </option>
-                  ))}
-                </select>
-              )}
-            </label>
-          ))}
-        </div>
-      ) : null}
+                  <ComposerPictureStrip
+                    pictures={pictures}
+                    disabled={busy}
+                    onRemove={removePicture}
+                  />
+                  {pictureError ? (
+                    <div
+                      className="remote-composer-picture-error"
+                      role="alert"
+                      data-testid="remote-picture-error"
+                    >
+                      {pictureError}
+                    </div>
+                  ) : null}
 
-      {terminalOpen && canUseTerminal ? (
-        <RemoteTerminalDock
-          key={`${host.deviceId}:${project}:${worktree}`}
-          host={host}
-          project={project}
-          worktree={worktree}
-          compact={compact}
-          onCloseDock={() => setTerminalOpen(false)}
-        />
-      ) : null}
-
-      <form
-        className="agents-composer-wrap"
-        data-testid="remote-thread-composer"
-        onSubmit={(e) => void handleSend(isActive ? 'queue' : '', e)}
-        onDragOver={(e) => {
-          if (canAttachPictures && Array.from(e.dataTransfer.types).includes('Files')) {
-            e.preventDefault();
-          }
-        }}
-        onDrop={handleComposerDrop}
-      >
-        <div className="agents-composer">
-          <ComposerPictureStrip pictures={pictures} disabled={busy} onRemove={removePicture} />
-          {pictureError ? (
-            <div className="remote-composer-picture-error" role="alert" data-testid="remote-picture-error">
-              {pictureError}
-            </div>
-          ) : null}
-          <textarea
-            className="agents-composer__input"
-            placeholder={t('agentsRemoteComposerPlaceholder', { device: host.name })}
-            aria-label={t('agentsRemoteComposerPlaceholder', { device: host.name })}
-            data-testid="remote-composer-input"
-            value={draft}
-            onChange={(e) => setDraft(e.target.value)}
-            onPaste={handleComposerPaste}
-            onKeyDown={(e) => {
-              // Enter that confirms an IME candidate is not a send.
-              if (e.nativeEvent.isComposing || e.keyCode === 229) return;
-              if (e.key === 'Enter' && !e.shiftKey) {
-                e.preventDefault();
-                if (canSend) {
-                  void handleSend(isActive ? 'queue' : '');
-                }
-              }
-            }}
-          />
-          <div className="agents-composer__foot remote-composer-foot">
-            <div className="agents-composer__chips">
-              {canAttachPictures ? (
-                <>
-                  <input
-                    ref={pictureInputRef}
-                    type="file"
-                    accept={REMOTE_PICTURE_ACCEPT}
-                    multiple
-                    hidden
-                    tabIndex={-1}
-                    aria-hidden="true"
-                    data-testid="remote-attach-input"
-                    onChange={(e) => {
-                      const files = Array.from(e.target.files ?? []);
-                      e.target.value = '';
-                      attachPictures(files);
+                  <textarea
+                    ref={composerInputRef}
+                    className="rtc-composer__input"
+                    rows={1}
+                    placeholder={t('agentsRemoteComposerPlaceholder', { device: host.name })}
+                    aria-label={t('agentsRemoteComposerPlaceholder', { device: host.name })}
+                    data-testid="remote-composer-input"
+                    value={draft}
+                    onChange={(e) => setDraft(e.target.value)}
+                    onPaste={handleComposerPaste}
+                    onKeyDown={(e) => {
+                      // Enter that confirms an IME candidate is not a send.
+                      if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+                      if (e.key === 'Enter' && !e.shiftKey) {
+                        e.preventDefault();
+                        if (canSend) {
+                          void handleSend(isActive ? 'queue' : '');
+                        }
+                      }
                     }}
                   />
-                  <Button
-                    type="button"
-                    variant="icon"
-                    className="remote-attach-btn"
-                    disabled={busy}
-                    aria-label={t('agentsRemoteAttachPictures')}
-                    title={t('agentsRemoteAttachPicturesHint', {
-                      limit: REMOTE_PICTURE_MAX_BYTES / (1024 * 1024),
-                    })}
-                    data-testid="remote-attach-btn"
-                    icon={<ImagePlus size={15} aria-hidden="true" />}
-                    onClick={() => pictureInputRef.current?.click()}
+
+                  <div className="rtc-composer__footer">
+                    <div className="rtc-composer__left">
+                      {canAttachPictures ? (
+                        <>
+                          <input
+                            ref={pictureInputRef}
+                            type="file"
+                            accept={REMOTE_PICTURE_ACCEPT}
+                            multiple
+                            hidden
+                            tabIndex={-1}
+                            aria-hidden="true"
+                            data-testid="remote-attach-input"
+                            onChange={(e) => {
+                              const files = Array.from(e.target.files ?? []);
+                              e.target.value = '';
+                              attachPictures(files);
+                            }}
+                          />
+                          <button
+                            type="button"
+                            className="rtc-attach-icon"
+                            disabled={busy}
+                            aria-label={t('agentsRemoteAttachPictures')}
+                            title={t('agentsRemoteAttachPicturesHint', {
+                              limit: REMOTE_PICTURE_MAX_BYTES / (1024 * 1024),
+                            })}
+                            data-testid="remote-attach-btn"
+                            onClick={() => pictureInputRef.current?.click()}
+                          >
+                            <ImagePlus size={15} aria-hidden="true" />
+                          </button>
+                        </>
+                      ) : null}
+
+                      <span className="rtc-meta-pill" data-testid="remote-composer-meta">
+                        <Server size={12} aria-hidden="true" />
+                        <span>{summary?.partnerName || host.name}</span>
+                      </span>
+
+                      {detail && detail.options.length > 0 ? (
+                        <div className="rtc-options-inline" data-testid="remote-options-bar">
+                          {detail.options.map((opt) => (
+                            <label key={opt.id} className="rtc-option-control">
+                              {opt.boolean ? (
+                                <>
+                                  <input
+                                    type="checkbox"
+                                    checked={opt.current === 'true'}
+                                    disabled={busy}
+                                    data-testid={`remote-option-${opt.id}`}
+                                    onChange={(e) =>
+                                      void handleOptionChange(
+                                        opt.id,
+                                        opt.name,
+                                        e.target.checked ? 'true' : 'false',
+                                      )
+                                    }
+                                  />
+                                  <span className="rtc-option-control__label">{opt.name}</span>
+                                </>
+                              ) : (
+                                <select
+                                  className="rtc-option-select"
+                                  aria-label={opt.name}
+                                  value={opt.current}
+                                  disabled={busy}
+                                  data-testid={`remote-option-${opt.id}`}
+                                  onChange={(e) =>
+                                    void handleOptionChange(opt.id, opt.name, e.target.value)
+                                  }
+                                >
+                                  {opt.choices.map((ch) => (
+                                    <option key={ch.value} value={ch.value}>
+                                      {ch.name}
+                                    </option>
+                                  ))}
+                                </select>
+                              )}
+                            </label>
+                          ))}
+                        </div>
+                      ) : null}
+                    </div>
+
+                    <div className="rtc-composer__right">
+                      {isActive ? (
+                        <>
+                          <button
+                            type="button"
+                            className="rtc-action-pill"
+                            disabled={!canSend}
+                            data-testid="remote-queue-btn"
+                            title={t('agentsRemoteQueueBtn')}
+                            aria-label={t('agentsRemoteQueueBtn')}
+                            onClick={() => void handleSend('queue')}
+                          >
+                            <ListPlus size={13} aria-hidden="true" />
+                            <span className="rtc-action-pill__label">
+                              {t('agentsRemoteQueueBtn')}
+                            </span>
+                          </button>
+                          <button
+                            type="button"
+                            className="rtc-action-pill rtc-action-pill--steer"
+                            disabled={!canSend}
+                            data-testid="remote-steer-btn"
+                            title={t('agentsRemoteSteerBtn')}
+                            aria-label={t('agentsRemoteSteerBtn')}
+                            onClick={() => void handleSend('steer')}
+                          >
+                            <CornerUpRight size={13} aria-hidden="true" />
+                            <span className="rtc-action-pill__label">
+                              {t('agentsRemoteSteerBtn')}
+                            </span>
+                          </button>
+                          <button
+                            type="button"
+                            className="rtc-circle-btn rtc-circle-btn--stop"
+                            disabled={busy}
+                            data-testid="remote-stop-btn"
+                            aria-label={t('agentsRemoteStopBtn')}
+                            title={t('agentsRemoteStopBtn')}
+                            onClick={() => void handleStop()}
+                          >
+                            <svg
+                              width="12"
+                              height="12"
+                              viewBox="0 0 12 12"
+                              fill="currentColor"
+                              aria-hidden="true"
+                            >
+                              <rect x="2" y="2" width="8" height="8" rx="1.5" />
+                            </svg>
+                          </button>
+                        </>
+                      ) : (
+                        <button
+                          type="submit"
+                          className="rtc-circle-btn rtc-circle-btn--send"
+                          disabled={!canSend}
+                          data-testid="remote-send-btn"
+                          aria-label={t('agentsSend')}
+                          title={t('agentsSend')}
+                        >
+                          {busy ? (
+                            <Spinner size={13} />
+                          ) : (
+                            <ArrowUp size={15} strokeWidth={2.2} aria-hidden="true" />
+                          )}
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                </div>
+              </form>
+
+              {/* Quiet BranchToolbar-style Context Strip directly below composer */}
+              <div className="rtc-context-strip" data-testid="remote-context-strip">
+                <div className="rtc-context-strip__left">
+                  <span className="rtc-context-strip__item">
+                    <Server size={12} aria-hidden="true" />
+                    <span>{host.name}</span>
+                  </span>
+                  {worktree || project ? (
+                    <span
+                      className="rtc-context-strip__item rtc-context-strip__path"
+                      title={worktree || project}
+                    >
+                      <FolderGit2 size={12} aria-hidden="true" />
+                      <span>{worktree || project}</span>
+                    </span>
+                  ) : null}
+                  {branch ? (
+                    <span
+                      className="rtc-context-strip__branch"
+                      data-testid="remote-thread-branch"
+                      title={branch}
+                    >
+                      <GitBranch size={12} aria-hidden="true" />
+                      <span>{branch}</span>
+                    </span>
+                  ) : null}
+                </div>
+                <div className="rtc-context-strip__right">
+                  <span
+                    className="rtc-conn-dot"
+                    data-state={connectionDotState}
+                    aria-hidden="true"
                   />
-                </>
-              ) : null}
-              <Chip kind="neutral" icon={<BrulionIcon name="server" size={12} />}>
-                {host.name}
-              </Chip>
-              {summary?.partnerName ? <Chip kind="agent">{summary.partnerName}</Chip> : null}
-            </div>
-            <div className="remote-composer-actions">
-              {isActive ? (
-                <>
-                  <Button
-                    type="button"
-                    variant="danger"
-                    size="sm"
-                    disabled={busy}
-                    data-testid="remote-stop-btn"
-                    icon={<Square size={12} />}
-                    onClick={() => void handleStop()}
-                  >
-                    {t('agentsRemoteStopBtn')}
-                  </Button>
-                  <Button
-                    type="button"
-                    variant="secondary"
-                    size="sm"
-                    disabled={!canSend}
-                    data-testid="remote-queue-btn"
-                    onClick={() => void handleSend('queue')}
-                  >
-                    {t('agentsRemoteQueueBtn')}
-                  </Button>
-                  <Button
-                    type="button"
-                    variant="primary"
-                    size="sm"
-                    disabled={!canSend}
-                    data-testid="remote-steer-btn"
-                    icon={<Send size={12} />}
-                    onClick={() => void handleSend('steer')}
-                  >
-                    {t('agentsRemoteSteerBtn')}
-                  </Button>
-                </>
-              ) : (
-                <Button
-                  type="submit"
-                  variant={draft.trim() || pictures.length > 0 ? 'primary' : 'secondary'}
-                  size="sm"
-                  disabled={!canSend}
-                  loading={busy}
-                  data-testid="remote-send-btn"
-                  icon={<Send size={12} />}
-                >
-                  {t('agentsSend')}
-                </Button>
-              )}
+                  <span>{syncStatusText}</span>
+                </div>
+              </div>
             </div>
           </div>
+
+          {/* 4b. Refined Remote Terminal Dock (ThreadTerminalDrawer style) */}
+          {terminalOpen && canUseTerminal ? (
+            <RemoteTerminalDock
+              key={`${host.deviceId}:${project}:${worktree}`}
+              host={host}
+              project={project}
+              worktree={worktree}
+              compact={compact}
+              onCloseDock={() => setTerminalOpen(false)}
+            />
+          ) : null}
         </div>
-      </form>
+
+        {/* 4a. Refined Changes Panel (T3 Code DiffPanel style) */}
+        {changesOpen && project ? (
+          <aside className="rtc-changes-panel" data-testid="remote-changes-panel">
+            <div className="rtc-changes-panel__head">
+              <div className="rtc-changes-panel__title">
+                <FileDiff size={14} aria-hidden="true" />
+                <span>{t('agentsRemoteChangesTitle', { device: host.name })}</span>
+                {changes.length > 0 ? (
+                  <span className="rtc-panel-btn__badge">{changes.length}</span>
+                ) : null}
+              </div>
+              <div className="rtc-changes-panel__actions">
+                {totalAdditions > 0 || totalDeletions > 0 ? (
+                  <span className="rtc-changes-panel__totals">
+                    {totalAdditions > 0 ? (
+                      <span className="rtc-stat-add">+{totalAdditions}</span>
+                    ) : null}
+                    {totalDeletions > 0 ? (
+                      <span className="rtc-stat-del">-{totalDeletions}</span>
+                    ) : null}
+                  </span>
+                ) : null}
+                <button
+                  type="button"
+                  className="rtc-panel-btn rtc-panel-btn--icon"
+                  aria-label={t('agentsRemoteRefresh')}
+                  title={t('agentsRemoteRefresh')}
+                  onClick={() => void loadRemoteChanges()}
+                >
+                  <RefreshCw
+                    size={12}
+                    className={changesLoading ? 'rtc-spin' : undefined}
+                    aria-hidden="true"
+                  />
+                </button>
+                <button
+                  type="button"
+                  className="rtc-panel-btn rtc-panel-btn--icon"
+                  aria-label={t('agentsUnifiedDiffClose')}
+                  title={t('agentsUnifiedDiffClose')}
+                  data-testid="remote-changes-close-btn"
+                  onClick={() => setChangesOpen(false)}
+                >
+                  <X size={13} aria-hidden="true" />
+                </button>
+              </div>
+            </div>
+
+            <div className="rtc-changes-panel__body">
+              {changesError ? (
+                <div className="rtc-error-strip" role="alert">
+                  {changesError}
+                </div>
+              ) : changes.length === 0 ? (
+                <p className="rtc-changes-empty">{t('agentsRemoteChangesEmpty')}</p>
+              ) : (
+                <ul className="rtc-changes-list">
+                  {changes.map((item, idx) => {
+                    const { dir, base } = splitFilePath(item.path);
+                    const { code, kind } = normalizeChangeKind(item.change);
+                    const expanded = Boolean(expandedChanges[item.path]);
+                    return (
+                      <li key={item.path} className="rtc-change-item">
+                        <button
+                          type="button"
+                          className="rtc-change-row"
+                          aria-expanded={expanded}
+                          data-testid={`remote-change-toggle-${idx}`}
+                          onClick={() =>
+                            setExpandedChanges((prev) => ({
+                              ...prev,
+                              [item.path]: !prev[item.path],
+                            }))
+                          }
+                        >
+                          <ChevronRight
+                            size={12}
+                            className="rtc-change-row__chev"
+                            aria-hidden="true"
+                          />
+                          <span className="rtc-change-row__kind" data-change={kind}>
+                            {code}
+                          </span>
+                          <span className="rtc-change-row__name-wrap">
+                            <span className="rtc-change-row__base">{base}</span>
+                            {dir ? <span className="rtc-change-row__dir">{dir}</span> : null}
+                          </span>
+                          <span className="rtc-change-row__stats">
+                            {item.binary ? (
+                              <span>bin</span>
+                            ) : (
+                              <>
+                                {item.additions > 0 ? (
+                                  <span className="rtc-stat-add">+{item.additions}</span>
+                                ) : null}
+                                {item.deletions > 0 ? (
+                                  <span className="rtc-stat-del">-{item.deletions}</span>
+                                ) : null}
+                              </>
+                            )}
+                          </span>
+                        </button>
+                        {expanded ? (
+                          <div
+                            className="rtc-change-detail"
+                            data-testid={`remote-change-detail-${idx}`}
+                          >
+                            <span>
+                              {item.oldPath ? `${item.oldPath} → ${item.path}` : item.path}
+                            </span>
+                            <span>
+                              {item.change}
+                              {item.binary
+                                ? ' · binary'
+                                : ` · +${item.additions} -${item.deletions}`}
+                            </span>
+                          </div>
+                        ) : null}
+                      </li>
+                    );
+                  })}
+                </ul>
+              )}
+            </div>
+          </aside>
+        ) : null}
+      </div>
     </div>
   );
 }
@@ -1779,141 +2330,191 @@ export function RemoteNewThreadComposer({
     }
   };
 
+  const selectedProjectObj = host.projects.find((p) => p.id === project);
+
   return (
     <form
-      className="remote-new-thread"
+      className="rtc-new-canvas"
       data-testid="remote-new-thread-composer"
       onSubmit={(e) => void handleSubmit(e)}
     >
-      <div className="remote-new-thread__head">
-        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-          <BrulionIcon name="server" size={16} />
-          <h3>{t('agentsRemoteStartTitle', { device: host.name })}</h3>
-        </div>
-        <Button
-          type="button"
-          variant="ghost"
-          size="sm"
-          icon={<X size={14} />}
-          onClick={onCancel}
-        >
-          {t('agentsRemoteCancelBtn')}
-        </Button>
-      </div>
-
-      <div className="remote-new-thread__grid">
-        <label className="acp-field">
-          <span className="acp-field__label">{t('agentsRemoteScopeLabel')}</span>
-          <select
-            className="b-input"
-            data-testid="remote-new-project-select"
-            value={project}
-            onChange={(e) => {
-              const nextProj = e.target.value;
-              setProject(nextProj);
-              if (nextProj && !partner.startsWith('acp:')) {
-                const acpPartner = host.agents.find((a) => a.id.startsWith('acp:'));
-                if (acpPartner) setPartner(acpPartner.id);
-              }
-            }}
+      <header className="rtc-header">
+        <div className="rtc-header__left">
+          <button
+            type="button"
+            className="rtc-header__back"
+            aria-label={t('agentsRemoteCancelBtn')}
+            title={t('agentsRemoteCancelBtn')}
+            onClick={onCancel}
           >
-            <option value="">{t('agentsUnifiedSectionNotes')}</option>
-            {host.projects.map((p) => (
-              <option key={p.id} value={p.id}>
-                {p.name}
-              </option>
-            ))}
-          </select>
-        </label>
+            <ArrowLeft size={14} aria-hidden="true" />
+          </button>
+          <span
+            className="rtc-conn-dot"
+            data-state={host.online ? 'online' : 'offline'}
+            aria-hidden="true"
+          />
+          <nav className="rtc-breadcrumb" aria-label={t('agentsUnifiedBreadcrumbAria')}>
+            <span className="rtc-breadcrumb__host">{host.name}</span>
+            {project ? (
+              <>
+                <span className="rtc-breadcrumb__dot" aria-hidden="true">
+                  ·
+                </span>
+                <span className="rtc-breadcrumb__project">
+                  {selectedProjectObj?.name || project}
+                </span>
+              </>
+            ) : null}
+          </nav>
+        </div>
+        <div className="rtc-header__controls">
+          <Button type="button" variant="ghost" size="sm" icon={<X size={13} />} onClick={onCancel}>
+            {t('agentsRemoteCancelBtn')}
+          </Button>
+        </div>
+      </header>
 
-        {host.agents.length > 0 ? (
-          <label className="acp-field">
-            <span className="acp-field__label">{t('agentsRemotePartnerLabel')}</span>
-            <select
-              className="b-input"
-              data-testid="remote-new-partner-select"
-              value={partner}
-              onChange={(e) => setPartner(e.target.value)}
-            >
-              {host.agents.map((a) => (
-                <option key={a.id || '__assistant'} value={a.id}>
-                  {a.name}
-                </option>
-              ))}
-            </select>
-          </label>
-        ) : null}
-      </div>
-
-      {project ? (
-        <div className="remote-new-thread__grid">
-          <div className="acp-field">
-            <span className="acp-field__label">{t('agentsRemoteEnvLabel')}</span>
-            <SegmentedControl<'local' | 'worktree'>
-              ariaLabel={t('agentsRemoteEnvLabel')}
-              testIdPrefix="remote-new-env"
-              value={envMode}
-              onChange={setEnvMode}
-              options={[
-                { value: 'local', label: t('agentsRemoteEnvLocal') },
-                { value: 'worktree', label: t('agentsRemoteEnvWorktree') },
-              ]}
-            />
+      <div className="rtc-new-stage">
+        <div className="rtc-new-hero">
+          <div className="rtc-new-hero__heading">
+            <h1 className="rtc-new-hero__title" data-testid="remote-new-hero-title">
+              {t('agentsRemoteStartTitle', { device: host.name })}
+            </h1>
+            <div className="rtc-new-hero__sub">
+              <Server size={13} aria-hidden="true" />
+              <span>{selectedProjectObj?.path || host.host || host.name}</span>
+            </div>
           </div>
 
-          {envMode === 'worktree' && branches.length > 0 ? (
-            <label className="acp-field">
-              <span className="acp-field__label">{t('agentsRemoteBaseBranchLabel')}</span>
-              <select
-                className="b-input"
-                data-testid="remote-new-branch-select"
-                value={baseBranch}
-                onChange={(e) => setBaseBranch(e.target.value)}
-              >
-                {branches.map((b) => (
-                  <option key={b.name} value={b.name}>
-                    {b.name}
-                  </option>
-                ))}
-              </select>
-            </label>
+          {error ? (
+            <div className="rtc-error-strip" role="alert">
+              {error}
+            </div>
           ) : null}
+
+          <div className="rtc-composer-shell">
+            <div className="rtc-composer-card">
+              <textarea
+                className="rtc-composer__input"
+                placeholder={t('agentsRemotePromptPlaceholder', { device: host.name })}
+                aria-label={t('agentsRemotePromptPlaceholder', { device: host.name })}
+                data-testid="remote-new-prompt-input"
+                rows={4}
+                value={prompt}
+                onChange={(e) => setPrompt(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+                  if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
+                    e.preventDefault();
+                    if (prompt.trim() && !starting) {
+                      void handleSubmit(e as unknown as FormEvent);
+                    }
+                  }
+                }}
+              />
+
+              <div className="rtc-composer__footer">
+                <div className="rtc-new-selects">
+                  <label className="rtc-new-select-wrap">
+                    <FolderGit2 size={13} aria-hidden="true" />
+                    <select
+                      className="rtc-new-select"
+                      aria-label={t('agentsRemoteScopeLabel')}
+                      data-testid="remote-new-project-select"
+                      value={project}
+                      onChange={(e) => {
+                        const nextProj = e.target.value;
+                        setProject(nextProj);
+                        if (nextProj && !partner.startsWith('acp:')) {
+                          const acpPartner = host.agents.find((a) => a.id.startsWith('acp:'));
+                          if (acpPartner) setPartner(acpPartner.id);
+                        }
+                      }}
+                    >
+                      <option value="">{t('agentsUnifiedSectionNotes')}</option>
+                      {host.projects.map((p) => (
+                        <option key={p.id} value={p.id}>
+                          {p.name}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+
+                  {host.agents.length > 0 ? (
+                    <label className="rtc-new-select-wrap">
+                      <select
+                        className="rtc-new-select"
+                        aria-label={t('agentsRemotePartnerLabel')}
+                        data-testid="remote-new-partner-select"
+                        value={partner}
+                        onChange={(e) => setPartner(e.target.value)}
+                      >
+                        {host.agents.map((a) => (
+                          <option key={a.id || '__assistant'} value={a.id}>
+                            {a.name}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                  ) : null}
+                </div>
+
+                <div className="rtc-composer__right">
+                  <Button
+                    type="submit"
+                    variant="primary"
+                    size="sm"
+                    loading={starting}
+                    disabled={!prompt.trim()}
+                    data-testid="remote-new-start-btn"
+                    icon={<ArrowUp size={13} />}
+                  >
+                    {starting
+                      ? t('agentsRemoteStarting', { device: host.name })
+                      : t('agentsRemoteStartBtn', { device: host.name })}
+                  </Button>
+                </div>
+              </div>
+            </div>
+
+            {project ? (
+              <div className="rtc-new-branch-strip">
+                <div className="rtc-new-branch-strip__group">
+                  <SegmentedControl<'local' | 'worktree'>
+                    ariaLabel={t('agentsRemoteEnvLabel')}
+                    testIdPrefix="remote-new-env"
+                    value={envMode}
+                    onChange={setEnvMode}
+                    options={[
+                      { value: 'local', label: t('agentsRemoteEnvLocal') },
+                      { value: 'worktree', label: t('agentsRemoteEnvWorktree') },
+                    ]}
+                  />
+                </div>
+
+                {envMode === 'worktree' && branches.length > 0 ? (
+                  <label className="rtc-new-select-wrap">
+                    <GitBranch size={13} aria-hidden="true" />
+                    <select
+                      className="rtc-new-select"
+                      aria-label={t('agentsRemoteBaseBranchLabel')}
+                      data-testid="remote-new-branch-select"
+                      value={baseBranch}
+                      onChange={(e) => setBaseBranch(e.target.value)}
+                    >
+                      {branches.map((b) => (
+                        <option key={b.name} value={b.name}>
+                          {b.name}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                ) : null}
+              </div>
+            ) : null}
+          </div>
         </div>
-      ) : null}
-
-      {error ? (
-        <div className="acp-error-banner" role="alert">
-          {error}
-        </div>
-      ) : null}
-
-      <textarea
-        className="agents-composer__input remote-new-thread__textarea"
-        placeholder={t('agentsRemotePromptPlaceholder', { device: host.name })}
-        aria-label={t('agentsRemotePromptPlaceholder', { device: host.name })}
-        data-testid="remote-new-prompt-input"
-        rows={4}
-        value={prompt}
-        onChange={(e) => setPrompt(e.target.value)}
-      />
-
-      <div className="remote-new-thread__actions">
-        <Button type="button" variant="ghost" size="sm" onClick={onCancel}>
-          {t('agentsRemoteCancelBtn')}
-        </Button>
-        <Button
-          type="submit"
-          variant="primary"
-          size="sm"
-          loading={starting}
-          disabled={!prompt.trim()}
-          data-testid="remote-new-start-btn"
-          icon={<Play size={13} />}
-        >
-          {starting
-            ? t('agentsRemoteStarting', { device: host.name })
-            : t('agentsRemoteStartBtn', { device: host.name })}
-        </Button>
       </div>
     </form>
   );

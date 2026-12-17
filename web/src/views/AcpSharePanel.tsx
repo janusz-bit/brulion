@@ -3,6 +3,7 @@ import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import { Badge, Button, SegmentedControl, Spinner } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
 import {
+  acpShareConfigure,
   acpShareCreatePairingCode,
   acpShareRevokeDevice,
   acpShareStart,
@@ -229,34 +230,43 @@ export function AcpSharePanel() {
   const { t } = useI18n();
   const platform = useAppStore((s) => s.platform);
   const needsSharingHintId = useId();
+  const tailscaleTitleId = useId();
+  const tailscaleDescId = useId();
 
   const [status, setStatus] = useState<AcpShareStatusDto>(DEFAULT_ACP_SHARE_STATUS);
   const [portInput, setPortInput] = useState('8790');
   const [portError, setPortError] = useState<string | null>(null);
   const [useTailscale, setUseTailscale] = useState(false);
-  const [trustTailnet, setTrustTailnet] = useState(false);
+  const [trustTailnet, setTrustTailnet] = useState(true);
   const [busy, setBusy] = useState(false);
+  const [checkingTailscale, setCheckingTailscale] = useState(false);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [revokeId, setRevokeId] = useState<string | null>(null);
   const [nowMs, setNowMs] = useState(() => Date.now());
 
   const supported = isTauriRuntime() && !isAndroidTauri(platform);
 
+  const applyStatus = useCallback((res: AcpShareStatusDto, syncPort = true) => {
+    setStatus(res);
+    if (syncPort) {
+      setPortInput(String(res.port || 8790));
+    }
+    setUseTailscale(res.useTailscale);
+    setTrustTailnet(res.trustTailnet);
+  }, []);
+
   const refresh = useCallback(async () => {
     if (!supported) return;
     try {
       const res = await acpShareStatus();
-      setStatus(res);
-      setPortInput(String(res.port || 8790));
-      setUseTailscale(res.useTailscale);
-      setTrustTailnet(res.trustTailnet);
+      applyStatus(res);
     } catch (err) {
       setStatus((prev) => ({
         ...prev,
         error: err instanceof Error ? err.message : String(err),
       }));
     }
-  }, [supported]);
+  }, [applyStatus, supported]);
 
   useEffect(() => {
     void refresh();
@@ -271,11 +281,121 @@ export function AcpSharePanel() {
 
   const parsedPort = Number.parseInt(portInput, 10);
   const validPort = Number.isFinite(parsedPort) && parsedPort >= 1024 && parsedPort <= 65535;
-  const configDirtyWhileRunning =
-    status.running &&
-    (parsedPort !== status.port ||
-      useTailscale !== status.useTailscale ||
-      trustTailnet !== status.trustTailnet);
+  const portDirtyWhileRunning = status.running && parsedPort !== status.port;
+
+  const handleCheckTailscale = async () => {
+    if (!supported || busy || checkingTailscale) return;
+    setCheckingTailscale(true);
+    try {
+      const res = await acpShareStatus({ probeTailscale: true });
+      applyStatus(res);
+    } catch (err) {
+      setStatus((prev) => ({
+        ...prev,
+        error: err instanceof Error ? err.message : String(err),
+      }));
+    } finally {
+      setCheckingTailscale(false);
+    }
+  };
+
+  const applyToggleChange = async (nextUseTailscale: boolean, nextTrustTailnet: boolean) => {
+    if (busy) return;
+    const prevUseTailscale = useTailscale;
+    const prevTrustTailnet = trustTailnet;
+    setUseTailscale(nextUseTailscale);
+    setTrustTailnet(nextTrustTailnet);
+
+    if (status.running) {
+      if (!validPort) {
+        setUseTailscale(prevUseTailscale);
+        setTrustTailnet(prevTrustTailnet);
+        setPortError(t('acpSharePortInvalid'));
+        return;
+      }
+      setPortError(null);
+      setBusy(true);
+      try {
+        const res = await acpShareStart({
+          port: parsedPort,
+          useTailscale: nextUseTailscale,
+          trustTailnet: nextTrustTailnet,
+        });
+        applyStatus(res);
+      } catch (err) {
+        setUseTailscale(prevUseTailscale);
+        setTrustTailnet(prevTrustTailnet);
+        setStatus((prev) => ({
+          ...prev,
+          error: err instanceof Error ? err.message : String(err),
+        }));
+      } finally {
+        setBusy(false);
+      }
+      return;
+    }
+
+    setBusy(true);
+    try {
+      const res = await acpShareConfigure({
+        ...(validPort ? { port: parsedPort } : {}),
+        useTailscale: nextUseTailscale,
+        trustTailnet: nextTrustTailnet,
+      });
+      applyStatus(res, validPort);
+    } catch (err) {
+      setUseTailscale(prevUseTailscale);
+      setTrustTailnet(prevTrustTailnet);
+      setStatus((prev) => ({
+        ...prev,
+        error: err instanceof Error ? err.message : String(err),
+      }));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleRestartWithPort = async () => {
+    if (busy || !status.running) return;
+    if (!validPort) {
+      setPortError(t('acpSharePortInvalid'));
+      return;
+    }
+    setPortError(null);
+    setBusy(true);
+    try {
+      const res = await acpShareStart({
+        port: parsedPort,
+        useTailscale,
+        trustTailnet,
+      });
+      applyStatus(res);
+    } catch (err) {
+      setStatus((prev) => ({
+        ...prev,
+        error: err instanceof Error ? err.message : String(err),
+      }));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handlePortBlur = async () => {
+    if (busy || status.running || !validPort || parsedPort === status.port) return;
+    try {
+      const res = await acpShareConfigure({
+        port: parsedPort,
+        useTailscale,
+        trustTailnet,
+      });
+      applyStatus(res);
+    } catch (err) {
+      setStatus((prev) => ({
+        ...prev,
+        error: err instanceof Error ? err.message : String(err),
+      }));
+    }
+  };
 
   const handleToggleSharing = async () => {
     if (busy) return;
@@ -290,9 +410,9 @@ export function AcpSharePanel() {
         const res = await acpShareStart({
           port: parsedPort,
           useTailscale,
-          trustTailnet: useTailscale && trustTailnet,
+          trustTailnet,
         });
-        setStatus(res);
+        applyStatus(res);
       } catch (err) {
         setStatus((prev) => ({
           ...prev,
@@ -305,7 +425,7 @@ export function AcpSharePanel() {
       setBusy(true);
       try {
         const res = await acpShareStop();
-        setStatus(res);
+        applyStatus(res);
       } catch (err) {
         setStatus((prev) => ({
           ...prev,
@@ -490,38 +610,78 @@ export function AcpSharePanel() {
                   className="b-field acp-share__port"
                   aria-label={t('acpSharePort')}
                   value={portInput}
+                  disabled={busy}
                   data-testid="acp-share-port"
                   onChange={(e) => {
                     setPortInput(e.target.value);
                     setPortError(null);
                   }}
+                  onBlur={() => void handlePortBlur()}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' && portDirtyWhileRunning && validPort && !busy) {
+                      e.preventDefault();
+                      void handleRestartWithPort();
+                    }
+                  }}
                 />
               </div>
             </div>
 
-            <SettingsSwitchRow
-              title={t('acpShareTailscale')}
-              description={
-                status.tailscaleAvailable
-                  ? t('acpShareTailscaleDesc')
-                  : t('acpShareTailscaleMissing')
-              }
-              checked={useTailscale}
-              disabled={!status.tailscaleAvailable}
-              testId="acp-share-tailscale"
-              onChange={(next) => {
-                setUseTailscale(next);
-                if (!next) setTrustTailnet(false);
-              }}
-            />
+            <div className="sheet-row sp-row">
+              <div>
+                <div id={tailscaleTitleId} className="settings-field-title">
+                  {t('acpShareTailscale')}
+                </div>
+                <div id={tailscaleDescId} className="settings-field-desc">
+                  {status.tailscaleAvailable
+                    ? t('acpShareTailscaleDesc')
+                    : t('acpShareTailscaleMissing')}
+                </div>
+              </div>
+              <div className="sp-row__control">
+                {!status.tailscaleAvailable ? (
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    size="sm"
+                    disabled={busy || checkingTailscale}
+                    data-testid="acp-share-check-tailscale"
+                    onClick={() => void handleCheckTailscale()}
+                  >
+                    {checkingTailscale ? <Spinner size={12} /> : null}
+                    <span>{t('acpShareCheckTailscale')}</span>
+                  </Button>
+                ) : null}
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={useTailscale}
+                  aria-label={t('acpShareTailscale')}
+                  aria-labelledby={tailscaleTitleId}
+                  aria-describedby={tailscaleDescId}
+                  disabled={!status.tailscaleAvailable || busy}
+                  data-testid="acp-share-tailscale"
+                  className={`b-switch ${useTailscale ? 'b-switch--on' : ''}`.trim()}
+                  onClick={() => {
+                    if (status.tailscaleAvailable && !busy) {
+                      void applyToggleChange(!useTailscale, trustTailnet);
+                    }
+                  }}
+                >
+                  <span className="b-switch__track" aria-hidden="true">
+                    <span className="b-switch__thumb" />
+                  </span>
+                </button>
+              </div>
+            </div>
 
             <SettingsSwitchRow
               title={t('acpShareTrustTailnet')}
               description={t('acpShareTrustTailnetDesc')}
-              checked={trustTailnet}
-              disabled={!useTailscale || !status.tailscaleAvailable}
+              checked={useTailscale && trustTailnet}
+              disabled={!useTailscale || !status.tailscaleAvailable || busy}
               testId="acp-share-trust-tailnet"
-              onChange={setTrustTailnet}
+              onChange={(next) => void applyToggleChange(useTailscale, next)}
             />
 
             <div className="sheet-row sp-row">
@@ -542,8 +702,20 @@ export function AcpSharePanel() {
               </div>
             </div>
 
-            {configDirtyWhileRunning ? (
-              <p className="sp-hint">{t('acpShareRestartNote')}</p>
+            {portDirtyWhileRunning ? (
+              <div className="acp-share__restart-row" data-testid="acp-share-restart-row">
+                <p className="sp-hint">{t('acpShareRestartNote')}</p>
+                <Button
+                  type="button"
+                  variant="secondary"
+                  size="sm"
+                  disabled={busy || !validPort}
+                  data-testid="acp-share-restart"
+                  onClick={() => void handleRestartWithPort()}
+                >
+                  {t('acpShareRestart')}
+                </Button>
+              </div>
             ) : null}
           </div>
 

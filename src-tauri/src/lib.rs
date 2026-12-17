@@ -335,6 +335,7 @@ pub fn run() {
                 acp_agents::secret_drop_list_or_discard,
                 acp_agents::acp_devices_manage,
                 acp_agents::acp_share_status,
+                acp_agents::acp_share_configure,
                 acp_agents::acp_share_start,
                 acp_agents::acp_share_stop,
                 acp_agents::acp_share_create_pairing_code,
