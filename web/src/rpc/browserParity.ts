@@ -130,6 +130,56 @@ function writeSecret(key: string, val: string | null | undefined, clear?: boolea
   }
 }
 
+/** The origin of `url`, or null when it has none: not a full web address. */
+function webOrigin(url: string): string | null {
+  try {
+    const { origin } = new URL(url);
+    return origin === 'null' ? null : origin;
+  } catch {
+    return null;
+  }
+}
+
+/** What a secret saved for `url` is bound to: its origin, else the text itself. */
+function destinationOf(url: string): string {
+  return webOrigin(url) ?? url;
+}
+
+/** Where the destination of the secret under `key` is kept. */
+const destinationKey = (key: string): string => `brulion:browser-destination-of:${key}`;
+
+/**
+ * The secret under `key` when it was given for `destination`, else ''. Both are read from the same
+ * storage, this tab's session or the one shared by all tabs. `legacy` tells where the saved config
+ * sends a secret stored before its destination was.
+ */
+function boundSecret(
+  key: string,
+  destination: string | null,
+  legacy: () => string | null,
+): string {
+  try {
+    const store = sessionStorage.getItem(key) !== null ? sessionStorage : localStorage;
+    const secret = store.getItem(key) ?? '';
+    let givenFor = store.getItem(destinationKey(key));
+    // The shared config describes this secret only while no other tab has replaced it.
+    if (givenFor === null && localStorage.getItem(key) === secret) givenFor = legacy();
+    return destination !== null && givenFor === destination ? secret : '';
+  } catch {
+    return '';
+  }
+}
+
+/** Stores `secret` for `destination`; an empty one removes what was stored under `key`. */
+function writeBoundSecret(key: string, secret: string, destination: string): void {
+  writeSecret(key, null, true);
+  writeSecret(destinationKey(key), null, true);
+  if (secret) {
+    writeSecret(destinationKey(key), destination);
+    writeSecret(key, secret);
+  }
+}
+
 function base64EncodeUtf8(input: string): string {
   const bytes = new TextEncoder().encode(input);
   let bin = '';
@@ -427,17 +477,43 @@ export async function browserTestAiConnection(
 /* 3. Browser GitHub & CalDAV Connectivity                                    */
 /* -------------------------------------------------------------------------- */
 
+const DEFAULT_GIT_API = {
+  github: 'https://api.github.com',
+  gitlab: 'https://gitlab.com',
+  forgejo: 'https://codeberg.org',
+} as const;
+
+/** The server a Git host config names: an empty field means the host kind's own. */
+function gitApiBase(hostKind: GitHubConfigDto['hostKind'], apiBaseUrl: string): string {
+  const base = apiBaseUrl.trim().replace(/\/+$/, '');
+  // GitHub's address under another kind is what a blank field used to be saved as.
+  const blank = !base || (hostKind !== 'github' && base === DEFAULT_GIT_API.github);
+  return blank ? DEFAULT_GIT_API[hostKind] : base;
+}
+
+/** The stored Git token when it was given for this host kind and the server of `url`, else ''. */
+function storedGitToken(hostKind: GitHubConfigDto['hostKind'], url: string): string {
+  return boundSecret(KEY_GH_SECRET, `${hostKind} ${destinationOf(url)}`, () => {
+    const saved = readJson<Partial<GitHubConfigDto> | null>(KEY_GH_CFG, null);
+    if (!saved) return null;
+    const kind = saved.hostKind ?? 'github';
+    return `${kind} ${destinationOf(gitApiBase(kind, saved.apiBaseUrl ?? ''))}`;
+  });
+}
+
 export function getBrowserGithubConfig(): GitHubConfigDto {
   const stored = readJson<Partial<GitHubConfigDto>>(KEY_GH_CFG, {});
+  const hostKind =
+    stored.hostKind === 'gitlab' || stored.hostKind === 'forgejo' ? stored.hostKind : 'github';
+  const apiBaseUrl = gitApiBase(hostKind, stored.apiBaseUrl ?? '');
   return {
-    hostKind:
-      stored.hostKind === 'gitlab' || stored.hostKind === 'forgejo' ? stored.hostKind : 'github',
-    apiBaseUrl: stored.apiBaseUrl ?? 'https://api.github.com',
+    hostKind,
+    apiBaseUrl,
     owner: stored.owner ?? '',
     repo: stored.repo ?? '',
     branch: stored.branch ?? 'main',
     subdir: stored.subdir ?? '',
-    hasToken: Boolean(readSecret(KEY_GH_SECRET)),
+    hasToken: Boolean(storedGitToken(hostKind, apiBaseUrl)),
     autoPullOnOpen: Boolean(stored.autoPullOnOpen),
     commitAuthorName: stored.commitAuthorName ?? '',
     commitAuthorEmail: stored.commitAuthorEmail ?? '',
@@ -447,16 +523,21 @@ export function getBrowserGithubConfig(): GitHubConfigDto {
 }
 
 export function saveBrowserGithubConfig(payload: SaveGitHubConfigPayload): GitHubConfigDto {
-  writeSecret(KEY_GH_SECRET, payload.token, payload.clearToken);
   const prev = getBrowserGithubConfig();
+  const apiBaseUrl = gitApiBase(payload.hostKind, payload.apiBaseUrl);
+  // A token is never carried over to another host kind or server without being given again.
+  const token = payload.clearToken
+    ? ''
+    : payload.token?.trim() || storedGitToken(payload.hostKind, apiBaseUrl);
+  writeBoundSecret(KEY_GH_SECRET, token, `${payload.hostKind} ${destinationOf(apiBaseUrl)}`);
   const next: GitHubConfigDto = {
     hostKind: payload.hostKind,
-    apiBaseUrl: payload.apiBaseUrl.trim().replace(/\/+$/, '') || 'https://api.github.com',
+    apiBaseUrl,
     owner: payload.owner.trim(),
     repo: payload.repo.trim(),
     branch: payload.branch.trim() || 'main',
     subdir: payload.subdir.trim(),
-    hasToken: Boolean(readSecret(KEY_GH_SECRET)),
+    hasToken: Boolean(token),
     autoPullOnOpen: Boolean(payload.autoPullOnOpen),
     commitAuthorName: (payload.commitAuthorName ?? '').trim(),
     commitAuthorEmail: (payload.commitAuthorEmail ?? '').trim(),
@@ -475,7 +556,7 @@ export async function browserTestGithubConnection(
     ? {
         ...saved,
         hostKind: payload.hostKind,
-        apiBaseUrl: payload.apiBaseUrl.trim().replace(/\/+$/, ''),
+        apiBaseUrl: gitApiBase(payload.hostKind, payload.apiBaseUrl),
         owner: payload.owner.trim(),
         repo: payload.repo.trim(),
         branch: payload.branch.trim() || 'main',
@@ -490,28 +571,28 @@ export async function browserTestGithubConnection(
       headSha: '',
     };
   }
-  const token = payload?.clearToken ? '' : (payload?.token ?? readSecret(KEY_GH_SECRET));
   let url: string;
   const headers: Record<string, string> = {};
+  // A stored token goes only to the server it was given for.
+  const tokenFor = (target: string): string =>
+    payload?.clearToken ? '' : payload?.token?.trim() || storedGitToken(cfg.hostKind, target);
   if (cfg.hostKind === 'gitlab') {
-    const root = (cfg.apiBaseUrl || 'https://gitlab.com')
-      .replace(/\/+$/, '')
-      .replace(/\/api\/v4$/i, '');
+    const root = cfg.apiBaseUrl.replace(/\/api\/v4$/i, '');
     const projectPath = encodeURIComponent(`${cfg.owner}/${cfg.repo}`);
     url = `${root}/api/v4/projects/${projectPath}`;
     headers.Accept = 'application/json';
+    const token = tokenFor(url);
     if (token) headers['PRIVATE-TOKEN'] = token;
   } else if (cfg.hostKind === 'forgejo') {
-    const root = (cfg.apiBaseUrl || 'https://codeberg.org')
-      .replace(/\/+$/, '')
-      .replace(/\/api\/v1$/i, '');
+    const root = cfg.apiBaseUrl.replace(/\/api\/v1$/i, '');
     url = `${root}/api/v1/repos/${encodeURIComponent(cfg.owner)}/${encodeURIComponent(cfg.repo)}`;
     headers.Accept = 'application/json';
+    const token = tokenFor(url);
     if (token) headers.Authorization = `token ${token}`;
   } else {
-    const base = (cfg.apiBaseUrl || 'https://api.github.com').replace(/\/+$/, '');
-    url = `${base}/repos/${encodeURIComponent(cfg.owner)}/${encodeURIComponent(cfg.repo)}`;
+    url = `${cfg.apiBaseUrl}/repos/${encodeURIComponent(cfg.owner)}/${encodeURIComponent(cfg.repo)}`;
     headers.Accept = 'application/vnd.github+json';
+    const token = tokenFor(url);
     if (token) headers.Authorization = `Bearer ${token}`;
   }
   try {
@@ -548,19 +629,42 @@ export async function browserTestGithubConnection(
   }
 }
 
+type CaldavAddresses = Partial<
+  Pick<CalDavConfigDto, 'serverUrl' | 'calendarUrl' | 'taskListUrl'>
+>;
+
+/** What an account's password is bound to: its server, or without one its calendar's. */
+function caldavDestination(account: CaldavAddresses): string {
+  const { serverUrl, calendarUrl, taskListUrl } = account;
+  return destinationOf(serverUrl?.trim() || calendarUrl?.trim() || taskListUrl?.trim() || '');
+}
+
+/**
+ * The stored password of the primary account, or of the extra account `id`, when it was given for
+ * `destination`, else ''.
+ */
+function storedCaldavPassword(id: string | null, destination: string | null): string {
+  const key = id === null ? KEY_CALDAV_SECRET : `${KEY_CALDAV_EXTRA_SECRET_PREFIX}${id}`;
+  return boundSecret(key, destination, () => {
+    const saved = readJson<Partial<CalDavConfigDto> | null>(KEY_CALDAV_CFG, null);
+    const account = id === null ? saved : saved?.extraAccounts?.find((a) => a.id === id);
+    return account ? caldavDestination(account) : null;
+  });
+}
+
 export function getBrowserCaldavConfig(): CalDavConfigDto {
   const stored = readJson<Partial<CalDavConfigDto>>(KEY_CALDAV_CFG, {});
   const extraAccounts = Array.isArray(stored.extraAccounts)
     ? stored.extraAccounts.map((acct) => ({
         ...acct,
-        hasPassword: Boolean(readSecret(`${KEY_CALDAV_EXTRA_SECRET_PREFIX}${acct.id}`)),
+        hasPassword: Boolean(storedCaldavPassword(acct.id, caldavDestination(acct))),
       }))
     : [];
   return {
     enabled: Boolean(stored.enabled),
     serverUrl: stored.serverUrl ?? '',
     username: stored.username ?? '',
-    hasPassword: Boolean(readSecret(KEY_CALDAV_SECRET)),
+    hasPassword: Boolean(storedCaldavPassword(null, caldavDestination(stored))),
     emailAddresses: Array.isArray(stored.emailAddresses) ? stored.emailAddresses : [],
     calendarUrl: stored.calendarUrl ?? '',
     taskListUrl: stored.taskListUrl ?? '',
@@ -573,19 +677,28 @@ export function getBrowserCaldavConfig(): CalDavConfigDto {
 }
 
 export function saveBrowserCaldavConfig(payload: SaveCalDavConfigPayload): CalDavConfigDto {
-  writeSecret(KEY_CALDAV_SECRET, payload.password, payload.clearPassword);
   const prev = getBrowserCaldavConfig();
+  // A password is never carried over to another server without being given again.
+  const destination = caldavDestination(payload);
+  const password = payload.clearPassword
+    ? ''
+    : payload.password || storedCaldavPassword(null, destination);
+  writeBoundSecret(KEY_CALDAV_SECRET, password, destination);
   const extraAccounts = (payload.extraAccounts ?? []).map((acct, idx) => {
     const id = acct.id?.trim() || `acct-${idx + 1}`;
     const secretKey = `${KEY_CALDAV_EXTRA_SECRET_PREFIX}${id}`;
-    writeSecret(secretKey, acct.password, acct.clearPassword);
+    const acctDestination = caldavDestination(acct);
+    const acctPassword = acct.clearPassword
+      ? ''
+      : acct.password || storedCaldavPassword(id, acctDestination);
+    writeBoundSecret(secretKey, acctPassword, acctDestination);
     return {
       id,
       label: acct.label.trim(),
       enabled: acct.enabled !== false,
       serverUrl: acct.serverUrl.trim(),
       username: acct.username.trim(),
-      hasPassword: Boolean(readSecret(secretKey)),
+      hasPassword: Boolean(acctPassword),
       emailAddresses: (acct.emailAddresses ?? []).map((e) => e.trim()).filter(Boolean),
       calendarUrl: acct.calendarUrl.trim(),
       calendarName: (acct.calendarName ?? '').trim(),
@@ -597,14 +710,14 @@ export function saveBrowserCaldavConfig(payload: SaveCalDavConfigPayload): CalDa
   const nextIds = new Set(extraAccounts.map((a) => a.id));
   for (const prevAcct of prev.extraAccounts) {
     if (!nextIds.has(prevAcct.id)) {
-      writeSecret(`${KEY_CALDAV_EXTRA_SECRET_PREFIX}${prevAcct.id}`, undefined, true);
+      writeBoundSecret(`${KEY_CALDAV_EXTRA_SECRET_PREFIX}${prevAcct.id}`, '', '');
     }
   }
   const next: CalDavConfigDto = {
     enabled: Boolean(payload.enabled),
     serverUrl: payload.serverUrl.trim(),
     username: payload.username.trim(),
-    hasPassword: Boolean(readSecret(KEY_CALDAV_SECRET)),
+    hasPassword: Boolean(password),
     emailAddresses: (payload.emailAddresses ?? []).map((e) => e.trim()).filter(Boolean),
     calendarUrl: payload.calendarUrl.trim(),
     taskListUrl: payload.taskListUrl.trim(),
@@ -632,9 +745,11 @@ export async function browserTestCaldavConnection(
   if (!cfg.serverUrl) {
     return { ok: false, message: 'CalDAV server URL is required.', calendars: [] };
   }
+  // A stored password goes only to the server it was given for, and only the tested account's.
+  const accountId = payload?.accountId?.trim() || null;
   const password = payload?.clearPassword
     ? ''
-    : (payload?.password ?? readSecret(KEY_CALDAV_SECRET));
+    : payload?.password || storedCaldavPassword(accountId, webOrigin(cfg.serverUrl));
   const headers: Record<string, string> = { Depth: '0' };
   if (cfg.username && password) {
     headers.Authorization = `Basic ${base64EncodeUtf8(`${cfg.username}:${password}`)}`;
