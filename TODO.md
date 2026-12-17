@@ -91,18 +91,6 @@ orchestrator runs.
     - Failing-first Vitest store test where the stream resolves with `{ ok: false, text: 'Zażółć gęślą', error: 'Connection lost' }` (and another with streamed `thinking`), verifying both the partial content and the error remain visible in the thread.
     - Command: `npm --prefix web run check`.
 
-- **[P2-BUG] Local LLM: picked `llama-server` path isn't reflected before/after Save, `llama-server` survives app exit as orphan, and concurrent start hits 503** *(council-audit-1 Opus 5.5 + council-audit-4 Sonnet 5.5, 2026-12-17)*
-  - **Scope:** `src-tauri/src/local_ai.rs` (`:1006`, `:1046-1062`, `:1339-1354`), `src-tauri/src/lib.rs` (`RunEvent::Exit` `:604-611`), `web/src/views/SettingsAiLocalSection.tsx` (`:73-76`)
-  - **Problem:**
-    - `ai_local_models_status` only checks persisted `cfg.local_runtime_path`, ignoring the newly picked draft path before and after Save.
-    - `RunEvent::Exit` never calls `local_ai.stop_all()`, leaving `llama-server` running with GBs of RAM after closing Brulion.
-    - `ensure_chat_server` (`:1046-1062`) returns the endpoint while the process is still loading without waiting for `/health`, causing concurrent callers to fail with 503.
-  - **Done when:**
-    - `ai_local_models_status` accepts an optional draft runtime path override; `RunEvent::Exit` calls `stop_all()`; concurrent `ensure_chat_server` callers await the same readiness gate.
-  - **Tests:**
-    - Failing-first Rust tests in `src-tauri/src/local_ai.rs` (explicit runtime path status, concurrent `ensure_chat_server` with delayed `/health`) + desktop test checking child cleanup on exit.
-    - Commands: `(cd src-tauri && cargo test --locked local_ai)`, `npm --prefix web run check`.
-
 - **[P2-BUG] `AcpSharePanel` Error Retry toggles sharing ON/OFF, address row overflows mobile, and Secret Drop files outlive TTL and app exit** *(council-audit-1 Opus 5.5 + council-audit-4 Sonnet 5.5 + council-audit-5 Gemini 4 Hydrogen, 2026-12-17)*
   - **Scope:** `web/src/views/AcpSharePanel.tsx` (`:580-594`, `:687-703`), `web/src/styles/settings-parity.css` (`:62-67`), `src-tauri/src/acp_agents.rs` (`:921`), `src-tauri/src/lib.rs`
   - **Problem:**
