@@ -144,6 +144,50 @@ internal data class Reminder(
 }
 
 /**
+ * A reminder firing `(id, at)` that has already been shown to the user, persisted alongside the
+ * armed set for [AlarmScheduler.MISSED_WINDOW_MS] so neither a late inexact alarm nor a subsequent
+ * schedule/re-arm pass can show the same firing twice.
+ */
+internal data class DeliveredReminder(val id: Int, val at: Long) {
+  fun toJson(): JSONObject = JSONObject().put("id", id).put("at", at)
+
+  companion object {
+    fun of(reminder: Reminder): DeliveredReminder = DeliveredReminder(reminder.id, reminder.at)
+
+    fun fromJson(json: JSONObject): DeliveredReminder? =
+      try {
+        DeliveredReminder(id = json.getInt("id"), at = json.getLong("at"))
+      } catch (_: JSONException) {
+        null
+      }
+
+    fun listToJson(items: Collection<DeliveredReminder>): String {
+      val array = JSONArray()
+      for (item in items) {
+        array.put(item.toJson())
+      }
+      return array.toString()
+    }
+
+    fun setFromJson(raw: String?): Set<DeliveredReminder> {
+      if (raw.isNullOrEmpty()) return emptySet()
+      val array =
+        try {
+          JSONArray(raw)
+        } catch (_: JSONException) {
+          return emptySet()
+        }
+      val items = LinkedHashSet<DeliveredReminder>(array.length())
+      for (i in 0 until array.length()) {
+        val json = array.optJSONObject(i) ?: continue
+        fromJson(json)?.let { items.add(it) }
+      }
+      return items
+    }
+  }
+}
+
+/**
  * The armed reminders, persisted in SharedPreferences so they can be re-armed after a reboot,
  * an app update or a clock change, when the web app is not running.
  *
@@ -160,29 +204,41 @@ internal class ReminderStore(context: Context) {
   /** Time-zone id the stored times belong to (null before the first save). */
   fun zone(): String? = prefs.getString(KEY_ZONE, null)
 
-  fun save(items: List<Reminder>, zone: String) {
-    prefs.edit().putString(KEY_ITEMS, Reminder.listToJson(items)).putString(KEY_ZONE, zone).apply()
+  /** Recently delivered `(id, at)` firings kept to prevent duplicate missed/late notifications. */
+  fun delivered(): Set<DeliveredReminder> =
+    DeliveredReminder.setFromJson(prefs.getString(KEY_DELIVERED, null))
+
+  fun save(items: List<Reminder>, zone: String, delivered: Set<DeliveredReminder>? = null) {
+    val editor =
+      prefs.edit()
+        .putString(KEY_ITEMS, Reminder.listToJson(items))
+        .putString(KEY_ZONE, zone)
+    if (delivered != null) {
+      editor.putString(KEY_DELIVERED, DeliveredReminder.listToJson(delivered))
+    }
+    editor.apply()
   }
 
-  /** Adds or replaces the reminder with the same id (keeps the stored zone). */
+  /** Adds or replaces the reminder with the same id (keeps the stored zone and delivered set). */
   fun upsert(reminder: Reminder) {
     val items = load().filter { it.id != reminder.id } + reminder
     save(items, zone() ?: TimeZone.getDefault().id)
   }
 
-  /** Forgets reminder [id] once it fired (a later entry with the same id is kept). */
-  fun removeFired(id: Int, now: Long) {
-    val items = load()
-    val kept = items.filterNot { it.id == id && it.at <= now + FIRE_TOLERANCE_MS }
-    if (kept.size != items.size) {
-      save(kept, zone() ?: TimeZone.getDefault().id)
-    }
+  /**
+   * Records [reminder] as delivered and forgets any matching due entry in the armed set.
+   * Returns false when this exact `(id, at)` firing was already shown within the missed window.
+   */
+  fun recordFired(reminder: Reminder, now: Long): Boolean {
+    val transition = AlarmSetPlan.recordFired(load(), delivered(), reminder, now)
+    save(transition.armed, zone() ?: TimeZone.getDefault().id, transition.delivered)
+    return transition.firstDelivery
   }
 
   private companion object {
     const val PREFS_NAME = "io.github.januszbit.brulion.android.reminders"
     const val KEY_ITEMS = "items"
     const val KEY_ZONE = "zone"
-    const val FIRE_TOLERANCE_MS = 60_000L
+    const val KEY_DELIVERED = "delivered"
   }
 }

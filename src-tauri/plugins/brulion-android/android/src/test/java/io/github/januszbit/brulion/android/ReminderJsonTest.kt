@@ -76,4 +76,19 @@ class ReminderJsonTest {
     arg.ringMinutes = 600
     assertEquals(RingTimeout.MAX_MINUTES, arg.toReminder().ringMinutes)
   }
+
+  @Test
+  fun deliveredReminderRoundTripsAndSkipsBrokenEntries() {
+    val first = DeliveredReminder(id = -42, at = 1_800_000_000_000L)
+    val second = DeliveredReminder(id = 7, at = 1_800_000_300_000L)
+    val encoded = DeliveredReminder.listToJson(listOf(first, second, first))
+    assertEquals(setOf(first, second), DeliveredReminder.setFromJson(encoded))
+    assertTrue(DeliveredReminder.setFromJson(null).isEmpty())
+    assertTrue(DeliveredReminder.setFromJson("").isEmpty())
+    assertTrue(DeliveredReminder.setFromJson("nie json").isEmpty())
+    assertEquals(
+      setOf(second),
+      DeliveredReminder.setFromJson("""[{"id":1},{"at":5},"zły",{"id":7,"at":1800000300000}]""")
+    )
+  }
 }

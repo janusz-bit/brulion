@@ -6,15 +6,18 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 
-/** A reminder came due (AlarmManager): forget it and show the notification. */
+/** A reminder came due (AlarmManager): forget it and show the notification once. */
 class ReminderReceiver : BroadcastReceiver() {
   override fun onReceive(context: Context, intent: Intent) {
     if (intent.action != Actions.FIRE) return
     val reminder = Reminder.fromIntent(intent) ?: return
-    synchronized(AlarmScheduler.lock) {
-      ReminderStore(context).removeFired(reminder.id, System.currentTimeMillis())
+    val shouldShow =
+      synchronized(AlarmScheduler.lock) {
+        ReminderStore(context).recordFired(reminder, System.currentTimeMillis())
+      }
+    if (shouldShow) {
+      ReminderNotifier.show(context, reminder)
     }
-    ReminderNotifier.show(context, reminder)
   }
 }
 

@@ -11,8 +11,175 @@ import android.os.Build
 import android.util.Log
 import java.util.TimeZone
 
-/** The pure set arithmetic of [AlarmScheduler.replaceAll], kept apart so it is testable on the JVM. */
+/**
+ * The pure set arithmetic of [AlarmScheduler.replaceAll], [AlarmScheduler.rearmFromStore], and
+ * [ReminderReceiver], kept apart so it is testable on the JVM.
+ */
 internal object AlarmSetPlan {
+  /** Tolerance for an alarm delivered slightly ahead of its target epoch ms. */
+  const val FIRE_TOLERANCE_MS = 60_000L
+
+  data class Plan(
+    /** Future reminders (`at > now`) to arm with AlarmManager and keep in [ReminderStore]. */
+    val armed: List<Reminder>,
+    /** Undelivered stored reminders within `[now - missedWindowMs, now]` to show immediately as missed. */
+    val missed: List<Reminder>,
+    /** Pruned delivered set including any newly surfaced [missed] entries. */
+    val delivered: Set<DeliveredReminder>
+  )
+
+  data class FiredTransition(
+    val firstDelivery: Boolean,
+    val armed: List<Reminder>,
+    val delivered: Set<DeliveredReminder>
+  )
+
+  /** True when [at] is due (`at <= now`) and at most [missedWindowMs] old, without signed Long overflow. */
+  fun isWithinMissedWindow(
+    at: Long,
+    now: Long,
+    missedWindowMs: Long = AlarmScheduler.MISSED_WINDOW_MS
+  ): Boolean {
+    if (at > now) return false
+    val window = missedWindowMs.coerceAtLeast(0L)
+    val cutoff = if (now >= Long.MIN_VALUE + window) now - window else Long.MIN_VALUE
+    return at >= cutoff
+  }
+
+  /** Keeps only [delivered] records still within `[now - missedWindowMs, now + FIRE_TOLERANCE_MS]`. */
+  fun pruneDelivered(
+    delivered: Set<DeliveredReminder>,
+    now: Long,
+    missedWindowMs: Long = AlarmScheduler.MISSED_WINDOW_MS
+  ): Set<DeliveredReminder> {
+    if (delivered.isEmpty()) return emptySet()
+    val window = missedWindowMs.coerceAtLeast(0L)
+    val cutoff = if (now >= Long.MIN_VALUE + window) now - window else Long.MIN_VALUE
+    val upper =
+      if (now <= Long.MAX_VALUE - FIRE_TOLERANCE_MS) now + FIRE_TOLERANCE_MS else Long.MAX_VALUE
+    val kept = LinkedHashSet<DeliveredReminder>(delivered.size)
+    for (entry in delivered) {
+      if (entry.at in cutoff..upper) {
+        kept.add(entry)
+      }
+    }
+    return kept
+  }
+
+  /** Shifts non-snoozed wall-clock reminders when the device time zone changed since they were stored. */
+  fun shiftZone(items: List<Reminder>, storedZoneId: String?, currentZone: TimeZone): List<Reminder> {
+    if (items.isEmpty() || storedZoneId.isNullOrEmpty() || storedZoneId == currentZone.id) {
+      return items
+    }
+    val from = TimeZone.getTimeZone(storedZoneId)
+    // Snoozes are "in 10 minutes", not a wall-clock time: they stay where they are.
+    return items.map { if (it.snoozed) it else it.copy(at = WallClock.shift(it.at, from, currentZone)) }
+  }
+
+  /**
+   * Computes the full transition for [AlarmScheduler.replaceAll]:
+   * - [Plan.armed]: future reminders from [incoming] (last duplicate id wins, never a snooze) plus
+   *   still-pending native snoozes from [previous] whose id is not rescheduled in the future by
+   *   [incoming], sorted by time then id and capped at [AlarmScheduler.MAX_ALARMS].
+   * - [Plan.missed]: previously stored reminders that came due (`now - missedWindowMs <= at <= now`),
+   *   were not rescheduled into the future by [incoming], and are not already in [delivered],
+   *   sorted by time then id.
+   * - [Plan.delivered]: [delivered] pruned to the active window plus every entry in [Plan.missed].
+   */
+  fun plan(
+    previous: List<Reminder>,
+    incoming: List<Reminder>,
+    now: Long,
+    delivered: Set<DeliveredReminder> = emptySet(),
+    missedWindowMs: Long = AlarmScheduler.MISSED_WINDOW_MS
+  ): Plan {
+    val latestIncoming = LinkedHashMap<Int, Reminder>()
+    for (reminder in incoming) {
+      latestIncoming[reminder.id] = reminder.copy(snoozed = false)
+    }
+    val latestPrevious = LinkedHashMap<Int, Reminder>()
+    for (reminder in previous) {
+      latestPrevious[reminder.id] = reminder
+    }
+
+    val fresh = latestIncoming.values.filter { it.at > now }
+    val freshIds = fresh.mapTo(HashSet()) { it.id }
+    val keptSnoozes = latestPrevious.values.filter { it.snoozed && it.at > now && it.id !in freshIds }
+    val armed =
+      (fresh + keptSnoozes)
+        .sortedWith(compareBy<Reminder> { it.at }.thenBy { it.id })
+        .take(AlarmScheduler.MAX_ALARMS)
+
+    val activeDelivered = LinkedHashSet(pruneDelivered(delivered, now, missedWindowMs))
+    val missed =
+      latestPrevious.values
+        .filter { reminder ->
+          reminder.id !in freshIds &&
+            isWithinMissedWindow(reminder.at, now, missedWindowMs) &&
+            DeliveredReminder.of(reminder) !in activeDelivered
+        }
+        .sortedWith(compareBy<Reminder> { it.at }.thenBy { it.id })
+
+    for (reminder in missed) {
+      activeDelivered.add(DeliveredReminder.of(reminder))
+    }
+
+    return Plan(armed = armed, missed = missed, delivered = activeDelivered)
+  }
+
+  /**
+   * Computes the transition for [AlarmScheduler.rearmFromStore] (already time-zone shifted):
+   * future stored entries stay armed, undelivered due entries within [missedWindowMs] surface once
+   * as missed, and older due entries are dropped.
+   */
+  fun rearm(
+    stored: List<Reminder>,
+    now: Long,
+    delivered: Set<DeliveredReminder> = emptySet(),
+    missedWindowMs: Long = AlarmScheduler.MISSED_WINDOW_MS
+  ): Plan {
+    val latestStored = LinkedHashMap<Int, Reminder>()
+    for (reminder in stored) {
+      latestStored[reminder.id] = reminder
+    }
+    val armed =
+      latestStored.values
+        .filter { it.at > now }
+        .sortedWith(compareBy<Reminder> { it.at }.thenBy { it.id })
+    val activeDelivered = LinkedHashSet(pruneDelivered(delivered, now, missedWindowMs))
+    val missed =
+      latestStored.values
+        .filter { reminder ->
+          isWithinMissedWindow(reminder.at, now, missedWindowMs) &&
+            DeliveredReminder.of(reminder) !in activeDelivered
+        }
+        .sortedWith(compareBy<Reminder> { it.at }.thenBy { it.id })
+    for (reminder in missed) {
+      activeDelivered.add(DeliveredReminder.of(reminder))
+    }
+    return Plan(armed = armed, missed = missed, delivered = activeDelivered)
+  }
+
+  /**
+   * Records an AlarmManager [fired] delivery: removes matching due entries from [previous] and
+   * adds `(id, at)` to [delivered], reporting [FiredTransition.firstDelivery] = false when this
+   * exact firing was already shown (e.g. surfaced as missed on app open moments earlier).
+   */
+  fun recordFired(
+    previous: List<Reminder>,
+    delivered: Set<DeliveredReminder>,
+    fired: Reminder,
+    now: Long,
+    missedWindowMs: Long = AlarmScheduler.MISSED_WINDOW_MS
+  ): FiredTransition {
+    val active = LinkedHashSet(pruneDelivered(delivered, now, missedWindowMs))
+    val firstDelivery = active.add(DeliveredReminder.of(fired))
+    val toleranceUpper =
+      if (now <= Long.MAX_VALUE - FIRE_TOLERANCE_MS) now + FIRE_TOLERANCE_MS else Long.MAX_VALUE
+    val kept = previous.filterNot { it.id == fired.id && it.at <= toleranceUpper }
+    return FiredTransition(firstDelivery = firstDelivery, armed = kept, delivered = active)
+  }
+
   /**
    * The reminders to keep armed after the frontend sent [incoming], given the stored [previous]
    * set: the last entry of a duplicated id wins (as a plain reminder, not a snooze), reminders
@@ -20,18 +187,8 @@ internal object AlarmSetPlan {
    * unless [incoming] has the same id still to come; sorted by time, then id, at most
    * [AlarmScheduler.MAX_ALARMS].
    */
-  fun merge(previous: List<Reminder>, incoming: List<Reminder>, now: Long): List<Reminder> {
-    val latest = LinkedHashMap<Int, Reminder>()
-    for (reminder in incoming) {
-      latest[reminder.id] = reminder.copy(snoozed = false)
-    }
-    val fresh = latest.values.filter { it.at > now }
-    val freshIds = fresh.mapTo(HashSet()) { it.id }
-    val keptSnoozes = previous.filter { it.snoozed && it.at > now && it.id !in freshIds }
-    return (fresh + keptSnoozes)
-      .sortedWith(compareBy<Reminder> { it.at }.thenBy { it.id })
-      .take(AlarmScheduler.MAX_ALARMS)
-  }
+  fun merge(previous: List<Reminder>, incoming: List<Reminder>, now: Long): List<Reminder> =
+    plan(previous, incoming, now).armed
 }
 
 /**
@@ -51,7 +208,7 @@ internal object AlarmScheduler {
   /** Android refuses more than 500 concurrent alarms per app; keep room for snoozes. */
   const val MAX_ALARMS = 400
 
-  /** Reminders missed while the phone was off are still shown if at most this old. */
+  /** Reminders missed while the phone was off or deferred are still shown if at most this old. */
   const val MISSED_WINDOW_MS = 24L * 60 * 60 * 1000
 
   data class Result(val scheduled: Int, val exact: Boolean)
@@ -63,9 +220,10 @@ internal object AlarmScheduler {
   }
 
   /**
-   * Replaces the whole set with [incoming]: past reminders are skipped, the last entry of a
-   * duplicated id wins, native snoozes still pending are kept unless the frontend sent the same
-   * id again. Alarms of reminders that are gone are cancelled.
+   * Replaces the whole set with [incoming]: future entries are armed (last entry of a duplicated
+   * id wins, pending native snoozes are kept unless the frontend sent the same id in the future),
+   * undelivered stored entries that came due within [MISSED_WINDOW_MS] are shown once as missed,
+   * and alarms of reminders no longer armed are cancelled.
    */
   fun replaceAll(
     context: Context,
@@ -74,19 +232,23 @@ internal object AlarmScheduler {
   ): Result =
     synchronized(lock) {
       val store = ReminderStore(context)
-      val previous = store.load()
-      val next = AlarmSetPlan.merge(previous, incoming, now)
+      val zone = TimeZone.getDefault()
+      val previous = AlarmSetPlan.shiftZone(store.load(), store.zone(), zone)
+      val plan = AlarmSetPlan.plan(previous, incoming, now, store.delivered())
 
-      val nextIds = next.mapTo(HashSet()) { it.id }
+      val nextIds = plan.armed.mapTo(HashSet()) { it.id }
       for (reminder in previous) {
         if (reminder.id !in nextIds) cancel(context, reminder.id)
       }
       val exact = canScheduleExact(context)
-      for (reminder in next) {
+      for (reminder in plan.armed) {
         arm(context, reminder, exact)
       }
-      store.save(next, TimeZone.getDefault().id)
-      Result(next.size, exact)
+      store.save(plan.armed, zone.id, plan.delivered)
+      for (reminder in plan.missed) {
+        ReminderNotifier.show(context, reminder, missed = true)
+      }
+      Result(plan.armed.size, exact)
     }
 
   /**
@@ -98,32 +260,28 @@ internal object AlarmScheduler {
   fun rearmFromStore(context: Context, now: Long = System.currentTimeMillis()) {
     synchronized(lock) {
       val store = ReminderStore(context)
-      var items = store.load()
+      val items = store.load()
       val zone = TimeZone.getDefault()
       val storedZone = store.zone()
-      if (items.isEmpty()) {
-        if (storedZone != zone.id) store.save(items, zone.id)
+      val delivered = store.delivered()
+      if (items.isEmpty() && delivered.isEmpty()) {
+        if (storedZone != zone.id) store.save(items, zone.id, emptySet())
         return
       }
-      if (storedZone != null && storedZone != zone.id) {
-        val from = TimeZone.getTimeZone(storedZone)
-        // Snoozes are "in 10 minutes", not a wall-clock time: they stay where they are.
-        items = items.map { if (it.snoozed) it else it.copy(at = WallClock.shift(it.at, from, zone)) }
+      val shifted = AlarmSetPlan.shiftZone(items, storedZone, zone)
+      val rearmed = AlarmSetPlan.rearm(shifted, now, delivered)
+      val nextIds = rearmed.armed.mapTo(HashSet()) { it.id }
+      for (reminder in shifted) {
+        if (reminder.id !in nextIds) cancel(context, reminder.id)
       }
       val exact = canScheduleExact(context)
-      val future = ArrayList<Reminder>()
-      for (reminder in items) {
-        if (reminder.at > now) {
-          arm(context, reminder, exact)
-          future.add(reminder)
-        } else {
-          cancel(context, reminder.id)
-          if (now - reminder.at <= MISSED_WINDOW_MS) {
-            ReminderNotifier.show(context, reminder, missed = true)
-          }
-        }
+      for (reminder in rearmed.armed) {
+        arm(context, reminder, exact)
       }
-      store.save(future, zone.id)
+      store.save(rearmed.armed, zone.id, rearmed.delivered)
+      for (reminder in rearmed.missed) {
+        ReminderNotifier.show(context, reminder, missed = true)
+      }
     }
   }
 
