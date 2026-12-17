@@ -420,7 +420,12 @@ action **`io.github.januszbit.brulion.action.RUN`** (both as a broadcast and on
   AI or remote ACP agent sessions (`brulion-cli acp serve`, [docs/CLI.md](CLI.md)) are running,
   Brulion starts `AgentService` (`FOREGROUND_SERVICE_TYPE_DATA_SYNC`) with a quiet ongoing
   notification (including a **Stop** action) and a timed partial wake lock so turns complete with
-  the screen off. Toggle it in *Settings → Android → Keep agents running with the screen off*
+  the screen off. It counts this device's own turns and the running threads of paired devices
+  (`web/src/shell/agentActivity.ts`: reported by the Agents view, followed by
+  `AndroidPlatformBridge` once that view is closed), names them unless the app is locked, and stays
+  up for 3 minutes when a device stops answering. **Stop** (**Stop all** for several) ends every
+  turn it names: the plugin emits `agent-stop-requested`, the app cancels the turns and ends the
+  service; unanswered, the service ends by itself after 10 seconds. Toggle it in *Settings → Android → Keep agents running with the screen off*
   (requires notification permission). Note: the Android APK does not bundle on-device `llama.cpp`
   or `whisper.cpp` binaries (`src-tauri/src/local_ai.rs` spawns an external `llama-server`); use
   cloud providers or a remote agent on your computer from Android.

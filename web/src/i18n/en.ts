@@ -4320,6 +4320,11 @@ export const en: TranslationDict = {
   androidSetAgentActive: 'Active sessions: {count}',
   androidSetAgentIdle: 'No active sessions',
   androidSetAgentNeedsNotif: 'Allow notifications first, or Android will stop the sessions.',
+  androidAgentNotifOne: 'An AI agent is answering…',
+  androidAgentNotifMany: 'AI agents at work: {count}',
+  androidAgentNotifStop: 'Stop',
+  androidAgentNotifStopAll: 'Stop all',
+  androidAgentNotifStopFailed: 'Could not stop: {name}',
 
   androidSetCardHelpersTitle: 'Android helpers',
   androidSetCardHelpersDesc: 'System features Brulion uses on this device.',

@@ -531,7 +531,7 @@ neutral values (`granted: true`, `scheduled: 0`, empty activation).
 | `copy_sensitive_clipboard` | `{ text: string }` | `null` — copies text marked `ClipDescription.EXTRA_IS_SENSITIVE` on Android 13+ (the system then shows no preview of it); what the page's `copySecret` uses on Android. On the desktop this command of the plugin does nothing: there the app's own `clipboard_copy_secret` copies |
 | `schedule_background_check` | `{ enabled: boolean; intervalMinutes?: number }` | `{ scheduled: boolean; lastRunAt?: string; lastResult?: string }` — schedules/cancels periodic `BackgroundCheckJob` via `JobScheduler` |
 | `run_background_check_now` | – | `{ ok: boolean; ranAt: string; summary: string }` — triggers an immediate background check pass (reminders + widget refresh) |
-| `set_agent_service` | `{ active: boolean; title?: string; body?: string; kind?: string; count?: number }` | `{ running: boolean }` — starts or stops the `AgentService` foreground service keeping AI/ACP sessions alive with screen off |
+| `set_agent_service` | `{ active: boolean; title?: string; body?: string; stop?: string; kind?: string; count?: number }` | `{ running: boolean }` — starts or stops the `AgentService` foreground service keeping AI/ACP sessions alive with screen off; `stop` is its Stop button's label (the plugin's own when left out) |
 | `pick_saf_tree` | – | `{ uri?: string; displayName?: string; cancelled: boolean }` — opens Android `ACTION_OPEN_DOCUMENT_TREE` and persists read/write grant |
 | `saf_list_tree` | `{ treeUri: string }` | `{ json: string }` — lists a picked SAF document tree (`Documents.kt` / `TreeFolder.kt`) |
 | `saf_sync_folder` | `{ treeUri: string; localDir: string; direction?: string }` | `{ copiedToLocal: number; copiedToTree: number; deleted: number; syncedAt: string; error?: string }` — syncs a picked SAF folder with a local notebook directory (`TreeFolder.kt`) |
@@ -545,7 +545,7 @@ neutral values (`granted: true`, `scheduled: 0`, empty activation).
 
 `AndroidReminder = { id: number /* int32; a uint32 is wrapped into int32 */; title: string; body: string; at: number /* epoch ms */; alarm: boolean; path: string; line: number; ringMinutes?: number /* alarms: ring time, default 10, clamped to 1–60 */ }`.
 
-The plugin also emits the events `notification-activated` `{ path, line }`, `share-received` `{ json }`, `automation-uri` `{ uri }`, and `widget-inbox-updated` `{ pendingCount }` (listen with
+The plugin also emits the events `notification-activated` `{ path, line }`, `share-received` `{ json }`, `automation-uri` `{ uri }`, `widget-inbox-updated` `{ pendingCount }`, and `agent-stop-requested` `{}` — Stop tapped in the `AgentService` notification (listen with
 `addPluginListener('brulion-android', '<event>', cb)`).
 
 ## Desktop spell-check dictionaries

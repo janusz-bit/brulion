@@ -244,6 +244,7 @@ pub(crate) async fn set_agent_service<R: Runtime>(
     active: bool,
     title: Option<String>,
     body: Option<String>,
+    stop: Option<String>,
     kind: Option<String>,
     count: Option<u32>,
 ) -> Result<AgentServiceResult, String> {
@@ -253,6 +254,7 @@ pub(crate) async fn set_agent_service<R: Runtime>(
             active,
             title,
             body,
+            stop,
             kind,
             count,
         },

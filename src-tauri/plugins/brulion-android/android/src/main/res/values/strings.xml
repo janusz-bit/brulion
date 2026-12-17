@@ -37,4 +37,5 @@
     <string name="brulion_channel_agents">AI przy pracy</string>
     <string name="brulion_channel_agents_description">Aktywne sesje agentów AI działają dalej przy wygaszonym ekranie</string>
     <string name="brulion_agent_working">Agent AI odpowiada…</string>
+    <string name="brulion_agent_stop">Zatrzymaj</string>
 </resources>

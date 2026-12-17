@@ -42,6 +42,7 @@ import {
   widgetInboxSavedCount,
   widgetInboxSummaryItems,
 } from '@/shell/widgetInbox';
+import { agentServiceState, useRunningAgents } from '@/shell/agentActivity';
 import { useAppStore } from '@/store/appStore';
 import {
   InlineConfirm,
@@ -196,7 +197,7 @@ export function SettingsAndroidSection({
   const lockStatus = useAppStore((s) => s.lockStatus);
   const vaultPath = useAppStore((s) => s.vaultPath);
   const isDocsVault = useAppStore((s) => s.isDocsVault);
-  const agentThreads = useAppStore((s) => s.agentThreads);
+  const runningAgents = useRunningAgents();
   const refreshCoreData = useAppStore((s) => s.refreshCoreData);
 
   const {
@@ -402,9 +403,7 @@ export function SettingsAndroidSection({
   const alarmRingtoneUri = settings?.androidAlarmRingtoneUri ?? '';
   const alarmRingtoneTitle = settings?.androidAlarmRingtoneTitle ?? '';
 
-  const activeAgentSessions = agentThreads.filter(
-    (thread) => thread.state === 'working' || thread.state === 'waiting',
-  ).length;
+  const activeAgentSessions = runningAgents.length;
   const isAgentRunning = agentServiceRunning || (agentServiceEnabled && activeAgentSessions > 0);
 
   const handleChooseSaf = async () => {
@@ -589,10 +588,9 @@ export function SettingsAndroidSection({
   const handleAgentServiceToggle = async (next: boolean) => {
     await savePatch({ androidAgentServiceEnabled: next });
     try {
-      const res = await setAndroidAgentService({
-        active: next && activeAgentSessions > 0,
-        count: activeAgentSessions,
-      });
+      const res = await setAndroidAgentService(
+        agentServiceState(runningAgents, next, lockStatus.locked, t),
+      );
       setAgentServiceRunning(res.running);
     } catch {
       setAgentServiceRunning(false);

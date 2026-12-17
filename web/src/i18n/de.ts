@@ -4331,6 +4331,11 @@ export const de: TranslationDict = {
   androidSetAgentActive: 'Aktive Sitzungen: {count}',
   androidSetAgentIdle: 'Keine aktiven Sitzungen',
   androidSetAgentNeedsNotif: 'Erlauben Sie zuerst Benachrichtigungen, sonst beendet Android die Sitzungen.',
+  androidAgentNotifOne: 'Ein KI-Agent antwortet…',
+  androidAgentNotifMany: 'KI-Agenten bei der Arbeit: {count}',
+  androidAgentNotifStop: 'Stopp',
+  androidAgentNotifStopAll: 'Alle stoppen',
+  androidAgentNotifStopFailed: 'Konnte nicht gestoppt werden: {name}',
 
   androidSetCardHelpersTitle: 'Android-Helfer',
   androidSetCardHelpersDesc: 'Systemfunktionen, die Brulion auf diesem Gerät nutzt.',

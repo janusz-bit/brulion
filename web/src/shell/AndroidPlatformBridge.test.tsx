@@ -1,17 +1,23 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import type { ReactNode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   ANDROID_PLUGIN_NAME,
   BrulionClient,
   createMockTransport,
   RpcCallError,
+  type AgentThread,
   type CalendarItem,
+  type RemoteHostStateDto,
   type RpcMethodName,
   type RpcParams,
   type RpcResult,
   type RpcTransport,
 } from '@/rpc';
 import { useAppStore } from '@/store/appStore';
+import { AgentsView } from '@/views/AgentsView';
+import { SettingsAndroidSection } from '@/views/SettingsAndroidSection';
+import { REMOTE_LOST_GRACE_MS, reportRemoteHosts, resetAgentActivity } from './agentActivity';
 import { AndroidPlatformBridge } from './AndroidPlatformBridge';
 
 const eventInternals = window as unknown as {
@@ -20,24 +26,28 @@ const eventInternals = window as unknown as {
 
 interface MockAndroidNativeOptions {
   pendingShare?: Record<string, unknown> | null;
+  /** Answers a command before the harness's own stubs; `undefined` leaves it to them. */
+  native?: (command: string, args: Record<string, unknown>) => unknown;
 }
 
 function setupAndroidTauriInternals(options: MockAndroidNativeOptions = {}) {
   let pendingShare = options.pendingShare ?? null;
   const listeners = new Map<string, Array<(payload: unknown) => void>>();
-  const callbacks = new Map<number, (event: { payload: unknown }) => void>();
+  const callbacks = new Map<number, (event: unknown) => void>();
   const scheduledBatches: Array<Array<{ id?: string; title?: string; at?: number }>> = [];
   const widgetSnapshots: Array<Record<string, unknown>> = [];
   let nextId = 1;
 
   window.__TAURI_INTERNALS__ = {
     convertFileSrc: vi.fn((filePath: string) => `asset://localhost/${encodeURIComponent(filePath)}`),
-    transformCallback: vi.fn((cb: (event: { payload: unknown }) => void) => {
+    transformCallback: vi.fn((cb: (event: unknown) => void) => {
       const id = nextId++;
       callbacks.set(id, cb);
       return id;
     }),
     invoke: vi.fn(async (command: string, args: Record<string, unknown> = {}) => {
+      const own = options.native?.(command, args);
+      if (own !== undefined) return own;
       switch (command) {
         case 'plugin:brulion-android|take_share_payload': {
           const out = pendingShare ? { json: JSON.stringify(pendingShare) } : {};
@@ -49,9 +59,11 @@ function setupAndroidTauriInternals(options: MockAndroidNativeOptions = {}) {
           return { actionsJson: '[]', doneKeys: [], pendingCount: 0 };
         case 'plugin:brulion-android|register_listener': {
           const event = String(args.event ?? '');
-          const handlerId = Number(args.handler);
+          // A Tauri `Channel`: its messages are numbered from 0.
+          const handlerId = (args.handler as { id: number }).id;
+          let index = 0;
           const list = listeners.get(event) ?? [];
-          list.push((payload) => callbacks.get(handlerId)?.({ payload }));
+          list.push((message) => callbacks.get(handlerId)?.({ index: index++, message }));
           listeners.set(event, list);
           return undefined;
         }
@@ -90,6 +102,12 @@ function setupAndroidTauriInternals(options: MockAndroidNativeOptions = {}) {
       for (const fn of listeners.get('share-received') ?? []) {
         fn(msg);
       }
+    },
+    listensFor(event: string) {
+      return listeners.has(event);
+    },
+    emit(event: string) {
+      for (const fn of listeners.get(event) ?? []) fn({});
     },
   };
 }
@@ -665,5 +683,333 @@ describe('AndroidPlatformBridge Docs vault isolation and debounced widget refres
     expect(natives.widgetSnapshots).toHaveLength(2);
     const secondTasks = natives.widgetSnapshots[1]!.tasks as Array<{ text?: string }>;
     expect(secondTasks.some((t) => t.text?.includes('Zadanie źródło'))).toBe(true);
+  });
+});
+
+describe('AgentService: the agents at work and the notification\'s Stop', () => {
+  interface ServiceCall {
+    active: boolean;
+    count?: number;
+    title?: string;
+    body?: string;
+    stop?: string;
+  }
+
+  let chats: Array<{ path: string; name: string; state: string }>;
+  let hostOnline: boolean;
+  let stopFails: boolean;
+  let serviceRefused: boolean;
+  let linkedSession: Record<string, unknown> | undefined;
+  let service: ServiceCall[];
+  let calls: Array<{ command: string; args: Record<string, unknown> }>;
+
+  function host(over: Partial<RemoteHostStateDto> = {}): RemoteHostStateDto {
+    return {
+      deviceId: 'dev_pi',
+      name: 'Malina żółta',
+      host: 'pi.local',
+      url: 'http://pi.local:8790',
+      online: hostOnline,
+      appAvailable: true,
+      features: [],
+      revision: 1,
+      chats: hostOnline
+        ? chats.map((chat) => ({
+            partner: 'acp:claude',
+            partnerName: 'Claude',
+            status: '',
+            question: '',
+            failure: '',
+            project: '',
+            worktree: '',
+            branch: '',
+            messages: 1,
+            waiting: 0,
+            held: false,
+            ended: '',
+            changed: 0,
+            ...chat,
+          }))
+        : [],
+      agents: [],
+      projects: [],
+      ...over,
+    };
+  }
+
+  const native = (command: string, args: Record<string, unknown>): unknown => {
+    calls.push({ command, args });
+    switch (command) {
+      case 'acp_remote_overview':
+        return { devices: [host()] };
+      case 'acp_remote_thread_stop':
+        if (stopFails) throw new Error('Connection refused');
+        chats = chats.map((chat) => (chat.path === args.path ? { ...chat, state: 'idle' } : chat));
+        return { ok: true, path: args.path };
+      case 'acp_devices_manage':
+        return { ok: true, action: 'status', tailscale: {}, devices: [], notebookOffers: [] };
+      case `plugin:${ANDROID_PLUGIN_NAME}|widget_status`:
+        return { tasksCount: 0, calendarCount: 0, notesCount: 0, pendingInbox: 0 };
+      case 'acp_thread_session':
+        return linkedSession;
+      case 'acp_session_cancel':
+        return { ok: true };
+      case `plugin:${ANDROID_PLUGIN_NAME}|set_agent_service`:
+        if (serviceRefused) throw new Error('ForegroundServiceStartNotAllowedException');
+        service.push(args as unknown as ServiceCall);
+        return { running: args.active };
+      default:
+        return undefined;
+    }
+  };
+
+  function localThread(over: Partial<AgentThread>): AgentThread {
+    return {
+      id: 'watek-1',
+      title: 'Streść notatki ąę',
+      project: '',
+      model: 'Anthropic',
+      mode: 'notes',
+      state: 'idle',
+      updatedAgo: '',
+      updatedAtMs: 0,
+      changedFilesCount: 0,
+      messages: [],
+      ...over,
+    };
+  }
+
+  const last = () => service.at(-1);
+  const commandsNamed = (name: string) => calls.filter((c) => c.command === name);
+
+  async function start(view?: ReactNode) {
+    const harness = setupAndroidTauriInternals({ native });
+    const { client } = createSpyClient();
+    await useAppStore.getState().bootstrap(client);
+    useAppStore.setState({ platform: 'android', agentThreads: [], activeAiStream: null });
+    const rendered = render(
+      <>
+        <AndroidPlatformBridge />
+        {view}
+      </>,
+    );
+    return { harness, rendered };
+  }
+
+  async function tapStop(harness: { listensFor(e: string): boolean; emit(e: string): void }) {
+    await waitFor(() => expect(harness.listensFor('agent-stop-requested')).toBe(true));
+    await act(async () => harness.emit('agent-stop-requested'));
+  }
+
+  beforeEach(() => {
+    vi.restoreAllMocks();
+    localStorage.clear();
+    useAppStore.getState().dispose();
+    resetAgentActivity();
+    chats = [{ path: 'AI/Analiza.md', name: 'Analiza żółć', state: 'running' }];
+    hostOnline = true;
+    stopFails = false;
+    serviceRefused = false;
+    linkedSession = undefined;
+    service = [];
+    calls = [];
+  });
+
+  afterEach(() => {
+    cleanup();
+    vi.useRealTimers();
+    delete window.__TAURI_INTERNALS__;
+    delete eventInternals.__TAURI_EVENT_PLUGIN_INTERNALS__;
+    useAppStore.getState().dispose();
+    resetAgentActivity();
+    vi.restoreAllMocks();
+  });
+
+  it('runs for a paired device\'s running thread seen by the Agents view, and Stop ends that turn', async () => {
+    const { harness } = await start(<AgentsView />);
+
+    await waitFor(() =>
+      expect(last()).toEqual({
+        active: true,
+        count: 1,
+        title: 'Agent AI odpowiada…',
+        body: 'Analiza żółć · Malina żółta',
+        stop: 'Zatrzymaj',
+      }),
+    );
+
+    await tapStop(harness);
+
+    await waitFor(() =>
+      expect(commandsNamed('acp_remote_thread_stop').map((c) => c.args)).toEqual([
+        { deviceId: 'dev_pi', path: 'AI/Analiza.md' },
+      ]),
+    );
+    await waitFor(() => expect(last()).toEqual({ active: false, count: 0 }));
+  });
+
+  it('counts local and remote turns together and stops all of them', async () => {
+    const { harness } = await start();
+    act(() => {
+      useAppStore.setState({
+        // An ACP agent's thread stays idle while its turn streams.
+        agentThreads: [localThread({}), localThread({ id: 'watek-2', state: 'waiting' })],
+        activeAiStream: {
+          streamId: 'acp-stream-1',
+          acpSessionId: 'sesja-1',
+          threadId: 'watek-1',
+          messageId: 'm1',
+          status: 'streaming',
+          text: '',
+          thinking: '',
+          toolSteps: [],
+          proposedChanges: [],
+          drawings: [],
+          startedAtMs: 0,
+        },
+      });
+      reportRemoteHosts([host()]);
+    });
+
+    await waitFor(() =>
+      expect(last()).toEqual({
+        active: true,
+        count: 2,
+        title: 'Agenci AI przy pracy: 2',
+        body: 'Streść notatki ąę, Analiza żółć · Malina żółta',
+        stop: 'Zatrzymaj wszystkie',
+      }),
+    );
+
+    await tapStop(harness);
+
+    await waitFor(() => expect(last()).toEqual({ active: false, count: 0 }));
+    expect(commandsNamed('acp_session_cancel').map((c) => c.args)).toEqual([
+      { sessionId: 'sesja-1' },
+    ]);
+    expect(commandsNamed('acp_remote_thread_stop')).toHaveLength(1);
+    expect(useAppStore.getState().activeAiStream?.status).toBe('stopped');
+  });
+
+  it('cancels the linked session of a local thread that works without a stream', async () => {
+    const { harness } = await start();
+    linkedSession = { linked: true, sessionId: 'sesja-7', status: 'working', pendingApprovals: [] };
+    act(() => useAppStore.setState({ agentThreads: [localThread({ state: 'working' })] }));
+    await waitFor(() => expect(last()).toMatchObject({ active: true, count: 1 }));
+
+    await tapStop(harness);
+
+    await waitFor(() =>
+      expect(commandsNamed('acp_session_cancel').map((c) => c.args)).toEqual([
+        { sessionId: 'sesja-7' },
+      ]),
+    );
+    await waitFor(() => expect(last()).toEqual({ active: false, count: 0 }));
+
+    // Its next turn counts again.
+    act(() => useAppStore.setState({ agentThreads: [localThread({ state: 'idle' })] }));
+    act(() => useAppStore.setState({ agentThreads: [localThread({ state: 'working' })] }));
+    await waitFor(() => expect(last()).toMatchObject({ active: true, count: 1 }));
+  });
+
+  it('ends the notification and says so when the device cannot be reached to stop', async () => {
+    const pushToast = vi.fn();
+    useAppStore.setState({ pushToast });
+    const { harness } = await start();
+    act(() => reportRemoteHosts([host()]));
+    await waitFor(() => expect(last()).toMatchObject({ active: true }));
+
+    stopFails = true;
+    await tapStop(harness);
+
+    await waitFor(() => expect(last()).toEqual({ active: false, count: 0 }));
+    await waitFor(() =>
+      expect(pushToast).toHaveBeenCalledWith(
+        expect.objectContaining({
+          message: 'Nie udało się zatrzymać: Analiza żółć · Malina żółta',
+          tone: 'danger',
+        }),
+      ),
+    );
+  });
+
+  it('keeps running through one failed look at the device, and ends when it stays away', async () => {
+    await start();
+    act(() => reportRemoteHosts([host()], 1_000));
+    await waitFor(() => expect(last()).toMatchObject({ active: true, count: 1 }));
+    const before = service.length;
+
+    act(() => reportRemoteHosts([], 9_000));
+    act(() => reportRemoteHosts([host({ online: false, chats: [] })], 17_000));
+    expect(service).toHaveLength(before);
+
+    act(() => reportRemoteHosts([], 1_000 + REMOTE_LOST_GRACE_MS));
+    await waitFor(() => expect(last()).toEqual({ active: false, count: 0 }));
+  });
+
+  it('follows a remote run after the Agents view closed, until it ends', async () => {
+    const { rendered } = await start(<AgentsView />);
+    await waitFor(() => expect(last()).toMatchObject({ active: true, count: 1 }));
+
+    vi.useFakeTimers();
+    rendered.rerender(<AndroidPlatformBridge />);
+    const looks = commandsNamed('acp_remote_overview').length;
+    chats = chats.map((chat) => ({ ...chat, state: 'idle' }));
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(8_000);
+    });
+    expect(commandsNamed('acp_remote_overview')).toHaveLength(looks + 1);
+    expect(last()).toEqual({ active: false, count: 0 });
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(60_000);
+    });
+    expect(commandsNamed('acp_remote_overview')).toHaveLength(looks + 1);
+  });
+
+  it('tries again on screen when Android refused to start it from the background', async () => {
+    serviceRefused = true;
+    await start();
+    act(() => reportRemoteHosts([host()]));
+    await act(async () => {});
+    expect(service).toEqual([]);
+
+    serviceRefused = false;
+    await act(async () => {
+      document.dispatchEvent(new Event('visibilitychange'));
+    });
+    await waitFor(() => expect(last()).toMatchObject({ active: true, count: 1 }));
+  });
+
+  it('keeps the remote run and its Stop when the service is switched off and on in the settings', async () => {
+    const granted = { allFiles: true, notifications: true, exactAlarms: true, fullScreenIntent: true };
+    await start(
+      <SettingsAndroidSection
+        isAndroid
+        permissions={granted}
+        requestingPermission={null}
+        onRequestPermission={vi.fn()}
+      />,
+    );
+    act(() => reportRemoteHosts([host()]));
+    await waitFor(() => expect(last()).toMatchObject({ active: true, count: 1 }));
+
+    const toggle = screen.getByTestId('settings-android-agent-switch');
+    fireEvent.click(toggle);
+    await waitFor(() => expect(service.slice(-2).map((c) => c.active)).toEqual([false, false]));
+    fireEvent.click(toggle);
+    await waitFor(() => expect(service.slice(-2).map((c) => c.active)).toEqual([true, true]));
+    expect(last()).toMatchObject({ body: 'Analiza żółć · Malina żółta', stop: 'Zatrzymaj' });
+  });
+
+  it('names no threads while the app is locked, and leaves out those it may only see', async () => {
+    await start();
+    act(() => reportRemoteHosts([host(), host({ deviceId: 'dev_pi~tel', canSteer: false })]));
+    await waitFor(() => expect(last()).toMatchObject({ active: true, count: 1 }));
+
+    act(() =>
+      useAppStore.setState((s) => ({ lockStatus: { ...s.lockStatus, locked: true } })),
+    );
+    await waitFor(() => expect(last()).toMatchObject({ active: true, body: '', stop: 'Zatrzymaj' }));
   });
 });
