@@ -34,7 +34,7 @@ use brulion_dates::{
     DateSpec, Freq, Now, RecurrenceRule, UiLocale, iso_date, make_time, normalize_rule,
     parse_date_spec,
 };
-use brulion_notebook::{Notebook, NotebookOptions, ensure_journal, new_page_path};
+use brulion_notebook::{Notebook, NotebookOptions, append_block, ensure_journal, new_page_path};
 use brulion_schedule::{
     MAX_INTERVAL_MINUTES, MAX_PROMPT_CHARS, MAX_SCHEDULES, MAX_TITLE_CHARS, MIN_INTERVAL_MINUTES,
     Schedule, When, describe_when, wall_clock,
@@ -1348,6 +1348,85 @@ pub fn write_automation_output_to_vault(
     body_markdown: &str,
     now: &Now,
 ) -> Result<String, String> {
+    write_automation_output_to_vault_with_hook(
+        vault_root,
+        target_mode,
+        target_page_title,
+        section_heading,
+        body_markdown,
+        now,
+        |_, _| {},
+    )
+}
+
+/// Maximum compare-and-swap attempts when another writer modifies the target note between read
+/// and write.
+const AUTOMATION_WRITE_ATTEMPTS: usize = 3;
+
+/// Reads an existing note strictly as UTF-8 (stripping an optional leading UTF-8 BOM for vault CAS
+/// comparison), returning `Ok("")` only when the note does not exist on disk yet.
+fn read_existing_note_utf8(vault: &mut Vault, rel: &str) -> Result<String, String> {
+    if brulion_markdown::is_encrypted_note_path(rel) {
+        return Err(format!(
+            "Cannot append automation output to encrypted note {rel}"
+        ));
+    }
+    if !vault.reaches(rel) {
+        return Err(format!(
+            "Cannot read automation note {rel}: path is outside vault or behind a symlink"
+        ));
+    }
+    if let Some(bytes) = vault.read_binary(rel) {
+        let with_bom = std::str::from_utf8(&bytes).map_err(|_| {
+            format!("Cannot append automation output to {rel}: the note is not UTF-8 text")
+        })?;
+        // `Vault::write_text_if_unchanged` compares without a BOM and preserves any BOM on disk.
+        return Ok(with_bom
+            .strip_prefix('\u{feff}')
+            .unwrap_or(with_bom)
+            .to_owned());
+    }
+    let abs = vault.absolute_path(rel);
+    if vault.fs().metadata(&abs).is_some() {
+        return Err(format!(
+            "Cannot read automation note {rel}: {}",
+            vault.error_string()
+        ));
+    }
+    Ok(String::new())
+}
+
+/// Appends `section` to `existing` via [`append_block`], preserving the note's EOL and adding a
+/// blank-line separator only when non-empty content precedes it.
+fn append_automation_section(existing: &str, section: &str) -> String {
+    let mut lines = brulion_text::split_lines(existing);
+    while lines.last().is_some_and(|l| l.text.trim().is_empty()) {
+        lines.pop();
+    }
+    if lines
+        .last()
+        .is_some_and(|l| matches!(l.text.trim(), "-" | "*" | "+"))
+    {
+        lines.pop();
+    }
+    let has_kept_content = lines.iter().any(|l| !l.text.trim().is_empty());
+    let block = if has_kept_content {
+        format!("\n{section}")
+    } else {
+        section.to_owned()
+    };
+    append_block(existing, &block)
+}
+
+fn write_automation_output_to_vault_with_hook(
+    vault_root: &str,
+    target_mode: AutomationTargetMode,
+    target_page_title: &str,
+    section_heading: &str,
+    body_markdown: &str,
+    now: &Now,
+    mut before_write: impl FnMut(&str, usize),
+) -> Result<String, String> {
     let vault_path = validate_root(vault_root)?;
     let vault_root_norm = normalize_root_str(&vault_path.to_string_lossy());
 
@@ -1391,25 +1470,40 @@ pub fn write_automation_output_to_vault(
         }
     };
 
-    let existing = vault.read_text(&target_path).unwrap_or_default();
     let timestamp = wall_clock(now).to_string();
     let clean_heading = section_heading.trim().replace(['\r', '\n'], " ");
     let clean_body = body_markdown.trim();
-    let section = format!("## {clean_heading} ({timestamp})\n\n{clean_body}");
-    let next_content = if existing.trim().is_empty() {
-        format!("{section}\n")
+    let section = if clean_body.is_empty() {
+        format!("## {clean_heading} ({timestamp})")
     } else {
-        format!("{}\n\n{section}\n", existing.trim_end())
+        format!("## {clean_heading} ({timestamp})\n\n{clean_body}")
     };
 
-    if !vault.write_text(&target_path, &next_content, ChangeSource::System) {
-        return Err(format!(
-            "Cannot write automation note {target_path}: {}",
-            vault.error_string()
-        ));
+    let abs_target = vault.absolute_path(&target_path);
+    for attempt in 0..AUTOMATION_WRITE_ATTEMPTS {
+        let existing = read_existing_note_utf8(&mut vault, &target_path)?;
+        let next_content = append_automation_section(&existing, &section);
+        before_write(&abs_target, attempt);
+        match vault.write_text_if_unchanged(
+            &target_path,
+            &next_content,
+            &existing,
+            ChangeSource::System,
+        ) {
+            WriteOutcome::Written => return Ok(target_path),
+            WriteOutcome::Changed => continue,
+            WriteOutcome::Failed => {
+                return Err(format!(
+                    "Cannot write automation note {target_path}: {}",
+                    vault.error_string()
+                ));
+            }
+        }
     }
 
-    Ok(target_path)
+    Err(format!(
+        "Automation note {target_path} changed concurrently during write; nothing was written"
+    ))
 }
 
 fn refresh_backend_sync<R: Runtime>(app: &AppHandle<R>, vault_root: &str) {
@@ -4747,5 +4841,303 @@ mod tests {
         let res = execute_single_vault_rule_sync(&root, &rule, &mdenc_test_event(binary, ""), &now);
         assert!(res.is_err(), "{res:?}");
         assert_eq!(fs::read(vault_dir.path().join(binary)).unwrap(), bytes);
+    }
+
+    fn assert_only_crlf(bytes: &[u8]) {
+        for (idx, &b) in bytes.iter().enumerate() {
+            if b == b'\n' {
+                assert!(
+                    idx > 0 && bytes[idx - 1] == b'\r',
+                    "found lone LF at byte {idx} in {:?}",
+                    String::from_utf8_lossy(bytes)
+                );
+            }
+        }
+    }
+
+    #[cfg(unix)]
+    struct RestoreNotePermissions(PathBuf);
+
+    #[cfg(unix)]
+    impl Drop for RestoreNotePermissions {
+        fn drop(&mut self) {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = fs::set_permissions(&self.0, fs::Permissions::from_mode(0o600));
+        }
+    }
+
+    /// Makes `path` unreadable (`0o000` or `0o200`) until dropped; `None` if running as root.
+    #[cfg(unix)]
+    fn make_note_unreadable(path: &std::path::Path, mode: u32) -> Option<RestoreNotePermissions> {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(path, fs::Permissions::from_mode(mode)).unwrap();
+        let guard = RestoreNotePermissions(path.to_path_buf());
+        if fs::read(path).is_ok() {
+            return None;
+        }
+        Some(guard)
+    }
+
+    #[test]
+    fn write_automation_output_preserves_crlf_and_utf8_bom() {
+        let vault_dir = tempfile::tempdir().unwrap();
+        let root = vault_dir.path().to_string_lossy().into_owned();
+        let journals_dir = vault_dir.path().join("journals");
+        fs::create_dir_all(&journals_dir).unwrap();
+        let now = utc_now(2026, 12, 17, 10, 15);
+        let journal = journals_dir.join("2026-12-17.md");
+
+        // 1. Plain CRLF journal (including trailing spaces on the last existing line).
+        let initial = "- Zażółć gęślą jaźń  \r\n";
+        fs::write(&journal, initial).unwrap();
+
+        let rel = write_automation_output_to_vault(
+            &root,
+            AutomationTargetMode::Journal,
+            "",
+            "Podsumowanie ąćęłńóśźż",
+            "Pierwsza linia ąćęłńóśźż\nDruga linia żółw",
+            &now,
+        )
+        .unwrap();
+        assert_eq!(rel, "journals/2026-12-17.md");
+
+        let bytes = fs::read(&journal).unwrap();
+        assert_only_crlf(&bytes);
+        let text = String::from_utf8(bytes).unwrap();
+        assert!(
+            text.starts_with(initial),
+            "existing CRLF bytes altered: {text:?}"
+        );
+        assert!(
+            text.contains("## Podsumowanie ąćęłńóśźż (2026-12-17 10:15)\r\n\r\nPierwsza linia ąćęłńóśźż\r\nDruga linia żółw\r\n"),
+            "unexpected CRLF output: {text:?}"
+        );
+
+        // 2. UTF-8 BOM + CRLF journal.
+        let mut bom_initial = vec![0xEF, 0xBB, 0xBF];
+        bom_initial.extend_from_slice(initial.as_bytes());
+        fs::write(&journal, &bom_initial).unwrap();
+
+        write_automation_output_to_vault(
+            &root,
+            AutomationTargetMode::Journal,
+            "",
+            "Podsumowanie ąćęłńóśźż",
+            "Treść z BOM żółw",
+            &now,
+        )
+        .unwrap();
+
+        let bom_after = fs::read(&journal).unwrap();
+        assert!(
+            bom_after.starts_with(&[0xEF, 0xBB, 0xBF]),
+            "UTF-8 BOM was stripped: {:?}",
+            &bom_after[..bom_after.len().min(16)]
+        );
+        assert_only_crlf(&bom_after);
+        let after_str = std::str::from_utf8(&bom_after[3..]).unwrap();
+        assert!(
+            after_str.starts_with(initial),
+            "existing content after BOM altered: {after_str:?}"
+        );
+        assert!(
+            after_str.contains(
+                "## Podsumowanie ąćęłńóśźż (2026-12-17 10:15)\r\n\r\nTreść z BOM żółw\r\n"
+            ),
+            "unexpected BOM+CRLF output: {after_str:?}"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn write_automation_output_unreadable_journal_is_error_and_leaves_bytes_untouched() {
+        let vault_dir = tempfile::tempdir().unwrap();
+        let root = vault_dir.path().to_string_lossy().into_owned();
+        let journals_dir = vault_dir.path().join("journals");
+        fs::create_dir_all(&journals_dir).unwrap();
+        let now = utc_now(2026, 12, 17, 10, 15);
+        let journal = journals_dir.join("2026-12-17.md");
+        let original = "- Zażółć gęślą jaźń — ważny wpis\r\n".as_bytes().to_vec();
+        fs::write(&journal, &original).unwrap();
+
+        // 0o000: nothing allowed; 0o200: unreadable yet writable (a blind write would wipe it).
+        for mode in [0o000, 0o200] {
+            let Some(guard) = make_note_unreadable(&journal, mode) else {
+                eprintln!("skipped: process can read chmod {mode:o} file (root)");
+                return;
+            };
+
+            let res = write_automation_output_to_vault(
+                &root,
+                AutomationTargetMode::Journal,
+                "",
+                "Podsumowanie ąćęłńóśźż",
+                "Nowa treść",
+                &now,
+            );
+            drop(guard);
+
+            assert!(
+                res.is_err(),
+                "unreadable journal (mode {mode:o}) must fail, got {res:?}"
+            );
+            assert_eq!(
+                fs::read(&journal).unwrap(),
+                original,
+                "unreadable journal (mode {mode:o}) bytes must remain completely untouched"
+            );
+        }
+
+        // Also check an existing unreadable target page in Page mode.
+        let page = vault_dir.path().join("Strona żółw.md");
+        fs::write(&page, &original).unwrap();
+        let Some(page_guard) = make_note_unreadable(&page, 0o200) else {
+            return;
+        };
+        let page_res = write_automation_output_to_vault(
+            &root,
+            AutomationTargetMode::Page,
+            "Strona żółw",
+            "Podsumowanie ąćęłńóśźż",
+            "Nowa treść",
+            &now,
+        );
+        drop(page_guard);
+        assert!(page_res.is_err(), "unreadable page must fail: {page_res:?}");
+        assert_eq!(fs::read(&page).unwrap(), original);
+    }
+
+    #[test]
+    fn write_automation_output_non_utf8_journal_is_error_and_leaves_bytes_untouched() {
+        let vault_dir = tempfile::tempdir().unwrap();
+        let root = vault_dir.path().to_string_lossy().into_owned();
+        let journals_dir = vault_dir.path().join("journals");
+        fs::create_dir_all(&journals_dir).unwrap();
+        let now = utc_now(2026, 12, 17, 10, 15);
+        let journal = journals_dir.join("2026-12-17.md");
+        // CP1250 bytes for "- Zażółć gęślą jaźń\r\n" (invalid UTF-8).
+        let cp1250_bytes = b"- Za\xbf\xf3\xb3\xe6 g\xea\x9cl\xb9 ja\x9f\xf1\r\n".to_vec();
+        fs::write(&journal, &cp1250_bytes).unwrap();
+
+        let res = write_automation_output_to_vault(
+            &root,
+            AutomationTargetMode::Journal,
+            "",
+            "Podsumowanie ąćęłńóśźż",
+            "Nowa treść",
+            &now,
+        );
+
+        assert!(res.is_err(), "non-UTF-8 journal must fail, got {res:?}");
+        assert_eq!(
+            fs::read(&journal).unwrap(),
+            cp1250_bytes,
+            "non-UTF-8 journal bytes must remain untouched"
+        );
+    }
+
+    #[test]
+    fn write_automation_output_concurrent_edit_retries_and_never_clobbers() {
+        let vault_dir = tempfile::tempdir().unwrap();
+        let root = vault_dir.path().to_string_lossy().into_owned();
+        let journals_dir = vault_dir.path().join("journals");
+        fs::create_dir_all(&journals_dir).unwrap();
+        let now = utc_now(2026, 12, 17, 10, 15);
+        let journal = journals_dir.join("2026-12-17.md");
+
+        // Case 1: One concurrent edit lands between read and CAS write -> retry preserves both.
+        let initial = "- Początek wpisu\r\n";
+        let concurrent = "- Początek wpisu\r\n- Dopisek użytkownika żółw\r\n";
+        fs::write(&journal, initial).unwrap();
+
+        let mut injected = false;
+        let res = write_automation_output_to_vault_with_hook(
+            &root,
+            AutomationTargetMode::Journal,
+            "",
+            "Podsumowanie ąćęłńóśźż",
+            "Wynik automatyzacji",
+            &now,
+            |abs, _| {
+                if !injected {
+                    injected = true;
+                    fs::write(abs, concurrent).unwrap();
+                }
+            },
+        );
+        assert!(res.is_ok(), "expected CAS retry to succeed, got {res:?}");
+        let bytes = fs::read(&journal).unwrap();
+        assert_only_crlf(&bytes);
+        let after = String::from_utf8(bytes).unwrap();
+        assert!(
+            after.starts_with(concurrent),
+            "concurrent edit was lost: {after:?}"
+        );
+        assert!(
+            after.contains(
+                "## Podsumowanie ąćęłńóśźż (2026-12-17 10:15)\r\n\r\nWynik automatyzacji\r\n"
+            ),
+            "automation output missing after retry: {after:?}"
+        );
+
+        // Case 2: Concurrent edits keep happening on every attempt -> returns Err without clobbering.
+        fs::write(&journal, initial).unwrap();
+        let mut round = 0usize;
+        let exhausted = write_automation_output_to_vault_with_hook(
+            &root,
+            AutomationTargetMode::Journal,
+            "",
+            "Podsumowanie ąćęłńóśźż",
+            "Wynik automatyzacji",
+            &now,
+            |abs, _| {
+                round += 1;
+                fs::write(
+                    abs,
+                    format!("- Początek wpisu\r\n- Dopisek użytkownika żółw #{round}\r\n"),
+                )
+                .unwrap();
+            },
+        );
+        assert!(
+            exhausted.is_err(),
+            "exhausted CAS retries must return Err, got {exhausted:?}"
+        );
+        let final_text = fs::read_to_string(&journal).unwrap();
+        assert!(
+            final_text.contains("Dopisek użytkownika żółw"),
+            "concurrent edit was clobbered: {final_text:?}"
+        );
+        assert!(
+            !final_text.contains("Wynik automatyzacji"),
+            "automation output should not have overwritten concurrent edit: {final_text:?}"
+        );
+    }
+
+    #[test]
+    fn write_automation_output_creates_brand_new_page_with_polish_title() {
+        let vault_dir = tempfile::tempdir().unwrap();
+        let root = vault_dir.path().to_string_lossy().into_owned();
+        let now = utc_now(2026, 12, 17, 10, 15);
+
+        let rel = write_automation_output_to_vault(
+            &root,
+            AutomationTargetMode::Page,
+            "Podsumowanie żółw ąćęłńóśźż",
+            "Raport dzienny",
+            "Treść raportu ąćęłńóśźż",
+            &now,
+        )
+        .unwrap();
+        assert!(
+            rel.ends_with("Podsumowanie żółw ąćęłńóśźż.md"),
+            "unexpected page path: {rel}"
+        );
+        let content = fs::read_to_string(vault_dir.path().join(&rel)).unwrap();
+        assert_eq!(
+            content,
+            "## Raport dzienny (2026-12-17 10:15)\n\nTreść raportu ąćęłńóśźż\n"
+        );
     }
 }
