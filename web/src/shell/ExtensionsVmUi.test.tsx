@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { App } from '@/App';
 import {
@@ -99,6 +99,25 @@ describe('Wave 10: Live Luau Extensions VM, Gym Log, ViewRenderer & Console UI',
     fireEvent.click(within(view).getByRole('tab', { name: 'Konsola Luau' }));
     const editor = await within(view).findByTestId('luau-console-editor');
     expect(editor).not.toBeDisabled();
+  });
+
+  it('opens the extensions list as usual after the gym was opened with its shortcut', async () => {
+    const client = new BrulionClient(createPlatformTransport('web'));
+    render(<App client={client} />);
+    await screen.findByTestId('journal-view');
+
+    await act(() => useAppStore.getState().openGymShortcut());
+    expect(useAppStore.getState().activeDestination).toBe('gym');
+
+    fireEvent.click(
+      within(screen.getByTestId('desktop-rail')).getByRole('button', { name: 'Rozszerzenia' }),
+    );
+    const view = await screen.findByTestId('extensions-view');
+    expect(within(view).getByText('Siłownia')).toBeInTheDocument();
+    // A launch the view found pending would have taken the focus to the gym's card.
+    const gymCard = within(view).getByTestId('extensions-gym-quick-card');
+    expect(gymCard).toHaveAttribute('data-focused', 'false');
+    expect(gymCard).not.toHaveFocus();
   });
 
   it('opens Gym Log Live View, dispatches actions, searches offline Exercise Encyclopedia, and runs Luau Console', async () => {

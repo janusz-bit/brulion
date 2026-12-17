@@ -93,6 +93,7 @@ import {
   type AppUpdateStatusDto,
   type AttachmentFilterKind,
   type AttachmentItem,
+  type AttachmentsListResult,
   type BacklinkItem,
   type BackupsDeleteResult,
   type BackupsListResult,
@@ -468,6 +469,10 @@ export interface AppState {
   activePageId: string | null;
   activeExtensionId: string | null;
   activeExtensionViewId: string | null;
+  /** The PDF viewer's file as its target names it, `#page=N` included. */
+  activeFilePath: string | null;
+  /** The web viewer's address as its target names it. */
+  activeUrl: string | null;
   splitPageId: string | null;
   splitPage: PageDetail | null;
   activeThreadId: string | null;
@@ -1351,6 +1356,10 @@ function currentTargetFromState(state: AppState): NavigateTarget {
     tag: state.activeTag ?? undefined,
     extensionId: state.activeExtensionId ?? undefined,
     viewId: state.activeExtensionViewId ?? undefined,
+    // Held by the store and not read from the selected tab: `selectTab` and `closeTab` select
+    // the new tab before they navigate, so the tab no longer says which file was left.
+    filePath: state.activeFilePath ?? undefined,
+    url: state.activeUrl ?? undefined,
     ...(state.activeDestination === 'bases' && state.activeBasePath
       ? { baseId: state.activeBasePath }
       : {}),
@@ -1381,7 +1390,7 @@ function targetIsEnabled(
 /**
  * Whether the view `state` shows is the one `target` stands for (a tab's target): the same
  * destination, page and extension view, and whatever else the target names of what the store
- * holds. A PDF's file and a web viewer's address are read from the selected tab itself.
+ * holds.
  */
 function showsTarget(state: AppState, target: NavigateTarget): boolean {
   const shown = (wanted: string | undefined, held: string | null | undefined) =>
@@ -1391,6 +1400,8 @@ function showsTarget(state: AppState, target: NavigateTarget): boolean {
     (target.pageId ?? null) === state.activePageId &&
     (target.extensionId ?? null) === state.activeExtensionId &&
     (target.viewId ?? null) === state.activeExtensionViewId &&
+    (target.filePath ?? null) === state.activeFilePath &&
+    (target.url ?? null) === state.activeUrl &&
     shown(target.baseId, state.activeBasePath) &&
     shown(target.canvasId, state.activeCanvas?.id) &&
     shown(target.threadId, state.activeThreadId) &&
@@ -1450,6 +1461,27 @@ async function relistTasks(
   if (mySeq !== tasksLoadSeq) return;
   set(taskListState(res, get().taskQueryText));
 }
+
+/**
+ * Takes the external calendars' events again after a CalDAV change or sync, for the range the
+ * calendar shows; before any was loaded, for the selected day's month. An answer that finds the
+ * calendar on another range or another notebook open is dropped: `loadCalendar` lists the events
+ * of the range it moves to.
+ */
+async function relistExternalEvents(get: () => AppState, set: StoreSetter): Promise<void> {
+  const { calendarRange, selectedCalendarDate, vaultPath: expectedVaultPath } = get();
+  const range = calendarRange ?? monthRangeForIsoDate(selectedCalendarDate);
+  if (!range) return;
+  const ext = await caldavListEvents(range.start, range.end);
+  const { calendarRange: shown, vaultPath } = get();
+  if (vaultPath !== expectedVaultPath) return;
+  if (shown && (shown.start !== range.start || shown.end !== range.end)) return;
+  set({
+    externalCalendarEvents: ext.events,
+    externalCalendarSummaries: ext.calendars,
+  });
+}
+
 /**
  * Which `bootstrap()` the notebook's data belongs to. The second phase of a start (the data of
  * the views that are not the first one) answers after `ready`; an answer that finds a newer start
@@ -1935,6 +1967,8 @@ function locksEveryEncryptedNote(_pageId: string, encrypted: boolean): boolean {
 function createVaultScopedResetState() {
   return {
     activePageId: null as string | null,
+    activeFilePath: null as string | null,
+    activeUrl: null as string | null,
     activePage: null as PageDetail | null,
     activePageBacklinks: {
       linked: [] as BacklinkItem[],
@@ -2540,6 +2574,8 @@ const INITIAL_DATA_STATE = {
   activePageId: null as string | null,
   activeExtensionId: null as string | null,
   activeExtensionViewId: null as string | null,
+  activeFilePath: null as string | null,
+  activeUrl: null as string | null,
   splitPageId: null as string | null,
   splitPage: null as PageDetail | null,
   activeThreadId: null as string | null,
@@ -3628,7 +3664,9 @@ export const useAppStore = create<AppState>((set, get) => ({
       prev.extensionId === target.extensionId &&
       prev.viewId === target.viewId &&
       prev.baseId === target.baseId &&
-      prev.canvasId === target.canvasId;
+      prev.canvasId === target.canvasId &&
+      prev.filePath === target.filePath &&
+      prev.url === target.url;
 
     const nextBack =
       recordHistory && !sameSpot && targetIsEnabled(state, prev)
@@ -3670,6 +3708,8 @@ export const useAppStore = create<AppState>((set, get) => ({
       activePageId: target.pageId ?? null,
       activeExtensionId: target.extensionId ?? null,
       activeExtensionViewId: target.viewId ?? null,
+      activeFilePath: target.filePath ?? null,
+      activeUrl: target.url ?? null,
       activeBasePath:
         target.destination === 'bases' && target.baseId
           ? target.baseId
@@ -4834,15 +4874,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         caldavLastSyncError: result.ok ? '' : result.message || 'CalDAV sync failed',
       });
       if (result.ok) {
-        const { selectedCalendarDate } = get();
-        const range = monthRangeForIsoDate(selectedCalendarDate);
-        if (range) {
-          const ext = await caldavListEvents(range.start, range.end);
-          set({
-            externalCalendarEvents: ext.events,
-            externalCalendarSummaries: ext.calendars,
-          });
-        }
+        await relistExternalEvents(get, set);
         await get().loadTasks();
         await get().refreshCoreData();
       }
@@ -4858,61 +4890,25 @@ export const useAppStore = create<AppState>((set, get) => ({
 
   createCaldavEvent: async (payload) => {
     const result = await caldavCreateEvent(payload);
-    if (result.ok) {
-      const range = monthRangeForIsoDate(payload.date || get().selectedCalendarDate);
-      if (range) {
-        const ext = await caldavListEvents(range.start, range.end);
-        set({
-          externalCalendarEvents: ext.events,
-          externalCalendarSummaries: ext.calendars,
-        });
-      }
-    }
+    if (result.ok) await relistExternalEvents(get, set);
     return result;
   },
 
   updateCaldavEvent: async (payload) => {
     const result = await caldavUpdateEvent(payload);
-    if (result.ok) {
-      const range = monthRangeForIsoDate(payload.date || get().selectedCalendarDate);
-      if (range) {
-        const ext = await caldavListEvents(range.start, range.end);
-        set({
-          externalCalendarEvents: ext.events,
-          externalCalendarSummaries: ext.calendars,
-        });
-      }
-    }
+    if (result.ok) await relistExternalEvents(get, set);
     return result;
   },
 
   deleteCaldavEvent: async (payload) => {
     const result = await caldavDeleteEvent(payload);
-    if (result.ok) {
-      const range = monthRangeForIsoDate(get().selectedCalendarDate);
-      if (range) {
-        const ext = await caldavListEvents(range.start, range.end);
-        set({
-          externalCalendarEvents: ext.events,
-          externalCalendarSummaries: ext.calendars,
-        });
-      }
-    }
+    if (result.ok) await relistExternalEvents(get, set);
     return result;
   },
 
   rsvpCaldavEvent: async (payload) => {
     const result = await caldavRsvpEvent(payload);
-    if (result.ok) {
-      const range = monthRangeForIsoDate(get().selectedCalendarDate);
-      if (range) {
-        const ext = await caldavListEvents(range.start, range.end);
-        set({
-          externalCalendarEvents: ext.events,
-          externalCalendarSummaries: ext.calendars,
-        });
-      }
-    }
+    if (result.ok) await relistExternalEvents(get, set);
     return result;
   },
 
@@ -5353,7 +5349,6 @@ export const useAppStore = create<AppState>((set, get) => ({
   setSettingsSearchOpen: (open) => set({ settingsSearchOpen: open }),
 
   openGymShortcut: async () => {
-    set({ preferredExtensionId: 'gym' });
     await get().navigate({ destination: 'gym' });
   },
 
@@ -7664,21 +7659,25 @@ export const useAppStore = create<AppState>((set, get) => ({
   },
 
   loadAttachments: async (kind, query) => {
-    const { client, attachmentsKind, attachmentsQuery } = get();
+    const { client, vaultPath: expectedVaultPath, attachmentsKind, attachmentsQuery } = get();
     if (!client) return;
     const nextKind = kind ?? attachmentsKind;
     const nextQuery = query ?? attachmentsQuery;
     set({ attachmentsKind: nextKind, attachmentsQuery: nextQuery });
-    attachmentsLoadSeq += 1;
-    const res = await client
-      .call('attachments.list', {
-        kind: nextKind,
-        query: nextQuery,
-      })
-      .catch((err: unknown) => {
-        set({ attachmentsHydrated: true });
-        throw err;
-      });
+    const mySeq = ++attachmentsLoadSeq;
+    // An answer (or a failure) that finds a newer request in charge, or another notebook open, is
+    // dropped: the list shown is always that of the filter and the query in the state.
+    const current = () =>
+      mySeq === attachmentsLoadSeq && get().vaultPath === expectedVaultPath;
+    let res: AttachmentsListResult;
+    try {
+      res = await client.call('attachments.list', { kind: nextKind, query: nextQuery });
+    } catch (err) {
+      if (!current()) return;
+      set({ attachmentsHydrated: true });
+      throw err;
+    }
+    if (!current()) return;
     set({
       attachments: res.items,
       attachmentsTotalBytes: res.totalBytes,
