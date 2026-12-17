@@ -684,3 +684,111 @@ fn requests_of_an_asker_unpaired_while_they_wait_never_reach_the_device() {
         "the tablet's request still waits"
     );
 }
+
+fn watch_of(response: &Response) -> Vec<String> {
+    json(response)
+        .value("watch")
+        .items()
+        .iter()
+        .map(|v| v.to_qstring())
+        .collect()
+}
+
+#[test]
+fn a_watch_list_changed_between_two_inbox_polls_is_handed_over_by_the_next_poll_at_once() {
+    const POLISH_THREAD: &str = "AI/Żółć — wątek ąćęłńóśźż.md";
+    let mut relay = Relay::new();
+    relay.publish_with(3, &[("*", &["see"])]);
+    let computer = asker(COMPUTER, Scopes::ALL);
+
+    // t = 0: the phone is between two polls (it runs what its last answer brought) when another
+    // device starts following one of its conversations: no poll waits to be woken.
+    let follower = relay.chats(&computer, 3, 10, POLISH_THREAD);
+    assert!(relay.answer_to(follower).is_none(), "the follower waits");
+
+    // Its next poll is answered at once with the new watch list, not after its 20 s wait.
+    let poll = relay.poll_inbox(20);
+    let woken = relay.answer_to(poll).expect("the new watch list at once");
+    assert_eq!(watch_of(&woken), vec![POLISH_THREAD.to_owned()]);
+    assert!(texts_of(&woken).is_empty());
+
+    // Handed over once: the poll after it waits (no busy loop), and following the conversation
+    // again (in any case) wakes nothing.
+    let poll = relay.poll_inbox(20);
+    assert!(
+        relay.answer_to(poll).is_none(),
+        "the same watch list again, at once"
+    );
+    relay.chats(&computer, 3, 10, &POLISH_THREAD.to_uppercase());
+    assert!(find(&relay.answers(), poll).is_none());
+    relay.clock.advance(20_000);
+    relay.devices.poll();
+    let late = relay.answer_to(poll).expect("answered at its deadline");
+    assert_eq!(
+        watch_of(&late),
+        vec![POLISH_THREAD.to_uppercase()],
+        "as last spelt"
+    );
+
+    // t = 20 s: a watch list a publication's own answer brought counts as handed over.
+    relay.chats(&computer, 3, 10, THREAD);
+    let mut body = Object::new();
+    body.insert("revision", 3_i64);
+    body.insert("chats", Value::Array(Vec::new()));
+    let published = relay.devices.publish(PHONE, &body);
+    assert_eq!(
+        watch_of(&published),
+        vec![THREAD.to_owned(), POLISH_THREAD.to_uppercase()]
+    );
+    let poll = relay.poll_inbox(20);
+    assert!(
+        relay.answer_to(poll).is_none(),
+        "the publication said it already"
+    );
+
+    // t = 40 s: answered at its deadline, the poll hands over what is still followed.
+    relay.clock.advance(20_000);
+    relay.devices.poll();
+    let late = relay.answer_to(poll).expect("answered at its deadline");
+    assert_eq!(watch_of(&late), vec![THREAD.to_owned()]);
+
+    // t = 60 s: the list empties while the phone is between polls: said at once, and once.
+    relay.clock.advance(20_000);
+    let poll = relay.poll_inbox(20);
+    let emptied = relay
+        .answer_to(poll)
+        .expect("the emptied watch list at once");
+    assert!(watch_of(&emptied).is_empty());
+    let poll = relay.poll_inbox(20);
+    assert!(relay.answer_to(poll).is_none(), "nothing new: it waits");
+}
+
+#[test]
+fn a_poll_let_go_for_a_newer_one_does_not_count_as_handing_the_watch_list_over() {
+    let mut relay = Relay::new();
+    relay.publish_with(3, &[("*", &["see"])]);
+    let computer = asker(COMPUTER, Scopes::ALL);
+
+    // t = 0: the phone waits; a device follows a conversation (until 40 s) and wakes it.
+    let poll = relay.poll_inbox(20);
+    relay.chats(&computer, 3, 10, THREAD);
+    assert_eq!(
+        watch_of(&relay.answer_to(poll).expect("woken")),
+        vec![THREAD.to_owned()]
+    );
+
+    // t = 20 s: it waits again (until 45 s); at 41 s the conversation is followed no more.
+    relay.clock.advance(20_000);
+    let lost = relay.poll_inbox(25);
+    relay.clock.advance(21_000);
+    relay.devices.poll();
+    assert!(relay.answer_to(lost).is_none(), "not due yet");
+
+    // Its connection broke (the phone never reads that poll's answer): the phone polls again,
+    // the old poll is let go — and the new one is told the emptied list at once.
+    let again = relay.poll_inbox(25);
+    let answers = relay.answers();
+    assert!(find(&answers, lost).is_some(), "the old poll is let go");
+    let told = find(&answers, again).expect("the newer poll hears the change at once");
+    assert!(watch_of(told).is_empty());
+}
