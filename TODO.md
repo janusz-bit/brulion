@@ -41,19 +41,6 @@ orchestrator runs.
     - Failing-first regression test verifying `web/vitest.config.ts` enforces a CI-safe `testTimeout >= 15000` (fails on current default/undefined) and running `npm --prefix web run check` cleanly.
     - Command: `npm --prefix web run check`.
 
-- **[P1-BUG] Browser AI `create` proposals, `WebViewerView` "Save to Vault", and `BasesView` row/card creation overwrite or mutate existing case-twin notes** *(verified from PR #821, 2026-12-17)*
-  - **Scope:** `web/src/store/appStore.ts` (`applyAiProposedChange` `:6335-6341`), `web/src/views/WebViewerView.tsx` (`handleSaveToVault` `:76-82`), `web/src/views/BasesView.tsx` (`handleCreateNewRow` `:1456-1461`, `handleCreateCard` `:3340-3350`, `handleCreateRow` `:3359-3365`)
-  - **Problem:**
-    - In `web/src/store/appStore.ts:6335-6341`, the non-Tauri/browser `isCreate` branch calls `page.create` and immediately writes `change.after` with `baseContent: created.content` without checking `created.existing`, silently overwriting an existing case-twin note (unlike desktop `src-tauri/src/ai.rs:3026`, which refuses when `existing == Some(true)`).
-    - In `web/src/views/WebViewerView.tsx:76-81`, "Save to Vault" calls `page.create` for `Clip — ${host}` and immediately overwrites `created.id` via `page.write` instead of using `createNewPage`, clobbering any prior clipping note from the same host or case-twin.
-    - In `web/src/views/BasesView.tsx:1456-1461`, `:3340-3350`, and `:3359-3365`, adding a new table row or Kanban card calls `page.create` directly without `createNewPage` and immediately calls `setPageProperty(created.id, ...)`, mutating frontmatter tags/group fields on an existing case-twin note.
-  - **Done when:**
-    - Browser `applyAiProposedChange` (`isCreate`) refuses and marks a conflict without calling `page.write` when `created.existing === true` (matching desktop `ai.rs:3026`).
-    - `WebViewerView` and `BasesView` row/card creation use `createNewPage(client, ...)` so existing case-twin notes stay byte-identical and new clippings/rows/cards get numbered titles (`2..=100`).
-  - **Tests:**
-    - Failing-first Vitest tests using `createCaseTwinTransport()` with Polish case-twins (`Żółć` vs `żółć`, `Clip — Źródło.pl` vs `Clip — źródło.pl`) covering browser `applyAiProposedChange` (`action: 'create'`), `WebViewerView` save, and `BasesView` row + Kanban card creation.
-    - Command: `npm --prefix web run check`.
-
 - **[P1-BUG] Desktop and Android keep and send stored Git token / CalDAV password for a newly entered server** *(verified from PR #825, 2026-12-17)*
   - **Scope:** `src-tauri/src/integrations.rs` (`merge_github_config` `:878`, `merge_caldav_config` `:910`, `github_test_connection` `:3812`, `caldav_test_connection` `:4180`)
   - **Problem:**
@@ -73,6 +60,17 @@ orchestrator runs.
   - **Tests:**
     - Failing-first Rust tests in `brulion-app-shell` for both `snooze_reminder_at` and `complete_task_at` with a CP1250 note containing Polish text (`Żół`), comparing raw bytes before/after, plus a UTF-8 CRLF/BOM preservation check.
     - Command: `(cd rust && cargo test -p brulion-app-shell)`.
+
+- **[P1-BUG] Quick capture to a new page and `brulion://new` links overwrite an existing case-twin note** *(verified from PR #837, 2026-12-17)*
+  - **Scope:** `web/src/shell/QuickCaptureWindow.tsx` (`:278-290`), `web/src/shell/useNativeAppEvents.ts` (`:78-85`), and `web/src/store/appStore.ts` (`createPage` `:4202-4210`, or a `createUniquePage` / `createNewPage` helper)
+  - **Problem:**
+    - Both `QuickCaptureWindow.tsx:279-289` (`target === 'page'`) and `useNativeAppEvents.ts:79-83` (`case 'new'`) call `store.createPage(...)`, which calls `page.create` ignoring `existing: true`, and then immediately call `savePageContent(page.id, body, ...)` (which sends `page.write` without `baseContent`).
+    - Capturing to a page titled `Żółć`, or opening a `brulion://new` link with that title and content, silently overwrites the entire content of an existing case-twin note `żółć` on both browser and desktop.
+  - **Done when:**
+    - Both paths leave an existing case-twin note byte-identical and save the captured/linked content into a numbered note via `createNewPage` (`2..=100`), updating the capture toast's "Open" target and any attached voice recording to that new page.
+  - **Tests:**
+    - Failing-first Vitest cases using `createCaseTwinTransport()` with Polish case-twins (`Żółć` vs `żółć`) covering quick capture to a page (with and without a voice recording) and the `brulion://new` native event, plus the happy path.
+    - Command: `npm --prefix web run check`.
 
 - **[P2-BUG] Notification "Done"/"Snooze" matches task by stale line number without checking content, potentially completing wrong task** *(council-audit-4 Sonnet 5.5, 2026-12-17)*
   - **Scope:** `src-tauri/src/reminders.rs` (`:1747`, `:1998`), `rust/crates/brulion-app-shell/src/shell.rs` (`complete_task_at` `:1795`)
