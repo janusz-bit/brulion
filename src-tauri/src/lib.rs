@@ -611,6 +611,10 @@ pub fn run() {
 }
 
 fn cleanup_on_exit<R: tauri::Runtime>(app: &tauri::AppHandle<R>) {
+    // First, and before anything that waits: plaintext secrets must not outlive the app.
+    if let Some(acp) = app.try_state::<acp_agents::AcpAgentsRuntime>() {
+        acp.close_secret_drops();
+    }
     if let Some(local_ai) = app.try_state::<local_ai::LocalLlamaRuntime>() {
         local_ai.stop_all();
     }
@@ -1089,6 +1093,73 @@ mod startup_order_tests {
         assert!(
             !scope.is_allowed(&outside),
             "nothing outside the notebook does"
+        );
+    }
+
+    /// A secret given to an agent is plaintext on the disk: closing the app wipes it at once,
+    /// however much of its time is left.
+    #[test]
+    fn run_event_exit_cleanup_wipes_active_secret_drop_files() {
+        // A value of this test alone: the process's log redaction masks it while it lives, in the
+        // lines of the tests running beside this one too.
+        const SECRET: &str = "Zażółć gęślą jaźń — sekret na wyjście";
+        let app = tauri::test::mock_app();
+        let handle = app.handle().clone();
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let base = tmp.path().join("secret-drops");
+        let backend = AppBackend::with_paths(None, None, Some(tmp.path().join("docs")));
+        let mut timeline = startup::StartupTimeline::new();
+        let runtimes = SetupRuntimes {
+            acp: acp_agents::AcpAgentsRuntime::with_paths(None, Some(base.clone()), None),
+            ..setup_runtimes()
+        };
+        manage_runtime_state(&handle, backend, runtimes, None, &mut timeline);
+        handle.manage(remote_threads::RemoteTerminalRuntime::new());
+
+        let create = |owner: &str| {
+            tauri::async_runtime::block_on(acp_agents::secret_drop_create(
+                handle.clone(),
+                owner.to_owned(),
+                "Hasło do źródła".to_owned(),
+                SECRET.to_owned(),
+                Some(900),
+            ))
+        };
+        let files: Vec<std::path::PathBuf> = ["sesja-ą", "sesja-ź"]
+            .iter()
+            .map(|owner| create(owner).expect("secret drop created").file_path.into())
+            .collect();
+        for file in &files {
+            assert_eq!(
+                std::fs::read_to_string(file).expect("the secret is on the disk"),
+                SECRET
+            );
+        }
+
+        cleanup_on_exit(&handle);
+
+        for file in &files {
+            assert!(
+                !file.exists(),
+                "RunEvent::Exit cleanup must wipe {} before its time is up",
+                file.display()
+            );
+        }
+        let left: Vec<_> = std::fs::read_dir(&base)
+            .expect("the base folder stays")
+            .flatten()
+            .map(|entry| entry.file_name())
+            .collect();
+        assert!(left.is_empty(), "no run folder or lock stays: {left:?}");
+        assert!(
+            create("sesja-późna").is_err(),
+            "a command still running while the app ends must not write a secret nobody will wipe"
+        );
+        assert!(
+            std::fs::read_dir(&base)
+                .expect("the base folder stays")
+                .next()
+                .is_none()
         );
     }
 

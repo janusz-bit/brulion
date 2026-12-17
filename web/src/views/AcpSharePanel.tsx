@@ -240,6 +240,7 @@ export function AcpSharePanel() {
   const [trustTailnet, setTrustTailnet] = useState(true);
   const [busy, setBusy] = useState(false);
   const [checkingTailscale, setCheckingTailscale] = useState(false);
+  const [retrying, setRetrying] = useState(false);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [revokeId, setRevokeId] = useState<string | null>(null);
   const [nowMs, setNowMs] = useState(() => Date.now());
@@ -296,6 +297,29 @@ export function AcpSharePanel() {
       }));
     } finally {
       setCheckingTailscale(false);
+    }
+  };
+
+  // Asks again how sharing stands. It never starts or stops sharing: that is the switch's alone.
+  const handleRetry = async () => {
+    if (busy || retrying) return;
+    const shownError = status.error;
+    setRetrying(true);
+    try {
+      const res = await acpShareStatus();
+      // The backend keeps the last failed start's error until the next start: that one was read
+      // here already, so only a new error stays on screen. A port being edited stays the user's.
+      applyStatus(
+        res.error === shownError ? { ...res, error: undefined } : res,
+        portInput === String(status.port),
+      );
+    } catch (err) {
+      setStatus((prev) => ({
+        ...prev,
+        error: err instanceof Error ? err.message : String(err),
+      }));
+    } finally {
+      setRetrying(false);
     }
   };
 
@@ -586,8 +610,11 @@ export function AcpSharePanel() {
                 type="button"
                 variant="ghost"
                 size="sm"
-                onClick={() => void handleToggleSharing()}
+                disabled={busy || retrying}
+                data-testid="acp-share-retry"
+                onClick={() => void handleRetry()}
               >
+                {retrying ? <Spinner size={12} /> : null}
                 {t('commonRetry')}
               </Button>
             </div>
@@ -684,7 +711,7 @@ export function AcpSharePanel() {
               onChange={(next) => void applyToggleChange(useTailscale, next)}
             />
 
-            <div className="sheet-row sp-row">
+            <div className="sheet-row sp-row sp-row--wrap">
               <div className="settings-field-title">{t('acpShareAddress')}</div>
               <div className="sp-row__control">
                 <code className="acp-share__addr" data-testid="acp-share-address">
