@@ -7,7 +7,8 @@
 #![forbid(unsafe_code)]
 
 use std::cell::RefCell;
-use std::collections::HashSet;
+use std::cmp::Reverse;
+use std::collections::{BTreeMap, HashSet};
 use std::rc::Rc;
 
 use brulion_app_widgets::{
@@ -17,10 +18,13 @@ use brulion_app_widgets::{
 };
 use brulion_dates::{Now, UiLocale};
 use brulion_index::VaultIndex;
-use brulion_notebook::journals::{journal_file_for, new_journal_text};
+use brulion_markdown::{TaskStatus, VaultConfig, parse_note, set_task_status};
+use brulion_notebook::journals::{append_block, journal_file_for, new_journal_text};
 use brulion_qtjson::{Value, parse as parse_qtjson};
-use brulion_vault::{ChangeSource, Vault};
+use brulion_vault::util::decode_utf8;
+use brulion_vault::{ChangeSource, Vault, WriteOutcome};
 use jiff::civil::{DateTime, Weekday};
+use jiff::tz::TimeZone;
 
 use crate::protocol::{
     AppSettingsSnapshot, RpcError, UiLanguage, WidgetsApplyInboxParams, WidgetsApplyInboxResult,
@@ -227,6 +231,47 @@ pub fn build_widget_snapshot(
     }
 }
 
+/// The text of the note at `path` for an edit: `Ok(None)` when nothing is there, `Err` when what
+/// is there cannot be read or is not UTF-8 — such a file is never to be written.
+/// [`Vault::read_text`] tells neither apart: it decodes lossily (a Windows-1250 note would be
+/// written back with U+FFFD) and gives `None` for an unreadable file as for a missing one.
+fn read_for_edit(vault: &mut Vault, path: &str) -> Result<Option<String>, ()> {
+    let Some(bytes) = vault.read_binary(path) else {
+        return match vault.fs().metadata(&vault.absolute_path(path)) {
+            None => Ok(None),
+            Some(_) => Err(()),
+        };
+    };
+    match std::str::from_utf8(&bytes) {
+        Ok(_) => Ok(Some(decode_utf8(&bytes))),
+        Err(_) => Err(()),
+    }
+}
+
+/// Writes `after` over `before` (or creates the note), unless the file changed meanwhile.
+fn write_note(
+    vault: &mut Vault,
+    index: &mut VaultIndex,
+    path: &str,
+    after: &str,
+    before: &str,
+) -> bool {
+    let written = vault.write_text_if_unchanged(path, after, before, ChangeSource::User)
+        == WriteOutcome::Written;
+    if written {
+        index.update(path, after);
+    }
+    written
+}
+
+/// Whether an open task starts on `line` (0-based) of the note.
+fn is_open_task(path: &str, text: &str, line: usize) -> bool {
+    parse_note(path, text, &VaultConfig::default(), &TimeZone::UTC)
+        .tasks
+        .iter()
+        .any(|t| t.line == line && !matches!(t.status, TaskStatus::Done | TaskStatus::Cancelled))
+}
+
 /// Drains queued quick-add actions (`WidgetInbox.kt`) and checked-off tasks (`DoneQueue.kt`)
 /// into the open vault, reindexing every modified file.
 pub fn apply_widget_inbox(
@@ -264,81 +309,79 @@ pub fn apply_widget_inbox(
             let now_ctx = Now::floating(now);
             let locale = ui_locale(language);
             let journal_path = journal_file_for(vault, today);
-            let mut current = vault
-                .read_text(&journal_path)
-                .unwrap_or_else(|| new_journal_text(vault, today, &now_ctx, locale));
-            let mut appended_any = false;
-            for action in &actions {
-                let block = widget_action_block(action);
-                if block.is_empty() {
-                    failed += 1;
-                    failed_ids.push(action.id.clone());
-                    if first_failed_text.is_none() {
-                        first_failed_text = Some(action.text.clone());
-                    }
-                    continue;
-                }
-                if !current.is_empty() && !current.ends_with('\n') {
-                    current.push('\n');
-                }
-                current.push_str(&block);
-                current.push('\n');
-                applied += 1;
-                appended_any = true;
-            }
-            if appended_any {
-                if vault.write_text(&journal_path, &current, ChangeSource::User) {
-                    index.update(&journal_path, &current);
-                    modified_paths.push(journal_path);
-                } else {
-                    failed += applied;
-                    applied = 0;
-                    for action in &actions {
-                        if !failed_ids.contains(&action.id) {
-                            failed_ids.push(action.id.clone());
+            // Whether the journal took the entries: not when it cannot be read as UTF-8 or
+            // written. They are then all reported back.
+            let mut saved = false;
+            if let Ok(existing) = read_for_edit(vault, &journal_path) {
+                let before =
+                    existing.unwrap_or_else(|| new_journal_text(vault, today, &now_ctx, locale));
+                let mut current = before.clone();
+                for action in &actions {
+                    let block = widget_action_block(action);
+                    if block.is_empty() {
+                        failed += 1;
+                        failed_ids.push(action.id.clone());
+                        if first_failed_text.is_none() {
+                            first_failed_text = Some(action.text.clone());
                         }
+                        continue;
                     }
-                    first_failed_text = actions.first().map(|a| a.text.clone());
+                    current = append_block(&current, &block);
+                    applied += 1;
                 }
+                saved = applied == 0 || write_note(vault, index, &journal_path, &current, &before);
+            }
+            if !saved {
+                applied = 0;
+                failed = actions.len();
+                failed_ids = actions.iter().map(|a| a.id.clone()).collect();
+                first_failed_text = actions.first().map(|a| a.text.clone());
+            } else if applied > 0 {
+                modified_paths.push(journal_path);
             }
         }
     }
 
-    // 2. Apply checked-off tasks from `DoneQueue.kt` (`path:line`).
+    // 2. Apply checked-off tasks from `DoneQueue.kt` (`path:line`, the line 0-based as in the
+    // snapshot). A key given twice counts once, and a note's lines go from the last one up:
+    // completing a recurring task inserts its next occurrence above it.
+    let mut done = BTreeMap::new();
     for raw_key in &params.done_keys {
-        let key = raw_key.trim();
-        let Some((path, line_str)) = key.rsplit_once(':') else {
+        let Some((path, line)) = raw_key.trim().rsplit_once(':') else {
             continue;
         };
-        let Ok(line_no) = line_str.parse::<usize>() else {
+        let Ok(line) = line.parse::<usize>() else {
             continue;
         };
-        if path.is_empty() {
+        if !path.is_empty() {
+            done.insert((path, Reverse(line)), raw_key);
+        }
+    }
+    for ((path, Reverse(line)), raw_key) in done {
+        let text = match read_for_edit(vault, path) {
+            Ok(Some(text)) => text,
+            Ok(None) => continue,
+            Err(()) => {
+                failed += 1;
+                failed_ids.push(raw_key.clone());
+                continue;
+            }
+        };
+        if !is_open_task(path, &text, line) {
             continue;
         }
-        let Some(text) = vault.read_text(path) else {
-            continue;
-        };
-        let mut lines: Vec<String> = text.lines().map(str::to_owned).collect();
-        let idx = line_no.saturating_sub(1);
-        if idx >= lines.len() {
+        let next = set_task_status(&text, line, TaskStatus::Done, now.date());
+        if next == text {
             continue;
         }
-        let original = lines[idx].clone();
-        let updated = mark_task_line_done(&original);
-        if updated != original {
-            lines[idx] = updated;
-            let mut next = lines.join("\n");
-            if text.ends_with('\n') {
-                next.push('\n');
+        if write_note(vault, index, path, &next, &text) {
+            done_toggled += 1;
+            if !modified_paths.iter().any(|p| p == path) {
+                modified_paths.push(path.to_owned());
             }
-            if vault.write_text(path, &next, ChangeSource::User) {
-                index.update(path, &next);
-                done_toggled += 1;
-                if !modified_paths.iter().any(|p| p == path) {
-                    modified_paths.push(path.to_owned());
-                }
-            }
+        } else {
+            failed += 1;
+            failed_ids.push(raw_key.clone());
         }
     }
 
@@ -346,7 +389,7 @@ pub fn apply_widget_inbox(
         widget_actions_added_message(applied as i32)
     } else if let Some(failed_text) = first_failed_text {
         widget_action_failed_message(&failed_text)
-    } else if done_toggled > 0 {
+    } else if done_toggled > 0 && failed == 0 {
         format!("{done_toggled} task(s) completed from widget.")
     } else {
         String::new()
@@ -360,23 +403,6 @@ pub fn apply_widget_inbox(
         modified_paths,
         failed_ids,
     })
-}
-
-fn mark_task_line_done(line: &str) -> String {
-    for open_marker in ["- [ ] ", "- [/] ", "- [>] ", "- [?] ", "* [ ] "] {
-        if let Some(pos) = line.find(open_marker) {
-            let mut out = String::with_capacity(line.len());
-            out.push_str(&line[..pos]);
-            if open_marker.starts_with('*') {
-                out.push_str("* [x] ");
-            } else {
-                out.push_str("- [x] ");
-            }
-            out.push_str(&line[pos + open_marker.len()..]);
-            return out;
-        }
-    }
-    line.to_owned()
 }
 
 #[cfg(test)]
@@ -442,7 +468,7 @@ mod tests {
             UiLanguage::En,
             &WidgetsApplyInboxParams {
                 actions_json: r#"[{"id":"a1","kind":"task","text":"Call dentist","date":"2026-12-10","time":"14:00","alarm":true}]"#.into(),
-                done_keys: vec![format!("{journal_rel}:1")],
+                done_keys: vec![format!("{journal_rel}:0")],
             },
         )
         .expect("apply inbox");
@@ -452,5 +478,231 @@ mod tests {
         assert!(updated.contains("- [x] Buy milk"));
         assert!(updated.contains("Call dentist"));
         assert!(updated.contains("⏰! 2026-12-10 14:00"));
+    }
+
+    /// "- [ ] Żółw ąćęłńóśźż" and a second line, in Windows-1250 (not UTF-8).
+    const CP1250_JOURNAL: &[u8] =
+        b"- [ ] \xAF\xF3\xB3w \xB9\xE6\xEA\xB3\xF1\xF3\x9C\x9F\xBF\r\n- notatka\r\n";
+
+    const QUICK_ADD: &str = r#"[
+        {"id":"a1","kind":"task","text":"Zadzwonić do Zośki","date":"2026-12-10"},
+        {"id":"a2","kind":"note","text":"Żółta notatka"}
+    ]"#;
+
+    fn mem_vault() -> Vault {
+        let mut vault = Vault::new(
+            "/vault",
+            "test",
+            Arc::new(MemFs::new()),
+            Arc::new(brulion_vault::SystemClock),
+        );
+        vault.open().expect("open vault");
+        vault
+    }
+
+    fn apply(
+        vault: &mut Vault,
+        actions_json: &str,
+        done_keys: &[String],
+    ) -> WidgetsApplyInboxResult {
+        let mut index = VaultIndex::new(brulion_markdown::VaultConfig::default());
+        apply_widget_inbox(
+            vault,
+            &mut index,
+            date(2026, 12, 10).at(9, 30, 0, 0),
+            UiLanguage::Pl,
+            &WidgetsApplyInboxParams {
+                actions_json: actions_json.into(),
+                done_keys: done_keys.to_vec(),
+            },
+        )
+        .expect("apply inbox")
+    }
+
+    /// The `line` the widget snapshot publishes for the open task whose text contains `text`.
+    fn snapshot_line(vault: &mut Vault, index: &mut VaultIndex, text: &str) -> u64 {
+        let snap = build_widget_snapshot(
+            Some(vault),
+            Some(index),
+            "Test",
+            &HashSet::new(),
+            false,
+            &AppSettingsSnapshot::default(),
+            date(2026, 12, 10).at(9, 30, 0, 0),
+            &WidgetsSnapshotParams::default(),
+        );
+        let json: serde_json::Value = serde_json::from_str(&snap.snapshot_json).expect("snapshot");
+        json["tasks"]
+            .as_array()
+            .expect("tasks")
+            .iter()
+            .find(|t| t["text"].as_str().is_some_and(|s| s.contains(text)))
+            .and_then(|t| t["line"].as_u64())
+            .unwrap_or_else(|| panic!("no task {text} in {}", snap.snapshot_json))
+    }
+
+    #[test]
+    fn non_utf8_journal_is_left_alone_and_every_entry_reported_failed() {
+        let mut vault = mem_vault();
+        let journal = journal_file_for(&mut vault, date(2026, 12, 10));
+        assert!(vault.write_binary(&journal, CP1250_JOURNAL, ChangeSource::User));
+
+        let result = apply(&mut vault, QUICK_ADD, &[]);
+
+        assert_eq!(
+            vault.read_binary(&journal).expect("journal"),
+            CP1250_JOURNAL,
+            "the CP1250 journal must stay byte-identical"
+        );
+        assert_eq!(result.applied, 0);
+        assert_eq!(result.failed, 2);
+        assert_eq!(result.failed_ids, ["a1", "a2"]);
+        assert!(
+            result.message.contains("Zadzwonić do Zośki"),
+            "{}",
+            result.message
+        );
+        assert!(result.modified_paths.is_empty());
+    }
+
+    #[test]
+    fn done_key_on_a_non_utf8_note_is_reported_failed_without_writing() {
+        let mut vault = mem_vault();
+        assert!(vault.write_binary("Notatki/Żółw.md", CP1250_JOURNAL, ChangeSource::User));
+        let key = "Notatki/Żółw.md:0".to_owned();
+
+        let result = apply(&mut vault, "[]", std::slice::from_ref(&key));
+
+        assert_eq!(
+            vault.read_binary("Notatki/Żółw.md").expect("note"),
+            CP1250_JOURNAL
+        );
+        assert_eq!(result.done_toggled, 0);
+        assert_eq!(result.failed, 1);
+        assert_eq!(result.failed_ids, [key]);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn unreadable_journal_is_not_replaced_by_the_template() {
+        use std::fs;
+        use std::os::unix::fs::PermissionsExt;
+        use std::path::PathBuf;
+
+        /// Restores the file's permissions and removes the folders, also after a failed assert.
+        struct Notebook {
+            scratch: PathBuf,
+            journal: PathBuf,
+        }
+        impl Drop for Notebook {
+            fn drop(&mut self) {
+                let _ = fs::set_permissions(&self.journal, fs::Permissions::from_mode(0o644));
+                let _ = fs::remove_dir_all(&self.scratch);
+            }
+        }
+
+        let scratch =
+            std::env::temp_dir().join(format!("brulion-widget-unreadable-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&scratch);
+        fs::create_dir_all(scratch.join("notes")).expect("folder");
+        let scratch = fs::canonicalize(&scratch).expect("canonical folder");
+        let root = scratch.join("notes");
+        let mut vault = Vault::new(
+            root.to_str().expect("UTF-8 path"),
+            scratch.join("data").to_str().expect("UTF-8 path"),
+            Arc::new(brulion_vault::StdFs::new()),
+            Arc::new(brulion_vault::SystemClock),
+        );
+        vault.open().expect("open vault");
+        let journal = journal_file_for(&mut vault, date(2026, 12, 10));
+        let body = "- [ ] Ważne zadanie żółw\n";
+        assert!(vault.write_text(&journal, body, ChangeSource::User));
+        let guard = Notebook {
+            journal: root.join(&journal),
+            scratch,
+        };
+        // 0o000: nothing allowed. 0o200: unreadable yet writable, so a write would succeed.
+        for mode in [0o000, 0o200] {
+            fs::set_permissions(&guard.journal, fs::Permissions::from_mode(mode)).expect("chmod");
+            if fs::read(&guard.journal).is_ok() {
+                return; // root reads anything: nothing to check
+            }
+
+            let result = apply(&mut vault, QUICK_ADD, &[]);
+
+            fs::set_permissions(&guard.journal, fs::Permissions::from_mode(0o644)).expect("chmod");
+            assert_eq!(
+                fs::read(&guard.journal).expect("journal"),
+                body.as_bytes(),
+                "mode {mode:o}"
+            );
+            assert_eq!(result.applied, 0, "mode {mode:o}");
+            assert_eq!(result.failed, 2, "mode {mode:o}");
+            assert_eq!(result.failed_ids, ["a1", "a2"], "mode {mode:o}");
+        }
+    }
+
+    #[test]
+    fn snapshot_line_of_the_second_task_checks_off_only_that_task() {
+        let mut vault = mem_vault();
+        let body = "---\ntyp: lista\n---\n- [ ] Pierwsze zadanie ąę 📅 2026-12-10\n- [ ] Drugie zadanie żółw 📅 2026-12-10\n";
+        assert!(vault.write_text("Notatki/Żółw.md", body, ChangeSource::User));
+        let mut index = VaultIndex::new(brulion_markdown::VaultConfig::default());
+        index.update("Notatki/Żółw.md", body);
+        let line = snapshot_line(&mut vault, &mut index, "Drugie zadanie");
+
+        let result = apply(&mut vault, "[]", &[format!("Notatki/Żółw.md:{line}")]);
+
+        assert_eq!(result.done_toggled, 1);
+        assert_eq!(
+            vault.read_text("Notatki/Żółw.md").expect("note"),
+            "---\ntyp: lista\n---\n- [ ] Pierwsze zadanie ąę 📅 2026-12-10\n- [x] Drugie zadanie żółw 📅 2026-12-10 ✅ 2026-12-10\n"
+        );
+    }
+
+    #[test]
+    fn crlf_and_bom_survive_quick_add_and_check_off() {
+        let mut vault = mem_vault();
+        let journal = journal_file_for(&mut vault, date(2026, 12, 10));
+        assert!(vault.write_binary(
+            &journal,
+            "\u{feff}- [ ] Żółw\r\n- koniec\r\n".as_bytes(),
+            ChangeSource::User
+        ));
+
+        let result = apply(
+            &mut vault,
+            r#"[{"id":"n","kind":"note","text":"Gęś"}]"#,
+            &[format!("{journal}:0")],
+        );
+
+        assert_eq!((result.applied, result.done_toggled), (1, 1));
+        assert_eq!(
+            String::from_utf8(vault.read_binary(&journal).expect("journal")).expect("UTF-8"),
+            "\u{feff}- [x] Żółw ✅ 2026-12-10\r\n- koniec\r\n- Gęś\r\n"
+        );
+    }
+
+    #[test]
+    fn checking_off_recurring_tasks_keeps_their_next_occurrence() {
+        let mut vault = mem_vault();
+        assert!(vault.write_text(
+            "Dom.md",
+            "- [ ] Śmieci 🔁 every week 📅 2026-12-10\n- [ ] Kwiaty 🔁 every week 📅 2026-12-10\n",
+            ChangeSource::User
+        ));
+
+        // The same key twice must not complete the next occurrence as well.
+        let keys = ["Dom.md:0", "Dom.md:1", "Dom.md:0"].map(str::to_owned);
+        let result = apply(&mut vault, "[]", &keys);
+
+        assert_eq!(result.done_toggled, 2);
+        assert_eq!(
+            vault.read_text("Dom.md").expect("note"),
+            "- [ ] Śmieci 🔁 every week 📅 2026-12-17\n\
+             - [x] Śmieci 🔁 every week 📅 2026-12-10 ✅ 2026-12-10\n\
+             - [ ] Kwiaty 🔁 every week 📅 2026-12-17\n\
+             - [x] Kwiaty 🔁 every week 📅 2026-12-10 ✅ 2026-12-10\n"
+        );
     }
 }

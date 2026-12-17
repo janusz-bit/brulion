@@ -42,6 +42,13 @@ internal data class DoneRequest(
         reminder.vault
       )
 
+    /**
+     * A task checked off in the Tasks widget. [path] and [line] are the snapshot's (the line
+     * 0-based): the plugin hands them to `widgets.applyInbox` as "path:line".
+     */
+    fun ofWidgetTask(path: String, line: Int, title: String, day: YmdDate, vault: String): DoneRequest =
+      DoneRequest("$path:$line", day.toString(), path, line, title, day.toString(), vault)
+
     fun fromJson(json: JSONObject): DoneRequest? {
       val request =
         DoneRequest(

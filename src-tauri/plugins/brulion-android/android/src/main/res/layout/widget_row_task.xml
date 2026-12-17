@@ -10,10 +10,12 @@
     android:paddingTop="3dp"
     android:paddingBottom="3dp">
 
+    <!-- Tapping the mark checks the task off: as tall as the row. -->
     <TextView
         android:id="@+id/row_mark"
         android:layout_width="24dp"
-        android:layout_height="wrap_content"
+        android:layout_height="match_parent"
+        android:gravity="center_vertical"
         android:textColor="@color/widget_muted"
         android:textSize="17sp" />
 
