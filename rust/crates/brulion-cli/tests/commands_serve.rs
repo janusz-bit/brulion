@@ -1419,3 +1419,422 @@ fn acp_serve_live_remote_pty_terminal_round_trip() {
         Err(msg) => panic!("live remote PTY test failed: {msg}"),
     }
 }
+
+#[cfg(unix)]
+struct FakeTailscaled {
+    socket_path: String,
+    whois_queries: Arc<Mutex<Vec<String>>>,
+    stop: Arc<AtomicBool>,
+    handle: Option<thread::JoinHandle<()>>,
+}
+
+#[cfg(unix)]
+impl FakeTailscaled {
+    fn start(socket_path: PathBuf, status_json: String, whois_json: Option<String>) -> Self {
+        use std::os::unix::net::UnixListener;
+
+        let _ = fs::remove_file(&socket_path);
+        let listener = UnixListener::bind(&socket_path).expect("bind fake tailscaled socket");
+        listener.set_nonblocking(true).expect("set nonblocking");
+        let whois_queries = Arc::new(Mutex::new(Vec::new()));
+        let stop = Arc::new(AtomicBool::new(false));
+
+        let queries_bg = Arc::clone(&whois_queries);
+        let stop_bg = Arc::clone(&stop);
+        let handle = thread::spawn(move || {
+            while !stop_bg.load(Ordering::Relaxed) {
+                match listener.accept() {
+                    Ok((mut stream, _)) => {
+                        let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
+                        let mut buf = [0u8; 4096];
+                        let n = stream.read(&mut buf).unwrap_or(0);
+                        let req = String::from_utf8_lossy(&buf[..n]);
+                        let first_line = req.lines().next().unwrap_or("");
+                        let target = first_line.split_whitespace().nth(1).unwrap_or("");
+                        let resp = if target.starts_with("/localapi/v0/status") {
+                            format!(
+                                "HTTP/1.0 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{}",
+                                status_json.len(),
+                                status_json
+                            )
+                        } else if target.starts_with("/localapi/v0/whois") {
+                            queries_bg
+                                .lock()
+                                .expect("lock queries")
+                                .push(target.to_owned());
+                            if let Some(ref body) = whois_json {
+                                format!(
+                                    "HTTP/1.0 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{}",
+                                    body.len(),
+                                    body
+                                )
+                            } else {
+                                "HTTP/1.0 404 Not Found\r\nContent-Length: 0\r\n\r\n".to_owned()
+                            }
+                        } else {
+                            "HTTP/1.0 404 Not Found\r\nContent-Length: 0\r\n\r\n".to_owned()
+                        };
+                        let _ = stream.write_all(resp.as_bytes());
+                        let _ = stream.flush();
+                    }
+                    Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                        thread::sleep(Duration::from_millis(2));
+                    }
+                    Err(_) => break,
+                }
+            }
+        });
+
+        Self {
+            socket_path: socket_path.to_string_lossy().into_owned(),
+            whois_queries,
+            stop,
+            handle: Some(handle),
+        }
+    }
+}
+
+#[cfg(unix)]
+impl Drop for FakeTailscaled {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::Relaxed);
+        if let Some(h) = self.handle.take() {
+            let _ = h.join();
+        }
+        let _ = fs::remove_file(&self.socket_path);
+    }
+}
+
+#[cfg(unix)]
+fn http_post_loopback_with_headers(
+    port: u16,
+    path: &str,
+    extra_headers: &[(&str, &str)],
+    body: &str,
+) -> (u16, String) {
+    let mut stream = TcpStream::connect(("127.0.0.1", port)).expect("connect loopback");
+    let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
+    let body_bytes = body.as_bytes();
+    let mut req = format!(
+        "POST {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\nContent-Type: application/json\r\nContent-Length: {}\r\n",
+        body_bytes.len()
+    );
+    for (k, v) in extra_headers {
+        req.push_str(&format!("{k}: {v}\r\n"));
+    }
+    req.push_str("\r\n");
+    stream.write_all(req.as_bytes()).expect("write headers");
+    stream.write_all(body_bytes).expect("write body");
+    let mut resp = String::new();
+    let _ = stream.read_to_string(&mut resp);
+    let status = resp
+        .lines()
+        .next()
+        .and_then(|line| line.split_whitespace().nth(1))
+        .and_then(|code| code.parse::<u16>().ok())
+        .unwrap_or(0);
+    let payload = resp
+        .split_once("\r\n\r\n")
+        .map_or_else(String::new, |(_, b)| b.to_owned());
+    (status, payload)
+}
+
+#[cfg(unix)]
+#[test]
+fn acp_serve_tailnet_codeless_pairing_and_no_tailnet_trust_flag() {
+    let tmp = TempDir::new("acp-serve-tailnet");
+    let vault = tmp.join_str("Notatki");
+    let state_dir = tmp.join_str("state");
+    fs::create_dir_all(&vault).expect("mkdir vault");
+    fs::create_dir_all(&state_dir).expect("mkdir state");
+
+    let status_json = r#"{
+        "BackendState": "Running",
+        "Self": {
+            "DNSName": "nixos.tail1ea20e.ts.net.",
+            "HostName": "nixos",
+            "TailscaleIPs": ["100.108.227.25"],
+            "UserID": 42
+        },
+        "CurrentTailnet": { "Name": "ala.github" },
+        "User": { "42": { "LoginName": "ala.żółć@github", "DisplayName": "Ala" } }
+    }"#
+    .to_owned();
+    let owner_whois = r#"{
+        "Node": {
+            "ComputedName": "pixel-9-pro-1",
+            "Name": "pixel-9-pro-1.tail1ea20e.ts.net."
+        },
+        "UserProfile": {
+            "ID": 42,
+            "LoginName": "ala.żółć@github",
+            "DisplayName": "Ala"
+        }
+    }"#
+    .to_owned();
+
+    // 1. `--tailscale --listen 127.0.0.1` without `--no-tailnet-trust`: codeless pairing succeeds
+    //    via tailscaled LocalAPI whois and emits `http://nixos.tail1ea20e.ts.net:<port>`.
+    {
+        let fake_ts = FakeTailscaled::start(
+            tmp.join("tailscaled-owner.sock"),
+            status_json.clone(),
+            Some(owner_whois.clone()),
+        );
+        let sock_env = fake_ts.socket_path.clone();
+        let state_file = tmp.join_str("state/acp-trusted.json");
+        let stop = Arc::new(AtomicBool::new(false));
+        let client_stop = Arc::clone(&stop);
+        let pair_res: Arc<Mutex<Option<(u16, String)>>> = Arc::new(Mutex::new(None));
+        let pair_res_out = Arc::clone(&pair_res);
+        let handle_slot: Arc<Mutex<Option<thread::JoinHandle<()>>>> = Arc::new(Mutex::new(None));
+        let handle_in = Arc::clone(&handle_slot);
+
+        let ctx = Context::new()
+            .with_environment(Box::new(move |name| match name {
+                "BRULION_TAILSCALE_SOCKET" => Some(sock_env.clone()),
+                "BRULION_TAILSCALE_PROGRAM" => Some(String::new()),
+                _ => None,
+            }))
+            .with_stop_signal(stop)
+            .with_on_listening(Box::new(move |port| {
+                let stop_flag = Arc::clone(&client_stop);
+                let out_slot = Arc::clone(&pair_res_out);
+                let h = thread::spawn(move || {
+                    let res = http_post_loopback_with_headers(
+                        port,
+                        "/acp/v1/pair",
+                        &[],
+                        r#"{"device":""}"#,
+                    );
+                    *out_slot.lock().expect("lock pair_res") = Some(res);
+                    stop_flag.store(true, Ordering::Relaxed);
+                });
+                *handle_in.lock().expect("lock handle") = Some(h);
+            }));
+
+        let (code, out, err) = cli_with(
+            ctx,
+            &[
+                "acp",
+                "serve",
+                "--vault",
+                &vault,
+                "--state-dir",
+                &state_dir,
+                "--state-file",
+                &state_file,
+                "--agent",
+                "claude",
+                "--tailscale",
+                "--listen",
+                "127.0.0.1",
+                "--port",
+                "0",
+            ],
+            "",
+        );
+        if let Some(h) = handle_slot.lock().expect("join").take() {
+            h.join().expect("join client");
+        }
+        assert_eq!(code, 0, "stdout={out} stderr={err}");
+        let doc = json(out.lines().next().expect("startup json"));
+        let res = doc.value("result").to_object();
+        let port = res.value("port").to_int();
+        assert_eq!(
+            res.value("url").to_qstring(),
+            format!("http://nixos.tail1ea20e.ts.net:{port}")
+        );
+        let tailnet = res.value("tailnet").to_object();
+        assert!(tailnet.value("trust").to_bool(), "tailnet={tailnet:?}");
+        assert_eq!(tailnet.value("login").to_qstring(), "ala.żółć@github");
+
+        let (status, body) = pair_res
+            .lock()
+            .expect("lock")
+            .clone()
+            .expect("pair response");
+        assert_eq!(status, 200, "codeless tailnet pair should succeed: {body}");
+        let paired = json(&body);
+        assert!(
+            paired.value("token").to_qstring().starts_with("bat_"),
+            "{body}"
+        );
+        assert_eq!(
+            paired.value("device").get("name").to_qstring(),
+            "pixel-9-pro-1"
+        );
+        assert!(
+            !fake_ts.whois_queries.lock().expect("queries").is_empty(),
+            "expected tailscaled localapi whois query"
+        );
+    }
+
+    // 2. `--tailscale --listen 127.0.0.1 --no-tailnet-trust`: codeless pairing MUST return 403 `code_needed`.
+    {
+        let fake_ts = FakeTailscaled::start(
+            tmp.join("tailscaled-notrust.sock"),
+            status_json.clone(),
+            Some(owner_whois.clone()),
+        );
+        let sock_env = fake_ts.socket_path.clone();
+        let state_file = tmp.join_str("state/acp-notrust.json");
+        let stop = Arc::new(AtomicBool::new(false));
+        let client_stop = Arc::clone(&stop);
+        let pair_res: Arc<Mutex<Option<(u16, String)>>> = Arc::new(Mutex::new(None));
+        let pair_res_out = Arc::clone(&pair_res);
+        let handle_slot: Arc<Mutex<Option<thread::JoinHandle<()>>>> = Arc::new(Mutex::new(None));
+        let handle_in = Arc::clone(&handle_slot);
+
+        let ctx = Context::new()
+            .with_environment(Box::new(move |name| match name {
+                "BRULION_TAILSCALE_SOCKET" => Some(sock_env.clone()),
+                "BRULION_TAILSCALE_PROGRAM" => Some(String::new()),
+                _ => None,
+            }))
+            .with_stop_signal(stop)
+            .with_on_listening(Box::new(move |port| {
+                let stop_flag = Arc::clone(&client_stop);
+                let out_slot = Arc::clone(&pair_res_out);
+                let h = thread::spawn(move || {
+                    let res = http_post_loopback_with_headers(
+                        port,
+                        "/acp/v1/pair",
+                        &[],
+                        r#"{"device":"Pixel"}"#,
+                    );
+                    *out_slot.lock().expect("lock pair_res") = Some(res);
+                    stop_flag.store(true, Ordering::Relaxed);
+                });
+                *handle_in.lock().expect("lock handle") = Some(h);
+            }));
+
+        let (code, out, err) = cli_with(
+            ctx,
+            &[
+                "acp",
+                "serve",
+                "--vault",
+                &vault,
+                "--state-dir",
+                &state_dir,
+                "--state-file",
+                &state_file,
+                "--agent",
+                "claude",
+                "--tailscale",
+                "--listen",
+                "127.0.0.1",
+                "--no-tailnet-trust",
+                "--port",
+                "0",
+            ],
+            "",
+        );
+        if let Some(h) = handle_slot.lock().expect("join").take() {
+            h.join().expect("join client");
+        }
+        assert_eq!(code, 0, "stdout={out} stderr={err}");
+        let doc = json(out.lines().next().expect("startup json"));
+        let tailnet = doc.value("result").to_object().value("tailnet").to_object();
+        assert!(!tailnet.value("trust").to_bool(), "tailnet={tailnet:?}");
+
+        let (status, body) = pair_res
+            .lock()
+            .expect("lock")
+            .clone()
+            .expect("pair response");
+        assert_eq!(status, 403, "expected 403 code_needed: {body}");
+        assert!(body.contains("\"code_needed\""), "{body}");
+        assert!(
+            fake_ts.whois_queries.lock().expect("queries").is_empty(),
+            "whois must not be queried when --no-tailnet-trust is set"
+        );
+    }
+
+    // 3. `--tailscale-serve`: defaults public URL to `https://<dns>` and trusts `Tailscale-User-Login`
+    //    (including extra `--tailnet-user`) when loopback whois returns unknown.
+    {
+        let fake_ts = FakeTailscaled::start(tmp.join("tailscaled-serve.sock"), status_json, None);
+        let sock_env = fake_ts.socket_path.clone();
+        let state_file = tmp.join_str("state/acp-serve-hdr.json");
+        let stop = Arc::new(AtomicBool::new(false));
+        let client_stop = Arc::clone(&stop);
+        let pair_res: Arc<Mutex<Option<(u16, String)>>> = Arc::new(Mutex::new(None));
+        let pair_res_out = Arc::clone(&pair_res);
+        let handle_slot: Arc<Mutex<Option<thread::JoinHandle<()>>>> = Arc::new(Mutex::new(None));
+        let handle_in = Arc::clone(&handle_slot);
+
+        let ctx = Context::new()
+            .with_environment(Box::new(move |name| match name {
+                "BRULION_TAILSCALE_SOCKET" => Some(sock_env.clone()),
+                "BRULION_TAILSCALE_PROGRAM" => Some(String::new()),
+                _ => None,
+            }))
+            .with_stop_signal(stop)
+            .with_on_listening(Box::new(move |port| {
+                let stop_flag = Arc::clone(&client_stop);
+                let out_slot = Arc::clone(&pair_res_out);
+                let h = thread::spawn(move || {
+                    let res = http_post_loopback_with_headers(
+                        port,
+                        "/acp/v1/pair",
+                        &[("Tailscale-User-Login", "ola@github")],
+                        r#"{"device":"Telefon Oli"}"#,
+                    );
+                    *out_slot.lock().expect("lock pair_res") = Some(res);
+                    stop_flag.store(true, Ordering::Relaxed);
+                });
+                *handle_in.lock().expect("lock handle") = Some(h);
+            }));
+
+        let (code, out, err) = cli_with(
+            ctx,
+            &[
+                "acp",
+                "serve",
+                "--vault",
+                &vault,
+                "--state-dir",
+                &state_dir,
+                "--state-file",
+                &state_file,
+                "--agent",
+                "claude",
+                "--tailscale-serve",
+                "--tailnet-user",
+                "ola@github",
+                "--port",
+                "0",
+            ],
+            "",
+        );
+        if let Some(h) = handle_slot.lock().expect("join").take() {
+            h.join().expect("join client");
+        }
+        assert_eq!(code, 0, "stdout={out} stderr={err}");
+        let doc = json(out.lines().next().expect("startup json"));
+        let res = doc.value("result").to_object();
+        assert_eq!(
+            res.value("url").to_qstring(),
+            "https://nixos.tail1ea20e.ts.net"
+        );
+        let tailnet = res.value("tailnet").to_object();
+        assert!(tailnet.value("serve").to_bool(), "tailnet={tailnet:?}");
+        assert!(tailnet.value("trust").to_bool(), "tailnet={tailnet:?}");
+
+        let (status, body) = pair_res
+            .lock()
+            .expect("lock")
+            .clone()
+            .expect("pair response");
+        assert_eq!(
+            status, 200,
+            "Serve header for --tailnet-user should pair without code: {body}"
+        );
+        assert_eq!(
+            json(&body).value("device").get("name").to_qstring(),
+            "Telefon Oli"
+        );
+    }
+}

@@ -1445,8 +1445,48 @@ impl PersistedAcpDevice {
     }
 }
 
-/// Persisted remote ACP device pairings (`acpDevices`) and custom local ACP agent binaries
-/// (`acpAgents`) stored in `shell-state.json` (`0600` on Unix).
+/// Default TCP port for GUI ACP Host Sharing (`brulion-cli acp serve`).
+pub const DEFAULT_ACP_SHARE_PORT: u16 = 8790;
+
+fn default_acp_share_port() -> u16 {
+    DEFAULT_ACP_SHARE_PORT
+}
+
+/// Persisted GUI Host Sharing (`acpShare`) preferences stored inside `shell-state.json`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PersistedAcpShareConfig {
+    #[serde(default = "default_acp_share_port")]
+    pub port: u16,
+    #[serde(default)]
+    pub use_tailscale: bool,
+    #[serde(default = "default_true")]
+    pub trust_tailnet: bool,
+}
+
+impl Default for PersistedAcpShareConfig {
+    fn default() -> Self {
+        Self {
+            port: DEFAULT_ACP_SHARE_PORT,
+            use_tailscale: false,
+            trust_tailnet: true,
+        }
+    }
+}
+
+impl PersistedAcpShareConfig {
+    pub fn normalize(&mut self) {
+        if self.port == 0 {
+            self.port = DEFAULT_ACP_SHARE_PORT;
+        } else {
+            self.port = self.port.clamp(1024, 65535);
+        }
+    }
+}
+
+/// Persisted remote ACP device pairings (`acpDevices`), custom local ACP agent binaries
+/// (`acpAgents`), and GUI host sharing preferences (`acpShare`) stored in `shell-state.json`
+/// (`0600` on Unix).
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PersistedAcpState {
@@ -1454,6 +1494,8 @@ pub struct PersistedAcpState {
     pub acp_devices: Vec<PersistedAcpDevice>,
     #[serde(default)]
     pub acp_agents: Vec<PersistedAcpAgentConfig>,
+    #[serde(default)]
+    pub acp_share: PersistedAcpShareConfig,
 }
 
 impl PersistedAcpState {
@@ -1487,6 +1529,7 @@ impl PersistedAcpState {
             }
         }
         self.acp_agents = agents;
+        self.acp_share.normalize();
     }
 }
 
@@ -2191,8 +2234,16 @@ pub fn save_acp_state(path: &Path, acp: &PersistedAcpState) -> Result<(), String
             &path.to_string_lossy(),
         )
     })?;
+    let share_val = serde_json::to_value(&normalized.acp_share).map_err(|e| {
+        err(
+            "EINVAL",
+            format!("cannot encode acpShare config: {e}"),
+            &path.to_string_lossy(),
+        )
+    })?;
     map.insert("acpDevices".to_owned(), devices_val);
     map.insert("acpAgents".to_owned(), agents_val);
+    map.insert("acpShare".to_owned(), share_val);
 
     let payload = serde_json::to_string_pretty(&serde_json::Value::Object(map)).map_err(|e| {
         err(
@@ -3692,6 +3743,11 @@ mod tests {
                 command: "/usr/local/bin/my-acp".into(),
                 args: vec!["--stdio".into()],
             }],
+            acp_share: PersistedAcpShareConfig {
+                port: 8890,
+                use_tailscale: true,
+                trust_tailnet: false,
+            },
         };
         save_acp_state(&path, &acp_state).unwrap();
 
@@ -3701,7 +3757,7 @@ mod tests {
             assert_eq!(mode, 0o600, "shell-state.json must stay owner-only (0600)");
         }
 
-        // Saving vault state afterwards must preserve both `acpDevices` and `acpAgents`.
+        // Saving vault state afterwards must preserve `acpDevices`, `acpAgents`, and `acpShare`.
         let updated_vault = PersistedVaultState {
             last_vault: Some("/vault/after-acp".into()),
             ..base_vault
@@ -3719,9 +3775,33 @@ mod tests {
         assert_eq!(reloaded.acp_agents.len(), 1);
         assert_eq!(reloaded.acp_agents[0].id, "custom-acp");
         assert_eq!(
+            reloaded.acp_share,
+            PersistedAcpShareConfig {
+                port: 8890,
+                use_tailscale: true,
+                trust_tailnet: false,
+            }
+        );
+        assert_eq!(
             load_vault_state(&path).last_vault.as_deref(),
             Some("/vault/after-acp")
         );
+
+        // Normalization clamps out-of-range ports and defaults port 0 to 8790.
+        let mut zero_port = PersistedAcpShareConfig {
+            port: 0,
+            use_tailscale: false,
+            trust_tailnet: true,
+        };
+        zero_port.normalize();
+        assert_eq!(zero_port.port, DEFAULT_ACP_SHARE_PORT);
+        let mut low_port = PersistedAcpShareConfig {
+            port: 80,
+            use_tailscale: true,
+            trust_tailnet: false,
+        };
+        low_port.normalize();
+        assert_eq!(low_port.port, 1024);
     }
 
     /// An automation state with something in each of its six sections, secrets included.

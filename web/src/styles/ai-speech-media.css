@@ -571,6 +571,13 @@ button.chat-fork-chip:hover { text-decoration: underline; }
   user-select: all;
 }
 .acp-share__section-title { margin: 0 0 var(--brulion-space-2); font: 500 var(--brulion-text-body)/1.4 var(--brulion-font-ui); color: var(--brulion-fg); }
+.acp-share__restart-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--brulion-space-2);
+  padding-top: var(--brulion-space-2);
+}
 
 .acp-pair { padding-block: var(--brulion-space-3); }
 .acp-pair__grid { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: var(--brulion-space-4); align-items: center; }

@@ -7756,7 +7756,7 @@ export const DEFAULT_ACP_SHARE_STATUS: AcpShareStatusDto = {
   lanUrl: 'http://127.0.0.1:8790',
   tailscaleAvailable: false,
   useTailscale: false,
-  trustTailnet: false,
+  trustTailnet: true,
   cliAvailable: false,
   pairedClients: [],
 };
@@ -8137,14 +8137,35 @@ export async function aiBuildReport(args: AiBuildReportArgs): Promise<AiBuildRep
   };
 }
 
-export async function acpShareStatus(): Promise<AcpShareStatusDto> {
+export async function acpShareStatus(options?: {
+  probeTailscale?: boolean;
+}): Promise<AcpShareStatusDto> {
   if (!isTauriRuntime()) return { ...DEFAULT_ACP_SHARE_STATUS };
   try {
-    const res = await invoke<Partial<AcpShareStatusDto>>('acp_share_status');
+    const res =
+      typeof options?.probeTailscale === 'boolean'
+        ? await invoke<Partial<AcpShareStatusDto>>('acp_share_status', {
+            probeTailscale: options.probeTailscale,
+          })
+        : await invoke<Partial<AcpShareStatusDto>>('acp_share_status');
     return normalizeAcpShareStatus(res);
   } catch {
     return { ...DEFAULT_ACP_SHARE_STATUS };
   }
+}
+
+export async function acpShareConfigure(options: {
+  port?: number;
+  useTailscale?: boolean;
+  trustTailnet?: boolean;
+}): Promise<AcpShareStatusDto> {
+  if (!isTauriRuntime()) return { ...DEFAULT_ACP_SHARE_STATUS };
+  const res = await invoke<Partial<AcpShareStatusDto>>('acp_share_configure', {
+    ...(typeof options.port === 'number' ? { port: options.port } : {}),
+    ...(typeof options.useTailscale === 'boolean' ? { useTailscale: options.useTailscale } : {}),
+    ...(typeof options.trustTailnet === 'boolean' ? { trustTailnet: options.trustTailnet } : {}),
+  });
+  return normalizeAcpShareStatus(res);
 }
 
 export async function acpShareStart(options?: {
