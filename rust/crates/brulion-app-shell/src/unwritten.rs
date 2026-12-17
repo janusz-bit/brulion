@@ -19,6 +19,8 @@ use brulion_util::paths;
 use brulion_vault::Vault;
 use jiff::civil::Date;
 
+use crate::protocol::RpcError;
+
 /// The text of a note, and whether it is only what the note will start with.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NoteText {
@@ -122,6 +124,38 @@ impl UnwrittenNotes {
         })
     }
 
+    /// [`Self::read_or_start`] for a change that writes the text back. That one decodes lossily,
+    /// which is for looking only: here a file that is not UTF-8 is an error (see
+    /// [`utf8_for_edit`]), and so is one that is there and cannot be read.
+    pub fn read_utf8_or_start(
+        &mut self,
+        vault: &mut Vault,
+        path: &str,
+        now: &Now,
+        locale: UiLocale,
+    ) -> Result<NoteText, RpcError> {
+        if let Some(bytes) = vault.read_binary(path) {
+            let text = utf8_for_edit(path, &bytes)?;
+            self.starts.remove(path);
+            return Ok(NoteText {
+                text,
+                unwritten: false,
+            });
+        }
+        if let Some(text) = self.start_text(vault, path, now, locale) {
+            return Ok(NoteText {
+                text,
+                unwritten: true,
+            });
+        }
+        if vault.exists(path) || on_disk(vault, path) {
+            return Err(RpcError::io(format!(
+                "Cannot read the note {path}: nothing was written"
+            )));
+        }
+        Err(RpcError::not_found(format!("Page not found: {path}")))
+    }
+
     /// What the note that will be at `path` starts with; `None` when `path` is not that (see
     /// [`Self::read_or_start`]) or the note is there.
     pub fn start_text(
@@ -168,6 +202,19 @@ impl UnwrittenNotes {
     pub fn clear(&mut self) {
         self.starts.clear();
     }
+}
+
+/// The text in `bytes`, the file at `path`, for an edit that writes it back.
+/// [`Vault::read_text`] decodes lossily (a Windows-1250 note would be saved with U+FFFD in place
+/// of its letters), so a file that is not UTF-8 is refused. A BOM is left out here; the vault's
+/// write puts it back.
+pub(crate) fn utf8_for_edit(path: &str, bytes: &[u8]) -> Result<String, RpcError> {
+    if std::str::from_utf8(bytes).is_err() {
+        return Err(RpcError::invalid_params(format!(
+            "Cannot change {path}: the file is not valid UTF-8 text"
+        )));
+    }
+    Ok(brulion_vault::util::decode_utf8(bytes))
 }
 
 /// A file is at `path` on disk, also one the vault has not listed yet (it just arrived).
