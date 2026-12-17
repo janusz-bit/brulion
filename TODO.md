@@ -64,15 +64,15 @@ orchestrator runs.
     - Failing-first Vitest tests using `createCaseTwinTransport()` with Polish case-twins (`Żółć` vs `żółć`, `Clip — Źródło.pl` vs `Clip — źródło.pl`) covering browser `applyAiProposedChange` (`action: 'create'`), `WebViewerView` save, and `BasesView` row + Kanban card creation.
     - Command: `npm --prefix web run check`.
 
-- **[P1-BUG] Browser edition sends stored GitHub token and CalDAV password to a newly entered server origin** *(verified from PR #795, 2026-12-17)*
-  - **Scope:** `web/src/rpc/browserParity.ts` (`saveBrowserGithubConfig`, `browserTestGithubConnection` `:455`, `saveBrowserCaldavConfig` `:537-581`, `browserTestCaldavConnection` `:583-605`), `web/src/rpc/browserParity.overwrite.test.ts`
+- **[P1-BUG] Desktop and Android keep and send stored Git token / CalDAV password for a newly entered server** *(verified from PR #825, 2026-12-17)*
+  - **Scope:** `src-tauri/src/integrations.rs` (`merge_github_config` `:878`, `merge_caldav_config` `:910`, `github_test_connection` `:3812`, `caldav_test_connection` `:4180`)
   - **Problem:**
-    - `saveBrowserGithubConfig` and `saveBrowserCaldavConfig` (including `extraAccounts`) keep the stored secret when `apiBaseUrl`/`hostKind` or `serverUrl` changes origin without a new secret; `browserTestGithubConnection` and `browserTestCaldavConnection` send the stored token/password to an unsaved different origin.
+    - `merge_github_config` (`:887`) and `merge_caldav_config` (`:919`, extra accounts `:935`) preserve the stored Git token or CalDAV password regardless of how `api_base_url` / `host_kind` or `server_url` changes; `github_test_connection` (`:3821`) and `caldav_test_connection` (`:4207`, `:4218`) merge the unsaved config the same way before connecting, leaking stored secrets to a newly entered server origin.
   - **Done when:**
-    - Stored GitHub tokens and CalDAV passwords (primary and extra accounts) are bound to their origin (and `hostKind` for Git), cleared on origin/host change without a replacement secret, and never sent to an unsaved different origin during connection tests; changing unrelated fields keeps the secret.
+    - Stored Git tokens and CalDAV passwords (primary and extra accounts) are bound to their server origin (and `host_kind` for Git), cleared on origin/host change without a replacement secret, and never sent to an unsaved different origin during connection tests; changing unrelated fields keeps the secret; malformed URLs never receive a stored secret.
   - **Tests:**
-    - Failing-first Vitest tests in `web/src/rpc/browserParity.overwrite.test.ts` mirroring the AI-key origin-scoping tests for GitHub/GitLab/Forgejo and CalDAV (primary + extra accounts, including Polish labels).
-    - Command: `npm --prefix web run check`.
+    - Failing-first Rust tests in `src-tauri/src/integrations.rs` covering `merge_github_config`, `merge_caldav_config`, and connection-test config resolution (GitHub/GitLab/Forgejo, primary + extra CalDAV accounts with Polish labels like `Kalendarz żółć`, malformed URLs).
+    - Command: `(cd src-tauri && cargo test --locked integrations)`.
 
 - **[P1-BUG] Secret Drop files left by a crash are never removed on Windows and macOS** *(verified from PR #815, 2026-12-17)*
   - **Scope:** `src-tauri/src/acp_agents.rs` (`OsSecretFs::lock_pid_is_stale` `:718-737`, `try_lock`, start-up sweep), `rust/crates/brulion-secretdrop/src/lib.rs` (`:330`)
