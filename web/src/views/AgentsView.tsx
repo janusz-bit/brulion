@@ -3517,7 +3517,8 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
               </button>
             </div>
           </header>
-        ) : (
+        ) : activeTab === 'chat' &&
+          ((activeRemoteHost && activeRemoteThread) || (newRemoteHost && newRemoteDraft)) ? null : (
         <header className="agents-unified-head t3-chat-header" data-testid="agents-unified-head">
           <nav
             className="agents-unified-crumbs t3-chat-header__crumbs"

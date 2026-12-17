@@ -463,7 +463,7 @@
 
 .rtc-user-bubble .chat-picture {
   border-radius: 12px;
-  border: 1px solid var(--brulion-border-subtle);
+  box-shadow: 0 0 0 1px var(--brulion-border-subtle);
 }
 
 /* Assistant Message Row: full-width clean unboxed prose */

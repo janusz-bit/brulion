@@ -227,11 +227,10 @@ test('follow-up typed in a chatStart project thread composer routes to its linke
 test('project thread composer routes to a live ACP session started in the ACP Agents tab while Notes threads stay local', async () => {
   const runningApp = await ensureApp();
 
-  // Start a fresh Bench Agent session in the ACP Agents tab pointed at the pantry project repo.
-  const tabsBar = await runningApp.handleOf('agents-tabs-bar');
-  const acpTabMatches = await runningApp.find({ text: 'Agenci ACP', exact: true, within: tabsBar });
-  assert.ok(acpTabMatches.length > 0, 'Agenci ACP tab not found inside agents-tabs-bar');
-  await runningApp.click({ handle: acpTabMatches[0].handle });
+  // Start a fresh Bench Agent session in the ACP Agents tab (from the sidebar utility footer)
+  // pointed at the pantry project repo.
+  await runningApp.waitFor({ objectName: 'agents-utility-tab-acp' }, 15_000);
+  await runningApp.click({ objectName: 'agents-utility-tab-acp' });
   await runningApp.waitFor({ objectName: 'acp-agents-panel' }, 15_000);
   // Wait for initial ACP discovery to settle into either the active-session bar or the agent tiles.
   await until(
