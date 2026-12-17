@@ -1689,6 +1689,7 @@ fn read_previous_folder_manifest_with_salt(canonical_dest: &Path) -> (PublishMan
     }
 }
 
+#[cfg(test)]
 fn read_previous_folder_manifest(canonical_dest: &Path) -> PublishManifest {
     read_previous_folder_manifest_with_salt(canonical_dest).0
 }
@@ -1733,6 +1734,22 @@ fn remove_stale_published_files(
         }
     }
     failed
+}
+
+fn write_folder_manifest(
+    dest_norm: &str,
+    canonical_dest: &Path,
+    manifest: &PublishManifest,
+    protect_salt: Option<&str>,
+) -> Result<(), String> {
+    let manifest_resolved = resolve_entry(dest_norm, PUBLISH_MANIFEST_FILE)?;
+    ensure_parent_within_canonical(&manifest_resolved.abs, canonical_dest)?;
+    let mut manifest_obj = manifest_to_json(manifest);
+    if let Some(salt) = protect_salt.filter(|s| !s.is_empty()) {
+        manifest_obj.insert("protectSalt", salt);
+    }
+    let manifest_json = to_json(&QtJsonValue::Object(manifest_obj), JsonFormat::Indented);
+    write_bytes_atomic(&manifest_resolved.abs, manifest_json.as_bytes())
 }
 
 /// Builds and writes a static HTML site (optionally password-protected with PBKDF2-HMAC-SHA256
@@ -1807,7 +1824,8 @@ pub fn publish_to_folder_blocking(
     fs::create_dir_all(&dest_path).map_err(|e| io_err(&e, &dest_path.to_string_lossy()))?;
     let canonical_dest =
         fs::canonicalize(&dest_path).map_err(|e| io_err(&e, &dest_path.to_string_lossy()))?;
-    let previous_manifest = read_previous_folder_manifest(&canonical_dest);
+    let (previous_manifest, previous_salt) =
+        read_previous_folder_manifest_with_salt(&canonical_dest);
 
     let mut manifest = PublishManifest {
         identity: identity(&folder_target),
@@ -1819,14 +1837,25 @@ pub fn publish_to_folder_blocking(
     let mut files_written = 0usize;
     let mut total_bytes = 0u64;
     let mut seen: HashSet<String> = HashSet::new();
+    let mut write_error: Option<String> = None;
 
     for (rel_path, data, sha256) in output_entries {
-        let resolved = resolve_entry(&dest_norm, &rel_path)?;
+        let resolved = match resolve_entry(&dest_norm, &rel_path) {
+            Ok(r) => r,
+            Err(e) => {
+                write_error = Some(e);
+                break;
+            }
+        };
         if !seen.insert(resolved.rel.clone()) {
             continue;
         }
-        ensure_parent_within_canonical(&resolved.abs, &canonical_dest)?;
-        write_bytes_atomic(&resolved.abs, &data)?;
+        if let Err(e) = ensure_parent_within_canonical(&resolved.abs, &canonical_dest)
+            .and_then(|()| write_bytes_atomic(&resolved.abs, &data))
+        {
+            write_error = Some(e);
+            break;
+        }
         let len = data.len() as u64;
         files_written += 1;
         total_bytes = total_bytes.saturating_add(len);
@@ -1840,6 +1869,35 @@ pub fn publish_to_folder_blocking(
         );
     }
 
+    if let Some(err) = write_error {
+        if files_written > 0 {
+            // Persist what was already written (merged over untouched previous entries) so a
+            // follow-up publish can still clean up files written before the failure.
+            let mut partial_manifest = previous_manifest;
+            partial_manifest.identity = manifest.identity;
+            partial_manifest.published_at = manifest.published_at;
+            partial_manifest.url = manifest.url;
+            for (path, entry) in manifest.files {
+                partial_manifest.files.insert(path, entry);
+            }
+            let salt_to_save = if is_protected {
+                Some(folder_target.protect_salt.as_str())
+            } else if !previous_salt.is_empty() {
+                Some(previous_salt.as_str())
+            } else {
+                None
+            };
+            if let Err(manifest_err) =
+                write_folder_manifest(&dest_norm, &canonical_dest, &partial_manifest, salt_to_save)
+            {
+                return Err(format!(
+                    "{err}; failed to save publish manifest: {manifest_err}"
+                ));
+            }
+        }
+        return Err(err);
+    }
+
     // Files of the previous publish that this one no longer has (a page made private, a plaintext
     // search index beside a now password-protected site) must not stay behind.
     let failed_removals =
@@ -1851,14 +1909,8 @@ pub fn publish_to_folder_blocking(
         }
     }
 
-    let manifest_resolved = resolve_entry(&dest_norm, PUBLISH_MANIFEST_FILE)?;
-    ensure_parent_within_canonical(&manifest_resolved.abs, &canonical_dest)?;
-    let mut manifest_obj = manifest_to_json(&manifest);
-    if is_protected && !folder_target.protect_salt.is_empty() {
-        manifest_obj.insert("protectSalt", folder_target.protect_salt.as_str());
-    }
-    let manifest_json = to_json(&QtJsonValue::Object(manifest_obj), JsonFormat::Indented);
-    write_bytes_atomic(&manifest_resolved.abs, manifest_json.as_bytes())?;
+    let salt_to_save = is_protected.then_some(folder_target.protect_salt.as_str());
+    write_folder_manifest(&dest_norm, &canonical_dest, &manifest, salt_to_save)?;
     if !failed_removals.is_empty() {
         let details: Vec<String> = failed_removals.into_iter().map(|(_, e)| e).collect();
         return Err(format!(
@@ -2575,7 +2627,7 @@ fn run_gitlab_or_forgejo_publish_blocking(
     manifest: &PublishManifest,
     unpublish: bool,
     handle: tauri::async_runtime::RuntimeHandle,
-) -> Result<(PublishTargetRunResult, PublishManifest), String> {
+) -> Result<(PublishTargetRunResult, PublishManifest, bool), String> {
     let client = build_http_client()?;
     let lp = SyncEventLoop::new();
     let http: Rc<dyn brulion_host::Http> =
@@ -2760,6 +2812,7 @@ fn run_gitlab_or_forgejo_publish_blocking(
         }
     };
 
+    let manifest_changed = !changes.is_empty();
     Ok((
         PublishTargetRunResult {
             ok: true,
@@ -2778,6 +2831,7 @@ fn run_gitlab_or_forgejo_publish_blocking(
             error: None,
         },
         new_manifest,
+        manifest_changed,
     ))
 }
 
@@ -3040,6 +3094,42 @@ pub async fn publish_test_target<R: Runtime>(
     .map_err(|e| format!("Publish connection test failed: {e}"))?
 }
 
+fn format_report_warnings(codes: &[String], details: &[String]) -> Vec<String> {
+    codes
+        .iter()
+        .enumerate()
+        .map(|(i, code)| {
+            let detail = details.get(i).map_or("", String::as_str);
+            if detail.is_empty() {
+                code.clone()
+            } else {
+                format!("{code}: {detail}")
+            }
+        })
+        .collect()
+}
+
+fn persist_target_manifest_if_changed(
+    state_path: &Path,
+    target_id: &str,
+    manifest: &PublishManifest,
+    manifest_changed: bool,
+    res: &mut PublishTargetRunResult,
+) {
+    if !manifest_changed {
+        return;
+    }
+    if let Err(save_err) = save_target_manifest(state_path, target_id, manifest) {
+        res.ok = false;
+        res.error = Some(match res.error.take() {
+            Some(existing) if !existing.is_empty() => {
+                format!("{existing}; failed to save publish manifest: {save_err}")
+            }
+            _ => format!("Failed to save publish manifest: {save_err}"),
+        });
+    }
+}
+
 fn publish_target_blocking(
     vault_root: &str,
     state_path: &Path,
@@ -3053,15 +3143,15 @@ fn publish_target_blocking(
         build_site_for_target(vault_root, request, &protect_salt)?;
     let manifest = load_target_manifest(state_path, &target.id);
 
-    let (mut res, next_manifest) = if target.kind == SavedPublishTargetKind::Git
+    let (mut res, next_manifest, manifest_changed) = if target.kind == SavedPublishTargetKind::Git
         && target.host_kind != GitHostKind::Github
     {
         let handle = handle.ok_or_else(|| "Missing async runtime handle".to_owned())?;
-        let (mut r, mf) =
+        let (mut r, mf, changed) =
             run_gitlab_or_forgejo_publish_blocking(target, &site, &manifest, false, handle)?;
         r.protected = is_protected;
         r.excluded_count = excluded_count;
-        (r, mf)
+        (r, mf, changed)
     } else {
         let (pt, creds) = to_brulion_publish_target(target);
         let report = run_publisher_blocking(
@@ -3096,28 +3186,25 @@ fn publish_target_blocking(
             conflicts: report.conflicts.len(),
             protected: is_protected,
             excluded_count,
-            warnings: report
-                .warning_codes
-                .iter()
-                .zip(report.warning_details.iter())
-                .map(|(c, d)| {
-                    if d.is_empty() {
-                        c.clone()
-                    } else {
-                        format!("{c}: {d}")
-                    }
-                })
-                .collect(),
+            warnings: format_report_warnings(&report.warning_codes, &report.warning_details),
             error: err_msg,
         };
-        (r, report.manifest)
+        (r, report.manifest, report.manifest_changed)
     };
 
-    if res.ok {
-        let _ = save_target_manifest(state_path, &target.id, &next_manifest);
-        if !is_protected {
-            remove_target_protect_salt(state_path, &target.id);
-        }
+    persist_target_manifest_if_changed(
+        state_path,
+        &target.id,
+        &next_manifest,
+        manifest_changed,
+        &mut res,
+    );
+    if res.ok && !is_protected {
+        remove_target_protect_salt(state_path, &target.id);
+    }
+
+    if !res.ok && res.error.is_none() {
+        res.error = Some("Publishing failed".to_owned());
     }
 
     let now_str = format!("{}", TimeZone::system().to_datetime(Timestamp::now()));
@@ -3140,9 +3227,6 @@ fn publish_target_blocking(
         let _ = save_publish_targets(state_path, &all);
     }
 
-    if !res.ok && res.error.is_none() {
-        res.error = Some("Publishing failed".to_owned());
-    }
     Ok(res)
 }
 
@@ -3184,6 +3268,84 @@ pub async fn publish_run_target<R: Runtime>(
     .map_err(|e| format!("Remote publish task failed: {e}"))?
 }
 
+fn unpublish_target_blocking(
+    state_path: &Path,
+    target: &PersistedPublishTarget,
+    force: bool,
+    handle: Option<tauri::async_runtime::RuntimeHandle>,
+) -> Result<PublishTargetRunResult, String> {
+    let manifest = load_target_manifest(state_path, &target.id);
+    let (mut res, next_manifest, manifest_changed) = if target.kind == SavedPublishTargetKind::Git
+        && target.host_kind != GitHostKind::Github
+    {
+        let handle = handle.ok_or_else(|| "Missing async runtime handle".to_owned())?;
+        run_gitlab_or_forgejo_publish_blocking(
+            target,
+            &SiteBuild::default(),
+            &manifest,
+            true,
+            handle,
+        )?
+    } else {
+        let (pt, creds) = to_brulion_publish_target(target);
+        let report =
+            run_publisher_blocking(&pt, &creds, None, &manifest, "unpublish", force, handle)?;
+        let err_msg = if !report.ok {
+            Some(error_text(&report.error_code, &report.error))
+        } else {
+            None
+        };
+        (
+            PublishTargetRunResult {
+                ok: report.ok,
+                target_id: target.id.clone(),
+                url: String::new(),
+                share_url: None,
+                files_written: 0,
+                uploaded: 0,
+                updated: 0,
+                deleted: report.deleted,
+                unchanged: report.unchanged,
+                conflicts: report.conflicts.len(),
+                protected: false,
+                excluded_count: 0,
+                warnings: format_report_warnings(&report.warning_codes, &report.warning_details),
+                error: err_msg,
+            },
+            report.manifest,
+            report.manifest_changed,
+        )
+    };
+
+    persist_target_manifest_if_changed(
+        state_path,
+        &target.id,
+        &next_manifest,
+        manifest_changed,
+        &mut res,
+    );
+
+    if !res.ok && res.error.is_none() {
+        res.error = Some("Unpublishing failed".to_owned());
+    }
+
+    let mut all = load_publish_targets(state_path);
+    if let Some(entry) = all.iter_mut().find(|t| t.id == target.id) {
+        if res.ok {
+            entry.last_status = "never".to_owned();
+            entry.last_url = None;
+            entry.last_share_url = None;
+            entry.last_error = None;
+        } else {
+            entry.last_status = "failed".to_owned();
+            entry.last_error.clone_from(&res.error);
+        }
+        let _ = save_publish_targets(state_path, &all);
+    }
+
+    Ok(res)
+}
+
 #[tauri::command]
 pub async fn publish_unpublish_target<R: Runtime>(
     app: AppHandle<R>,
@@ -3201,66 +3363,7 @@ pub async fn publish_unpublish_target<R: Runtime>(
     let force_flag = force.unwrap_or(false);
 
     tauri::async_runtime::spawn_blocking(move || {
-        let manifest = load_target_manifest(&state_path, &target.id);
-        let (res, next_manifest) = if target.kind == SavedPublishTargetKind::Git
-            && target.host_kind != GitHostKind::Github
-        {
-            run_gitlab_or_forgejo_publish_blocking(
-                &target,
-                &SiteBuild::default(),
-                &manifest,
-                true,
-                handle,
-            )?
-        } else {
-            let (pt, creds) = to_brulion_publish_target(&target);
-            let report = run_publisher_blocking(
-                &pt,
-                &creds,
-                None,
-                &manifest,
-                "unpublish",
-                force_flag,
-                Some(handle),
-            )?;
-            let err_msg = if !report.ok {
-                Some(error_text(&report.error_code, &report.error))
-            } else {
-                None
-            };
-            (
-                PublishTargetRunResult {
-                    ok: report.ok,
-                    target_id: target.id.clone(),
-                    url: String::new(),
-                    share_url: None,
-                    files_written: 0,
-                    uploaded: 0,
-                    updated: 0,
-                    deleted: report.deleted,
-                    unchanged: report.unchanged,
-                    conflicts: report.conflicts.len(),
-                    protected: false,
-                    excluded_count: 0,
-                    warnings: report.warning_codes,
-                    error: err_msg,
-                },
-                report.manifest,
-            )
-        };
-
-        if res.ok {
-            let _ = save_target_manifest(&state_path, &target.id, &next_manifest);
-            let mut all = load_publish_targets(&state_path);
-            if let Some(entry) = all.iter_mut().find(|t| t.id == target.id) {
-                entry.last_status = "never".to_owned();
-                entry.last_url = None;
-                entry.last_share_url = None;
-                entry.last_error = None;
-                let _ = save_publish_targets(&state_path, &all);
-            }
-        }
-        Ok(res)
+        unpublish_target_blocking(&state_path, &target, force_flag, Some(handle))
     })
     .await
     .map_err(|e| format!("Unpublish task failed: {e}"))?
@@ -4277,5 +4380,445 @@ mod tests {
         let paths1: HashSet<&String> = m1.files.keys().collect();
         let paths3: HashSet<&String> = m3.files.keys().collect();
         assert_ne!(paths3, paths1);
+    }
+
+    #[test]
+    fn saved_target_partial_publish_saves_manifest_so_private_page_is_deleted_next_run() {
+        let tmp = tempfile::tempdir().unwrap();
+        let vault_dir = tmp.path().join("Notatnik");
+        let dest_dir = tmp.path().join("wydane");
+        let state_path = tmp.path().join("config").join("shell-state.json");
+        fs::create_dir_all(&vault_dir).unwrap();
+        fs::create_dir_all(state_path.parent().unwrap()).unwrap();
+
+        fs::write(
+            vault_dir.join("Publiczna.md"),
+            "# Publiczna\nWidoczna treść.\n",
+        )
+        .unwrap();
+        fs::write(
+            vault_dir.join("Szkic ąę.md"),
+            "# Szkic ąę\nZażółć gęślą jaźń — szkic.\n",
+        )
+        .unwrap();
+        fs::write(
+            vault_dir.join("Zablokowana.md"),
+            "# Zablokowana\nTa strona trafi na przeszkodę.\n",
+        )
+        .unwrap();
+
+        // Block writing `Zablokowana.html` with a non-empty directory so FolderBackend fails
+        // partway (`ok == false`) after writing `Szkic ąę.html`, `Publiczna.html`, `index.html`.
+        let blocker = dest_dir.join("Zablokowana.html");
+        fs::create_dir_all(&blocker).unwrap();
+        fs::write(blocker.join("blokada.txt"), b"blokada").unwrap();
+
+        let target = PersistedPublishTarget {
+            id: "t-partial-pub".to_owned(),
+            name: "Lokalny częściowy".to_owned(),
+            kind: SavedPublishTargetKind::Local,
+            local_path: dest_dir.to_string_lossy().into_owned(),
+            ..PersistedPublishTarget::default()
+        };
+        save_publish_targets(&state_path, std::slice::from_ref(&target)).expect("save target");
+
+        let vault_str = vault_dir.to_string_lossy().into_owned();
+        let req = PublishTargetRunRequest {
+            target_id: target.id.clone(),
+            scope: PublishScopeKind::Vault,
+            page_id: None,
+            tag: None,
+            site_title: "Mój Ogród".to_owned(),
+            include_attachments: true,
+            password: None,
+            password_hint: None,
+            force: false,
+        };
+
+        let first = publish_target_blocking(&vault_str, &state_path, &target, &req, None)
+            .expect("partial publish returns report");
+        assert!(!first.ok, "expected partial publish failure");
+        assert!(first.error.is_some());
+        assert!(first.uploaded >= 2);
+        assert!(dest_dir.join("Szkic ąę.html").is_file());
+
+        let partial_manifest = load_target_manifest(&state_path, &target.id);
+        assert!(
+            partial_manifest.files.contains_key("Szkic ąę.html"),
+            "saved manifest must record already-written Polish page after partial failure"
+        );
+        assert!(partial_manifest.files.contains_key("Publiczna.html"));
+        assert!(!partial_manifest.files.contains_key("Zablokowana.html"));
+
+        let saved_targets = load_publish_targets(&state_path);
+        assert_eq!(saved_targets[0].last_status, "failed");
+
+        // Mark `Szkic ąę.md` private and clear the blocker; next publish must delete `Szkic ąę.html`.
+        fs::write(
+            vault_dir.join("Szkic ąę.md"),
+            "---\npublish: false\n---\n# Szkic ąę\nZażółć gęślą jaźń — prywatne.\n",
+        )
+        .unwrap();
+        fs::remove_dir_all(&blocker).unwrap();
+
+        let second = publish_target_blocking(&vault_str, &state_path, &target, &req, None)
+            .expect("second publish");
+        assert!(second.ok, "unexpected error: {:?}", second.error);
+        assert!(second.deleted >= 1);
+        assert!(
+            !dest_dir.join("Szkic ąę.html").exists(),
+            "previously written private page must be deleted on subsequent publish"
+        );
+        assert!(dest_dir.join("Publiczna.html").is_file());
+        assert!(dest_dir.join("Zablokowana.html").is_file());
+
+        let final_manifest = load_target_manifest(&state_path, &target.id);
+        assert!(!final_manifest.files.contains_key("Szkic ąę.html"));
+        assert!(final_manifest.files.contains_key("Publiczna.html"));
+        assert!(final_manifest.files.contains_key("Zablokowana.html"));
+    }
+
+    #[test]
+    fn saved_target_partial_publish_followed_by_unpublish_removes_written_files() {
+        let tmp = tempfile::tempdir().unwrap();
+        let vault_dir = tmp.path().join("Notatnik");
+        let dest_dir = tmp.path().join("wydane");
+        let state_path = tmp.path().join("config").join("shell-state.json");
+        fs::create_dir_all(&vault_dir).unwrap();
+        fs::create_dir_all(state_path.parent().unwrap()).unwrap();
+
+        fs::write(
+            vault_dir.join("Szkic ąę.md"),
+            "# Szkic ąę\nZażółć gęślą jaźń.\n",
+        )
+        .unwrap();
+        fs::write(
+            vault_dir.join("Zablokowana.md"),
+            "# Zablokowana\nPrzeszkoda.\n",
+        )
+        .unwrap();
+
+        let blocker = dest_dir.join("Zablokowana.html");
+        fs::create_dir_all(&blocker).unwrap();
+        fs::write(blocker.join("blokada.txt"), b"blokada").unwrap();
+
+        let target = PersistedPublishTarget {
+            id: "t-partial-then-unpub".to_owned(),
+            name: "Lokalny do cofnięcia".to_owned(),
+            kind: SavedPublishTargetKind::Local,
+            local_path: dest_dir.to_string_lossy().into_owned(),
+            ..PersistedPublishTarget::default()
+        };
+        save_publish_targets(&state_path, std::slice::from_ref(&target)).expect("save target");
+
+        let vault_str = vault_dir.to_string_lossy().into_owned();
+        let req = PublishTargetRunRequest {
+            target_id: target.id.clone(),
+            scope: PublishScopeKind::Vault,
+            page_id: None,
+            tag: None,
+            site_title: "Mój Ogród".to_owned(),
+            include_attachments: true,
+            password: None,
+            password_hint: None,
+            force: false,
+        };
+
+        let first = publish_target_blocking(&vault_str, &state_path, &target, &req, None)
+            .expect("partial publish");
+        assert!(!first.ok);
+        assert!(dest_dir.join("Szkic ąę.html").is_file());
+
+        let unpub = unpublish_target_blocking(&state_path, &target, false, None)
+            .expect("unpublish after partial publish");
+        assert!(unpub.ok, "unexpected error: {:?}", unpub.error);
+        assert!(unpub.deleted >= 2);
+        assert!(
+            !dest_dir.join("Szkic ąę.html").exists(),
+            "unpublish must remove files written during the earlier partial publish"
+        );
+        assert!(
+            blocker.join("blokada.txt").is_file(),
+            "unrelated blocker directory must stay untouched"
+        );
+        assert!(
+            load_target_manifest(&state_path, &target.id)
+                .files
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn saved_target_partial_unpublish_saves_manifest_and_retry_cleans_up() {
+        let tmp = tempfile::tempdir().unwrap();
+        let vault_dir = tmp.path().join("Notatnik");
+        let dest_dir = tmp.path().join("wydane");
+        let state_path = tmp.path().join("config").join("shell-state.json");
+        fs::create_dir_all(&vault_dir).unwrap();
+        fs::create_dir_all(state_path.parent().unwrap()).unwrap();
+
+        fs::write(
+            vault_dir.join("Szkic ąę.md"),
+            "# Szkic ąę\nZażółć gęślą jaźń.\n",
+        )
+        .unwrap();
+        fs::write(
+            vault_dir.join("Zablokowana.md"),
+            "# Zablokowana\nTreść do usunięcia.\n",
+        )
+        .unwrap();
+
+        let target = PersistedPublishTarget {
+            id: "t-partial-unpub".to_owned(),
+            name: "Lokalny unpublish".to_owned(),
+            kind: SavedPublishTargetKind::Local,
+            local_path: dest_dir.to_string_lossy().into_owned(),
+            ..PersistedPublishTarget::default()
+        };
+        save_publish_targets(&state_path, std::slice::from_ref(&target)).expect("save target");
+
+        let vault_str = vault_dir.to_string_lossy().into_owned();
+        let req = PublishTargetRunRequest {
+            target_id: target.id.clone(),
+            scope: PublishScopeKind::Vault,
+            page_id: None,
+            tag: None,
+            site_title: "Mój Ogród".to_owned(),
+            include_attachments: true,
+            password: None,
+            password_hint: None,
+            force: false,
+        };
+
+        let pub_res = publish_target_blocking(&vault_str, &state_path, &target, &req, None)
+            .expect("initial publish");
+        assert!(pub_res.ok, "unexpected error: {:?}", pub_res.error);
+        assert!(dest_dir.join("Szkic ąę.html").is_file());
+        assert!(dest_dir.join("Zablokowana.html").is_file());
+
+        // Block deletion of `Zablokowana.html` while keeping identical content hash so
+        // `plan_unpublish` schedules `Delete` (not `Conflict`) and deletion fails partway.
+        let blocked_file = dest_dir.join("Zablokowana.html");
+        let blocked_bytes = fs::read(&blocked_file).unwrap();
+        #[cfg(unix)]
+        {
+            let outside = tmp.path().join("zewnatrz");
+            fs::create_dir_all(&outside).unwrap();
+            let mirror = outside.join("Zablokowana.html");
+            fs::write(&mirror, &blocked_bytes).unwrap();
+            fs::remove_file(&blocked_file).unwrap();
+            std::os::unix::fs::symlink(&mirror, &blocked_file).unwrap();
+        }
+        #[cfg(windows)]
+        {
+            let mut perms = fs::metadata(&blocked_file).unwrap().permissions();
+            perms.set_readonly(true);
+            fs::set_permissions(&blocked_file, perms).unwrap();
+        }
+
+        let first_unpub = unpublish_target_blocking(&state_path, &target, false, None)
+            .expect("partial unpublish returns report");
+        assert!(!first_unpub.ok, "expected partial unpublish failure");
+        assert!(first_unpub.deleted >= 1);
+        assert!(!dest_dir.join("Szkic ąę.html").exists());
+
+        let partial_manifest = load_target_manifest(&state_path, &target.id);
+        assert!(
+            !partial_manifest.files.contains_key("Szkic ąę.html"),
+            "saved manifest must drop files that were deleted during partial unpublish"
+        );
+        assert!(
+            partial_manifest.files.contains_key("Zablokowana.html"),
+            "saved manifest must keep files that failed to delete"
+        );
+
+        // Unblock `Zablokowana.html` and retry unpublish.
+        #[cfg(unix)]
+        {
+            fs::remove_file(&blocked_file).unwrap();
+            fs::write(&blocked_file, &blocked_bytes).unwrap();
+        }
+        #[cfg(windows)]
+        {
+            let mut perms = fs::metadata(&blocked_file).unwrap().permissions();
+            perms.set_readonly(false);
+            fs::set_permissions(&blocked_file, perms).unwrap();
+        }
+
+        let retry =
+            unpublish_target_blocking(&state_path, &target, false, None).expect("retry unpublish");
+        assert!(retry.ok, "unexpected error: {:?}", retry.error);
+        assert_eq!(retry.deleted, 1);
+        assert!(!blocked_file.exists());
+        assert!(
+            load_target_manifest(&state_path, &target.id)
+                .files
+                .is_empty(),
+            "saved manifest must be empty after full unpublish"
+        );
+    }
+
+    #[test]
+    fn saved_target_failed_publish_without_manifest_change_preserves_existing_manifest() {
+        let tmp = tempfile::tempdir().unwrap();
+        let vault_dir = tmp.path().join("Notatnik");
+        let dest_dir = tmp.path().join("wydane");
+        let state_path = tmp.path().join("config").join("shell-state.json");
+        fs::create_dir_all(&vault_dir).unwrap();
+        fs::create_dir_all(state_path.parent().unwrap()).unwrap();
+
+        fs::write(vault_dir.join("Szkic ąę.md"), "# Szkic ąę\nWersja 1.\n").unwrap();
+
+        let target = PersistedPublishTarget {
+            id: "t-no-clobber".to_owned(),
+            name: "Lokalny konflikt".to_owned(),
+            kind: SavedPublishTargetKind::Local,
+            local_path: dest_dir.to_string_lossy().into_owned(),
+            ..PersistedPublishTarget::default()
+        };
+        save_publish_targets(&state_path, std::slice::from_ref(&target)).expect("save target");
+
+        let vault_str = vault_dir.to_string_lossy().into_owned();
+        let req = PublishTargetRunRequest {
+            target_id: target.id.clone(),
+            scope: PublishScopeKind::Vault,
+            page_id: None,
+            tag: None,
+            site_title: "Mój Ogród".to_owned(),
+            include_attachments: true,
+            password: None,
+            password_hint: None,
+            force: false,
+        };
+
+        let first = publish_target_blocking(&vault_str, &state_path, &target, &req, None)
+            .expect("first publish");
+        assert!(first.ok);
+        let manifest_path = manifest_file_for_target(&state_path, &target.id).unwrap();
+        let manifest_bytes_before = fs::read(&manifest_path).unwrap();
+
+        // Externally modify published page + vault page -> pre-write conflict (`manifest_changed == false`).
+        fs::write(dest_dir.join("Szkic ąę.html"), b"external edit").unwrap();
+        fs::write(vault_dir.join("Szkic ąę.md"), "# Szkic ąę\nWersja 2.\n").unwrap();
+
+        let conflict_res = publish_target_blocking(&vault_str, &state_path, &target, &req, None)
+            .expect("conflict publish");
+        assert!(!conflict_res.ok);
+        assert!(conflict_res.conflicts >= 1);
+        assert_eq!(
+            fs::read(&manifest_path).unwrap(),
+            manifest_bytes_before,
+            "existing manifest must not be rewritten when manifest_changed is false"
+        );
+    }
+
+    #[test]
+    fn publish_to_folder_partial_write_saves_manifest_so_private_page_is_deleted_next_run() {
+        let tmp = tempfile::tempdir().unwrap();
+        let vault_dir = tmp.path().join("Notatnik");
+        let dest_dir = tmp.path().join("folder-czesciowy");
+        fs::create_dir_all(&vault_dir).unwrap();
+
+        fs::write(
+            vault_dir.join("A Szkic ąę.md"),
+            "# A Szkic ąę\nZażółć gęślą jaźń.\n",
+        )
+        .unwrap();
+        fs::write(
+            vault_dir.join("Publiczna.md"),
+            "# Publiczna\nWidoczna treść.\n",
+        )
+        .unwrap();
+        fs::write(
+            vault_dir.join("Ż Zablokowana.md"),
+            "# Ż Zablokowana\nZablokowana ścieżka.\n",
+        )
+        .unwrap();
+
+        // Block writing `Ż Zablokowana.html` with a non-empty directory after earlier files succeed.
+        let blocker = dest_dir.join("Ż Zablokowana.html");
+        fs::create_dir_all(&blocker).unwrap();
+        fs::write(blocker.join("blokada.txt"), b"blokada").unwrap();
+
+        let vault_str = vault_dir.to_string_lossy().into_owned();
+        let err = publish_to_folder_blocking(&vault_str, &folder_request(&dest_dir, None))
+            .expect_err("expected partial folder publish failure");
+        assert!(!err.is_empty());
+        assert!(dest_dir.join("A Szkic ąę.html").is_file());
+
+        let partial_manifest = read_previous_folder_manifest(&dest_dir);
+        assert!(
+            partial_manifest.files.contains_key("A Szkic ąę.html"),
+            "ad-hoc folder publish must save partial manifest for files already written"
+        );
+
+        // Mark `A Szkic ąę.md` private and clear blocker; next folder publish must delete it.
+        fs::write(
+            vault_dir.join("A Szkic ąę.md"),
+            "---\npublish: false\n---\n# A Szkic ąę\nPrywatne.\n",
+        )
+        .unwrap();
+        fs::remove_dir_all(&blocker).unwrap();
+
+        publish_to_folder_blocking(&vault_str, &folder_request(&dest_dir, None))
+            .expect("second folder publish");
+        assert!(
+            !dest_dir.join("A Szkic ąę.html").exists(),
+            "previously written private page must be deleted on subsequent ad-hoc folder publish"
+        );
+        assert!(dest_dir.join("Publiczna.html").is_file());
+        assert!(dest_dir.join("Ż Zablokowana.html").is_file());
+    }
+
+    #[test]
+    fn saved_target_manifest_save_failure_reports_error_and_marks_not_ok() {
+        let tmp = tempfile::tempdir().unwrap();
+        let vault_dir = tmp.path().join("Notatnik");
+        let dest_dir = tmp.path().join("wydane");
+        let state_path = tmp.path().join("config").join("shell-state.json");
+        fs::create_dir_all(&vault_dir).unwrap();
+        fs::create_dir_all(state_path.parent().unwrap()).unwrap();
+        fs::write(vault_dir.join("Strona.md"), "# Strona\nTreść.\n").unwrap();
+
+        let target = PersistedPublishTarget {
+            id: "t-manifest-err".to_owned(),
+            name: "Lokalny błąd manifestu".to_owned(),
+            kind: SavedPublishTargetKind::Local,
+            local_path: dest_dir.to_string_lossy().into_owned(),
+            ..PersistedPublishTarget::default()
+        };
+        save_publish_targets(&state_path, std::slice::from_ref(&target)).expect("save target");
+
+        // Block saving the target manifest by placing a non-empty directory at its path.
+        let mf_path = manifest_file_for_target(&state_path, &target.id).unwrap();
+        fs::create_dir_all(&mf_path).unwrap();
+        fs::write(mf_path.join("blokada.txt"), b"blokada").unwrap();
+
+        let vault_str = vault_dir.to_string_lossy().into_owned();
+        let req = PublishTargetRunRequest {
+            target_id: target.id.clone(),
+            scope: PublishScopeKind::Vault,
+            page_id: None,
+            tag: None,
+            site_title: "Mój Ogród".to_owned(),
+            include_attachments: true,
+            password: None,
+            password_hint: None,
+            force: false,
+        };
+
+        let res = publish_target_blocking(&vault_str, &state_path, &target, &req, None)
+            .expect("publish returns report");
+        assert!(
+            !res.ok,
+            "manifest persistence failure must not report ok == true"
+        );
+        assert!(
+            res.error
+                .as_deref()
+                .is_some_and(|e| e.to_lowercase().contains("manifest")),
+            "expected manifest save error, got {:?}",
+            res.error
+        );
     }
 }
