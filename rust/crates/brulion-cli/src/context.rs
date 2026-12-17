@@ -266,9 +266,10 @@ impl Settings for IniSettings {
 
 /// The host's HTTP client and a step callback that drives pending replies ([`Context::with_http`]).
 ///
-/// The CLI crate carries no HTTP stack of its own; local commands (`publish` to a `folder` target,
-/// local `import`) work without one, while tests or a host that supplies a [`brulion_host::Http`]
-/// plug it in here.
+/// [`Context::new`] has no HTTP client, so a library user or a test never touches the network by
+/// accident; local commands (`publish` to a `folder` target, local `import`) work without one. The
+/// shipped binary plugs in [`crate::http_driver::default_driver`] (`ureq` over rustls); a host or
+/// test may supply its own [`brulion_host::Http`] here.
 pub struct HttpDriver {
     pub http: Rc<dyn Http>,
     /// Runs one step of pending HTTP replies; returns `true` if work ran.

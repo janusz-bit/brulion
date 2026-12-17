@@ -8,10 +8,10 @@
 # rules docs/WASM.md gives for a WebDAV server the browser edition talks to.
 #
 # `brulion-cli` publishes a small Polish notebook (`ąćęłńóśźż`, a picture) there with
-# `--protect on` and a password with Polish letters. The shipped binary carries no HTTP stack of
-# its own (docs/RUST.md, "Differences from the C++"), so the target is set up with the binary and
-# `publish run` goes through brulion-cli's `publish_live` test: the same command in-process with a
-# loopback HTTP/1.1 client plugged in (`Context::with_http`). Checked:
+# `--protect on` and a password with Polish letters. Every command, `publish run` included, is the
+# shipped `brulion-cli-rs` binary itself, talking to the server over its own default HTTP driver
+# (`brulion_cli::http_driver`: `ureq` over rustls, installed by `main.rs`); no test shim stands in
+# for the network. Checked:
 #   * the server: `OPTIONS` answers DAV class 1,2 with PROPFIND, PUT, DELETE and MKCOL allowed; a
 #     PUT without the password is refused; CORS preflights of the browser edition's requests
 #     (`web/src/rpc/browserWebdavSync.ts`: PROPFIND, MKCOL, PUT, DELETE with Authorization, Depth,
@@ -75,8 +75,6 @@ if [[ ! -x "$cli_bin" ]]; then
   echo "webdav-publish-test: brulion-cli-rs binary not executable: $cli_bin" >&2
   exit 2
 fi
-echo "==> Compiling brulion-cli's publish_live test (brulion-cli with a loopback HTTP client)"
-cargo test --manifest-path "$repo_root/rust/Cargo.toml" --locked -p brulion-cli --test publish_live --no-run
 
 work="$(mktemp -d "${TMPDIR:-/tmp}/brulion-webdav-XXXXXX")"
 cleanup() {
@@ -261,28 +259,9 @@ echo "    preflights of PROPFIND, MKCOL, PUT, DELETE from $origin: 204, ETag exp
 home="$work/home"
 vault="$work/Notatnik"
 mkdir -p "$home"
-# Preserve rustup/cargo homes across HOME="$home" so the rustup cargo shim on Ubuntu CI still
-# finds its installed toolchain and crate cache when cli_with_http runs `cargo test`.
-orig_rustup_home="${RUSTUP_HOME:-$HOME/.rustup}"
-orig_cargo_home="${CARGO_HOME:-$HOME/.cargo}"
 cli_env=(env HOME="$home" XDG_CONFIG_HOME="$home/config" XDG_DATA_HOME="$home/data"
   XDG_STATE_HOME="$home/state" XDG_CACHE_HOME="$home/cache" LANGUAGE=en LC_ALL=C.UTF-8)
 cli() { "${cli_env[@]}" "$cli_bin" --vault "$vault" "$@"; }
-# cli_with_http <args…>: the command run by the publish_live test; its output on standard output.
-cli_with_http() {
-  local args
-  args="$(python3 -I -c 'import json, sys; print(json.dumps(sys.argv[1:]))' --vault "$vault" "$@")"
-  (cd "$repo_root/rust" && "${cli_env[@]}" \
-    RUSTUP_HOME="$orig_rustup_home" CARGO_HOME="$orig_cargo_home" \
-    BRULION_LIVE_CLI_ARGS="$args" BRULION_LIVE_CLI_OUT="$work/cli-out.json" \
-    cargo test --locked -q -p brulion-cli \
-    --test publish_live cli_over_loopback_http -- --ignored --exact) > "$work/live-test.log" 2>&1 \
-    || { cat "$work/live-test.log" >&2; fail "brulion-cli's publish_live test failed"; }
-  grep -q "^test result: ok\. 1 passed" "$work/live-test.log" \
-    || { cat "$work/live-test.log" >&2; fail "brulion-cli's publish_live test did not run"; }
-  cat "$work/cli-out.json"
-  return "$(cat "$work/cli-out.json.code")"
-}
 env HOME="$home" XDG_CONFIG_HOME="$home/config" XDG_DATA_HOME="$home/data" \
   XDG_STATE_HOME="$home/state" XDG_CACHE_HOME="$home/cache" "$cli_bin" init "$vault" >/dev/null
 mkdir -p "$vault/Blog" "$vault/assets"
@@ -310,7 +289,7 @@ printf '%s\n' "$pages_password" | quiet cli publish secret Rodzina --pages --std
 # publish_run <log>: publishes, prints {uploaded, updated, deleted, unchanged}.
 publish_run() {
   : > "$work/access.log"
-  cli_with_http publish run Rodzina > "$work/publish.json" \
+  cli publish run Rodzina > "$work/publish.json" \
     || { cat "$work/publish.json" >&2; fail "publish run failed"; }
   python3 -I - "$work/publish.json" <<'PY'
 import json, sys

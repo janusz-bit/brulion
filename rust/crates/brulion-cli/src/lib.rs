@@ -44,9 +44,11 @@
 //!   but the catalogs compiled into tables (R12's `build.rs`) are the first binary without Qt's
 //!   work: until then this binary prints English. [`run::message_language`] says which language
 //!   it will load.
-//! * **Outbound HTTPS / TLS** for remote `publish`, cloud `import`, and `acp agent` model calls
-//!   (a host or test may inject one with [`context::Context::with_http`]). The one client of its
-//!   own is `acp serve --nextcloud`'s sync (`commands::serve_sync`: `ureq` over rustls with ring).
+//! * **Outbound HTTPS / TLS** for remote `publish`, cloud `import`, and `acp agent` model calls:
+//!   the binary installs [`http_driver::default_driver`] (`ureq` over rustls with ring, redirects
+//!   only to the same server); [`context::Context::new`] has none, so a library user or a test
+//!   stays offline unless it injects one with [`context::Context::with_http`]. `acp serve
+//!   --nextcloud`'s sync (`commands::serve_sync`) shares the same transport.
 //! * `-v`'s diagnostics on standard error (Qt's message handler).
 //!
 //! # Differences from the C++
@@ -67,6 +69,7 @@ pub mod args;
 pub mod commands;
 pub mod context;
 pub mod execute;
+pub mod http_driver;
 pub mod mcp;
 mod mcp_texts;
 mod notes;

@@ -465,8 +465,9 @@ Ported 2026-12-07 on top of `brulion-io`, `brulion-cloudimport`, `brulion-publis
   probe; `mcp.rs` attaches base64-encoded PNG image content (<= 8 MiB) on `app screenshot`.
 * **Differences from the C++:** network commands (`publish` to remote backends and cloud `import`
   for Todoist/Airtable/CSV attachment downloads) use an injectable `HttpDriver`
-  (`Context::with_http`) because `brulion-cli` carries no HTTP stack of its own; local `import`
-  and `folder` publishing targets run without one. `app.*` IPC transports use `brulion-ipc::transport`
+  (`Context::with_http`); the binary installs `http_driver::default_driver` (`ureq` over rustls,
+  redirects only to the same server), while `Context::new()` stays offline for tests and library
+  users; local `import` and `folder` publishing targets run without one. `app.*` IPC transports use `brulion-ipc::transport`
   Unix sockets (`cfg(unix)`).
 * **Tests:** `tests/commands_import_publish.rs` (all scenarios of `tst_cli_import.cpp`,
   `tst_cli_process.cpp`'s `publishing` and `protectedPublishing`, in-process Todoist/Airtable

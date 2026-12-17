@@ -289,7 +289,8 @@ impl UreqTransport {
         }
     }
 
-    fn execute(&self, request: &TransportRequest) -> TransportResponse {
+    /// One request and its answer (redirects to the same server followed), blocking.
+    pub(crate) fn execute(&self, request: &TransportRequest) -> TransportResponse {
         let method = request.method.as_str();
         let mut url = request.url.clone();
         for hop in 0..=MAX_REDIRECTS {

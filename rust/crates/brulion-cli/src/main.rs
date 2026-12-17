@@ -3,6 +3,7 @@
 
 use std::io::{IsTerminal, Write};
 
+use brulion_cli::http_driver::default_driver as default_http_driver;
 use brulion_cli::{Context, Streams, run};
 
 fn main() {
@@ -18,6 +19,9 @@ fn main() {
     let mut stderr = std::io::stderr();
     let stdout_is_terminal = stdout.is_terminal();
     let stderr_is_terminal = stderr.is_terminal();
+    // The shipped binary talks to the network itself (`publish run` to GitHub, WebDAV and
+    // Nextcloud, `import --from todoist|airtable`); `Context::new()` alone stays offline.
+    let context = Context::new().with_http(default_http_driver());
     let code = {
         let mut streams = Streams {
             stdin: &mut stdin,
@@ -26,7 +30,7 @@ fn main() {
             stdout_is_terminal,
             stderr_is_terminal,
         };
-        run(&argv, Context::new(), &mut streams)
+        run(&argv, context, &mut streams)
     };
     let _ = stdout.flush();
     std::process::exit(code);
