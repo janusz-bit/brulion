@@ -1,9 +1,14 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
+  ANDROID_PLUGIN_NAME,
   BrulionClient,
   createMockTransport,
   RpcCallError,
+  type CalendarItem,
+  type RpcMethodName,
+  type RpcParams,
+  type RpcResult,
   type RpcTransport,
 } from '@/rpc';
 import { useAppStore } from '@/store/appStore';
@@ -21,6 +26,8 @@ function setupAndroidTauriInternals(options: MockAndroidNativeOptions = {}) {
   let pendingShare = options.pendingShare ?? null;
   const listeners = new Map<string, Array<(payload: unknown) => void>>();
   const callbacks = new Map<number, (event: { payload: unknown }) => void>();
+  const scheduledBatches: Array<Array<{ id?: string; title?: string; at?: number }>> = [];
+  const widgetSnapshots: Array<Record<string, unknown>> = [];
   let nextId = 1;
 
   window.__TAURI_INTERNALS__ = {
@@ -48,6 +55,18 @@ function setupAndroidTauriInternals(options: MockAndroidNativeOptions = {}) {
           listeners.set(event, list);
           return undefined;
         }
+        case `plugin:${ANDROID_PLUGIN_NAME}|schedule_reminders`: {
+          const items = Array.isArray(args.items)
+            ? (args.items as Array<{ id?: string; title?: string; at?: number }>)
+            : [];
+          scheduledBatches.push(items);
+          return { scheduled: items.length, exact: true };
+        }
+        case `plugin:${ANDROID_PLUGIN_NAME}|publish_widget_snapshot`: {
+          const raw = typeof args.json === 'string' ? args.json : '{}';
+          widgetSnapshots.push(JSON.parse(raw) as Record<string, unknown>);
+          return { updated: true, tasksWidgets: 1, calendarWidgets: 1, notesWidgets: 1 };
+        }
         case 'plugin:brulion-android|remove_listener':
         case 'plugin:event|listen':
         case 'plugin:event|unlisten':
@@ -55,7 +74,6 @@ function setupAndroidTauriInternals(options: MockAndroidNativeOptions = {}) {
         case 'plugin:brulion-android|schedule_background_check':
         case 'plugin:brulion-android|refresh_shortcuts':
         case 'plugin:brulion-android|set_agent_service':
-        case 'plugin:brulion-android|publish_widget_snapshot':
           return { updated: true, tasksWidgets: 0, calendarWidgets: 0, notesWidgets: 0 };
         default:
           return undefined;
@@ -65,6 +83,8 @@ function setupAndroidTauriInternals(options: MockAndroidNativeOptions = {}) {
   eventInternals.__TAURI_EVENT_PLUGIN_INTERNALS__ = { unregisterListener: vi.fn() };
 
   return {
+    scheduledBatches,
+    widgetSnapshots,
     emitShare(payload: Record<string, unknown>) {
       const msg = { json: JSON.stringify(payload) };
       for (const fn of listeners.get('share-received') ?? []) {
@@ -348,5 +368,302 @@ describe('AndroidPlatformBridge share import & error handling', () => {
     });
     const warningToast = useAppStore.getState().toasts.find((t) => t.tone === 'warning');
     expect(warningToast?.message).toContain('archiwum-żółć.zip');
+  });
+});
+
+function createAndroidMockClient() {
+  const base = createMockTransport({ language: 'pl' });
+  const future = new Date(Date.now() + 90 * 60_000);
+  future.setSeconds(0, 0);
+  const pad = (n: number) => String(n).padStart(2, '0');
+  const futureDate = `${future.getFullYear()}-${pad(future.getMonth() + 1)}-${pad(future.getDate())}`;
+  const futureTime = `${pad(future.getHours())}:${pad(future.getMinutes())}`;
+
+  let backendIsDocs = false;
+  const transport: RpcTransport = {
+    kind: 'tauri',
+    call: async <M extends RpcMethodName>(method: M, params: RpcParams<M>) => {
+      const res = await base.call(method, params);
+      if (method === 'app.bootstrap') {
+        return {
+          ...(res as RpcResult<'app.bootstrap'>),
+          platform: 'android',
+        } as RpcResult<M>;
+      }
+      if (method === 'vault.openDocs') {
+        backendIsDocs = (res as RpcResult<'vault.openDocs'>).isDocsVault;
+      } else if (method === 'vault.open' || method === 'vault.create') {
+        backendIsDocs = false;
+      }
+      if (method === 'calendar.range') {
+        const existing = res as RpcResult<'calendar.range'>;
+        if (backendIsDocs) {
+          return { ...existing, items: [] } as RpcResult<M>;
+        }
+        const reminderItem: CalendarItem = {
+          id: 'rem-user-zolc',
+          title: 'Alarm żółć ąćęłńóśźż',
+          date: futureDate,
+          time: futureTime,
+          kind: 'reminder',
+          done: false,
+          hasReminder: true,
+          isAlarm: true,
+          pageId: 'journals/today.md',
+          line: 3,
+        };
+        return {
+          ...existing,
+          items: [...existing.items, reminderItem],
+        } as RpcResult<M>;
+      }
+      return res;
+    },
+    subscribe: (listener) => base.subscribe(listener),
+    dispose: () => base.dispose?.(),
+  };
+
+  return new BrulionClient(transport);
+}
+
+async function flushMicrotasks(rounds = 5) {
+  for (let i = 0; i < rounds; i++) {
+    await Promise.resolve();
+  }
+}
+
+describe('AndroidPlatformBridge Docs vault isolation and debounced widget refresh', () => {
+  beforeEach(() => {
+    vi.restoreAllMocks();
+    vi.useFakeTimers();
+    localStorage.clear();
+    useAppStore.getState().dispose();
+  });
+
+  afterEach(() => {
+    cleanup();
+    vi.useRealTimers();
+    Reflect.deleteProperty(document, 'visibilityState');
+    delete window.__TAURI_INTERNALS__;
+    delete eventInternals.__TAURI_EVENT_PLUGIN_INTERNALS__;
+    useAppStore.getState().dispose();
+    vi.restoreAllMocks();
+  });
+
+  it('never overwrites alarms or widgets with Docs data during openDocsVault and resumes sync on return', async () => {
+    const natives = setupAndroidTauriInternals();
+    const client = createAndroidMockClient();
+
+    await act(async () => {
+      await useAppStore.getState().bootstrap(client);
+    });
+    render(<AndroidPlatformBridge />);
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(600);
+      await flushMicrotasks();
+    });
+
+    // Startup sync scheduled user's real reminder and published real vault snapshot.
+    expect(natives.scheduledBatches.length).toBeGreaterThanOrEqual(1);
+    const initialBatch = natives.scheduledBatches[natives.scheduledBatches.length - 1]!;
+    expect(initialBatch.some((r) => r.title?.includes('Alarm żółć'))).toBe(true);
+    expect(natives.widgetSnapshots.length).toBeGreaterThanOrEqual(1);
+    const userVaultRoot = (natives.widgetSnapshots[0]?.vault as { root?: string } | undefined)?.root;
+    expect(userVaultRoot).toBeTruthy();
+    expect(userVaultRoot).not.toContain('brulion-docs');
+
+    natives.scheduledBatches.length = 0;
+    natives.widgetSnapshots.length = 0;
+
+    // Open Docs vault — must emit ZERO schedule_reminders and ZERO publish_widget_snapshot calls.
+    await act(async () => {
+      await useAppStore.getState().openDocsVault();
+      await vi.advanceTimersByTimeAsync(1_500);
+      await flushMicrotasks();
+    });
+    expect(useAppStore.getState().isDocsVault).toBe(true);
+    expect(natives.scheduledBatches).toHaveLength(0);
+    expect(natives.widgetSnapshots).toHaveLength(0);
+
+    // Refreshing, editing, or toggling reminder settings while viewing Docs must still emit ZERO calls.
+    await act(async () => {
+      await useAppStore.getState().refreshCoreData();
+      await useAppStore.getState().updateSettings({ alarmRingMinutes: 10 });
+      Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'hidden' });
+      document.dispatchEvent(new Event('visibilitychange'));
+      await vi.advanceTimersByTimeAsync(1_500);
+      await flushMicrotasks();
+    });
+    expect(natives.scheduledBatches).toHaveLength(0);
+    expect(natives.widgetSnapshots).toHaveLength(0);
+
+    // Switching back from Docs to the user's real vault resumes normal alarm & widget sync.
+    await act(async () => {
+      await useAppStore.getState().toggleDocsVault();
+      await vi.advanceTimersByTimeAsync(1_000);
+      await flushMicrotasks();
+    });
+    expect(useAppStore.getState().isDocsVault).toBe(false);
+    expect(natives.scheduledBatches.length).toBeGreaterThanOrEqual(1);
+    const resumedBatch = natives.scheduledBatches[natives.scheduledBatches.length - 1]!;
+    expect(resumedBatch.some((r) => r.title?.includes('Alarm żółć'))).toBe(true);
+    expect(natives.widgetSnapshots.length).toBeGreaterThanOrEqual(1);
+    const resumedVaultRoot = (
+      natives.widgetSnapshots[natives.widgetSnapshots.length - 1]?.vault as
+        | { root?: string }
+        | undefined
+    )?.root;
+    expect(resumedVaultRoot).toBe(userVaultRoot);
+  });
+
+  it('coalesces rapid in-app task, page, and setting edits into one debounced publish_widget_snapshot with Polish diacritics', async () => {
+    const natives = setupAndroidTauriInternals();
+    const client = createAndroidMockClient();
+
+    await act(async () => {
+      await useAppStore.getState().bootstrap(client);
+    });
+    render(<AndroidPlatformBridge />);
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(600);
+      await flushMicrotasks();
+    });
+    natives.widgetSnapshots.length = 0;
+
+    // Rapid edits across tasks, pages, and widget-relevant settings in quick succession.
+    const today = useAppStore.getState().journalDays.find((d) => d.isToday)!;
+    const firstPage = useAppStore.getState().tree?.folders.flatMap((f) => f.pages)[0];
+    await act(async () => {
+      await useAppStore.getState().addTask('Zadanie z listy', 'today');
+      await useAppStore.getState().runEditorCommand(today.pageId, {
+        type: 'appendBlock',
+        text: 'Zadanie żółć',
+        indent: 0,
+        isTask: true,
+      });
+      if (firstPage) {
+        await useAppStore.getState().renamePage(firstPage.id, 'Notatka gęśla jaźń');
+      }
+      const created = await useAppStore.getState().createPage('Strona ąćęłńóśźż');
+      if (created) {
+        await useAppStore
+          .getState()
+          .savePageContent(created.id, '- [ ] Kolejne zadanie ąćęłńóśźż', 'Strona ąćęłńóśźż');
+      }
+      await useAppStore.getState().updateSettings({ language: 'en' });
+      await vi.advanceTimersByTimeAsync(100);
+      await flushMicrotasks();
+    });
+
+    // Debounce should not have fired yet within 100ms.
+    expect(natives.widgetSnapshots).toHaveLength(0);
+
+    // Advance past debounce window — all rapid edits coalesce into a single snapshot publish.
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1_200);
+      await flushMicrotasks();
+    });
+
+    expect(natives.widgetSnapshots).toHaveLength(1);
+    const snap = natives.widgetSnapshots[0]!;
+    expect(snap.locale).toBe('en');
+    const tasks = snap.tasks as Array<{ text?: string; page?: string }>;
+    const recent = (snap.notes as { recent?: Array<{ title?: string }> }).recent ?? [];
+    expect(tasks.some((t) => t.text?.includes('Zadanie żółć'))).toBe(true);
+    expect(
+      tasks.some(
+        (t) => t.text?.includes('Kolejne zadanie ąćęłńóśźż') && t.page === 'Strona ąćęłńóśźż',
+      ),
+    ).toBe(true);
+    expect(recent.some((p) => p.title === 'Notatka gęśla jaźń')).toBe(true);
+
+    // Locked vault must not publish unlocked edits when widgetRevision bumps.
+    natives.widgetSnapshots.length = 0;
+    await act(async () => {
+      await useAppStore.getState().configureAppLock({ newPassphrase: 'sekret' });
+      await useAppStore.getState().lockVault();
+      await vi.advanceTimersByTimeAsync(600);
+      await flushMicrotasks();
+    });
+    expect(natives.widgetSnapshots.length).toBeGreaterThanOrEqual(1);
+    expect(natives.widgetSnapshots[natives.widgetSnapshots.length - 1]?.locked).toBe(true);
+    natives.widgetSnapshots.length = 0;
+
+    await act(async () => {
+      useAppStore.setState((s) => ({ widgetRevision: s.widgetRevision + 1 }));
+      Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'hidden' });
+      document.dispatchEvent(new Event('visibilitychange'));
+      await vi.advanceTimersByTimeAsync(1_000);
+      await flushMicrotasks();
+    });
+    expect(natives.widgetSnapshots).toHaveLength(0);
+  });
+
+  it('flushes pending dirty widget snapshot immediately on visibilitychange hidden and pagehide', async () => {
+    const natives = setupAndroidTauriInternals();
+    const client = createAndroidMockClient();
+
+    await act(async () => {
+      await useAppStore.getState().bootstrap(client);
+    });
+    render(<AndroidPlatformBridge />);
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(600);
+      await flushMicrotasks();
+    });
+    natives.widgetSnapshots.length = 0;
+
+    // In-app editor command mutation marks widget snapshot dirty without immediate publish.
+    const today = useAppStore.getState().journalDays.find((d) => d.isToday)!;
+    await act(async () => {
+      await useAppStore.getState().runEditorCommand(today.pageId, {
+        type: 'appendBlock',
+        text: 'Pilne zadanie zażółć',
+        indent: 0,
+        isTask: true,
+      });
+      await flushMicrotasks();
+    });
+    expect(natives.widgetSnapshots).toHaveLength(0);
+
+    // Backgrounding via visibilitychange hidden flushes immediately.
+    await act(async () => {
+      Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'hidden' });
+      document.dispatchEvent(new Event('visibilitychange'));
+      await flushMicrotasks();
+    });
+    expect(natives.widgetSnapshots).toHaveLength(1);
+    const flushedTasks = natives.widgetSnapshots[0]!.tasks as Array<{ text?: string }>;
+    expect(flushedTasks.some((t) => t.text?.includes('Pilne zadanie zażółć'))).toBe(true);
+
+    // Advancing past debounce window must NOT emit a duplicate snapshot.
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1_200);
+      await flushMicrotasks();
+    });
+    expect(natives.widgetSnapshots).toHaveLength(1);
+
+    // Second edit flushed immediately via pagehide.
+    await act(async () => {
+      await useAppStore.getState().runEditorCommand(today.pageId, {
+        type: 'appendBlock',
+        text: 'Zadanie źródło',
+        indent: 0,
+        isTask: true,
+      });
+      await flushMicrotasks();
+    });
+    expect(natives.widgetSnapshots).toHaveLength(1);
+
+    await act(async () => {
+      window.dispatchEvent(new Event('pagehide'));
+      await flushMicrotasks();
+    });
+    expect(natives.widgetSnapshots).toHaveLength(2);
+    const secondTasks = natives.widgetSnapshots[1]!.tasks as Array<{ text?: string }>;
+    expect(secondTasks.some((t) => t.text?.includes('Zadanie źródło'))).toBe(true);
   });
 });

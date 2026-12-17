@@ -35,6 +35,9 @@ import {
 /** How long the startup syncs below wait, so the journal's first frames are not shared with them. */
 const STARTUP_SYNC_DEFER_MS = 400;
 
+/** Debounce window for coalescing rapid in-app edits into a single Android widget snapshot publish. */
+const WIDGET_REFRESH_DEBOUNCE_MS = 450;
+
 /**
  * Runs `task` once the WebView has had a moment (and an idle slice) after it was asked for —
  * for the bridge calls that nothing on screen waits for (launcher shortcuts, the widget's
@@ -211,6 +214,8 @@ export function AndroidPlatformBridge() {
   const platform = useAppStore((s) => s.platform);
   const client = useAppStore((s) => s.client);
   const vaultPath = useAppStore((s) => s.vaultPath);
+  const isDocsVault = useAppStore((s) => s.isDocsVault);
+  const widgetRevision = useAppStore((s) => s.widgetRevision);
   const settings = useAppStore((s) => s.settings);
   const lockStatus = useAppStore((s) => s.lockStatus);
   const activePage = useAppStore((s) => s.activePage);
@@ -231,6 +236,11 @@ export function AndroidPlatformBridge() {
   const failedRetryRef = useRef<{ actionsJson: string; doneKeys: string[] } | null>(null);
   const immediateInFlightRef = useRef<AndroidSharePayload | null>(null);
   const mountedRef = useRef(true);
+  const widgetStartupCancelRef = useRef<(() => void) | null>(null);
+  const widgetDebounceTimerRef = useRef<number | null>(null);
+  const widgetDirtyRef = useRef(false);
+  const widgetPublishKeyRef = useRef<string | null>(null);
+  const widgetPublishedRevisionRef = useRef(widgetRevision);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -286,28 +296,127 @@ export function AndroidPlatformBridge() {
     });
   }, [isAndroid, settings?.androidAgentServiceEnabled, agentThreads]);
 
-  // 4. Publish updated widget snapshot whenever vault or lock status changes on Android.
+  const clearWidgetTimers = useCallback(() => {
+    if (widgetStartupCancelRef.current) {
+      widgetStartupCancelRef.current();
+      widgetStartupCancelRef.current = null;
+    }
+    if (widgetDebounceTimerRef.current !== null) {
+      window.clearTimeout(widgetDebounceTimerRef.current);
+      widgetDebounceTimerRef.current = null;
+    }
+  }, []);
+
+  useEffect(() => clearWidgetTimers, [clearWidgetTimers]);
+
+  // 4. Publish updated widget snapshot on vault/lock change and debounced in-app edits on Android.
+  // Never overwrite widgets with Docs vault data while viewing Docs.
   const publishWidgets = useCallback(async () => {
-    if (!isAndroid || !client || !vaultPath) return;
+    const state = useAppStore.getState();
+    if (!isAndroid || !client || !vaultPath || isDocsVault || state.isDocsVault) return;
+    if (widgetDebounceTimerRef.current !== null) {
+      window.clearTimeout(widgetDebounceTimerRef.current);
+      widgetDebounceTimerRef.current = null;
+    }
+    widgetDirtyRef.current = false;
+    widgetPublishedRevisionRef.current = state.widgetRevision;
     try {
       const snap = await client.call('widgets.snapshot', { locked: lockStatus.locked });
+      const latest = useAppStore.getState();
+      if (latest.isDocsVault || latest.vaultPath !== vaultPath || latest.client !== client) {
+        return;
+      }
       await publishAndroidWidgetSnapshot(snap.snapshotJson);
     } catch {
       // Widget refresh is best-effort; never interrupt foreground navigation.
     }
-  }, [isAndroid, client, vaultPath, lockStatus.locked]);
+  }, [isAndroid, client, vaultPath, lockStatus.locked, isDocsVault]);
+
+  useEffect(() => {
+    if (!isAndroid || !client || !vaultPath) {
+      clearWidgetTimers();
+      widgetDirtyRef.current = false;
+      widgetPublishKeyRef.current = null;
+      return;
+    }
+
+    const nextKey = `${vaultPath}|${lockStatus.locked}|${isDocsVault}`;
+    const prevKey = widgetPublishKeyRef.current;
+
+    if (nextKey !== prevKey) {
+      widgetPublishKeyRef.current = nextKey;
+      widgetPublishedRevisionRef.current = widgetRevision;
+      clearWidgetTimers();
+      if (isDocsVault) {
+        widgetDirtyRef.current = false;
+        return;
+      }
+      widgetDirtyRef.current = prevKey !== null && prevKey.endsWith('|true');
+      widgetStartupCancelRef.current = deferStartupSync(() => {
+        widgetStartupCancelRef.current = null;
+        void publishWidgets();
+      });
+      return;
+    }
+
+    if (isDocsVault || lockStatus.locked) {
+      clearWidgetTimers();
+      widgetDirtyRef.current = false;
+      return;
+    }
+
+    if (widgetRevision !== widgetPublishedRevisionRef.current) {
+      widgetDirtyRef.current = true;
+      if (widgetDebounceTimerRef.current !== null) {
+        window.clearTimeout(widgetDebounceTimerRef.current);
+      }
+      widgetDebounceTimerRef.current = window.setTimeout(() => {
+        widgetDebounceTimerRef.current = null;
+        void publishWidgets();
+      }, WIDGET_REFRESH_DEBOUNCE_MS);
+    }
+  }, [
+    isAndroid,
+    client,
+    vaultPath,
+    lockStatus.locked,
+    isDocsVault,
+    widgetRevision,
+    clearWidgetTimers,
+    publishWidgets,
+  ]);
 
   useEffect(() => {
     if (!isAndroid) return;
-    return deferStartupSync(() => {
+    const flushPendingWidgets = () => {
+      if (!widgetDirtyRef.current) return;
+      const state = useAppStore.getState();
+      if (!state.client || !state.vaultPath || state.isDocsVault || state.lockStatus.locked) {
+        return;
+      }
+      clearWidgetTimers();
       void publishWidgets();
-    });
-  }, [isAndroid, publishWidgets]);
+    };
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'hidden' || document.hidden) {
+        flushPendingWidgets();
+      }
+    };
+    const onPageHide = () => {
+      flushPendingWidgets();
+    };
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    window.addEventListener('pagehide', onPageHide);
+    return () => {
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+      window.removeEventListener('pagehide', onPageHide);
+    };
+  }, [isAndroid, clearWidgetTimers, publishWidgets]);
 
   // 5. Drain Android widget inbox on boot/unlock and live widget-inbox-updated events.
   const drainWidgetInbox = useCallback(
     async (options?: { forceRefresh?: boolean }) => {
-      if (!isAndroid || !client || !vaultPath || lockStatus.locked) return;
+      if (!isAndroid || !client || !vaultPath || lockStatus.locked || isDocsVault) return;
       try {
         const inbox = await takeAndroidWidgetInbox();
         if (inbox.pendingCount <= 0 && inbox.doneKeys.length === 0) {
@@ -348,7 +457,17 @@ export function AndroidPlatformBridge() {
         // Ignore transient inbox drain errors.
       }
     },
-    [isAndroid, client, vaultPath, lockStatus.locked, pushToast, refreshCoreData, publishWidgets, t],
+    [
+      isAndroid,
+      client,
+      vaultPath,
+      lockStatus.locked,
+      isDocsVault,
+      pushToast,
+      refreshCoreData,
+      publishWidgets,
+      t,
+    ],
   );
 
   useEffect(() => {
