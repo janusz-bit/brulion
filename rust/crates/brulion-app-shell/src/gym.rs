@@ -359,7 +359,7 @@ pub fn start_gym_plan(
         }
     }
 
-    let existing = vault.read_text(&path).unwrap_or_default();
+    let existing = read_utf8_for_edit(vault, &path)?;
     let updated = append_block(&existing, &block_lines.join("\n"));
     if !vault.write_text(&path, &updated, ChangeSource::User) {
         return Err(RpcError::io(vault.error_string().to_string()));
@@ -396,9 +396,13 @@ pub fn toggle_gym_exercise(
     ctx: &PlanningContext,
 ) -> Result<GymMutationResult, RpcError> {
     let path = paths::normalize(params.page_id.trim());
-    let content = vault
-        .read_text(&path)
-        .ok_or_else(|| RpcError::not_found(format!("Workout note not found: {path}")))?;
+    let content = read_utf8_for_edit(vault, &path).map_err(|error| {
+        if vault.exists(&path) {
+            error
+        } else {
+            RpcError::not_found(format!("Workout note not found: {path}"))
+        }
+    })?;
 
     let today = ctx.now_local.date();
     let target_status = match params.done {
@@ -498,7 +502,7 @@ pub fn log_gym_weight(
     };
     let line = format!("- {} {tag}", parts.join(" "));
 
-    let existing = vault.read_text(&path).unwrap_or_default();
+    let existing = read_utf8_for_edit(vault, &path)?;
     let updated = append_block(&existing, &line);
     if !vault.write_text(&path, &updated, ChangeSource::User) {
         return Err(RpcError::io(vault.error_string().to_string()));
