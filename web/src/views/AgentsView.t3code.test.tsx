@@ -6,6 +6,40 @@ import { readStylesheet } from '@/test/stylesheets';
 import { AgentsView } from './AgentsView';
 import { ChatWorklogSummary } from './ChatRichCards';
 
+const AI_OFF = {
+  provider: 'none' as const,
+  baseUrl: '',
+  model: '',
+  hasApiKey: false,
+  systemPrompt: '',
+  effectiveModel: '',
+};
+
+/** The declarations of every rule in `css` whose selector list holds exactly `selector`. */
+function declarationsOf(css: string, selector: string): string {
+  const plain = css.replace(/\/\*[\s\S]*?\*\//g, '');
+  const found: string[] = [];
+  for (const match of plain.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
+    const selectors = match[1]!.split(',').map((part) => part.trim().replace(/\s+/g, ' '));
+    if (selectors.includes(selector)) found.push(match[2]!);
+  }
+  return found.join('\n');
+}
+
+function rectOf(top: number, bottom: number): DOMRect {
+  return {
+    top,
+    bottom,
+    left: 0,
+    right: 400,
+    width: 400,
+    height: bottom - top,
+    x: 0,
+    y: top,
+    toJSON: () => ({}),
+  };
+}
+
 describe('T3 Code v0.1.14 AgentsView redesign', () => {
   beforeEach(async () => {
     window.localStorage.clear();
@@ -234,5 +268,165 @@ describe('T3 Code v0.1.14 AgentsView redesign', () => {
     expect(css).toMatch(/\.agents-unified \.agents-transcript\s*\{[\s\S]*?max-width:\s*736px/);
     // Proper markdown list indent so markers never clip on mobile
     expect(css).toMatch(/\.t3-prose__list\s*\{[\s\S]*?padding-inline-start:\s*1\.4em/);
+  });
+
+  it('offers one prominent "Configure AI" in the header and on every tab while no provider is set (web build too)', async () => {
+    const openSettingsSection = vi.fn(async () => {});
+    useAppStore.setState({ aiConfig: AI_OFF, openSettingsSection });
+    render(<AgentsView />);
+
+    // Chat: the header's own primary button, no longer a faint link under the composer
+    const head = screen.getByTestId('agents-unified-head');
+    const button = within(head).getByTestId('agents-configure-ai-btn');
+    expect(button).toHaveTextContent('Configure AI');
+    expect(button.className).toContain('b-btn--primary');
+    expect(
+      within(screen.getByTestId('agents-branch-toolbar')).queryByTestId('agents-configure-ai-btn'),
+    ).toBeNull();
+    fireEvent.click(button);
+    expect(openSettingsSection).toHaveBeenCalledWith('ai');
+
+    const footer = screen.getByTestId('agents-utility-footer');
+    for (const name of ['ACP Agents', 'Usage & Limits', 'Secret Drop & Devices']) {
+      fireEvent.click(within(footer).getByRole('tab', { name }));
+      expect(
+        within(screen.getByTestId('agents-unified-head')).getAllByTestId('agents-configure-ai-btn'),
+      ).toHaveLength(1);
+    }
+
+    // Code has no thread header: the same button stands above the workspace
+    fireEvent.click(screen.getByTestId('agents-header-code-btn'));
+    expect(screen.getByTestId('agents-code-workspace')).toBeInTheDocument();
+    expect(screen.getAllByTestId('agents-configure-ai-btn')).toHaveLength(1);
+  });
+
+  it('keeps "Configure AI" a full touch target on the phone and drops it once a provider is set', async () => {
+    useAppStore.setState({ aiConfig: AI_OFF });
+    render(<AgentsView compact />);
+
+    const strip = screen.getByTestId('agents-configure-ai-strip');
+    expect(within(strip).getByTestId('agents-configure-ai-btn')).toHaveTextContent('Configure AI');
+    expect(strip).toHaveTextContent('No AI provider is set up yet.');
+
+    fireEvent.click(screen.getByTestId('agents-mobile-threads-btn'));
+    fireEvent.click(screen.getByTestId('agents-mobile-tab-usage'));
+    expect(screen.getAllByTestId('agents-configure-ai-btn')).toHaveLength(1);
+
+    const css = readStylesheet('android-mobile.css');
+    expect(
+      declarationsOf(css, ":root[data-mobile-shell='true'] .agents-configure-ai-btn"),
+    ).toMatch(/min-height:\s*44px/);
+
+    act(() => {
+      useAppStore.setState({
+        aiConfig: { ...AI_OFF, provider: 'openai', model: 'gpt-5', effectiveModel: 'gpt-5' },
+      });
+    });
+    expect(screen.queryByTestId('agents-configure-ai-btn')).toBeNull();
+    expect(screen.queryByTestId('agents-configure-ai-strip')).toBeNull();
+  });
+
+  it('claims no model while AI is off and records none on the threads it starts', async () => {
+    const sendAgentMessage = vi.fn(async () => {});
+    useAppStore.setState({ aiConfig: AI_OFF, sendAgentMessage });
+    render(<AgentsView />);
+
+    const picker = screen.getByTestId('agents-model-picker-btn');
+    expect(picker).toHaveTextContent('Choose model');
+    expect(picker).not.toHaveTextContent('Claude Sonnet');
+    expect(picker).not.toHaveTextContent('Thinking');
+
+    fireEvent.click(screen.getByTestId('agents-sidebar-new-thread-btn'));
+    await waitFor(() => expect(sendAgentMessage).toHaveBeenCalled());
+    expect(sendAgentMessage).toHaveBeenLastCalledWith(
+      expect.not.objectContaining({ model: expect.anything() }),
+    );
+
+    // A model picked on purpose, and then a configured one, are named as they are
+    fireEvent.click(picker);
+    fireEvent.click(within(screen.getByTestId('agents-model-picker')).getByText('GPT-5 mini'));
+    expect(picker).toHaveTextContent('GPT-5 mini');
+  });
+
+  it('opens the model popover on the side with room and never taller than that room', async () => {
+    render(<AgentsView />);
+    const picker = screen.getByTestId('agents-model-picker-btn');
+    const controls = picker.closest<HTMLElement>('.t3-composer__controls')!;
+    const center = picker.closest<HTMLElement>('.agents-unified-center')!;
+    vi.spyOn(center, 'getBoundingClientRect').mockReturnValue(rectOf(84, 770));
+    const controlsRect = vi.spyOn(controls, 'getBoundingClientRect');
+
+    // Composer in the middle of a 1200x800 window: upwards, bounded by the header
+    controlsRect.mockReturnValue(rectOf(497, 525));
+    fireEvent.click(picker);
+    expect(controls).toHaveAttribute('data-popover-side', 'up');
+    expect(controls.style.getPropertyValue('--agents-popover-space')).toBe('397px');
+    fireEvent.click(picker);
+
+    // Composer right under the header: downwards
+    controlsRect.mockReturnValue(rectOf(200, 228));
+    fireEvent.click(picker);
+    expect(controls).toHaveAttribute('data-popover-side', 'down');
+    expect(controls.style.getPropertyValue('--agents-popover-space')).toBe('526px');
+
+    const css = readStylesheet('agents-unified.css');
+    expect(
+      declarationsOf(css, '.agents-unified-model--up .agents-unified-model__popover'),
+    ).toMatch(/max-height:[^;]*var\(--agents-popover-space/);
+  });
+
+  it('keeps the phone model sheet on screen, the mode menu inside the composer and the docks above the pill', () => {
+    const css = [
+      readStylesheet('agents-unified.css'),
+      readStylesheet('android-mobile.css'),
+    ].join('\n');
+    const mobile = ":root[data-mobile-shell='true']";
+
+    // The sheet is in flow at the bottom of its scrim: an inherited `bottom` would lift it off screen
+    const sheet = declarationsOf(css, `${mobile} .agents-unified-model__popover`);
+    expect(sheet).toMatch(/position:\s*relative/);
+    expect(sheet).toMatch(/bottom:\s*auto/);
+
+    // The mode menu is anchored to the composer's controls, not to its own button near the edge
+    expect(declarationsOf(css, `${mobile} .t3-mode-picker`)).toMatch(/position:\s*static/);
+    expect(declarationsOf(css, `${mobile} .t3-mode-picker .t3-composer-popover`)).toMatch(
+      /max-width:\s*100%/,
+    );
+
+    // Controls may wrap (the device chip) instead of running under the microphone
+    const controls = declarationsOf(css, '.agents-unified .t3-composer__controls');
+    expect(controls).toMatch(/flex-wrap:\s*wrap/);
+    expect(controls).not.toMatch(/nowrap/);
+
+    // The terminal dock clears the floating pill, and the composer above it keeps no dead gap
+    expect(declarationsOf(css, `${mobile} .agents-unified .agents-unified-terminal`)).toMatch(
+      /padding-bottom:\s*var\(--agents-pill-clearance\)/,
+    );
+    expect(
+      declarationsOf(
+        css,
+        `${mobile} .agents-unified-main[data-terminal-open='true'] .agents-unified-body .t3-composer-shell`,
+      ),
+    ).toMatch(/padding-bottom:\s*8px/);
+  });
+
+  it('marks the open terminal dock on the main column and styles a one-step work log like the folding one', () => {
+    const { unmount } = render(<AgentsView />);
+    const main = document.querySelector('.agents-unified-main')!;
+    expect(main).not.toHaveAttribute('data-terminal-open');
+    fireEvent.click(screen.getByTestId('agents-toggle-terminal'));
+    expect(main).toHaveAttribute('data-terminal-open', 'true');
+    unmount();
+
+    render(<ChatWorklogSummary workLog="Przeczytano żółć.md (120ms)" />);
+    const summary = screen.getByTestId('chat-worklog-summary').firstElementChild!;
+    expect(summary.tagName).toBe('DIV');
+    expect(summary).toHaveClass('t3-worklog__summary', 't3-worklog__summary--static');
+
+    const css = readStylesheet('agents-unified.css');
+    expect(declarationsOf(css, '.agents-unified .t3-worklog__summary')).toMatch(
+      /display:\s*inline-flex/,
+    );
+    expect(declarationsOf(css, '.t3-worklog__lead-icon')).toMatch(/flex-shrink:\s*0/);
   });
 });

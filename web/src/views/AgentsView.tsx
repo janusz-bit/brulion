@@ -22,7 +22,7 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
-import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useRef, useState, type CSSProperties, type FormEvent } from 'react';
 import { Badge, BrulionIcon, Button, Chip, Kbd, SegmentedControl, Spinner } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
 import {
@@ -43,6 +43,7 @@ import {
   DEFAULT_AGENT_LIMITS_STATUS,
   DEFAULT_AGENT_USAGE_SUMMARY,
   isTauriRuntime,
+  isWasmRuntime,
   pickVaultDirectory,
   scheduleRunNow,
   secretDropCreate,
@@ -113,6 +114,33 @@ import { InlineConfirm } from './SettingsM7Primitives';
 import '@/styles/views/AgentsView.css';
 
 type AgentsPanelTab = 'chat' | 'acp' | 'usage' | 'security';
+
+/** What the shell records as a thread's model when the thread was started with none. */
+const NO_MODEL_PLACEHOLDER = 'local-shell';
+
+/** The height the model popover takes when nothing is in its way. */
+const MODEL_POPOVER_HEIGHT = 420;
+
+/** Where the composer's popovers open, and how tall they may be there. */
+interface ComposerPopoverPlacement {
+  side: 'up' | 'down';
+  space: number;
+}
+
+/**
+ * The side of the composer's controls with room for a popover. The composer of a fresh thread
+ * stands in the middle of the canvas, so a popover that always opens upwards runs under the header.
+ */
+function placeComposerPopover(controls: HTMLElement): ComposerPopoverPlacement {
+  const canvas = controls.closest('.agents-unified-center') ?? document.documentElement;
+  const bounds = canvas.getBoundingClientRect();
+  const rect = controls.getBoundingClientRect();
+  // 8 px between the controls and the popover, 8 px between it and the canvas's edge.
+  const above = rect.top - bounds.top - 16;
+  const below = bounds.bottom - rect.bottom - 16;
+  const side = above >= MODEL_POPOVER_HEIGHT || above >= below ? 'up' : 'down';
+  return { side, space: Math.max(160, Math.floor(side === 'up' ? above : below)) };
+}
 
 /** Main canvas of the unified Agents screen: a thread conversation or the full Code workspace. */
 type AgentsMainView = 'thread' | 'code';
@@ -575,6 +603,28 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
   const [quickRunningId, setQuickRunningId] = useState<string | null>(null);
   const [mobileThreadsOpen, setMobileThreadsOpen] = useState(false);
   const nativeTauri = isTauriRuntime();
+  // The desktop, the phone and the browser app each keep an AI configuration; until it is read,
+  // "none" means "not known yet" and must not flash "Configure AI" at somebody who has one.
+  const hasAiConfigStore = nativeTauri || isWasmRuntime();
+  const [aiConfigRead, setAiConfigRead] = useState(!hasAiConfigStore);
+  const composerControlsRef = useRef<HTMLDivElement>(null);
+  const [popoverPlacement, setPopoverPlacement] = useState<ComposerPopoverPlacement | null>(null);
+
+  const updatePopoverPlacement = useCallback(() => {
+    if (composerControlsRef.current) {
+      setPopoverPlacement(placeComposerPopover(composerControlsRef.current));
+    }
+  }, []);
+
+  useEffect(() => {
+    const onResize = () => {
+      if (composerControlsRef.current?.querySelector('[aria-expanded="true"]')) {
+        updatePopoverPlacement();
+      }
+    };
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, [updatePopoverPlacement]);
 
   useAndroidBackHandler(Boolean(compact && mobileThreadsOpen), BACK_PRIORITY.MODAL, () => {
     setMobileThreadsOpen(false);
@@ -712,10 +762,20 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
   }, [pendingAgentPrompt, setPendingAgentPrompt]);
 
   useEffect(() => {
+    if (!hasAiConfigStore) return;
+    let cancelled = false;
+    void loadAiConfig().finally(() => {
+      if (!cancelled) setAiConfigRead(true);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [hasAiConfigStore, loadAiConfig]);
+
+  useEffect(() => {
     if (!nativeTauri) return;
-    void loadAiConfig();
     void loadAutomations();
-  }, [nativeTauri, loadAiConfig, loadAutomations]);
+  }, [nativeTauri, loadAutomations]);
 
   useEffect(() => {
     if (vaultPath && acpWorkingDirInitRef.current !== vaultPath) {
@@ -1480,7 +1540,21 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
 
   const configuredModel =
     aiConfig.provider !== 'none' ? (aiConfig.effectiveModel || aiConfig.model || '').trim() : '';
-  const defaultThreadModel = configuredModel || 'Claude Sonnet';
+  // A thread keeps the name of the model it was started with. With AI off that model answers
+  // nothing here, so it is named only when it is a coding agent of this computer.
+  const recordedThreadModel =
+    activeThread && activeThread.model !== NO_MODEL_PLACEHOLDER ? activeThread.model.trim() : '';
+  const threadModelAnswers =
+    aiConfig.provider !== 'none' ||
+    acpAgents.some((agent) => agent.name.toLowerCase() === recordedThreadModel.toLowerCase());
+  const newThreadModel = selectedModel ?? configuredModel;
+  /** The model that answers in this thread, or `undefined` when none is set up. */
+  const currentModel =
+    (selectedModel ??
+      (linkedThreadAcpSession?.agentName ||
+        configuredModel ||
+        (threadModelAnswers ? recordedThreadModel : ''))) ||
+    undefined;
   const activeComposerMode: ComposerModeValue =
     composerModeOverride ??
     (activeThread
@@ -1539,9 +1613,7 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
         threadId: activeThread?.id,
         message: submittedText,
         project: activeThread?.project ?? fallbackProject,
-        model:
-          selectedModel ??
-          (linkedThreadAcpSession?.agentName || configuredModel || activeThread?.model || 'Claude Sonnet'),
+        ...(currentModel ? { model: currentModel } : {}),
         mode: activeThread ? (composerModeOverride ? resolvedMode : activeThread.mode) : resolvedMode,
       });
     } catch (err) {
@@ -1560,7 +1632,7 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
     await sendAgentMessage({
       message: '',
       project: activeProjectFilter ?? t('agentsUnifiedSectionNotes'),
-      model: selectedModel ?? defaultThreadModel,
+      ...(newThreadModel ? { model: newThreadModel } : {}),
       mode: 'notes',
     });
     setScope('notes');
@@ -2054,12 +2126,9 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
           : '')
       : '';
 
-  const effectiveModel =
-    selectedModel ??
-    (linkedThreadAcpSession?.agentName || configuredModel || activeThread?.model || 'Claude Sonnet');
   const modelOptions = buildModelOptions({
     aiConfig: aiConfig.provider !== 'none' ? aiConfig : null,
-    threadModels: threads.map((th) => th.model),
+    threadModels: threads.map((th) => th.model).filter((model) => model !== NO_MODEL_PLACEHOLDER),
     usageModels: usageSummary.models,
     acpAgents,
   });
@@ -2125,7 +2194,7 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
     await sendAgentMessage({
       message: '',
       project: chosenProject,
-      model: selectedModel ?? defaultThreadModel,
+      ...(newThreadModel ? { model: newThreadModel } : {}),
       mode: 'build',
     });
     setScope('projects');
@@ -2827,10 +2896,20 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
               }}
             />
             <div className="agents-composer__foot t3-composer__foot">
-              <div className="agents-composer__chips t3-composer__controls">
+              <div
+                ref={composerControlsRef}
+                className="agents-composer__chips t3-composer__controls"
+                data-popover-side={popoverPlacement?.side ?? 'up'}
+                style={
+                  popoverPlacement
+                    ? ({ '--agents-popover-space': `${popoverPlacement.space}px` } as CSSProperties)
+                    : undefined
+                }
+                onClickCapture={updatePopoverPlacement}
+              >
                 <AgentsModelPicker
                   options={modelOptions}
-                  value={effectiveModel}
+                  value={currentModel ?? t('agentsModelSheetTitle')}
                   placement="up"
                   onChange={handleModelOptionChange}
                 />
@@ -2974,28 +3053,16 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
             </div>
 
             <div className="t3-branch-toolbar__right">
-              {nativeTauri ? (
-                aiProviderBadgeLabel ? (
-                  <button
-                    type="button"
-                    className="t3-context-provider-btn"
-                    data-testid="agents-ai-provider-badge"
-                    onClick={() => void openSettingsSection('ai')}
-                  >
-                    <BrulionIcon name="sparkles" size={11} />
-                    <span>{aiProviderBadgeLabel}</span>
-                  </button>
-                ) : (
-                  <button
-                    type="button"
-                    className="t3-context-provider-btn t3-context-provider-btn--configure"
-                    data-testid="agents-configure-ai-btn"
-                    onClick={() => void openSettingsSection('ai')}
-                  >
-                    <BrulionIcon name="settings" size={11} />
-                    <span>{t('agentsConfigureAiBtn')}</span>
-                  </button>
-                )
+              {aiProviderBadgeLabel ? (
+                <button
+                  type="button"
+                  className="t3-context-provider-btn"
+                  data-testid="agents-ai-provider-badge"
+                  onClick={() => void openSettingsSection('ai')}
+                >
+                  <BrulionIcon name="sparkles" size={11} />
+                  <span>{aiProviderBadgeLabel}</span>
+                </button>
               ) : null}
             </div>
           </div>
@@ -3122,6 +3189,26 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
     scheduledRules.length + (webhookState.listenerRunning ? 1 : 0) + webhookState.hooks.length;
   const showAutomationsStrip =
     nativeTauri && !compact && activeTab === 'chat' && (automationsOpen || automationsActiveCount > 0);
+  // The desktop's thread header holds "Configure AI"; the phone, Code and a remote thread have no
+  // such header (or one of their own), so there it stands in a strip above them.
+  const showsRemoteCanvas =
+    activeTab === 'chat' &&
+    Boolean((activeRemoteHost && activeRemoteThread) || (newRemoteHost && newRemoteDraft));
+  const showsThreadHeader = !compact && mainView === 'thread' && !showsRemoteCanvas;
+  // One coral button a view (DESIGN.md): the other tabs have a primary action of their own.
+  const configureAiButton =
+    aiConfigRead && aiConfig.provider === 'none' ? (
+      <Button
+        type="button"
+        variant={mainView === 'thread' && activeTab === 'chat' && !showsRemoteCanvas ? 'primary' : 'secondary'}
+        className="agents-configure-ai-btn"
+        icon={<BrulionIcon name="sparkles" size={14} />}
+        data-testid="agents-configure-ai-btn"
+        onClick={() => void openSettingsSection('ai')}
+      >
+        {t('agentsConfigureAiBtn')}
+      </Button>
+    ) : null;
   const activeTabLabel =
     activeTab === 'acp'
       ? t('agentsTabAcp')
@@ -3415,7 +3502,17 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
         </aside>
       ) : null}
 
-      <div className="agents-main agents-unified-main" data-main-view={mainView}>
+      <div
+        className="agents-main agents-unified-main"
+        data-main-view={mainView}
+        data-terminal-open={mainView === 'thread' && terminalOpen ? 'true' : undefined}
+      >
+        {configureAiButton && !showsThreadHeader ? (
+          <div className="agents-configure-ai-strip" data-testid="agents-configure-ai-strip">
+            <span className="agents-configure-ai-strip__text">{t('writingNotConfigured')}</span>
+            {configureAiButton}
+          </div>
+        ) : null}
         {compact && mainView === 'code' ? (
           <div className="agents-unified-mobile-scope" data-testid="agents-unified-mobile-scope">
             <SegmentedControl<AgentsScope>
@@ -3517,8 +3614,7 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
               </button>
             </div>
           </header>
-        ) : activeTab === 'chat' &&
-          ((activeRemoteHost && activeRemoteThread) || (newRemoteHost && newRemoteDraft)) ? null : (
+        ) : showsRemoteCanvas ? null : (
         <header className="agents-unified-head t3-chat-header" data-testid="agents-unified-head">
           <nav
             className="agents-unified-crumbs t3-chat-header__crumbs"
@@ -3619,6 +3715,7 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
           </nav>
 
           <div className="agents-unified-head__actions t3-panel-controls">
+            {configureAiButton}
             {acpSessionId && acpSessionStatus !== 'stopped' ? (
               <button
                 type="button"
@@ -3719,7 +3816,7 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
                 size="sm"
                 icon={<BrulionIcon name="settings" size={12} />}
                 data-testid="agents-manage-automations-btn"
-                onClick={() => void openSettingsSection('ai')}
+                onClick={() => void openSettingsSection('automation')}
               >
                 {t('agentsAutomationsManageBtn')}
               </Button>

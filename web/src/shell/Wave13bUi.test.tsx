@@ -260,6 +260,10 @@ describe('Wave 13B: Unified Agents + Code Mode (T3 Code layout)', () => {
     const agents = await openUnifiedAgents();
 
     const trigger = within(agents).getByTestId('agents-model-picker-btn');
+    // AI is off here: no model is claimed until one is chosen
+    expect(trigger).toHaveTextContent('Choose model');
+    fireEvent.click(trigger);
+    fireEvent.click(await within(agents).findByRole('option', { name: /Claude Sonnet/ }));
     expect(trigger).toHaveTextContent('Claude Sonnet');
     fireEvent.click(trigger);
 

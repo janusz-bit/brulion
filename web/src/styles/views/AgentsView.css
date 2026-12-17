@@ -804,8 +804,7 @@
   font-size: 12.5px;
   color: var(--brulion-fg-muted);
 }
-.agents-unified .t3-worklog > summary,
-.agents-unified .t3-thinking > summary {
+.agents-unified .t3-worklog__summary {
   display: inline-flex;
   align-items: center;
   gap: 6px;
@@ -814,12 +813,11 @@
   border-radius: var(--brulion-radius-sm);
   color: var(--brulion-fg-muted);
 }
-.agents-unified .t3-worklog > summary:hover,
-.agents-unified .t3-thinking > summary:hover {
+.agents-unified summary.t3-worklog__summary:hover {
   background: var(--brulion-bg-hover);
   color: var(--brulion-fg);
 }
-.t3-worklog__icon {
+.t3-worklog__lead-icon {
   display: inline-flex;
   align-items: center;
   color: var(--brulion-fg-faint);
@@ -1083,6 +1081,30 @@
   gap: 8px;
 }
 
+/* "Configure AI" while no provider is set: in the thread header on the desktop, else a strip */
+.agents-configure-ai-btn {
+  flex-shrink: 0;
+}
+.agents-unified-head .agents-configure-ai-btn {
+  height: 30px;
+  margin-right: 6px;
+}
+.agents-configure-ai-strip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-shrink: 0;
+  gap: 12px;
+  padding: 8px 16px;
+  border-bottom: 1px solid var(--brulion-border-subtle);
+}
+.agents-configure-ai-strip__text {
+  min-width: 0;
+  font-size: var(--brulion-text-margin);
+  line-height: 1.35;
+  color: var(--brulion-fg-muted);
+}
+
 /* Floating T3 Code Composer + BranchToolbar */
 .t3-composer-shell {
   width: 100%;
@@ -1137,6 +1159,7 @@
   align-items: center;
   flex-wrap: wrap;
   gap: 4px;
+  flex: 1 1 auto;
   min-width: 0;
   overflow: visible;
 }
@@ -1164,19 +1187,43 @@
   color: var(--brulion-fg);
 }
 .t3-composer-control--device {
+  max-width: 100%;
   background: var(--brulion-bg-sunken);
   color: var(--brulion-fg);
+}
+.t3-composer-control--device > svg {
+  flex-shrink: 0;
+}
+.t3-composer-control--device > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .t3-composer-control__chev,
 .agents-unified-model__chevron {
   color: var(--brulion-fg-faint);
   flex-shrink: 0;
 }
+/* The side and the room are measured when a popover opens (AgentsView, placeComposerPopover) */
 .agents-unified-model--up .agents-unified-model__popover {
   top: auto;
   bottom: calc(100% + 8px);
   left: 0;
   right: auto;
+  max-height: min(420px, var(--agents-popover-space, 420px));
+}
+.t3-composer__controls[data-popover-side='down'] .agents-unified-model__popover,
+.t3-composer__controls[data-popover-side='down'] .t3-composer-popover {
+  top: calc(100% + 8px);
+  bottom: auto;
+}
+:root:not([data-mobile-shell='true']) .agents-unified-model__popover .mobile-sheet-handle {
+  display: none;
+}
+.agents-unified-model--up .agents-unified-model__list {
+  flex: 1 1 auto;
+  min-height: 0;
 }
 
 .t3-mode-picker {
@@ -1196,6 +1243,8 @@
   display: flex;
   flex-direction: column;
   gap: 2px;
+  max-height: var(--agents-popover-space, none);
+  overflow-y: auto;
 }
 :root[data-theme='light'] .t3-composer-popover {
   background: var(--brulion-bg-pane);
@@ -1326,13 +1375,20 @@
     background var(--brulion-duration-fast) var(--brulion-ease-enter),
     color var(--brulion-duration-fast) var(--brulion-ease-enter);
 }
+.t3-context-provider-btn {
+  max-width: 100%;
+}
+.t3-context-provider-btn > span,
+.t3-context-branch > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .t3-context-pill:hover,
 .t3-context-provider-btn:hover {
   background: var(--brulion-bg-hover);
   color: var(--brulion-fg);
-}
-.t3-context-provider-btn--configure {
-  color: var(--brulion-fg-muted);
 }
 .t3-context-select-wrap {
   display: inline-flex;
@@ -1373,6 +1429,7 @@
   color: var(--brulion-fg-muted);
 }
 .t3-context-branch {
+  max-width: 100%;
   font-family: var(--brulion-font-mono);
   font-size: 11.5px;
 }
@@ -1648,6 +1705,9 @@
     border-left: none;
     border-top: 1px solid var(--brulion-border-subtle);
   }
+  :root[data-mobile-shell='true'] .agents-unified .agents-unified-body--with-diff .t3-composer-shell {
+    padding-bottom: 8px;
+  }
   .agents-unified-approval-anchor {
     margin-left: 0;
   }
@@ -1708,14 +1768,29 @@
     gap: 18px;
   }
   .agents-unified .t3-composer__controls {
-    gap: 2px;
-    flex-wrap: nowrap;
+    gap: 4px 2px;
   }
-  .agents-unified .t3-composer-control,
-  .agents-unified .agents-unified-model__btn {
+  /* The model's name gives way to the mode beside it; the device chip takes a row of its own */
+  .agents-unified .t3-composer__controls .agents-unified-model {
+    flex: 1 1 96px;
+    min-width: 0;
+    max-width: max-content;
+  }
+  .agents-unified .t3-composer__controls .agents-unified-model__trigger {
+    max-width: 100%;
+  }
+  .agents-unified .t3-composer__controls .agents-unified-model__value {
+    min-width: 0;
+    max-width: none;
+  }
+  .agents-unified .t3-composer__controls .agents-unified-model__trigger .agents-unified-effort-badge {
+    display: none;
+  }
+  .agents-unified .t3-composer-control {
     padding: 0 6px;
     font-size: 12px;
     gap: 4px;
+    white-space: nowrap;
   }
   .agents-unified .agent-msg-user {
     max-width: 88%;
@@ -1839,16 +1914,65 @@
   flex-shrink: 0;
   padding: 0 12px;
 }
+/* What the lowest element of the canvas leaves free for the floating pill; nothing but the
+   system's own inset once the keyboard has put the pill away */
+:root[data-mobile-shell='true'] .agents-unified {
+  --agents-pill-clearance: calc(82px + max(env(safe-area-inset-bottom, 0px), var(--brulion-safe-bottom)));
+}
+:root[data-mobile-shell='true'].mobile-keyboard-open .agents-unified {
+  --agents-pill-clearance: max(10px, env(safe-area-inset-bottom, 0px), var(--brulion-safe-bottom));
+}
+:root[data-mobile-shell='true'][data-android-ime='open'] .agents-unified {
+  --agents-pill-clearance: 8px;
+}
 :root[data-mobile-shell='true'] .agents-layout--mobile .t3-composer-shell {
-  padding: 6px 10px calc(82px + max(env(safe-area-inset-bottom, 0px), var(--brulion-safe-bottom)));
+  padding: 6px 10px var(--agents-pill-clearance);
 }
-:root[data-mobile-shell='true'].mobile-keyboard-open .agents-layout--mobile .t3-composer-shell {
-  padding-bottom: max(10px, env(safe-area-inset-bottom, 0px), var(--brulion-safe-bottom));
+/* The draft hero keeps its own clearance around the composer it holds */
+:root[data-mobile-shell='true'] .agents-layout--mobile .t3-draft-hero .t3-composer-shell {
+  padding: 0;
 }
-:root[data-mobile-shell='true'][data-android-ime='open']
-  .agents-layout--mobile
-  .t3-composer-shell {
+:root[data-mobile-shell='true'] .agents-unified .agents-unified-terminal {
+  height: calc(clamp(180px, 34%, 360px) + var(--agents-pill-clearance));
+  flex-shrink: 0;
+  padding-bottom: var(--agents-pill-clearance);
+}
+:root[data-mobile-shell='true'] .agents-unified .agents-unified-diff .agents-unified-dock__body {
+  padding-bottom: var(--agents-pill-clearance);
+}
+/* An open dock is the lowest element: what stands above it keeps no gap for the pill */
+:root[data-mobile-shell='true'] .agents-unified-main[data-terminal-open='true'] .agents-unified-body .t3-composer-shell {
   padding-bottom: 8px;
+}
+:root[data-mobile-shell='true'] .agents-unified-main[data-terminal-open='true'] .agents-unified-body .agents-unified-dock__body,
+:root[data-mobile-shell='true'] .agents-unified-main[data-terminal-open='true'] .agents-unified-body .agents-acp-panel,
+:root[data-mobile-shell='true'] .agents-unified-main[data-terminal-open='true'] .agents-unified-body .t3-draft-hero {
+  padding-bottom: 12px;
+}
+:root[data-mobile-shell='true'] .agents-unified-main[data-terminal-open='true'] .agents-unified-body .rtc-canvas {
+  --rtc-pill-clearance: 8px;
+}
+:root[data-mobile-shell='true'] .agents-configure-ai-btn {
+  min-height: 44px;
+}
+:root[data-mobile-shell='true'] .agents-configure-ai-strip {
+  padding: 6px 12px;
+}
+:root[data-mobile-shell='true'].mobile-keyboard-open .agents-configure-ai-strip,
+:root[data-mobile-shell='true'][data-android-ime='open'] .agents-configure-ai-strip {
+  display: none;
+}
+:root[data-mobile-shell='true'] .agents-unified .t3-composer__controls {
+  position: relative;
+}
+/* The mode's button stands near the right edge: its menu ends where the controls end */
+:root[data-mobile-shell='true'] .t3-mode-picker {
+  position: static;
+}
+:root[data-mobile-shell='true'] .t3-mode-picker .t3-composer-popover {
+  left: auto;
+  right: 0;
+  max-width: 100%;
 }
 :root[data-mobile-shell='true'] .agents-layout--mobile .agents-composer-wrap.t3-composer-form {
   padding: 0;
@@ -1865,6 +1989,7 @@
 :root[data-mobile-shell='true'] .agents-unified-model__popover {
   position: relative;
   top: auto;
+  bottom: auto;
   left: auto;
   right: auto;
   width: 100%;
