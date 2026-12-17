@@ -87,16 +87,6 @@ orchestrator runs.
     - Failing-first Vitest (settings invoke plugin), Rust test (`reminders` builds Android schedule including CalDAV `"Wizyta u dentysty ąę"` `-PT30M`), and JVM test (30 min snooze -> `now + 30 min`).
     - Commands: `npm --prefix web run check`, `(cd src-tauri && cargo test --locked reminders)`.
 
-- **[P2-BUG] Default Android resources (`values/strings.xml`, `widget_strings.xml`) are Polish instead of English and ignore in-app language** *(council-audit-2 Fable 5.2, 2026-12-17)*
-  - **Scope:** `src-tauri/plugins/brulion-android/android/src/main/res/`, `src-tauri/plugins/brulion-android/android/src/main/java/io/github/januszbit/brulion/android/`
-  - **Problem:**
-    - Default `res/values/` contains Polish strings (violating `docs/DECISIONS.md` "English first"), so non-PL/EN/DE phones show Polish alarm/notification labels, and notifications ignore the in-app language choice.
-  - **Done when:**
-    - `res/values/` is English, Polish lives in `res/values-pl/`, German in `res/values-de/`, key sets match across all three, and notifications/alarms respect the in-app language.
-  - **Tests:**
-    - Failing-first script/unit test verifying identical key sets across `values`, `values-pl`, `values-de` and zero Polish strings in default `values/`.
-    - Command: `python3` / `node --test` resource parity check + CI `script-tests.yml`.
-
 - **[P2-BUG] `appStore` state bugs: CalDAV mutations reload wrong month, `loadAttachments` ignores sequence counter, Back/Forward drops PDF/WebViewer target, and `openGymShortcut` hijacks `ExtensionsView`** *(council-audit-3 Gemini 4 Neon, 2026-12-17)*
   - **Scope:** `web/src/store/appStore.ts` (`currentTargetFromState` `:1313-1333`, `navigate` `:3516-3525`, CalDAV `:4705-4782`, `openGymShortcut` `:5205-5208`, `loadAttachments` `:7437-7458`)
   - **Problem:**
