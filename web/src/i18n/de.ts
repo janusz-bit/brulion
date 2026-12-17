@@ -123,6 +123,7 @@ export const de: TranslationDict = {
   palCmdThemeSystem: 'Design wie im System',
   palCmdLanguage: 'Sprache ändern',
   palCmdSyncCenter: 'Synchronisierung',
+  palCmdAiSettings: 'KI-Einstellungen',
   palCmdAbout: 'Über Brulion',
   modeOutline: 'Gliederung',
   modeSource: 'Quelltext',
@@ -4402,6 +4403,8 @@ export const de: TranslationDict = {
   settingsAiProviderOff: 'Aus',
   settingsAiProviderLocal: 'Auf dem Gerät',
   aiLocalIntro: 'Führt ein GGUF-Modell mit llama.cpp auf diesem Gerät aus. Deine Notizen verlassen es nicht.',
+  aiLocalAndroidUnavailable:
+    'Lokale GGUF-Modelle erfordern die Desktop-Laufzeit llama-server und sind unter Android nicht verfügbar. Nutze Anthropic, eine OpenAI-kompatible API oder verbinde dich per ACP mit einem Desktop-Computer.',
   aiLocalRuntimeReady: 'Bereit',
   aiLocalRuntimeStarting: '{model} wird gestartet…',
   aiLocalRuntimeRunning: '{model} läuft',
@@ -4868,6 +4871,8 @@ export const de: TranslationDict = {
   // Remote MCP server
   mcpRemoteCardTitle: 'Entfernter MCP-Server',
   mcpRemoteCardDesc: 'Für claude.ai und ChatGPT: stellt ihnen die Werkzeuge dieses Notizbuchs über HTTP bereit.',
+  mcpRemoteAndroidUnavailable:
+    'Der Remote-MCP-Server erfordert die Desktop-Datei brulion-cli und ist unter Android nicht verfügbar.',
   mcpRemoteToggleAria: 'Entfernter MCP-Server',
   mcpRemoteStateOff: 'Aus',
   mcpRemoteStateStarting: 'Startet',

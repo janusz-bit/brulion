@@ -2289,12 +2289,8 @@ export async function getAiConfig(): Promise<AiConfigDto> {
     return { ...DEFAULT_AI_CONFIG };
   }
 
-  try {
-    const res = await invoke<Partial<AiConfigDto>>('ai_get_config');
-    return normalizeAiConfig(res);
-  } catch {
-    return { ...DEFAULT_AI_CONFIG };
-  }
+  const res = await invoke<Partial<AiConfigDto>>('ai_get_config');
+  return normalizeAiConfig(res);
 }
 
 /**

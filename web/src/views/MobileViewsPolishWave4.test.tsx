@@ -247,4 +247,19 @@ describe('Wave 4 Mobile Views Polish (Agents, Search, Bases, Calendar, Canvas, G
     expect(richCss).toMatch(/\.graph-view \.view-subtitle[\s\S]*?display:\s*none;/);
     expect(richCss).toMatch(/\.graph-view \.graph-canvas-wrap[\s\S]*?min-height:\s*440px;/);
   });
+
+  it('SettingsView mobile CSS grids .ai-provider-seg .b-segmented (not the outer .ai-provider-seg wrapper) at <= 560px', () => {
+    const settingsCss = readStyle('views/SettingsView.css');
+    const mobileBlockMatch = settingsCss.match(/@media\s*\(max-width:\s*560px\)\s*\{([\s\S]*?)\n\}/);
+    expect(mobileBlockMatch).not.toBeNull();
+    const mobileBlock = mobileBlockMatch![1]!;
+
+    // Must NOT put grid directly on .ai-provider-seg (which crushes the sole .b-segmented child to 50% width)
+    expect(mobileBlock).not.toMatch(/\.ai-provider-seg\s*\{/);
+    expect(mobileBlock).toMatch(
+      /\.ai-provider-seg\s+\.b-segmented\s*\{[^}]*display:\s*grid;[^}]*grid-template-columns:\s*repeat\(2,\s*minmax\(0,\s*1fr\)\);/s,
+    );
+    expect(mobileBlock).toMatch(/\.ai-provider-seg\s+\.b-segmented\s*\{[^}]*width:\s*100%;/s);
+    expect(mobileBlock).toMatch(/\.ai-provider-seg\s+\.b-segmented__item\s*\{[^}]*min-width:\s*0;/s);
+  });
 });

@@ -676,10 +676,14 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
   const githubConfigRequestRef = useRef(0);
   const githubLocalChangesRequestRef = useRef(0);
   const syncthingConfigRequestRef = useRef(0);
+  const aiConfigRequestRef = useRef(0);
+  const navButtonRefs = useRef<Partial<Record<SettingsSection, HTMLButtonElement | null>>>({});
+  const [navScrollSeq, setNavScrollSeq] = useState(0);
   const [syncConfigLoadError, setSyncConfigLoadError] = useState<string | null>(null);
   const [ghConfigLoadError, setGhConfigLoadError] = useState<string | null>(null);
   const [ghLocalChangesError, setGhLocalChangesError] = useState<string | null>(null);
   const [stConfigLoadError, setStConfigLoadError] = useState<string | null>(null);
+  const [aiConfigLoadError, setAiConfigLoadError] = useState<string | null>(null);
 
   const loadSyncConfigState = useCallback(async () => {
     const request = ++syncConfigRequestRef.current;
@@ -772,48 +776,49 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
     }
   }, []);
 
-  useEffect(() => {
-    if (!hasParity || (section !== 'sync' && section !== 'integrations')) return;
-    if (section === 'sync') {
-      void loadSyncConfigState();
-      if (nativeTauri) {
-        void loadSyncHistory();
-        void loadSyncKeychainStatus();
-      }
+  const loadAiConfigState = useCallback(async () => {
+    const request = ++aiConfigRequestRef.current;
+    try {
+      const cfg = await getAiConfig();
+      if (request !== aiConfigRequestRef.current) return;
+      setAiProvider(cfg.provider);
+      setAiConfigLoaded(true);
+      setAiModel(cfg.model);
+      setAiBaseUrl(cfg.baseUrl);
+      setAiHasApiKey(cfg.hasApiKey);
+      setAiApiKey('');
+      setAiClearApiKey(false);
+      setAiSystemPrompt(cfg.systemPrompt);
+      setAiLocalModelId(cfg.localModelId ?? '');
+      setAiLocalContextTokens(cfg.localContextTokens ?? 8192);
+      setAiLocalRuntimePath(cfg.localRuntimePath ?? '');
+      setAiTestResult(null);
+      setAiConfigLoadError(null);
+      setAiConfigStore(cfg);
+    } catch (err) {
+      if (request !== aiConfigRequestRef.current) return;
+      setAiConfigLoadError(normalizeRpcError(err).message);
     }
-    void loadGithubConfigState();
-    void loadCaldavConfig();
-    if (nativeTauri) {
-      void loadSyncthingConfigState();
-    }
-    return () => {
-      // Invalidate whatever is still in flight.
-      syncConfigRequestRef.current += 1;
-      githubConfigRequestRef.current += 1;
-      githubLocalChangesRequestRef.current += 1;
-      syncthingConfigRequestRef.current += 1;
-    };
-  }, [
-    hasParity,
-    nativeTauri,
-    section,
-    loadCaldavConfig,
-    loadSyncHistory,
-    loadSyncKeychainStatus,
-    loadSyncConfigState,
-    loadGithubConfigState,
-    loadSyncthingConfigState,
-  ]);
+  }, [setAiConfigStore]);
 
   useEffect(() => {
     if (preferredSettingsSection) {
-      setSection(preferredSettingsSection);
+      setSearchQuery('');
       if (compact) {
+        setSettingsSearchOpen(false);
         setSettingsMobileSection(preferredSettingsSection);
       }
+      setSection(preferredSettingsSection);
+      setNavScrollSeq((n) => n + 1);
       clearPreferredSettingsSection();
     }
-  }, [preferredSettingsSection, compact, setSettingsMobileSection, clearPreferredSettingsSection]);
+  }, [
+    preferredSettingsSection,
+    compact,
+    setSettingsMobileSection,
+    setSettingsSearchOpen,
+    clearPreferredSettingsSection,
+  ]);
 
   useEffect(() => {
     if (compact && settingsMobileSection && settingsMobileSection !== section) {
@@ -864,54 +869,6 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
     [compact, searchQuery, settingsSearchOpen, setSettingsMobileSection, setSettingsSearchOpen],
   );
 
-  useEffect(() => {
-    if (!hasParity || (section !== 'ai' && section !== 'automation')) return;
-    let active = true;
-    if (section === 'ai') {
-      void getAiConfig()
-        .then((cfg) => {
-          if (!active) return;
-          setAiProvider(cfg.provider);
-          setAiConfigLoaded(true);
-          setAiModel(cfg.model);
-          setAiBaseUrl(cfg.baseUrl);
-          setAiHasApiKey(cfg.hasApiKey);
-          setAiApiKey('');
-          setAiClearApiKey(false);
-          setAiSystemPrompt(cfg.systemPrompt);
-          setAiLocalModelId(cfg.localModelId ?? '');
-          setAiLocalContextTokens(cfg.localContextTokens ?? 8192);
-          setAiLocalRuntimePath(cfg.localRuntimePath ?? '');
-          setAiTestResult(null);
-          setAiConfigStore(cfg);
-        })
-        .catch(() => {});
-    }
-    if (nativeTauri) {
-      void scheduleList()
-        .then((list) => {
-          if (!active) return;
-          setSchedules(list.rules);
-          setSchedulesDueCount(list.dueCount);
-          setScheduledListStore(list);
-        })
-        .catch(() => {});
-      void webhookList()
-        .then((wh) => {
-          if (!active) return;
-          setWebhookHooks(wh.hooks);
-          setWebhookListenerRunning(wh.listenerRunning);
-          setWebhookListenPort(String(wh.listenPort));
-          setWebhookBaseUrl(wh.baseUrl);
-          setWebhookStateStore(wh);
-        })
-        .catch(() => {});
-    }
-    return () => {
-      active = false;
-    };
-  }, [hasParity, nativeTauri, section, setAiConfigStore, setScheduledListStore, setWebhookStateStore]);
-
   const buildAiDraftPayload = (): SaveAiConfigPayload => ({
     provider: aiProvider,
     baseUrl: aiBaseUrl.trim(),
@@ -930,7 +887,6 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
 
   const handleAiProviderChange = (next: AiProviderKind) => {
     setAiProvider(next);
-    setAiConfigLoaded(true);
     setAiTestResult(null);
   };
 
@@ -949,11 +905,13 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
   };
 
   const handleSaveAiConfig = async () => {
-    if (savingAi) return;
+    if (savingAi || aiConfigLoadError !== null || !aiConfigLoaded) return;
     setSavingAi(true);
     try {
       const saved = await saveAiConfig(buildAiDraftPayload());
       setAiProvider(saved.provider);
+      setAiConfigLoaded(true);
+      setAiConfigLoadError(null);
       setAiModel(saved.model);
       setAiBaseUrl(saved.baseUrl);
       setAiHasApiKey(saved.hasApiKey);
@@ -1846,94 +1804,6 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
   }, [activePageId, allPages, exportPageId, publishPageId]);
 
   useEffect(() => {
-    if (hasParity && (section === 'io' || section === 'publish')) {
-      void loadIoCapabilities();
-      if (nativeTauri) {
-        void loadSyncKeychainStatus();
-      }
-    }
-  }, [hasParity, nativeTauri, section, loadIoCapabilities, loadSyncKeychainStatus]);
-
-  // Debounced CSV auto-analysis for both native Tauri files and WASM memory files
-  useEffect(() => {
-    if (section !== 'io' || importMode !== 'files' || selectedImporterId !== 'csv') {
-      setCsvAnalysis(null);
-      setCsvAnalysisError(null);
-      setCsvAnalyzing(false);
-      return;
-    }
-
-    const trimmedPath = importSourcePath.trim();
-    if (nativeTauri && !trimmedPath) {
-      setCsvAnalysis(null);
-      setCsvAnalysisError(null);
-      setCsvAnalyzing(false);
-      return;
-    }
-    if (!nativeTauri && wasmImportFiles.length === 0) {
-      setCsvAnalysis(null);
-      setCsvAnalysisError(null);
-      setCsvAnalyzing(false);
-      return;
-    }
-
-    let cancelled = false;
-    const timer = window.setTimeout(() => {
-      setCsvAnalyzing(true);
-      setCsvAnalysisError(null);
-      const parseOpts: CsvImportOptionsDto | undefined =
-        csvOptions.separator !== undefined ||
-        csvOptions.encoding !== undefined ||
-        csvOptions.header !== undefined
-          ? {
-              separator: csvOptions.separator,
-              encoding: csvOptions.encoding,
-              header: csvOptions.header,
-            }
-          : undefined;
-
-      const req = nativeTauri
-        ? ioAnalyzeCsvFile({ sourcePath: trimmedPath, options: parseOpts })
-        : analyzeCsvMemory({
-            files: wasmImportFiles.map(({ path, contentBase64 }) => ({ path, contentBase64 })),
-            options: parseOpts,
-          });
-
-      void req
-        .then((res) => {
-          if (cancelled) return;
-          const first = res?.files?.[0] ?? null;
-          setCsvAnalysis(first);
-          setCsvAnalysisError(null);
-        })
-        .catch((err) => {
-          if (cancelled) return;
-          setCsvAnalysis(null);
-          setCsvAnalysisError(normalizeRpcError(err).message);
-        })
-        .finally(() => {
-          if (!cancelled) setCsvAnalyzing(false);
-        });
-    }, 250);
-
-    return () => {
-      cancelled = true;
-      window.clearTimeout(timer);
-    };
-  }, [
-    section,
-    importMode,
-    selectedImporterId,
-    nativeTauri,
-    importSourcePath,
-    wasmImportFiles,
-    csvOptions.separator,
-    csvOptions.encoding,
-    csvOptions.header,
-    analyzeCsvMemory,
-  ]);
-
-  useEffect(() => {
     const importers =
       ioCapabilities?.importers.length
         ? ioCapabilities.importers
@@ -1953,37 +1823,6 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
       setExportFormat(exportFormats[0]!.id);
     }
   }, [ioCapabilities, ioFormats, selectedImporterId, selectedExporterId, exportFormat]);
-
-  useEffect(() => {
-    if (section !== 'io') return;
-    const validFormats = ioFormats?.exportFormats ?? [];
-    if (!exportFormat || !validFormats.some((fmt) => fmt.id === exportFormat)) {
-      return;
-    }
-    const resolvedPageId = exportScope === 'page' ? exportPageId || allPages[0]?.id : undefined;
-    if (exportScope === 'page' && !resolvedPageId) {
-      return;
-    }
-    let cancelled = false;
-    void previewExportPlan({
-      format: exportFormat,
-      scope: exportScope,
-      pageId: resolvedPageId,
-    })
-      .then(() => {
-        if (!cancelled) {
-          setExportPlanError(null);
-        }
-      })
-      .catch((err) => {
-        if (!cancelled) {
-          setExportPlanError(normalizeRpcError(err).message);
-        }
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [section, ioFormats, exportFormat, exportScope, exportPageId, allPages, previewExportPlan]);
 
   const nativeImporters = ioCapabilities?.importers ?? [];
   const nativeExporters = ioCapabilities?.exporters ?? [];
@@ -2430,11 +2269,9 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
     }
   })();
 
-  const effectiveAiProvider: AiProviderKind = aiConfigLoaded
-    ? aiProvider
-    : aiConfigStore.provider;
+  const savedAiProvider: AiProviderKind = aiConfigStore.provider;
   const aiStatusPill = (() => {
-    switch (effectiveAiProvider) {
+    switch (savedAiProvider) {
       case 'local':
         return t('settingsAiProviderLocal');
       case 'anthropic':
@@ -2521,7 +2358,7 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
   }
 
   interface SettingsNavGroup {
-    id: 'connections' | 'core' | 'integrations';
+    id: 'connections' | 'core' | 'integrations' | 'about';
     label: string;
     hideLabel?: boolean;
     items: SettingsNavItem[];
@@ -2673,12 +2510,6 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
           subtitle: t('settingsSystemSubtitle'),
           icon: <Monitor size={navIconSize} strokeWidth={1.8} />,
         },
-        {
-          id: 'about',
-          label: t('settingsSectionAbout'),
-          icon: <Info size={navIconSize} strokeWidth={1.8} />,
-          statusPill: `v${pkg.version}`,
-        },
       ],
     },
     {
@@ -2690,7 +2521,7 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
           label: t('settingsSectionAi'),
           icon: <Sparkles size={navIconSize} strokeWidth={1.8} />,
           statusPill: aiStatusPill,
-          statusTone: effectiveAiProvider !== 'none' ? 'agent' : undefined,
+          statusTone: savedAiProvider !== 'none' ? 'agent' : undefined,
         },
         {
           id: 'media',
@@ -2729,6 +2560,19 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
           icon: <Puzzle size={navIconSize} strokeWidth={1.8} />,
           statusPill:
             extensions.length > 0 ? `${enabledExtensionsCount}/${extensions.length}` : undefined,
+        },
+      ],
+    },
+    {
+      id: 'about',
+      label: t('settingsSectionAbout'),
+      hideLabel: true,
+      items: [
+        {
+          id: 'about',
+          label: t('settingsSectionAbout'),
+          icon: <Info size={navIconSize} strokeWidth={1.8} />,
+          statusPill: `v${pkg.version}`,
         },
       ],
     },
@@ -2973,6 +2817,30 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
         description: t('settingsAiDesc'),
         keywords:
           'ai assistant asystent ki claude anthropic openai ollama openrouter llm api key model',
+      },
+      {
+        id: 'ai-local',
+        section: 'ai',
+        title: `${t('settingsAiProviderLocal')} · ${t('aiLocalCatalogTitle')}`,
+        description: t('aiLocalIntro'),
+        keywords:
+          'local ai gguf llama llama.cpp llama-server offline on-device model projector mmproj lokalne lokalny lokal',
+      },
+      {
+        id: 'ai-acp-share',
+        section: 'ai',
+        title: t('acpShareTitle'),
+        description: t('acpShareDesc'),
+        keywords:
+          'acp share tailscale tailnet pairing pair qr remote device agent udostepnianie parowanie teilen kopplung',
+      },
+      {
+        id: 'ai-mcp-server',
+        section: 'ai',
+        title: t('mcpRemoteCardTitle'),
+        description: t('mcpRemoteCardDesc'),
+        keywords:
+          'mcp model context protocol remote server http claude.ai chatgpt tools serwer zdalny',
       },
       {
         id: 'security-pin',
@@ -3271,6 +3139,30 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
         keywords: 'webhook webhooks http loopback trigger port automation automatyzacja automatisierung',
       },
       {
+        id: 'automation-vault-rules',
+        section: 'automation',
+        title: t('vaultRuleCardTitle'),
+        description: t('vaultRuleCardDesc'),
+        keywords:
+          'vault rules reguly notatnika regeln trigger action tag task automation automatyzacja automatisierung',
+      },
+      {
+        id: 'automation-uri-links',
+        section: 'automation',
+        title: t('uriLinkCardTitle'),
+        description: t('uriLinkCardDesc'),
+        keywords:
+          'uri deep link brulion:// tasker shortcut automation key builder linki automatyzacja automatisierung',
+      },
+      {
+        id: 'automation-chat-hooks',
+        section: 'automation',
+        title: t('chatHooksCardTitle'),
+        description: t('chatHooksCardDesc'),
+        keywords:
+          'chat hooks server coding agents claude code codex tailnet token port hooki czatu automation automatyzacja',
+      },
+      {
         id: 'io-import-export',
         section: 'io',
         title: t('settingsSectionIo'),
@@ -3397,6 +3289,216 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
     visibleSectionIds.length > 0 && !visibleSectionIds.includes(section)
       ? visibleSectionIds[0]!
       : section;
+
+  const prevScrolledSectionRef = useRef<SettingsSection>(effectiveSection);
+  const prevNavScrollSeqRef = useRef<number>(navScrollSeq);
+  useEffect(() => {
+    const sectionChanged = prevScrolledSectionRef.current !== effectiveSection;
+    const explicitJump = prevNavScrollSeqRef.current !== navScrollSeq;
+    prevScrolledSectionRef.current = effectiveSection;
+    prevNavScrollSeqRef.current = navScrollSeq;
+    if (compact || (!sectionChanged && !explicitJump)) return;
+    navButtonRefs.current[effectiveSection]?.scrollIntoView?.({ block: 'nearest' });
+  }, [effectiveSection, compact, navScrollSeq]);
+
+  useEffect(() => {
+    if (!hasParity || (effectiveSection !== 'sync' && effectiveSection !== 'integrations')) return;
+    if (effectiveSection === 'sync') {
+      void loadSyncConfigState();
+      if (nativeTauri) {
+        void loadSyncHistory();
+        void loadSyncKeychainStatus();
+      }
+    }
+    void loadGithubConfigState();
+    void loadCaldavConfig();
+    if (nativeTauri) {
+      void loadSyncthingConfigState();
+    }
+    return () => {
+      // Invalidate whatever is still in flight.
+      syncConfigRequestRef.current += 1;
+      githubConfigRequestRef.current += 1;
+      githubLocalChangesRequestRef.current += 1;
+      syncthingConfigRequestRef.current += 1;
+    };
+  }, [
+    hasParity,
+    nativeTauri,
+    effectiveSection,
+    loadCaldavConfig,
+    loadSyncHistory,
+    loadSyncKeychainStatus,
+    loadSyncConfigState,
+    loadGithubConfigState,
+    loadSyncthingConfigState,
+  ]);
+
+  useEffect(() => {
+    if (!hasParity || (effectiveSection !== 'ai' && effectiveSection !== 'automation')) return;
+    let active = true;
+    if (effectiveSection === 'ai') {
+      void loadAiConfigState();
+    }
+    if (nativeTauri && effectiveSection === 'automation') {
+      void scheduleList()
+        .then((list) => {
+          if (!active) return;
+          setSchedules(list.rules);
+          setSchedulesDueCount(list.dueCount);
+          setScheduledListStore(list);
+        })
+        .catch(() => {});
+      void webhookList()
+        .then((wh) => {
+          if (!active) return;
+          setWebhookHooks(wh.hooks);
+          setWebhookListenerRunning(wh.listenerRunning);
+          setWebhookListenPort(String(wh.listenPort));
+          setWebhookBaseUrl(wh.baseUrl);
+          setWebhookStateStore(wh);
+        })
+        .catch(() => {});
+    }
+    return () => {
+      active = false;
+      aiConfigRequestRef.current += 1;
+    };
+  }, [
+    hasParity,
+    nativeTauri,
+    effectiveSection,
+    loadAiConfigState,
+    setScheduledListStore,
+    setWebhookStateStore,
+  ]);
+
+  useEffect(() => {
+    if (hasParity && (effectiveSection === 'io' || effectiveSection === 'publish')) {
+      void loadIoCapabilities();
+      if (nativeTauri) {
+        void loadSyncKeychainStatus();
+      }
+    }
+  }, [hasParity, nativeTauri, effectiveSection, loadIoCapabilities, loadSyncKeychainStatus]);
+
+  // Debounced CSV auto-analysis for both native Tauri files and WASM memory files
+  useEffect(() => {
+    if (effectiveSection !== 'io' || importMode !== 'files' || selectedImporterId !== 'csv') {
+      setCsvAnalysis(null);
+      setCsvAnalysisError(null);
+      setCsvAnalyzing(false);
+      return;
+    }
+
+    const trimmedPath = importSourcePath.trim();
+    if (nativeTauri && !trimmedPath) {
+      setCsvAnalysis(null);
+      setCsvAnalysisError(null);
+      setCsvAnalyzing(false);
+      return;
+    }
+    if (!nativeTauri && wasmImportFiles.length === 0) {
+      setCsvAnalysis(null);
+      setCsvAnalysisError(null);
+      setCsvAnalyzing(false);
+      return;
+    }
+
+    let cancelled = false;
+    const timer = window.setTimeout(() => {
+      setCsvAnalyzing(true);
+      setCsvAnalysisError(null);
+      const parseOpts: CsvImportOptionsDto | undefined =
+        csvOptions.separator !== undefined ||
+        csvOptions.encoding !== undefined ||
+        csvOptions.header !== undefined
+          ? {
+              separator: csvOptions.separator,
+              encoding: csvOptions.encoding,
+              header: csvOptions.header,
+            }
+          : undefined;
+
+      const req = nativeTauri
+        ? ioAnalyzeCsvFile({ sourcePath: trimmedPath, options: parseOpts })
+        : analyzeCsvMemory({
+            files: wasmImportFiles.map(({ path, contentBase64 }) => ({ path, contentBase64 })),
+            options: parseOpts,
+          });
+
+      void req
+        .then((res) => {
+          if (cancelled) return;
+          const first = res?.files?.[0] ?? null;
+          setCsvAnalysis(first);
+          setCsvAnalysisError(null);
+        })
+        .catch((err) => {
+          if (cancelled) return;
+          setCsvAnalysis(null);
+          setCsvAnalysisError(normalizeRpcError(err).message);
+        })
+        .finally(() => {
+          if (!cancelled) setCsvAnalyzing(false);
+        });
+    }, 250);
+
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [
+    effectiveSection,
+    importMode,
+    selectedImporterId,
+    nativeTauri,
+    importSourcePath,
+    wasmImportFiles,
+    csvOptions.separator,
+    csvOptions.encoding,
+    csvOptions.header,
+    analyzeCsvMemory,
+  ]);
+
+  useEffect(() => {
+    if (effectiveSection !== 'io') return;
+    const validFormats = ioFormats?.exportFormats ?? [];
+    if (!exportFormat || !validFormats.some((fmt) => fmt.id === exportFormat)) {
+      return;
+    }
+    const resolvedPageId = exportScope === 'page' ? exportPageId || allPages[0]?.id : undefined;
+    if (exportScope === 'page' && !resolvedPageId) {
+      return;
+    }
+    let cancelled = false;
+    void previewExportPlan({
+      format: exportFormat,
+      scope: exportScope,
+      pageId: resolvedPageId,
+    })
+      .then(() => {
+        if (!cancelled) {
+          setExportPlanError(null);
+        }
+      })
+      .catch((err) => {
+        if (!cancelled) {
+          setExportPlanError(normalizeRpcError(err).message);
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    effectiveSection,
+    ioFormats,
+    exportFormat,
+    exportScope,
+    exportPageId,
+    allPages,
+    previewExportPlan,
+  ]);
 
   useEffect(() => {
     if (contentPaneRef.current) {
@@ -3558,6 +3660,9 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
                       return (
                         <button
                           key={item.id}
+                          ref={(el) => {
+                            navButtonRefs.current[item.id] = el;
+                          }}
                           type="button"
                           className={`settings-nav-btn ${item.subtitle ? 'settings-nav-btn--with-subtitle' : ''} ${isActive ? 'settings-nav-btn--active sheet-row--active' : ''}`.trim()}
                           aria-label={item.label}
@@ -4971,6 +5076,15 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
                   <div className="settings-field-desc">{t('settingsAiConfigDesc')}</div>
                 </div>
 
+                {aiConfigLoadError !== null ? (
+                  <ConfigLoadErrorBanner
+                    testId="ai-config-load-error"
+                    message={t('settingsConfigLoadError', { detail: aiConfigLoadError })}
+                    retryLabel={t('commonRetry')}
+                    onRetry={() => void loadAiConfigState()}
+                  />
+                ) : null}
+
                 <div className="settings-sync-provider-row ai-provider-seg">
                   <SegmentedControl<AiProviderKind>
                     ariaLabel={t('settingsAiProviderLabel')}
@@ -5128,7 +5242,12 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
                     size="sm"
                     data-testid="ai-save-btn"
                     loading={savingAi}
-                    disabled={testingAi}
+                    disabled={testingAi || aiConfigLoadError !== null || !aiConfigLoaded}
+                    title={
+                      aiConfigLoadError !== null || !aiConfigLoaded
+                        ? t('settingsConfigLoadSaveBlocked')
+                        : undefined
+                    }
                     onClick={() => void handleSaveAiConfig()}
                   >
                     {t('settingsAiSaveBtn')}
@@ -5173,7 +5292,7 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
               </div>
             ) : null}
 
-            {nativeTauri ? (
+            {effectiveSection === 'automation' && nativeTauri ? (
               <div className="automation-section-stack">
                 {/* Wave 11B: Scheduled AI Conversations Card */}
                 <section className="integration-subcard" data-testid="settings-schedules-card">

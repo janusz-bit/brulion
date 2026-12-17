@@ -1013,6 +1013,10 @@ describe('nativeBridge runtime helpers', () => {
       });
       expect(harness.invoke).toHaveBeenCalledWith('ai_get_config', {}, undefined);
 
+      // Propagates Tauri invoke errors instead of silently masking them as DEFAULT_AI_CONFIG
+      harness.invoke.mockRejectedValueOnce(new Error('Keyring locked: żółć'));
+      await expect(getAiConfig()).rejects.toThrow('Keyring locked: żółć');
+
       const draft = {
         provider: 'anthropic' as const,
         baseUrl: '',

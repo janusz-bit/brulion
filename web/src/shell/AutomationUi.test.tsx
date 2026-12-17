@@ -65,14 +65,14 @@ function installMockTauriInvoke(
   return invoke;
 }
 
-async function openSettingsAiSection() {
+async function openSettingsAutomationSection() {
   await screen.findByTestId('journal-view');
   fireEvent.click(
     within(screen.getByTestId('desktop-rail')).getByRole('button', { name: 'Ustawienia' }),
   );
   const settings = await screen.findByTestId('settings-view');
-  fireEvent.click(within(settings).getByRole('button', { name: 'Asystent AI' }));
-  return within(settings).findByTestId('settings-ai-section');
+  fireEvent.click(within(settings).getByTestId('settings-nav-automation'));
+  return within(settings).findByTestId('settings-automation-section');
 }
 
 beforeEach(() => {
@@ -168,9 +168,9 @@ describe('Wave 11B: Scheduled AI Conversations & Webhook Automation UI', () => {
 
     const client = new BrulionClient(createSpyPlatformTransport('linux'));
     render(<App client={client} />);
-    const aiSection = await openSettingsAiSection();
+    const automationSection = await openSettingsAutomationSection();
 
-    const schedCard = await within(aiSection).findByTestId('settings-schedules-card');
+    const schedCard = await within(automationSection).findByTestId('settings-schedules-card');
     expect(within(schedCard).getByTestId('schedules-empty')).toBeInTheDocument();
 
     fireEvent.click(within(schedCard).getByTestId('schedule-add-btn'));
@@ -306,8 +306,8 @@ describe('Wave 11B: Scheduled AI Conversations & Webhook Automation UI', () => {
 
     const client = new BrulionClient(createSpyPlatformTransport('linux'));
     render(<App client={client} />);
-    const aiSection = await openSettingsAiSection();
-    const whCard = await within(aiSection).findByTestId('settings-webhooks-card');
+    const automationSection = await openSettingsAutomationSection();
+    const whCard = await within(automationSection).findByTestId('settings-webhooks-card');
 
     // Start loopback listener on custom port
     fireEvent.change(within(whCard).getByTestId('webhook-port-input'), {
@@ -445,8 +445,61 @@ describe('Wave 11B: Scheduled AI Conversations & Webhook Automation UI', () => {
     });
 
     fireEvent.click(within(strip).getByTestId('agents-manage-automations-btn'));
-    await screen.findByTestId('settings-ai-section');
-    await screen.findByTestId('settings-schedules-card');
-    await screen.findByTestId('settings-webhooks-card');
+    const settings = await screen.findByTestId('settings-view');
+    if (!within(settings).queryByTestId('settings-automation-section')) {
+      fireEvent.click(within(settings).getByTestId('settings-nav-automation'));
+    }
+    const automationSection = await within(settings).findByTestId('settings-automation-section');
+    await within(automationSection).findByTestId('settings-schedules-card');
+    await within(automationSection).findByTestId('settings-webhooks-card');
+  });
+
+  it('renders Schedules and Webhooks only in Settings → Automation and excludes them from Settings → AI', async () => {
+    installMockTauriInvoke((cmd) => {
+      switch (cmd) {
+        case 'ai_get_config':
+          return {
+            provider: 'anthropic',
+            baseUrl: '',
+            model: 'claude-sonnet-4-5',
+            hasApiKey: true,
+            systemPrompt: '',
+            effectiveModel: 'claude-sonnet-4-5',
+          };
+        case 'schedule_list':
+          return { rules: [], dueCount: 0 };
+        case 'webhook_list':
+          return {
+            listenerEnabled: false,
+            listenerRunning: false,
+            listenPort: 39481,
+            baseUrl: 'http://127.0.0.1:39481',
+            hooks: [],
+          };
+        default:
+          return undefined;
+      }
+    });
+
+    const client = new BrulionClient(createSpyPlatformTransport('linux'));
+    render(<App client={client} />);
+    await screen.findByTestId('journal-view');
+
+    fireEvent.click(
+      within(screen.getByTestId('desktop-rail')).getByRole('button', { name: 'Ustawienia' }),
+    );
+    const settings = await screen.findByTestId('settings-view');
+
+    // AI section must NOT render Automation schedules/webhooks cards
+    fireEvent.click(within(settings).getByTestId('settings-nav-ai'));
+    const aiSection = await within(settings).findByTestId('settings-ai-section');
+    expect(within(aiSection).queryByTestId('settings-schedules-card')).not.toBeInTheDocument();
+    expect(within(aiSection).queryByTestId('settings-webhooks-card')).not.toBeInTheDocument();
+
+    // Automation section renders them cleanly
+    fireEvent.click(within(settings).getByTestId('settings-nav-automation'));
+    const automationSection = await within(settings).findByTestId('settings-automation-section');
+    expect(await within(automationSection).findByTestId('settings-schedules-card')).toBeInTheDocument();
+    expect(await within(automationSection).findByTestId('settings-webhooks-card')).toBeInTheDocument();
   });
 });

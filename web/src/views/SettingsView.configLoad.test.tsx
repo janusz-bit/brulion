@@ -5,6 +5,7 @@ import {
   BrulionClient,
   createMockTransport,
   RpcCallError,
+  type AiConfigDto,
   type GitHubConfigDto,
   type GitHubLocalChangesDto,
   type SyncConfigDto,
@@ -14,6 +15,8 @@ import { useAppStore } from '@/store/appStore';
 
 const rpcMocks = vi.hoisted(() => ({
   isTauriRuntime: vi.fn(() => true),
+  getAiConfig: vi.fn(),
+  saveAiConfig: vi.fn(),
   getSyncConfig: vi.fn(),
   saveSyncConfig: vi.fn(),
   githubGetConfig: vi.fn(),
@@ -32,6 +35,17 @@ vi.mock('@/rpc', async (importOriginal) => {
 import { SettingsView } from './SettingsView';
 
 const POLISH_DETAIL = 'Błąd pęku kluczy: żółć ąćęłńóśźż';
+
+function aiConfig(): AiConfigDto {
+  return {
+    provider: 'anthropic',
+    baseUrl: 'https://ai.example.test/zażółć',
+    model: 'claude-sonnet-4-5',
+    hasApiKey: true,
+    systemPrompt: 'Odpowiadaj zwięźle po polsku: ąćęłńóśźż.',
+    effectiveModel: 'claude-sonnet-4-5',
+  };
+}
 
 function syncConfig(): SyncConfigDto {
   return {
@@ -108,6 +122,15 @@ describe('SettingsView config loads (sync, GitHub, Syncthing)', () => {
       value: 1280,
     });
     rpcMocks.isTauriRuntime.mockReturnValue(true);
+    rpcMocks.getAiConfig.mockResolvedValue(aiConfig());
+    rpcMocks.saveAiConfig.mockImplementation(async (payload) => ({
+      ...aiConfig(),
+      provider: payload.provider,
+      baseUrl: payload.baseUrl,
+      model: payload.model,
+      systemPrompt: payload.systemPrompt,
+      effectiveModel: payload.provider === 'none' ? '' : payload.model || 'claude-sonnet-4-5',
+    }));
     rpcMocks.getSyncConfig.mockResolvedValue(syncConfig());
     rpcMocks.saveSyncConfig.mockImplementation(async () => syncConfig());
     rpcMocks.githubGetConfig.mockResolvedValue(githubConfig());
@@ -284,5 +307,145 @@ describe('SettingsView config loads (sync, GitHub, Syncthing)', () => {
     await waitFor(() => expect(unhandled).toEqual([]));
     expect(consoleError).not.toHaveBeenCalled();
     consoleError.mockRestore();
+  });
+
+  it('hydrates AI and Sync configs when switched via Settings search so Save never wipes saved settings', async () => {
+    render(<SettingsView />);
+    await act(settle);
+
+    // Initially on Appearance — neither AI nor Sync config has been requested yet
+    expect(rpcMocks.getAiConfig).not.toHaveBeenCalled();
+    expect(rpcMocks.getSyncConfig).not.toHaveBeenCalled();
+
+    // Searching "openai" switches effectiveSection to 'ai' while section remains 'appearance'
+    const searchInput = screen.getByTestId('settings-search-input');
+    fireEvent.change(searchInput, { target: { value: 'openai' } });
+    await act(settle);
+
+    expect(rpcMocks.getAiConfig).toHaveBeenCalledTimes(1);
+    const aiCard = screen.getByTestId('settings-ai-config');
+    expect(within(aiCard).getByTestId('ai-model-input')).toHaveValue('claude-sonnet-4-5');
+    expect(within(aiCard).getByTestId('ai-base-url-input')).toHaveValue(
+      'https://ai.example.test/zażółć',
+    );
+    fireEvent.click(within(aiCard).getByTestId('ai-save-btn'));
+    await act(settle);
+    expect(rpcMocks.saveAiConfig).toHaveBeenCalledTimes(1);
+    expect(rpcMocks.saveAiConfig.mock.calls[0]?.[0]).toMatchObject({
+      provider: 'anthropic',
+      model: 'claude-sonnet-4-5',
+      baseUrl: 'https://ai.example.test/zażółć',
+    });
+
+    // Searching "nextcloud" switches effectiveSection to 'sync' and must hydrate Sync config too
+    fireEvent.change(searchInput, { target: { value: 'nextcloud' } });
+    await act(settle);
+
+    expect(rpcMocks.getSyncConfig).toHaveBeenCalledTimes(1);
+    const syncCard = screen.getByTestId('settings-sync-config');
+    expect(within(syncCard).getByTestId('sync-server-url-input')).toHaveValue(
+      'https://chmura.example.test/zażółć',
+    );
+    fireEvent.click(within(syncCard).getByTestId('sync-save-btn'));
+    await act(settle);
+    expect(rpcMocks.saveSyncConfig).toHaveBeenCalledTimes(1);
+    expect(rpcMocks.saveSyncConfig.mock.calls[0]?.[0]).toMatchObject({
+      provider: 'nextcloud',
+      serverUrl: 'https://chmura.example.test/zażółć',
+      username: 'łucja',
+    });
+    expect(unhandled).toEqual([]);
+  });
+
+  it('shows an inline retry banner and blocks AI Save when getAiConfig fails; Retry restores config and unlocks Save', async () => {
+    rpcMocks.getAiConfig.mockRejectedValueOnce(loadError());
+    render(<SettingsView />);
+    await act(settle);
+
+    fireEvent.click(screen.getByTestId('settings-nav-ai'));
+    await act(settle);
+
+    const aiCard = screen.getByTestId('settings-ai-config');
+    const alert = within(aiCard).getByTestId('ai-config-load-error');
+    expect(alert).toHaveAttribute('role', 'alert');
+    expect(alert).toHaveTextContent(POLISH_DETAIL);
+
+    const saveBtn = within(aiCard).getByTestId('ai-save-btn');
+    expect(saveBtn).toBeDisabled();
+    expect(saveBtn).toHaveAttribute('title', en.settingsConfigLoadSaveBlocked);
+
+    // Switching provider while load is failed must NOT unlock Save
+    fireEvent.click(within(aiCard).getByTestId('settings-ai-provider-openai'));
+    expect(saveBtn).toBeDisabled();
+    fireEvent.click(saveBtn);
+    await act(settle);
+    expect(rpcMocks.saveAiConfig).not.toHaveBeenCalled();
+
+    // Retry succeeds: real saved config hydrates, banner disappears, Save unlocks
+    fireEvent.click(within(alert).getByRole('button', { name: en.commonRetry }));
+    await act(settle);
+    expect(within(aiCard).queryByTestId('ai-config-load-error')).not.toBeInTheDocument();
+    expect(within(aiCard).getByTestId('ai-model-input')).toHaveValue('claude-sonnet-4-5');
+    expect(saveBtn).not.toBeDisabled();
+
+    fireEvent.click(saveBtn);
+    await act(settle);
+    expect(rpcMocks.saveAiConfig).toHaveBeenCalledTimes(1);
+    expect(unhandled).toEqual([]);
+  });
+
+  it('openSettingsSection clears active searchQuery and scrolls the target nav item into view', async () => {
+    render(<SettingsView />);
+    await act(settle);
+
+    const searchInput = screen.getByTestId('settings-search-input');
+    fireEvent.change(searchInput, { target: { value: 'theme' } });
+    expect(searchInput).toHaveValue('theme');
+    expect(screen.queryByTestId('settings-nav-ai')).not.toBeInTheDocument();
+
+    const scrollSpy = vi.fn();
+    const origScrollIntoView = Element.prototype.scrollIntoView;
+    Element.prototype.scrollIntoView = scrollSpy;
+    try {
+      await act(async () => {
+        await useAppStore.getState().openSettingsSection('ai');
+        await settle();
+      });
+
+      expect(screen.getByTestId('settings-search-input')).toHaveValue('');
+      expect(screen.getByTestId('settings-ai-section')).toBeInTheDocument();
+      const aiNavBtn = screen.getByTestId('settings-nav-ai');
+      expect(scrollSpy).toHaveBeenCalledWith({ block: 'nearest' });
+      expect(scrollSpy.mock.instances).toContain(aiNavBtn);
+    } finally {
+      Element.prototype.scrollIntoView = origScrollIntoView;
+    }
+  });
+
+  it('keeps sidebar AI status pill reflecting saved aiConfigStore.provider until Save succeeds', async () => {
+    rpcMocks.getAiConfig.mockResolvedValue({
+      provider: 'none',
+      baseUrl: '',
+      model: '',
+      hasApiKey: false,
+      systemPrompt: '',
+      effectiveModel: '',
+    });
+    render(<SettingsView />);
+    await act(settle);
+
+    fireEvent.click(screen.getByTestId('settings-nav-ai'));
+    await act(settle);
+
+    expect(screen.getByTestId('settings-status-pill-ai')).toHaveTextContent(en.settingsStatusOff);
+
+    // Changing draft provider to Anthropic without saving must NOT leak into the sidebar status pill
+    fireEvent.click(screen.getByTestId('settings-ai-provider-anthropic'));
+    expect(screen.getByTestId('settings-status-pill-ai')).toHaveTextContent(en.settingsStatusOff);
+
+    // After Save, the sidebar pill updates to Claude
+    fireEvent.click(screen.getByTestId('ai-save-btn'));
+    await act(settle);
+    expect(screen.getByTestId('settings-status-pill-ai')).toHaveTextContent('Claude');
   });
 });

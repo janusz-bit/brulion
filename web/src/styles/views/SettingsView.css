@@ -2221,7 +2221,18 @@
   .ai-gguf-meta { grid-template-columns: minmax(0, 1fr); }
 }
 @media (max-width: 560px) {
-  .ai-provider-seg { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .ai-provider-seg .b-segmented {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    width: 100%;
+    max-width: 100%;
+    box-sizing: border-box;
+  }
+  .ai-provider-seg .b-segmented__item {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
 }
 /* From automation-macros-plugins.css */
 .m9b-status[data-state='running'] {
