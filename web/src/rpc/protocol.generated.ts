@@ -3062,6 +3062,12 @@ export interface PageDetail {
   content: string;
   encrypted?: boolean;
   encryptionHint?: string;
+  /**
+   * `true` when `page.create` made nothing: the answer is a note that was already there, its
+   * name differing from the asked one only in letter case. A caller with content for a new
+   * note must not write it over this one.
+   */
+  existing?: boolean;
   favorite: boolean;
   folderId: string;
   folderName: string;

@@ -905,6 +905,11 @@ pub struct PageDetail {
     /// starts with (the journal template, or nothing), and the first change writes its file.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub unwritten: Option<bool>,
+    /// `true` when `page.create` made nothing: the answer is a note that was already there, its
+    /// name differing from the asked one only in letter case. A caller with content for a new
+    /// note must not write it over this one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub existing: Option<bool>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

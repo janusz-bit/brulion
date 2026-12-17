@@ -1,5 +1,6 @@
 import type { BrulionClient, PageAppendUndo } from '@/rpc';
 import { normalizeRpcError } from '@/rpc';
+import { createNewPage } from '@/rpc/createNewPage';
 import type { AndroidShareSaveRequest } from './AndroidShareSheet';
 
 export function formatLocalIsoDate(date: Date): string {
@@ -77,7 +78,7 @@ export async function saveShareToVault(
   if (req.target === 'newPage') {
     const body = await deps.formatBody();
     if (!body) throw new ShareEmptyError();
-    const created = await client.call('page.create', { title: req.title.trim() || deps.fallbackTitle });
+    const created = await createNewPage(client, req.title.trim() || deps.fallbackTitle);
     return writeIntoNewPage(client, created, body, created.title);
   }
 
@@ -120,7 +121,7 @@ export async function saveShareToVault(
     });
     return { pageId: res.page.id, title: '', undo: res.undo };
   }
-  const created = await client.call('page.create', { title: today });
+  const created = await createNewPage(client, today);
   const saved = await writeIntoNewPage(client, created, `${bullet}\n`);
   return { ...saved, title: '' };
 }
