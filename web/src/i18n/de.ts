@@ -5053,6 +5053,8 @@ export const de: TranslationDict = {
     scanCameraUnavailableTitle: 'Dieses Gerät hat keine Kamera',
     scanCameraUnavailableHint: 'Lege Fotos hier ab oder importiere sie aus Dateien.',
     scanCameraErrorTitle: 'Die Kamera funktioniert nicht mehr',
+    scanAndroidTitle: 'Aus Foto scannen',
+    scanAndroidHint: 'Mache ein Foto mit deiner Kamera-App oder importiere ein Bild aus deinen Dateien.',
     scanTryCameraAgain: 'Kamera erneut versuchen',
     scanImportPhotos: 'Fotos importieren',
     scanDropHint: 'Fotos oder Scans hier ablegen',

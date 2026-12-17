@@ -1,5 +1,6 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { PlatformKind } from '@/rpc';
 import { useAppStore } from '@/store/appStore';
 import { ScanView } from './ScanView';
 
@@ -92,8 +93,10 @@ function shutter(): HTMLButtonElement {
   return screen.getByTestId('scan-shutter-btn') as HTMLButtonElement;
 }
 
-function openScanner(language: 'en' | 'pl' = 'en') {
-  useAppStore.setState({ language });
+const initialStoreState = useAppStore.getState();
+
+function openScanner(language: 'en' | 'pl' | 'de' = 'en', platform: PlatformKind = 'linux') {
+  useAppStore.setState({ language, platform });
   useAppStore.getState().openScanView();
   return render(<ScanView />);
 }
@@ -122,6 +125,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  useAppStore.setState(initialStoreState, true);
   if (originalMediaDevices) {
     Object.defineProperty(navigator, 'mediaDevices', originalMediaDevices);
   } else {
@@ -289,5 +293,76 @@ describe('ScanView camera lifecycle', () => {
 
     act(() => useAppStore.getState().closeScanView());
     expect(allStopped(only)).toBe(true);
+  });
+});
+
+describe('ScanView Android vs desktop camera handling', () => {
+  it('never calls getUserMedia or enumerateDevices on Android, hides dead retry/settings hint, and imports Polish photos', async () => {
+    getUserMedia.mockImplementation(async () => {
+      throw new DOMException('Permission denied', 'NotAllowedError');
+    });
+    openScanner('en', 'android');
+
+    const dropzone = await screen.findByTestId('scan-dropzone');
+    expect(getUserMedia).not.toHaveBeenCalled();
+    expect(enumerateDevices).not.toHaveBeenCalled();
+    expect(screen.queryByTestId('scan-video')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('scan-retry-camera-btn')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('scan-shutter-btn')).not.toBeInTheDocument();
+    expect(dropzone).not.toHaveTextContent(/system settings/i);
+    expect(dropzone).not.toHaveTextContent(/camera access was denied/i);
+    expect(dropzone).not.toHaveTextContent(/no camera on this device/i);
+    expect(screen.getByTestId('scan-import-btn')).toBeEnabled();
+
+    const file = new File(['jpeg-bytes'], 'Faktura żółć.jpg', { type: 'image/jpeg' });
+    fireEvent.change(screen.getByTestId('scan-file-input'), { target: { files: [file] } });
+
+    await waitFor(() => expect(screen.getByTestId('scan-photo')).toBeInTheDocument());
+    expect(getUserMedia).not.toHaveBeenCalled();
+
+    // Keeping the page returns to capture mode without requesting WebView camera on Android.
+    fireEvent.click(screen.getByTestId('scan-keep-page-btn'));
+    await waitFor(() => expect(screen.getByTestId('scan-dropzone')).toBeInTheDocument());
+    expect(screen.getByTestId('scan-thumb-0')).toBeInTheDocument();
+    expect(getUserMedia).not.toHaveBeenCalled();
+    expect(enumerateDevices).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['pl', /zdjęci/i, /ustawieniach systemu|brak dostępu do aparatu|nie ma aparatu/i],
+    ['de', /foto/i, /systemeinstellungen|kamerazugriff wurde verweigert|keine kamera/i],
+  ] as const)(
+    'shows localized Android photo-import copy in %s without system-settings camera advice',
+    async (language, expectedPattern, forbiddenPattern) => {
+      getUserMedia.mockImplementation(async () => {
+        throw new DOMException('Permission denied', 'NotAllowedError');
+      });
+      openScanner(language, 'android');
+      const dropzone = await screen.findByTestId('scan-dropzone');
+      expect(getUserMedia).not.toHaveBeenCalled();
+      expect(dropzone).toHaveTextContent(expectedPattern);
+      expect(dropzone).not.toHaveTextContent(forbiddenPattern);
+    },
+  );
+
+  it('keeps live camera and denied-retry behavior intact on desktop linux', async () => {
+    const first = nextGum();
+    openScanner('en', 'linux');
+    await waitFor(() => expect(getUserMedia).toHaveBeenCalledTimes(1));
+    first.reject(new DOMException('Permission denied', 'NotAllowedError'));
+
+    const retryBtn = await screen.findByTestId('scan-retry-camera-btn');
+    expect(screen.getByTestId('scan-dropzone')).toHaveTextContent(/system settings/i);
+
+    const retry = nextGum();
+    fireEvent.click(retryBtn);
+    await waitFor(() => expect(getUserMedia).toHaveBeenCalledTimes(2));
+    const liveStream = fakeStream('linux-live');
+    retry.resolve(liveStream.stream);
+    await waitFor(() => expect(shutter()).not.toBeDisabled());
+    expect(video().srcObject).toBe(liveStream.stream);
+
+    act(() => useAppStore.getState().closeScanView());
+    expect(allStopped(liveStream)).toBe(true);
   });
 });
