@@ -19,7 +19,10 @@ export default defineConfig({
     include: ['src/**/*.test.ts', 'src/**/*.test.tsx'],
     setupFiles: ['./src/test/setup.ts'],
     css: false,
-    // Keep memory usage bounded on smaller shared dev hosts while letting CI scale out.
-    maxWorkers: process.env.CI ? undefined : 2,
+    // Full-<App /> jsdom tests lazy-load heavy views/modals and use 5-10s Testing Library queries.
+    testTimeout: 20_000,
+    hookTimeout: 20_000,
+    // Keep worker count bounded on shared dev hosts and leave headroom for Vite transforms on 2-4 vCPU CI runners.
+    maxWorkers: process.env.CI ? '50%' : 2,
   },
 });
