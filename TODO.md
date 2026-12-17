@@ -71,16 +71,6 @@ orchestrator runs.
     - Failing-first Vitest tests in `CommandPalette.behaviour.test.tsx`, `AppShell.shortcuts.test.tsx`, and a dictation-in-Journal Vitest test using `"Zażółć gęślą jaźń"`.
     - Command: `npm --prefix web run check`.
 
-- **[P1-BUG] `CodeView` workspace shortcuts hijack `Ctrl+P`, `Ctrl+Shift+F`, `Alt+T`, and `Alt+1..4` from the live PTY terminal** *(council-audit-3 Gemini 4 Neon, 2026-12-17)*
-  - **Scope:** `web/src/views/CodeView.tsx` (`handleWorkspaceKeyDown` `:1912-1931`), `web/src/views/m10a/code/CodeTerminalPanel.tsx` (`:508-520`)
-  - **Problem:**
-    - `CodeTerminalPanel` calls `e.preventDefault()` without `e.stopPropagation()`, and `CodeView.handleWorkspaceKeyDown` ignores neither `e.isDefaultPrevented()` nor `.cide-term__screen`/`[data-keys-owner="terminal"]`, hijacking bash/vim/tmux shortcuts (`Ctrl+P` pops File Picker, `Alt+1..3` switches away from Terminal).
-  - **Done when:**
-    - PTY-consumed keys stop propagation and `handleWorkspaceKeyDown` ignores `e.isDefaultPrevented()` and terminal-owned targets.
-  - **Tests:**
-    - Failing-first Vitest test in `web/src/shell/CodeModeUi.test.tsx` focusing `.cide-term__screen` and dispatching `Ctrl+P`, `Ctrl+Shift+F`, `Alt+1`, `Alt+T`.
-    - Command: `npm --prefix web run check`.
-
 - **[P1-BUG] Android UI exposes live mic/camera WebView controls that always fail with Permission Denied (`RECORD_AUDIO`/`CAMERA` intentionally absent per `docs/PRIVACY.md`)** *(council-audit-2 Fable 5.2, 2026-12-17)*
   - **Scope:** `web/src/shell/VoiceNoteStrip.tsx` (`:135`), `web/src/shell/LiveDictationBar.tsx` (`:169`), `web/src/views/PageQrModal.tsx` (`:400`), `web/src/views/AgentsView.tsx` (dictate button on Android)
   - **Problem:**
