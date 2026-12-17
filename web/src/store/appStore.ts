@@ -442,6 +442,7 @@ export interface AppState {
   recentVaults: RecentVault[];
   isDocsVault: boolean;
   previousVaultPath: string | null;
+  widgetRevision: number;
 
   // Navigation & tabs
   activeDestination: DestinationKind;
@@ -1375,6 +1376,7 @@ let navSeq = 0;
 let calendarLoadSeq = 0;
 let derivedRefreshSeq = 0;
 let androidReminderSyncSeq = 0;
+let docsVaultTransitionInFlight = false;
 let canvasLoadSeq = 0;
 /**
  * Which task list request is the latest one. `loadTasks` and the lists taken again after a task
@@ -1639,12 +1641,20 @@ async function flushActiveEditorBeforeQuit(): Promise<void> {
   await settleWithin(flushActiveEdits(), 500);
 }
 
+function nextWidgetRevisionPatch(state: {
+  isDocsVault: boolean;
+  widgetRevision: number;
+}): { widgetRevision?: number } {
+  return state.isDocsVault ? {} : { widgetRevision: state.widgetRevision + 1 };
+}
+
 async function syncAndroidRemindersBestEffort(
   platform: PlatformKind,
   items: CalendarItem[],
   settings?: AppSettingsSnapshot | null,
+  isDocsVault?: () => boolean,
 ): Promise<void> {
-  if (!isAndroidTauri(platform)) {
+  if (!isAndroidTauri(platform) || isDocsVault?.() || docsVaultTransitionInFlight) {
     return;
   }
   try {
@@ -1667,12 +1677,16 @@ async function syncAndroidRemindersFromBackend(
   client: BrulionClient | null,
   platform: PlatformKind,
   settings?: AppSettingsSnapshot | null,
+  isDocsVault?: () => boolean,
 ): Promise<void> {
-  if (!isAndroidTauri(platform) || !client) {
+  if (!isAndroidTauri(platform) || !client || isDocsVault?.() || docsVaultTransitionInFlight) {
     return;
   }
   const syncSeq = ++androidReminderSyncSeq;
   if (settings && !settings.remindersEnabled) {
+    if (isDocsVault?.() || docsVaultTransitionInFlight) {
+      return;
+    }
     await scheduleAndroidReminders([]).catch(() => {});
     return;
   }
@@ -1684,10 +1698,10 @@ async function syncAndroidRemindersFromBackend(
       end: endIso,
       view: 'month',
     });
-    if (syncSeq !== androidReminderSyncSeq) {
+    if (syncSeq !== androidReminderSyncSeq || isDocsVault?.() || docsVaultTransitionInFlight) {
       return;
     }
-    await syncAndroidRemindersBestEffort(platform, res.items, settings);
+    await syncAndroidRemindersBestEffort(platform, res.items, settings, isDocsVault);
   } catch {
     // Best-effort native reminder sync; never crash UI flows.
   }
@@ -2470,6 +2484,7 @@ const INITIAL_DATA_STATE = {
   recentVaults: [] as RecentVault[],
   isDocsVault: false,
   previousVaultPath: null as string | null,
+  widgetRevision: 0,
 
   activeDestination: 'journal' as DestinationKind,
   activePageId: null as string | null,
@@ -2883,7 +2898,21 @@ export const useAppStore = create<AppState>((set, get) => ({
             break;
           }
           case 'settings.changed': {
-            set({ settings: event.settings });
+            set((state) => {
+              const prev = state.settings;
+              const next = event.settings;
+              const widgetRelevantChanged =
+                !state.isDocsVault &&
+                Boolean(
+                  prev &&
+                    (prev.language !== next.language ||
+                      prev.remindersEnabled !== next.remindersEnabled),
+                );
+              return {
+                settings: next,
+                ...(widgetRelevantChanged ? { widgetRevision: state.widgetRevision + 1 } : {}),
+              };
+            });
             break;
           }
           case 'navigate': {
@@ -3216,7 +3245,12 @@ export const useAppStore = create<AppState>((set, get) => ({
       }
 
       if (isAndroidTauri(boot.platform)) {
-        void syncAndroidRemindersFromBackend(client, boot.platform, get().settings);
+        void syncAndroidRemindersFromBackend(
+          client,
+          boot.platform,
+          get().settings,
+          () => get().isDocsVault,
+        );
         void takeAndroidActivation()
           .then((activation) => {
             if (activation?.path && get().vaultPath) {
@@ -3250,6 +3284,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   dispose: () => {
     const { unsubscribe, nativeCleanup, client } = get();
     bootstrapGeneration += 1;
+    docsVaultTransitionInFlight = false;
     cleanupActiveAcpThreadStream();
     resetCoreRefreshCoordination();
     clearAllToastTimers();
@@ -3336,6 +3371,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       const derivedStaleDuringCore = derivedRefreshSeq !== coreDerivedSeq;
 
       set((state) => ({
+        ...nextWidgetRevisionPatch(state),
         ...(!derivedStaleDuringCore
           ? {
               tree,
@@ -3454,8 +3490,13 @@ export const useAppStore = create<AppState>((set, get) => ({
           }
         }
       }
-      if (myEpoch === coreRefreshEpoch && isAndroidTauri(get().platform)) {
-        await syncAndroidRemindersFromBackend(client, get().platform, get().settings);
+      if (myEpoch === coreRefreshEpoch && isAndroidTauri(get().platform) && !get().isDocsVault) {
+        await syncAndroidRemindersFromBackend(
+          client,
+          get().platform,
+          get().settings,
+          () => get().isDocsVault,
+        );
       }
     };
 
@@ -4102,6 +4143,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     const { client } = get();
     if (!client) return null;
     const created = await client.call('page.create', { title, folderId });
+    set((state) => nextWidgetRevisionPatch(state));
     await get().refreshCoreData();
     await get().navigate({ destination: 'page', pageId: created.id });
     return created;
@@ -4302,6 +4344,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     if (followUps && stillMain()) {
       const [backlinks, outline, richBlocks, statsRes, encStatus] = followUps;
       set((state) => ({
+        ...nextWidgetRevisionPatch(state),
         activePage: updated,
         activePageId: updated.id,
         activePageBacklinks: backlinks,
@@ -4327,6 +4370,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       }));
     } else {
       set((state) => ({
+        ...nextWidgetRevisionPatch(state),
         splitPage:
           state.splitPage && state.splitPage.id === pageId ? updated : state.splitPage,
         stackedPages: state.stackedPages.map((card) =>
@@ -4350,6 +4394,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     if (!client) return;
     await client.call('page.delete', { pageId });
     set((state) => ({
+      ...nextWidgetRevisionPatch(state),
       ...(state.splitPageId === pageId ? { splitPageId: null, splitPage: null } : {}),
       stackedPages: state.stackedPages.filter((card) => card.id !== pageId),
       historyBack: state.historyBack.filter(
@@ -4423,6 +4468,7 @@ export const useAppStore = create<AppState>((set, get) => ({
 
     editorMutationSeq += 1;
     set((state) => ({
+      ...(sourceChanged ? nextWidgetRevisionPatch(state) : {}),
       activePage:
         state.activePage && state.activePage.id === pageId
           ? {
@@ -4522,9 +4568,15 @@ export const useAppStore = create<AppState>((set, get) => ({
     if (
       mySeq === derivedRefreshSeq &&
       get().vaultPath === expectedVaultPath &&
-      isAndroidTauri(get().platform)
+      isAndroidTauri(get().platform) &&
+      !get().isDocsVault
     ) {
-      await syncAndroidRemindersFromBackend(client, get().platform, get().settings);
+      await syncAndroidRemindersFromBackend(
+        client,
+        get().platform,
+        get().settings,
+        () => get().isDocsVault,
+      );
     }
     return res;
   },
@@ -4586,6 +4638,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     const { client } = get();
     if (!client) return;
     await client.call('tasks.toggle', { taskId, ...(done !== undefined ? { done } : {}) });
+    set((state) => nextWidgetRevisionPatch(state));
     await relistTasks(client, get, set);
     await get().refreshCoreData();
   },
@@ -4594,6 +4647,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     const { client } = get();
     if (!client) return null;
     const updated = await client.call('tasks.update', params);
+    set((state) => nextWidgetRevisionPatch(state));
     await relistTasks(client, get, set);
     await get().refreshCoreData();
     return updated.task;
@@ -4648,6 +4702,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       ...(opts?.journalDate ? { journalDate: opts.journalDate } : {}),
       ...(opts?.pageId ? { pageId: opts.pageId } : {}),
     });
+    set((state) => nextWidgetRevisionPatch(state));
     await relistTasks(client, get, set);
     await get().refreshCoreData();
   },
@@ -7202,13 +7257,20 @@ export const useAppStore = create<AppState>((set, get) => ({
     const { client, isDocsVault } = get();
     if (!client) return;
     const prevLang = get().language;
+    const prevRemindersEnabled = get().settings?.remindersEnabled;
     const next = await client.call('settings.set', { patch });
     if (typeof document !== 'undefined') {
       document.documentElement.lang = next.language;
     }
     applyEditorSettingsToDom(next);
     const cmdList = await client.call('commands.list', {});
-    set({
+    const widgetRelevantChanged =
+      !isDocsVault &&
+      (next.language !== prevLang ||
+        (prevRemindersEnabled !== undefined && next.remindersEnabled !== prevRemindersEnabled) ||
+        patch.remindersEnabled !== undefined);
+    set((state) => ({
+      ...(widgetRelevantChanged ? { widgetRevision: state.widgetRevision + 1 } : {}),
       settings: next,
       language: next.language,
       dark: next.dark,
@@ -7227,7 +7289,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       reduceMotion: next.reduceMotion,
       commands: cmdList.commands,
       recentCommandIds: cmdList.recentIds,
-    });
+    }));
     const languageChanged = next.language !== prevLang;
     if (isDocsVault && languageChanged) {
       await get().openDocsVault({ language: next.language, silent: true });
@@ -7243,7 +7305,12 @@ export const useAppStore = create<AppState>((set, get) => ({
       patch.remindersEnabled !== undefined ||
       patch.alarmRingMinutes !== undefined
     ) {
-      void syncAndroidRemindersFromBackend(client, get().platform, next);
+      void syncAndroidRemindersFromBackend(
+        client,
+        get().platform,
+        next,
+        () => get().isDocsVault,
+      );
     }
   },
 
@@ -7345,6 +7412,11 @@ export const useAppStore = create<AppState>((set, get) => ({
     if (!client) return;
     const needsFullHydration = get().settings === null;
     const wasInDocs = get().isDocsVault;
+    const enteringDocs = !wasInDocs || !options?.toggle;
+    if (enteringDocs) {
+      docsVaultTransitionInFlight = true;
+    }
+    androidReminderSyncSeq += 1;
     try {
       const res = await client.call('vault.openDocs', {
         toggle: Boolean(options?.toggle),
@@ -7352,6 +7424,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       });
       const status = res.status;
       if (!status.open || !status.path) {
+        resetCoreRefreshCoordination();
         set({
           ...createVaultScopedResetState(),
           vaultPath: '',
@@ -7363,9 +7436,11 @@ export const useAppStore = create<AppState>((set, get) => ({
           mobileDrawerOpen: false,
           paletteOpen: false,
         });
+        docsVaultTransitionInFlight = false;
         return;
       }
 
+      resetCoreRefreshCoordination();
       set({
         ...createVaultScopedResetState(),
         vaultPath: status.path,
@@ -7377,6 +7452,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         mobileDrawerOpen: false,
         paletteOpen: false,
       });
+      docsVaultTransitionInFlight = false;
 
       if (needsFullHydration) {
         await get().bootstrap(client);
@@ -7413,6 +7489,8 @@ export const useAppStore = create<AppState>((set, get) => ({
         message: normalizeRpcError(err).message,
         tone: 'danger',
       });
+    } finally {
+      docsVaultTransitionInFlight = false;
     }
   },
 
@@ -7814,15 +7892,16 @@ export const useAppStore = create<AppState>((set, get) => ({
       client.call('page.richBlocks', { pageId: restored.id }).catch(() => null),
       client.call('stats.summary', { pageId: restored.id }).catch(() => null),
     ]);
-    set({
+    set((state) => ({
+      ...nextWidgetRevisionPatch(state),
       activePage: restored,
       activePageId: restored.id,
       activePageBacklinks: backlinks,
       activePageOutline: outline.items,
       activePageRichBlocks: richBlocks,
-      activePageStats: statsRes?.page ?? get().activePageStats,
-      vaultStats: statsRes?.vault ?? get().vaultStats,
-    });
+      activePageStats: statsRes?.page ?? state.activePageStats,
+      vaultStats: statsRes?.vault ?? state.vaultStats,
+    }));
     await get().loadPageHistory(restored.id);
     get().pushToast({
       id: `history-restore-${Date.now()}`,
