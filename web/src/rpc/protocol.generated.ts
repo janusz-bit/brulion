@@ -4564,17 +4564,47 @@ export interface VimResetResult {
   mode: string;
 }
 
+/**
+ * A task checked off in the Tasks widget: where the widget's snapshot had it, and its text — the
+ * note may have changed since, so the task is found again by it.
+ */
+export interface WidgetDoneItem {
+  /** Names the entry in `applied_ids` and `failed_ids`. */
+  id: string;
+  /** 0-based, as in the snapshot. */
+  line: number;
+  path: string;
+  /** The task's text as the widget showed it; empty when unknown (then only `line` counts). */
+  title?: string;
+}
+
 export interface WidgetsApplyInboxParams {
   /** JSON array of queued widget entries (`WidgetInbox.kt` / `QuickAddActivity` format). */
   actionsJson?: string;
-  /** Optional task keys (`path:line`) checked off directly in `TasksWidget` (`DoneQueue.kt`). */
+  /** Tasks checked off in `TasksWidget` (`DoneQueue.kt`). */
+  doneItems?: WidgetDoneItem[];
+  /**
+   * Task keys (`path:line`, the line 0-based) of tasks to check off, without the tasks' text:
+   * whatever open task stands on the line is completed. `done_items` is what the app sends.
+   */
   doneKeys?: string[];
+  /**
+   * Root path of the notebook the entries were queued for (the snapshot's `vault.id`). When
+   * another notebook is open, nothing is applied and the call fails.
+   */
+  vault?: string;
 }
 
 export interface WidgetsApplyInboxResult {
   applied: number;
+  /**
+   * Entries that are settled and can leave the device's queue: written to the notebook, or a
+   * task that was already closed.
+   */
+  appliedIds: string[];
   doneToggled: number;
   failed: number;
+  /** Entries that were not applied; they stay queued. */
   failedIds: string[];
   message: string;
   modifiedPaths: string[];

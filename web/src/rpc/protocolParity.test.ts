@@ -1546,11 +1546,13 @@ const RPC_CONTRACT_MATRIX: RpcContractMatrix = {
   'widgets.applyInbox': {
     params: {
       actionsJson: JSON.stringify([{ id: 'w1', kind: 'task', text: 'Buy milk' }]),
-      doneKeys: [],
+      doneItems: [{ id: 'd1', path: 'Dom.md', line: 3, title: 'Kupić żółty ser ąę' }],
     },
     validate: (res) => {
       expect(res.applied).toBe(1);
+      expect(res.doneToggled).toBe(1);
       expect(res.failed).toBe(0);
+      expect(res.appliedIds).toEqual(['w1', 'd1']);
     },
   },
   'macros.list': {

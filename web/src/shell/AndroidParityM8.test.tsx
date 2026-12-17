@@ -7,6 +7,8 @@ import {
   type AutomationUriExecuteDto,
   type AutomationUriPreviewDto,
   type RpcTransport,
+  type WidgetsApplyInboxParams,
+  type WidgetsApplyInboxResult,
 } from '@/rpc';
 import { useAppStore } from '@/store/appStore';
 import { AndroidPlatformBridge } from './AndroidPlatformBridge';
@@ -21,11 +23,38 @@ const eventInternals = window as unknown as {
   ) => Promise<Record<string, unknown>>;
 };
 
+/** An entry of the device's queue (`WidgetInbox.kt` / `DoneQueue.kt`), as the plugin keeps it. */
+interface QueuedEntry {
+  id: string;
+  vault: string;
+  text: string;
+  /** Set for a task checked off in the Tasks widget. */
+  done?: { path: string; line: number };
+}
+
 interface MockAutomationTauriOptions {
+  /** The device's widget queue; `ack_widget_inbox` removes entries from this very array. */
+  widgetQueue?: QueuedEntry[];
+  /** Makes `ack_widget_inbox` fail while it returns true. */
+  ackFails?: () => boolean;
   pendingAutomationUri?: string | null;
   uriPolicy?: 'ask' | 'key' | 'off';
   onExecute?: (uri: string, confirmed: boolean) => AutomationUriExecuteDto;
   onPreview?: (uri: string) => AutomationUriPreviewDto;
+}
+
+/** What `takeWidgetInbox` answers: the notebook's entries (all of them without one), kept queued. */
+function widgetInboxPayload(queue: QueuedEntry[], vault: unknown) {
+  const mine = queue.filter((e) => !vault || !e.vault || e.vault === vault);
+  return {
+    actionsJson: JSON.stringify(
+      mine
+        .filter((e) => !e.done)
+        .map((e) => ({ id: e.id, kind: 'task', text: e.text, vault: e.vault })),
+    ),
+    doneItems: mine.flatMap((e) => (e.done ? [{ id: e.id, ...e.done, title: e.text }] : [])),
+    pendingCount: mine.length,
+  };
 }
 
 function setupAutomationTauriInternals(options: MockAutomationTauriOptions = {}) {
@@ -56,7 +85,16 @@ function setupAutomationTauriInternals(options: MockAutomationTauriOptions = {})
           return out;
         }
         case 'plugin:brulion-android|take_widget_inbox':
-          return { actionsJson: '[]', doneKeys: [], pendingCount: 0 };
+          return widgetInboxPayload(options.widgetQueue ?? [], args.vault);
+        case 'plugin:brulion-android|ack_widget_inbox': {
+          if (options.ackFails?.()) throw new Error('commit failed');
+          const queue = options.widgetQueue ?? [];
+          const ids = args.ids as string[];
+          const kept = queue.filter((e) => !ids.includes(e.id));
+          const removed = queue.length - kept.length;
+          queue.splice(0, queue.length, ...kept);
+          return { removed };
+        }
         case 'plugin:brulion-android|register_listener': {
           const event = String(args.event ?? '');
           const channel = args.handler as { id?: number; onmessage?: (msg: unknown) => void } | undefined;
@@ -157,6 +195,14 @@ function setupAutomationTauriInternals(options: MockAutomationTauriOptions = {})
     emitAutomationUri(uri: string) {
       for (const fn of listeners.get('automation-uri') ?? []) {
         fn({ uri });
+      }
+    },
+    listensForWidgetInbox() {
+      return listeners.has('widget-inbox-updated');
+    },
+    emitWidgetInboxUpdated() {
+      for (const fn of listeners.get('widget-inbox-updated') ?? []) {
+        fn({});
       }
     },
   };
@@ -431,5 +477,186 @@ describe('AndroidPlatformBridge automation URI policy, parameter preservation, a
     await new Promise((r) => setTimeout(r, 30));
     expect(useAppStore.getState().pendingPairOffer).toBeNull();
     expect(useAppStore.getState().activeDestination).toBe('journal');
+  });
+});
+
+describe('AndroidPlatformBridge widget inbox', () => {
+  beforeEach(() => {
+    vi.restoreAllMocks();
+    localStorage.clear();
+    useAppStore.getState().dispose();
+  });
+
+  afterEach(() => {
+    cleanup();
+    delete window.__TAURI_INTERNALS__;
+    delete eventInternals.__TAURI_EVENT_PLUGIN_INTERNALS__;
+    useAppStore.getState().dispose();
+    vi.restoreAllMocks();
+  });
+
+  /**
+   * The shell with `widgets.applyInbox` answered as Rust does: `failing` entries come back in
+   * `failedIds`, the others are written into `notebook`.
+   */
+  async function bootWithInbox() {
+    const inner = createMockTransport({ language: 'en' });
+    const notebook: string[] = [];
+    const params: WidgetsApplyInboxParams[] = [];
+    const rust = { failing: new Set<string>(), rejects: false };
+    const transport: RpcTransport = {
+      kind: 'tauri',
+      call: async (method, callParams) => {
+        if (method !== 'widgets.applyInbox') return inner.call(method, callParams);
+        const p = callParams as WidgetsApplyInboxParams;
+        params.push(p);
+        if (rust.rejects) throw new Error('IPC down');
+        const actions = JSON.parse(p.actionsJson ?? '[]') as Array<{ id: string; text: string }>;
+        const done = (p.doneItems ?? []).map((d) => ({ id: d.id, text: `[x] ${d.title}` }));
+        const entries = [...actions, ...done];
+        const ok = entries.filter((e) => !rust.failing.has(e.id));
+        notebook.push(...ok.map((e) => e.text));
+        const result: WidgetsApplyInboxResult = {
+          applied: ok.filter((e) => actions.includes(e)).length,
+          doneToggled: ok.filter((e) => !actions.includes(e)).length,
+          failed: entries.length - ok.length,
+          message: '',
+          modifiedPaths: [],
+          appliedIds: ok.map((e) => e.id),
+          failedIds: entries.filter((e) => rust.failing.has(e.id)).map((e) => e.id),
+        };
+        return result as never;
+      },
+      subscribe: (listener) => inner.subscribe(listener),
+    };
+    await useAppStore.getState().bootstrap(new BrulionClient(transport));
+    act(() => useAppStore.setState({ platform: 'android' }));
+    return { notebook, params, rust, vault: useAppStore.getState().vaultPath };
+  }
+
+  it('keeps a failed entry on the device after the sheet is closed and saves it after a restart', async () => {
+    const { notebook, rust, vault } = await bootWithInbox();
+    const widgetQueue: QueuedEntry[] = [
+      { id: 'a1', vault, text: 'Kupić żółty ser ąę' },
+      { id: 'a2', vault, text: 'Zadzwonić do Łucji' },
+    ];
+    rust.failing.add('a2');
+    const natives = setupAutomationTauriInternals({ widgetQueue });
+
+    const first = render(<AndroidPlatformBridge />);
+    const failedRow = await screen.findByText('Failed: Zadzwonić do Łucji');
+    expect(failedRow).toBeInTheDocument();
+    await waitFor(() => expect(widgetQueue.map((e) => e.id)).toEqual(['a2']));
+
+    fireEvent.click(screen.getByTestId('android-share-close'));
+    expect(screen.queryByTestId('android-share-sheet')).not.toBeInTheDocument();
+    expect(widgetQueue.map((e) => e.id)).toEqual(['a2']);
+
+    // Another entry arrives while the first still fails: no second sheet about a known failure.
+    widgetQueue.push({ id: 'a3', vault, text: 'Śledzie' });
+    await act(async () => natives.emitWidgetInboxUpdated());
+    await waitFor(() => expect(widgetQueue.map((e) => e.id)).toEqual(['a2']));
+    expect(screen.queryByTestId('android-share-sheet')).not.toBeInTheDocument();
+
+    first.unmount();
+    rust.failing.clear();
+    render(<AndroidPlatformBridge />);
+    await waitFor(() => expect(widgetQueue).toEqual([]));
+    expect(notebook).toEqual(['Kupić żółty ser ąę', 'Śledzie', 'Zadzwonić do Łucji']);
+  });
+
+  it('keeps every entry when widgets.applyInbox rejects, then saves each once', async () => {
+    const { notebook, params, rust, vault } = await bootWithInbox();
+    const widgetQueue: QueuedEntry[] = [
+      { id: 'a1', vault, text: 'Kupić żółty ser ąę' },
+      { id: 'd1', vault, text: 'Oddać książki', done: { path: 'Dom.md', line: 4 } },
+    ];
+    rust.rejects = true;
+    setupAutomationTauriInternals({ widgetQueue });
+
+    const first = render(<AndroidPlatformBridge />);
+    await waitFor(() => expect(params).toHaveLength(1));
+    await act(async () => {});
+    expect(widgetQueue.map((e) => e.id)).toEqual(['a1', 'd1']);
+    first.unmount();
+
+    rust.rejects = false;
+    render(<AndroidPlatformBridge />);
+    await waitFor(() => expect(widgetQueue).toEqual([]));
+    expect(notebook).toEqual(['Kupić żółty ser ąę', '[x] Oddać książki']);
+    expect(params.at(-1)?.doneItems).toEqual([
+      { id: 'd1', path: 'Dom.md', line: 4, title: 'Oddać książki' },
+    ]);
+  });
+
+  it('retries from the sheet what is still queued on the device', async () => {
+    const { notebook, rust, vault } = await bootWithInbox();
+    const widgetQueue: QueuedEntry[] = [
+      { id: 'a1', vault, text: 'Śledzie' },
+      { id: 'a2', vault, text: 'Zadzwonić do Łucji' },
+    ];
+    rust.failing.add('a2');
+    setupAutomationTauriInternals({ widgetQueue });
+
+    render(<AndroidPlatformBridge />);
+    const retry = await screen.findByTestId('android-share-inbox-retry');
+
+    rust.rejects = true;
+    await act(async () => fireEvent.click(retry));
+    expect(screen.getByTestId('android-share-sheet')).toBeInTheDocument();
+    expect(widgetQueue.map((e) => e.id)).toEqual(['a2']);
+
+    rust.rejects = false;
+    rust.failing.clear();
+    await act(async () => fireEvent.click(retry));
+    await waitFor(() =>
+      expect(screen.queryByTestId('android-share-sheet')).not.toBeInTheDocument(),
+    );
+    expect(widgetQueue).toEqual([]);
+    expect(notebook).toEqual(['Śledzie', 'Zadzwonić do Łucji']);
+  });
+
+  it('does not save an entry twice when updates overlap or the acknowledgement fails', async () => {
+    const { notebook, vault } = await bootWithInbox();
+    const widgetQueue: QueuedEntry[] = [];
+    let ackFails = true;
+    const natives = setupAutomationTauriInternals({ widgetQueue, ackFails: () => ackFails });
+    render(<AndroidPlatformBridge />);
+    await waitFor(() => expect(natives.listensForWidgetInbox()).toBe(true));
+
+    // Both updates arrive while the entry is still queued.
+    widgetQueue.push({ id: 'a1', vault, text: 'Kupić żółty ser ąę' });
+    await act(async () => {
+      natives.emitWidgetInboxUpdated();
+      natives.emitWidgetInboxUpdated();
+    });
+    await waitFor(() => expect(notebook).toHaveLength(1));
+    await act(async () => natives.emitWidgetInboxUpdated());
+    expect(widgetQueue).toHaveLength(1);
+
+    ackFails = false;
+    await act(async () => natives.emitWidgetInboxUpdated());
+    await waitFor(() => expect(widgetQueue).toEqual([]));
+    expect(notebook).toEqual(['Kupić żółty ser ąę']);
+  });
+
+  it("leaves another notebook's entries queued until that notebook is open", async () => {
+    const { notebook, params, vault } = await bootWithInbox();
+    const other = '/storage/emulated/0/Praca ąę';
+    const widgetQueue: QueuedEntry[] = [
+      { id: 'b1', vault: other, text: 'Raport dla szefa' },
+      { id: 'a1', vault, text: 'Kupić żółty ser ąę' },
+    ];
+    setupAutomationTauriInternals({ widgetQueue });
+
+    render(<AndroidPlatformBridge />);
+    await waitFor(() => expect(notebook).toEqual(['Kupić żółty ser ąę']));
+    await waitFor(() => expect(widgetQueue.map((e) => e.id)).toEqual(['b1']));
+    expect(params.map((p) => p.vault)).toEqual([vault]);
+
+    act(() => useAppStore.setState({ vaultPath: other }));
+    await waitFor(() => expect(widgetQueue).toEqual([]));
+    expect(params.at(-1)?.vault).toBe(other);
+    expect(notebook).toEqual(['Kupić żółty ser ąę', 'Raport dla szefa']);
   });
 });

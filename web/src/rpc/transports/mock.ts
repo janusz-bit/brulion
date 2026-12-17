@@ -10561,13 +10561,15 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
         } catch {
           parsedActions = [];
         }
-        let added = 0;
-        for (const item of parsedActions) {
-          const text = (item.text ?? '').trim();
-          if (!text) continue;
-          added += 1;
-        }
-        const doneToggled = (p.doneKeys ?? []).filter((k) => k.trim().length > 0).length;
+        const addedIds = parsedActions
+          .filter((item) => (item.text ?? '').trim())
+          .map((item) => item.id ?? '');
+        const added = addedIds.length;
+        const doneIds = [
+          ...(p.doneItems ?? []).map((item) => item.id),
+          ...(p.doneKeys ?? []).filter((k) => k.trim().length > 0),
+        ];
+        const doneToggled = doneIds.length;
         return reply<'widgets.applyInbox'>({
           applied: added,
           doneToggled,
@@ -10577,6 +10579,7 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
               ? `Applied ${added + doneToggled} widget items`
               : '',
           modifiedPaths: [],
+          appliedIds: [...addedIds, ...doneIds],
           failedIds: [],
         });
       }

@@ -1,0 +1,13 @@
+# Automatically generated - DO NOT EDIT!
+
+"$schema" = "../../schemas/schema.json"
+
+[[permission]]
+identifier = "allow-ack-widget-inbox"
+description = "Enables the ack_widget_inbox command without any pre-configured scope."
+commands.allow = ["ack_widget_inbox"]
+
+[[permission]]
+identifier = "deny-ack-widget-inbox"
+description = "Denies the ack_widget_inbox command without any pre-configured scope."
+commands.deny = ["ack_widget_inbox"]

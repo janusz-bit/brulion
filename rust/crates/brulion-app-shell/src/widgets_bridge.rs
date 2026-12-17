@@ -2,19 +2,19 @@
 //!
 //! Produces byte-exact v1 snapshot JSON for Android `WidgetSnapshot.kt` / `WidgetStore.kt`
 //! (`TasksWidget`, `CalendarWidget`, `NotesWidget`) and drains queued quick-add actions
-//! (`WidgetInbox.kt`) and checked-off task keys (`DoneQueue.kt`) into the open vault.
+//! (`WidgetInbox.kt`) and checked-off tasks (`DoneQueue.kt`) into the open vault.
 
 #![forbid(unsafe_code)]
 
 use std::cell::RefCell;
-use std::cmp::Reverse;
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::rc::Rc;
 
 use brulion_app_widgets::{
     CAPTURE_DAYS, IndexPlanningHost, PageRef, SNAPSHOT_VERSION, SnapshotOptions, build_snapshot,
-    capture_days, empty_snapshot, locked_snapshot, snapshot_to_json_compact, widget_action_block,
-    widget_action_failed_message, widget_actions, widget_actions_added_message,
+    capture_days, empty_snapshot, locked_snapshot, snapshot_task_text, snapshot_to_json_compact,
+    widget_action_block, widget_action_failed_message, widget_actions,
+    widget_actions_added_message,
 };
 use brulion_dates::{Now, UiLocale};
 use brulion_index::VaultIndex;
@@ -264,16 +264,160 @@ fn write_note(
     written
 }
 
-/// Whether an open task starts on `line` (0-based) of the note.
-fn is_open_task(path: &str, text: &str, line: usize) -> bool {
-    parse_note(path, text, &VaultConfig::default(), &TimeZone::UTC)
+/// A task to check off in one note: where the widget's snapshot had it and its text there.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+struct DoneTask<'a> {
+    line: usize,
+    /// Empty when unknown (a bare `path:line` key): then whatever open task is on `line`.
+    title: &'a str,
+}
+
+/// What a [`DoneTask`] turned out to be in the note as it is now.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum DoneTarget {
+    /// The open task on this line (0-based).
+    Open(usize),
+    /// Nothing to do: the task is completed or cancelled already.
+    Closed,
+    /// No such task in the note.
+    Missing,
+}
+
+/// Finds each of `wanted` in the note, which may have changed since the snapshot. A task is the
+/// open one on its line when the text agrees; otherwise the nearest open one with that text that
+/// no other entry stands for. An entry never falls back to a task with another text.
+fn locate_done_tasks(path: &str, text: &str, wanted: &[DoneTask<'_>]) -> Vec<DoneTarget> {
+    struct Found {
+        line: usize,
+        text: String,
+        open: bool,
+    }
+    let tasks: Vec<Found> = parse_note(path, text, &VaultConfig::default(), &TimeZone::UTC)
         .tasks
         .iter()
-        .any(|t| t.line == line && !matches!(t.status, TaskStatus::Done | TaskStatus::Cancelled))
+        .map(|t| Found {
+            line: t.line,
+            text: snapshot_task_text(&t.text),
+            open: !matches!(t.status, TaskStatus::Done | TaskStatus::Cancelled),
+        })
+        .collect();
+    // The tasks each entry may stand for.
+    let candidates: Vec<Vec<&Found>> = wanted
+        .iter()
+        .map(|w| {
+            let names = title_forms(w.title);
+            tasks
+                .iter()
+                .filter(|t| {
+                    if names.is_empty() {
+                        t.line == w.line
+                    } else {
+                        names.contains(&t.text)
+                    }
+                })
+                .collect()
+        })
+        .collect();
+    let on_its_line = |w: &DoneTask<'_>, candidates: &[&Found]| {
+        candidates.iter().any(|t| t.open && t.line == w.line)
+    };
+    // Entries whose line still holds their task come first: one that has to search takes none
+    // of those tasks.
+    let mut taken: HashSet<usize> = wanted
+        .iter()
+        .zip(&candidates)
+        .filter(|(w, candidates)| on_its_line(w, candidates))
+        .map(|(w, _)| w.line)
+        .collect();
+    wanted
+        .iter()
+        .zip(&candidates)
+        .map(|(w, candidates)| {
+            if on_its_line(w, candidates) {
+                return DoneTarget::Open(w.line);
+            }
+            let nearest = candidates
+                .iter()
+                .filter(|t| t.open && !taken.contains(&t.line))
+                .min_by_key(|t| t.line.abs_diff(w.line));
+            if let Some(task) = nearest {
+                taken.insert(task.line);
+                DoneTarget::Open(task.line)
+            } else if candidates.iter().any(|t| !t.open) {
+                DoneTarget::Closed
+            } else {
+                DoneTarget::Missing
+            }
+        })
+        .collect()
+}
+
+/// The texts a task titled `title` in the widget may have in the note: the title itself, and —
+/// for a task quick-added over the home screen, which the widget shows as it was typed
+/// (`QuickAdd.optimisticTask`) — what is left of it once its Markdown and dates are read.
+fn title_forms(title: &str) -> Vec<String> {
+    let title = title.trim();
+    if title.is_empty() {
+        return Vec::new();
+    }
+    let typed = format!("- [ ] {title}\n");
+    let mut forms = vec![title.to_owned()];
+    if let Some(task) = parse_note("", &typed, &VaultConfig::default(), &TimeZone::UTC)
+        .tasks
+        .first()
+    {
+        forms.push(snapshot_task_text(&task.text));
+    }
+    forms
+}
+
+/// Checks the tasks `wanted` of the note at `path` off, in one write; the second value is how
+/// many were completed. Every entry is told apart: `true` when it is settled.
+fn check_off_tasks(
+    vault: &mut Vault,
+    index: &mut VaultIndex,
+    now: DateTime,
+    path: &str,
+    wanted: &[DoneTask<'_>],
+) -> (Vec<bool>, usize) {
+    let Ok(Some(before)) = read_for_edit(vault, path) else {
+        return (vec![false; wanted.len()], 0);
+    };
+    let targets = locate_done_tasks(path, &before, wanted);
+    // From the last line up: completing a recurring task inserts its next occurrence above it.
+    let lines: BTreeSet<usize> = targets
+        .iter()
+        .filter_map(|t| match t {
+            DoneTarget::Open(line) => Some(*line),
+            _ => None,
+        })
+        .collect();
+    let mut after = before.clone();
+    let mut completed = HashSet::new();
+    for &line in lines.iter().rev() {
+        let next = set_task_status(&after, line, TaskStatus::Done, now.date());
+        if next != after {
+            after = next;
+            completed.insert(line);
+        }
+    }
+    if !completed.is_empty() && !write_note(vault, index, path, &after, &before) {
+        completed.clear();
+    }
+    let settled = targets
+        .iter()
+        .map(|t| match t {
+            DoneTarget::Open(line) => completed.contains(line),
+            DoneTarget::Closed => true,
+            DoneTarget::Missing => false,
+        })
+        .collect();
+    (settled, completed.len())
 }
 
 /// Drains queued quick-add actions (`WidgetInbox.kt`) and checked-off tasks (`DoneQueue.kt`)
-/// into the open vault, reindexing every modified file.
+/// into the open vault, reindexing every modified file. The device keeps every entry queued until
+/// it is named in `applied_ids`.
 pub fn apply_widget_inbox(
     vault: &mut Vault,
     index: &mut VaultIndex,
@@ -281,10 +425,18 @@ pub fn apply_widget_inbox(
     language: UiLanguage,
     params: &WidgetsApplyInboxParams,
 ) -> Result<WidgetsApplyInboxResult, RpcError> {
+    if let Some(wanted) = params.vault.as_deref()
+        && wanted.trim_end_matches('/') != vault.root_path().trim_end_matches('/')
+    {
+        return Err(RpcError::invalid_params(
+            "The widget entries belong to another notebook than the open one",
+        ));
+    }
     let mut applied = 0usize;
     let mut failed = 0usize;
     let mut done_toggled = 0usize;
     let mut modified_paths: Vec<String> = Vec::new();
+    let mut applied_ids: Vec<String> = Vec::new();
     let mut failed_ids: Vec<String> = Vec::new();
     let mut first_failed_text: Option<String> = None;
 
@@ -328,11 +480,13 @@ pub fn apply_widget_inbox(
                     }
                     current = append_block(&current, &block);
                     applied += 1;
+                    applied_ids.push(action.id.clone());
                 }
                 saved = applied == 0 || write_note(vault, index, &journal_path, &current, &before);
             }
             if !saved {
                 applied = 0;
+                applied_ids.clear();
                 failed = actions.len();
                 failed_ids = actions.iter().map(|a| a.id.clone()).collect();
                 first_failed_text = actions.first().map(|a| a.text.clone());
@@ -342,46 +496,40 @@ pub fn apply_widget_inbox(
         }
     }
 
-    // 2. Apply checked-off tasks from `DoneQueue.kt` (`path:line`, the line 0-based as in the
-    // snapshot). A key given twice counts once, and a note's lines go from the last one up:
-    // completing a recurring task inserts its next occurrence above it.
-    let mut done = BTreeMap::new();
-    for raw_key in &params.done_keys {
-        let Some((path, line)) = raw_key.trim().rsplit_once(':') else {
-            continue;
-        };
-        let Ok(line) = line.parse::<usize>() else {
-            continue;
-        };
-        if !path.is_empty() {
-            done.insert((path, Reverse(line)), raw_key);
+    // 2. Check tasks off (`DoneQueue.kt`), note by note. An entry given twice counts once.
+    let mut done: BTreeMap<&str, Vec<(DoneTask<'_>, Vec<&str>)>> = BTreeMap::new();
+    let items = params
+        .done_items
+        .iter()
+        .map(|i| (i.id.as_str(), i.path.as_str(), i.line, i.title.trim()));
+    let keys = params.done_keys.iter().filter_map(|key| {
+        let (path, line) = key.trim().rsplit_once(':')?;
+        Some((key.as_str(), path, line.parse().ok()?, ""))
+    });
+    for (id, path, line, title) in items.chain(keys) {
+        let task = DoneTask { line, title };
+        let of_note = done.entry(path).or_default();
+        match of_note.iter_mut().find(|(t, _)| *t == task) {
+            Some((_, ids)) if ids.contains(&id) => {}
+            Some((_, ids)) => ids.push(id),
+            None => of_note.push((task, vec![id])),
         }
     }
-    for ((path, Reverse(line)), raw_key) in done {
-        let text = match read_for_edit(vault, path) {
-            Ok(Some(text)) => text,
-            Ok(None) => continue,
-            Err(()) => {
+    for (path, entries) in done {
+        let wanted: Vec<DoneTask<'_>> = entries.iter().map(|(task, _)| *task).collect();
+        let (settled, completed) = check_off_tasks(vault, index, now, path, &wanted);
+        done_toggled += completed;
+        if completed > 0 && !modified_paths.iter().any(|p| p == path) {
+            modified_paths.push(path.to_owned());
+        }
+        for ((_, ids), settled) in entries.iter().zip(settled) {
+            let ids = ids.iter().map(|id| (*id).to_owned());
+            if settled {
+                applied_ids.extend(ids);
+            } else {
                 failed += 1;
-                failed_ids.push(raw_key.clone());
-                continue;
+                failed_ids.extend(ids);
             }
-        };
-        if !is_open_task(path, &text, line) {
-            continue;
-        }
-        let next = set_task_status(&text, line, TaskStatus::Done, now.date());
-        if next == text {
-            continue;
-        }
-        if write_note(vault, index, path, &next, &text) {
-            done_toggled += 1;
-            if !modified_paths.iter().any(|p| p == path) {
-                modified_paths.push(path.to_owned());
-            }
-        } else {
-            failed += 1;
-            failed_ids.push(raw_key.clone());
         }
     }
 
@@ -401,6 +549,7 @@ pub fn apply_widget_inbox(
         done_toggled,
         message,
         modified_paths,
+        applied_ids,
         failed_ids,
     })
 }
@@ -413,6 +562,7 @@ mod tests {
     use jiff::civil::date;
 
     use super::*;
+    use crate::protocol::WidgetDoneItem;
 
     #[test]
     fn widget_snapshot_and_inbox_roundtrip_via_brulion_app_widgets() {
@@ -469,6 +619,7 @@ mod tests {
             &WidgetsApplyInboxParams {
                 actions_json: r#"[{"id":"a1","kind":"task","text":"Call dentist","date":"2026-12-10","time":"14:00","alarm":true}]"#.into(),
                 done_keys: vec![format!("{journal_rel}:0")],
+                ..Default::default()
             },
         )
         .expect("apply inbox");
@@ -514,6 +665,7 @@ mod tests {
             &WidgetsApplyInboxParams {
                 actions_json: actions_json.into(),
                 done_keys: done_keys.to_vec(),
+                ..Default::default()
             },
         )
         .expect("apply inbox")
@@ -703,6 +855,184 @@ mod tests {
              - [x] Śmieci 🔁 every week 📅 2026-12-10 ✅ 2026-12-10\n\
              - [ ] Kwiaty 🔁 every week 📅 2026-12-17\n\
              - [x] Kwiaty 🔁 every week 📅 2026-12-10 ✅ 2026-12-10\n"
+        );
+    }
+
+    fn done(id: &str, path: &str, line: usize, title: &str) -> WidgetDoneItem {
+        WidgetDoneItem {
+            id: id.into(),
+            path: path.into(),
+            line,
+            title: title.into(),
+        }
+    }
+
+    fn check_off(vault: &mut Vault, items: &[WidgetDoneItem]) -> WidgetsApplyInboxResult {
+        let mut index = VaultIndex::new(brulion_markdown::VaultConfig::default());
+        apply_widget_inbox(
+            vault,
+            &mut index,
+            date(2026, 12, 10).at(9, 30, 0, 0),
+            UiLanguage::Pl,
+            &WidgetsApplyInboxParams {
+                done_items: items.to_vec(),
+                ..Default::default()
+            },
+        )
+        .expect("apply inbox")
+    }
+
+    #[test]
+    fn task_moved_by_lines_inserted_above_is_the_only_one_checked_off() {
+        let mut vault = mem_vault();
+        let mut index = VaultIndex::new(brulion_markdown::VaultConfig::default());
+        let seen =
+            "# Zakupy\n- [ ] Kupić żółty ser ąę 📅 2026-12-10\n- [ ] Oddać książki 📅 2026-12-10\n";
+        assert!(vault.write_text("Dom.md", seen, ChangeSource::User));
+        index.update("Dom.md", seen);
+        let line = snapshot_line(&mut vault, &mut index, "żółty ser") as usize;
+        // A sync puts two lines above: the snapshot's line is now a neighbour's.
+        let synced = "# Zakupy\n- [ ] Zadzwonić do Łucji\n- [ ] Śledzie\n- [ ] Kupić żółty ser ąę 📅 2026-12-10\n- [ ] Oddać książki 📅 2026-12-10\n";
+        assert!(vault.write_text("Dom.md", synced, ChangeSource::User));
+
+        let result = check_off(
+            &mut vault,
+            &[done("d1", "Dom.md", line, "Kupić żółty ser ąę")],
+        );
+
+        assert_eq!(
+            vault.read_text("Dom.md").expect("note"),
+            "# Zakupy\n- [ ] Zadzwonić do Łucji\n- [ ] Śledzie\n- [x] Kupić żółty ser ąę 📅 2026-12-10 ✅ 2026-12-10\n- [ ] Oddać książki 📅 2026-12-10\n"
+        );
+        assert_eq!((result.done_toggled, result.failed), (1, 0));
+        assert_eq!(result.applied_ids, ["d1"]);
+        assert!(result.failed_ids.is_empty());
+    }
+
+    #[test]
+    fn task_no_longer_in_the_note_fails_without_touching_its_neighbour() {
+        let mut vault = mem_vault();
+        let body = "- [ ] Oddać książki\n- [ ] Śledzie\n";
+        assert!(vault.write_text("Dom.md", body, ChangeSource::User));
+
+        let result = check_off(
+            &mut vault,
+            &[
+                done("gone", "Dom.md", 0, "Kupić żółty ser ąę"),
+                done("no-note", "Usunięta.md", 0, "Kupić żółty ser ąę"),
+                done("ok", "Dom.md", 1, "Śledzie"),
+            ],
+        );
+
+        assert_eq!(
+            vault.read_text("Dom.md").expect("note"),
+            "- [ ] Oddać książki\n- [x] Śledzie ✅ 2026-12-10\n"
+        );
+        assert_eq!((result.done_toggled, result.failed), (1, 2));
+        assert_eq!(result.applied_ids, ["ok"]);
+        assert_eq!(result.failed_ids, ["gone", "no-note"]);
+    }
+
+    #[test]
+    fn task_already_closed_is_settled_without_a_change() {
+        let mut vault = mem_vault();
+        let body = "- [ ] Oddać książki\n- [x] Kupić żółty ser ąę ✅ 2026-12-09\n";
+        assert!(vault.write_text("Dom.md", body, ChangeSource::User));
+
+        let result = check_off(&mut vault, &[done("d1", "Dom.md", 0, "Kupić żółty ser ąę")]);
+
+        assert_eq!(vault.read_text("Dom.md").expect("note"), body);
+        assert_eq!((result.done_toggled, result.failed), (0, 0));
+        assert_eq!(result.applied_ids, ["d1"]);
+        assert!(result.modified_paths.is_empty());
+    }
+
+    #[test]
+    fn two_tasks_with_one_text_are_both_checked_off_after_a_shift() {
+        let mut vault = mem_vault();
+        let body = "- [ ] Nowe\n- [ ] Woda\n- [ ] Śmieci 🔁 every week 📅 2026-12-10\n- [ ] Woda\n- [ ] Woda\n";
+        assert!(vault.write_text("Dom.md", body, ChangeSource::User));
+
+        // Queued at lines 0, 1 and 2; one line was inserted above. The same entry given twice
+        // must not take the third "Woda" or complete the next "Śmieci".
+        let result = check_off(
+            &mut vault,
+            &[
+                done("a", "Dom.md", 0, "Woda"),
+                done("b", "Dom.md", 1, "Śmieci"),
+                done("c", "Dom.md", 2, "Woda"),
+                done("b", "Dom.md", 1, "Śmieci"),
+            ],
+        );
+
+        assert_eq!(
+            vault.read_text("Dom.md").expect("note"),
+            "- [ ] Nowe\n- [x] Woda ✅ 2026-12-10\n\
+             - [ ] Śmieci 🔁 every week 📅 2026-12-17\n\
+             - [x] Śmieci 🔁 every week 📅 2026-12-10 ✅ 2026-12-10\n\
+             - [x] Woda ✅ 2026-12-10\n- [ ] Woda\n"
+        );
+        assert_eq!((result.done_toggled, result.failed), (3, 0));
+    }
+
+    /// A task quick-added over the home screen is in the widget with the text as it was typed
+    /// (`QuickAdd.optimisticTask`), not as the index reads it.
+    #[test]
+    fn task_is_found_by_the_text_typed_in_quick_add() {
+        let mut vault = mem_vault();
+        let body = "- [ ] Inne\n- [ ] Kupić **żółty** [[Ser]] 📅 2026-12-10\n";
+        assert!(vault.write_text("Dom.md", body, ChangeSource::User));
+
+        let result = check_off(
+            &mut vault,
+            &[done(
+                "d1",
+                "Dom.md",
+                0,
+                "Kupić **żółty** [[Ser]] 📅 2026-12-10",
+            )],
+        );
+
+        assert_eq!(
+            vault.read_text("Dom.md").expect("note"),
+            "- [ ] Inne\n- [x] Kupić **żółty** [[Ser]] 📅 2026-12-10 ✅ 2026-12-10\n"
+        );
+        assert_eq!(result.applied_ids, ["d1"]);
+    }
+
+    #[test]
+    fn every_saved_entry_is_named_in_applied_ids() {
+        let mut vault = mem_vault();
+        let result = apply(
+            &mut vault,
+            r#"[{"id":"a1","kind":"task","text":"Zadzwonić do Zośki"},{"id":"a2","kind":"note","text":"  "}]"#,
+            &[],
+        );
+        assert_eq!(result.applied_ids, ["a1"]);
+        assert_eq!(result.failed_ids, ["a2"]);
+    }
+
+    #[test]
+    fn entries_of_another_notebook_are_refused() {
+        let mut vault = mem_vault();
+        let mut index = VaultIndex::new(brulion_markdown::VaultConfig::default());
+        let now = date(2026, 12, 10).at(9, 30, 0, 0);
+        let journal = journal_file_for(&mut vault, now.date());
+        let mut params = WidgetsApplyInboxParams {
+            actions_json: QUICK_ADD.into(),
+            vault: Some("/inny-notatnik".into()),
+            ..Default::default()
+        };
+
+        let refused = apply_widget_inbox(&mut vault, &mut index, now, UiLanguage::Pl, &params);
+
+        assert!(refused.is_err(), "{refused:?}");
+        assert!(vault.read_binary(&journal).is_none());
+        params.vault = Some("/vault".into());
+        let applied = apply_widget_inbox(&mut vault, &mut index, now, UiLanguage::Pl, &params);
+        assert_eq!(
+            applied.expect("the open notebook").applied_ids,
+            ["a1", "a2"]
         );
     }
 }

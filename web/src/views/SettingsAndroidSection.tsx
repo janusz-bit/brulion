@@ -22,6 +22,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { Badge, Button, Chip, SegmentedControl, Spinner } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
 import {
+  ackAndroidWidgetInbox,
   getAndroidWidgetStatus,
   isAndroidPlayBuild,
   pickAndroidRingtone,
@@ -31,12 +32,16 @@ import {
   scheduleAndroidBackgroundCheck,
   setAndroidAgentService,
   syncAndroidSafFolder,
-  takeAndroidWidgetInbox,
   type AndroidPermissionKind,
   type AndroidPermissionsState,
   type AndroidWidgetStatus,
   type AppSettingsSnapshot,
 } from '@/rpc';
+import {
+  applyAndroidWidgetInbox,
+  widgetInboxSavedCount,
+  widgetInboxSummaryItems,
+} from '@/shell/widgetInbox';
 import { useAppStore } from '@/store/appStore';
 import {
   InlineConfirm,
@@ -190,6 +195,7 @@ export function SettingsAndroidSection({
   const updateSettings = useAppStore((s) => s.updateSettings);
   const lockStatus = useAppStore((s) => s.lockStatus);
   const vaultPath = useAppStore((s) => s.vaultPath);
+  const isDocsVault = useAppStore((s) => s.isDocsVault);
   const agentThreads = useAppStore((s) => s.agentThreads);
   const refreshCoreData = useAppStore((s) => s.refreshCoreData);
 
@@ -222,6 +228,9 @@ export function SettingsAndroidSection({
   const [widgetsProcessBusy, setWidgetsProcessBusy] = useState(false);
   const [widgetsFeedback, setWidgetsFeedback] = useState<string | null>(null);
   const [widgetsError, setWidgetsError] = useState<string | null>(null);
+  /** The entries the last processing could not save: still queued until saved or discarded. */
+  const [inboxFailed, setInboxFailed] = useState<{ ids: string[]; message: string } | null>(null);
+  const [confirmInboxDiscard, setConfirmInboxDiscard] = useState(false);
 
   // Card 3: Copy feedback
   const [copiedId, setCopiedId] = useState<string | null>(null);
@@ -258,13 +267,23 @@ export function SettingsAndroidSection({
     void isAndroidPlayBuild().then((isPlay) => {
       if (active) setPlayBuild(isPlay);
     });
-    void getAndroidWidgetStatus().then((status) => {
+    return () => {
+      active = false;
+    };
+  }, [isAndroid]);
+
+  useEffect(() => {
+    if (!isAndroid) return;
+    let active = true;
+    setInboxFailed(null);
+    setConfirmInboxDiscard(false);
+    void getAndroidWidgetStatus(vaultPath).then((status) => {
       if (active) setWidgetStatus(status);
     });
     return () => {
       active = false;
     };
-  }, [isAndroid]);
+  }, [isAndroid, vaultPath]);
 
   useEffect(() => {
     if (!isAndroid || !onRefreshPermissions) return;
@@ -445,7 +464,7 @@ export function SettingsAndroidSection({
         locked: lockStatus.locked,
       });
       const published = await publishAndroidWidgetSnapshot(snap.snapshotJson);
-      const nextStatus = await getAndroidWidgetStatus();
+      const nextStatus = await getAndroidWidgetStatus(vaultPath);
       setWidgetStatus({
         ...nextStatus,
         tasksCount: published.tasksWidgets || nextStatus.tasksCount,
@@ -462,25 +481,40 @@ export function SettingsAndroidSection({
   };
 
   const handleProcessWidgetInbox = async () => {
-    if (!client) return;
+    if (!client || !vaultPath || isDocsVault) return;
     setWidgetsProcessBusy(true);
     setWidgetsError(null);
     setWidgetsFeedback(null);
+    setInboxFailed(null);
+    setConfirmInboxDiscard(false);
     try {
-      const inbox = await takeAndroidWidgetInbox();
-      const applied = await client.call('widgets.applyInbox', {
-        actionsJson: inbox.actionsJson,
-        doneKeys: inbox.doneKeys,
-      });
-      const count = applied.applied + applied.doneToggled;
+      const { result, names } = await applyAndroidWidgetInbox(client, vaultPath);
+      const count = result ? widgetInboxSavedCount(result) : 0;
       setWidgetsFeedback(t('androidSetWidgetsProcessed', { count }));
-      const nextStatus = await getAndroidWidgetStatus();
-      setWidgetStatus(nextStatus);
+      const failed = result
+        ? widgetInboxSummaryItems(result, t, names).find((item) => !item.ok)
+        : undefined;
+      if (result && failed) {
+        setInboxFailed({ ids: result.failedIds, message: `${failed.text} · ${failed.error}` });
+      }
+      setWidgetStatus(await getAndroidWidgetStatus(vaultPath));
       await refreshCoreData();
     } catch (err) {
       setWidgetsError(err instanceof Error ? err.message : String(err));
     } finally {
       setWidgetsProcessBusy(false);
+    }
+  };
+
+  const handleDiscardFailedInbox = async () => {
+    if (!inboxFailed) return;
+    setConfirmInboxDiscard(false);
+    try {
+      await ackAndroidWidgetInbox(inboxFailed.ids);
+      setInboxFailed(null);
+      setWidgetStatus(await getAndroidWidgetStatus(vaultPath));
+    } catch (err) {
+      setWidgetsError(err instanceof Error ? err.message : String(err));
     }
   };
 
@@ -874,7 +908,7 @@ export function SettingsAndroidSection({
                 <Button
                   variant="secondary"
                   size="sm"
-                  disabled={widgetStatus.pendingInbox === 0}
+                  disabled={widgetStatus.pendingInbox === 0 || isDocsVault}
                   loading={widgetsProcessBusy}
                   data-testid="settings-android-widgets-process-btn"
                   onClick={() => void handleProcessWidgetInbox()}
@@ -883,6 +917,35 @@ export function SettingsAndroidSection({
                 </Button>
               </div>
             </div>
+
+            {inboxFailed && confirmInboxDiscard ? (
+              <InlineConfirm
+                prompt={inboxFailed.message}
+                confirmLabel={t('androidShareDiscardConfirm')}
+                testId="settings-android-widgets-inbox-discard-confirm"
+                confirmTestId="settings-android-widgets-inbox-discard-yes"
+                cancelTestId="settings-android-widgets-inbox-discard-no"
+                onConfirm={() => void handleDiscardFailedInbox()}
+                onCancel={() => setConfirmInboxDiscard(false)}
+              />
+            ) : inboxFailed ? (
+              <div
+                className="sp-inline-error"
+                role="alert"
+                data-testid="settings-android-widgets-inbox-failed"
+              >
+                <CircleAlert size={13} aria-hidden="true" />
+                <span>{inboxFailed.message}</span>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  data-testid="settings-android-widgets-inbox-discard"
+                  onClick={() => setConfirmInboxDiscard(true)}
+                >
+                  {t('androidShareDiscardConfirm')}
+                </Button>
+              </div>
+            ) : null}
 
             <div className="sa-actions">
               <Button

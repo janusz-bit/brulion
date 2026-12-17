@@ -160,13 +160,44 @@ pub struct TakeWidgetInboxArgs {
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct AckWidgetInboxArgs {
+    pub ids: Vec<String>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AckWidgetInboxResult {
+    #[serde(default)]
+    pub removed: u32,
+}
+
+/// A task checked off in the Tasks widget (`WidgetDoneItem` of `brulion-app-shell`).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WidgetDoneItem {
+    pub id: String,
+    pub path: String,
+    pub line: u32,
+    #[serde(default)]
+    pub title: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct WidgetInboxPayload {
     #[serde(default)]
     pub actions_json: String,
     #[serde(default)]
-    pub done_keys: Vec<String>,
+    pub done_items: Vec<WidgetDoneItem>,
     #[serde(default)]
     pub pending_count: u32,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WidgetStatusArgs {
+    #[serde(default)]
+    pub vault: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]

@@ -10,17 +10,18 @@ use tauri::{
 };
 
 use crate::models::{
-    normalize_channel_id, normalize_reminders, normalize_sound_kind, Activation, AgentServiceArgs,
-    AgentServiceResult, AndroidReminder, AutomationUriResult, BackHandlerArgs, BackgroundCheckArgs,
-    BackgroundCheckRunResult, BackgroundCheckStatusResult, BiometricAuthArgs, BiometricAuthResult,
-    CaptureCameraPhotoArgs, CaptureCameraPhotoResult, EncodeWavToM4aArgs, EncodeWavToM4aResult,
-    Granted, NativeSpellCheckArgs, NativeSpellCheckResult, NotificationChannelArgs,
-    OpenWithFileArgs, OpenWithFileResult, PickRingtoneArgs, PickRingtoneResult, PrintPdfArgs,
-    PrintPdfResult, PublishWidgetSnapshotArgs, PublishWidgetSnapshotResult, RefreshShortcutsArgs,
+    normalize_channel_id, normalize_reminders, normalize_sound_kind, AckWidgetInboxArgs,
+    AckWidgetInboxResult, Activation, AgentServiceArgs, AgentServiceResult, AndroidReminder,
+    AutomationUriResult, BackHandlerArgs, BackgroundCheckArgs, BackgroundCheckRunResult,
+    BackgroundCheckStatusResult, BiometricAuthArgs, BiometricAuthResult, CaptureCameraPhotoArgs,
+    CaptureCameraPhotoResult, EncodeWavToM4aArgs, EncodeWavToM4aResult, Granted,
+    NativeSpellCheckArgs, NativeSpellCheckResult, NotificationChannelArgs, OpenWithFileArgs,
+    OpenWithFileResult, PickRingtoneArgs, PickRingtoneResult, PrintPdfArgs, PrintPdfResult,
+    PublishWidgetSnapshotArgs, PublishWidgetSnapshotResult, RefreshShortcutsArgs,
     RefreshShortcutsResult, SafListTreeArgs, SafListTreeResult, SafSyncFolderArgs,
     SafSyncFolderResult, SafTreeResult, ScheduleArgs, ScheduleResult, SecureWindowArgs,
     SensitiveClipboardArgs, SharePayloadResult, SystemBarsArgs, TakeWidgetInboxArgs,
-    WidgetInboxPayload, WidgetStatusResult,
+    WidgetInboxPayload, WidgetStatusArgs, WidgetStatusResult,
 };
 
 const PLUGIN_IDENTIFIER: &str = "io.github.januszbit.brulion.android";
@@ -161,10 +162,18 @@ pub(crate) async fn take_widget_inbox<R: Runtime>(
     call(app, "takeWidgetInbox", TakeWidgetInboxArgs { vault }).await
 }
 
+pub(crate) async fn ack_widget_inbox<R: Runtime>(
+    app: &AppHandle<R>,
+    ids: Vec<String>,
+) -> Result<AckWidgetInboxResult, String> {
+    call(app, "ackWidgetInbox", AckWidgetInboxArgs { ids }).await
+}
+
 pub(crate) async fn widget_status<R: Runtime>(
     app: &AppHandle<R>,
+    vault: Option<String>,
 ) -> Result<WidgetStatusResult, String> {
-    call(app, "widgetStatus", ()).await
+    call(app, "widgetStatus", WidgetStatusArgs { vault }).await
 }
 
 pub(crate) async fn take_share_payload<R: Runtime>(

@@ -19,6 +19,7 @@ pub const COMMANDS: &[&str] = &[
     "set_back_handler_enabled",
     "publish_widget_snapshot",
     "take_widget_inbox",
+    "ack_widget_inbox",
     "widget_status",
     "take_share_payload",
     "take_automation_uri",

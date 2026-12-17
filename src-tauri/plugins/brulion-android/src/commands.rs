@@ -4,11 +4,12 @@
 use tauri::{command, AppHandle, Runtime};
 
 use crate::models::{
-    Activation, AgentServiceArgs, AgentServiceResult, AndroidReminder, AutomationUriResult,
-    BackgroundCheckArgs, BackgroundCheckRunResult, BackgroundCheckStatusResult, BiometricAuthArgs,
-    BiometricAuthResult, CaptureCameraPhotoArgs, CaptureCameraPhotoResult, EncodeWavToM4aArgs,
-    EncodeWavToM4aResult, Granted, NativeSpellCheckArgs, NativeSpellCheckResult, OpenWithFileArgs,
-    OpenWithFileResult, PickRingtoneArgs, PickRingtoneResult, PrintPdfArgs, PrintPdfResult,
+    AckWidgetInboxResult, Activation, AgentServiceArgs, AgentServiceResult, AndroidReminder,
+    AutomationUriResult, BackgroundCheckArgs, BackgroundCheckRunResult,
+    BackgroundCheckStatusResult, BiometricAuthArgs, BiometricAuthResult, CaptureCameraPhotoArgs,
+    CaptureCameraPhotoResult, EncodeWavToM4aArgs, EncodeWavToM4aResult, Granted,
+    NativeSpellCheckArgs, NativeSpellCheckResult, OpenWithFileArgs, OpenWithFileResult,
+    PickRingtoneArgs, PickRingtoneResult, PrintPdfArgs, PrintPdfResult,
     PublishWidgetSnapshotResult, RefreshShortcutsArgs, RefreshShortcutsResult, SafListTreeArgs,
     SafListTreeResult, SafSyncFolderArgs, SafSyncFolderResult, SafTreeResult, ScheduleResult,
     SecureWindowArgs, SharePayloadResult, WidgetInboxPayload, WidgetStatusResult,
@@ -118,10 +119,19 @@ pub(crate) async fn take_widget_inbox<R: Runtime>(
 }
 
 #[command]
+pub(crate) async fn ack_widget_inbox<R: Runtime>(
+    app: AppHandle<R>,
+    ids: Vec<String>,
+) -> Result<AckWidgetInboxResult, String> {
+    platform::ack_widget_inbox(&app, ids).await
+}
+
+#[command]
 pub(crate) async fn widget_status<R: Runtime>(
     app: AppHandle<R>,
+    vault: Option<String>,
 ) -> Result<WidgetStatusResult, String> {
-    platform::widget_status(&app).await
+    platform::widget_status(&app, vault).await
 }
 
 #[command]

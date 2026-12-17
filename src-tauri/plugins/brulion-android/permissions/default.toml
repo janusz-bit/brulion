@@ -25,6 +25,7 @@ permissions = [
   "allow-set-back-handler-enabled",
   "allow-publish-widget-snapshot",
   "allow-take-widget-inbox",
+  "allow-ack-widget-inbox",
   "allow-widget-status",
   "allow-take-share-payload",
   "allow-take-automation-uri",

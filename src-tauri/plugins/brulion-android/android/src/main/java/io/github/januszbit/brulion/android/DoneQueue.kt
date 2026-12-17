@@ -20,6 +20,17 @@ internal data class DoneRequest(
   val day: String,
   val vault: String = ""
 ) {
+  /** The id the app sees and acknowledges the entry by ([queueEntryId]). */
+  val entryId: String get() = queueEntryId(this)
+
+  /** A `doneItems` entry of `widgets.applyInbox`: the title finds the task again if it moved. */
+  fun toDoneItem(): JSONObject =
+    JSONObject()
+      .put("id", entryId)
+      .put("path", path)
+      .put("line", line.coerceAtLeast(0))
+      .put("title", title)
+
   fun toJson(): JSONObject =
     JSONObject()
       .put("key", key)
@@ -42,10 +53,7 @@ internal data class DoneRequest(
         reminder.vault
       )
 
-    /**
-     * A task checked off in the Tasks widget. [path] and [line] are the snapshot's (the line
-     * 0-based): the plugin hands them to `widgets.applyInbox` as "path:line".
-     */
+    /** A task checked off in the Tasks widget. [path], [line] (0-based) and [title] are the snapshot's. */
     fun ofWidgetTask(path: String, line: Int, title: String, day: YmdDate, vault: String): DoneRequest =
       DoneRequest("$path:$line", day.toString(), path, line, title, day.toString(), vault)
 
@@ -66,7 +74,8 @@ internal data class DoneRequest(
 }
 
 /**
- * Queued task completions waiting to be applied by the Rust shell (`takeWidgetInbox` -> `widgets.applyInbox`).
+ * Queued task completions waiting to be applied by the Rust shell (`takeWidgetInbox` ->
+ * `widgets.applyInbox` -> `ackWidgetInbox`); only [acknowledge] removes one.
  */
 internal object DoneQueue {
   const val MAX_ENTRIES = 100
@@ -82,22 +91,30 @@ internal object DoneQueue {
     }
   }
 
+  /** The completions queued for the notebook [vault] (all of them when empty); they stay queued. */
+  fun peek(context: Context, vault: String): List<DoneRequest> =
+    split(
+      context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).getString(KEY_QUEUE, null),
+      vault
+    ).first
+
+  /** Takes the completions named by [ids] ([DoneRequest.entryId]) off the queue; how many it were. */
   @SuppressLint("ApplySharedPref")
-  fun take(context: Context, vault: String = ""): String =
+  fun acknowledge(context: Context, ids: Set<String>): Int =
     synchronized(AlarmScheduler.lock) {
       val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-      val raw = prefs.getString(KEY_QUEUE, null) ?: return "[]"
-      val (taken, kept) = split(raw, vault)
-      val edit = prefs.edit()
-      if (kept.isEmpty()) edit.remove(KEY_QUEUE) else edit.putString(KEY_QUEUE, toJson(kept))
-      edit.commit()
-      toJson(taken)
+      val raw = prefs.getString(KEY_QUEUE, null)
+      val kept = without(raw, ids)
+      val removed = parse(raw).size - kept.size
+      if (removed > 0) {
+        val edit = prefs.edit()
+        if (kept.isEmpty()) edit.remove(KEY_QUEUE) else edit.putString(KEY_QUEUE, toJson(kept))
+        check(edit.commit()) { "could not write the completion queue" }
+      }
+      removed
     }
 
-  fun size(context: Context): Int =
-    parse(
-      context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).getString(KEY_QUEUE, null)
-    ).size
+  fun without(raw: String?, ids: Set<String>): List<DoneRequest> = parse(raw).filterNot { it.entryId in ids }
 
   fun split(raw: String?, vault: String): Pair<List<DoneRequest>, List<DoneRequest>> =
     parse(raw).partition { vault.isEmpty() || it.vault.isEmpty() || it.vault == vault }
