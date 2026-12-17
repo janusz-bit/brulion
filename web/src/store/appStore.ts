@@ -5547,15 +5547,71 @@ export const useAppStore = create<AppState>((set, get) => ({
                 runningAgentsCount: refreshed.runningCount,
               }));
             } else if (outcome.kind === 'error') {
-              const errorMessage = {
-                id: replyMessageId,
-                role: 'assistant' as const,
-                text: failedAiReplyText(get().language, finalText, errMsg),
-                timestamp: replyTimestamp,
-                ...(finalThinking?.trim() ? { thinking: finalThinking } : {}),
-                workLog: resolvedAgentName,
-              };
+              const errorText = failedAiReplyText(get().language, finalText, errMsg);
+              const trimmedThinking = finalThinking?.trim() ? finalThinking : undefined;
+              let persistedThread: AgentThread | null = null;
+              if (currentClient) {
+                try {
+                  const backendHasUserPrompt = Boolean(
+                    refreshedThread &&
+                      refreshedThread.messages.at(-1)?.role === 'user' &&
+                      refreshedThread.messages.at(-1)?.text.trim() === trimmedMessage,
+                  );
+                  const persisted = await currentClient.call('agents.recordTurn', {
+                    threadId: targetThreadId,
+                    title:
+                      refreshedThread?.title ??
+                      get().agentThreads.find((th) => th.id === targetThreadId)?.title,
+                    project:
+                      effectiveProject ?? translate(get().language, 'agentsUnifiedSectionNotes'),
+                    model: resolvedAgentName,
+                    mode: effectiveMode ?? 'build',
+                    ...(backendHasUserPrompt ? {} : { userMessage: trimmedMessage }),
+                    assistantMessage: errorText,
+                    ...(trimmedThinking ? { thinking: trimmedThinking } : {}),
+                    workLog: resolvedAgentName,
+                  });
+                  persistedThread = { ...persisted.thread, state: 'failed' };
+                } catch {
+                  // Keep in-memory thread if vault isn't writable
+                }
+              }
+
               set((state) => {
+                if (persistedThread) {
+                  const mergedThread = persistedThread;
+                  const hasTarget = state.agentThreads.some(
+                    (th) => th.id === mergedThread.id || th.id === targetThreadId,
+                  );
+                  const updatedThreads = hasTarget
+                    ? state.agentThreads
+                        .map((th) =>
+                          th.id === mergedThread.id || th.id === targetThreadId ? mergedThread : th,
+                        )
+                        .filter(
+                          (th, idx, arr) => arr.findIndex((item) => item.id === th.id) === idx,
+                        )
+                    : [mergedThread, ...state.agentThreads];
+                  return {
+                    ...(state.activeAiStream?.streamId === streamId
+                      ? { activeAiStream: null }
+                      : {}),
+                    ...(state.activeThreadId === targetThreadId
+                      ? { activeThreadId: mergedThread.id }
+                      : {}),
+                    agentThreads: updatedThreads,
+                    runningAgentsCount: updatedThreads.filter((th) => th.state === 'working')
+                      .length,
+                  };
+                }
+                const errorMessage = {
+                  id: replyMessageId,
+                  role: 'assistant' as const,
+                  text: errorText,
+                  timestamp: replyTimestamp,
+                  ...(trimmedThinking ? { thinking: trimmedThinking } : {}),
+                  workLog: resolvedAgentName,
+                };
                 const updatedThreads = state.agentThreads.map((th) =>
                   th.id === targetThreadId
                     ? {
@@ -5978,19 +6034,6 @@ export const useAppStore = create<AppState>((set, get) => ({
 
         const answered = res.ok || (wasStopped && Boolean(res.text || streamSnapshot?.text));
         const errMsg = res.error || streamSnapshot?.error || 'Unknown AI provider error';
-        // What a broken-off stream had already produced stays in the thread, beside the error.
-        const hasPartialContent = Boolean(
-          res.text.trim() ||
-            streamSnapshot?.text.trim() ||
-            res.thinking.trim() ||
-            streamSnapshot?.thinking.trim() ||
-            res.proposedChanges.length ||
-            streamSnapshot?.proposedChanges.length ||
-            res.question ||
-            streamSnapshot?.question ||
-            res.drawings.length ||
-            streamSnapshot?.drawings.length,
-        );
 
         if (!answered) {
           get().pushToast({
@@ -6000,186 +6043,162 @@ export const useAppStore = create<AppState>((set, get) => ({
           });
         }
 
-        if (answered || hasPartialContent) {
-          const resolvedModel = res.model || activeModelLabel;
-          const tokenSuffix =
-            res.inputTokens > 0 || res.outputTokens > 0
-              ? ` · ${res.inputTokens} in / ${res.outputTokens} out`
-              : '';
-          const replyText = res.text.trim() ? res.text : streamSnapshot?.text || '';
-          const finalText = answered ? replyText : failedAiReplyText(language, replyText, errMsg);
-          const finalState: AgentThread['state'] = answered ? 'idle' : 'failed';
-          const streamedThinking = res.thinking.trim()
-            ? res.thinking
-            : streamSnapshot?.thinking ?? '';
-          const finalThinking = streamedThinking.trim() ? streamedThinking : undefined;
-          const finalWorkLog = res.workLog || `${resolvedModel}${tokenSuffix}`;
-          const streamStatusByChangeId = new Map<string, AgentProposedChange['status']>();
-          for (const sc of streamSnapshot?.proposedChanges ?? []) {
-            if (sc.status && sc.status !== 'pending') {
-              streamStatusByChangeId.set(sc.id, sc.status);
-            }
+        // Keep and persist every turn — including failures before any token arrived — so
+        // follow-up turns and thread reloads never wipe the user's question or error reply.
+        const resolvedModel = res.model || activeModelLabel;
+        const tokenSuffix =
+          res.inputTokens > 0 || res.outputTokens > 0
+            ? ` · ${res.inputTokens} in / ${res.outputTokens} out`
+            : '';
+        const replyText = res.text.trim() ? res.text : streamSnapshot?.text || '';
+        const finalText = answered ? replyText : failedAiReplyText(language, replyText, errMsg);
+        const finalState: AgentThread['state'] = answered ? 'idle' : 'failed';
+        const streamedThinking = res.thinking.trim()
+          ? res.thinking
+          : streamSnapshot?.thinking ?? '';
+        const finalThinking = streamedThinking.trim() ? streamedThinking : undefined;
+        const finalWorkLog = res.workLog || `${resolvedModel}${tokenSuffix}`;
+        const streamStatusByChangeId = new Map<string, AgentProposedChange['status']>();
+        for (const sc of streamSnapshot?.proposedChanges ?? []) {
+          if (sc.status && sc.status !== 'pending') {
+            streamStatusByChangeId.set(sc.id, sc.status);
           }
-          const rawProposals =
-            res.proposedChanges.length > 0
-              ? res.proposedChanges
-              : streamSnapshot?.proposedChanges ?? [];
-          const finalProposals = rawProposals.map((c) => {
-            const decided = streamStatusByChangeId.get(c.id);
-            return decided ? { ...c, status: decided } : c;
-          });
-          const finalQuestion = res.question ?? streamSnapshot?.question;
-          const finalDrawings =
-            res.drawings.length > 0 ? res.drawings : streamSnapshot?.drawings ?? [];
-          const changedFiles = finalProposals.map((c) => c.pageId);
+        }
+        const rawProposals =
+          res.proposedChanges.length > 0
+            ? res.proposedChanges
+            : streamSnapshot?.proposedChanges ?? [];
+        const finalProposals = rawProposals.map((c) => {
+          const decided = streamStatusByChangeId.get(c.id);
+          return decided ? { ...c, status: decided } : c;
+        });
+        const finalQuestion = res.question ?? streamSnapshot?.question;
+        const finalDrawings =
+          res.drawings.length > 0 ? res.drawings : streamSnapshot?.drawings ?? [];
+        const changedFiles = finalProposals.map((c) => c.pageId);
 
-          const assistantMessage = {
-            id: replyMessageId,
-            role: 'assistant' as const,
-            text: finalText,
-            timestamp: replyTimestamp,
+        const assistantMessage = {
+          id: replyMessageId,
+          role: 'assistant' as const,
+          text: finalText,
+          timestamp: replyTimestamp,
+          ...(finalThinking ? { thinking: finalThinking } : {}),
+          workLog: finalWorkLog,
+          ...(changedFiles.length > 0 ? { changedFiles } : {}),
+          ...(finalProposals.length > 0 ? { proposedChanges: finalProposals } : {}),
+          ...(finalQuestion ? { question: finalQuestion } : {}),
+          ...(finalDrawings.length > 0 ? { drawings: finalDrawings } : {}),
+        };
+
+        set((state) => {
+          const nextThreads = state.agentThreads.map((th) =>
+            th.id === targetThreadId
+              ? {
+                  ...th,
+                  model: resolvedModel,
+                  state: finalState,
+                  updatedAgo: replyTimestamp,
+                  changedFilesCount: changedFiles.length || th.changedFilesCount,
+                  messages: [...th.messages, assistantMessage],
+                }
+              : th,
+          );
+          return {
+            agentThreads: nextThreads,
+            runningAgentsCount: nextThreads.filter((th) => th.state === 'working').length,
+          };
+        });
+
+        // Persist the turn (completed, partial, or empty failure) into
+        // `<vault>/.brulion/chats/<threadId>.json`
+        try {
+          const persisted = await client.call('agents.recordTurn', {
+            threadId: targetThreadId,
+            title: workingThreads.find((th) => th.id === targetThreadId)?.title,
+            project: params.project ?? translate(language, 'agentsUnifiedSectionNotes'),
+            model: resolvedModel,
+            mode: targetMode,
+            userMessage: trimmedMessage,
+            assistantMessage: finalText,
             ...(finalThinking ? { thinking: finalThinking } : {}),
             workLog: finalWorkLog,
             ...(changedFiles.length > 0 ? { changedFiles } : {}),
             ...(finalProposals.length > 0 ? { proposedChanges: finalProposals } : {}),
             ...(finalQuestion ? { question: finalQuestion } : {}),
             ...(finalDrawings.length > 0 ? { drawings: finalDrawings } : {}),
-          };
-
-          set((state) => {
-            const nextThreads = state.agentThreads.map((th) =>
-              th.id === targetThreadId
-                ? {
-                    ...th,
-                    model: resolvedModel,
-                    state: finalState,
-                    updatedAgo: replyTimestamp,
-                    changedFilesCount: changedFiles.length || th.changedFilesCount,
-                    messages: [...th.messages, assistantMessage],
-                  }
-                : th,
-            );
-            return {
-              agentThreads: nextThreads,
-              runningAgentsCount: nextThreads.filter((th) => th.state === 'working').length,
-            };
           });
-
-          // Persist the turn (a broken-off one too, with what it had written) into
-          // `<vault>/.brulion/chats/<threadId>.json`
-          try {
-            const persisted = await client.call('agents.recordTurn', {
-              threadId: targetThreadId,
-              title: workingThreads.find((th) => th.id === targetThreadId)?.title,
-              project: params.project ?? translate(language, 'agentsUnifiedSectionNotes'),
-              model: resolvedModel,
-              mode: targetMode,
-              userMessage: trimmedMessage,
-              assistantMessage: finalText,
-              ...(finalThinking ? { thinking: finalThinking } : {}),
-              workLog: finalWorkLog,
-              ...(changedFiles.length > 0 ? { changedFiles } : {}),
-              ...(finalProposals.length > 0 ? { proposedChanges: finalProposals } : {}),
-              ...(finalQuestion ? { question: finalQuestion } : {}),
-              ...(finalDrawings.length > 0 ? { drawings: finalDrawings } : {}),
-            });
-            const statusUpdatesToSync: Array<{
-              messageId: string;
-              changeId: string;
-              status: 'applied' | 'rejected';
-            }> = [];
-            set((state) => {
-              // Preserve any Apply/Reject statuses clicked on ephemeral messages while recordTurn was in flight.
-              const decidedByChangeId = new Map<string, 'applied' | 'rejected'>();
-              const prevThread = state.agentThreads.find(
-                (th) => th.id === targetThreadId || th.id === persisted.thread.id,
-              );
-              for (const msg of prevThread?.messages ?? []) {
-                for (const ch of msg.proposedChanges ?? []) {
-                  if (ch.status === 'applied' || ch.status === 'rejected') {
-                    decidedByChangeId.set(ch.id, ch.status);
-                  }
+          const statusUpdatesToSync: Array<{
+            messageId: string;
+            changeId: string;
+            status: 'applied' | 'rejected';
+          }> = [];
+          set((state) => {
+            // Preserve any Apply/Reject statuses clicked on ephemeral messages while recordTurn was in flight.
+            const decidedByChangeId = new Map<string, 'applied' | 'rejected'>();
+            const prevThread = state.agentThreads.find(
+              (th) => th.id === targetThreadId || th.id === persisted.thread.id,
+            );
+            for (const msg of prevThread?.messages ?? []) {
+              for (const ch of msg.proposedChanges ?? []) {
+                if (ch.status === 'applied' || ch.status === 'rejected') {
+                  decidedByChangeId.set(ch.id, ch.status);
                 }
               }
-              const persistedThread: AgentThread = answered
-                ? persisted.thread
-                : { ...persisted.thread, state: finalState };
-              const mergedThread: AgentThread =
-                decidedByChangeId.size === 0
-                  ? persistedThread
-                  : {
-                      ...persistedThread,
-                      messages: persisted.thread.messages.map((msg) => {
-                        if (!msg.proposedChanges || msg.proposedChanges.length === 0) return msg;
-                        let changed = false;
-                        const nextChanges = msg.proposedChanges.map((ch) => {
-                          const decided = decidedByChangeId.get(ch.id);
-                          if (decided && ch.status !== decided) {
-                            changed = true;
-                            statusUpdatesToSync.push({
-                              messageId: msg.id,
-                              changeId: ch.id,
-                              status: decided,
-                            });
-                            return { ...ch, status: decided };
-                          }
-                          return ch;
-                        });
-                        return changed ? { ...msg, proposedChanges: nextChanges } : msg;
-                      }),
-                    };
-              const hasTarget = state.agentThreads.some(
-                (th) => th.id === mergedThread.id || th.id === targetThreadId,
-              );
-              const replaced = hasTarget
-                ? state.agentThreads
-                    .map((th) =>
-                      th.id === mergedThread.id || th.id === targetThreadId ? mergedThread : th,
-                    )
-                    .filter(
-                      (th, idx, arr) => arr.findIndex((item) => item.id === th.id) === idx,
-                    )
-                : [mergedThread, ...state.agentThreads];
-              return {
-                activeThreadId: mergedThread.id,
-                agentThreads: replaced,
-              };
-            });
-            for (const upd of statusUpdatesToSync) {
-              void client
-                .call('agents.recordTurn', {
-                  threadId: persisted.thread.id,
-                  changeStatusUpdate: upd,
-                })
-                .catch(() => {});
             }
-          } catch {
-            // Keep in-memory thread if vault isn't writable
-          }
-        } else {
-          const errorMessage = {
-            id: replyMessageId,
-            role: 'assistant' as const,
-            text: failedAiReplyText(language, '', errMsg),
-            timestamp: replyTimestamp,
-            workLog: res.model || activeModelLabel,
-          };
-          set((state) => {
-            const nextThreads = state.agentThreads.map((th) =>
-              th.id === targetThreadId
-                ? {
-                    ...th,
-                    state: 'failed' as const,
-                    updatedAgo: replyTimestamp,
-                    messages: [...th.messages, errorMessage],
-                  }
-                : th,
+            const persistedThread: AgentThread = answered
+              ? persisted.thread
+              : { ...persisted.thread, state: finalState };
+            const mergedThread: AgentThread =
+              decidedByChangeId.size === 0
+                ? persistedThread
+                : {
+                    ...persistedThread,
+                    messages: persisted.thread.messages.map((msg) => {
+                      if (!msg.proposedChanges || msg.proposedChanges.length === 0) return msg;
+                      let changed = false;
+                      const nextChanges = msg.proposedChanges.map((ch) => {
+                        const decided = decidedByChangeId.get(ch.id);
+                        if (decided && ch.status !== decided) {
+                          changed = true;
+                          statusUpdatesToSync.push({
+                            messageId: msg.id,
+                            changeId: ch.id,
+                            status: decided,
+                          });
+                          return { ...ch, status: decided };
+                        }
+                        return ch;
+                      });
+                      return changed ? { ...msg, proposedChanges: nextChanges } : msg;
+                    }),
+                  };
+            const hasTarget = state.agentThreads.some(
+              (th) => th.id === mergedThread.id || th.id === targetThreadId,
             );
+            const replaced = hasTarget
+              ? state.agentThreads
+                  .map((th) =>
+                    th.id === mergedThread.id || th.id === targetThreadId ? mergedThread : th,
+                  )
+                  .filter(
+                    (th, idx, arr) => arr.findIndex((item) => item.id === th.id) === idx,
+                  )
+              : [mergedThread, ...state.agentThreads];
             return {
-              agentThreads: nextThreads,
-              runningAgentsCount: nextThreads.filter((th) => th.state === 'working').length,
+              activeThreadId: mergedThread.id,
+              agentThreads: replaced,
             };
           });
+          for (const upd of statusUpdatesToSync) {
+            void client
+              .call('agents.recordTurn', {
+                threadId: persisted.thread.id,
+                changeStatusUpdate: upd,
+              })
+              .catch(() => {});
+          }
+        } catch {
+          // Keep in-memory thread if vault isn't writable
         }
         return;
       }

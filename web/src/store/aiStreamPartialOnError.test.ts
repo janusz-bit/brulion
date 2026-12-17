@@ -97,7 +97,16 @@ function streamResult(overrides: Record<string, unknown>) {
 }
 
 /** Boots the app with an AI provider; each send is answered by the next of `turns`. */
-async function setup(...turns: Array<(call: StreamCall) => unknown>) {
+async function setup(
+  ...turns: Array<(call: StreamCall) => unknown>
+) {
+  return setupWithOptions(turns);
+}
+
+async function setupWithOptions(
+  turns: Array<(call: StreamCall) => unknown>,
+  options: { failRecordTurn?: boolean } = {},
+) {
   const tauri = installTauri(async (cmd, raw) => {
     if (cmd === 'ai_get_config') {
       return {
@@ -125,13 +134,17 @@ async function setup(...turns: Array<(call: StreamCall) => unknown>) {
     call: ((method: string, params: unknown) => {
       if (method === 'agents.recordTurn') {
         recorded.push(params as RpcParams<'agents.recordTurn'>);
+        if (options.failRecordTurn) {
+          return Promise.reject(new Error('Vault is read-only'));
+        }
       }
       return (base.call as (m: string, p: unknown) => Promise<unknown>)(method, params);
     }) as RpcTransport['call'],
   };
-  await useAppStore.getState().bootstrap(new BrulionClient(transport));
+  const client = new BrulionClient(transport);
+  await useAppStore.getState().bootstrap(client);
   useAppStore.setState({ language: 'pl' });
-  return { recorded, tauri };
+  return { recorded, tauri, client };
 }
 
 function send(message = 'Pytanie') {
@@ -202,7 +215,7 @@ describe('a failed AI stream keeps what had already been written', () => {
     expect(lastReply().text).toBe('Błąd dostawcy AI: Connection lost');
   });
 
-  it('shows the plain error when nothing had been written', async () => {
+  it('shows and persists the plain error when nothing had been written', async () => {
     const { recorded } = await setup(() =>
       streamResult({ text: '', error: 'Auth failed' }),
     );
@@ -214,7 +227,80 @@ describe('a failed AI stream keeps what had already been written', () => {
     expect(reply).not.toHaveProperty('proposedChanges');
     expect(reply).not.toHaveProperty('drawings');
     expect(thread().state).toBe('failed');
-    expect(recorded).toHaveLength(0);
+    expect(recorded).toHaveLength(1);
+    expect(recorded[0]).toMatchObject({
+      threadId: THREAD_ID,
+      userMessage: 'Pytanie',
+      assistantMessage: 'Błąd dostawcy AI: Auth failed',
+    });
+  });
+
+  it('persists an empty failure so the next successful answer keeps both turns in order', async () => {
+    const { recorded } = await setup(
+      () => streamResult({ text: '', error: 'Auth failed' }),
+      () => streamResult({ ok: true, text: 'Odpowiedź OK' }),
+    );
+
+    await send('Pierwsze pytanie żółć');
+    expect(recorded).toHaveLength(1);
+    expect(recorded[0]).toMatchObject({
+      threadId: THREAD_ID,
+      userMessage: 'Pierwsze pytanie żółć',
+      assistantMessage: 'Błąd dostawcy AI: Auth failed',
+    });
+    expect(thread().state).toBe('failed');
+    expect(
+      useAppStore.getState().toasts.some((t) => t.message.includes('Auth failed')),
+    ).toBe(true);
+
+    await send('Drugie pytanie ąę');
+    expect(thread().messages.map((m) => ({ role: m.role, text: m.text }))).toEqual([
+      { role: 'user', text: 'Pierwsze pytanie żółć' },
+      { role: 'assistant', text: 'Błąd dostawcy AI: Auth failed' },
+      { role: 'user', text: 'Drugie pytanie ąę' },
+      { role: 'assistant', text: 'Odpowiedź OK' },
+    ]);
+    expect(thread().state).toBe('idle');
+  });
+
+  it('keeps a brand-new thread whose first turn failed with no content across agents.list reload', async () => {
+    const { client, recorded } = await setup(() =>
+      streamResult({ text: '', error: 'Auth failed' }),
+    );
+
+    await useAppStore.getState().sendAgentMessage({ message: 'Pierwsze pytanie żółć' });
+    const createdThreadId = useAppStore.getState().activeThreadId;
+    expect(createdThreadId).toBeTruthy();
+    expect(recorded).toHaveLength(1);
+    expect(
+      useAppStore.getState().agentThreads.find((th) => th.id === createdThreadId)?.state,
+    ).toBe('failed');
+
+    const reloaded = await client.call('agents.list', {});
+    const persisted = reloaded.threads.find((th) => th.id === createdThreadId);
+    expect(persisted).toBeDefined();
+    expect(persisted?.messages.map((m) => ({ role: m.role, text: m.text }))).toEqual([
+      { role: 'user', text: 'Pierwsze pytanie żółć' },
+      { role: 'assistant', text: 'Błąd dostawcy AI: Auth failed' },
+    ]);
+  });
+
+  it('falls back to in-memory error state on empty failure when the vault is not writable', async () => {
+    const { recorded } = await setupWithOptions(
+      [() => streamResult({ text: '', error: 'Auth failed' })],
+      { failRecordTurn: true },
+    );
+
+    await send('Pierwsze pytanie żółć');
+    expect(recorded).toHaveLength(1);
+    expect(thread().messages.map((m) => ({ role: m.role, text: m.text }))).toEqual([
+      { role: 'user', text: 'Pierwsze pytanie żółć' },
+      { role: 'assistant', text: 'Błąd dostawcy AI: Auth failed' },
+    ]);
+    expect(thread().state).toBe('failed');
+    expect(
+      useAppStore.getState().toasts.some((t) => t.message.includes('Auth failed')),
+    ).toBe(true);
   });
 
   it('treats a blank partial text as nothing written', async () => {
@@ -355,6 +441,145 @@ describe('a failed ACP agent turn keeps what had already been written', () => {
     await vi.waitFor(() => expect(useAppStore.getState().activeAiStream).toBeNull());
     expect(lastReply().text).toBe('Zażółć gęślą\n\nBłąd dostawcy AI: Agent exited');
     expect(lastReply().thinking).toBe('Analizuję źródła');
+    expect(thread().state).toBe('failed');
+  });
+
+  it('persists an empty ACP failure so reload and the next turn keep the failed question', async () => {
+    window.localStorage.clear();
+    const session = {
+      sessionId: 'acp_empty_1',
+      path: 'AI/acp--acp_empty_1.md',
+      threadId: THREAD_ID,
+      agentId: 'bench',
+      agentName: 'Bench Agent',
+      status: 'working',
+    };
+    const recorded: Array<RpcParams<'agents.recordTurn'>> = [];
+    const base = createMockTransport();
+    const transport: RpcTransport = {
+      ...base,
+      call: ((method: string, params: unknown) => {
+        if (method === 'agents.recordTurn') {
+          recorded.push(params as RpcParams<'agents.recordTurn'>);
+        }
+        return (base.call as (m: string, p: unknown) => Promise<unknown>)(method, params);
+      }) as RpcTransport['call'],
+    };
+    const client = new BrulionClient(transport);
+    const tauri = installTauri((cmd) => {
+      if (cmd === 'acp_thread_send') return { routed: true, ...session };
+      if (cmd === 'acp_thread_session') return { linked: true, pendingApprovals: [], ...session };
+      return {};
+    });
+
+    await useAppStore.getState().bootstrap(client);
+    useAppStore.setState({ language: 'pl' });
+    await useAppStore.getState().sendAgentMessage({
+      threadId: THREAD_ID,
+      message: 'Pierwsze pytanie żółć',
+      project: 'pantry',
+      mode: 'build',
+    });
+    tauri.emit(ACP_EVENT, { sessionId: 'acp_empty_1', kind: 'error', error: 'Agent exited' });
+
+    await vi.waitFor(() => expect(useAppStore.getState().activeAiStream).toBeNull());
+    expect(recorded).toHaveLength(1);
+    expect(recorded[0]).toMatchObject({
+      threadId: THREAD_ID,
+      userMessage: 'Pierwsze pytanie żółć',
+      assistantMessage: 'Błąd dostawcy AI: Agent exited',
+    });
+    expect(thread().state).toBe('failed');
+
+    const reloaded = await client.call('agents.list', {});
+    const persisted = reloaded.threads.find((th) => th.id === THREAD_ID);
+    expect(persisted?.messages.map((m) => ({ role: m.role, text: m.text }))).toEqual([
+      { role: 'user', text: 'Pierwsze pytanie żółć' },
+      { role: 'assistant', text: 'Błąd dostawcy AI: Agent exited' },
+    ]);
+
+    // Simulate a follow-up ACP turn where the backend mirrors both the user message and reply.
+    await useAppStore.getState().sendAgentMessage({
+      threadId: THREAD_ID,
+      message: 'Drugie pytanie ąę',
+      project: 'pantry',
+      mode: 'build',
+    });
+    await client.call('agents.recordTurn', {
+      threadId: THREAD_ID,
+      userMessage: 'Drugie pytanie ąę',
+      assistantMessage: 'Odpowiedź OK',
+    });
+    tauri.emit(ACP_EVENT, { sessionId: 'acp_empty_1', kind: 'done', text: 'Odpowiedź OK' });
+
+    await vi.waitFor(() => expect(useAppStore.getState().activeAiStream).toBeNull());
+    expect(thread().messages.map((m) => ({ role: m.role, text: m.text }))).toEqual([
+      { role: 'user', text: 'Pierwsze pytanie żółć' },
+      { role: 'assistant', text: 'Błąd dostawcy AI: Agent exited' },
+      { role: 'user', text: 'Drugie pytanie ąę' },
+      { role: 'assistant', text: 'Odpowiedź OK' },
+    ]);
+  });
+
+  it('does not duplicate the user prompt when ACP backend already mirrored it before failing', async () => {
+    window.localStorage.clear();
+    const session = {
+      sessionId: 'acp_mirrored_1',
+      path: 'AI/acp--acp_mirrored_1.md',
+      threadId: THREAD_ID,
+      agentId: 'bench',
+      agentName: 'Bench Agent',
+      status: 'working',
+    };
+    const recorded: Array<RpcParams<'agents.recordTurn'>> = [];
+    const base = createMockTransport();
+    const transport: RpcTransport = {
+      ...base,
+      call: ((method: string, params: unknown) => {
+        if (method === 'agents.recordTurn') {
+          recorded.push(params as RpcParams<'agents.recordTurn'>);
+        }
+        return (base.call as (m: string, p: unknown) => Promise<unknown>)(method, params);
+      }) as RpcTransport['call'],
+    };
+    const client = new BrulionClient(transport);
+    const tauri = installTauri(async (cmd) => {
+      if (cmd === 'acp_thread_send') {
+        // Mirror the user prompt on the backend side as acp_thread_send does in Rust.
+        await (base.call as (m: string, p: unknown) => Promise<unknown>)('agents.recordTurn', {
+          threadId: THREAD_ID,
+          project: 'pantry',
+          mode: 'build',
+          model: 'Bench Agent',
+          userMessage: 'Pierwsze pytanie żółć',
+        });
+        return { routed: true, ...session };
+      }
+      if (cmd === 'acp_thread_session') return { linked: true, pendingApprovals: [], ...session };
+      return {};
+    });
+
+    await useAppStore.getState().bootstrap(client);
+    useAppStore.setState({ language: 'pl' });
+    await useAppStore.getState().sendAgentMessage({
+      threadId: THREAD_ID,
+      message: 'Pierwsze pytanie żółć',
+      project: 'pantry',
+      mode: 'build',
+    });
+    tauri.emit(ACP_EVENT, { sessionId: 'acp_mirrored_1', kind: 'error', error: 'Agent exited' });
+
+    await vi.waitFor(() => expect(useAppStore.getState().activeAiStream).toBeNull());
+    expect(recorded).toHaveLength(1);
+    expect(recorded[0]).not.toHaveProperty('userMessage');
+    expect(recorded[0]).toMatchObject({
+      threadId: THREAD_ID,
+      assistantMessage: 'Błąd dostawcy AI: Agent exited',
+    });
+    expect(thread().messages.map((m) => ({ role: m.role, text: m.text }))).toEqual([
+      { role: 'user', text: 'Pierwsze pytanie żółć' },
+      { role: 'assistant', text: 'Błąd dostawcy AI: Agent exited' },
+    ]);
     expect(thread().state).toBe('failed');
   });
 });
