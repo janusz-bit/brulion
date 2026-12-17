@@ -9,7 +9,7 @@
 
 #![forbid(unsafe_code)]
 
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{HashMap, VecDeque};
 use std::fmt;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -2998,21 +2998,6 @@ fn resolve_create_target(page_id: &str, title: &str) -> (Option<String>, String)
     }
 }
 
-/// The ids of every note in the notebook.
-fn page_ids(backend: &mut AppBackend) -> Result<HashSet<String>, String> {
-    let tree = backend
-        .dispatch("tree.list", json!({}))
-        .map_err(|e| format!("Failed to list notes: {e}"))?;
-    Ok(tree["folders"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(|folder| folder["pages"].as_array())
-        .flatten()
-        .filter_map(|page| page["id"].as_str().map(str::to_owned))
-        .collect())
-}
-
 fn apply_proposed_change_on_backend(
     backend: &mut AppBackend,
     args: &ApplyProposedChangeArgs,
@@ -3024,7 +3009,6 @@ fn apply_proposed_change_on_backend(
         if let Some(ref folder) = folder_id {
             create_params["folderId"] = Value::String(folder.clone());
         }
-        let notes_before = page_ids(backend)?;
         let created = backend
             .dispatch("page.create", create_params)
             .map_err(|e| format!("Failed to create note: {e}"))?;
@@ -3039,7 +3023,7 @@ fn apply_proposed_change_on_backend(
             .unwrap_or_default()
             .to_owned();
         // `page.create` answers with the note already there when only the letter case differs.
-        if notes_before.contains(&id) {
+        if created.get("existing").and_then(Value::as_bool) == Some(true) {
             return Err(format!("A note already exists: {id}. Nothing was written."));
         }
         backend

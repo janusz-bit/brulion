@@ -49,6 +49,7 @@ import type {
   VaultRuleActionKind,
   VaultRuleFireResultDto,
 } from './nativeBridge';
+import { createNewPage } from './createNewPage';
 import type { TreePageRef } from './protocol';
 import { getActiveBrowserClient } from './browserClient';
 import { sendWebNotification } from './pwaRuntime';
@@ -66,6 +67,8 @@ export {
 
 const KEY_AI_CFG = 'brulion:browser-ai-cfg';
 const KEY_AI_SECRET = 'brulion:browser-ai-secret';
+/** The provider and server the stored AI key was given for. */
+const KEY_AI_SECRET_FOR = 'brulion:browser-ai-secret-for';
 const KEY_GH_CFG = 'brulion:browser-gh-cfg';
 const KEY_GH_SECRET = 'brulion:browser-gh-secret';
 const KEY_CALDAV_CFG = 'brulion:browser-caldav-cfg';
@@ -182,9 +185,38 @@ function extractPageMarkdown(detail: { content?: string; blocks?: Array<{ text: 
 /* 2. Browser AI Chat (OpenAI-compatible / Ollama & Anthropic)                */
 /* -------------------------------------------------------------------------- */
 
+/** Where the requests of `provider`, and so its API key, go: the provider and the origin of
+ * `baseUrl`, or of the provider's own address when it is empty (as `merge_ai_config` in
+ * src-tauri/src/ai.rs). */
+function aiKeyDestination(provider: string, baseUrl: string): string {
+  const own =
+    provider === 'anthropic'
+      ? 'https://api.anthropic.com'
+      : provider === 'openai'
+        ? 'https://api.openai.com'
+        : '';
+  const base = baseUrl.trim() || own;
+  try {
+    const { origin } = new URL(base);
+    return `${provider} ${origin === 'null' ? base : origin}`;
+  } catch {
+    return `${provider} ${base}`;
+  }
+}
+
+/** The stored API key when it was given for where requests of this config go, else ''. */
+function storedAiKey(provider: string, baseUrl: string): string {
+  let givenFor = readSecret(KEY_AI_SECRET_FOR);
+  if (!givenFor) {
+    // A key stored before its destination was: the saved config's.
+    const saved = readJson<Partial<AiConfigDto>>(KEY_AI_CFG, {});
+    givenFor = aiKeyDestination(saved.provider ?? 'none', saved.baseUrl ?? '');
+  }
+  return givenFor === aiKeyDestination(provider, baseUrl) ? readSecret(KEY_AI_SECRET) : '';
+}
+
 export function getBrowserAiConfig(): AiConfigDto {
   const stored = readJson<Partial<AiConfigDto>>(KEY_AI_CFG, {});
-  const key = readSecret(KEY_AI_SECRET);
   const provider =
     stored.provider === 'anthropic' || stored.provider === 'openai' || stored.provider === 'local'
       ? stored.provider
@@ -194,20 +226,29 @@ export function getBrowserAiConfig(): AiConfigDto {
     provider,
     baseUrl: stored.baseUrl ?? '',
     model,
-    hasApiKey: Boolean(key),
+    hasApiKey: Boolean(storedAiKey(provider, stored.baseUrl ?? '')),
     systemPrompt: stored.systemPrompt ?? '',
     effectiveModel: provider === 'none' ? '' : model,
   };
 }
 
 export function saveBrowserAiConfig(payload: SaveAiConfigPayload): AiConfigDto {
-  writeSecret(KEY_AI_SECRET, payload.apiKey, payload.clearApiKey);
+  // A key is never carried over to another provider or server without being given again.
+  const apiKey = payload.clearApiKey
+    ? ''
+    : payload.apiKey?.trim() || storedAiKey(payload.provider, payload.baseUrl);
+  writeSecret(KEY_AI_SECRET, null, true);
+  writeSecret(KEY_AI_SECRET_FOR, null, true);
+  if (apiKey) {
+    writeSecret(KEY_AI_SECRET, apiKey);
+    writeSecret(KEY_AI_SECRET_FOR, aiKeyDestination(payload.provider, payload.baseUrl));
+  }
   const trimmedModel = payload.model.trim();
   const next: AiConfigDto = {
     provider: payload.provider,
     baseUrl: payload.baseUrl.trim().replace(/\/+$/, ''),
     model: trimmedModel,
-    hasApiKey: Boolean(readSecret(KEY_AI_SECRET)),
+    hasApiKey: Boolean(apiKey),
     systemPrompt: payload.systemPrompt.trim(),
     effectiveModel: payload.provider === 'none' ? '' : trimmedModel,
   };
@@ -219,22 +260,19 @@ export async function browserSendAiMessage(
   args: AiSendArgs,
   override?: SaveAiConfigPayload,
 ): Promise<AiSendResult> {
-  const saved = getBrowserAiConfig();
+  const apiKeyFor = (provider: string, baseUrl: string): string =>
+    override?.clearApiKey ? '' : override?.apiKey?.trim() || storedAiKey(provider, baseUrl);
   const cfg: AiConfigDto = override
     ? {
         provider: override.provider,
         baseUrl: override.baseUrl.trim().replace(/\/+$/, ''),
         model: override.model.trim(),
-        hasApiKey: override.clearApiKey
-          ? false
-          : Boolean((override.apiKey ?? '').trim() || saved.hasApiKey),
+        hasApiKey: Boolean(apiKeyFor(override.provider, override.baseUrl)),
         systemPrompt: override.systemPrompt.trim(),
         effectiveModel: override.provider === 'none' ? '' : override.model.trim(),
       }
-    : saved;
-  const apiKey = override?.clearApiKey
-    ? ''
-    : (override?.apiKey ?? readSecret(KEY_AI_SECRET));
+    : getBrowserAiConfig();
+  const apiKey = apiKeyFor(cfg.provider, cfg.baseUrl);
 
   if (cfg.provider === 'none') {
     return {
@@ -688,12 +726,14 @@ export async function browserImportTextFiles(
     const cleanName = file.name.split(/[/\\]/).pop() || file.name;
     const title =
       cleanName.replace(/\.(md|markdown|txt|csv|tsv)$/i, '').trim() || `Import ${importedPages + 1}`;
+    let name = title;
     if (!options?.dryRun) {
-      const created = await client.call('page.create', { title });
-      await client.call('page.write', { pageId: created.id, content: file.content, title });
+      const created = await createNewPage(client, title);
+      await client.call('page.write', { pageId: created.id, content: file.content });
+      name = created.title;
     }
     importedPages += 1;
-    if (samplePaths.length < 10) samplePaths.push(`${title}.md`);
+    if (samplePaths.length < 10) samplePaths.push(`${name}.md`);
   }
   return {
     importerId: options?.importerId || 'markdown',

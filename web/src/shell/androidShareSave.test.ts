@@ -5,6 +5,7 @@ import {
   RpcCallError,
   type RpcTransport,
 } from '@/rpc';
+import { createCaseTwinTransport } from '@/rpc/testCaseTwins';
 import type { AndroidShareSaveRequest } from './AndroidShareSheet';
 import { saveShareToVault, ShareEmptyError, undoShareSave } from './androidShareSave';
 
@@ -160,5 +161,61 @@ describe('Android share: saving through the backend, never over newer text', () 
       }),
     ).rejects.toBeInstanceOf(ShareEmptyError);
     expect(calls.map((c) => c.method)).not.toContain('page.append');
+  });
+});
+
+describe('Android share: "new note" never lands in a note already there', () => {
+  async function withNote(title: string, content: string) {
+    const client = new BrulionClient(createCaseTwinTransport());
+    const made = await client.call('page.create', { title });
+    await client.call('page.write', { pageId: made.id, content });
+    return { client, id: made.id };
+  }
+  const share = (client: BrulionClient, title: string) =>
+    saveShareToVault(client, { target: 'newPage', title, text: SHARED, files: [] }, deps());
+
+  it.each([
+    ['Zakupy', 'zakupy'],
+    ['Żółć', 'żółć'],
+    ['Zakupy', 'Zakupy'],
+  ])('keeps %s when the share is named %s', async (existing, asked) => {
+    const { client, id } = await withNote(existing, '- jabłka\n');
+
+    const saved = await share(client, asked);
+    expect(saved.pageId).not.toBe(id);
+    expect((await client.call('page.read', { pageId: id })).content).toBe('- jabłka\n');
+    const made = await client.call('page.read', { pageId: saved.pageId });
+    expect(made.content).toBe(SHARED);
+    expect(made.title).toBe(`${asked} 2`);
+
+    expect(await undoShareSave(client, saved)).toBe('undone');
+    expect((await client.call('page.read', { pageId: id })).content).toBe('- jabłka\n');
+  });
+
+  it('passes over a numbered twin as well', async () => {
+    const { client } = await withNote('Zakupy', '- jabłka\n');
+    const second = await client.call('page.create', { title: 'Zakupy 2' });
+    await client.call('page.write', { pageId: second.id, content: '- gruszki\n' });
+
+    const saved = await share(client, 'zakupy.md');
+    expect(saved.title).toBe('zakupy 3');
+    expect((await client.call('page.read', { pageId: second.id })).content).toBe('- gruszki\n');
+  });
+
+  it('writes nothing when every name it tries is taken', async () => {
+    const { client: inner, id } = await withNote('Zakupy', '- jabłka\n');
+    const existing = { ...(await inner.call('page.read', { pageId: id })), existing: true };
+    const methods: string[] = [];
+    const client = new BrulionClient({
+      kind: 'mock',
+      subscribe: () => () => {},
+      call: async (method) => {
+        methods.push(method);
+        return existing as never;
+      },
+    });
+
+    await expect(share(client, 'zakupy')).rejects.toThrow('Nothing was written');
+    expect(methods).not.toContain('page.write');
   });
 });

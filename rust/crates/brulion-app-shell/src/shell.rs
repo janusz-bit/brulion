@@ -5043,7 +5043,7 @@ impl AppShell {
             .entry(created.path.clone())
             .or_insert_with(|| PageEditorSession::from_source(&content));
         session.sync_from_source(&content);
-        let detail = build_page_detail(
+        let mut detail = build_page_detail(
             &mut open.vault,
             &open.index,
             session,
@@ -5052,6 +5052,7 @@ impl AppShell {
             &open.favorites,
             &ctx,
         );
+        detail.existing = created.existing.then_some(true);
         let vault_path = open.vault.root_path().to_string();
         self.emit(ShellEvent::VaultChanged {
             vault_path,
