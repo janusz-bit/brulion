@@ -31,14 +31,14 @@ orchestrator runs.
 
 ## Backlog
 
-- **[P1-BUG] A failed AI stream's partial answer disappears from the chat** *(verified from PR #784, 2026-12-17)*
-  - **Scope:** `web/src/store/appStore.ts` (`:5842`, `:5990-5997`)
+- **[P1-BUG] A question whose AI answer failed with no content disappears after the next successful answer** *(verified from PR #822, 2026-12-17)*
+  - **Scope:** `web/src/store/appStore.ts` (`sendAgentMessage` empty-failure branch `:6159-6183` and ACP sibling if applicable), `web/src/store/aiStreamPartialOnError.test.ts`
   - **Problem:**
-    - When an AI stream terminates with `ok: false` (e.g., mid-stream disconnect, idle timeout, or SSE error after emitting partial text/thinking), `appStore.ts:5842` only preserves streamed content when `res.ok` or `wasStopped`; the `else` branch (`:5990-5997`) replaces the assistant message with only `agentsAiErrorReply`, discarding `res.text` / `streamSnapshot.text` (and `thinking` / `proposedChanges` / `drawings`).
+    - When an AI turn fails without producing partial content (e.g., auth error, rate limit, or timeout before first token), `appStore.ts:6159-6183` appends the error message only in memory and never calls `agents.recordTurn`. The next successful turn (`appStore.ts:6071`, `:6136`) replaces the whole thread with the persisted backend copy (`rust/crates/brulion-app-shell/src/shell.rs:7029`), wiping the user's failed question and error reply (and a reload via `agents.list` drops the failed turn or entire new thread).
   - **Done when:**
-    - On a failed AI stream that already produced partial text/thinking/proposals, the assistant message keeps the partial response alongside the error notice (preserving Polish diacritics) instead of wiping it.
+    - A failed AI turn with no partial content is persisted via `agents.recordTurn` (while keeping the thread marked `failed` in memory and preserving existing error text/toast) so subsequent successful turns and `agents.list` reloads retain the user's question and error reply in order, and a failed first turn on a new thread preserves that thread.
   - **Tests:**
-    - Failing-first Vitest store test where the stream resolves with `{ ok: false, text: 'Zażółć gęślą', error: 'Connection lost' }` (and another with streamed `thinking`), verifying both the partial content and the error remain visible in the thread.
+    - Failing-first Vitest store tests in `web/src/store/aiStreamPartialOnError.test.ts`: fail-with-no-content followed by a successful turn in the same thread retains both turns in order (with Polish diacritics `Pierwsze pytanie żółć` / `Drugie pytanie`), and a failed first turn in a new thread survives `agents.list` reload.
     - Command: `npm --prefix web run check`.
 
 - **[P1-BUG] Document scanner (`ScanView`) calls `getUserMedia` on Android where `CAMERA` is intentionally omitted, trapping users in a dead "Allow in system settings" state** *(verified from PR #801, 2026-12-17)*
