@@ -878,7 +878,7 @@ const DEFAULT_GITHUB_API_URL: &str = "https://api.github.com";
 
 /// Returns the normalized ASCII origin (`scheme://host[:port]`) of an `http://` or `https://`
 /// URL, or `None` for empty, malformed, schemeless, or non-HTTP(S) addresses.
-fn http_origin(raw: &str) -> Option<String> {
+pub(crate) fn http_origin(raw: &str) -> Option<String> {
     let trimmed = raw.trim();
     if trimmed.is_empty() {
         return None;
@@ -1068,18 +1068,40 @@ pub fn merge_caldav_config(
     merged
 }
 
-/// Merges a UI update into `existing`, preserving the stored Syncthing API key when omitted or
-/// blank unless `clear_api_key` is set.
+/// Returns the normalized HTTP(S) origin a Syncthing REST API key is bound to (resolving a blank
+/// `api_url` to [`syncthing_default_url`]), or `None` when `api_url` is malformed, schemeless, or
+/// uses a non-HTTP(S) scheme.
+fn syncthing_api_destination(api_url: &str) -> Option<String> {
+    let trimmed = api_url.trim();
+    if trimmed.is_empty() {
+        let default_url = syncthing_default_url();
+        http_origin(&default_url)
+    } else {
+        http_origin(trimmed)
+    }
+}
+
+/// Merges a UI update into `existing`, preserving the stored Syncthing API key only when `args`
+/// targets the same HTTP(S) origin (resolving a blank `api_url` to [`syncthing_default_url`]) and
+/// no replacement or `clear_api_key` is set.
 pub fn merge_syncthing_config(
     existing: &PersistedSyncthingConfig,
     args: SaveSyncthingConfigArgs,
 ) -> PersistedSyncthingConfig {
+    let same_destination = matches!(
+        (
+            syncthing_api_destination(&existing.api_url),
+            syncthing_api_destination(&args.api_url),
+        ),
+        (Some(prev), Some(next)) if prev == next
+    );
     let api_key = if args.clear_api_key {
         String::new()
     } else {
         match args.api_key {
             Some(key) if !key.trim().is_empty() => key.trim().to_owned(),
-            _ => existing.api_key.clone(),
+            _ if same_destination => existing.api_key.clone(),
+            _ => String::new(),
         }
     };
     let mut merged = PersistedSyncthingConfig {
@@ -4622,6 +4644,27 @@ pub async fn syncthing_save_config<R: Runtime>(
     .map_err(|e| format!("Syncthing config task failed: {e}"))?
 }
 
+/// Resolves the effective Syncthing configuration for `syncthing_status` without mutating
+/// persisted state. Reuses the stored API key only when `config` targets the same HTTP(S) origin
+/// as `existing` (via [`merge_syncthing_config`]), and omits it if `existing` itself has a
+/// malformed or non-HTTP(S) `api_url`.
+pub fn resolve_syncthing_status_config(
+    existing: &PersistedSyncthingConfig,
+    config: Option<SaveSyncthingConfigArgs>,
+) -> PersistedSyncthingConfig {
+    match config {
+        Some(args) => merge_syncthing_config(existing, args),
+        None => {
+            let mut effective = existing.clone();
+            effective.normalize();
+            if syncthing_api_destination(&effective.api_url).is_none() {
+                effective.api_key.clear();
+            }
+            effective
+        }
+    }
+}
+
 /// Queries live Syncthing daemon and folder sync status via `brulion_sync::syncthing`.
 #[tauri::command]
 pub async fn syncthing_status<R: Runtime>(
@@ -4637,10 +4680,7 @@ pub async fn syncthing_status<R: Runtime>(
         let state = app.state::<Mutex<IntegrationsState>>();
         let integrations = state.lock().unwrap_or_else(|e| e.into_inner());
         let existing = integrations.syncthing_config();
-        match config {
-            Some(args) => merge_syncthing_config(&existing, args),
-            None => existing,
-        }
+        resolve_syncthing_status_config(&existing, config)
     };
     tauri::async_runtime::spawn_blocking(move || {
         query_syncthing_status_blocking(&effective, vault_root.as_deref())
@@ -8593,5 +8633,267 @@ END:VEVENT\r\nEND:VCALENDAR\r\n";
             .password,
             ""
         );
+    }
+
+    #[test]
+    fn syncthing_merge_and_status_bind_api_key_to_origin() {
+        struct RecordingSyncthingTransport {
+            seen_api_keys: Rc<RefCell<Vec<(String, String)>>>,
+        }
+
+        impl HttpTransport for RecordingSyncthingTransport {
+            fn send(&self, request: TransportRequest, done: Callback<TransportResponse>) {
+                let key = request
+                    .headers
+                    .iter()
+                    .find(|(k, _)| k.eq_ignore_ascii_case("X-API-Key"))
+                    .map(|(_, v)| v.clone())
+                    .unwrap_or_default();
+                self.seen_api_keys
+                    .borrow_mut()
+                    .push((request.url.clone(), key));
+                let body = if request.url.contains("/rest/system/connections") {
+                    b"{\"connections\":{}}".to_vec()
+                } else {
+                    b"{\"state\":\"idle\",\"needBytes\":0,\"globalBytes\":100,\"errors\":0}"
+                        .to_vec()
+                };
+                done(TransportResponse {
+                    status: 200,
+                    body,
+                    ..TransportResponse::default()
+                });
+            }
+        }
+
+        // Case 1: Stored on default Syncthing daemon (either blank or explicit `http://127.0.0.1:8384`).
+        for stored_default_url in ["", "http://127.0.0.1:8384"] {
+            let existing = PersistedSyncthingConfig {
+                api_url: stored_default_url.to_owned(),
+                api_key: "klucz-st-żółć".to_owned(),
+                folder_id: "brulion-1".to_owned(),
+            };
+
+            for same_url in [
+                "",
+                "   ",
+                "http://127.0.0.1:8384",
+                "http://127.0.0.1:8384/",
+                "HTTP://127.0.0.1:8384/rest/",
+            ] {
+                for input_key in [None, Some("   ".to_owned())] {
+                    let args = SaveSyncthingConfigArgs {
+                        api_url: same_url.to_owned(),
+                        api_key: input_key,
+                        clear_api_key: false,
+                        folder_id: "folder-żółć".to_owned(),
+                    };
+                    let merged = merge_syncthing_config(&existing, args.clone());
+                    assert_eq!(
+                        merged.api_key, "klucz-st-żółć",
+                        "merge must keep api_key for {stored_default_url:?} -> {same_url:?}"
+                    );
+                    assert_eq!(merged.folder_id, "folder-żółć");
+
+                    let status_cfg = resolve_syncthing_status_config(&existing, Some(args));
+                    assert_eq!(
+                        status_cfg.api_key, "klucz-st-żółć",
+                        "status must keep api_key for {stored_default_url:?} -> {same_url:?}"
+                    );
+                }
+            }
+            assert_eq!(
+                resolve_syncthing_status_config(&existing, None).api_key,
+                "klucz-st-żółć"
+            );
+
+            for diff_url in [
+                "https://127.0.0.1:8384",
+                "http://127.0.0.1:9384",
+                "http://localhost:8384",
+                "http://nas.local:8384",
+                "https://st.łąka.example:8443",
+                "127.0.0.1:8384",
+                "nie adres",
+                "http://",
+                "file:///etc/passwd",
+                "ftp://127.0.0.1:8384",
+                "javascript:alert(1)",
+            ] {
+                for input_key in [None, Some("   ".to_owned())] {
+                    let args = SaveSyncthingConfigArgs {
+                        api_url: diff_url.to_owned(),
+                        api_key: input_key,
+                        clear_api_key: false,
+                        folder_id: "folder-żółć".to_owned(),
+                    };
+                    let merged = merge_syncthing_config(&existing, args.clone());
+                    assert_eq!(
+                        merged.api_key, "",
+                        "merge must drop api_key for {stored_default_url:?} -> {diff_url:?}"
+                    );
+
+                    let status_cfg = resolve_syncthing_status_config(&existing, Some(args));
+                    assert_eq!(
+                        status_cfg.api_key, "",
+                        "status must omit api_key for {stored_default_url:?} -> {diff_url:?}"
+                    );
+                }
+            }
+        }
+
+        // Case 2: Stored on a custom HTTPS Syncthing server (`https://st.łąka.example:8443`).
+        let custom = PersistedSyncthingConfig {
+            api_url: "https://st.łąka.example:8443/gui/".to_owned(),
+            api_key: "klucz-zdalny-ąćę".to_owned(),
+            folder_id: "notatki".to_owned(),
+        };
+        for same_custom in [
+            "https://st.łąka.example:8443",
+            "https://ST.łąka.example:8443/inna/ścieżka/",
+        ] {
+            let args = SaveSyncthingConfigArgs {
+                api_url: same_custom.to_owned(),
+                api_key: None,
+                clear_api_key: false,
+                folder_id: "folder-żółć".to_owned(),
+            };
+            assert_eq!(
+                merge_syncthing_config(&custom, args.clone()).api_key,
+                "klucz-zdalny-ąćę"
+            );
+            assert_eq!(
+                resolve_syncthing_status_config(&custom, Some(args)).api_key,
+                "klucz-zdalny-ąćę"
+            );
+        }
+        // Blank `api_url` resolves to `http://127.0.0.1:8384`, which differs from custom origin!
+        for moved_custom in [
+            "",
+            "http://127.0.0.1:8384",
+            "http://st.łąka.example:8443",
+            "https://st.łąka.example:9443",
+            "https://st.łąka.example.żółć.pl:8443",
+            "nie adres",
+            "file:///etc/passwd",
+        ] {
+            let args = SaveSyncthingConfigArgs {
+                api_url: moved_custom.to_owned(),
+                api_key: None,
+                clear_api_key: false,
+                folder_id: "folder-żółć".to_owned(),
+            };
+            assert_eq!(
+                merge_syncthing_config(&custom, args.clone()).api_key,
+                "",
+                "merge must drop custom api_key for {moved_custom:?}"
+            );
+            assert_eq!(
+                resolve_syncthing_status_config(&custom, Some(args)).api_key,
+                "",
+                "status must omit custom api_key for {moved_custom:?}"
+            );
+        }
+
+        // Verify wire-level `X-API-Key` header is empty on unsaved different-origin status probe.
+        let seen = Rc::new(RefCell::new(Vec::new()));
+        let transport: Rc<dyn HttpTransport> = Rc::new(RecordingSyncthingTransport {
+            seen_api_keys: Rc::clone(&seen),
+        });
+        let lp = SyncEventLoop::new();
+        let counts = Rc::new(RefCell::new(SyncthingFileCounts::default()));
+        let unsaved_moved_cfg = resolve_syncthing_status_config(
+            &custom,
+            Some(SaveSyncthingConfigArgs {
+                api_url: "https://evil.example.net:8384".to_owned(),
+                api_key: None,
+                clear_api_key: false,
+                folder_id: "folder-żółć".to_owned(),
+            }),
+        );
+        let _ = query_syncthing_status_with_transport(
+            &unsaved_moved_cfg,
+            None,
+            Rc::clone(&transport),
+            &lp,
+            &counts,
+        );
+        assert!(
+            !seen.borrow().is_empty(),
+            "expected Syncthing probe HTTP requests"
+        );
+        for (url, sent_key) in seen.borrow().iter() {
+            assert!(
+                url.starts_with("https://evil.example.net:8384/"),
+                "unexpected request URL {url}"
+            );
+            assert_eq!(
+                sent_key, "",
+                "X-API-Key must not be leaked to unsaved server {url}"
+            );
+        }
+
+        // Explicit replacement key and `clear_api_key` work as expected.
+        let replaced = SaveSyncthingConfigArgs {
+            api_url: "https://nowy.żółć.example:8384".to_owned(),
+            api_key: Some("  nowy-klucz-żółć  ".to_owned()),
+            clear_api_key: false,
+            folder_id: "folder-żółć".to_owned(),
+        };
+        assert_eq!(
+            merge_syncthing_config(&custom, replaced.clone()).api_key,
+            "nowy-klucz-żółć"
+        );
+        assert_eq!(
+            resolve_syncthing_status_config(&custom, Some(replaced)).api_key,
+            "nowy-klucz-żółć"
+        );
+
+        let cleared = SaveSyncthingConfigArgs {
+            api_url: custom.api_url.clone(),
+            api_key: Some("ignored".to_owned()),
+            clear_api_key: true,
+            folder_id: "folder-żółć".to_owned(),
+        };
+        assert_eq!(merge_syncthing_config(&custom, cleared.clone()).api_key, "");
+        assert_eq!(
+            resolve_syncthing_status_config(&custom, Some(cleared)).api_key,
+            ""
+        );
+
+        // Malformed stored `existing` must never preserve or send `api_key`.
+        for bad in [
+            "nie adres",
+            "127.0.0.1:8384",
+            "file:///etc/passwd",
+            "ftp://127.0.0.1:8384",
+        ] {
+            let malformed = PersistedSyncthingConfig {
+                api_url: bad.to_owned(),
+                api_key: "wyciek-klucza".to_owned(),
+                folder_id: "brulion-1".to_owned(),
+            };
+            let same_bad = SaveSyncthingConfigArgs {
+                api_url: bad.to_owned(),
+                api_key: None,
+                clear_api_key: false,
+                folder_id: "brulion-1".to_owned(),
+            };
+            assert_eq!(
+                merge_syncthing_config(&malformed, same_bad.clone()).api_key,
+                "",
+                "malformed stored api_url {bad:?} must not keep api_key on merge"
+            );
+            assert_eq!(
+                resolve_syncthing_status_config(&malformed, Some(same_bad)).api_key,
+                "",
+                "malformed stored api_url {bad:?} must not send api_key on draft status"
+            );
+            assert_eq!(
+                resolve_syncthing_status_config(&malformed, None).api_key,
+                "",
+                "malformed stored api_url {bad:?} must not send api_key on saved status"
+            );
+        }
     }
 }

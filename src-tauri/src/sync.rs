@@ -348,18 +348,47 @@ pub struct SyncRunResultDto {
 // Config merging & validation
 // ---------------------------------------------------------------------------
 
-/// Merges a UI update into `existing`, keeping stored secrets (`password`, `e2e_passphrase`) when
-/// omitted or blank unless their corresponding `clear_*` flag is explicitly set.
+/// Returns the `(provider, normalized_origin)` secret binding for a remote Nextcloud/WebDAV sync
+/// configuration, or `None` for non-remote providers (`Local`, `Folder`) or empty, malformed,
+/// schemeless, or non-HTTP(S) `server_url` values.
+fn sync_password_destination(
+    provider: SyncProviderKind,
+    server_url: &str,
+) -> Option<(SyncProviderKind, String)> {
+    match provider {
+        SyncProviderKind::Nextcloud | SyncProviderKind::Webdav => {
+            crate::integrations::http_origin(server_url).map(|origin| (provider, origin))
+        }
+        SyncProviderKind::Local | SyncProviderKind::Folder => None,
+    }
+}
+
+/// Merges a UI update into `existing`, keeping the stored server `password` only when `args`
+/// targets the same `(provider, HTTP(S) origin)` and no replacement or `clear_password` is set,
+/// while preserving vault-local `e2e_passphrase` across server edits unless `clear_e2e_passphrase`
+/// is set.
 pub fn merge_sync_config(
     existing: &PersistedSyncConfig,
     args: SaveSyncConfigArgs,
 ) -> PersistedSyncConfig {
-    let password = if args.clear_password {
+    let same_destination = matches!(
+        (
+            sync_password_destination(existing.provider, &existing.server_url),
+            sync_password_destination(args.provider, &args.server_url),
+        ),
+        (Some(prev), Some(next)) if prev == next
+    );
+    let password = if args.clear_password
+        || matches!(
+            args.provider,
+            SyncProviderKind::Local | SyncProviderKind::Folder
+        ) {
         String::new()
     } else {
         match args.password {
             Some(pwd) if !pwd.is_empty() => pwd,
-            _ => existing.password.clone(),
+            _ if same_destination => existing.password.clone(),
+            _ => String::new(),
         }
     };
     let e2e_passphrase = if args.clear_e2e_passphrase {
@@ -1905,6 +1934,27 @@ pub async fn sync_save_config<R: Runtime>(
     Ok(dto)
 }
 
+/// Resolves the effective sync configuration for `sync_test_connection` without mutating
+/// persisted state. Reuses the stored password only when `config` targets the same
+/// `(provider, HTTP(S) origin)` as `existing` (via [`merge_sync_config`]), and omits any stored
+/// password when the effective destination is non-remote, malformed, or non-HTTP(S).
+pub fn resolve_sync_test_config(
+    existing: &PersistedSyncConfig,
+    config: Option<SaveSyncConfigArgs>,
+) -> PersistedSyncConfig {
+    match config {
+        Some(args) => merge_sync_config(existing, args),
+        None => {
+            let mut effective = existing.clone();
+            effective.normalize();
+            if sync_password_destination(effective.provider, &effective.server_url).is_none() {
+                effective.password.clear();
+            }
+            effective
+        }
+    }
+}
+
 /// Tests connectivity to the configured (or draft) Nextcloud/WebDAV server or local sync folder.
 #[tauri::command]
 pub async fn sync_test_connection<R: Runtime>(
@@ -1915,10 +1965,7 @@ pub async fn sync_test_connection<R: Runtime>(
         let state = app.state::<Mutex<AppBackend>>();
         let backend = state.lock().unwrap_or_else(|e| e.into_inner());
         let existing = backend.sync_config();
-        match config {
-            Some(args) => merge_sync_config(&existing, args),
-            None => existing,
-        }
+        resolve_sync_test_config(&existing, config)
     };
 
     tauri::async_runtime::spawn_blocking(move || test_connection_blocking(&effective))
@@ -2266,9 +2313,36 @@ mod tests {
         assert!(!json.contains("\"password\""));
         assert!(!json.contains("\"e2ePassphrase\""));
 
-        // Editing URL/folder with `password: None` and `e2e_passphrase: None` preserves secrets.
+        // Editing path/folder on the same origin with `password: None` and `e2e_passphrase: None`
+        // preserves both secrets.
         let updated = merge_sync_config(
             &initial,
+            SaveSyncConfigArgs {
+                provider: SyncProviderKind::Nextcloud,
+                server_url: "https://cloud.example.com/nextcloud".to_owned(),
+                remote_folder: "Notes/Brulion".to_owned(),
+                username: "jan".to_owned(),
+                password: None,
+                clear_password: false,
+                local_folder: String::new(),
+                e2e_enabled: true,
+                e2e_passphrase: None,
+                clear_e2e_passphrase: false,
+                sync_interval_minutes: None,
+            },
+        );
+        assert_eq!(updated.server_url, "https://cloud.example.com/nextcloud");
+        assert_eq!(updated.remote_folder, "Notes/Brulion");
+        assert_eq!(updated.password, "super-secret-app-password");
+        assert!(updated.e2e_enabled);
+        assert_eq!(updated.e2e_passphrase, "correct-horse-battery-staple");
+        assert!(SyncConfigDto::from(&updated).has_password);
+        assert!(SyncConfigDto::from(&updated).has_e2e_passphrase);
+
+        // Moving to a different server origin without a new password drops `password` while
+        // preserving vault-local `e2e_passphrase`.
+        let moved = merge_sync_config(
+            &updated,
             SaveSyncConfigArgs {
                 provider: SyncProviderKind::Nextcloud,
                 server_url: "https://next.example.com".to_owned(),
@@ -2283,20 +2357,17 @@ mod tests {
                 sync_interval_minutes: None,
             },
         );
-        assert_eq!(updated.server_url, "https://next.example.com");
-        assert_eq!(updated.remote_folder, "Notes/Brulion");
-        assert_eq!(updated.password, "super-secret-app-password");
-        assert!(updated.e2e_enabled);
-        assert_eq!(updated.e2e_passphrase, "correct-horse-battery-staple");
-        assert!(SyncConfigDto::from(&updated).has_password);
-        assert!(SyncConfigDto::from(&updated).has_e2e_passphrase);
+        assert_eq!(moved.server_url, "https://next.example.com");
+        assert!(moved.password.is_empty());
+        assert_eq!(moved.e2e_passphrase, "correct-horse-battery-staple");
 
-        // Blank secret strings without explicit clear flags also preserve existing secrets.
+        // Blank secret strings on the same origin without explicit clear flags also preserve
+        // existing secrets.
         let updated_blank = merge_sync_config(
             &updated,
             SaveSyncConfigArgs {
                 provider: SyncProviderKind::Nextcloud,
-                server_url: "https://next.example.com".to_owned(),
+                server_url: "https://cloud.example.com/nextcloud".to_owned(),
                 remote_folder: "Notes/Brulion".to_owned(),
                 username: "jan".to_owned(),
                 password: Some(String::new()),
@@ -3044,5 +3115,224 @@ mod tests {
 
         // Nothing held back any more: a second "Allow" has nothing to approve.
         assert!(fx.allow(None).is_err());
+    }
+
+    #[test]
+    fn sync_merge_and_test_bind_password_to_provider_and_origin() {
+        for (provider, other_remote_provider) in [
+            (SyncProviderKind::Nextcloud, SyncProviderKind::Webdav),
+            (SyncProviderKind::Webdav, SyncProviderKind::Nextcloud),
+        ] {
+            let existing = PersistedSyncConfig {
+                provider,
+                server_url: "https://chmura.łąka.example/dav/".to_owned(),
+                remote_folder: "Brulion".to_owned(),
+                username: "jan".to_owned(),
+                password: "hasło-tajne-żółć".to_owned(),
+                local_folder: String::new(),
+                e2e_enabled: true,
+                e2e_passphrase: "lokalne-hasło-szyfrowania-żółć".to_owned(),
+                sync_interval_minutes: 15,
+            };
+
+            // Same (provider, HTTP(S) origin) edits keep both `password` and `e2e_passphrase`.
+            for same_url in [
+                "https://chmura.łąka.example/dav/",
+                "https://CHMURA.łąka.example:443/inna/ścieżka/",
+                "https://chmura.łąka.example",
+            ] {
+                for input_pwd in [None, Some(String::new())] {
+                    let args = SaveSyncConfigArgs {
+                        provider,
+                        server_url: same_url.to_owned(),
+                        remote_folder: "Notatki żółć".to_owned(),
+                        username: "użytkownik_ąćę".to_owned(),
+                        password: input_pwd,
+                        clear_password: false,
+                        local_folder: String::new(),
+                        e2e_enabled: false,
+                        e2e_passphrase: None,
+                        clear_e2e_passphrase: false,
+                        sync_interval_minutes: Some(30),
+                    };
+                    let merged = merge_sync_config(&existing, args.clone());
+                    assert_eq!(
+                        merged.password, "hasło-tajne-żółć",
+                        "merge must keep password for {provider:?} same origin {same_url:?}"
+                    );
+                    assert_eq!(merged.remote_folder, "Notatki żółć");
+                    assert_eq!(merged.username, "użytkownik_ąćę");
+                    assert_eq!(merged.sync_interval_minutes, 30);
+                    assert_eq!(merged.e2e_passphrase, "lokalne-hasło-szyfrowania-żółć");
+
+                    let tested = resolve_sync_test_config(&existing, Some(args));
+                    assert_eq!(
+                        tested.password, "hasło-tajne-żółć",
+                        "test must keep password for {provider:?} same origin {same_url:?}"
+                    );
+                }
+            }
+            assert_eq!(
+                resolve_sync_test_config(&existing, None).password,
+                "hasło-tajne-żółć"
+            );
+
+            // Different origin (scheme, port, host) or empty/malformed/schemeless/non-HTTP(S) URL
+            // drops `password` on save and omits it on connection test while keeping `e2e_passphrase`.
+            for diff_url in [
+                "http://chmura.łąka.example/dav/",
+                "https://chmura.łąka.example:8443/dav/",
+                "https://chmura.łąka.example.żółć.pl/dav/",
+                "https://evil.example.net/dav/",
+                "",
+                "   ",
+                "chmura.łąka.example",
+                "nie adres",
+                "https://",
+                "file:///etc/passwd",
+                "ftp://chmura.łąka.example/dav/",
+                "javascript:alert(1)",
+            ] {
+                for input_pwd in [None, Some(String::new())] {
+                    let args = SaveSyncConfigArgs {
+                        provider,
+                        server_url: diff_url.to_owned(),
+                        remote_folder: "Notatki żółć".to_owned(),
+                        username: "użytkownik_ąćę".to_owned(),
+                        password: input_pwd,
+                        clear_password: false,
+                        local_folder: String::new(),
+                        e2e_enabled: true,
+                        e2e_passphrase: None,
+                        clear_e2e_passphrase: false,
+                        sync_interval_minutes: Some(15),
+                    };
+                    let merged = merge_sync_config(&existing, args.clone());
+                    assert_eq!(
+                        merged.password, "",
+                        "merge must drop password for {provider:?} -> {diff_url:?}"
+                    );
+                    assert_eq!(
+                        merged.e2e_passphrase, "lokalne-hasło-szyfrowania-żółć",
+                        "merge must preserve vault-local e2e_passphrase for {diff_url:?}"
+                    );
+
+                    let tested = resolve_sync_test_config(&existing, Some(args));
+                    assert_eq!(
+                        tested.password, "",
+                        "test must omit password for {provider:?} -> {diff_url:?}"
+                    );
+                    assert_eq!(tested.e2e_passphrase, "lokalne-hasło-szyfrowania-żółć");
+                }
+            }
+
+            // Switching provider (Nextcloud <-> Webdav, or to Local / Folder) drops `password`
+            // even if `server_url` is unchanged, while keeping `e2e_passphrase`.
+            for switched_provider in [
+                other_remote_provider,
+                SyncProviderKind::Local,
+                SyncProviderKind::Folder,
+            ] {
+                let switch_args = SaveSyncConfigArgs {
+                    provider: switched_provider,
+                    server_url: existing.server_url.clone(),
+                    remote_folder: "Notatki żółć".to_owned(),
+                    username: "użytkownik_ąćę".to_owned(),
+                    password: None,
+                    clear_password: false,
+                    local_folder: "/tmp/brulion-folder".to_owned(),
+                    e2e_enabled: true,
+                    e2e_passphrase: None,
+                    clear_e2e_passphrase: false,
+                    sync_interval_minutes: None,
+                };
+                let merged = merge_sync_config(&existing, switch_args.clone());
+                assert_eq!(
+                    merged.password, "",
+                    "merge must drop password on provider switch {provider:?} -> {switched_provider:?}"
+                );
+                assert_eq!(merged.e2e_passphrase, "lokalne-hasło-szyfrowania-żółć");
+                let tested = resolve_sync_test_config(&existing, Some(switch_args));
+                assert_eq!(
+                    tested.password, "",
+                    "test must omit password on provider switch {provider:?} -> {switched_provider:?}"
+                );
+            }
+
+            // Explicit replacement password on a new origin or provider is kept; clear_password clears.
+            let replaced_args = SaveSyncConfigArgs {
+                provider: other_remote_provider,
+                server_url: "https://nowa.żółć.example/dav/".to_owned(),
+                remote_folder: "Notatki żółć".to_owned(),
+                username: "użytkownik_ąćę".to_owned(),
+                password: Some("nowe-hasło-ąćę".to_owned()),
+                clear_password: false,
+                ..SaveSyncConfigArgs::default()
+            };
+            assert_eq!(
+                merge_sync_config(&existing, replaced_args.clone()).password,
+                "nowe-hasło-ąćę"
+            );
+            assert_eq!(
+                resolve_sync_test_config(&existing, Some(replaced_args)).password,
+                "nowe-hasło-ąćę"
+            );
+
+            let cleared_args = SaveSyncConfigArgs {
+                provider,
+                server_url: existing.server_url.clone(),
+                password: Some("ignored".to_owned()),
+                clear_password: true,
+                ..SaveSyncConfigArgs::default()
+            };
+            assert_eq!(
+                merge_sync_config(&existing, cleared_args.clone()).password,
+                ""
+            );
+            assert_eq!(
+                resolve_sync_test_config(&existing, Some(cleared_args)).password,
+                ""
+            );
+        }
+
+        // Malformed or non-HTTP(S) stored `existing` must never preserve or send its password.
+        for bad in [
+            "",
+            "nie adres",
+            "cloud.example.org",
+            "file:///etc/passwd",
+            "ftp://cloud.example.org",
+            "javascript:alert(1)",
+        ] {
+            let malformed = PersistedSyncConfig {
+                provider: SyncProviderKind::Webdav,
+                server_url: bad.to_owned(),
+                username: "jan".to_owned(),
+                password: "wyciek-starego-hasła".to_owned(),
+                ..PersistedSyncConfig::default()
+            };
+            let same_bad = SaveSyncConfigArgs {
+                provider: SyncProviderKind::Webdav,
+                server_url: bad.to_owned(),
+                username: "jan".to_owned(),
+                password: None,
+                ..SaveSyncConfigArgs::default()
+            };
+            assert_eq!(
+                merge_sync_config(&malformed, same_bad.clone()).password,
+                "",
+                "malformed existing URL {bad:?} must not keep password on merge"
+            );
+            assert_eq!(
+                resolve_sync_test_config(&malformed, Some(same_bad)).password,
+                "",
+                "malformed existing URL {bad:?} must not send password on draft test"
+            );
+            assert_eq!(
+                resolve_sync_test_config(&malformed, None).password,
+                "",
+                "malformed existing URL {bad:?} must not send password on saved test"
+            );
+        }
     }
 }

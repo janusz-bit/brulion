@@ -1,6 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { BrulionClient, createMockTransport } from './index';
-import { browserRunWebdavSync, saveBrowserSyncConfig } from './browserParity';
+import {
+  browserRunWebdavSync,
+  browserTestSyncConnection,
+  getBrowserSyncConfig,
+  saveBrowserSyncConfig,
+} from './browserParity';
 import { registerActiveBrowserClient } from './browserClient';
 import {
   syncCancel,
@@ -1293,3 +1298,281 @@ describe('Browser WebDAV sync: local edits made while the sync runs', () => {
     expect(dec.decode(files.get(copies[0]!))).toBe('# Zmienione na serwerze\n');
   });
 });
+
+describe.each(['webdav', 'nextcloud'] as const)(
+  'Browser %s secret origin scoping (saveBrowserSyncConfig / browserTestSyncConnection / browserRunWebdavSync)',
+  (provider) => {
+    const otherRemoteProvider: 'webdav' | 'nextcloud' =
+      provider === 'nextcloud' ? 'webdav' : 'nextcloud';
+    const basePayload = {
+      provider,
+      serverUrl: 'https://chmura.example.org/dav/',
+      remoteFolder: 'Notatki',
+      username: 'jan',
+      password: 'hasło-tajne-żółć',
+      localFolder: '',
+      e2eEnabled: false,
+      e2ePassphrase: 'lokalne-hasło-e2e-żółć',
+      syncIntervalMinutes: 15,
+    } as const;
+
+    const basicAuth = (user: string, pass: string): string =>
+      `Basic ${Buffer.from(`${user}:${pass}`, 'utf8').toString('base64')}`;
+
+    async function captureFetchRequests(
+      run: () => Promise<unknown>,
+    ): Promise<Array<{ url: string; authorization?: string }>> {
+      const seen: Array<{ url: string; authorization?: string }> = [];
+      const spy = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+        const url =
+          typeof input === 'string'
+            ? input
+            : input instanceof URL
+              ? input.toString()
+              : input.url;
+        let authorization: string | undefined;
+        const hdrs = init?.headers;
+        if (hdrs instanceof Headers) {
+          authorization = hdrs.get('authorization') ?? undefined;
+        } else if (Array.isArray(hdrs)) {
+          const found = hdrs.find(([k]) => k.toLowerCase() === 'authorization');
+          authorization = found?.[1];
+        } else if (hdrs) {
+          for (const [k, v] of Object.entries(hdrs)) {
+            if (k.toLowerCase() === 'authorization' && typeof v === 'string') {
+              authorization = v;
+            }
+          }
+        }
+        seen.push({ url, authorization });
+        return new Response('<d:multistatus xmlns:d="DAV:"></d:multistatus>', { status: 207 });
+      });
+      try {
+        await run();
+      } finally {
+        spy.mockRestore();
+      }
+      return seen;
+    }
+
+    beforeEach(() => {
+      localStorage.clear();
+      sessionStorage.clear();
+    });
+
+    afterEach(() => {
+      localStorage.clear();
+      sessionStorage.clear();
+      vi.restoreAllMocks();
+    });
+
+    it.each([
+      'https://chmura.example.org/dav/',
+      'https://CHMURA.example.org:443/inna/ścieżka/',
+      'https://chmura.example.org',
+    ])(
+      'preserves stored password across same-origin remoteFolder/username/path updates (%s)',
+      async (sameServerUrl) => {
+        saveBrowserSyncConfig({ ...basePayload });
+
+        const draftCalls = await captureFetchRequests(() =>
+          browserTestSyncConnection({
+            ...basePayload,
+            serverUrl: sameServerUrl,
+            remoteFolder: 'Notatki żółć',
+            username: 'użytkownik_ąćę',
+            password: null,
+          }),
+        );
+        expect(draftCalls).toHaveLength(1);
+        expect(draftCalls[0]!.authorization).toBe(
+          basicAuth('użytkownik_ąćę', 'hasło-tajne-żółć'),
+        );
+
+        const saved = saveBrowserSyncConfig({
+          ...basePayload,
+          serverUrl: sameServerUrl,
+          remoteFolder: 'Notatki żółć',
+          username: 'użytkownik_ąćę',
+          password: null,
+          e2ePassphrase: null,
+          syncIntervalMinutes: 30,
+        });
+        expect(saved.hasPassword).toBe(true);
+        expect(saved.hasE2ePassphrase).toBe(true);
+        expect(getBrowserSyncConfig().hasPassword).toBe(true);
+        expect(getBrowserSyncConfig().hasE2ePassphrase).toBe(true);
+
+        const postSaveCalls = await captureFetchRequests(() => browserTestSyncConnection());
+        expect(postSaveCalls).toHaveLength(1);
+        expect(postSaveCalls[0]!.authorization).toBe(
+          basicAuth('użytkownik_ąćę', 'hasło-tajne-żółć'),
+        );
+      },
+    );
+
+    const differentOrMalformedTargets = [
+      { label: 'scheme downgrade https -> http', serverUrl: 'http://chmura.example.org/dav/' },
+      { label: 'different port', serverUrl: 'https://chmura.example.org:8443/dav/' },
+      { label: 'different host', serverUrl: 'https://evil.example.net/dav/' },
+      { label: 'subdomain suffix', serverUrl: 'https://chmura.example.org.żółć.pl/dav/' },
+      { label: 'switched remote provider', provider: otherRemoteProvider },
+      { label: 'schemeless host', serverUrl: 'chmura.example.org' },
+      { label: 'malformed text', serverUrl: 'nie adres' },
+      { label: 'empty host URL', serverUrl: 'https://' },
+      { label: 'file scheme', serverUrl: 'file:///etc/passwd' },
+      { label: 'ftp scheme', serverUrl: 'ftp://chmura.example.org/dav/' },
+      { label: 'javascript scheme', serverUrl: 'javascript:alert(1)' },
+      { label: 'blank URL', serverUrl: '' },
+    ] as const;
+
+    it.each(differentOrMalformedTargets)(
+      'never sends stored password during unsaved browserTestSyncConnection ($label)',
+      async (override) => {
+        saveBrowserSyncConfig({ ...basePayload });
+
+        const draftCalls = await captureFetchRequests(() =>
+          browserTestSyncConnection({
+            ...basePayload,
+            ...override,
+            remoteFolder: 'Notatki żółć',
+            password: null,
+          }),
+        );
+        for (const req of draftCalls) {
+          expect(req.authorization).toBeUndefined();
+        }
+
+        // Unsaved connection test must not drop the stored password for the saved origin.
+        expect(getBrowserSyncConfig().hasPassword).toBe(true);
+        const savedCalls = await captureFetchRequests(() => browserTestSyncConnection());
+        expect(savedCalls).toHaveLength(1);
+        expect(savedCalls[0]!.authorization).toBe(basicAuth('jan', 'hasło-tajne-żółć'));
+      },
+    );
+
+    it.each([
+      ...differentOrMalformedTargets,
+      { label: 'switched to local provider', provider: 'local' as const },
+      { label: 'switched to folder provider', provider: 'folder' as const },
+    ])(
+      'drops stored password on saveBrowserSyncConfig ($label) while preserving E2E passphrase',
+      async (override) => {
+        for (const omittedPassword of [null, '']) {
+          saveBrowserSyncConfig({ ...basePayload });
+          const next = saveBrowserSyncConfig({
+            ...basePayload,
+            ...override,
+            password: omittedPassword,
+            e2ePassphrase: null,
+          });
+          expect(next.hasPassword).toBe(false);
+          expect(getBrowserSyncConfig().hasPassword).toBe(false);
+          expect(next.hasE2ePassphrase).toBe(true);
+          expect(getBrowserSyncConfig().hasE2ePassphrase).toBe(true);
+
+          const calls = await captureFetchRequests(() => browserTestSyncConnection());
+          for (const req of calls) {
+            expect(req.authorization).toBeUndefined();
+          }
+        }
+
+        // Saving the original server again without re-entering the password must not resurrect it.
+        const back = saveBrowserSyncConfig({ ...basePayload, password: null, e2ePassphrase: null });
+        expect(back.hasPassword).toBe(false);
+        expect(back.hasE2ePassphrase).toBe(true);
+      },
+    );
+
+    it('accepts an explicit replacement password on a new server and honors clearPassword', async () => {
+      saveBrowserSyncConfig({ ...basePayload });
+
+      const movedPayload = {
+        ...basePayload,
+        provider: otherRemoteProvider,
+        serverUrl: 'https://nowa.żółć.example/dav/',
+        remoteFolder: 'Notatki żółć',
+        username: 'użytkownik_ąćę',
+        password: 'nowe-hasło-ąćę',
+      };
+      const draftCalls = await captureFetchRequests(() => browserTestSyncConnection(movedPayload));
+      expect(draftCalls).toHaveLength(1);
+      expect(draftCalls[0]!.authorization).toBe(
+        basicAuth('użytkownik_ąćę', 'nowe-hasło-ąćę'),
+      );
+
+      const savedMoved = saveBrowserSyncConfig(movedPayload);
+      expect(savedMoved.hasPassword).toBe(true);
+
+      const clearTestCalls = await captureFetchRequests(() =>
+        browserTestSyncConnection({ ...movedPayload, password: null, clearPassword: true }),
+      );
+      expect(clearTestCalls).toHaveLength(1);
+      expect(clearTestCalls[0]!.authorization).toBeUndefined();
+
+      const cleared = saveBrowserSyncConfig({ ...movedPayload, password: null, clearPassword: true });
+      expect(cleared.hasPassword).toBe(false);
+      expect(getBrowserSyncConfig().hasPassword).toBe(false);
+    });
+
+    it('migrates legacy unbound localStorage KEY_SYNC_SECRET on same origin and blocks cross-origin or cross-tab leaks', async () => {
+      // 1. Legacy unbound secret in localStorage for the saved origin works on same origin, never on another.
+      localStorage.setItem(
+        'brulion:browser-sync-cfg',
+        JSON.stringify({
+          provider,
+          serverUrl: 'https://chmura.example.org/dav/',
+          remoteFolder: 'Notatki',
+          username: 'jan',
+          hasPassword: true,
+          localFolder: '',
+          e2eEnabled: false,
+          hasE2ePassphrase: false,
+          syncIntervalMinutes: 0,
+        }),
+      );
+      localStorage.setItem('brulion:browser-sync-secret', 'dawne-hasło-żółć');
+
+      expect(getBrowserSyncConfig().hasPassword).toBe(true);
+      const crossCalls = await captureFetchRequests(() =>
+        browserTestSyncConnection({
+          ...basePayload,
+          serverUrl: 'https://evil.example.net/dav/',
+          password: null,
+        }),
+      );
+      expect(crossCalls).toHaveLength(1);
+      expect(crossCalls[0]!.authorization).toBeUndefined();
+
+      const migrated = saveBrowserSyncConfig({
+        ...basePayload,
+        remoteFolder: 'Notatki żółć',
+        password: null,
+      });
+      expect(migrated.hasPassword).toBe(true);
+      const sameCalls = await captureFetchRequests(() => browserTestSyncConnection());
+      expect(sameCalls).toHaveLength(1);
+      expect(sameCalls[0]!.authorization).toBe(basicAuth('jan', 'dawne-hasło-żółć'));
+
+      // 2. If another tab rewrites shared localStorage config to a different origin, this tab's
+      //    sessionStorage secret must not be sent by browserTestSyncConnection or browserRunWebdavSync.
+      localStorage.setItem(
+        'brulion:browser-sync-cfg',
+        JSON.stringify({
+          ...migrated,
+          serverUrl: 'https://inny.example.net/dav/',
+        }),
+      );
+      expect(getBrowserSyncConfig().hasPassword).toBe(false);
+      const tabTestCalls = await captureFetchRequests(() => browserTestSyncConnection());
+      expect(tabTestCalls).toHaveLength(1);
+      expect(tabTestCalls[0]!.authorization).toBeUndefined();
+
+      const tabSyncCalls = await captureFetchRequests(() => browserRunWebdavSync(null));
+      expect(tabSyncCalls.length).toBeGreaterThan(0);
+      for (const req of tabSyncCalls) {
+        expect(req.authorization).toBeUndefined();
+      }
+    });
+  },
+);

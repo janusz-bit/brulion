@@ -197,6 +197,96 @@ function writeSecret(key: string, val: string | null | undefined, clear?: boolea
   }
 }
 
+/** Normalized `http://` or `https://` origin of `raw`, or `null` for empty, malformed, schemeless, or non-HTTP(S) URLs. */
+function httpOrigin(raw: string): string | null {
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+      return null;
+    }
+    if (!parsed.hostname || parsed.origin === 'null') {
+      return null;
+    }
+    return parsed.origin;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Destination binding `(provider + normalized HTTP(S) origin)` for a remote Nextcloud/WebDAV
+ * password, or `null` when `provider` is non-remote or `serverUrl` has no valid HTTP(S) origin.
+ */
+function syncPasswordDestination(provider: string, serverUrl: string): string | null {
+  if (provider !== 'nextcloud' && provider !== 'webdav') {
+    return null;
+  }
+  const origin = httpOrigin(serverUrl);
+  return origin ? `${provider} ${origin}` : null;
+}
+
+/** Storage key recording the destination `(provider + origin)` a secret under `key` was saved for. */
+const destinationKey = (key: string): string => `brulion:browser-destination-of:${key}`;
+
+/**
+ * Reads the secret under `key` only when its bound destination matches `destination` (fail-closed
+ * when `destination` is `null`). Both the secret and its destination are read from the same store;
+ * `legacy` resolves a secret stored in shared `localStorage` before destination binding existed.
+ */
+function boundSecret(
+  key: string,
+  destination: string | null,
+  legacy: () => string | null,
+): string {
+  if (destination === null) return '';
+  try {
+    const hasSession =
+      typeof sessionStorage !== 'undefined' && sessionStorage.getItem(key) !== null;
+    const store = hasSession
+      ? sessionStorage
+      : typeof localStorage !== 'undefined'
+        ? localStorage
+        : null;
+    if (!store) return '';
+    const secret = store.getItem(key) ?? '';
+    if (!secret) return '';
+    let givenFor = store.getItem(destinationKey(key));
+    // The shared config describes this secret only while no other tab has replaced it.
+    if (
+      givenFor === null &&
+      typeof localStorage !== 'undefined' &&
+      localStorage.getItem(key) === secret
+    ) {
+      givenFor = legacy();
+    }
+    return givenFor === destination ? secret : '';
+  } catch {
+    return '';
+  }
+}
+
+/** Stores `secret` bound to `destination`; clears stored entries when `secret` or `destination` is empty. */
+function writeBoundSecret(key: string, secret: string, destination: string | null): void {
+  writeSecret(key, null, true);
+  writeSecret(destinationKey(key), null, true);
+  if (secret && destination) {
+    writeSecret(destinationKey(key), destination);
+    writeSecret(key, secret);
+  }
+}
+
+/** Returns the stored WebDAV/Nextcloud password iff it was bound to `(provider, origin of serverUrl)`. */
+function storedSyncPassword(provider: string, serverUrl: string): string {
+  const destination = syncPasswordDestination(provider, serverUrl);
+  return boundSecret(KEY_SYNC_SECRET, destination, () => {
+    const saved = readJson<Partial<SyncConfigDto> | null>(KEY_SYNC_CFG, null);
+    if (!saved) return null;
+    return syncPasswordDestination(saved.provider ?? 'local', saved.serverUrl ?? '');
+  });
+}
+
 function base64EncodeUtf8(input: string): string {
   const bytes = new TextEncoder().encode(input);
   let bin = '';
@@ -1568,14 +1658,16 @@ async function putRemoteFileConditional(
 
 export function getBrowserSyncConfig(): SyncConfigDto {
   const stored = readJson<Partial<SyncConfigDto>>(KEY_SYNC_CFG, {});
-  const secret = readSecret(KEY_SYNC_SECRET);
+  const provider =
+    stored.provider === 'nextcloud' || stored.provider === 'webdav' || stored.provider === 'folder'
+      ? stored.provider
+      : 'local';
+  const serverUrl = stored.serverUrl ?? '';
+  const secret = storedSyncPassword(provider, serverUrl);
   const e2eSecret = readSecret(KEY_SYNC_E2E_SECRET);
   return {
-    provider:
-      stored.provider === 'nextcloud' || stored.provider === 'webdav' || stored.provider === 'folder'
-        ? stored.provider
-        : 'local',
-    serverUrl: stored.serverUrl ?? '',
+    provider,
+    serverUrl,
     remoteFolder: stored.remoteFolder ?? 'Brulion',
     username: stored.username ?? '',
     hasPassword: Boolean(secret),
@@ -1587,14 +1679,23 @@ export function getBrowserSyncConfig(): SyncConfigDto {
 }
 
 export function saveBrowserSyncConfig(payload: SaveSyncConfigPayload): SyncConfigDto {
-  writeSecret(KEY_SYNC_SECRET, payload.password, payload.clearPassword);
+  const serverUrl = payload.serverUrl.trim();
+  const destination = syncPasswordDestination(payload.provider, serverUrl);
+  const rawPassword =
+    typeof payload.password === 'string' && payload.password.length > 0 ? payload.password : '';
+  // Never carry a stored password over to a different provider, origin, or malformed URL.
+  const password =
+    payload.clearPassword || destination === null
+      ? ''
+      : rawPassword || storedSyncPassword(payload.provider, serverUrl);
+  writeBoundSecret(KEY_SYNC_SECRET, password, destination);
   writeSecret(KEY_SYNC_E2E_SECRET, payload.e2ePassphrase, payload.clearE2ePassphrase);
   const next: SyncConfigDto = {
     provider: payload.provider,
-    serverUrl: payload.serverUrl.trim(),
+    serverUrl,
     remoteFolder: payload.remoteFolder.trim(),
     username: payload.username.trim(),
-    hasPassword: Boolean(readSecret(KEY_SYNC_SECRET)),
+    hasPassword: Boolean(password),
     localFolder: payload.localFolder.trim(),
     e2eEnabled: Boolean(payload.e2eEnabled),
     hasE2ePassphrase: Boolean(readSecret(KEY_SYNC_E2E_SECRET)),
@@ -1627,9 +1728,16 @@ export async function browserTestSyncConnection(
     return { ok: false, message: 'Server URL is required for WebDAV/Nextcloud sync.' };
   }
   const url = buildWebdavUrl(cfg);
+  const targetOrigin = httpOrigin(url);
+  const storedPassword =
+    targetOrigin !== null && targetOrigin === httpOrigin(cfg.serverUrl)
+      ? storedSyncPassword(cfg.provider, cfg.serverUrl)
+      : '';
   const password = payload?.clearPassword
     ? ''
-    : (payload?.password ?? readSecret(KEY_SYNC_SECRET));
+    : typeof payload?.password === 'string' && payload.password.length > 0
+      ? payload.password
+      : storedPassword;
   const headers: Record<string, string> = { Depth: '0' };
   if (cfg.username && password) {
     headers.Authorization = `Basic ${base64EncodeUtf8(`${cfg.username}:${password}`)}`;
@@ -1863,7 +1971,11 @@ export async function browserRunWebdavSync(
   activeSyncRun = runHandle;
 
   const baseUrl = buildWebdavUrl(cfg);
-  const password = readSecret(KEY_SYNC_SECRET);
+  const targetOrigin = httpOrigin(baseUrl);
+  const password =
+    targetOrigin !== null && targetOrigin === httpOrigin(cfg.serverUrl)
+      ? storedSyncPassword(cfg.provider, cfg.serverUrl)
+      : '';
   const authHeaders: Record<string, string> = {};
   if (cfg.username && password) {
     authHeaders.Authorization = `Basic ${base64EncodeUtf8(`${cfg.username}:${password}`)}`;
