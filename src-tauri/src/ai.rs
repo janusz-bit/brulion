@@ -9,7 +9,7 @@
 
 #![forbid(unsafe_code)]
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::fmt;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -503,15 +503,34 @@ pub fn apply_model_override(
     out
 }
 
+/// Where the requests of `provider`, and so its API key, go: the origin (scheme, host, port) of
+/// `base_url`, or of the provider's own address when it is empty.
+fn api_key_destination(provider: AiProviderKind, base_url: &str) -> String {
+    let base = match (base_url.trim(), provider) {
+        ("", AiProviderKind::Anthropic) => "https://api.anthropic.com",
+        ("", AiProviderKind::Openai) => "https://api.openai.com",
+        (base, _) => base,
+    };
+    reqwest::Url::parse(base).map_or_else(
+        |_| base.to_owned(),
+        |url| url.origin().ascii_serialization(),
+    )
+}
+
 /// Merges a UI update into `existing`, keeping the stored API key when `args.api_key` is omitted
-/// or blank unless `args.clear_api_key` is explicitly set.
+/// or blank unless `args.clear_api_key` is explicitly set. A key is never carried over to another
+/// provider or server: changing either without a new key drops the stored one.
 pub fn merge_ai_config(existing: &PersistedAiConfig, args: SaveAiConfigArgs) -> PersistedAiConfig {
+    let same_destination = args.provider == existing.provider
+        && api_key_destination(args.provider, &args.base_url)
+            == api_key_destination(existing.provider, &existing.base_url);
     let api_key = if args.clear_api_key {
         String::new()
     } else {
         match args.api_key {
             Some(key) if !key.trim().is_empty() => key.trim().to_owned(),
-            _ => existing.api_key.clone(),
+            _ if same_destination => existing.api_key.clone(),
+            _ => String::new(),
         }
     };
     let mut merged = PersistedAiConfig {
@@ -745,10 +764,16 @@ pub fn reply_to_send_result(reply: &brulion_ai::Reply, fallback_model: &str) -> 
 // Async reqwest transport
 // ---------------------------------------------------------------------------
 
-fn build_ai_http_client() -> Result<reqwest::Client, String> {
-    reqwest::Client::builder()
+/// `idle_timeout` bounds each wait for the server (the headers, then every next piece of the
+/// body), not the request as a whole.
+fn build_ai_http_client(idle_timeout: Option<Duration>) -> Result<reqwest::Client, String> {
+    let mut builder = reqwest::Client::builder()
         .redirect(reqwest::redirect::Policy::none())
-        .user_agent(format!("Brulion/{}", env!("CARGO_PKG_VERSION")))
+        .user_agent(format!("Brulion/{}", env!("CARGO_PKG_VERSION")));
+    if let Some(timeout) = idle_timeout {
+        builder = builder.read_timeout(timeout);
+    }
+    builder
         .build()
         .map_err(|e| format!("Cannot initialize HTTP client: {e}"))
 }
@@ -757,7 +782,7 @@ async fn execute_ai_http_call(
     call: &brulion_ai::HttpCall,
     timeout_ms: u64,
 ) -> brulion_ai::Response {
-    let client = match build_ai_http_client() {
+    let client = match build_ai_http_client(None) {
         Ok(c) => c,
         Err(network_error) => {
             return brulion_ai::Response {
@@ -1486,11 +1511,12 @@ pub fn vault_tools() -> Vec<brulion_ai::Tool> {
         },
         brulion_ai::Tool {
             name: "read_note".into(),
-            description: "Read the Markdown content and title of a note by its pageId (vault-relative path such as 'notes/plan.md').".into(),
+            description: "Read the Markdown content and title of a note by its pageId (vault-relative path such as 'notes/plan.md'). A long note comes in parts: while 'truncated' is true, call again with offset set to 'nextOffset'.".into(),
             schema: qt_schema(json!({
                 "type": "object",
                 "properties": {
-                    "pageId": { "type": "string", "description": "Vault-relative page path" }
+                    "pageId": { "type": "string", "description": "Vault-relative page path" },
+                    "offset": { "type": "integer", "description": "Character to start reading at (default 0)" }
                 },
                 "required": ["pageId"]
             })),
@@ -1507,17 +1533,19 @@ pub fn vault_tools() -> Vec<brulion_ai::Tool> {
         },
         brulion_ai::Tool {
             name: "propose_note_edit".into(),
-            description: "Propose creating or editing a note. Does NOT modify the vault until the user clicks Apply in the diff review card.".into(),
+            description: format!("Propose creating or editing a note. Does NOT modify the vault until the user clicks Apply in the diff review card. Send either 'content' (the whole note) or 'oldText' and 'newText' (replace one exact passage). A note longer than {MAX_PAGE_CONTEXT_CHARS} characters can only be edited with 'oldText' and 'newText'."),
             schema: qt_schema(json!({
                 "type": "object",
                 "properties": {
                     "pageId": { "type": "string", "description": "Existing page path for edits, or target path/title for new notes" },
                     "title": { "type": "string", "description": "Human-readable page title" },
                     "action": { "type": "string", "enum": ["edit", "create"], "description": "Whether to update an existing note or create a new one" },
-                    "content": { "type": "string", "description": "Complete proposed Markdown content" },
+                    "content": { "type": "string", "description": "Complete proposed Markdown content (new and short notes)" },
+                    "oldText": { "type": "string", "description": "Exact passage of the existing note to replace; must occur once" },
+                    "newText": { "type": "string", "description": "Replacement for oldText (empty deletes it)" },
                     "summary": { "type": "string", "description": "Short summary of what changed" }
                 },
-                "required": ["pageId", "content"]
+                "required": ["pageId"]
             })),
         },
         brulion_ai::Tool {
@@ -1978,6 +2006,43 @@ pub(crate) fn tool_result_stream_event(
     }
 }
 
+/// `content` with its one occurrence of `old` replaced by `new`, every other byte untouched. A
+/// model writes `\n` line endings, so both are matched to a note that has CRLF ones.
+fn patch_note(content: &str, old: &str, new: &str) -> Result<String, &'static str> {
+    let crlf = |text: &str| text.replace("\r\n", "\n").replace('\n', "\r\n");
+    let mut old = old.to_owned();
+    let mut new = new.to_owned();
+    if content.contains("\r\n") {
+        if !content.contains(&old) {
+            old = crlf(&old);
+        }
+        new = crlf(&new);
+    }
+    match content.matches(&old).count() {
+        0 => Err("oldText is not in the note; read it again and copy the passage exactly"),
+        1 => Ok(content.replacen(&old, &new, 1)),
+        _ => Err("oldText occurs more than once; include more of the surrounding text"),
+    }
+}
+
+/// An error result of a vault tool, noted in the work log.
+fn tool_refusal(
+    call: &brulion_ai::ToolCall,
+    artifacts: &mut ToolArtifacts,
+    content: String,
+) -> brulion_ai::ToolResult {
+    artifacts.work_entries.push(format!(
+        "{}(\"{}\") refused: {content}",
+        call.name,
+        variant_str(&call.input, "pageId")
+    ));
+    brulion_ai::ToolResult {
+        id: call.id.clone(),
+        content,
+        is_error: true,
+    }
+}
+
 fn execute_vault_tool<R: Runtime>(
     app: &AppHandle<R>,
     stream_id: &str,
@@ -2056,7 +2121,7 @@ fn execute_vault_tool_body<R: Runtime>(
             let content = match res {
                 Ok(v) => {
                     let hits = v
-                        .get("hits")
+                        .get("results")
                         .and_then(Value::as_array)
                         .cloned()
                         .unwrap_or_default();
@@ -2068,7 +2133,7 @@ fn execute_vault_tool_body<R: Runtime>(
                         .map(|h| {
                             json!({
                                 "pageId": h.get("pageId").and_then(Value::as_str).unwrap_or(""),
-                                "title": h.get("title").and_then(Value::as_str).unwrap_or(""),
+                                "title": h.get("pageTitle").and_then(Value::as_str).unwrap_or(""),
                                 "snippet": truncate_chars(
                                     h.get("snippet").and_then(Value::as_str).unwrap_or(""),
                                     240
@@ -2107,15 +2172,31 @@ fn execute_vault_tool_body<R: Runtime>(
                     artifacts
                         .work_entries
                         .push(format!("read_note(\"{}\")", page.page_id));
-                    let bounded = truncate_chars(&page.content, MAX_PAGE_CONTEXT_CHARS);
+                    let offset = variant_str(&call.input, "offset")
+                        .trim()
+                        .parse::<usize>()
+                        .unwrap_or(0);
+                    let total = page.content.chars().count();
+                    let part: String = page
+                        .content
+                        .chars()
+                        .skip(offset)
+                        .take(MAX_PAGE_CONTEXT_CHARS)
+                        .collect();
+                    let next = offset.saturating_add(MAX_PAGE_CONTEXT_CHARS);
+                    let mut content = json!({
+                        "pageId": page.page_id,
+                        "title": page.title,
+                        "content": part,
+                        "truncated": next < total,
+                        "totalChars": total,
+                    });
+                    if next < total {
+                        content["nextOffset"] = json!(next);
+                    }
                     brulion_ai::ToolResult {
                         id: call.id.clone(),
-                        content: json!({
-                            "pageId": page.page_id,
-                            "title": page.title,
-                            "content": bounded,
-                        })
-                        .to_string(),
+                        content: content.to_string(),
                         is_error: false,
                     }
                 }
@@ -2174,7 +2255,11 @@ fn execute_vault_tool_body<R: Runtime>(
         }
         "propose_note_edit" => {
             let page_id = variant_str(&call.input, "pageId").trim().to_owned();
-            let after = variant_str(&call.input, "content");
+            let text_input = |key: &str| match call.input.get(key) {
+                Some(Variant::String(text)) => Some(text.as_str()),
+                _ => None,
+            };
+            let old_text = text_input("oldText").filter(|text| !text.is_empty());
             let mut action = variant_str(&call.input, "action").to_ascii_lowercase();
             let title_input = variant_str(&call.input, "title").trim().to_owned();
             let summary = variant_str(&call.input, "summary").trim().to_owned();
@@ -2184,17 +2269,72 @@ fn execute_vault_tool_body<R: Runtime>(
                 let mut backend = state.lock().unwrap_or_else(|e| e.into_inner());
                 read_page_record(&mut backend, &page_id)
             };
-            if action != "edit" && action != "create" {
+            if old_text.is_some() {
+                action = "edit".to_owned();
+            } else if action != "edit" && action != "create" {
                 action = if existing.is_some() {
                     "edit".to_owned()
                 } else {
                     "create".to_owned()
                 };
             }
-            let before = existing
+            if action == "edit" && existing.is_none() {
+                return tool_refusal(
+                    call,
+                    artifacts,
+                    format!(
+                        "Note not found: {page_id}. Use its pageId from search_notes or list_notes, or action 'create'."
+                    ),
+                );
+            }
+            let mut before = existing
                 .as_ref()
                 .map(|p| p.content.clone())
                 .unwrap_or_default();
+            let after = if let Some(old) = old_text {
+                // A second patch of this turn builds on the first, so both apply in order.
+                if let Some(earlier) = artifacts
+                    .proposed_changes
+                    .iter()
+                    .rev()
+                    .find(|change| change.page_id == page_id)
+                {
+                    before.clone_from(&earlier.after);
+                }
+                let Some(new) = text_input("newText") else {
+                    return tool_refusal(
+                        call,
+                        artifacts,
+                        "oldText needs newText (empty to delete the passage).".to_owned(),
+                    );
+                };
+                match patch_note(&before, old, new) {
+                    Ok(after) => after,
+                    Err(reason) => return tool_refusal(call, artifacts, reason.to_owned()),
+                }
+            } else {
+                // The model has seen at most the first part of a long note (read_note, active
+                // page): a whole-note replacement from it would delete the rest.
+                if before.chars().count() > MAX_PAGE_CONTEXT_CHARS {
+                    return tool_refusal(
+                        call,
+                        artifacts,
+                        format!(
+                            "This note is longer than {MAX_PAGE_CONTEXT_CHARS} characters, so replacing it with 'content' could delete text you have not seen. Use 'oldText' and 'newText' to change one passage."
+                        ),
+                    );
+                }
+                match text_input("content") {
+                    Some(content) => content.to_owned(),
+                    None => {
+                        return tool_refusal(
+                            call,
+                            artifacts,
+                            "Send either 'content' or 'oldText' and 'newText'.".to_owned(),
+                        );
+                    }
+                }
+            };
             let title = if !title_input.is_empty() {
                 title_input
             } else if let Some(ref p) = existing {
@@ -2364,7 +2504,9 @@ async fn execute_ai_http_stream<R: Runtime>(
     timeout_ms: u64,
     cancel: &AtomicBool,
 ) -> brulion_ai::Response {
-    let client = match build_ai_http_client() {
+    // A streamed answer goes on for as long as it keeps coming: only silence ends it.
+    let idle_timeout = (timeout_ms > 0).then(|| Duration::from_millis(timeout_ms));
+    let client = match build_ai_http_client(idle_timeout) {
         Ok(c) => c,
         Err(network_error) => {
             return brulion_ai::Response {
@@ -2389,9 +2531,6 @@ async fn execute_ai_http_stream<R: Runtime>(
     }
     if !call.body.is_empty() {
         builder = builder.body(call.body.clone());
-    }
-    if timeout_ms > 0 {
-        builder = builder.timeout(Duration::from_millis(timeout_ms));
     }
 
     let mut resp = match builder.send().await {
@@ -2430,8 +2569,10 @@ async fn execute_ai_http_stream<R: Runtime>(
             Ok(Some(chunk)) => {
                 if body.len().saturating_add(chunk.len()) > MAX_AI_RESPONSE_BYTES {
                     return brulion_ai::Response {
+                        status,
+                        body,
                         network_error: "Provider response exceeded maximum size limit".to_owned(),
-                        ..brulion_ai::Response::default()
+                        timed_out: false,
                     };
                 }
                 body.extend_from_slice(&chunk);
@@ -2473,16 +2614,16 @@ async fn execute_ai_http_stream<R: Runtime>(
             }
             Ok(None) => break,
             Err(err) => {
-                if err.is_timeout() {
-                    return brulion_ai::Response {
-                        timed_out: true,
-                        network_error: "timeout".to_owned(),
-                        ..brulion_ai::Response::default()
-                    };
-                }
+                let timed_out = err.is_timeout();
                 return brulion_ai::Response {
-                    network_error: err.without_url().to_string(),
-                    ..brulion_ai::Response::default()
+                    status,
+                    body,
+                    network_error: if timed_out {
+                        "timeout".to_owned()
+                    } else {
+                        err.without_url().to_string()
+                    },
+                    timed_out,
                 };
             }
         }
@@ -2494,6 +2635,37 @@ async fn execute_ai_http_stream<R: Runtime>(
         network_error: String::new(),
         timed_out: false,
     }
+}
+
+/// The answer of one streamed turn. A stream that broke off (a lost connection, silence, the
+/// provider's `error` event) is a failed answer that still holds what had been written.
+fn read_stream_turn(
+    settings: &brulion_ai::Settings,
+    response: &brulion_ai::Response,
+) -> brulion_ai::Reply {
+    let answered = (200..300).contains(&response.status);
+    let mut reply = if answered && !response.network_error.is_empty() {
+        brulion_ai::Reply {
+            error: if response.timed_out {
+                format!(
+                    "nothing more came for {} minutes",
+                    brulion_ai::TIMEOUT_MS / 60_000
+                )
+            } else {
+                format!("the answer was cut off: {}", response.network_error)
+            },
+            ..brulion_ai::Reply::default()
+        }
+    } else {
+        brulion_ai::read_stream(settings, response)
+    };
+    if answered && !reply.ok && reply.text.is_empty() {
+        let mut reader = brulion_ai::StreamReader::new(&settings.provider);
+        reader.feed(&response.body);
+        reply.text.clone_from(&reader.partial().text);
+        reply.thoughts.clone_from(&reader.partial().thoughts);
+    }
+    reply
 }
 
 /// Streams a chat completion over real Server-Sent Events (`brulion_ai::http_request(..., true)` +
@@ -2655,7 +2827,7 @@ pub async fn ai_send_message_stream<R: Runtime>(
             break;
         }
 
-        let reply = brulion_ai::read_stream(&settings, &response);
+        let reply = read_stream_turn(&settings, &response);
         if !reply.model.trim().is_empty() {
             resolved_model = reply.model.clone();
         }
@@ -2826,6 +2998,21 @@ fn resolve_create_target(page_id: &str, title: &str) -> (Option<String>, String)
     }
 }
 
+/// The ids of every note in the notebook.
+fn page_ids(backend: &mut AppBackend) -> Result<HashSet<String>, String> {
+    let tree = backend
+        .dispatch("tree.list", json!({}))
+        .map_err(|e| format!("Failed to list notes: {e}"))?;
+    Ok(tree["folders"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|folder| folder["pages"].as_array())
+        .flatten()
+        .filter_map(|page| page["id"].as_str().map(str::to_owned))
+        .collect())
+}
+
 fn apply_proposed_change_on_backend(
     backend: &mut AppBackend,
     args: &ApplyProposedChangeArgs,
@@ -2837,6 +3024,7 @@ fn apply_proposed_change_on_backend(
         if let Some(ref folder) = folder_id {
             create_params["folderId"] = Value::String(folder.clone());
         }
+        let notes_before = page_ids(backend)?;
         let created = backend
             .dispatch("page.create", create_params)
             .map_err(|e| format!("Failed to create note: {e}"))?;
@@ -2850,6 +3038,10 @@ fn apply_proposed_change_on_backend(
             .and_then(Value::as_str)
             .unwrap_or_default()
             .to_owned();
+        // `page.create` answers with the note already there when only the letter case differs.
+        if notes_before.contains(&id) {
+            return Err(format!("A note already exists: {id}. Nothing was written."));
+        }
         backend
             .dispatch(
                 "page.write",
@@ -3854,5 +4046,414 @@ mod tests {
         let msgs = round2_body["messages"].as_array().expect("messages");
         assert_eq!(msgs.last().unwrap()["role"], "tool");
         assert_eq!(msgs.last().unwrap()["tool_call_id"], "call_ollama_1");
+    }
+
+    fn mock_ai_app(tmp: &tempfile::TempDir) -> tauri::App<tauri::test::MockRuntime> {
+        let app = tauri::test::mock_app();
+        app.manage(Mutex::new(AppBackend::with_state_path_and_default_vault(
+            Some(tmp.path().join("config").join("shell-state.json")),
+            Some(tmp.path().join("Brulion")),
+        )));
+        app.manage(AiStreamRuntime::default());
+        app
+    }
+
+    fn add_note<R: Runtime>(app: &AppHandle<R>, title: &str, content: &str) -> String {
+        let state = app.state::<Mutex<AppBackend>>();
+        let mut backend = state.lock().unwrap();
+        let created = backend
+            .dispatch("page.create", json!({ "title": title }))
+            .unwrap();
+        let id = created["id"].as_str().unwrap().to_owned();
+        backend
+            .dispatch("page.write", json!({ "pageId": id, "content": content }))
+            .unwrap();
+        id
+    }
+
+    fn run_tool<R: Runtime>(
+        app: &AppHandle<R>,
+        artifacts: &mut ToolArtifacts,
+        name: &str,
+        input: &[(&str, &str)],
+    ) -> brulion_ai::ToolResult {
+        let call = brulion_ai::ToolCall {
+            id: "call-1".to_owned(),
+            name: name.to_owned(),
+            input: input
+                .iter()
+                .map(|(k, v)| ((*k).to_owned(), Variant::String((*v).to_owned())))
+                .collect(),
+        };
+        execute_vault_tool_body(app, "stream-test", &call, artifacts)
+    }
+
+    fn apply_latest<R: Runtime>(
+        app: &AppHandle<R>,
+        change: &AgentProposedChange,
+    ) -> Result<ApplyProposedChangeResultDto, String> {
+        let state = app.state::<Mutex<AppBackend>>();
+        let mut backend = state.lock().unwrap();
+        apply_proposed_change_on_backend(
+            &mut backend,
+            &ApplyProposedChangeArgs {
+                page_id: change.page_id.clone(),
+                title: change.title.clone(),
+                action: change.action.clone(),
+                content: change.after.clone(),
+                base_content: Some(change.before.clone()),
+            },
+        )
+    }
+
+    /// A note longer than the context limit, with CRLF line endings and a Polish last line.
+    fn long_note() -> String {
+        let mut note = "- początek listy\r\n".to_owned();
+        for n in 0..700 {
+            note.push_str(&format!("- żółta gęś numer {n}\r\n"));
+        }
+        note.push_str("- OGON: zażółć gęślą jaźń\r\n");
+        assert!(note.chars().count() > MAX_PAGE_CONTEXT_CHARS);
+        note
+    }
+
+    #[test]
+    fn search_notes_tool_returns_matches_with_polish_names() {
+        let tmp = tempfile::tempdir().unwrap();
+        let app = mock_ai_app(&tmp);
+        let id = add_note(app.handle(), "Żółć", "Zapiski o pstrągu tęczowym.\n");
+        assert_eq!(id, "Żółć.md");
+
+        let mut artifacts = ToolArtifacts::default();
+        let res = run_tool(
+            app.handle(),
+            &mut artifacts,
+            "search_notes",
+            &[("query", "pstrągu")],
+        );
+        assert!(!res.is_error, "{}", res.content);
+        let hits: Vec<Value> = serde_json::from_str(&res.content).unwrap();
+        let hit = hits
+            .iter()
+            .find(|h| h["pageId"] == "Żółć.md")
+            .unwrap_or_else(|| panic!("no hit for Żółć.md: {}", res.content));
+        assert_eq!(hit["title"], "Żółć");
+        assert!(hit["snippet"].as_str().unwrap().contains("pstrągu"));
+        assert!(artifacts.work_entries[0].ends_with(&format!("{} hits", hits.len())));
+    }
+
+    #[test]
+    fn full_replacement_of_a_truncated_note_is_refused_and_a_patch_keeps_the_tail() {
+        let tmp = tempfile::tempdir().unwrap();
+        let app = mock_ai_app(&tmp);
+        let original = long_note();
+        let id = add_note(app.handle(), "Długa", &original);
+        let file = tmp.path().join("Brulion").join(&id);
+        let on_disk = std::fs::read_to_string(&file).unwrap();
+        assert!(on_disk.contains("OGON"));
+
+        let mut artifacts = ToolArtifacts::default();
+        let read = run_tool(
+            app.handle(),
+            &mut artifacts,
+            "read_note",
+            &[("pageId", &id)],
+        );
+        let seen: Value = serde_json::from_str(&read.content).unwrap();
+        let seen = seen["content"].as_str().unwrap();
+        assert!(!seen.contains("OGON"), "the first read is bounded");
+
+        // What a model does with a bounded note: sends back what it saw, with its change.
+        let res = run_tool(
+            app.handle(),
+            &mut artifacts,
+            "propose_note_edit",
+            &[
+                ("pageId", &id),
+                ("action", "edit"),
+                ("content", &seen.replace("początek", "koniec")),
+            ],
+        );
+        assert!(res.is_error, "full replacement must be refused");
+        assert!(res.content.contains("oldText"), "{}", res.content);
+        assert!(artifacts.proposed_changes.is_empty());
+
+        // The tail can be read, and both ends patched without touching anything else.
+        let total = on_disk.chars().count();
+        let offset = (total - 200).to_string();
+        let tail = run_tool(
+            app.handle(),
+            &mut artifacts,
+            "read_note",
+            &[("pageId", &id), ("offset", &offset)],
+        );
+        assert!(tail.content.contains("OGON"), "{}", tail.content);
+
+        for (old, new) in [
+            ("- początek listy\n", "- nowy początek\n"),
+            ("OGON: zażółć", "OGON: zielona"),
+        ] {
+            let res = run_tool(
+                app.handle(),
+                &mut artifacts,
+                "propose_note_edit",
+                &[("pageId", &id), ("oldText", old), ("newText", new)],
+            );
+            assert!(!res.is_error, "{}", res.content);
+        }
+        for change in &artifacts.proposed_changes {
+            let applied = apply_latest(app.handle(), change).unwrap();
+            assert!(applied.ok, "patches of one turn apply in order");
+        }
+        assert_eq!(
+            std::fs::read_to_string(&file).unwrap(),
+            on_disk
+                .replace("- początek listy\r\n", "- nowy początek\r\n")
+                .replace("OGON: zażółć", "OGON: zielona")
+        );
+    }
+
+    #[test]
+    fn propose_note_edit_rejects_ambiguous_missing_and_empty_edits() {
+        let tmp = tempfile::tempdir().unwrap();
+        let app = mock_ai_app(&tmp);
+        let id = add_note(app.handle(), "Zakupy", "- ser\n- ser\n");
+        let mut artifacts = ToolArtifacts::default();
+        let cases: [&[(&str, &str)]; 5] = [
+            &[
+                ("pageId", "Zakupy.md"),
+                ("oldText", "ser"),
+                ("newText", "miód"),
+            ],
+            &[
+                ("pageId", "Zakupy.md"),
+                ("oldText", "żurek"),
+                ("newText", ""),
+            ],
+            &[("pageId", "Zakupy.md"), ("oldText", ""), ("newText", "x")],
+            // Neither content nor a patch: never an empty note.
+            &[("pageId", "Zakupy.md"), ("action", "edit")],
+            &[("pageId", "Brak.md"), ("action", "edit"), ("content", "x")],
+        ];
+        for input in cases {
+            let res = run_tool(app.handle(), &mut artifacts, "propose_note_edit", input);
+            assert!(res.is_error, "{input:?} -> {}", res.content);
+        }
+        assert!(artifacts.proposed_changes.is_empty());
+
+        // A short note is still replaced whole.
+        let res = run_tool(
+            app.handle(),
+            &mut artifacts,
+            "propose_note_edit",
+            &[("pageId", &id), ("content", "- miód\n")],
+        );
+        assert!(!res.is_error, "{}", res.content);
+        assert_eq!(artifacts.proposed_changes[0].after, "- miód\n");
+    }
+
+    #[test]
+    fn creating_a_note_that_exists_in_another_letter_case_writes_nothing() {
+        let tmp = tempfile::tempdir().unwrap();
+        let app = mock_ai_app(&tmp);
+        let original = long_note();
+        let id = add_note(app.handle(), "Żółć", &original);
+        let file = tmp.path().join("Brulion").join(&id);
+        let on_disk = std::fs::read_to_string(&file).unwrap();
+
+        let mut artifacts = ToolArtifacts::default();
+        let res = run_tool(
+            app.handle(),
+            &mut artifacts,
+            "propose_note_edit",
+            &[("pageId", "żółć"), ("content", "krótko\n")],
+        );
+        if !res.is_error {
+            for change in &artifacts.proposed_changes {
+                assert!(apply_latest(app.handle(), change).is_err());
+            }
+        }
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), on_disk);
+    }
+
+    /// Answers one request on loopback with a chunked event stream, each piece after its pause
+    /// (milliseconds). Without `finish` the connection is dropped before the closing chunk.
+    fn serve_sse_once(pieces: Vec<(u64, String)>, finish: bool) -> String {
+        use std::io::{BufRead, BufReader, Read, Write};
+
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        std::thread::spawn(move || {
+            let (mut socket, _) = listener.accept().unwrap();
+            let mut request = BufReader::new(socket.try_clone().unwrap());
+            let mut length = 0usize;
+            loop {
+                let mut line = String::new();
+                if request.read_line(&mut line).unwrap_or(0) == 0 {
+                    return;
+                }
+                if line == "\r\n" {
+                    break;
+                }
+                if let Some(v) = line.to_ascii_lowercase().strip_prefix("content-length:") {
+                    length = v.trim().parse().unwrap_or(0);
+                }
+            }
+            let mut body = vec![0; length];
+            let _ = request.read_exact(&mut body);
+            let _ = socket.write_all(
+                b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n\
+                  Transfer-Encoding: chunked\r\nConnection: close\r\n\r\n",
+            );
+            for (pause, piece) in pieces {
+                std::thread::sleep(Duration::from_millis(pause));
+                let sent = write!(socket, "{:x}\r\n{piece}\r\n", piece.len())
+                    .and_then(|()| socket.flush());
+                if sent.is_err() {
+                    return;
+                }
+            }
+            if finish {
+                let _ = socket.write_all(b"0\r\n\r\n");
+            }
+        });
+        format!("http://{address}/v1")
+    }
+
+    fn sse_delta(text: &str) -> String {
+        format!(
+            "data: {}\n\n",
+            json!({ "choices": [{ "index": 0, "delta": { "content": text } }] })
+        )
+    }
+
+    fn openai_config(base_url: String) -> PersistedAiConfig {
+        PersistedAiConfig {
+            provider: AiProviderKind::Openai,
+            base_url,
+            model: "test-model".to_owned(),
+            ..PersistedAiConfig::default()
+        }
+    }
+
+    fn stream_with_timeout(base_url: String, timeout_ms: u64) -> brulion_ai::Response {
+        let app = tauri::test::mock_app();
+        let settings = build_ai_settings(&openai_config(base_url)).unwrap();
+        let request = brulion_ai::Request {
+            messages: vec![brulion_ai::text_message("user", "Cześć")],
+            ..brulion_ai::Request::default()
+        };
+        let call = brulion_ai::http_request(&settings, &request, true).unwrap();
+        tauri::async_runtime::block_on(execute_ai_http_stream(
+            app.handle(),
+            "stream-test",
+            &settings,
+            &call,
+            timeout_ms,
+            &AtomicBool::new(false),
+        ))
+    }
+
+    #[test]
+    fn a_stream_that_keeps_coming_outlives_the_timeout_and_a_silent_one_does_not() {
+        // 8 pieces, 200 ms apart: 1.6 s in all, never silent for as long as 1 s.
+        let pieces = (0..8).map(|n| (200, sse_delta(&format!("{n};")))).collect();
+        let response = stream_with_timeout(serve_sse_once(pieces, true), 1000);
+        assert!(!response.timed_out, "{}", response.network_error);
+        assert_eq!(response.network_error, "");
+        assert!(String::from_utf8_lossy(&response.body).contains("7;"));
+
+        let pieces = vec![(0, sse_delta("Zażółć")), (2000, sse_delta("za późno"))];
+        let response = stream_with_timeout(serve_sse_once(pieces, true), 500);
+        assert!(response.timed_out);
+        assert_eq!(response.status, 200);
+        assert!(String::from_utf8_lossy(&response.body).contains("Zażółć"));
+    }
+
+    #[test]
+    fn a_stream_broken_midway_keeps_what_was_written() {
+        let dropped = (vec![(0, sse_delta("Zażółć gęślą"))], false);
+        let provider_error = (
+            vec![
+                (0, sse_delta("Zażółć gęślą")),
+                (
+                    0,
+                    "data: {\"error\":{\"message\":\"overloaded\"}}\n\n".to_owned(),
+                ),
+            ],
+            true,
+        );
+        for (pieces, finish) in [dropped, provider_error] {
+            let tmp = tempfile::tempdir().unwrap();
+            let app = mock_ai_app(&tmp);
+            app.state::<Mutex<AppBackend>>()
+                .lock()
+                .unwrap()
+                .set_ai_config_persisted(openai_config(serve_sse_once(pieces, finish)));
+            let result = tauri::async_runtime::block_on(ai_send_message_stream(
+                app.handle().clone(),
+                AiStreamSendArgs {
+                    messages: vec![AiChatMessageInput {
+                        role: "user".to_owned(),
+                        text: "Cześć".to_owned(),
+                    }],
+                    ..AiStreamSendArgs::default()
+                },
+                None,
+            ))
+            .unwrap();
+            assert!(!result.ok, "a broken answer is not a finished one");
+            assert!(result.error.is_some());
+            assert_eq!(result.text, "Zażółć gęślą");
+        }
+    }
+
+    #[test]
+    fn changing_provider_or_server_drops_the_stored_api_key() {
+        let stored = PersistedAiConfig {
+            provider: AiProviderKind::Anthropic,
+            api_key: "sk-ant-secret".to_owned(),
+            model: "claude-sonnet-4-5".to_owned(),
+            ..PersistedAiConfig::default()
+        };
+        let key_after = |provider, base_url: &str, api_key: Option<&str>| {
+            merge_ai_config(
+                &stored,
+                SaveAiConfigArgs {
+                    provider,
+                    base_url: base_url.to_owned(),
+                    model: "inny-model".to_owned(),
+                    system_prompt: "Odpowiadaj po polsku.".to_owned(),
+                    api_key: api_key.map(str::to_owned),
+                    ..SaveAiConfigArgs::default()
+                },
+            )
+            .api_key
+        };
+        use AiProviderKind::{Anthropic, Local, None as Off, Openai};
+
+        // Same provider and server, however the address is spelled.
+        for same in [
+            "",
+            "https://api.anthropic.com",
+            "https://API.anthropic.com:443/",
+            "https://api.anthropic.com/v1",
+        ] {
+            assert_eq!(key_after(Anthropic, same, None), "sk-ant-secret", "{same}");
+        }
+        for (provider, base_url) in [
+            (Openai, ""),
+            (Openai, "http://localhost:11434/v1"),
+            (Local, ""),
+            (Off, ""),
+            (Anthropic, "http://api.anthropic.com"),
+            (Anthropic, "https://api.anthropic.com:8443"),
+            (Anthropic, "https://api.anthropic.com.żółć.pl"),
+            (Anthropic, "nie adres"),
+        ] {
+            assert_eq!(key_after(provider, base_url, None), "", "{base_url}");
+            assert_eq!(key_after(provider, base_url, Some("  ")), "", "{base_url}");
+            assert_eq!(key_after(provider, base_url, Some("nowy")), "nowy");
+        }
     }
 }
