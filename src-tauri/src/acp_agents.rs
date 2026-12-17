@@ -714,37 +714,50 @@ impl fmt::Debug for OsSecretFs {
     }
 }
 
+/// `FILE_SHARE_READ | FILE_SHARE_WRITE` and no `FILE_SHARE_DELETE`: while any handle of a lock
+/// file is open, nobody removes or renames it, so the file a handle locked is the one at its path.
+#[cfg(windows)]
+const LOCK_FILE_SHARE_MODE: u32 = 0x1 | 0x2;
+
 impl OsSecretFs {
-    fn lock_pid_is_stale(path: &str) -> bool {
-        let Ok(raw) = fs::read_to_string(path) else {
-            return false;
-        };
-        let Ok(pid) = raw.trim().parse::<u32>() else {
-            return false;
-        };
-        if pid == std::process::id() {
-            return false;
+    /// Opens (creating it owner-only when missing) the lock file `path`, a link never.
+    fn open_lock_file(path: &str) -> io::Result<File> {
+        if fs::symlink_metadata(path).is_ok_and(|m| !m.file_type().is_file()) {
+            return Err(io::Error::other("not a plain file"));
         }
-        #[cfg(any(target_os = "linux", target_os = "android"))]
+        let mut opts = OpenOptions::new();
+        opts.read(true).write(true).create(true);
+        #[cfg(unix)]
+        opts.mode(0o600);
+        #[cfg(windows)]
         {
-            !Path::new(&format!("/proc/{pid}")).exists()
+            use std::os::windows::fs::OpenOptionsExt as _;
+            opts.share_mode(LOCK_FILE_SHARE_MODE);
         }
-        #[cfg(not(any(target_os = "linux", target_os = "android")))]
-        {
-            let _ = pid;
-            false
+        opts.open(path)
+    }
+
+    /// Whether the lock file `file` (locked) is still the file at `path`: a holder removes its
+    /// lock file while it still holds it (Unix), so a handle opened before that removal locks a
+    /// file no longer there; a link put in its place is never one.
+    #[cfg(unix)]
+    fn is_still_at(file: &File, path: &str) -> bool {
+        use std::os::unix::fs::MetadataExt as _;
+        match (file.metadata(), fs::symlink_metadata(path)) {
+            (Ok(held), Ok(at_path)) => {
+                at_path.file_type().is_file()
+                    && held.dev() == at_path.dev()
+                    && held.ino() == at_path.ino()
+            }
+            _ => false,
         }
     }
 
-    fn create_lock_file(path: &str) -> io::Result<File> {
-        let mut opts = OpenOptions::new();
-        opts.write(true).create_new(true);
-        #[cfg(unix)]
-        opts.mode(0o600);
-        let mut file = opts.open(path)?;
-        let _ = write!(file, "{}", std::process::id());
-        let _ = file.flush();
-        Ok(file)
+    /// Windows: no handle opened with [`LOCK_FILE_SHARE_MODE`] lets its file be removed or
+    /// renamed, so the locked file is the one at `path` while it is open.
+    #[cfg(not(unix))]
+    fn is_still_at(_file: &File, path: &str) -> bool {
+        fs::symlink_metadata(path).is_ok_and(|m| m.file_type().is_file())
     }
 }
 
@@ -806,32 +819,43 @@ impl SecretFs for OsSecretFs {
         fs::remove_dir_all(path).is_ok()
     }
 
+    /// The system's own lock (`flock` on Unix, `LockFileEx` on Windows) on a handle of the lock
+    /// file: the system lets go of it when its process ends however it ends (a crash, a kill, a
+    /// power cut), so a lock file nobody holds — this version's, an earlier version's PID file —
+    /// is free, with no PID to read or reuse. It is held per handle: another [`OsSecretFs`]
+    /// of this process does not get a lock this one holds either.
     fn try_lock(&mut self, path: &str) -> bool {
         if self.locks.contains_key(path) {
             return false;
         }
-        match Self::create_lock_file(path) {
-            Ok(file) => {
-                self.locks.insert(path.to_owned(), file);
-                true
-            }
-            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {
-                if Self::lock_pid_is_stale(path)
-                    && fs::remove_file(path).is_ok()
-                    && let Ok(file) = Self::create_lock_file(path)
-                {
-                    self.locks.insert(path.to_owned(), file);
-                    return true;
-                }
-                false
-            }
-            Err(_) => false,
+        let Ok(file) = Self::open_lock_file(path) else {
+            return false;
+        };
+        if file.try_lock().is_err() || !Self::is_still_at(&file, path) {
+            return false;
         }
+        // Who holds it, for a person looking at the folder; nothing reads it back.
+        if file.set_len(0).is_ok() {
+            let _ = write!(&file, "{}", std::process::id());
+        }
+        self.locks.insert(path.to_owned(), file);
+        true
     }
 
     fn unlock(&mut self, path: &str) {
-        self.locks.remove(path);
-        let _ = fs::remove_file(path);
+        let held = self.locks.remove(path);
+        // Unix: removed while still held, so whoever locks the file next finds it gone from its
+        // path (`is_still_at`). Windows: an open handle keeps it from being removed.
+        #[cfg(unix)]
+        {
+            let _ = fs::remove_file(path);
+            drop(held);
+        }
+        #[cfg(not(unix))]
+        {
+            drop(held);
+            let _ = fs::remove_file(path);
+        }
     }
 
     fn run_folders(&self, base: &str) -> Vec<String> {
@@ -7341,6 +7365,216 @@ mod tests {
             wait_until_gone(Path::new(&again.file_path), Duration::from_secs(10)),
             "a secret created after the sweeper went idle must be purged as well"
         );
+    }
+
+    /// What a run of an earlier version left: a `run-*` folder holding a secret.
+    fn leave_run_folder(base: &Path, name: &str, secret: &str) -> PathBuf {
+        let folder = base.join(name);
+        fs::create_dir_all(&folder).unwrap();
+        fs::write(folder.join("secret-0123456789abcdef01234567"), secret).unwrap();
+        folder
+    }
+
+    fn lock_of(folder: &Path) -> PathBuf {
+        let mut name = folder.file_name().unwrap().to_os_string();
+        name.push(".lock");
+        folder.with_file_name(name)
+    }
+
+    #[test]
+    fn secret_drop_start_removes_what_a_crashed_run_left_on_every_platform() {
+        let secret = "Zażółć gęślą jaźń — zostawione po awarii";
+        let dir = tempfile::tempdir().unwrap();
+        let base = dir.path().join("drops");
+
+        // An earlier version's lock: its PID as text, no system lock (the PID is this
+        // process's own, as when a dead run's PID was given to a new process).
+        let legacy = leave_run_folder(&base, "run-1111111111111111", secret);
+        fs::write(lock_of(&legacy), std::process::id().to_string()).unwrap();
+        // A lock whose holder is gone without unlocking (a crash closes its handles).
+        let crashed = leave_run_folder(&base, "run-2222222222222222", secret);
+        {
+            let mut holder = OsSecretFs::default();
+            assert!(holder.try_lock(&lock_of(&crashed).to_string_lossy()));
+        }
+        assert!(lock_of(&crashed).exists());
+        // A lock file holding no PID at all.
+        let garbled = leave_run_folder(&base, "run-3333333333333333", secret);
+        fs::write(lock_of(&garbled), "żółw").unwrap();
+        // A lock whose folder is already gone.
+        let orphan_lock = base.join("run-4444444444444444.lock");
+        fs::write(&orphan_lock, "1").unwrap();
+
+        let app = app_with_secret_drops(&base);
+
+        for folder in [&legacy, &crashed, &garbled] {
+            assert!(!folder.exists(), "{} must be swept", folder.display());
+            assert!(!lock_of(folder).exists(), "its lock must be removed too");
+        }
+        assert!(
+            !orphan_lock.exists(),
+            "a free lock with no folder is removed"
+        );
+        assert_eq!(
+            fs::read_dir(&base).unwrap().count(),
+            0,
+            "nothing of the crashed runs is left"
+        );
+        drop(app);
+    }
+
+    #[test]
+    fn secret_drop_sweep_keeps_a_lock_held_in_this_process_until_it_is_let_go() {
+        let secret = "Zażółć gęślą jaźń — żywy przebieg";
+        let dir = tempfile::tempdir().unwrap();
+        let base = dir.path().join("drops");
+        let base_str = base.to_string_lossy().into_owned();
+
+        // A live run of this process (its own handle): kept by a second start's sweep.
+        let mut live = SecretDropManager::new(&base_str);
+        let created = live
+            .create_at(
+                "sesja-żywa",
+                "Żeton",
+                secret,
+                Some(600),
+                DropClock {
+                    mono_ms: 0,
+                    wall_ms: 1_765_000_000_000,
+                },
+            )
+            .expect("secret drop created");
+        let live_file = PathBuf::from(&created.file_path);
+        let live_folder = live_file.parent().unwrap().to_path_buf();
+        // Another handle of this process holding a lock.
+        let held = leave_run_folder(&base, "run-5555555555555555", secret);
+        let mut holder = OsSecretFs::default();
+        assert!(holder.try_lock(&lock_of(&held).to_string_lossy()));
+
+        assert_eq!(sweep_secret_drops(&mut OsSecretFs::default(), &base_str), 0);
+        let again = SecretDropManager::new(&base_str);
+        assert_eq!(fs::read_to_string(&live_file).unwrap(), secret);
+        assert!(lock_of(&live_folder).exists());
+        assert!(held.exists() && lock_of(&held).exists());
+        // The holder itself cannot take its lock twice.
+        assert!(!holder.try_lock(&lock_of(&held).to_string_lossy()));
+
+        // Let go without unlocking (as a crash does): the next sweep removes it.
+        drop(holder);
+        assert_eq!(sweep_secret_drops(&mut OsSecretFs::default(), &base_str), 1);
+        assert!(!held.exists() && !lock_of(&held).exists());
+        assert_eq!(fs::read_to_string(&live_file).unwrap(), secret);
+
+        drop(again);
+        drop(live);
+        assert!(!live_folder.exists() && !lock_of(&live_folder).exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn secret_drop_lock_is_owner_only_and_never_one_removed_from_its_path_or_a_link() {
+        let dir = tempfile::tempdir().unwrap();
+        let lock = dir.path().join("run-7777777777777777.lock");
+        let lock_str = lock.to_string_lossy().into_owned();
+        let mut holder = OsSecretFs::default();
+        assert!(holder.try_lock(&lock_str));
+        assert_eq!(
+            fs::metadata(&lock).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+        assert_eq!(
+            fs::read_to_string(&lock).unwrap(),
+            std::process::id().to_string()
+        );
+
+        // A handle opened before the holder removed its file (it does so while holding it) locks
+        // a file no longer at the path once the holder lets go: it is no lock of that path.
+        let early = OsSecretFs::open_lock_file(&lock_str).unwrap();
+        holder.unlock(&lock_str);
+        assert!(!lock.exists());
+        early.try_lock().expect("the removed file is free");
+        assert!(!OsSecretFs::is_still_at(&early, &lock_str));
+        fs::write(&lock, "żółw").unwrap();
+        assert!(!OsSecretFs::is_still_at(&early, &lock_str));
+        drop(early);
+
+        // A link in a lock's place is never taken (nor is what it points at created).
+        let target = dir.path().join("cel-łącza");
+        let link = dir.path().join("run-8888888888888888.lock");
+        std::os::unix::fs::symlink(&target, &link).unwrap();
+        assert!(!OsSecretFs::default().try_lock(&link.to_string_lossy()));
+        assert!(!target.exists());
+    }
+
+    const LOCK_HOLDER_ENV: &str = "BRULION_TEST_SECRET_DROP_LOCK";
+    const LOCK_HELD_LINE: &str = "secret-drop-lock-held";
+
+    /// Run by [`secret_drop_sweep_keeps_a_lock_a_live_child_process_holds_until_it_is_killed`]
+    /// as a child process: takes the lock it is given and waits to be killed.
+    #[test]
+    #[ignore = "a helper the cross-process sweep test starts as a child process"]
+    fn secret_drop_lock_holder_child() {
+        let Some(lock) = env::var_os(LOCK_HOLDER_ENV) else {
+            return;
+        };
+        let mut holder = OsSecretFs::default();
+        assert!(holder.try_lock(&lock.to_string_lossy()));
+        println!("{LOCK_HELD_LINE}");
+        io::stdout().flush().unwrap();
+        let _ = io::stdin().read_to_end(&mut Vec::new());
+    }
+
+    #[test]
+    fn secret_drop_sweep_keeps_a_lock_a_live_child_process_holds_until_it_is_killed() {
+        let secret = "Zażółć gęślą jaźń — proces potomny";
+        let dir = tempfile::tempdir().unwrap();
+        let base = dir.path().join("drops");
+        let base_str = base.to_string_lossy().into_owned();
+        let folder = leave_run_folder(&base, "run-6666666666666666", secret);
+
+        let mut child = Command::new(env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "acp_agents::tests::secret_drop_lock_holder_child",
+                "--ignored",
+                "--nocapture",
+                "--test-threads=1",
+            ])
+            .env(LOCK_HOLDER_ENV, lock_of(&folder))
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .expect("start the lock holder");
+        let stdout = BufReader::new(child.stdout.take().unwrap());
+        let held = stdout
+            .lines()
+            .map_while(Result::ok)
+            // (libtest writes the test's name before its output, on the same line)
+            .any(|line| line.contains(LOCK_HELD_LINE));
+        if !held {
+            let _ = child.kill();
+            let _ = child.wait();
+            panic!("the child process never took the lock");
+        }
+
+        // The child lives (its PID is not this one's): its folder stays.
+        let kept = sweep_secret_drops(&mut OsSecretFs::default(), &base_str);
+        let kept_by_start = SecretDropManager::new(&base_str);
+        let still_there = folder.exists() && lock_of(&folder).exists();
+
+        // Killed (no clean-up of its own): the system lets go of its lock.
+        child.kill().unwrap();
+        child.wait().unwrap();
+        assert_eq!(kept, 0);
+        assert!(still_there, "a live process's folder must be kept");
+        assert_eq!(
+            fs::read_to_string(folder.join("secret-0123456789abcdef01234567")).unwrap(),
+            secret
+        );
+        assert_eq!(sweep_secret_drops(&mut OsSecretFs::default(), &base_str), 1);
+        assert!(!folder.exists() && !lock_of(&folder).exists());
+        drop(kept_by_start);
     }
 
     #[test]
