@@ -317,6 +317,9 @@ pub struct AgentServiceArgs {
     pub title: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub body: Option<String>,
+    /// The label of the notification's Stop button.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stop: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub kind: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -532,6 +535,29 @@ mod tests {
             line: 3,
             ring_minutes: None,
         }
+    }
+
+    /// The notification's Stop button reaches the Kotlin plugin with the page's own label.
+    #[test]
+    fn agent_service_args_carry_the_stop_label() {
+        let args = AgentServiceArgs {
+            active: true,
+            title: Some("Agent AI odpowiada…".into()),
+            body: Some("Analiza żółć".into()),
+            stop: Some("Zatrzymaj".into()),
+            kind: None,
+            count: Some(1),
+        };
+        assert_eq!(
+            serde_json::to_value(&args).unwrap(),
+            json!({
+                "active": true,
+                "title": "Agent AI odpowiada…",
+                "body": "Analiza żółć",
+                "stop": "Zatrzymaj",
+                "count": 1,
+            })
+        );
     }
 
     #[test]

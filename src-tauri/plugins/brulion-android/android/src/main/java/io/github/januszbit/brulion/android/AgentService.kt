@@ -131,12 +131,16 @@ class AgentService : Service() {
 
   internal enum class Step { START, APPLY, STOP_LATER, NOTHING }
 
+  internal enum class StopStep { WAIT_FOR_APP, END_NOW, IGNORE }
+
   companion object {
     private const val TAG = "BrulionAgent"
     const val CHANNEL_AGENTS = "agents"
     const val NOTIFICATION_ID = -0x4220
     internal const val ACTION_STOP = "io.github.januszbit.brulion.action.AGENT_STOP"
     private const val STOP_DELAY_MS = 3000L
+    /** How long the app has to end the turns after Stop before the service ends without it. */
+    private const val STOP_ANSWER_MS = 10_000L
     private const val WAKE_LOCK_MS = 15L * 60 * 1000
     private const val WAKE_RENEW_MS = 10L * 60 * 1000
 
@@ -147,6 +151,7 @@ class AgentService : Service() {
     @Volatile private var timedOut = false
     @Volatile private var current: Work? = null
     private val stopLater = Runnable { instance?.apply() }
+    private val stopUnanswered = Runnable { endNow() }
 
     /**
      * True while the foreground service is actively running or starting for current work.
@@ -154,36 +159,27 @@ class AgentService : Service() {
      */
     fun isRunning(): Boolean = (instance != null || started) && current != null
 
-    fun update(
-      context: Context,
-      title: String,
-      text: String,
-      stop: String,
-      waiting: Boolean,
-      progress: Int = -1,
-      kind: String = "agent"
-    ): Boolean {
-      var active = title.isNotEmpty()
-      updateAsync(context, title, text, stop, waiting, progress, kind) { running, error ->
-        active = running && error == null
-      }
-      return active
+    /** The work `set_agent_service` asks to show, null to end the service. */
+    internal fun workFor(args: AgentServiceArgs, defaultTitle: String, defaultStop: String): Work? {
+      if (!args.active) return null
+      return Work(
+        title = args.title?.takeIf { it.isNotBlank() } ?: defaultTitle,
+        text = args.body.orEmpty(),
+        stop = args.stop?.takeIf { it.isNotBlank() } ?: defaultStop,
+        waiting = false,
+        kind = args.kind ?: "agent"
+      )
     }
 
-    fun updateAsync(
+    internal fun updateAsync(
       context: Context,
-      title: String,
-      text: String,
-      stop: String,
-      waiting: Boolean,
-      progress: Int = -1,
-      kind: String = "agent",
+      work: Work?,
       onDone: (running: Boolean, error: Throwable?) -> Unit
     ) {
       val app = context.applicationContext
-      val work = if (title.isEmpty()) null else Work(title, text, stop, waiting, progress, kind)
       val applyState = Runnable {
         handler.removeCallbacks(stopLater)
+        handler.removeCallbacks(stopUnanswered)
         val step = next(work != null, current != null, instance != null, started, timedOut)
         current = work
         if (work == null) timedOut = false
@@ -225,8 +221,35 @@ class AgentService : Service() {
         0
       }
 
-    internal fun stopRequested() {
+    /** What a tap on the notification's button does: `deliver` hands it to the app. */
+    internal fun onStopAction(action: String?, deliver: () -> Boolean): StopStep =
+      when {
+        action != ACTION_STOP -> StopStep.IGNORE
+        deliver() -> StopStep.WAIT_FOR_APP
+        else -> StopStep.END_NOW
+      }
+
+    /**
+     * Stop tapped: the app ends the turns, then the service (`set_agent_service`). Until then the
+     * service goes on — without it Android may freeze the app before the stop leaves the phone —
+     * with its button gone.
+     */
+    internal fun stopRequested(action: String?) {
+      when (onStopAction(action, BrulionAndroidPlugin::notifyAgentStopRequested)) {
+        StopStep.IGNORE -> Unit
+        StopStep.END_NOW -> endNow()
+        StopStep.WAIT_FOR_APP -> {
+          current = current?.copy(stop = "")
+          instance?.apply()
+          handler.removeCallbacks(stopUnanswered)
+          handler.postDelayed(stopUnanswered, STOP_ANSWER_MS)
+        }
+      }
+    }
+
+    private fun endNow() {
       handler.removeCallbacks(stopLater)
+      handler.removeCallbacks(stopUnanswered)
       current = null
       instance?.stopNow()
     }
@@ -305,6 +328,6 @@ class AgentService : Service() {
 
 class AgentStopReceiver : BroadcastReceiver() {
   override fun onReceive(context: Context, intent: Intent) {
-    if (intent.action == AgentService.ACTION_STOP) AgentService.stopRequested()
+    AgentService.stopRequested(intent.action)
   }
 }

@@ -67,6 +67,7 @@ import {
   type RemoteThreadSummaryDto,
   type SecretDropInfoDto,
 } from '@/rpc';
+import { reportRemoteHosts, watchRemoteRuns } from '@/shell/agentActivity';
 import { BACK_PRIORITY, useAndroidBackHandler } from '@/shell/androidBack';
 import { InlineMarkdown } from '@/shell/InlineMarkdown';
 import { CodeBlockView } from '@/shell/OfmBlocks';
@@ -885,6 +886,7 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
           : undefined,
       );
       setRemoteHosts(res.devices);
+      reportRemoteHosts(res.devices);
     } catch {
       // keep previous remote host state on transient poll failure
     } finally {
@@ -902,6 +904,9 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
     }, 8000);
     return () => window.clearInterval(timer);
   }, [nativeTauri, devicesState.devices.length, refreshRemoteOverview]);
+
+  // Android's AgentService stays up for the remote threads that run (AndroidPlatformBridge).
+  useEffect(() => (nativeTauri ? watchRemoteRuns() : undefined), [nativeTauri]);
 
   useEffect(() => {
     const onInsert = (ev: Event) => {

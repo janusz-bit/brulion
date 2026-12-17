@@ -12,6 +12,7 @@ import {
   scheduleAndroidBackgroundCheck,
   setAndroidAgentService,
   setAndroidSecureWindow,
+  subscribeAndroidAgentStop,
   subscribeAndroidAutomationUri,
   subscribeAndroidShare,
   subscribeAndroidWidgetInbox,
@@ -25,6 +26,17 @@ import {
   type DestinationKind,
 } from '@/rpc';
 import { useAppStore } from '@/store/appStore';
+import {
+  agentServiceState,
+  forgetEndedStops,
+  refreshRemoteRuns,
+  runningAgentLabel,
+  stopRunningAgents,
+  useAgentActivity,
+  useRunningAgents,
+  useWorkingAgents,
+  type AgentServiceState,
+} from './agentActivity';
 import {
   applyAndroidWidgetInbox,
   widgetInboxSavedCount,
@@ -47,6 +59,9 @@ const STARTUP_SYNC_DEFER_MS = 400;
 
 /** Debounce window for coalescing rapid in-app edits into a single Android widget snapshot publish. */
 const WIDGET_REFRESH_DEBOUNCE_MS = 450;
+
+/** How often remote runs are looked at while no Agents view does; as often as the view itself. */
+const REMOTE_FOLLOW_MS = 8000;
 
 /**
  * Runs `task` once the WebView has had a moment (and an idle slice) after it was asked for —
@@ -473,7 +488,11 @@ export function AndroidPlatformBridge() {
   const settings = useAppStore((s) => s.settings);
   const lockStatus = useAppStore((s) => s.lockStatus);
   const activePage = useAppStore((s) => s.activePage);
-  const agentThreads = useAppStore((s) => s.agentThreads);
+  const workingAgents = useWorkingAgents();
+  const runningAgents = useRunningAgents();
+  const stoppedAgents = useAgentActivity((s) => s.stopped);
+  // Remote threads run and no Agents view looks at their devices any more.
+  const followRemoteRuns = useAgentActivity((s) => s.watchers === 0 && s.remoteRuns.length > 0);
   const navigate = useAppStore((s) => s.navigate);
   const openPage = useAppStore((s) => s.openPage);
   const refreshCoreData = useAppStore((s) => s.refreshCoreData);
@@ -542,18 +561,68 @@ export function AndroidPlatformBridge() {
     });
   }, [isAndroid, language, t]);
 
-  // 3. Keep foreground AgentService synced with active AI/ACP sessions when enabled.
+  // 3. Keep foreground AgentService synced with the agents at work — this device's own turns and
+  // the running threads of paired devices — when enabled.
+  const agentServiceKey = JSON.stringify(
+    agentServiceState(
+      runningAgents,
+      settings?.androidAgentServiceEnabled !== false,
+      lockStatus.locked,
+      t,
+    ),
+  );
   useEffect(() => {
     if (!isAndroid) return;
-    const enabled = settings?.androidAgentServiceEnabled !== false;
-    const activeCount = agentThreads.filter(
-      (th) => th.state === 'working' || th.state === 'waiting',
-    ).length;
-    void setAndroidAgentService({
-      active: enabled && activeCount > 0,
-      count: activeCount,
+    let refused = false;
+    const sync = () => {
+      refused = false;
+      setAndroidAgentService(JSON.parse(agentServiceKey) as AgentServiceState).catch(() => {
+        refused = true;
+      });
+    };
+    // Android refuses to start the service from the background: tried again once on screen.
+    const onVisible = () => {
+      if (refused && document.visibilityState === 'visible') sync();
+    };
+    sync();
+    document.addEventListener('visibilitychange', onVisible);
+    return () => document.removeEventListener('visibilitychange', onVisible);
+  }, [isAndroid, agentServiceKey]);
+
+  // 3b. Follow remote runs after the Agents view closed, so that their end ends the service.
+  useEffect(() => {
+    if (!isAndroid || !followRemoteRuns) return;
+    const timer = window.setInterval(() => {
+      void refreshRemoteRuns();
+    }, REMOTE_FOLLOW_MS);
+    return () => window.clearInterval(timer);
+  }, [isAndroid, followRemoteRuns]);
+
+  // 3c. The notification's Stop ends the turns it shows.
+  const runningAgentsRef = useRef(runningAgents);
+  useEffect(() => {
+    runningAgentsRef.current = runningAgents;
+  }, [runningAgents]);
+
+  useEffect(() => {
+    forgetEndedStops(workingAgents);
+  }, [workingAgents, stoppedAgents]);
+
+  useEffect(() => {
+    if (!isAndroid) return;
+    return subscribeAndroidAgentStop(() => {
+      void stopRunningAgents(runningAgentsRef.current).then((failed) => {
+        if (failed.length === 0) return;
+        pushToast({
+          id: `android-agent-stop-${Date.now()}`,
+          message: t('androidAgentNotifStopFailed', {
+            name: failed.map(runningAgentLabel).join(', '),
+          }),
+          tone: 'danger',
+        });
+      });
     });
-  }, [isAndroid, settings?.androidAgentServiceEnabled, agentThreads]);
+  }, [isAndroid, pushToast, t]);
 
   const clearWidgetTimers = useCallback(() => {
     if (widgetStartupCancelRef.current) {

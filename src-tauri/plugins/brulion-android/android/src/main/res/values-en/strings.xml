@@ -32,4 +32,5 @@
     <string name="brulion_channel_agents">AI at work</string>
     <string name="brulion_channel_agents_description">Active AI agent sessions keep running while the screen is off</string>
     <string name="brulion_agent_working">An AI agent is answering…</string>
+    <string name="brulion_agent_stop">Stop</string>
 </resources>

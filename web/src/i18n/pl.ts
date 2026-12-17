@@ -4350,6 +4350,11 @@ export const pl = {
   androidSetAgentActive: 'Aktywne sesje: {count}',
   androidSetAgentIdle: 'Brak aktywnych sesji',
   androidSetAgentNeedsNotif: 'Najpierw zezwól na powiadomienia, inaczej Android zatrzyma sesje.',
+  androidAgentNotifOne: 'Agent AI odpowiada…',
+  androidAgentNotifMany: 'Agenci AI przy pracy: {count}',
+  androidAgentNotifStop: 'Zatrzymaj',
+  androidAgentNotifStopAll: 'Zatrzymaj wszystkie',
+  androidAgentNotifStopFailed: 'Nie udało się zatrzymać: {name}',
 
   androidSetCardHelpersTitle: 'Pomocniki Androida',
   androidSetCardHelpersDesc: 'Funkcje systemu, z których Brulion korzysta na tym urządzeniu.',

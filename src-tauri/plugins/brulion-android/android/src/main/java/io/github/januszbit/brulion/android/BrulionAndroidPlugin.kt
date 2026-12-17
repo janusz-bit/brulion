@@ -63,6 +63,7 @@ private const val EVENT_ACTIVATED = "notification-activated"
 private const val EVENT_SHARE_RECEIVED = "share-received"
 private const val EVENT_AUTOMATION_URI = "automation-uri"
 private const val EVENT_WIDGET_INBOX = "widget-inbox-updated"
+private const val EVENT_AGENT_STOP = "agent-stop-requested"
 private const val JS_AUTOMATION_INTERFACE = "__BRULION_ANDROID_AUTOMATION__"
 
 private const val PLUGIN_PREFS = "io.github.januszbit.brulion.android.plugin"
@@ -216,6 +217,7 @@ class AgentServiceArgs {
   var active: Boolean = false
   var title: String? = null
   var body: String? = null
+  var stop: String? = null
   var kind: String? = null
   var count: Int? = null
 }
@@ -857,20 +859,13 @@ class BrulionAndroidPlugin(private val activity: Activity) : Plugin(activity) {
   fun setAgentService(invoke: Invoke) {
     try {
       val args = invoke.parseArgs(AgentServiceArgs::class.java)
-      val title = if (args.active) {
-        args.title?.takeIf { it.isNotBlank() } ?: activity.getString(R.string.brulion_agent_working)
-      } else {
-        ""
-      }
-      AgentService.updateAsync(
-        context = activity,
-        title = title,
-        text = if (args.active) args.body.orEmpty() else "",
-        stop = "",
-        waiting = false,
-        progress = -1,
-        kind = args.kind ?: "agent"
-      ) { running, error ->
+      val work =
+        AgentService.workFor(
+          args,
+          defaultTitle = activity.getString(R.string.brulion_agent_working),
+          defaultStop = activity.getString(R.string.brulion_agent_stop)
+        )
+      AgentService.updateAsync(activity, work) { running, error ->
         if (error != null) {
           val msg = "setAgentService failed: ${error.message ?: error.javaClass.simpleName}"
           if (error is Exception) {
@@ -1471,6 +1466,14 @@ class BrulionAndroidPlugin(private val activity: Activity) : Plugin(activity) {
         activePlugin?.takeIf { it.hasListener(EVENT_WIDGET_INBOX) }
       }
       target?.trigger(EVENT_WIDGET_INBOX, JSObject())
+    }
+
+    /** Hands the agent notification's Stop to the app; false when no page listens for it. */
+    internal fun notifyAgentStopRequested(): Boolean {
+      val target =
+        synchronized(pluginLock) { activePlugin?.takeIf { it.hasListener(EVENT_AGENT_STOP) } } ?: return false
+      target.trigger(EVENT_AGENT_STOP, JSObject())
+      return true
     }
   }
 }

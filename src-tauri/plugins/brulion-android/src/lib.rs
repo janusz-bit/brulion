@@ -417,6 +417,7 @@ mod contract_tests {
             "QuickTaskTileService",
             "BackgroundCheckJob",
             "AgentService",
+            "AgentStopReceiver",
             "BrulionFileProvider",
         ] {
             assert!(

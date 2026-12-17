@@ -33,6 +33,7 @@ export const ANDROID_ACTIVATION_EVENT = 'notification-activated';
 export const ANDROID_SHARE_RECEIVED_EVENT = 'share-received';
 export const ANDROID_AUTOMATION_URI_EVENT = 'automation-uri';
 export const ANDROID_WIDGET_INBOX_EVENT = 'widget-inbox-updated';
+export const ANDROID_AGENT_STOP_EVENT = 'agent-stop-requested';
 export const ANDROID_SHARED_VAULT_PATH = '/storage/emulated/0/Brulion';
 
 const SAFE_EXTERNAL_URL_PREFIXES = ['https://', 'http://', 'mailto:'] as const;
@@ -7372,6 +7373,8 @@ export async function setAndroidAgentService(args: {
   active: boolean;
   title?: string;
   body?: string;
+  /** The label of the notification's Stop button; the plugin has its own when it is left out. */
+  stop?: string;
   kind?: string;
   count?: number;
 }): Promise<{ running: boolean }> {
@@ -7561,6 +7564,34 @@ export function subscribeAndroidWidgetInbox(onUpdated: () => void): () => void {
     ANDROID_WIDGET_INBOX_EVENT,
     () => {
       if (!disposed) onUpdated();
+    },
+  )
+    .then((handle) => {
+      if (disposed) {
+        safeUnregister(handle);
+      } else {
+        listener = handle;
+      }
+    })
+    .catch(() => {});
+  return () => {
+    disposed = true;
+    const active = listener;
+    listener = null;
+    safeUnregister(active);
+  };
+}
+
+/** Calls `onStop` when Stop is tapped in the notification of Android's `AgentService`. */
+export function subscribeAndroidAgentStop(onStop: () => void): () => void {
+  if (!isTauriRuntime()) return () => {};
+  let disposed = false;
+  let listener: PluginListener | null = null;
+  void addPluginListener<Record<string, unknown>>(
+    ANDROID_PLUGIN_NAME,
+    ANDROID_AGENT_STOP_EVENT,
+    () => {
+      if (!disposed) onStop();
     },
   )
     .then((handle) => {
