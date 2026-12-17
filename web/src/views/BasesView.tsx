@@ -46,6 +46,7 @@ import { useAppStore } from '@/store/appStore';
 import { findDropTargetAtPoint, usePointerDrag } from '@/utils/pointerDnd';
 import { PointerDragGhost } from '@/utils/PointerDragGhost';
 import { BasesMapView } from './BasesMapView';
+import '@/styles/views/BasesView.css';
 import {
   checkboxValueFromText,
   clampGridPos,
@@ -3146,7 +3147,6 @@ export function BasesView() {
   const { t } = useI18n();
   const client = useAppStore((s) => s.client);
   const openPage = useAppStore((s) => s.openPage);
-  const createPage = useAppStore((s) => s.createPage);
   const setPageProperty = useAppStore((s) => s.setPageProperty);
   const refreshCoreData = useAppStore((s) => s.refreshCoreData);
   const pushToast = useAppStore((s) => s.pushToast);
@@ -3317,13 +3317,37 @@ export function BasesView() {
     setEvaluated(res.result);
   };
 
+  /** Evaluates the base again as it stands (unsaved YAML and the open view kept). */
+  const reevaluate = async () => {
+    if (!client) return;
+    const res = await client.call('bases.evaluate', {
+      ...(activePath ? { path: activePath } : {}),
+      yaml,
+      viewIndex,
+    });
+    setEvaluated(res.result);
+  };
+
+  // A card added on the board stays on the board: the page is made with `page.create` (not the
+  // store's `createPage`, which opens the new page and unmounts this view), then gets the tags
+  // the base's filter asks for (as a new row does) and the column's value, and the board is
+  // evaluated again — so the card shows up in the column it was added to.
   const handleCreateCard = async (title: string, groupProperty: string, groupValue: string) => {
+    if (!client) return;
+    const trimmed = title.trim();
+    if (!trimmed) return;
     try {
-      const created = await createPage(title);
-      if (created && groupValue) {
-        await setPageProperty(created.id, groupProperty, groupValue);
+      const created = await client.call('page.create', { title: trimmed });
+      const filterTags = extractBaseFilterTags(yaml);
+      if (filterTags.length > 0) {
+        await setPageProperty(created.id, 'tags', filterTags.join(', '), 'tags');
       }
-      await loadListAndEval(activePath, viewIndex);
+      if (groupProperty && groupValue) {
+        await setPageProperty(created.id, groupProperty, groupValue);
+      } else if (filterTags.length === 0) {
+        await refreshCoreData();
+      }
+      await reevaluate();
     } catch (err) {
       reportError(err);
     }
@@ -3339,12 +3363,7 @@ export function BasesView() {
       } else {
         await refreshCoreData();
       }
-      const res = await client.call('bases.evaluate', {
-        ...(activePath ? { path: activePath } : {}),
-        yaml,
-        viewIndex,
-      });
-      setEvaluated(res.result);
+      await reevaluate();
     } catch (err) {
       reportError(err);
     }

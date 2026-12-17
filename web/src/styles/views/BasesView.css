@@ -1,0 +1,41 @@
+/*
+ * BasesView: the base card's view-kind tabs (Tabela, Tablica, Galeria, Kalendarz, Lista, Mapa).
+ * Follows DESIGN.md ("Nocny 2"): tokens only. The tabs used to sit in a hidden horizontal
+ * scroller, so the last ones (Lista, Mapa) were cut off on a phone and Mapa at a desktop width,
+ * with no sign that more were there. Now every tab is always on screen: on a wide card the
+ * segmented control keeps one row (the track's own 2px gap and slightly narrower cells, so six
+ * kinds fit beside two open side panels) and wraps a tab onto a second row rather than hide it;
+ * on a phone it is a grid of equal cells (3 × 2 for the six kinds). The selectors carry
+ * `.base-card` and `.b-segmented` so they win over the older `.base-card__tabs` rules whatever
+ * order the sheets load in.
+ */
+
+.base-card .base-card__tabs.b-segmented {
+  flex-wrap: wrap;
+  min-width: 0;
+  max-width: 100%;
+  overflow-x: visible;
+  gap: 2px;
+}
+
+.base-card .base-card__tabs.b-segmented .base-card__tab {
+  flex: 0 1 auto;
+  justify-content: center;
+  min-width: 0;
+  padding: 0 var(--brulion-space-2);
+  white-space: nowrap;
+}
+
+.base-card .base-card__tabs.b-segmented .base-card__tab > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+@media (max-width: 600px) {
+  .base-card .base-card__tabs.b-segmented {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 96px), 1fr));
+    width: 100%;
+  }
+}
