@@ -832,7 +832,8 @@ export interface AppState {
    * Applies an approved proposal. An edit is written only while the note still reads as the
    * proposal's `before` (or `options.baseContent`, the note's text the user chose to apply over):
    * when it changed, nothing is written, the note's current text goes into `aiChangeConflicts`
-   * and the result is `false`.
+   * and the result is `false`. A new note is never written over one already there: in the browser
+   * that is a conflict too, whatever `options.baseContent` says.
    */
   applyAiProposedChange: (
     threadId: string,
@@ -6353,6 +6354,12 @@ export const useAppStore = create<AppState>((set, get) => ({
       } else if (client) {
         if (isCreate) {
           const created = await client.call('page.create', { title: change.title || change.pageId });
+          // The answer is a note already there when only the letter case differs: it is not this
+          // proposal's to write, as on the desktop (`apply_proposed_change_on_backend`).
+          if (created.existing) {
+            markConflict(created.content);
+            return false;
+          }
           await client.call('page.write', {
             pageId: created.id,
             content: change.after,

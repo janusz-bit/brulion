@@ -42,6 +42,7 @@ import { createPortal } from 'react-dom';
 import { Button, Chip } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
 import { normalizeRpcError, type BaseFileSummaryDto, type BaseRowDto, type RichBaseBlock } from '@/rpc';
+import { createNewPage } from '@/rpc/createNewPage';
 import { useAppStore } from '@/store/appStore';
 import { findDropTargetAtPoint, usePointerDrag } from '@/utils/pointerDnd';
 import { PointerDragGhost } from '@/utils/PointerDragGhost';
@@ -421,7 +422,7 @@ export function BaseBlockRenderer({
 }: BaseBlockRendererProps) {
   const { t } = useI18n();
   const client = useAppStore((s) => s.client);
-  const createPage = useAppStore((s) => s.createPage);
+  const navigate = useAppStore((s) => s.navigate);
   const setPageProperty = useAppStore((s) => s.setPageProperty);
   const refreshCoreData = useAppStore((s) => s.refreshCoreData);
   const pushToast = useAppStore((s) => s.pushToast);
@@ -1431,6 +1432,14 @@ export function BaseBlockRenderer({
     if (cursorPos) placeGridCursor(cursorPos);
   };
 
+  const reportCreateError = (err: unknown) => {
+    pushToast({
+      id: `base-create-err-${Date.now()}`,
+      message: normalizeRpcError(err).message,
+      tone: 'danger',
+    });
+  };
+
   const handleAddCardSubmit = async (groupValue: string) => {
     const title = newCardTitle.trim();
     if (!title) return;
@@ -1439,9 +1448,17 @@ export function BaseBlockRenderer({
       await onCreateCard(title, effectiveGroupProp, groupValue);
       return;
     }
-    const created = await createPage(title);
-    if (created && groupValue) {
-      await setPageProperty(created.id, effectiveGroupProp, groupValue);
+    if (!client) return;
+    try {
+      const created = await createNewPage(client, title);
+      if (groupValue) {
+        await setPageProperty(created.id, effectiveGroupProp, groupValue);
+      } else {
+        await refreshCoreData();
+      }
+      await navigate({ destination: 'page', pageId: created.id });
+    } catch (err) {
+      reportCreateError(err);
     }
   };
 
@@ -1453,20 +1470,17 @@ export function BaseBlockRenderer({
       if (onCreateRow) {
         await onCreateRow(title, inheritedFilterTags);
       } else if (client) {
-        const created = await client.call('page.create', { title });
-        if (created && inheritedFilterTags.length > 0) {
+        const created = await createNewPage(client, title);
+        if (inheritedFilterTags.length > 0) {
           await setPageProperty(created.id, 'tags', inheritedFilterTags.join(', '), 'tags');
         } else {
           await refreshCoreData();
         }
-      } else {
-        const created = await createPage(title);
-        if (created && inheritedFilterTags.length > 0) {
-          await setPageProperty(created.id, 'tags', inheritedFilterTags.join(', '), 'tags');
-        }
       }
       setNewRowTitle('');
       setAddingRow(false);
+    } catch (err) {
+      reportCreateError(err);
     } finally {
       setCreatingRow(false);
     }
@@ -3328,7 +3342,7 @@ export function BasesView() {
     setEvaluated(res.result);
   };
 
-  // A card added on the board stays on the board: the page is made with `page.create` (not the
+  // A card added on the board stays on the board: the page is made with `createNewPage` (not the
   // store's `createPage`, which opens the new page and unmounts this view), then gets the tags
   // the base's filter asks for (as a new row does) and the column's value, and the board is
   // evaluated again — so the card shows up in the column it was added to.
@@ -3337,7 +3351,7 @@ export function BasesView() {
     const trimmed = title.trim();
     if (!trimmed) return;
     try {
-      const created = await client.call('page.create', { title: trimmed });
+      const created = await createNewPage(client, trimmed);
       const filterTags = extractBaseFilterTags(yaml);
       if (filterTags.length > 0) {
         await setPageProperty(created.id, 'tags', filterTags.join(', '), 'tags');
@@ -3356,9 +3370,9 @@ export function BasesView() {
   const handleCreateRow = async (title: string, inheritedTags: string[]) => {
     if (!client) return;
     try {
-      const created = await client.call('page.create', { title });
+      const created = await createNewPage(client, title);
       const tagsToApply = inheritedTags.length > 0 ? inheritedTags : extractBaseFilterTags(yaml);
-      if (created && tagsToApply.length > 0) {
+      if (tagsToApply.length > 0) {
         await setPageProperty(created.id, 'tags', tagsToApply.join(', '), 'tags');
       } else {
         await refreshCoreData();
