@@ -80,22 +80,6 @@ orchestrator runs.
     - Failing-first Vitest tests in `AgentsView.t3code.test.tsx` and `RemoteThreadCanvas.test.tsx` (with Polish host `"Biurko Żółć"`), plus Playwright mobile check (`scripts/web-test.sh -- --project=mobile`) and desktop `app-control` before/after screenshots.
     - Commands: `npm --prefix web run check`, `scripts/web-test.sh -- --project=mobile`.
 
-- **[P1-BUG] Built-in AI backend: `search_notes` always returns 0 hits, `propose_note_edit` silently truncates >8000-char notes, 5-min total timeout kills active streams, and API key leaks across providers/base URLs** *(council-audit-4 Sonnet 5.5 + council-audit-1 Opus 5.5, 2026-12-17)*
-  - **Scope:** `src-tauri/src/ai.rs` (`merge_ai_config` `:508-516`, `search_notes` `:2059`, `read_note` `:2110` / `:316`, streaming reqwest timeout `:2394`)
-  - **Problem:**
-    - `ai.rs:2059` reads JSON keys `hits` and `title` from `search.query`, whereas `SearchQueryResult` (`protocol.rs:2052`) returns `results` and `pageTitle`, so the assistant's `search_notes` tool always returns `[]`.
-    - `read_note` (`:2110`) and active-page context truncate notes at 8000 chars (`:316`), while `propose_note_edit` expects full file content and passes the full original `baseContent`, silently deleting the tail of long notes upon Apply.
-    - `ai.rs:2394` sets a total-request reqwest timeout (5 min) instead of an idle/chunk timeout, aborting active slow/local streams and discarding partial text.
-    - `merge_ai_config` (`:508-516`) preserves `existing.api_key` even when `provider` or `base_url` origin changes, leaking an Anthropic key to an OpenAI/custom `http://` endpoint.
-  - **Done when:**
-    - `search_notes` reads `results`/`pageTitle` and returns real matches (including Polish diacritics).
-    - `propose_note_edit` refuses full-file replacement of truncated notes (or supports chunked/range reading & patching) so unseen tails can never be silently deleted.
-    - Active SSE streams use idle-read timeout (not whole-request timeout) and preserve partial output on mid-stream error.
-    - Changing `provider` or `base_url` origin without supplying a new `api_key` clears the old key (while changing only `model` keeps it).
-  - **Tests:**
-    - Failing-first Rust unit/integration tests in `src-tauri/src/ai.rs` covering `search_notes` on `Żółć.md`, >8000-char note edit safety, loopback SSE stream exceeding total `timeout_ms` while staying active, and `merge_ai_config` provider/origin change clearing `api_key`.
-    - Command: `(cd src-tauri && cargo test --locked ai)`.
-
 - **[P1-BUG] `aiConfig` never loads on startup; `WritingDialog` is unreachable from Journal view and rejects Local GGUF provider** *(council-audit-1 Opus 5.5 + council-audit-2 Fable 5.2 + council-audit-3 Gemini 4 Neon, 2026-12-17)*
   - **Scope:** `web/src/store/appStore.ts` (`:2598`, `:8935-8938`, bootstrap), `web/src/shell/AppShell.tsx`, `web/src/shell/PageWindowShell.tsx`, `web/src/shell/WritingDialog.tsx` (`:45-48`), `web/src/shell/ChatSidePane.tsx` (`:301`), `web/src/views/PageView.tsx` (`:4368`)
   - **Problem:**
@@ -109,18 +93,6 @@ orchestrator runs.
   - **Tests:**
     - Failing-first Vitest tests in `AppShell.test.tsx` and `EditorOutlinerM6A.test.tsx` covering startup hydration, `local` provider, and opening `WritingDialog` directly in `JournalView` with `Zażółć gęślą jaźń`.
     - Command: `npm --prefix web run check`.
-
-- **[P1-BUG] Android shared images/PDFs drop file content and save only filename (asset-protocol denies `share-in/`) + "Save immediately" drops failed shares** *(council-audit-2 Fable 5.2, 2026-12-17)*
-  - **Scope:** `web/src/shell/AndroidPlatformBridge.tsx` (`:121-150`, `:444-462`), `src-tauri/src/shell.rs` (`:88`), `src-tauri/tauri.conf.json`
-  - **Problem:**
-    - `AndroidPlatformBridge.tsx:121` fetches shared files via `convertFileSrc('<dataDir>/files/share-in/...')`, which Tauri rejects because `assetProtocol.scope.allow` is `[]` and `shell.rs` only allows the vault and gym photo cache; the catch falls back to `"- <filename>"` with a green success toast, losing the attachment.
-    - When "Save immediately" fails (`{ ok: false }` at `:444-462`), `finally` clears the pending queue anyway and silently discards the shared item.
-  - **Done when:**
-    - `src-tauri/src/shell.rs` scopes `assetProtocol` narrowly to `<dataDir>/files/share-in` (or reads shared bytes through a scoped Tauri command), saving shared images/PDFs into `assets/` and embedding them.
-    - Failed import or failed `page.append` displays an error and keeps the share visible in the share sheet instead of clearing it.
-  - **Tests:**
-    - Failing-first Vitest test (`fetch` 403 and `page.append` rejection leave share open with error) and Rust scope test confirming only `share-in` is allowed.
-    - Commands: `npm --prefix web run check`, `(cd src-tauri && cargo test --locked --workspace)`.
 
 - **[P1-BUG] Android late reminders disappear permanently on app open (`AlarmScheduler.replaceAll` cancels `at <= now` without firing missed)** *(council-audit-2 Fable 5.2, 2026-12-17)*
   - **Scope:** `src-tauri/plugins/brulion-android/android/src/main/java/io/github/januszbit/brulion/android/AlarmScheduler.kt` (`replaceAll` `:70-92`, `AlarmSetPlan.merge`)
@@ -213,6 +185,16 @@ orchestrator runs.
   - **Tests:**
     - Failing-first Vitest tests with `platform: 'android'` verifying no dead `getUserMedia`-only mic/camera buttons fail silently, while desktop/browser behavior stays intact.
     - Commands: `npm --prefix web run check`, `(cd src-tauri && cargo test --locked --workspace privacy)`.
+
+- **[P1-BUG] A failed AI stream's partial answer disappears from the chat** *(verified from PR #784, 2026-12-17)*
+  - **Scope:** `web/src/store/appStore.ts` (`:5842`, `:5990-5997`)
+  - **Problem:**
+    - When an AI stream terminates with `ok: false` (e.g., mid-stream disconnect, idle timeout, or SSE error after emitting partial text/thinking), `appStore.ts:5842` only preserves streamed content when `res.ok` or `wasStopped`; the `else` branch (`:5990-5997`) replaces the assistant message with only `agentsAiErrorReply`, discarding `res.text` / `streamSnapshot.text` (and `thinking` / `proposedChanges` / `drawings`).
+  - **Done when:**
+    - On a failed AI stream that already produced partial text/thinking/proposals, the assistant message keeps the partial response alongside the error notice (preserving Polish diacritics) instead of wiping it.
+  - **Tests:**
+    - Failing-first Vitest store test where the stream resolves with `{ ok: false, text: 'Zażółć gęślą', error: 'Connection lost' }` (and another with streamed `thinking`), verifying both the partial content and the error remain visible in the thread.
+    - Command: `npm --prefix web run check`.
 
 - **[P2-BUG] Local LLM: picked `llama-server` path isn't reflected before/after Save, `llama-server` survives app exit as orphan, and concurrent start hits 503** *(council-audit-1 Opus 5.5 + council-audit-4 Sonnet 5.5, 2026-12-17)*
   - **Scope:** `src-tauri/src/local_ai.rs` (`:1006`, `:1046-1062`, `:1339-1354`), `src-tauri/src/lib.rs` (`RunEvent::Exit` `:604-611`), `web/src/views/SettingsAiLocalSection.tsx` (`:73-76`)
