@@ -114,16 +114,6 @@ orchestrator runs.
     - Failing-first Rust test with two Polish tasks (`Zadanie ąę`, `Inne zadanie`) and a line inserted between firing and clicking Done.
     - Commands: `(cd src-tauri && cargo test --locked reminders)`, `(cd rust && cargo test -p brulion-app-shell)`.
 
-- **[P2-BUG] Image, DocScan, and transcription note insertion uses `unwrap_or_default` and mixes LF into CRLF without compare-and-swap** *(council-audit-4 Sonnet 5.5, 2026-12-17)*
-  - **Scope:** `src-tauri/src/media_semantic.rs` (`:461-503`, `:900-915`)
-  - **Problem:**
-    - `:488` uses `unwrap_or_default()` when reading an existing note (wiping the note on read error), and both `:488` and transcription `:900-915` use `trim_end()` + `\n` + blind `write_text`, corrupting CRLF and losing concurrent edits.
-  - **Done when:**
-    - Both paths return `Err` on unreadable existing files, append via `brulion_notebook::append_block` preserving EOL/BOM, and write via `write_text_if_unchanged`.
-  - **Tests:**
-    - Failing-first Rust tests in `src-tauri/src/media_semantic.rs` covering CRLF preservation with Polish text, `chmod 000` unreadable file, and concurrent modification.
-    - Command: `(cd src-tauri && cargo test --locked media_semantic)`.
-
 - **[P2-BUG] Android Tasker/`brulion://` links bypass `uriPolicy` & drop params while app is running, and `brulion://pair` drops code & URL** *(council-audit-2 Fable 5.2, 2026-12-17)*
   - **Scope:** `src-tauri/plugins/brulion-android/android/src/main/java/io/github/januszbit/brulion/android/AutomationReceiver.kt` (`:38-51`), `web/src/shell/AndroidPlatformBridge.tsx` (`handleAutomationUri` `:475`, `:549`)
   - **Problem:**
