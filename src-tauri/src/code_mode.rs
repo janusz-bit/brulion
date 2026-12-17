@@ -12,8 +12,9 @@
 //! Security and cross-platform invariants:
 //! * Zero unsafe code (`#![forbid(unsafe_code)]`) and compiles cleanly on both
 //!   `x86_64-unknown-linux-gnu` and `aarch64-linux-android`.
-//! * All Git invocations run `git` directly via `std::process::Command::new("git")` with explicit
-//!   argument arrays, `--` path separators, and `GIT_TERMINAL_PROMPT=0` (never through `sh -c`).
+//! * All Git invocations run `git` directly via `std::process::Command::new("git")` with
+//!   `--literal-pathspecs`, explicit argument arrays, `--` path separators, and
+//!   `GIT_TERMINAL_PROMPT=0` (never through `sh -c`).
 //! * Every file read and Git path is lexically validated and canonicalized to stay strictly inside
 //!   the registered project root directory.
 
@@ -751,7 +752,10 @@ fn run_git_raw_with_cap_policy(
     close_stdout_on_cap: bool,
 ) -> Result<BoundedCommandOutput, String> {
     let mut cmd = Command::new("git");
-    cmd.args(args)
+    // Disable glob and magic pathspec expansion (`*`, `?`, `[...]`, `:(...)`) on every git call
+    // so filenames like `pages/[id].tsx` never match unrelated sibling files.
+    cmd.arg("--literal-pathspecs")
+        .args(args)
         .current_dir(root)
         .env("GIT_TERMINAL_PROMPT", "0")
         .env("LC_ALL", "C");
@@ -1222,7 +1226,7 @@ pub fn compute_git_diff(
         // Check if this is an untracked regular file inside the project root.
         let is_untracked = run_git_raw(
             canonical_root,
-            &["status", "--porcelain=v2", "-z", "--", &clean],
+            &["status", "--porcelain=v2", "-z", "-uall", "--", &clean],
             true,
             8 * 1024,
         )
@@ -1231,7 +1235,7 @@ pub fn compute_git_diff(
                 && parse_status(&st.stdout)
                     .entries
                     .iter()
-                    .any(|e| e.kind == EntryKind::Untracked)
+                    .any(|e| e.kind == EntryKind::Untracked && e.path == clean)
         });
 
         if is_untracked {
@@ -2405,6 +2409,125 @@ mod tests {
         // Removing project from registry never deletes files on disk.
         assert!(state.remove_project(&added.id).unwrap());
         assert!(root.join("README.md").exists());
+    }
+
+    #[test]
+    fn git_path_operations_treat_glob_metacharacters_literally() {
+        if !git_available() {
+            return;
+        }
+        let repo_dir = tempfile::tempdir().unwrap();
+        let root = fs::canonicalize(repo_dir.path()).unwrap();
+
+        run_git_ok(&root, &["init"]);
+        run_git_ok(&root, &["config", "user.name", "Brulion Test"]);
+        run_git_ok(&root, &["config", "user.email", "test@brulion.local"]);
+        run_git_ok(&root, &["config", "commit.gpgsign", "false"]);
+
+        fs::create_dir_all(root.join("pages")).unwrap();
+        let bracket_rel = "pages/[id].tsx";
+        let sibling_rel = "pages/i.tsx";
+        let bracket_orig = "export default function IdPage() { return 'orig-id'; }\n";
+        let sibling_orig = "export default function IPage() { return 'orig-i'; }\n";
+        fs::write(root.join(bracket_rel), bracket_orig).unwrap();
+        fs::write(root.join(sibling_rel), sibling_orig).unwrap();
+
+        // 1. Before HEAD exists: staging `pages/[id].tsx` must not stage `pages/i.tsx`, and
+        // unstaging `pages/[id].tsx` (via `rm --cached`) must not unstage `pages/i.tsx`.
+        let staged_one = git_stage_paths(&root, &[bracket_rel.to_owned()], false).unwrap();
+        assert!(staged_one.staged.iter().any(|f| f.path == bracket_rel));
+        assert!(
+            !staged_one.staged.iter().any(|f| f.path == sibling_rel),
+            "staging pages/[id].tsx must not glob-match pages/i.tsx"
+        );
+
+        let staged_both = git_stage_paths(&root, &[sibling_rel.to_owned()], false).unwrap();
+        assert!(staged_both.staged.iter().any(|f| f.path == bracket_rel));
+        assert!(staged_both.staged.iter().any(|f| f.path == sibling_rel));
+
+        let unstaged_one_no_head = git_stage_paths(&root, &[bracket_rel.to_owned()], true).unwrap();
+        assert!(
+            !unstaged_one_no_head
+                .staged
+                .iter()
+                .any(|f| f.path == bracket_rel)
+        );
+        assert!(
+            unstaged_one_no_head
+                .staged
+                .iter()
+                .any(|f| f.path == sibling_rel),
+            "unstaging pages/[id].tsx without HEAD must not unstage pages/i.tsx"
+        );
+
+        // Commit both files as baseline.
+        git_stage_paths(&root, &[bracket_rel.to_owned()], false).unwrap();
+        git_commit_changes(&root, "Seed dynamic route and sibling file").unwrap();
+
+        // Modify both files.
+        let bracket_edited = "export default function IdPage() { return 'edited-id-żółć'; }\n";
+        let sibling_edited =
+            "export default function IPage() { return 'ważna niezapisana praca'; }\n";
+        fs::write(root.join(bracket_rel), bracket_edited).unwrap();
+        fs::write(root.join(sibling_rel), sibling_edited).unwrap();
+
+        // 2. Diffing `pages/[id].tsx` must not include `pages/i.tsx`.
+        let diff = compute_git_diff(&root, bracket_rel, false).unwrap();
+        assert!(diff.raw_diff.contains("pages/[id].tsx"));
+        assert!(
+            !diff.raw_diff.contains("pages/i.tsx"),
+            "diff for pages/[id].tsx must not match pages/i.tsx: {}",
+            diff.raw_diff
+        );
+
+        // 3. Staging `pages/[id].tsx` must leave `pages/i.tsx` unstaged.
+        let after_stage = git_stage_paths(&root, &[bracket_rel.to_owned()], false).unwrap();
+        assert!(after_stage.staged.iter().any(|f| f.path == bracket_rel));
+        assert!(
+            !after_stage.staged.iter().any(|f| f.path == sibling_rel),
+            "staging pages/[id].tsx must not stage pages/i.tsx"
+        );
+        assert!(after_stage.unstaged.iter().any(|f| f.path == sibling_rel));
+
+        // 4. With both staged, unstaging `pages/[id].tsx` (via `restore --staged`) must leave
+        // `pages/i.tsx` staged.
+        git_stage_paths(&root, &[sibling_rel.to_owned()], false).unwrap();
+        let after_unstage = git_stage_paths(&root, &[bracket_rel.to_owned()], true).unwrap();
+        assert!(!after_unstage.staged.iter().any(|f| f.path == bracket_rel));
+        assert!(
+            after_unstage.staged.iter().any(|f| f.path == sibling_rel),
+            "unstaging pages/[id].tsx must not unstage pages/i.tsx"
+        );
+
+        // 5. Unstage `pages/i.tsx` so both have unstaged working-tree edits, then discard ONLY
+        // `pages/[id].tsx` — `pages/i.tsx` edits must remain intact on disk.
+        git_stage_paths(&root, &[sibling_rel.to_owned()], true).unwrap();
+        git_discard_paths(&root, &[bracket_rel.to_owned()]).unwrap();
+        assert_eq!(
+            fs::read_to_string(root.join(bracket_rel)).unwrap(),
+            bracket_orig,
+            "pages/[id].tsx should be restored to HEAD"
+        );
+        assert_eq!(
+            fs::read_to_string(root.join(sibling_rel)).unwrap(),
+            sibling_edited,
+            "discarding pages/[id].tsx must never overwrite uncommitted edits in pages/i.tsx"
+        );
+
+        // 6. Discarding an untracked glob-like file must also leave matching siblings untouched.
+        let untracked_bracket = "pages/[slug].tsx";
+        let sibling_s = "pages/s.tsx";
+        fs::write(root.join(untracked_bracket), "// untracked bracket\n").unwrap();
+        fs::write(root.join(sibling_s), "// keep untracked s\n").unwrap();
+        let untracked_diff = compute_git_diff(&root, untracked_bracket, false).unwrap();
+        assert!(untracked_diff.raw_diff.contains("pages/[slug].tsx"));
+        assert!(!untracked_diff.raw_diff.contains("pages/s.tsx"));
+        git_discard_paths(&root, &[untracked_bracket.to_owned()]).unwrap();
+        assert!(!root.join(untracked_bracket).exists());
+        assert_eq!(
+            fs::read_to_string(root.join(sibling_s)).unwrap(),
+            "// keep untracked s\n"
+        );
     }
 
     #[test]
