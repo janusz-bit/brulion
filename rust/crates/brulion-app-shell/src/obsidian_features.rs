@@ -37,7 +37,7 @@ use brulion_markdown::{
     read_page_properties, remove_page_property, resolve_note_mode, set_page_property,
     strip_inline_markup,
 };
-use brulion_notebook::{create_page, delete_path, dialect_config};
+use brulion_notebook::{create_page, delete_path, dialect_config, planned_page};
 use brulion_text::{compare_names, fold_key, fold_key_with_map};
 use brulion_util::paths;
 use brulion_util::unicode::{nfc, to_lower};
@@ -1302,26 +1302,43 @@ pub fn extract_selection_in_vault(
             "sourcePageId, title, and non-empty selection are required",
         ));
     }
+    // An encrypted note's file is ciphertext JSON: the (plaintext) selection is never found in it,
+    // the link appended to it would leave a note no password unlocks, and the new page would hold
+    // the secret in plain text. Refused before any read or write, like `page.merge`.
+    if is_encrypted_note_path(&source) {
+        return Err(RpcError::invalid_params(
+            "Cannot extract from an encrypted .mdenc note; decrypt it first",
+        ));
+    }
     let src_content = vault
         .read_text(&source)
         .ok_or_else(|| RpcError::not_found(format!("Source page not found: {source}")))?;
 
-    let folder = params.folder_id.as_deref().unwrap_or("");
-    let created = create_page(vault, title, None, None, folder, ChangeSource::User);
-    if !created.problem.is_ok() || created.path.is_empty() {
+    // `folderId` given: that folder ("" the root); otherwise the notebook's new-pages folder.
+    let folder = params.folder_id.as_deref().map(paths::normalize);
+    let plan = planned_page(vault, title, folder.as_deref());
+    if !plan.problem.is_ok() || plan.wanted.is_empty() {
         return Err(RpcError::io(format!(
             "Cannot create extracted page '{title}'"
         )));
     }
+    // Always a page of its own: `Vault::create` picks "Zakupy 2.md" when "Zakupy.md" is taken in
+    // any letter case, where `create_page` would hand back the case twin for us to write over.
     let new_body = format!("{}\n", selection.trim());
-    if !vault.write_text(&created.path, &new_body, ChangeSource::User) {
+    let created = vault.create(&plan.wanted, &new_body, ChangeSource::User);
+    if created.is_empty() {
         return Err(RpcError::io(vault.error_string().to_string()));
     }
+    sync_vault_events(vault, index);
 
+    // The link names the page just created ("Zakupy 2", not the title asked for).
+    let target = index
+        .link_target(&created, &source)
+        .unwrap_or_else(|| paths::strip_markdown_extension(&created).to_owned());
     let link_text = if params.embed.unwrap_or(false) {
-        format!("![[{title}]]")
+        format!("![[{target}]]")
     } else {
-        format!("[[{title}]]")
+        format!("[[{target}]]")
     };
     let updated_src = if let Some(pos) = src_content.find(selection) {
         let mut out = String::with_capacity(src_content.len());
@@ -1342,7 +1359,7 @@ pub fn extract_selection_in_vault(
         return Err(RpcError::io(vault.error_string().to_string()));
     }
     sync_vault_events(vault, index);
-    Ok((source, created.path))
+    Ok((source, created))
 }
 
 // ---- Unique Note Creator (Zettelkasten) & Random Note & Link Mention ----------------------------
@@ -1415,21 +1432,25 @@ pub fn create_unique_note_path(
         } else {
             format!("{}/{candidate_title}.md", folder.trim_end_matches('/'))
         };
-        if !vault.exists(&candidate_path) {
+        // Free in any letter case: `create_page` hands back a case twin instead of a new note.
+        if !vault.exists(&candidate_path)
+            && !planned_page(vault, &candidate_title, Some(folder)).existing
+        {
             break;
         }
         candidate_title = format!("{stamp}-{attempt:02}");
     }
 
+    // `folder` ("" the root) is where the candidate was checked to be free.
     let created = create_page(
         vault,
         &candidate_title,
+        Some(folder),
         None,
-        None,
-        folder,
+        "",
         ChangeSource::User,
     );
-    if !created.problem.is_ok() || created.path.is_empty() {
+    if !created.problem.is_ok() || created.path.is_empty() || created.existing {
         return Err(RpcError::io(format!(
             "Cannot create unique note '{candidate_title}'"
         )));
