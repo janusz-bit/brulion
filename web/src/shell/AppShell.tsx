@@ -570,7 +570,7 @@ export function AppShell() {
       if (mod && event.shiftKey && lower === 'd') {
         event.preventDefault();
         if (dictationOpen) stopDictation();
-        else startDictation(activeDestination === 'agents' ? 'chat' : 'editor');
+        else if (platform !== 'android') startDictation(activeDestination === 'agents' ? 'chat' : 'editor');
         return;
       }
       if (event.key === 'F8' && !isDefaultOverridden('toggle-focus', 'shell.focusMode')) {
@@ -763,6 +763,7 @@ export function AppShell() {
     dictationOpen,
     startDictation,
     stopDictation,
+    platform,
     activeDestination,
     toggleFocusMode,
     setFocusMode,

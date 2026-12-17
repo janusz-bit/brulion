@@ -161,6 +161,8 @@ export function MobileKeyboardBar() {
   const [inTableCell, setInTableCell] = useState<boolean>(false);
   const [bulletActive, setBulletActive] = useState<boolean>(false);
   const [selectActive, setSelectActive] = useState<boolean>(false);
+  // No microphone permission on Android (docs/PRIVACY.md): the keyboard's own dictation stays.
+  const canDictate = useAppStore((s) => s.platform !== 'android');
   const voiceRecording = dictationOpen;
   const [otherTextareaFocused, setOtherTextareaFocused] = useState<boolean>(false);
   const [focusedFieldSeq, setFocusedFieldSeq] = useState<number>(0);
@@ -894,22 +896,24 @@ export function MobileKeyboardBar() {
             <PenTool size={18} aria-hidden="true" />
           </button>
 
-          <button
-            type="button"
-            className={`mobile-keyboard-bar__icon-btn${voiceRecording ? ' mobile-keyboard-bar__icon-btn--recording' : ''}`}
-            data-testid="mkb-voice"
-            aria-label={voiceRecording ? t('mobileKbVoiceStop') : t('mobileKbVoice')}
-            aria-pressed={voiceRecording}
-            title={voiceRecording ? t('mobileKbVoiceStop') : t('mobileKbVoice')}
-            onMouseDown={keepFocus}
-            onClick={handleToggleVoice}
-          >
-            {voiceRecording ? (
-              <Square size={16} aria-hidden="true" />
-            ) : (
-              <Mic size={18} aria-hidden="true" />
-            )}
-          </button>
+          {canDictate ? (
+            <button
+              type="button"
+              className={`mobile-keyboard-bar__icon-btn${voiceRecording ? ' mobile-keyboard-bar__icon-btn--recording' : ''}`}
+              data-testid="mkb-voice"
+              aria-label={voiceRecording ? t('mobileKbVoiceStop') : t('mobileKbVoice')}
+              aria-pressed={voiceRecording}
+              title={voiceRecording ? t('mobileKbVoiceStop') : t('mobileKbVoice')}
+              onMouseDown={keepFocus}
+              onClick={handleToggleVoice}
+            >
+              {voiceRecording ? (
+                <Square size={16} aria-hidden="true" />
+              ) : (
+                <Mic size={18} aria-hidden="true" />
+              )}
+            </button>
+          ) : null}
 
           <span className="mobile-keyboard-bar__sep" aria-hidden="true" />
 

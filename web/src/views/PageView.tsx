@@ -2769,12 +2769,17 @@ export function PageView({
                             )}
                             {!isSplitPane ? (
                               <>
-                                {moreItem('page-audio-btn', <Mic size={15} />, t('audioRecorderBtn'), () =>
-                                  setAudioRecorderOpen(true),
-                                )}
-                                {moreItem('page-dictate-btn', <Mic size={15} />, t('dictationStart'), () =>
-                                  startDictation('editor'),
-                                )}
+                                {/* No microphone permission on Android (docs/PRIVACY.md). */}
+                                {platform !== 'android' ? (
+                                  <>
+                                    {moreItem('page-audio-btn', <Mic size={15} />, t('audioRecorderBtn'), () =>
+                                      setAudioRecorderOpen(true),
+                                    )}
+                                    {moreItem('page-dictate-btn', <Mic size={15} />, t('dictationStart'), () =>
+                                      startDictation('editor'),
+                                    )}
+                                  </>
+                                ) : null}
                                 {moreItem('page-scan-btn', <ScanLine size={15} />, t('scanOpenBtn'), () =>
                                   openScanView({ insertIntoPageId: page.id }),
                                 )}

@@ -2926,6 +2926,8 @@ export const en: TranslationDict = {
   lifecycleQrScanDenied:
     'Camera access denied. Allow it in the browser or system settings, or paste the code below.',
   lifecycleQrScanUnsupported: 'Live scanning is not available here.',
+  lifecycleQrScanAndroidHint:
+    'Photograph the code with your camera app and choose “Decode image…”, or paste its text.',
   lifecycleQrScanOr: 'or',
   lifecycleQrScanPastePlaceholder: 'Paste code text…',
   lifecycleQrScanImageBtn: 'Decode image…',
