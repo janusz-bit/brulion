@@ -508,8 +508,7 @@ function VaultRulesCard({
     draft.action === 'append_to_page' ||
     draft.action === 'add_tag' ||
     draft.action === 'run_extension_command';
-  const targetEmpty =
-    needsTarget && draft.actionTarget.trim().length === 0 && draft.actionPayload.trim().length === 0;
+  const targetEmpty = needsTarget && draft.actionTarget.trim().length === 0;
   const canSave = draft.name.trim().length > 0 && !cooldownInvalid && !targetEmpty;
 
   const handleSave = async () => {
@@ -834,6 +833,7 @@ function VaultRulesCard({
                       onChange={(e) =>
                         setDraft((d) => ({ ...d, actionTarget: e.target.value }))
                       }
+                      aria-invalid={targetEmpty || undefined}
                       data-testid="vault-rule-target"
                     >
                       <option value="">—</option>
@@ -860,6 +860,7 @@ function VaultRulesCard({
                           setDraft((d) => ({ ...d, actionPayload: val }));
                         }
                       }}
+                      aria-invalid={targetEmpty || undefined}
                       data-testid="vault-rule-target"
                     />
                   )}

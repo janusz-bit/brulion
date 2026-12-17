@@ -3198,7 +3198,7 @@ export const de: TranslationDict = {
   captureSavedReminderToast: 'Aufgabe mit Erinnerung: {when}',
   captureSavedDueToast: 'Aufgabe fällig: {when}',
   captureHintInsertAria: '{sample} einfügen',
-  captureDestJournal: '→ Journal · {date}',
+  captureDestJournal: '→ Tagebuch · {date}',
   captureDestPage: '→ Neue Seite: {title}',
   captureDestTask: '→ Aufgaben im heutigen Journal',
   captureDestVoice: '+ Sprachnotiz {duration}',

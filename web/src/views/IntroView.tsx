@@ -847,21 +847,27 @@ export function IntroView() {
                     >
                       {ACCENT_OPTIONS.map((item) => {
                         const active = accent === item.id;
+                        const label = t(item.labelKey);
                         return (
                           <button
                             key={item.id}
                             type="button"
                             className={`intro-accent-btn ${active ? 'intro-accent-btn--active' : ''}`.trim()}
                             aria-pressed={active}
-                            aria-label={t(item.labelKey)}
-                            title={t(item.labelKey)}
+                            aria-label={label}
+                            title={label}
                             data-accent={item.id}
                             data-testid={`intro-accent-${item.id}`}
                             onClick={() => void setAppearance({ accent: item.id })}
                           >
-                            <span className="intro-accent-btn__dot" data-accent={item.id}>
+                            <span
+                              className="intro-accent-btn__dot"
+                              data-accent={item.id}
+                              aria-hidden="true"
+                            >
                               {active ? <Check size={13} aria-hidden="true" /> : null}
                             </span>
+                            <span className="sr-only">{label}</span>
                           </button>
                         );
                       })}
@@ -899,7 +905,9 @@ export function IntroView() {
                       className={`b-switch ${reduceMotion ? 'b-switch--on' : ''}`.trim()}
                       onClick={() => void setAppearance({ reduceMotion: !reduceMotion })}
                     >
-                      <span className="b-switch__track"><span className="b-switch__thumb" /></span>
+                      <span className="b-switch__track" aria-hidden="true">
+                        <span className="b-switch__thumb" />
+                      </span>
                     </button>
                   </div>
                 </div>
@@ -1066,7 +1074,9 @@ export function IntroView() {
                       className={`b-switch ${remindersEnabled ? 'b-switch--on' : ''}`.trim()}
                       onClick={() => void updateSettings({ remindersEnabled: !remindersEnabled })}
                     >
-                      <span className="b-switch__track"><span className="b-switch__thumb" /></span>
+                      <span className="b-switch__track" aria-hidden="true">
+                        <span className="b-switch__thumb" />
+                      </span>
                     </button>
                   </div>
 
@@ -1089,7 +1099,9 @@ export function IntroView() {
                           className={`b-switch ${closeToTray ? 'b-switch--on' : ''}`.trim()}
                           onClick={() => void saveDesktopSettings({ closeToTray: !closeToTray })}
                         >
-                          <span className="b-switch__track"><span className="b-switch__thumb" /></span>
+                          <span className="b-switch__track" aria-hidden="true">
+                            <span className="b-switch__thumb" />
+                          </span>
                         </button>
                       </div>
 
@@ -1114,7 +1126,9 @@ export function IntroView() {
                           className={`b-switch ${startAtLogin ? 'b-switch--on' : ''}`.trim()}
                           onClick={() => void saveDesktopSettings({ startAtLogin: !startAtLogin })}
                         >
-                          <span className="b-switch__track"><span className="b-switch__thumb" /></span>
+                          <span className="b-switch__track" aria-hidden="true">
+                            <span className="b-switch__thumb" />
+                          </span>
                         </button>
                       </div>
                     </>

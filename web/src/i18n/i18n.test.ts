@@ -190,6 +190,15 @@ describe('i18n dictionary parity (pl / en / de) & useI18n', () => {
     expect(de.fcSetTitle).toBe('Lernkarten & FSRS');
   });
 
+  it('uses German "Tagebuch" in de.captureDestJournal with {date} placeholder', () => {
+    expect(de.captureDestJournal).toContain('Tagebuch');
+    expect(de.captureDestJournal).toContain('{date}');
+    expect(de.captureDestJournal).toBe('→ Tagebuch · {date}');
+    expect(translate('de', 'captureDestJournal', { date: '2026-12-17' })).toBe(
+      '→ Tagebuch · 2026-12-17',
+    );
+  });
+
   it('declares SUPPORTED_LANGUAGES matching pl/en/de and safely falls back on unknown runtime language', () => {
     expect(SUPPORTED_LANGUAGES.map((entry) => entry.code)).toEqual(['pl', 'en', 'de']);
     for (const entry of SUPPORTED_LANGUAGES) {

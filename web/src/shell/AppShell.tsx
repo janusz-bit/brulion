@@ -1079,10 +1079,22 @@ export function AppShell() {
       data-focus-mode={focusMode ? 'true' : 'false'}
       data-dictating={dictationOpen ? 'true' : 'false'}
     >
-      {isMobileChrome && !focusMode ? <MobileChrome title={currentViewTitle} /> : null}
-      <MobileKeyboardBar />
+      <div
+        className="app-shell__stage"
+        style={{
+          display: 'flex',
+          flexDirection: 'column',
+          flex: 1,
+          minHeight: 0,
+          width: '100%',
+        }}
+        inert={introOpen || startScreenOpen || undefined}
+        aria-hidden={introOpen || startScreenOpen || undefined}
+      >
+        {isMobileChrome && !focusMode ? <MobileChrome title={currentViewTitle} /> : null}
+        <MobileKeyboardBar />
 
-      <div className="app-shell__body" inert={introOpen || startScreenOpen || undefined}>
+        <div className="app-shell__body">
         {!isMobileChrome && !focusMode ? <Rail tablet={!isDesktop} /> : null}
 
         {showDesktopTree ? (
@@ -1251,9 +1263,10 @@ export function AppShell() {
         )}
       </div>
 
-      <LiveDictationBar />
-      <MediaNowPlaying />
-      {isDesktop && !focusMode ? <StatusBar /> : null}
+        <LiveDictationBar />
+        <MediaNowPlaying />
+        {isDesktop && !focusMode ? <StatusBar /> : null}
+      </div>
       {overlay(
         'media-fullscreen',
         mediaFullscreen,
