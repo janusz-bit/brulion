@@ -183,18 +183,6 @@ orchestrator runs.
     - Failing-first script/unit test verifying identical key sets across `values`, `values-pl`, `values-de` and zero Polish strings in default `values/`.
     - Command: `python3` / `node --test` resource parity check + CI `script-tests.yml`.
 
-- **[P2-BUG] `BasesView` Kanban card creation kicks user out to `PageView`, and view-kind tabs clip `Lista`/`Mapa` on narrow screens** *(council-audit-3 Gemini 4 Neon + live-QA Linux+Android, 2026-12-17)*
-  - **Scope:** `web/src/views/BasesView.tsx` (`handleCreateCard` `:3320-3330`, `:1925`), `web/src/styles/views/BasesView.css`
-  - **Problem:**
-    - `handleCreateCard` calls `appStore.createPage(title)` which immediately navigates away to `PageView` and unmounts `BasesView` (unlike `handleCreateRow` at `:3332`).
-    - `.base-card__tabs.b-segmented` clips `Lista` and `Mapa` on narrow/Android viewports (`412px`) and slightly clips `Mapa` on desktop `1200x800`.
-  - **Done when:**
-    - `handleCreateCard` uses `client.call('page.create', { title })`, sets `groupProperty = groupValue`, and stays on `BasesView` with the new card visible.
-    - All 6 view tabs (`Tabela`, `Tablica`, `Galeria`, `Kalendarz`, `Lista`, `Mapa`) are reachable without broken clipping on desktop and mobile.
-  - **Tests:**
-    - Failing-first Vitest test in `RichBlocksViewsM6B.test.tsx` creating Kanban card `"Zadanie żółć"` in `"W toku"` and asserting `activeDestination === 'bases'`.
-    - Command: `npm --prefix web run check`.
-
 - **[P2-BUG] `appStore` state bugs: CalDAV mutations reload wrong month, `loadAttachments` ignores sequence counter, Back/Forward drops PDF/WebViewer target, and `openGymShortcut` hijacks `ExtensionsView`** *(council-audit-3 Gemini 4 Neon, 2026-12-17)*
   - **Scope:** `web/src/store/appStore.ts` (`currentTargetFromState` `:1313-1333`, `navigate` `:3516-3525`, CalDAV `:4705-4782`, `openGymShortcut` `:5205-5208`, `loadAttachments` `:7437-7458`)
   - **Problem:**
