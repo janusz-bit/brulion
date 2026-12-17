@@ -68,17 +68,21 @@ export function SettingsAiLocalSection({
   const [unloading, setUnloading] = useState(false);
   const native = isTauriRuntime() && !isAndroid;
   const radioRefs = useRef<Map<string, HTMLButtonElement | null>>(new Map());
+  const refreshSeqRef = useRef(0);
 
   const refresh = useCallback(async () => {
     if (isAndroid) return;
+    const req = ++refreshSeqRef.current;
     try {
-      const next = await aiLocalModelsStatus();
+      const next = await aiLocalModelsStatus(runtimePath);
+      if (req !== refreshSeqRef.current) return;
       setStatus(next);
       setRuntimeError(null);
     } catch (err) {
+      if (req !== refreshSeqRef.current) return;
       setRuntimeError(err instanceof Error ? err.message : String(err));
     }
-  }, [isAndroid]);
+  }, [isAndroid, runtimePath]);
 
   useEffect(() => {
     if (isAndroid) return;
@@ -212,6 +216,9 @@ export function SettingsAiLocalSection({
       if (effectiveActiveId === modelId) {
         onSelectModel('');
       }
+      if (runtimePath.trim()) {
+        await refresh();
+      }
     } catch (err) {
       setCustomError(err instanceof Error ? err.message : String(err));
       setConfirmDeleteId(null);
@@ -231,6 +238,9 @@ export function SettingsAiLocalSection({
       setInspectingCustom(true);
       const next = await aiLocalModelAddCustom(picked);
       setStatus(next);
+      if (runtimePath.trim()) {
+        await refresh();
+      }
     } catch (err) {
       setCustomError(err instanceof Error ? err.message : t('aiLocalCustomInvalid'));
     } finally {
@@ -250,6 +260,9 @@ export function SettingsAiLocalSection({
       if (!picked) return;
       const next = await aiLocalModelSetProjector(modelId, picked);
       setStatus(next);
+      if (runtimePath.trim()) {
+        await refresh();
+      }
     } catch (err) {
       setCustomError(err instanceof Error ? err.message : t('aiLocalProjectorMismatch'));
     }
@@ -259,6 +272,9 @@ export function SettingsAiLocalSection({
     try {
       const next = await aiLocalModelSetProjector(modelId, null);
       setStatus(next);
+      if (runtimePath.trim()) {
+        await refresh();
+      }
     } catch (err) {
       setCustomError(err instanceof Error ? err.message : String(err));
     }

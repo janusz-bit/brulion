@@ -938,14 +938,87 @@ fn random_session_token() -> String {
     digest[..16].iter().map(|b| format!("{b:02x}")).collect()
 }
 
-struct ManagedServer {
-    child: Child,
-    port: u16,
-    api_key: String,
-    model_id: String,
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct ServerSpec {
     model_path: PathBuf,
     projector_path: Option<PathBuf>,
     context_tokens: u32,
+}
+
+#[derive(Clone)]
+enum ReadinessState {
+    Starting,
+    Ready(LlamaEndpoint),
+    Failed(String),
+}
+
+struct ReadinessGate {
+    inner: Mutex<(ReadinessState, Vec<std::task::Waker>)>,
+}
+
+impl ReadinessGate {
+    fn new() -> Self {
+        Self {
+            inner: Mutex::new((ReadinessState::Starting, Vec::new())),
+        }
+    }
+
+    fn mark_ready(&self, endpoint: LlamaEndpoint) {
+        let wakers = {
+            let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+            if !matches!(guard.0, ReadinessState::Starting) {
+                return;
+            }
+            guard.0 = ReadinessState::Ready(endpoint);
+            std::mem::take(&mut guard.1)
+        };
+        for waker in wakers {
+            waker.wake();
+        }
+    }
+
+    fn fail(&self, err: impl Into<String>) {
+        let wakers = {
+            let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+            if !matches!(guard.0, ReadinessState::Starting) {
+                return;
+            }
+            guard.0 = ReadinessState::Failed(err.into());
+            std::mem::take(&mut guard.1)
+        };
+        for waker in wakers {
+            waker.wake();
+        }
+    }
+
+    fn is_starting(&self) -> bool {
+        let guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        matches!(guard.0, ReadinessState::Starting)
+    }
+
+    async fn wait(&self) -> Result<LlamaEndpoint, String> {
+        std::future::poll_fn(|cx| {
+            let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+            match &guard.0 {
+                ReadinessState::Ready(endpoint) => std::task::Poll::Ready(Ok(endpoint.clone())),
+                ReadinessState::Failed(err) => std::task::Poll::Ready(Err(err.clone())),
+                ReadinessState::Starting => {
+                    if !guard.1.iter().any(|w| w.will_wake(cx.waker())) {
+                        guard.1.push(cx.waker().clone());
+                    }
+                    std::task::Poll::Pending
+                }
+            }
+        })
+        .await
+    }
+}
+
+struct ManagedServer {
+    child: Child,
+    model_id: String,
+    spec: ServerSpec,
+    gate: Arc<ReadinessGate>,
 }
 
 impl ManagedServer {
@@ -965,6 +1038,78 @@ impl Drop for ManagedServer {
     }
 }
 
+enum SlotEntry {
+    Spawning {
+        spec: ServerSpec,
+        gate: Arc<ReadinessGate>,
+    },
+    Active(ManagedServer),
+}
+
+impl SlotEntry {
+    fn matches_gate(&self, gate: &Arc<ReadinessGate>) -> bool {
+        match self {
+            Self::Spawning { gate: g, .. } => Arc::ptr_eq(g, gate),
+            Self::Active(srv) => Arc::ptr_eq(&srv.gate, gate),
+        }
+    }
+
+    fn stop_and_fail(self, reason: &str) {
+        match self {
+            Self::Spawning { gate, .. } => {
+                gate.fail(reason);
+            }
+            Self::Active(mut srv) => {
+                srv.stop();
+                srv.gate.fail(reason);
+            }
+        }
+    }
+}
+
+enum AcquireSlotAction {
+    Wait(Arc<ReadinessGate>),
+    WaitThenRetry(Arc<ReadinessGate>),
+    Spawn(Arc<ReadinessGate>),
+}
+
+struct StartupSlotGuard<'a> {
+    slot: &'a Mutex<Option<SlotEntry>>,
+    gate: Arc<ReadinessGate>,
+    completed: bool,
+}
+
+impl Drop for StartupSlotGuard<'_> {
+    fn drop(&mut self) {
+        if self.completed {
+            return;
+        }
+        let taken = {
+            let mut guard = self.slot.lock().unwrap_or_else(|e| e.into_inner());
+            if guard.as_ref().is_some_and(|e| e.matches_gate(&self.gate)) {
+                guard.take()
+            } else {
+                None
+            }
+        };
+        if let Some(entry) = taken {
+            entry.stop_and_fail("llama-server startup cancelled");
+        } else {
+            self.gate.fail("llama-server startup cancelled");
+        }
+    }
+}
+
+fn stop_slot(slot: &Mutex<Option<SlotEntry>>, reason: &str) {
+    let taken = {
+        let mut guard = slot.lock().unwrap_or_else(|e| e.into_inner());
+        guard.take()
+    };
+    if let Some(entry) = taken {
+        entry.stop_and_fail(reason);
+    }
+}
+
 /// Active connection handle to a running on-device `llama-server` instance.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LlamaEndpoint {
@@ -977,8 +1122,8 @@ pub struct LlamaEndpoint {
 /// Shared Tauri managed state for on-device `llama.cpp` chat & embedding servers plus downloads.
 pub struct LocalLlamaRuntime {
     pub downloads: Arc<ModelDownloadManager>,
-    chat_server: Mutex<Option<ManagedServer>>,
-    embed_server: Mutex<Option<ManagedServer>>,
+    chat_server: Mutex<Option<SlotEntry>>,
+    embed_server: Mutex<Option<SlotEntry>>,
 }
 
 impl Default for LocalLlamaRuntime {
@@ -994,26 +1139,188 @@ impl Default for LocalLlamaRuntime {
 impl LocalLlamaRuntime {
     pub fn running_chat_model_id(&self) -> Option<String> {
         let mut guard = self.chat_server.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some(srv) = guard.as_mut() {
-            if srv.is_alive() {
-                return Some(srv.model_id.clone());
+        match guard.as_mut() {
+            Some(SlotEntry::Active(srv)) => {
+                if srv.is_alive() {
+                    return Some(srv.model_id.clone());
+                }
+                if let Some(entry) = guard.take() {
+                    drop(guard);
+                    entry.stop_and_fail("llama-server exited");
+                }
+                None
             }
-            *guard = None;
+            Some(SlotEntry::Spawning { .. }) | None => None,
         }
-        None
     }
 
     pub fn stop_all(&self) {
-        if let Ok(mut g) = self.chat_server.lock()
-            && let Some(mut s) = g.take()
+        stop_slot(
+            &self.chat_server,
+            "llama-server stopped before becoming ready",
+        );
+        stop_slot(
+            &self.embed_server,
+            "llama-server stopped before becoming ready",
+        );
+    }
+
+    /// Ensures a single `llama-server` instance for `spec` is running and ready (`/health` 200),
+    /// coalescing concurrent callers behind the same [`ReadinessGate`].
+    async fn ensure_server_in_slot<F>(
+        slot: &Mutex<Option<SlotEntry>>,
+        model_id: &str,
+        spec: ServerSpec,
+        supports_vision: bool,
+        build_command: F,
+    ) -> Result<LlamaEndpoint, String>
+    where
+        F: Fn(u16, &str) -> Result<Command, String>,
+    {
+        let gate = loop {
+            let (action, old_entry) = {
+                let mut guard = slot.lock().unwrap_or_else(|e| e.into_inner());
+                match guard.as_mut() {
+                    Some(SlotEntry::Active(srv)) => {
+                        if srv.is_alive() && srv.spec == spec {
+                            (AcquireSlotAction::Wait(Arc::clone(&srv.gate)), None)
+                        } else {
+                            let old = guard.take();
+                            let new_gate = Arc::new(ReadinessGate::new());
+                            *guard = Some(SlotEntry::Spawning {
+                                spec: spec.clone(),
+                                gate: Arc::clone(&new_gate),
+                            });
+                            (AcquireSlotAction::Spawn(new_gate), old)
+                        }
+                    }
+                    Some(SlotEntry::Spawning {
+                        spec: active_spec,
+                        gate,
+                    }) => {
+                        if *active_spec == spec {
+                            (AcquireSlotAction::Wait(Arc::clone(gate)), None)
+                        } else {
+                            (AcquireSlotAction::WaitThenRetry(Arc::clone(gate)), None)
+                        }
+                    }
+                    None => {
+                        let new_gate = Arc::new(ReadinessGate::new());
+                        *guard = Some(SlotEntry::Spawning {
+                            spec: spec.clone(),
+                            gate: Arc::clone(&new_gate),
+                        });
+                        (AcquireSlotAction::Spawn(new_gate), None)
+                    }
+                }
+            };
+
+            if let Some(old) = old_entry {
+                old.stop_and_fail("llama-server restarted");
+            }
+
+            match action {
+                AcquireSlotAction::Wait(gate) => return gate.wait().await,
+                AcquireSlotAction::WaitThenRetry(gate) => {
+                    let _ = gate.wait().await;
+                }
+                AcquireSlotAction::Spawn(gate) => break gate,
+            }
+        };
+
+        let mut cleanup = StartupSlotGuard {
+            slot,
+            gate: Arc::clone(&gate),
+            completed: false,
+        };
+
+        let fail_startup = |cleanup: &mut StartupSlotGuard<'_>, err: String| -> String {
+            let taken = {
+                let mut guard = slot.lock().unwrap_or_else(|e| e.into_inner());
+                if guard.as_ref().is_some_and(|e| e.matches_gate(&gate)) {
+                    guard.take()
+                } else {
+                    None
+                }
+            };
+            if let Some(entry) = taken {
+                entry.stop_and_fail(&err);
+            } else {
+                gate.fail(err.clone());
+            }
+            cleanup.completed = true;
+            err
+        };
+
+        let port = match pick_free_loopback_port() {
+            Ok(p) => p,
+            Err(err) => return Err(fail_startup(&mut cleanup, err)),
+        };
+        let api_key = random_session_token();
+        let mut cmd = match build_command(port, &api_key) {
+            Ok(c) => c,
+            Err(err) => return Err(fail_startup(&mut cleanup, err)),
+        };
+        let mut child = match cmd.spawn() {
+            Ok(c) => c,
+            Err(e) => {
+                let bin = cmd.get_program().to_string_lossy().into_owned();
+                return Err(fail_startup(
+                    &mut cleanup,
+                    format!("Failed to start llama-server ({bin}): {e}"),
+                ));
+            }
+        };
+
+        let endpoint = LlamaEndpoint {
+            base_url: format!("http://127.0.0.1:{port}/v1"),
+            api_key: api_key.clone(),
+            model_id: model_id.to_owned(),
+            supports_vision,
+        };
+
         {
-            s.stop();
+            let mut guard = slot.lock().unwrap_or_else(|e| e.into_inner());
+            if guard.as_ref().is_some_and(|e| e.matches_gate(&gate)) {
+                *guard = Some(SlotEntry::Active(ManagedServer {
+                    child,
+                    model_id: model_id.to_owned(),
+                    spec,
+                    gate: Arc::clone(&gate),
+                }));
+            } else {
+                drop(guard);
+                let _ = child.kill();
+                let _ = child.wait();
+                let msg = "llama-server stopped before becoming ready".to_owned();
+                gate.fail(msg.clone());
+                cleanup.completed = true;
+                return Err(msg);
+            }
         }
-        if let Ok(mut g) = self.embed_server.lock()
-            && let Some(mut s) = g.take()
-        {
-            s.stop();
+
+        if let Err(err) = wait_for_llama_health(port, &api_key, slot, &gate).await {
+            return Err(fail_startup(&mut cleanup, err));
         }
+
+        let still_active = {
+            let mut guard = slot.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some(SlotEntry::Active(srv)) = guard.as_mut() {
+                Arc::ptr_eq(&srv.gate, &gate) && srv.is_alive()
+            } else {
+                false
+            }
+        };
+        if !still_active {
+            return Err(fail_startup(
+                &mut cleanup,
+                "llama-server stopped before becoming ready".to_owned(),
+            ));
+        }
+
+        gate.mark_ready(endpoint.clone());
+        cleanup.completed = true;
+        Ok(endpoint)
     }
 
     /// Ensures an on-device `llama-server` is running for chat (and optional multimodal projector).
@@ -1042,103 +1349,61 @@ impl LocalLlamaRuntime {
             context_tokens.clamp(2048, 131072)
         };
         let desired_proj = projector_path.map(Path::to_path_buf);
-
-        {
-            let mut guard = self.chat_server.lock().unwrap_or_else(|e| e.into_inner());
-            if let Some(srv) = guard.as_mut() {
-                if srv.is_alive()
-                    && srv.model_path == model_path
-                    && srv.projector_path == desired_proj
-                    && srv.context_tokens == effective_ctx
-                {
-                    return Ok(LlamaEndpoint {
-                        base_url: format!("http://127.0.0.1:{}/v1", srv.port),
-                        api_key: srv.api_key.clone(),
-                        model_id: srv.model_id.clone(),
-                        supports_vision: srv.projector_path.is_some(),
-                    });
-                }
-                srv.stop();
-                *guard = None;
-            }
-        }
-
-        let binary = find_llama_binary(
-            explicit_runtime,
-            app_bin,
-            &["llama-server", "brulion-llama-server"],
-        )
-        .ok_or_else(|| {
-            "On-device llama.cpp runtime (`llama-server`) was not found. Install llama.cpp or set its path in Settings → AI.".to_owned()
-        })?;
-
-        let port = pick_free_loopback_port()?;
-        let api_key = random_session_token();
-        let compute_threads = effective_compute_threads(threads);
-
-        let mut cmd = Command::new(&binary);
-        cmd.arg("--host")
-            .arg("127.0.0.1")
-            .arg("--port")
-            .arg(port.to_string())
-            .arg("--api-key")
-            .arg(&api_key)
-            .arg("--model")
-            .arg(model_path)
-            .arg("--ctx-size")
-            .arg(effective_ctx.to_string())
-            .arg("--threads")
-            .arg(compute_threads.to_string())
-            .arg("--jinja")
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null());
-
-        if let Some(adapter) = adapter_path {
-            cmd.arg("--lora").arg(adapter);
-        }
-        if let Some(proj) = projector_path {
-            cmd.arg("--mmproj").arg(proj);
-        }
-
-        let child = cmd
-            .spawn()
-            .map_err(|e| format!("Failed to start llama-server ({}): {e}", binary.display()))?;
-
-        let endpoint = LlamaEndpoint {
-            base_url: format!("http://127.0.0.1:{port}/v1"),
-            api_key: api_key.clone(),
-            model_id: model_id.to_owned(),
-            supports_vision: desired_proj.is_some(),
+        let spec = ServerSpec {
+            model_path: model_path.to_path_buf(),
+            projector_path: desired_proj.clone(),
+            context_tokens: effective_ctx,
         };
 
-        {
-            let mut guard = self.chat_server.lock().unwrap_or_else(|e| e.into_inner());
-            *guard = Some(ManagedServer {
-                child,
-                port,
-                api_key: api_key.clone(),
-                model_id: model_id.to_owned(),
-                model_path: model_path.to_path_buf(),
-                projector_path: desired_proj,
-                context_tokens: effective_ctx,
-            });
-        }
-
-        if let Err(err) = wait_for_llama_health(port, &api_key, &self.chat_server).await {
-            self.stop_chat_server();
-            return Err(err);
-        }
-
-        Ok(endpoint)
+        Self::ensure_server_in_slot(
+            &self.chat_server,
+            model_id,
+            spec,
+            desired_proj.is_some(),
+            |port, api_key| {
+                let binary = find_llama_binary(
+                    explicit_runtime,
+                    app_bin,
+                    &["llama-server", "brulion-llama-server"],
+                )
+                .ok_or_else(|| {
+                    "On-device llama.cpp runtime (`llama-server`) was not found. Install llama.cpp or set its path in Settings → AI.".to_owned()
+                })?;
+                let compute_threads = effective_compute_threads(threads);
+                let mut cmd = Command::new(&binary);
+                cmd.arg("--host")
+                    .arg("127.0.0.1")
+                    .arg("--port")
+                    .arg(port.to_string())
+                    .arg("--api-key")
+                    .arg(api_key)
+                    .arg("--model")
+                    .arg(model_path)
+                    .arg("--ctx-size")
+                    .arg(effective_ctx.to_string())
+                    .arg("--threads")
+                    .arg(compute_threads.to_string())
+                    .arg("--jinja")
+                    .stdin(Stdio::null())
+                    .stdout(Stdio::null())
+                    .stderr(Stdio::null());
+                if let Some(adapter) = adapter_path {
+                    cmd.arg("--lora").arg(adapter);
+                }
+                if let Some(proj) = projector_path {
+                    cmd.arg("--mmproj").arg(proj);
+                }
+                Ok(cmd)
+            },
+        )
+        .await
     }
 
     pub fn stop_chat_server(&self) {
-        if let Ok(mut g) = self.chat_server.lock()
-            && let Some(mut s) = g.take()
-        {
-            s.stop();
-        }
+        stop_slot(
+            &self.chat_server,
+            "llama-server stopped before becoming ready",
+        );
     }
 
     /// Ensures an on-device `llama-server --embedding --pooling mean` instance is running for
@@ -1156,95 +1421,60 @@ impl LocalLlamaRuntime {
                 model_path.display()
             ));
         }
-        {
-            let mut guard = self.embed_server.lock().unwrap_or_else(|e| e.into_inner());
-            if let Some(srv) = guard.as_mut() {
-                if srv.is_alive() && srv.model_path == model_path {
-                    return Ok(LlamaEndpoint {
-                        base_url: format!("http://127.0.0.1:{}/v1", srv.port),
-                        api_key: srv.api_key.clone(),
-                        model_id: srv.model_id.clone(),
-                        supports_vision: false,
-                    });
-                }
-                srv.stop();
-                *guard = None;
-            }
-        }
 
-        let binary = find_llama_binary(
-            explicit_runtime,
-            app_bin,
-            &["llama-server", "brulion-llama-server"],
-        )
-        .ok_or_else(|| {
-            "On-device llama.cpp runtime (`llama-server`) was not found for neural embeddings."
-                .to_owned()
-        })?;
-
-        let port = pick_free_loopback_port()?;
-        let api_key = random_session_token();
-        let threads = effective_compute_threads(0).min(4);
-
-        let child = Command::new(&binary)
-            .arg("--host")
-            .arg("127.0.0.1")
-            .arg("--port")
-            .arg(port.to_string())
-            .arg("--api-key")
-            .arg(&api_key)
-            .arg("--model")
-            .arg(model_path)
-            .arg("--embedding")
-            .arg("--pooling")
-            .arg("mean")
-            .arg("--ctx-size")
-            .arg("2048")
-            .arg("--threads")
-            .arg(threads.to_string())
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn()
-            .map_err(|e| format!("Failed to start llama-server embedding engine: {e}"))?;
-
-        let endpoint = LlamaEndpoint {
-            base_url: format!("http://127.0.0.1:{port}/v1"),
-            api_key: api_key.clone(),
-            model_id: model_id.to_owned(),
-            supports_vision: false,
+        let spec = ServerSpec {
+            model_path: model_path.to_path_buf(),
+            projector_path: None,
+            context_tokens: 2048,
         };
 
-        {
-            let mut guard = self.embed_server.lock().unwrap_or_else(|e| e.into_inner());
-            *guard = Some(ManagedServer {
-                child,
-                port,
-                api_key: api_key.clone(),
-                model_id: model_id.to_owned(),
-                model_path: model_path.to_path_buf(),
-                projector_path: None,
-                context_tokens: 2048,
-            });
-        }
-
-        if let Err(err) = wait_for_llama_health(port, &api_key, &self.embed_server).await {
-            if let Ok(mut g) = self.embed_server.lock()
-                && let Some(mut s) = g.take()
-            {
-                s.stop();
-            }
-            return Err(err);
-        }
-
-        Ok(endpoint)
+        Self::ensure_server_in_slot(
+            &self.embed_server,
+            model_id,
+            spec,
+            false,
+            |port, api_key| {
+                let binary = find_llama_binary(
+                    explicit_runtime,
+                    app_bin,
+                    &["llama-server", "brulion-llama-server"],
+                )
+                .ok_or_else(|| {
+                    "On-device llama.cpp runtime (`llama-server`) was not found for neural embeddings."
+                        .to_owned()
+                })?;
+                let threads = effective_compute_threads(0).min(4);
+                let mut cmd = Command::new(&binary);
+                cmd.arg("--host")
+                    .arg("127.0.0.1")
+                    .arg("--port")
+                    .arg(port.to_string())
+                    .arg("--api-key")
+                    .arg(api_key)
+                    .arg("--model")
+                    .arg(model_path)
+                    .arg("--embedding")
+                    .arg("--pooling")
+                    .arg("mean")
+                    .arg("--ctx-size")
+                    .arg("2048")
+                    .arg("--threads")
+                    .arg(threads.to_string())
+                    .stdin(Stdio::null())
+                    .stdout(Stdio::null())
+                    .stderr(Stdio::null());
+                Ok(cmd)
+            },
+        )
+        .await
     }
 }
 
 async fn wait_for_llama_health(
     port: u16,
     api_key: &str,
-    slot: &Mutex<Option<ManagedServer>>,
+    slot: &Mutex<Option<SlotEntry>>,
+    gate: &Arc<ReadinessGate>,
 ) -> Result<(), String> {
     let client = reqwest::Client::builder()
         .timeout(Duration::from_secs(2))
@@ -1254,12 +1484,20 @@ async fn wait_for_llama_health(
     let deadline = Instant::now() + LLAMA_STARTUP_TIMEOUT;
 
     while Instant::now() < deadline {
+        if !gate.is_starting() {
+            return Err("llama-server stopped before becoming ready".to_owned());
+        }
         {
             let mut guard = slot.lock().unwrap_or_else(|e| e.into_inner());
-            if let Some(srv) = guard.as_mut()
-                && !srv.is_alive()
-            {
-                return Err("llama-server exited before becoming ready".to_owned());
+            match guard.as_mut() {
+                Some(SlotEntry::Active(srv)) if Arc::ptr_eq(&srv.gate, gate) => {
+                    if !srv.is_alive() {
+                        return Err("llama-server exited before becoming ready".to_owned());
+                    }
+                }
+                _ => {
+                    return Err("llama-server stopped before becoming ready".to_owned());
+                }
             }
         }
         if let Ok(resp) = client
@@ -1272,7 +1510,7 @@ async fn wait_for_llama_health(
             return Ok(());
         }
         let _ = tauri::async_runtime::spawn_blocking(|| {
-            std::thread::sleep(Duration::from_millis(200));
+            std::thread::sleep(Duration::from_millis(50));
         })
         .await;
     }
@@ -1337,6 +1575,13 @@ pub struct LocalLlmStatusDto {
 }
 
 pub fn build_local_llm_status<R: Runtime>(app: &AppHandle<R>) -> Result<LocalLlmStatusDto, String> {
+    build_local_llm_status_with_override(app, None)
+}
+
+pub fn build_local_llm_status_with_override<R: Runtime>(
+    app: &AppHandle<R>,
+    runtime_path_override: Option<&str>,
+) -> Result<LocalLlmStatusDto, String> {
     let dir = models_dir_for(app, ModelKind::Llm)?;
     let app_bin = app_bin_dir(app);
     let runtime = app.state::<LocalLlamaRuntime>();
@@ -1346,7 +1591,12 @@ pub fn build_local_llm_status<R: Runtime>(app: &AppHandle<R>) -> Result<LocalLlm
         guard.ai_config()
     };
 
-    let explicit = (!cfg.local_runtime_path.is_empty()).then_some(cfg.local_runtime_path.as_str());
+    let explicit = runtime_path_override
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .or_else(|| {
+            (!cfg.local_runtime_path.trim().is_empty()).then_some(cfg.local_runtime_path.trim())
+        });
     let found_bin = find_llama_binary(
         explicit,
         app_bin.as_deref(),
@@ -1475,8 +1725,9 @@ pub fn build_local_llm_status<R: Runtime>(app: &AppHandle<R>) -> Result<LocalLlm
 #[tauri::command]
 pub async fn ai_local_models_status<R: Runtime>(
     app: AppHandle<R>,
+    runtime_path: Option<String>,
 ) -> Result<LocalLlmStatusDto, String> {
-    build_local_llm_status(&app)
+    build_local_llm_status_with_override(&app, runtime_path.as_deref())
 }
 
 #[tauri::command]
@@ -1568,7 +1819,7 @@ pub async fn ai_local_stop_server<R: Runtime>(app: AppHandle<R>) -> Result<bool,
 // ---------------------------------------------------------------------------
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     fn temp_dir(prefix: &str) -> PathBuf {
@@ -1757,5 +2008,470 @@ mod tests {
         assert!(cancel2.load(Ordering::Acquire));
         assert!(!mgr.is_current_generation(ModelKind::Llm, "qwen-gen", gen2));
         assert!(mgr.snapshot(ModelKind::Llm, "qwen-gen").is_none());
+    }
+
+    #[cfg(unix)]
+    pub(crate) struct MockLlamaFiles {
+        pub(crate) _dir: PathBuf,
+        pub(crate) bin_path: PathBuf,
+        pub(crate) model_path: PathBuf,
+        pub(crate) spawn_log: PathBuf,
+        pub(crate) health_log: PathBuf,
+        pub(crate) ready_file: PathBuf,
+    }
+
+    #[cfg(unix)]
+    impl Drop for MockLlamaFiles {
+        fn drop(&mut self) {
+            if let Ok(contents) = fs::read_to_string(&self.spawn_log) {
+                for line in contents.lines() {
+                    if let Ok(pid) = line.trim().parse::<u32>() {
+                        let _ = Command::new("kill")
+                            .args(["-KILL", &pid.to_string()])
+                            .status();
+                    }
+                }
+            }
+            let _ = fs::remove_dir_all(&self._dir);
+        }
+    }
+
+    #[cfg(unix)]
+    pub(crate) fn setup_mock_llama_server(prefix: &str) -> MockLlamaFiles {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = temp_dir(prefix);
+        let sub = dir.join("Narzędzia").join("żółw");
+        fs::create_dir_all(&sub).unwrap();
+
+        let model_path = dir.join("model-żółć.gguf");
+        fs::write(&model_path, b"GGUF").unwrap();
+
+        let spawn_log = dir.join("spawns.log");
+        let health_log = dir.join("health.log");
+        let ready_file = dir.join("ready.flag");
+        let py_path = dir.join("mock_llama.py");
+        let bin_path = sub.join("llama-server");
+
+        let py_script = format!(
+            r#"import http.server, json, os, signal, sys
+
+port = 0
+for i, a in enumerate(sys.argv):
+    if a == "--port" and i + 1 < len(sys.argv):
+        port = int(sys.argv[i + 1])
+
+spawn_log = {spawn_log:?}
+health_log = {health_log:?}
+ready_file = {ready_file:?}
+
+with open(spawn_log, "a", encoding="utf-8") as f:
+    f.write(f"{{os.getpid()}}\n")
+    f.flush()
+
+class Handler(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        if self.path == "/health":
+            with open(health_log, "a", encoding="utf-8") as hf:
+                hf.write("health\n")
+                hf.flush()
+            if os.path.exists(ready_file):
+                body = json.dumps({{"status": "ok"}}).encode()
+                self.send_response(200)
+            else:
+                body = json.dumps({{"error": {{"code": 503, "message": "Loading model"}}}}).encode()
+                self.send_response(503)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+        else:
+            self.send_response(404)
+            self.end_headers()
+
+    def do_POST(self):
+        length = int(self.headers.get("Content-Length", "0"))
+        if length:
+            self.rfile.read(length)
+        if os.path.exists(ready_file):
+            body = json.dumps({{"id": "1", "choices": [{{"message": {{"role": "assistant", "content": "ok"}}}}]}}).encode()
+            self.send_response(200)
+        else:
+            body = json.dumps({{"error": {{"code": 503, "message": "Loading model"}}}}).encode()
+            self.send_response(503)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def log_message(self, format, *args):
+        pass
+
+signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
+server = http.server.ThreadingHTTPServer(("127.0.0.1", port), Handler)
+server.serve_forever()
+"#,
+            spawn_log = spawn_log.to_string_lossy(),
+            health_log = health_log.to_string_lossy(),
+            ready_file = ready_file.to_string_lossy(),
+        );
+        fs::write(&py_path, py_script).unwrap();
+
+        let sh_script = format!(
+            "#!/bin/sh\nexec python3 '{}' \"$@\"\n",
+            py_path.to_string_lossy().replace('\'', "'\\''")
+        );
+        fs::write(&bin_path, sh_script).unwrap();
+        let mut perms = fs::metadata(&bin_path).unwrap().permissions();
+        perms.set_mode(0o755);
+        fs::set_permissions(&bin_path, perms).unwrap();
+
+        MockLlamaFiles {
+            _dir: dir,
+            bin_path,
+            model_path,
+            spawn_log,
+            health_log,
+            ready_file,
+        }
+    }
+
+    #[cfg(unix)]
+    pub(crate) fn is_pid_alive(pid: u32) -> bool {
+        Command::new("kill")
+            .args(["-0", &pid.to_string()])
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .is_ok_and(|s| s.success())
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn concurrent_ensure_chat_server_waits_for_health_without_spawning_duplicates_or_returning_503()
+    {
+        if Command::new("python3").arg("--version").status().is_err() {
+            return;
+        }
+        let mock = setup_mock_llama_server("concurrent-health");
+        let runtime = Arc::new(LocalLlamaRuntime::default());
+        let rt_str = mock.bin_path.to_string_lossy().into_owned();
+
+        let (tx1, rx1) = std::sync::mpsc::channel();
+        let (tx2, rx2) = std::sync::mpsc::channel();
+
+        let rt1 = Arc::clone(&runtime);
+        let model1 = mock.model_path.clone();
+        let bin1 = rt_str.clone();
+        let h1 = std::thread::spawn(move || {
+            let res = tauri::async_runtime::block_on(rt1.ensure_chat_server(
+                "qwen-test",
+                &model1,
+                None,
+                None,
+                4096,
+                2,
+                Some(&bin1),
+                None,
+            ));
+            let _ = tx1.send(res);
+        });
+
+        // Wait until caller 1 has spawned the mock server and hit /health at least once (returning 503).
+        let wait_deadline = Instant::now() + Duration::from_secs(5);
+        while Instant::now() < wait_deadline {
+            let spawned = fs::read_to_string(&mock.spawn_log).unwrap_or_default();
+            let health = fs::read_to_string(&mock.health_log).unwrap_or_default();
+            if !spawned.trim().is_empty() && !health.trim().is_empty() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+
+        // Launch caller 2 concurrently while /health is still returning 503.
+        let rt2 = Arc::clone(&runtime);
+        let model2 = mock.model_path.clone();
+        let bin2 = rt_str.clone();
+        let h2 = std::thread::spawn(move || {
+            let res = tauri::async_runtime::block_on(rt2.ensure_chat_server(
+                "qwen-test",
+                &model2,
+                None,
+                None,
+                4096,
+                2,
+                Some(&bin2),
+                None,
+            ));
+            let _ = tx2.send(res);
+        });
+
+        // Give caller 2 time to hit the readiness gate; neither caller may return before /health is 200.
+        std::thread::sleep(Duration::from_millis(300));
+        assert!(
+            rx1.try_recv().is_err(),
+            "caller 1 must wait for /health 200 before returning"
+        );
+        assert!(
+            rx2.try_recv().is_err(),
+            "caller 2 must wait on the readiness gate while /health returns 503 instead of returning early"
+        );
+
+        // Unblock /health -> 200 OK.
+        fs::write(&mock.ready_file, b"ready\n").unwrap();
+
+        let ep1 = rx1
+            .recv_timeout(Duration::from_secs(5))
+            .expect("caller 1 result")
+            .expect("caller 1 endpoint");
+        let ep2 = rx2
+            .recv_timeout(Duration::from_secs(5))
+            .expect("caller 2 result")
+            .expect("caller 2 endpoint");
+
+        h1.join().unwrap();
+        h2.join().unwrap();
+
+        assert_eq!(
+            ep1, ep2,
+            "both callers must receive the exact same endpoint"
+        );
+
+        let spawns: Vec<String> = fs::read_to_string(&mock.spawn_log)
+            .unwrap()
+            .lines()
+            .map(str::to_owned)
+            .collect();
+        assert_eq!(
+            spawns.len(),
+            1,
+            "concurrent ensure_chat_server must spawn exactly one llama-server process, got: {spawns:?}"
+        );
+
+        // Both endpoints are immediately usable without 503.
+        let client = reqwest::Client::new();
+        for ep in [&ep1, &ep2] {
+            let resp = tauri::async_runtime::block_on(
+                client
+                    .post(format!("{}/chat/completions", ep.base_url))
+                    .header("Authorization", format!("Bearer {}", ep.api_key))
+                    .header("Content-Type", "application/json")
+                    .body(r#"{"messages":[]}"#)
+                    .send(),
+            )
+            .expect("POST chat/completions");
+            assert_eq!(resp.status(), reqwest::StatusCode::OK);
+        }
+
+        let pid: u32 = spawns[0].trim().parse().unwrap();
+        assert!(is_pid_alive(pid));
+        runtime.stop_all();
+        assert!(!is_pid_alive(pid), "stop_all must terminate spawned server");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn stop_all_terminates_running_local_server_cleanly() {
+        if Command::new("python3").arg("--version").status().is_err() {
+            return;
+        }
+        let mock = setup_mock_llama_server("stop-all");
+        fs::write(&mock.ready_file, b"ready\n").unwrap();
+        let runtime = LocalLlamaRuntime::default();
+        let rt_str = mock.bin_path.to_string_lossy().into_owned();
+
+        let ep = tauri::async_runtime::block_on(runtime.ensure_chat_server(
+            "qwen-stop",
+            &mock.model_path,
+            None,
+            None,
+            4096,
+            2,
+            Some(&rt_str),
+            None,
+        ))
+        .expect("server starts");
+        assert!(ep.base_url.starts_with("http://127.0.0.1:"));
+        assert_eq!(
+            runtime.running_chat_model_id().as_deref(),
+            Some("qwen-stop")
+        );
+
+        let pid: u32 = fs::read_to_string(&mock.spawn_log)
+            .unwrap()
+            .lines()
+            .next()
+            .unwrap()
+            .trim()
+            .parse()
+            .unwrap();
+        assert!(is_pid_alive(pid));
+
+        runtime.stop_all();
+        assert!(runtime.running_chat_model_id().is_none());
+        assert!(
+            !is_pid_alive(pid),
+            "stop_all() must terminate the managed llama-server process"
+        );
+    }
+
+    #[test]
+    fn ai_local_models_status_respects_draft_runtime_path_override_and_polish_diacritics() {
+        let dir = temp_dir("status-override");
+        let persisted_dir = dir.join("saved");
+        let draft_dir = dir.join("Narzędzia").join("ąćęłńóśźż");
+        fs::create_dir_all(&persisted_dir).unwrap();
+        fs::create_dir_all(&draft_dir).unwrap();
+
+        let persisted_bin = persisted_dir.join("llama-server");
+        let draft_bin = draft_dir.join("llama-server");
+        fs::write(&persisted_bin, b"#!/bin/sh\n").unwrap();
+        fs::write(&draft_bin, b"#!/bin/sh\n").unwrap();
+
+        let app = tauri::test::mock_app();
+        let backend = AppBackend::with_state_path_and_default_vault(
+            Some(dir.join("config").join("shell-state.json")),
+            Some(dir.join("Brulion")),
+        );
+        app.manage(Mutex::new(backend));
+        app.manage(LocalLlamaRuntime::default());
+
+        // 1. Before Save: persisted config is empty, draft path with Polish diacritics must override.
+        let draft_str = draft_bin.to_string_lossy().into_owned();
+        let before_save = tauri::async_runtime::block_on(ai_local_models_status(
+            app.handle().clone(),
+            Some(draft_str.clone()),
+        ))
+        .expect("status with draft override");
+        assert!(before_save.runtime_available);
+        assert_eq!(
+            before_save.runtime_path.as_deref(),
+            Some(draft_str.as_str()),
+            "draft runtime path override must be reflected before Save"
+        );
+
+        // 2. Persist a different path, then check omitted/None (backward compatible) vs draft override.
+        {
+            let state = app.state::<Mutex<AppBackend>>();
+            let mut guard = state.lock().unwrap();
+            let mut cfg = guard.ai_config();
+            cfg.local_runtime_path = persisted_bin.to_string_lossy().into_owned();
+            guard.set_ai_config_persisted(cfg);
+        }
+
+        let persisted_str = persisted_bin.to_string_lossy().into_owned();
+        let omitted =
+            tauri::async_runtime::block_on(ai_local_models_status(app.handle().clone(), None))
+                .expect("status with None");
+        assert!(omitted.runtime_available);
+        assert_eq!(
+            omitted.runtime_path.as_deref(),
+            Some(persisted_str.as_str()),
+            "omitted override must preserve persisted cfg.local_runtime_path"
+        );
+
+        let blank_override = tauri::async_runtime::block_on(ai_local_models_status(
+            app.handle().clone(),
+            Some("   ".to_owned()),
+        ))
+        .expect("status with blank override");
+        assert_eq!(
+            blank_override.runtime_path.as_deref(),
+            Some(persisted_str.as_str())
+        );
+
+        let overridden = tauri::async_runtime::block_on(ai_local_models_status(
+            app.handle().clone(),
+            Some(format!("  {draft_str}  ")),
+        ))
+        .expect("status with non-empty draft override");
+        assert_eq!(
+            overridden.runtime_path.as_deref(),
+            Some(draft_str.as_str()),
+            "explicit draft override must take precedence over persisted cfg.local_runtime_path"
+        );
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn stop_all_while_starting_wakes_concurrent_waiters_and_kills_process() {
+        if Command::new("python3").arg("--version").status().is_err() {
+            return;
+        }
+        let mock = setup_mock_llama_server("stop-while-starting");
+        let runtime = Arc::new(LocalLlamaRuntime::default());
+        let rt_str = mock.bin_path.to_string_lossy().into_owned();
+
+        let (tx1, rx1) = std::sync::mpsc::channel();
+        let (tx2, rx2) = std::sync::mpsc::channel();
+
+        for tx in [tx1, tx2] {
+            let rt = Arc::clone(&runtime);
+            let model = mock.model_path.clone();
+            let bin = rt_str.clone();
+            std::thread::spawn(move || {
+                let res = tauri::async_runtime::block_on(rt.ensure_chat_server(
+                    "qwen-cancel",
+                    &model,
+                    None,
+                    None,
+                    4096,
+                    2,
+                    Some(&bin),
+                    None,
+                ));
+                let _ = tx.send(res);
+            });
+        }
+
+        // Wait until the server is spawned and stuck returning 503 on /health.
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while Instant::now() < deadline {
+            if !fs::read_to_string(&mock.spawn_log)
+                .unwrap_or_default()
+                .trim()
+                .is_empty()
+                && !fs::read_to_string(&mock.health_log)
+                    .unwrap_or_default()
+                    .trim()
+                    .is_empty()
+            {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+
+        let pid: u32 = fs::read_to_string(&mock.spawn_log)
+            .unwrap()
+            .lines()
+            .next()
+            .unwrap()
+            .trim()
+            .parse()
+            .unwrap();
+        assert!(is_pid_alive(pid));
+
+        // Stop mid-startup: must not wait for 30s timeout and must wake both callers with Err.
+        let stop_started = Instant::now();
+        runtime.stop_all();
+        assert!(
+            stop_started.elapsed() < Duration::from_secs(2),
+            "stop_all must not block on startup health polling"
+        );
+
+        let r1 = rx1
+            .recv_timeout(Duration::from_secs(2))
+            .expect("caller 1 wakes promptly");
+        let r2 = rx2
+            .recv_timeout(Duration::from_secs(2))
+            .expect("caller 2 wakes promptly");
+        assert!(r1.is_err(), "caller 1 must fail when stopped mid-startup");
+        assert!(r2.is_err(), "caller 2 must fail when stopped mid-startup");
+        assert!(
+            !is_pid_alive(pid),
+            "process spawned during startup must be terminated"
+        );
     }
 }

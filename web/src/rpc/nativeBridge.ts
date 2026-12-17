@@ -7872,12 +7872,18 @@ function normalizeAcpShareStatus(
   };
 }
 
-export async function aiLocalModelsStatus(): Promise<LocalLlmStatusDto> {
+export async function aiLocalModelsStatus(
+  runtimePath?: string | null,
+): Promise<LocalLlmStatusDto> {
   if (!isTauriRuntime()) {
     return { ...DEFAULT_LOCAL_LLM_STATUS };
   }
   try {
-    const res = await invoke<Partial<LocalLlmStatusDto>>('ai_local_models_status');
+    const trimmed = runtimePath?.trim();
+    const res = await invoke<Partial<LocalLlmStatusDto>>(
+      'ai_local_models_status',
+      trimmed ? { runtimePath: trimmed } : undefined,
+    );
     return normalizeLocalLlmStatus(res);
   } catch {
     return { ...DEFAULT_LOCAL_LLM_STATUS };

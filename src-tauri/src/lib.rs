@@ -605,11 +605,18 @@ pub fn run() {
             // The app ends: the open notebook's index cache is written, and the write waited
             // for, so the next start parses nothing again.
             if matches!(event, tauri::RunEvent::Exit) {
-                app.state::<remote_threads::RemoteTerminalRuntime>()
-                    .close_all();
-                index_cache::on_exit(app);
+                cleanup_on_exit(app);
             }
         });
+}
+
+fn cleanup_on_exit<R: tauri::Runtime>(app: &tauri::AppHandle<R>) {
+    if let Some(local_ai) = app.try_state::<local_ai::LocalLlamaRuntime>() {
+        local_ai.stop_all();
+    }
+    app.state::<remote_threads::RemoteTerminalRuntime>()
+        .close_all();
+    index_cache::on_exit(app);
 }
 
 /// Defense-in-depth invoke guard: rejects every Brulion IPC app command originating from a
@@ -1082,6 +1089,66 @@ mod startup_order_tests {
         assert!(
             !scope.is_allowed(&outside),
             "nothing outside the notebook does"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn run_event_exit_cleanup_stops_local_llama_runtime() {
+        if std::process::Command::new("python3")
+            .arg("--version")
+            .status()
+            .is_err()
+        {
+            return;
+        }
+        let app = tauri::test::mock_app();
+        let handle = app.handle().clone();
+        let docs = tempfile::tempdir().expect("tempdir");
+        let backend = AppBackend::with_paths(None, None, Some(docs.path().join("docs")));
+        let mut timeline = startup::StartupTimeline::new();
+        for phase in ["config", "runtimes", "backend"] {
+            timeline.mark(phase);
+        }
+        manage_runtime_state(&handle, backend, setup_runtimes(), None, &mut timeline);
+        handle.manage(remote_threads::RemoteTerminalRuntime::new());
+        handle.manage(local_ai::LocalLlamaRuntime::default());
+
+        let mock = local_ai::tests::setup_mock_llama_server("exit-cleanup");
+        std::fs::write(&mock.ready_file, b"ready\n").unwrap();
+        let runtime = handle.state::<local_ai::LocalLlamaRuntime>();
+        let bin_str = mock.bin_path.to_string_lossy().into_owned();
+        tauri::async_runtime::block_on(runtime.ensure_chat_server(
+            "qwen-exit",
+            &mock.model_path,
+            None,
+            None,
+            4096,
+            2,
+            Some(&bin_str),
+            None,
+        ))
+        .expect("server starts");
+
+        let pid: u32 = std::fs::read_to_string(&mock.spawn_log)
+            .unwrap()
+            .lines()
+            .next()
+            .unwrap()
+            .trim()
+            .parse()
+            .unwrap();
+        assert!(local_ai::tests::is_pid_alive(pid));
+
+        cleanup_on_exit(&handle);
+
+        assert!(
+            runtime.running_chat_model_id().is_none(),
+            "RunEvent::Exit cleanup must stop running local AI server"
+        );
+        assert!(
+            !local_ai::tests::is_pid_alive(pid),
+            "RunEvent::Exit cleanup must terminate llama-server so no orphan survives"
         );
     }
 }
