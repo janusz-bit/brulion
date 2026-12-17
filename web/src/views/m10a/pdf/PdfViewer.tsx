@@ -44,6 +44,8 @@ import {
   type PdfSearchHitDto,
   type PdfTextSpanDto,
 } from '@/rpc';
+import { BACK_PRIORITY, useAndroidBackHandler } from '@/shell/androidBack';
+import { readCurrentViewport, useViewport } from '@/shell/useViewport';
 import { useAppStore } from '@/store/appStore';
 import { M10aFindBar } from '@/views/m10a/shared/M10aPrimitives';
 import '@/styles/views/PdfViewer.css';
@@ -456,8 +458,11 @@ export function PdfViewer({
 }: PdfViewerProps) {
   const { t } = useI18n();
   const pushToast = useAppStore((s) => s.pushToast);
+  const viewport = useViewport();
 
-  const [railOpen, setRailOpen] = useState(!embedded);
+  const [railOpen, setRailOpen] = useState(
+    () => !embedded && readCurrentViewport().mode === 'desktop',
+  );
   const [railTab, setRailTab] = useState<PdfRailTab>('thumbnails');
   const [spread, setSpread] = useState<PdfSpread>('single');
   const [tool, setTool] = useState<PdfTool>('select');
@@ -504,6 +509,28 @@ export function PdfViewer({
 
   const scrollRef = useRef<HTMLDivElement>(null);
   const pageJumpRef = useRef<HTMLInputElement>(null);
+  const isOverlayRail = embedded || viewport.mode !== 'desktop';
+
+  const closeSearch = useCallback(() => {
+    setSearchOpen(false);
+    setSearchQuery('');
+    setSearchHits([]);
+    scrollRef.current?.focus();
+  }, []);
+
+  useAndroidBackHandler(zoomMenuOpen, BACK_PRIORITY.POPOVER, () => {
+    setZoomMenuOpen(false);
+  });
+  useAndroidBackHandler(selectionDraft !== null, BACK_PRIORITY.POPOVER, () => {
+    setSelectionDraft(null);
+  });
+  useAndroidBackHandler(noteDraft !== null, BACK_PRIORITY.POPOVER, () => {
+    setNoteDraft(null);
+  });
+  useAndroidBackHandler(searchOpen, BACK_PRIORITY.MODAL + 5, closeSearch);
+  useAndroidBackHandler(railOpen && isOverlayRail, BACK_PRIORITY.MODAL, () => {
+    setRailOpen(false);
+  });
 
   const totalPages = Math.max(1, pageCount || 1, detectedTotalPages);
   const safePage = Math.min(Math.max(1, page), totalPages);
@@ -1314,12 +1341,7 @@ export function PdfViewer({
               searching={searching}
               onPrev={() => jumpToSearchHit(activeHitIdx - 1)}
               onNext={() => jumpToSearchHit(activeHitIdx + 1)}
-              onClose={() => {
-                setSearchOpen(false);
-                setSearchQuery('');
-                setSearchHits([]);
-                scrollRef.current?.focus();
-              }}
+              onClose={closeSearch}
               placeholder={t('pdfSearchPlaceholder')}
               ariaLabel={t('pdfSearchOpen')}
               caseSensitive={searchCase}

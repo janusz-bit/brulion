@@ -53,6 +53,7 @@ import {
   type TasksTimeGroup,
   type TasksTimeRange,
 } from '@/rpc';
+import { BACK_PRIORITY, useAndroidBackHandler } from '@/shell/androidBack';
 import { InlineMarkdown } from '@/shell/InlineMarkdown';
 import { markdownToPreviewText } from '@/shell/plainText';
 import { useAppStore } from '@/store/appStore';
@@ -242,6 +243,15 @@ export function TasksView() {
       }
       return next;
     });
+  }, []);
+
+  const closeFilterPanel = useCallback(() => {
+    setFilterPanelOpen(false);
+    try {
+      window.localStorage.setItem(FILTER_PANEL_STORAGE_KEY, 'false');
+    } catch {
+      // ignore
+    }
   }, []);
 
   const applyFilterPatch = useCallback(
@@ -753,6 +763,24 @@ export function TasksView() {
   const statusMenuTask = statusMenu
     ? (allDisplayedTasks.find((task) => task.id === statusMenu.taskId) ?? null)
     : null;
+
+  useAndroidBackHandler(activePopover !== null, BACK_PRIORITY.POPOVER, () => {
+    setActivePopover(null);
+  });
+  useAndroidBackHandler(reminderPickerOpen, BACK_PRIORITY.POPOVER, () => {
+    setReminderPickerOpen(false);
+  });
+  useAndroidBackHandler(Boolean(statusMenuTask), BACK_PRIORITY.POPOVER, () => {
+    setStatusMenu(null);
+  });
+  useAndroidBackHandler(swipedTaskId !== null, BACK_PRIORITY.POPOVER, () => {
+    setSwipedTaskId(null);
+  });
+  useAndroidBackHandler(Boolean(selectedTask), BACK_PRIORITY.MODAL, () => {
+    setSelectedTaskId(null);
+    setActivePopover(null);
+  });
+  useAndroidBackHandler(filterPanelOpen, BACK_PRIORITY.EDITOR_MENU, closeFilterPanel);
 
   const applyDetailDate = async (field: 'due' | 'scheduled', value: string) => {
     if (!selectedTask) return;

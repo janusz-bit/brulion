@@ -43,6 +43,7 @@ import { Button, Chip } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
 import { normalizeRpcError, type BaseFileSummaryDto, type BaseRowDto, type RichBaseBlock } from '@/rpc';
 import { createNewPage } from '@/rpc/createNewPage';
+import { BACK_PRIORITY, useAndroidBackHandler } from '@/shell/androidBack';
 import { useAppStore } from '@/store/appStore';
 import { findDropTargetAtPoint, usePointerDrag } from '@/utils/pointerDnd';
 import { PointerDragGhost } from '@/utils/PointerDragGhost';
@@ -1431,6 +1432,36 @@ export function BaseBlockRenderer({
     setGridPointerSource(null);
     if (cursorPos) placeGridCursor(cursorPos);
   };
+
+  useAndroidBackHandler(columnsOpen, BACK_PRIORITY.POPOVER, () => {
+    setColumnsOpen(false);
+  });
+  useAndroidBackHandler(editingCell !== null, BACK_PRIORITY.POPOVER, () => {
+    finishCellEdit(false);
+  });
+  useAndroidBackHandler(showGridBar, BACK_PRIORITY.POPOVER, endGridPointerSelection);
+  useAndroidBackHandler(addingColKey !== null, BACK_PRIORITY.POPOVER, () => {
+    setAddingColKey(null);
+    setNewCardTitle('');
+  });
+  useAndroidBackHandler(grabbedCard !== null, BACK_PRIORITY.POPOVER, () => {
+    setGrabbedCard(null);
+    setBoardLiveMsg(t('baseViewBoardCancelled'));
+  });
+  useAndroidBackHandler(grabbedCalItem !== null, BACK_PRIORITY.POPOVER, () => {
+    setGrabbedCalItem(null);
+    setCalLiveMsg(t('baseViewCalCancelled'));
+  });
+  useAndroidBackHandler(expandedCalDay !== null, BACK_PRIORITY.POPOVER, () => {
+    setExpandedCalDay(null);
+  });
+  useAndroidBackHandler(addingRow, BACK_PRIORITY.MODAL, () => {
+    setAddingRow(false);
+    setNewRowTitle('');
+  });
+  useAndroidBackHandler(queryOpen, BACK_PRIORITY.MODAL, () => {
+    setQueryOpen(false);
+  });
 
   const reportCreateError = (err: unknown) => {
     pushToast({
@@ -3176,6 +3207,14 @@ export function BasesView() {
   const [newName, setNewName] = useState('');
   const [creating, setCreating] = useState(false);
   const [savedNotice, setSavedNotice] = useState(false);
+
+  useAndroidBackHandler(creating, BACK_PRIORITY.MODAL, () => {
+    setCreating(false);
+    setNewName('');
+  });
+  useAndroidBackHandler(showYaml, BACK_PRIORITY.MODAL, () => {
+    setShowYaml(false);
+  });
 
   const reportError = useCallback(
     (err: unknown) => {

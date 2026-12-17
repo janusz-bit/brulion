@@ -756,6 +756,75 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
   } = codeWs;
   const acpTurnEndedByEventRef = useRef(false);
 
+  useAndroidBackHandler(renamingThreadId !== null, BACK_PRIORITY.POPOVER, () => {
+    setRenamingThreadId(null);
+  });
+  useAndroidBackHandler(confirmDeleteThreadId !== null, BACK_PRIORITY.POPOVER, () => {
+    setConfirmDeleteThreadId(null);
+  });
+  useAndroidBackHandler(headerRenaming, BACK_PRIORITY.POPOVER, () => {
+    setHeaderRenaming(false);
+  });
+  useAndroidBackHandler(
+    mainView === 'thread' && activeTab === 'acp' && Boolean(acpSessionId) && acpSetupExpanded,
+    BACK_PRIORITY.POPOVER,
+    () => {
+      setAcpSetupExpanded(false);
+    },
+  );
+  useAndroidBackHandler(mainView === 'code' && codeWs.addFormOpen, BACK_PRIORITY.POPOVER, () => {
+    codeWs.setAddFormOpen(false);
+  });
+  useAndroidBackHandler(
+    mainView === 'code' && codeWs.pendingScript !== null,
+    BACK_PRIORITY.POPOVER,
+    () => {
+      codeWs.setPendingScript(null);
+    },
+  );
+  useAndroidBackHandler(mainView === 'thread' && diffOpen, BACK_PRIORITY.MODAL - 5, () => {
+    setDiffOpen(false);
+  });
+  useAndroidBackHandler(mainView === 'thread' && terminalOpen, BACK_PRIORITY.MODAL - 5, () => {
+    setTerminalOpen(false);
+  });
+  useAndroidBackHandler(
+    mainView === 'thread' && activeTab === 'chat' && automationsOpen,
+    BACK_PRIORITY.MODAL - 5,
+    () => {
+      setAutomationsOpen(false);
+    },
+  );
+  useAndroidBackHandler(
+    mainView === 'thread' && activeTab === 'chat' && newRemoteDraft !== null,
+    BACK_PRIORITY.EDITOR_MENU,
+    () => {
+      setNewRemoteDraft(null);
+    },
+  );
+  useAndroidBackHandler(
+    mainView === 'thread' && activeTab === 'chat' && activeRemoteThread !== null,
+    BACK_PRIORITY.EDITOR_MENU,
+    () => {
+      setActiveRemoteThread(null);
+    },
+  );
+  useAndroidBackHandler(
+    mainView === 'thread' && activeTab !== 'chat',
+    BACK_PRIORITY.BLOCK_ZOOM,
+    () => {
+      setActiveTab('chat');
+    },
+  );
+  useAndroidBackHandler(
+    initialScope !== 'projects' && mainView === 'code',
+    BACK_PRIORITY.BLOCK_ZOOM,
+    () => {
+      setScope('notes');
+      setMainView('thread');
+    },
+  );
+
   useEffect(() => {
     if (!pendingAgentPrompt) return;
     setMainView('thread');
