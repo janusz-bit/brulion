@@ -41,6 +41,16 @@ orchestrator runs.
     - Failing-first test/repro where `follow()` fires before `GET devices/inbox` connects (confirming the 25s stall vs immediate wakeup), plus repeated runs of `node --test tests/desktop/remote-threads.test.mjs` (or unit tests on `brulion-acp-serve` if changed).
     - Commands: `node --test tests/desktop/remote-threads.test.mjs` (via `scripts/desktop-test.sh` or targeted runner), `(cd rust && cargo test -p brulion-acp-serve)` if Rust touched.
 
+- **[P1-CI] Flaky Vitest 5000ms default timeout on full-`<App />` jsdom tests under CI load** *(recurring CI flake across PR #833 `LifecycleTools.test.tsx:133` and PR #836 `CommandPalette.behaviour.test.tsx:520` + `SettingsParityM7.test.tsx:63`, 2026-12-17)*
+  - **Scope:** `web/vitest.config.ts` (`:15-24`), plus check `web/src/shell/LifecycleTools.test.tsx`, `web/src/shell/CommandPalette.behaviour.test.tsx`, `web/src/views/SettingsParityM7.test.tsx` (and `.github/workflows/web.yml` if needed)
+  - **Problem:**
+    - `web/vitest.config.ts:15-24` does not configure `testTimeout` (leaving Vitest's `5000ms` default) and sets `maxWorkers: process.env.CI ? undefined : 2`. Under CI CPU contention across 224 jsdom test files (~590s total test CPU time in 325s wall-clock on PR #836), unrelated full-`<App />` tests time out at `5000ms` on one CI trigger while passing on the parallel run of the exact same commit.
+  - **Done when:**
+    - Configure an appropriate global `testTimeout` (e.g. `15_000`–`20_000` ms) and verify `maxWorkers` / jsdom teardown / leaked timers in `web/vitest.config.ts` (and inspect the three timed-out tests for unnecessary waits or leaked handles) so full-suite `Web frontend` runs complete reliably without spurious 5000ms timeouts.
+  - **Tests:**
+    - Failing-first regression test verifying `web/vitest.config.ts` enforces a CI-safe `testTimeout >= 15000` (fails on current default/undefined) and running `npm --prefix web run check` cleanly.
+    - Command: `npm --prefix web run check`.
+
 - **[P1-BUG] Browser AI `create` proposals, `WebViewerView` "Save to Vault", and `BasesView` row/card creation overwrite or mutate existing case-twin notes** *(verified from PR #821, 2026-12-17)*
   - **Scope:** `web/src/store/appStore.ts` (`applyAiProposedChange` `:6335-6341`), `web/src/views/WebViewerView.tsx` (`handleSaveToVault` `:76-82`), `web/src/views/BasesView.tsx` (`handleCreateNewRow` `:1456-1461`, `handleCreateCard` `:3340-3350`, `handleCreateRow` `:3359-3365`)
   - **Problem:**
@@ -157,18 +167,6 @@ orchestrator runs.
     - All five CalDAV actions reload `get().calendarRange`; `loadAttachments` drops stale sequence/vault responses; Back/Forward preserves and compares PDF `filePath` and WebViewer `url`; `openGymShortcut` navigates to `'gym'` without setting `preferredExtensionId`.
   - **Tests:**
     - Failing-first Vitest tests in `CalendarView.test.tsx`, `AttachmentsView.test.tsx`, `appStore` navigation history test, and `ExtensionsVmUi.test.tsx` with Polish paths/titles (`Załączniki/umowa-źródłowa.pdf#page=3`, `Spotkanie żółw`).
-    - Command: `npm --prefix web run check`.
-
-- **[P2-BUG] `VaultRulesCard` allows saving empty-target rules, German `captureDestJournal` is untranslated, and `IntroView` leaves background nav accessible & accent swatches unlabeled** *(council-audit-5 Gemini 4 Hydrogen + live-QA Android, 2026-12-17)*
-  - **Scope:** `web/src/views/SettingsAutomationM9b.tsx` (`:330-341`, `:507-513`), `web/src/i18n/de.ts` (`:3198`), `web/src/views/IntroView.tsx`
-  - **Problem:**
-    - `VaultRulesCard`'s `targetEmpty` (`:511-512`) checks `actionTarget` AND `actionPayload` (which defaults non-empty), allowing empty-target `append_to_page`/`add_tag`/`run_extension_command` saves.
-    - `de.ts:3198` has `'→ Journal · {date}'` instead of `'→ Tagebuch · {date}'`.
-    - Live Android accessibility snapshot showed `IntroView` wizard leaving underlying shell nav buttons exposed in the accessibility tree and rendering 7 unlabeled accent color toggle buttons.
-  - **Done when:**
-    - `targetEmpty` validates `draft.actionTarget.trim().length === 0`; `de.captureDestJournal` uses `Tagebuch`; `IntroView` labels every accent swatch (`aria-label`) and hides background shell content (`aria-hidden`/`inert`) while the wizard is open.
-  - **Tests:**
-    - Failing-first Vitest tests in `AutomationUi.test.tsx`, `i18n.test.ts`, and `IntroView` accessibility check.
     - Command: `npm --prefix web run check`.
 
 - **[P2-BUG] Browser WebDAV sync overwrites or hard-deletes notes edited while the sync runs (no local recheck)** *(audit W3-CRYPTO-SYNC-PUBLISH, 2026-12-16)*
