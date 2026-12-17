@@ -65,6 +65,10 @@ struct DeviceState {
     waiters: Vec<ChatsWaiter>,
     watched: HashMap<String, i64>,
     watched_path: HashMap<String, String>,
+    /// The watch list as this device was last told it (by a publication's answer or an inbox
+    /// answer), as [`watch_key`] gives it: a poll finds out at once when the list changed since,
+    /// even if it changed while no poll waited to be woken.
+    told_watch: Vec<String>,
 }
 
 #[derive(Debug)]
@@ -97,6 +101,13 @@ fn chats_for(publication: &DevicePublication, path: &str) -> Object {
         }
     }
     chats.to_json()
+}
+
+/// A watch list as compared with what a device was told: its paths in any case and order.
+fn watch_key(watch: &[String]) -> Vec<String> {
+    let mut key: Vec<String> = watch.iter().map(|p| to_lower(p)).collect();
+    key.sort();
+    key
 }
 
 fn string_array(items: &[String]) -> Value {
@@ -239,6 +250,9 @@ impl AcpDevices {
             self.answer_waiters(id);
         }
         let watch = self.watching(id);
+        if let Some(d) = self.devices.get_mut(id) {
+            d.told_watch = watch_key(&watch);
+        }
         let mut out = Object::new();
         out.insert("watch", string_array(&watch));
         Response::json(200, &out)
@@ -257,16 +271,21 @@ impl AcpDevices {
             d.poll = Some((reply, now_mono.saturating_add(clamped * 1000)));
             prev
         };
+        // The poll a newer one replaces is let go; the device no longer reads it, so what it says
+        // does not count as told.
         if let Some((old_reply, _)) = prev_poll {
             let mut body = Object::new();
             body.insert("requests", Value::Array(Vec::new()));
             body.insert("watch", string_array(&watch));
             self.ready.push((old_reply, Response::json(200, &body)));
         }
+        // A watch list that changed while no poll waited (the device was between two polls) is
+        // handed over now, not when this poll's wait runs out.
+        let told_another = self.watch_changed_since_told(id, &watch);
         let immediate = self
             .devices
             .get(id)
-            .is_some_and(|d| !d.queued.is_empty() || wait_seconds <= 0);
+            .is_some_and(|d| !d.queued.is_empty() || wait_seconds <= 0 || told_another);
         if immediate {
             self.answer_poll(id);
         }
@@ -577,11 +596,17 @@ impl AcpDevices {
             .collect()
     }
 
+    /// `true` when `watch` (the device's watch list now) is another than it was last told.
+    fn watch_changed_since_told(&self, id: &str, watch: &[String]) -> bool {
+        self.devices
+            .get(id)
+            .is_some_and(|d| d.told_watch != watch_key(watch))
+    }
+
     fn follow(&mut self, id: &str, path: &str, wait_seconds: i32) {
         if !is_remote_chat_path(path) {
             return;
         }
-        let already_watched = self.watching(id).iter().any(|p| eq_ignoring_case(p, path));
         let now_utc = self.clock.now_utc_ms();
         let until = now_utc
             .saturating_add(i64::from(wait_seconds.max(0)) * 1000)
@@ -594,7 +619,7 @@ impl AcpDevices {
         } else {
             false
         };
-        if !already_watched && has_poll {
+        if has_poll && self.watch_changed_since_told(id, &self.watching(id)) {
             self.answer_poll(id);
         }
     }
@@ -614,6 +639,7 @@ impl AcpDevices {
             };
             requests.push(Value::Object(req.to_json()));
         }
+        d.told_watch = watch_key(&watch);
         let mut body = Object::new();
         body.insert("requests", Value::Array(requests));
         body.insert("watch", string_array(&watch));
