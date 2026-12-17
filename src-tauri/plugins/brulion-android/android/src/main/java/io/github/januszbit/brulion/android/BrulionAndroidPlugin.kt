@@ -186,6 +186,8 @@ class RefreshShortcutsArgs {
   var noteLabel: String? = null
   var taskLabel: String? = null
   var searchLabel: String? = null
+  /** The app's language (`en`, `pl`, `de`) for the rest of the native texts ([AppLanguage]). */
+  var language: String? = null
 }
 
 @InvokeArg
@@ -748,6 +750,11 @@ class BrulionAndroidPlugin(private val activity: Activity) : Plugin(activity) {
   fun refreshShortcuts(invoke: Invoke) {
     try {
       val args = invoke.parseArgs(RefreshShortcutsArgs::class.java)
+      if (AppLanguage.remember(activity, args.language)) {
+        // Channel names and descriptions follow the new language in the system settings.
+        ReminderNotifier.ensureChannels(activity)
+        AgentService.renameChannel(activity)
+      }
       val count = synchronized(shortcutsLock) {
         shortcutsLabelled = true
         QuickEntry.publishShortcuts(
@@ -793,7 +800,7 @@ class BrulionAndroidPlugin(private val activity: Activity) : Plugin(activity) {
       activity.runOnUiThread {
         AppLock.authenticate(
           activity = activity,
-          title = args.title.ifBlank { activity.getString(R.string.brulion_share_label) },
+          title = args.title.ifBlank { AppLanguage.localized(activity).getString(R.string.brulion_share_label) },
           subtitle = args.subtitle.orEmpty(),
           cancelText = args.cancelLabel ?: activity.getString(android.R.string.cancel)
         ) { ok, code, error ->
@@ -859,11 +866,12 @@ class BrulionAndroidPlugin(private val activity: Activity) : Plugin(activity) {
   fun setAgentService(invoke: Invoke) {
     try {
       val args = invoke.parseArgs(AgentServiceArgs::class.java)
+      val strings = AppLanguage.localized(activity)
       val work =
         AgentService.workFor(
           args,
-          defaultTitle = activity.getString(R.string.brulion_agent_working),
-          defaultStop = activity.getString(R.string.brulion_agent_stop)
+          defaultTitle = strings.getString(R.string.brulion_agent_working),
+          defaultStop = strings.getString(R.string.brulion_agent_stop)
         )
       AgentService.updateAsync(activity, work) { running, error ->
         if (error != null) {

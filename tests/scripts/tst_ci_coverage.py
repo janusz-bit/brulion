@@ -462,6 +462,9 @@ scripts = check_triggers(
         "tests/scripts/tst_markdown_page.sh",
         "tests/scripts/tst_store_manifests.sh",
         "tests/scripts/tst_ci_coverage.py",
+        "tests/scripts/tst_android_resources.py",
+        "src-tauri/plugins/brulion-android/android/src/main/res/values-pl/strings.xml",
+        "src-tauri/plugins/brulion-android/android/src/main/java/io/github/januszbit/brulion/android/AppLanguage.kt",
         "tests/android/lib/index-cache.mjs",
         "tests/android/summary.mjs",
         "tests/android/unit/summary.test.mjs",
@@ -479,6 +482,7 @@ for suite in (
     "tests/scripts/tst_markdown_page.sh",
     "tests/scripts/tst_store_manifests.sh",
     "tests/scripts/tst_ci_coverage.py",
+    "tests/scripts/tst_android_resources.py",
 ):
     check_runs_unconditionally("script-tests.yml", scripts, suite)
 if scripts is not None:

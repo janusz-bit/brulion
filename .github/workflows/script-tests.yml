@@ -6,6 +6,8 @@
 #     into the site's privacy.html (fdroid.yml);
 #   - tests/scripts/tst_store_manifests.sh: scripts/store-manifests.py, the store manifests of a
 #     release (packaging/STORES.md);
+#   - tests/scripts/tst_android_resources.py: the Android plugin's string resources — English
+#     default, Polish and German translations with the same keys and placeholders;
 #   - tests/android/unit/*.test.mjs: the Android E2E lane's own helpers (index cache probes, the
 #     report summary; docs/TAURI.md "Android end-to-end tests") — android-e2e.yml runs only nightly
 #     and for labelled pull requests, and its glob does not reach unit/.
@@ -18,6 +20,7 @@ on:
       - scripts/markdown-page.py
       - scripts/store-manifests.py
       - docs/PRIVACY.md
+      - src-tauri/plugins/brulion-android/android/src/main/**
       - tests/android/**
       - tests/**/*.test.mjs
       - tests/**/*.e2e.mjs
@@ -31,6 +34,7 @@ on:
       - scripts/markdown-page.py
       - scripts/store-manifests.py
       - docs/PRIVACY.md
+      - src-tauri/plugins/brulion-android/android/src/main/**
       - tests/android/**
       - tests/**/*.test.mjs
       - tests/**/*.e2e.mjs
@@ -50,7 +54,7 @@ permissions:
 
 jobs:
   scripts:
-    name: Script tests (CI coverage, markdown-page.py, store-manifests.py)
+    name: Script tests (CI coverage, markdown-page.py, store-manifests.py, Android resources)
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -72,6 +76,9 @@ jobs:
 
       - name: Test scripts/store-manifests.py
         run: bash tests/scripts/tst_store_manifests.sh scripts/store-manifests.py
+
+      - name: Android string resources (tst_android_resources.py)
+        run: python3 tests/scripts/tst_android_resources.py
 
   android-unit:
     name: Android E2E helpers' unit tests (node --test)

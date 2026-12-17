@@ -45,6 +45,7 @@ internal object ReminderNotifier {
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
     val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
 
+    val text = AppLanguage.localized(context)
     val store = SoundStore(context)
     val reminderCh = store.channel(SoundKind.REMINDER)
     val alarmCh = store.channel(SoundKind.ALARM)
@@ -52,10 +53,10 @@ internal object ReminderNotifier {
     val reminders =
       NotificationChannel(
         reminderCh.id,
-        context.getString(R.string.brulion_channel_reminders),
+        text.getString(R.string.brulion_channel_reminders),
         NotificationManager.IMPORTANCE_HIGH
       )
-    reminders.description = context.getString(R.string.brulion_channel_reminders_description)
+    reminders.description = text.getString(R.string.brulion_channel_reminders_description)
     val reminderSound = ReminderSounds.soundUri(SoundKind.REMINDER, reminderCh.choice)
     reminders.setSound(
       reminderSound,
@@ -69,10 +70,10 @@ internal object ReminderNotifier {
     val alarms =
       NotificationChannel(
         alarmCh.id,
-        context.getString(R.string.brulion_channel_alarms),
+        text.getString(R.string.brulion_channel_alarms),
         NotificationManager.IMPORTANCE_HIGH
       )
-    alarms.description = context.getString(R.string.brulion_channel_alarms_description)
+    alarms.description = text.getString(R.string.brulion_channel_alarms_description)
     val alarmSound = ReminderSounds.soundUri(SoundKind.ALARM, alarmCh.choice)
     alarms.setSound(
       alarmSound,
@@ -86,10 +87,10 @@ internal object ReminderNotifier {
     val missedAlarms =
       NotificationChannel(
         CHANNEL_MISSED_ALARMS,
-        context.getString(R.string.brulion_channel_missed_alarms),
+        text.getString(R.string.brulion_channel_missed_alarms),
         NotificationManager.IMPORTANCE_DEFAULT
       )
-    missedAlarms.description = context.getString(R.string.brulion_channel_missed_alarms_description)
+    missedAlarms.description = text.getString(R.string.brulion_channel_missed_alarms_description)
     missedAlarms.setSound(null, null)
     missedAlarms.enableVibration(false)
 
@@ -133,12 +134,13 @@ internal object ReminderNotifier {
     ensureChannels(context)
 
     val ringing = reminder.alarm && !missed
+    val strings = AppLanguage.localized(context)
     val time = DateFormat.getTimeFormat(context).format(Date(reminder.at))
-    val title = reminder.title.ifBlank { context.getString(R.string.brulion_reminder_default_title) }
+    val title = reminder.title.ifBlank { strings.getString(R.string.brulion_reminder_default_title) }
     val details = reminder.body.ifBlank { time }
     val text =
       if (missed) {
-        context.getString(R.string.brulion_missed, time) +
+        strings.getString(R.string.brulion_missed, time) +
           (if (reminder.body.isBlank()) "" else " · " + reminder.body)
       } else {
         details
@@ -161,10 +163,10 @@ internal object ReminderNotifier {
 
     contentIntent(context, reminder)?.let { builder.setContentIntent(it) }
     actionIntent(context, reminder, Actions.SNOOZE)?.let {
-      builder.addAction(0, context.getString(R.string.brulion_action_snooze), it)
+      builder.addAction(0, strings.getString(R.string.brulion_action_snooze), it)
     }
     val dismiss = actionIntent(context, reminder, Actions.DISMISS)
-    dismiss?.let { builder.addAction(0, context.getString(R.string.brulion_action_ok), it) }
+    dismiss?.let { builder.addAction(0, strings.getString(R.string.brulion_action_ok), it) }
 
     if (ringing) {
       val stopAt = RingTimeout.arm(context, reminder)
@@ -217,7 +219,7 @@ internal object ReminderNotifier {
   }
 
   /**
-   * Replaces the ringing alarm of [reminder] with a silent "Przegapiony alarm" notification
+   * Replaces the ringing alarm of [reminder] with a silent "Missed alarm" notification
    * (its ring time is over and nobody reacted). Tapping it opens the note.
    */
   @SuppressLint("MissingPermission")
@@ -227,10 +229,11 @@ internal object ReminderNotifier {
     if (!canPost(context)) return
     ensureChannels(context)
 
+    val strings = AppLanguage.localized(context)
     val time = DateFormat.getTimeFormat(context).format(Date(reminder.at))
-    val title = reminder.title.ifBlank { context.getString(R.string.brulion_reminder_default_title) }
+    val title = reminder.title.ifBlank { strings.getString(R.string.brulion_reminder_default_title) }
     val text =
-      context.getString(R.string.brulion_missed_alarm, time) +
+      strings.getString(R.string.brulion_missed_alarm, time) +
         (if (reminder.body.isBlank()) "" else " · " + reminder.body)
 
     // Before Android 8 no sound or vibration is set, so it is silent there too.

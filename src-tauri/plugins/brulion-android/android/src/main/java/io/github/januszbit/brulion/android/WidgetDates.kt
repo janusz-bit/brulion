@@ -3,7 +3,6 @@
 package io.github.januszbit.brulion.android
 
 import android.content.Context
-import android.content.res.Configuration
 import java.util.Calendar
 import java.util.GregorianCalendar
 import java.util.Locale
@@ -271,15 +270,7 @@ internal object WidgetDates {
       else -> short(date, locale, today.year)
     }
 
-  /** [context] with the app's language (Polish default in `values/`, EN in `values-en`, DE in `values-de`). */
-  fun localized(context: Context, locale: String): Context {
-    val config = Configuration(context.resources.configuration)
-    val target = when (lang(locale)) {
-      "pl" -> Locale.forLanguageTag("pl")
-      "de" -> Locale.GERMAN
-      else -> Locale.ENGLISH
-    }
-    config.setLocale(target)
-    return context.createConfigurationContext(config)
-  }
+  /** [context] with the snapshot's language (English default in `values/`, `values-pl`, `values-de`). */
+  fun localized(context: Context, locale: String): Context =
+    AppLanguage.withLocale(context, AppLanguage.localeFor(lang(locale)) ?: Locale.ENGLISH)
 }

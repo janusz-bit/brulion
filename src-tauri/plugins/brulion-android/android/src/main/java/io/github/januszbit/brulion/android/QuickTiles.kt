@@ -50,6 +50,7 @@ internal object QuickEntry {
   ): Int {
     val app = context.applicationContext
     val manager = app.getSystemService(ShortcutManager::class.java) ?: return 0
+    val text = AppLanguage.localized(app)
     fun shortcut(id: String, label: String, icon: Int, intent: Intent) =
       ShortcutInfo.Builder(app, id)
         .setShortLabel(label)
@@ -59,25 +60,25 @@ internal object QuickEntry {
     val shortcuts = listOf(
       shortcut(
         "quick-note",
-        noteLabel?.takeIf { it.isNotBlank() } ?: app.getString(R.string.brulion_shortcut_note),
+        noteLabel?.takeIf { it.isNotBlank() } ?: text.getString(R.string.brulion_shortcut_note),
         R.drawable.ic_shortcut_note,
         quickAddIntent(app, WidgetAction.KIND_NOTE)
       ),
       shortcut(
         "new-task",
-        taskLabel?.takeIf { it.isNotBlank() } ?: app.getString(R.string.brulion_shortcut_task),
+        taskLabel?.takeIf { it.isNotBlank() } ?: text.getString(R.string.brulion_shortcut_task),
         R.drawable.ic_shortcut_task,
         quickAddIntent(app, WidgetAction.KIND_TASK)
       ),
       shortcut(
         "today",
-        todayLabel?.takeIf { it.isNotBlank() } ?: app.getString(R.string.brulion_shortcut_today),
+        todayLabel?.takeIf { it.isNotBlank() } ?: text.getString(R.string.brulion_shortcut_today),
         R.drawable.ic_shortcut_today,
         addressIntent(app, "brulion://today")
       ),
       shortcut(
         "search",
-        searchLabel?.takeIf { it.isNotBlank() } ?: app.getString(R.string.brulion_shortcut_search),
+        searchLabel?.takeIf { it.isNotBlank() } ?: text.getString(R.string.brulion_shortcut_search),
         R.drawable.ic_shortcut_search,
         addressIntent(app, "brulion://search")
       )
@@ -113,6 +114,7 @@ class QuickNoteTileService : TileService() {
   override fun onStartListening() {
     super.onStartListening()
     qsTile?.apply {
+      label = AppLanguage.localized(this@QuickNoteTileService).getString(R.string.brulion_tile_note)
       state = Tile.STATE_INACTIVE
       updateTile()
     }
@@ -128,6 +130,7 @@ class QuickTaskTileService : TileService() {
   override fun onStartListening() {
     super.onStartListening()
     qsTile?.apply {
+      label = AppLanguage.localized(this@QuickTaskTileService).getString(R.string.brulion_tile_task)
       state = Tile.STATE_INACTIVE
       updateTile()
     }

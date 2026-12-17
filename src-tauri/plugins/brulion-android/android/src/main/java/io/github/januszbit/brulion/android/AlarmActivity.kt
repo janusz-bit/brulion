@@ -53,6 +53,11 @@ class AlarmActivity : Activity() {
     if (!handled && id == reminder?.id) finish()
   }
 
+  /** The alarm screen speaks the app's language, not only the phone's ([AppLanguage]). */
+  override fun attachBaseContext(newBase: Context) {
+    super.attachBaseContext(AppLanguage.localized(newBase))
+  }
+
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
     showOverLockScreen()
