@@ -4934,6 +4934,11 @@ export const useAppStore = create<AppState>((set, get) => ({
       set({ paletteOpen: false });
       return;
     }
+    if (commandId === 'sync-now') {
+      set({ paletteOpen: false });
+      await get().triggerSync();
+      return;
+    }
     if (commandId === 'show-shortcuts') {
       get().setShortcutsOpen(true);
       return;

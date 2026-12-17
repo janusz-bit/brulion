@@ -128,7 +128,7 @@ describe('a command that leads somewhere navigates once', () => {
     useAppStore.getState().setPaletteOpen(true);
     const runs = shell.count('commands.run');
 
-    await useAppStore.getState().runCommand('sync-now');
+    await useAppStore.getState().runCommand('toggle-theme');
 
     expect(shell.count('commands.run')).toBe(runs + 1);
     expect(destination()).toBe('journal');

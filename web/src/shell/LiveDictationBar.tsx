@@ -260,16 +260,27 @@ export function LiveDictationBar() {
     });
   }, [open]);
 
-  const fullText = [committed, interim].filter(Boolean).join(' ').trim();
+  const fullText = [committed.trim(), interim.trim()].filter(Boolean).join(' ');
 
   const handleInsert = useCallback(() => {
-    const toInsert = (committed || interim).trim();
+    const toInsert = fullText;
     if (!toInsert) return;
-    window.dispatchEvent(
-      new CustomEvent('brulion:dictation-insert', {
-        detail: { text: toInsert, target },
-      }),
-    );
+    const detail: { text: string; target: 'editor' | 'chat'; handled?: boolean } = {
+      text: toInsert,
+      target,
+      handled: false,
+    };
+    const event = new CustomEvent('brulion:dictation-insert', {
+      detail,
+      cancelable: true,
+    });
+    window.dispatchEvent(event);
+    const { activeDestination, chatSidePaneOpen } = useAppStore.getState();
+    const handled =
+      detail.handled === true ||
+      event.defaultPrevented ||
+      (target === 'chat' && (activeDestination === 'agents' || chatSidePaneOpen));
+    if (!handled) return;
     setCommitted('');
     setInterim('');
     pushToast({
@@ -277,7 +288,7 @@ export function LiveDictationBar() {
       message: t('dictationInserted'),
       tone: 'success',
     });
-  }, [committed, interim, target, pushToast, t]);
+  }, [fullText, target, pushToast, t]);
 
   const handleStopClick = useCallback(() => {
     if (fullText.length > 0 && !confirmDiscard) {

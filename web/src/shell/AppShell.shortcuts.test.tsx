@@ -129,4 +129,48 @@ describe('AppShell core keyboard shortcuts (M9)', () => {
       expect(title.selectionEnd).toBe(title.value.length);
     });
   });
+
+  it('F2 on an open page focuses and selects its title, also exiting Reading mode', async () => {
+    await startApp();
+    await act(async () => {
+      await useAppStore.getState().openPage('page-nocny2');
+    });
+    const pageView = await screen.findByTestId('page-view');
+    const initialTitle = (await within(pageView).findByLabelText('Page title')) as HTMLInputElement;
+    expect(document.activeElement).not.toBe(initialTitle);
+
+    // Pressing F2 in outline mode focuses and selects the title input.
+    fireEvent.keyDown(window, { key: 'F2', code: 'F2' });
+    await waitFor(() => {
+      expect(document.activeElement).toBe(initialTitle);
+      expect(initialTitle.selectionStart).toBe(0);
+      expect(initialTitle.selectionEnd).toBe(initialTitle.value.length);
+    });
+
+    // Blur, enter Reading mode, and press F2 again: it must leave Reading mode and focus+select title.
+    initialTitle.blur();
+    fireEvent.keyDown(window, { key: 'E', code: 'KeyE', ctrlKey: true, shiftKey: true });
+    await within(pageView).findByTestId('page-reading-view');
+    expect(within(pageView).queryByLabelText('Page title')).not.toBeInTheDocument();
+
+    fireEvent.keyDown(window, { key: 'F2', code: 'F2' });
+    await waitFor(() => {
+      expect(within(pageView).queryByTestId('page-reading-view')).not.toBeInTheDocument();
+    });
+    const titleAfterReading = (await within(pageView).findByLabelText(
+      'Page title',
+    )) as HTMLInputElement;
+    await waitFor(() => {
+      expect(document.activeElement).toBe(titleAfterReading);
+      expect(titleAfterReading.selectionStart).toBe(0);
+      expect(titleAfterReading.selectionEnd).toBe(titleAfterReading.value.length);
+    });
+
+    // Typing a Polish title renames the page cleanly.
+    fireEvent.change(titleAfterReading, { target: { value: 'Zażółć gęślą jaźń ąćęłńóśźż' } });
+    fireEvent.blur(titleAfterReading);
+    await waitFor(() =>
+      expect(useAppStore.getState().activePage?.title).toBe('Zażółć gęślą jaźń ąćęłńóśźż'),
+    );
+  });
 });

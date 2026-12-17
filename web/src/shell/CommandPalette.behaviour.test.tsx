@@ -1,6 +1,17 @@
-import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { CommandEntry, ExtensionSummary, TreeListResult } from '@/rpc';
+import { App } from '@/App';
+import {
+  BrulionClient,
+  createMockTransport,
+  type CommandEntry,
+  type ExtensionSummary,
+  type RpcMethodName,
+  type RpcParams,
+  type RpcResult,
+  type RpcTransport,
+  type TreeListResult,
+} from '@/rpc';
 import { useAppStore } from '@/store/appStore';
 import { CommandPalette } from './CommandPalette';
 
@@ -139,6 +150,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  useAppStore.getState().dispose();
   useAppStore.setState(PRISTINE, true);
   vi.restoreAllMocks();
 });
@@ -461,5 +473,85 @@ describe('Command palette: malformed and edge queries', () => {
     const { input } = setup();
     type(input, 'synchronizuj');
     expect(options()[0]).toHaveTextContent('Sync now');
+  });
+});
+
+describe('Command palette: sync-now and page-rename integration', () => {
+  it('running sync-now via Command Palette delegates to triggerSync() instead of commands.run stub', async () => {
+    const base = createMockTransport({ language: 'en' });
+    const rpcCalls: Array<{ method: string; params: unknown }> = [];
+    const transport: RpcTransport = {
+      kind: 'mock',
+      async call<M extends RpcMethodName>(method: M, params: RpcParams<M>): Promise<RpcResult<M>> {
+        rpcCalls.push({ method, params });
+        return base.call(method, params);
+      },
+      subscribe(listener) {
+        return base.subscribe(listener);
+      },
+    };
+    const client = new BrulionClient(transport);
+    await useAppStore.getState().bootstrap(client);
+
+    const triggerSyncSpy = vi.fn().mockResolvedValue(undefined);
+    useAppStore.setState({
+      paletteOpen: true,
+      triggerSync: triggerSyncSpy,
+    });
+    rpcCalls.length = 0;
+
+    render(<CommandPalette />);
+    const input = screen.getByRole('textbox', { name: /command or page name/i });
+    type(input, 'sync now');
+    expect(options()[0]).toHaveTextContent('Sync now');
+    key(input, 'Enter');
+
+    await waitFor(() => expect(triggerSyncSpy).toHaveBeenCalledTimes(1));
+    expect(useAppStore.getState().paletteOpen).toBe(false);
+    expect(
+      rpcCalls.filter(
+        (c) =>
+          c.method === 'commands.run' &&
+          (c.params as { commandId?: string } | undefined)?.commandId === 'sync-now',
+      ),
+    ).toHaveLength(0);
+  });
+
+  it('running page-rename from Command Palette exits Reading mode and focuses & selects the page title', async () => {
+    Object.defineProperty(window, 'innerWidth', {
+      writable: true,
+      configurable: true,
+      value: 1280,
+    });
+    window.dispatchEvent(new Event('resize'));
+    const client = new BrulionClient(createMockTransport({ language: 'en' }));
+    render(<App client={client} />);
+    await screen.findByTestId('journal-view');
+
+    await act(async () => {
+      await useAppStore.getState().openPage('page-nocny2');
+    });
+    const pageView = await screen.findByTestId('page-view');
+
+    // Switch into Reading mode first so the title input is unmounted.
+    fireEvent.keyDown(window, { key: 'E', code: 'KeyE', ctrlKey: true, shiftKey: true });
+    await within(pageView).findByTestId('page-reading-view');
+    expect(within(pageView).queryByLabelText('Page title')).not.toBeInTheDocument();
+
+    // Open Command Palette and run "Rename page".
+    act(() => useAppStore.getState().setPaletteOpen(true));
+    const paletteInput = await screen.findByRole('textbox', { name: /command or page name/i });
+    fireEvent.change(paletteInput, { target: { value: 'Rename page' } });
+    fireEvent.keyDown(paletteInput, { key: 'Enter' });
+
+    await waitFor(() => {
+      expect(within(pageView).queryByTestId('page-reading-view')).not.toBeInTheDocument();
+    });
+    const title = (await within(pageView).findByLabelText('Page title')) as HTMLInputElement;
+    await waitFor(() => {
+      expect(document.activeElement).toBe(title);
+      expect(title.selectionStart).toBe(0);
+      expect(title.selectionEnd).toBe(title.value.length);
+    });
   });
 });
