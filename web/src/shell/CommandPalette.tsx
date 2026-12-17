@@ -45,6 +45,7 @@ import { useI18n } from '@/i18n/useI18n';
 import { desktopOpenPageWindow, isDesktopTauri, type CommandEntry } from '@/rpc';
 import { getPluginDestinations, isExtensionEnabled } from '@/shell/destinations';
 import { useAppStore } from '@/store/appStore';
+import { requestPageTitleFocus } from '@/views/PageView';
 import { foldText, fuzzyScore } from './fuzzy';
 
 /**
@@ -1049,9 +1050,15 @@ export function CommandPalette() {
           }
           break;
         }
-        case 'page-rename':
-          window.dispatchEvent(new CustomEvent('brulion:focus-page-title'));
+        case 'page-rename': {
+          const pageId = activePageId ?? activePage?.id;
+          if (pageId) {
+            requestPageTitleFocus(pageId);
+          } else {
+            window.dispatchEvent(new CustomEvent('brulion:focus-page-title'));
+          }
           break;
+        }
         case 'page-toggle-mode':
           if (activePage) {
             safeRun(

@@ -659,8 +659,14 @@ export function AppShell() {
           return;
         }
         if (event.key === 'F2' && !mod && !event.altKey && !inText && activeDestination === 'page') {
+          const pageId =
+            useAppStore.getState().activePageId ?? useAppStore.getState().activePage?.id;
           event.preventDefault();
-          window.dispatchEvent(new CustomEvent('brulion:focus-page-title'));
+          if (pageId) {
+            requestPageTitleFocus(pageId);
+          } else {
+            window.dispatchEvent(new CustomEvent('brulion:focus-page-title'));
+          }
           return;
         }
       }

@@ -106,6 +106,7 @@ export function JournalView({ compact = false, focusMode = false }: JournalViewP
     resolveNoteAssetUrl(target, vaultPath, attachments, { attachmentsHydrated });
   const openPage = useAppStore((s) => s.openPage);
   const openJournalDay = useAppStore((s) => s.openJournalDay);
+  const captureToToday = useAppStore((s) => s.captureToToday);
   const followLink = useAppStore((s) => s.followLink);
   const navigate = useAppStore((s) => s.navigate);
   const toggleTask = useAppStore((s) => s.toggleTask);
@@ -140,6 +141,31 @@ export function JournalView({ compact = false, focusMode = false }: JournalViewP
     setMissedBannerDismissed(false);
     setMissedReviewOpen(false);
   }, [vaultPath]);
+
+  useEffect(() => {
+    const onDictationInsert = (ev: Event) => {
+      const detail = (
+        ev as CustomEvent<{ text?: string; target?: string; handled?: boolean }>
+      ).detail;
+      const text = detail?.text?.trim();
+      if (!text || detail?.target !== 'editor' || detail.handled || ev.defaultPrevented) {
+        return;
+      }
+      const today = days.find((d) => d.isToday) ?? days[0];
+      if (!today) return;
+      detail.handled = true;
+      ev.preventDefault();
+      void captureToToday(text).catch((err) => {
+        pushToast({
+          id: `journal-dictation-err-${Date.now()}`,
+          message: normalizeRpcError(err).message,
+          tone: 'danger',
+        });
+      });
+    };
+    window.addEventListener('brulion:dictation-insert', onDictationInsert);
+    return () => window.removeEventListener('brulion:dictation-insert', onDictationInsert);
+  }, [days, captureToToday, pushToast]);
 
   useEffect(() => {
     const onKey = (ev: globalThis.KeyboardEvent) => {

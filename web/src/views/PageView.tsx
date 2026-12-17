@@ -1138,11 +1138,20 @@ export function PageView({
     return () => window.removeEventListener('keydown', onKey);
   }, [isSplitPane, findBarOpen]);
 
+  const pageIdRef = useRef<string | null>(null);
+  pageIdRef.current = page?.id ?? null;
+
   useEffect(() => {
     if (isSplitPane || !page) return;
     const onDictationInsert = (ev: Event) => {
-      const detail = (ev as CustomEvent<{ text?: string; target?: string }>).detail;
-      if (!detail?.text || detail.target !== 'editor') return;
+      const detail = (
+        ev as CustomEvent<{ text?: string; target?: string; handled?: boolean }>
+      ).detail;
+      if (!detail?.text || detail.target !== 'editor' || detail.handled || ev.defaultPrevented) {
+        return;
+      }
+      detail.handled = true;
+      ev.preventDefault();
       const nextContent = page.content.endsWith('\n')
         ? `${page.content}${detail.text}\n`
         : `${page.content}\n${detail.text}\n`;
@@ -1153,12 +1162,20 @@ export function PageView({
   }, [isSplitPane, page, savePageContent]);
 
   // Keyboard shortcuts routed from the shell: Ctrl+E / Ctrl+Shift+E switch the page's mode and
-  // Ctrl+N hands the focus to the new page's title.
+  // Ctrl+N / F2 / Rename page hand the focus to the active page's title.
   useEffect(() => {
     if (isSplitPane) return;
     const onToggleSource = () => modeShortcutRef.current?.('source');
     const onToggleReading = () => modeShortcutRef.current?.('reading');
-    const onFocusTitle = () => setTitleFocusTick((n) => n + 1);
+    const onFocusTitle = (event: Event) => {
+      const detailPageId = (event as CustomEvent<{ pageId?: string }>).detail?.pageId;
+      if (detailPageId) {
+        pendingTitleFocusPageId = detailPageId;
+      } else if (pageIdRef.current) {
+        pendingTitleFocusPageId = pageIdRef.current;
+      }
+      setTitleFocusTick((n) => n + 1);
+    };
     // The command palette's page commands (`brulion:page-action`, detail.action).
     const onPageAction = (event: Event) => {
       const action = (event as CustomEvent<{ action?: string }>).detail?.action;
