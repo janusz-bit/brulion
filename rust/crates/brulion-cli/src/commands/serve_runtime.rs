@@ -27,6 +27,7 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use crate::context::Context;
 use brulion_acp::OWN_APP_TOKEN_VARIABLE;
 use brulion_app_terminal::shell::{is_appimage_variable, shell_kind, shell_launch};
 use brulion_cli_serve::acp::host::{
@@ -35,6 +36,7 @@ use brulion_cli_serve::acp::host::{
     GitOutcome, GitPullRequest, GitRepoInfo, GitRestoreReport, GitStatusReport, GitWorktreeList,
 };
 use brulion_cli_serve::acp::terminals::{PtyFactory, PtyProcess};
+use brulion_cli_serve::acp::trust::LocalApiWhois;
 use brulion_gitcli::{
     Change, ForkTarget, branch_format, change_of, fork_target, is_safe_relative_path,
     is_valid_branch_name, is_valid_checkpoint_id, looks_binary, parse_branches, parse_numstat,
@@ -1924,10 +1926,12 @@ impl GitBackend for StdGitBackend {
 // Local Tailscale probe for `--tailscale` / `--tailscale-serve`
 // ---------------------------------------------------------------------------
 
-struct CliTsEnv;
-impl TsEnv for CliTsEnv {
+struct CliTsEnv<'a> {
+    ctx: &'a Context,
+}
+impl TsEnv for CliTsEnv<'_> {
     fn var(&self, name: &str) -> Option<String> {
-        env::var(name).ok()
+        self.ctx.env(name)
     }
     fn exists(&self, path: &str) -> bool {
         Path::new(path).exists()
@@ -1936,7 +1940,7 @@ impl TsEnv for CliTsEnv {
         fs::metadata(path).is_ok_and(|m| m.is_file())
     }
     fn find_executable(&self, name: &str) -> Option<String> {
-        let path_var = env::var_os("PATH")?;
+        let path_var = self.ctx.env("PATH")?;
         for dir in env::split_paths(&path_var) {
             let candidate = dir.join(name);
             if candidate.is_file() {
@@ -1950,7 +1954,7 @@ impl TsEnv for CliTsEnv {
     }
 }
 
-struct CliTsSocket;
+pub(crate) struct CliTsSocket;
 impl TsSocket for CliTsSocket {
     fn exchange(
         &mut self,
@@ -2006,7 +2010,7 @@ impl TsSocket for CliTsSocket {
     }
 }
 
-struct CliTsSpawner;
+pub(crate) struct CliTsSpawner;
 impl TsSpawner for CliTsSpawner {
     fn run(
         &mut self,
@@ -2070,15 +2074,22 @@ impl TsSpawner for CliTsSpawner {
     }
 }
 
-pub(crate) fn probe_tailscale() -> Result<TailscaleStatus, String> {
-    let env = CliTsEnv;
+fn tailscale_local_api(ctx: &Context) -> Option<LocalApi> {
+    let env = CliTsEnv { ctx };
     let socket_path = default_ts_socket(&env);
     let program_path = default_ts_program(&env);
     if socket_path.is_empty() && program_path.is_empty() {
-        return Err("tailscaled is not running".to_owned());
+        return None;
     }
     let mut api = LocalApi::new(socket_path, program_path);
     api.set_timeout_ms(2_500);
+    Some(api)
+}
+
+pub(crate) fn probe_tailscale(ctx: &Context) -> Result<TailscaleStatus, String> {
+    let Some(api) = tailscale_local_api(ctx) else {
+        return Err("tailscaled is not running".to_owned());
+    };
     let mut socket = CliTsSocket;
     let mut spawner = CliTsSpawner;
     let status = api.status(&mut socket, &mut spawner)?;
@@ -2086,6 +2097,15 @@ pub(crate) fn probe_tailscale() -> Result<TailscaleStatus, String> {
         return Err("tailscaled is not running".to_owned());
     }
     Ok(status)
+}
+
+pub(crate) fn build_tailscale_whois(ctx: &Context) -> LocalApiWhois<CliTsSocket, CliTsSpawner> {
+    let api = tailscale_local_api(ctx).unwrap_or_else(|| {
+        let mut empty = LocalApi::new(String::new(), String::new());
+        empty.set_timeout_ms(2_500);
+        empty
+    });
+    LocalApiWhois::new(api, CliTsSocket, CliTsSpawner)
 }
 
 #[cfg(test)]

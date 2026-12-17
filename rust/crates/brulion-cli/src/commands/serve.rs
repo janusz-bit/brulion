@@ -19,9 +19,11 @@ use brulion_cli_serve::acp::agent::{
 };
 use brulion_cli_serve::acp::host::{
     AcpCommandOutput, AcpHost, AcpHostOptions, DEFAULT_PORT as ACP_DEFAULT_PORT,
-    HostTransportAction, STATE_FILE_NAME, SyncHook, SyncTicket, acp_clients, acp_grant, acp_pair,
-    acp_revoke, agents_from_args, format_cannot_listen, host_started_envelope, parse_host_listen,
+    HostTransportAction, PairTrustChecker, PairTrustOp, STATE_FILE_NAME, SyncHook, SyncTicket,
+    acp_clients, acp_grant, acp_pair, acp_revoke, agents_from_args, format_cannot_listen,
+    host_started_envelope, parse_host_listen,
 };
+use brulion_cli_serve::acp::trust::{TailnetTrust, TailnetTrustOptions, WhoisLookup};
 use brulion_cli_serve::acp::usage::{AcpUsageRequest, run_acp_usage};
 use brulion_cli_serve::authserver::{MetadataFetcher, NoMetadataFetcher};
 use brulion_cli_serve::cli_types::{
@@ -44,6 +46,7 @@ use brulion_notebook::dialect_config;
 use brulion_qsettings::{Settings as QSettings, Value as SettingsValue};
 use brulion_qt::{HostAddress, Protocol, clean_path, dir_file_path, from_utf8};
 use brulion_qtjson::{JsonFormat, Object, Value, to_json};
+use brulion_tailscale::Status as TailscaleStatus;
 use brulion_tr::tr;
 use brulion_vault::{StdFs, SystemClock as VaultSystemClock, Vault, VaultClock};
 use jiff::Timestamp;
@@ -52,7 +55,7 @@ use jiff::tz::TimeZone;
 
 use crate::commands::serve_runtime::{
     AppSocketBridge, ProcEvent, StdAgentSpawner, StdCommandSpawner, StdGitBackend, StdPtyFactory,
-    drain_proc_events, probe_tailscale,
+    build_tailscale_whois, drain_proc_events, probe_tailscale,
 };
 use crate::commands::serve_sync::{NextcloudPass, NextcloudSyncRunner};
 use crate::context::{Call, Context, parse_fixed_now};
@@ -1017,6 +1020,29 @@ fn read_secret_file(fs: &dyn StateFs, path: &str) -> Result<String, String> {
     Ok(secret)
 }
 
+fn build_tailnet_pair_trust(
+    owner_login: &str,
+    users: Vec<String>,
+    behind_serve: bool,
+    loopback_only: bool,
+    this_node: String,
+    mut whois: Box<dyn WhoisLookup>,
+) -> (PairTrustChecker, Vec<String>) {
+    let trust = TailnetTrust::new(
+        owner_login,
+        TailnetTrustOptions {
+            users,
+            behind_serve,
+            loopback_only,
+            this_node,
+        },
+    );
+    let allowed = trust.allowed_logins().to_vec();
+    let checker: PairTrustChecker =
+        Box::new(move |request| PairTrustOp::Ready(trust.check(request, Some(whois.as_mut()))));
+    (checker, allowed)
+}
+
 /// Starts `brulion-cli acp serve`: validates options and agents, opens the notebook, binds TCP,
 /// starts [`AcpHost`], prints the startup JSON line, and runs the non-blocking HTTP loop until
 /// stopped.
@@ -1172,6 +1198,10 @@ pub(crate) fn serve_acp_host(
     };
     options.state_file = state_file.clone();
 
+    let no_tailnet_trust = args.value("noTailnetTrust").to_bool();
+    let tailnet_users = list_argument(args, "tailnetUser");
+    let mut tailnet_status: Option<TailscaleStatus> = None;
+    let mut tailnet_dns = String::new();
     if tailnet || behind_serve {
         if behind_serve && listen_given && !address.is_loopback() {
             return fail_run(
@@ -1188,11 +1218,14 @@ pub(crate) fn serve_acp_host(
                 streams,
             );
         }
-        match probe_tailscale() {
+        match probe_tailscale(ctx) {
             Ok(ts) => {
                 let dns = ts.dns_name.trim().trim_end_matches('.').to_owned();
+                if behind_serve && options.public_url.trim().is_empty() && !dns.is_empty() {
+                    options.public_url = format!("https://{dns}");
+                }
                 if !dns.is_empty() && options.public_host.is_empty() {
-                    options.public_host = dns;
+                    options.public_host = dns.clone();
                 }
                 if tailnet && !listen_given {
                     if let Some(ipv4) = ts.ipv4() {
@@ -1214,6 +1247,8 @@ pub(crate) fn serve_acp_host(
                         );
                     }
                 }
+                tailnet_dns = dns;
+                tailnet_status = Some(ts);
             }
             Err(why) => {
                 return fail_run(
@@ -1414,6 +1449,8 @@ pub(crate) fn serve_acp_host(
         }
     };
 
+    let listen_address = options.address.clone();
+    let loopback_only = options.address.is_loopback();
     let agents_for_envelope = options.agents.clone();
     let tools_enabled = options.tools;
     let app_socket_path = options.app_socket.clone();
@@ -1434,6 +1471,40 @@ pub(crate) fn serve_acp_host(
     host.set_git(Box::new(StdGitBackend));
     host.set_sync(sync_hook);
 
+    let mut tailnet_info: Option<Object> = None;
+    if let Some(ref ts) = tailnet_status {
+        let trust_enabled = !no_tailnet_trust;
+        let allowed_users = if trust_enabled {
+            let (checker, allowed) = build_tailnet_pair_trust(
+                &ts.login,
+                tailnet_users,
+                behind_serve,
+                loopback_only,
+                tailnet_dns.clone(),
+                Box::new(build_tailscale_whois(ctx)),
+            );
+            host.set_pair_trust(checker);
+            allowed
+        } else {
+            Vec::new()
+        };
+        let mut info = Object::new();
+        info.insert("name", tailnet_dns.as_str());
+        info.insert("login", ts.login.as_str());
+        info.insert("serve", behind_serve);
+        info.insert("trust", trust_enabled);
+        info.insert(
+            "users",
+            Value::Array(
+                allowed_users
+                    .iter()
+                    .map(|u| Value::from(u.as_str()))
+                    .collect(),
+            ),
+        );
+        tailnet_info = Some(info);
+    }
+
     if let Err(err) = host.start(bound_port) {
         drain_logs(&log_buf, streams.stderr);
         return fail_run(
@@ -1448,13 +1519,13 @@ pub(crate) fn serve_acp_host(
         command.def.id,
         &vault_root,
         &host,
-        &address,
+        &listen_address,
         &agents_for_envelope,
         tools_enabled,
         app_chats_enabled,
         sync_enabled,
         &projects_file,
-        None,
+        tailnet_info.as_ref(),
         &state_file,
     );
     let line = format!(
@@ -1473,7 +1544,7 @@ pub(crate) fn serve_acp_host(
     write_log_line(
         streams.stderr,
         &format!(
-            "serving {vault_root} at {} (listening on {address} port {}{tls_note}{sync_note})",
+            "serving {vault_root} at {} (listening on {listen_address} port {}{tls_note}{sync_note})",
             host.public_url(),
             host.port(),
         ),
@@ -1804,4 +1875,102 @@ pub(crate) fn serve_acp_agent(
     flush_out(&out_buf, streams.stdout);
     drain_logs(&log_buf, streams.stderr);
     0
+}
+
+#[cfg(test)]
+mod tailnet_trust_tests {
+    use brulion_cli_serve::http::Request;
+    use brulion_tailscale::{Identity, SERVE_LOGIN_HEADER};
+
+    use super::*;
+
+    struct StubWhois {
+        identity: Option<Identity>,
+    }
+
+    impl WhoisLookup for StubWhois {
+        fn whois(
+            &mut self,
+            _peer: &HostAddress,
+            _peer_port: u16,
+        ) -> Result<Option<Identity>, String> {
+            Ok(self.identity.clone())
+        }
+    }
+
+    #[test]
+    fn build_tailnet_pair_trust_evaluates_owner_extra_users_self_and_serve_header() {
+        let (mut checker, allowed) = build_tailnet_pair_trust(
+            "ala@github",
+            vec!["ola@github".to_owned(), "tagged-devices".to_owned()],
+            false,
+            false,
+            "nixos.tail1ea20e.ts.net".to_owned(),
+            Box::new(StubWhois {
+                identity: Some(Identity {
+                    login: "ola@github".to_owned(),
+                    node: "telefon-oli".to_owned(),
+                    node_dns_name: "telefon-oli.tail1ea20e.ts.net".to_owned(),
+                    ..Identity::default()
+                }),
+            }),
+        );
+        assert_eq!(allowed, vec!["ala@github", "ola@github"]);
+
+        let req = Request {
+            method: "POST".to_owned(),
+            path: "/acp/v1/pair".to_owned(),
+            peer: HostAddress::parse("100.98.93.12"),
+            peer_port: 41641,
+            ..Request::default()
+        };
+        let PairTrustOp::Ready(verdict) = checker(&req) else {
+            panic!("expected synchronous Ready verdict");
+        };
+        assert!(verdict.trusted, "{}", verdict.why);
+        assert_eq!(verdict.node, "telefon-oli");
+
+        // Connections from this computer itself are never trusted without a code.
+        let (mut self_checker, _) = build_tailnet_pair_trust(
+            "ala@github",
+            Vec::new(),
+            false,
+            false,
+            "nixos.tail1ea20e.ts.net".to_owned(),
+            Box::new(StubWhois {
+                identity: Some(Identity {
+                    login: "ala@github".to_owned(),
+                    node: "nixos".to_owned(),
+                    node_dns_name: "nixos.tail1ea20e.ts.net".to_owned(),
+                    ..Identity::default()
+                }),
+            }),
+        );
+        let PairTrustOp::Ready(self_verdict) = self_checker(&req) else {
+            panic!("expected synchronous Ready verdict");
+        };
+        assert!(!self_verdict.trusted);
+
+        // Behind Tailscale Serve on loopback, a single Serve header is trusted when whois is empty.
+        let (mut serve_checker, _) = build_tailnet_pair_trust(
+            "ala@github",
+            Vec::new(),
+            true,
+            true,
+            "nixos.tail1ea20e.ts.net".to_owned(),
+            Box::new(StubWhois { identity: None }),
+        );
+        let mut serve_req = Request {
+            method: "POST".to_owned(),
+            path: "/acp/v1/pair".to_owned(),
+            peer: HostAddress::parse("127.0.0.1"),
+            peer_port: 5555,
+            ..Request::default()
+        };
+        serve_req.headers.add(SERVE_LOGIN_HEADER, "ala@github");
+        let PairTrustOp::Ready(serve_verdict) = serve_checker(&serve_req) else {
+            panic!("expected synchronous Ready verdict");
+        };
+        assert!(serve_verdict.trusted, "{}", serve_verdict.why);
+    }
 }
