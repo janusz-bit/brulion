@@ -76,11 +76,23 @@ function handleDeepLink(action: DeepLinkActionDto): boolean {
       break;
     }
     case 'new': {
-      void store.createPage(action.title, action.folder).then((created) => {
-        if (created && action.content) {
-          void useAppStore.getState().savePageContent(created.id, action.content, created.title);
-        }
-      });
+      void store
+        .createNewPage(action.title, action.folder)
+        .then((created) => {
+          if (created && action.content) {
+            return useAppStore
+              .getState()
+              .savePageContent(created.id, action.content, created.title);
+          }
+          return undefined;
+        })
+        .catch((err: unknown) => {
+          useAppStore.getState().pushToast({
+            id: `deep-link-new-err-${Date.now()}`,
+            message: err instanceof Error ? err.message : String(err),
+            tone: 'danger',
+          });
+        });
       break;
     }
     case 'capture':
