@@ -200,4 +200,37 @@ describe('EnhancedCodeTerminalPanel keystroke order', () => {
     expect(pty.delivered).toEqual(['pty-1:a']);
     await waitFor(() => expect(pty.inFlight).toBe(0));
   });
+
+  it('marks .cide-term__screen with data-keys-owner="terminal" and stops propagation for consumed PTY and terminal shortcuts', async () => {
+    const parentKeyDown = vi.fn();
+    render(
+      <div onKeyDown={parentKeyDown}>
+        <EnhancedCodeTerminalPanel ws={workspace()} />
+      </div>,
+    );
+    const screenEl = await screen.findByTestId('code-terminal-output');
+
+    fireEvent.keyDown(screenEl, { key: 'p', ctrlKey: true });
+    fireEvent.keyDown(screenEl, { key: 't', altKey: true });
+    for (const digit of ['1', '2', '3', '4']) {
+      fireEvent.keyDown(screenEl, { key: digit, altKey: true });
+    }
+    for (const ch of 'ąćęłńóśźż') {
+      fireEvent.keyDown(screenEl, { key: ch });
+    }
+    fireEvent.keyDown(screenEl, { key: 'F', ctrlKey: true, shiftKey: true });
+    await drain();
+
+    expect(parentKeyDown).not.toHaveBeenCalled();
+    expect(screenEl).toHaveAttribute('data-keys-owner', 'terminal');
+    expect(pty.delivered.map((d) => d.replace(/^pty-1:/, ''))).toEqual([
+      '<p>',
+      '<t>',
+      '<1>',
+      '<2>',
+      '<3>',
+      '<4>',
+      ...'ąćęłńóśźż',
+    ]);
+  });
 });
