@@ -873,18 +873,103 @@ pub struct SyncthingStignoreResultDto {
 // Config merging & validation
 // ---------------------------------------------------------------------------
 
-/// Merges a UI update into `existing`, preserving the stored GitHub/GitLab/Forgejo token when
-/// omitted or blank unless `clear_token` is set.
+/// Default GitHub REST API base URL used when `PersistedGitHubConfig::api_base_url` is blank.
+const DEFAULT_GITHUB_API_URL: &str = "https://api.github.com";
+
+/// Returns the normalized ASCII origin (`scheme://host[:port]`) of an `http://` or `https://`
+/// URL, or `None` for empty, malformed, schemeless, or non-HTTP(S) addresses.
+fn http_origin(raw: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let parsed = reqwest::Url::parse(trimmed).ok()?;
+    if !matches!(parsed.scheme(), "http" | "https") {
+        return None;
+    }
+    if parsed.host_str().is_none_or(str::is_empty) || !parsed.origin().is_tuple() {
+        return None;
+    }
+    Some(parsed.origin().ascii_serialization())
+}
+
+/// Returns the `(host_kind, normalized_origin)` secret binding for a Git host configuration, or
+/// `None` when `api_base_url` is malformed or uses a non-HTTP(S) scheme.
+fn git_token_destination(
+    host_kind: GitHostKind,
+    api_base_url: &str,
+) -> Option<(GitHostKind, String)> {
+    let trimmed = api_base_url.trim();
+    let effective = if trimmed.is_empty() {
+        match host_kind {
+            GitHostKind::Github => DEFAULT_GITHUB_API_URL,
+            GitHostKind::Gitlab | GitHostKind::Forgejo => host_kind.default_server_url(),
+        }
+    } else {
+        trimmed
+    };
+    http_origin(effective).map(|origin| (host_kind, origin))
+}
+
+/// Returns the normalized HTTP(S) origin a CalDAV account password is bound to: `server_url`,
+/// falling back to `calendar_url` or `task_list_url` only when `server_url` is blank (matching
+/// `push_account_collections` and `browserParity.ts`).
+fn caldav_account_destination(
+    server_url: &str,
+    calendar_url: &str,
+    task_list_url: &str,
+) -> Option<String> {
+    let target = [server_url, calendar_url, task_list_url]
+        .into_iter()
+        .map(str::trim)
+        .find(|s| !s.is_empty())?;
+    http_origin(target)
+}
+
+/// Resolves a CalDAV account password, carrying over `stored_password` only when both the stored
+/// and target destinations resolve to the same valid HTTP(S) origin.
+fn resolve_caldav_password(
+    stored_destination: Option<String>,
+    target_destination: Option<String>,
+    stored_password: &str,
+    input_password: Option<String>,
+    clear_password: bool,
+) -> String {
+    if clear_password {
+        return String::new();
+    }
+    if let Some(pwd) = input_password
+        && !pwd.is_empty()
+    {
+        return pwd;
+    }
+    if stored_destination.is_some() && stored_destination == target_destination {
+        stored_password.to_owned()
+    } else {
+        String::new()
+    }
+}
+
+/// Merges a UI update into `existing`, preserving the stored GitHub/GitLab/Forgejo token only
+/// when `args` targets the same `(host_kind, origin)` and no replacement or `clear_token` is set.
 pub fn merge_github_config(
     existing: &PersistedGitHubConfig,
     args: SaveGitHubConfigArgs,
 ) -> PersistedGitHubConfig {
+    let same_destination = matches!(
+        (
+            git_token_destination(existing.host_kind, &existing.api_base_url),
+            git_token_destination(args.host_kind, &args.api_base_url),
+        ),
+        (Some(prev), Some(next)) if prev == next
+    );
     let token = if args.clear_token {
         String::new()
     } else {
         match args.token {
             Some(tok) if !tok.trim().is_empty() => tok.trim().to_owned(),
-            _ => existing.token.clone(),
+            _ if same_destination => existing.token.clone(),
+            _ => String::new(),
         }
     };
     let mut merged = PersistedGitHubConfig {
@@ -905,36 +990,46 @@ pub fn merge_github_config(
     merged
 }
 
-/// Merges a UI update into `existing`, preserving stored CalDAV passwords when omitted or blank
-/// unless `clear_password` is set.
+/// Merges a UI update into `existing`, preserving stored CalDAV passwords (primary and each extra
+/// account by `id`) only when the destination origin stays the same and `clear_password` is not
+/// set.
 pub fn merge_caldav_config(
     existing: &PersistedCalDavConfig,
     args: SaveCalDavConfigArgs,
 ) -> PersistedCalDavConfig {
-    let password = if args.clear_password {
-        String::new()
-    } else {
-        match args.password {
-            Some(pwd) if !pwd.is_empty() => pwd,
-            _ => existing.password.clone(),
-        }
-    };
+    let password = resolve_caldav_password(
+        caldav_account_destination(
+            &existing.server_url,
+            &existing.calendar_url,
+            &existing.task_list_url,
+        ),
+        caldav_account_destination(&args.server_url, &args.calendar_url, &args.task_list_url),
+        &existing.password,
+        args.password,
+        args.clear_password,
+    );
     let extra_accounts = match args.extra_accounts {
         Some(list) => list
             .into_iter()
             .map(|acct| {
+                let acct_id = acct.id.trim();
                 let prev = existing
                     .extra_accounts
                     .iter()
-                    .find(|e| !acct.id.trim().is_empty() && e.id == acct.id.trim());
-                let acct_password = if acct.clear_password {
-                    String::new()
-                } else {
-                    match acct.password {
-                        Some(pwd) if !pwd.is_empty() => pwd,
-                        _ => prev.map_or_else(String::new, |p| p.password.clone()),
-                    }
-                };
+                    .find(|e| !acct_id.is_empty() && e.id.trim() == acct_id);
+                let acct_password = resolve_caldav_password(
+                    prev.and_then(|p| {
+                        caldav_account_destination(&p.server_url, &p.calendar_url, &p.task_list_url)
+                    }),
+                    caldav_account_destination(
+                        &acct.server_url,
+                        &acct.calendar_url,
+                        &acct.task_list_url,
+                    ),
+                    prev.map_or("", |p| p.password.as_str()),
+                    acct.password,
+                    acct.clear_password,
+                );
                 PersistedCalDavAccount {
                     id: acct.id,
                     label: acct.label,
@@ -3807,6 +3902,27 @@ pub async fn github_save_config<R: Runtime>(
     .map_err(|e| format!("GitHub config task failed: {e}"))?
 }
 
+/// Resolves the effective Git host configuration for `github_test_connection` without mutating
+/// persisted state. Reuses the stored token only when `args` targets the same `(host_kind,
+/// origin)` (via [`merge_github_config`]), and omits it if `existing` itself has a malformed or
+/// non-HTTP(S) destination.
+pub fn resolve_github_test_config(
+    existing: &PersistedGitHubConfig,
+    config: Option<SaveGitHubConfigArgs>,
+) -> PersistedGitHubConfig {
+    match config {
+        Some(args) => merge_github_config(existing, args),
+        None => {
+            let mut effective = existing.clone();
+            effective.normalize();
+            if git_token_destination(effective.host_kind, &effective.api_base_url).is_none() {
+                effective.token.clear();
+            }
+            effective
+        }
+    }
+}
+
 /// Tests repository & branch access against GitHub, GitLab, or Forgejo/Codeberg.
 #[tauri::command]
 pub async fn github_test_connection<R: Runtime>(
@@ -3817,10 +3933,7 @@ pub async fn github_test_connection<R: Runtime>(
         let state = app.state::<Mutex<IntegrationsState>>();
         let integrations = state.lock().unwrap_or_else(|e| e.into_inner());
         let existing = integrations.github_config();
-        match config {
-            Some(args) => merge_github_config(&existing, args),
-            None => existing,
-        }
+        resolve_github_test_config(&existing, config)
     };
     tauri::async_runtime::spawn_blocking(move || test_github_connection_blocking(&effective))
         .await
@@ -4175,6 +4288,77 @@ pub async fn caldav_save_config<R: Runtime>(
     Ok(dto)
 }
 
+/// Resolves the effective CalDAV configuration for `caldav_test_connection` without mutating
+/// persisted state. Reuses a stored password only for the tested account (primary or matching
+/// `account_id`) and only when the tested `server_url` has a valid HTTP(S) origin matching that
+/// account's stored destination origin.
+pub fn resolve_caldav_test_config(
+    existing: &PersistedCalDavConfig,
+    config: Option<SaveCalDavConfigArgs>,
+) -> PersistedCalDavConfig {
+    match config {
+        Some(args) => {
+            let test_origin = http_origin(&args.server_url);
+            if let Some(acct_id) = args
+                .account_id
+                .as_deref()
+                .map(str::trim)
+                .filter(|id| !id.is_empty())
+            {
+                let prev = existing
+                    .extra_accounts
+                    .iter()
+                    .find(|a| a.id.trim() == acct_id);
+                let stored_dest = prev.and_then(|a| {
+                    caldav_account_destination(&a.server_url, &a.calendar_url, &a.task_list_url)
+                });
+                let password = resolve_caldav_password(
+                    stored_dest,
+                    test_origin,
+                    prev.map_or("", |a| a.password.as_str()),
+                    args.password,
+                    args.clear_password,
+                );
+                let mut effective = PersistedCalDavConfig {
+                    enabled: true,
+                    server_url: args.server_url,
+                    username: args.username,
+                    password,
+                    calendar_url: args.calendar_url,
+                    task_list_url: args.task_list_url,
+                    ..PersistedCalDavConfig::default()
+                };
+                effective.normalize();
+                effective
+            } else {
+                let stored_dest = caldav_account_destination(
+                    &existing.server_url,
+                    &existing.calendar_url,
+                    &existing.task_list_url,
+                );
+                let password = resolve_caldav_password(
+                    stored_dest,
+                    test_origin,
+                    &existing.password,
+                    args.password.clone(),
+                    args.clear_password,
+                );
+                let mut effective = merge_caldav_config(existing, args);
+                effective.password = password;
+                effective
+            }
+        }
+        None => {
+            let mut effective = existing.clone();
+            effective.normalize();
+            if http_origin(&effective.server_url).is_none() {
+                effective.password.clear();
+            }
+            effective
+        }
+    }
+}
+
 /// Discovers CalDAV calendars and task lists and validates credentials.
 #[tauri::command]
 pub async fn caldav_test_connection<R: Runtime>(
@@ -4185,41 +4369,7 @@ pub async fn caldav_test_connection<R: Runtime>(
         let state = app.state::<Mutex<IntegrationsState>>();
         let integrations = state.lock().unwrap_or_else(|e| e.into_inner());
         let existing = integrations.caldav_config();
-        match config {
-            Some(args) => {
-                if let Some(acct_id) = args
-                    .account_id
-                    .as_deref()
-                    .map(str::trim)
-                    .filter(|id| !id.is_empty())
-                {
-                    let stored_pwd = existing
-                        .extra_accounts
-                        .iter()
-                        .find(|a| a.id == acct_id)
-                        .map(|a| a.password.clone())
-                        .unwrap_or_default();
-                    let password = if args.clear_password {
-                        String::new()
-                    } else {
-                        match args.password {
-                            Some(pwd) if !pwd.is_empty() => pwd,
-                            _ => stored_pwd,
-                        }
-                    };
-                    PersistedCalDavConfig {
-                        enabled: true,
-                        server_url: args.server_url,
-                        username: args.username,
-                        password,
-                        ..PersistedCalDavConfig::default()
-                    }
-                } else {
-                    merge_caldav_config(&existing, args)
-                }
-            }
-            None => existing,
-        }
+        resolve_caldav_test_config(&existing, config)
     };
     tauri::async_runtime::spawn_blocking(move || test_caldav_connection_blocking(&effective))
         .await
@@ -4628,6 +4778,25 @@ mod tests {
         let preserved_gh = merge_github_config(
             &gh,
             SaveGitHubConfigArgs {
+                host_kind: GitHostKind::Github,
+                api_base_url: "https://api.github.com".to_owned(),
+                owner: "jan".to_owned(),
+                repo: "wiki".to_owned(),
+                branch: "main".to_owned(),
+                subdir: String::new(),
+                token: None,
+                clear_token: false,
+                auto_pull_on_open: false,
+                commit_author_name: String::new(),
+                commit_author_email: String::new(),
+            },
+        );
+        assert_eq!(preserved_gh.token, "ghp_secret_token_xyz");
+        assert_eq!(preserved_gh.last_commit_sha, "0123456789abcdef");
+
+        let moved_gh = merge_github_config(
+            &gh,
+            SaveGitHubConfigArgs {
                 host_kind: GitHostKind::Gitlab,
                 api_base_url: "https://gitlab.example.com".to_owned(),
                 owner: "team/sub".to_owned(),
@@ -4641,8 +4810,8 @@ mod tests {
                 commit_author_email: String::new(),
             },
         );
-        assert_eq!(preserved_gh.token, "ghp_secret_token_xyz");
-        assert_eq!(preserved_gh.last_commit_sha, "0123456789abcdef");
+        assert!(moved_gh.token.is_empty());
+        assert_eq!(moved_gh.last_commit_sha, "0123456789abcdef");
 
         let cleared_gh = merge_github_config(
             &gh,
@@ -6992,7 +7161,7 @@ END:VEVENT\r\nEND:VCALENDAR\r\n";
     }
 
     fn account_args(id: &str, password: Option<&str>, clear: bool) -> SaveCalDavAccountArgs {
-        let a = caldav_account(id, "");
+        let a = caldav_account(id.trim(), "");
         SaveCalDavAccountArgs {
             id: id.to_owned(),
             label: a.label,
@@ -7013,6 +7182,7 @@ END:VEVENT\r\nEND:VCALENDAR\r\n";
     #[test]
     fn merge_caldav_config_keeps_each_accounts_password_by_id() {
         let existing = PersistedCalDavConfig {
+            server_url: "https://dav.example.org".to_owned(),
             password: "hasło-główne".to_owned(),
             email_addresses: vec!["jan@example.org".to_owned()],
             alarms_enabled: false,
@@ -7026,6 +7196,7 @@ END:VEVENT\r\nEND:VCALENDAR\r\n";
         let merged = merge_caldav_config(
             &existing,
             SaveCalDavConfigArgs {
+                server_url: "https://dav.example.org".to_owned(),
                 password: Some(String::new()),
                 extra_accounts: Some(vec![
                     account_args(" praca ", None, false),
@@ -7664,5 +7835,763 @@ END:VEVENT\r\nEND:VCALENDAR\r\n";
         let other = dir.path().join("inny");
         fs::create_dir_all(other.join(".stignore")).unwrap();
         assert!(!vault_has_stignore(Some(&other.to_string_lossy())));
+    }
+
+    #[test]
+    fn github_merge_and_test_bind_token_to_host_kind_and_origin() {
+        struct GitOriginCase {
+            kind: GitHostKind,
+            stored_url: &'static str,
+            same_urls: &'static [&'static str],
+            diff_urls: &'static [&'static str],
+            other_kind: GitHostKind,
+        }
+
+        let cases = [
+            GitOriginCase {
+                kind: GitHostKind::Github,
+                stored_url: "",
+                same_urls: &[
+                    "",
+                    "https://api.github.com",
+                    "https://API.GitHub.com:443/",
+                    "https://api.github.com/v3",
+                ],
+                diff_urls: &[
+                    "http://api.github.com",
+                    "https://api.github.com:8443",
+                    "https://api.github.com.żółć.pl",
+                    "https://zly.example",
+                    "https://github.com",
+                    "nie adres",
+                    "not-a-url",
+                    "https://",
+                    "file:///etc/passwd",
+                    "ftp://api.github.com",
+                    "javascript:alert(1)",
+                ],
+                other_kind: GitHostKind::Gitlab,
+            },
+            GitOriginCase {
+                kind: GitHostKind::Gitlab,
+                stored_url: "",
+                same_urls: &["", "https://gitlab.com", "https://GitLab.com:443/api/v4/"],
+                diff_urls: &[
+                    "https://api.github.com",
+                    "http://gitlab.com",
+                    "https://gitlab.com:8443/api/v4",
+                    "https://gitlab.com.żółć.pl/api/v4",
+                    "https://git.inny.example/api/v4",
+                    "nie adres",
+                    "https://",
+                    "file:///etc/passwd",
+                    "ftp://gitlab.com",
+                ],
+                other_kind: GitHostKind::Forgejo,
+            },
+            GitOriginCase {
+                kind: GitHostKind::Forgejo,
+                stored_url: "https://forge.łąka.example/api/v1",
+                same_urls: &[
+                    "https://forge.łąka.example",
+                    "https://FORGE.łąka.example:443/api/v1/",
+                    "https://forge.łąka.example/inne/ścieżki",
+                ],
+                diff_urls: &[
+                    "",
+                    "https://codeberg.org",
+                    "https://api.github.com",
+                    "http://forge.łąka.example/api/v1",
+                    "https://forge.łąka.example:8443/api/v1",
+                    "https://forge.łąka.example.żółć.pl/api/v1",
+                    "nie adres",
+                    "https://",
+                    "file:///etc/passwd",
+                    "ftp://forge.łąka.example",
+                ],
+                other_kind: GitHostKind::Gitlab,
+            },
+            GitOriginCase {
+                kind: GitHostKind::Forgejo,
+                stored_url: "",
+                same_urls: &[
+                    "",
+                    "https://codeberg.org",
+                    "https://Codeberg.org:443/api/v1/",
+                ],
+                diff_urls: &[
+                    "https://api.github.com",
+                    "http://codeberg.org",
+                    "https://codeberg.org:8443",
+                    "https://zly.example",
+                    "nie adres",
+                    "file:///etc/passwd",
+                ],
+                other_kind: GitHostKind::Github,
+            },
+        ];
+
+        for GitOriginCase {
+            kind,
+            stored_url,
+            same_urls,
+            diff_urls,
+            other_kind,
+        } in cases
+        {
+            let existing = PersistedGitHubConfig {
+                host_kind: kind,
+                api_base_url: stored_url.to_owned(),
+                owner: "jan".to_owned(),
+                repo: "notatki".to_owned(),
+                branch: "main".to_owned(),
+                subdir: "vault".to_owned(),
+                token: "tajny-token-żółć".to_owned(),
+                ..PersistedGitHubConfig::default()
+            };
+
+            // Unrelated edits with the same (host_kind, origin) keep the stored token.
+            for &same in same_urls {
+                for input_tok in [None, Some("   ".to_owned())] {
+                    let args = SaveGitHubConfigArgs {
+                        host_kind: kind,
+                        api_base_url: same.to_owned(),
+                        owner: "łukasz".to_owned(),
+                        repo: "zażółć".to_owned(),
+                        branch: "gęśla".to_owned(),
+                        subdir: "jaźń".to_owned(),
+                        token: input_tok,
+                        clear_token: false,
+                        auto_pull_on_open: true,
+                        commit_author_name: "Łukasz Żółć".to_owned(),
+                        commit_author_email: "lukasz@example.org".to_owned(),
+                    };
+                    let merged = merge_github_config(&existing, args.clone());
+                    assert_eq!(
+                        merged.token, "tajny-token-żółć",
+                        "merge should keep token for {kind:?} {stored_url:?} -> {same:?}"
+                    );
+                    let tested = resolve_github_test_config(&existing, Some(args));
+                    assert_eq!(
+                        tested.token, "tajny-token-żółć",
+                        "test should keep token for {kind:?} {stored_url:?} -> {same:?}"
+                    );
+                }
+            }
+
+            // Changing origin, scheme, port, or passing malformed/non-http(s) URLs drops token.
+            for &diff in diff_urls {
+                for input_tok in [None, Some("   ".to_owned())] {
+                    let args = SaveGitHubConfigArgs {
+                        host_kind: kind,
+                        api_base_url: diff.to_owned(),
+                        owner: "jan".to_owned(),
+                        repo: "notatki".to_owned(),
+                        branch: "main".to_owned(),
+                        token: input_tok,
+                        ..SaveGitHubConfigArgs::default()
+                    };
+                    let merged = merge_github_config(&existing, args.clone());
+                    assert_eq!(
+                        merged.token, "",
+                        "merge must drop token for {kind:?} {stored_url:?} -> {diff:?}"
+                    );
+                    let tested = resolve_github_test_config(&existing, Some(args));
+                    assert_eq!(
+                        tested.token, "",
+                        "test must omit token for {kind:?} {stored_url:?} -> {diff:?}"
+                    );
+                }
+            }
+
+            // Changing host_kind drops the token even when api_base_url stays identical.
+            let kind_switch = SaveGitHubConfigArgs {
+                host_kind: other_kind,
+                api_base_url: stored_url.to_owned(),
+                owner: "jan".to_owned(),
+                repo: "notatki".to_owned(),
+                branch: "main".to_owned(),
+                token: None,
+                ..SaveGitHubConfigArgs::default()
+            };
+            assert_eq!(
+                merge_github_config(&existing, kind_switch.clone()).token,
+                "",
+                "merge must drop token on host_kind change {kind:?} -> {other_kind:?}"
+            );
+            assert_eq!(
+                resolve_github_test_config(&existing, Some(kind_switch)).token,
+                "",
+                "test must omit token on host_kind change {kind:?} -> {other_kind:?}"
+            );
+
+            // Explicit new token works on new origin/host_kind; clear_token always clears.
+            let replaced = SaveGitHubConfigArgs {
+                host_kind: other_kind,
+                api_base_url: "https://nowy.żółć.example".to_owned(),
+                owner: "jan".to_owned(),
+                repo: "notatki".to_owned(),
+                token: Some("  nowy-token-ąę  ".to_owned()),
+                clear_token: false,
+                ..SaveGitHubConfigArgs::default()
+            };
+            assert_eq!(
+                merge_github_config(&existing, replaced.clone()).token,
+                "nowy-token-ąę"
+            );
+            assert_eq!(
+                resolve_github_test_config(&existing, Some(replaced)).token,
+                "nowy-token-ąę"
+            );
+
+            let cleared = SaveGitHubConfigArgs {
+                host_kind: kind,
+                api_base_url: stored_url.to_owned(),
+                token: Some("ignored".to_owned()),
+                clear_token: true,
+                ..SaveGitHubConfigArgs::default()
+            };
+            assert_eq!(merge_github_config(&existing, cleared.clone()).token, "");
+            assert_eq!(
+                resolve_github_test_config(&existing, Some(cleared)).token,
+                ""
+            );
+        }
+
+        // Malformed or non-http(s) stored URLs must never preserve/send a stored token either.
+        for bad in [
+            "nie adres",
+            "https://",
+            "file:///etc/passwd",
+            "ftp://git.example.org",
+        ] {
+            let malformed = PersistedGitHubConfig {
+                host_kind: GitHostKind::Gitlab,
+                api_base_url: bad.to_owned(),
+                token: "stary-wyciek".to_owned(),
+                ..PersistedGitHubConfig::default()
+            };
+            let same_bad_args = SaveGitHubConfigArgs {
+                host_kind: GitHostKind::Gitlab,
+                api_base_url: bad.to_owned(),
+                token: None,
+                ..SaveGitHubConfigArgs::default()
+            };
+            assert_eq!(
+                merge_github_config(&malformed, same_bad_args.clone()).token,
+                "",
+                "malformed existing URL {bad:?} must not preserve stored token on merge"
+            );
+            assert_eq!(
+                resolve_github_test_config(&malformed, Some(same_bad_args)).token,
+                "",
+                "malformed existing URL {bad:?} must not send stored token on draft test"
+            );
+            assert_eq!(
+                resolve_github_test_config(&malformed, None).token,
+                "",
+                "malformed existing URL {bad:?} must not send stored token on saved test"
+            );
+        }
+    }
+
+    #[test]
+    fn caldav_merge_and_test_bind_primary_password_to_origin() {
+        let existing = PersistedCalDavConfig {
+            enabled: true,
+            server_url: "https://cal.example.org/dav/".to_owned(),
+            username: "żaneta".to_owned(),
+            password: "hasło-główne-żółć".to_owned(),
+            email_addresses: vec!["zaneta@example.org".to_owned()],
+            calendar_url: "https://cal.example.org/dav/kalendarz/".to_owned(),
+            task_list_url: "https://cal.example.org/dav/zadania/".to_owned(),
+            sync_tasks_bidirectional: false,
+            alarms_enabled: true,
+            ..PersistedCalDavConfig::default()
+        };
+
+        // Same origin (different case, default port, path) and unrelated edits keep password.
+        for same in [
+            "https://cal.example.org/dav/",
+            "https://CAL.example.org:443/inna-ścieżka/",
+            "https://cal.example.org",
+        ] {
+            for input_pwd in [None, Some(String::new())] {
+                let args = SaveCalDavConfigArgs {
+                    enabled: false,
+                    server_url: same.to_owned(),
+                    username: "łukasz".to_owned(),
+                    password: input_pwd,
+                    clear_password: false,
+                    email_addresses: Some(vec!["łukasz@example.org".to_owned()]),
+                    calendar_url: "https://cal.example.org/dav/nowy/".to_owned(),
+                    task_list_url: "https://cal.example.org/dav/nowe-zadania/".to_owned(),
+                    sync_tasks_bidirectional: true,
+                    alarms_enabled: Some(false),
+                    ..SaveCalDavConfigArgs::default()
+                };
+                assert_eq!(
+                    merge_caldav_config(&existing, args.clone()).password,
+                    "hasło-główne-żółć",
+                    "merge should keep password for same origin {same:?}"
+                );
+                assert_eq!(
+                    resolve_caldav_test_config(&existing, Some(args)).password,
+                    "hasło-główne-żółć",
+                    "test should keep password for same origin {same:?}"
+                );
+            }
+        }
+        assert_eq!(
+            resolve_caldav_test_config(&existing, None).password,
+            "hasło-główne-żółć"
+        );
+
+        // Changed origin, scheme, port, empty, or malformed/non-http(s) URL drops password.
+        for bad_or_moved in [
+            "http://cal.example.org/dav/",
+            "https://cal.example.org:8443/dav/",
+            "https://cal.example.org.żółć.pl/dav/",
+            "https://zly.example/dav/",
+            "nie adres",
+            "not-a-url",
+            "https://",
+            "file:///etc/passwd",
+            "ftp://cal.example.org/dav/",
+            "javascript:alert(1)",
+            "",
+        ] {
+            for input_pwd in [None, Some(String::new())] {
+                let args = SaveCalDavConfigArgs {
+                    enabled: true,
+                    server_url: bad_or_moved.to_owned(),
+                    username: "żaneta".to_owned(),
+                    password: input_pwd,
+                    calendar_url: if bad_or_moved.is_empty() {
+                        String::new()
+                    } else {
+                        // Even when calendar_url still points at the old origin, a changed or
+                        // malformed server_url must NOT fall back and reuse the stored password.
+                        "https://cal.example.org/dav/kalendarz/".to_owned()
+                    },
+                    ..SaveCalDavConfigArgs::default()
+                };
+                assert_eq!(
+                    merge_caldav_config(&existing, args.clone()).password,
+                    "",
+                    "merge must drop primary password for {bad_or_moved:?}"
+                );
+                assert_eq!(
+                    resolve_caldav_test_config(&existing, Some(args)).password,
+                    "",
+                    "test must omit primary password for {bad_or_moved:?}"
+                );
+            }
+        }
+
+        // Explicit replacement password works on a new origin; clear_password always clears.
+        let replaced = SaveCalDavConfigArgs {
+            enabled: true,
+            server_url: "https://nowy.łąka.example/dav/".to_owned(),
+            username: "żaneta".to_owned(),
+            password: Some("nowe hasło ąę".to_owned()),
+            clear_password: false,
+            ..SaveCalDavConfigArgs::default()
+        };
+        assert_eq!(
+            merge_caldav_config(&existing, replaced.clone()).password,
+            "nowe hasło ąę"
+        );
+        assert_eq!(
+            resolve_caldav_test_config(&existing, Some(replaced)).password,
+            "nowe hasło ąę"
+        );
+        let cleared = SaveCalDavConfigArgs {
+            enabled: true,
+            server_url: existing.server_url.clone(),
+            password: Some("ignored".to_owned()),
+            clear_password: true,
+            ..SaveCalDavConfigArgs::default()
+        };
+        assert_eq!(merge_caldav_config(&existing, cleared.clone()).password, "");
+        assert_eq!(
+            resolve_caldav_test_config(&existing, Some(cleared)).password,
+            ""
+        );
+
+        // Fallback origin from calendar_url / task_list_url when server_url is blank.
+        let cal_only = PersistedCalDavConfig {
+            enabled: true,
+            server_url: String::new(),
+            calendar_url: "https://kal.example.org/dav/żółć/".to_owned(),
+            task_list_url: String::new(),
+            password: "hasło-kal".to_owned(),
+            ..PersistedCalDavConfig::default()
+        };
+        assert_eq!(
+            merge_caldav_config(
+                &cal_only,
+                SaveCalDavConfigArgs {
+                    enabled: true,
+                    server_url: String::new(),
+                    calendar_url: "https://KAL.example.org:443/dav/inne/".to_owned(),
+                    password: None,
+                    ..SaveCalDavConfigArgs::default()
+                },
+            )
+            .password,
+            "hasło-kal"
+        );
+        assert_eq!(
+            resolve_caldav_test_config(
+                &cal_only,
+                Some(SaveCalDavConfigArgs {
+                    enabled: true,
+                    server_url: "https://kal.example.org".to_owned(),
+                    password: None,
+                    ..SaveCalDavConfigArgs::default()
+                }),
+            )
+            .password,
+            "hasło-kal"
+        );
+        assert_eq!(
+            merge_caldav_config(
+                &cal_only,
+                SaveCalDavConfigArgs {
+                    enabled: true,
+                    server_url: String::new(),
+                    calendar_url: "https://zly.example/dav/żółć/".to_owned(),
+                    password: None,
+                    ..SaveCalDavConfigArgs::default()
+                },
+            )
+            .password,
+            ""
+        );
+
+        let task_only = PersistedCalDavConfig {
+            enabled: true,
+            server_url: String::new(),
+            calendar_url: String::new(),
+            task_list_url: "https://zadania.example.org/lists/1/".to_owned(),
+            password: "hasło-zadania".to_owned(),
+            ..PersistedCalDavConfig::default()
+        };
+        assert_eq!(
+            merge_caldav_config(
+                &task_only,
+                SaveCalDavConfigArgs {
+                    enabled: true,
+                    server_url: String::new(),
+                    calendar_url: String::new(),
+                    task_list_url: "https://ZADANIA.example.org:443/lists/2/".to_owned(),
+                    password: None,
+                    ..SaveCalDavConfigArgs::default()
+                },
+            )
+            .password,
+            "hasło-zadania"
+        );
+        assert_eq!(
+            merge_caldav_config(
+                &task_only,
+                SaveCalDavConfigArgs {
+                    enabled: true,
+                    server_url: String::new(),
+                    calendar_url: String::new(),
+                    task_list_url: "http://zadania.example.org/lists/1/".to_owned(),
+                    password: None,
+                    ..SaveCalDavConfigArgs::default()
+                },
+            )
+            .password,
+            ""
+        );
+
+        // Malformed stored primary URL never preserves or sends its password.
+        let malformed = PersistedCalDavConfig {
+            enabled: true,
+            server_url: "file:///etc/passwd".to_owned(),
+            password: "stary-wyciek".to_owned(),
+            ..PersistedCalDavConfig::default()
+        };
+        assert_eq!(
+            merge_caldav_config(
+                &malformed,
+                SaveCalDavConfigArgs {
+                    enabled: true,
+                    server_url: "file:///etc/passwd".to_owned(),
+                    password: None,
+                    ..SaveCalDavConfigArgs::default()
+                },
+            )
+            .password,
+            ""
+        );
+        assert_eq!(resolve_caldav_test_config(&malformed, None).password, "");
+    }
+
+    #[test]
+    fn caldav_merge_and_test_bind_extra_account_passwords_to_origin() {
+        let existing = PersistedCalDavConfig {
+            enabled: true,
+            server_url: "https://dom.example.org/dav/".to_owned(),
+            username: "jan@dom.example.org".to_owned(),
+            password: "hasło-główne".to_owned(),
+            extra_accounts: vec![
+                PersistedCalDavAccount {
+                    id: "praca-łódź".to_owned(),
+                    label: "Kalendarz żółć — ąćęłńóśźż".to_owned(),
+                    enabled: true,
+                    server_url: "https://praca.example.org/dav/".to_owned(),
+                    username: "jan@praca.example.org".to_owned(),
+                    password: "hasło-praca-żółć".to_owned(),
+                    email_addresses: vec!["jan@praca.example.org".to_owned()],
+                    calendar_url: "https://praca.example.org/dav/cal/".to_owned(),
+                    calendar_name: "Kalendarz żółć".to_owned(),
+                    task_list_url: String::new(),
+                    sync_tasks_bidirectional: false,
+                    alarms_enabled: true,
+                },
+                PersistedCalDavAccount {
+                    id: "zadania-gdańsk".to_owned(),
+                    label: "Zadania — Gdańsk".to_owned(),
+                    enabled: true,
+                    server_url: String::new(),
+                    username: "jan@zadania.example.org".to_owned(),
+                    password: "hasło-zadania-ąę".to_owned(),
+                    email_addresses: Vec::new(),
+                    calendar_url: String::new(),
+                    calendar_name: String::new(),
+                    task_list_url: "https://tasks.example.org/dav/zadania/".to_owned(),
+                    sync_tasks_bidirectional: true,
+                    alarms_enabled: false,
+                },
+            ],
+            ..PersistedCalDavConfig::default()
+        };
+
+        // Same origin with changed metadata/paths preserves each extra account's password.
+        let same_extra = SaveCalDavAccountArgs {
+            id: " praca-łódź ".to_owned(),
+            label: "Kalendarz żółć — ąćęłńóśźż (edytowany)".to_owned(),
+            enabled: false,
+            server_url: "https://PRACA.example.org:443/nowa-ścieżka/".to_owned(),
+            username: "nowy@praca.example.org".to_owned(),
+            password: None,
+            clear_password: false,
+            email_addresses: vec!["nowy@praca.example.org".to_owned()],
+            calendar_url: "https://praca.example.org/dav/inny/".to_owned(),
+            calendar_name: "Święta ąćęłńóśźż".to_owned(),
+            task_list_url: String::new(),
+            sync_tasks_bidirectional: true,
+            alarms_enabled: false,
+        };
+        let same_fallback = SaveCalDavAccountArgs {
+            id: "zadania-gdańsk".to_owned(),
+            label: "Zadania żółć — Gdańsk".to_owned(),
+            enabled: true,
+            server_url: String::new(),
+            username: "jan@zadania.example.org".to_owned(),
+            password: Some(String::new()),
+            clear_password: false,
+            email_addresses: Vec::new(),
+            calendar_url: String::new(),
+            calendar_name: String::new(),
+            task_list_url: "https://TASKS.example.org:443/dav/inne/".to_owned(),
+            sync_tasks_bidirectional: true,
+            alarms_enabled: true,
+        };
+        let merged = merge_caldav_config(
+            &existing,
+            SaveCalDavConfigArgs {
+                enabled: true,
+                server_url: existing.server_url.clone(),
+                extra_accounts: Some(vec![same_extra, same_fallback]),
+                ..SaveCalDavConfigArgs::default()
+            },
+        );
+        assert_eq!(merged.extra_accounts.len(), 2);
+        assert_eq!(merged.extra_accounts[0].password, "hasło-praca-żółć");
+        assert_eq!(merged.extra_accounts[1].password, "hasło-zadania-ąę");
+
+        // Extra-account connection test preserves password only for its own origin.
+        assert_eq!(
+            resolve_caldav_test_config(
+                &existing,
+                Some(SaveCalDavConfigArgs {
+                    enabled: true,
+                    server_url: "https://PRACA.example.org:443/dav/".to_owned(),
+                    username: "jan@praca.example.org".to_owned(),
+                    password: None,
+                    account_id: Some("praca-łódź".to_owned()),
+                    ..SaveCalDavConfigArgs::default()
+                }),
+            )
+            .password,
+            "hasło-praca-żółć"
+        );
+        assert_eq!(
+            resolve_caldav_test_config(
+                &existing,
+                Some(SaveCalDavConfigArgs {
+                    enabled: true,
+                    server_url: "https://tasks.example.org".to_owned(),
+                    username: "jan@zadania.example.org".to_owned(),
+                    password: None,
+                    account_id: Some("zadania-gdańsk".to_owned()),
+                    ..SaveCalDavConfigArgs::default()
+                }),
+            )
+            .password,
+            "hasło-zadania-ąę"
+        );
+
+        // Changed origin, scheme, port, or malformed URL drops password on save AND test.
+        for bad_or_moved in [
+            "http://praca.example.org/dav/",
+            "https://praca.example.org:8443/dav/",
+            "https://praca.example.org.żółć.pl/dav/",
+            "https://dom.example.org/dav/",
+            "https://zly.example/dav/",
+            "nie adres",
+            "https://",
+            "file:///etc/passwd",
+            "ftp://praca.example.org/dav/",
+            "javascript:alert(1)",
+        ] {
+            let moved_merge = merge_caldav_config(
+                &existing,
+                SaveCalDavConfigArgs {
+                    enabled: true,
+                    server_url: existing.server_url.clone(),
+                    extra_accounts: Some(vec![SaveCalDavAccountArgs {
+                        id: "praca-łódź".to_owned(),
+                        label: "Kalendarz żółć — ąćęłńóśźż".to_owned(),
+                        server_url: bad_or_moved.to_owned(),
+                        calendar_url: "https://praca.example.org/dav/cal/".to_owned(),
+                        password: None,
+                        ..SaveCalDavAccountArgs::default()
+                    }]),
+                    ..SaveCalDavConfigArgs::default()
+                },
+            );
+            assert_eq!(
+                moved_merge.extra_accounts[0].password, "",
+                "merge must drop extra account password for {bad_or_moved:?}"
+            );
+
+            let moved_test = resolve_caldav_test_config(
+                &existing,
+                Some(SaveCalDavConfigArgs {
+                    enabled: true,
+                    server_url: bad_or_moved.to_owned(),
+                    calendar_url: "https://praca.example.org/dav/cal/".to_owned(),
+                    password: None,
+                    account_id: Some("praca-łódź".to_owned()),
+                    ..SaveCalDavConfigArgs::default()
+                }),
+            );
+            assert_eq!(
+                moved_test.password, "",
+                "test must omit extra account password for {bad_or_moved:?}"
+            );
+        }
+
+        // Unknown account_id must never receive the primary account's password even on primary URL.
+        assert_eq!(
+            resolve_caldav_test_config(
+                &existing,
+                Some(SaveCalDavConfigArgs {
+                    enabled: true,
+                    server_url: existing.server_url.clone(),
+                    username: existing.username.clone(),
+                    password: None,
+                    account_id: Some("nieznane-konto".to_owned()),
+                    ..SaveCalDavConfigArgs::default()
+                }),
+            )
+            .password,
+            ""
+        );
+
+        // Explicit new password works for extra account test & save; clear_password clears it.
+        let new_pwd_test = resolve_caldav_test_config(
+            &existing,
+            Some(SaveCalDavConfigArgs {
+                enabled: true,
+                server_url: "https://nowa-praca.example.org/dav/".to_owned(),
+                username: "jan@praca.example.org".to_owned(),
+                password: Some("nowe-hasło-praca".to_owned()),
+                account_id: Some("praca-łódź".to_owned()),
+                ..SaveCalDavConfigArgs::default()
+            }),
+        );
+        assert_eq!(new_pwd_test.password, "nowe-hasło-praca");
+
+        let cleared_test = resolve_caldav_test_config(
+            &existing,
+            Some(SaveCalDavConfigArgs {
+                enabled: true,
+                server_url: "https://praca.example.org/dav/".to_owned(),
+                password: Some("ignored".to_owned()),
+                clear_password: true,
+                account_id: Some("praca-łódź".to_owned()),
+                ..SaveCalDavConfigArgs::default()
+            }),
+        );
+        assert_eq!(cleared_test.password, "");
+
+        // Connection test with blank server_url omits stored password even if calendar_url matches.
+        assert_eq!(
+            resolve_caldav_test_config(
+                &existing,
+                Some(SaveCalDavConfigArgs {
+                    enabled: true,
+                    server_url: String::new(),
+                    calendar_url: "https://praca.example.org/dav/cal/".to_owned(),
+                    password: None,
+                    account_id: Some("praca-łódź".to_owned()),
+                    ..SaveCalDavConfigArgs::default()
+                }),
+            )
+            .password,
+            ""
+        );
+
+        // IPv6 host + port origin scoping works identically.
+        let ipv6_existing = PersistedCalDavConfig {
+            enabled: true,
+            server_url: "https://[::1]:8443/dav/".to_owned(),
+            password: "hasło-ipv6".to_owned(),
+            ..PersistedCalDavConfig::default()
+        };
+        assert_eq!(
+            merge_caldav_config(
+                &ipv6_existing,
+                SaveCalDavConfigArgs {
+                    enabled: true,
+                    server_url: "https://[::1]:8443/inny/".to_owned(),
+                    password: None,
+                    ..SaveCalDavConfigArgs::default()
+                },
+            )
+            .password,
+            "hasło-ipv6"
+        );
+        assert_eq!(
+            merge_caldav_config(
+                &ipv6_existing,
+                SaveCalDavConfigArgs {
+                    enabled: true,
+                    server_url: "https://[::1]:9443/dav/".to_owned(),
+                    password: None,
+                    ..SaveCalDavConfigArgs::default()
+                },
+            )
+            .password,
+            ""
+        );
     }
 }
