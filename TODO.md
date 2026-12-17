@@ -31,16 +31,6 @@ orchestrator runs.
 
 ## Backlog
 
-- **[P1-CI] Flaky Vitest 5000ms default timeout on full-`<App />` jsdom tests under CI load** *(recurring CI flake across PR #833 `LifecycleTools.test.tsx:133` and PR #836 `CommandPalette.behaviour.test.tsx:520` + `SettingsParityM7.test.tsx:63`, 2026-12-17)*
-  - **Scope:** `web/vitest.config.ts` (`:15-24`), plus check `web/src/shell/LifecycleTools.test.tsx`, `web/src/shell/CommandPalette.behaviour.test.tsx`, `web/src/views/SettingsParityM7.test.tsx` (and `.github/workflows/web.yml` if needed)
-  - **Problem:**
-    - `web/vitest.config.ts:15-24` does not configure `testTimeout` (leaving Vitest's `5000ms` default) and sets `maxWorkers: process.env.CI ? undefined : 2`. Under CI CPU contention across 224 jsdom test files (~590s total test CPU time in 325s wall-clock on PR #836), unrelated full-`<App />` tests time out at `5000ms` on one CI trigger while passing on the parallel run of the exact same commit.
-  - **Done when:**
-    - Configure an appropriate global `testTimeout` (e.g. `15_000`–`20_000` ms) and verify `maxWorkers` / jsdom teardown / leaked timers in `web/vitest.config.ts` (and inspect the three timed-out tests for unnecessary waits or leaked handles) so full-suite `Web frontend` runs complete reliably without spurious 5000ms timeouts.
-  - **Tests:**
-    - Failing-first regression test verifying `web/vitest.config.ts` enforces a CI-safe `testTimeout >= 15000` (fails on current default/undefined) and running `npm --prefix web run check` cleanly.
-    - Command: `npm --prefix web run check`.
-
 - **[P1-BUG] Desktop and Android keep and send stored Git token / CalDAV password for a newly entered server** *(verified from PR #825, 2026-12-17)*
   - **Scope:** `src-tauri/src/integrations.rs` (`merge_github_config` `:878`, `merge_caldav_config` `:910`, `github_test_connection` `:3812`, `caldav_test_connection` `:4180`)
   - **Problem:**
@@ -92,17 +82,6 @@ orchestrator runs.
   - **Tests:**
     - Failing-first Vitest (settings invoke plugin), Rust test (`reminders` builds Android schedule including CalDAV `"Wizyta u dentysty ąę"` `-PT30M`), and JVM test (30 min snooze -> `now + 30 min`).
     - Commands: `npm --prefix web run check`, `(cd src-tauri && cargo test --locked reminders)`.
-
-- **[P2-BUG] Android foreground `AgentService` misses remote paired-device running threads and lacks working "Stop" button** *(council-audit-2 Fable 5.2, 2026-12-17)*
-  - **Scope:** `web/src/shell/AndroidPlatformBridge.tsx` (`:264-273`), `web/src/views/AgentsView.tsx`, `src-tauri/plugins/brulion-android/android/src/main/java/io/github/januszbit/brulion/android/BrulionAndroidPlugin.kt`, `src-tauri/plugins/brulion-android/android/src/main/java/io/github/januszbit/brulion/android/AgentService.kt`
-  - **Problem:**
-    - `AndroidPlatformBridge` only counts `agentThreads`, ignoring remote paired-device threads in `AgentsView` so Android can freeze the WebView mid-turn when the screen turns off.
-    - `BrulionAndroidPlugin.setAgentService` always passes `stop = ""` (omitting the Stop action promised in `docs/ANDROID.md`), and `stopRequested` does not cancel the active turn.
-  - **Done when:**
-    - Active remote running threads keep `AgentService` alive; the notification displays the localized Stop button which cancels the active turn cleanly.
-  - **Tests:**
-    - Failing-first Vitest with remote `running` thread + JVM test verifying Stop action label on notification.
-    - Command: `npm --prefix web run check`.
 
 - **[P2-BUG] Android system Back exits the whole view instead of closing open panels in Bases, Search, Tasks, Agents, and PDF viewer** *(council-audit-2 Fable 5.2, 2026-12-17)*
   - **Scope:** `web/src/views/BasesView.tsx` (`:2009`), `web/src/views/SearchView.tsx` (`:898`), `web/src/views/TasksView.tsx`, `web/src/views/AgentsView.tsx`, `web/src/views/m10a/pdf/PdfViewer.tsx`
