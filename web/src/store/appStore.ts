@@ -1854,6 +1854,13 @@ function syncBorderlessSheetAttribute(enabled: boolean): void {
   }
 }
 
+/** The reply of an AI turn that failed: what had been written before it broke off, then the error. */
+function failedAiReplyText(language: UiLanguage, partialText: string, message: string): string {
+  const notice = translate(language, 'agentsAiErrorReply', { message });
+  const partial = partialText.trimEnd();
+  return partial ? `${partial}\n\n${notice}` : notice;
+}
+
 const INITIAL_BORDERLESS_SHEET = readPersistedBorderlessSheet();
 syncBorderlessSheetAttribute(INITIAL_BORDERLESS_SHEET);
 
@@ -5504,7 +5511,8 @@ export const useAppStore = create<AppState>((set, get) => ({
             settled = true;
             teardown();
 
-            const streamSnapshot = get().activeAiStream;
+            const activeStream = get().activeAiStream;
+            const streamSnapshot = activeStream?.streamId === streamId ? activeStream : null;
             await acpThreadSession({
               threadId: targetThreadId,
               ...(effectiveProject ? { project: effectiveProject } : {}),
@@ -5542,8 +5550,9 @@ export const useAppStore = create<AppState>((set, get) => ({
               const errorMessage = {
                 id: replyMessageId,
                 role: 'assistant' as const,
-                text: translate(get().language, 'agentsAiErrorReply', { message: errMsg }),
+                text: failedAiReplyText(get().language, finalText, errMsg),
                 timestamp: replyTimestamp,
+                ...(finalThinking?.trim() ? { thinking: finalThinking } : {}),
                 workLog: resolvedAgentName,
               };
               set((state) => {
@@ -5962,18 +5971,48 @@ export const useAppStore = create<AppState>((set, get) => ({
 
         const replyTime = new Date();
         const replyTimestamp = `${pad2(replyTime.getHours())}:${pad2(replyTime.getMinutes())}`;
-        const streamSnapshot = get().activeAiStream;
+        const activeStream = get().activeAiStream;
+        const streamSnapshot = activeStream?.streamId === streamId ? activeStream : null;
         const wasStopped = streamSnapshot?.status === 'stopped';
-        set({ activeAiStream: null });
+        if (streamSnapshot) set({ activeAiStream: null });
 
-        if (res.ok || (wasStopped && (res.text || streamSnapshot?.text))) {
+        const answered = res.ok || (wasStopped && Boolean(res.text || streamSnapshot?.text));
+        const errMsg = res.error || streamSnapshot?.error || 'Unknown AI provider error';
+        // What a broken-off stream had already produced stays in the thread, beside the error.
+        const hasPartialContent = Boolean(
+          res.text.trim() ||
+            streamSnapshot?.text.trim() ||
+            res.thinking.trim() ||
+            streamSnapshot?.thinking.trim() ||
+            res.proposedChanges.length ||
+            streamSnapshot?.proposedChanges.length ||
+            res.question ||
+            streamSnapshot?.question ||
+            res.drawings.length ||
+            streamSnapshot?.drawings.length,
+        );
+
+        if (!answered) {
+          get().pushToast({
+            id: `ai-error-${Date.now()}`,
+            message: translate(language, 'agentsAiErrorToast', { message: errMsg }),
+            tone: 'danger',
+          });
+        }
+
+        if (answered || hasPartialContent) {
           const resolvedModel = res.model || activeModelLabel;
           const tokenSuffix =
             res.inputTokens > 0 || res.outputTokens > 0
               ? ` · ${res.inputTokens} in / ${res.outputTokens} out`
               : '';
-          const finalText = res.text || streamSnapshot?.text || '';
-          const finalThinking = res.thinking || streamSnapshot?.thinking || undefined;
+          const replyText = res.text.trim() ? res.text : streamSnapshot?.text || '';
+          const finalText = answered ? replyText : failedAiReplyText(language, replyText, errMsg);
+          const finalState: AgentThread['state'] = answered ? 'idle' : 'failed';
+          const streamedThinking = res.thinking.trim()
+            ? res.thinking
+            : streamSnapshot?.thinking ?? '';
+          const finalThinking = streamedThinking.trim() ? streamedThinking : undefined;
           const finalWorkLog = res.workLog || `${resolvedModel}${tokenSuffix}`;
           const streamStatusByChangeId = new Map<string, AgentProposedChange['status']>();
           for (const sc of streamSnapshot?.proposedChanges ?? []) {
@@ -6013,7 +6052,7 @@ export const useAppStore = create<AppState>((set, get) => ({
                 ? {
                     ...th,
                     model: resolvedModel,
-                    state: 'idle' as const,
+                    state: finalState,
                     updatedAgo: replyTimestamp,
                     changedFilesCount: changedFiles.length || th.changedFilesCount,
                     messages: [...th.messages, assistantMessage],
@@ -6026,7 +6065,8 @@ export const useAppStore = create<AppState>((set, get) => ({
             };
           });
 
-          // Persist the completed turn into `<vault>/.brulion/chats/<threadId>.json`
+          // Persist the turn (a broken-off one too, with what it had written) into
+          // `<vault>/.brulion/chats/<threadId>.json`
           try {
             const persisted = await client.call('agents.recordTurn', {
               threadId: targetThreadId,
@@ -6061,11 +6101,14 @@ export const useAppStore = create<AppState>((set, get) => ({
                   }
                 }
               }
+              const persistedThread: AgentThread = answered
+                ? persisted.thread
+                : { ...persisted.thread, state: finalState };
               const mergedThread: AgentThread =
                 decidedByChangeId.size === 0
-                  ? persisted.thread
+                  ? persistedThread
                   : {
-                      ...persisted.thread,
+                      ...persistedThread,
                       messages: persisted.thread.messages.map((msg) => {
                         if (!msg.proposedChanges || msg.proposedChanges.length === 0) return msg;
                         let changed = false;
@@ -6114,11 +6157,10 @@ export const useAppStore = create<AppState>((set, get) => ({
             // Keep in-memory thread if vault isn't writable
           }
         } else {
-          const errMsg = res.error || 'Unknown AI provider error';
           const errorMessage = {
             id: replyMessageId,
             role: 'assistant' as const,
-            text: translate(language, 'agentsAiErrorReply', { message: errMsg }),
+            text: failedAiReplyText(language, '', errMsg),
             timestamp: replyTimestamp,
             workLog: res.model || activeModelLabel,
           };
@@ -6137,11 +6179,6 @@ export const useAppStore = create<AppState>((set, get) => ({
               agentThreads: nextThreads,
               runningAgentsCount: nextThreads.filter((th) => th.state === 'working').length,
             };
-          });
-          get().pushToast({
-            id: `ai-error-${Date.now()}`,
-            message: translate(language, 'agentsAiErrorToast', { message: errMsg }),
-            tone: 'danger',
           });
         }
         return;
