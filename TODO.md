@@ -57,16 +57,6 @@ orchestrator runs.
     - Failing-first Vitest tests in `CommandPalette.behaviour.test.tsx`, `AppShell.shortcuts.test.tsx`, and a dictation-in-Journal Vitest test using `"Zażółć gęślą jaźń"`.
     - Command: `npm --prefix web run check`.
 
-- **[P1-BUG] Android UI exposes live mic/camera WebView controls that always fail with Permission Denied (`RECORD_AUDIO`/`CAMERA` intentionally absent per `docs/PRIVACY.md`)** *(council-audit-2 Fable 5.2, 2026-12-17)*
-  - **Scope:** `web/src/shell/VoiceNoteStrip.tsx` (`:135`), `web/src/shell/LiveDictationBar.tsx` (`:169`), `web/src/views/PageQrModal.tsx` (`:400`), `web/src/views/AgentsView.tsx` (dictate button on Android)
-  - **Problem:**
-    - Per `docs/PRIVACY.md` and `docs/GOOGLE_PLAY.md:382` (enforced by `brulion-android/src/lib.rs:597-607`), the Android manifest intentionally omits `RECORD_AUDIO`, `MODIFY_AUDIO_SETTINGS`, and `CAMERA`, so WebView `getUserMedia` is always rejected without prompt. Yet the Android UI displays live mic/dictation/camera QR buttons that always end in "Permission denied".
-  - **Done when:**
-    - Without adding forbidden manifest permissions, Android hides or gracefully replaces unsupported WebView `getUserMedia` mic/camera controls (e.g., QR code scan via file/image upload or system share/camera intent where applicable, and clear platform gating for WebView mic capture).
-  - **Tests:**
-    - Failing-first Vitest tests with `platform: 'android'` verifying no dead `getUserMedia`-only mic/camera buttons fail silently, while desktop/browser behavior stays intact.
-    - Commands: `npm --prefix web run check`, `(cd src-tauri && cargo test --locked --workspace privacy)`.
-
 - **[P1-BUG] A failed AI stream's partial answer disappears from the chat** *(verified from PR #784, 2026-12-17)*
   - **Scope:** `web/src/store/appStore.ts` (`:5842`, `:5990-5997`)
   - **Problem:**
@@ -76,6 +66,15 @@ orchestrator runs.
   - **Tests:**
     - Failing-first Vitest store test where the stream resolves with `{ ok: false, text: 'Zażółć gęślą', error: 'Connection lost' }` (and another with streamed `thinking`), verifying both the partial content and the error remain visible in the thread.
     - Command: `npm --prefix web run check`.
+
+- **[P1-BUG] Document scanner (`ScanView`) calls `getUserMedia` on Android where `CAMERA` is intentionally omitted, trapping users in a dead "Allow in system settings" state** *(verified from PR #801, 2026-12-17)*
+  - **Scope:** `web/src/views/m10a/scan/ScanView.tsx` (`:263-328`, denied state UI), `web/src/i18n/{en,pl,de}.ts`
+  - **Problem:**
+    - Opening "Scan with camera" immediately invokes `navigator.mediaDevices.getUserMedia({ video: ... })` (`ScanView.tsx:278`, `:321`). Because Android intentionally omits the `CAMERA` permission per `docs/PRIVACY.md`, WebView always rejects with `NotAllowedError`, landing in `cameraState === 'denied'` with a dead "Try the camera again" button and `scanCameraDeniedHint` ("Allow the camera in the system settings…"), which cannot be granted.
+  - **Done when:**
+    - Without adding any forbidden Android manifest permission, Android (`platform === 'android'`) never calls WebView `getUserMedia`, hides the dead retry button and misleading system-settings advice, and opens cleanly onto photo import (or system camera intent `captureAndroidCameraPhoto` if available) while keeping desktop and browser live-camera behavior unchanged.
+  - **Tests:**
+    - Failing-first Vitest in `ScanView.test.tsx` with `platform: 'android'` (asserts `getUserMedia` is never called, no dead retry/settings hint, photo import works with Polish filename `Faktura żółć.jpg`) and `linux` (live camera stays intact); `npm --prefix web run check`.
 
 - **[P2-BUG] `AcpSharePanel` Error Retry toggles sharing ON/OFF, address row overflows mobile, and Secret Drop files outlive TTL and app exit** *(council-audit-1 Opus 5.5 + council-audit-4 Sonnet 5.5 + council-audit-5 Gemini 4 Hydrogen, 2026-12-17)*
   - **Scope:** `web/src/views/AcpSharePanel.tsx` (`:580-594`, `:687-703`), `web/src/styles/settings-parity.css` (`:62-67`), `src-tauri/src/acp_agents.rs` (`:921`), `src-tauri/src/lib.rs`
