@@ -140,8 +140,15 @@ pub fn event_notifications(
                 if rel.days.abs() > lead || rel.seconds.abs() > (lead + 1) * 86_400 {
                     continue;
                 }
-                let base = if a.from_end { &o.end } else { &o.start };
-                let Some(zoned) = in_zone(base, zone) else {
+                let (instant, base) = if a.from_end {
+                    (o.end_instant, &o.end)
+                } else {
+                    (o.start_instant, &o.start)
+                };
+                let Some(zoned) = instant
+                    .map(|ts| ts.to_zoned_datetime(zone.clone()))
+                    .or_else(|| in_zone(base, zone))
+                else {
                     continue;
                 };
                 let Ok(span) = Span::new().try_days(rel.days) else {

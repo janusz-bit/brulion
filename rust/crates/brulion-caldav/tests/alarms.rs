@@ -490,6 +490,131 @@ fn exact_instant_inside_the_repeated_hour() {
 }
 
 #[test]
+fn utc_event_in_repeated_hour_preserves_offset() {
+    // 25 October 2026 in Warsaw: 02:00–02:59 CEST is 00:00Z–00:59Z, and the second 02:00–02:59
+    // CET is 01:00Z–01:59Z.
+    let (from, to) = (local(2026, 10, 23, 0, 0), local(2026, 10, 26, 0, 0));
+
+    // Second 02:45 (CET) in UTC.
+    let second_utc = vevent(
+        "second-utc",
+        &format!(
+            "DTSTART:20261025T014500Z\r\nSUMMARY:Spotkanie nocne — żółć ąćęłńóśźż\r\n{}",
+            display("TRIGGER:-PT30M")
+        ),
+    );
+    assert_eq!(
+        instants(&second_utc, &from, &to),
+        vec![(
+            "2026-10-25T01:15:00Z".to_owned(),
+            "Spotkanie nocne — żółć ąćęłńóśźż".to_owned(),
+        )]
+    );
+
+    // First 02:45 (CEST) in UTC still rings in the first hour.
+    let first_utc = vevent(
+        "first-utc",
+        &format!(
+            "DTSTART:20261025T004500Z\r\nSUMMARY:Zmiana czasu — łąka\r\n{}",
+            display("TRIGGER:-PT30M")
+        ),
+    );
+    assert_eq!(
+        instants(&first_utc, &from, &to),
+        vec![(
+            "2026-10-25T00:15:00Z".to_owned(),
+            "Zmiana czasu — łąka".to_owned(),
+        )]
+    );
+}
+
+#[test]
+fn tzid_event_in_second_repeated_hour_preserves_offset() {
+    let (from, to) = (local(2026, 10, 23, 0, 0), local(2026, 10, 26, 0, 0));
+
+    // Cross-timezone TZID whose unambiguous instant maps to Warsaw's second 02:45 CET (01:45Z).
+    let ny_tzid = vevent(
+        "ny-tzid",
+        &format!(
+            "DTSTART;TZID=America/New_York:20261024T214500\r\nSUMMARY:Nowy Jork — żółw\r\n{}",
+            display("TRIGGER:-PT30M")
+        ),
+    );
+    assert_eq!(
+        instants(&ny_tzid, &from, &to),
+        vec![(
+            "2026-10-25T01:15:00Z".to_owned(),
+            "Nowy Jork — żółw".to_owned(),
+        )]
+    );
+}
+
+#[test]
+fn related_end_in_second_repeated_hour_preserves_offset() {
+    let (from, to) = (local(2026, 10, 23, 0, 0), local(2026, 10, 26, 0, 0));
+
+    // RELATED=END when DTEND falls in the second 02:45 CET (01:45Z).
+    let related_end = vevent(
+        "rel-end",
+        &format!(
+            "DTSTART:20261025T003000Z\r\nDTEND:20261025T014500Z\r\nSUMMARY:Koniec w powtórzonej godzinie\r\n{}",
+            display("TRIGGER;RELATED=END:-PT30M")
+        ),
+    );
+    assert_eq!(
+        instants(&related_end, &from, &to),
+        vec![(
+            "2026-10-25T01:15:00Z".to_owned(),
+            "Koniec w powtórzonej godzinie".to_owned(),
+        )]
+    );
+
+    // DTSTART is 02:45 CEST (00:45Z) and DTEND is 02:15 CET (01:15Z): end wall clock < start
+    // wall clock, yet end_instant is 30 minutes after start_instant.
+    let related_end_after_first = vevent(
+        "rel-end-2",
+        &format!(
+            "DTSTART:20261025T004500Z\r\nDTEND:20261025T011500Z\r\nSUMMARY:Krótki koniec po zmianie\r\n{}",
+            display("TRIGGER;RELATED=END:-PT10M")
+        ),
+    );
+    assert_eq!(
+        instants(&related_end_after_first, &from, &to),
+        vec![(
+            "2026-10-25T01:05:00Z".to_owned(),
+            "Krótki koniec po zmianie".to_owned(),
+        )]
+    );
+}
+
+#[test]
+fn recurring_utc_event_crossing_dst_fallback_preserves_offset() {
+    let (from, to) = (local(2026, 10, 23, 0, 0), local(2026, 10, 26, 0, 0));
+
+    // Recurring UTC series crossing DST fall-back whose second occurrence lands in the second 02:45 CET.
+    let recurring_utc = vevent(
+        "rec-utc",
+        &format!(
+            "DTSTART:20261024T014500Z\r\nRRULE:FREQ=DAILY;COUNT=2\r\nSUMMARY:Seria UTC — źródło\r\n{}",
+            display("TRIGGER:-PT30M")
+        ),
+    );
+    assert_eq!(
+        instants(&recurring_utc, &from, &to),
+        vec![
+            (
+                "2026-10-24T01:15:00Z".to_owned(),
+                "Seria UTC — źródło".to_owned(),
+            ),
+            (
+                "2026-10-25T01:15:00Z".to_owned(),
+                "Seria UTC — źródło".to_owned(),
+            ),
+        ]
+    );
+}
+
+#[test]
 fn notification_fields() {
     let event = vevent(
         "x",
