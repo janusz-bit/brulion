@@ -87,19 +87,6 @@ orchestrator runs.
     - Failing-first Vitest (settings invoke plugin), Rust test (`reminders` builds Android schedule including CalDAV `"Wizyta u dentysty ąę"` `-PT30M`), and JVM test (30 min snooze -> `now + 30 min`).
     - Commands: `npm --prefix web run check`, `(cd src-tauri && cargo test --locked reminders)`.
 
-- **[P2-BUG] `appStore` state bugs: CalDAV mutations reload wrong month, `loadAttachments` ignores sequence counter, Back/Forward drops PDF/WebViewer target, and `openGymShortcut` hijacks `ExtensionsView`** *(council-audit-3 Gemini 4 Neon, 2026-12-17)*
-  - **Scope:** `web/src/store/appStore.ts` (`currentTargetFromState` `:1313-1333`, `navigate` `:3516-3525`, CalDAV `:4705-4782`, `openGymShortcut` `:5205-5208`, `loadAttachments` `:7437-7458`)
-  - **Problem:**
-    - `syncCaldavNow`, `createCaldavEvent`, `updateCaldavEvent`, `deleteCaldavEvent`, `rsvpCaldavEvent` reload `monthRangeForIsoDate(selectedCalendarDate)` instead of visible `calendarRange`, making events in another visible month disappear.
-    - `loadAttachments` increments `attachmentsLoadSeq` without capturing/checking it after `await`, letting stale filter responses overwrite newer ones.
-    - `currentTargetFromState` and `sameSpot` omit `filePath` and `url`, breaking Back/Forward for PDF and WebViewer tabs.
-    - `openGymShortcut` sets stale `preferredExtensionId: 'gym'` which `GymView` never clears, hijacking the next visit to `ExtensionsView`.
-  - **Done when:**
-    - All five CalDAV actions reload `get().calendarRange`; `loadAttachments` drops stale sequence/vault responses; Back/Forward preserves and compares PDF `filePath` and WebViewer `url`; `openGymShortcut` navigates to `'gym'` without setting `preferredExtensionId`.
-  - **Tests:**
-    - Failing-first Vitest tests in `CalendarView.test.tsx`, `AttachmentsView.test.tsx`, `appStore` navigation history test, and `ExtensionsVmUi.test.tsx` with Polish paths/titles (`Załączniki/umowa-źródłowa.pdf#page=3`, `Spotkanie żółw`).
-    - Command: `npm --prefix web run check`.
-
 - **[P2-BUG] "Cancel" in the deletion-guard modal fails on desktop and leaves the modal open** *(audit W3-CRYPTO-SYNC-PUBLISH, 2026-12-16)*
   - **Scope:** `src-tauri/src/sync.rs` (`sync_resolve_deletion_guard`, `:2050-2060`), `web/src/store/appStore.ts` (`resolveSyncDeletionGuard`, `:5067-5072`)
   - **Problem:**
