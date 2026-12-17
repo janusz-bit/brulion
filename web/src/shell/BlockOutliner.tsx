@@ -34,6 +34,13 @@ import { useAppStore } from '@/store/appStore';
 import { BACK_PRIORITY, useAndroidBackHandler } from './androidBack';
 import { BlockItem, findWikiLinkAtCaret, type BlockCommentCount } from './BlockItem';
 import { detectInlineRichBlock } from './InlineRichBlock';
+import {
+  MOBILE_BLOCK_TARGET_EVENT,
+  insertionSnippet,
+  type MobileBlockTarget,
+  type MobileBlockTargetRequest,
+} from './mobileBlockTarget';
+import { cycleBlockList, stripLeadingListMarkers } from './mobileListStyle';
 import type { ParsedFootnoteItem } from './OfmBlocks';
 import { BlockMenu, type BlockMenuAction } from './BlockMenu';
 import { DateChipMenu, type DateChipKind, type DateChipMenuValue } from './DateChipMenu';
@@ -248,6 +255,9 @@ export interface BlockOutlinerProps {
    */
   documentMode?: boolean;
 }
+
+/** `data-block-input` of the add-a-block row's editor. */
+const APPEND_BLOCK_INPUT = '__append__';
 
 export function BlockOutliner({
   pageId,
@@ -475,6 +485,9 @@ export function BlockOutliner({
   const pointerBandPointerIdRef = useRef<number | null>(null);
   const longPressTimerRef = useRef<number | null>(null);
   const bulletGestureCleanupRef = useRef<(() => void) | null>(null);
+  // The block (or the add-a-block row) whose editor stays open while a picker has the focus.
+  const heldBlockRef = useRef<string | null>(null);
+  const outlinerRootRef = useRef<HTMLDivElement | null>(null);
   const suppressNextBulletClickRef = useRef<string | null>(null);
   const prevVimModeRef = useRef(vimMode);
 
@@ -1504,6 +1517,7 @@ export function BlockOutliner({
 
   const handleBlurBlock = useCallback(
     (blockId: string) => {
+      if (heldBlockRef.current === blockId) return;
       if (pendingSplitRef.current?.sourceBlockId === blockId) {
         pendingSplitRef.current = null;
       }
@@ -3073,6 +3087,7 @@ export function BlockOutliner({
     if (nextFocused && appendWrapRef.current?.contains(nextFocused)) {
       return;
     }
+    if (heldBlockRef.current === APPEND_BLOCK_INPUT) return;
     if (skipAppendBlurCommitRef.current) {
       skipAppendBlurCommitRef.current = false;
       return;
@@ -3227,8 +3242,94 @@ export function BlockOutliner({
     return map;
   }, [blocks]);
 
+  // ── The mobile toolbar (`MobileKeyboardBar`) ───────────────────────────────
+  const cycleBlockListStyle = async (blockId: string, draft: string): Promise<boolean> => {
+    if (!(await flushTextIfDirty(blockId, draft))) return false;
+    // Writes nothing (the text is saved): the note's source and lines as they are now.
+    const state = await runEditorCommand(pageId, { type: 'updateBlock', blockId, text: draft });
+    if (!state) return false;
+    const index = state.blocks.findIndex((b) => b.id === blockId);
+    const cycle = cycleBlockList(state.source, state.blocks, index, documentMode);
+    if (!cycle) return false;
+    const next = await runEditorCommand(pageId, { type: 'replaceSource', source: cycle.source });
+    const block = next?.blocks.find((b) => b.line === cycle.line) ?? next?.blocks[index];
+    if (block) {
+      // Only when the editor has to show something else: what is being typed is left alone.
+      if (block.text !== draft) setDraftSyncVersion((v) => v + 1);
+      if (block.id !== blockId || block.text !== draft) {
+        setFocusedBlockId(block.id);
+        setPendingCaret({ blockId: block.id, offset: block.text.length });
+      }
+    }
+    return cycle.listed;
+  };
+
+  const provideBlockTarget = (field: HTMLElement): MobileBlockTarget => {
+    const blockId = field.getAttribute('data-block-input');
+    const targetPageId = pageId;
+    return {
+      cycleList: async (draft) => {
+        if (blockId === APPEND_BLOCK_INPUT) {
+          // No block yet: it will be a bullet, so a typed marker would double it.
+          setAppendDraft(stripLeadingListMarkers(draft).text);
+          return false;
+        }
+        return blockId ? cycleBlockListStyle(blockId, draft) : false;
+      },
+      hold: (draft) => {
+        heldBlockRef.current = blockId;
+        // An empty new block is about to get something: leaving it does not delete it.
+        if (ephemeralEmptyBlockIdRef.current === blockId) ephemeralEmptyBlockIdRef.current = null;
+        // Saved now: the app may be left for the picker, and the editor may not come back.
+        if (blockId && blockId !== APPEND_BLOCK_INPUT) {
+          runSafely(flushTextIfDirty(blockId, draft));
+        }
+        return () => {
+          if (heldBlockRef.current === blockId) heldBlockRef.current = null;
+        };
+      },
+      insertDetached: async (snippet, offset, draft) => {
+        const append = { type: 'appendBlock', text: snippet } as const;
+        if (!blockId || blockId === APPEND_BLOCK_INPUT) {
+          await runEditorCommand(targetPageId, append);
+          return;
+        }
+        const shown = shownRef.current;
+        const current =
+          shown.pageId === targetPageId ? shown.blocks.find((b) => b.id === blockId) : undefined;
+        const base = current?.text ?? draft;
+        const at = Math.min(offset, base.length);
+        const text = `${base.slice(0, at)}${insertionSnippet(base, at, snippet)}${base.slice(at)}`;
+        try {
+          await runEditorCommand(targetPageId, {
+            type: 'updateBlock',
+            blockId,
+            text,
+            baseText: base,
+          });
+        } catch {
+          // The block is gone: the picture still goes into its page.
+          await runEditorCommand(targetPageId, append);
+        }
+      },
+    };
+  };
+  const provideBlockTargetRef = useRef(provideBlockTarget);
+  provideBlockTargetRef.current = provideBlockTarget;
+
+  useEffect(() => {
+    const root = outlinerRootRef.current;
+    const onRequest = (event: Event) => {
+      const { detail } = event as CustomEvent<MobileBlockTargetRequest>;
+      detail.provide(provideBlockTargetRef.current(event.target as HTMLElement));
+    };
+    root?.addEventListener(MOBILE_BLOCK_TARGET_EVENT, onRequest);
+    return () => root?.removeEventListener(MOBILE_BLOCK_TARGET_EVENT, onRequest);
+  }, []);
+
   return (
     <div
+      ref={outlinerRootRef}
       className={[
         'block-outliner',
         documentMode ? 'block-outliner--document' : '',
@@ -3513,7 +3614,7 @@ export function BlockOutliner({
                       rows={appendLineCount}
                       className="block-input block-input--append"
                       aria-label={t('outlinerAppendBlockAria')}
-                      data-block-input="__append__"
+                      data-block-input={APPEND_BLOCK_INPUT}
                       data-testid="outliner-append-input"
                       placeholder={
                         visibleEntries.length === 0

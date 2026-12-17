@@ -1,0 +1,340 @@
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { App } from '@/App';
+import {
+  BrulionClient,
+  createMockTransport,
+  type EditorBlock,
+  type RpcMethodName,
+  type RpcParams,
+  type RpcResult,
+  type RpcTransport,
+} from '@/rpc';
+import { useAppStore } from '@/store/appStore';
+import { MobileKeyboardBar } from './MobileKeyboardBar';
+
+function setViewportWidth(width: number) {
+  Object.defineProperty(window, 'innerWidth', {
+    writable: true,
+    configurable: true,
+    value: width,
+  });
+  window.dispatchEvent(new Event('resize'));
+}
+
+interface Recorded {
+  method: string;
+  params: unknown;
+  result: unknown;
+}
+
+/**
+ * The mock notebook, answering `editor.command` as the Rust shell does where it matters here:
+ * each block names the source line it starts on (the mock's source has one block per line).
+ */
+function recordingTransport(calls: Recorded[]): RpcTransport {
+  const base = createMockTransport({ language: 'en' });
+  return {
+    kind: 'mock',
+    async call<M extends RpcMethodName>(method: M, params: RpcParams<M>): Promise<RpcResult<M>> {
+      let result = await base.call(method, params);
+      if (method === 'editor.command') {
+        const state = result as RpcResult<'editor.command'>;
+        const lines = state.source
+          .split('\n')
+          .flatMap((text, line) => (text.trim() ? [line] : []));
+        result = {
+          ...state,
+          blocks: state.blocks.map((block: EditorBlock, index) => ({
+            ...block,
+            line: lines[index],
+          })),
+        } as RpcResult<M>;
+      }
+      calls.push({ method, params, result });
+      return result;
+    },
+    subscribe(listener) {
+      return base.subscribe(listener);
+    },
+  };
+}
+
+function lastSource(calls: Recorded[]): string {
+  const call = calls.filter((c) => c.method === 'editor.command').at(-1);
+  return (call!.result as RpcResult<'editor.command'>).source;
+}
+
+function blockInput(): HTMLTextAreaElement {
+  const el = document.querySelector<HTMLTextAreaElement>(
+    'textarea.block-input:not(.block-input--append)',
+  );
+  expect(el).not.toBeNull();
+  return el!;
+}
+
+/** The app on a phone, the first block of today's journal being edited and holding `text`. */
+async function editFirstBlock(text: string, calls: Recorded[]) {
+  setViewportWidth(390);
+  const client = new BrulionClient(recordingTransport(calls));
+  render(<App client={client} />);
+  await screen.findByTestId('journal-view');
+  fireEvent.click(document.querySelector<HTMLElement>('.block-content--clickable')!);
+  const input = await waitFor(() => blockInput());
+  act(() => {
+    input.focus();
+  });
+  fireEvent.focusIn(input);
+  fireEvent.change(input, { target: { value: text } });
+  const bar = await screen.findByTestId('mobile-keyboard-bar');
+  return { client, input, bar };
+}
+
+describe('MobileKeyboardBar', () => {
+  beforeEach(() => {
+    window.localStorage.clear();
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+    setViewportWidth(1024);
+  });
+
+  describe('reminder button', () => {
+    function tapReminderAt(now: Date, text: string): string {
+      vi.useFakeTimers({ toFake: ['Date'] });
+      vi.setSystemTime(now);
+      setViewportWidth(390);
+      render(
+        <div>
+          <textarea className="block-input" defaultValue={text} />
+          <MobileKeyboardBar />
+        </div>,
+      );
+      const input = document.querySelector<HTMLTextAreaElement>('textarea.block-input')!;
+      act(() => {
+        input.focus();
+      });
+      fireEvent.focusIn(input);
+      input.setSelectionRange(text.length, text.length);
+      fireEvent.click(screen.getByTestId('mkb-reminder'));
+      return input.value;
+    }
+
+    it('dates the reminder today while 09:00 is still ahead', () => {
+      expect(tapReminderAt(new Date(2026, 11, 17, 7, 30), 'Kupić żółty ser ąę')).toBe(
+        'Kupić żółty ser ąę ⏰ 2026-12-17 09:00 ',
+      );
+    });
+
+    it('dates the reminder tomorrow once 09:00 has passed', () => {
+      expect(tapReminderAt(new Date(2026, 11, 17, 21, 15), 'Kupić żółty ser ąę')).toBe(
+        'Kupić żółty ser ąę ⏰ 2026-12-18 09:00 ',
+      );
+    });
+
+    it('takes 09:00 sharp as passed and rolls over the year', () => {
+      expect(tapReminderAt(new Date(2026, 11, 31, 9, 0), 'Zażółć gęślą jaźń ')).toBe(
+        'Zażółć gęślą jaźń ⏰ 2027-01-01 09:00 ',
+      );
+    });
+  });
+
+  describe('bullet button', () => {
+    it('cycles a journal bullet between bulleted and numbered without doubling the prefix', async () => {
+      const calls: Recorded[] = [];
+      const { bar } = await editFirstBlock('Kupić żółty ser ąę', calls);
+      const bullet = within(bar).getByTestId('mkb-bullet');
+      const line = () =>
+        lastSource(calls)
+          .split('\n')
+          .find((l) => l.includes('Kupić żółty ser ąę'));
+
+      for (const expected of ['1. ', '- ', '1. ', '- ']) {
+        fireEvent.click(bullet);
+        // The marker is the line's, never the block text's (`- - Kupić` in the note).
+        expect(blockInput().value).toBe('Kupić żółty ser ąę');
+        await waitFor(() => expect(line()).toMatch(new RegExp(`^${expected}Kupić`)));
+        expect(blockInput().value).toBe('Kupić żółty ser ąę');
+        expect(lastSource(calls)).not.toContain('- - ');
+        expect(lastSource(calls)).not.toContain('- 1. ');
+      }
+    });
+
+    it('takes over a list marker already typed into the block text', async () => {
+      const calls: Recorded[] = [];
+      const { bar } = await editFirstBlock('- Kupić żółty ser ąę', calls);
+      fireEvent.click(within(bar).getByTestId('mkb-bullet'));
+      await waitFor(() =>
+        expect(lastSource(calls)).toMatch(/^1\. Kupić żółty ser ąę$/m),
+      );
+      await waitFor(() => expect(blockInput().value).toBe('Kupić żółty ser ąę'));
+    });
+
+    it('gives a document-mode paragraph one marker and takes it away again', async () => {
+      const calls: Recorded[] = [];
+      setViewportWidth(390);
+      const client = new BrulionClient(recordingTransport(calls));
+      render(<App client={client} />);
+      await screen.findByTestId('journal-view');
+      await act(async () => {
+        await useAppStore.getState().openPage('page-nocny2');
+      });
+      await act(async () => {
+        await useAppStore.getState().runEditorCommand('page-nocny2', {
+          type: 'setMode',
+          mode: 'document',
+        });
+        await useAppStore.getState().runEditorCommand('page-nocny2', {
+          type: 'replaceSource',
+          source: 'Zażółć gęślą jaźń',
+        });
+      });
+      const pageView = await screen.findByTestId('page-view');
+      fireEvent.click(pageView.querySelector<HTMLElement>('.block-content--clickable')!);
+      const input = await waitFor(() => blockInput());
+      act(() => {
+        input.focus();
+      });
+      fireEvent.focusIn(input);
+      const bar = await screen.findByTestId('mobile-keyboard-bar');
+
+      for (const expected of [
+        '- Zażółć gęślą jaźń',
+        '1. Zażółć gęślą jaźń',
+        'Zażółć gęślą jaźń',
+        '- Zażółć gęślą jaźń',
+      ]) {
+        fireEvent.click(within(bar).getByTestId('mkb-bullet'));
+        await waitFor(() => expect(lastSource(calls)).toBe(expected));
+        await waitFor(() => expect(blockInput().value).toBe('Zażółć gęślą jaźń'));
+      }
+    });
+
+    it('toggles only the caret line of the Markdown source editor', () => {
+      setViewportWidth(390);
+      render(
+        <div>
+          <textarea
+            className="page-source-editor"
+            defaultValue={'# Zakupy\n- [ ] Kupić żółty ser ąę\nmleko'}
+          />
+          <MobileKeyboardBar />
+        </div>,
+      );
+      const source = document.querySelector<HTMLTextAreaElement>('textarea.page-source-editor')!;
+      act(() => {
+        source.focus();
+      });
+      fireEvent.focusIn(source);
+      const bullet = screen.getByTestId('mkb-bullet');
+      const caret = source.value.indexOf('żółty');
+      source.setSelectionRange(caret, caret);
+
+      fireEvent.click(bullet);
+      expect(source.value).toBe('# Zakupy\n1. [ ] Kupić żółty ser ąę\nmleko');
+      expect(source.value.slice(source.selectionStart!)).toMatch(/^żółty/);
+      fireEvent.click(bullet);
+      expect(source.value).toBe('# Zakupy\n- [ ] Kupić żółty ser ąę\nmleko');
+
+      source.setSelectionRange(source.value.length, source.value.length);
+      fireEvent.click(bullet);
+      expect(source.value).toBe('# Zakupy\n- [ ] Kupić żółty ser ąę\n- mleko');
+      fireEvent.click(bullet);
+      expect(source.value).toBe('# Zakupy\n- [ ] Kupić żółty ser ąę\n1. mleko');
+      fireEvent.click(bullet);
+      expect(source.value).toBe('# Zakupy\n- [ ] Kupić żółty ser ąę\nmleko');
+    });
+  });
+
+  describe('image button', () => {
+    const picture = () => new File(['żółć'], 'Zdjęcie żółć.png', { type: 'image/png' });
+    const embed = '![[assets/Zdjęcie żółć.png]]';
+
+    function choose(files: File[]) {
+      fireEvent.change(screen.getByTestId('mkb-image-input'), { target: { files } });
+    }
+
+    it('opens a picture picker and puts the chosen picture into the block', async () => {
+      const calls: Recorded[] = [];
+      const open = vi.spyOn(HTMLInputElement.prototype, 'click').mockImplementation(() => {});
+      const { input, bar } = await editFirstBlock('Kupić żółty ser ąę', calls);
+      input.setSelectionRange(input.value.length, input.value.length);
+
+      fireEvent.click(within(bar).getByTestId('mkb-image'));
+      expect(open).toHaveBeenCalledTimes(1);
+      const picker = screen.getByTestId('mkb-image-input');
+      expect(picker).toHaveAttribute('accept', 'image/*');
+      expect(picker).not.toHaveAttribute('capture');
+
+      choose([picture()]);
+      await waitFor(() => expect(blockInput().value).toBe(`Kupić żółty ser ąę ${embed}`));
+      const saved = calls.find((c) => c.method === 'page.saveAttachment')!
+        .params as RpcParams<'page.saveAttachment'>;
+      expect(saved.filename).toBe('Zdjęcie żółć.png');
+      expect(saved.base64Data).toBe(Buffer.from('żółć').toString('base64'));
+      expect(saved.pageId).toBeUndefined();
+      expect(useAppStore.getState().activeDestination).not.toBe('attachments');
+    });
+
+    it('keeps the block editor while the picker has the focus', async () => {
+      const calls: Recorded[] = [];
+      vi.spyOn(HTMLInputElement.prototype, 'click').mockImplementation(() => {});
+      const { input, bar } = await editFirstBlock('Kupić żółty ser ąę', calls);
+      input.setSelectionRange(0, 0);
+
+      fireEvent.click(within(bar).getByTestId('mkb-image'));
+      await act(async () => {
+        fireEvent.blur(input);
+      });
+      expect(input.isConnected).toBe(true);
+
+      choose([picture()]);
+      await waitFor(() => expect(blockInput().value).toBe(`${embed} Kupić żółty ser ąę`));
+    });
+
+    it('keeps the add-a-block row and its text while the picker has the focus', async () => {
+      const calls: Recorded[] = [];
+      vi.spyOn(HTMLInputElement.prototype, 'click').mockImplementation(() => {});
+      await editFirstBlock('Kupić żółty ser ąę', calls);
+      fireEvent.click(screen.getAllByTestId('outliner-append-trigger')[0]!);
+      const row = await screen.findByTestId<HTMLTextAreaElement>('outliner-append-input');
+      act(() => {
+        row.focus();
+      });
+      fireEvent.focusIn(row);
+      fireEvent.change(row, { target: { value: '- Zapłacić rachunek' } });
+
+      fireEvent.click(screen.getByTestId('mkb-bullet'));
+      expect(row.value).toBe('Zapłacić rachunek');
+
+      row.setSelectionRange(row.value.length, row.value.length);
+      fireEvent.click(screen.getByTestId('mkb-image'));
+      await act(async () => {
+        fireEvent.blur(row);
+      });
+      expect(row.isConnected).toBe(true);
+      choose([picture()]);
+      await waitFor(() => expect(row.value).toBe(`Zapłacić rachunek ${embed}`));
+    });
+
+    it('still puts the picture into the block when its editor was closed meanwhile', async () => {
+      const calls: Recorded[] = [];
+      vi.spyOn(HTMLInputElement.prototype, 'click').mockImplementation(() => {});
+      const { input, bar } = await editFirstBlock('Kupić żółty ser ąę', calls);
+      input.setSelectionRange(input.value.length, input.value.length);
+
+      fireEvent.click(within(bar).getByTestId('mkb-image'));
+      // Another block is tapped: the first one's editor goes away.
+      fireEvent.click(document.querySelector<HTMLElement>('.block-content--clickable')!);
+      await waitFor(() => expect(input.isConnected).toBe(false));
+
+      choose([picture()]);
+      await waitFor(() =>
+        expect(lastSource(calls)).toContain(`Kupić żółty ser ąę ${embed}`),
+      );
+      expect(lastSource(calls).split(embed)).toHaveLength(2);
+    });
+  });
+});
