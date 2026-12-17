@@ -30,6 +30,7 @@ import {
   type SemanticHitDto,
   type SemanticStatusDto,
 } from '@/rpc';
+import { BACK_PRIORITY, useAndroidBackHandler } from '@/shell/androidBack';
 import { renderTaskTokens } from '@/shell/taskTokens';
 import { useViewport } from '@/shell/useViewport';
 import { useAppStore } from '@/store/appStore';
@@ -364,6 +365,20 @@ export function SearchView() {
   const [savePopoverOpen, setSavePopoverOpen] = useState(false);
   const [saveNameDraft, setSaveNameDraft] = useState('');
   const queryInputRef = useRef<HTMLInputElement>(null);
+
+  useAndroidBackHandler(addFilterOpen, BACK_PRIORITY.POPOVER, () => {
+    setAddFilterOpen(false);
+    setAddFilterKind(null);
+    setAddFilterVal('');
+    setAddFilterNegate(false);
+  });
+  useAndroidBackHandler(savePopoverOpen, BACK_PRIORITY.POPOVER, () => {
+    setSavePopoverOpen(false);
+    setSaveNameDraft('');
+  });
+  useAndroidBackHandler(isMobileViewport && mobileOptionsOpen, BACK_PRIORITY.MODAL, () => {
+    setMobileOptionsOpen(false);
+  });
 
   // Shown, the search takes the keys with its query selected, so a click on Search (or its
   // shortcut) is followed by typing. On a phone only an empty search does: the keyboard would
