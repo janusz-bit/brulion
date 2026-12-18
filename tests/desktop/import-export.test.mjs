@@ -85,20 +85,27 @@ async function openImportExport(app) {
   await app.click({ objectName: 'settings-nav-io' });
   await app.waitFor({ objectName: 'io-import-card' });
   await app.waitFor({ objectName: 'io-import-run-btn' });
+  await app.idle();
 }
 
 /** Puts `text` into the field named `objectName` as typed by the user (what it held replaced). */
 async function fillField(app, objectName, text) {
-  await app.click({ objectName });
-  await app.key('Ctrl+A');
-  await app.key('Delete');
-  if (text) {
-    await app.type(text);
-  }
-  await until(async () => {
+  let actual = '';
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    await app.click({ objectName });
+    await app.key('Ctrl+A');
+    await app.key('Delete');
+    if (text) {
+      await app.type(text);
+    }
+    await app.idle();
     const [field] = await app.find({ objectName });
-    return field?.text === text;
-  }, `${objectName} holds ${text}`);
+    actual = field?.text ?? '';
+    if (actual === text) {
+      return;
+    }
+  }
+  assert.equal(actual, text, `${objectName} holds ${text}`);
 }
 
 /** The toasts shown since `since` (an index into `lastToasts` is not stable: by time). */
