@@ -1973,7 +1973,7 @@ fn dispatch_notifier_events<R: Runtime>(
                 let res = {
                     let state = app.state::<Mutex<AppBackend>>();
                     let mut backend = state.lock().unwrap_or_else(|e| e.into_inner());
-                    backend.snooze_reminder(&notification.path, notification.line, minutes)
+                    backend.snooze_reminder(&notification, minutes)
                 };
                 match res {
                     Ok((changed, shell_events)) => {
@@ -1993,6 +1993,11 @@ fn dispatch_notifier_events<R: Runtime>(
                                     action_label: None,
                                     action_command_id: None,
                                 },
+                            );
+                        } else {
+                            log::warn!(
+                                "snooze of reminder {} left the note unchanged: the reminder is no longer in it",
+                                notification.path
                             );
                         }
                     }
@@ -2017,11 +2022,10 @@ fn dispatch_notifier_events<R: Runtime>(
                     );
                     continue;
                 }
-                let task_line = notification.task_line.unwrap_or(notification.line);
                 let res = {
                     let state = app.state::<Mutex<AppBackend>>();
                     let mut backend = state.lock().unwrap_or_else(|e| e.into_inner());
-                    backend.complete_task(&notification.path, task_line, day)
+                    backend.complete_task(&notification, day)
                 };
                 match res {
                     Ok((changed, shell_events)) => {
@@ -2041,6 +2045,11 @@ fn dispatch_notifier_events<R: Runtime>(
                                     action_label: None,
                                     action_command_id: None,
                                 },
+                            );
+                        } else {
+                            log::warn!(
+                                "done of task {} left the note unchanged: the task is no longer in it",
+                                notification.path
                             );
                         }
                     }
@@ -2773,9 +2782,7 @@ mod tests {
                 minutes,
             } => {
                 assert_eq!(*minutes, 15);
-                let (changed, _) = backend
-                    .snooze_reminder(&notification.path, notification.line, *minutes)
-                    .unwrap();
+                let (changed, _) = backend.snooze_reminder(notification, *minutes).unwrap();
                 assert!(changed);
             }
             other => panic!("expected SnoozeRequested, got {other:?}"),
@@ -2811,9 +2818,7 @@ mod tests {
         assert_eq!(engine.status().ringing_count, 0);
         match &done_events[0] {
             NotifierEvent::DoneRequested { notification, day } => {
-                let (changed, _) = backend
-                    .complete_task(&notification.path, notification.task_line.unwrap(), *day)
-                    .unwrap();
+                let (changed, _) = backend.complete_task(notification, *day).unwrap();
                 assert!(changed);
             }
             other => panic!("expected DoneRequested, got {other:?}"),
@@ -2828,6 +2833,136 @@ mod tests {
         assert!(test_res.ok);
         assert_eq!(test_res.backend, "dbus");
         assert_eq!(DESKTOP_APP_ID, "io.github.januszbit.brulion");
+    }
+
+    const STALE_FIRST: &str = "- [ ] Zadanie ąę ⏰ 2026-12-18 09:00";
+    const STALE_SECOND: &str = "- [ ] Inne zadanie ąćęłńóśźż ⏰ 2026-12-18 10:00";
+
+    fn crlf(lines: &[&str]) -> String {
+        format!("{}\r\n", lines.join("\r\n"))
+    }
+
+    /// Fires the 09:00 reminder of a note holding `before`, rewrites the note to `after` (lines
+    /// added or removed by an edit, a sync or an agent while the notification stays on screen),
+    /// then taps `action` ("done" or "snooze") the way the notification handler does. Returns
+    /// whether the note changed, the snooze minutes and the note on disk afterwards.
+    fn tap_after_edit(action: &str, before: &str, after: &str) -> (bool, i32, String) {
+        let tmp = tempfile::tempdir().unwrap();
+        let vault_dir = tmp.path().join("vault");
+        std::fs::create_dir_all(&vault_dir).unwrap();
+        std::fs::write(vault_dir.join("Zadania.md"), before).unwrap();
+
+        let clock_state = Arc::new(Mutex::new(zoned(2026, 12, 18, 8, 55)));
+        let clock_for_engine = Arc::clone(&clock_state);
+        let engine_clock: Arc<dyn Fn() -> ZonedDateTime + Send + Sync> =
+            Arc::new(move || clock_for_engine.lock().unwrap().clone());
+        let fake_bus = FakeBus::new();
+        let mut engine = ReminderEngine::new(
+            Some(Box::new(fake_bus.clone())),
+            Arc::new(StdFs::new()),
+            Some(tmp.path().join("state")),
+            Some(tmp.path().join("state")),
+            Arc::new(|| TimeZone::UTC),
+            engine_clock,
+        );
+        let mut backend = AppBackend::with_shell_config(
+            Arc::new(StdFs::new()),
+            Arc::new(FixedClock::new(
+                jiff::civil::date(2026, 12, 18).at(9, 0, 0, 0),
+                1_797_584_400_000,
+            )),
+            brulion_app_shell::ShellConfig {
+                vault_path: Some(vault_dir.to_string_lossy().into_owned()),
+                time_zone: TimeZone::UTC,
+                ..brulion_app_shell::ShellConfig::default()
+            },
+            None,
+        );
+        let _ = engine.sync_state(
+            backend.active_vault_path(),
+            backend.active_index(),
+            backend.settings_snapshot(),
+            true,
+        );
+        *clock_state.lock().unwrap() = zoned(2026, 12, 18, 9, 0);
+        let _ = engine.tick(backend.active_index(), Instant::now());
+        assert_eq!(fake_bus.borrow().sent.len(), 1);
+        assert!(fake_bus.borrow().sent[0].summary.contains("Zadanie ąę"));
+
+        std::fs::write(vault_dir.join("Zadania.md"), after).unwrap();
+
+        let events = engine.handle_bus_event(BusEvent::ActionInvoked {
+            id: 101,
+            action: action.to_owned(),
+        });
+        assert_eq!(events.len(), 1);
+        let (changed, minutes) = match &events[0] {
+            NotifierEvent::SnoozeRequested {
+                notification,
+                minutes,
+            } => (
+                backend.snooze_reminder(notification, *minutes).unwrap().0,
+                *minutes,
+            ),
+            NotifierEvent::DoneRequested { notification, day } => {
+                (backend.complete_task(notification, *day).unwrap().0, 0)
+            }
+            other => panic!("unexpected {other:?}"),
+        };
+        let disk = std::fs::read_to_string(vault_dir.join("Zadania.md")).unwrap();
+        (changed, minutes, disk)
+    }
+
+    #[test]
+    fn done_after_a_line_was_inserted_above_completes_the_same_task() {
+        let before = crlf(&[STALE_FIRST, STALE_SECOND]);
+        let after = crlf(&["# Dziś", STALE_FIRST, STALE_SECOND]);
+
+        let (changed, _, disk) = tap_after_edit("done", &before, &after);
+
+        assert!(changed);
+        assert_eq!(
+            disk,
+            crlf(&[
+                "# Dziś",
+                "- [x] Zadanie ąę ⏰ 2026-12-18 09:00 ✅ 2026-12-18",
+                STALE_SECOND
+            ])
+        );
+    }
+
+    #[test]
+    fn done_after_the_task_was_deleted_leaves_its_neighbour_alone() {
+        let before = crlf(&[STALE_FIRST, STALE_SECOND]);
+        let after = crlf(&[STALE_SECOND]);
+
+        let (changed, _, disk) = tap_after_edit("done", &before, &after);
+
+        assert!(!changed);
+        assert_eq!(disk, after);
+    }
+
+    #[test]
+    fn snooze_after_a_line_was_inserted_above_moves_the_same_reminder() {
+        let before = crlf(&[STALE_FIRST, STALE_SECOND]);
+        let after = crlf(&["# Dziś", STALE_FIRST, STALE_SECOND]);
+
+        let (changed, minutes, disk) = tap_after_edit("snooze", &before, &after);
+
+        assert!(changed);
+        let snoozed = format!("- [ ] Zadanie ąę ⏰ 2026-12-18 09:{minutes:02}");
+        assert_eq!(disk, crlf(&["# Dziś", &snoozed, STALE_SECOND]));
+    }
+
+    #[test]
+    fn snooze_after_the_task_was_deleted_leaves_its_neighbour_alone() {
+        let before = crlf(&[STALE_FIRST, STALE_SECOND]);
+        let after = crlf(&[STALE_SECOND]);
+
+        let (changed, _, disk) = tap_after_edit("snooze", &before, &after);
+
+        assert!(!changed);
+        assert_eq!(disk, after);
     }
 
     #[test]

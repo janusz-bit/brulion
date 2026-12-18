@@ -26,6 +26,7 @@ use brulion_app_shell::{
 };
 use brulion_extensions::appapi::ThemeLayer;
 use brulion_host::Clock;
+use brulion_reminders::ScheduledNotification;
 use brulion_vault::{StdFs, VaultFs};
 use jiff::Timestamp;
 use jiff::tz::TimeZone;
@@ -797,32 +798,34 @@ impl AppBackend {
         self.shell.current_upcoming_reminder()
     }
 
-    /// Snooze the reminder at `line` (0-based) of vault-relative `path` by `minutes` from now,
-    /// recording our own-write echo and returning drained [`ShellEvent`]s.
+    /// Snooze the reminder a fired `notification` stands for by `minutes` from now, recording our
+    /// own-write echo and returning drained [`ShellEvent`]s. The reminder is found again in the
+    /// note by the notification's identity, so lines added or removed since it fired do not
+    /// redirect the edit to a neighbour; when it is gone the note is left alone (`changed` is
+    /// `false`).
     pub fn snooze_reminder(
         &mut self,
-        path: &str,
-        line: usize,
+        notification: &ScheduledNotification,
         minutes: i32,
     ) -> Result<(bool, Vec<ShellEvent>), RpcError> {
-        let changed = self.shell.snooze_reminder_at(path, line, minutes)?;
+        let changed = self.shell.snooze_reminder_for(notification, minutes)?;
         if changed {
-            self.record_own_write_with_ancestors(path);
+            self.record_own_write_with_ancestors(&notification.path);
         }
         Ok((changed, self.drain_events()))
     }
 
-    /// Mark the task at `task_line` (0-based) of vault-relative `path` done, recording our
-    /// own-write echo and returning drained [`ShellEvent`]s.
+    /// Mark done the task a fired `notification` belongs to (checked as for
+    /// [`AppBackend::snooze_reminder`]), recording our own-write echo and returning drained
+    /// [`ShellEvent`]s.
     pub fn complete_task(
         &mut self,
-        path: &str,
-        task_line: usize,
+        notification: &ScheduledNotification,
         day: Option<jiff::civil::Date>,
     ) -> Result<(bool, Vec<ShellEvent>), RpcError> {
-        let changed = self.shell.complete_task_at(path, task_line, day)?;
+        let changed = self.shell.complete_task_for_reminder(notification, day)?;
         if changed {
-            self.record_own_write_with_ancestors(path);
+            self.record_own_write_with_ancestors(&notification.path);
         }
         Ok((changed, self.drain_events()))
     }
