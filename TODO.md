@@ -31,6 +31,18 @@ orchestrator runs.
 
 ## Backlog
 
+- **[P1-BUG] Browser WASM edition never draws vault images (`attachments.list` leaves `previewUrl` empty and `resolveNoteAssetUrl` falls back to 404 `/<path>`)** *(verified from PR #889, 2026-12-18)*
+  - **Scope:** `web/src/rpc/wasmBridge.ts` (or `web/src/rpc/client.ts`), `web/src/shell/assetUrls.ts`, `tests/web/wasm-app.e2e.mjs` (plus `rust/crates/brulion-app-shell/src/workspace_tools.rs` only if backend support is needed)
+  - **Problem:**
+    - `attachments.list` always returns `preview_url: None` (`rust/crates/brulion-app-shell/src/workspace_tools.rs:1864`), and in the browser WASM edition nothing synthesizes a `blob:`/`data:` URL from `window.__BRULION_WASM__.readVaultFile`.
+    - `resolveNoteAssetUrl` (`web/src/shell/assetUrls.ts:80`) therefore falls back to `/<relPath>` on the static web origin, which returns 404 for every embedded vault image (e.g. `![[zdjęcie ż.png]]`) and shows "Nie udało się wczytać obrazu".
+  - **Done when:**
+    - In the browser WASM edition, embedded vault images (including Polish filenames like `Załączniki/zdjęcie ż.png` and newly imported/pasted images) resolve to working `blob:` or `data:` URLs (managing blob URL lifecycle cleanly without leaking) and render their real pixels with zero 404 console errors.
+    - Remove `test.fail` from `"import: a picture of an imported vault is drawn in the browser edition"` in `tests/web/wasm-app.e2e.mjs` (and tighten any 404 tolerance in the import round-trip test if no longer needed).
+  - **Tests:**
+    - Failing-first check: dropping `test.fail` from `tests/web/wasm-app.e2e.mjs` fails on `main` (`404` / `"Nie udało się wczytać obrazu"`), plus Vitest unit tests for `assetUrls.ts` / WASM `blob:`/`data:` URL resolution with Polish paths.
+    - Commands: `npm --prefix web run check`, `scripts/web-test.sh -- --grep import`.
+
 - **[P2-BUG] Notification "Done"/"Snooze" matches task by stale line number without checking content, potentially completing wrong task** *(council-audit-4 Sonnet 5.5, 2026-12-17)*
   - **Scope:** `src-tauri/src/reminders.rs` (`:1747`, `:1998`), `rust/crates/brulion-app-shell/src/shell.rs` (`complete_task_at` `:1795`)
   - **Problem:**
@@ -52,13 +64,3 @@ orchestrator runs.
   - **Tests:**
     - Failing Vitest test first in `web/src/views/PageView.test.tsx`: type into Source draft (`Zażółć gęślą jaźń`), before debounce fires swap `activePage.content` to a version with `- Notatka z telefonu: żółw`, advance timers, assert `page.write` sends `baseContent` and the outside line is preserved (merged or surfaced as conflict).
     - Command: `npm --prefix web run check`.
-
-- **[TEST] Import/export round-trip E2E with Polish names (WASM + desktop)** *(proposed by audit-8-e2e-clipper-scripts, 2026-12-16)*
-  - **Scope:** `tests/web/wasm-app.e2e.mjs`, `tests/desktop/import-export.test.mjs` (new), fixtures under `tests/data/`
-  - **Problem:** `io.importFiles` and `io.exportPage` (`protocol.generated.ts:4738,4741`) are not called by any E2E (`grep importFiles tests/` gives nothing). The WASM "Import/Export clean load (B2)" test only opens the dialog. Nothing checks that an Obsidian/Logseq folder with `Notatki/Żółw — łąka.md`, `[[wiki-links]]`, embedded `![[zdjęcie ż.png]]`, CRLF files and front-matter survives import and comes back byte-identical on export.
-  - **Done when:**
-    - A fixture vault (Polish file and folder names, CRLF, attachments, nested folders) is imported through the UI in WASM (file chooser) and on desktop.
-    - Pages, links, backlinks and attachments resolve.
-    - Exporting a page as Markdown/HTML returns the source bytes or escaped HTML (no raw `<script>` from the note).
-    - Malformed input (empty file, invalid UTF-8) gives an error toast, not a crash.
-  - **Tests:** `scripts/web-test.sh -- --grep import`; `scripts/desktop-test.sh -- --test-name-pattern import`.
