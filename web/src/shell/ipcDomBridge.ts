@@ -31,6 +31,7 @@ import {
 } from './ipcDomInput';
 import { lastToasts } from './ipcToastLog';
 import uiMethods from './ipcUiMethods.json';
+import { getQaCoverageSnapshot } from './qaCoverage';
 import { applyRenderFaultAttribute, RENDER_FAULT_ATTRIBUTE } from './renderFaults';
 
 /** The control methods the page answers (the same names the Rust side sends). */
@@ -1473,6 +1474,24 @@ function setProperty(params: Params): Json {
 
 const POPUPS = '[role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"], dialog[open]';
 
+function layoutHealth(): Json {
+  const docEl = document.documentElement;
+  const scrollWidth = docEl.scrollWidth;
+  const clientWidth = docEl.clientWidth;
+  const renderErrorEl = document.querySelector<HTMLElement>('[data-testid="render-error"]');
+  const renderError = renderErrorEl
+    ? collapse(renderErrorEl.innerText || renderErrorEl.textContent || 'render-error').slice(0, 300)
+    : null;
+  const bodyText = (document.body?.innerText || document.body?.textContent || '').trim();
+  return {
+    scrollWidth,
+    clientWidth,
+    overflow: clientWidth > 0 && scrollWidth > clientWidth + 1,
+    renderError,
+    bodyLength: bodyText.length,
+  };
+}
+
 function uiState(): Json {
   const state = useAppStore.getState();
   const size = windowSize();
@@ -1498,6 +1517,8 @@ function uiState(): Json {
       devicePixelRatio: window.devicePixelRatio || 1,
     },
     touchUi: typeof window.matchMedia === 'function' && window.matchMedia('(pointer: coarse)').matches,
+    qaCoverage: getQaCoverageSnapshot(),
+    layoutHealth: layoutHealth(),
   };
 }
 

@@ -27,6 +27,7 @@ on:
       - web/src/store/appStore.ts
       - web/src/shell/AppShell.tsx
       - scripts/mobile-qa-sweep.mjs
+      - scripts/desktop-qa-sweep.mjs
       - tests/android/**
       - tests/**/*.test.mjs
       - tests/**/*.e2e.mjs
@@ -45,6 +46,7 @@ on:
       - web/src/store/appStore.ts
       - web/src/shell/AppShell.tsx
       - scripts/mobile-qa-sweep.mjs
+      - scripts/desktop-qa-sweep.mjs
       - tests/android/**
       - tests/**/*.test.mjs
       - tests/**/*.e2e.mjs

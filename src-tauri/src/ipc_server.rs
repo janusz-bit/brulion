@@ -2898,6 +2898,8 @@ pub fn merge_window_state(
         "lastToasts",
         "window",
         "touchUi",
+        "qaCoverage",
+        "layoutHealth",
     ] {
         if let Some(value) = shown.get(key) {
             base[key] = value.clone();
@@ -5618,6 +5620,29 @@ done
         assert_eq!(kept.first().map(|a| a["seq"].clone()), Some(9.into()));
         assert_eq!(kept.last().map(|a| a["seq"].clone()), Some(40.into()));
         assert!(shared.take_pending_actions().is_empty());
+    }
+
+    #[test]
+    fn merge_window_state_forwards_qa_coverage_and_layout_health() {
+        let base = serde_json::json!({ "status": "ready" });
+        let window = serde_json::json!({
+            "qaCoverage": {
+                "destinations": ["journal", "settings"],
+                "settingsSections": ["appearance"],
+            },
+            "layoutHealth": {
+                "scrollWidth": 1200,
+                "clientWidth": 1200,
+                "overflow": false,
+                "renderError": null,
+            },
+            "ignoredExtra": true,
+        });
+        let merged = merge_window_state(base, Some(&window));
+        let expected = serde_json::json!(["journal", "settings"]);
+        assert_eq!(merged["qaCoverage"]["destinations"], expected);
+        assert_eq!(merged["layoutHealth"]["overflow"], false);
+        assert!(merged.get("ignoredExtra").is_none());
     }
 }
 

@@ -98,6 +98,10 @@ Read before changing code:
 * `docs/guide/{en,pl,de}/` — in-app documentation notebook in English, Polish, and German.
 * `.claude/skills/app-control/` — the skill for coding agents: start the real desktop app aside
   with `scripts/app-control.sh`, drive it with `brulion-cli app …`, take its pictures.
+* `.claude/skills/desktop-qa/` — the partially-automated desktop QA skill for coding agents:
+  desktop surface plan, kitchen-sink QA vault, 8-profile 2-way pairwise option matrix, live
+  `qaCoverage` / `layoutHealth` in `app state`, and `scripts/desktop-qa-sweep.mjs` (also run on
+  Linux, macOS, and Windows by `tests/desktop/desktop-qa-sweep.test.mjs`).
 * `.claude/skills/mobile-qa/` — the partially-automated mobile QA skill for coding agents:
   canonical surface manifest (`tests/android/mobile-surface-manifest.json`), kitchen-sink QA vault
   seeder, 2-way pairwise option matrix, runtime coverage tracker (`window.__BRULION_QA_COVERAGE__`),

@@ -111,6 +111,17 @@ def check_manifest(
                     f"{bucket_name}.{item_id}: automated='{automated}' not in {sorted(VALID_AUTOMATED)}"
                 )
 
+            by_platform = item.get("automatedByPlatform")
+            if by_platform is not None:
+                if not isinstance(by_platform, dict) or not by_platform:
+                    errors.append(f"{bucket_name}.{item_id}: automatedByPlatform must be a non-empty object")
+                else:
+                    for plat, mode in by_platform.items():
+                        if mode not in VALID_AUTOMATED:
+                            errors.append(
+                                f"{bucket_name}.{item_id}: automatedByPlatform.{plat}='{mode}' invalid"
+                            )
+
             options = item.get("optionsToCheck")
             if not isinstance(options, list) or not options or not all(
                 isinstance(o, str) and o.strip() for o in options
@@ -144,27 +155,35 @@ def check_manifest(
     check_bucket("overlays", source_overlays, require_reach=True)
     check_bucket("surfaces", None, require_reach=True)
     check_bucket("nativeAndroid", None, require_reach=True)
+    if "nativeDesktop" in manifest:
+        check_bucket("nativeDesktop", None, require_reach=True)
 
-    matrix = manifest.get("optionMatrix")
-    if not isinstance(matrix, dict):
-        errors.append("manifest.optionMatrix must be an object")
-    else:
+    def check_matrix(field_name: str, required: bool = True) -> None:
+        matrix = manifest.get(field_name)
+        if matrix is None and not required:
+            return
+        if not isinstance(matrix, dict):
+            errors.append(f"manifest.{field_name} must be an object")
+            return
         dims = matrix.get("dimensions")
         if not isinstance(dims, dict) or len(dims) < 2:
-            errors.append("optionMatrix.dimensions must define at least 2 option dimensions")
+            errors.append(f"{field_name}.dimensions must define at least 2 option dimensions")
         else:
             for dim_name, values in dims.items():
                 if not isinstance(values, list) or len(values) < 2:
-                    errors.append(f"optionMatrix.dimensions.{dim_name} must have >= 2 values")
+                    errors.append(f"{field_name}.dimensions.{dim_name} must have >= 2 values")
                 elif len({json.dumps(v, sort_keys=True) for v in values}) != len(values):
-                    errors.append(f"optionMatrix.dimensions.{dim_name} contains duplicate values")
+                    errors.append(f"{field_name}.dimensions.{dim_name} contains duplicate values")
         probes = matrix.get("probeDestinations", [])
         if not isinstance(probes, list) or not probes:
-            errors.append("optionMatrix.probeDestinations must be a non-empty list")
+            errors.append(f"{field_name}.probeDestinations must be a non-empty list")
         else:
             bad_probes = sorted(set(probes) - dest_ids)
             if bad_probes:
-                errors.append(f"optionMatrix.probeDestinations has unknown destinations {bad_probes}")
+                errors.append(f"{field_name}.probeDestinations has unknown destinations {bad_probes}")
+
+    check_matrix("optionMatrix", required=True)
+    check_matrix("desktopOptionMatrix", required=False)
 
     return errors
 

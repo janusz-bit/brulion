@@ -31,6 +31,11 @@
       "id": "android-native",
       "title": "Android native surfaces, lifecycle & system chrome",
       "summary": "Onboarding, StartView, ShareActivity/AndroidShareSheet, system Back, rotation/sizes, deep links, App Lock, SAF, widgets, alarms, and camera scan."
+    },
+    {
+      "id": "desktop-native",
+      "title": "Desktop chrome, shortcuts, window & OS integration",
+      "summary": "Desktop Rail, PageTree, TabStrip, StatusBar, Inspector, Focus Mode, split panes, keyboard shortcuts, window sizes, tray, file dialogs, and spellcheck dictionaries."
     }
   ],
   "seedArtifacts": [
@@ -58,6 +63,18 @@
       "borderlessSheet": [true, false],
       "editorMode": ["outliner", "source"],
       "viewport": ["portrait", "narrow", "landscape"]
+    },
+    "probeDestinations": ["journal", "tasks", "calendar", "settings"]
+  },
+  "desktopOptionMatrix": {
+    "description": "Desktop UI option dimensions combined via 2-way pairwise covering arrays in tests/android/lib/mobile-qa.mjs.",
+    "dimensions": {
+      "theme": ["dark", "light"],
+      "language": ["pl", "en", "de"],
+      "density": ["comfortable", "compact"],
+      "borderlessSheet": [true, false],
+      "editorMode": ["outliner", "source"],
+      "vimMode": [false, true]
     },
     "probeDestinations": ["journal", "tasks", "calendar", "settings"]
   },
@@ -262,6 +279,7 @@
       "id": "projects",
       "domain": "ai-extensions",
       "automated": "agent",
+      "automatedByPlatform": { "desktop": "auto" },
       "testid": "agents-view",
       "reach": "agents-scope",
       "requiresSeed": [],
@@ -325,6 +343,7 @@
       "id": "webViewer",
       "domain": "knowledge",
       "automated": "agent",
+      "automatedByPlatform": { "desktop": "auto" },
       "testid": "web-viewer-view",
       "reach": "command-or-url",
       "requiresSeed": [],
@@ -518,8 +537,9 @@
       "id": "conflicts",
       "domain": "settings",
       "automated": "agent",
+      "automatedByPlatform": { "desktop": "auto" },
       "requiresSeed": ["conflicts"],
-      "howToReach": "Sync status conflict banner or Settings -> Sync",
+      "howToReach": "StatusBar statusbar-conflicts-btn or Sync status conflict banner",
       "optionsToCheck": ["list seeded *.sync-conflict-*.md", "diff view & keep/merge actions"]
     },
     {
@@ -533,43 +553,49 @@
       "id": "shortcuts",
       "domain": "settings",
       "automated": "agent",
-      "howToReach": "Command Palette -> Keyboard shortcuts",
-      "optionsToCheck": ["shortcut cheat-sheet fits phone viewport"]
+      "automatedByPlatform": { "desktop": "auto" },
+      "howToReach": "StatusBar statusbar-shortcuts-btn or Command Palette -> Keyboard shortcuts",
+      "optionsToCheck": ["shortcut cheat-sheet fits viewport"]
     },
     {
       "id": "maintenance",
       "domain": "settings",
       "automated": "agent",
-      "howToReach": "Settings -> Vault -> Maintenance",
-      "optionsToCheck": ["backups/trash/cleanup/stats tabs on phone width"]
+      "automatedByPlatform": { "desktop": "auto" },
+      "howToReach": "StatusBar statusbar-maintenance-btn or Settings -> Vault -> Maintenance",
+      "optionsToCheck": ["backups/trash/cleanup/stats tabs render cleanly"]
     },
     {
       "id": "template-picker",
       "domain": "editor",
       "automated": "agent",
+      "automatedByPlatform": { "desktop": "auto" },
       "requiresSeed": ["templates"],
-      "howToReach": "Command Palette or editor slash /template",
+      "howToReach": "PageTree pagetree-new-from-template-btn, Command Palette, or editor /template",
       "optionsToCheck": ["lists seeded template", "inserts template with date variables"]
     },
     {
       "id": "folder-action",
       "domain": "knowledge",
       "automated": "agent",
-      "howToReach": "AllPages or page menu -> New folder / Move page",
+      "automatedByPlatform": { "desktop": "auto" },
+      "howToReach": "PageTree pagetree-new-folder-btn or AllPages -> New folder / Move page",
       "optionsToCheck": ["create folder with Polish name", "move page updates links"]
     },
     {
       "id": "app-lock",
       "domain": "settings",
       "automated": "agent",
-      "howToReach": "Settings -> Security -> App Lock",
+      "automatedByPlatform": { "desktop": "auto" },
+      "howToReach": "StatusBar statusbar-applock-settings-btn or Settings -> Security -> App Lock",
       "optionsToCheck": ["PIN setup/change validation", "lock/unlock round-trip"]
     },
     {
       "id": "theme-pages",
       "domain": "settings",
       "automated": "agent",
-      "howToReach": "Settings -> Appearance -> Theme pages",
+      "automatedByPlatform": { "desktop": "auto" },
+      "howToReach": "StatusBar statusbar-themes-btn or Settings -> Appearance -> Theme pages",
       "optionsToCheck": ["list and apply/reset custom theme page"]
     },
     {
@@ -597,6 +623,7 @@
       "id": "start",
       "domain": "android-native",
       "automated": "auto",
+      "automatedByPlatform": { "desktop": "agent" },
       "howToReach": "First run after IntroView or closing active vault",
       "optionsToCheck": ["proposed folder path", "open/create notebook", "recent notebooks list"]
     },
@@ -604,7 +631,8 @@
       "id": "intro",
       "domain": "android-native",
       "automated": "auto",
-      "howToReach": "Fresh install (`pm clear`) onboarding wizard",
+      "automatedByPlatform": { "desktop": "agent" },
+      "howToReach": "Fresh install onboarding wizard (`scripts/app-control.sh up --no-setup` or Android `pm clear`)",
       "optionsToCheck": ["all 4 steps (language, look, permissions, notes)", "language/theme choices persist"]
     },
     {
@@ -686,6 +714,7 @@
       "id": "mobile-drawer",
       "domain": "android-native",
       "automated": "auto",
+      "platforms": ["android"],
       "testid": "mobile-drawer",
       "howToReach": "Tap mobile-avatar-btn",
       "optionsToCheck": ["all destination groups visible", "page tree folder expand/collapse", "theme toggle, sync status, settings footer"]
@@ -694,6 +723,7 @@
       "id": "mobile-inspector",
       "domain": "knowledge",
       "automated": "auto",
+      "platforms": ["android"],
       "testid": "mobile-inspector",
       "howToReach": "Tap mobile-inspector-btn",
       "optionsToCheck": ["outline/links/comments/day/graph/stack tabs fit phone width", "close button and Back dismiss"]
@@ -702,9 +732,55 @@
       "id": "mobile-overflow-menu",
       "domain": "android-native",
       "automated": "auto",
+      "platforms": ["android"],
       "testid": "mobile-overflow-menu",
       "howToReach": "Tap mobile-overflow-btn",
       "optionsToCheck": ["context-dependent actions (Go to day on Journal, Global Replace on Search)", "docs vault toggle & Settings"]
+    },
+    {
+      "id": "desktop-rail",
+      "domain": "desktop-native",
+      "automated": "auto",
+      "platforms": ["desktop"],
+      "testid": "desktop-rail",
+      "howToReach": "Visible at desktop/tablet width when not in Focus Mode",
+      "optionsToCheck": ["all destination icons visible", "vault switcher and docs toggle", "active destination highlight"]
+    },
+    {
+      "id": "page-tree",
+      "domain": "desktop-native",
+      "automated": "auto",
+      "platforms": ["desktop"],
+      "testid": "page-tree",
+      "howToReach": "Visible on desktop beside Journal/Page/Knowledge views",
+      "optionsToCheck": ["folders and seeded Polish pages visible", "bookmarks, sort select, new folder/template actions"]
+    },
+    {
+      "id": "tab-strip",
+      "domain": "desktop-native",
+      "automated": "auto",
+      "platforms": ["desktop"],
+      "testid": "tab-strip",
+      "howToReach": "Visible above workspace on desktop when tabBar enabled",
+      "optionsToCheck": ["open/switch/close tabs", "stacked tabs & split direction toggles"]
+    },
+    {
+      "id": "status-bar",
+      "domain": "desktop-native",
+      "automated": "auto",
+      "platforms": ["desktop"],
+      "testid": "status-bar",
+      "howToReach": "Visible at bottom of desktop window when not in Focus Mode",
+      "optionsToCheck": ["sync/conflict status, word count, Vim pill, maintenance, shortcuts, notifications, App Lock triggers"]
+    },
+    {
+      "id": "desktop-inspector",
+      "domain": "desktop-native",
+      "automated": "auto",
+      "platforms": ["desktop"],
+      "testid": "inspector",
+      "howToReach": "Right panel on desktop (`Ctrl+\\` toggles)",
+      "optionsToCheck": ["outline, links, comments, day, graph, and stack tabs render cleanly"]
     }
   ],
   "nativeAndroid": [
@@ -771,6 +847,57 @@
       "automated": "device-only",
       "howToReach": "Settings -> Security -> App Lock + BiometricPrompt",
       "optionsToCheck": ["FLAG_SECURE & recents hiding", "fingerprint/device credential unlock", "sensitive clipboard flag"]
+    }
+  ],
+  "nativeDesktop": [
+    {
+      "id": "desktop-focus-mode",
+      "domain": "desktop-native",
+      "automated": "auto",
+      "howToReach": "Press F8 to toggle Focus Mode",
+      "optionsToCheck": ["hides Rail, PageTree, TabStrip, Inspector, and StatusBar", "exit Focus Mode restores full desktop chrome"]
+    },
+    {
+      "id": "desktop-keyboard-shortcuts",
+      "domain": "desktop-native",
+      "automated": "auto",
+      "howToReach": "Ctrl+K (Palette), Ctrl+O (Switcher), Ctrl+\\ (Inspector), Escape",
+      "optionsToCheck": ["shortcuts open expected overlays without stealing typing", "Escape closes overlays cleanly"]
+    },
+    {
+      "id": "desktop-split-pane",
+      "domain": "desktop-native",
+      "automated": "agent",
+      "howToReach": "Page header page-split-btn or TabStrip split direction toggle",
+      "optionsToCheck": ["side-by-side vertical & horizontal split editing", "promote and close split pane"]
+    },
+    {
+      "id": "desktop-window-resize",
+      "domain": "desktop-native",
+      "automated": "agent",
+      "howToReach": "scripts/app-control.sh up --size 1200x800 | 820x1024 | 412x915",
+      "optionsToCheck": ["desktop -> tablet -> phone layout breakpoints", "zero horizontal overflow at each width"]
+    },
+    {
+      "id": "desktop-spellcheck-dicts",
+      "domain": "desktop-native",
+      "automated": "agent",
+      "howToReach": "Settings -> Editor -> Spell check + Polish/English/German typos in PageView",
+      "optionsToCheck": ["bundled Hunspell dictionaries underline typos and apply suggestions"]
+    },
+    {
+      "id": "desktop-system-tray",
+      "domain": "desktop-native",
+      "automated": "device-only",
+      "howToReach": "Desktop OS system tray icon & TrayCalendarPopup",
+      "optionsToCheck": ["show/hide window, quit cleanly, tray calendar popup renders upcoming reminders"]
+    },
+    {
+      "id": "desktop-file-dialogs",
+      "domain": "desktop-native",
+      "automated": "device-only",
+      "howToReach": "OS file picker in StartView, Settings -> Import/Export, or insert image",
+      "optionsToCheck": ["portal/native picker opens and imports selected files cleanly"]
     }
   ]
 }

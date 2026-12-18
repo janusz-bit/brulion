@@ -13,6 +13,7 @@ export interface QaAppearanceProfile {
   borderlessSheet: boolean;
   viewport: string;
   editorMode: 'outliner' | 'source';
+  vimMode?: boolean;
 }
 
 export interface QaCoverageSnapshot {
@@ -49,6 +50,7 @@ function appearanceKey(profile: QaAppearanceProfile): string {
     profile.borderlessSheet ? 'borderless' : 'framed',
     profile.viewport,
     profile.editorMode,
+    profile.vimMode === undefined ? '' : profile.vimMode ? 'vim' : 'novim',
   ].join('|');
 }
 

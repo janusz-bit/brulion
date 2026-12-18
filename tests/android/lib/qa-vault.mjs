@@ -261,7 +261,7 @@ export function buildQaVaultSpec(now = new Date()) {
   ];
 
   const conflictFile = {
-    relPath: 'Projekty/Brulion QA Przegląd.sync-conflict-20261218-120000-QADEVICE.md',
+    relPath: 'Projekty/Brulion QA Przegląd.sync-conflict-20261218-120000-QADEV01.md',
     content: [
       '# Brulion QA Przegląd (kopia konfliktu Syncthing)',
       '',

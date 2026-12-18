@@ -17,12 +17,29 @@ const HERE = path.dirname(fileURLToPath(import.meta.url));
 export const DEFAULT_MANIFEST_PATH = path.resolve(HERE, '../mobile-surface-manifest.json');
 
 export const BUCKETS = [
-  { key: 'destinations', label: 'Destinations (views)', snapshotKey: 'destinations' },
-  { key: 'settingsSections', label: 'Settings sections', snapshotKey: 'settingsSections' },
-  { key: 'overlays', label: 'Shell overlays & modals', snapshotKey: 'overlays' },
-  { key: 'surfaces', label: 'Mobile chrome surfaces', snapshotKey: 'surfaces' },
-  { key: 'nativeAndroid', label: 'Native Android surfaces', snapshotKey: null },
+  { key: 'destinations', label: 'Destinations (views)', snapshotKey: 'destinations', platforms: null },
+  { key: 'settingsSections', label: 'Settings sections', snapshotKey: 'settingsSections', platforms: null },
+  { key: 'overlays', label: 'Shell overlays & modals', snapshotKey: 'overlays', platforms: null },
+  { key: 'surfaces', label: 'Shell chrome surfaces', snapshotKey: 'surfaces', platforms: null },
+  { key: 'nativeAndroid', label: 'Native Android surfaces', snapshotKey: null, platforms: ['android'] },
+  { key: 'nativeDesktop', label: 'Native Desktop surfaces', snapshotKey: null, platforms: ['desktop'] },
 ];
+
+/** Effective automation mode of a manifest item for `platform` (`automatedByPlatform` overrides `automated`). */
+export function effectiveAutomation(item, platform = 'android') {
+  if (platform && item?.automatedByPlatform && typeof item.automatedByPlatform[platform] === 'string') {
+    return item.automatedByPlatform[platform];
+  }
+  return item?.automated ?? 'agent';
+}
+
+/** Returns the active pairwise option matrix config for `platform`. */
+export function optionMatrixForPlatform(manifest, platform = 'android') {
+  if (platform === 'desktop' && manifest?.desktopOptionMatrix) {
+    return manifest.desktopOptionMatrix;
+  }
+  return manifest?.optionMatrix ?? { dimensions: {}, probeDestinations: [] };
+}
 
 /** Loads and parses `tests/android/mobile-surface-manifest.json`. */
 export async function loadSurfaceManifest(manifestPath = DEFAULT_MANIFEST_PATH) {
@@ -47,20 +64,27 @@ export function filterSurfaceEntries(manifest, { domain = null, automated = null
 
   const keep = (item) => {
     if (domain && item.domain !== domain) return false;
-    if (allowedAuto && !allowedAuto.has(item.automated)) return false;
     if (platform && Array.isArray(item.platforms) && !item.platforms.includes(platform)) {
       return false;
     }
+    const mode = effectiveAutomation(item, platform);
+    if (allowedAuto && !allowedAuto.has(mode)) return false;
     return true;
   };
 
-  return {
-    destinations: manifest.destinations.filter(keep),
-    settingsSections: manifest.settingsSections.filter(keep),
-    overlays: manifest.overlays.filter(keep),
-    surfaces: manifest.surfaces.filter(keep),
-    nativeAndroid: manifest.nativeAndroid.filter(keep),
-  };
+  const out = {};
+  for (const bucket of BUCKETS) {
+    if (platform && Array.isArray(bucket.platforms) && !bucket.platforms.includes(platform)) {
+      out[bucket.key] = [];
+      continue;
+    }
+    const list = Array.isArray(manifest[bucket.key]) ? manifest[bucket.key] : [];
+    out[bucket.key] = list.filter(keep).map((item) => ({
+      ...item,
+      automated: effectiveAutomation(item, platform),
+    }));
+  }
+  return out;
 }
 
 // --- 2-way pairwise (all-pairs) covering array ------------------------------------------------
@@ -353,8 +377,9 @@ export function evaluateCoverage(manifest, runtimeSnapshot, extra = {}) {
     ...(Array.isArray(snap.appearances) ? snap.appearances : []),
     ...observedMatrixRows,
   ];
+  const activeMatrix = optionMatrixForPlatform(manifest, platform);
   const pairwise = verifyPairwiseCoverage(
-    manifest.optionMatrix?.dimensions ?? {},
+    activeMatrix.dimensions ?? {},
     combinedAppearanceRows,
   );
 
@@ -376,15 +401,17 @@ const escapeCell = (value) => String(value ?? '').replaceAll('|', '\\|').replace
 /** Renders a domain-scoped QA plan + pairwise combination matrix in Markdown. */
 export function renderQaPlanMarkdown(manifest, { domain = null, platform = 'android' } = {}) {
   const filtered = filterSurfaceEntries(manifest, { domain, platform });
-  const matrix = generatePairwiseMatrix(manifest.optionMatrix.dimensions);
-  const dimNames = Object.keys(manifest.optionMatrix.dimensions);
+  const activeMatrix = optionMatrixForPlatform(manifest, platform);
+  const matrix = generatePairwiseMatrix(activeMatrix.dimensions);
+  const dimNames = Object.keys(activeMatrix.dimensions);
   const fullCartesian = dimNames.reduce(
-    (acc, k) => acc * manifest.optionMatrix.dimensions[k].length,
+    (acc, k) => acc * activeMatrix.dimensions[k].length,
     1,
   );
 
+  const titlePrefix = platform === 'desktop' ? 'Brulion Desktop QA Plan' : 'Brulion Mobile QA Plan';
   const lines = [
-    `# Brulion Mobile QA Plan (${domain ?? 'all domains'} · ${platform})`,
+    `# ${titlePrefix} (${domain ?? 'all domains'} · ${platform})`,
     '',
     '## Domains',
     '',
@@ -392,17 +419,12 @@ export function renderQaPlanMarkdown(manifest, { domain = null, platform = 'andr
     '|---|---|---|---|---|',
   ];
 
-  const allItems = [
-    ...filtered.destinations,
-    ...filtered.settingsSections,
-    ...filtered.overlays,
-    ...filtered.surfaces,
-    ...filtered.nativeAndroid,
-  ];
+  const allItems = BUCKETS.flatMap((b) => filtered[b.key] ?? []);
 
   for (const d of manifest.domains) {
     if (domain && d.id !== domain) continue;
     const items = allItems.filter((it) => it.domain === d.id);
+    if (!domain && items.length === 0) continue;
     const autoCount = items.filter((it) => it.automated === 'auto').length;
     const agentCount = items.filter((it) => it.automated === 'agent').length;
     const devCount = items.filter((it) => it.automated === 'device-only').length;
@@ -453,8 +475,12 @@ export function renderCoverageReportMarkdown(report) {
       ? Math.round((pairwise.coveredPairs / pairwise.totalPairs) * 100)
       : 100;
 
+  const titlePrefix =
+    report.platform === 'desktop'
+      ? 'Brulion Desktop QA Coverage Report'
+      : 'Brulion Mobile QA Coverage Report';
   const lines = [
-    `# Brulion Mobile QA Coverage Report (${report.domain} · ${report.platform})`,
+    `# ${titlePrefix} (${report.domain} · ${report.platform})`,
     '',
     `- **Generated:** ${report.generatedAt}`,
     `- **Surfaces:** ${totals.passed}/${totals.total} passed · ${totals.bugs} bugs · ${totals.blocked} blocked · ${totals.missing} missing`,
@@ -470,6 +496,7 @@ export function renderCoverageReportMarkdown(report) {
 
   for (const { key } of BUCKETS) {
     const b = buckets[key];
+    if (!b || b.total === 0) continue;
     lines.push(`| ${b.label} | ${b.passed} | ${b.bugs} | ${b.blocked} | ${b.missing} | ${b.total} |`);
   }
 
