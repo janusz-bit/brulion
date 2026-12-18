@@ -97,6 +97,7 @@ import {
   LegacyProjectsFallback,
   useCodeWorkspace,
 } from './CodeView';
+import { AcpDevicesPanel } from './AcpDevicesPanel';
 import { AcpSharePanel, AcpTargetPicker } from './AcpSharePanel';
 import { RemoteNewThreadComposer, RemoteThreadCanvas } from './RemoteThreadCanvas';
 import { OwnMessagePictures } from './RemoteThreadPictures';
@@ -557,6 +558,7 @@ export interface AgentsViewProps {
 
 export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsViewProps) {
   const { t, language } = useI18n();
+  const platform = useAppStore((s) => s.platform);
   const threads = useAppStore((s) => s.agentThreads);
   const devices = useAppStore((s) => s.agentDevices);
   const activeThreadId = useAppStore((s) => s.activeThreadId);
@@ -700,8 +702,7 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
   const [devicesState, setDevicesState] = useState<AcpDevicesManageDto>(
     DEFAULT_ACP_DEVICES_MANAGE,
   );
-  const [offerInput, setOfferInput] = useState('');
-  const [deviceNameInput, setDeviceNameInput] = useState('');
+  const [prefilledPairOffer, setPrefilledPairOffer] = useState<string | null>(null);
   const [devicesBusy, setDevicesBusy] = useState(false);
   const [devicesError, setDevicesError] = useState<string | null>(null);
 
@@ -735,7 +736,9 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
   );
   const [diffOpen, setDiffOpen] = useState(false);
   const [terminalOpen, setTerminalOpen] = useState(false);
-  const [selectedModel, setSelectedModel] = useState<string | null>(null);
+  const [selectedModel, setSelectedModel] = useState<{ label: string; modelId: string } | null>(
+    null,
+  );
   const [targetDeviceId, setTargetDeviceId] = useState<string | null>(null);
   const [legacyActiveProjectId, setLegacyActiveProjectId] = useState<string | null>(null);
   const [threadSearch, setThreadSearch] = useState('');
@@ -993,7 +996,7 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
     setActiveTab('security');
     const prefill = pendingPairOffer.raw || pendingPairOffer.code || pendingPairOffer.host || '';
     if (prefill) {
-      setOfferInput(prefill);
+      setPrefilledPairOffer(prefill);
     }
     setPendingPairOffer(null);
   }, [pendingPairOffer, setPendingPairOffer]);
@@ -1623,10 +1626,17 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
   const threadModelAnswers =
     aiConfig.provider !== 'none' ||
     acpAgents.some((agent) => agent.name.toLowerCase() === recordedThreadModel.toLowerCase());
-  const newThreadModel = selectedModel ?? configuredModel;
-  /** The model that answers in this thread, or `undefined` when none is set up. */
+  const newThreadModel = selectedModel?.modelId ?? configuredModel;
+  /** The real provider API model ID that answers in this thread, or `undefined` when none is set up. */
   const currentModel =
-    (selectedModel ??
+    (selectedModel?.modelId ??
+      (linkedThreadAcpSession?.agentName ||
+        configuredModel ||
+        (threadModelAnswers ? recordedThreadModel : ''))) ||
+    undefined;
+  /** Human-readable model label shown on the composer picker trigger button. */
+  const currentModelDisplay =
+    (selectedModel?.label ??
       (linkedThreadAcpSession?.agentName ||
         configuredModel ||
         (threadModelAnswers ? recordedThreadModel : ''))) ||
@@ -1902,82 +1912,6 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
     }
   };
 
-  const handleInspectOffer = async () => {
-    if (!nativeTauri || devicesBusy || !offerInput.trim()) return;
-    setDevicesBusy(true);
-    setDevicesError(null);
-    try {
-      const res = await acpDevicesManage({
-        action: 'inspectOffer',
-        offerOrUrl: offerInput.trim(),
-        ...(deviceNameInput.trim() ? { name: deviceNameInput.trim() } : {}),
-      });
-      setDevicesState(res);
-      if (!res.ok && res.message) {
-        setDevicesError(res.message);
-      }
-    } catch (err) {
-      setDevicesError(err instanceof Error ? err.message : String(err));
-    } finally {
-      setDevicesBusy(false);
-    }
-  };
-
-  const handlePairDevice = async (overrideOffer?: string, overrideName?: string) => {
-    const rawOffer = (overrideOffer ?? offerInput).trim();
-    if (!nativeTauri || devicesBusy || !rawOffer) return;
-    setDevicesBusy(true);
-    setDevicesError(null);
-    try {
-      const res = await acpDevicesManage({
-        action: 'pair',
-        offerOrUrl: rawOffer,
-        ...((overrideName ?? deviceNameInput).trim()
-          ? { name: (overrideName ?? deviceNameInput).trim() }
-          : {}),
-      });
-      setDevicesState(res);
-      if (res.ok) {
-        if (!overrideOffer) {
-          setOfferInput('');
-          setDeviceNameInput('');
-        }
-        pushToast({
-          id: `acp-pair-${Date.now()}`,
-          message: res.message || t('acpDevicePairedToast'),
-          tone: 'success',
-        });
-        void refreshRemoteOverview();
-      }
-    } catch (err) {
-      setDevicesError(err instanceof Error ? err.message : String(err));
-    } finally {
-      setDevicesBusy(false);
-    }
-  };
-
-  const handleRemoveDevice = async (deviceId: string) => {
-    if (!nativeTauri || devicesBusy) return;
-    setDevicesBusy(true);
-    setDevicesError(null);
-    try {
-      const res = await acpDevicesManage({
-        action: 'remove',
-        deviceId,
-      });
-      setDevicesState(res);
-      pushToast({
-        id: `acp-remove-${Date.now()}`,
-        message: res.message || t('acpDeviceRemovedToast'),
-        tone: 'neutral',
-      });
-    } catch (err) {
-      setDevicesError(err instanceof Error ? err.message : String(err));
-    } finally {
-      setDevicesBusy(false);
-    }
-  };
-
   // ---- Wave 13B / T3 Code: unified sidebar, search filter, project folders and approval shortcuts ----
   const normalizedThreadSearch = threadSearch.trim().toLowerCase();
   const matchesThreadSearch = (th: AgentThread) => {
@@ -2121,20 +2055,6 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
   const publishLinks = new Map<string, DevicePublishLinkDto>(
     publishStatus.enabled ? publishStatus.links.map((link) => [link.deviceId, link]) : [],
   );
-  const publishStateLabel = (link: DevicePublishLinkDto) => {
-    switch (link.state) {
-      case 'publishing':
-        return t('acpPublishStatePublishing');
-      case 'oldHost':
-        return t('acpPublishStateOldHost');
-      case 'unpaired':
-        return t('acpPublishStateUnpaired');
-      case 'offline':
-        return t('acpPublishStateOffline');
-      default:
-        return t('acpPublishStateConnecting');
-    }
-  };
   const targetDevice = sidebarDevices.find((dev) => dev.id === targetDeviceId) ?? null;
 
   const remoteProjectsList = remoteHosts.flatMap((host) =>
@@ -2278,8 +2198,8 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
     setActiveTab('chat');
   };
 
-  const handleModelOptionChange = (option: { label: string; provider: string }) => {
-    setSelectedModel(option.label);
+  const handleModelOptionChange = (option: { label: string; modelId: string; provider: string }) => {
+    setSelectedModel({ label: option.label, modelId: option.modelId });
     if (option.provider === 'acp') {
       const matched = acpAgents.find(
         (agent) => agent.name.toLowerCase() === option.label.toLowerCase(),
@@ -2985,8 +2905,11 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
               >
                 <AgentsModelPicker
                   options={modelOptions}
-                  value={currentModel ?? t('agentsModelSheetTitle')}
+                  value={currentModelDisplay ?? t('agentsModelSheetTitle')}
                   placement="up"
+                  aiConfigured={aiConfig.provider !== 'none'}
+                  onOpenAiSettings={nativeTauri ? () => void openSettingsSection('ai') : undefined}
+                  onOpenDevices={nativeTauri ? () => openAgentsTab('security') : undefined}
                   onChange={handleModelOptionChange}
                 />
                 <AgentsModePicker
@@ -3588,7 +3511,21 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
         {configureAiButton && !showsThreadHeader ? (
           <div className="agents-configure-ai-strip" data-testid="agents-configure-ai-strip">
             <span className="agents-configure-ai-strip__text">{t('writingNotConfigured')}</span>
-            {configureAiButton}
+            <div className="agents-configure-ai-strip__actions">
+              {nativeTauri && sidebarDevices.length === 0 ? (
+                <Button
+                  type="button"
+                  variant="secondary"
+                  size="sm"
+                  icon={<BrulionIcon name="laptop" size={14} />}
+                  data-testid="agents-connect-computer-btn"
+                  onClick={() => openAgentsTab('security')}
+                >
+                  {t('acpConnectComputerBtn')}
+                </Button>
+              ) : null}
+              {configureAiButton}
+            </div>
           </div>
         ) : null}
         {compact && mainView === 'code' ? (
@@ -4894,6 +4831,20 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
               <div className="acp-notice">{t('acpDesktopOnlyNotice')}</div>
             ) : null}
 
+            {platform === 'android' ? (
+              <AcpDevicesPanel
+                devicesState={devicesState}
+                devicesBusy={devicesBusy}
+                devicesError={devicesError}
+                publishLinks={publishLinks}
+                prefilledOffer={prefilledPairOffer}
+                onConsumePrefilledOffer={() => setPrefilledPairOffer(null)}
+                onRefresh={refreshRemoteDevices}
+                onStateChange={setDevicesState}
+                onPaired={() => void refreshRemoteOverview()}
+              />
+            ) : null}
+
             <section className="acp-card" data-testid="acp-secret-drop-card">
               <div className="acp-card__head">
                 <div>
@@ -5051,214 +5002,19 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
 
             <AcpSharePanel />
 
-            <section className="acp-card" data-testid="acp-devices-card">
-              <div className="acp-card__head">
-                <div>
-                  <h2 className="acp-card__title">
-                    <BrulionIcon name="network" size={16} />
-                    <span>{t('acpDevicesSectionTitle')}</span>
-                  </h2>
-                  <p className="acp-card__subtitle">{t('acpDevicesSectionSubtitle')}</p>
-                </div>
-                <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
-                  <span data-testid="acp-tailscale-badge">
-                    <Chip
-                      kind={devicesState.tailscale.running ? 'done' : 'neutral'}
-                      icon={<BrulionIcon name="shield-check" size={12} />}
-                    >
-                      {devicesState.tailscale.running
-                        ? `${t('acpTailscaleRunningBadge')}${devicesState.tailscale.tailnet ? ` · ${devicesState.tailscale.tailnet}` : ''}`
-                        : t('acpTailscaleOfflineBadge')}
-                    </Chip>
-                  </span>
-                  <Button
-                    type="button"
-                    variant="secondary"
-                    size="sm"
-                    icon={<BrulionIcon name="refresh-cw" size={13} />}
-                    loading={devicesBusy}
-                    disabled={!nativeTauri}
-                    onClick={() => void refreshRemoteDevices()}
-                  >
-                    {t('acpUsageRefreshBtn')}
-                  </Button>
-                </div>
-              </div>
-
-              {devicesState.tailscale.running && devicesState.tailscale.dnsName ? (
-                <div className="acp-notice">
-                  <strong>{devicesState.tailscale.dnsName}</strong>
-                  {devicesState.tailscale.ipv4 ? ` (${devicesState.tailscale.ipv4})` : ''}
-                  {devicesState.tailscale.login ? ` · ${devicesState.tailscale.login}` : ''}
-                </div>
-              ) : null}
-
-              <div className="acp-form-row">
-                <label className="acp-field" style={{ flex: 2 }}>
-                  <span className="acp-field__label">{t('acpOfferInputLabel')}</span>
-                  <input
-                    type="text"
-                    className="acp-input acp-input--mono"
-                    data-testid="acp-offer-input"
-                    placeholder={t('acpOfferInputPlaceholder')}
-                    value={offerInput}
-                    onChange={(e) => setOfferInput(e.target.value)}
-                  />
-                </label>
-                <label className="acp-field">
-                  <span className="acp-field__label">{t('acpDeviceNameLabel')}</span>
-                  <input
-                    type="text"
-                    className="acp-input"
-                    data-testid="acp-device-name-input"
-                    placeholder={t('acpDeviceNamePlaceholder')}
-                    value={deviceNameInput}
-                    onChange={(e) => setDeviceNameInput(e.target.value)}
-                  />
-                </label>
-              </div>
-
-              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-                <Button
-                  type="button"
-                  variant="secondary"
-                  size="sm"
-                  disabled={!nativeTauri || devicesBusy || !offerInput.trim()}
-                  data-testid="acp-inspect-offer-btn"
-                  onClick={() => void handleInspectOffer()}
-                >
-                  {t('acpInspectOfferBtn')}
-                </Button>
-                <Button
-                  type="button"
-                  variant="primary"
-                  size="sm"
-                  loading={devicesBusy}
-                  disabled={!nativeTauri || !offerInput.trim()}
-                  data-testid="acp-pair-device-btn"
-                  onClick={() => void handlePairDevice()}
-                >
-                  {t('acpPairDeviceBtn')}
-                </Button>
-              </div>
-
-              {devicesError ? (
-                <div className="acp-error-banner" role="alert">
-                  {devicesError}
-                </div>
-              ) : null}
-
-              {devicesState.inspectedOffer ? (
-                <div className="acp-offer-preview" data-testid="acp-offer-preview">
-                  <div className="acp-drop-item__top">
-                    <strong>
-                      {devicesState.inspectedOffer.displayName || devicesState.inspectedOffer.host}
-                    </strong>
-                    <Chip
-                      kind={
-                        devicesState.inspectedOffer.trusted ||
-                        devicesState.inspectedOffer.isTailnetHost
-                          ? 'done'
-                          : 'reminder'
-                      }
-                    >
-                      {devicesState.inspectedOffer.trusted ||
-                      devicesState.inspectedOffer.isTailnetHost
-                        ? t('acpTrustBadgeTrusted')
-                        : t('acpTrustBadgeUntrusted')}
-                    </Chip>
-                  </div>
-                  <div className="voice-meta">{devicesState.inspectedOffer.url}</div>
-                  {devicesState.inspectedOffer.trustReason ? (
-                    <div style={{ color: 'var(--brulion-fg-muted)' }}>
-                      {devicesState.inspectedOffer.trustReason}
-                    </div>
-                  ) : null}
-                </div>
-              ) : null}
-
-              {devicesState.notebookOffers.length > 0 ? (
-                <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-                  <div className="acp-field__label">{t('acpNotebookOffersTitle')}</div>
-                  {devicesState.notebookOffers.map((offer) => (
-                    <div key={offer.url} className="acp-device-item">
-                      <div className="acp-device-item__top">
-                        <div>
-                          <strong>{offer.host}</strong>{' '}
-                          <span className="voice-meta" style={{ color: 'var(--brulion-fg-muted)' }}>
-                            {offer.url}
-                          </span>
-                        </div>
-                        <Button
-                          type="button"
-                          variant="secondary"
-                          size="sm"
-                          onClick={() => void handlePairDevice(offer.url, offer.host)}
-                        >
-                          {t('acpPairDeviceBtn')}
-                        </Button>
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              ) : null}
-
-              {devicesState.devices.length === 0 ? (
-                <div style={{ color: 'var(--brulion-fg-muted)', fontSize: 13 }}>
-                  {t('acpDevicesEmpty')}
-                </div>
-              ) : (
-                <div className="acp-device-list" data-testid="acp-paired-devices-list">
-                  {devicesState.devices.map((dev) => (
-                    <div
-                      key={dev.id}
-                      className="acp-device-item"
-                      data-testid="acp-paired-device-item"
-                    >
-                      <div className="acp-device-item__top">
-                        <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-                          <BrulionIcon name="laptop" size={15} />
-                          <strong>{dev.name}</strong>
-                          <Chip kind={dev.tailnetTrusted ? 'done' : 'neutral'}>
-                            {dev.tailnetTrusted
-                              ? t('acpTrustBadgeTrusted')
-                              : t('acpTrustBadgeUntrusted')}
-                          </Chip>
-                          {dev.hasToken ? (
-                            <Chip kind="accent">{t('acpDeviceHasTokenBadge')}</Chip>
-                          ) : null}
-                        </div>
-                        <Button
-                          type="button"
-                          variant="danger"
-                          size="sm"
-                          icon={<BrulionIcon name="trash-2" size={13} />}
-                          disabled={devicesBusy}
-                          data-testid="acp-remove-device-btn"
-                          onClick={() => void handleRemoveDevice(dev.id)}
-                        >
-                          {t('acpRemoveDeviceBtn')}
-                        </Button>
-                      </div>
-                      <div className="voice-meta" style={{ color: 'var(--brulion-fg-muted)' }}>
-                        {dev.url}
-                        {dev.agents.length > 0 ? ` · ${dev.agents.join(', ')}` : ''}
-                      </div>
-                      {publishLinks.has(dev.id) ? (
-                        <div
-                          className="voice-meta"
-                          style={{ color: 'var(--brulion-fg-muted)' }}
-                          data-testid={`acp-device-publish-${dev.id}`}
-                          data-publish-state={publishLinks.get(dev.id)?.state}
-                        >
-                          {publishStateLabel(publishLinks.get(dev.id) as DevicePublishLinkDto)}
-                        </div>
-                      ) : null}
-                    </div>
-                  ))}
-                </div>
-              )}
-            </section>
+            {platform !== 'android' ? (
+              <AcpDevicesPanel
+                devicesState={devicesState}
+                devicesBusy={devicesBusy}
+                devicesError={devicesError}
+                publishLinks={publishLinks}
+                prefilledOffer={prefilledPairOffer}
+                onConsumePrefilledOffer={() => setPrefilledPairOffer(null)}
+                onRefresh={refreshRemoteDevices}
+                onStateChange={setDevicesState}
+                onPaired={() => void refreshRemoteOverview()}
+              />
+            ) : null}
           </div>
         ) : null}
           </div>
@@ -5437,16 +5193,35 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
                 </div>
               </div>
 
-              {sidebarDevices.length > 0 ? (
-                <div className="agents-mobile-threads-sheet__section">
-                  <div className="agents-mobile-threads-sheet__label">
-                    <span>{t('agentsUnifiedSectionDevices')}</span>
+              <div
+                className="agents-mobile-threads-sheet__section"
+                data-testid="agents-mobile-devices-section"
+              >
+                <div className="agents-mobile-threads-sheet__label">
+                  <span>{t('agentsUnifiedSectionDevices')}</span>
+                  <div className="agents-mobile-threads-sheet__label-actions">
                     <span className="voice-meta">
                       {sidebarDevices.filter((d) => d.online).length}
                     </span>
+                    <button
+                      type="button"
+                      className="agents-mobile-threads-sheet__manage-btn"
+                      data-testid="agents-mobile-manage-devices-btn"
+                      aria-label={t('agentsUnifiedManageDevices')}
+                      onClick={() => {
+                        setMobileThreadsOpen(false);
+                        openAgentsTab('security');
+                      }}
+                    >
+                      <BrulionIcon name="sliders-horizontal" size={14} />
+                    </button>
                   </div>
-                  <div className="agents-mobile-threads-sheet__card">
-                    {sidebarDevices.map((dev) => {
+                </div>
+                <div className="agents-mobile-threads-sheet__card">
+                  {sidebarDevices.length === 0 ? (
+                    <p className="agents-unified-empty voice-meta">{t('agentsUnifiedDevicesEmpty')}</p>
+                  ) : (
+                    sidebarDevices.map((dev) => {
                       const remoteHost = remoteHostMap.get(dev.id) ?? null;
                       const filteredRemoteChats =
                         remoteHost && remoteHost.online
@@ -5495,10 +5270,22 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
                           ) : null}
                         </div>
                       );
-                    })}
-                  </div>
+                    })
+                  )}
+                  <button
+                    type="button"
+                    className="agents-unified-new-row"
+                    data-testid="agents-mobile-connect-computer-btn"
+                    onClick={() => {
+                      setMobileThreadsOpen(false);
+                      openAgentsTab('security');
+                    }}
+                  >
+                    <BrulionIcon name="laptop" size={14} />
+                    <span>{t('acpConnectComputerBtn')}</span>
+                  </button>
                 </div>
-              ) : null}
+              </div>
 
               <div className="agents-mobile-threads-sheet__section">
                 <div className="agents-mobile-threads-sheet__label">

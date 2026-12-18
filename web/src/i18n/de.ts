@@ -4578,6 +4578,23 @@ export const de: TranslationDict = {
   acpTargetLabel: 'Ausführen auf',
   acpTargetAria: 'Zielgerät: {device}',
   acpTargetThis: 'Dieser Computer',
+  acpTargetThisDevice: 'Dieses Gerät',
+  acpConnectComputerTitle: 'Mit Computer verbinden',
+  acpConnectComputerSubtitle:
+    'Kopple dieses Gerät mit einem Computer, auf dem Brulion läuft, um dessen Agenten und Threads von hier zu steuern.',
+  acpConnectComputerBtn: 'Mit Computer verbinden',
+  acpConnectGuideTitle: 'So verbindest du dich',
+  acpConnectGuideStep1:
+    'Öffne auf dem Computer Einstellungen → KI-Assistent → Diesen Computer teilen, aktiviere die Freigabe und erstelle einen Kopplungscode oder QR-Code.',
+  acpConnectGuideStep2:
+    'Scanne den QR-Code mit der Smartphone-Kamera (öffnet Brulion) oder füge unten die Computeradresse und den 6-stelligen Code ein.',
+  acpPairingCodeInputLabel: 'Kopplungscode (optional)',
+  acpPairingCodeInputPlaceholder: '123 456',
+  settingsAiLocalUseOpenaiBtn: 'OpenAI / Ollama',
+  settingsAiModelPresetsAria: 'Vorgeschlagene KI-Modelle',
+  agentsModelUnconfiguredHint:
+    'Auf diesem Gerät ist noch kein KI-Anbieter eingerichtet. Richte einen Anbieter ein oder verbinde dich mit deinem Computer.',
+  agentsUnifiedModelUseCustom: 'Eigenes Modell „{model}“ verwenden',
   acpTargetOnline: 'Online',
   acpTargetOffline: 'Offline',
   acpTargetLastSeen: 'Zuletzt gesehen {time}',
