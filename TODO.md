@@ -31,6 +31,17 @@ orchestrator runs.
 
 ## Backlog
 
+- **[P1-BUG] Desktop reminders read the CalDAV calendar store from `app_data_dir` instead of `backend.state_dir` (`app_config_dir`), so CalDAV event alarms never ring on Linux** *(verified from PR #888, 2026-12-18)*
+  - **Scope:** `src-tauri/src/lib.rs` (`reminders_store_dir` `:534-538`), `src-tauri/src/reminders.rs` (`ReminderEngine::sync_state` `:537-539`), `src-tauri/src/integrations.rs` (`caldav_store_dir` `:2309-2315`, `:4420-4425`)
+  - **Problem:**
+    - CalDAV sync writes cached calendars under `backend.state_dir()` (`app_config_dir()` -> `~/.config/<id>/calendars/<vault_id>` on Linux; `lib.rs:461-466`, `integrations.rs:4420-4425`), whereas `ReminderEngine::sync_state` resolves `self.caldav_dir` from `self.store_dir` (`reminders_store_dir` = `app_data_dir()` -> `~/.local/share/<id>/calendars/<vault_id>` on Linux; `lib.rs:534-538`, `reminders.rs:537-539`).
+    - Because those two directories differ on Linux, `collect_caldav_event_alarms` looks at an empty/missing directory and no CalDAV `VALARM` ever rings on Linux desktop.
+  - **Done when:**
+    - `ReminderEngine` resolves the CalDAV calendar store from the same base directory (`state_dir` / `caldav_store_dir`) that CalDAV sync writes to (while keeping its own reminder delivery store intact and supporting any shared helper across desktop/Android), so cached CalDAV `VALARM` alarms fire on Linux, macOS, and Windows.
+  - **Tests:**
+    - Failing-first Rust test constructing `ReminderEngine` with distinct `config_dir` (`state_dir`) and `data_dir` (`store_dir`), populating a CalDAV calendar store with a Polish event (`"Wizyta u dentysty ąę"`, `-PT30M`) where `run_caldav_sync_blocking` writes it, and asserting the engine schedules/fires the alarm.
+    - Command: `(cd src-tauri && cargo test --locked reminders)`.
+
 - **[P2-BUG] Notification "Done"/"Snooze" matches task by stale line number without checking content, potentially completing wrong task** *(council-audit-4 Sonnet 5.5, 2026-12-17)*
   - **Scope:** `src-tauri/src/reminders.rs` (`:1747`, `:1998`), `rust/crates/brulion-app-shell/src/shell.rs` (`complete_task_at` `:1795`)
   - **Problem:**
@@ -40,17 +51,6 @@ orchestrator runs.
   - **Tests:**
     - Failing-first Rust test with two Polish tasks (`Zadanie ąę`, `Inne zadanie`) and a line inserted between firing and clicking Done.
     - Commands: `(cd src-tauri && cargo test --locked reminders)`, `(cd rust && cargo test -p brulion-app-shell)`.
-
-- **[P2-BUG] Android reminder settings (Silent/Vibrate, snooze duration, missed toggle) and CalDAV event alarms do not reach native Android scheduler** *(council-audit-2 Fable 5.2, 2026-12-17)*
-  - **Scope:** `web/src/views/SettingsRemindersSection.tsx` (`:517`), `web/src/store/appStore.ts` (`:1666-1690`), `src-tauri/src/reminders.rs`, `src-tauri/plugins/brulion-android/android/src/main/java/io/github/januszbit/brulion/android/Receivers.kt` (`:67`), `src-tauri/plugins/brulion-android/android/src/main/java/io/github/januszbit/brulion/android/ReminderSounds.kt`
-  - **Problem:**
-    - Silent/Vibrate selection never updates native `ReminderSounds`, snooze duration is hardcoded to 10 min in `Receivers.kt:67`, and `notifyMissed` toggle is ignored in Kotlin.
-    - Android alarm collection only reads note `calendar.range`, never `collect_caldav_event_alarms`, so CalDAV `VALARM` reminders never fire on Android despite the visible toggle.
-  - **Done when:**
-    - Silent/Vibrate, snooze minutes (1–120, reflected on notification action label), and `notifyMissed` sync to the Android plugin, and cached CalDAV `VALARM` entries are included in the Android alarm schedule when enabled.
-  - **Tests:**
-    - Failing-first Vitest (settings invoke plugin), Rust test (`reminders` builds Android schedule including CalDAV `"Wizyta u dentysty ąę"` `-PT30M`), and JVM test (30 min snooze -> `now + 30 min`).
-    - Commands: `npm --prefix web run check`, `(cd src-tauri && cargo test --locked reminders)`.
 
 - **[P2-BUG] "Cancel" in the deletion-guard modal fails on desktop and leaves the modal open** *(audit W3-CRYPTO-SYNC-PUBLISH, 2026-12-16)*
   - **Scope:** `src-tauri/src/sync.rs` (`sync_resolve_deletion_guard`, `:2050-2060`), `web/src/store/appStore.ts` (`resolveSyncDeletionGuard`, `:5067-5072`)
