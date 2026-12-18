@@ -762,7 +762,18 @@ export interface AppState {
   togglePageFavorite: (pageId: string) => Promise<void>;
   setPageProperty: (pageId: string, key: string, value: string, valueType?: string) => Promise<void>;
   deletePageProperty: (pageId: string, key: string) => Promise<void>;
-  savePageContent: (pageId: string, content: string, title?: string) => Promise<void>;
+  /**
+   * Writes the page whole. With `options.baseContent` (the note's text `content` was made from)
+   * the write is compare-and-swap: when the note no longer reads as that, nothing is written and
+   * the call fails with an error `rpcConflictOf` reads the note's current text from. Without it
+   * the write is unconditional.
+   */
+  savePageContent: (
+    pageId: string,
+    content: string,
+    title?: string,
+    options?: { baseContent?: string },
+  ) => Promise<void>;
   deletePage: (pageId: string) => Promise<void>;
   runEditorCommand: (pageId: string, command: EditorCommand) => Promise<EditorStateResult | null>;
   captureToToday: (text: string) => Promise<void>;
@@ -4480,7 +4491,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     await get().refreshCoreData();
   },
 
-  savePageContent: async (pageId, content, title) => {
+  savePageContent: async (pageId, content, title, options) => {
     const { client } = get();
     if (!client) return;
     // The main pane belongs to this save only while no newer navigation has happened and the
@@ -4493,7 +4504,12 @@ export const useAppStore = create<AppState>((set, get) => ({
         navSeq === myNavSeq && (state.activePageId === pageId || state.activePage?.id === pageId)
       );
     };
-    const updated = await client.call('page.write', { pageId, content, title });
+    const updated = await client.call('page.write', {
+      pageId,
+      content,
+      title,
+      ...(options?.baseContent !== undefined ? { baseContent: options.baseContent } : {}),
+    });
     const followUps = stillMain()
       ? await Promise.all([
           client.call('page.backlinks', { pageId: updated.id }),

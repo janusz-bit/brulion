@@ -5681,6 +5681,8 @@ export const pl = {
   webviewRecoveredMemoryToast: "Widok zajął za dużo pamięci i został wczytany ponownie. To, co było właśnie wpisywane, mogło przepaść.",
   draftKeptBesideToast: "Ten blok zmienił się w pliku, kiedy w nim pisano. To, co wpisano, jest w osobnym bloku pod nim.",
   draftKeptAfterRemovalToast: "Blok, w którym pisano, zniknął z pliku. To, co wpisano, zostało jako nowy blok.",
+  sourceDraftMergedToast: "Ta notatka zmieniła się w pliku, kiedy w niej pisano. Są w niej teraz obie zmiany.",
+  sourceDraftKeptBesideToast: "Wiersze, w których pisano, zmieniły się też w pliku. Zostały obie wersje: wiersze z pliku, a zaraz pod nimi to, co wpisano.",
   settingsToggleOn: "Wł.",
   settingsToggleOff: "Wył.",
   settingsIoPublishFailed: "Publikacja nie powiodła się",
