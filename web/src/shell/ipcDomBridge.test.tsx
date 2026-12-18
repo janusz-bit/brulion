@@ -1030,6 +1030,8 @@ describe('what the window shows (state)', () => {
         lastToasts: { text: string; kind: string; at: string }[];
         window: { width: number; height: number; devicePixelRatio: number };
         currentRoute: { view: string };
+        qaCoverage: { destinations: string[]; settingsSections: string[]; overlays: string[] };
+        layoutHealth: { overflow: boolean; renderError: string | null; bodyLength: number };
       }>('uiState');
       expect(state.focusedItem.objectName).toBe('q');
       expect(state.openPopups).toHaveLength(1);
@@ -1037,9 +1039,21 @@ describe('what the window shows (state)', () => {
       expect(state.lastToasts.at(-1)).toMatchObject({ text: 'Zapisano żółć', kind: 'success' });
       expect(state.window.width).toBe(window.innerWidth);
       expect(state.currentRoute.view).toBe(useAppStore.getState().activeDestination);
+      expect(Array.isArray(state.qaCoverage.destinations)).toBe(true);
+      expect(state.layoutHealth.renderError).toBeNull();
+      expect(state.layoutHealth.overflow).toBe(false);
     } finally {
       stop();
     }
+  });
+
+  it('reports a render-error banner through uiState.layoutHealth', async () => {
+    mount('<div data-testid="render-error">Błąd renderowania: zażółć</div>');
+    const state = await ok<{
+      layoutHealth: { overflow: boolean; renderError: string | null; bodyLength: number };
+    }>('uiState');
+    expect(state.layoutHealth.renderError).toContain('Błąd renderowania: zażółć');
+    expect(state.layoutHealth.bodyLength).toBeGreaterThan(0);
   });
 });
 

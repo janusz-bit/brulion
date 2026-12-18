@@ -1091,6 +1091,19 @@ sleeping, notes for the picture, before/after screenshots for a pull request). T
 (docs/UX-BENCHMARK.md, `scripts/ux-bench/`) starts its Brulion runs the same way, one instance per
 scenario run.
 
+For full-surface desktop QA without skipping views, Settings sections, overlays, or option
+combinations (`.claude/skills/desktop-qa/SKILL.md`), `app state` exposes live `qaCoverage` and
+`layoutHealth`, and `scripts/desktop-qa-sweep.mjs` drives the same shared sweep engine as
+`tests/desktop/desktop-qa-sweep.test.mjs`:
+
+```bash
+node scripts/desktop-qa-sweep.mjs --plan                                  # desktop surface plan + 8-profile pairwise matrix
+scripts/app-control.sh up --name qa --size 1200x800
+node scripts/desktop-qa-sweep.mjs --run --name qa --out /tmp/brulion-qa   # 20 views, 19 Settings, overlays, F8, pairwise matrix
+node scripts/desktop-qa-sweep.mjs --check-coverage /tmp/brulion-qa/qa-report.json --strict-auto --require-pairwise
+scripts/app-control.sh down --name qa
+```
+
 ### In CI
 
 `.github/workflows/desktop-e2e.yml` builds the app and runs the tests on `ubuntu-24.04`,

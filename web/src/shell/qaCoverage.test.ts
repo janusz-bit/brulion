@@ -54,6 +54,7 @@ describe('qaCoverage', () => {
       borderlessSheet: true,
       viewport: 'phone',
       editorMode: 'outliner',
+      vimMode: false,
     });
     recordQaAppearance({
       theme: 'dark',
@@ -62,12 +63,23 @@ describe('qaCoverage', () => {
       borderlessSheet: true,
       viewport: 'phone',
       editorMode: 'outliner',
+      vimMode: false,
+    });
+    recordQaAppearance({
+      theme: 'dark',
+      language: 'en',
+      density: 'comfortable',
+      borderlessSheet: true,
+      viewport: 'desktop',
+      editorMode: 'outliner',
+      vimMode: true,
     });
 
     const snap = getQaCoverageSnapshot();
-    expect(snap.appearances).toHaveLength(2);
+    expect(snap.appearances).toHaveLength(3);
     expect(snap.appearances[0]?.theme).toBe('dark');
-    expect(snap.appearances[1]?.theme).toBe('light');
+    expect(snap.appearances[0]?.vimMode).toBe(true);
+    expect(snap.appearances[2]?.theme).toBe('light');
 
     resetQaCoverage();
     const afterReset = getQaCoverageSnapshot();

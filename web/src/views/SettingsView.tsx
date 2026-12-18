@@ -5055,6 +5055,7 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
                     <Button
                       variant="secondary"
                       size="sm"
+                      data-testid="settings-open-conflicts-btn"
                       icon={<GitCompare size={14} />}
                       onClick={() => setConflictModalOpen(true)}
                     >

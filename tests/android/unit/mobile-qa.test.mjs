@@ -172,3 +172,92 @@ test('mobile-qa-sweep CLI supports --plan, --seed-dir, and --check-coverage gate
     await rm(tmp, { recursive: true, force: true });
   }
 });
+
+test('desktop platform manifest exposes 19 settings sections, 20 auto destinations, 5 desktop surfaces, and 100% pairwise matrix', async () => {
+  const manifest = await loadSurfaceManifest();
+  const desktop = filterSurfaceEntries(manifest, { platform: 'desktop' });
+
+  assert.equal(desktop.settingsSections.length, 19);
+  assert.equal(desktop.settingsSections.some((s) => s.id === 'android'), false);
+
+  const autoDests = desktop.destinations.filter((d) => d.automated === 'auto').map((d) => d.id);
+  assert.equal(autoDests.length, 20, `expected 20 automated desktop destinations, got ${autoDests.length}`);
+  assert.ok(autoDests.includes('projects'));
+  assert.ok(autoDests.includes('webViewer'));
+
+  assert.equal(desktop.surfaces.length, 5);
+  assert.ok(desktop.surfaces.some((s) => s.id === 'desktop-rail'));
+  assert.ok(desktop.surfaces.some((s) => s.id === 'status-bar'));
+  assert.equal(desktop.nativeAndroid.length, 0);
+  assert.ok(desktop.nativeDesktop.length >= 5);
+
+  const dims = manifest.desktopOptionMatrix.dimensions;
+  const matrix = generatePairwiseMatrix(dims);
+  const fullCartesian = Object.values(dims).reduce((acc, vals) => acc * vals.length, 1);
+  assert.ok(matrix.length <= 10 && matrix.length < fullCartesian / 8, `got ${matrix.length} vs ${fullCartesian}`);
+  assert.equal(verifyPairwiseCoverage(dims, matrix).ok, true);
+
+  const report = evaluateCoverage(
+    manifest,
+    {
+      destinations: autoDests,
+      settingsSections: desktop.settingsSections.map((s) => s.id),
+      surfaces: desktop.surfaces.map((s) => s.id),
+      appearances: matrix,
+    },
+    { platform: 'desktop' },
+  );
+  assert.equal(report.pairwise.ok, true);
+  assert.equal(report.buckets.settingsSections.passed, 19);
+  assert.equal(report.buckets.surfaces.passed, 5);
+
+  const planMd = renderQaPlanMarkdown(manifest, { platform: 'desktop' });
+  assert.match(planMd, /# Brulion Desktop QA Plan/);
+  assert.match(planMd, /`desktop-native`/);
+  assert.match(planMd, /\| vimMode \|/);
+});
+
+test('desktop-qa-sweep CLI supports --plan, --seed-dir, and --check-coverage gates', async () => {
+  const desktopCli = path.join(ROOT, 'scripts/desktop-qa-sweep.mjs');
+  const planOut = execFileSync(process.execPath, [desktopCli, '--plan', '--domain', 'desktop-native'], {
+    encoding: 'utf8',
+  });
+  assert.match(planOut, /# Brulion Desktop QA Plan \(desktop-native · desktop\)/);
+  assert.match(planOut, /`desktop-focus-mode`/);
+
+  const planJson = JSON.parse(
+    execFileSync(process.execPath, [desktopCli, '--plan', '--format', 'json'], {
+      encoding: 'utf8',
+    }),
+  );
+  assert.equal(planJson.platform, 'desktop');
+  assert.ok(Array.isArray(planJson.matrix) && planJson.matrix.length >= 6);
+  assert.equal(typeof planJson.matrix[0].vimMode, 'boolean');
+
+  const tmp = await mkdtemp(path.join(os.tmpdir(), 'brulion-desktop-cli-'));
+  try {
+    const vaultDir = path.join(tmp, 'vault');
+    const seedOut = execFileSync(process.execPath, [desktopCli, '--seed-dir', vaultDir], {
+      encoding: 'utf8',
+    });
+    assert.match(seedOut, /QA-Mapa\.canvas/);
+
+    const manifest = await loadSurfaceManifest();
+    const badReport = evaluateCoverage(manifest, { destinations: ['journal'] }, { platform: 'desktop' });
+    const badPath = path.join(tmp, 'bad-desktop-report.json');
+    await writeFile(badPath, JSON.stringify(badReport));
+
+    assert.throws(
+      () =>
+        execFileSync(
+          process.execPath,
+          [desktopCli, '--check-coverage', badPath, '--strict-auto', '--require-pairwise'],
+          { encoding: 'utf8', stdio: 'pipe' },
+        ),
+      /Command failed/,
+      '--check-coverage exits non-zero when desktop automated surfaces or pairwise pairs are missing',
+    );
+  } finally {
+    await rm(tmp, { recursive: true, force: true });
+  }
+});

@@ -58,7 +58,7 @@ import { WritingDialog } from './WritingDialog';
 import { useNativeAppEvents } from './useNativeAppEvents';
 import { useViewport } from './useViewport';
 import { useWebviewRecoveryNotice } from './useWebviewRecoveryNotice';
-import { recordQaAppearance, recordQaDestination } from './qaCoverage';
+import { recordQaAppearance, recordQaDestination, recordQaSurface } from './qaCoverage';
 
 // Every view but the first one (Journal, and Page — which the page window and the page tree
 // also import) is split into its own chunk so the entry bundle the WebView parses before the
@@ -267,6 +267,7 @@ export function AppShell() {
   const density = useAppStore((s) => s.density);
   const borderlessSheet = useAppStore((s) => s.borderlessSheet);
   const editorSourceMode = useAppStore((s) => Boolean(s.settings?.editorSourceMode));
+  const vimMode = useAppStore((s) => Boolean(s.settings?.vimMode));
   const showTabBar = uiLayout?.tabBar ?? true;
 
   // Record rendered destination & appearance profile for automated QA coverage checks.
@@ -291,6 +292,7 @@ export function AppShell() {
       borderlessSheet,
       viewport: qaViewport,
       editorMode: editorSourceMode ? 'source' : 'outliner',
+      vimMode,
     });
   }, [
     ready,
@@ -304,6 +306,7 @@ export function AppShell() {
     viewport.mode,
     viewport.width,
     editorSourceMode,
+    vimMode,
   ]);
 
   // Restore persisted typography preferences (readable line length, strict breaks, zoom, custom fonts)
@@ -911,6 +914,27 @@ export function AppShell() {
     blocking: true,
     onEscape: () => setTabletInspectorOpen(false),
   });
+
+  useEffect(() => {
+    if (!ready || error || introOpen || startScreenOpen) return;
+    if (!isMobileChrome && !focusMode) recordQaSurface('desktop-rail');
+    if (showDesktopTree) recordQaSurface('page-tree');
+    if (isDesktop && !focusMode && showTabBar) recordQaSurface('tab-strip');
+    if (isDesktop && !focusMode) recordQaSurface('status-bar');
+    if (showDesktopInspector || showTabletInspectorSheet) recordQaSurface('desktop-inspector');
+  }, [
+    ready,
+    error,
+    introOpen,
+    startScreenOpen,
+    isMobileChrome,
+    isDesktop,
+    focusMode,
+    showDesktopTree,
+    showTabBar,
+    showDesktopInspector,
+    showTabletInspectorSheet,
+  ]);
 
   if (error) {
     return (

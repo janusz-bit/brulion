@@ -20,6 +20,10 @@ on:
       - web/index.html
       - web/vite.config.ts
       - tests/desktop/**
+      - tests/android/mobile-surface-manifest.json
+      - tests/android/lib/mobile-qa.mjs
+      - tests/android/lib/qa-vault.mjs
+      - scripts/desktop-qa-sweep.mjs
       # (tests/desktop/ux-bench-chat-start.test.mjs runs the benchmark's scripted agent in its project.)
       - scripts/ux-bench/fake-agent.mjs
       - scripts/ux-bench/sample-repo/**
@@ -36,6 +40,10 @@ on:
       - web/index.html
       - web/vite.config.ts
       - tests/desktop/**
+      - tests/android/mobile-surface-manifest.json
+      - tests/android/lib/mobile-qa.mjs
+      - tests/android/lib/qa-vault.mjs
+      - scripts/desktop-qa-sweep.mjs
       # (tests/desktop/ux-bench-chat-start.test.mjs runs the benchmark's scripted agent in its project.)
       - scripts/ux-bench/fake-agent.mjs
       - scripts/ux-bench/sample-repo/**
