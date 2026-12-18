@@ -31,18 +31,6 @@ orchestrator runs.
 
 ## Backlog
 
-- **[P1-BUG] `drawing.save` (`insertIntoPageId`) and `replace.apply`/`replace.preview` corrupt non-UTF-8 notes or leave orphan SVGs on unreadable targets** *(verified from PR #879, 2026-12-18)*
-  - **Scope:** `rust/crates/brulion-app-shell/src/editor_extras.rs` (`save_drawing_scene` `:944-995`), `rust/crates/brulion-app-shell/src/workspace_tools.rs` (`preview_replace` `:1480-1550`, `apply_replace` `:1555-1620`)
-  - **Problem:**
-    - `save_drawing_scene` (`editor_extras.rs:964-994`) writes `assets/<name>.svg` via `vault.write_binary` before validating/reading `insert_into_page_id`, then reads the target note via lossy `vault.read_text(&page_id)` (`:979`) and writes back via `vault.write_text` (`:989`). A Windows-1250 / non-UTF-8 note is silently rewritten with `U+FFFD` while succeeding; an unreadable or encrypted/missing target returns `not_found`/`invalid_params` after already leaving an orphan `.svg` file under `assets/`.
-    - `apply_replace` (`workspace_tools.rs:1593-1614`) reads notes via lossy `vault.read_text(path)` and writes back via `vault.write_text`, permanently corrupting any non-UTF-8 note that contains a match with `U+FFFD` while succeeding, and `preview_replace` (`:1505`) counts lossily decoded non-UTF-8 notes in its preview.
-  - **Done when:**
-    - `save_drawing_scene` validates `insert_into_page_id` and reads the target note via `crate::unwritten::read_utf8_for_edit` **before** calling `vault.write_binary`: non-UTF-8 returns `invalid_params`, unreadable returns `io_error`, missing returns `not_found`, encrypted returns `invalid_params` — in every failure case the note's raw bytes stay untouched and no orphan `.svg` is written under `assets/`. Valid UTF-8 notes (including Polish `ąćęłńóśźż`, BOM, and CRLF) continue to work and preserve line endings.
-    - `apply_replace` and `preview_replace` use `crate::unwritten::read_utf8_for_edit` so non-UTF-8 and unreadable notes are skipped (never corrupted, never counted in preview) while valid UTF-8 notes (including Polish `ąćęłńóśźż`, BOM, and CRLF) are previewed and replaced identically as before.
-  - **Tests:**
-    - Failing-first Rust integration tests in `rust/crates/brulion-app-shell/tests/` covering `drawing.save` with `insertIntoPageId` and `replace.preview`/`replace.apply` on Windows-1250 (`Żółw`) bytes and `MemFs::set_permissions` unreadable notes, asserting exact raw bytes before/after, exact error codes, no orphan `assets/*.svg`, and valid UTF-8 Polish/BOM/CRLF preservation.
-    - Command: `(cd rust && cargo test --locked -p brulion-app-shell)`.
-
 - **[P2-BUG] Notification "Done"/"Snooze" matches task by stale line number without checking content, potentially completing wrong task** *(council-audit-4 Sonnet 5.5, 2026-12-17)*
   - **Scope:** `src-tauri/src/reminders.rs` (`:1747`, `:1998`), `rust/crates/brulion-app-shell/src/shell.rs` (`complete_task_at` `:1795`)
   - **Problem:**
