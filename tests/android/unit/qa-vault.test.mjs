@@ -30,8 +30,8 @@ test('writeQaVaultToDir writes Polish notes, base, canvas, conflict, PDF, and SV
 
     assert.ok(res.files.includes('QA-Tablica.base'));
     assert.ok(res.files.includes('QA-Mapa.canvas'));
-    assert.ok(res.files.includes('attachments/qa-sample.pdf'));
-    assert.ok(res.files.includes('attachments/qa-diagram.svg'));
+    assert.ok(res.files.includes('assets/qa-sample.pdf'));
+    assert.ok(res.files.includes('assets/qa-diagram.svg'));
     assert.ok(res.files.some((f) => f.includes('.sync-conflict-')));
     assert.ok(res.files.some((f) => f.startsWith('journals/')));
 
@@ -44,7 +44,7 @@ test('writeQaVaultToDir writes Polish notes, base, canvas, conflict, PDF, and SV
     assert.equal(canvasJson.nodes.length, 2);
     assert.equal(canvasJson.edges.length, 1);
 
-    const pdfBytes = await readFile(path.join(tmp, 'attachments/qa-sample.pdf'));
+    const pdfBytes = await readFile(path.join(tmp, 'assets/qa-sample.pdf'));
     assert.equal(pdfBytes.subarray(0, 8).toString('utf8'), '%PDF-1.4');
   } finally {
     await rm(tmp, { recursive: true, force: true });
@@ -61,7 +61,7 @@ test('seedQaVaultViaRpc calls Brulion typed RPCs for pages, attachments, bases, 
         return { id: `page-${nextPage++}`, title: params.title };
       }
       if (method === 'page.saveAttachment') {
-        return { relativePath: `attachments/${params.filename}`, markdownLink: `![[${params.filename}]]` };
+        return { path: `assets/${params.filename}`, embedMarkdown: `![[assets/${params.filename}]]`, sizeBytes: 128 };
       }
       if (method === 'vault.status') {
         return { open: true, path: '/storage/emulated/0/Brulion' };

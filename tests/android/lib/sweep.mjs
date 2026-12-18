@@ -96,8 +96,61 @@ export function attachRuntimeTelemetry(app) {
   };
 }
 
+/**
+ * Blurs any focused editor/search input and dismisses Android's soft keyboard when open
+ * (`:root.mobile-keyboard-open` hides `.mobile-pill-wrap` on mobile while the IME is visible).
+ */
+async function dismissSoftKeyboard(app, adb) {
+  await app
+    .evaluate(() => {
+      const active = document.activeElement;
+      if (active && typeof active.blur === 'function' && active !== document.body) {
+        active.blur();
+      }
+    })
+    .catch(() => {});
+
+  const isImeOpen = () =>
+    app
+      .evaluate(() => {
+        if (document.documentElement.classList.contains('mobile-keyboard-open')) return true;
+        const pill = document.querySelector('[data-testid="mobile-pill"]');
+        if (!pill) return false;
+        const r = pill.getBoundingClientRect();
+        return r.width === 0 || r.height === 0;
+      })
+      .catch(() => false);
+
+  if (!(await isImeOpen())) return;
+  await sleep(300);
+  if (!(await isImeOpen())) return;
+
+  // Ask Android to hide the IME via KEYCODE_BACK only while the keyboard is actively open.
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    if (adb) {
+      await adb.shell('input keyevent KEYCODE_BACK').catch(() => {});
+    } else {
+      await app.press('Escape').catch(() => {});
+    }
+    const cleared = await app
+      .waitFor(
+        () => {
+          if (document.documentElement.classList.contains('mobile-keyboard-open')) return false;
+          const pill = document.querySelector('[data-testid="mobile-pill"]');
+          if (!pill) return false;
+          const r = pill.getBoundingClientRect();
+          return r.width > 0 && r.height > 0;
+        },
+        { timeoutMs: 4_000, message: 'soft keyboard to close' },
+      )
+      .then(() => true)
+      .catch(() => false);
+    if (cleared) return;
+  }
+}
+
 /** Closes any open mobile drawer, inspector, overflow menu, or modal cleanly. */
-async function settleToRootPill(app, destination = 'journal') {
+async function settleToRootPill(app, adb, destination = 'journal') {
   // Close mobile drawer / inspector / modal overlays via Escape (at most 3 times).
   for (let i = 0; i < 3; i += 1) {
     const hasBlocking = await app.evaluate(() =>
@@ -111,6 +164,7 @@ async function settleToRootPill(app, destination = 'journal') {
     await app.press('Escape');
     await sleep(200);
   }
+  await dismissSoftKeyboard(app, adb);
   await app.waitForSelector(`${tid('mobile-pill')} [data-destination="${destination}"]`, {
     timeoutMs: 15_000,
   });
@@ -119,23 +173,27 @@ async function settleToRootPill(app, destination = 'journal') {
 }
 
 /** Opens the mobile navigation drawer from a root pill screen. */
-async function openMobileDrawer(app) {
-  await settleToRootPill(app, 'journal');
+async function openMobileDrawer(app, adb) {
+  await settleToRootPill(app, adb, 'journal');
   await app.waitForSelector(tid('mobile-avatar-btn'), { timeoutMs: 15_000 });
   await app.tap(tid('mobile-avatar-btn'));
   await app.waitForSelector(tid('mobile-drawer'), { timeoutMs: 15_000 });
 }
 
 /** Navigates to any mobile destination reachable from pill, drawer, seeded page, or PDF link. */
-export async function navigateMobileDestination(app, dest, { seededPageTitle = 'Brulion QA Przegląd' } = {}) {
+export async function navigateMobileDestination(
+  app,
+  dest,
+  { adb = null, seededPageTitle = 'Brulion QA Przegląd' } = {},
+) {
   if (PILL_DESTINATIONS.has(dest.id)) {
-    await settleToRootPill(app, dest.id);
+    await settleToRootPill(app, adb, dest.id);
     if (dest.testid) await app.waitForSelector(tid(dest.testid), { timeoutMs: 20_000 });
     return true;
   }
 
   if (dest.reach === 'drawer' || dest.reach === 'drawer-settings') {
-    await openMobileDrawer(app);
+    await openMobileDrawer(app, adb);
     const sel =
       dest.id === 'settings'
         ? tid('mobile-drawer-settings-btn')
@@ -152,7 +210,7 @@ export async function navigateMobileDestination(app, dest, { seededPageTitle = '
   }
 
   if (dest.id === 'page') {
-    await openMobileDrawer(app);
+    await openMobileDrawer(app, adb);
     await app.waitForSelector(tid('mobile-drawer-tree'), { timeoutMs: 15_000 });
     const tapped = await app
       .tap({ text: seededPageTitle, within: tid('mobile-drawer-tree') }, { timeoutMs: 10_000 })
@@ -175,7 +233,7 @@ export async function navigateMobileDestination(app, dest, { seededPageTitle = '
     const openedPage = await navigateMobileDestination(
       app,
       { id: 'page', reach: 'drawer-page', testid: 'page-mobile-top-row' },
-      { seededPageTitle },
+      { adb, seededPageTitle },
     );
     if (!openedPage) return false;
     await sleep(300);
@@ -192,13 +250,17 @@ export async function navigateMobileDestination(app, dest, { seededPageTitle = '
 }
 
 /** Opens Settings -> section list on mobile cleanly. */
-async function ensureSettingsList(app) {
+async function ensureSettingsList(app, adb) {
   if (!(await app.exists(tid('settings-view')))) {
-    await navigateMobileDestination(app, {
-      id: 'settings',
-      reach: 'drawer-settings',
-      testid: 'settings-view',
-    });
+    await navigateMobileDestination(
+      app,
+      {
+        id: 'settings',
+        reach: 'drawer-settings',
+        testid: 'settings-view',
+      },
+      { adb },
+    );
   }
   if (!(await app.exists(tid('settings-nav-appearance')))) {
     if (await app.exists(tid('mobile-back-btn'))) {
@@ -235,7 +297,7 @@ async function applyMatrixProfile(app, adb, profile, current) {
 
   // 3. Language via real Settings -> Language tap so `useAppStore.language` & `document.lang` sync.
   if (current.language !== profile.language) {
-    await ensureSettingsList(app);
+    await ensureSettingsList(app, adb);
     await app.tap(tid('settings-nav-language'));
     await app.waitForSelector(tid(`settings-lang-${profile.language}`), { timeoutMs: 15_000 });
     await app.tap(tid(`settings-lang-${profile.language}`));
@@ -251,7 +313,7 @@ async function applyMatrixProfile(app, adb, profile, current) {
 
   // 4. Borderless sheet via real Settings -> Appearance switch toggle.
   if (current.borderlessSheet !== profile.borderlessSheet) {
-    await ensureSettingsList(app);
+    await ensureSettingsList(app, adb);
     await app.tap(tid('settings-nav-appearance'));
     await app.waitForSelector(tid('settings-borderless-sheet-toggle'), { timeoutMs: 15_000 });
     const checked = await app.evaluate(
@@ -394,7 +456,7 @@ export async function runAndroidQaSweep(
       if (dest.automated !== 'auto') continue;
       const errStart = telemetry.errors.length;
       try {
-        const reached = await navigateMobileDestination(app, dest);
+        const reached = await navigateMobileDestination(app, dest, { adb });
         if (!reached) {
           probeResults.push({
             bucket: 'destinations',
@@ -419,17 +481,17 @@ export async function runAndroidQaSweep(
           screenshot: shotPath ? path.basename(shotPath) : null,
           note: msg,
         });
-        await settleToRootPill(app, 'journal').catch(() => {});
+        await settleToRootPill(app, adb, 'journal').catch(() => {});
       }
     }
 
     // 2. Sweep all Settings sections in scope (all 20 on Android).
     if (filtered.settingsSections.length > 0) {
-      await ensureSettingsList(app);
+      await ensureSettingsList(app, adb);
       for (const sec of filtered.settingsSections) {
         if (sec.automated !== 'auto') continue;
         try {
-          await ensureSettingsList(app);
+          await ensureSettingsList(app, adb);
           const navSel = tid(`settings-nav-${sec.id}`);
           if (!(await app.exists(navSel))) {
             probeResults.push({
@@ -454,7 +516,7 @@ export async function runAndroidQaSweep(
             status: 'BUG',
             note: err.message,
           });
-          await settleToRootPill(app, 'journal').catch(() => {});
+          await settleToRootPill(app, adb, 'journal').catch(() => {});
         }
       }
     }
@@ -463,7 +525,7 @@ export async function runAndroidQaSweep(
     const surfaceIds = new Set(filtered.surfaces.filter((s) => s.automated === 'auto').map((s) => s.id));
     if (surfaceIds.has('mobile-drawer')) {
       try {
-        await openMobileDrawer(app);
+        await openMobileDrawer(app, adb);
         await recordHealth('surfaces', 'mobile-drawer', 'qa-surface-mobile-drawer');
         await app.press('Escape');
         await app.waitForGone(tid('mobile-drawer')).catch(() => {});
@@ -475,7 +537,7 @@ export async function runAndroidQaSweep(
 
     if (surfaceIds.has('mobile-inspector')) {
       try {
-        await settleToRootPill(app, 'journal');
+        await settleToRootPill(app, adb, 'journal');
         await app.tap(tid('mobile-inspector-btn'));
         await app.waitForSelector(tid('mobile-inspector'), { timeoutMs: 15_000 });
         await recordHealth('surfaces', 'mobile-inspector', 'qa-surface-mobile-inspector');
@@ -489,7 +551,7 @@ export async function runAndroidQaSweep(
 
     if (surfaceIds.has('mobile-overflow-menu')) {
       try {
-        await settleToRootPill(app, 'journal');
+        await settleToRootPill(app, adb, 'journal');
         await app.tap(tid('mobile-overflow-btn'));
         await app.waitForSelector(tid('mobile-overflow-menu'), { timeoutMs: 15_000 });
         await recordHealth('surfaces', 'mobile-overflow-menu', 'qa-surface-mobile-overflow');
@@ -504,7 +566,7 @@ export async function runAndroidQaSweep(
     const autoOverlays = new Set(filtered.overlays.filter((o) => o.automated === 'auto').map((o) => o.id));
     const openOverflowItem = async (itemTestId, waitSel, overlayId, closeSel) => {
       try {
-        await settleToRootPill(app, overlayId === 'global-replace' ? 'search' : 'journal');
+        await settleToRootPill(app, adb, overlayId === 'global-replace' ? 'search' : 'journal');
         await app.tap(tid('mobile-overflow-btn'));
         await app.waitForSelector(tid(itemTestId), { timeoutMs: 10_000 });
         await app.tap(tid(itemTestId));
@@ -519,7 +581,7 @@ export async function runAndroidQaSweep(
       } catch (err) {
         anomalies.push({ where: `overlays/${overlayId}`, message: err.message });
         probeResults.push({ bucket: 'overlays', id: overlayId, status: 'BUG', note: err.message });
-        await settleToRootPill(app, 'journal').catch(() => {});
+        await settleToRootPill(app, adb, 'journal').catch(() => {});
       }
     };
 
@@ -537,7 +599,7 @@ export async function runAndroidQaSweep(
     }
     if (autoOverlays.has('vault-switcher')) {
       try {
-        await openMobileDrawer(app);
+        await openMobileDrawer(app, adb);
         await app.tap(tid('mobile-vault-btn'));
         await app.waitForSelector(tid('vault-switcher-modal'), { timeoutMs: 15_000 });
         await recordHealth('overlays', 'vault-switcher', 'qa-overlay-vault-switcher');
@@ -573,7 +635,7 @@ export async function runAndroidQaSweep(
 
         let profileOk = true;
         for (const dest of probeDests) {
-          await navigateMobileDestination(app, dest);
+          await navigateMobileDestination(app, dest, { adb });
           await sleep(250);
           const health = await inspectScreenHealth(app);
           if (health.renderError || health.overflow) {
@@ -588,7 +650,7 @@ export async function runAndroidQaSweep(
           }
         }
         if (screenshots) {
-          await navigateMobileDestination(app, probeDests[0]);
+          await navigateMobileDestination(app, probeDests[0], { adb });
           await app.screenshot(`qa-matrix-${tag}`).catch(() => {});
         }
         if (profileOk) {

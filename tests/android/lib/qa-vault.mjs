@@ -177,8 +177,8 @@ export function buildQaVaultSpec(now = new Date()) {
         '---',
         '# Brulion QA Przegląd — zażółć gęślą jaźń',
         '',
-        '- Powiązana notatka: [[Notatki/Długa strona z polskimi znakami]] oraz [[Fiszki QA]]',
-        '- Załączniki: ![[qa-diagram.svg]] oraz [[qa-sample.pdf]]',
+        '- Powiązana notatka: [[Długa strona z polskimi znakami]] oraz [[Fiszki QA]]',
+        '- Załączniki: ![[assets/qa-diagram.svg]] oraz [[assets/qa-sample.pdf|qa-sample.pdf]]',
         '- Obliczenie inline: `= 12 * 3 + 6`',
         '- Długi bezspacyjny token testujący zawijanie: `https://example.invalid/brulion/bardzo-dlugi-segment-adresu-url-do-testu-overflow-na-telefonie-1234567890`',
         '',
@@ -341,7 +341,7 @@ export async function writeQaVaultToDir(targetDir, spec = buildQaVaultSpec()) {
   );
 
   for (const att of spec.attachments) {
-    await put(`attachments/${att.filename}`, att.bytes);
+    await put(`assets/${att.filename}`, att.bytes);
   }
 
   return { targetDir, files: written.sort(), spec };
@@ -365,22 +365,26 @@ export async function seedQaVaultViaRpc(app, { spec = buildQaVaultSpec(), adb = 
     warnings: [],
   };
 
-  for (const page of spec.pages) {
-    const created = await app.rpc('page.create', { title: page.title });
-    await app.rpc('page.write', { pageId: created.id, content: page.content });
-    createdPages.push({ title: page.title, id: created.id });
-    seeded.pages.push({ title: page.title, id: created.id });
-  }
-
-  const primaryPageId = createdPages[0]?.id;
-
+  // Save attachments first so their actual vault paths exist when pages reference them.
+  const savedPaths = new Map();
   for (const att of spec.attachments) {
     const saved = await app.rpc('page.saveAttachment', {
       filename: att.filename,
       base64Data: att.bytes.toString('base64'),
-      ...(primaryPageId ? { pageId: primaryPageId } : {}),
     });
+    if (saved?.path) savedPaths.set(att.filename, saved.path);
     seeded.attachments.push({ filename: att.filename, result: saved });
+  }
+
+  for (const page of spec.pages) {
+    const created = await app.rpc('page.create', { title: page.title });
+    let content = page.content;
+    for (const [filename, savedPath] of savedPaths.entries()) {
+      content = content.replaceAll(`assets/${filename}`, savedPath);
+    }
+    await app.rpc('page.write', { pageId: created.id, content });
+    createdPages.push({ title: page.title, id: created.id });
+    seeded.pages.push({ title: page.title, id: created.id });
   }
 
   await app.rpc('bases.save', { path: spec.base.path, yaml: spec.base.yaml });
