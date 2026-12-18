@@ -228,6 +228,302 @@ describe('PageView Source mode auto-save and flush regression tests (B1)', () =>
   });
 });
 
+describe('PageView Source mode: an outside change that arrives while typing', () => {
+  const PAGE = 'page-nocny2';
+  const BASE = '# Notatka\n\n- Pierwsza linia\n- Druga linia\n';
+  const TYPED = '# Notatka\n\n- Pierwsza linia: Zażółć gęślą jaźń\n- Druga linia\n';
+
+  type WriteCall = { pageId: string; content: string; title?: string; baseContent?: string };
+
+  /**
+   * The note holding `base`, open in Source mode; `writes` are Source mode's own `page.write`s,
+   * and `beforeWrite` (given the write's number, from 1) can hold one back on its way.
+   */
+  async function openSource(base: string, beforeWrite?: (nth: number) => Promise<void>) {
+    const baseTransport = createMockTransport({ language: 'en' });
+    await baseTransport.call('page.write', { pageId: PAGE, content: base });
+    const writes: WriteCall[] = [];
+    const transport: RpcTransport = {
+      ...baseTransport,
+      call: async (method, params) => {
+        if (method === 'page.write') {
+          writes.push({ ...(params as WriteCall) });
+          await beforeWrite?.(writes.length);
+        }
+        return baseTransport.call(method, params);
+      },
+    };
+    const { client, pageView } = await openPageInApp(PAGE, transport);
+    fireEvent.click(within(pageView).getByRole('tab', { name: 'Source' }));
+    const editor = (await within(pageView).findByLabelText(
+      'Page Markdown source',
+    )) as HTMLTextAreaElement;
+    // A textarea gives its text back with `\n` line endings, whatever the note has.
+    expect(editor.value).toBe(base.replace(/\r\n/g, '\n'));
+    /**
+     * Another program (sync, an agent, a hook) rewrites the note, and the app hears of it. (No
+     * `waitFor` here: it never returns while `setTimeout` is held.)
+     */
+    const outsideEdit = async (content: string) => {
+      await act(async () => {
+        await baseTransport.call('page.write', { pageId: PAGE, content });
+        await useAppStore.getState().refreshCoreData();
+      });
+      expect(useAppStore.getState().activePage?.content).toBe(content);
+    };
+    const onDisk = async () => (await client.call('page.read', { pageId: PAGE })).content;
+    return { pageView, editor, writes, outsideEdit, onDisk };
+  }
+
+  /** Runs `steps` with the 450 ms autosave held back: it fires only when they advance the time. */
+  async function withAutosaveHeld(steps: () => Promise<void>) {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      await steps();
+    } finally {
+      vi.useRealTimers();
+    }
+  }
+
+  /** Types `typed`, lets `beforeAutosave` happen, and only then lets the autosave fire. */
+  async function typeThenAutosave(
+    editor: HTMLTextAreaElement,
+    typed: string,
+    beforeAutosave: () => Promise<void>,
+  ) {
+    await withAutosaveHeld(async () => {
+      fireEvent.change(editor, { target: { value: typed } });
+      await beforeAutosave();
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(500);
+      });
+    });
+  }
+
+  const toastMessages = () => useAppStore.getState().toasts.map((toast) => toast.message);
+
+  it('saves against the text the draft was made from and merges an outside line into it', async () => {
+    const { editor, writes, outsideEdit, onDisk } = await openSource(BASE);
+    const outside = `${BASE}- Notatka z telefonu: żółw\n`;
+    const merged = `${TYPED}- Notatka z telefonu: żółw\n`;
+
+    await typeThenAutosave(editor, TYPED, async () => {
+      await outsideEdit(outside);
+      // Nothing of the draft was written yet: the outside change came first.
+      expect(writes).toEqual([]);
+    });
+
+    // The draft was made from the note before the outside change, and its save says so.
+    expect(writes[0]).toEqual({ pageId: PAGE, content: TYPED, baseContent: BASE });
+    await waitFor(async () => {
+      expect(await onDisk()).toBe(merged);
+    });
+    // What is written in the end was made from the note as the other program left it.
+    expect(writes.at(-1)).toEqual({ pageId: PAGE, content: merged, baseContent: outside });
+    await waitFor(() => {
+      expect(editor.value).toBe(merged);
+    });
+    expect(toastMessages()).toContain(
+      'This note changed in its file while you were typing. Both changes are in it now.',
+    );
+  });
+
+  it('keeps both versions when the very line typed in changed outside, and says so', async () => {
+    const { editor, writes, outsideEdit, onDisk } = await openSource(BASE);
+    const outside = '# Notatka\n\n- Pierwsza linia z telefonu: żółw\n- Druga linia\n';
+    const both =
+      '# Notatka\n\n- Pierwsza linia z telefonu: żółw\n- Pierwsza linia: Zażółć gęślą jaźń\n- Druga linia\n';
+
+    await typeThenAutosave(editor, TYPED, () => outsideEdit(outside));
+
+    expect(writes[0]).toEqual({ pageId: PAGE, content: TYPED, baseContent: BASE });
+    await waitFor(async () => {
+      expect(await onDisk()).toBe(both);
+    });
+    await waitFor(() => {
+      expect(editor.value).toBe(both);
+    });
+    expect(toastMessages()).toContain(
+      'The lines you were typing in changed in the file too. Both versions are kept: the lines from the file, and yours right below them.',
+    );
+  });
+
+  it('keeps the caret where the typing is when outside lines come in above it', async () => {
+    const { editor, outsideEdit, onDisk } = await openSource(BASE);
+    const outside = `# Notatka\n- Z telefonu: żółw\n\n- Pierwsza linia\n- Druga linia\n`;
+    const merged = `# Notatka\n- Z telefonu: żółw\n\n- Pierwsza linia: Zażółć gęślą jaźń\n- Druga linia\n`;
+    const caretInTyped = TYPED.indexOf(' jaźń');
+
+    await typeThenAutosave(editor, TYPED, async () => {
+      act(() => {
+        editor.focus();
+      });
+      editor.setSelectionRange(caretInTyped, caretInTyped);
+      await outsideEdit(outside);
+    });
+
+    await waitFor(async () => {
+      expect(await onDisk()).toBe(merged);
+    });
+    await waitFor(() => {
+      expect(editor.value).toBe(merged);
+    });
+    expect(editor.selectionStart).toBe(merged.indexOf(' jaźń'));
+    expect(editor.selectionEnd).toBe(merged.indexOf(' jaźń'));
+  });
+
+  it('merges into what was typed meanwhile when the save comes back with the conflict late', async () => {
+    let releaseFirstWrite: (() => void) | null = null;
+    const { editor, writes, outsideEdit, onDisk } = await openSource(BASE, async (nth) => {
+      if (nth === 1) {
+        await new Promise<void>((resolve) => {
+          releaseFirstWrite = resolve;
+        });
+      }
+    });
+    const outside = `${BASE}- Notatka z telefonu: żółw\n`;
+    const typedMore = '# Notatka\n\n- Pierwsza linia: Zażółć gęślą jaźń\n- Druga linia i dalej: łąka\n';
+    const merged = `${typedMore}- Notatka z telefonu: żółw\n`;
+
+    await typeThenAutosave(editor, TYPED, async () => {
+      await outsideEdit(outside);
+    });
+    // The save is on its way (held), and the typing goes on.
+    await waitFor(() => {
+      expect(releaseFirstWrite).not.toBeNull();
+    });
+    await withAutosaveHeld(async () => {
+      fireEvent.change(editor, { target: { value: typedMore } });
+      await act(async () => {
+        releaseFirstWrite?.();
+        await vi.advanceTimersByTimeAsync(0);
+      });
+      // The conflict's answer is merged into the draft as it is now, not as it was sent.
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(500);
+      });
+    });
+
+    await waitFor(async () => {
+      expect(await onDisk()).toBe(merged);
+    });
+    expect(editor.value).toBe(merged);
+    expect(writes[0]).toEqual({ pageId: PAGE, content: TYPED, baseContent: BASE });
+    // Nothing made from the note before the outside change is written over it later.
+    for (const write of writes.slice(1)) {
+      expect(write.content).toBe(merged);
+      expect([outside, merged]).toContain(write.baseContent);
+    }
+  });
+
+  it('a save queued behind the one that met the conflict writes the merged draft, not its own older text', async () => {
+    let releaseFirstWrite: (() => void) | null = null;
+    const { pageView, editor, writes, outsideEdit, onDisk } = await openSource(
+      BASE,
+      async (nth) => {
+        if (nth === 1) {
+          await new Promise<void>((resolve) => {
+            releaseFirstWrite = resolve;
+          });
+        }
+      },
+    );
+    const outside = `${BASE}- Notatka z telefonu: żółw\n`;
+    const typedMore = '# Notatka\n\n- Pierwsza linia: Zażółć gęślą jaźń\n- Druga linia i dalej: łąka\n';
+    const merged = `${typedMore}- Notatka z telefonu: żółw\n`;
+
+    await typeThenAutosave(editor, TYPED, async () => {
+      await outsideEdit(outside);
+    });
+    await waitFor(() => {
+      expect(releaseFirstWrite).not.toBeNull();
+    });
+    await withAutosaveHeld(async () => {
+      // More typing and a save by hand, queued behind the save that is on its way.
+      fireEvent.change(editor, { target: { value: typedMore } });
+      fireEvent.click(within(pageView).getByRole('button', { name: 'Save' }));
+      await act(async () => {
+        releaseFirstWrite?.();
+        await vi.advanceTimersByTimeAsync(0);
+      });
+    });
+
+    await within(pageView).findByText('Saved');
+    expect(await onDisk()).toBe(merged);
+    expect(editor.value).toBe(merged);
+    expect(writes.length).toBeGreaterThanOrEqual(2);
+    for (const write of writes.slice(1)) {
+      expect(write.content).toBe(merged);
+    }
+  });
+
+  it('keeps both when the page is left before the autosave: the flush merges too', async () => {
+    const { editor, writes, outsideEdit, onDisk } = await openSource(BASE);
+    const outside = `${BASE}- Notatka z telefonu: żółw\n`;
+
+    await withAutosaveHeld(async () => {
+      fireEvent.change(editor, { target: { value: TYPED } });
+      await outsideEdit(outside);
+      await act(async () => {
+        await useAppStore.getState().navigate({ destination: 'journal' });
+      });
+    });
+    await screen.findByTestId('journal-view');
+
+    await waitFor(async () => {
+      expect(await onDisk()).toBe(`${TYPED}- Notatka z telefonu: żółw\n`);
+    });
+    expect(writes[0]).toEqual({ pageId: PAGE, content: TYPED, baseContent: BASE });
+  });
+
+  it('saves one edit after another with no conflict, each made from the one before', async () => {
+    const { pageView, editor, writes, onDisk } = await openSource(BASE);
+    const second = `${TYPED}- Trzecia linia: ąćęłńóśźż\n`;
+
+    await typeThenAutosave(editor, TYPED, async () => {});
+    await within(pageView).findByText('Saved');
+    await typeThenAutosave(editor, second, async () => {});
+    await waitFor(async () => {
+      expect(await onDisk()).toBe(second);
+    });
+    await within(pageView).findByText('Saved');
+
+    expect(writes).toEqual([
+      { pageId: PAGE, content: TYPED, baseContent: BASE },
+      { pageId: PAGE, content: second, baseContent: TYPED },
+    ]);
+    expect(editor.value).toBe(second);
+    expect(toastMessages()).toEqual([]);
+  });
+
+  it('saves an empty note without a conflict: an empty base is still a base', async () => {
+    const { editor, writes, onDisk } = await openSource('');
+    await typeThenAutosave(editor, 'Pierwsze słowa: żółć\n', async () => {});
+    await waitFor(async () => {
+      expect(await onDisk()).toBe('Pierwsze słowa: żółć\n');
+    });
+    expect(writes).toEqual([{ pageId: PAGE, content: 'Pierwsze słowa: żółć\n', baseContent: '' }]);
+    expect(toastMessages()).toEqual([]);
+  });
+
+  it('saves a CRLF note without a conflict, whatever line endings the textarea gives back', async () => {
+    const crlfBase = '# Notatka\r\n\r\n- Pierwsza linia\r\n';
+    const { editor, writes, onDisk } = await openSource(crlfBase);
+    await typeThenAutosave(
+      editor,
+      '# Notatka\r\n\r\n- Pierwsza linia: gęślą jaźń\r\n',
+      async () => {},
+    );
+    const written = editor.value;
+    expect(written).toContain('- Pierwsza linia: gęślą jaźń');
+    await waitFor(async () => {
+      expect(await onDisk()).toBe(written);
+    });
+    expect(writes).toEqual([{ pageId: PAGE, content: written, baseContent: crlfBase }]);
+    expect(toastMessages()).toEqual([]);
+  });
+});
+
 describe('PageView note mode: Document (restored from the pre-Rust app)', () => {
   it('opens a document-mode page as a document: no bullets, Document selected', async () => {
     const { pageView } = await openPageInApp('page-books');

@@ -51,12 +51,14 @@ import {
   type ReactElement,
   type ReactNode,
 } from 'react';
+import { flushSync } from 'react-dom';
 import { Badge, BrulionIcon, Button, Chip, SegmentedControl } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
 import { BACK_PRIORITY, useAndroidBackHandler } from '@/shell/androidBack';
 import {
   desktopOpenPageWindow,
   isDesktopTauri,
+  rpcConflictOf,
   type CommentListResult,
   type EditorBlock,
   type EncryptionStatusResult,
@@ -253,6 +255,310 @@ export function withoutTitleHeading<T extends { text: string }>(blocks: T[], tit
 type PageModeChoice = 'document' | 'outline' | 'source' | 'reading';
 
 const SOURCE_AUTOSAVE_DEBOUNCE_MS = 450;
+/** How often one Source save merges and writes again while the note keeps changing under it. */
+const SOURCE_SAVE_MERGE_ATTEMPTS = 3;
+/** The most line pairs the Source merge compares; a larger change is taken as one region. */
+const SOURCE_MERGE_DIFF_CELLS = 2_000_000;
+
+/** A text's lines without their line endings, and each line's own ending ('' on a last line). */
+interface SourceLines {
+  lines: string[];
+  eols: string[];
+}
+
+function splitSourceLines(text: string): SourceLines {
+  const lines: string[] = [];
+  const eols: string[] = [];
+  let start = 0;
+  while (start < text.length) {
+    const nl = text.indexOf('\n', start);
+    if (nl < 0) {
+      lines.push(text.slice(start));
+      eols.push('');
+      break;
+    }
+    const crlf = nl > start && text[nl - 1] === '\r';
+    lines.push(text.slice(start, crlf ? nl - 1 : nl));
+    eols.push(crlf ? '\r\n' : '\n');
+    start = nl + 1;
+  }
+  return { lines, eols };
+}
+
+/** The line ending most of the lines have; '' when there is no line break. */
+function dominantSourceEol(eols: string[]): string {
+  let crlf = 0;
+  let lf = 0;
+  for (const eol of eols) {
+    if (eol === '\r\n') crlf += 1;
+    else if (eol === '\n') lf += 1;
+  }
+  if (crlf === 0 && lf === 0) return '';
+  return crlf > lf ? '\r\n' : '\n';
+}
+
+function sameSourceLines(
+  a: string[],
+  aFrom: number,
+  aTo: number,
+  b: string[],
+  bFrom: number,
+  bTo: number,
+): boolean {
+  if (aTo - aFrom !== bTo - bFrom) return false;
+  for (let i = 0; i < aTo - aFrom; i += 1) {
+    if (a[aFrom + i] !== b[bFrom + i]) return false;
+  }
+  return true;
+}
+
+/** For every line of `a`: the line of `b` it is in a longest common subsequence of both, or -1. */
+function matchSourceLines(a: string[], b: string[]): Int32Array {
+  const match = new Int32Array(a.length).fill(-1);
+  let head = 0;
+  while (head < a.length && head < b.length && a[head] === b[head]) {
+    match[head] = head;
+    head += 1;
+  }
+  let tailA = a.length;
+  let tailB = b.length;
+  while (tailA > head && tailB > head && a[tailA - 1] === b[tailB - 1]) {
+    tailA -= 1;
+    tailB -= 1;
+    match[tailA] = tailB;
+  }
+  const n = tailA - head;
+  const m = tailB - head;
+  if (n === 0 || m === 0 || n * m > SOURCE_MERGE_DIFF_CELLS) return match;
+  const width = m + 1;
+  const table = new Uint32Array((n + 1) * width);
+  for (let i = n - 1; i >= 0; i -= 1) {
+    for (let j = m - 1; j >= 0; j -= 1) {
+      table[i * width + j] =
+        a[head + i] === b[head + j]
+          ? table[(i + 1) * width + j + 1]! + 1
+          : Math.max(table[(i + 1) * width + j]!, table[i * width + j + 1]!);
+    }
+  }
+  let i = 0;
+  let j = 0;
+  while (i < n && j < m) {
+    if (a[head + i] === b[head + j]) {
+      match[head + i] = head + j;
+      i += 1;
+      j += 1;
+    } else if (table[(i + 1) * width + j]! >= table[i * width + j + 1]!) {
+      i += 1;
+    } else {
+      j += 1;
+    }
+  }
+  return match;
+}
+
+/**
+ * `side[from..to)` is the base lines `base[baseFrom..baseTo)` (not empty) with lines only added
+ * right before and / or right after them: how many were added before. -1 when it is not, or when
+ * the base lines are there more than once with lines on both sides (which ones is a guess then).
+ */
+function sourceLinesAddedAround(
+  base: string[],
+  baseFrom: number,
+  baseTo: number,
+  side: string[],
+  from: number,
+  to: number,
+): number {
+  const baseLen = baseTo - baseFrom;
+  const extra = to - from - baseLen;
+  if (baseLen === 0 || extra <= 0) return -1;
+  const baseAt = (at: number) =>
+    sameSourceLines(side, from + at, from + at + baseLen, base, baseFrom, baseTo);
+  if (baseAt(0)) return 0;
+  if (baseAt(extra)) return extra;
+  let found = -1;
+  for (let at = 1; at < extra; at += 1) {
+    if (!baseAt(at)) continue;
+    if (found >= 0) return -1;
+    found = at;
+  }
+  return found;
+}
+
+/** What `mergeSourceDraft` makes of a Source draft and a change made outside it. */
+export interface SourceDraftMerge {
+  /** The note with both changes in it. */
+  text: string;
+  /**
+   * Both changed the same lines, so neither could be put over the other: the lines as they were
+   * changed outside are there, and right below them the draft's (as block editing keeps a block
+   * that changed in the file while it was typed in, `draftKeptBesideToast`).
+   */
+  keptBoth: boolean;
+  /** Where a caret at `offset` of the draft is in `text`. */
+  mapOffset: (offset: number) => number;
+}
+
+/**
+ * A Source draft made from `base`, and the note as another program (sync, an agent, a hook) left
+ * it meanwhile (`outside`), as one text that loses neither: a line-based three-way merge. Lines
+ * only one of them changed are taken from that one. Where both changed the same lines, both
+ * versions stay (`keptBoth`); there are no conflict markers, which would sync on as note text.
+ * Lines are compared without their line endings; the result keeps the draft's.
+ */
+export function mergeSourceDraft(base: string, draft: string, outside: string): SourceDraftMerge {
+  const o = splitSourceLines(base);
+  const l = splitSourceLines(draft);
+  const r = splitSourceLines(outside);
+  const toDraft = matchSourceLines(o.lines, l.lines);
+  const toOutside = matchSourceLines(o.lines, r.lines);
+  const draftEol = dominantSourceEol(l.eols);
+
+  const pieces: string[] = [];
+  const pieceEols: string[] = [];
+  // For every draft line: the piece it is, or (not kept: outside lines took its place) the piece
+  // where those start.
+  const draftPiece = new Int32Array(l.lines.length);
+  const draftKept = new Uint8Array(l.lines.length);
+  let keptBoth = false;
+
+  const pushDraft = (from: number, to: number) => {
+    for (let k = from; k < to; k += 1) {
+      draftPiece[k] = pieces.length;
+      draftKept[k] = 1;
+      pieces.push(l.lines[k]!);
+      pieceEols.push(l.eols[k]!);
+    }
+  };
+  const pushOutside = (from: number, to: number) => {
+    for (let k = from; k < to; k += 1) {
+      pieces.push(r.lines[k]!);
+      pieceEols.push(r.eols[k] === '' ? '' : draftEol || r.eols[k]!);
+    }
+  };
+  const replaceDraft = (from: number, to: number) => {
+    for (let k = from; k < to; k += 1) draftPiece[k] = pieces.length;
+  };
+
+  let bo = 0;
+  let bl = 0;
+  let br = 0;
+  for (let i = 0; i <= o.lines.length; i += 1) {
+    const atEnd = i === o.lines.length;
+    // A base line both still have is where the three texts meet again.
+    if (!atEnd && (toDraft[i]! < 0 || toOutside[i]! < 0)) continue;
+    const endL = atEnd ? l.lines.length : toDraft[i]!;
+    const endR = atEnd ? r.lines.length : toOutside[i]!;
+
+    if (
+      sameSourceLines(r.lines, br, endR, o.lines, bo, i) ||
+      sameSourceLines(l.lines, bl, endL, r.lines, br, endR)
+    ) {
+      // Only the draft changed these lines, or both made the same change.
+      pushDraft(bl, endL);
+    } else if (sameSourceLines(l.lines, bl, endL, o.lines, bo, i)) {
+      // Only the other program changed them.
+      replaceDraft(bl, endL);
+      pushOutside(br, endR);
+    } else if (bo === i) {
+      // Both added lines at the same place: the outside ones, then the draft's.
+      pushOutside(br, endR);
+      pushDraft(bl, endL);
+    } else {
+      const baseLen = i - bo;
+      const outsideBefore = sourceLinesAddedAround(o.lines, bo, i, r.lines, br, endR);
+      const draftBefore =
+        outsideBefore < 0 ? sourceLinesAddedAround(o.lines, bo, i, l.lines, bl, endL) : -1;
+      if (outsideBefore >= 0) {
+        // The other program only added lines around the ones the draft changed.
+        pushOutside(br, br + outsideBefore);
+        pushDraft(bl, endL);
+        pushOutside(br + outsideBefore + baseLen, endR);
+      } else if (draftBefore >= 0) {
+        // The draft only added lines around the ones the other program changed.
+        pushDraft(bl, bl + draftBefore);
+        replaceDraft(bl + draftBefore, bl + draftBefore + baseLen);
+        pushOutside(br, endR);
+        pushDraft(bl + draftBefore + baseLen, endL);
+      } else {
+        // Both changed the same lines: both versions stay.
+        keptBoth = true;
+        pushOutside(br, endR);
+        pushDraft(bl, endL);
+      }
+    }
+
+    if (!atEnd) {
+      draftPiece[endL] = pieces.length;
+      draftKept[endL] = 1;
+      pieces.push(l.lines[endL]!);
+      // The line's ending is the draft's when the draft changed it, else the other program's.
+      const outsideEol = r.eols[endR] === '' ? '' : draftEol || r.eols[endR]!;
+      pieceEols.push(l.eols[endL] !== o.eols[i] ? l.eols[endL]! : outsideEol);
+      bo = i + 1;
+      bl = endL + 1;
+      br = endR + 1;
+    }
+  }
+
+  // Every line but the last ends with a line break, whichever text it came from.
+  const fillEol = draftEol || dominantSourceEol(r.eols) || dominantSourceEol(o.eols) || '\n';
+  const pieceStart = new Int32Array(pieces.length + 1);
+  let text = '';
+  for (let k = 0; k < pieces.length; k += 1) {
+    pieceStart[k] = text.length;
+    text += pieces[k]! + (k < pieces.length - 1 && pieceEols[k] === '' ? fillEol : pieceEols[k]!);
+  }
+  pieceStart[pieces.length] = text.length;
+
+  const mapOffset = (offset: number): number => {
+    let lineStart = 0;
+    for (let k = 0; k < l.lines.length; k += 1) {
+      const length = l.lines[k]!.length;
+      const full = length + l.eols[k]!.length;
+      if (offset < lineStart + full || (k === l.lines.length - 1 && l.eols[k] === '')) {
+        const start = pieceStart[draftPiece[k]!]!;
+        if (!draftKept[k]) return start;
+        return start + Math.min(Math.max(offset - lineStart, 0), length);
+      }
+      lineStart += full;
+    }
+    // After the draft's last line break: the end of the note.
+    return text.length;
+  };
+
+  return { text, keptBoth, mapOffset };
+}
+
+/** The Source editor's state for one page: its draft and the note's text the draft is made from. */
+interface SourceSession {
+  pageId: string | null;
+  draft: string;
+  /**
+   * The note's text as it was last read or written here, which `draft` is made from. A save
+   * sends it as `baseContent`, so a change made outside meanwhile is a conflict (merged then),
+   * never something the draft is written over. It is not replaced by a newer text of the note
+   * while the draft is dirty.
+   */
+  savedContent: string;
+  lastSubmittedContent: string | null;
+  inFlightCount: number;
+  dirty: boolean;
+  /** How many outside changes were merged into `draft`: a save queued before one writes `draft`. */
+  mergeCount: number;
+}
+
+function newSourceSession(pageId: string | null, content: string): SourceSession {
+  return {
+    pageId,
+    draft: content,
+    savedContent: content,
+    lastSubmittedContent: null,
+    inFlightCount: 0,
+    dirty: false,
+    mergeCount: 0,
+  };
+}
 
 function applyInlineCalcResults(text: string, inlineCalcs: RichInlineCalc[]): string {
   let rendered = text;
@@ -576,21 +882,12 @@ export function PageView({
   savePageContentRef.current = savePageContent;
   const sourceDebounceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const saveQueueRef = useRef<Promise<void>>(Promise.resolve());
-  const sourceSessionRef = useRef<{
-    pageId: string | null;
-    draft: string;
-    savedContent: string;
-    lastSubmittedContent: string | null;
-    inFlightCount: number;
-    dirty: boolean;
-  }>({
-    pageId: page?.id ?? null,
-    draft: page?.content ?? '',
-    savedContent: page?.content ?? '',
-    lastSubmittedContent: null,
-    inFlightCount: 0,
-    dirty: false,
-  });
+  // One session per page shown: a save still on its way when the page changes keeps its own.
+  const sourceSessionRef = useRef<SourceSession>(
+    newSourceSession(page?.id ?? null, page?.content ?? ''),
+  );
+  const tRef = useRef(t);
+  tRef.current = t;
 
   const [titleDraft, setTitleDraft] = useState(page?.title ?? '');
   // The title being renamed to (Enter and the blur that follows it are one rename, not two).
@@ -618,39 +915,133 @@ export function PageView({
     }
   }, []);
 
+  /**
+   * The note was changed outside (sync, an agent, a hook) since the session's draft was made from
+   * it, and reads as `outside` now: the draft becomes both changes in one text, made from
+   * `outside`, and that text is returned to be written. Neither is put over the other
+   * (`mergeSourceDraft`), and the user is told — as block editing does for a block that changed
+   * in the file while it was typed in.
+   */
+  const mergeOutsideIntoSourceDraft = useCallback(
+    (session: SourceSession, outside: string): string => {
+      const before = session.draft;
+      const merged = mergeSourceDraft(session.savedContent, before, outside);
+      session.savedContent = outside;
+      session.draft = merged.text;
+      session.lastSubmittedContent = merged.text;
+      session.mergeCount += 1;
+      session.dirty = true;
+      if (sourceSessionRef.current === session && mountedRef.current && merged.text !== before) {
+        const el = sourceTextareaRef.current;
+        // The caret stays in the text it was in, wherever the outside lines went. Only in a
+        // textarea that is being typed in: setting a selection gives one the focus in WebKit.
+        const caret =
+          el && document.activeElement === el && el.value === before
+            ? {
+                start: merged.mapOffset(el.selectionStart ?? before.length),
+                end: merged.mapOffset(el.selectionEnd ?? before.length),
+              }
+            : null;
+        // At once, not at the next render: a key pressed before it would be read from the
+        // textarea's old text and put the draft back to one without the outside change.
+        flushSync(() => {
+          setSourceDraft(merged.text);
+          setSourceSelection((selection) =>
+            selection
+              ? {
+                  start: merged.mapOffset(selection.start),
+                  end: merged.mapOffset(selection.end),
+                }
+              : null,
+          );
+          setSavedFlag(false);
+        });
+        const shown = sourceTextareaRef.current;
+        if (caret && shown && shown.value === merged.text) {
+          shown.setSelectionRange(caret.start, caret.end);
+        }
+      }
+      if (merged.keptBoth) {
+        useAppStore.getState().pushToast({
+          id: 'source-draft-kept-beside',
+          message: tRef.current('sourceDraftKeptBesideToast'),
+          tone: 'warning',
+          durationMs: 0,
+        });
+      } else if (merged.text !== before) {
+        // (The draft already holding all of the outside change is nothing to tell.)
+        useAppStore.getState().pushToast({
+          id: 'source-draft-merged',
+          message: tRef.current('sourceDraftMergedToast'),
+        });
+      }
+      return merged.text;
+    },
+    [],
+  );
+
   const persistSourceContent = useCallback(
     (
       pageId: string,
       content: string,
       options?: { title?: string; markSaved?: boolean },
     ): Promise<void> => {
-      const session = sourceSessionRef.current;
-      if (session.pageId === pageId) {
+      // The session the save belongs to; it stays the save's when another page is shown before
+      // the save runs (leaving a page flushes its draft).
+      const session = sourceSessionRef.current.pageId === pageId ? sourceSessionRef.current : null;
+      const mergesWhenQueued = session?.mergeCount ?? 0;
+      if (session) {
         session.inFlightCount += 1;
         session.lastSubmittedContent = content;
       }
 
       const run = async () => {
         try {
-          await savePageContentRef.current(pageId, content, options?.title);
-          const current = sourceSessionRef.current;
-          if (current.pageId === pageId) {
-            current.savedContent = content;
+          if (!session) {
+            // No Source session holds this page (the editor never saves another page than its
+            // own): there is no text to say the content was made from.
+            await savePageContentRef.current(pageId, content, options?.title);
+            return;
+          }
+          // An outside change merged into the draft after this save was queued: `content` was
+          // made from the note before it, and the draft is the text made from the note as it is.
+          let toWrite = content;
+          if (session.mergeCount !== mergesWhenQueued) {
+            toWrite = session.draft;
+            session.lastSubmittedContent = toWrite;
+          }
+          for (let attempt = 0; ; attempt += 1) {
+            try {
+              // `baseContent`: the shell writes only while the note still reads as the text
+              // the draft was made from, and answers with the note's text when it does not.
+              await savePageContentRef.current(pageId, toWrite, options?.title, {
+                baseContent: session.savedContent,
+              });
+              session.savedContent = toWrite;
+              break;
+            } catch (err) {
+              const conflict = rpcConflictOf(err);
+              if (!conflict || attempt >= SOURCE_SAVE_MERGE_ATTEMPTS) throw err;
+              toWrite = mergeOutsideIntoSourceDraft(session, conflict.currentContent);
+            }
           }
         } finally {
-          const current = sourceSessionRef.current;
-          if (current.pageId === pageId) {
-            current.inFlightCount = Math.max(0, current.inFlightCount - 1);
-            if (current.draft === current.savedContent && current.inFlightCount === 0) {
-              current.dirty = false;
-              current.lastSubmittedContent = null;
-              if (options?.markSaved !== false && mountedRef.current) {
+          if (session) {
+            session.inFlightCount = Math.max(0, session.inFlightCount - 1);
+            if (session.draft === session.savedContent && session.inFlightCount === 0) {
+              session.dirty = false;
+              session.lastSubmittedContent = null;
+              if (
+                options?.markSaved !== false &&
+                sourceSessionRef.current === session &&
+                mountedRef.current
+              ) {
                 setSavedFlag(true);
               }
             } else {
-              current.dirty =
-                current.draft !== current.savedContent ||
-                (current.inFlightCount > 0 && current.draft !== current.lastSubmittedContent);
+              session.dirty =
+                session.draft !== session.savedContent ||
+                (session.inFlightCount > 0 && session.draft !== session.lastSubmittedContent);
             }
           }
         }
@@ -660,7 +1051,7 @@ export function PageView({
       saveQueueRef.current = next.catch(() => undefined);
       return next;
     },
-    [],
+    [mergeOutsideIntoSourceDraft],
   );
 
   const flushSourceSave = useCallback(
@@ -861,9 +1252,9 @@ export function PageView({
       const alreadyQueued =
         session.inFlightCount > 0 && session.lastSubmittedContent === session.draft;
       if (session.dirty && !alreadyQueued) {
+        // `savedContent` stays the text the draft was made from: the flush sends it as its base.
         const draftToFlush = session.draft;
         session.dirty = false;
-        session.savedContent = draftToFlush;
         session.lastSubmittedContent = draftToFlush;
         void persistSourceContent(activePageId, draftToFlush, { markSaved: false }).catch(
           () => undefined,
@@ -878,20 +1269,21 @@ export function PageView({
     const session = sourceSessionRef.current;
 
     if (session.pageId !== nextPageId) {
-      session.pageId = nextPageId;
-      session.draft = nextContent;
-      session.savedContent = nextContent;
-      session.lastSubmittedContent = null;
-      session.inFlightCount = 0;
-      session.dirty = false;
+      sourceSessionRef.current = newSourceSession(nextPageId, nextContent);
       setSourceDraft(nextContent);
       setSavedFlag(false);
       return;
     }
 
     if (session.dirty || session.inFlightCount > 0) {
-      session.savedContent = nextContent;
+      // The note's text changed under a draft not saved yet: this session's own save coming
+      // back, or a change made outside (sync, an agent, a hook). The draft is still made from
+      // `savedContent`, so that stays: the save sends it as its base, and the shell answers a
+      // change made outside with a conflict, which is merged into the draft then
+      // (`persistSourceContent`). Taking `nextContent` for the base here is what once let the
+      // draft be written over the outside change.
       if (session.draft === nextContent && session.inFlightCount === 0) {
+        session.savedContent = nextContent;
         session.dirty = false;
         session.lastSubmittedContent = null;
       }

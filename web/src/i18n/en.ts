@@ -5651,6 +5651,8 @@ export const en: TranslationDict = {
   webviewRecoveredMemoryToast: "The view used too much memory and was loaded again. What you were typing at that moment may be lost.",
   draftKeptBesideToast: "This block changed in the file while you were typing in it. What you typed is in a block of its own below it.",
   draftKeptAfterRemovalToast: "The block you were typing in is gone from the file. What you typed is kept as a new block.",
+  sourceDraftMergedToast: "This note changed in its file while you were typing. Both changes are in it now.",
+  sourceDraftKeptBesideToast: "The lines you were typing in changed in the file too. Both versions are kept: the lines from the file, and yours right below them.",
   settingsToggleOn: "On",
   settingsToggleOff: "Off",
   settingsIoPublishFailed: "Publish failed",

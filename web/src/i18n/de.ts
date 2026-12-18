@@ -5662,6 +5662,8 @@ export const de: TranslationDict = {
   webviewRecoveredMemoryToast: "Die Ansicht belegte zu viel Speicher und wurde neu geladen. Was gerade eingegeben wurde, ist möglicherweise verloren.",
   draftKeptBesideToast: "Dieser Block wurde in der Datei geändert, während du darin geschrieben hast. Dein Text steht in einem eigenen Block darunter.",
   draftKeptAfterRemovalToast: "Der Block, in dem du geschrieben hast, ist aus der Datei verschwunden. Dein Text bleibt als neuer Block erhalten.",
+  sourceDraftMergedToast: "Diese Notiz wurde in der Datei geändert, während du darin geschrieben hast. Beide Änderungen stehen jetzt darin.",
+  sourceDraftKeptBesideToast: "Die Zeilen, in denen du geschrieben hast, wurden auch in der Datei geändert. Beide Fassungen bleiben erhalten: die Zeilen aus der Datei und direkt darunter deine.",
   settingsToggleOn: "Ein",
   settingsToggleOff: "Aus",
   settingsIoPublishFailed: "Veröffentlichung fehlgeschlagen",
