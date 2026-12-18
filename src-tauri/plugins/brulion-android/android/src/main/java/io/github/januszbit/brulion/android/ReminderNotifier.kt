@@ -162,8 +162,11 @@ internal object ReminderNotifier {
         .setAutoCancel(true)
 
     contentIntent(context, reminder)?.let { builder.setContentIntent(it) }
-    actionIntent(context, reminder, Actions.SNOOZE)?.let {
-      builder.addAction(0, strings.getString(R.string.brulion_action_snooze), it)
+    // The button says how long it snoozes and its intent carries that length: a press does what
+    // the label said, also after the setting changed.
+    val snoozeMinutes = ReminderSettingsStore.load(context).snoozeMinutes
+    actionIntent(context, reminder, Actions.SNOOZE, snoozeMinutes)?.let {
+      builder.addAction(0, strings.getString(R.string.brulion_action_snooze, snoozeMinutes), it)
     }
     val dismiss = actionIntent(context, reminder, Actions.DISMISS)
     dismiss?.let { builder.addAction(0, strings.getString(R.string.brulion_action_ok), it) }
@@ -303,8 +306,14 @@ internal object ReminderNotifier {
     )
   }
 
-  private fun actionIntent(context: Context, reminder: Reminder, action: String): PendingIntent? {
+  private fun actionIntent(
+    context: Context,
+    reminder: Reminder,
+    action: String,
+    snoozeMinutes: Int? = null
+  ): PendingIntent? {
     val intent = reminder.putInto(Intent(context, ActionReceiver::class.java).setAction(action))
+    if (snoozeMinutes != null) intent.putExtra(Extras.SNOOZE_MINUTES, snoozeMinutes)
     return PendingIntent.getBroadcast(
       context,
       reminder.id,

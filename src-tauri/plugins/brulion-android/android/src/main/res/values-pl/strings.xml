@@ -8,7 +8,7 @@
     <string name="brulion_channel_missed_alarms">Przegapione alarmy</string>
     <string name="brulion_channel_missed_alarms_description">Alarmy, które przestały dzwonić bez reakcji — ciche powiadomienie, stuknięcie otwiera notatkę</string>
     <string name="brulion_reminder_default_title">Przypomnienie</string>
-    <string name="brulion_action_snooze">Drzemka 10 min</string>
+    <string name="brulion_action_snooze">Drzemka %1$d min</string>
     <string name="brulion_action_done">Gotowe</string>
     <string name="brulion_action_ok">Wyłącz</string>
     <string name="brulion_action_open">Otwórz notatkę</string>

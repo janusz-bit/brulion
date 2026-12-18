@@ -85,8 +85,35 @@ internal data class SoundChoice(val mode: String = DEFAULT, val uri: String = ""
         else -> SoundChoice(CUSTOM, trimmed, "")
       }
     }
+
+    /**
+     * The sound of a channel after the app's sound mode [mode] (Settings → Reminders: `default`,
+     * `custom`, `vibrate` or `silent`) reached the phone, given the [current] choice and the
+     * user's own choice [base] a mode put aside earlier (null: none).
+     *
+     * `silent` and `vibrate` replace the sound and put the choice in use aside; `default` and
+     * `custom` (on Android: "as set in the system's channel settings") bring it back. With
+     * nothing put aside they change nothing, so a silence picked in the ringtone picker itself
+     * stays. Any other [mode] (absent, unknown) changes nothing either.
+     */
+    fun withMode(current: SoundChoice, base: SoundChoice?, mode: String?): SoundModeChange {
+      val wanted = mode?.trim()?.lowercase(Locale.ROOT).orEmpty()
+      return when (wanted) {
+        SILENT, VIBRATE ->
+          if (current.mode == wanted) {
+            SoundModeChange(current, base)
+          } else {
+            SoundModeChange(SoundChoice(wanted), base ?: current)
+          }
+        DEFAULT, CUSTOM -> if (base != null) SoundModeChange(base, null) else SoundModeChange(current, null)
+        else -> SoundModeChange(current, base)
+      }
+    }
   }
 }
+
+/** What [SoundChoice.withMode] decided: the channel's [choice] and the user's choice put aside ([base]). */
+internal data class SoundModeChange(val choice: SoundChoice, val base: SoundChoice?)
 
 internal data class SoundChannel(val kind: SoundKind, val choice: SoundChoice = SoundChoice(), val version: Int = 0) {
   val id: String
@@ -121,9 +148,25 @@ internal class SoundStore(context: Context) {
       .commit()
   }
 
+  /** The user's choice the app's sound mode put aside ([SoundChoice.withMode]); null when none is. */
+  fun base(kind: SoundKind): SoundChoice? =
+    prefs.getString(kind.key + BASE, null)?.takeIf { it.isNotEmpty() }?.let { SoundChoice.parse(it) }
+
+  @SuppressLint("ApplySharedPref")
+  fun saveBase(kind: SoundKind, base: SoundChoice?) {
+    val editor = prefs.edit()
+    if (base == null) {
+      editor.remove(kind.key + BASE)
+    } else {
+      editor.putString(kind.key + BASE, base.toJson().toString())
+    }
+    editor.commit()
+  }
+
   private companion object {
     const val PREFS_NAME = "io.github.januszbit.brulion.android.sounds"
     const val VERSION = "Version"
+    const val BASE = "Base"
   }
 }
 
@@ -139,14 +182,39 @@ internal object ReminderSounds {
 
   fun channelId(context: Context, kind: SoundKind): String = SoundStore(context).channel(kind).id
 
+  /**
+   * The user's own choice of a sound (the ringtone picker, its reset): it replaces whatever the
+   * app's sound mode put aside ([applyMode]).
+   */
   fun applyOne(context: Context, kind: SoundKind, choice: SoundChoice): String =
     synchronized(lock) {
       val store = SoundStore(context)
       val current = store.channel(kind)
       val next = current.withChoice(choice)
       if (next != current) store.save(next)
+      if (store.base(kind) != null) store.saveBase(kind, null)
       ReminderNotifier.ensureChannels(context)
       store.channel(kind).id
+    }
+
+  /**
+   * Applies the app's sound mode of [kind] (Settings → Reminders, sent with every
+   * `schedule_reminders`): Silent and Vibrate take the sound off the channel, Default and Custom
+   * bring the user's choice back ([SoundChoice.withMode]). True when the channel changed — it is then
+   * rotated to a new version, since Android 8+ never lets an app change a channel's sound.
+   */
+  fun applyMode(context: Context, kind: SoundKind, mode: String?): Boolean =
+    synchronized(lock) {
+      val store = SoundStore(context)
+      val current = store.channel(kind)
+      val base = store.base(kind)
+      val change = SoundChoice.withMode(current.choice, base, mode)
+      if (change.base != base) store.saveBase(kind, change.base)
+      val next = current.withChoice(change.choice)
+      if (next == current) return@synchronized false
+      store.save(next)
+      ReminderNotifier.ensureChannels(context)
+      true
     }
 
   fun reset(context: Context, kind: SoundKind): String = applyOne(context, kind, SoundChoice())

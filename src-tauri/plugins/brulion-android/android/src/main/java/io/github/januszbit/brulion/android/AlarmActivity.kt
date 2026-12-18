@@ -42,6 +42,9 @@ class AlarmActivity : Activity() {
   private var reminder: Reminder? = null
   private var handled = false
 
+  /** How long "Snooze" sleeps: the app's setting when the alarm was shown, as its label says. */
+  private var snoozeMinutes = ReminderSettings.DEFAULT_SNOOZE_MINUTES
+
   private val stopRinging = Runnable {
     if (!handled) {
       reminder?.let { RingTimeout.expire(this, it) }
@@ -108,6 +111,7 @@ class AlarmActivity : Activity() {
     val reminder = Reminder.fromIntent(intent) ?: return false
     this.reminder = reminder
     handled = false
+    snoozeMinutes = ReminderSettingsStore.load(this).snoozeMinutes
     val root = content(reminder)
     setContentView(root)
     ViewCompat.requestApplyInsets(root)
@@ -204,7 +208,7 @@ class AlarmActivity : Activity() {
       val row = LinearLayout(this)
       row.orientation = LinearLayout.HORIZONTAL
       val snooze = Button(this, null, android.R.attr.borderlessButtonStyle).apply {
-        text = getString(R.string.brulion_action_snooze)
+        text = getString(R.string.brulion_action_snooze, snoozeMinutes)
         isAllCaps = false
         setTextColor(color(R.color.brulion_amber))
         setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
@@ -232,7 +236,7 @@ class AlarmActivity : Activity() {
     } else {
       val slider = AlarmSlider(
         context = this,
-        snoozeLabel = getString(R.string.brulion_action_snooze),
+        snoozeLabel = getString(R.string.brulion_action_snooze, snoozeMinutes),
         okLabel = getString(R.string.brulion_action_ok),
         hint = getString(R.string.brulion_alarm_slide_hint)
       ) { choice ->
@@ -273,7 +277,7 @@ class AlarmActivity : Activity() {
 
   private fun snooze(reminder: Reminder) {
     handled = true
-    ReminderActions.snooze(this, reminder)
+    ReminderActions.snooze(this, reminder, snoozeMinutes)
     finish()
   }
 

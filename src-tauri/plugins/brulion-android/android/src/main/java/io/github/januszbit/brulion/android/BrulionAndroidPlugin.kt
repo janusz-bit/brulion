@@ -139,9 +139,31 @@ class ReminderArg {
     )
 }
 
+/**
+ * `AndroidReminderSettings` of the IPC contract: the reminder settings of the app the native side
+ * applies itself. Every field is optional; one left out keeps what the phone has.
+ */
+@InvokeArg
+class ReminderSettingsArg {
+  /** Minutes "Snooze" sleeps (clamped to 1..[ReminderSettings.MAX_SNOOZE_MINUTES]). */
+  var snoozeMinutes: Int? = null
+
+  /** "Show missed reminders": reminders that came due while the phone was off are still shown. */
+  var notifyMissed: Boolean? = null
+
+  /** Sound mode of reminders: `default`, `custom`, `vibrate` or `silent` ([SoundChoice.withMode]). */
+  var reminderSound: String? = null
+
+  /** Sound mode of alarms, as [reminderSound]. */
+  var alarmSound: String? = null
+}
+
 @InvokeArg
 class ScheduleRemindersArgs {
   var items: Array<ReminderArg> = emptyArray()
+
+  /** The app's reminder settings, sent along so the phone has them before it arms the set. */
+  var settings: ReminderSettingsArg? = null
 }
 
 @InvokeArg
@@ -578,6 +600,8 @@ class BrulionAndroidPlugin(private val activity: Activity) : Plugin(activity) {
   fun scheduleReminders(invoke: Invoke) {
     try {
       val args = invoke.parseArgs(ScheduleRemindersArgs::class.java)
+      // First: whether missed reminders are shown decides what this very pass shows.
+      args.settings?.let { applyReminderSettings(it) }
       val result = AlarmScheduler.replaceAll(activity, args.items.map { it.toReminder() })
       val answer = JSObject()
       answer.put("scheduled", result.scheduled)
@@ -585,6 +609,21 @@ class BrulionAndroidPlugin(private val activity: Activity) : Plugin(activity) {
       invoke.resolve(answer)
     } catch (e: Exception) {
       invoke.reject("scheduleReminders failed: ${e.message}", e)
+    }
+  }
+
+  /**
+   * Keeps the app's reminder settings for the native side: the snooze length and the missed
+   * toggle ([ReminderSettingsStore]), the Silent / Vibrate sound modes ([ReminderSounds.applyMode]).
+   * A setting the phone refuses is logged and left as it was: the reminders are armed either way.
+   */
+  private fun applyReminderSettings(settings: ReminderSettingsArg) {
+    try {
+      ReminderSettingsStore.of(activity).update(settings.snoozeMinutes?.toLong(), settings.notifyMissed)
+      ReminderSounds.applyMode(activity, SoundKind.REMINDER, settings.reminderSound)
+      ReminderSounds.applyMode(activity, SoundKind.ALARM, settings.alarmSound)
+    } catch (e: RuntimeException) {
+      Log.w(TAG, "could not apply the reminder settings", e)
     }
   }
 

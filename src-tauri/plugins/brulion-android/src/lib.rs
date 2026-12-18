@@ -40,17 +40,17 @@ pub use command_names::COMMANDS;
 pub use models::{
     normalize_channel_id, normalize_reminders, normalize_sound_kind, AckWidgetInboxArgs,
     AckWidgetInboxResult, Activation, AgentServiceArgs, AgentServiceResult, AndroidReminder,
-    AutomationUriResult, BackHandlerArgs, BackgroundCheckArgs, BackgroundCheckRunResult,
-    BackgroundCheckStatusResult, BiometricAuthArgs, BiometricAuthResult, CaptureCameraPhotoArgs,
-    CaptureCameraPhotoResult, EncodeWavToM4aArgs, EncodeWavToM4aResult, Granted,
-    NativeSpellCheckArgs, NativeSpellCheckResult, NotificationChannelArgs, OpenWithFileArgs,
-    OpenWithFileResult, PickRingtoneArgs, PickRingtoneResult, PrintPdfArgs, PrintPdfResult,
-    PublishWidgetSnapshotArgs, PublishWidgetSnapshotResult, RefreshShortcutsArgs,
+    AndroidReminderSettings, AutomationUriResult, BackHandlerArgs, BackgroundCheckArgs,
+    BackgroundCheckRunResult, BackgroundCheckStatusResult, BiometricAuthArgs, BiometricAuthResult,
+    CaptureCameraPhotoArgs, CaptureCameraPhotoResult, EncodeWavToM4aArgs, EncodeWavToM4aResult,
+    Granted, NativeSpellCheckArgs, NativeSpellCheckResult, NotificationChannelArgs,
+    OpenWithFileArgs, OpenWithFileResult, PickRingtoneArgs, PickRingtoneResult, PrintPdfArgs,
+    PrintPdfResult, PublishWidgetSnapshotArgs, PublishWidgetSnapshotResult, RefreshShortcutsArgs,
     RefreshShortcutsResult, SafListTreeArgs, SafListTreeResult, SafSyncFolderArgs,
     SafSyncFolderResult, SafTreeResult, ScheduleArgs, ScheduleResult, SecureWindowArgs,
     SensitiveClipboardArgs, SharePayloadResult, SystemBarsArgs, TakeWidgetInboxArgs,
     WidgetDoneItem, WidgetInboxPayload, WidgetStatusArgs, WidgetStatusResult, DEFAULT_RING_MINUTES,
-    MAX_REMINDERS, MAX_RING_MINUTES,
+    MAX_REMINDERS, MAX_RING_MINUTES, MAX_SNOOZE_MINUTES,
 };
 
 /// Plugin name (`plugin:brulion-android|...`, capability `brulion-android:default`).
@@ -165,11 +165,14 @@ pub fn init<R: Runtime>() -> TauriPlugin<R> {
 
 /// Schedules Android reminders/alarms directly from Rust through the `brulion-android` plugin
 /// (`AlarmScheduler` + `ReminderNotifier`), returning a neutral zero result on desktop.
+/// `settings` (the app's reminder settings) are applied natively first; `None` keeps what the
+/// phone has.
 pub async fn schedule_reminders<R: Runtime>(
     app: &tauri::AppHandle<R>,
     items: Vec<AndroidReminder>,
+    settings: Option<AndroidReminderSettings>,
 ) -> Result<ScheduleResult, String> {
-    platform::schedule_reminders(app, items).await
+    platform::schedule_reminders(app, items, settings).await
 }
 
 /// The plugin's three faces (Rust commands, ACL permissions, Kotlin methods) and the
@@ -185,6 +188,9 @@ mod contract_tests {
     );
     const KOTLIN_REMINDER: &str =
         include_str!("../android/src/main/java/io/github/januszbit/brulion/android/Reminder.kt");
+    const KOTLIN_REMINDER_SETTINGS: &str = include_str!(
+        "../android/src/main/java/io/github/januszbit/brulion/android/ReminderSettings.kt"
+    );
     const KOTLIN_DONE_QUEUE: &str =
         include_str!("../android/src/main/java/io/github/januszbit/brulion/android/DoneQueue.kt");
     const KOTLIN_RING_TIMEOUT: &str =
@@ -302,6 +308,59 @@ mod contract_tests {
                 "Reminder.toJson (Reminder.kt) does not persist {name}"
             );
         }
+    }
+
+    /// Every field of `AndroidReminderSettings` is documented and parsed by Kotlin's
+    /// `ReminderSettingsArg`, which `ScheduleRemindersArgs` carries as `settings`: a field Kotlin
+    /// did not read would leave the phone on its old setting without a word.
+    #[test]
+    fn reminder_settings_fields_match_kotlin_and_docs() {
+        let full = crate::AndroidReminderSettings {
+            snooze_minutes: Some(30),
+            notify_missed: Some(false),
+            reminder_sound: Some("silent".into()),
+            alarm_sound: Some("vibrate".into()),
+        };
+        let value = serde_json::to_value(full).unwrap();
+        let fields = value.as_object().unwrap();
+        assert_eq!(fields.len(), 4, "a new field needs a check here");
+        let doc_line = TAURI_DOC
+            .lines()
+            .find(|l| l.starts_with("`AndroidReminderSettings = {"))
+            .expect("AndroidReminderSettings type in docs/TAURI.md");
+        let (_, settings_arg) = KOTLIN_PLUGIN
+            .split_once("class ReminderSettingsArg {")
+            .expect("ReminderSettingsArg in BrulionAndroidPlugin.kt");
+        let settings_arg = settings_arg.split("\n}\n").next().unwrap();
+        for name in fields.keys() {
+            assert!(
+                doc_line.contains(&format!(" {name}?: ")),
+                "docs/TAURI.md AndroidReminderSettings lacks {name}"
+            );
+            assert!(
+                settings_arg.contains(&format!("var {name}: ")),
+                "ReminderSettingsArg (BrulionAndroidPlugin.kt) lacks `var {name}`"
+            );
+        }
+        let (_, schedule_args) = KOTLIN_PLUGIN
+            .split_once("class ScheduleRemindersArgs {")
+            .expect("ScheduleRemindersArgs in BrulionAndroidPlugin.kt");
+        assert!(
+            schedule_args
+                .split("\n}\n")
+                .next()
+                .unwrap()
+                .contains("var settings: ReminderSettingsArg?"),
+            "ScheduleRemindersArgs lacks `var settings`"
+        );
+        assert!(TAURI_DOC.contains("settings?: AndroidReminderSettings"));
+        assert_eq!(
+            crate::MAX_SNOOZE_MINUTES,
+            120,
+            "ReminderSettings.MAX_SNOOZE_MINUTES (Kotlin) and the docs say 120"
+        );
+        assert!(KOTLIN_REMINDER_SETTINGS.contains("const val MAX_SNOOZE_MINUTES = 120"));
+        assert!(doc_line.contains("1–120"));
     }
 
     /// Every field of the widget inbox comes from Kotlin under the name Rust reads it by: a field

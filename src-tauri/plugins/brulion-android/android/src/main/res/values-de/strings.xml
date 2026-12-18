@@ -7,7 +7,7 @@
     <string name="brulion_channel_missed_alarms">Verpasste Wecker</string>
     <string name="brulion_channel_missed_alarms_description">Wecker ohne Reaktion — stille Benachrichtigung, Tippen öffnet die Notiz</string>
     <string name="brulion_reminder_default_title">Erinnerung</string>
-    <string name="brulion_action_snooze">10 Min. schlummern</string>
+    <string name="brulion_action_snooze">%1$d Min. schlummern</string>
     <string name="brulion_action_done">Erledigt</string>
     <string name="brulion_action_ok">Ausschalten</string>
     <string name="brulion_action_open">Notiz öffnen</string>
