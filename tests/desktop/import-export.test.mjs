@@ -166,8 +166,8 @@ test('import: a Polish Obsidian vault from its folder keeps its bytes, links, ba
   assert.equal(pictures.length, 1, `one copy of the picture: ${JSON.stringify(pictures)}`);
   assert.ok(fs.readFileSync(path.join(vault, ...pictures[0].split('/'))).equals(picture), 'the picture is the source byte for byte');
 
-  // The Attachments view lists the picture (and reads the app's list of attachments anew, by
-  // which a bare `![[name]]` is placed: the import alone does not — the `todo` test at the end).
+  // The Attachments view lists the picture. (The import has read the app's list of attachments
+  // anew already, by which a bare `![[name]]` is placed: the test at the end.)
   await app.control.call('navigate', { route: 'attachments' });
   await app.waitFor({ objectName: 'attachments-view' });
   await app.waitFor({ text: 'zdjęcie ż.png' });
@@ -293,15 +293,12 @@ test('import of malformed files: an empty and a Windows-1250 note are taken, a b
   await openNote(app, 'Uszkodzone/stary-cp1250', 'Zażółć gęślą jaźń z Windows-1250');
 });
 
-// Known defect, kept as a `todo` so it shows in every run: right after an import the page's
-// picture is "Nie udało się wczytać obrazu" until the app's list of attachments is read again
-// (the Attachments view, a restart). The import refreshes the notes (`refreshCoreData` in
-// web/src/store/appStore.ts) but not `attachments`, by which `resolveNoteAssetUrl`
-// (web/src/shell/assetUrls.ts) places a bare `![[zdjęcie ż.png]]`: it asks the asset protocol for
-// `<notebook>/zdjęcie ż.png`, which does not exist.
+// Right after an import the page's picture is drawn: the import reads the app's list of
+// attachments anew (web/src/views/SettingsView.tsx), by which `resolveNoteAssetUrl`
+// (web/src/shell/assetUrls.ts) places a bare `![[zdjęcie ż.png]]` — without it, it asked the asset
+// protocol for `<notebook>/zdjęcie ż.png`, which does not exist ("Nie udało się wczytać obrazu").
 test(
   'import: the picture is drawn right after the import, before the Attachments view was shown',
-  { todo: 'the import does not refresh the list of attachments (web/src/store/appStore.ts)' },
   async () => {
     // A fresh app, whose list of attachments was read before the import: one app at a time
     // (a second launch only hands over to the first), so the file's own app goes first.
@@ -321,6 +318,7 @@ test(
         const [img] = await app.find({ type: 'img', within: embed.handle });
         return img && img.geometry.width > 0 && img.geometry.height > 0;
       }, 'the picture is drawn', 10_000);
+      assert.equal(await app.exists({ text: 'Nie udało się wczytać obrazu' }), false);
     } finally {
       await app?.stop();
       profile.remove();

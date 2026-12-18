@@ -1,5 +1,11 @@
 import { normalizeRpcError, RpcCallError, type RpcTransport } from '../client';
 import type { RpcMethodName, RpcParams, RpcResult, ShellEvent } from '../protocol';
+import {
+  createVaultAssetUrls,
+  getActiveVaultAssetUrls,
+  setActiveVaultAssetUrls,
+  type ObjectUrlApi,
+} from '../wasmVaultAssets';
 
 /**
  * Clean seam implemented by `brulion-wasm` (`src-wasm/src/lib.rs::install_global_bridge`)
@@ -50,7 +56,18 @@ declare global {
 
 export interface WasmTransportOptions {
   onDispose?: () => void;
+  /** `URL.createObjectURL` / `revokeObjectURL` for the notebook's pictures (tests pass their own). */
+  objectUrls?: ObjectUrlApi | null;
 }
+
+/** Calls after which the shell has another notebook open (or none): its files' URLs are let go. */
+const NOTEBOOK_SWITCH_METHODS: ReadonlySet<string> = new Set([
+  'vault.open',
+  'vault.openDocs',
+  'vault.create',
+  'vault.close',
+  'vault.delete',
+]);
 
 export function getGlobalWasmBridge(): WasmBridge | undefined {
   if (typeof window !== 'undefined' && typeof window.__BRULION_WASM__ !== 'undefined') {
@@ -83,6 +100,12 @@ export function createWasmTransport(
 
   let disposed = false;
   const unsubscribers = new Set<() => void>();
+  // The notebook's pictures, PDFs and sounds as `blob:` URLs (the web server has none of them).
+  const assetUrls =
+    options && 'objectUrls' in options
+      ? createVaultAssetUrls(activeBridge, options.objectUrls)
+      : createVaultAssetUrls(activeBridge);
+  setActiveVaultAssetUrls(assetUrls);
 
   return {
     kind: 'wasm',
@@ -92,7 +115,19 @@ export function createWasmTransport(
       }
       try {
         const raw = await activeBridge.rpc(method, JSON.stringify(params ?? {}));
-        return JSON.parse(raw) as RpcResult<M>;
+        const result = JSON.parse(raw) as RpcResult<M>;
+        if (disposed) {
+          return result;
+        }
+        if (method === 'attachments.list') {
+          assetUrls.enrichAttachments(
+            result as RpcResult<'attachments.list'>,
+            params as RpcParams<'attachments.list'>,
+          );
+        } else if (NOTEBOOK_SWITCH_METHODS.has(method)) {
+          assetUrls.clear();
+        }
+        return result;
       } catch (err) {
         throw normalizeRpcError(err);
       }
@@ -129,6 +164,10 @@ export function createWasmTransport(
         unsub();
       }
       unsubscribers.clear();
+      assetUrls.clear();
+      if (getActiveVaultAssetUrls() === assetUrls) {
+        setActiveVaultAssetUrls(null);
+      }
       options?.onDispose?.();
       activeBridge.dispose?.();
     },

@@ -11,6 +11,7 @@ export * from './transports/wasm';
 export * from './transports/mock';
 export * from './wasmPersistence';
 export * from './wasmLoader';
+export * from './wasmVaultAssets';
 export * from './wasmAutoBoot';
 export * from './pwaRuntime';
 export * from './browserClient';

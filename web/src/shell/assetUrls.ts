@@ -1,4 +1,9 @@
-import { isTauriRuntime, resolveVaultAssetUrl, type AttachmentItem } from '@/rpc';
+import {
+  isTauriRuntime,
+  resolveVaultAssetUrl,
+  resolveWasmVaultAssetUrl,
+  type AttachmentItem,
+} from '@/rpc';
 
 function normalizeAssetTarget(raw: string): string {
   return raw
@@ -40,7 +45,9 @@ export function findVaultAttachment(
 /**
  * Resolves a note's image/media target (`![[photo.png]]`, `![[assets/a.jpg]]`, `![](assets/b.png)`)
  * into a displayable URL across Tauri desktop/Android (`asset://localhost/...` via `convertFileSrc`),
- * browser WASM (`previewUrl` data/blob URLs), and mock/web origins.
+ * browser WASM (`previewUrl` blob/data URLs, or one made from the file's bytes for a path the list
+ * does not have yet — a picture just pasted; `null` when the notebook has no such file, never a
+ * guess on the web server, which has none of the notebook's files), and mock/web origins.
  */
 export function resolveNoteAssetUrl(
   target: string,
@@ -75,6 +82,11 @@ export function resolveNoteAssetUrl(
   if (isTauriRuntime() && vaultPath?.trim()) {
     const tauriUrl = resolveVaultAssetUrl(vaultPath, relPath, hit?.previewUrl);
     if (tauriUrl) return tauriUrl;
+  }
+
+  if (!isTauriRuntime()) {
+    const wasmUrl = resolveWasmVaultAssetUrl(relPath);
+    if (wasmUrl !== undefined) return wasmUrl;
   }
 
   return `/${relPath}`;
