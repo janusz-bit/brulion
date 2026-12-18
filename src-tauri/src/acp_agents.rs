@@ -714,6 +714,19 @@ impl fmt::Debug for OsSecretFs {
     }
 }
 
+impl Drop for OsSecretFs {
+    fn drop(&mut self) {
+        // Explicitly release every held lock without removing its file: on Unix, a concurrent
+        // `fork()` before `execve()` duplicates open fds referencing the same open file
+        // description, so closing only this handle's fd would not release `flock` until the child
+        // runs `execve()`. Leaving the lock file on disk preserves the invariant that a dropped
+        // holder's run is still discovered and cleaned up by `sweep_secret_drops`.
+        for (_, file) in self.locks.drain() {
+            let _ = file.unlock();
+        }
+    }
+}
+
 /// `FILE_SHARE_READ | FILE_SHARE_WRITE` and no `FILE_SHARE_DELETE`: while any handle of a lock
 /// file is open, nobody removes or renames it, so the file a handle locked is the one at its path.
 #[cfg(windows)]
@@ -831,7 +844,11 @@ impl SecretFs for OsSecretFs {
         let Ok(file) = Self::open_lock_file(path) else {
             return false;
         };
-        if file.try_lock().is_err() || !Self::is_still_at(&file, path) {
+        if file.try_lock().is_err() {
+            return false;
+        }
+        if !Self::is_still_at(&file, path) {
+            let _ = file.unlock();
             return false;
         }
         // Who holds it, for a person looking at the folder; nothing reads it back.
@@ -845,14 +862,23 @@ impl SecretFs for OsSecretFs {
     fn unlock(&mut self, path: &str) {
         let held = self.locks.remove(path);
         // Unix: removed while still held, so whoever locks the file next finds it gone from its
-        // path (`is_still_at`). Windows: an open handle keeps it from being removed.
+        // path (`is_still_at`), then explicitly unlocked before closing the fd so a duplicate fd
+        // inherited across a concurrent `fork()` before `execve()` cannot keep `flock` held.
+        // Windows: unlock and close the handle before removing, since an open handle keeps the
+        // file from being deleted.
         #[cfg(unix)]
         {
             let _ = fs::remove_file(path);
+            if let Some(ref file) = held {
+                let _ = file.unlock();
+            }
             drop(held);
         }
         #[cfg(not(unix))]
         {
+            if let Some(ref file) = held {
+                let _ = file.unlock();
+            }
             drop(held);
             let _ = fs::remove_file(path);
         }
@@ -7504,6 +7530,140 @@ mod tests {
         std::os::unix::fs::symlink(&target, &link).unwrap();
         assert!(!OsSecretFs::default().try_lock(&link.to_string_lossy()));
         assert!(!target.exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn secret_drop_unlock_releases_flock_despite_inherited_fd() {
+        let dir = tempfile::tempdir().unwrap();
+
+        // `OsSecretFs::unlock` must call `File::unlock()` explicitly after unlinking so a
+        // duplicate fd referencing the same open file description (as held transiently by a
+        // `fork()`ed child before `execve()` closes `FD_CLOEXEC`) cannot keep `flock` held.
+        let lock = dir.path().join("run-zamek-aaaa1111bbbb2222.lock");
+        let lock_str = lock.to_string_lossy().into_owned();
+        let mut holder = OsSecretFs::default();
+        assert!(holder.try_lock(&lock_str));
+        let early = OsSecretFs::open_lock_file(&lock_str).unwrap();
+        let inherited_unlock_fd = holder.locks.get(&lock_str).unwrap().try_clone().unwrap();
+
+        holder.unlock(&lock_str);
+        assert!(
+            !lock.exists(),
+            "Unix unlock must remove the lock file while still holding the lock"
+        );
+        early
+            .try_lock()
+            .expect("explicit File::unlock must release flock even while an inherited fd is open");
+        assert!(!OsSecretFs::is_still_at(&early, &lock_str));
+        drop(early);
+        drop(inherited_unlock_fd);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn secret_drop_drop_releases_flock_despite_inherited_fd() {
+        let secret = "Zażółć gęślą jaźń — zamek";
+        let dir = tempfile::tempdir().unwrap();
+
+        // Dropping `OsSecretFs` without calling `unlock` must also call `File::unlock()` on
+        // held lock handles (while leaving the lock file on disk for `sweep_secret_drops`).
+        let base = dir.path().join("drops-zamek");
+        let base_str = base.to_string_lossy().into_owned();
+        let held = leave_run_folder(&base, "run-cccc3333dddd4444", secret);
+        let held_lock = lock_of(&held);
+        let held_lock_str = held_lock.to_string_lossy().into_owned();
+        let mut holder = OsSecretFs::default();
+        assert!(holder.try_lock(&held_lock_str));
+        let inherited_drop_fd = holder
+            .locks
+            .get(&held_lock_str)
+            .unwrap()
+            .try_clone()
+            .unwrap();
+
+        drop(holder);
+        assert!(
+            held_lock.exists(),
+            "dropping OsSecretFs without unlock must leave the lock file on disk for sweep"
+        );
+        assert_eq!(
+            sweep_secret_drops(&mut OsSecretFs::default(), &base_str),
+            1,
+            "sweep must reclaim the dropped lock even while an inherited fd is open"
+        );
+        assert!(!held.exists() && !held_lock.exists());
+        drop(inherited_drop_fd);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn secret_drop_unlock_and_drop_sweep_are_race_free_under_concurrent_subprocesses() {
+        let secret = "Zażółć gęślą jaźń — zamek równoległy";
+        let dir = tempfile::tempdir().unwrap();
+        let base = dir.path().join("drops-concurrent");
+        let base_str = base.to_string_lossy().into_owned();
+        let stop = Arc::new(AtomicBool::new(false));
+        let spawned = Arc::new(AtomicU64::new(0));
+
+        let spawners: Vec<_> = (0..2)
+            .map(|_| {
+                let stop = Arc::clone(&stop);
+                let spawned = Arc::clone(&spawned);
+                thread::spawn(move || {
+                    while !stop.load(Ordering::Relaxed) {
+                        let status = Command::new("sh")
+                            .args(["-c", ":"])
+                            .stdin(Stdio::null())
+                            .stdout(Stdio::null())
+                            .stderr(Stdio::null())
+                            .status()
+                            .expect("spawn sh");
+                        assert!(status.success());
+                        spawned.fetch_add(1, Ordering::Relaxed);
+                    }
+                })
+            })
+            .collect();
+
+        // Wait briefly for the sibling threads to begin spawning so `fork()`/`exec()` overlaps
+        // our lock/unlock/drop cycles.
+        let wait_start = Instant::now();
+        while spawned.load(Ordering::Relaxed) == 0 && wait_start.elapsed() < Duration::from_secs(2)
+        {
+            thread::yield_now();
+        }
+
+        for i in 0..64u64 {
+            let lock = dir.path().join(format!("run-unlock-{i:016x}.lock"));
+            let lock_str = lock.to_string_lossy().into_owned();
+            let mut holder = OsSecretFs::default();
+            assert!(holder.try_lock(&lock_str));
+            let early = OsSecretFs::open_lock_file(&lock_str).unwrap();
+            holder.unlock(&lock_str);
+            assert!(!lock.exists());
+            early.try_lock().unwrap_or_else(|e| {
+                panic!("unlock leaked flock under concurrent fork/exec (iter {i}): {e}")
+            });
+            assert!(!OsSecretFs::is_still_at(&early, &lock_str));
+            drop(early);
+
+            let held = leave_run_folder(&base, &format!("run-drop-{i:016x}"), secret);
+            let mut holder = OsSecretFs::default();
+            assert!(holder.try_lock(&lock_of(&held).to_string_lossy()));
+            drop(holder);
+            assert_eq!(
+                sweep_secret_drops(&mut OsSecretFs::default(), &base_str),
+                1,
+                "drop+sweep raced with concurrent fork/exec (iter {i})"
+            );
+            assert!(!held.exists() && !lock_of(&held).exists());
+        }
+
+        stop.store(true, Ordering::Relaxed);
+        for handle in spawners {
+            handle.join().expect("spawner thread finished cleanly");
+        }
     }
 
     const LOCK_HOLDER_ENV: &str = "BRULION_TEST_SECRET_DROP_LOCK";
