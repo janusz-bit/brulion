@@ -31,6 +31,20 @@ orchestrator runs.
 
 ## Backlog
 
+- **[P1-BUG] `OsSecretFs::unlock` omits explicit `File::unlock()` and `secret_drop_sweep` tests race with concurrent `fork()`/`exec()` `flock` inheritance (3-PR flake)** *(observed in PRs #888, #892, #896; code-verified 2026-12-18)*
+  - **Scope:** `src-tauri/src/acp_agents.rs` (`OsSecretFs::unlock` `:845-859`, `Drop`/`OsSecretFs` `:705-860`, tests `:7427-7507`)
+  - **Problem:**
+    - `OsSecretFs::unlock` (`src-tauri/src/acp_agents.rs:845-859`) removes `path` from `self.locks` and drops `held` (`File`) without calling `file.unlock()` first.
+    - On Linux/Unix, `File::open` sets `FD_CLOEXEC`, which closes the fd on `execve()` — NOT on `fork()`. Whenever another thread spawns a child process (`Command::new(...)`, e.g. ACP agents, git, or test helper processes), the forked child temporarily holds a duplicate fd to the same open file description until `execve()`, keeping the `flock()` locked even after the parent closes its fd via `drop(held)`.
+    - Explicitly calling `file.unlock()` releases the `flock()` on the open file description immediately regardless of transient `fork()` fd inheritance.
+    - This race caused `acp_agents::tests::secret_drop_sweep_keeps_a_lock_held_in_this_process_until_it_is_let_go` (`:7427-7471`, dropping `holder` at `:7463` then asserting `sweep_secret_drops(...) == 1` at `:7464`) to flake under parallel workspace test runs in PR #892 and PR #896, and sibling `acp_agents::tests::secret_drop_lock_is_owner_only_and_never_one_removed_from_its_path_or_a_link` (`:7475-7507`, `holder.unlock` at `:7493` then `early.try_lock()` at `:7495`) to flake in PR #888.
+  - **Done when:**
+    - `OsSecretFs::unlock` explicitly calls `file.unlock()` before dropping `held` (on Unix after `fs::remove_file(path)` so the unlinked-before-unlock invariant holds; on Windows before `drop(held)` and `fs::remove_file(path)`), and `Drop` for `OsSecretFs` / the in-process lock-release sweep test no longer race with concurrent `fork()`/`exec()` child spawns while keeping crash-release verification intact (`secret_drop_sweep_keeps_a_lock_a_live_child_process_holds_until_it_is_killed` with `child.kill()`).
+    - Both `secret_drop_sweep_keeps_a_lock_held_in_this_process_until_it_is_let_go` and `secret_drop_lock_is_owner_only_and_never_one_removed_from_its_path_or_a_link` pass reliably even while concurrent threads spawn child processes (`Command::new`).
+  - **Tests:**
+    - Failing-first Rust test in `src-tauri/src/acp_agents.rs` reproducing the `fork()`/`flock()` unlock race (e.g. a sibling thread spawning short-lived child processes or holding a dup'd fd while `OsSecretFs::unlock` / drop runs, verifying `early.try_lock()` and `sweep_secret_drops` succeed immediately with Polish paths/secrets `Zażółć gęślą jaźń`).
+    - Commands: `(cd src-tauri && cargo test --locked secret_drop)`, `(cd src-tauri && cargo test --locked --workspace)`, `(cd src-tauri && cargo clippy --locked --all-targets -- -D warnings)`.
+
 - **[P1-BUG] Browser WASM edition never draws vault images (`attachments.list` leaves `previewUrl` empty and `resolveNoteAssetUrl` falls back to 404 `/<path>`)** *(verified from PR #889, 2026-12-18)*
   - **Scope:** `web/src/rpc/wasmBridge.ts` (or `web/src/rpc/client.ts`), `web/src/shell/assetUrls.ts`, `tests/web/wasm-app.e2e.mjs` (plus `rust/crates/brulion-app-shell/src/workspace_tools.rs` only if backend support is needed)
   - **Problem:**
@@ -42,16 +56,6 @@ orchestrator runs.
   - **Tests:**
     - Failing-first check: dropping `test.fail` from `tests/web/wasm-app.e2e.mjs` fails on `main` (`404` / `"Nie udało się wczytać obrazu"`), plus Vitest unit tests for `assetUrls.ts` / WASM `blob:`/`data:` URL resolution with Polish paths.
     - Commands: `npm --prefix web run check`, `scripts/web-test.sh -- --grep import`.
-
-- **[P2-BUG] Notification "Done"/"Snooze" matches task by stale line number without checking content, potentially completing wrong task** *(council-audit-4 Sonnet 5.5, 2026-12-17)*
-  - **Scope:** `src-tauri/src/reminders.rs` (`:1747`, `:1998`), `rust/crates/brulion-app-shell/src/shell.rs` (`complete_task_at` `:1795`)
-  - **Problem:**
-    - Notification actions pass the line index captured when the reminder fired without checking task text; inserting a line above the task before clicking Done/Snooze mutates the neighboring task instead.
-  - **Done when:**
-    - Done/Snooze verify task text (re-locating the matching line if shifted) and refuse to modify any line if no match exists.
-  - **Tests:**
-    - Failing-first Rust test with two Polish tasks (`Zadanie ąę`, `Inne zadanie`) and a line inserted between firing and clicking Done.
-    - Commands: `(cd src-tauri && cargo test --locked reminders)`, `(cd rust && cargo test -p brulion-app-shell)`.
 
 - **[P2-BUG] Source mode autosave silently overwrites outside edits (sync, agent, hook) that arrive while typing** *(audit W3-SHELL-EDITOR-ACP-TAURI, 2026-12-16)*
   - **Scope:** `web/src/views/PageView.tsx` (source-session effect `:876-910`, debounce `:912-933`, `persistSourceContent` `:620-664`), `web/src/store/appStore.ts` (`savePageContent`, `:4279-4292`)
