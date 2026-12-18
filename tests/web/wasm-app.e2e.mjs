@@ -69,11 +69,17 @@ const CORE_DESTINATIONS = [
   { id: 'search', label: 'Szukaj', viewTestId: 'search-view', mobileVia: 'pill' },
   { id: 'habits', label: 'Nawyki', viewTestId: 'habits-view', mobileVia: 'drawer' },
   { id: 'flashcards', label: 'Fiszki', viewTestId: 'flashcards-view', mobileVia: 'drawer' },
+  { id: 'gym', label: 'Siłownia', viewTestId: 'gym-view', mobileVia: 'drawer' },
   { id: 'canvas', label: 'Tablica', viewTestId: 'canvas-view', mobileVia: 'drawer' },
+  { id: 'bases', label: 'Bazy', viewTestId: 'bases-view', mobileVia: 'drawer' },
   { id: 'allPages', label: 'Wszystkie strony', viewTestId: 'all-pages-view', mobileVia: 'drawer' },
   { id: 'tags', label: 'Tagi', viewTestId: 'tags-view', mobileVia: 'drawer' },
   { id: 'graph', label: 'Graf', viewTestId: 'graph-view', mobileVia: 'drawer' },
   { id: 'attachments', label: 'Załączniki', viewTestId: 'attachments-view', mobileVia: 'drawer' },
+  { id: 'agents', label: 'Agenci', viewTestId: 'agents-view', mobileVia: 'pill' },
+  { id: 'code', label: 'Projekty', viewTestId: 'projects-view', via: 'agentsCode' },
+  { id: 'extensions', label: 'Rozszerzenia', viewTestId: 'extensions-view', mobileVia: 'drawer' },
+  { id: 'backups', label: 'Kopie zapasowe', viewTestId: 'backups-view', via: 'maintenanceModal' },
   { id: 'settings', label: 'Ustawienia', viewTestId: 'settings-view', mobileVia: 'drawerFooter' },
   { id: 'journal', label: 'Dziennik', viewTestId: 'journal-view', mobileVia: 'pill' },
 ];
@@ -225,6 +231,122 @@ async function assertNoObjectObjectText(page) {
   expect(bodyText).not.toContain('[object Object]');
 }
 
+async function assertNoMobileHorizontalOverflow(page, contextLabel) {
+  await expect(async () => {
+    const metrics = await page.evaluate(() => {
+      const innerWidth = window.innerWidth;
+      const docScrollWidth = document.documentElement.scrollWidth;
+      const bodyScrollWidth = document.body.scrollWidth;
+      const viewOffenders = [];
+      const views = Array.from(document.querySelectorAll('[data-testid$="-view"]'));
+
+      for (const view of views) {
+        const viewStyle = getComputedStyle(view);
+        if (viewStyle.display === 'none' || viewStyle.visibility === 'hidden') continue;
+        const viewRect = view.getBoundingClientRect();
+        if (viewRect.width === 0 && viewRect.height === 0) continue;
+        const viewTestId = view.getAttribute('data-testid') || '';
+
+        const checkElement = (el, role) => {
+          const style = getComputedStyle(el);
+          if (style.display === 'none' || style.visibility === 'hidden') return;
+          const rect = el.getBoundingClientRect();
+          if (rect.width === 0 && rect.height === 0) return;
+          // Visually-hidden screen-reader live regions (1x1px clipped sr-only boxes) never
+          // contribute to visual horizontal overflow.
+          if (
+            rect.width <= 1 &&
+            rect.height <= 1 &&
+            (style.overflow === 'hidden' || style.overflowX === 'hidden')
+          ) {
+            return;
+          }
+          const scrollWidth = Math.round(el.scrollWidth);
+          const clientWidth = Math.round(el.clientWidth);
+          const right = Math.round(rect.right);
+          const testId = el.getAttribute('data-testid') || null;
+          // Intentional horizontally scrollable strips/tables or pan-zoom canvas worlds keep
+          // their own box inside the viewport (`right <= innerWidth + 1`), while exposing wider
+          // inner content (`scrollWidth > clientWidth`).
+          const isIntentionalInnerScroller =
+            role === 'direct-child' &&
+            (style.overflowX === 'auto' || style.overflowX === 'scroll') &&
+            right <= innerWidth + 1;
+          const isPanZoomCanvas =
+            role === 'direct-child' &&
+            testId === 'canvas-board' &&
+            style.overflowX === 'hidden' &&
+            right <= innerWidth + 1;
+          const hasScrollOverflow =
+            !isIntentionalInnerScroller && !isPanZoomCanvas && scrollWidth > innerWidth + 1;
+          const hasVisualOverflow = right > innerWidth + 1;
+          if (hasScrollOverflow || hasVisualOverflow) {
+            viewOffenders.push({
+              viewTestId,
+              role,
+              tag: el.tagName.toLowerCase(),
+              testId,
+              className: typeof el.className === 'string' ? el.className.slice(0, 80) : '',
+              scrollWidth,
+              clientWidth,
+              right,
+              innerWidth,
+              overflowX: style.overflowX,
+            });
+          }
+        };
+
+        checkElement(view, 'view-root');
+        for (const child of Array.from(view.children)) {
+          checkElement(child, 'direct-child');
+        }
+      }
+
+      return {
+        innerWidth,
+        docScrollWidth,
+        bodyScrollWidth,
+        viewCount: views.length,
+        viewOffenders,
+      };
+    });
+
+    expect(
+      metrics.viewCount,
+      `[${contextLabel}] Expected at least one mounted [data-testid$="-view"] element`,
+    ).toBeGreaterThan(0);
+    expect(
+      metrics.docScrollWidth,
+      `[${contextLabel}] Mobile document horizontal overflow: scrollWidth=${metrics.docScrollWidth} > innerWidth=${metrics.innerWidth}`,
+    ).toBeLessThanOrEqual(metrics.innerWidth + 1);
+    expect(
+      metrics.bodyScrollWidth,
+      `[${contextLabel}] Mobile body horizontal overflow: scrollWidth=${metrics.bodyScrollWidth} > innerWidth=${metrics.innerWidth}`,
+    ).toBeLessThanOrEqual(metrics.innerWidth + 1);
+    expect(
+      metrics.viewOffenders,
+      `[${contextLabel}] Mobile view/direct-child horizontal overflow at ${metrics.innerWidth}px:\n${JSON.stringify(metrics.viewOffenders, null, 2)}`,
+    ).toEqual([]);
+  }).toPass({ timeout: 5_000 });
+}
+
+async function waitForRailWidthStable(rail, predicate) {
+  let prevWidth = null;
+  await expect
+    .poll(
+      async () => {
+        const box = await rail.boundingBox();
+        if (!box) return false;
+        const matches = predicate(box.width);
+        const settled = prevWidth !== null && Math.abs(box.width - prevWidth) < 0.5;
+        prevWidth = box.width;
+        return matches && settled;
+      },
+      { timeout: 5_000, intervals: [50, 75, 100] },
+    )
+    .toBe(true);
+}
+
 async function scrollCenter(locator, inline = 'nearest') {
   await locator.evaluate(
     (el, inlineMode) => {
@@ -235,7 +357,63 @@ async function scrollCenter(locator, inline = 'nearest') {
 }
 
 async function navigateViaChrome(page, isMobile, dest) {
+  // Close Vault Maintenance Modal (Backups) if it is currently open before navigating elsewhere.
+  const maintenanceModal = page.getByTestId('vault-maintenance-modal');
+  if (dest.via !== 'maintenanceModal' && (await maintenanceModal.count()) > 0) {
+    await page.keyboard.press('Escape');
+    await expect(maintenanceModal).toHaveCount(0);
+  }
+
+  if (dest.via === 'maintenanceModal') {
+    if ((await page.getByTestId(dest.viewTestId).count()) === 0) {
+      await page.keyboard.press('Control+k');
+      const paletteInput = page.locator('input.palette-input');
+      await expect(paletteInput).toBeVisible();
+      await paletteInput.fill(dest.label);
+      const option = page
+        .locator('.palette-list [role="option"]')
+        .filter({ hasText: dest.label })
+        .first();
+      await expect(option).toBeVisible();
+      await option.click();
+    }
+    await expect(page.getByTestId(dest.viewTestId)).toBeVisible();
+    return;
+  }
+
+  if (dest.via === 'agentsCode') {
+    if ((await page.getByTestId('agents-view').count()) === 0) {
+      const agentsDest = CORE_DESTINATIONS.find((d) => d.id === 'agents');
+      await navigateViaChrome(page, isMobile, agentsDest);
+    }
+    if ((await page.getByTestId('agents-code-workspace').count()) === 0) {
+      if (isMobile) {
+        await page.getByTestId('agents-mobile-projects-btn').click();
+      } else {
+        await page.getByTestId('agents-open-code-btn').click();
+      }
+    }
+    await expect(page.getByTestId('agents-code-workspace')).toBeVisible();
+    await expect(page.getByTestId(dest.viewTestId)).toBeVisible();
+    return;
+  }
+
   if (!isMobile) {
+    const railSlot = page.getByTestId('desktop-rail-slot');
+    const railFolded = (await railSlot.getAttribute('data-folded')) === 'true';
+    if (railFolded) {
+      if (dest.id === 'agents') {
+        await expect(page.getByTestId(dest.viewTestId)).toBeVisible();
+        return;
+      }
+      await page.getByTestId('agents-destination-switcher').click();
+      const menu = page.getByTestId('agents-destination-menu');
+      await expect(menu).toBeVisible();
+      await menu.getByTestId(`agents-destination-${dest.id}`).click();
+      await expect(page.getByTestId(dest.viewTestId)).toBeVisible();
+      return;
+    }
+
     const rail = page.getByTestId('desktop-rail');
     const navBtn = rail.getByRole('button', { name: dest.label, exact: true });
     await navBtn.scrollIntoViewIfNeeded();
@@ -393,7 +571,7 @@ test('boots real brulion_wasm module with seeded Journal content and zero crash 
   errors.assertClean();
 });
 
-test('navigates cleanly across all core views via Desktop and Mobile chrome', async ({ page }, testInfo) => {
+test('navigates cleanly across all core views via Desktop and Mobile chrome with zero mobile horizontal overflow', async ({ page }, testInfo) => {
   const errors = attachErrorCollectors(page);
   const isMobile = testInfo.project.name === 'mobile';
 
@@ -403,6 +581,19 @@ test('navigates cleanly across all core views via Desktop and Mobile chrome', as
   for (const dest of CORE_DESTINATIONS) {
     await navigateViaChrome(page, isMobile, dest);
     await assertNoObjectObjectText(page);
+    if (isMobile) {
+      await assertNoMobileHorizontalOverflow(page, dest.id);
+    }
+  }
+
+  // Also cover opening an actual note page (`page-view`) in the mobile overflow sweep.
+  const allPagesDest = CORE_DESTINATIONS.find((d) => d.id === 'allPages');
+  await navigateViaChrome(page, isMobile, allPagesDest);
+  await page.getByTestId('all-pages-view').getByRole('button', { name: /Witaj w Brulionie/i }).first().click();
+  await expect(page.getByTestId('page-view')).toBeVisible();
+  await assertNoObjectObjectText(page);
+  if (isMobile) {
+    await assertNoMobileHorizontalOverflow(page, 'page');
   }
 
   errors.assertClean();
@@ -758,7 +949,10 @@ test('PR1 regressions: Source mode auto-save on mode switch (B1), Import/Export 
   await scrollCenter(ioNavBtn);
   await ioNavBtn.click();
   await expect(settingsView.getByTestId('settings-content-pane')).toBeVisible();
-  await page.waitForTimeout(400);
+  await expect(settingsView.getByTestId('settings-io-section')).toBeVisible();
+  await expect
+    .poll(async () => settingsView.getByTestId('io-importer-select').locator('option').count())
+    .toBeGreaterThan(0);
 
   // M7: Switch to Light theme (Papier 2), open Editor settings, and verify .b-switch__track is visible
   if (isMobile) {
@@ -850,16 +1044,13 @@ test('PR2 regressions: query blocks render (M4), Calendar refreshes on new task 
   await expect(pageView).not.toContainText('Renderowanie…');
 
   // M11: Extensions -> Live View renders visible UI nodes for built-in WASM plugins (not blank).
-  const extensionsDest = {
-    id: 'extensions',
-    label: 'Rozszerzenia',
-    viewTestId: 'extensions-view',
-    mobileVia: 'drawer',
-  };
+  const extensionsDest = CORE_DESTINATIONS.find((d) => d.id === 'extensions');
   if (!isMobile) {
     // Hover rail first so layout stabilizes before clicking lower destination (M2 fixed separately).
-    await page.getByTestId('desktop-rail').hover();
-    await page.waitForTimeout(150);
+    const rail = page.getByTestId('desktop-rail');
+    await rail.hover();
+    await expect(rail).toHaveAttribute('data-expanded', 'true');
+    await waitForRailWidthStable(rail, (w) => w >= 160);
   }
   await navigateViaChrome(page, isMobile, extensionsDest);
   const extView = page.getByTestId('extensions-view');
@@ -1040,16 +1231,18 @@ test('PR4 regressions: Rail hover 0px shift (M2), Sketch toolbar non-overlapping
 
   if (!isMobile) {
     // M2: Hovering Desktop Rail causes 0px vertical shift on lower destinations.
-    await page.mouse.move(640, 400);
-    await page.waitForTimeout(150);
     const rail = page.getByTestId('desktop-rail');
+    await page.mouse.move(640, 400);
+    await expect(rail).toHaveAttribute('data-expanded', 'false');
+    await waitForRailWidthStable(rail, (w) => w <= 80);
     const searchBtn = rail.getByRole('button', { name: 'Szukaj', exact: true });
     const extBtn = rail.getByRole('button', { name: 'Rozszerzenia', exact: true });
     const beforeSearchY = (await searchBtn.boundingBox()).y;
     const beforeExtY = (await extBtn.boundingBox()).y;
 
     await rail.hover();
-    await page.waitForTimeout(200);
+    await expect(rail).toHaveAttribute('data-expanded', 'true');
+    await waitForRailWidthStable(rail, (w) => w >= 160);
     const afterSearchY = (await searchBtn.boundingBox()).y;
     const afterExtY = (await extBtn.boundingBox()).y;
     expect(Math.abs(afterSearchY - beforeSearchY)).toBeLessThanOrEqual(1);
@@ -1059,19 +1252,26 @@ test('PR4 regressions: Rail hover 0px shift (M2), Sketch toolbar non-overlapping
     for (const label of ['Kalendarz', 'Zadania', 'Nawyki', 'Fiszki', 'Siłownia', 'Tablica']) {
       await rail.getByRole('button', { name: label, exact: true }).click();
     }
-    await page.waitForTimeout(200);
-    const tabMetrics = await page.evaluate(() => {
-      const strip = document.querySelector('[data-testid="tab-strip"]');
-      const active = strip?.querySelector('.shell-tab--active');
-      const tools = strip?.querySelector('.shell-tabs__tools');
-      if (!strip || !active || !tools) return null;
-      const a = active.getBoundingClientRect();
-      const t = tools.getBoundingClientRect();
-      return { activeRight: a.right, activeLeft: a.left, toolsLeft: t.left, stripLeft: strip.getBoundingClientRect().left };
-    });
-    expect(tabMetrics).not.toBeNull();
-    expect(tabMetrics.activeRight).toBeLessThanOrEqual(tabMetrics.toolsLeft + 1);
-    expect(tabMetrics.activeLeft).toBeGreaterThanOrEqual(tabMetrics.stripLeft - 1);
+    await expect(page.getByTestId('canvas-view')).toBeVisible();
+    await expect(async () => {
+      const tabMetrics = await page.evaluate(() => {
+        const strip = document.querySelector('[data-testid="tab-strip"]');
+        const active = strip?.querySelector('.shell-tab--active');
+        const tools = strip?.querySelector('.shell-tabs__tools');
+        if (!strip || !active || !tools) return null;
+        const a = active.getBoundingClientRect();
+        const t = tools.getBoundingClientRect();
+        return {
+          activeRight: a.right,
+          activeLeft: a.left,
+          toolsLeft: t.left,
+          stripLeft: strip.getBoundingClientRect().left,
+        };
+      });
+      expect(tabMetrics).not.toBeNull();
+      expect(tabMetrics.activeRight).toBeLessThanOrEqual(tabMetrics.toolsLeft + 1);
+      expect(tabMetrics.activeLeft).toBeGreaterThanOrEqual(tabMetrics.stripLeft - 1);
+    }).toPass({ timeout: 5_000 });
   } else {
     // M14: Phone navigation drawer includes Bases (`Bazy`) and opens bases-view.
     await page.getByTestId('mobile-avatar-btn').click();
@@ -1104,34 +1304,36 @@ test('PR4 regressions: Rail hover 0px shift (M2), Sketch toolbar non-overlapping
   const sketchTab = canvasView.getByRole('tab', { name: /Szkic|Sketch/i }).first();
   await scrollCenter(sketchTab);
   await sketchTab.click();
-  await page.waitForTimeout(250);
+  await expect(sketchTab).toHaveAttribute('aria-selected', 'true');
 
-  const sketchMetrics = await page.evaluate(() => {
-    const view = document.querySelector('[data-testid="canvas-view"]');
-    const title = view?.querySelector('.view-title');
-    const toolbar = view?.querySelector('.drawing-board__toolbar, .ink-dock');
-    const zoom = view?.querySelector('.ink-zoom');
-    if (!title || !toolbar) return null;
-    const tr = title.getBoundingClientRect();
-    const tb = toolbar.getBoundingClientRect();
-    const zr = zoom?.getBoundingClientRect();
-    return {
-      titleBottom: Math.round(tr.bottom),
-      toolbarTop: Math.round(tb.top),
-      zoomBottom: zr ? Math.round(zr.bottom) : null,
-      vh: window.innerHeight,
-      scrollWidth: document.documentElement.scrollWidth,
-      vw: window.innerWidth,
-    };
-  });
-  expect(sketchMetrics).not.toBeNull();
-  expect(sketchMetrics.toolbarTop).toBeGreaterThanOrEqual(sketchMetrics.titleBottom - 2);
-  if (sketchMetrics.zoomBottom !== null) {
-    expect(sketchMetrics.zoomBottom).toBeLessThanOrEqual(sketchMetrics.vh);
-  }
-  if (isMobile) {
-    expect(sketchMetrics.scrollWidth).toBeLessThanOrEqual(sketchMetrics.vw + 1);
-  }
+  await expect(async () => {
+    const sketchMetrics = await page.evaluate(() => {
+      const view = document.querySelector('[data-testid="canvas-view"]');
+      const title = view?.querySelector('.view-title');
+      const toolbar = view?.querySelector('.drawing-board__toolbar, .ink-dock');
+      const zoom = view?.querySelector('.ink-zoom');
+      if (!title || !toolbar) return null;
+      const tr = title.getBoundingClientRect();
+      const tb = toolbar.getBoundingClientRect();
+      const zr = zoom?.getBoundingClientRect();
+      return {
+        titleBottom: Math.round(tr.bottom),
+        toolbarTop: Math.round(tb.top),
+        zoomBottom: zr ? Math.round(zr.bottom) : null,
+        vh: window.innerHeight,
+        scrollWidth: document.documentElement.scrollWidth,
+        vw: window.innerWidth,
+      };
+    });
+    expect(sketchMetrics).not.toBeNull();
+    expect(sketchMetrics.toolbarTop).toBeGreaterThanOrEqual(sketchMetrics.titleBottom - 2);
+    if (sketchMetrics.zoomBottom !== null) {
+      expect(sketchMetrics.zoomBottom).toBeLessThanOrEqual(sketchMetrics.vh);
+    }
+    if (isMobile) {
+      expect(sketchMetrics.scrollWidth).toBeLessThanOrEqual(sketchMetrics.vw + 1);
+    }
+  }).toPass({ timeout: 5_000 });
 
   errors.assertClean();
 });
@@ -1158,7 +1360,33 @@ test('PR5 regressions: spellcheck (m1), live language switch (m2), tags counts/h
   await allPagesView.getByRole('button', { name: /Witaj w Brulionie/ }).first().click();
   const pageView = page.getByTestId('page-view');
   await expect(pageView).toBeVisible();
-  await page.waitForTimeout(400);
+  await expect(pageView.locator('.block-row').first()).toBeVisible();
+  await expect
+    .poll(async () =>
+      page.evaluate(() => {
+        const cfg = JSON.parse(window.__BRULION_WASM__.rpc('spell.getConfig', '{}'));
+        const blocks = Array.from(document.querySelectorAll('[data-testid="page-view"] .block-row'))
+          .map((el) => (el.textContent || '').trim())
+          .filter(Boolean);
+        const totalMarks = blocks.reduce((sum, text) => {
+          const res = JSON.parse(
+            window.__BRULION_WASM__.rpc(
+              'spell.check',
+              JSON.stringify({ text, languages: cfg.languages || ['pl'] }),
+            ),
+          );
+          return sum + (Array.isArray(res.marks) ? res.marks.length : 0);
+        }, 0);
+        return {
+          hasBlocks: blocks.length > 0,
+          totalMarks,
+          badgeCount: document.querySelectorAll(
+            '[data-testid="page-view"] [data-testid="page-spellcheck-count"]',
+          ).length,
+        };
+      }),
+    )
+    .toEqual({ hasBlocks: true, totalMarks: 0, badgeCount: 0 });
   await expect(pageView.locator('[data-testid="page-spellcheck-count"]')).toHaveCount(0);
 
   // m8 (Desktop): Inspector clears page-specific Links when navigating away to Tasks.

@@ -6166,6 +6166,8 @@ input[type='checkbox'].b-switch:focus-visible {
   display: flex;
   flex-direction: column;
   gap: var(--brulion-space-4);
+  min-width: 0;
+  max-width: 100%;
 }
 
 .lifecycle-hub--embedded {
@@ -6175,6 +6177,15 @@ input[type='checkbox'].b-switch:focus-visible {
 .lifecycle-hub__tabs {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
+  gap: var(--brulion-space-2);
+  min-width: 0;
+  max-width: 100%;
+}
+
+.lifecycle-hub__tabs > .b-segmented {
+  max-width: 100%;
+  overflow-x: auto;
 }
 
 .lifecycle-panel {
