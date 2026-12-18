@@ -1,0 +1,7 @@
+What's new in 0.50.4:
+• Desktop, mobile & tablet UI/UX QA fixes
+• Native Android alarm, widget, AI & Back fixes
+• Editor, reminders, sync & browser WASM fixes
+• Secret origin binding & non-UTF-8 note protection
+
+Full release notes: https://github.com/janusz-bit/brulion/releases/tag/v0.50.4

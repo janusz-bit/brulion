@@ -1,0 +1,7 @@
+Nowości w 0.50.4:
+• Poprawki UI/UX na desktopie, telefonie i tablecie
+• Poprawki alarmów, widżetów, AI i gestu Wstecz na Androidzie
+• Poprawki edytora, przypomnień, synchronizacji i wersji WASM
+• Ochrona sekretów per serwer i plików spoza UTF-8
+
+Pełny opis: https://github.com/janusz-bit/brulion/releases/tag/v0.50.4

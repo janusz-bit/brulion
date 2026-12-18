@@ -1,0 +1,7 @@
+Neu in 0.50.4:
+• UI-/UX-QA-Korrekturen für Desktop, Smartphone & Tablet
+• Android-Korrekturen für Alarme, Widgets, KI & Zurück
+• Editor-, Erinnerungs-, Sync- & Browser-WASM-Korrekturen
+• Origin-gebundene Geheimnisse & Nicht-UTF-8-Notizschutz
+
+Vollständige Versionshinweise: https://github.com/janusz-bit/brulion/releases/tag/v0.50.4
