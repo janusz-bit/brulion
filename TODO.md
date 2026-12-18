@@ -31,16 +31,4 @@ orchestrator runs.
 
 ## Backlog
 
-- **[P1-BUG] `OsSecretFs::unlock` omits explicit `File::unlock()` and `secret_drop_sweep` tests race with concurrent `fork()`/`exec()` `flock` inheritance (3-PR flake)** *(observed in PRs #888, #892, #896; code-verified 2026-12-18)*
-  - **Scope:** `src-tauri/src/acp_agents.rs` (`OsSecretFs::unlock` `:845-859`, `Drop`/`OsSecretFs` `:705-860`, tests `:7427-7507`)
-  - **Problem:**
-    - `OsSecretFs::unlock` (`src-tauri/src/acp_agents.rs:845-859`) removes `path` from `self.locks` and drops `held` (`File`) without calling `file.unlock()` first.
-    - On Linux/Unix, `File::open` sets `FD_CLOEXEC`, which closes the fd on `execve()` — NOT on `fork()`. Whenever another thread spawns a child process (`Command::new(...)`, e.g. ACP agents, git, or test helper processes), the forked child temporarily holds a duplicate fd to the same open file description until `execve()`, keeping the `flock()` locked even after the parent closes its fd via `drop(held)`.
-    - Explicitly calling `file.unlock()` releases the `flock()` on the open file description immediately regardless of transient `fork()` fd inheritance.
-    - This race caused `acp_agents::tests::secret_drop_sweep_keeps_a_lock_held_in_this_process_until_it_is_let_go` (`:7427-7471`, dropping `holder` at `:7463` then asserting `sweep_secret_drops(...) == 1` at `:7464`) to flake under parallel workspace test runs in PR #892 and PR #896, and sibling `acp_agents::tests::secret_drop_lock_is_owner_only_and_never_one_removed_from_its_path_or_a_link` (`:7475-7507`, `holder.unlock` at `:7493` then `early.try_lock()` at `:7495`) to flake in PR #888.
-  - **Done when:**
-    - `OsSecretFs::unlock` explicitly calls `file.unlock()` before dropping `held` (on Unix after `fs::remove_file(path)` so the unlinked-before-unlock invariant holds; on Windows before `drop(held)` and `fs::remove_file(path)`), and `Drop` for `OsSecretFs` / the in-process lock-release sweep test no longer race with concurrent `fork()`/`exec()` child spawns while keeping crash-release verification intact (`secret_drop_sweep_keeps_a_lock_a_live_child_process_holds_until_it_is_killed` with `child.kill()`).
-    - Both `secret_drop_sweep_keeps_a_lock_held_in_this_process_until_it_is_let_go` and `secret_drop_lock_is_owner_only_and_never_one_removed_from_its_path_or_a_link` pass reliably even while concurrent threads spawn child processes (`Command::new`).
-  - **Tests:**
-    - Failing-first Rust test in `src-tauri/src/acp_agents.rs` reproducing the `fork()`/`flock()` unlock race (e.g. a sibling thread spawning short-lived child processes or holding a dup'd fd while `OsSecretFs::unlock` / drop runs, verifying `early.try_lock()` and `sweep_secret_drops` succeed immediately with Polish paths/secrets `Zażółć gęślą jaźń`).
-    - Commands: `(cd src-tauri && cargo test --locked secret_drop)`, `(cd src-tauri && cargo test --locked --workspace)`, `(cd src-tauri && cargo clippy --locked --all-targets -- -D warnings)`.
+*(Empty — all scheduled backlog items completed.)*
