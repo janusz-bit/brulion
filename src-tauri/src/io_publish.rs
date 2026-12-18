@@ -2498,6 +2498,46 @@ fn default_target_display_name(req: &PublishTargetSaveRequest) -> String {
     }
 }
 
+/// Default GitHub REST API base URL used when `PersistedPublishTarget::api_base` is blank.
+const DEFAULT_GITHUB_PUBLISH_API_URL: &str = "https://api.github.com";
+
+/// Returns the `(SavedPublishTargetKind::Git, host_kind, normalized_origin)` secret binding
+/// for a Git publish target, defaulting a blank `api_base` per `host_kind` to its default API
+/// origin. Returns `None` for non-Git targets or when `api_base` is malformed, schemeless, or
+/// uses a non-HTTP(S) scheme.
+fn git_publish_token_destination(
+    kind: SavedPublishTargetKind,
+    host_kind: GitHostKind,
+    api_base: &str,
+) -> Option<(SavedPublishTargetKind, GitHostKind, String)> {
+    if kind != SavedPublishTargetKind::Git {
+        return None;
+    }
+    let trimmed = api_base.trim();
+    let effective = if trimmed.is_empty() {
+        match host_kind {
+            GitHostKind::Github => DEFAULT_GITHUB_PUBLISH_API_URL,
+            GitHostKind::Gitlab | GitHostKind::Forgejo => host_kind.default_server_url(),
+        }
+    } else {
+        trimmed
+    };
+    crate::integrations::http_origin(effective).map(|origin| (kind, host_kind, origin))
+}
+
+/// Returns the `(SavedPublishTargetKind::Webdav, normalized_origin)` secret binding for a
+/// WebDAV/Nextcloud publish target, or `None` for non-WebDAV targets or when `dav_url` is
+/// empty, malformed, schemeless, or uses a non-HTTP(S) scheme.
+fn webdav_publish_secret_destination(
+    kind: SavedPublishTargetKind,
+    dav_url: &str,
+) -> Option<(SavedPublishTargetKind, String)> {
+    if kind != SavedPublishTargetKind::Webdav {
+        return None;
+    }
+    crate::integrations::http_origin(dav_url).map(|origin| (kind, origin))
+}
+
 fn validate_publish_target_request(t: &PersistedPublishTarget) -> Result<(), String> {
     match t.kind {
         SavedPublishTargetKind::Local => {
@@ -2509,13 +2549,15 @@ fn validate_publish_target_request(t: &PersistedPublishTarget) -> Result<(), Str
             if t.owner.trim().is_empty() || t.repo.trim().is_empty() {
                 return Err("Repository owner and name are required".to_owned());
             }
+            if git_publish_token_destination(t.kind, t.host_kind, &t.api_base).is_none() {
+                return Err("Enter a full https:// Git API base URL".to_owned());
+            }
             if t.token.trim().is_empty() {
                 return Err("Access token is required for Git Pages publishing".to_owned());
             }
         }
         SavedPublishTargetKind::Webdav => {
-            let url = t.dav_url.trim();
-            if !(url.starts_with("https://") || url.starts_with("http://")) {
+            if webdav_publish_secret_destination(t.kind, &t.dav_url).is_none() {
                 return Err("Enter a full https:// WebDAV or Nextcloud server URL".to_owned());
             }
         }
@@ -2607,9 +2649,10 @@ fn resolve_git_publish_server(target: &PersistedPublishTarget) -> String {
         return target.api_base.trim().trim_end_matches('/').to_owned();
     }
     match target.host_kind {
-        GitHostKind::Github => "https://api.github.com".to_owned(),
-        GitHostKind::Gitlab => "https://gitlab.com".to_owned(),
-        GitHostKind::Forgejo => "https://codeberg.org".to_owned(),
+        GitHostKind::Github => DEFAULT_GITHUB_PUBLISH_API_URL.to_owned(),
+        GitHostKind::Gitlab | GitHostKind::Forgejo => {
+            target.host_kind.default_server_url().to_owned()
+        }
     }
 }
 
@@ -2844,6 +2887,130 @@ pub fn publish_list_targets<R: Runtime>(
     Ok(targets.iter().map(PublishTargetDto::from).collect())
 }
 
+/// Merges a UI save request into an optional existing saved publish target.
+///
+/// Stored secrets are bound to their target kind and normalized HTTP(S) origin:
+/// - Git `token` is preserved only when both `existing` and `request` resolve to the same
+///   `(SavedPublishTargetKind::Git, host_kind, normalized HTTP(S) API origin)` and no
+///   replacement token is supplied.
+/// - WebDAV/Nextcloud `password` and `share_password` are preserved only when both `existing`
+///   and `request` resolve to the same `(SavedPublishTargetKind::Webdav, normalized HTTP(S)
+///   origin of dav_url)` and no replacement value is supplied.
+///
+/// Malformed or non-HTTP(S) URLs fail closed (never carrying over stored secrets), and secrets
+/// belonging to a different target kind are always cleared.
+pub fn merge_saved_publish_target(
+    existing: Option<&PersistedPublishTarget>,
+    target_id: String,
+    request: &PublishTargetSaveRequest,
+) -> PersistedPublishTarget {
+    let same_git_destination = existing.is_some_and(|prev| {
+        matches!(
+            (
+                git_publish_token_destination(prev.kind, prev.host_kind, &prev.api_base),
+                git_publish_token_destination(request.kind, request.host_kind, &request.api_base),
+            ),
+            (Some(prev_dest), Some(next_dest)) if prev_dest == next_dest
+        )
+    });
+    let same_webdav_destination = existing.is_some_and(|prev| {
+        matches!(
+            (
+                webdav_publish_secret_destination(prev.kind, &prev.dav_url),
+                webdav_publish_secret_destination(request.kind, &request.dav_url),
+            ),
+            (Some(prev_dest), Some(next_dest)) if prev_dest == next_dest
+        )
+    });
+
+    let token = if request.kind != SavedPublishTargetKind::Git {
+        String::new()
+    } else {
+        match request.token.as_deref() {
+            Some(tok) if !tok.trim().is_empty() => tok.trim().to_owned(),
+            _ if same_git_destination => existing.map_or_else(String::new, |e| e.token.clone()),
+            _ => String::new(),
+        }
+    };
+    let password = if request.kind != SavedPublishTargetKind::Webdav {
+        String::new()
+    } else {
+        match request.password.as_deref() {
+            Some(pwd) if !pwd.is_empty() => pwd.to_owned(),
+            _ if same_webdav_destination => {
+                existing.map_or_else(String::new, |e| e.password.clone())
+            }
+            _ => String::new(),
+        }
+    };
+    let share_password = if request.kind != SavedPublishTargetKind::Webdav {
+        String::new()
+    } else {
+        match request.share_password.as_deref() {
+            Some(pwd) if !pwd.is_empty() => pwd.to_owned(),
+            _ if same_webdav_destination => {
+                existing.map_or_else(String::new, |e| e.share_password.clone())
+            }
+            _ => String::new(),
+        }
+    };
+
+    let mut persisted = PersistedPublishTarget {
+        id: target_id,
+        name: default_target_display_name(request),
+        kind: request.kind,
+        host_kind: request.host_kind,
+        api_base: request.api_base.clone(),
+        owner: request.owner.clone(),
+        repo: request.repo.clone(),
+        branch: request.branch.clone(),
+        subpath: request.subpath.clone(),
+        token,
+        custom_url: request.custom_url.clone(),
+        dav_url: request.dav_url.clone(),
+        remote_path: request.remote_path.clone(),
+        username: request.username.clone(),
+        password,
+        nextcloud_share: request.nextcloud_share,
+        share_password,
+        share_expiry: request.share_expiry.clone(),
+        local_path: request.local_path.clone(),
+        last_published_at: existing.and_then(|e| e.last_published_at.clone()),
+        last_url: existing.and_then(|e| e.last_url.clone()),
+        last_share_url: existing.and_then(|e| e.last_share_url.clone()),
+        last_status: existing
+            .map(|e| e.last_status.clone())
+            .unwrap_or_else(|| "never".to_owned()),
+        last_error: existing.and_then(|e| e.last_error.clone()),
+    };
+    persisted.normalize();
+    persisted
+}
+
+/// Resolves the effective publish target candidate for `publish_test_target` without mutating
+/// persisted targets. Reuses stored secrets from the matching saved target only when the target
+/// kind and normalized HTTP(S) origin match (via [`merge_saved_publish_target`]), never sending
+/// stored credentials to an unsaved different server origin.
+pub fn resolve_publish_test_target(
+    existing_targets: &[PersistedPublishTarget],
+    request: &PublishTargetSaveRequest,
+) -> PersistedPublishTarget {
+    let trimmed_id = request
+        .id
+        .as_deref()
+        .map(str::trim)
+        .filter(|id| !id.is_empty());
+    let existing = trimmed_id.and_then(|id| existing_targets.iter().find(|t| t.id == id));
+    let target_id = trimmed_id.unwrap_or("test").to_owned();
+    let mut candidate = merge_saved_publish_target(existing, target_id, request);
+    candidate.last_published_at = None;
+    candidate.last_url = None;
+    candidate.last_share_url = None;
+    candidate.last_status = String::new();
+    candidate.last_error = None;
+    candidate
+}
+
 #[tauri::command]
 pub fn publish_save_target<R: Runtime>(
     app: AppHandle<R>,
@@ -2862,50 +3029,8 @@ pub fn publish_save_target<R: Runtime>(
         None => new_target_id(),
     };
 
-    let existing = targets.iter().find(|t| t.id == target_id).cloned();
-    let keep_or_replace = |incoming: &Option<String>, prev: Option<&str>| -> String {
-        match incoming.as_deref() {
-            Some(s) if !s.is_empty() => s.to_owned(),
-            _ => prev.unwrap_or_default().to_owned(),
-        }
-    };
-
-    let mut persisted = PersistedPublishTarget {
-        id: target_id.clone(),
-        name: default_target_display_name(&request),
-        kind: request.kind,
-        host_kind: request.host_kind,
-        api_base: request.api_base.clone(),
-        owner: request.owner.clone(),
-        repo: request.repo.clone(),
-        branch: request.branch.clone(),
-        subpath: request.subpath.clone(),
-        token: keep_or_replace(&request.token, existing.as_ref().map(|e| e.token.as_str())),
-        custom_url: request.custom_url.clone(),
-        dav_url: request.dav_url.clone(),
-        remote_path: request.remote_path.clone(),
-        username: request.username.clone(),
-        password: keep_or_replace(
-            &request.password,
-            existing.as_ref().map(|e| e.password.as_str()),
-        ),
-        nextcloud_share: request.nextcloud_share,
-        share_password: keep_or_replace(
-            &request.share_password,
-            existing.as_ref().map(|e| e.share_password.as_str()),
-        ),
-        share_expiry: request.share_expiry.clone(),
-        local_path: request.local_path.clone(),
-        last_published_at: existing.as_ref().and_then(|e| e.last_published_at.clone()),
-        last_url: existing.as_ref().and_then(|e| e.last_url.clone()),
-        last_share_url: existing.as_ref().and_then(|e| e.last_share_url.clone()),
-        last_status: existing
-            .as_ref()
-            .map(|e| e.last_status.clone())
-            .unwrap_or_else(|| "never".to_owned()),
-        last_error: existing.as_ref().and_then(|e| e.last_error.clone()),
-    };
-    persisted.normalize();
+    let existing = targets.iter().find(|t| t.id == target_id);
+    let persisted = merge_saved_publish_target(existing, target_id.clone(), &request);
     validate_publish_target_request(&persisted)?;
 
     let dto = PublishTargetDto::from(&persisted);
@@ -2944,46 +3069,8 @@ pub async fn publish_test_target<R: Runtime>(
     request: PublishTargetSaveRequest,
 ) -> Result<PublishTargetTestResult, String> {
     let state_path = state_path_from_app(&app)?;
-    let existing = request.id.as_deref().and_then(|id| {
-        load_publish_targets(&state_path)
-            .into_iter()
-            .find(|t| t.id == id.trim())
-    });
-    let mut candidate = PersistedPublishTarget {
-        id: request.id.clone().unwrap_or_else(|| "test".to_owned()),
-        name: default_target_display_name(&request),
-        kind: request.kind,
-        host_kind: request.host_kind,
-        api_base: request.api_base.clone(),
-        owner: request.owner.clone(),
-        repo: request.repo.clone(),
-        branch: request.branch.clone(),
-        subpath: request.subpath.clone(),
-        token: request
-            .token
-            .filter(|s| !s.is_empty())
-            .or_else(|| existing.as_ref().map(|e| e.token.clone()))
-            .unwrap_or_default(),
-        custom_url: request.custom_url.clone(),
-        dav_url: request.dav_url.clone(),
-        remote_path: request.remote_path.clone(),
-        username: request.username.clone(),
-        password: request
-            .password
-            .filter(|s| !s.is_empty())
-            .or_else(|| existing.as_ref().map(|e| e.password.clone()))
-            .unwrap_or_default(),
-        nextcloud_share: request.nextcloud_share,
-        share_password: request
-            .share_password
-            .filter(|s| !s.is_empty())
-            .or_else(|| existing.as_ref().map(|e| e.share_password.clone()))
-            .unwrap_or_default(),
-        share_expiry: request.share_expiry.clone(),
-        local_path: request.local_path.clone(),
-        ..PersistedPublishTarget::default()
-    };
-    candidate.normalize();
+    let targets = load_publish_targets(&state_path);
+    let candidate = resolve_publish_test_target(&targets, &request);
     if let Err(err) = validate_publish_target_request(&candidate) {
         return Ok(PublishTargetTestResult {
             ok: false,
@@ -4820,5 +4907,603 @@ mod tests {
             "expected manifest save error, got {:?}",
             res.error
         );
+    }
+
+    #[test]
+    fn saved_publish_target_git_token_is_bound_to_host_kind_and_api_origin() {
+        let host_cases = [
+            (
+                GitHostKind::Github,
+                "https://api.github.com",
+                "https://API.GITHUB.COM:443/v3/",
+                "http://api.github.com",
+                "https://api.github.com:8443",
+                "https://ghe.attacker.example/api/v3",
+                GitHostKind::Gitlab,
+            ),
+            (
+                GitHostKind::Gitlab,
+                "https://gitlab.com",
+                "https://GITLAB.COM:443/api/v4/",
+                "http://gitlab.com",
+                "https://gitlab.com:8443",
+                "https://gitlab.attacker.example",
+                GitHostKind::Forgejo,
+            ),
+            (
+                GitHostKind::Forgejo,
+                "https://codeberg.org",
+                "https://CODEBERG.ORG:443/api/v1/",
+                "http://codeberg.org",
+                "https://codeberg.org:8443",
+                "https://forgejo.attacker.example",
+                GitHostKind::Github,
+            ),
+        ];
+
+        for (
+            host_kind,
+            default_origin,
+            same_origin_variant,
+            scheme_changed,
+            port_changed,
+            host_changed,
+            other_host_kind,
+        ) in host_cases
+        {
+            let existing = PersistedPublishTarget {
+                id: "t-git-1".to_owned(),
+                name: "Publikacje żółć".to_owned(),
+                kind: SavedPublishTargetKind::Git,
+                host_kind,
+                api_base: String::new(),
+                owner: "jan".to_owned(),
+                repo: "notatki".to_owned(),
+                branch: "gh-pages".to_owned(),
+                subpath: "docs".to_owned(),
+                token: "sekretny-token-żółć-123".to_owned(),
+                custom_url: "https://notatki.example.pl".to_owned(),
+                last_published_at: Some("2026-12-17T10:00:00".to_owned()),
+                last_status: "published".to_owned(),
+                ..PersistedPublishTarget::default()
+            };
+
+            // Same default origin (explicit URL, uppercase host, default port, subpath) + metadata
+            // edits keep the stored token in both save and test paths.
+            for same_api_base in ["", default_origin, same_origin_variant] {
+                let req = PublishTargetSaveRequest {
+                    id: Some(" t-git-1 ".to_owned()),
+                    name: "Publikacje żółć 2".to_owned(),
+                    kind: SavedPublishTargetKind::Git,
+                    host_kind,
+                    api_base: same_api_base.to_owned(),
+                    owner: "anna".to_owned(),
+                    repo: "ogrod-cyfrowy".to_owned(),
+                    branch: "pages".to_owned(),
+                    subpath: "blog/wpisy".to_owned(),
+                    token: None,
+                    custom_url: "https://blog.example.pl".to_owned(),
+                    ..PublishTargetSaveRequest::default()
+                };
+                let merged = merge_saved_publish_target(Some(&existing), existing.id.clone(), &req);
+                assert_eq!(
+                    merged.token, "sekretny-token-żółć-123",
+                    "same origin ({host_kind:?}, {same_api_base:?}) must preserve token on save"
+                );
+                assert_eq!(merged.name, "Publikacje żółć 2");
+                assert_eq!(merged.last_status, "published");
+
+                let tested = resolve_publish_test_target(std::slice::from_ref(&existing), &req);
+                assert_eq!(
+                    tested.token, "sekretny-token-żółć-123",
+                    "same origin ({host_kind:?}, {same_api_base:?}) must preserve token on test"
+                );
+            }
+
+            // Changing scheme, port, or host clears the stored token when no replacement is given.
+            for changed_api_base in [scheme_changed, port_changed, host_changed] {
+                let req = PublishTargetSaveRequest {
+                    id: Some(existing.id.clone()),
+                    name: "Publikacje żółć".to_owned(),
+                    kind: SavedPublishTargetKind::Git,
+                    host_kind,
+                    api_base: changed_api_base.to_owned(),
+                    owner: "jan".to_owned(),
+                    repo: "notatki".to_owned(),
+                    token: None,
+                    ..PublishTargetSaveRequest::default()
+                };
+                let merged = merge_saved_publish_target(Some(&existing), existing.id.clone(), &req);
+                assert_eq!(
+                    merged.token, "",
+                    "changed origin ({host_kind:?} -> {changed_api_base:?}) must clear token on save"
+                );
+                let tested = resolve_publish_test_target(std::slice::from_ref(&existing), &req);
+                assert_eq!(
+                    tested.token, "",
+                    "changed origin ({host_kind:?} -> {changed_api_base:?}) must omit token on test"
+                );
+            }
+
+            // Switching host_kind drops the token even when api_base stays identical.
+            let custom_existing = PersistedPublishTarget {
+                api_base: "https://git.firma.pl/api/v1".to_owned(),
+                ..existing.clone()
+            };
+            let switched_host_req = PublishTargetSaveRequest {
+                id: Some(custom_existing.id.clone()),
+                name: "Publikacje żółć".to_owned(),
+                kind: SavedPublishTargetKind::Git,
+                host_kind: other_host_kind,
+                api_base: "https://git.firma.pl/api/v1".to_owned(),
+                owner: "jan".to_owned(),
+                repo: "notatki".to_owned(),
+                token: Some("   ".to_owned()),
+                ..PublishTargetSaveRequest::default()
+            };
+            assert_eq!(
+                merge_saved_publish_target(
+                    Some(&custom_existing),
+                    custom_existing.id.clone(),
+                    &switched_host_req
+                )
+                .token,
+                "",
+                "switching host_kind {host_kind:?} -> {other_host_kind:?} must clear token on save"
+            );
+            assert_eq!(
+                resolve_publish_test_target(
+                    std::slice::from_ref(&custom_existing),
+                    &switched_host_req
+                )
+                .token,
+                "",
+                "switching host_kind {host_kind:?} -> {other_host_kind:?} must omit token on test"
+            );
+
+            // Clearing custom api_base back to blank default changes origin -> clears token.
+            let back_to_default = PublishTargetSaveRequest {
+                id: Some(custom_existing.id.clone()),
+                kind: SavedPublishTargetKind::Git,
+                host_kind,
+                api_base: String::new(),
+                owner: "jan".to_owned(),
+                repo: "notatki".to_owned(),
+                token: None,
+                ..PublishTargetSaveRequest::default()
+            };
+            assert_eq!(
+                merge_saved_publish_target(
+                    Some(&custom_existing),
+                    custom_existing.id.clone(),
+                    &back_to_default
+                )
+                .token,
+                ""
+            );
+            assert_eq!(
+                resolve_publish_test_target(
+                    std::slice::from_ref(&custom_existing),
+                    &back_to_default
+                )
+                .token,
+                ""
+            );
+
+            // Same custom origin with different path keeps token.
+            let same_custom_path = PublishTargetSaveRequest {
+                id: Some(custom_existing.id.clone()),
+                kind: SavedPublishTargetKind::Git,
+                host_kind,
+                api_base: "https://GIT.FIRMA.PL:443/inny/katalog".to_owned(),
+                owner: "jan".to_owned(),
+                repo: "notatki".to_owned(),
+                token: None,
+                ..PublishTargetSaveRequest::default()
+            };
+            assert_eq!(
+                merge_saved_publish_target(
+                    Some(&custom_existing),
+                    custom_existing.id.clone(),
+                    &same_custom_path
+                )
+                .token,
+                "sekretny-token-żółć-123"
+            );
+            assert_eq!(
+                resolve_publish_test_target(
+                    std::slice::from_ref(&custom_existing),
+                    &same_custom_path
+                )
+                .token,
+                "sekretny-token-żółć-123"
+            );
+
+            // Explicit replacement token on a new server is accepted and trimmed.
+            let replaced_req = PublishTargetSaveRequest {
+                id: Some(existing.id.clone()),
+                kind: SavedPublishTargetKind::Git,
+                host_kind: other_host_kind,
+                api_base: host_changed.to_owned(),
+                owner: "jan".to_owned(),
+                repo: "notatki".to_owned(),
+                token: Some("  nowy-token-ąćę  ".to_owned()),
+                ..PublishTargetSaveRequest::default()
+            };
+            assert_eq!(
+                merge_saved_publish_target(Some(&existing), existing.id.clone(), &replaced_req)
+                    .token,
+                "nowy-token-ąćę"
+            );
+            assert_eq!(
+                resolve_publish_test_target(std::slice::from_ref(&existing), &replaced_req).token,
+                "nowy-token-ąćę"
+            );
+        }
+    }
+
+    #[test]
+    fn saved_publish_target_webdav_passwords_are_bound_to_dav_origin() {
+        let existing = PersistedPublishTarget {
+            id: "t-dav-1".to_owned(),
+            name: "Publikacje żółć".to_owned(),
+            kind: SavedPublishTargetKind::Webdav,
+            dav_url: "https://chmura.example.org/remote.php/dav/files/jan/".to_owned(),
+            remote_path: "Publiczne/Notatki".to_owned(),
+            username: "jan_ąćę".to_owned(),
+            password: " hasło-webdav-żółć ".to_owned(),
+            nextcloud_share: true,
+            share_password: " hasło-linku-ąę ".to_owned(),
+            share_expiry: "2026-12-31".to_owned(),
+            custom_url: "https://strona.example.org".to_owned(),
+            ..PersistedPublishTarget::default()
+        };
+
+        // Same origin (case-insensitive host, default port, different path) + unrelated metadata
+        // updates preserve both `password` and `share_password` verbatim.
+        let same_origin_req = PublishTargetSaveRequest {
+            id: Some(existing.id.clone()),
+            name: "Publikacje żółć (nowa nazwa)".to_owned(),
+            kind: SavedPublishTargetKind::Webdav,
+            dav_url: "https://CHMURA.EXAMPLE.ORG:443/remote.php/dav/files/anna/blog".to_owned(),
+            remote_path: "Blog/2026".to_owned(),
+            username: "anna_łóś".to_owned(),
+            password: None,
+            nextcloud_share: false,
+            share_password: Some(String::new()),
+            share_expiry: "2027-01-15".to_owned(),
+            custom_url: "https://nowa-strona.example.org".to_owned(),
+            ..PublishTargetSaveRequest::default()
+        };
+        let merged =
+            merge_saved_publish_target(Some(&existing), existing.id.clone(), &same_origin_req);
+        assert_eq!(merged.password, " hasło-webdav-żółć ");
+        assert_eq!(merged.share_password, " hasło-linku-ąę ");
+        assert_eq!(merged.name, "Publikacje żółć (nowa nazwa)");
+
+        let tested = resolve_publish_test_target(std::slice::from_ref(&existing), &same_origin_req);
+        assert_eq!(tested.password, " hasło-webdav-żółć ");
+        assert_eq!(tested.share_password, " hasło-linku-ąę ");
+
+        // Scheme, host, or port changes must clear both `password` and `share_password` in save
+        // and omit them in test.
+        for changed_url in [
+            "http://chmura.example.org/remote.php/dav/files/jan/",
+            "https://chmura.example.org:8443/remote.php/dav/files/jan/",
+            "https://zly-serwer.example.org/remote.php/dav/files/jan/",
+        ] {
+            let changed_req = PublishTargetSaveRequest {
+                id: Some(existing.id.clone()),
+                name: "Publikacje żółć".to_owned(),
+                kind: SavedPublishTargetKind::Webdav,
+                dav_url: changed_url.to_owned(),
+                username: "jan_ąćę".to_owned(),
+                password: None,
+                nextcloud_share: true,
+                share_password: None,
+                ..PublishTargetSaveRequest::default()
+            };
+            let merged_changed =
+                merge_saved_publish_target(Some(&existing), existing.id.clone(), &changed_req);
+            assert_eq!(
+                merged_changed.password, "",
+                "changed dav_url {changed_url:?} must clear password on save"
+            );
+            assert_eq!(
+                merged_changed.share_password, "",
+                "changed dav_url {changed_url:?} must clear share_password on save"
+            );
+
+            let tested_changed =
+                resolve_publish_test_target(std::slice::from_ref(&existing), &changed_req);
+            assert_eq!(
+                tested_changed.password, "",
+                "changed dav_url {changed_url:?} must omit password on test"
+            );
+            assert_eq!(
+                tested_changed.share_password, "",
+                "changed dav_url {changed_url:?} must omit share_password on test"
+            );
+        }
+
+        // Supplying only a replacement `password` on a new origin keeps the new `password` while
+        // clearing the old `share_password`.
+        let partial_replace = PublishTargetSaveRequest {
+            id: Some(existing.id.clone()),
+            kind: SavedPublishTargetKind::Webdav,
+            dav_url: "https://nowa-chmura.example.org/dav".to_owned(),
+            password: Some("nowe-hasło-żółć".to_owned()),
+            share_password: None,
+            ..PublishTargetSaveRequest::default()
+        };
+        let merged_partial =
+            merge_saved_publish_target(Some(&existing), existing.id.clone(), &partial_replace);
+        assert_eq!(merged_partial.password, "nowe-hasło-żółć");
+        assert_eq!(merged_partial.share_password, "");
+        let tested_partial =
+            resolve_publish_test_target(std::slice::from_ref(&existing), &partial_replace);
+        assert_eq!(tested_partial.password, "nowe-hasło-żółć");
+        assert_eq!(tested_partial.share_password, "");
+    }
+
+    #[test]
+    fn saved_publish_target_kind_switches_clear_unrelated_secrets() {
+        let git_existing = PersistedPublishTarget {
+            id: "t-switch".to_owned(),
+            name: "Publikacje żółć".to_owned(),
+            kind: SavedPublishTargetKind::Git,
+            host_kind: GitHostKind::Gitlab,
+            api_base: "https://shared.example.org".to_owned(),
+            owner: "jan".to_owned(),
+            repo: "notatki".to_owned(),
+            token: "git-secret-żółć".to_owned(),
+            ..PersistedPublishTarget::default()
+        };
+        let dav_existing = PersistedPublishTarget {
+            id: "t-switch".to_owned(),
+            name: "Publikacje żółć".to_owned(),
+            kind: SavedPublishTargetKind::Webdav,
+            dav_url: "https://shared.example.org/dav".to_owned(),
+            password: "dav-secret-żółć".to_owned(),
+            share_password: "share-secret-żółć".to_owned(),
+            ..PersistedPublishTarget::default()
+        };
+        let local_existing = PersistedPublishTarget {
+            id: "t-switch".to_owned(),
+            name: "Publikacje żółć".to_owned(),
+            kind: SavedPublishTargetKind::Local,
+            local_path: "/tmp/publikacje".to_owned(),
+            // Corrupted legacy/stray secrets on a Local target must never leak on switch.
+            api_base: "https://shared.example.org".to_owned(),
+            dav_url: "https://shared.example.org/dav".to_owned(),
+            token: "stray-git-token".to_owned(),
+            password: "stray-dav-password".to_owned(),
+            share_password: "stray-share-password".to_owned(),
+            ..PersistedPublishTarget::default()
+        };
+
+        // Git -> Webdav (same origin URL) and Git -> Local drop Git token.
+        let git_to_dav = PublishTargetSaveRequest {
+            id: Some("t-switch".to_owned()),
+            kind: SavedPublishTargetKind::Webdav,
+            dav_url: "https://shared.example.org/dav".to_owned(),
+            ..PublishTargetSaveRequest::default()
+        };
+        for resolved in [
+            merge_saved_publish_target(Some(&git_existing), "t-switch".to_owned(), &git_to_dav),
+            resolve_publish_test_target(std::slice::from_ref(&git_existing), &git_to_dav),
+        ] {
+            assert_eq!(resolved.token, "");
+            assert_eq!(resolved.password, "");
+            assert_eq!(resolved.share_password, "");
+        }
+
+        let git_to_local = PublishTargetSaveRequest {
+            id: Some("t-switch".to_owned()),
+            kind: SavedPublishTargetKind::Local,
+            local_path: "/tmp/publikacje".to_owned(),
+            ..PublishTargetSaveRequest::default()
+        };
+        for resolved in [
+            merge_saved_publish_target(Some(&git_existing), "t-switch".to_owned(), &git_to_local),
+            resolve_publish_test_target(std::slice::from_ref(&git_existing), &git_to_local),
+        ] {
+            assert_eq!(resolved.token, "");
+            assert_eq!(resolved.password, "");
+            assert_eq!(resolved.share_password, "");
+        }
+
+        // Webdav -> Git (same origin URL) and Webdav -> Local drop WebDAV passwords.
+        let dav_to_git = PublishTargetSaveRequest {
+            id: Some("t-switch".to_owned()),
+            kind: SavedPublishTargetKind::Git,
+            host_kind: GitHostKind::Gitlab,
+            api_base: "https://shared.example.org".to_owned(),
+            owner: "jan".to_owned(),
+            repo: "notatki".to_owned(),
+            ..PublishTargetSaveRequest::default()
+        };
+        for resolved in [
+            merge_saved_publish_target(Some(&dav_existing), "t-switch".to_owned(), &dav_to_git),
+            resolve_publish_test_target(std::slice::from_ref(&dav_existing), &dav_to_git),
+        ] {
+            assert_eq!(resolved.token, "");
+            assert_eq!(resolved.password, "");
+            assert_eq!(resolved.share_password, "");
+        }
+
+        let dav_to_local = PublishTargetSaveRequest {
+            id: Some("t-switch".to_owned()),
+            kind: SavedPublishTargetKind::Local,
+            local_path: "/tmp/publikacje".to_owned(),
+            ..PublishTargetSaveRequest::default()
+        };
+        for resolved in [
+            merge_saved_publish_target(Some(&dav_existing), "t-switch".to_owned(), &dav_to_local),
+            resolve_publish_test_target(std::slice::from_ref(&dav_existing), &dav_to_local),
+        ] {
+            assert_eq!(resolved.token, "");
+            assert_eq!(resolved.password, "");
+            assert_eq!(resolved.share_password, "");
+        }
+
+        // Local -> Git and Local -> Webdav never inherit stray secrets.
+        for resolved in [
+            merge_saved_publish_target(Some(&local_existing), "t-switch".to_owned(), &dav_to_git),
+            resolve_publish_test_target(std::slice::from_ref(&local_existing), &dav_to_git),
+        ] {
+            assert_eq!(resolved.token, "");
+            assert_eq!(resolved.password, "");
+            assert_eq!(resolved.share_password, "");
+        }
+        for resolved in [
+            merge_saved_publish_target(Some(&local_existing), "t-switch".to_owned(), &git_to_dav),
+            resolve_publish_test_target(std::slice::from_ref(&local_existing), &git_to_dav),
+        ] {
+            assert_eq!(resolved.token, "");
+            assert_eq!(resolved.password, "");
+            assert_eq!(resolved.share_password, "");
+        }
+
+        // Incoming secrets for a non-matching kind are never stored or forwarded.
+        let local_with_stray_secrets = PublishTargetSaveRequest {
+            id: Some("t-switch".to_owned()),
+            kind: SavedPublishTargetKind::Local,
+            local_path: "/tmp/publikacje".to_owned(),
+            token: Some("stray-token".to_owned()),
+            password: Some("stray-password".to_owned()),
+            share_password: Some("stray-share".to_owned()),
+            ..PublishTargetSaveRequest::default()
+        };
+        for resolved in [
+            merge_saved_publish_target(
+                Some(&git_existing),
+                "t-switch".to_owned(),
+                &local_with_stray_secrets,
+            ),
+            resolve_publish_test_target(
+                std::slice::from_ref(&git_existing),
+                &local_with_stray_secrets,
+            ),
+        ] {
+            assert_eq!(resolved.token, "");
+            assert_eq!(resolved.password, "");
+            assert_eq!(resolved.share_password, "");
+        }
+    }
+
+    #[test]
+    fn saved_publish_target_malformed_or_non_http_urls_fail_closed() {
+        let bad_urls = [
+            "nie adres",
+            "cloud.example.org",
+            "file:///etc/passwd",
+            "ftp://cloud.example.org/dav",
+            "javascript:alert(1)",
+            "https://",
+            "http://bad host/path",
+        ];
+
+        for bad in bad_urls {
+            let bad_git = PersistedPublishTarget {
+                id: "t-bad-git".to_owned(),
+                kind: SavedPublishTargetKind::Git,
+                host_kind: GitHostKind::Gitlab,
+                api_base: bad.to_owned(),
+                owner: "jan".to_owned(),
+                repo: "notatki".to_owned(),
+                token: "wyciek-tokena-żółć".to_owned(),
+                ..PersistedPublishTarget::default()
+            };
+            let same_bad_git = PublishTargetSaveRequest {
+                id: Some(bad_git.id.clone()),
+                kind: SavedPublishTargetKind::Git,
+                host_kind: GitHostKind::Gitlab,
+                api_base: bad.to_owned(),
+                owner: "jan".to_owned(),
+                repo: "notatki".to_owned(),
+                token: None,
+                ..PublishTargetSaveRequest::default()
+            };
+            assert_eq!(
+                merge_saved_publish_target(Some(&bad_git), bad_git.id.clone(), &same_bad_git).token,
+                "",
+                "malformed Git api_base {bad:?} must fail closed on save"
+            );
+            assert_eq!(
+                resolve_publish_test_target(std::slice::from_ref(&bad_git), &same_bad_git).token,
+                "",
+                "malformed Git api_base {bad:?} must fail closed on test"
+            );
+            assert!(
+                validate_publish_target_request(&bad_git).is_err(),
+                "validate_publish_target_request must reject malformed Git api_base {bad:?}"
+            );
+        }
+
+        for bad in std::iter::once("").chain(bad_urls) {
+            let bad_dav = PersistedPublishTarget {
+                id: "t-bad-dav".to_owned(),
+                kind: SavedPublishTargetKind::Webdav,
+                dav_url: bad.to_owned(),
+                username: "jan".to_owned(),
+                password: "wyciek-hasła-żółć".to_owned(),
+                share_password: "wyciek-share-żółć".to_owned(),
+                ..PersistedPublishTarget::default()
+            };
+            let same_bad_dav = PublishTargetSaveRequest {
+                id: Some(bad_dav.id.clone()),
+                kind: SavedPublishTargetKind::Webdav,
+                dav_url: bad.to_owned(),
+                username: "jan".to_owned(),
+                password: None,
+                share_password: None,
+                ..PublishTargetSaveRequest::default()
+            };
+            let merged =
+                merge_saved_publish_target(Some(&bad_dav), bad_dav.id.clone(), &same_bad_dav);
+            assert_eq!(
+                merged.password, "",
+                "malformed WebDAV url {bad:?} must fail closed for password on save"
+            );
+            assert_eq!(
+                merged.share_password, "",
+                "malformed WebDAV url {bad:?} must fail closed for share_password on save"
+            );
+            let tested = resolve_publish_test_target(std::slice::from_ref(&bad_dav), &same_bad_dav);
+            assert_eq!(
+                tested.password, "",
+                "malformed WebDAV url {bad:?} must fail closed for password on test"
+            );
+            assert_eq!(
+                tested.share_password, "",
+                "malformed WebDAV url {bad:?} must fail closed for share_password on test"
+            );
+            assert!(
+                validate_publish_target_request(&bad_dav).is_err(),
+                "validate_publish_target_request must reject malformed WebDAV url {bad:?}"
+            );
+        }
+
+        // Empty or blank request.id must never match a target with empty id.
+        let empty_id_target = PersistedPublishTarget {
+            id: String::new(),
+            kind: SavedPublishTargetKind::Webdav,
+            dav_url: "https://chmura.example.org/dav".to_owned(),
+            password: "nie-do-wycieku".to_owned(),
+            share_password: "nie-do-wycieku-share".to_owned(),
+            ..PersistedPublishTarget::default()
+        };
+        let blank_id_req = PublishTargetSaveRequest {
+            id: Some("   ".to_owned()),
+            kind: SavedPublishTargetKind::Webdav,
+            dav_url: "https://chmura.example.org/dav".to_owned(),
+            ..PublishTargetSaveRequest::default()
+        };
+        let tested_blank =
+            resolve_publish_test_target(std::slice::from_ref(&empty_id_target), &blank_id_req);
+        assert_eq!(tested_blank.id, "test");
+        assert_eq!(tested_blank.password, "");
+        assert_eq!(tested_blank.share_password, "");
     }
 }
