@@ -46,6 +46,10 @@ export interface SettingsAiLocalSectionProps {
   onSelectModel: (modelId: string) => void;
   onChangeContextTokens: (tokens: number) => void;
   onChangeRuntimePath: (path: string) => void;
+  /** Optional Android quick-switch callback to jump straight to a cloud/OpenAI provider. */
+  onSwitchProvider?: (provider: 'anthropic' | 'openai') => void;
+  /** Optional Android quick-jump callback to scroll to the Connect to computer card. */
+  onConnectComputer?: () => void;
 }
 
 export function SettingsAiLocalSection({
@@ -55,6 +59,8 @@ export function SettingsAiLocalSection({
   onSelectModel,
   onChangeContextTokens,
   onChangeRuntimePath,
+  onSwitchProvider,
+  onConnectComputer,
 }: SettingsAiLocalSectionProps) {
   const { t } = useI18n();
   const isAndroid = useAppStore((s) => s.platform === 'android');
@@ -316,6 +322,46 @@ export function SettingsAiLocalSection({
         >
           {t('aiLocalAndroidUnavailable')}
         </div>
+        {onSwitchProvider || onConnectComputer ? (
+          <div
+            className="ai-local-android-actions"
+            data-testid="settings-ai-local-android-actions"
+          >
+            {onSwitchProvider ? (
+              <>
+                <Button
+                  type="button"
+                  variant="secondary"
+                  size="sm"
+                  data-testid="settings-ai-local-use-anthropic"
+                  onClick={() => onSwitchProvider('anthropic')}
+                >
+                  {t('settingsAiProviderAnthropicShort')}
+                </Button>
+                <Button
+                  type="button"
+                  variant="secondary"
+                  size="sm"
+                  data-testid="settings-ai-local-use-openai"
+                  onClick={() => onSwitchProvider('openai')}
+                >
+                  {t('settingsAiLocalUseOpenaiBtn')}
+                </Button>
+              </>
+            ) : null}
+            {onConnectComputer ? (
+              <Button
+                type="button"
+                variant="secondary"
+                size="sm"
+                data-testid="settings-ai-local-connect-computer"
+                onClick={onConnectComputer}
+              >
+                {t('acpConnectComputerBtn')}
+              </Button>
+            ) : null}
+          </div>
+        ) : null}
       </div>
     );
   }

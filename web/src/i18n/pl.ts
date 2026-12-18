@@ -4597,6 +4597,23 @@ export const pl = {
   acpTargetLabel: 'Uruchom na',
   acpTargetAria: 'Urządzenie docelowe: {device}',
   acpTargetThis: 'Ten komputer',
+  acpTargetThisDevice: 'To urządzenie',
+  acpConnectComputerTitle: 'Połącz z komputerem',
+  acpConnectComputerSubtitle:
+    'Sparuj to urządzenie z komputerem z uruchomionym Brulionem, aby uruchamiać jego agentów i wątki stąd.',
+  acpConnectComputerBtn: 'Połącz z komputerem',
+  acpConnectGuideTitle: 'Jak się połączyć',
+  acpConnectGuideStep1:
+    'Na komputerze otwórz Ustawienia → Asystent AI → Udostępnij ten komputer, włącz udostępnianie i wygeneruj kod parowania lub kod QR.',
+  acpConnectGuideStep2:
+    'Zeskanuj kod QR aparatem telefonu (otworzy Brulion) albo wklej poniżej adres komputera i 6-cyfrowy kod parowania.',
+  acpPairingCodeInputLabel: 'Kod parowania (opcjonalny)',
+  acpPairingCodeInputPlaceholder: '123 456',
+  settingsAiLocalUseOpenaiBtn: 'OpenAI / Ollama',
+  settingsAiModelPresetsAria: 'Sugerowane modele AI',
+  agentsModelUnconfiguredHint:
+    'Na tym urządzeniu nie skonfigurowano jeszcze dostawcy AI. Skonfiguruj dostawcę albo połącz się z komputerem.',
+  agentsUnifiedModelUseCustom: 'Użyj własnego modelu „{model}”',
   acpTargetOnline: 'Dostępne',
   acpTargetOffline: 'Niedostępne',
   acpTargetLastSeen: 'Ostatnio widziane {time}',

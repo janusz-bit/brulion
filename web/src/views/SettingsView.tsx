@@ -157,11 +157,13 @@ import { SettingsLayoutSection } from './SettingsLayoutSection';
 import { ExtensionSourceModal } from './SettingsM7Dialogs';
 import { InlineConfirm, SettingsSwitchRow } from './SettingsM7Primitives';
 import { SettingsMediaSection } from './SettingsMediaSection';
+import { AcpDevicesPanel } from './AcpDevicesPanel';
 import { AcpSharePanel } from './AcpSharePanel';
 import { ScheduleLoopPill, SettingsAutomationM9b } from './SettingsAutomationM9b';
 import { SettingsMcpSupervisorCard } from './SettingsMcpSupervisorCard';
 import { AndroidPermissionRows, SettingsAndroidSection } from './SettingsAndroidSection';
 import { SettingsAiLocalSection } from './SettingsAiLocalSection';
+import { presetsForSettingsProvider } from './aiModels';
 import { SettingsRemindersSection } from './SettingsRemindersSection';
 import { SettingsSecurityPrivacy } from './SettingsSecurityPrivacy';
 import { SettingsShortcutsSection } from './SettingsShortcutsSection';
@@ -2830,6 +2832,14 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
           'local ai gguf llama llama.cpp llama-server offline on-device model projector mmproj lokalne lokalny lokal',
       },
       {
+        id: 'ai-acp-devices',
+        section: 'ai',
+        title: t('acpConnectComputerTitle'),
+        description: t('acpConnectComputerSubtitle'),
+        keywords:
+          'connect computer laptop desktop pair pairing code qr remote device acp android polacz komputer parowanie kod verbinden rechner',
+      },
+      {
         id: 'ai-acp-share',
         section: 'ai',
         title: t('acpShareTitle'),
@@ -5121,13 +5131,27 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
                       setAiLocalRuntimePath(path);
                       setAiTestResult(null);
                     }}
+                    onSwitchProvider={(nextProvider) => {
+                      setAiProvider(nextProvider);
+                      setAiTestResult(null);
+                    }}
+                    onConnectComputer={() => {
+                      const card = document.getElementById('settings-acp-devices');
+                      card?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                      const input = card?.querySelector<HTMLInputElement>(
+                        '[data-testid="acp-offer-input"]',
+                      );
+                      input?.focus();
+                    }}
                   />
                 ) : null}
 
                 {aiProvider === 'anthropic' || aiProvider === 'openai' ? (
                   <div className="settings-sync-form">
-                    <label className="settings-sync-field" htmlFor="ai-model">
-                      <span className="settings-sync-label">{t('settingsAiModelLabel')}</span>
+                    <div className="settings-sync-field">
+                      <label className="settings-sync-label" htmlFor="ai-model">
+                        {t('settingsAiModelLabel')}
+                      </label>
                       <input
                         id="ai-model"
                         type="text"
@@ -5144,7 +5168,36 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
                           setAiTestResult(null);
                         }}
                       />
-                    </label>
+                      <div
+                        className="ai-model-presets"
+                        data-testid="ai-model-presets"
+                        role="group"
+                        aria-label={t('settingsAiModelPresetsAria')}
+                      >
+                        {presetsForSettingsProvider(aiProvider).map((preset) => {
+                          const active =
+                            aiModel.trim().toLowerCase() === preset.modelId.toLowerCase();
+                          return (
+                            <button
+                              key={preset.modelId}
+                              type="button"
+                              className={`ai-model-preset ${active ? 'ai-model-preset--active' : ''}`.trim()}
+                              data-testid={`ai-model-preset-${preset.modelId}`}
+                              aria-pressed={active}
+                              onClick={() => {
+                                setAiModel(preset.modelId);
+                                setAiTestResult(null);
+                              }}
+                            >
+                              <span className="ai-model-preset__label">{preset.label}</span>
+                              {preset.modelId.toLowerCase() !== preset.label.toLowerCase() ? (
+                                <code className="ai-model-preset__id">{preset.modelId}</code>
+                              ) : null}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
 
                     <label className="settings-sync-field" htmlFor="ai-base-url">
                       <span className="settings-sync-label">{t('settingsAiBaseUrlLabel')}</span>
@@ -5284,6 +5337,9 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
               )
             ) : null}
 
+            {effectiveSection === 'ai' ? (
+              <AcpDevicesPanel variant="settings" id="settings-acp-devices" />
+            ) : null}
             {effectiveSection === 'ai' ? <AcpSharePanel /> : null}
             {effectiveSection === 'ai' ? (
               <SettingsMcpSupervisorCard nativeTauri={nativeTauri} />

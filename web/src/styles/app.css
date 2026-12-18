@@ -8894,6 +8894,46 @@ input[type='checkbox'].b-switch:focus-visible {
   white-space: nowrap;
 }
 
+.acp-card--settings {
+  display: flex;
+  flex-direction: column;
+  gap: var(--brulion-space-3);
+}
+
+.acp-devices__head-actions {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+
+.acp-connect-guide {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 12px;
+  border-radius: var(--brulion-radius-md);
+  border: 1px solid var(--brulion-border-subtle);
+  background: var(--brulion-bg-well);
+}
+
+.acp-connect-guide__title {
+  font-size: var(--brulion-text-label);
+  font-weight: 600;
+  color: var(--brulion-fg);
+}
+
+.acp-connect-guide__steps {
+  margin: 0;
+  padding-left: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: var(--brulion-text-label);
+  color: var(--brulion-fg-muted);
+  line-height: 1.45;
+}
+
 .acp-form-row {
   display: flex;
   flex-wrap: wrap;
@@ -8907,6 +8947,16 @@ input[type='checkbox'].b-switch:focus-visible {
   gap: 4px;
   flex: 1;
   min-width: 180px;
+}
+
+.acp-field--wide {
+  flex: 2;
+  min-width: 220px;
+}
+
+.acp-field--code {
+  flex: 0 1 150px;
+  min-width: 130px;
 }
 
 .acp-field__label {
@@ -8928,6 +8978,51 @@ input[type='checkbox'].b-switch:focus-visible {
 
 .acp-input--mono {
   font-family: var(--brulion-font-mono);
+}
+
+.acp-devices__actions {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.acp-devices__empty {
+  color: var(--brulion-fg-muted);
+  font-size: 13px;
+}
+
+.acp-devices__muted,
+.acp-offer-preview__reason {
+  color: var(--brulion-fg-muted);
+}
+
+.acp-devices__item-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.acp-devices__notebook-offers {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+@media (max-width: 720px) {
+  .acp-input {
+    min-height: 44px;
+    padding: 10px 12px;
+  }
+  .acp-field,
+  .acp-field--wide,
+  .acp-field--code {
+    min-width: 0;
+    flex: 1 1 100%;
+  }
+  .acp-devices__actions .b-btn {
+    min-height: 44px;
+  }
 }
 
 .acp-session-bar {

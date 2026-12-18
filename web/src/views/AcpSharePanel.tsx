@@ -68,6 +68,8 @@ export function AcpTargetPicker({
   onPairNew?: () => void;
 }) {
   const { t } = useI18n();
+  const platform = useAppStore((s) => s.platform);
+  const localLabel = platform === 'android' ? t('acpTargetThisDevice') : t('acpTargetThis');
   const [open, setOpen] = useState(false);
   const rootRef = useRef<HTMLDivElement | null>(null);
 
@@ -94,7 +96,7 @@ export function AcpTargetPicker({
   const activeDevice = selectedDeviceId
     ? devices.find((d) => d.id === selectedDeviceId) ?? null
     : null;
-  const activeLabel = activeDevice?.name || t('acpTargetThis');
+  const activeLabel = activeDevice?.name || localLabel;
 
   // Compact SegmentedControl when <= 2 paired devices
   if (devices.length > 0 && devices.length <= 2) {
@@ -107,7 +109,7 @@ export function AcpTargetPicker({
           value={selectedDeviceId ?? 'local'}
           onChange={(v) => onSelectDevice(v === 'local' ? null : v)}
           options={[
-            { value: 'local', label: t('acpTargetThis') },
+            { value: 'local', label: localLabel },
             ...devices.map((d) => ({
               value: d.id,
               label: d.name,
@@ -170,7 +172,7 @@ export function AcpTargetPicker({
             }}
           >
             <Monitor size={14} aria-hidden="true" />
-            <span>{t('acpTargetThis')}</span>
+            <span>{localLabel}</span>
             <span className="acp-target__seen">{t('acpTargetOnline')}</span>
           </div>
 

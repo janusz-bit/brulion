@@ -4567,6 +4567,23 @@ export const en: TranslationDict = {
   acpTargetLabel: 'Run on',
   acpTargetAria: 'Target device: {device}',
   acpTargetThis: 'This computer',
+  acpTargetThisDevice: 'This device',
+  acpConnectComputerTitle: 'Connect to a computer',
+  acpConnectComputerSubtitle:
+    'Pair this device with a desktop computer running Brulion so you can run its coding agents and threads from here.',
+  acpConnectComputerBtn: 'Connect to computer',
+  acpConnectGuideTitle: 'How to connect',
+  acpConnectGuideStep1:
+    'On your desktop computer, open Settings → AI → Share this computer, turn sharing on, and generate a pairing code or QR.',
+  acpConnectGuideStep2:
+    'Scan the QR code with your phone camera (opens Brulion), or paste the computer address and 6-digit pairing code below.',
+  acpPairingCodeInputLabel: 'Pairing code (optional)',
+  acpPairingCodeInputPlaceholder: '123 456',
+  settingsAiLocalUseOpenaiBtn: 'OpenAI / Ollama',
+  settingsAiModelPresetsAria: 'Suggested AI models',
+  agentsModelUnconfiguredHint:
+    'No AI provider is configured on this device yet. Pick a model now or configure a provider / connect to your computer.',
+  agentsUnifiedModelUseCustom: 'Use custom model “{model}”',
   acpTargetOnline: 'Online',
   acpTargetOffline: 'Offline',
   acpTargetLastSeen: 'Last seen {time}',

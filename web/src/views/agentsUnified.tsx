@@ -47,6 +47,13 @@ import type {
 import { useAppStore } from '@/store/appStore';
 import { BACK_PRIORITY, useAndroidBackHandler } from '@/shell/androidBack';
 import { readCurrentViewport } from '@/shell/useViewport';
+import {
+  CURATED_AI_MODELS,
+  findCuratedAiModel,
+  type ModelProviderGroup,
+} from './aiModels';
+
+export type { ModelProviderGroup };
 
 export type AgentsScope = 'notes' | 'projects';
 export type ApprovalDecision = 'once' | 'always' | 'reject';
@@ -360,10 +367,10 @@ export function AgentsSidebarSearch({
 /* Searchable provider-grouped model chooser                                                   */
 /* ------------------------------------------------------------------------------------------ */
 
-export type ModelProviderGroup = 'anthropic' | 'openai' | 'google' | 'ollama' | 'local' | 'acp';
-
 export interface ModelOption {
   id: string;
+  /** Real provider API model ID sent to backend (e.g. `claude-sonnet-4-5`, `gpt-5-mini`). */
+  modelId: string;
   label: string;
   provider: ModelProviderGroup;
   reasoning: boolean;
@@ -407,19 +414,6 @@ export function modelSupportsReasoning(name: string): boolean {
   );
 }
 
-const MODEL_CATALOG: Array<{ label: string; provider: ModelProviderGroup }> = [
-  { label: 'Claude Opus', provider: 'anthropic' },
-  { label: 'Claude Sonnet', provider: 'anthropic' },
-  { label: 'Claude Haiku', provider: 'anthropic' },
-  { label: 'GPT-5', provider: 'openai' },
-  { label: 'GPT-5 mini', provider: 'openai' },
-  { label: 'o3', provider: 'openai' },
-  { label: 'Gemini Pro', provider: 'google' },
-  { label: 'Gemini Flash', provider: 'google' },
-  { label: 'llama3.1', provider: 'ollama' },
-  { label: 'qwen2.5-coder', provider: 'ollama' },
-];
-
 export interface BuildModelOptionsInput {
   aiConfig: AiConfigDto | null;
   threadModels: string[];
@@ -429,7 +423,8 @@ export interface BuildModelOptionsInput {
 
 /**
  * Merges the live model sources (configured AI provider, thread models, models seen in local
- * usage logs and discovered ACP agents) on top of a small curated catalog, de-duplicated by name.
+ * usage logs and discovered ACP agents) on top of a small curated catalog, de-duplicated by
+ * real provider model ID.
  */
 export function buildModelOptions({
   aiConfig,
@@ -438,30 +433,43 @@ export function buildModelOptions({
   acpAgents,
 }: BuildModelOptionsInput): ModelOption[] {
   const byKey = new Map<string, ModelOption>();
-  const add = (label: string, provider: ModelProviderGroup) => {
-    const trimmed = label.trim();
-    if (!trimmed) return;
-    const key = `${provider}:${trimmed.toLowerCase()}`;
+  const add = (label: string, provider: ModelProviderGroup, modelId?: string) => {
+    const trimmedLabel = label.trim();
+    const resolvedModelId = (modelId ?? trimmedLabel).trim();
+    if (!trimmedLabel || !resolvedModelId) return;
+    const key = `${provider}:${resolvedModelId.toLowerCase()}`;
     if (byKey.has(key)) return;
     byKey.set(key, {
       id: key,
-      label: trimmed,
+      modelId: resolvedModelId,
+      label: trimmedLabel,
       provider,
-      reasoning: provider !== 'acp' && modelSupportsReasoning(trimmed),
+      reasoning: provider !== 'acp' && modelSupportsReasoning(trimmedLabel),
     });
+  };
+
+  const addLive = (rawName: string, providerHint = '', forceLocal = false) => {
+    const trimmed = rawName.trim();
+    if (!trimmed) return;
+    const curated = !forceLocal ? findCuratedAiModel(trimmed) : undefined;
+    if (curated) {
+      add(curated.label, curated.provider, curated.modelId);
+      return;
+    }
+    add(trimmed, forceLocal ? 'local' : classifyModelProvider(trimmed, providerHint), trimmed);
   };
 
   if (aiConfig && aiConfig.provider !== 'none') {
     const configured = aiConfig.effectiveModel || aiConfig.model;
     if (configured) {
       const local = /localhost|127\.0\.0\.1|0\.0\.0\.0/.test(aiConfig.baseUrl);
-      add(configured, local ? 'local' : classifyModelProvider(configured, aiConfig.provider));
+      addLive(configured, aiConfig.provider, local);
     }
   }
-  for (const model of threadModels) add(model, classifyModelProvider(model));
-  for (const usage of usageModels) add(usage.model, classifyModelProvider(usage.model, usage.provider));
-  for (const entry of MODEL_CATALOG) add(entry.label, entry.provider);
-  for (const agent of acpAgents) add(agent.name, 'acp');
+  for (const model of threadModels) addLive(model);
+  for (const usage of usageModels) addLive(usage.model, usage.provider);
+  for (const entry of CURATED_AI_MODELS) add(entry.label, entry.provider, entry.modelId);
+  for (const agent of acpAgents) add(agent.name, 'acp', agent.name);
 
   return [...byKey.values()].sort(
     (a, b) => MODEL_PROVIDER_ORDER.indexOf(a.provider) - MODEL_PROVIDER_ORDER.indexOf(b.provider),
@@ -474,6 +482,10 @@ export interface AgentsModelPickerProps {
   onChange: (option: ModelOption) => void;
   /** Opens upward when housed inside the bottom floating composer (T3 Code default). */
   placement?: 'up' | 'down';
+  /** When false, shows an inline setup hint with quick buttons to AI settings / Connect computer. */
+  aiConfigured?: boolean;
+  onOpenAiSettings?: () => void;
+  onOpenDevices?: () => void;
 }
 
 export function AgentsModelPicker({
@@ -481,6 +493,9 @@ export function AgentsModelPicker({
   value,
   onChange,
   placement = 'up',
+  aiConfigured,
+  onOpenAiSettings,
+  onOpenDevices,
 }: AgentsModelPickerProps) {
   const { t } = useI18n();
   const [open, setOpen] = useState(false);
@@ -495,12 +510,23 @@ export function AgentsModelPicker({
   );
   useDismissablePopover(open, rootRef, close);
 
+  const openPicker = () => {
+    const isTouchSheet =
+      readCurrentViewport().usesPill ||
+      document.documentElement.dataset.androidNative === 'true';
+    if (isTouchSheet && document.activeElement instanceof HTMLElement) {
+      document.activeElement.blur();
+    }
+    setOpen(true);
+  };
+
   const normalizedQuery = query.trim().toLowerCase();
   const filtered = options.filter((option) => {
     if (!normalizedQuery) return true;
     const providerLabel = t(PROVIDER_LABEL_KEYS[option.provider]).toLowerCase();
     return (
       option.label.toLowerCase().includes(normalizedQuery) ||
+      option.modelId.toLowerCase().includes(normalizedQuery) ||
       providerLabel.includes(normalizedQuery) ||
       option.provider.includes(normalizedQuery)
     );
@@ -509,12 +535,32 @@ export function AgentsModelPicker({
     provider,
     items: filtered.filter((option) => option.provider === provider),
   })).filter((group) => group.items.length > 0);
-  const activeOption = options.find((option) => option.label === value) ?? null;
+  const activeOption =
+    options.find(
+      (option) =>
+        option.label === value || option.modelId.toLowerCase() === value.trim().toLowerCase(),
+    ) ?? null;
 
   const select = (option: ModelOption) => {
     onChange(option);
     close();
   };
+
+  const selectCustomQuery = () => {
+    const customId = query.trim();
+    if (!customId) return;
+    select({
+      id: `custom:${customId.toLowerCase()}`,
+      modelId: customId,
+      label: customId,
+      provider: classifyModelProvider(customId),
+      reasoning: modelSupportsReasoning(customId),
+    });
+  };
+
+  const isTouchSheet =
+    readCurrentViewport().usesPill ||
+    document.documentElement.dataset.androidNative === 'true';
 
   return (
     <div
@@ -528,7 +574,7 @@ export function AgentsModelPicker({
         aria-haspopup="listbox"
         aria-expanded={open}
         aria-label={t('agentsUnifiedModelPickerAria', { model: value })}
-        onClick={() => (open ? close() : setOpen(true))}
+        onClick={() => (open ? close() : openPicker())}
       >
         <BrulionIcon name={activeOption?.provider === 'acp' ? 'terminal' : 'cpu'} size={13} />
         <span className="agents-unified-model__value">{value}</span>
@@ -541,7 +587,7 @@ export function AgentsModelPicker({
         <div
           className="agents-unified-model__scrim"
           role="presentation"
-          onMouseDown={(event) => {
+          onClick={(event) => {
             if (event.target === event.currentTarget) {
               close();
             }
@@ -563,6 +609,48 @@ export function AgentsModelPicker({
                 <BrulionIcon name="x" size={18} />
               </button>
             </div>
+            {aiConfigured === false ? (
+              <div
+                className="agents-unified-model__unconfigured"
+                data-testid="agents-model-unconfigured-hint"
+              >
+                <span className="agents-unified-model__unconfigured-text">
+                  {t('agentsModelUnconfiguredHint')}
+                </span>
+                {onOpenAiSettings || onOpenDevices ? (
+                  <div className="agents-unified-model__unconfigured-actions">
+                    {onOpenAiSettings ? (
+                      <Button
+                        type="button"
+                        variant="secondary"
+                        size="sm"
+                        data-testid="agents-model-configure-ai-btn"
+                        onClick={() => {
+                          close();
+                          onOpenAiSettings();
+                        }}
+                      >
+                        {t('agentsConfigureAiBtn')}
+                      </Button>
+                    ) : null}
+                    {onOpenDevices ? (
+                      <Button
+                        type="button"
+                        variant="secondary"
+                        size="sm"
+                        data-testid="agents-model-connect-computer-btn"
+                        onClick={() => {
+                          close();
+                          onOpenDevices();
+                        }}
+                      >
+                        {t('acpConnectComputerBtn')}
+                      </Button>
+                    ) : null}
+                  </div>
+                ) : null}
+              </div>
+            ) : null}
             <div className="agents-unified-model__search">
               <BrulionIcon name="search" size={14} />
               <input
@@ -572,13 +660,17 @@ export function AgentsModelPicker({
                 aria-label={t('agentsUnifiedModelSearchAria')}
                 placeholder={t('agentsUnifiedModelSearchPlaceholder')}
                 value={query}
-                autoFocus={!readCurrentViewport().usesPill}
+                autoFocus={!isTouchSheet}
                 onChange={(e) => setQuery(e.target.value)}
                 onKeyDown={(e) => {
                   if (e.key === 'Enter') {
                     e.preventDefault();
                     const first = groups[0]?.items[0];
-                    if (first) select(first);
+                    if (first) {
+                      select(first);
+                    } else if (query.trim()) {
+                      selectCustomQuery();
+                    }
                   }
                 }}
               />
@@ -586,7 +678,18 @@ export function AgentsModelPicker({
             <div className="agents-unified-model__list" role="listbox" aria-label={t('agentsUnifiedModelListAria')}>
               {groups.length === 0 ? (
                 <div className="agents-unified-model__empty" data-testid="agents-model-empty">
-                  {t('agentsUnifiedModelNoMatches')}
+                  <span>{t('agentsUnifiedModelNoMatches')}</span>
+                  {query.trim() ? (
+                    <button
+                      type="button"
+                      className="agents-unified-model__custom-btn"
+                      data-testid="agents-model-use-custom"
+                      onClick={selectCustomQuery}
+                    >
+                      <BrulionIcon name="plus" size={13} />
+                      <span>{t('agentsUnifiedModelUseCustom', { model: query.trim() })}</span>
+                    </button>
+                  ) : null}
                 </div>
               ) : (
                 groups.map((group) => (
@@ -600,7 +703,9 @@ export function AgentsModelPicker({
                     </div>
                     <div className="agents-unified-model__group-card">
                       {group.items.map((option) => {
-                        const active = option.label === value;
+                        const active =
+                          option.label === value ||
+                          option.modelId.toLowerCase() === value.trim().toLowerCase();
                         return (
                           <button
                             key={option.id}
@@ -610,9 +715,20 @@ export function AgentsModelPicker({
                             className={`agents-unified-model__option ${active ? 'agents-unified-model__option--active' : ''}`.trim()}
                             data-testid="agents-model-option"
                             data-model={option.label}
+                            data-model-id={option.modelId}
                             onClick={() => select(option)}
                           >
-                            <span className="agents-unified-model__option-label">{option.label}</span>
+                            <span className="agents-unified-model__option-text">
+                              <span className="agents-unified-model__option-label">
+                                {option.label}
+                              </span>
+                              {option.provider !== 'acp' &&
+                              option.modelId.toLowerCase() !== option.label.toLowerCase() ? (
+                                <span className="agents-unified-model__option-id">
+                                  {option.modelId}
+                                </span>
+                              ) : null}
+                            </span>
                             {option.reasoning ? (
                               <span className="agents-unified-effort-badge" data-testid="agents-model-effort-badge">
                                 {t('agentsUnifiedModelThinkingBadge')}
