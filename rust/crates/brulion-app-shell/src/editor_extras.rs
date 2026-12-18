@@ -46,6 +46,7 @@ use crate::protocol::{
     VimFeedParams, VimFeedResult, VimPositionDto, VimResetParams, VimResetResult,
 };
 use crate::theme::theme_layer_css_variables;
+use crate::unwritten::read_utf8_for_edit;
 use crate::utf16::{byte_to_utf16_offset, utf16_to_byte_offset};
 use crate::vault_ops::sync_vault_events;
 
@@ -955,6 +956,24 @@ pub fn save_drawing_scene(
     let target_path =
         resolve_asset_svg_target(params.path.as_deref(), params.name.as_deref(), now_ms)?;
 
+    // The note the drawing is embedded into is read first: one that is missing, encrypted, not
+    // UTF-8 or unreadable refuses the call before any `.svg` is written (a note that is not
+    // UTF-8 would be saved with U+FFFD in place of its letters).
+    let embed = match params.insert_into_page_id.as_deref() {
+        Some(raw_page_id) if !raw_page_id.trim().is_empty() => {
+            let page_id = normalize_vault_note_path(raw_page_id)?;
+            if is_encrypted_note_path(&page_id) {
+                return Err(RpcError::invalid_params(
+                    "Cannot automatically append drawing link into an encrypted .mdenc note",
+                ));
+            }
+            let existing = read_utf8_for_edit(vault, &page_id)?
+                .ok_or_else(|| RpcError::not_found(format!("Page not found: {page_id}")))?;
+            Some((page_id, existing))
+        }
+        _ => None,
+    };
+
     let existing_drawing = vault
         .read_binary(&target_path)
         .and_then(|bytes| read_drawing_file(&bytes).ok())
@@ -966,25 +985,19 @@ pub fn save_drawing_scene(
     }
 
     let mut inserted_page: Option<String> = None;
-    if let Some(raw_page_id) = params.insert_into_page_id.as_deref()
-        && !raw_page_id.trim().is_empty()
-    {
-        let page_id = normalize_vault_note_path(raw_page_id)?;
-        if is_encrypted_note_path(&page_id) {
-            return Err(RpcError::invalid_params(
-                "Cannot automatically append drawing link into an encrypted .mdenc note",
-            ));
-        }
-        let existing = vault
-            .read_text(&page_id)
-            .ok_or_else(|| RpcError::not_found(format!("Page not found: {page_id}")))?;
+    if let Some((page_id, existing)) = embed {
         let embed_line = format!("![[{target_path}]]");
         if !existing.contains(&embed_line) {
-            let trimmed_end = existing.trim_end_matches('\n');
+            // In the note's own line ending (that of its first line break).
+            let eol = match existing.find('\n') {
+                Some(i) if i > 0 && existing.as_bytes()[i - 1] == b'\r' => "\r\n",
+                _ => "\n",
+            };
+            let trimmed_end = existing.trim_end_matches(['\n', '\r']);
             let updated = if trimmed_end.is_empty() {
-                format!("- {embed_line}\n")
+                format!("- {embed_line}{eol}")
             } else {
-                format!("{trimmed_end}\n- {embed_line}\n")
+                format!("{trimmed_end}{eol}- {embed_line}{eol}")
             };
             if !vault.write_text(&page_id, &updated, ChangeSource::User) {
                 return Err(RpcError::io(vault.error_string().to_string()));
