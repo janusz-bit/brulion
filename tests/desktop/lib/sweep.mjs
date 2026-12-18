@@ -384,10 +384,7 @@ export async function runDesktopQaSweep(
           await until(
             async () => {
               const st = await app.state();
-              return (
-                (st.openPopups && st.openPopups.length > 0) ||
-                st.qaCoverage?.overlays?.includes(overlayId)
-              );
+              return Array.isArray(st.openPopups) && st.openPopups.length > 0;
             },
             `overlay ${overlayId} to open`,
             15_000,
@@ -417,13 +414,13 @@ export async function runDesktopQaSweep(
       await probeOverlay('palette', async () => {
         await onJournal();
         await app.key('Ctrl+K');
-      }, 'palette-close-btn');
+      });
     }
     if (autoOverlays.has('switcher')) {
       await probeOverlay('switcher', async () => {
         await onJournal();
         await app.key('Ctrl+O');
-      }, 'switcher-close-btn');
+      });
     }
     if (autoOverlays.has('global-replace')) {
       await probeOverlay('global-replace', async () => {
@@ -499,13 +496,29 @@ export async function runDesktopQaSweep(
       try {
         await onJournal();
         await app.key('Ctrl+K');
-        await app.waitFor({ objectName: 'palette-close-btn' }, 10_000);
+        await until(
+          async () => (await app.state()).openPopups?.some((p) => p.type === 'dialog'),
+          'Command Palette dialog to open on Ctrl+K',
+          10_000,
+        );
         await app.key('Escape');
-        await app.waitFor({ objectName: 'palette-close-btn', gone: true }, 10_000);
+        await until(
+          async () => ((await app.state()).openPopups?.length ?? 0) === 0,
+          'Command Palette dialog to close on Escape',
+          10_000,
+        );
         await app.key('Ctrl+O');
-        await app.waitFor({ objectName: 'switcher-close-btn' }, 10_000);
+        await until(
+          async () => (await app.state()).openPopups?.some((p) => p.type === 'dialog'),
+          'Quick Switcher dialog to open on Ctrl+O',
+          10_000,
+        );
         await app.key('Escape');
-        await app.waitFor({ objectName: 'switcher-close-btn', gone: true }, 10_000);
+        await until(
+          async () => ((await app.state()).openPopups?.length ?? 0) === 0,
+          'Quick Switcher dialog to close on Escape',
+          10_000,
+        );
         probeResults.push({
           bucket: 'nativeDesktop',
           id: 'desktop-keyboard-shortcuts',
