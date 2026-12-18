@@ -1,0 +1,527 @@
+// SPDX-License-Identifier: MIT
+//
+// Helpers for partially-automated mobile QA on Brulion:
+//   - Canonical surface manifest loader and domain filter (tests/android/mobile-surface-manifest.json)
+//   - Deterministic 2-way pairwise (all-pairs) covering-array generator & verifier
+//   - Runtime coverage evaluator comparing `window.__BRULION_QA_COVERAGE__` + sweep results
+//     against every destination, settings section, overlay, chrome surface, and native check
+//   - Markdown plan and Coverage Matrix report renderers for AI QA agents and CI artifacts
+//
+// Zero external dependencies (Node 22 stdlib only).
+
+import { readFile } from 'node:fs/promises';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const HERE = path.dirname(fileURLToPath(import.meta.url));
+export const DEFAULT_MANIFEST_PATH = path.resolve(HERE, '../mobile-surface-manifest.json');
+
+export const BUCKETS = [
+  { key: 'destinations', label: 'Destinations (views)', snapshotKey: 'destinations' },
+  { key: 'settingsSections', label: 'Settings sections', snapshotKey: 'settingsSections' },
+  { key: 'overlays', label: 'Shell overlays & modals', snapshotKey: 'overlays' },
+  { key: 'surfaces', label: 'Mobile chrome surfaces', snapshotKey: 'surfaces' },
+  { key: 'nativeAndroid', label: 'Native Android surfaces', snapshotKey: null },
+];
+
+/** Loads and parses `tests/android/mobile-surface-manifest.json`. */
+export async function loadSurfaceManifest(manifestPath = DEFAULT_MANIFEST_PATH) {
+  const raw = await readFile(manifestPath, 'utf8');
+  return JSON.parse(raw);
+}
+
+/**
+ * Filters all manifest buckets by optional `domain`, `automated` mode(s), and `platform`.
+ * Defaults to `platform: 'android'`.
+ */
+export function filterSurfaceEntries(manifest, { domain = null, automated = null, platform = 'android' } = {}) {
+  const allowedAuto =
+    automated === null
+      ? null
+      : new Set(Array.isArray(automated) ? automated : [automated]);
+
+  if (domain && !manifest.domains.some((d) => d.id === domain)) {
+    const valid = manifest.domains.map((d) => d.id).join(', ');
+    throw new Error(`unknown QA domain "${domain}" (valid: ${valid})`);
+  }
+
+  const keep = (item) => {
+    if (domain && item.domain !== domain) return false;
+    if (allowedAuto && !allowedAuto.has(item.automated)) return false;
+    if (platform && Array.isArray(item.platforms) && !item.platforms.includes(platform)) {
+      return false;
+    }
+    return true;
+  };
+
+  return {
+    destinations: manifest.destinations.filter(keep),
+    settingsSections: manifest.settingsSections.filter(keep),
+    overlays: manifest.overlays.filter(keep),
+    surfaces: manifest.surfaces.filter(keep),
+    nativeAndroid: manifest.nativeAndroid.filter(keep),
+  };
+}
+
+// --- 2-way pairwise (all-pairs) covering array ------------------------------------------------
+
+function pairKey(d1, v1, d2, v2) {
+  return `${d1}=${JSON.stringify(v1)}|${d2}=${JSON.stringify(v2)}`;
+}
+
+/**
+ * Generates a compact, deterministic 2-way covering array (every pair of values across every
+ * pair of dimensions appears in at least one configuration row).
+ *
+ * @param {Record<string, readonly unknown[]>} dimensions
+ * @returns {Array<Record<string, unknown>>}
+ */
+export function generatePairwiseMatrix(dimensions) {
+  const originalKeys = Object.keys(dimensions);
+  if (originalKeys.length === 0) return [];
+  for (const key of originalKeys) {
+    if (!Array.isArray(dimensions[key]) || dimensions[key].length === 0) {
+      throw new Error(`dimension "${key}" must be a non-empty array`);
+    }
+  }
+  if (originalKeys.length === 1) {
+    const [only] = originalKeys;
+    return dimensions[only].map((value) => ({ [only]: value }));
+  }
+
+  // Order dimensions by descending cardinality so the largest pair sets anchor rows early.
+  const ordered = [...originalKeys].sort((a, b) => {
+    const diff = dimensions[b].length - dimensions[a].length;
+    return diff !== 0 ? diff : a.localeCompare(b);
+  });
+
+  /** @type {Map<string, { d1: string, v1: unknown, d2: string, v2: unknown }>} */
+  const uncovered = new Map();
+  for (let i = 0; i < ordered.length; i += 1) {
+    for (let j = i + 1; j < ordered.length; j += 1) {
+      const d1 = ordered[i];
+      const d2 = ordered[j];
+      for (const v1 of dimensions[d1]) {
+        for (const v2 of dimensions[d2]) {
+          uncovered.set(pairKey(d1, v1, d2, v2), { d1, v1, d2, v2 });
+        }
+      }
+    }
+  }
+
+  // Track usage counts per (dim, value) to break ties evenly across options.
+  const valueUsage = new Map();
+  const usageKey = (d, v) => `${d}=${JSON.stringify(v)}`;
+  const getUsage = (d, v) => valueUsage.get(usageKey(d, v)) ?? 0;
+
+  const rows = [];
+
+  while (uncovered.size > 0) {
+    // Seed the row with the first uncovered pair involving the two dimensions with the most
+    // remaining uncovered pairs (deterministic iteration order).
+    let seed = null;
+    for (const pair of uncovered.values()) {
+      seed = pair;
+      break;
+    }
+
+    const row = new Map();
+    row.set(seed.d1, seed.v1);
+    row.set(seed.d2, seed.v2);
+
+    // Fill every remaining dimension with the value maximizing newly covered pairs.
+    for (const dim of ordered) {
+      if (row.has(dim)) continue;
+      let bestVal = dimensions[dim][0];
+      let bestScore = -1;
+      let bestUsage = Number.POSITIVE_INFINITY;
+
+      for (const candidate of dimensions[dim]) {
+        let score = 0;
+        for (const [assignedDim, assignedVal] of row.entries()) {
+          const [d1, v1, d2, v2] =
+            ordered.indexOf(assignedDim) < ordered.indexOf(dim)
+              ? [assignedDim, assignedVal, dim, candidate]
+              : [dim, candidate, assignedDim, assignedVal];
+          if (uncovered.has(pairKey(d1, v1, d2, v2))) {
+            score += 1;
+          }
+        }
+        const usage = getUsage(dim, candidate);
+        if (score > bestScore || (score === bestScore && usage < bestUsage)) {
+          bestScore = score;
+          bestUsage = usage;
+          bestVal = candidate;
+        }
+      }
+      row.set(dim, bestVal);
+    }
+
+    // Mark all pairs covered by this row.
+    for (let i = 0; i < ordered.length; i += 1) {
+      for (let j = i + 1; j < ordered.length; j += 1) {
+        const d1 = ordered[i];
+        const d2 = ordered[j];
+        uncovered.delete(pairKey(d1, row.get(d1), d2, row.get(d2)));
+      }
+    }
+    for (const [d, v] of row.entries()) {
+      valueUsage.set(usageKey(d, v), getUsage(d, v) + 1);
+    }
+
+    // Emit object in the caller's original key order.
+    const formatted = {};
+    for (const key of originalKeys) {
+      formatted[key] = row.get(key);
+    }
+    rows.push(formatted);
+  }
+
+  return rows;
+}
+
+/**
+ * Verifies 2-way pairwise coverage of `rows` against `dimensions`.
+ * Returns `{ ok, totalPairs, coveredPairs, missingPairs }`.
+ */
+export function verifyPairwiseCoverage(dimensions, rows) {
+  const keys = Object.keys(dimensions);
+  if (keys.length === 0) {
+    return { ok: true, totalPairs: 0, coveredPairs: 0, missingPairs: [] };
+  }
+  if (keys.length === 1) {
+    const [only] = keys;
+    const seen = new Set((rows ?? []).map((r) => JSON.stringify(r?.[only])));
+    const missing = dimensions[only]
+      .filter((v) => !seen.has(JSON.stringify(v)))
+      .map((v) => `${only}=${JSON.stringify(v)}`);
+    return {
+      ok: missing.length === 0,
+      totalPairs: dimensions[only].length,
+      coveredPairs: dimensions[only].length - missing.length,
+      missingPairs: missing,
+    };
+  }
+
+  const required = new Set();
+  for (let i = 0; i < keys.length; i += 1) {
+    for (let j = i + 1; j < keys.length; j += 1) {
+      const d1 = keys[i];
+      const d2 = keys[j];
+      for (const v1 of dimensions[d1]) {
+        for (const v2 of dimensions[d2]) {
+          required.add(pairKey(d1, v1, d2, v2));
+        }
+      }
+    }
+  }
+
+  const seen = new Set();
+  for (const row of rows ?? []) {
+    if (!row || typeof row !== 'object') continue;
+    for (let i = 0; i < keys.length; i += 1) {
+      for (let j = i + 1; j < keys.length; j += 1) {
+        const d1 = keys[i];
+        const d2 = keys[j];
+        if (!(d1 in row) || !(d2 in row)) continue;
+        const k = pairKey(d1, row[d1], d2, row[d2]);
+        if (required.has(k)) seen.add(k);
+      }
+    }
+  }
+
+  const missingPairs = [...required].filter((k) => !seen.has(k)).sort();
+  return {
+    ok: missingPairs.length === 0,
+    totalPairs: required.size,
+    coveredPairs: seen.size,
+    missingPairs,
+  };
+}
+
+// --- Coverage evaluation ----------------------------------------------------------------------
+
+/**
+ * Evaluates actual QA session coverage against the canonical surface manifest.
+ *
+ * @param {object} manifest
+ * @param {object | null} runtimeSnapshot  result of `window.__BRULION_QA_COVERAGE__.snapshot()`
+ * @param {object} [extra]
+ * @param {string | null} [extra.domain]
+ * @param {string} [extra.platform]
+ * @param {Array<{ bucket: string, id: string, status: 'PASS' | 'BUG' | 'BLOCKED', note?: string, screenshot?: string }>} [extra.probeResults]
+ * @param {Array<Record<string, unknown>>} [extra.observedMatrixRows]
+ * @param {Array<{ where: string, message: string }>} [extra.anomalies]
+ */
+export function evaluateCoverage(manifest, runtimeSnapshot, extra = {}) {
+  const {
+    domain = null,
+    platform = 'android',
+    probeResults = [],
+    observedMatrixRows = [],
+    anomalies = [],
+  } = extra;
+
+  const filtered = filterSurfaceEntries(manifest, { domain, platform });
+  const snap = runtimeSnapshot ?? {};
+
+  // Index probe results by `bucket:id`.
+  const probeByKey = new Map();
+  for (const probe of probeResults) {
+    probeByKey.set(`${probe.bucket}:${probe.id}`, probe);
+  }
+
+  const buckets = {};
+  const totals = {
+    total: 0,
+    passed: 0,
+    bugs: 0,
+    blocked: 0,
+    missing: 0,
+    autoTotal: 0,
+    autoPassed: 0,
+    autoMissing: 0,
+    agentMissing: 0,
+  };
+
+  for (const { key, label, snapshotKey } of BUCKETS) {
+    const runtimeSet = new Set(snapshotKey && Array.isArray(snap[snapshotKey]) ? snap[snapshotKey] : []);
+    const entries = filtered[key].map((item) => {
+      const probe = probeByKey.get(`${key}:${item.id}`);
+      const seenInRuntime = runtimeSet.has(item.id);
+      let status;
+      let note = probe?.note ?? '';
+
+      if (probe?.status === 'BUG') {
+        status = 'BUG';
+      } else if (probe?.status === 'PASS' || seenInRuntime) {
+        status = 'PASS';
+        if (!note && seenInRuntime) note = 'Observed live via __BRULION_QA_COVERAGE__';
+      } else if (probe?.status === 'BLOCKED') {
+        status = 'BLOCKED';
+      } else if (item.automated === 'device-only') {
+        status = 'BLOCKED';
+        note = 'Requires physical device / system UI interaction (device-only)';
+      } else {
+        status = 'MISSING';
+        note =
+          item.automated === 'auto'
+            ? 'Not reached during automated sweep'
+            : 'Requires agent interactive QA step';
+      }
+
+      totals.total += 1;
+      if (status === 'PASS') totals.passed += 1;
+      else if (status === 'BUG') totals.bugs += 1;
+      else if (status === 'BLOCKED') totals.blocked += 1;
+      else totals.missing += 1;
+
+      if (item.automated === 'auto') {
+        totals.autoTotal += 1;
+        if (status === 'PASS') totals.autoPassed += 1;
+        else if (status === 'MISSING') totals.autoMissing += 1;
+      } else if (item.automated === 'agent' && status === 'MISSING') {
+        totals.agentMissing += 1;
+      }
+
+      return {
+        id: item.id,
+        domain: item.domain,
+        automated: item.automated,
+        status,
+        seenInRuntime,
+        screenshot: probe?.screenshot ?? null,
+        note,
+        howToReach: item.howToReach ?? item.reach ?? '',
+        optionsToCheck: item.optionsToCheck ?? [],
+      };
+    });
+
+    buckets[key] = {
+      label,
+      total: entries.length,
+      passed: entries.filter((e) => e.status === 'PASS').length,
+      bugs: entries.filter((e) => e.status === 'BUG').length,
+      blocked: entries.filter((e) => e.status === 'BLOCKED').length,
+      missing: entries.filter((e) => e.status === 'MISSING').length,
+      entries,
+    };
+  }
+
+  // Pairwise appearance coverage: combine runtime appearances + explicit matrix probe rows.
+  const combinedAppearanceRows = [
+    ...(Array.isArray(snap.appearances) ? snap.appearances : []),
+    ...observedMatrixRows,
+  ];
+  const pairwise = verifyPairwiseCoverage(
+    manifest.optionMatrix?.dimensions ?? {},
+    combinedAppearanceRows,
+  );
+
+  return {
+    generatedAt: new Date().toISOString(),
+    domain: domain ?? 'all',
+    platform,
+    totals,
+    pairwise,
+    buckets,
+    anomalies,
+  };
+}
+
+// --- Markdown renderers -----------------------------------------------------------------------
+
+const escapeCell = (value) => String(value ?? '').replaceAll('|', '\\|').replaceAll('\n', ' ');
+
+/** Renders a domain-scoped QA plan + pairwise combination matrix in Markdown. */
+export function renderQaPlanMarkdown(manifest, { domain = null, platform = 'android' } = {}) {
+  const filtered = filterSurfaceEntries(manifest, { domain, platform });
+  const matrix = generatePairwiseMatrix(manifest.optionMatrix.dimensions);
+  const dimNames = Object.keys(manifest.optionMatrix.dimensions);
+  const fullCartesian = dimNames.reduce(
+    (acc, k) => acc * manifest.optionMatrix.dimensions[k].length,
+    1,
+  );
+
+  const lines = [
+    `# Brulion Mobile QA Plan (${domain ?? 'all domains'} · ${platform})`,
+    '',
+    '## Domains',
+    '',
+    '| Domain | Scope | Auto | Agent | Device-only |',
+    '|---|---|---|---|---|',
+  ];
+
+  const allItems = [
+    ...filtered.destinations,
+    ...filtered.settingsSections,
+    ...filtered.overlays,
+    ...filtered.surfaces,
+    ...filtered.nativeAndroid,
+  ];
+
+  for (const d of manifest.domains) {
+    if (domain && d.id !== domain) continue;
+    const items = allItems.filter((it) => it.domain === d.id);
+    const autoCount = items.filter((it) => it.automated === 'auto').length;
+    const agentCount = items.filter((it) => it.automated === 'agent').length;
+    const devCount = items.filter((it) => it.automated === 'device-only').length;
+    lines.push(
+      `| \`${d.id}\` | ${escapeCell(d.title)} | ${autoCount} | ${agentCount} | ${devCount} |`,
+    );
+  }
+
+  lines.push(
+    '',
+    `## Pairwise option matrix (${matrix.length} profiles cover 100% of 2-way pairs vs ${fullCartesian} full Cartesian)`,
+    '',
+    `| # | ${dimNames.map(escapeCell).join(' | ')} |`,
+    `|---|${dimNames.map(() => '---').join('|')}|`,
+    ...matrix.map(
+      (row, idx) => `| ${idx + 1} | ${dimNames.map((k) => escapeCell(row[k])).join(' | ')} |`,
+    ),
+  );
+
+  for (const { key, label } of BUCKETS) {
+    const items = filtered[key];
+    if (items.length === 0) continue;
+    lines.push(
+      '',
+      `## ${label} (${items.length})`,
+      '',
+      '| ID | Domain | Mode | Reach / TestID | Options & states to check |',
+      '|---|---|---|---|---|',
+    );
+    for (const item of items) {
+      const reach = item.testid
+        ? `\`${item.testid}\`${item.howToReach ? ` (${item.howToReach})` : ''}`
+        : item.howToReach || item.reach || '–';
+      lines.push(
+        `| \`${item.id}\` | \`${item.domain}\` | \`${item.automated}\` | ${escapeCell(reach)} | ${escapeCell((item.optionsToCheck ?? []).join('; '))} |`,
+      );
+    }
+  }
+
+  return `${lines.join('\n')}\n`;
+}
+
+/** Renders the Coverage Matrix report (ready for AI agent review or CI summary). */
+export function renderCoverageReportMarkdown(report) {
+  const { totals, pairwise, buckets, anomalies } = report;
+  const pairPct =
+    pairwise.totalPairs > 0
+      ? Math.round((pairwise.coveredPairs / pairwise.totalPairs) * 100)
+      : 100;
+
+  const lines = [
+    `# Brulion Mobile QA Coverage Report (${report.domain} · ${report.platform})`,
+    '',
+    `- **Generated:** ${report.generatedAt}`,
+    `- **Surfaces:** ${totals.passed}/${totals.total} passed · ${totals.bugs} bugs · ${totals.blocked} blocked · ${totals.missing} missing`,
+    `- **Automated scope:** ${totals.autoPassed}/${totals.autoTotal} passed (${totals.autoMissing} missing)`,
+    `- **Remaining for interactive agent pass:** ${totals.agentMissing} agent-tagged item(s)`,
+    `- **Pairwise option pairs:** ${pairwise.coveredPairs}/${pairwise.totalPairs} (${pairPct}%)`,
+    '',
+    '## Bucket summary',
+    '',
+    '| Category | Passed | Bugs | Blocked | Missing | Total |',
+    '|---|---|---|---|---|---|',
+  ];
+
+  for (const { key } of BUCKETS) {
+    const b = buckets[key];
+    lines.push(`| ${b.label} | ${b.passed} | ${b.bugs} | ${b.blocked} | ${b.missing} | ${b.total} |`);
+  }
+
+  if (anomalies.length > 0) {
+    lines.push('', '## Anomalies & runtime errors', '');
+    for (const a of anomalies) {
+      lines.push(`- **${escapeCell(a.where)}**: ${escapeCell(a.message)}`);
+    }
+  }
+
+  if (pairwise.missingPairs.length > 0) {
+    lines.push(
+      '',
+      `## Uncovered option pairs (${pairwise.missingPairs.length})`,
+      '',
+      ...pairwise.missingPairs.slice(0, 20).map((p) => `- \`${p}\``),
+    );
+    if (pairwise.missingPairs.length > 20) {
+      lines.push(`- … and ${pairwise.missingPairs.length - 20} more`);
+    }
+  }
+
+  for (const { key } of BUCKETS) {
+    const b = buckets[key];
+    if (b.entries.length === 0) continue;
+    lines.push(
+      '',
+      `## ${b.label}`,
+      '',
+      '| ID | Domain | Mode | Status | Screenshot | Notes |',
+      '|---|---|---|---|---|---|',
+    );
+    for (const e of b.entries) {
+      lines.push(
+        `| \`${e.id}\` | \`${e.domain}\` | \`${e.automated}\` | **${e.status}** | ${e.screenshot ? `\`${escapeCell(e.screenshot)}\`` : '–'} | ${escapeCell(e.note)} |`,
+      );
+    }
+  }
+
+  const remainingAgent = Object.entries(buckets).flatMap(([bucketKey, b]) =>
+    b.entries
+      .filter((e) => e.status === 'MISSING')
+      .map((e) => ({ bucket: bucketKey, ...e })),
+  );
+  if (remainingAgent.length > 0) {
+    lines.push('', '## Remaining checklist for AI agent', '');
+    for (const item of remainingAgent) {
+      lines.push(
+        `- [ ] \`${item.bucket}/${item.id}\` (\`${item.domain}\`, ${item.automated}): ${item.howToReach || 'see manifest'} — check: ${(item.optionsToCheck ?? []).join('; ')}`,
+      );
+    }
+  }
+
+  return `${lines.join('\n')}\n`;
+}

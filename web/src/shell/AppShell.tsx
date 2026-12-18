@@ -58,6 +58,7 @@ import { WritingDialog } from './WritingDialog';
 import { useNativeAppEvents } from './useNativeAppEvents';
 import { useViewport } from './useViewport';
 import { useWebviewRecoveryNotice } from './useWebviewRecoveryNotice';
+import { recordQaAppearance, recordQaDestination } from './qaCoverage';
 
 // Every view but the first one (Journal, and Page — which the page window and the page tree
 // also import) is split into its own chunk so the entry bundle the WebView parses before the
@@ -261,7 +262,49 @@ export function AppShell() {
   const activeExtensionViewId = useAppStore((s) => s.activeExtensionViewId);
   const bypassedViewReplacements = useAppStore((s) => s.bypassedViewReplacements);
   const bypassViewReplacement = useAppStore((s) => s.bypassViewReplacement);
+  const dark = useAppStore((s) => s.dark);
+  const language = useAppStore((s) => s.language);
+  const density = useAppStore((s) => s.density);
+  const borderlessSheet = useAppStore((s) => s.borderlessSheet);
+  const editorSourceMode = useAppStore((s) => Boolean(s.settings?.editorSourceMode));
   const showTabBar = uiLayout?.tabBar ?? true;
+
+  // Record rendered destination & appearance profile for automated QA coverage checks.
+  useEffect(() => {
+    if (!ready || introOpen || startScreenOpen) return;
+    recordQaDestination(activeDestination);
+  }, [ready, introOpen, startScreenOpen, activeDestination]);
+
+  useEffect(() => {
+    if (!ready || introOpen || startScreenOpen) return;
+    const qaViewport = viewport.isLandscapePhone
+      ? 'landscape'
+      : viewport.mode === 'phone'
+        ? viewport.width <= 375
+          ? 'narrow'
+          : 'portrait'
+        : viewport.mode;
+    recordQaAppearance({
+      theme: dark ? 'dark' : 'light',
+      language,
+      density,
+      borderlessSheet,
+      viewport: qaViewport,
+      editorMode: editorSourceMode ? 'source' : 'outliner',
+    });
+  }, [
+    ready,
+    introOpen,
+    startScreenOpen,
+    dark,
+    language,
+    density,
+    borderlessSheet,
+    viewport.isLandscapePhone,
+    viewport.mode,
+    viewport.width,
+    editorSourceMode,
+  ]);
 
   // Restore persisted typography preferences (readable line length, strict breaks, zoom, custom fonts)
   useEffect(() => {

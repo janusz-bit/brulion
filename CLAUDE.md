@@ -98,6 +98,10 @@ Read before changing code:
 * `docs/guide/{en,pl,de}/` — in-app documentation notebook in English, Polish, and German.
 * `.claude/skills/app-control/` — the skill for coding agents: start the real desktop app aside
   with `scripts/app-control.sh`, drive it with `brulion-cli app …`, take its pictures.
+* `.claude/skills/mobile-qa/` — the partially-automated mobile QA skill for coding agents:
+  canonical surface manifest (`tests/android/mobile-surface-manifest.json`), kitchen-sink QA vault
+  seeder, 2-way pairwise option matrix, runtime coverage tracker (`window.__BRULION_QA_COVERAGE__`),
+  and automated Android sweep (`scripts/mobile-qa-sweep.mjs`).
 * `clipper/` — Web Clipper browser extension (Chromium & Firefox).
 
 ## Working with the user
@@ -254,8 +258,10 @@ a full x86_64 workstation) run compilations and test suites.
 * `script-tests.yml` — quick tests with no build: `tests/scripts/tst_ci_coverage.py` (every
   `tests/**/*.{test,e2e}.mjs` and `tests/scripts/tst_*` suite is run by some workflow; starts on any
   workflow or suite change), `tests/scripts/tst_markdown_page.sh` (`scripts/markdown-page.py`),
-  `tests/scripts/tst_store_manifests.sh` (`scripts/store-manifests.py`), and the Android E2E
-  helpers' unit tests (`node --test tests/android/unit/*.test.mjs`) on every PR touching
+  `tests/scripts/tst_store_manifests.sh` (`scripts/store-manifests.py`),
+  `tests/scripts/tst_mobile_qa_manifest.py` (keeps `tests/android/mobile-surface-manifest.json` in
+  1:1 sync with `DestinationKind`, `SettingsSectionId`, and `AppShell.tsx` overlays), and the Android
+  E2E helpers' unit tests (`node --test tests/android/unit/*.test.mjs`) on every PR touching
   `tests/android/**`.
 * `nix-rust.yml` — `pre-commit` (`nixfmt`, `statix`, `deadnix`, `gitleaks`),
   `nix flake check --no-build`, `.#brulion-cli`, `.#brulion`, and

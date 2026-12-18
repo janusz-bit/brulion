@@ -1,0 +1,776 @@
+{
+  "version": 1,
+  "description": "Canonical Brulion mobile QA surface manifest. Kept in 1:1 sync with web/src/rpc/protocol.generated.ts (DestinationKind), web/src/store/appStore.ts (SettingsSectionId), and web/src/shell/AppShell.tsx (shell overlays) by tests/scripts/tst_mobile_qa_manifest.py.",
+  "domains": [
+    {
+      "id": "editor",
+      "title": "Editor, journal, pages, media & PDF",
+      "summary": "JournalView, PageView (outliner/source/reading/Vim), mobile keyboard bar, menus, drawings, audio, encryption, templates, and PDF viewer."
+    },
+    {
+      "id": "planning",
+      "title": "Tasks, calendar, reminders & alarms",
+      "summary": "TasksView, CalendarView (month/week/day, drag reschedule), reminders, AlarmManager scheduling, and quick capture."
+    },
+    {
+      "id": "knowledge",
+      "title": "Knowledge views, search, Canvas, Bases & plugins",
+      "summary": "AllPages, Tags, Graph, Search, Global Replace, Attachments, Canvas, Bases, Flashcards, Habits, Gym, WebViewer, and Inspector."
+    },
+    {
+      "id": "settings",
+      "title": "All 20 Settings sections & maintenance dialogs",
+      "summary": "Every SettingsSectionId section on phone width, Settings search, persistence across restarts, vault switcher, backups, conflicts, and logs."
+    },
+    {
+      "id": "ai-extensions",
+      "title": "Agents, projects & extensions",
+      "summary": "AgentsView, Projects/Code scope, ExtensionsView, ExtensionHostView, ChatSidePane, macros, and extension approval/settings dialogs."
+    },
+    {
+      "id": "android-native",
+      "title": "Android native surfaces, lifecycle & system chrome",
+      "summary": "Onboarding, StartView, ShareActivity/AndroidShareSheet, system Back, rotation/sizes, deep links, App Lock, SAF, widgets, alarms, and camera scan."
+    }
+  ],
+  "seedArtifacts": [
+    "journal",
+    "pages",
+    "tasks",
+    "reminders",
+    "bases",
+    "canvas",
+    "flashcards",
+    "habits",
+    "gym",
+    "attachments",
+    "pdf",
+    "conflicts",
+    "templates",
+    "extension"
+  ],
+  "optionMatrix": {
+    "description": "Mobile UI option dimensions combined via 2-way pairwise covering arrays in tests/android/lib/mobile-qa.mjs.",
+    "dimensions": {
+      "theme": ["dark", "light"],
+      "language": ["pl", "en", "de"],
+      "density": ["comfortable", "compact"],
+      "borderlessSheet": [true, false],
+      "editorMode": ["outliner", "source"],
+      "viewport": ["portrait", "narrow", "landscape"]
+    },
+    "probeDestinations": ["journal", "tasks", "calendar", "settings"]
+  },
+  "destinations": [
+    {
+      "id": "journal",
+      "domain": "editor",
+      "automated": "auto",
+      "testid": "journal-view",
+      "reach": "pill",
+      "requiresSeed": ["journal"],
+      "optionsToCheck": [
+        "outliner vs source editing mode",
+        "append block with Polish diacritics (ąćęłńóśźż)",
+        "reminder and date chips",
+        "scroll across days and persistence after force-stop"
+      ]
+    },
+    {
+      "id": "page",
+      "domain": "editor",
+      "automated": "auto",
+      "testid": "page-mobile-top-row",
+      "reach": "drawer-page",
+      "requiresSeed": ["pages"],
+      "optionsToCheck": [
+        "outliner vs source vs reading mode",
+        "page-mobile-actions-btn sheet (history, QR, drawing, export, encrypt, template)",
+        "wiki links, backlinks, typed properties",
+        "SlashMenu, BlockMenu, and MobileKeyboardBar"
+      ]
+    },
+    {
+      "id": "calendar",
+      "domain": "planning",
+      "automated": "auto",
+      "testid": "calendar-view",
+      "reach": "drawer",
+      "requiresSeed": ["tasks", "reminders"],
+      "optionsToCheck": [
+        "month, week, and day views on phone width",
+        "day panel tap and long-press drag reschedule + Undo",
+        "add/edit event dialogs",
+        "browsing months preserves scheduled AlarmManager alarms"
+      ]
+    },
+    {
+      "id": "tasks",
+      "domain": "planning",
+      "automated": "auto",
+      "testid": "tasks-view",
+      "reach": "pill",
+      "requiresSeed": ["tasks"],
+      "optionsToCheck": [
+        "status/priority/due filters and sorting",
+        "task completion toggle and recurring next occurrence",
+        "TaskStatusMenu, TasksQueryDialog, TasksTimeDialog, TaskDependencyDialog"
+      ]
+    },
+    {
+      "id": "flashcards",
+      "domain": "knowledge",
+      "automated": "auto",
+      "testid": "flashcards-view",
+      "reach": "drawer",
+      "requiresSeed": ["flashcards"],
+      "optionsToCheck": [
+        "due cards list and review session",
+        "reveal answer and FSRS rating buttons",
+        "FlashcardsSettingsModal and occlusion"
+      ]
+    },
+    {
+      "id": "habits",
+      "domain": "knowledge",
+      "automated": "auto",
+      "testid": "habits-view",
+      "reach": "drawer",
+      "requiresSeed": ["habits"],
+      "optionsToCheck": [
+        "daily habit check-in toggle",
+        "month and year views",
+        "HabitFormModal create/edit"
+      ]
+    },
+    {
+      "id": "gym",
+      "domain": "knowledge",
+      "automated": "auto",
+      "testid": "gym-view",
+      "reach": "drawer",
+      "requiresSeed": ["gym"],
+      "optionsToCheck": [
+        "workout log and set entry",
+        "exercise catalog and media",
+        "rest timer banner"
+      ]
+    },
+    {
+      "id": "canvas",
+      "domain": "knowledge",
+      "automated": "auto",
+      "testid": "canvas-view",
+      "reach": "drawer",
+      "requiresSeed": ["canvas"],
+      "optionsToCheck": [
+        "select seeded QA-Mapa.canvas",
+        "pan/zoom and node inspection on phone width",
+        "add/edit node and persist"
+      ]
+    },
+    {
+      "id": "bases",
+      "domain": "knowledge",
+      "automated": "auto",
+      "testid": "bases-view",
+      "reach": "drawer",
+      "requiresSeed": ["bases"],
+      "optionsToCheck": [
+        "switch table, kanban board, gallery, list, calendar, and map views",
+        "kanban touch long-press drag + Undo",
+        "inline cell edit and zero horizontal overflow"
+      ]
+    },
+    {
+      "id": "allPages",
+      "domain": "knowledge",
+      "automated": "auto",
+      "testid": "all-pages-view",
+      "reach": "drawer",
+      "requiresSeed": ["pages"],
+      "optionsToCheck": [
+        "folder filter, search, and sort order",
+        "favorites toggle and page open",
+        "folder create/move actions"
+      ]
+    },
+    {
+      "id": "tags",
+      "domain": "knowledge",
+      "automated": "auto",
+      "testid": "tags-view",
+      "reach": "drawer",
+      "requiresSeed": ["pages", "tasks"],
+      "optionsToCheck": [
+        "nested tag hierarchy and counts",
+        "tap tag to inspect matching notes"
+      ]
+    },
+    {
+      "id": "graph",
+      "domain": "knowledge",
+      "automated": "auto",
+      "testid": "graph-view",
+      "reach": "drawer",
+      "requiresSeed": ["pages"],
+      "optionsToCheck": [
+        "linked notes render in graph canvas",
+        "filter/depth toggles and tap node to open page"
+      ]
+    },
+    {
+      "id": "search",
+      "domain": "knowledge",
+      "automated": "auto",
+      "testid": "search-view",
+      "reach": "pill",
+      "requiresSeed": ["pages", "attachments"],
+      "optionsToCheck": [
+        "Polish diacritics search query",
+        "filter chips (attachments/case/regex)",
+        "Global Replace entry from overflow menu"
+      ]
+    },
+    {
+      "id": "attachments",
+      "domain": "knowledge",
+      "automated": "auto",
+      "testid": "attachments-view",
+      "reach": "drawer",
+      "requiresSeed": ["attachments", "pdf"],
+      "optionsToCheck": [
+        "seeded PDF and SVG image appear",
+        "filter by media type and unused attachments",
+        "tap PDF opens PdfTabView"
+      ]
+    },
+    {
+      "id": "agents",
+      "domain": "ai-extensions",
+      "automated": "auto",
+      "testid": "agents-view",
+      "reach": "pill",
+      "requiresSeed": [],
+      "optionsToCheck": [
+        "scope switcher (chat / remote / projects)",
+        "message composer and attachment buttons",
+        "provider/model selection and offline/unconfigured states"
+      ]
+    },
+    {
+      "id": "projects",
+      "domain": "ai-extensions",
+      "automated": "agent",
+      "testid": "agents-view",
+      "reach": "agents-scope",
+      "requiresSeed": [],
+      "optionsToCheck": [
+        "Projects / Code scope inside unified Agents screen",
+        "paired remote host threads, diff preview, and terminal keyboard bar"
+      ]
+    },
+    {
+      "id": "extensions",
+      "domain": "ai-extensions",
+      "automated": "auto",
+      "testid": "extensions-view",
+      "reach": "drawer",
+      "requiresSeed": [],
+      "optionsToCheck": [
+        "built-in WASM plugins list (nawyki, silownia, fiszki, asystent)",
+        "enable/disable toggle updates drawer destinations",
+        "Luau script cards and restricted mode"
+      ]
+    },
+    {
+      "id": "extension",
+      "domain": "ai-extensions",
+      "automated": "agent",
+      "testid": "extension-host-view",
+      "reach": "plugin-destination",
+      "requiresSeed": ["extension"],
+      "optionsToCheck": [
+        "custom extension destination screen",
+        "extension controls and Use built-in fallback"
+      ]
+    },
+    {
+      "id": "settings",
+      "domain": "settings",
+      "automated": "auto",
+      "testid": "settings-view",
+      "reach": "drawer-settings",
+      "requiresSeed": [],
+      "optionsToCheck": [
+        "all 20 sections listed on Android",
+        "mobile settings search icon and instant matches",
+        "breadcrumb and Back navigation between section list and detail"
+      ]
+    },
+    {
+      "id": "pdf",
+      "domain": "editor",
+      "automated": "auto",
+      "testid": "pdf-view",
+      "reach": "attachment-pdf",
+      "requiresSeed": ["pdf"],
+      "optionsToCheck": [
+        "render seeded qa-sample.pdf",
+        "zoom, page navigation, and search toolbar fit",
+        "edge Back closes cleanly"
+      ]
+    },
+    {
+      "id": "webViewer",
+      "domain": "knowledge",
+      "automated": "agent",
+      "testid": "web-viewer-view",
+      "reach": "command-or-url",
+      "requiresSeed": [],
+      "optionsToCheck": [
+        "URL normalization and validation",
+        "back/forward/reload toolbar",
+        "save web clipping to notebook"
+      ]
+    }
+  ],
+  "settingsSections": [
+    {
+      "id": "appearance",
+      "domain": "settings",
+      "automated": "auto",
+      "testid": "settings-nav-appearance",
+      "optionsToCheck": ["theme mode (system/dark/light)", "accent color", "density (comfortable/compact)", "borderlessSheet toggle", "interface scale & fonts"]
+    },
+    {
+      "id": "editor",
+      "domain": "settings",
+      "automated": "auto",
+      "testid": "settings-nav-editor",
+      "optionsToCheck": ["default note mode", "source mode toggle", "font size & line spacing", "Vim mode", "spellcheck & line numbers"]
+    },
+    {
+      "id": "layout",
+      "domain": "settings",
+      "automated": "auto",
+      "testid": "settings-nav-layout",
+      "optionsToCheck": ["bottom navigation pill tabs customization", "toolbar / interface layout text"]
+    },
+    {
+      "id": "shortcuts",
+      "domain": "settings",
+      "automated": "auto",
+      "testid": "settings-nav-shortcuts",
+      "optionsToCheck": ["hotkey list renders cleanly", "search filter & conflict warning"]
+    },
+    {
+      "id": "language",
+      "domain": "settings",
+      "automated": "auto",
+      "testid": "settings-nav-language",
+      "optionsToCheck": ["switch PL / EN / DE", "UI labels update immediately and survive restart"]
+    },
+    {
+      "id": "vault",
+      "domain": "settings",
+      "automated": "auto",
+      "testid": "settings-nav-vault",
+      "optionsToCheck": ["vault path & structure folders", "maintenance & switcher links", "notebook settings note"]
+    },
+    {
+      "id": "sync",
+      "domain": "settings",
+      "automated": "auto",
+      "testid": "settings-nav-sync",
+      "optionsToCheck": ["Nextcloud WebDAV form & E2E toggle", "GitHub sync card", "Syncthing card & .stignore"]
+    },
+    {
+      "id": "ai",
+      "domain": "settings",
+      "automated": "auto",
+      "testid": "settings-nav-ai",
+      "optionsToCheck": ["provider/model/base URL config", "local on-device models section", "ACP pairing & sharing controls"]
+    },
+    {
+      "id": "media",
+      "domain": "settings",
+      "automated": "auto",
+      "testid": "settings-nav-media",
+      "optionsToCheck": ["OCR settings & formats", "Whisper / voice note options", "web pictures & picture frames toggles"]
+    },
+    {
+      "id": "security",
+      "domain": "settings",
+      "automated": "auto",
+      "testid": "settings-nav-security",
+      "optionsToCheck": ["App Lock PIN modal launch", "screen security mode (off/whileLocked/always)", "biometric unlock & background lock timeout"]
+    },
+    {
+      "id": "reminders",
+      "domain": "settings",
+      "automated": "auto",
+      "testid": "settings-nav-reminders",
+      "optionsToCheck": ["reminders enabled toggle", "snooze length & ring duration", "sound mode (default/custom/vibrate/silent)", "show missed reminders & CalDAV alarms"]
+    },
+    {
+      "id": "backups",
+      "domain": "settings",
+      "automated": "auto",
+      "testid": "settings-nav-backups",
+      "optionsToCheck": ["create backup & backup list", "restore from file dialog", "retention controls"]
+    },
+    {
+      "id": "system",
+      "domain": "settings",
+      "automated": "auto",
+      "testid": "settings-nav-system",
+      "optionsToCheck": ["diagnostics logs modal launch", "index cache & recovery status", "update channel controls"]
+    },
+    {
+      "id": "about",
+      "domain": "settings",
+      "automated": "auto",
+      "testid": "settings-nav-about",
+      "optionsToCheck": ["app version badge", "license & privacy links", "in-app docs trigger"]
+    },
+    {
+      "id": "integrations",
+      "domain": "settings",
+      "automated": "auto",
+      "testid": "settings-nav-integrations",
+      "optionsToCheck": ["CalDAV calendar card", "Web Clipper & MCP supervisor cards"]
+    },
+    {
+      "id": "automation",
+      "domain": "settings",
+      "automated": "auto",
+      "testid": "settings-nav-automation",
+      "optionsToCheck": ["URI/automation policy & keys", "scheduled rules & webhooks cards"]
+    },
+    {
+      "id": "io",
+      "domain": "settings",
+      "automated": "auto",
+      "testid": "settings-nav-io",
+      "optionsToCheck": ["importer format picker (Obsidian/Logseq/Notion/CSV/Markdown)", "export options & preview"]
+    },
+    {
+      "id": "publish",
+      "domain": "settings",
+      "automated": "auto",
+      "testid": "settings-nav-publish",
+      "optionsToCheck": ["publish targets (GitHub Pages / WebDAV)", "password protection AES toggle", "preview flow"]
+    },
+    {
+      "id": "extensions",
+      "domain": "settings",
+      "automated": "auto",
+      "testid": "settings-nav-extensions",
+      "optionsToCheck": ["restricted mode toggle", "Flashcards extension settings card", "extension sources modal"]
+    },
+    {
+      "id": "android",
+      "domain": "settings",
+      "automated": "auto",
+      "platforms": ["android"],
+      "testid": "settings-nav-android",
+      "optionsToCheck": ["live permission grant status rows", "SAF folder picker & sync controls", "ringtone pickers & notification channels", "background check interval & widget inbox drain"]
+    }
+  ],
+  "overlays": [
+    {
+      "id": "palette",
+      "domain": "knowledge",
+      "automated": "auto",
+      "howToReach": "Mobile overflow menu -> Command Palette",
+      "optionsToCheck": ["search commands in PL/EN/DE", "execute navigation command", "dismiss via Back or Escape"]
+    },
+    {
+      "id": "switcher",
+      "domain": "knowledge",
+      "automated": "auto",
+      "howToReach": "Mobile overflow menu -> Quick Switcher",
+      "optionsToCheck": ["filter seeded notes with Polish diacritics", "open selected note", "dismiss via Back"]
+    },
+    {
+      "id": "vault-switcher",
+      "domain": "settings",
+      "automated": "auto",
+      "howToReach": "Mobile drawer -> mobile-vault-btn",
+      "optionsToCheck": ["list recent vaults", "create/open vault actions", "dismiss via Back"]
+    },
+    {
+      "id": "notifications",
+      "domain": "android-native",
+      "automated": "auto",
+      "howToReach": "Mobile overflow menu -> Notifications",
+      "optionsToCheck": ["render notification center sheet", "mark read / clear actions", "dismiss via Back"]
+    },
+    {
+      "id": "global-replace",
+      "domain": "knowledge",
+      "automated": "auto",
+      "howToReach": "Search view -> Mobile overflow menu -> Global Replace",
+      "optionsToCheck": ["preview matches before replace", "regex/case flags", "cancel safely"]
+    },
+    {
+      "id": "conflicts",
+      "domain": "settings",
+      "automated": "agent",
+      "requiresSeed": ["conflicts"],
+      "howToReach": "Sync status conflict banner or Settings -> Sync",
+      "optionsToCheck": ["list seeded *.sync-conflict-*.md", "diff view & keep/merge actions"]
+    },
+    {
+      "id": "sync-deletion-guard",
+      "domain": "settings",
+      "automated": "agent",
+      "howToReach": "Triggered when sync holds mass deletions",
+      "optionsToCheck": ["lists held paths", "confirm/cancel buttons do not overflow"]
+    },
+    {
+      "id": "shortcuts",
+      "domain": "settings",
+      "automated": "agent",
+      "howToReach": "Command Palette -> Keyboard shortcuts",
+      "optionsToCheck": ["shortcut cheat-sheet fits phone viewport"]
+    },
+    {
+      "id": "maintenance",
+      "domain": "settings",
+      "automated": "agent",
+      "howToReach": "Settings -> Vault -> Maintenance",
+      "optionsToCheck": ["backups/trash/cleanup/stats tabs on phone width"]
+    },
+    {
+      "id": "template-picker",
+      "domain": "editor",
+      "automated": "agent",
+      "requiresSeed": ["templates"],
+      "howToReach": "Command Palette or editor slash /template",
+      "optionsToCheck": ["lists seeded template", "inserts template with date variables"]
+    },
+    {
+      "id": "folder-action",
+      "domain": "knowledge",
+      "automated": "agent",
+      "howToReach": "AllPages or page menu -> New folder / Move page",
+      "optionsToCheck": ["create folder with Polish name", "move page updates links"]
+    },
+    {
+      "id": "app-lock",
+      "domain": "settings",
+      "automated": "agent",
+      "howToReach": "Settings -> Security -> App Lock",
+      "optionsToCheck": ["PIN setup/change validation", "lock/unlock round-trip"]
+    },
+    {
+      "id": "theme-pages",
+      "domain": "settings",
+      "automated": "agent",
+      "howToReach": "Settings -> Appearance -> Theme pages",
+      "optionsToCheck": ["list and apply/reset custom theme page"]
+    },
+    {
+      "id": "drawing-board",
+      "domain": "editor",
+      "automated": "agent",
+      "howToReach": "Page mobile menu -> page-drawing-btn",
+      "optionsToCheck": ["touch draw stroke, undo/redo, style panel, save SVG"]
+    },
+    {
+      "id": "scan",
+      "domain": "android-native",
+      "automated": "device-only",
+      "howToReach": "Command Palette or page camera scan button",
+      "optionsToCheck": ["document capture, corner drag handles, straighten & save"]
+    },
+    {
+      "id": "logs",
+      "domain": "settings",
+      "automated": "agent",
+      "howToReach": "Settings -> System -> View logs",
+      "optionsToCheck": ["filter/search log entries", "export/copy logs"]
+    },
+    {
+      "id": "start",
+      "domain": "android-native",
+      "automated": "auto",
+      "howToReach": "First run after IntroView or closing active vault",
+      "optionsToCheck": ["proposed folder path", "open/create notebook", "recent notebooks list"]
+    },
+    {
+      "id": "intro",
+      "domain": "android-native",
+      "automated": "auto",
+      "howToReach": "Fresh install (`pm clear`) onboarding wizard",
+      "optionsToCheck": ["all 4 steps (language, look, permissions, notes)", "language/theme choices persist"]
+    },
+    {
+      "id": "quick-capture",
+      "domain": "planning",
+      "automated": "agent",
+      "howToReach": "Command Palette -> Quick capture or brulion://capture",
+      "optionsToCheck": ["capture note/task into journal", "Polish diacritics preserved"]
+    },
+    {
+      "id": "tray-preview",
+      "domain": "planning",
+      "automated": "agent",
+      "howToReach": "Command Palette -> Tray calendar preview",
+      "optionsToCheck": ["upcoming schedule preview fits viewport"]
+    },
+    {
+      "id": "chat-pane",
+      "domain": "ai-extensions",
+      "automated": "agent",
+      "howToReach": "Command Palette -> Side chat pane (`/btw`)",
+      "optionsToCheck": ["compact mobile side chat layout and dismiss"]
+    },
+    {
+      "id": "media-fullscreen",
+      "domain": "editor",
+      "automated": "agent",
+      "requiresSeed": ["attachments"],
+      "howToReach": "Tap embedded image/video in note",
+      "optionsToCheck": ["fullscreen zoom/pan and Back dismiss"]
+    },
+    {
+      "id": "ai-report",
+      "domain": "ai-extensions",
+      "automated": "agent",
+      "howToReach": "AI message actions -> Report response",
+      "optionsToCheck": ["report reason form and cancel/submit"]
+    },
+    {
+      "id": "writing-dialog",
+      "domain": "editor",
+      "automated": "agent",
+      "howToReach": "Selection toolbar / editor AI writing action",
+      "optionsToCheck": ["prompt/preset picker and diff apply/cancel"]
+    },
+    {
+      "id": "macro",
+      "domain": "ai-extensions",
+      "automated": "agent",
+      "howToReach": "Command Palette -> Run macro",
+      "optionsToCheck": ["list/run user macro and error display"]
+    },
+    {
+      "id": "extension-approval",
+      "domain": "ai-extensions",
+      "automated": "agent",
+      "requiresSeed": ["extension"],
+      "howToReach": "Run extension requesting sensitive capability",
+      "optionsToCheck": ["capability list and allow/deny buttons"]
+    },
+    {
+      "id": "extension-question",
+      "domain": "ai-extensions",
+      "automated": "agent",
+      "requiresSeed": ["extension"],
+      "howToReach": "Extension calling brulion.ui prompt/choice",
+      "optionsToCheck": ["prompt input/choices and cancel handling"]
+    },
+    {
+      "id": "extension-settings",
+      "domain": "ai-extensions",
+      "automated": "agent",
+      "howToReach": "ExtensionsView -> extension settings button",
+      "optionsToCheck": ["edit and persist extension settings"]
+    }
+  ],
+  "surfaces": [
+    {
+      "id": "mobile-drawer",
+      "domain": "android-native",
+      "automated": "auto",
+      "testid": "mobile-drawer",
+      "howToReach": "Tap mobile-avatar-btn",
+      "optionsToCheck": ["all destination groups visible", "page tree folder expand/collapse", "theme toggle, sync status, settings footer"]
+    },
+    {
+      "id": "mobile-inspector",
+      "domain": "knowledge",
+      "automated": "auto",
+      "testid": "mobile-inspector",
+      "howToReach": "Tap mobile-inspector-btn",
+      "optionsToCheck": ["outline/links/comments/day/graph/stack tabs fit phone width", "close button and Back dismiss"]
+    },
+    {
+      "id": "mobile-overflow-menu",
+      "domain": "android-native",
+      "automated": "auto",
+      "testid": "mobile-overflow-menu",
+      "howToReach": "Tap mobile-overflow-btn",
+      "optionsToCheck": ["context-dependent actions (Go to day on Journal, Global Replace on Search)", "docs vault toggle & Settings"]
+    }
+  ],
+  "nativeAndroid": [
+    {
+      "id": "android-share-sheet",
+      "domain": "android-native",
+      "automated": "auto",
+      "howToReach": "am start -a android.intent.action.SEND ... ShareActivity",
+      "optionsToCheck": ["save to today's journal, new page, or current page", "Back dismisses without saving", "Polish diacritics intact"]
+    },
+    {
+      "id": "android-system-back",
+      "domain": "android-native",
+      "automated": "auto",
+      "howToReach": "input keyevent KEYCODE_BACK",
+      "optionsToCheck": ["closes open sheet/drawer/settings detail first", "navigates back from sub-views", "exits cleanly only from root tab"]
+    },
+    {
+      "id": "android-rotation-sizes",
+      "domain": "android-native",
+      "automated": "auto",
+      "howToReach": "adb setRotation(0/1) and wm size 720x1600 / 1800x1400",
+      "optionsToCheck": ["zero horizontal overflow", "usable viewport height in landscape", "input stays functional after resize"]
+    },
+    {
+      "id": "android-reminders-alarmmanager",
+      "domain": "planning",
+      "automated": "auto",
+      "requiresSeed": ["reminders"],
+      "howToReach": "dumpsys alarm check after reminder block",
+      "optionsToCheck": ["future reminder schedules exact AlarmManager alarm", "browsing calendar does not drop alarms"]
+    },
+    {
+      "id": "android-deep-links",
+      "domain": "android-native",
+      "automated": "agent",
+      "howToReach": "am start -a android.intent.action.VIEW -d brulion://tasks|calendar|search|open?page=...",
+      "optionsToCheck": ["routes to requested screen", "capture link respects URI policy & key"]
+    },
+    {
+      "id": "android-saf-folder-sync",
+      "domain": "android-native",
+      "automated": "device-only",
+      "howToReach": "Settings -> Android -> Choose SAF folder",
+      "optionsToCheck": ["persistable URI grant", "pull/push/both sync & deletion guard"]
+    },
+    {
+      "id": "android-widgets-quick-add",
+      "domain": "android-native",
+      "automated": "device-only",
+      "howToReach": "Home-screen Tasks/Calendar/Notes widgets & QuickAddActivity",
+      "optionsToCheck": ["quick-add direct write and locked inbox queue drain", "task check-off from widget"]
+    },
+    {
+      "id": "android-alarm-activity",
+      "domain": "planning",
+      "automated": "device-only",
+      "howToReach": "Trigger ⏰! alarm over lock screen",
+      "optionsToCheck": ["full-screen AlarmActivity slider/TalkBack fallback", "snooze length and ring timeout"]
+    },
+    {
+      "id": "android-app-lock-biometric",
+      "domain": "android-native",
+      "automated": "device-only",
+      "howToReach": "Settings -> Security -> App Lock + BiometricPrompt",
+      "optionsToCheck": ["FLAG_SECURE & recents hiding", "fingerprint/device credential unlock", "sensitive clipboard flag"]
+    }
+  ]
+}

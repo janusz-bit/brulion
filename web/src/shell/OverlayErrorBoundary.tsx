@@ -1,7 +1,8 @@
-import type { ReactNode } from 'react';
+import { useEffect, type ReactNode } from 'react';
 import { Modal } from '@/components/Modal';
 import { useI18n } from '@/i18n/useI18n';
 import { ErrorBoundary, ErrorPanel, type ErrorFallbackProps } from './ErrorBoundary';
+import { recordQaOverlay } from './qaCoverage';
 
 function OverlayFailure({
   failure,
@@ -45,6 +46,10 @@ export interface OverlayErrorBoundaryProps {
  * inside a `Modal`'s content is caught earlier, by the `Modal` itself, and shown in its frame.)
  */
 export function OverlayErrorBoundary({ name, open, onClose, children }: OverlayErrorBoundaryProps) {
+  useEffect(() => {
+    if (open) recordQaOverlay(name);
+  }, [name, open]);
+
   return (
     <ErrorBoundary
       scope="overlay"
