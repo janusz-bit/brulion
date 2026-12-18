@@ -283,7 +283,16 @@ export function VaultSwitcherModal() {
           <section className="vault-modal__section">
             <div className="vault-modal__section-header">
               <h3 className="vault-modal__section-title">{t('vaultSwitcherRecentHeading')}</h3>
-              <div style={{ display: 'inline-flex', alignItems: 'center', gap: 'var(--brulion-space-2)' }}>
+              <div
+                className="vault-switcher__actions"
+                style={{
+                  display: 'flex',
+                  flexWrap: 'wrap',
+                  alignItems: 'center',
+                  gap: 'var(--brulion-space-2)',
+                  maxWidth: '100%',
+                }}
+              >
                 <Button
                   type="button"
                   variant="ghost"

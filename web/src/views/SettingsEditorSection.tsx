@@ -689,7 +689,7 @@ export function SettingsEditorSection({
                     return (
                       <Chip
                         key={lang.code}
-                        kind="neutral"
+                        kind={active ? 'accent' : 'neutral'}
                         active={active}
                         ariaPressed={active}
                         icon={active ? <Check size={12} aria-hidden="true" /> : undefined}

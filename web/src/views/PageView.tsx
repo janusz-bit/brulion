@@ -2889,6 +2889,28 @@ export function PageView({
                           </button>
                         ) : null}
 
+                        {!isSplitPane ? (
+                          <button
+                            type="button"
+                            role="menuitemcheckbox"
+                            aria-checked={chatSidePaneOpen}
+                            className="page-mobile-menu__item"
+                            data-testid="page-chat-toggle"
+                            onClick={() => {
+                              setMobileActionsOpen(false);
+                              toggleChatSidePane();
+                            }}
+                          >
+                            <Sparkles size={17} />
+                            <span className="page-mobile-menu__label">{t('aiChatPaneTitle')}</span>
+                            <BrulionIcon
+                              name="chevron-right"
+                              size={15}
+                              className="page-mobile-menu__chevron"
+                            />
+                          </button>
+                        ) : null}
+
                         <button
                           type="button"
                           role="menuitem"
@@ -3460,9 +3482,9 @@ export function PageView({
                 </>
               ) : null}
             </div>
-            {pageStats || vimModeEnabled ? (
+            {pageStats || (vimModeEnabled && editorView !== 'source') ? (
               <div className="page-toolbar__aside">
-                {vimModeEnabled ? (
+                {vimModeEnabled && editorView !== 'source' ? (
                   <span className="page-vim-pill voice-meta" data-testid="page-vim-pill">
                     <Terminal size={12} aria-hidden="true" />
                     <span>VIM · {vimStatusText}</span>
@@ -3947,7 +3969,7 @@ export function PageView({
           </div>
         ) : null}
 
-        {compact && vimModeEnabled ? (
+        {compact && vimModeEnabled && editorView !== 'source' ? (
           <div className="page-stats-bar">
             <span className="page-vim-pill voice-meta" data-testid="page-vim-pill">
               <Terminal size={12} aria-hidden="true" />

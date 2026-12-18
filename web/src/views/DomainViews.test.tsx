@@ -127,7 +127,7 @@ describe('Domain Views: Extensions, Projects, and Settings (Backups / Sync / IO)
 
     fireEvent.click(within(settings).getByRole('button', { name: 'Synchronizacja' }));
     const syncSection = await within(settings).findByTestId('settings-sync-section');
-    expect(within(syncSection).getByText('0 konfliktów')).toBeInTheDocument();
+    expect(within(syncSection).getByText('2 konflikty')).toBeInTheDocument();
 
     fireEvent.click(within(syncSection).getByRole('button', { name: 'Synchronizuj teraz' }));
     await screen.findByText('Synchronizacja zakończona');

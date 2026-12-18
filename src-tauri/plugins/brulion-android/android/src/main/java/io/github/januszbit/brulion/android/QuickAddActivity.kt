@@ -7,12 +7,14 @@ import android.app.DatePickerDialog
 import android.app.TimePickerDialog
 import android.content.Context
 import android.content.Intent
+import android.graphics.PorterDuff
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
 import android.text.Editable
 import android.text.InputType
 import android.text.TextWatcher
+import android.text.format.DateFormat
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.KeyEvent
@@ -27,6 +29,9 @@ import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
 import androidx.core.content.ContextCompat
+import androidx.core.view.AccessibilityDelegateCompat
+import androidx.core.view.ViewCompat
+import androidx.core.view.accessibility.AccessibilityNodeInfoCompat
 import java.util.UUID
 
 /**
@@ -87,6 +92,7 @@ class QuickAddActivity : Activity() {
     applyMode()
     refreshChips()
     status.text = ""
+    status.visibility = View.GONE
     val incoming = intent.getStringExtra(Intent.EXTRA_TEXT)
     if (incoming != null) input.setText(incoming)
     updateSaveButton()
@@ -162,8 +168,8 @@ class QuickAddActivity : Activity() {
       kind = WidgetAction.KIND_TASK
       applyMode()
     }
-    switcher.addView(noteTab, LinearLayout.LayoutParams(0, dp(40), 1f))
-    switcher.addView(taskTab, LinearLayout.LayoutParams(0, dp(40), 1f))
+    switcher.addView(noteTab, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+    switcher.addView(taskTab, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
     root.addView(switcher, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
 
     input = EditText(this)
@@ -199,7 +205,8 @@ class QuickAddActivity : Activity() {
     status.id = R.id.quick_add_status
     status.setTextColor(color(R.color.brulion_ink_muted))
     status.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
-    root.addView(status, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).also { it.topMargin = dp(8) })
+    status.visibility = View.GONE
+    root.addView(status, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
 
     val buttons = LinearLayout(this)
     buttons.orientation = LinearLayout.HORIZONTAL
@@ -234,21 +241,39 @@ class QuickAddActivity : Activity() {
       setText(labelRes)
       gravity = Gravity.CENTER
       setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+      minHeight = dp(48)
+      setPadding(dp(8), dp(10), dp(8), dp(10))
       isClickable = true
       isFocusable = true
+      ViewCompat.setAccessibilityDelegate(
+        this,
+        object : AccessibilityDelegateCompat() {
+          override fun onInitializeAccessibilityNodeInfo(host: View, info: AccessibilityNodeInfoCompat) {
+            super.onInitializeAccessibilityNodeInfo(host, info)
+            info.className = Button::class.java.name
+            info.isSelected = host.isSelected
+            info.isCheckable = true
+            info.isChecked = host.isSelected
+          }
+        }
+      )
       setOnClickListener { onClick() }
     }
 
   private fun applyMode() {
     val isTask = kind == WidgetAction.KIND_TASK
+    noteTab.isSelected = !isTask
     noteTab.background = if (!isTask) pill(R.color.brulion_surface_raised2, 8) else null
     noteTab.setTextColor(color(if (!isTask) R.color.brulion_ink else R.color.brulion_ink_muted))
     noteTab.typeface = if (!isTask) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
+    taskTab.isSelected = isTask
     taskTab.background = if (isTask) pill(R.color.brulion_surface_raised2, 8) else null
     taskTab.setTextColor(color(if (isTask) R.color.brulion_ink else R.color.brulion_ink_muted))
     taskTab.typeface = if (isTask) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
     taskChipsContainer.visibility = if (isTask) View.VISIBLE else View.GONE
-    input.setHint(if (isTask) R.string.brulion_quick_add_task_hint else R.string.brulion_quick_add_note_hint)
+    val hintRes = if (isTask) R.string.brulion_quick_add_task_hint else R.string.brulion_quick_add_note_hint
+    input.setHint(hintRes)
+    input.contentDescription = getString(hintRes)
     if (isTask) {
       input.inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
       input.imeOptions = EditorInfo.IME_ACTION_DONE
@@ -289,9 +314,10 @@ class QuickAddActivity : Activity() {
     chip.setBackgroundResource(R.drawable.quick_add_chip)
     chip.setTextColor(color(R.color.brulion_ink_muted))
     chip.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
-    chip.minHeight = dp(38)
-    chip.gravity = Gravity.CENTER_VERTICAL
-    chip.setPadding(dp(14), dp(7), dp(14), dp(7))
+    chip.minHeight = dp(48)
+    chip.minWidth = dp(48)
+    chip.gravity = Gravity.CENTER
+    chip.setPadding(dp(14), dp(10), dp(14), dp(10))
     chip.isClickable = true
     chip.isFocusable = true
     chip.setOnClickListener { onClick() }
@@ -330,7 +356,7 @@ class QuickAddActivity : Activity() {
       time = HmTime(hour, minute)
       if (choice == QuickAdd.DayChoice.NONE) choice = QuickAdd.DayChoice.TODAY
       refreshChips()
-    }, start.hour, start.minute, true).show()
+    }, start.hour, start.minute, DateFormat.is24HourFormat(this)).show()
   }
 
   private fun refreshChips() {
@@ -347,16 +373,28 @@ class QuickAddActivity : Activity() {
     chips[CHIP_TIME]?.let {
       val selected = time != null
       it.isSelected = selected
-      it.background = if (selected) pill(R.color.brulion_amber_bg, 18) else pill(R.color.brulion_surface, 18, R.color.brulion_border)
+      it.background = if (selected) pill(R.color.brulion_amber_bg, 24) else pill(R.color.brulion_surface, 24, R.color.brulion_border)
       it.setTextColor(color(if (selected) R.color.brulion_amber else R.color.brulion_ink_muted))
       it.typeface = if (selected) Typeface.MONOSPACE else Typeface.DEFAULT
-      it.text = time?.let { t -> "⏰ " + JournalAppend.hhmm(t) } ?: getString(R.string.brulion_quick_add_time)
+      if (selected) {
+        val bell = ContextCompat.getDrawable(this, R.drawable.alarm_ic_bell)?.mutate()
+        val iconSize = dp(14)
+        bell?.setBounds(0, 0, iconSize, iconSize)
+        @Suppress("DEPRECATION")
+        bell?.setColorFilter(color(R.color.brulion_amber), PorterDuff.Mode.SRC_IN)
+        it.setCompoundDrawablesRelative(bell, null, null, null)
+        it.compoundDrawablePadding = dp(6)
+        it.text = time?.let { t -> JournalAppend.hhmm(t) }
+      } else {
+        it.setCompoundDrawablesRelative(null, null, null, null)
+        it.text = getString(R.string.brulion_quick_add_time)
+      }
     }
     chips[CHIP_ALARM]?.let {
       if (time == null) alarm = false
       it.isEnabled = time != null
       it.isSelected = alarm
-      it.background = if (alarm) pill(R.color.brulion_amber_bg, 18) else pill(R.color.brulion_surface, 18, R.color.brulion_border)
+      it.background = if (alarm) pill(R.color.brulion_amber_bg, 24) else pill(R.color.brulion_surface, 24, R.color.brulion_border)
       it.setTextColor(color(if (alarm) R.color.brulion_amber else R.color.brulion_ink_muted))
       it.alpha = if (time != null) 1f else 0.45f
     }
@@ -365,7 +403,7 @@ class QuickAddActivity : Activity() {
   private fun styleDateChip(view: TextView?, selected: Boolean) {
     if (view == null) return
     view.isSelected = selected
-    view.background = if (selected) pill(R.color.brulion_surface_raised2, 18, R.color.brulion_border_strong) else pill(R.color.brulion_surface, 18, R.color.brulion_border)
+    view.background = if (selected) pill(R.color.brulion_surface_raised2, 24, R.color.brulion_border_strong) else pill(R.color.brulion_surface, 24, R.color.brulion_border)
     view.setTextColor(color(if (selected) R.color.brulion_ink else R.color.brulion_ink_muted))
   }
 

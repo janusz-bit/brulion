@@ -501,6 +501,15 @@ export function ExtensionsView() {
             message: t('extensionsLiveActionError', { error: res.error }),
             tone: 'danger',
           });
+        } else if (res.question) {
+          openExtensionQuestion(res.question, {
+            nativeVm: true,
+            isWasm: Boolean(res.question.isWasm),
+            onResolved: () => {
+              void loadLiveView(activeExtId, activeViewId || undefined);
+              void refreshCoreData();
+            },
+          });
         } else if (res.toast) {
           pushToast({
             id: `ext-act-ok-${Date.now()}`,
@@ -544,6 +553,7 @@ export function ExtensionsView() {
       activeViewId,
       client,
       handleOpenPageTitle,
+      loadLiveView,
       openExtensionQuestion,
       pushToast,
       refreshCoreData,
@@ -571,6 +581,18 @@ export function ExtensionsView() {
             message: res.error,
             tone: 'danger',
           });
+        } else if (res.question) {
+          openExtensionQuestion(res.question, {
+            nativeVm: true,
+            isWasm: Boolean(res.question.isWasm),
+            onResolved: () => {
+              if (sectionTab === 'live' && activeExtId === resolvedVmId) {
+                void loadLiveView(resolvedVmId, activeViewId || undefined);
+              }
+              void refreshCoreData();
+            },
+          });
+          return;
         } else {
           const message =
             res.toast ||
@@ -598,6 +620,7 @@ export function ExtensionsView() {
       activeExtId,
       activeViewId,
       loadLiveView,
+      openExtensionQuestion,
       pushToast,
       refreshCoreData,
       runExtensionCommand,
@@ -620,6 +643,19 @@ export function ExtensionsView() {
         });
         if (res.mutatedPaths.length > 0) {
           void refreshCoreData();
+        }
+        if (res.question) {
+          openExtensionQuestion(res.question, {
+            nativeVm: true,
+            isWasm: Boolean(res.question.isWasm),
+            onResolved: () => {
+              if (activeExtId === 'silownia') {
+                void loadLiveView('silownia', activeViewId || 'today');
+              }
+              void refreshCoreData();
+            },
+          });
+          return;
         }
         if (res.toast) {
           pushToast({
@@ -647,7 +683,15 @@ export function ExtensionsView() {
         setLiveBusy(false);
       }
     },
-    [activeExtId, activeViewId, handleOpenPageTitle, loadLiveView, pushToast, refreshCoreData],
+    [
+      activeExtId,
+      activeViewId,
+      handleOpenPageTitle,
+      loadLiveView,
+      openExtensionQuestion,
+      pushToast,
+      refreshCoreData,
+    ],
   );
 
   const handleConsoleRun = useCallback(async () => {

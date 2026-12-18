@@ -1174,9 +1174,6 @@ export function SettingsRemindersSection({
                         }
                       }}
                     />
-                    <span className="settings-segmented-unit">
-                      {t('settingsRemindersMinutesUnit')}
-                    </span>
                   </div>
                   {snoozeSegmentValue === 'custom' ? (
                     <>
@@ -1259,9 +1256,6 @@ export function SettingsRemindersSection({
                           }
                         }}
                       />
-                      <span className="settings-segmented-unit">
-                        {t('settingsRemindersMinutesUnit')}
-                      </span>
                     </div>
                     {alarmSegmentValue === 'custom' ? (
                       <>

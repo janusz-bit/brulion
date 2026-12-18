@@ -229,10 +229,17 @@ internal fun taskDetail(task: WidgetTask, section: String, today: YmdDate, local
     if (time.isNotEmpty()) {
       val next = task.reminderOn(day)
       val reminderTime = next != null && WidgetTask.dateOf(next.at) == day
-      parts.add(if (reminderTime) (if (next?.alarm == true) "⏰! $time" else "⏰ $time") else time)
+      parts.add(
+        if (reminderTime && next?.alarm == true) {
+          val alarmLabel = if (locale.lowercase().startsWith("de")) "Wecker" else "Alarm"
+          "$alarmLabel $time"
+        } else {
+          time
+        }
+      )
     }
   }
-  if (task.recurring) parts.add("🔁")
+  if (task.recurring) parts.add("↻")
   if (task.page.isNotEmpty() && JournalAppend.parseDate(task.page) == null) parts.add(task.page)
   return parts.joinToString(" · ")
 }
@@ -281,15 +288,15 @@ internal fun pageLabel(page: PageRef, locale: String): String =
 internal fun entryMark(entry: CalendarEntry): String =
   when {
     entry.isTask && entry.closed -> "✓"
-    entry.kind == "reminder" -> "⏰"
+    entry.kind == "reminder" -> "◆"
     entry.isTask -> "○"
     else -> "•"
   }
 
 private fun entryColor(entry: CalendarEntry): Int =
   when (entry.variant) {
-    "overdue", "alarm" -> R.color.widget_overdue
-    "reminder" -> R.color.widget_reminder
+    "overdue" -> R.color.widget_overdue
+    "alarm", "reminder" -> R.color.widget_reminder
     "due" -> R.color.widget_accent
     "scheduled" -> R.color.widget_scheduled
     "done" -> R.color.widget_done

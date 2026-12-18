@@ -459,7 +459,7 @@ export function HabitFormModal({
                   variant="primary"
                   size="sm"
                   data-testid="habit-form-save"
-                  disabled={saving}
+                  disabled={saving || !name.trim()}
                   icon={saving ? <Spinner size={14} /> : undefined}
                 >
                   {habit ? t('commonSave') : t('habitsAddBtn')}

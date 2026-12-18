@@ -552,7 +552,12 @@ export function TrayCalendarBody({ host, onClose }: TrayCalendarBodyProps) {
                 data-testid={`tray-agenda-row-${item.id}`}
                 onClick={() => handleOpenInMain(item.pageId)}
               >
-                <span className="tray-row__time">{item.time || t('trayAllDay')}</span>
+                <span
+                  className="tray-row__time"
+                  style={{ whiteSpace: 'nowrap', width: 'auto', minWidth: 48 }}
+                >
+                  {item.time || t('trayAllDay')}
+                </span>
                 <span className="tray-row__title">{item.title}</span>
                 {item.kind === 'reminder' ? (
                   <AlarmClock size={14} className="tray-row__reminder-icon" aria-hidden="true" />
@@ -680,22 +685,42 @@ export function TrayCalendarBody({ host, onClose }: TrayCalendarBodyProps) {
             },
           ]}
         />
-        <input
-          ref={captureInputRef}
-          type="text"
-          className="b-field tray__capture-input"
-          placeholder={t('trayCapturePlaceholder')}
-          aria-label={t('trayCapturePlaceholder')}
-          data-testid="tray-capture-input"
-          value={captureInput}
-          onChange={(e) => setCaptureInput(e.target.value)}
-          onKeyDown={(e) => {
-            if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
-              e.preventDefault();
-              handleOpenQuickCapture(captureInput);
-            }
+        <div
+          className="tray__capture-row"
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            gap: 'var(--brulion-space-2)',
+            flex: '1 1 180px',
+            minWidth: 0,
           }}
-        />
+        >
+          <input
+            ref={captureInputRef}
+            type="text"
+            className="b-field tray__capture-input"
+            placeholder={t('trayCapturePlaceholder')}
+            aria-label={t('trayCapturePlaceholder')}
+            data-testid="tray-capture-input"
+            value={captureInput}
+            onChange={(e) => setCaptureInput(e.target.value)}
+            onKeyDown={(e) => {
+              if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
+                e.preventDefault();
+                handleOpenQuickCapture(captureInput);
+              }
+            }}
+          />
+          <Button
+            type="submit"
+            variant="primary"
+            size="sm"
+            icon={<Plus size={13} />}
+            disabled={!captureInput.trim()}
+            aria-label={t('captureSave')}
+            data-testid="tray-capture-submit"
+          />
+        </div>
       </form>
       {captureError ? (
         <div className="capture__error" role="alert" style={{ padding: '0 var(--brulion-space-3) var(--brulion-space-2)' }}>

@@ -79,7 +79,7 @@
   overflow-y: auto;
   overscroll-behavior: contain;
   padding-bottom: 96px;
-  padding-right: 4px;
+  padding-right: var(--brulion-space-4);
 }
 
 .settings-layout--mobile-detail .settings-section-title {
@@ -713,7 +713,7 @@
   z-index: 1000;
   display: flex;
   flex-direction: column;
-  background: var(--brulion-scrim-drawer);
+  background: var(--brulion-scrim-strong);
 }
 /* The image viewer: the picture is moved by its transform alone, so nothing here scrolls, and no
    touch on it reaches the page (a pinch zooms the picture, never the window). */
@@ -1123,6 +1123,7 @@
   background: transparent;
   color: var(--brulion-fg);
   font-weight: 600;
+  text-align: left;
   cursor: pointer;
   padding: 0;
   margin-bottom: 6px;
@@ -1181,6 +1182,7 @@
   background: transparent;
   color: var(--brulion-fg);
   font-weight: 600;
+  text-align: left;
   cursor: pointer;
   padding: 0;
   margin-bottom: 8px;
@@ -2442,6 +2444,14 @@
     display: inline-flex;
     justify-content: flex-start;
     padding-left: 2px;
+  }
+}
+
+/* Tablet / medium grid cells (< 150px wide): hide inline reminder badges inside month pills so
+   titles stay legible without colliding with time stamps. */
+@container calendar-grid (max-width: 1050px) {
+  .calendar-grid .calendar-pill__badge {
+    display: none;
   }
 }
 

@@ -345,6 +345,7 @@ export function RemotePublishPanel({
         <span className="settings-sync-label">{t('settingsIoPublishTargetLabel')}</span>
         <SegmentedControl<SavedPublishTargetKind>
           role="radiogroup"
+          className="publish-target-segmented"
           ariaLabel={t('settingsIoPublishTargetLabel')}
           data-testid="io-publish-target-kind"
           testIdPrefix="io-publish-target-kind"

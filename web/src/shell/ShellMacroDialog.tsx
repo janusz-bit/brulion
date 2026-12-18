@@ -155,6 +155,7 @@ export function ShellMacroDialog({
 
   const isReadOnly = Boolean(selectedMacro?.builtIn);
   const computedTrigger = slugifyTrigger(name);
+  const displayedTrigger = isReadOnly ? (selectedMacro?.trigger ?? '') : computedTrigger;
   const triggerConflict = useMemo(() => {
     if (isReadOnly || !computedTrigger) return false;
     return userMacros.some(
@@ -471,16 +472,18 @@ export function ShellMacroDialog({
       >
         <div className="b-modal-header">
           <div className="m9b-head-controls">
-            <Button
-              variant="ghost"
-              size="sm"
-              className="m9b-macros__back"
-              onClick={() => setMobilePane('list')}
-              data-testid="macro-back"
-            >
-              <ArrowLeft size={14} />
-              <span>{t('userMacroBack')}</span>
-            </Button>
+            {mobilePane === 'editor' ? (
+              <Button
+                variant="ghost"
+                size="sm"
+                className="m9b-macros__back"
+                onClick={() => setMobilePane('list')}
+                data-testid="macro-back"
+              >
+                <ArrowLeft size={14} />
+                <span>{t('userMacroBack')}</span>
+              </Button>
+            ) : null}
             <h2 className="b-modal-title">{t('userMacroDialogTitle')}</h2>
           </div>
           <Button
@@ -596,7 +599,7 @@ export function ShellMacroDialog({
                 <div className="m9b-field">
                   <span className="m9b-field__label">{t('userMacroFieldTrigger')}</span>
                   <span className="m9b-trigger" data-testid="macro-trigger">
-                    {computedTrigger ? `{{${computedTrigger}}}` : '{{…}}'}
+                    {displayedTrigger ? `{{${displayedTrigger}}}` : '{{…}}'}
                   </span>
                   {triggerConflict ? (
                     <span className="sp-inline-error">{t('userMacroTriggerTaken')}</span>

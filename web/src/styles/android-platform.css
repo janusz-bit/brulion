@@ -45,6 +45,35 @@
   .sa-actions > .b-btn {
     flex: 1 1 auto;
   }
+  .sa-stack .sheet-row > .b-segmented {
+    max-width: 100%;
+    overflow-x: auto;
+    scrollbar-width: none;
+    -webkit-overflow-scrolling: touch;
+  }
+  .sa-stack .sheet-row > .b-segmented::-webkit-scrollbar {
+    display: none;
+  }
+  .sa-stack .sheet-row > .b-segmented .b-segmented__item {
+    min-height: 44px;
+    flex-shrink: 0;
+  }
+}
+
+:root[data-mobile-shell='true'] .sa-stack .sheet-row > .b-segmented {
+  max-width: 100%;
+  overflow-x: auto;
+  scrollbar-width: none;
+  -webkit-overflow-scrolling: touch;
+}
+
+:root[data-mobile-shell='true'] .sa-stack .sheet-row > .b-segmented::-webkit-scrollbar {
+  display: none;
+}
+
+:root[data-mobile-shell='true'] .sa-stack .sheet-row > .b-segmented .b-segmented__item {
+  min-height: 44px;
+  flex-shrink: 0;
 }
 
 /* Lock screen — biometrics */
@@ -106,7 +135,10 @@
   max-width: 560px;
   display: flex;
   flex-direction: column;
-  max-height: calc(100dvh - 48px - max(env(safe-area-inset-top), var(--brulion-safe-top)));
+  max-height: calc(
+    100dvh - 48px - max(env(safe-area-inset-top), var(--brulion-safe-top)) -
+      var(--brulion-ime-bottom, 0px)
+  );
   margin-bottom: var(--brulion-ime-bottom);
   border-radius: var(--brulion-radius-sheet) var(--brulion-radius-sheet) 0 0;
   background: var(--brulion-bg-elevated);

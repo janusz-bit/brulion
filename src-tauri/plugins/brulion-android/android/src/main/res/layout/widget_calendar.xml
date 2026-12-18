@@ -21,10 +21,11 @@
 
         <ImageButton
             android:id="@+id/widget_prev"
-            android:layout_width="32dp"
-            android:layout_height="32dp"
+            android:layout_width="44dp"
+            android:layout_height="44dp"
             android:background="@android:color/transparent"
             android:contentDescription="@string/brulion_widget_previous_month"
+            android:scaleType="center"
             android:src="@drawable/widget_ic_prev" />
 
         <TextView
@@ -33,14 +34,16 @@
             android:layout_width="0dp"
             android:layout_height="wrap_content"
             android:layout_weight="1"
+            android:minHeight="44dp"
             android:gravity="center" />
 
         <ImageButton
             android:id="@+id/widget_next"
-            android:layout_width="32dp"
-            android:layout_height="32dp"
+            android:layout_width="44dp"
+            android:layout_height="44dp"
             android:background="@android:color/transparent"
             android:contentDescription="@string/brulion_widget_next_month"
+            android:scaleType="center"
             android:src="@drawable/widget_ic_next" />
 
         <ImageButton

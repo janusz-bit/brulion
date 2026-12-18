@@ -103,7 +103,9 @@ internal object WidgetViews {
     val month = WidgetStore.month(context, widgetId) ?: YmMonth.from(today)
     val selected = selectedDay(context, widgetId, today)
     val views = RemoteViews(context.packageName, R.layout.widget_calendar)
-    views.setTextViewText(R.id.widget_title, WidgetDates.monthTitle(month.year, month.month, snapshot.locale))
+    val monthTitle = WidgetDates.monthTitle(month.year, month.month, snapshot.locale)
+    views.setTextViewText(R.id.widget_title, monthTitle)
+    views.setContentDescription(R.id.widget_title, "$monthTitle — ${text.getString(R.string.brulion_widget_today)}")
     views.setOnClickPendingIntent(R.id.widget_title, monthIntent(context, widgetId, 0))
     views.setOnClickPendingIntent(R.id.widget_prev, monthIntent(context, widgetId, -1))
     views.setOnClickPendingIntent(R.id.widget_next, monthIntent(context, widgetId, 1))
@@ -120,7 +122,8 @@ internal object WidgetViews {
       val id = DAY_IDS[i]
       val label = SpannableStringBuilder(date.day.toString())
       if (date == today) label.setSpan(StyleSpan(Typeface.BOLD), 0, label.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-      val dots = if (snapshot.locked) emptyList() else dotsOf(snapshot.day(date)?.kinds.orEmpty())
+      val daySnap = if (snapshot.locked) null else snapshot.day(date)
+      val dots = if (daySnap == null) emptyList() else dotsOf(daySnap.kinds)
       label.append('\n')
       if (dots.isEmpty()) {
         label.append(' ')
@@ -148,7 +151,11 @@ internal object WidgetViews {
           else -> R.drawable.widget_cell
         }
       )
-      views.setContentDescription(id, WidgetDates.long(date, snapshot.locale))
+      val dayDesc = StringBuilder(WidgetDates.long(date, snapshot.locale))
+      if (date == today) dayDesc.append(", ").append(text.getString(R.string.brulion_widget_today))
+      val itemCount = daySnap?.items?.size ?: 0
+      if (itemCount > 0) dayDesc.append(" (").append(itemCount).append(')')
+      views.setContentDescription(id, dayDesc.toString())
       views.setOnClickPendingIntent(id, dayIntent(context, widgetId, i, date))
     }
     views.setTextViewText(R.id.widget_empty, emptyCalendarText(text, snapshot, selected))
@@ -209,7 +216,7 @@ internal object WidgetViews {
     val order =
       listOf(
         "overdue" to R.color.widget_overdue,
-        "alarm" to R.color.widget_overdue,
+        "alarm" to R.color.widget_reminder,
         "reminder" to R.color.widget_reminder,
         "due" to R.color.widget_accent,
         "scheduled" to R.color.widget_scheduled,

@@ -39,6 +39,7 @@ import {
   DEFAULT_WEBHOOK_LIST,
   desktopGetSettings,
   desktopSaveSettings,
+  extVmAnswerQuestion,
   extVmEvalMacro,
   extVmRunCommand,
   fetchAndroidCaldavAlarms,
@@ -86,6 +87,8 @@ import {
   type AiWritingResultDto,
   type AndroidActivation,
   type AndroidReminderInput,
+  type ExtCommandResultDto,
+  type ExtSuspendedQuestionDto,
   type SpeechSegmentDto,
   type UserMacroEntry,
   type MacrosSaveParams,
@@ -429,6 +432,12 @@ export interface GlobalMediaTrack {
   startSeconds?: number;
   transcript?: SpeechSegmentDto[];
   fullscreenOpen?: boolean;
+}
+
+export interface ExtensionQuestionNativeContext {
+  nativeVm: true;
+  isWasm: boolean;
+  onResolved?: (res: ExtCommandResultDto) => void;
 }
 
 export interface AppState {
@@ -935,8 +944,12 @@ export interface AppState {
   extensionApprovalTarget: { extensionId: string; path?: string } | null;
   openExtensionApproval: (extensionId: string, path?: string) => void;
   closeExtensionApproval: () => void;
-  extensionQuestion: ExtensionQuestionDto | null;
-  openExtensionQuestion: (q: ExtensionQuestionDto) => void;
+  extensionQuestion: (ExtensionQuestionDto & { defaultValue?: string; isWasm?: boolean }) | null;
+  extensionQuestionNative: ExtensionQuestionNativeContext | null;
+  openExtensionQuestion: (
+    q: ExtensionQuestionDto & { defaultValue?: string; isWasm?: boolean },
+    nativeCtx?: ExtensionQuestionNativeContext,
+  ) => void;
   answerExtensionQuestion: (payload: {
     cancelled?: boolean;
     text?: string;
@@ -1587,7 +1600,7 @@ async function runDisabledExtensionReconcilePass(
     return {
       historyBack: nextBack,
       historyForward: nextForward,
-      ...(shouldCloseQuestion ? { extensionQuestion: null } : {}),
+      ...(shouldCloseQuestion ? { extensionQuestion: null, extensionQuestionNative: null } : {}),
     };
   });
 
@@ -2850,7 +2863,8 @@ const INITIAL_DATA_STATE = {
   userMacros: [] as UserMacroEntry[],
   macroDialog: null as AppState['macroDialog'],
   extensionApprovalTarget: null as { extensionId: string; path?: string } | null,
-  extensionQuestion: null as ExtensionQuestionDto | null,
+  extensionQuestion: null as ExtSuspendedQuestionDto | null,
+  extensionQuestionNative: null as ExtensionQuestionNativeContext | null,
   extensionSettingsTarget: null as { extensionId: string; extensionName?: string } | null,
   extensionContributions: [] as ExtensionContributionDto[],
 };
@@ -3064,6 +3078,9 @@ export const useAppStore = create<AppState>((set, get) => ({
             set((state) => {
               const prev = state.settings;
               const next = event.settings;
+              const nextVimEnabled =
+                typeof next.vimMode === 'boolean' ? next.vimMode : state.vimModeEnabled;
+              const vimChanged = state.vimModeEnabled !== nextVimEnabled;
               const widgetRelevantChanged =
                 !state.isDocsVault &&
                 Boolean(
@@ -3073,6 +3090,15 @@ export const useAppStore = create<AppState>((set, get) => ({
                 );
               return {
                 settings: next,
+                vimModeEnabled: nextVimEnabled,
+                ...(vimChanged
+                  ? {
+                      vimMode: 'normal',
+                      vimStatusText: 'NORMAL',
+                      vimCommandBuffer: '',
+                      vimMessage: null,
+                    }
+                  : {}),
                 ...(widgetRelevantChanged ? { widgetRevision: state.widgetRevision + 1 } : {}),
               };
             });
@@ -3281,6 +3307,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         aiConfigLoading: hasAiConfigStore,
         aiConfigHydrated: !hasAiConfigStore,
         settings: settingsRes,
+        vimModeEnabled: Boolean(settingsRes.vimMode),
         ...(extensionsRes
           ? {
               extensions: extensionsRes.extensions,
@@ -6732,18 +6759,66 @@ export const useAppStore = create<AppState>((set, get) => ({
     set({ extensionApprovalTarget: { extensionId, ...(path ? { path } : {}) } }),
   closeExtensionApproval: () => set({ extensionApprovalTarget: null }),
 
-  openExtensionQuestion: (q) => set({ extensionQuestion: q }),
+  openExtensionQuestion: (q, nativeCtx) =>
+    set({ extensionQuestion: q, extensionQuestionNative: nativeCtx ?? null }),
   answerExtensionQuestion: async (payload) => {
-    const { client, extensionQuestion, pushToast } = get();
-    if (!client || !extensionQuestion) {
-      set({ extensionQuestion: null });
+    const { client, extensionQuestion, extensionQuestionNative, pushToast } = get();
+    if (!extensionQuestion) {
+      set({ extensionQuestion: null, extensionQuestionNative: null });
+      return;
+    }
+    if (extensionQuestionNative?.nativeVm) {
+      const answer = payload.cancelled
+        ? undefined
+        : payload.choice !== undefined
+          ? payload.choice
+          : payload.text !== undefined
+            ? payload.text
+            : payload.formValues;
+      const res = await extVmAnswerQuestion({
+        callId: extensionQuestion.serial,
+        isWasm: extensionQuestionNative.isWasm,
+        cancelled: Boolean(payload.cancelled),
+        ...(answer !== undefined ? { answer } : {}),
+      });
+      if (res.question) {
+        set({
+          extensionQuestion: res.question,
+          extensionQuestionNative: {
+            ...extensionQuestionNative,
+            isWasm: res.question.isWasm ?? extensionQuestionNative.isWasm,
+          },
+        });
+        return;
+      }
+      set({ extensionQuestion: null, extensionQuestionNative: null });
+      if (!payload.cancelled) {
+        if (res.toast) {
+          pushToast({
+            id: `ext-q-${Date.now()}`,
+            message: res.toast,
+            tone: res.ok ? 'success' : 'warning',
+          });
+        } else if (res.error) {
+          pushToast({
+            id: `ext-q-err-${Date.now()}`,
+            message: res.error,
+            tone: 'danger',
+          });
+        }
+      }
+      extensionQuestionNative.onResolved?.(res);
+      return;
+    }
+    if (!client) {
+      set({ extensionQuestion: null, extensionQuestionNative: null });
       return;
     }
     const res = await client.call('extensions.answerQuestion', {
       serial: extensionQuestion.serial,
       ...payload,
     });
-    set({ extensionQuestion: res.nextQuestion ?? null });
+    set({ extensionQuestion: res.nextQuestion ?? null, extensionQuestionNative: null });
     if (!payload.cancelled && res.message) {
       pushToast({
         id: `ext-q-${Date.now()}`,
@@ -6789,7 +6864,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         ...(ctx?.line !== undefined ? { line: ctx.line } : {}),
       });
       if (res.question) {
-        set({ extensionQuestion: res.question });
+        set({ extensionQuestion: res.question, extensionQuestionNative: null });
       }
       if (res.openPageId) {
         await get().openPage(res.openPageId);
@@ -6853,7 +6928,9 @@ export const useAppStore = create<AppState>((set, get) => ({
         canonicalExtensionId(state.extensionQuestion.extensionId) === toggledCanonical;
       return {
         extensions: nextExtensions,
-        ...(shouldCloseQuestion ? { extensionQuestion: null } : {}),
+        ...(shouldCloseQuestion
+          ? { extensionQuestion: null, extensionQuestionNative: null }
+          : {}),
       };
     });
     const [extList, cmdsRes, layoutRes] = await Promise.all([
@@ -6887,6 +6964,18 @@ export const useAppStore = create<AppState>((set, get) => ({
     if (isTauriRuntime()) {
       try {
         const vmRes = await extVmRunCommand({ extensionId, commandId });
+        if (vmRes.question) {
+          get().openExtensionQuestion(vmRes.question, {
+            nativeVm: true,
+            isWasm: Boolean(vmRes.question.isWasm),
+            onResolved: (resolved) => {
+              if (resolved.mutatedPaths.length > 0) {
+                void get().refreshCoreData();
+              }
+            },
+          });
+          return;
+        }
         if (vmRes.ok || vmRes.toast || vmRes.output) {
           if (vmRes.mutatedPaths.length > 0) {
             await get().refreshCoreData();
@@ -7497,9 +7586,22 @@ export const useAppStore = create<AppState>((set, get) => ({
       (next.language !== prevLang ||
         (prevRemindersEnabled !== undefined && next.remindersEnabled !== prevRemindersEnabled) ||
         patch.remindersEnabled !== undefined);
+    const prevVimEnabled = get().vimModeEnabled;
+    const nextVimEnabled =
+      typeof next.vimMode === 'boolean' ? next.vimMode : prevVimEnabled;
+    const vimChanged = prevVimEnabled !== nextVimEnabled;
     set((state) => ({
       ...(widgetRelevantChanged ? { widgetRevision: state.widgetRevision + 1 } : {}),
       settings: next,
+      vimModeEnabled: nextVimEnabled,
+      ...(vimChanged
+        ? {
+            vimMode: 'normal',
+            vimStatusText: 'NORMAL',
+            vimCommandBuffer: '',
+            vimMessage: null,
+          }
+        : {}),
       language: next.language,
       dark: next.dark,
       themeMode: next.themeMode ?? 'system',
@@ -8609,16 +8711,20 @@ export const useAppStore = create<AppState>((set, get) => ({
 
   toggleVimMode: async (enabled) => {
     const next = enabled ?? !get().vimModeEnabled;
-    set({
+    set((state) => ({
       vimModeEnabled: next,
       vimMode: 'normal',
       vimStatusText: 'NORMAL',
       vimCommandBuffer: '',
       vimMessage: null,
-    });
+      ...(state.settings ? { settings: { ...state.settings, vimMode: next } } : {}),
+    }));
     const { client } = get();
     if (client) {
-      await client.call('vim.reset', { mode: 'normal' }).catch(() => null);
+      await Promise.all([
+        client.call('vim.reset', { mode: 'normal' }).catch(() => null),
+        client.call('settings.set', { patch: { vimMode: next } }).catch(() => null),
+      ]);
     }
   },
 

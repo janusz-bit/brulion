@@ -83,6 +83,7 @@
   --brulion-title-selection: #9fc3e65c;
   --brulion-scrim-modal: #080a1099;
   --brulion-scrim-drawer: rgba(8, 8, 10, 0.9);
+  --brulion-scrim-strong: rgba(8, 8, 10, 0.94);
   --brulion-mark: #f2b33d4d;
   --brulion-mark-strong: #f2b33d70;
 
@@ -268,6 +269,7 @@
   --brulion-title-selection: #2f6fd04d;
   --brulion-scrim-modal: #cbd0d88a;
   --brulion-scrim-drawer: rgba(31, 36, 48, 0.62);
+  --brulion-scrim-strong: rgba(14, 14, 17, 0.88);
   --brulion-mark: #f2b33d61;
   --brulion-mark-strong: #f2b33de6;
 

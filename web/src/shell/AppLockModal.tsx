@@ -183,6 +183,7 @@ export function AppLockModal() {
             variant="secondary"
             size="sm"
             icon={<Lock size={13} />}
+            disabled={!lockStatus.pinConfigured || saving}
             data-testid="applock-lock-now-btn"
             onClick={() =>
               void lockVault().catch((err) => {
@@ -304,14 +305,26 @@ export function AppLockModal() {
           ) : null}
 
           <div className="applock-form__actions">
-            <Button
-              type="submit"
-              variant="primary"
-              loading={saving}
-              data-testid="applock-save-btn"
-            >
-              {t('appLockSaveButton')}
-            </Button>
+            {(() => {
+              const wantsPinChange = newSecret.length > 0 || confirmSecret.length > 0;
+              const missingRequiredPin = !lockStatus.pinConfigured
+                ? newSecret.trim().length === 0 || confirmSecret.trim().length === 0
+                : wantsPinChange &&
+                  (currentSecret.trim().length === 0 ||
+                    newSecret.trim().length === 0 ||
+                    confirmSecret.trim().length === 0);
+              return (
+                <Button
+                  type="submit"
+                  variant="primary"
+                  loading={saving}
+                  disabled={saving || missingRequiredPin}
+                  data-testid="applock-save-btn"
+                >
+                  {t('appLockSaveButton')}
+                </Button>
+              );
+            })()}
 
             {lockStatus.pinConfigured ? (
               <Button

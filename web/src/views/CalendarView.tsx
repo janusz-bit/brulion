@@ -29,6 +29,7 @@ import {
   type ExternalCalendarEventDto,
 } from '@/rpc';
 import { markdownToPreviewText } from '@/shell/plainText';
+import { useViewport } from '@/shell/useViewport';
 import { useAppStore } from '@/store/appStore';
 import { findDropTargetAtPoint, usePointerDrag } from '@/utils/pointerDnd';
 import { PointerDragGhost } from '@/utils/PointerDragGhost';
@@ -115,6 +116,7 @@ function keepDatesWhole(text: string): ReactNode {
 
 export function CalendarView() {
   const { t, language } = useI18n();
+  const viewport = useViewport();
   const vaultPath = useAppStore((s) => s.vaultPath);
   const client = useAppStore((s) => s.client);
   const rawItems = useAppStore((s) => s.calendarItems);
@@ -1003,7 +1005,7 @@ export function CalendarView() {
                                   aria-hidden="true"
                                 />
                               ) : null}
-                              {pill.reminderBadge ? (
+                              {pill.reminderBadge && viewport.mode === 'desktop' ? (
                                 <span className="calendar-pill__badge">
                                   <AlarmClock size={10} aria-hidden="true" />
                                   {pill.reminderBadge}

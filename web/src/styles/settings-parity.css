@@ -422,6 +422,10 @@
   gap: var(--brulion-space-2);
 }
 
+.sp-ext__actions .b-btn {
+  white-space: nowrap;
+}
+
 .sp-ext__title-row {
   display: flex;
   flex-wrap: wrap;
@@ -588,10 +592,15 @@
 }
 
 :root[data-mobile-shell='true'] .settings-layout--mobile .sp-conflict__actions .b-btn,
-:root[data-mobile-shell='true'] .settings-layout--mobile .sp-confirm .b-btn,
-:root[data-mobile-shell='true'] .settings-layout--mobile .sp-ext__actions .b-btn {
+:root[data-mobile-shell='true'] .settings-layout--mobile .sp-confirm .b-btn {
   flex: 1;
   min-height: 44px;
+}
+
+:root[data-mobile-shell='true'] .settings-layout--mobile .sp-ext__actions .b-btn {
+  flex: 0 0 auto;
+  min-height: 44px;
+  white-space: nowrap;
 }
 
 :root[data-mobile-shell='true'] .settings-layout--mobile .sp-ext__actions {

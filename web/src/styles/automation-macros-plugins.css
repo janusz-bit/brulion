@@ -503,7 +503,7 @@
   font-variant-numeric: tabular-nums;
 }
 .m9b-stepper__unit { min-width: 20px; font-size: var(--brulion-text-label); color: var(--brulion-fg-muted); }
-.m9b-ext-settings__body { padding: 0 var(--brulion-space-5) var(--brulion-space-3); overflow-y: auto; }
+.m9b-ext-settings__body { padding: var(--brulion-space-3) var(--brulion-space-5) var(--brulion-space-3); overflow-y: auto; }
 .m9b-ext-settings__body .sheet-row { padding-inline: 0; }
 .m9b-ext-settings__text { display: flex; flex-direction: column; gap: var(--brulion-space-2); padding-block: var(--brulion-space-2); }
 .m9b-ext-settings__heading {

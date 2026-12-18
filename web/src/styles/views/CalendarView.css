@@ -618,6 +618,44 @@
 .calendar-day-view__task-row {
   gap: var(--brulion-space-2);
 }
+:root[data-mobile-shell='true'] .calendar-day-view__task-row {
+  flex-wrap: wrap;
+  align-items: flex-start;
+  row-gap: 6px;
+}
+:root[data-mobile-shell='true'] .calendar-day-view__task-row .calendar-day-view__row-lead {
+  flex: 1 0 100%;
+  width: 100%;
+  align-items: flex-start;
+}
+:root[data-mobile-shell='true'] .calendar-day-view__task-row .calendar-day-view__row-link {
+  overflow-wrap: anywhere;
+}
+:root[data-mobile-shell='true'] .calendar-day-view__task-row .calendar-entry__badges {
+  padding-left: 36px;
+  max-width: 100%;
+  flex-wrap: wrap;
+}
+@media (max-width: 600px) {
+  .calendar-day-view__task-row {
+    flex-wrap: wrap;
+    align-items: flex-start;
+    row-gap: 6px;
+  }
+  .calendar-day-view__task-row .calendar-day-view__row-lead {
+    flex: 1 0 100%;
+    width: 100%;
+    align-items: flex-start;
+  }
+  .calendar-day-view__task-row .calendar-day-view__row-link {
+    overflow-wrap: anywhere;
+  }
+  .calendar-day-view__task-row .calendar-entry__badges {
+    padding-left: 36px;
+    max-width: 100%;
+    flex-wrap: wrap;
+  }
+}
 .calendar-day-view__check-btn {
   display: inline-flex;
   align-items: center;

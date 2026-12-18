@@ -21,8 +21,10 @@ import {
 } from 'lucide-react';
 import {
   useEffect,
+  useLayoutEffect,
   useRef,
   useState,
+  type CSSProperties,
   type MouseEvent as ReactMouseEvent,
   type ReactNode,
 } from 'react';
@@ -31,6 +33,7 @@ import { useI18n } from '@/i18n/useI18n';
 import type { DatesParseResult } from '@/rpc';
 import { useAppStore } from '@/store/appStore';
 import type { AutocompleteOption, AutocompleteTrigger } from './EditorAutocomplete';
+import { useViewport } from './useViewport';
 
 export interface SlashMenuProps {
   trigger: AutocompleteTrigger;
@@ -51,6 +54,9 @@ const DATE_PRESETS_BY_LANG: Record<string, string[]> = {
 };
 
 const DATE_SHORTCUT_PRESS_KEY = 'date-shortcut';
+const SLASH_MENU_MAX_HEIGHT = 360;
+const SLASH_MENU_TOP_CLEARANCE = 44;
+const SLASH_MENU_BOTTOM_CLEARANCE = 36;
 
 function iconForSlashOption(option: AutocompleteOption): ReactNode {
   switch (option.action) {
@@ -145,14 +151,74 @@ export function SlashMenu({
   onInsertDateToken,
 }: SlashMenuProps) {
   const { t } = useI18n();
+  const viewport = useViewport();
   const language = useAppStore((s) => s.language);
   const parseNaturalDate = useAppStore((s) => s.parseNaturalDate);
 
   const [phrase, setPhrase] = useState('');
   const [parsed, setParsed] = useState<DatesParseResult | null>(null);
   const [parsing, setParsing] = useState(false);
+  const [placement, setPlacement] = useState<'below' | 'above'>('below');
+  const [maxHeightPx, setMaxHeightPx] = useState<number | undefined>(undefined);
+  const popupRef = useRef<HTMLDivElement>(null);
   const dateInputRef = useRef<HTMLInputElement>(null);
   const pressOrClick = usePressOrClick();
+
+  useLayoutEffect(() => {
+    if (viewport.usesPill || typeof window === 'undefined') {
+      setPlacement('below');
+      setMaxHeightPx(undefined);
+      return;
+    }
+    const updatePosition = () => {
+      const popup = popupRef.current;
+      const anchor = popup?.parentElement;
+      if (!popup || !anchor) return;
+      const anchorRect = anchor.getBoundingClientRect();
+      // In unmocked jsdom, zero rects mean layout is absent; keep default placement.
+      if (anchorRect.top === 0 && anchorRect.bottom === 0 && anchorRect.height === 0) {
+        setPlacement('below');
+        setMaxHeightPx(undefined);
+        return;
+      }
+      const vh = window.innerHeight || 800;
+      const spaceBelow = vh - anchorRect.bottom - SLASH_MENU_BOTTOM_CLEARANCE;
+      const spaceAbove = anchorRect.top - SLASH_MENU_TOP_CLEARANCE;
+      const naturalHeight = Math.min(
+        SLASH_MENU_MAX_HEIGHT,
+        Math.max(popup.scrollHeight || 0, popup.offsetHeight || 0) || 320,
+      );
+      if (spaceBelow < naturalHeight && spaceAbove > spaceBelow) {
+        setPlacement('above');
+        setMaxHeightPx(Math.max(140, Math.min(SLASH_MENU_MAX_HEIGHT, Math.floor(spaceAbove))));
+      } else if (spaceBelow < naturalHeight) {
+        setPlacement('below');
+        setMaxHeightPx(Math.max(140, Math.min(SLASH_MENU_MAX_HEIGHT, Math.floor(spaceBelow))));
+      } else {
+        setPlacement('below');
+        setMaxHeightPx(undefined);
+      }
+    };
+    updatePosition();
+    window.addEventListener('resize', updatePosition);
+    window.addEventListener('scroll', updatePosition, true);
+    return () => {
+      window.removeEventListener('resize', updatePosition);
+      window.removeEventListener('scroll', updatePosition, true);
+    };
+  }, [viewport.usesPill, datePickerOpen, options.length]);
+
+  const popupStyle: CSSProperties | undefined = viewport.usesPill
+    ? undefined
+    : placement === 'above'
+      ? {
+          top: 'auto',
+          bottom: 'calc(100% + 6px)',
+          ...(maxHeightPx !== undefined ? { maxHeight: `${maxHeightPx}px` } : {}),
+        }
+      : maxHeightPx !== undefined
+        ? { maxHeight: `${maxHeightPx}px` }
+        : undefined;
 
   useEffect(() => {
     if (!datePickerOpen) return;
@@ -186,10 +252,13 @@ export function SlashMenu({
     const presets = DATE_PRESETS_BY_LANG[language] ?? DATE_PRESETS_BY_LANG.en!;
     return (
       <div
+        ref={popupRef}
         className="editor-autocomplete slash-date-picker"
         role="dialog"
         aria-label={t('slashDatePickerTitle')}
         data-testid="slash-date-picker"
+        data-placement={placement}
+        style={popupStyle}
       >
         <div className="slash-date-picker__head">
           <span className="slash-date-picker__title">
@@ -314,11 +383,14 @@ export function SlashMenu({
 
   return (
     <div
+      ref={popupRef}
       className="editor-autocomplete slash-menu"
       role="listbox"
       aria-label={t('autocompleteSlashTitle')}
       data-testid="editor-autocomplete"
       data-kind={trigger.kind}
+      data-placement={placement}
+      style={popupStyle}
     >
       <div className="editor-autocomplete__head slash-menu__head">
         <span>{t('autocompleteSlashTitle')}</span>

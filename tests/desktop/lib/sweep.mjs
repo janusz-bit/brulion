@@ -142,9 +142,11 @@ async function setDesktopBorderlessSheet(app, enabled) {
 
 /** Applies one desktop pairwise option profile to the running desktop app. */
 async function applyDesktopMatrixProfile(app, profile, current) {
+  let themeChanged = false;
   if (current.theme !== profile.theme) {
     await app.control.call('set', { key: 'themeMode', value: profile.theme });
     current.theme = profile.theme;
+    themeChanged = true;
   }
   if (current.density !== profile.density) {
     await app.control.call('set', { key: 'density', value: profile.density });
@@ -168,6 +170,10 @@ async function applyDesktopMatrixProfile(app, profile, current) {
   if (current.borderlessSheet !== profile.borderlessSheet) {
     await setDesktopBorderlessSheet(app, profile.borderlessSheet);
     current.borderlessSheet = profile.borderlessSheet;
+  }
+  if (themeChanged) {
+    // Wait past the 320ms theme-switch veil animation before probing or screenshotting.
+    await sleep(400);
   }
   await app.idle();
 }
@@ -547,7 +553,7 @@ export async function runDesktopQaSweep(
         .filter(Boolean);
 
       const current = {
-        theme: initialTheme === 'light' ? 'light' : 'dark',
+        theme: null,
         language: initialLanguage,
         density: initialDensity,
         borderlessSheet: initialBorderlessSheet,

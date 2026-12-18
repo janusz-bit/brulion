@@ -39,8 +39,7 @@ const SHORTCUT_CATEGORIES: ShortcutCategory[] = [
       { id: 'source-mode', keys: ['Ctrl', 'E'], labelKey: 'editorSetSourceMode' },
       { id: 'reading-mode', keys: ['Ctrl', 'Shift', 'E'], labelKey: 'modeReading' },
       { id: 'docs', commandId: 'open-docs', legacyCommandIds: ['toggle-docs', 'vault.toggleDocs'], keys: ['Ctrl', 'Shift', 'B'], labelKey: 'shortcutDocs' },
-      { id: 'help', commandId: 'show-shortcuts', legacyCommandIds: ['shell.shortcuts'], keys: ['Ctrl', '/'], labelKey: 'shortcutHelp' },
-      { id: 'help-question', commandId: 'show-shortcuts', legacyCommandIds: ['shell.shortcuts'], keys: ['?'], labelKey: 'shortcutHelp' },
+      { id: 'help', commandId: 'show-shortcuts', legacyCommandIds: ['shell.shortcuts'], keys: ['Ctrl+/', '?'], labelKey: 'shortcutHelp' },
     ],
   },
   {
@@ -157,7 +156,6 @@ export function ShortcutsModal() {
           <div className="modal-header__title-group">
             <Keyboard size={18} className="modal-header__icon" aria-hidden="true" />
             <h2 className="modal-header__title">{t('shortcutsTitle')}</h2>
-            <Kbd>?</Kbd>
           </div>
           <div className="modal-header__actions">
             <Button

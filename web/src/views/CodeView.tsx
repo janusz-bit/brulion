@@ -2031,7 +2031,7 @@ export function CodeWorkspaceBody({
                 <Spinner size={16} />
               </div>
             ) : projects.length === 0 ? (
-              <p className="voice-meta code-rail__empty" data-testid="code-projects-empty">
+              <p className="code-rail__empty" data-testid="code-projects-empty">
                 {t('codeModeProjectsEmpty')}
               </p>
             ) : (

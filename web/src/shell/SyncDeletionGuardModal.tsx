@@ -197,7 +197,7 @@ export function SyncDeletionGuardModal() {
           <div className="voice-meta" data-testid="sync-guard-shown-count">
             {t('settingsSyncGuardShown', {
               shown: visibleItems.length,
-              total: counts.total,
+              total: filtered.length,
             })}
           </div>
         </div>

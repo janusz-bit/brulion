@@ -29,6 +29,7 @@ import {
 import { useAppStore } from '@/store/appStore';
 import { resolveTokenColorForSvg } from '@/styles/theme';
 import { findVaultAttachment, resolveNoteAssetUrl } from './assetUrls';
+import { useViewport } from './useViewport';
 import {
   buildPressureStrokePath,
   dashArrayFor,
@@ -61,6 +62,32 @@ const CANVAS_WIDTH = 800;
 const CANVAS_HEIGHT = 480;
 const MIN_ZOOM = 0.1;
 const MAX_ZOOM = 8;
+
+function normalizeLoadedOpacity(opacity: number | undefined, highlighter?: boolean): number {
+  if (typeof opacity !== 'number' || !Number.isFinite(opacity)) {
+    return highlighter ? 0.4 : 1;
+  }
+  const unit = opacity > 1 ? opacity / 100 : opacity;
+  return Math.max(0.05, Math.min(1, unit));
+}
+
+function normalizeLoadedElements(items: DrawingElementDto[]): DrawingElementDto[] {
+  return items.map((el) => ({
+    ...el,
+    opacity: normalizeLoadedOpacity(el.opacity, el.highlighter),
+  }));
+}
+
+function toProtocolOpacity(opacity: number | undefined, highlighter?: boolean): number {
+  const raw =
+    typeof opacity === 'number' && Number.isFinite(opacity)
+      ? opacity
+      : highlighter
+        ? 0.4
+        : 1;
+  const pct = Math.round(raw <= 1 ? raw * 100 : raw);
+  return Math.max(5, Math.min(100, pct));
+}
 
 function defaultDrawingPath(format: DrawingFormat = 'svg'): string {
   const stamp = new Date().toISOString().replace(/[-:T]/g, '').slice(0, 14);
@@ -188,7 +215,7 @@ function renderDrawingElement(
   const cy = b.y + b.height / 2;
   const rotation = el.rotation ?? 0;
   const transform = Math.abs(rotation) > 0.05 ? `rotate(${rotation.toFixed(1)} ${cx.toFixed(1)} ${cy.toFixed(1)})` : undefined;
-  const opacity = el.opacity ?? (el.highlighter ? 0.4 : 1);
+  const opacity = normalizeLoadedOpacity(el.opacity, el.highlighter);
   const dashArray = dashArrayFor(el.strokeDash as InkDash | undefined, el.strokeWidth);
   const highlighterClass = el.highlighter ? 'ink-highlighter' : undefined;
 
@@ -338,6 +365,9 @@ function renderDrawingElement(
 
 export function DrawingBoardModal() {
   const { t } = useI18n();
+  const viewport = useViewport();
+  const viewportModeRef = useRef(viewport.mode);
+  viewportModeRef.current = viewport.mode;
   const client = useAppStore((s) => s.client);
   const open = useAppStore((s) => s.drawingBoardOpen);
   const closeDrawingBoard = useAppStore((s) => s.closeDrawingBoard);
@@ -365,7 +395,8 @@ export function DrawingBoardModal() {
     pressureEnabled: true,
     stylusOnly: false,
   });
-  const [stylePanelOpen, setStylePanelOpen] = useState(true);
+  const [stylePanelOpen, setStylePanelOpen] = useState(() => viewport.mode !== 'phone');
+  const prevOpenRef = useRef(false);
   const [darkBacking, setDarkBacking] = useState(dark);
   const [paper, setPaper] = useState<InkPaper>('blank');
   const [paperSpacing, setPaperSpacing] = useState(24);
@@ -471,6 +502,14 @@ export function DrawingBoardModal() {
     setDarkBacking(dark);
   }, [dark, open, activeDrawingPath]);
 
+  useEffect(() => {
+    const wasOpen = prevOpenRef.current;
+    prevOpenRef.current = open;
+    if (open && !wasOpen) {
+      setStylePanelOpen(viewportModeRef.current !== 'phone');
+    }
+  }, [open]);
+
   // Runs only on an open transition or an `activeDrawingPath` change, never on a theme flip.
   useEffect(() => {
     if (!open) return;
@@ -513,7 +552,7 @@ export function DrawingBoardModal() {
         } else {
           setBackdrop(null);
         }
-        setHistory([scene.elements]);
+        setHistory([normalizeLoadedElements(scene.elements)]);
         setHistoryIndex(0);
         setDirty(false);
       }, () => {});
@@ -1127,7 +1166,7 @@ export function DrawingBoardModal() {
     setDarkBacking(scene.darkBacking);
     setPaper((scene.paperPattern as InkPaper) || 'blank');
     setPaperSpacing(scene.paperSpacing || 24);
-    setHistory([scene.elements]);
+    setHistory([normalizeLoadedElements(scene.elements)]);
     setHistoryIndex(0);
     setSelectedIds([]);
     setDirty(false);
@@ -1144,7 +1183,7 @@ export function DrawingBoardModal() {
       setWidth(scene.width || CANVAS_WIDTH);
       setHeight(scene.height || CANVAS_HEIGHT);
       setDarkBacking(scene.darkBacking);
-      setHistory([scene.elements]);
+      setHistory([normalizeLoadedElements(scene.elements)]);
       setHistoryIndex(0);
       setSelectedIds([]);
       setDirty(false);
@@ -1185,6 +1224,7 @@ export function DrawingBoardModal() {
         ...el,
         strokeColor: resolveTokenColorForSvg(el.strokeColor),
         ...(el.fillColor ? { fillColor: resolveTokenColorForSvg(el.fillColor) } : {}),
+        opacity: toProtocolOpacity(el.opacity, el.highlighter),
       }));
       const res = await saveDrawing({
         path: finalPath,

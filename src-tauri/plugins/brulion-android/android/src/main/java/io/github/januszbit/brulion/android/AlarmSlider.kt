@@ -114,7 +114,7 @@ internal class AlarmSlider(
     disc.shape = GradientDrawable.OVAL
     disc.setColor(colorKnob)
     knob.background = disc
-    knob.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+    knob.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
     val bell = ImageView(context)
     bell.setImageResource(R.drawable.alarm_ic_bell)
     bell.setColorFilter(colorOnKnob, PorterDuff.Mode.SRC_IN)

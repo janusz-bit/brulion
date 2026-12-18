@@ -342,7 +342,7 @@ describe('Responsive AppShell', () => {
   it('mounts WritingDialog at shell level for JournalView, split panes, and PageWindowShell and closes on navigate', async () => {
     setViewportWidth(1280);
     const client = new BrulionClient(createMockTransport({ language: 'en' }));
-    render(<App client={client} />);
+    const main = render(<App client={client} />);
     await screen.findByTestId('journal-view');
     expect(screen.queryByTestId('page-view')).not.toBeInTheDocument();
 
@@ -398,7 +398,8 @@ describe('Responsive AppShell', () => {
     });
     expect(screen.queryByTestId('writing-dialog')).not.toBeInTheDocument();
 
-    // Standalone PageWindowShell also mounts WritingDialog at shell level
+    // Standalone PageWindowShell also mounts WritingDialog at shell level (portaled to document.body)
+    main.unmount();
     const pageId = pages[0]!.id;
     const standalone = render(<PageWindowShell initialPageId={pageId} />);
     await waitFor(() => {
@@ -411,7 +412,7 @@ describe('Responsive AppShell', () => {
         scope: 'block',
       });
     });
-    expect(within(standalone.container).getByTestId('writing-dialog')).toBeInTheDocument();
+    expect(screen.getByTestId('writing-dialog')).toBeInTheDocument();
     standalone.unmount();
   });
 });

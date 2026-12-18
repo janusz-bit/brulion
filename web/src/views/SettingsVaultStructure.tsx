@@ -249,7 +249,6 @@ export function SettingsVaultStructure({
   return (
     <div className="sp-stack">
       <div className="sp-section-head">
-        <span className="sp-hint">{vaultPath}</span>
         <SettingsSaveStatus
           status={saveStatus}
           testId="settings-vault-config-status"

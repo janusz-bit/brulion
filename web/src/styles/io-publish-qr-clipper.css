@@ -39,9 +39,21 @@
 
 .io-option-row {
   display: grid;
-  grid-template-columns: 120px 1fr;
+  grid-template-columns: 120px minmax(0, 1fr);
   align-items: center;
   gap: var(--brulion-space-3);
+}
+
+.io-option-row > .b-segmented,
+.publish-target-segmented {
+  max-width: 100%;
+  min-width: 0;
+  flex-wrap: wrap;
+}
+
+.io-option-row > .b-segmented:only-child {
+  grid-column: 1 / -1;
+  justify-self: start;
 }
 
 .io-note {
@@ -398,7 +410,8 @@
 @media (max-width: 640px) {
   .io-grid-2,
   .io-option-row {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--brulion-space-1);
   }
 
   .export-formats {

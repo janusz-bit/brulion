@@ -317,7 +317,7 @@ describe('Phase 9 M4 Shell Modals & Overlays', () => {
 
       fireEvent.click(screen.getByTestId('statusbar-notifications-btn'));
       const popover = await screen.findByTestId('notification-center-popover');
-      expect(within(popover).getByTestId('notif-unread-badge')).toHaveTextContent('3 nieprzeczytanych');
+      expect(within(popover).getByTestId('notif-unread-badge')).toHaveTextContent('3 nieprzeczytane');
 
       // Click agent notification -> navigates to AgentsView and closes popover
       fireEvent.click(within(popover).getByTestId('notification-item-notif-2'));

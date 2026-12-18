@@ -31,6 +31,7 @@ import {
 } from 'lucide-react';
 import { useI18n } from '@/i18n/useI18n';
 import { BACK_PRIORITY, useAndroidBackHandler } from './androidBack';
+import { recordQaOverlay } from './qaCoverage';
 
 // ---- Obsidian Embed Dimensions (`![[img.png|300]]`, `|300x200`, `|Alt|300x200`) ----------------
 
@@ -718,6 +719,7 @@ export function ImageLightbox({ images, initialIndex, onClose }: ImageLightboxPr
   // field (on a phone its keyboard would come up over the note).
   useEffect(() => {
     if (!hasImage) return;
+    recordQaOverlay('media-fullscreen');
     const previous = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     rootRef.current?.focus({ preventScroll: true });
     return () => {

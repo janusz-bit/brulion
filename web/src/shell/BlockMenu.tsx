@@ -17,9 +17,11 @@ import {
 } from 'lucide-react';
 import {
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
+  type CSSProperties,
   type KeyboardEvent,
   type ReactNode,
 } from 'react';
@@ -27,8 +29,10 @@ import { Kbd } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
 import { BACK_PRIORITY, useAndroidBackHandler } from './androidBack';
 import { ShellContributionItems } from './ShellContributionItems';
-import { useViewportClampedPopover } from './TaskStatusMenu';
 import { useViewport } from './useViewport';
+
+const BLOCK_MENU_EDGE_MARGIN = 10;
+const BLOCK_MENU_BOTTOM_CLEARANCE = 36;
 
 export type BlockMenuAction =
   | 'copy-ref'
@@ -69,6 +73,7 @@ interface MenuEntry {
   icon: ReactNode;
   hint?: ReactNode;
   hintFaint?: boolean;
+  title?: string;
   danger?: boolean;
   disabled?: boolean;
   agent?: boolean;
@@ -95,10 +100,67 @@ export function BlockMenu({
   const menuRef = useRef<HTMLDivElement | null>(null);
   const itemRefs = useRef<Array<HTMLButtonElement | null>>([]);
   const [activeIndex, setActiveIndex] = useState(0);
-  const style = useViewportClampedPopover(menuRef, anchor, open && !isMobile, {
-    width: 282,
-    height: 680,
+  const [measuredSize, setMeasuredSize] = useState<{ width: number; height: number } | null>(null);
+
+  useLayoutEffect(() => {
+    if (!open || isMobile) return;
+    const el = menuRef.current;
+    if (!el) return;
+    const rect = el.getBoundingClientRect();
+    const width = rect.width || el.offsetWidth;
+    const height = Math.max(rect.height || el.offsetHeight, el.scrollHeight || 0);
+    if (width <= 0 || height <= 0) return;
+    setMeasuredSize((prev) =>
+      prev && Math.abs(prev.width - width) < 1 && Math.abs(prev.height - height) < 1
+        ? prev
+        : { width, height },
+    );
   });
+
+  const { style, placement } = useMemo<{
+    style: CSSProperties | undefined;
+    placement: 'above' | 'below';
+  }>(() => {
+    if (!open || isMobile || !anchor) return { style: undefined, placement: 'below' };
+    const vw = typeof window !== 'undefined' ? window.innerWidth || 1200 : 1200;
+    const vh = typeof window !== 'undefined' ? window.innerHeight || 800 : 800;
+    const width = measuredSize?.width ?? 300;
+    const height = measuredSize?.height ?? 560;
+    const left = Math.max(
+      BLOCK_MENU_EDGE_MARGIN,
+      Math.min(anchor.x, vw - width - BLOCK_MENU_EDGE_MARGIN),
+    );
+    const maxRoom = Math.max(160, vh - BLOCK_MENU_EDGE_MARGIN - BLOCK_MENU_BOTTOM_CLEARANCE);
+    const spaceBelow = vh - anchor.y - BLOCK_MENU_BOTTOM_CLEARANCE;
+    const spaceAbove = anchor.y - BLOCK_MENU_EDGE_MARGIN;
+    let top: number;
+    let nextPlacement: 'above' | 'below' = 'below';
+    if (height <= spaceBelow) {
+      top = anchor.y;
+    } else if (height <= spaceAbove) {
+      top = anchor.y - height - 6;
+      nextPlacement = 'above';
+    } else if (spaceAbove > spaceBelow) {
+      top = Math.max(BLOCK_MENU_EDGE_MARGIN, anchor.y - Math.min(height, spaceAbove) - 6);
+      nextPlacement = 'above';
+    } else {
+      top = Math.max(BLOCK_MENU_EDGE_MARGIN, vh - Math.min(height, maxRoom) - BLOCK_MENU_BOTTOM_CLEARANCE);
+    }
+    const clampedTop = Math.max(BLOCK_MENU_EDGE_MARGIN, top);
+    const maxHeight = Math.max(
+      160,
+      Math.min(maxRoom, vh - clampedTop - BLOCK_MENU_BOTTOM_CLEARANCE),
+    );
+    return {
+      placement: nextPlacement,
+      style: {
+        left,
+        top: clampedTop,
+        maxHeight,
+        overflowY: 'auto',
+      },
+    };
+  }, [open, isMobile, anchor, measuredSize]);
 
   useAndroidBackHandler(open && isMobile, BACK_PRIORITY.MODAL, onClose);
 
@@ -111,16 +173,18 @@ export function BlockMenu({
           group: 'copy',
           label: t('blockMenuCopyRef'),
           icon: <Link2 size={16} />,
-          hint: hasExplicitId ? '((…))' : t('blockMenuCreatesId'),
+          hint: '((…))',
           hintFaint: !hasExplicitId,
+          title: hasExplicitId ? undefined : t('blockMenuCreatesId'),
         },
         {
           id: 'copy-link',
           group: 'copy',
           label: t('blockMenuCopyLink'),
           icon: <Link size={16} />,
-          hint: hasExplicitId ? '[[…#^…]]' : t('blockMenuCreatesId'),
+          hint: '[[…#^…]]',
           hintFaint: !hasExplicitId,
+          title: hasExplicitId ? undefined : t('blockMenuCreatesId'),
         },
       );
       if (isHeading) {
@@ -341,6 +405,7 @@ export function BlockMenu({
       role="menu"
       aria-label={t('blockMenuAria')}
       data-testid="block-menu"
+      data-placement={isMobile ? 'sheet' : placement}
       style={style}
       onKeyDown={handleKeyDown}
     >
@@ -380,6 +445,7 @@ export function BlockMenu({
                   role="menuitem"
                   tabIndex={idx === activeIndex ? 0 : -1}
                   aria-disabled={entry.disabled || undefined}
+                  title={entry.title}
                   data-testid={`block-menu-${entry.id}`}
                   className={[
                     'eo-menu__item',

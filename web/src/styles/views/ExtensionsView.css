@@ -70,8 +70,9 @@
   width: 40px;
   height: 40px;
   border-radius: var(--brulion-radius-md);
-  background: var(--brulion-accent-bg);
-  color: var(--brulion-accent-text);
+  background: var(--brulion-bg-elevated2);
+  border: 1px solid var(--brulion-border-subtle);
+  color: var(--brulion-fg-muted);
 }
 .gym-quick-card__body {
   display: flex;

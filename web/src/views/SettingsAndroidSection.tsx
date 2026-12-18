@@ -885,7 +885,7 @@ export function SettingsAndroidSection({
               )}
             </div>
 
-            <div className="sheet-row" data-testid="settings-android-widgets-inbox">
+            <div className="sheet-row settings-row--stack-mobile" data-testid="settings-android-widgets-inbox">
               <div>
                 <div className="settings-field-title">{t('androidSetWidgetsInbox')}</div>
                 <div className="settings-field-desc">{t('androidSetWidgetsInboxDesc')}</div>
@@ -1128,7 +1128,7 @@ export function SettingsAndroidSection({
               />
             </div>
 
-            <div className="sheet-row">
+            <div className="sheet-row settings-row--stack-mobile">
               <div
                 className="sa-meta"
                 role="status"

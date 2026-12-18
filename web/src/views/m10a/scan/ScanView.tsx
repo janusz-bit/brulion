@@ -922,6 +922,11 @@ export function ScanView() {
                   >
                     <polygon
                       className="scan-stage__quad"
+                      fill="var(--brulion-accent-bg)"
+                      stroke="var(--brulion-accent)"
+                      strokeWidth={2}
+                      strokeLinejoin="round"
+                      vectorEffect="non-scaling-stroke"
                       points={`${activePage.quad.tl.x * 100},${activePage.quad.tl.y * 100} ${activePage.quad.tr.x * 100},${activePage.quad.tr.y * 100} ${activePage.quad.br.x * 100},${activePage.quad.br.y * 100} ${activePage.quad.bl.x * 100},${activePage.quad.bl.y * 100}`}
                     />
                   </svg>
@@ -1202,71 +1207,83 @@ export function ScanView() {
         </div>
 
         <div className="scan-filmstrip" data-testid="scan-filmstrip" role="list">
-          {pages.map((pg, idx) => (
-            <div
-              key={pg.id}
-              role="listitem"
-              className={`scan-thumb ${pg.id === currentId && !draftPage ? 'scan-thumb--active' : ''}`.trim()}
-              data-testid={`scan-thumb-${idx}`}
-              draggable
-              onDragStart={() => setDragThumbIdx(idx)}
-              onDragOver={(e) => e.preventDefault()}
-              onDrop={() => {
-                if (dragThumbIdx !== null && dragThumbIdx !== idx) {
-                  setPages((prev) => {
-                    const copy = [...prev];
-                    const [moved] = copy.splice(dragThumbIdx, 1);
-                    if (moved) copy.splice(idx, 0, moved);
-                    return copy;
-                  });
-                  setLiveMsg(t('scanPageMoved', { position: idx + 1, total: pages.length }));
-                }
-                setDragThumbIdx(null);
-              }}
-              onClick={() => {
-                setDraftPage(null);
-                setCurrentId(pg.id);
-                setMode('edit');
-              }}
-            >
-              <img src={pg.previewUrl} alt="" className="scan-thumb__img" />
-              <span className="scan-thumb__num">{idx + 1}</span>
-              <div className="scan-thumb__actions" onClick={(e) => e.stopPropagation()}>
+          {pages.map((pg, idx) => {
+            const isActiveThumb = pg.id === currentId && !draftPage;
+            return (
+              <div
+                key={pg.id}
+                role="listitem"
+                className={`scan-thumb ${isActiveThumb ? 'scan-thumb--active' : ''}`.trim()}
+                aria-current={isActiveThumb ? 'true' : undefined}
+                data-testid={`scan-thumb-${idx}`}
+                draggable
+                onDragStart={() => setDragThumbIdx(idx)}
+                onDragOver={(e) => e.preventDefault()}
+                onDrop={() => {
+                  if (dragThumbIdx !== null && dragThumbIdx !== idx) {
+                    setPages((prev) => {
+                      const copy = [...prev];
+                      const [moved] = copy.splice(dragThumbIdx, 1);
+                      if (moved) copy.splice(idx, 0, moved);
+                      return copy;
+                    });
+                    setLiveMsg(t('scanPageMoved', { position: idx + 1, total: pages.length }));
+                  }
+                  setDragThumbIdx(null);
+                }}
+              >
                 <button
                   type="button"
-                  className="scan-thumb__act"
-                  aria-label={t('scanMoveLeft')}
-                  disabled={idx === 0}
-                  data-testid={`scan-thumb-move-left-${idx}`}
-                  onClick={() => handleMovePage(idx, -1)}
+                  className="scan-thumb__btn"
+                  aria-current={isActiveThumb ? 'true' : undefined}
+                  aria-label={t('scanPageThumbAria', { page: idx + 1, total: pages.length })}
+                  data-testid={`scan-thumb-btn-${idx}`}
+                  onClick={() => {
+                    setDraftPage(null);
+                    setCurrentId(pg.id);
+                    setMode('edit');
+                  }}
                 >
-                  <ChevronLeft size={12} />
+                  <img src={pg.previewUrl} alt="" className="scan-thumb__img" />
                 </button>
-                <button
-                  type="button"
-                  className="scan-thumb__act"
-                  aria-label={t('scanMoveRight')}
-                  disabled={idx === pages.length - 1}
-                  data-testid={`scan-thumb-move-right-${idx}`}
-                  onClick={() => handleMovePage(idx, 1)}
-                >
-                  <ChevronRight size={12} />
-                </button>
-                <button
-                  type="button"
-                  className="scan-thumb__act scan-thumb__act--danger"
-                  aria-label={t('delete')}
-                  data-testid={`scan-thumb-delete-${idx}`}
-                  onClick={() => handleDeletePage(pg.id)}
-                >
-                  <Trash2 size={12} />
-                </button>
+                <span className="scan-thumb__num scan-thumb__index">{idx + 1}</span>
+                <div className="scan-thumb__actions">
+                  <button
+                    type="button"
+                    className="scan-thumb__act"
+                    aria-label={t('scanMoveLeft')}
+                    disabled={idx === 0}
+                    data-testid={`scan-thumb-move-left-${idx}`}
+                    onClick={() => handleMovePage(idx, -1)}
+                  >
+                    <ChevronLeft size={12} />
+                  </button>
+                  <button
+                    type="button"
+                    className="scan-thumb__act"
+                    aria-label={t('scanMoveRight')}
+                    disabled={idx === pages.length - 1}
+                    data-testid={`scan-thumb-move-right-${idx}`}
+                    onClick={() => handleMovePage(idx, 1)}
+                  >
+                    <ChevronRight size={12} />
+                  </button>
+                  <button
+                    type="button"
+                    className="scan-thumb__act scan-thumb__act--danger"
+                    aria-label={t('delete')}
+                    data-testid={`scan-thumb-delete-${idx}`}
+                    onClick={() => handleDeletePage(pg.id)}
+                  >
+                    <Trash2 size={12} />
+                  </button>
+                </div>
               </div>
-            </div>
-          ))}
+            );
+          })}
           <button
             type="button"
-            className="scan-thumb scan-thumb--add"
+            className="scan-thumb scan-thumb--add scan-thumb__add"
             data-testid="scan-add-page-btn"
             onClick={() => {
               if (draftPage) {

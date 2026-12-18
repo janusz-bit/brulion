@@ -54,7 +54,7 @@ import {
 import { useCallback, useEffect, useMemo, useRef, useState, type TouchEvent } from 'react';
 import pkg from '../../package.json';
 import { Badge, Button, Chip, EmptyState, SegmentedControl } from '@/components';
-import { SUPPORTED_LANGUAGES } from '@/i18n';
+import { SUPPORTED_LANGUAGES, type TranslationKey } from '@/i18n';
 import { useI18n } from '@/i18n/useI18n';
 import {
   cloudAirtableImport,
@@ -197,6 +197,44 @@ import '@/styles/views/SettingsView.css';
 
 type SettingsSection = SettingsSectionId;
 type SettingsStatusTone = 'accent' | 'success' | 'warning' | 'agent' | 'danger';
+
+const IO_IMPORTER_DESC_KEYS: Record<string, TranslationKey> = {
+  obsidian: 'ioImporterDescObsidian',
+  logseq: 'ioImporterDescLogseq',
+  notion: 'ioImporterDescNotion',
+  evernote: 'ioImporterDescEvernote',
+  keep: 'ioImporterDescKeep',
+  onenote: 'ioImporterDescOnenote',
+  applenotes: 'ioImporterDescApplenotes',
+  mstodo: 'ioImporterDescMstodo',
+  todoist: 'ioImporterDescTodoist',
+  joplin: 'ioImporterDescJoplin',
+  simplenote: 'ioImporterDescSimplenote',
+  roam: 'ioImporterDescRoam',
+  trilium: 'ioImporterDescTrilium',
+  bear: 'ioImporterDescBear',
+  airtable: 'ioImporterDescAirtable',
+  markdown: 'ioImporterDescMarkdown',
+  html: 'ioImporterDescHtml',
+  csv: 'ioImporterDescCsv',
+  ics: 'ioImporterDescIcs',
+};
+
+const IO_EXPORTER_DESC_KEYS: Record<string, TranslationKey> = {
+  'markdown-zip': 'ioExporterDescMarkdownZip',
+  'obsidian-zip': 'ioExporterDescObsidianZip',
+  'logseq-zip': 'ioExporterDescLogseqZip',
+  'html-site': 'ioExporterDescHtmlSite',
+  'html-single': 'ioExporterDescHtmlSingle',
+  pdf: 'ioExporterDescPdf',
+  'paper-html': 'ioExporterDescPaperHtml',
+  docx: 'ioExporterDescDocx',
+  pandoc: 'ioExporterDescPandoc',
+  json: 'ioExporterDescJson',
+  ics: 'ioExporterDescIcs',
+  opml: 'ioExporterDescOpml',
+  'tasks-csv': 'ioExporterDescTasksCsv',
+};
 
 function normalizeSettingsSearch(input: string): string {
   return input
@@ -3929,25 +3967,38 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
               {t('settingsLanguageTitle')}
             </h1>
             <p className="settings-intro">{t('settingsLanguageDesc')}</p>
-            {SUPPORTED_LANGUAGES.map((lang) => (
-              <button
-                key={lang.code}
-                type="button"
-                className={`sheet-row sheet-row--interactive ${language === lang.code ? 'sheet-row--active' : ''}`.trim()}
-                data-testid={`settings-lang-${lang.code}`}
-                aria-pressed={language === lang.code}
-                onClick={() =>
-                  void updateSettings({ language: lang.code }).catch((err) =>
-                    reportSettingsError(err, 'language-err'),
-                  )
-                }
-              >
-                <span>{lang.nativeLabel}</span>
-                <span className="voice-meta settings-code-meta">
-                  {lang.code.toUpperCase()}
-                </span>
-              </button>
-            ))}
+            {SUPPORTED_LANGUAGES.map((lang) => {
+              const isSelected = language === lang.code;
+              return (
+                <button
+                  key={lang.code}
+                  type="button"
+                  className={`sheet-row sheet-row--interactive ${isSelected ? 'sheet-row--active' : ''}`.trim()}
+                  data-testid={`settings-lang-${lang.code}`}
+                  data-selected={isSelected ? 'true' : undefined}
+                  aria-pressed={isSelected}
+                  onClick={() =>
+                    void updateSettings({ language: lang.code }).catch((err) =>
+                      reportSettingsError(err, 'language-err'),
+                    )
+                  }
+                >
+                  <span style={{ fontWeight: isSelected ? 600 : undefined }}>{lang.nativeLabel}</span>
+                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
+                    <span className="voice-meta settings-code-meta">
+                      {lang.code.toUpperCase()}
+                    </span>
+                    {isSelected ? (
+                      <Check
+                        size={16}
+                        aria-hidden="true"
+                        data-testid={`settings-lang-check-${lang.code}`}
+                      />
+                    ) : null}
+                  </span>
+                </button>
+              );
+            })}
           </div>
         ) : null}
 
@@ -3981,7 +4032,7 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
                     <span>·</span>
                     <span>{localizedSyncStatusProvider}</span>
                     <span>·</span>
-                    <span className="voice-meta">
+                    <span>
                       {t('settingsLastSync', { time: syncStatus.lastSyncedAt.trim() || '—' })}
                     </span>
                   </div>
@@ -4463,7 +4514,7 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
                   <div className="integration-subcard__header">
                     <div>
                       <div className="settings-field-title integration-subcard__heading">
-                        <GitBranch size={15} />
+                        <GitBranch size={15} style={{ flexShrink: 0 }} aria-hidden="true" />
                         <span>{t('settingsGithubCardTitle')}</span>
                       </div>
                       <div className="settings-field-desc">{t('settingsGithubCardDesc')}</div>
@@ -5046,23 +5097,34 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
                 </div>
                 <div className="sheet-row settings-row--stack-mobile">
                   <span className="settings-field-desc">{t('settingsSyncStatusTitle')}</span>
-                  <div className="settings-conflicts-actions">
-                    <Chip kind={syncStatus.conflictCount > 0 ? 'overdue' : 'done'}>
-                      <span className="voice-meta">
-                        {tp('settingsSyncConflicts', syncStatus.conflictCount)}
-                      </span>
-                    </Chip>
-                    <Button
-                      variant="secondary"
-                      size="sm"
-                      data-testid="settings-open-conflicts-btn"
-                      icon={<GitCompare size={14} />}
-                      onClick={() => setConflictModalOpen(true)}
-                    >
-                      {t('conflictsOpenResolver')}
-                      {conflicts.length > 0 ? ` (${conflicts.length})` : ''}
-                    </Button>
-                  </div>
+                  {(() => {
+                    const effectiveConflictCount = Math.max(
+                      syncStatus.conflictCount,
+                      conflicts.length,
+                    );
+                    return (
+                      <div className="settings-conflicts-actions">
+                        <Chip
+                          kind={effectiveConflictCount > 0 ? 'overdue' : 'done'}
+                          data-testid="settings-sync-conflicts-chip"
+                        >
+                          <span className="voice-meta">
+                            {tp('settingsSyncConflicts', effectiveConflictCount)}
+                          </span>
+                        </Chip>
+                        <Button
+                          variant="secondary"
+                          size="sm"
+                          data-testid="settings-open-conflicts-btn"
+                          icon={<GitCompare size={14} />}
+                          onClick={() => setConflictModalOpen(true)}
+                        >
+                          {t('conflictsOpenResolver')}
+                          {effectiveConflictCount > 0 ? ` (${effectiveConflictCount})` : ''}
+                        </Button>
+                      </div>
+                    );
+                  })()}
                 </div>
               </>
             ) : null}
@@ -5755,8 +5817,9 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
                         value={webhookListenPort}
                         onChange={(e) => setWebhookListenPort(e.target.value)}
                       />
-                      <span className="settings-field-desc voice-meta">
-                        {webhookBaseUrl} · {t('settingsWebhooksLoopbackHint')}
+                      <span className="settings-field-desc">
+                        <span className="voice-meta">{webhookBaseUrl}</span> ·{' '}
+                        {t('settingsWebhooksLoopbackHint')}
                       </span>
                     </div>
                     <Button
@@ -6118,7 +6181,7 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
                   {backupsInfo?.folder ?? '—'}
                 </div>
                 {backupsInfo ? (
-                  <div className="settings-field-desc voice-meta">
+                  <div className="settings-field-desc">
                     {t('settingsBackupsKeep', { count: backupsInfo.keep })}
                   </div>
                 ) : null}
@@ -6269,7 +6332,11 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
 
                     {selectedImporter ? (
                       <div className="io-capability-meta">
-                        <span className="settings-field-desc">{selectedImporter.description}</span>
+                        <span className="settings-field-desc" data-testid="io-importer-desc">
+                          {IO_IMPORTER_DESC_KEYS[selectedImporter.id]
+                            ? t(IO_IMPORTER_DESC_KEYS[selectedImporter.id]!)
+                            : selectedImporter.description}
+                        </span>
                         <div className="io-ext-chips">
                           {selectedImporter.extensions.map((ext) => (
                             <Chip key={ext} kind="neutral">
@@ -6539,7 +6606,11 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
 
                   {selectedExporter ? (
                     <div className="io-capability-meta">
-                      <span className="settings-field-desc">{selectedExporter.description}</span>
+                      <span className="settings-field-desc" data-testid="io-exporter-desc">
+                        {IO_EXPORTER_DESC_KEYS[selectedExporter.id]
+                          ? t(IO_EXPORTER_DESC_KEYS[selectedExporter.id]!)
+                          : selectedExporter.description}
+                      </span>
                       {selectedExporter.defaultExtension ? (
                         <Chip kind="neutral">
                           <span className="voice-meta">{selectedExporter.defaultExtension}</span>
@@ -7306,8 +7377,10 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
                       {t('lockEncryptedBadge')}
                     </Chip>
                   ) : null}
-                  <span className="voice-meta">
-                    {t('settingsSecurityDesc', { minutes: lockStatus.autoLockMinutes })}
+                  <span className="settings-field-desc">
+                    {pinActive
+                      ? t('settingsSecurityDesc', { minutes: lockStatus.autoLockMinutes })
+                      : t('settingsSecurityPinInactive')}
                   </span>
                 </div>
               </div>
@@ -7394,18 +7467,20 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
                         <div className="voice-meta settings-code-meta">{vault.path}</div>
                       </div>
                       <div className="settings-vault-actions">
-                        <Button
-                          variant="secondary"
-                          size="sm"
-                          disabled={deletingVault}
-                          onClick={() =>
-                            void openVault(vault.path).catch((err) =>
-                              reportSettingsError(err, 'open-vault-err'),
-                            )
-                          }
-                        >
-                          {t('settingsOpenVault')}
-                        </Button>
+                        {!isActive ? (
+                          <Button
+                            variant="secondary"
+                            size="sm"
+                            disabled={deletingVault}
+                            onClick={() =>
+                              void openVault(vault.path).catch((err) =>
+                                reportSettingsError(err, 'open-vault-err'),
+                              )
+                            }
+                          >
+                            {t('settingsOpenVault')}
+                          </Button>
+                        ) : null}
                         <Button
                           type="button"
                           variant="icon"
@@ -7511,9 +7586,11 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
                       {t('lockEncryptedBadge')}
                     </Chip>
                   ) : null}
-                  <span className="voice-meta">
-                    {t('settingsSecurityDesc', { minutes: lockStatus.autoLockMinutes })}
-                  </span>
+                  {pinActive ? (
+                    <span className="settings-field-desc">
+                      {t('settingsSecurityDesc', { minutes: lockStatus.autoLockMinutes })}
+                    </span>
+                  ) : null}
                 </div>
               </div>
               <div className="settings-conflicts-actions">
@@ -7611,11 +7688,11 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
             <div className="sheet-divider" />
             <div className="sheet-row">
               <span className="settings-field-desc">{t('settingsAboutPlatform')}</span>
-              <span className="voice-meta">{platform}</span>
+              <span>{platform}</span>
             </div>
             <div className="sheet-row">
               <span className="settings-field-desc">{t('settingsAboutTheme')}</span>
-              <span className="voice-meta">
+              <span>
                 {dark ? t('settingsThemeDark') : t('settingsThemeLight')}
               </span>
             </div>

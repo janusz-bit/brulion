@@ -10,6 +10,7 @@ import {
 } from 'lucide-react';
 import { useEffect } from 'react';
 import { Badge, Button } from '@/components';
+import { pluralForm, type TranslationKey } from '@/i18n';
 import { useI18n } from '@/i18n/useI18n';
 import type { NotificationItem, NotificationKind } from '@/rpc';
 import { useAppStore } from '@/store/appStore';
@@ -31,7 +32,7 @@ function iconForNotification(kind: NotificationKind) {
 }
 
 export function NotificationCenterPopover({ mobile = false }: { mobile?: boolean }) {
-  const { t } = useI18n();
+  const { language, t } = useI18n();
   const open = useAppStore((s) => s.notificationsOpen);
   const setOpen = useAppStore((s) => s.setNotificationsOpen);
   const notifications = useAppStore((s) => s.notifications);
@@ -70,6 +71,19 @@ export function NotificationCenterPopover({ mobile = false }: { mobile?: boolean
     }
   };
 
+  const unreadLabel = (() => {
+    if (unreadCount <= 0) return t('notificationsAllRead');
+    const form = pluralForm(language, unreadCount);
+    const key = (
+      form === 'One'
+        ? 'notificationsUnreadCountOne'
+        : form === 'Few'
+          ? 'notificationsUnreadCountFew'
+          : 'notificationsUnreadCount'
+    ) as TranslationKey;
+    return t(key, { count: unreadCount });
+  })();
+
   return (
     <div
       className="notif-backdrop"
@@ -91,11 +105,7 @@ export function NotificationCenterPopover({ mobile = false }: { mobile?: boolean
             <Bell size={16} className="notif-popover__head-icon" aria-hidden="true" />
             <h2 className="notif-popover__title">{t('notificationsTitle')}</h2>
             <span data-testid="notif-unread-badge">
-              <Badge kind={unreadCount > 0 ? 'accent' : 'neutral'}>
-                {unreadCount > 0
-                  ? t('notificationsUnreadCount', { count: unreadCount })
-                  : t('notificationsAllRead')}
-              </Badge>
+              <Badge kind={unreadCount > 0 ? 'accent' : 'neutral'}>{unreadLabel}</Badge>
             </span>
           </div>
           <Button

@@ -734,7 +734,7 @@
     min-height: 40px;
   }
 
-  /* Keep mode segmented toggle and Find & Replace compactly inline on one row */
+  /* Keep mode segmented toggle and Find & Replace compact with clean wrapping & padding */
   .view-container[data-testid='search-view'] .search-bar .search-bar__controls,
   :root[data-mobile-shell='true']
     .shell-sheet
@@ -743,6 +743,7 @@
     .search-bar__controls {
     display: flex;
     flex-direction: row;
+    flex-wrap: wrap;
     align-items: center;
     gap: 6px;
     width: 100%;
@@ -754,9 +755,22 @@
     .view-container[data-testid='search-view']
     .search-bar
     .search-bar__mode {
-    flex: 1 1 0;
+    flex: 1 1 220px;
     width: auto;
     min-width: 0;
+    max-width: 100%;
+    padding: 3px;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+
+  .view-container[data-testid='search-view'] .search-bar .search-bar__mode::-webkit-scrollbar,
+  :root[data-mobile-shell='true']
+    .shell-sheet
+    .view-container[data-testid='search-view']
+    .search-bar
+    .search-bar__mode::-webkit-scrollbar {
+    display: none;
   }
 
   .view-container[data-testid='search-view'] .search-bar .search-bar__mode .b-segmented__item,
@@ -766,10 +780,10 @@
     .search-bar
     .search-bar__mode
     .b-segmented__item {
-    flex: 1 1 auto;
+    flex: 1 0 auto;
     min-width: 0;
     min-height: 32px;
-    padding: 0 6px;
+    padding: 0 10px;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;

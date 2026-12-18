@@ -267,7 +267,7 @@ export function AppShell() {
   const density = useAppStore((s) => s.density);
   const borderlessSheet = useAppStore((s) => s.borderlessSheet);
   const editorSourceMode = useAppStore((s) => Boolean(s.settings?.editorSourceMode));
-  const vimMode = useAppStore((s) => Boolean(s.settings?.vimMode));
+  const vimMode = useAppStore((s) => s.vimModeEnabled || Boolean(s.settings?.vimMode));
   const showTabBar = uiLayout?.tabBar ?? true;
 
   // Record rendered destination & appearance profile for automated QA coverage checks.
@@ -889,6 +889,11 @@ export function AppShell() {
   const isMobileChrome = viewport.usesPill;
   const isDesktop = viewport.mode === 'desktop';
   const isTablet = viewport.mode === 'tablet' && !isMobileChrome;
+  const hideTabletRail =
+    isTablet &&
+    (activeDestination === 'settings' ||
+      activeDestination === 'agents' ||
+      activeDestination === 'projects');
   const showDesktopTree =
     isDesktop &&
     !focusMode &&
@@ -917,7 +922,7 @@ export function AppShell() {
 
   useEffect(() => {
     if (!ready || error || introOpen || startScreenOpen) return;
-    if (!isMobileChrome && !focusMode) recordQaSurface('desktop-rail');
+    if (!isMobileChrome && !focusMode && !hideTabletRail) recordQaSurface('desktop-rail');
     if (showDesktopTree) recordQaSurface('page-tree');
     if (isDesktop && !focusMode && showTabBar) recordQaSurface('tab-strip');
     if (isDesktop && !focusMode) recordQaSurface('status-bar');
@@ -930,6 +935,7 @@ export function AppShell() {
     isMobileChrome,
     isDesktop,
     focusMode,
+    hideTabletRail,
     showDesktopTree,
     showTabBar,
     showDesktopInspector,
@@ -1162,7 +1168,7 @@ export function AppShell() {
         <MobileKeyboardBar />
 
         <div className="app-shell__body">
-        {!isMobileChrome && !focusMode ? <Rail tablet={!isDesktop} /> : null}
+        {!isMobileChrome && !focusMode && !hideTabletRail ? <Rail tablet={!isDesktop} /> : null}
 
         {showDesktopTree ? (
           <ViewErrorBoundary scope="page-tree" layout="panel" frame="shell-tree">
@@ -1203,6 +1209,41 @@ export function AppShell() {
             <ShellPwaBanner compact={isMobileChrome} />
           </div>
           {isDesktop && !focusMode && showTabBar ? <TabStrip /> : null}
+          {isTablet && !focusMode && activeDestination === 'settings' ? (
+            <div
+              className="tablet-settings-bar"
+              data-testid="tablet-settings-back-bar"
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                gap: 'var(--brulion-space-2)',
+                padding: 'var(--brulion-space-2) var(--brulion-space-3)',
+                background: 'var(--brulion-bg-pane)',
+                borderBottom: '1px solid var(--brulion-border-subtle)',
+                flexShrink: 0,
+              }}
+            >
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                icon={<ArrowLeft size={15} />}
+                data-testid="tablet-settings-back-btn"
+                onClick={() => {
+                  if (store().historyBack.length > 0) {
+                    void goBack();
+                  } else {
+                    void navigate({ destination: 'journal' });
+                  }
+                }}
+              >
+                {t('back')}
+              </Button>
+              <span style={{ fontWeight: 600, fontSize: 'var(--brulion-text-body)' }}>
+                {t('navSettings')}
+              </span>
+            </div>
+          ) : null}
 
           <div
             className={`shell-sheet-wrap ${focusMode ? 'shell-sheet-wrap--focus' : ''} ${isMobileChrome ? 'shell-sheet-wrap--mobile' : ''} ${activeDestination === 'settings' ? 'shell-sheet-wrap--settings' : ''} ${isDesktop && !focusMode && splitPage ? 'shell-sheet-wrap--split' : ''} ${isDesktop && !focusMode && splitPage && splitDirection === 'horizontal' ? 'shell-sheet-wrap--split-horizontal' : ''}`.trim()}

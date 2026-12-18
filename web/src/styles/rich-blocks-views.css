@@ -1179,8 +1179,18 @@
   min-width: 0;
 }
 
+.ofm-embed--image {
+  display: block;
+  width: fit-content;
+  max-width: 100%;
+  min-width: 0;
+  margin: var(--brulion-space-2) 0;
+}
+
 .ofm-embed--image > .met-img {
+  display: block;
   flex: 0 1 auto;
+  margin: 0;
 }
 
 .met-img {
@@ -1242,6 +1252,15 @@
   align-items: center;
   justify-content: center;
   touch-action: none;
+  opacity: 0;
+  transition: opacity var(--brulion-duration-fast) var(--brulion-ease-enter);
+}
+
+.met-img:hover .met-img__handle,
+.met-img:focus-within .met-img__handle,
+.met-img[data-resizing='true'] .met-img__handle,
+.met-img__handle:focus-visible {
+  opacity: 1;
 }
 
 .met-img__handle::after {
@@ -1957,6 +1976,7 @@
   /* No vertical overhang: a clamped-away line must not paint its mark under the last one. */
   padding: 0 2px;
   line-height: inherit;
+  white-space: nowrap;
   box-decoration-break: clone;
   -webkit-box-decoration-break: clone;
 }
@@ -2221,7 +2241,14 @@
 
 :root[data-mobile-shell='true'] .met-img__bar {
   position: static;
+  display: none;
   margin-top: var(--brulion-space-2);
+}
+
+:root[data-mobile-shell='true'] .met-img:focus-within .met-img__bar,
+:root[data-mobile-shell='true'] .met-img[data-bar-open='true'] .met-img__bar {
+  display: flex;
+  opacity: 1;
 }
 
 /* On a phone the resize handles sit inside the picture's box: one that stuck out past the right

@@ -2,6 +2,7 @@ import { AlertTriangle, Check, Palette, RotateCcw, X } from 'lucide-react';
 import { Badge, Button, EmptyState, Modal } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
 import { useAppStore } from '@/store/appStore';
+import { useViewport } from './useViewport';
 
 const SWATCH_KEYS = [
   '--brulion-bg',
@@ -14,11 +15,27 @@ const SWATCH_KEYS = [
 
 export function ThemePagesModal() {
   const { t } = useI18n();
+  const viewport = useViewport();
+  const isPhone = viewport.mode === 'phone';
   const open = useAppStore((s) => s.themePagesModalOpen);
   const setOpen = useAppStore((s) => s.setThemePagesModalOpen);
   const themePages = useAppStore((s) => s.themePages);
   const activeThemePath = useAppStore((s) => s.activeThemePath);
   const applyThemePage = useAppStore((s) => s.applyThemePage);
+
+  const resetButton = (
+    <Button
+      type="button"
+      variant="secondary"
+      size="sm"
+      icon={<RotateCcw size={13} />}
+      disabled={!activeThemePath}
+      data-testid="theme-reset-btn"
+      onClick={() => void applyThemePage()}
+    >
+      {t('themePagesResetButton')}
+    </Button>
+  );
 
   return (
     <Modal
@@ -28,26 +45,31 @@ export function ThemePagesModal() {
       className="b-modal--wide"
     >
       <div className="theme-pages-modal" data-testid="theme-pages-modal">
-        <div className="theme-pages-modal__head">
-          <div className="theme-pages-modal__title-wrap">
-            <Palette size={18} style={{ color: 'var(--brulion-accent)' }} aria-hidden="true" />
-            <div>
+        <div
+          className="theme-pages-modal__head"
+          style={{ flexWrap: 'nowrap', alignItems: 'flex-start' }}
+        >
+          <div className="theme-pages-modal__title-wrap" style={{ flex: '1 1 0', minWidth: 0 }}>
+            <Palette
+              size={18}
+              style={{ color: 'var(--brulion-accent)', flexShrink: 0, marginTop: 2 }}
+              aria-hidden="true"
+            />
+            <div style={{ minWidth: 0 }}>
               <h2 className="theme-pages-modal__title">{t('themePagesTitle')}</h2>
               <p className="theme-pages-modal__subtitle">{t('themePagesSubtitle')}</p>
             </div>
           </div>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--brulion-space-2)' }}>
-            <Button
-              type="button"
-              variant="secondary"
-              size="sm"
-              icon={<RotateCcw size={13} />}
-              disabled={!activeThemePath}
-              data-testid="theme-reset-btn"
-              onClick={() => void applyThemePage()}
-            >
-              {t('themePagesResetButton')}
-            </Button>
+          <div
+            className="theme-pages-modal__actions"
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              gap: 'var(--brulion-space-2)',
+              flexShrink: 0,
+            }}
+          >
+            {!isPhone ? resetButton : null}
             <Button
               type="button"
               variant="icon"
@@ -57,6 +79,14 @@ export function ThemePagesModal() {
             />
           </div>
         </div>
+        {isPhone ? (
+          <div
+            className="theme-pages-modal__mobile-actions"
+            style={{ display: 'flex', justifyContent: 'flex-start' }}
+          >
+            {resetButton}
+          </div>
+        ) : null}
 
         <div className="theme-pages-modal__body">
           {themePages.length === 0 ? (
