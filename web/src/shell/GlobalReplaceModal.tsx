@@ -5,11 +5,14 @@ import { useI18n } from '@/i18n/useI18n';
 import { normalizeRpcError, type ReplacePreviewResult } from '@/rpc';
 import { useAppStore } from '@/store/appStore';
 import '@/styles/views/GlobalReplaceModal.css';
+import { useViewport } from './useViewport';
 
 const EMPTY_PREVIEW: ReplacePreviewResult = { totalMatches: 0, files: [] };
 
 export function GlobalReplaceModal() {
   const { t } = useI18n();
+  const viewport = useViewport();
+  const hideKeyboardHints = viewport.mode === 'phone' || viewport.usesPill;
   const open = useAppStore((s) => s.globalReplaceOpen);
   const setOpen = useAppStore((s) => s.setGlobalReplaceOpen);
   const previewReplace = useAppStore((s) => s.previewReplace);
@@ -158,7 +161,7 @@ export function GlobalReplaceModal() {
           <div className="modal-header__title-group">
             <Replace size={18} className="modal-header__icon" aria-hidden="true" />
             <h2 className="modal-header__title">{t('replaceTitle')}</h2>
-            <Kbd>Ctrl+Shift+H</Kbd>
+            {!hideKeyboardHints ? <Kbd>Ctrl+Shift+H</Kbd> : null}
           </div>
           <Button
             variant="icon"
@@ -309,9 +312,13 @@ export function GlobalReplaceModal() {
         </div>
 
         <footer className="replace-footer">
-          <span className="replace-footer__hint">
-            <Kbd>Esc</Kbd> {t('paletteFooterClose')}
-          </span>
+          {!hideKeyboardHints ? (
+            <span className="replace-footer__hint">
+              <Kbd>Esc</Kbd> {t('paletteFooterClose')}
+            </span>
+          ) : (
+            <span />
+          )}
           <div className="replace-footer__actions">
             <Button variant="secondary" onClick={() => setOpen(false)}>
               {t('close')}

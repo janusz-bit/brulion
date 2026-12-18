@@ -330,7 +330,13 @@ export function StatusBar() {
   }, [activeDestination, activePage, activePageStats]);
 
   const isSyncing = syncStatus.state === 'syncing' || Boolean(syncProgress?.running);
-  const hasSyncConflictState = syncStatus.state === 'conflict' || syncStatus.conflictCount > 0;
+  const totalConflicts = Math.max(syncStatus.conflictCount, conflicts.length);
+  const hasConflicts = syncStatus.state === 'conflict' || totalConflicts > 0;
+  const isLocalProvider =
+    !syncStatus.provider ||
+    /^(local|none|brak|lokalny|lokal|this device|to urządzenie|dieses gerät)$/i.test(
+      syncStatus.provider.trim(),
+    );
   const syncProgressPct =
     syncProgress && syncProgress.total > 0
       ? Math.min(100, Math.round((syncProgress.done / syncProgress.total) * 100))
@@ -338,21 +344,19 @@ export function StatusBar() {
 
   const syncLabel = isSyncing
     ? t('syncSyncing')
-    : syncStatus.state === 'conflict'
-      ? tp('syncConflict', syncStatus.conflictCount)
-      : syncStatus.state === 'offline'
-        ? t('syncOffline')
-        : syncStatus.state === 'local'
-          ? t('syncLocal')
-          : t('syncSynced');
+    : syncStatus.state === 'offline'
+      ? t('syncOffline')
+      : syncStatus.state === 'local' || (syncStatus.state === 'conflict' && isLocalProvider)
+        ? t('syncLocal')
+        : t('syncSynced');
 
   return (
     <footer className="shell-statusbar" data-testid="status-bar">
       <div className="shell-statusbar__group">
         <button
           type="button"
-          className={`shell-statusbar__item ${hasSyncConflictState ? 'shell-statusbar__item--conflict' : ''} ${isSyncing ? 'shell-statusbar__item--syncing' : ''}`.trim()}
-          data-testid={hasSyncConflictState ? 'statusbar-conflicts-btn' : 'statusbar-sync-btn'}
+          className={`shell-statusbar__item ${isSyncing ? 'shell-statusbar__item--syncing' : ''}`.trim()}
+          data-testid="statusbar-sync-btn"
           aria-label={
             isSyncing && syncProgress && syncProgress.total > 0
               ? t('statusbarSyncProgressAria', {
@@ -364,8 +368,6 @@ export function StatusBar() {
           onClick={() => {
             if (isSyncing) {
               void openSettingsSection('sync');
-            } else if (hasSyncConflictState) {
-              setConflictModalOpen(true);
             } else {
               void triggerSync();
             }
@@ -380,7 +382,7 @@ export function StatusBar() {
             <Spinner size={11} />
           ) : (
             <span
-              className={`status-dot ${syncStatus.state === 'conflict' ? 'status-dot--conflict' : syncStatus.state === 'offline' ? 'status-dot--offline' : ''}`.trim()}
+              className={`status-dot ${syncStatus.state === 'offline' ? 'status-dot--offline' : ''}`.trim()}
               aria-hidden="true"
             />
           )}
@@ -455,7 +457,7 @@ export function StatusBar() {
           </button>
         ) : null}
 
-        {!hasSyncConflictState && conflicts.length > 0 ? (
+        {hasConflicts ? (
           <button
             type="button"
             className="shell-statusbar__item shell-statusbar__item--conflict"
@@ -464,7 +466,7 @@ export function StatusBar() {
             aria-label={t('conflictsOpenResolver')}
           >
             <BrulionIcon name="file-diff" size={13} />
-            <span>{tp('syncConflict', conflicts.length)}</span>
+            <span>{tp('syncConflict', Math.max(1, totalConflicts))}</span>
           </button>
         ) : null}
 

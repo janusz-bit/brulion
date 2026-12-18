@@ -523,6 +523,56 @@ pub struct ExtViewResultDto {
     pub error: Option<String>,
 }
 
+/// One field in a suspended `brulion.form(...)` prompt.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ExtQuestionFieldDto {
+    pub key: String,
+    pub label: String,
+    pub kind: String,
+    #[serde(default)]
+    pub placeholder: String,
+    #[serde(default)]
+    pub unit: String,
+    #[serde(default)]
+    pub text_value: String,
+    #[serde(default)]
+    pub number_value: f64,
+    #[serde(default)]
+    pub value: String,
+    #[serde(default)]
+    pub options: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub min: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub step: Option<f64>,
+}
+
+/// Interactive prompt returned when a native Luau or WASM extension suspends on
+/// `brulion.ask`, `brulion.choose`, or `brulion.form`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ExtSuspendedQuestionDto {
+    pub serial: i64,
+    pub kind: String,
+    pub extension_id: String,
+    pub extension_title: String,
+    pub title: String,
+    #[serde(default)]
+    pub details: String,
+    #[serde(default)]
+    pub placeholder: String,
+    #[serde(default)]
+    pub default_value: String,
+    #[serde(default)]
+    pub options: Vec<String>,
+    #[serde(default)]
+    pub fields: Vec<ExtQuestionFieldDto>,
+    pub is_wasm: bool,
+}
+
 /// Result of `ext_vm_dispatch_action`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -536,6 +586,8 @@ pub struct ExtActionResultDto {
     pub mutated_paths: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub open_page: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub question: Option<ExtSuspendedQuestionDto>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
 }
@@ -552,6 +604,8 @@ pub struct ExtCommandResultDto {
     pub toast: Option<String>,
     pub mutated_paths: Vec<String>,
     pub elapsed_ms: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub question: Option<ExtSuspendedQuestionDto>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
 }
@@ -1460,6 +1514,11 @@ struct VmSession {
     capture: Rc<RefCell<CallCapture>>,
     meta: Vec<LoadedExtensionMeta>,
     last_view_params: ViewParamsCache,
+    /// Last successful rendered view per `(ext_id, view_id)` so a suspended WASM call can keep
+    /// displaying its view without re-entering a parked `wasmi` store.
+    last_rendered_views: HashMap<(String, String), ExtViewResultDto>,
+    /// Owner `(extension_id, extension_title)` for each live suspended call `(call_id, is_wasm)`.
+    suspended_meta: HashMap<(i64, bool), (String, String)>,
     /// The switches of `extensions.list` (id → on), as the last request gave them.
     enabled_map: EnabledMap,
     /// What is loaded and running in the engines, by id (failed loads are never inserted here).
@@ -1952,6 +2011,8 @@ impl VmSession {
             capture,
             meta: Vec::new(),
             last_view_params: HashMap::new(),
+            last_rendered_views: HashMap::new(),
+            suspended_meta: HashMap::new(),
             enabled_map,
             loaded: HashMap::new(),
             failed: HashMap::new(),
@@ -2487,6 +2548,8 @@ impl VmSession {
         self.wasm_engine.unload(id);
         self.engine.unload(id);
         self.last_view_params.retain(|(ext, _), _| ext != id);
+        self.last_rendered_views.retain(|(ext, _), _| ext != id);
+        self.suspended_meta.retain(|_, (ext, _)| ext != id);
     }
 
     /// Runs `code`'s top level in its engine.
@@ -2938,16 +3001,19 @@ impl VmSession {
             .map_or_else(|| ext_id.to_owned(), |m| m.name.clone());
         let title = extract_view_title(&root, &fallback_title);
 
-        ExtViewResultDto {
+        let dto = ExtViewResultDto {
             extension_id: ext_id.to_owned(),
-            view_id,
+            view_id: view_id.clone(),
             title,
             root,
             logs,
             elapsed_ms: elapsed_ms_since(started),
             timer,
             error: None,
-        }
+        };
+        self.last_rendered_views
+            .insert((ext_id.to_owned(), view_id), dto.clone());
+        dto
     }
 
     fn dispatch_action(
@@ -2970,6 +3036,7 @@ impl VmSession {
                     toast_tone: None,
                     mutated_paths: Vec::new(),
                     open_page: None,
+                    question: None,
                     error: Some(denied.message),
                 };
             }
@@ -2986,6 +3053,7 @@ impl VmSession {
                 toast_tone: None,
                 mutated_paths: Vec::new(),
                 open_page: None,
+                question: None,
                 error: Some(err),
             };
         };
@@ -3002,7 +3070,7 @@ impl VmSession {
         } else {
             self.engine.act(ext_id, &view_id, action_id.trim(), &args)
         };
-        result = self.resolve_or_cancel_suspended(result, &args, is_wasm);
+        result = self.resolve_or_suspend(result, &args, is_wasm);
 
         let (mut action_logs, mutated_paths, notices, captured_open_page) = {
             let cap = self.capture.borrow();
@@ -3016,7 +3084,12 @@ impl VmSession {
 
         let feedback = extract_action_feedback(&result, &notices);
         let open_page = feedback.open_page.or(captured_open_page);
-        let action_error = if result.ok() {
+        let question = if result.status == Status::Suspended {
+            self.build_suspended_question(ext_id, &result, is_wasm)
+        } else {
+            None
+        };
+        let action_error = if result.ok() || question.is_some() {
             None
         } else if result.error.is_empty() {
             Some(format!("Action failed: {}", result.status.name()))
@@ -3025,11 +3098,31 @@ impl VmSession {
         };
 
         // Re-render freshly using cached params for this view so UI reflects new vault & VM state.
-        let cached_params = self
-            .last_view_params
-            .get(&(ext_id.to_owned(), view_id.clone()))
-            .map(variant_map_to_serde_json);
-        let mut rendered = self.render_view(ext_id, Some(&view_id), cached_params.as_ref());
+        // For a suspended WASM call, reuse the last rendered view rather than re-entering a
+        // parked `wasmi` store while its `TypedResumableCall` is alive.
+        let mut rendered = if question.is_some() && is_wasm {
+            self.last_rendered_views
+                .get(&(ext_id.to_owned(), view_id.clone()))
+                .cloned()
+                .unwrap_or_else(|| ExtViewResultDto {
+                    extension_id: ext_id.to_owned(),
+                    view_id: view_id.clone(),
+                    title: self.extension_display_title(ext_id),
+                    root: ExtNodeDto::Stack {
+                        children: Vec::new(),
+                    },
+                    logs: Vec::new(),
+                    elapsed_ms: 0,
+                    timer: None,
+                    error: None,
+                })
+        } else {
+            let cached_params = self
+                .last_view_params
+                .get(&(ext_id.to_owned(), view_id.clone()))
+                .map(variant_map_to_serde_json);
+            self.render_view(ext_id, Some(&view_id), cached_params.as_ref())
+        };
         action_logs.extend(rendered.logs);
         rendered.logs = action_logs;
 
@@ -3040,6 +3133,7 @@ impl VmSession {
             toast_tone: feedback.toast_tone,
             mutated_paths,
             open_page,
+            question,
             error: action_error,
         }
     }
@@ -3064,6 +3158,7 @@ impl VmSession {
                     toast: None,
                     mutated_paths: Vec::new(),
                     elapsed_ms: elapsed_ms_since(started),
+                    question: None,
                     error: Some(denied.message),
                 };
             }
@@ -3085,7 +3180,7 @@ impl VmSession {
         } else {
             self.engine.run_command(ext_id, cmd_id, &ctx)
         };
-        result = self.resolve_or_cancel_suspended(result, &arg_map, is_wasm);
+        result = self.resolve_or_suspend(result, &arg_map, is_wasm);
 
         let (logs, mutated_paths, notices) = {
             let cap = self.capture.borrow();
@@ -3097,6 +3192,22 @@ impl VmSession {
         };
 
         let feedback = extract_action_feedback(&result, &notices);
+        if result.status == Status::Suspended
+            && let Some(question) = self.build_suspended_question(ext_id, &result, is_wasm)
+        {
+            return ExtCommandResultDto {
+                ok: true,
+                output: String::new(),
+                value: JsonValue::Null,
+                logs,
+                toast: feedback.toast,
+                mutated_paths,
+                elapsed_ms: elapsed_ms_since(started),
+                question: Some(question),
+                error: None,
+            };
+        }
+
         let ok = result.ok();
         let value = variant_to_serde_json(&result.value);
         let output = if ok {
@@ -3120,6 +3231,7 @@ impl VmSession {
             toast: feedback.toast,
             mutated_paths,
             elapsed_ms: elapsed_ms_since(started),
+            question: None,
             error,
         }
     }
@@ -3208,7 +3320,125 @@ impl VmSession {
         }
     }
 
-    fn resolve_or_cancel_suspended(
+    fn extension_display_title(&self, ext_id: &str) -> String {
+        if let Some(meta) = self
+            .meta
+            .iter()
+            .find(|m| m.id == ext_id || m.runs_as.as_deref() == Some(ext_id))
+            && !meta.name.trim().is_empty()
+        {
+            return meta.name.clone();
+        }
+        let builtin = builtin_name(ext_id, &self.locale);
+        if !builtin.trim().is_empty() {
+            builtin
+        } else {
+            ext_id.to_owned()
+        }
+    }
+
+    fn build_suspended_question(
+        &mut self,
+        ext_id: &str,
+        result: &CallResult,
+        is_wasm: bool,
+    ) -> Option<ExtSuspendedQuestionDto> {
+        let ext_title = self.extension_display_title(ext_id);
+        self.build_suspended_question_with_title(ext_id, &ext_title, result, is_wasm)
+    }
+
+    fn build_suspended_question_with_title(
+        &mut self,
+        ext_id: &str,
+        ext_title: &str,
+        result: &CallResult,
+        is_wasm: bool,
+    ) -> Option<ExtSuspendedQuestionDto> {
+        if result.status != Status::Suspended {
+            return None;
+        }
+        let kind = result.value.get("kind").to_qstring();
+        if !matches!(kind.as_str(), "ask" | "choose" | "form") {
+            return None;
+        }
+
+        let raw_heading = if kind == "form" {
+            let t = result.value.get("title").to_qstring();
+            if !t.is_empty() {
+                t
+            } else {
+                result.value.get("prompt").to_qstring()
+            }
+        } else {
+            let p = result.value.get("prompt").to_qstring();
+            if !p.is_empty() {
+                p
+            } else {
+                result.value.get("title").to_qstring()
+            }
+        };
+        let (title, details) = match raw_heading.split_once('\n') {
+            Some((first, rest)) => (first.trim().to_owned(), rest.trim().to_owned()),
+            None => (
+                raw_heading.trim().to_owned(),
+                result.value.get("details").to_qstring(),
+            ),
+        };
+        let placeholder = result.value.get("placeholder").to_qstring();
+        let default_value = ["defaultValue", "default", "value"]
+            .into_iter()
+            .find_map(|key| {
+                let v = result.value.get(key);
+                (!v.is_null()).then(|| v.to_qstring())
+            })
+            .unwrap_or_default();
+
+        let options = if kind == "choose" {
+            result
+                .value
+                .get("options")
+                .to_list()
+                .iter()
+                .map(Variant::to_qstring)
+                .collect()
+        } else {
+            Vec::new()
+        };
+
+        let fields = if kind == "form" {
+            result
+                .value
+                .get("fields")
+                .to_list()
+                .iter()
+                .enumerate()
+                .map(|(idx, item)| parse_question_field(item, idx))
+                .collect()
+        } else {
+            Vec::new()
+        };
+
+        self.suspended_meta.insert(
+            (result.call, is_wasm),
+            (ext_id.to_owned(), ext_title.to_owned()),
+        );
+
+        Some(ExtSuspendedQuestionDto {
+            serial: result.call,
+            kind,
+            extension_id: ext_id.to_owned(),
+            extension_title: ext_title.to_owned(),
+            title,
+            details,
+            placeholder,
+            default_value,
+            options,
+            fields,
+            is_wasm,
+        })
+    }
+
+    fn resolve_or_suspend(
         &self,
         mut result: CallResult,
         args: &VariantMap,
@@ -3229,18 +3459,25 @@ impl VmSession {
             }
         };
         let mut steps = 0;
+        let mut used_choice = false;
+        let mut used_ask = false;
+        let mut used_form = false;
         while result.status == Status::Suspended && steps < 4 {
             steps += 1;
             let kind = result.value.get("kind").to_qstring();
             if kind == "choose" {
                 let options = result.value.get("options").to_list();
-                let explicit = args
-                    .get("choice")
-                    .or_else(|| args.get("plan"))
-                    .or_else(|| args.get("answer"))
-                    .map(Variant::to_qstring)
-                    .filter(|s| !s.is_empty());
+                let explicit = (!used_choice)
+                    .then(|| {
+                        args.get("choice")
+                            .or_else(|| args.get("plan"))
+                            .or_else(|| args.get("answer"))
+                            .map(Variant::to_qstring)
+                            .filter(|s| !s.is_empty())
+                    })
+                    .flatten();
                 if let Some(choice) = explicit {
+                    used_choice = true;
                     result = resume(result.call, &vtext(choice));
                     continue;
                 }
@@ -3248,28 +3485,29 @@ impl VmSession {
                     result = resume(result.call, &options[0]);
                     continue;
                 }
-                cancel(result.call);
-                let prompt = result.value.get("prompt").to_qstring();
-                let labels: Vec<String> = options.iter().map(Variant::to_qstring).collect();
-                return CallResult {
-                    status: Status::Ok,
-                    value: vtext(format!("{prompt}: {}", labels.join(", "))),
-                    error: String::new(),
-                    call: 0,
-                };
+                // Keep the suspended call alive so the UI can present the choice modal.
+                return result;
             }
-            if kind == "ask"
-                && let Some(answer) = args.get("answer").or_else(|| args.get("value"))
-                && !answer.is_null()
-            {
-                result = resume(result.call, answer);
-                continue;
+            if kind == "ask" {
+                if !used_ask
+                    && let Some(answer) = args.get("answer").or_else(|| args.get("value"))
+                    && !answer.is_null()
+                {
+                    used_ask = true;
+                    result = resume(result.call, answer);
+                    continue;
+                }
+                // Keep the suspended call alive so the UI can present the text prompt modal.
+                return result;
             }
-            if kind == "form"
-                && let Some(answer @ Variant::Map(_)) = args.get("form")
-            {
-                result = resume(result.call, answer);
-                continue;
+            if kind == "form" {
+                if !used_form && let Some(answer @ Variant::Map(_)) = args.get("form") {
+                    used_form = true;
+                    result = resume(result.call, answer);
+                    continue;
+                }
+                // Keep the suspended call alive so the UI can present the form modal.
+                return result;
             }
             cancel(result.call);
             let prompt = result.value.get("prompt").to_qstring();
@@ -3285,9 +3523,6 @@ impl VmSession {
                 },
                 call: 0,
             };
-        }
-        if result.status == Status::Suspended {
-            cancel(result.call);
         }
         result
     }
@@ -3367,6 +3602,7 @@ impl VmSession {
     ) -> ExtCommandResultDto {
         let started = Instant::now();
         self.capture.borrow_mut().reset_call();
+        let owner = self.suspended_meta.remove(&(call_id, is_wasm));
         if cancelled {
             if is_wasm {
                 self.wasm_engine.cancel_call(call_id);
@@ -3381,6 +3617,7 @@ impl VmSession {
                 toast: None,
                 mutated_paths: Vec::new(),
                 elapsed_ms: elapsed_ms_since(started),
+                question: None,
                 error: None,
             };
         }
@@ -3397,6 +3634,29 @@ impl VmSession {
         let logs = capture.logs.clone();
         let feedback = extract_action_feedback(&result, &capture.notices);
         drop(capture);
+        if result.status == Status::Suspended {
+            let (ext_id, ext_title) = owner.unwrap_or_default();
+            if let Some(next_q) =
+                self.build_suspended_question_with_title(&ext_id, &ext_title, &result, is_wasm)
+            {
+                return ExtCommandResultDto {
+                    ok: true,
+                    output: String::new(),
+                    value: JsonValue::Null,
+                    logs,
+                    toast: feedback.toast,
+                    mutated_paths,
+                    elapsed_ms: elapsed_ms_since(started),
+                    question: Some(next_q),
+                    error: None,
+                };
+            }
+            if is_wasm {
+                self.wasm_engine.cancel_call(result.call);
+            } else {
+                self.engine.cancel_call(result.call);
+            }
+        }
         if result.status == Status::Ok {
             ExtCommandResultDto {
                 ok: true,
@@ -3406,6 +3666,7 @@ impl VmSession {
                 toast: feedback.toast,
                 mutated_paths,
                 elapsed_ms: elapsed_ms_since(started),
+                question: None,
                 error: None,
             }
         } else {
@@ -3417,6 +3678,7 @@ impl VmSession {
                 toast: feedback.toast,
                 mutated_paths,
                 elapsed_ms: elapsed_ms_since(started),
+                question: None,
                 error: Some(if result.error.is_empty() {
                     "Suspended call could not be resumed.".to_owned()
                 } else {
@@ -3424,6 +3686,92 @@ impl VmSession {
                 }),
             }
         }
+    }
+}
+
+fn variant_as_f64(value: &Variant) -> Option<f64> {
+    match value {
+        Variant::Int(n) => Some(*n as f64),
+        Variant::Double(d) if d.is_finite() => Some(*d),
+        Variant::String(s) => s.trim().parse::<f64>().ok().filter(|v| v.is_finite()),
+        _ => None,
+    }
+}
+
+fn parse_question_field(item: &Variant, idx: usize) -> ExtQuestionFieldDto {
+    let field = item.to_map();
+    let key = field
+        .get("key")
+        .map(Variant::to_qstring)
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| format!("field_{idx}"));
+    let label = field
+        .get("label")
+        .map(Variant::to_qstring)
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| key.clone());
+    let raw_val = field.get("value");
+    let explicit_kind = field
+        .get("kind")
+        .map(Variant::to_qstring)
+        .unwrap_or_default();
+    let kind = if !explicit_kind.is_empty() {
+        explicit_kind
+    } else if matches!(raw_val, Some(Variant::Int(_) | Variant::Double(_)))
+        || field.contains_key("step")
+        || field.contains_key("min")
+        || field.contains_key("max")
+    {
+        "number".to_owned()
+    } else {
+        "text".to_owned()
+    };
+    let placeholder = field
+        .get("placeholder")
+        .map(Variant::to_qstring)
+        .unwrap_or_default();
+    let unit = field
+        .get("unit")
+        .map(Variant::to_qstring)
+        .unwrap_or_default();
+    let value = raw_val
+        .filter(|v| !v.is_null())
+        .map(Variant::to_qstring)
+        .unwrap_or_default();
+    let number_value = if kind == "number" {
+        raw_val.and_then(variant_as_f64).unwrap_or(0.0)
+    } else {
+        0.0
+    };
+    let text_value = if kind == "number" {
+        String::new()
+    } else {
+        value.clone()
+    };
+    let options = field
+        .get("options")
+        .map(VariantExt::to_list)
+        .unwrap_or_default()
+        .iter()
+        .map(Variant::to_qstring)
+        .collect();
+    let min = field.get("min").and_then(variant_as_f64);
+    let max = field.get("max").and_then(variant_as_f64);
+    let step = field.get("step").and_then(variant_as_f64);
+
+    ExtQuestionFieldDto {
+        key,
+        label,
+        kind,
+        placeholder,
+        unit,
+        text_value,
+        number_value,
+        value,
+        options,
+        min,
+        max,
+        step,
     }
 }
 
@@ -5463,5 +5811,144 @@ mod tests {
             view.error
         );
         assert_eq!(view.title, "from-page-key");
+    }
+
+    #[test]
+    fn dispatch_action_choose_suspends_and_resumes_with_selected_option() {
+        let dir = tempdir().expect("temp vault");
+        let root = dir.path().to_string_lossy().into_owned();
+        let rel = "InteractivePick.md";
+        let id = "page:InteractivePick.md";
+        fs::write(
+            dir.path().join(rel),
+            concat!(
+                "---\ntags: [extension]\n---\n\n",
+                "```luau\n",
+                "local picked = \"none\"\n",
+                "brulion.view(\"main\", function()\n",
+                "  return brulion.ui.column({ brulion.ui.heading(\"Picked: \" .. picked) })\n",
+                "end, {\n",
+                "  pick = function()\n",
+                "    local choice = brulion.choose(\"Pick\", {\"A\", \"B\"})\n",
+                "    if choice == nil then\n",
+                "      return \"cancelled\"\n",
+                "    end\n",
+                "    picked = choice\n",
+                "    return choice\n",
+                "  end\n",
+                "})\n",
+                "```\n"
+            ),
+        )
+        .expect("write interactive extension");
+        approve(dir.path(), rel);
+
+        let mut session =
+            VmSession::open_with(&root, "en", switches(&[(id, true)])).expect("open VM session");
+        let act = session.dispatch_action(id, Some("main"), "pick", None, None);
+        assert!(act.ok, "suspended action should be ok: {:?}", act.error);
+        assert!(act.error.is_none());
+        let q = act.question.expect("expected suspended choose question");
+        assert_eq!(q.kind, "choose");
+        assert_eq!(q.title, "Pick");
+        assert_eq!(q.options, vec!["A".to_owned(), "B".to_owned()]);
+        assert_eq!(q.extension_id, id);
+        assert!(!q.is_wasm);
+        assert!(q.serial > 0);
+
+        let resumed =
+            session.answer_suspended_question(q.serial, q.is_wasm, false, Some(&json!("B")));
+        assert!(resumed.ok, "resume failed: {:?}", resumed.error);
+        assert!(resumed.question.is_none());
+        assert_eq!(resumed.output, "B");
+        assert_eq!(resumed.value, json!("B"));
+
+        let after = session.render_view(id, Some("main"), None);
+        assert_eq!(after.title, "Picked: B");
+
+        // Explicit choice in payload still auto-resumes without returning a modal question.
+        let auto = session.dispatch_action(
+            id,
+            Some("main"),
+            "pick",
+            Some(&json!({ "choice": "A" })),
+            None,
+        );
+        assert!(auto.ok, "explicit choice failed: {:?}", auto.error);
+        assert!(auto.question.is_none());
+        assert_eq!(auto.view.title, "Picked: A");
+    }
+
+    #[test]
+    fn run_command_chains_ask_and_form_questions_and_supports_cancel() {
+        let dir = tempdir().expect("temp vault");
+        let root = dir.path().to_string_lossy().into_owned();
+        let rel = "ChainedPrompt.md";
+        let id = "page:ChainedPrompt.md";
+        fs::write(
+            dir.path().join(rel),
+            concat!(
+                "---\ntags: [extension]\n---\n\n",
+                "```luau\n",
+                "brulion.command(\"wizard\", function()\n",
+                "  local name = brulion.ask(\"Exercise name?\")\n",
+                "  if not name then return \"aborted\" end\n",
+                "  local form = brulion.form(\"Log set\\nEnter working set\", {\n",
+                "    { key = \"weight\", label = \"Weight\", value = 80, step = 2.5, unit = \"kg\" },\n",
+                "    { key = \"note\", label = \"Note\", kind = \"text\", value = \"\", placeholder = \"Optional\" },\n",
+                "  })\n",
+                "  if not form then return \"aborted\" end\n",
+                "  return name .. \" \" .. tostring(form.weight) .. \"kg \" .. tostring(form.note)\n",
+                "end)\n",
+                "```\n"
+            ),
+        )
+        .expect("write chained prompt extension");
+        approve(dir.path(), rel);
+
+        let mut session =
+            VmSession::open_with(&root, "en", switches(&[(id, true)])).expect("open VM session");
+        let step1 = session.run_command(id, "wizard", None);
+        assert!(step1.ok, "{:?}", step1.error);
+        let q1 = step1.question.expect("expected ask question");
+        assert_eq!(q1.kind, "ask");
+        assert_eq!(q1.title, "Exercise name?");
+
+        let step2 =
+            session.answer_suspended_question(q1.serial, q1.is_wasm, false, Some(&json!("Squat")));
+        assert!(step2.ok, "{:?}", step2.error);
+        let q2 = step2.question.expect("expected chained form question");
+        assert_eq!(q2.kind, "form");
+        assert_eq!(q2.title, "Log set");
+        assert_eq!(q2.details, "Enter working set");
+        assert_eq!(q2.extension_id, id);
+        assert_eq!(q2.fields.len(), 2);
+        assert_eq!(q2.fields[0].key, "weight");
+        assert_eq!(q2.fields[0].kind, "number");
+        assert_eq!(q2.fields[0].number_value, 80.0);
+        assert_eq!(q2.fields[0].step, Some(2.5));
+        assert_eq!(q2.fields[0].unit, "kg");
+        assert_eq!(q2.fields[1].key, "note");
+        assert_eq!(q2.fields[1].kind, "text");
+        assert_eq!(q2.fields[1].placeholder, "Optional");
+
+        let done = session.answer_suspended_question(
+            q2.serial,
+            q2.is_wasm,
+            false,
+            Some(&json!({ "weight": 100, "note": "easy" })),
+        );
+        assert!(done.ok, "{:?}", done.error);
+        assert!(done.question.is_none());
+        assert_eq!(done.output, "Squat 100kg easy");
+
+        // Cancelling a suspended prompt drops it cleanly.
+        let to_cancel = session.run_command(id, "wizard", None);
+        let q_cancel = to_cancel.question.expect("expected ask to cancel");
+        let cancelled =
+            session.answer_suspended_question(q_cancel.serial, q_cancel.is_wasm, true, None);
+        assert!(cancelled.ok);
+        assert_eq!(cancelled.output, "Cancelled");
+        assert!(cancelled.question.is_none());
     }
 }

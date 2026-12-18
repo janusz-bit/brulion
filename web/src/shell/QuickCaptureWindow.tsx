@@ -410,6 +410,21 @@ export function QuickCaptureBody({
 
   const canSave = (text.trim().length > 0 || voiceNote !== null || isRecording) && !saving;
   const modKeyLabel = isMacOs() ? '⌘' : 'Ctrl';
+  const targetControl = (
+    <SegmentedControl<CaptureTarget>
+      role="radiogroup"
+      ariaLabel={t('captureTargetAria')}
+      testIdPrefix="capture-target"
+      block={compact}
+      value={target}
+      onChange={setTarget}
+      options={[
+        { value: 'journal', label: t('captureTargetJournal') },
+        { value: 'page', label: t('captureTargetPage') },
+        { value: 'task', label: t('captureTargetTask') },
+      ]}
+    />
+  );
 
   return (
     <div
@@ -423,20 +438,18 @@ export function QuickCaptureBody({
       <header
         className="capture__head"
         data-tauri-drag-region={host === 'window' ? '' : undefined}
+        style={
+          compact
+            ? {
+                flexWrap: 'wrap',
+                rowGap: 'var(--brulion-space-2)',
+                paddingBlock: 'var(--brulion-space-2)',
+              }
+            : undefined
+        }
       >
         <span className="capture__title">{t('captureTitle')}</span>
-        <SegmentedControl<CaptureTarget>
-          role="radiogroup"
-          ariaLabel={t('captureTargetAria')}
-          testIdPrefix="capture-target"
-          value={target}
-          onChange={setTarget}
-          options={[
-            { value: 'journal', label: t('captureTargetJournal') },
-            { value: 'page', label: t('captureTargetPage') },
-            { value: 'task', label: t('captureTargetTask') },
-          ]}
-        />
+        {targetControl}
         <Button
           type="button"
           variant="icon"

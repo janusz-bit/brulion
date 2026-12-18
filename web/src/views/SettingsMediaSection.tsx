@@ -431,7 +431,7 @@ export function SettingsMediaSection({
                 }`.trim()}
               >
                 <div className="sp-model-name">
-                  <div className="settings-field-title">{activeSemanticInfo.name}</div>
+                  <div className="settings-field-title">{t('mediaSetModel')}</div>
                   {isE5Model ? (
                     <Badge kind="accent" data-testid="settings-semantic-calibrated">
                       {t('mediaSetBadgeCalibrated')}

@@ -435,7 +435,11 @@ export function StartView() {
                               ) : (
                                 <>
                                   {rv.syncLabel ? (
-                                    <span className="start-recent-row__sync">{rv.syncLabel}</span>
+                                    <span className="start-recent-row__sync">
+                                      {rv.syncLabel.trim().toLowerCase() === 'local'
+                                        ? t('startLocalBadge')
+                                        : rv.syncLabel}
+                                    </span>
                                   ) : null}
                                   {rv.lastOpened ? (
                                     <span className="voice-meta">{rv.lastOpened}</span>

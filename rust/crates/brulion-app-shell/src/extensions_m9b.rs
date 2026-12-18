@@ -916,45 +916,139 @@ fn compute_line_diff(old_src: &str, new_src: &str) -> (Vec<ExtensionDiffLineDto>
 
     let old_lines: Vec<&str> = old_src.lines().collect();
     let new_lines: Vec<&str> = new_src.lines().collect();
-    let mut diff = Vec::new();
+
+    let mut prefix = 0usize;
+    while prefix < old_lines.len()
+        && prefix < new_lines.len()
+        && old_lines[prefix] == new_lines[prefix]
+    {
+        prefix += 1;
+    }
+
+    let mut suffix = 0usize;
+    while old_lines.len() - suffix > prefix
+        && new_lines.len() - suffix > prefix
+        && old_lines[old_lines.len() - 1 - suffix] == new_lines[new_lines.len() - 1 - suffix]
+    {
+        suffix += 1;
+    }
+
+    let mut diff = Vec::with_capacity(old_lines.len().max(new_lines.len()));
     let mut added = 0usize;
     let mut removed = 0usize;
-    let mut i = 0usize;
-    let mut j = 0usize;
 
-    while i < old_lines.len() || j < new_lines.len() {
-        if i < old_lines.len() && j < new_lines.len() && old_lines[i] == new_lines[j] {
-            diff.push(ExtensionDiffLineDto {
-                kind: "context".into(),
-                old_line: Some(i + 1),
-                new_line: Some(j + 1),
-                text: old_lines[i].to_owned(),
-            });
-            i += 1;
-            j += 1;
-        } else if j < new_lines.len()
-            && (i >= old_lines.len()
-                || (i + 1 < old_lines.len() && old_lines[i + 1] != new_lines[j]))
-        {
-            diff.push(ExtensionDiffLineDto {
-                kind: "add".into(),
-                old_line: None,
-                new_line: Some(j + 1),
-                text: new_lines[j].to_owned(),
-            });
-            added += 1;
-            j += 1;
-        } else if i < old_lines.len() {
+    for (idx, text) in old_lines.iter().take(prefix).enumerate() {
+        diff.push(ExtensionDiffLineDto {
+            kind: "context".into(),
+            old_line: Some(idx + 1),
+            new_line: Some(idx + 1),
+            text: (*text).to_owned(),
+        });
+    }
+
+    let old_end = old_lines.len() - suffix;
+    let new_end = new_lines.len() - suffix;
+    let old_mid = &old_lines[prefix..old_end];
+    let new_mid = &new_lines[prefix..new_end];
+    let m = old_mid.len();
+    let n = new_mid.len();
+    const MAX_LCS_CELLS: usize = 250_000;
+
+    if m > 0 && n > 0 && m.saturating_mul(n) <= MAX_LCS_CELLS {
+        let stride = n + 1;
+        let mut dp = vec![0u32; (m + 1) * stride];
+        for i in (0..m).rev() {
+            for j in (0..n).rev() {
+                dp[i * stride + j] = if old_mid[i] == new_mid[j] {
+                    dp[(i + 1) * stride + (j + 1)] + 1
+                } else {
+                    dp[(i + 1) * stride + j].max(dp[i * stride + (j + 1)])
+                };
+            }
+        }
+
+        let mut i = 0usize;
+        let mut j = 0usize;
+        while i < m && j < n {
+            if old_mid[i] == new_mid[j] {
+                diff.push(ExtensionDiffLineDto {
+                    kind: "context".into(),
+                    old_line: Some(prefix + i + 1),
+                    new_line: Some(prefix + j + 1),
+                    text: old_mid[i].to_owned(),
+                });
+                i += 1;
+                j += 1;
+            } else if dp[(i + 1) * stride + j] >= dp[i * stride + (j + 1)] {
+                diff.push(ExtensionDiffLineDto {
+                    kind: "remove".into(),
+                    old_line: Some(prefix + i + 1),
+                    new_line: None,
+                    text: old_mid[i].to_owned(),
+                });
+                removed += 1;
+                i += 1;
+            } else {
+                diff.push(ExtensionDiffLineDto {
+                    kind: "add".into(),
+                    old_line: None,
+                    new_line: Some(prefix + j + 1),
+                    text: new_mid[j].to_owned(),
+                });
+                added += 1;
+                j += 1;
+            }
+        }
+        while i < m {
             diff.push(ExtensionDiffLineDto {
                 kind: "remove".into(),
-                old_line: Some(i + 1),
+                old_line: Some(prefix + i + 1),
                 new_line: None,
-                text: old_lines[i].to_owned(),
+                text: old_mid[i].to_owned(),
             });
             removed += 1;
             i += 1;
         }
+        while j < n {
+            diff.push(ExtensionDiffLineDto {
+                kind: "add".into(),
+                old_line: None,
+                new_line: Some(prefix + j + 1),
+                text: new_mid[j].to_owned(),
+            });
+            added += 1;
+            j += 1;
+        }
+    } else {
+        for (i, text) in old_mid.iter().enumerate() {
+            diff.push(ExtensionDiffLineDto {
+                kind: "remove".into(),
+                old_line: Some(prefix + i + 1),
+                new_line: None,
+                text: (*text).to_owned(),
+            });
+            removed += 1;
+        }
+        for (j, text) in new_mid.iter().enumerate() {
+            diff.push(ExtensionDiffLineDto {
+                kind: "add".into(),
+                old_line: None,
+                new_line: Some(prefix + j + 1),
+                text: (*text).to_owned(),
+            });
+            added += 1;
+        }
     }
+
+    for (k, text) in old_lines[old_end..].iter().enumerate() {
+        diff.push(ExtensionDiffLineDto {
+            kind: "context".into(),
+            old_line: Some(old_end + k + 1),
+            new_line: Some(new_end + k + 1),
+            text: (*text).to_owned(),
+        });
+    }
+
     (diff, added, removed)
 }
 
@@ -1118,11 +1212,17 @@ pub fn extensions_approve_version(
     file.approvals.insert(resolved_id, snap);
     write_vault_json(fs, vault_root, EXT_APPROVALS_PATH, &file)?;
 
+    let message = match lang {
+        UiLanguage::Pl => format!("Zatwierdzono „{title}” na tym urządzeniu."),
+        UiLanguage::De => format!("„{title}“ auf diesem Gerät freigegeben."),
+        UiLanguage::En => format!("Approved “{title}” on this device."),
+    };
+
     Ok(ExtensionApproveVersionResult {
         outcome: "ok".into(),
         hash: live_hash,
         state: "running".into(),
-        message: format!("Approved “{title}” on this device."),
+        message,
     })
 }
 
@@ -1161,6 +1261,15 @@ fn extension_disabled_message(ext_id: &str, lang: UiLanguage) -> String {
     }
 }
 
+fn loc_setting(lang: UiLanguage, en: &'static str, pl: &'static str, de: &'static str) -> String {
+    match lang {
+        UiLanguage::En => en,
+        UiLanguage::Pl => pl,
+        UiLanguage::De => de,
+    }
+    .to_owned()
+}
+
 fn declared_settings_schema(
     ext_id: &str,
     lang: UiLanguage,
@@ -1178,7 +1287,12 @@ fn declared_settings_schema(
             ExtensionSettingRowDto {
                 key: "h-units".into(),
                 kind: "heading".into(),
-                label: "Training preferences".into(),
+                label: loc_setting(
+                    lang,
+                    "Training preferences",
+                    "Preferencje treningowe",
+                    "Trainingseinstellungen",
+                ),
                 description: String::new(),
                 placeholder: String::new(),
                 unit: String::new(),
@@ -1192,9 +1306,13 @@ fn declared_settings_schema(
             ExtensionSettingRowDto {
                 key: "weightUnit".into(),
                 kind: "choice".into(),
-                label: "Weight unit".into(),
-                description: "Used for workout sets, personal records, and body weight logs."
-                    .into(),
+                label: loc_setting(lang, "Weight unit", "Jednostka ciężaru", "Gewichtseinheit"),
+                description: loc_setting(
+                    lang,
+                    "Used for workout sets, personal records, and body weight logs.",
+                    "Używana dla serii treningowych, rekordów życiowych i zapisów wagi.",
+                    "Wird für Trainingssätze, persönliche Rekorde und Körpergewichts-Einträge verwendet.",
+                ),
                 placeholder: String::new(),
                 unit: String::new(),
                 value: json!("kg"),
@@ -1205,19 +1323,29 @@ fn declared_settings_schema(
                 choices: vec![
                     ExtensionSettingChoiceDto {
                         value: "kg".into(),
-                        label: "kg".into(),
+                        label: loc_setting(lang, "kg", "kg", "kg"),
                     },
                     ExtensionSettingChoiceDto {
                         value: "lb".into(),
-                        label: "lb".into(),
+                        label: loc_setting(lang, "lb", "lb", "lb"),
                     },
                 ],
             },
             ExtensionSettingRowDto {
                 key: "restSeconds".into(),
                 kind: "number".into(),
-                label: "Default rest timer".into(),
-                description: "Countdown started after logging a working set.".into(),
+                label: loc_setting(
+                    lang,
+                    "Default rest timer",
+                    "Domyślny timer przerwy",
+                    "Standard-Pausentimer",
+                ),
+                description: loc_setting(
+                    lang,
+                    "Countdown started after logging a working set.",
+                    "Odliczanie uruchamiane po zapisaniu serii roboczej.",
+                    "Countdown, der nach dem Eintragen eines Arbeitssatzes startet.",
+                ),
                 placeholder: String::new(),
                 unit: "s".into(),
                 value: json!(90),
@@ -1230,8 +1358,18 @@ fn declared_settings_schema(
             ExtensionSettingRowDto {
                 key: "trackRpe".into(),
                 kind: "toggle".into(),
-                label: "Show RPE / RIR column".into(),
-                description: "Display effort rating next to weight and reps.".into(),
+                label: loc_setting(
+                    lang,
+                    "Show RPE / RIR column",
+                    "Pokaż kolumnę RPE / RIR",
+                    "RPE- / RIR-Spalte anzeigen",
+                ),
+                description: loc_setting(
+                    lang,
+                    "Display effort rating next to weight and reps.",
+                    "Wyświetlaj ocenę wysiłku obok ciężaru i powtórzeń.",
+                    "Belastungsbewertung neben Gewicht und Wiederholungen anzeigen.",
+                ),
                 placeholder: String::new(),
                 unit: String::new(),
                 value: json!(true),
@@ -1244,9 +1382,19 @@ fn declared_settings_schema(
             ExtensionSettingRowDto {
                 key: "workoutFolder".into(),
                 kind: "text".into(),
-                label: "Workout notes folder".into(),
-                description: "Relative folder inside your notebook for workout logs.".into(),
-                placeholder: "Gym".into(),
+                label: loc_setting(
+                    lang,
+                    "Workout notes folder",
+                    "Folder notatek treningowych",
+                    "Ordner für Trainingsnotizen",
+                ),
+                description: loc_setting(
+                    lang,
+                    "Relative folder inside your notebook for workout logs.",
+                    "Względny folder w notatniku na dzienniki treningowe.",
+                    "Relativer Ordner im Notizbuch für Trainingsprotokolle.",
+                ),
+                placeholder: loc_setting(lang, "Gym", "Siłownia", "Training"),
                 unit: String::new(),
                 value: json!("Gym"),
                 default_value: json!("Gym"),
@@ -1260,7 +1408,12 @@ fn declared_settings_schema(
             ExtensionSettingRowDto {
                 key: "h-habits".into(),
                 kind: "heading".into(),
-                label: "Habit tracker".into(),
+                label: loc_setting(
+                    lang,
+                    "Habit tracker",
+                    "Śledzenie nawyków",
+                    "Gewohnheitstracker",
+                ),
                 description: String::new(),
                 placeholder: String::new(),
                 unit: String::new(),
@@ -1274,8 +1427,18 @@ fn declared_settings_schema(
             ExtensionSettingRowDto {
                 key: "showStreaks".into(),
                 kind: "toggle".into(),
-                label: "Highlight active streaks".into(),
-                description: "Show current and longest streaks on the dashboard.".into(),
+                label: loc_setting(
+                    lang,
+                    "Highlight active streaks",
+                    "Wyróżniaj aktywne serie",
+                    "Aktive Serien hervorheben",
+                ),
+                description: loc_setting(
+                    lang,
+                    "Show current and longest streaks on the dashboard.",
+                    "Pokazuj bieżącą i najdłuższą serię na ekranie głównym.",
+                    "Aktuelle und längste Serien in der Übersicht anzeigen.",
+                ),
                 placeholder: String::new(),
                 unit: String::new(),
                 value: json!(true),
@@ -1288,10 +1451,20 @@ fn declared_settings_schema(
             ExtensionSettingRowDto {
                 key: "weeklyTarget".into(),
                 kind: "number".into(),
-                label: "Default weekly target".into(),
-                description: "Default number of days per week for newly created habits.".into(),
+                label: loc_setting(
+                    lang,
+                    "Default weekly target",
+                    "Domyślny cel tygodniowy",
+                    "Standard-Wochenziel",
+                ),
+                description: loc_setting(
+                    lang,
+                    "Default number of days per week for newly created habits.",
+                    "Domyślna liczba dni w tygodniu dla nowo tworzonych nawyków.",
+                    "Standardanzahl der Tage pro Woche für neue Gewohnheiten.",
+                ),
                 placeholder: String::new(),
-                unit: "d/wk".into(),
+                unit: loc_setting(lang, "d/wk", "dni/tydz.", "T./W."),
                 value: json!(5),
                 default_value: json!(5),
                 min: Some(1.0),
@@ -1304,7 +1477,12 @@ fn declared_settings_schema(
             ExtensionSettingRowDto {
                 key: "h-fsrs".into(),
                 kind: "heading".into(),
-                label: "Spaced repetition".into(),
+                label: loc_setting(
+                    lang,
+                    "Spaced repetition",
+                    "Powtórki rozłożone w czasie",
+                    "Verteiltes Wiederholen",
+                ),
                 description: String::new(),
                 placeholder: String::new(),
                 unit: String::new(),
@@ -1318,10 +1496,20 @@ fn declared_settings_schema(
             ExtensionSettingRowDto {
                 key: "dailyNewLimit".into(),
                 kind: "number".into(),
-                label: "New cards per day".into(),
-                description: "Maximum unseen cards introduced each day.".into(),
+                label: loc_setting(
+                    lang,
+                    "New cards per day",
+                    "Nowe fiszki dziennie",
+                    "Neue Lernkarten pro Tag",
+                ),
+                description: loc_setting(
+                    lang,
+                    "Maximum unseen cards introduced each day.",
+                    "Maksymalna liczba nowych fiszek wprowadzanych każdego dnia.",
+                    "Maximale Anzahl neuer Lernkarten pro Tag.",
+                ),
                 placeholder: String::new(),
-                unit: "cards".into(),
+                unit: loc_setting(lang, "cards", "fiszek", "Karten"),
                 value: json!(20),
                 default_value: json!(20),
                 min: Some(0.0),
@@ -1332,8 +1520,18 @@ fn declared_settings_schema(
             ExtensionSettingRowDto {
                 key: "targetRetention".into(),
                 kind: "number".into(),
-                label: "Target retention".into(),
-                description: "Desired recall probability for FSRS scheduling.".into(),
+                label: loc_setting(
+                    lang,
+                    "Target retention",
+                    "Docelowa zapamiętywalność",
+                    "Ziel-Erinnerungsrate",
+                ),
+                description: loc_setting(
+                    lang,
+                    "Desired recall probability for FSRS scheduling.",
+                    "Docelowe prawdopodobieństwo przypomnienia dla harmonogramu FSRS.",
+                    "Gewünschte Erinnerungswahrscheinlichkeit für die FSRS-Planung.",
+                ),
                 placeholder: String::new(),
                 unit: "%".into(),
                 value: json!(90),
@@ -1346,8 +1544,18 @@ fn declared_settings_schema(
             ExtensionSettingRowDto {
                 key: "showTimer".into(),
                 kind: "toggle".into(),
-                label: "Show card response timer".into(),
-                description: "Display elapsed seconds while reviewing a flashcard.".into(),
+                label: loc_setting(
+                    lang,
+                    "Show card response timer",
+                    "Pokaż stoper odpowiedzi",
+                    "Antwortzeit-Timer anzeigen",
+                ),
+                description: loc_setting(
+                    lang,
+                    "Display elapsed seconds while reviewing a flashcard.",
+                    "Wyświetlaj upływające sekundy podczas powtórki fiszki.",
+                    "Verstrichene Sekunden beim Wiederholen einer Lernkarte anzeigen.",
+                ),
                 placeholder: String::new(),
                 unit: String::new(),
                 value: json!(false),
@@ -1362,7 +1570,12 @@ fn declared_settings_schema(
             ExtensionSettingRowDto {
                 key: "h-ai".into(),
                 kind: "heading".into(),
-                label: "Notebook assistant".into(),
+                label: loc_setting(
+                    lang,
+                    "Notebook assistant",
+                    "Asystent notatnika",
+                    "Notizbuch-Assistent",
+                ),
                 description: String::new(),
                 placeholder: String::new(),
                 unit: String::new(),
@@ -1376,10 +1589,20 @@ fn declared_settings_schema(
             ExtensionSettingRowDto {
                 key: "contextNotes".into(),
                 kind: "number".into(),
-                label: "Context notes per query".into(),
-                description: "How many top-matching notes are attached automatically.".into(),
+                label: loc_setting(
+                    lang,
+                    "Context notes per query",
+                    "Notatki kontekstowe na zapytanie",
+                    "Kontextnotizen pro Anfrage",
+                ),
+                description: loc_setting(
+                    lang,
+                    "How many top-matching notes are attached automatically.",
+                    "Ile najlepiej dopasowanych notatek jest dołączanych automatycznie.",
+                    "Wie viele am besten passende Notizen automatisch angehängt werden.",
+                ),
                 placeholder: String::new(),
-                unit: "notes".into(),
+                unit: loc_setting(lang, "notes", "notatek", "Notizen"),
                 value: json!(6),
                 default_value: json!(6),
                 min: Some(1.0),
@@ -1390,8 +1613,18 @@ fn declared_settings_schema(
             ExtensionSettingRowDto {
                 key: "confirmEdits".into(),
                 kind: "toggle".into(),
-                label: "Always review proposed edits".into(),
-                description: "Show diff cards before applying AI edits to notebook pages.".into(),
+                label: loc_setting(
+                    lang,
+                    "Always review proposed edits",
+                    "Zawsze przeglądaj proponowane zmiany",
+                    "Vorgeschlagene Änderungen immer prüfen",
+                ),
+                description: loc_setting(
+                    lang,
+                    "Show diff cards before applying AI edits to notebook pages.",
+                    "Pokazuj karty różnic przed zastosowaniem zmian AI na stronach notatnika.",
+                    "Diff-Karten vor dem Anwenden von KI-Änderungen auf Notizbuchseiten anzeigen.",
+                ),
                 placeholder: String::new(),
                 unit: String::new(),
                 value: json!(true),
@@ -3312,6 +3545,158 @@ mod tests {
         assert!(
             !is_extension_approved(&fs, "/vault", "Plugins/Companion.md", None),
             "modifying companion .wasm must invalidate approval recorded by record_device_approval"
+        );
+    }
+
+    #[test]
+    fn declared_settings_schema_localizes_all_builtins_for_pl_de_and_en() {
+        let builtins = ["silownia", "nawyki", "fiszki", "asystent"];
+        for ext_id in builtins {
+            let (title_en, rows_en) = declared_settings_schema(ext_id, UiLanguage::En);
+            let (title_pl, rows_pl) = declared_settings_schema(ext_id, UiLanguage::Pl);
+            let (title_de, rows_de) = declared_settings_schema(ext_id, UiLanguage::De);
+
+            assert!(!rows_en.is_empty(), "{ext_id} should declare settings rows");
+            assert_eq!(rows_en.len(), rows_pl.len(), "{ext_id} PL row count");
+            assert_eq!(rows_en.len(), rows_de.len(), "{ext_id} DE row count");
+            assert_ne!(title_en, title_pl, "{ext_id} title should differ in PL");
+            assert_ne!(title_en, title_de, "{ext_id} title should differ in DE");
+
+            for ((en, pl), de) in rows_en.iter().zip(rows_pl.iter()).zip(rows_de.iter()) {
+                assert_eq!(en.key, pl.key);
+                assert_eq!(en.key, de.key);
+                assert_ne!(
+                    en.label, pl.label,
+                    "{ext_id}.{} label not localized for PL: {}",
+                    en.key, pl.label
+                );
+                assert_ne!(
+                    en.label, de.label,
+                    "{ext_id}.{} label not localized for DE: {}",
+                    en.key, de.label
+                );
+                if !en.description.is_empty() {
+                    assert_ne!(
+                        en.description, pl.description,
+                        "{ext_id}.{} description not localized for PL",
+                        en.key
+                    );
+                    assert_ne!(
+                        en.description, de.description,
+                        "{ext_id}.{} description not localized for DE",
+                        en.key
+                    );
+                }
+                if !en.placeholder.is_empty() {
+                    assert_ne!(
+                        en.placeholder, pl.placeholder,
+                        "{ext_id}.{} placeholder not localized for PL",
+                        en.key
+                    );
+                    assert_ne!(
+                        en.placeholder, de.placeholder,
+                        "{ext_id}.{} placeholder not localized for DE",
+                        en.key
+                    );
+                }
+                assert!(
+                    !de.label.contains("Karteikarte") && !de.description.contains("Karteikarte"),
+                    "DE schema for {ext_id}.{} must use Lernkarte(n), not Karteikarte",
+                    en.key
+                );
+            }
+        }
+
+        // Exact spot checks for EN preservation plus PL / DE copy.
+        let (_, gym_en) = declared_settings_schema("silownia", UiLanguage::En);
+        assert_eq!(gym_en[0].label, "Training preferences");
+        assert_eq!(gym_en[1].label, "Weight unit");
+        assert_eq!(gym_en[4].placeholder, "Gym");
+
+        let (_, gym_pl) = declared_settings_schema("silownia", UiLanguage::Pl);
+        assert_eq!(gym_pl[0].label, "Preferencje treningowe");
+        assert_eq!(gym_pl[1].label, "Jednostka ciężaru");
+        assert_eq!(gym_pl[4].placeholder, "Siłownia");
+
+        let (_, gym_de) = declared_settings_schema("silownia", UiLanguage::De);
+        assert_eq!(gym_de[0].label, "Trainingseinstellungen");
+        assert_eq!(gym_de[1].label, "Gewichtseinheit");
+        assert_eq!(gym_de[4].placeholder, "Training");
+    }
+
+    #[test]
+    fn approve_version_localizes_success_message_for_pl_de_and_en() {
+        let fs = brulion_vault::MemFs::new();
+        fs.mkdir_p("/vault/Plugins");
+        let page = "---\ntags: [extension]\n---\n\n```luau\nreturn 1\n```\n";
+        fs.write_file("/vault/Plugins/Sample.md", page.as_bytes(), None);
+
+        let params = ExtensionApproveVersionParams {
+            id: "page:Plugins/Sample.md".into(),
+            path: Some("Plugins/Sample.md".into()),
+            expected_hash: String::new(),
+        };
+
+        let en = extensions_approve_version(&fs, "/vault", None, &params, UiLanguage::En, 100)
+            .expect("approve en");
+        assert_eq!(en.outcome, "ok");
+        assert_eq!(en.message, "Approved “Sample” on this device.");
+
+        let pl = extensions_approve_version(&fs, "/vault", None, &params, UiLanguage::Pl, 101)
+            .expect("approve pl");
+        assert_eq!(pl.outcome, "ok");
+        assert_eq!(pl.message, "Zatwierdzono „Sample” na tym urządzeniu.");
+
+        let de = extensions_approve_version(&fs, "/vault", None, &params, UiLanguage::De, 102)
+            .expect("approve de");
+        assert_eq!(de.outcome, "ok");
+        assert_eq!(de.message, "„Sample“ auf diesem Gerät freigegeben.");
+    }
+
+    #[test]
+    fn compute_line_diff_emits_remove_before_add_on_replacements() {
+        let (lines, added, removed) = compute_line_diff("a\nold\nc", "a\nnew\nc");
+        assert_eq!(added, 1);
+        assert_eq!(removed, 1);
+        let summary: Vec<(&str, &str)> = lines
+            .iter()
+            .map(|l| (l.kind.as_str(), l.text.as_str()))
+            .collect();
+        assert_eq!(
+            summary,
+            vec![
+                ("context", "a"),
+                ("remove", "old"),
+                ("add", "new"),
+                ("context", "c"),
+            ]
+        );
+        assert_eq!(lines[0].old_line, Some(1));
+        assert_eq!(lines[0].new_line, Some(1));
+        assert_eq!(lines[1].old_line, Some(2));
+        assert_eq!(lines[1].new_line, None);
+        assert_eq!(lines[2].old_line, None);
+        assert_eq!(lines[2].new_line, Some(2));
+        assert_eq!(lines[3].old_line, Some(3));
+        assert_eq!(lines[3].new_line, Some(3));
+
+        // Multi-line block substitution also emits removals before additions.
+        let (multi, m_add, m_rem) = compute_line_diff("a\nold1\nold2\nd", "a\nnew1\nnew2\nd");
+        assert_eq!((m_add, m_rem), (2, 2));
+        let multi_summary: Vec<(&str, &str)> = multi
+            .iter()
+            .map(|l| (l.kind.as_str(), l.text.as_str()))
+            .collect();
+        assert_eq!(
+            multi_summary,
+            vec![
+                ("context", "a"),
+                ("remove", "old1"),
+                ("remove", "old2"),
+                ("add", "new1"),
+                ("add", "new2"),
+                ("context", "d"),
+            ]
         );
     }
 }

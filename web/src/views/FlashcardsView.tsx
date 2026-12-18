@@ -16,6 +16,7 @@ import { useI18n } from '@/i18n/useI18n';
 import type { FlashcardOcclusionImage, FlashcardOcclusionMask, FlashcardRating } from '@/rpc';
 import { InlineMarkdown } from '@/shell/InlineMarkdown';
 import { resolveNoteAssetUrl } from '@/shell/assetUrls';
+import { useViewport } from '@/shell/useViewport';
 import { useAppStore } from '@/store/appStore';
 import {
   EditMasksButton,
@@ -168,6 +169,8 @@ export function FlashcardsView() {
   const pushToast = useAppStore((s) => s.pushToast);
   const client = useAppStore((s) => s.client);
   const loadFlashcards = useAppStore((s) => s.loadFlashcards);
+  const viewport = useViewport();
+  const isPhone = viewport.mode === 'phone';
 
   const flashcardsExtension = useMemo(
     () =>
@@ -919,7 +922,7 @@ export function FlashcardsView() {
                       onClick={handleCheckTyped}
                     >
                       <span>{t('flashcardsCheck')}</span>
-                      <Kbd>Enter</Kbd>
+                      {!isPhone ? <Kbd>Enter</Kbd> : null}
                     </Button>
                     <Button
                       variant="ghost"
@@ -933,9 +936,11 @@ export function FlashcardsView() {
                   <div className="flashcard-actions">
                     <Button variant="primary" onClick={() => setFlippedCardId(activeCard.id)}>
                       <span>{t('flashcardsShowAnswer')}</span>
-                      <Kbd>Space</Kbd>
+                      {!isPhone ? <Kbd>Space</Kbd> : null}
                     </Button>
-                    <span className="flashcard-hint">{t('flashcardsFlipHint')}</span>
+                    {!isPhone ? (
+                      <span className="flashcard-hint">{t('flashcardsFlipHint')}</span>
+                    ) : null}
                   </div>
                 )
               ) : (
@@ -952,7 +957,7 @@ export function FlashcardsView() {
                       onClick={() => void handleRate(opt.rating)}
                     >
                       <span className="flashcard-rate-btn__top">
-                        <Kbd>{opt.rating}</Kbd>
+                        {!isPhone ? <Kbd>{opt.rating}</Kbd> : null}
                         <span className="flashcard-rate-btn__label">{opt.label}</span>
                       </span>
                       <span

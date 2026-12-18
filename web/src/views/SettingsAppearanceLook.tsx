@@ -295,7 +295,7 @@ export function SettingsAppearanceLook({
       {/* Size & Density */}
       {shouldShowRow('appearance', 'appearance-scale') ||
       shouldShowRow('appearance', 'appearance-density') ? (
-        <SettingsCard title={`${t('lookScaleTitle')} & ${t('lookDensityTitle')}`}>
+        <SettingsCard title={t('lookScaleAndDensityTitle')}>
           <div
             className={`sheet-row sp-row settings-row--stack-mobile ${
               isRowHighlighted('appearance', 'appearance-scale') ? 'settings-row--search-match' : ''

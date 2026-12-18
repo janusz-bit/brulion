@@ -270,10 +270,14 @@ export function CalendarDayView({
               return (
                 <div
                   key={entry.id}
-                  className="sheet-row calendar-day-view__task-row"
+                  className={`sheet-row calendar-day-view__task-row ${isMobileShell ? 'calendar-day-view__task-row--mobile' : ''}`.trim()}
+                  style={isMobileShell ? { flexWrap: 'wrap', rowGap: 6, alignItems: 'flex-start' } : undefined}
                   data-testid={isMerged ? 'calendar-merged-entry' : 'calendar-day-entry'}
                 >
-                  <span className="calendar-day-view__row-lead">
+                  <span
+                    className="calendar-day-view__row-lead"
+                    style={{ minWidth: 0, flex: isMobileShell ? '1 1 100%' : '1 1 180px' }}
+                  >
                     {entry.hasTask ? (
                       <button
                         type="button"
@@ -312,7 +316,10 @@ export function CalendarDayView({
                       </span>
                     </button>
                   </span>
-                  <span className="calendar-entry__badges">
+                  <span
+                    className="calendar-entry__badges"
+                    style={isMobileShell ? { flexBasis: '100%', paddingLeft: entry.hasTask ? 36 : 24 } : undefined}
+                  >
                     {isMerged ? (
                       <Chip kind={entry.isOverdue ? 'overdue' : entry.done ? 'done' : 'due'}>
                         {t('calendarKindTaskReminder')}

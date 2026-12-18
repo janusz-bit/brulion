@@ -24,7 +24,9 @@ import android.view.ViewGroup
 import android.view.WindowManager
 import android.view.accessibility.AccessibilityManager
 import android.widget.Button
+import android.widget.FrameLayout
 import android.widget.LinearLayout
+import android.widget.ScrollView
 import android.widget.TextView
 import androidx.core.content.ContextCompat
 import androidx.core.view.ViewCompat
@@ -136,6 +138,11 @@ class AlarmActivity : Activity() {
   }
 
   private fun content(reminder: Reminder): View {
+    val scroll = ScrollView(this).apply {
+      isFillViewport = true
+      isVerticalScrollBarEnabled = false
+      setBackgroundColor(color(R.color.brulion_ground))
+    }
     val root = LinearLayout(this)
     root.orientation = LinearLayout.VERTICAL
     root.gravity = Gravity.CENTER_HORIZONTAL
@@ -144,9 +151,9 @@ class AlarmActivity : Activity() {
     val baseRight = dp(32)
     val baseBottom = dp(40)
     root.setPadding(baseLeft, baseTop, baseRight, baseBottom)
-    ViewCompat.setOnApplyWindowInsetsListener(root) { v, insets ->
+    ViewCompat.setOnApplyWindowInsetsListener(scroll) { _, insets ->
       val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
-      v.setPadding(
+      root.setPadding(
         baseLeft + bars.left,
         baseTop + bars.top,
         baseRight + bars.right,
@@ -263,8 +270,6 @@ class AlarmActivity : Activity() {
         setStroke(dp(1), color(R.color.brulion_border_strong))
       }
       setOnClickListener {
-        handled = true
-        ReminderActions.dismiss(this@AlarmActivity, reminder.id)
         openNote(reminder)
       }
     }
@@ -272,7 +277,11 @@ class AlarmActivity : Activity() {
       topMargin = dp(16)
     })
 
-    return root
+    scroll.addView(
+      root,
+      FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+    )
+    return scroll
   }
 
   private fun snooze(reminder: Reminder) {
@@ -299,21 +308,23 @@ class AlarmActivity : Activity() {
         this,
         object : KeyguardManager.KeyguardDismissCallback() {
           override fun onDismissSucceeded() {
+            handled = true
+            ReminderActions.dismiss(this@AlarmActivity, reminder.id)
             launchApp(reminder)
           }
 
           override fun onDismissCancelled() {
             handled = false
-            finish()
           }
 
           override fun onDismissError() {
             handled = false
-            finish()
           }
         }
       )
     } else {
+      handled = true
+      ReminderActions.dismiss(this, reminder.id)
       launchApp(reminder)
     }
   }

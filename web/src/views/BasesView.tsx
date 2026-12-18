@@ -48,6 +48,7 @@ import { useAppStore } from '@/store/appStore';
 import { findDropTargetAtPoint, usePointerDrag } from '@/utils/pointerDnd';
 import { PointerDragGhost } from '@/utils/PointerDragGhost';
 import { BasesMapView } from './BasesMapView';
+import { formatMonthHeading } from './calendarHelpers';
 import '@/styles/views/BasesView.css';
 import {
   checkboxValueFromText,
@@ -421,7 +422,7 @@ export function BaseBlockRenderer({
   onRunQuery,
   onOpenPage,
 }: BaseBlockRendererProps) {
-  const { t } = useI18n();
+  const { t, language } = useI18n();
   const client = useAppStore((s) => s.client);
   const navigate = useAppStore((s) => s.navigate);
   const setPageProperty = useAppStore((s) => s.setPageProperty);
@@ -2667,8 +2668,8 @@ export function BaseBlockRenderer({
             >
               <ChevronLeft size={14} aria-hidden="true" />
             </button>
-            <span className="bv-cal__month">
-              {calMonth.year}-{String(calMonth.month + 1).padStart(2, '0')}
+            <span className="bv-cal__month" data-testid="base-cal-month">
+              {formatMonthHeading(calMonth.year, calMonth.month, language)}
             </span>
             <div style={{ display: 'inline-flex', gap: 4 }}>
               <button

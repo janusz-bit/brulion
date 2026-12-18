@@ -275,7 +275,7 @@ export function SettingsShortcutsSection() {
       {/* Sticky top bar */}
       <div className="sp-keys-bar">
         <div className="settings-search-wrap">
-          <Search size={14} className="settings-search-icon" aria-hidden="true" />
+          <Search size={14} className="settings-search-wrap__icon" aria-hidden="true" />
           <input
             type="search"
             className="b-field settings-search-input"

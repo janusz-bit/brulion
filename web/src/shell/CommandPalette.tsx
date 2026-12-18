@@ -127,6 +127,7 @@ interface PaletteOption {
     | 'page-reading'
     | 'page-toggle-mode'
     | 'toggle-inspector'
+    | 'toggle-chat-pane'
     | 'shortcuts-sheet'
     | 'theme-system'
     | 'language-settings'
@@ -198,6 +199,7 @@ export function CommandPalette() {
   const togglePageFavorite = useAppStore((s) => s.togglePageFavorite);
   const runEditorCommand = useAppStore((s) => s.runEditorCommand);
   const toggleInspector = useAppStore((s) => s.toggleInspector);
+  const toggleChatSidePane = useAppStore((s) => s.toggleChatSidePane);
   const setShortcutsOpen = useAppStore((s) => s.setShortcutsOpen);
   const setAppearance = useAppStore((s) => s.setAppearance);
   const openSettingsSection = useAppStore((s) => s.openSettingsSection);
@@ -668,6 +670,27 @@ export function CommandPalette() {
         lifecycleAction: 'toggle-inspector',
       },
       {
+        id: 'restored-toggle-chat-pane',
+        title: t('aiChatPaneTitle'),
+        description: t('aiChatPaneEmpty'),
+        shortcut: 'Ctrl+Alt+C',
+        group: t('paletteGroupActions'),
+        keywords: [
+          'chat',
+          'czat',
+          'side chat',
+          'czat boczny',
+          'chat-pane',
+          'ai',
+          'asystent',
+          'assistant',
+          'panel',
+          'boczny',
+          'seitenchat',
+        ],
+        lifecycleAction: 'toggle-chat-pane',
+      },
+      {
         id: 'restored-shortcuts',
         title: t('palCmdShortcuts'),
         description: '',
@@ -1114,6 +1137,9 @@ export function CommandPalette() {
         case 'toggle-inspector':
           toggleInspector();
           break;
+        case 'toggle-chat-pane':
+          toggleChatSidePane();
+          break;
         case 'shortcuts-sheet':
           setShortcutsOpen(true);
           break;
@@ -1171,12 +1197,18 @@ export function CommandPalette() {
   };
 
   const renderedGroups: Array<{ label: string; entries: Array<{ option: PaletteOption; index: number }> }> = [];
+  const groupsByLabel = new Map<
+    string,
+    { label: string; entries: Array<{ option: PaletteOption; index: number }> }
+  >();
   items.forEach((option, index) => {
-    const last = renderedGroups[renderedGroups.length - 1];
-    if (last && last.label === option.group) {
-      last.entries.push({ option, index });
+    const existing = groupsByLabel.get(option.group);
+    if (existing) {
+      existing.entries.push({ option, index });
     } else {
-      renderedGroups.push({ label: option.group, entries: [{ option, index }] });
+      const group = { label: option.group, entries: [{ option, index }] };
+      groupsByLabel.set(option.group, group);
+      renderedGroups.push(group);
     }
   });
 
@@ -1256,7 +1288,13 @@ export function CommandPalette() {
                       role="option"
                       aria-selected={active}
                       className={`palette-row ${active ? 'palette-row--active' : ''}`.trim()}
-                      data-testid={option.lifecycleAction === 'open-gym' ? 'cmd-open-gym' : undefined}
+                      data-testid={
+                        option.lifecycleAction === 'open-gym'
+                          ? 'cmd-open-gym'
+                          : option.lifecycleAction === 'toggle-chat-pane'
+                            ? 'cmd-toggle-chat-pane'
+                            : undefined
+                      }
                       onMouseEnter={() => setSelectedIndex(index)}
                       onClick={() => executeOption(option)}
                     >
@@ -1268,6 +1306,8 @@ export function CommandPalette() {
                               size={16}
                               style={{ color: 'var(--brulion-fg)', flexShrink: 0 }}
                             />
+                          ) : option.lifecycleAction === 'toggle-chat-pane' ? (
+                            <Sparkles size={16} style={{ color: 'var(--brulion-fg)', flexShrink: 0 }} />
                           ) : option.lifecycleAction === 'new-from-template' ? (
                             <FilePlus2 size={16} style={{ color: 'var(--brulion-fg)', flexShrink: 0 }} />
                           ) : option.lifecycleAction === 'open-weekly' ? (

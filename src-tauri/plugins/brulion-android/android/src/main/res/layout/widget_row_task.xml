@@ -4,18 +4,22 @@
     android:id="@+id/row_root"
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
-    android:minHeight="40dp"
+    android:minHeight="48dp"
     android:gravity="center_vertical"
     android:orientation="horizontal"
     android:paddingTop="3dp"
     android:paddingBottom="3dp">
 
-    <!-- Tapping the mark checks the task off: as tall as the row. -->
+    <!-- Tapping the mark checks the task off: at least 44x44 dp touch target. -->
     <TextView
         android:id="@+id/row_mark"
-        android:layout_width="24dp"
+        android:layout_width="44dp"
         android:layout_height="match_parent"
-        android:gravity="center_vertical"
+        android:minWidth="44dp"
+        android:minHeight="44dp"
+        android:gravity="center"
+        android:paddingStart="4dp"
+        android:paddingEnd="12dp"
         android:textColor="@color/widget_muted"
         android:textSize="17sp" />
 

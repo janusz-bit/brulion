@@ -532,10 +532,53 @@ export function PdfViewer({
     setRailOpen(false);
   });
 
+  const [stageContentWidth, setStageContentWidth] = useState<number>(0);
+
+  useLayoutEffect(() => {
+    const el = scrollRef.current;
+    if (!el) return;
+    const horizontalPad = viewport.mode === 'phone' ? 20 : 36;
+    const measureClient = () => {
+      const cw = Math.round(el.clientWidth);
+      const next = cw > 0 ? Math.max(180, cw - horizontalPad) : 0;
+      setStageContentWidth((prev) => (prev === next ? prev : next));
+    };
+    measureClient();
+    if (typeof ResizeObserver !== 'undefined') {
+      const ro = new ResizeObserver((entries) => {
+        const entry = entries[0];
+        const rectW = entry?.contentRect?.width ?? 0;
+        const next =
+          rectW > 0
+            ? Math.max(180, Math.floor(rectW) - 4)
+            : el.clientWidth > 0
+              ? Math.max(180, Math.round(el.clientWidth) - horizontalPad)
+              : 0;
+        setStageContentWidth((prev) => (prev === next ? prev : next));
+      });
+      ro.observe(el);
+      return () => ro.disconnect();
+    }
+    window.addEventListener('resize', measureClient);
+    return () => window.removeEventListener('resize', measureClient);
+  }, [viewport.mode]);
+
   const totalPages = Math.max(1, pageCount || 1, detectedTotalPages);
   const safePage = Math.min(Math.max(1, page), totalPages);
   const numericZoom = zoom === 'fit-width' ? 110 : zoom;
-  const pageWidthPx = Math.round((640 * numericZoom) / 100);
+  const fitPageWidth =
+    stageContentWidth > 0
+      ? spread === 'two' && viewport.mode === 'desktop'
+        ? Math.max(180, Math.floor((stageContentWidth - 16) / 2))
+        : stageContentWidth
+      : 0;
+  const base100Width = fitPageWidth > 0 ? Math.min(640, fitPageWidth) : 640;
+  const pageWidthPx =
+    zoom === 'fit-width'
+      ? fitPageWidth > 0
+        ? fitPageWidth
+        : Math.round((640 * 110) / 100)
+      : Math.max(140, Math.round((base100Width * numericZoom) / 100));
   const renderScale = Math.min(2, Math.max(0.75, numericZoom / 100));
 
   const renderedPages = useMemo(() => {
@@ -979,7 +1022,7 @@ export function PdfViewer({
                     onPageChange(Math.max(1, Math.min(totalPages, Number(e.target.value) || 1)))
                   }
                 />
-                <span className="voice-meta" data-testid="pdf-page-total">
+                <span className="pdfv-toolbar__total voice-meta" data-testid="pdf-page-total">
                   / {totalPages}
                 </span>
                 <button

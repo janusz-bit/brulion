@@ -12,6 +12,8 @@ import type {
   AppSettingsSnapshot,
   CalendarItem,
   CsvImportOptionsDto,
+  ExtensionQuestionDto,
+  ExtensionQuestionFieldDto,
   IoCsvAnalysisResult,
   PlatformKind,
   ReminderSoundConfig,
@@ -1113,6 +1115,11 @@ export interface ExtViewResultDto {
   error?: string;
 }
 
+export type ExtSuspendedQuestionDto = ExtensionQuestionDto & {
+  defaultValue?: string;
+  isWasm?: boolean;
+};
+
 export interface ExtActionResultDto {
   ok: boolean;
   view: ExtViewResultDto;
@@ -1120,6 +1127,7 @@ export interface ExtActionResultDto {
   toastTone?: string;
   mutatedPaths: string[];
   openPage?: string;
+  question?: ExtSuspendedQuestionDto;
   error?: string;
 }
 
@@ -1131,6 +1139,7 @@ export interface ExtCommandResultDto {
   toast?: string;
   mutatedPaths: string[];
   elapsedMs: number;
+  question?: ExtSuspendedQuestionDto;
   error?: string;
 }
 
@@ -3756,6 +3765,70 @@ export async function extVmRenderView(options: ExtVmRenderViewOptions): Promise<
   }
 }
 
+function normalizeExtQuestionField(raw: unknown): ExtensionQuestionFieldDto | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const obj = raw as Record<string, unknown>;
+  const key = typeof obj.key === 'string' ? obj.key : '';
+  if (!key) return null;
+  const kind = typeof obj.kind === 'string' && obj.kind ? obj.kind : 'text';
+  const rawValue = typeof obj.value === 'string' ? obj.value : '';
+  const textValue = typeof obj.textValue === 'string' ? obj.textValue : rawValue;
+  const parsedNum =
+    typeof obj.numberValue === 'number' && Number.isFinite(obj.numberValue)
+      ? obj.numberValue
+      : rawValue.trim().length > 0 && Number.isFinite(Number(rawValue))
+        ? Number(rawValue)
+        : typeof obj.min === 'number' && Number.isFinite(obj.min)
+          ? obj.min
+          : 0;
+  return {
+    key,
+    kind,
+    label: typeof obj.label === 'string' && obj.label ? obj.label : key,
+    placeholder: typeof obj.placeholder === 'string' ? obj.placeholder : '',
+    textValue,
+    numberValue: parsedNum,
+    step: typeof obj.step === 'number' && Number.isFinite(obj.step) ? obj.step : 1,
+    unit: typeof obj.unit === 'string' ? obj.unit : '',
+    ...(typeof obj.min === 'number' && Number.isFinite(obj.min) ? { min: obj.min } : {}),
+    ...(typeof obj.max === 'number' && Number.isFinite(obj.max) ? { max: obj.max } : {}),
+  };
+}
+
+function normalizeExtSuspendedQuestion(raw: unknown): ExtSuspendedQuestionDto | undefined {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const obj = raw as Record<string, unknown>;
+  if (typeof obj.serial !== 'number' || !Number.isFinite(obj.serial)) return undefined;
+  const kind = typeof obj.kind === 'string' && obj.kind ? obj.kind : 'ask';
+  const extensionId = typeof obj.extensionId === 'string' ? obj.extensionId : '';
+  const extensionTitle =
+    typeof obj.extensionTitle === 'string' && obj.extensionTitle ? obj.extensionTitle : extensionId;
+  const title = typeof obj.title === 'string' ? obj.title : '';
+  const fields = Array.isArray(obj.fields)
+    ? obj.fields
+        .map(normalizeExtQuestionField)
+        .filter((f): f is ExtensionQuestionFieldDto => f !== null)
+    : [];
+  const options = Array.isArray(obj.options)
+    ? obj.options.filter((o): o is string => typeof o === 'string')
+    : [];
+  return {
+    serial: obj.serial,
+    kind,
+    extensionId,
+    extensionTitle,
+    title,
+    details: typeof obj.details === 'string' ? obj.details : '',
+    placeholder: typeof obj.placeholder === 'string' ? obj.placeholder : '',
+    options,
+    fields,
+    ...(typeof obj.defaultValue === 'string' && obj.defaultValue.length > 0
+      ? { defaultValue: obj.defaultValue }
+      : {}),
+    ...(typeof obj.isWasm === 'boolean' ? { isWasm: obj.isWasm } : {}),
+  };
+}
+
 export async function extVmDispatchAction(
   options: ExtVmDispatchActionOptions,
 ): Promise<ExtActionResultDto> {
@@ -3776,6 +3849,7 @@ export async function extVmDispatchAction(
     if (options.payload) args.payload = options.payload;
     if (options.formState) args.formState = options.formState;
     const res = await invoke<Partial<ExtActionResultDto>>('ext_vm_dispatch_action', args);
+    const question = normalizeExtSuspendedQuestion(res?.question);
     return {
       ok: Boolean(res?.ok),
       view: normalizeExtViewResult(res?.view, options.extensionId, options.viewId ?? ''),
@@ -3789,6 +3863,7 @@ export async function extVmDispatchAction(
       ...(typeof res?.openPage === 'string' && res.openPage.length > 0
         ? { openPage: res.openPage }
         : {}),
+      ...(question ? { question } : {}),
       ...(typeof res?.error === 'string' && res.error.length > 0 ? { error: res.error } : {}),
     };
   } catch (err) {
@@ -3823,6 +3898,7 @@ export async function extVmRunCommand(
     };
     if (options.args) args.args = options.args;
     const res = await invoke<Partial<ExtCommandResultDto>>('ext_vm_run_command', args);
+    const question = normalizeExtSuspendedQuestion(res?.question);
     return {
       ok: Boolean(res?.ok),
       output: typeof res?.output === 'string' ? res.output : '',
@@ -3833,6 +3909,7 @@ export async function extVmRunCommand(
         ? res.mutatedPaths.filter((p): p is string => typeof p === 'string')
         : [],
       elapsedMs: typeof res?.elapsedMs === 'number' ? res.elapsedMs : 0,
+      ...(question ? { question } : {}),
       ...(typeof res?.error === 'string' && res.error.length > 0 ? { error: res.error } : {}),
     };
   } catch (err) {
@@ -9912,7 +9989,21 @@ export async function extVmAnswerQuestion(payload: {
       error: 'Native VM unavailable',
     };
   }
-  return invoke<ExtCommandResultDto>('ext_vm_answer_question', payload);
+  const res = await invoke<Partial<ExtCommandResultDto>>('ext_vm_answer_question', payload);
+  const question = normalizeExtSuspendedQuestion(res?.question);
+  return {
+    ok: Boolean(res?.ok),
+    output: typeof res?.output === 'string' ? res.output : '',
+    value: res?.value ?? null,
+    logs: Array.isArray(res?.logs) ? res.logs.filter((l): l is string => typeof l === 'string') : [],
+    ...(typeof res?.toast === 'string' && res.toast.length > 0 ? { toast: res.toast } : {}),
+    mutatedPaths: Array.isArray(res?.mutatedPaths)
+      ? res.mutatedPaths.filter((p): p is string => typeof p === 'string')
+      : [],
+    elapsedMs: typeof res?.elapsedMs === 'number' ? res.elapsedMs : 0,
+    ...(question ? { question } : {}),
+    ...(typeof res?.error === 'string' && res.error.length > 0 ? { error: res.error } : {}),
+  };
 }
 
 export async function mcpSupervisorStatus(): Promise<McpSupervisorStatusDto> {

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
 import { BACK_PRIORITY, useAndroidBackHandler } from '@/shell/androidBack';
 import { ViewErrorBoundary } from '@/shell/ErrorBoundary';
 import { useOverlay } from '@/shell/overlayStack';
@@ -11,6 +12,8 @@ const FOCUSABLE_SELECTOR = [
   'textarea:not([disabled])',
   '[tabindex]:not([tabindex="-1"])',
 ].join(', ');
+
+let openModalCount = 0;
 
 export interface ModalProps {
   open: boolean;
@@ -79,6 +82,18 @@ export function Modal({
   });
 
   useEffect(() => {
+    if (!open || typeof document === 'undefined') return;
+    openModalCount += 1;
+    document.documentElement.dataset.modalOpen = 'true';
+    return () => {
+      openModalCount = Math.max(0, openModalCount - 1);
+      if (openModalCount === 0) {
+        delete document.documentElement.dataset.modalOpen;
+      }
+    };
+  }, [open]);
+
+  useEffect(() => {
     if (!open) return;
     const dialog = dialogRef.current;
     const active = document.activeElement;
@@ -114,7 +129,7 @@ export function Modal({
     return null;
   }
 
-  return (
+  const modalNode = (
     <div
       className="b-modal-backdrop"
       role="presentation"
@@ -144,4 +159,10 @@ export function Modal({
       </div>
     </div>
   );
+
+  if (typeof document !== 'undefined' && document.body) {
+    return createPortal(modalNode, document.body);
+  }
+
+  return modalNode;
 }

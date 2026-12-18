@@ -51,18 +51,33 @@
   height: 14px;
   border-radius: var(--brulion-radius-xs);
   background: var(--brulion-bg-elevated2);
+  border: 1px solid var(--brulion-border-subtle);
   transition:
     background-color var(--brulion-duration-fast) var(--brulion-ease-enter),
     transform var(--brulion-duration-instant) var(--brulion-ease-enter);
+}
+:root[data-theme='light'] .habit-heatmap__dot {
+  background: var(--brulion-chip-neutral-bg);
+  border-color: var(--brulion-border);
 }
 .habit-heatmap__dot:hover {
   transform: scale(1.15);
 }
 .habit-heatmap__dot--done {
   background: var(--brulion-success);
+  border-color: transparent;
 }
 .habit-heatmap__dot--today {
   background: var(--brulion-accent);
+  border-color: transparent;
+}
+:root[data-theme='light'] .habit-heatmap__dot--done {
+  background: var(--brulion-success);
+  border-color: transparent;
+}
+:root[data-theme='light'] .habit-heatmap__dot--today {
+  background: var(--brulion-accent);
+  border-color: transparent;
 }
 .habit-heatmap__dot--today-empty {
   box-shadow: inset 0 0 0 1.5px var(--brulion-accent);

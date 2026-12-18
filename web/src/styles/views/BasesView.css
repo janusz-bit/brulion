@@ -35,7 +35,27 @@
 @media (max-width: 600px) {
   .base-card .base-card__tabs.b-segmented {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(min(100%, 96px), 1fr));
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 118px), 1fr));
     width: 100%;
   }
+}
+
+:root[data-mobile-shell='true'] .base-card .base-card__tabs.b-segmented {
+  display: flex;
+  flex-wrap: nowrap;
+  width: 100%;
+  overflow-x: auto;
+  scrollbar-width: none;
+  -webkit-overflow-scrolling: touch;
+  padding-right: 20px;
+  mask-image: linear-gradient(to right, black calc(100% - 20px), transparent);
+  -webkit-mask-image: linear-gradient(to right, black calc(100% - 20px), transparent);
+}
+
+:root[data-mobile-shell='true'] .base-card .base-card__tabs.b-segmented::-webkit-scrollbar {
+  display: none;
+}
+
+:root[data-mobile-shell='true'] .base-card .base-card__tabs.b-segmented .base-card__tab {
+  flex: 0 0 auto;
 }

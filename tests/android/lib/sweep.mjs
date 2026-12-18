@@ -284,7 +284,8 @@ async function applyMatrixProfile(app, adb, profile, current) {
     });
     current.theme = profile.theme;
     current.density = profile.density;
-    await sleep(200);
+    // Wait past the 320ms theme-switch veil transition before probing or screenshotting.
+    await sleep(400);
   }
 
   // 2. Editor mode via typed RPC (`settings.changed` updates `state.settings.editorSourceMode`).
@@ -620,7 +621,7 @@ export async function runAndroidQaSweep(
       ).filter(Boolean);
 
       const current = {
-        theme: initialSettings?.dark === false ? 'light' : 'dark',
+        theme: null,
         language: initialSettings?.language ?? 'pl',
         density: initialSettings?.density ?? 'comfortable',
         borderlessSheet: initialBorderless,

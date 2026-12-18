@@ -3,6 +3,7 @@ import {
   ArrowUp,
   FilePlus2,
   FileText,
+  FolderPlus,
   Lock,
   Plus,
   Star,
@@ -50,6 +51,7 @@ export function AllPagesView() {
   const pagesMeta = useAppStore((s) => s.pagesMeta);
   const openPage = useAppStore((s) => s.openPage);
   const createPage = useAppStore((s) => s.createPage);
+  const setFolderModal = useAppStore((s) => s.setFolderModal);
   const setTemplatePickerOpen = useAppStore((s) => s.setTemplatePickerOpen);
   const loadPagesMeta = useAppStore((s) => s.loadPagesMeta);
   const runPagesBulkAction = useAppStore((s) => s.runPagesBulkAction);
@@ -290,7 +292,15 @@ export function AllPagesView() {
           <h1 className="view-title">{t('navAllPages')}</h1>
           <Badge>{filtered.length}</Badge>
         </div>
-        <div style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
+        <div style={{ display: 'inline-flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+          <Button
+            variant="secondary"
+            data-testid="allpages-new-folder-btn"
+            icon={<FolderPlus size={15} />}
+            onClick={() => setFolderModal({ mode: 'create-folder' })}
+          >
+            {t('treeNewFolder')}
+          </Button>
           <Button
             variant="secondary"
             data-testid="allpages-new-from-template-btn"

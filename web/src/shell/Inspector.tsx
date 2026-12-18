@@ -16,6 +16,7 @@ import { CommentsPanel } from './CommentsPanel';
 import { clozeAnswersOfLine, InlineMarkdown, useClozeKinds } from './InlineMarkdown';
 import { slugifyHeading } from './OfmBlocks';
 import { isFlashcardDeckTags, markdownToPreviewText, textHasFlashcardTag } from './plainText';
+import { useViewport } from './useViewport';
 
 const WEEKDAY_SHORT_BY_LANG: Record<UiLanguage, readonly [string, string, string, string, string, string, string]> = {
   pl: ['Pn', 'Wt', 'Śr', 'Cz', 'Pt', 'So', 'Nd'],
@@ -178,6 +179,8 @@ const DAY_LIST_TOMORROW = 2;
 
 export function Inspector() {
   const { t, language } = useI18n();
+  const viewport = useViewport();
+  const isPhone = viewport.mode === 'phone';
   const client = useAppStore((s) => s.client);
   const inspectorTab = useAppStore((s) => s.inspectorTab);
   const setInspectorTab = useAppStore((s) => s.setInspectorTab);
@@ -826,19 +829,21 @@ export function Inspector() {
 
       {inspectorTab === 'stack' ? (
         <div className="inspector-stack" data-testid="inspector-stack-panel">
-          <div className="inspector-stack__header">
-            <span className="inspector-stack__hint">{stackHintLabel}</span>
-            {stackedPages.length > 0 ? (
-              <button
-                type="button"
-                className="inspector-stack__clear"
-                data-testid="inspector-stack-clear"
-                onClick={clearSidebarStack}
-              >
-                {stackClearLabel}
-              </button>
-            ) : null}
-          </div>
+          {!isPhone || stackedPages.length > 0 ? (
+            <div className="inspector-stack__header">
+              {!isPhone ? <span className="inspector-stack__hint">{stackHintLabel}</span> : null}
+              {stackedPages.length > 0 ? (
+                <button
+                  type="button"
+                  className="inspector-stack__clear"
+                  data-testid="inspector-stack-clear"
+                  onClick={clearSidebarStack}
+                >
+                  {stackClearLabel}
+                </button>
+              ) : null}
+            </div>
+          ) : null}
 
           {stackedPages.length === 0 ? (
             <EmptyState message={stackEmptyLabel} />

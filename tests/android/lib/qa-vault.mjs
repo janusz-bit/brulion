@@ -242,8 +242,9 @@ export function buildQaVaultSpec(now = new Date()) {
       ].join('\n'),
     },
     {
-      relPath: 'Szablony/Spotkanie QA.md',
+      relPath: 'templates/Spotkanie QA.md',
       title: 'Spotkanie QA',
+      folderId: 'templates',
       tags: ['szablon'],
       properties: {},
       content: [
@@ -377,7 +378,10 @@ export async function seedQaVaultViaRpc(app, { spec = buildQaVaultSpec(), adb = 
   }
 
   for (const page of spec.pages) {
-    const created = await app.rpc('page.create', { title: page.title });
+    const created = await app.rpc(
+      'page.create',
+      page.folderId ? { title: page.title, folderId: page.folderId } : { title: page.title },
+    );
     let content = page.content;
     for (const [filename, savedPath] of savedPaths.entries()) {
       content = content.replaceAll(`assets/${filename}`, savedPath);

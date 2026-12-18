@@ -18,7 +18,7 @@ export function ShellExtensionQuestion() {
 
   useEffect(() => {
     if (!question) return;
-    setAskText('');
+    setAskText((question as { defaultValue?: string }).defaultValue ?? '');
     setActiveOptionIdx(0);
     const initial: Record<string, string | number> = {};
     for (const f of question.fields) {

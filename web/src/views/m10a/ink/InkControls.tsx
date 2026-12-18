@@ -532,20 +532,30 @@ export function DrawingStylePanel({
 
       <div className="ink-panel__sec">
         <span className="ink-panel__title">{t('drawingOpacityLabel')}</span>
-        <div className="m10a-row">
-          <input
-            type="range"
-            min={10}
-            max={100}
-            step={5}
-            value={Math.round(style.opacity * 100)}
-            className="m10a-slider"
-            aria-label={t('drawingOpacityLabel')}
-            data-testid="drawing-opacity-slider"
-            onChange={(e) => onStyleChange({ opacity: Number(e.target.value) / 100 })}
-          />
-          <span className="m10a-value">{Math.round(style.opacity * 100)}%</span>
-        </div>
+        {(() => {
+          const unitOpacity = Number.isFinite(style.opacity)
+            ? style.opacity > 1
+              ? style.opacity / 100
+              : style.opacity
+            : 1;
+          const opacityPct = Math.round(Math.max(0.05, Math.min(1, unitOpacity)) * 100);
+          return (
+            <div className="m10a-row">
+              <input
+                type="range"
+                min={5}
+                max={100}
+                step={5}
+                value={opacityPct}
+                className="m10a-slider"
+                aria-label={t('drawingOpacityLabel')}
+                data-testid="drawing-opacity-slider"
+                onChange={(e) => onStyleChange({ opacity: Number(e.target.value) / 100 })}
+              />
+              <span className="m10a-value">{opacityPct}%</span>
+            </div>
+          );
+        })()}
       </div>
 
       <div className="ink-panel__sec">

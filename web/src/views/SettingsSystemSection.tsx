@@ -445,7 +445,7 @@ export function SettingsSystemSection({
             <div className="sheet-divider" />
 
             <div
-              className="sheet-row settings-row--stack-mobile"
+              className="sheet-row"
               role="status"
               aria-live="polite"
               data-testid="settings-remote-status-row"

@@ -12,6 +12,7 @@ export function TabStrip() {
   const { t } = useI18n();
   const tabs = useAppStore((s) => s.tabs);
   const activeTabId = useAppStore((s) => s.activeTabId);
+  const activeDestination = useAppStore((s) => s.activeDestination);
   const historyBack = useAppStore((s) => s.historyBack);
   const historyForward = useAppStore((s) => s.historyForward);
   const sidebarOpen = useAppStore((s) => s.sidebarOpen);
@@ -250,22 +251,32 @@ export function TabStrip() {
           onClick={toggleStackedTabs}
           icon={<Layers size={15} />}
         />
-        <Button
-          variant="icon"
-          aria-label={t('toggleSidebar')}
-          aria-pressed={sidebarOpen}
-          title={t('toggleSidebar')}
-          onClick={toggleSidebar}
-          icon={<BrulionIcon name="panel-left" size={16} />}
-        />
-        <Button
-          variant="icon"
-          aria-label={t('toggleInspector')}
-          aria-pressed={inspectorOpen}
-          title={`${t('toggleInspector')} (Ctrl+\\)`}
-          onClick={toggleInspector}
-          icon={<BrulionIcon name="panel-right" size={16} />}
-        />
+        {(() => {
+          const panelsSuppressed =
+            activeDestination === 'settings' || activeDestination === 'agents';
+          return (
+            <>
+              <Button
+                variant="icon"
+                aria-label={t('toggleSidebar')}
+                aria-pressed={!panelsSuppressed && sidebarOpen}
+                disabled={panelsSuppressed}
+                title={t('toggleSidebar')}
+                onClick={toggleSidebar}
+                icon={<BrulionIcon name="panel-left" size={16} />}
+              />
+              <Button
+                variant="icon"
+                aria-label={t('toggleInspector')}
+                aria-pressed={!panelsSuppressed && inspectorOpen}
+                disabled={panelsSuppressed}
+                title={`${t('toggleInspector')} (Ctrl+\\)`}
+                onClick={toggleInspector}
+                icon={<BrulionIcon name="panel-right" size={16} />}
+              />
+            </>
+          );
+        })()}
         <Button
           variant="icon"
           aria-label={t('focusMode')}

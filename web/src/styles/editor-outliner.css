@@ -7,7 +7,7 @@
 
 .block-list {
   position: relative;
-  --eo-gutter: 72px;
+  --eo-gutter: 108px;
   --eo-indent: 24px;
   --eo-body-pad: 22px;
 }

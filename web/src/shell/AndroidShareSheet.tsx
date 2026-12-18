@@ -103,8 +103,10 @@ export function AndroidShareSheet({
   const vaultPath = useAppStore((s) => s.vaultPath);
   const titleId = useId();
   const sheetRef = useRef<HTMLElement | null>(null);
+  const bodyRef = useRef<HTMLDivElement | null>(null);
   const previousFocusRef = useRef<HTMLElement | null>(null);
   const touchStartYRef = useRef<number | null>(null);
+  const swipeEligibleRef = useRef(false);
 
   const initialTarget: AndroidShareTarget =
     defaultTarget === 'newNote' ? 'newPage' : 'journal';
@@ -206,15 +208,38 @@ export function AndroidShareSheet({
     }
   };
 
+  const hasScrolledBody = (target: EventTarget | null): boolean => {
+    const body = bodyRef.current;
+    if (!body || !(target instanceof HTMLElement)) return false;
+    if (!body.contains(target)) return false;
+    let cur: HTMLElement | null = target;
+    while (cur) {
+      if (cur.scrollTop > 0) return true;
+      if (cur === body) break;
+      cur = cur.parentElement;
+    }
+    return false;
+  };
+
   const handleTouchStart = (event: TouchEvent<HTMLElement>) => {
+    if (hasScrolledBody(event.target)) {
+      touchStartYRef.current = null;
+      swipeEligibleRef.current = false;
+      return;
+    }
     touchStartYRef.current = event.touches[0]?.clientY ?? null;
+    swipeEligibleRef.current = true;
   };
 
   const handleTouchEnd = (event: TouchEvent<HTMLElement>) => {
     const startY = touchStartYRef.current;
+    const eligible = swipeEligibleRef.current;
     touchStartYRef.current = null;
+    swipeEligibleRef.current = false;
+    if (!eligible || startY === null) return;
+    if (hasScrolledBody(event.target)) return;
     const endY = event.changedTouches[0]?.clientY;
-    if (startY !== null && endY !== undefined && endY - startY > 72) {
+    if (endY !== undefined && endY - startY > 72) {
       requestClose();
     }
   };
@@ -276,7 +301,7 @@ export function AndroidShareSheet({
           />
         </header>
 
-        <div className="as-sheet__body">
+        <div ref={bodyRef} className="as-sheet__body">
           {mode === 'review' ? (
             <>
               <SegmentedControl<AndroidShareTarget>

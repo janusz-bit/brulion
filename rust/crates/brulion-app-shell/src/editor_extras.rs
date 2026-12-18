@@ -1799,3 +1799,213 @@ fn ends_with_ci(text: &str, suffix: &str) -> bool {
         && text.is_char_boundary(text.len() - suffix.len())
         && text[text.len() - suffix.len()..].eq_ignore_ascii_case(suffix)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::Arc;
+
+    use brulion_vault::{MemFs, SystemClock};
+
+    fn make_rect_dto(id: &str, opacity: Option<i32>) -> DrawingElementDto {
+        DrawingElementDto {
+            id: id.into(),
+            kind: DrawingElementKind::Rect,
+            x: 10.0,
+            y: 20.0,
+            width: 80.0,
+            height: 40.0,
+            points: Vec::new(),
+            stroke_color: "#ff7a66".into(),
+            fill_color: None,
+            stroke_width: 2.0,
+            text: None,
+            svg_path: None,
+            opacity,
+            stroke_dash: None,
+            rotation: None,
+            group_id: None,
+            group_ids: Vec::new(),
+            highlighter: None,
+            font_size: None,
+            start_arrowhead: None,
+            end_arrowhead: None,
+            file_id: None,
+            roundness: None,
+        }
+    }
+
+    fn make_freedraw_dto(id: &str, opacity: Option<i32>) -> DrawingElementDto {
+        DrawingElementDto {
+            id: id.into(),
+            kind: DrawingElementKind::Freedraw,
+            x: 10.0,
+            y: 10.0,
+            width: 60.0,
+            height: 20.0,
+            points: vec![
+                DrawingPointDto {
+                    x: 10.0,
+                    y: 10.0,
+                    pressure: Some(0.5),
+                },
+                DrawingPointDto {
+                    x: 40.0,
+                    y: 20.0,
+                    pressure: Some(0.5),
+                },
+                DrawingPointDto {
+                    x: 70.0,
+                    y: 30.0,
+                    pressure: Some(0.5),
+                },
+            ],
+            stroke_color: "#4dabf7".into(),
+            fill_color: None,
+            stroke_width: 3.0,
+            text: None,
+            svg_path: None,
+            opacity,
+            stroke_dash: None,
+            rotation: None,
+            group_id: None,
+            group_ids: Vec::new(),
+            highlighter: None,
+            font_size: None,
+            start_arrowhead: None,
+            end_arrowhead: None,
+            file_id: None,
+            roundness: None,
+        }
+    }
+
+    #[test]
+    fn drawing_opacity_contract_round_trips_and_writes_expected_svg() {
+        let fs = Arc::new(MemFs::new());
+        let clock = Arc::new(SystemClock);
+        fs.mkdir_p("/vault");
+        let mut vault = Vault::new("/vault", "", fs.clone(), clock);
+        vault.open().expect("open vault");
+        let mut index = VaultIndex::new(dialect_config(vault.config()));
+
+        // 1. Canonical 100% opacity writes no opacity="0.05" (nor opacity="1") and loads cleanly.
+        let params_opaque = DrawingSaveParams {
+            path: Some("assets/opaque.svg".into()),
+            name: None,
+            width: 400.0,
+            height: 300.0,
+            dark_backing: false,
+            elements: vec![
+                make_rect_dto("rect-100", Some(100)),
+                make_freedraw_dto("pen-100", Some(100)),
+                make_rect_dto("rect-none", None),
+            ],
+            insert_into_page_id: None,
+            paper_pattern: None,
+            paper_spacing: None,
+            backdrop_path: None,
+            backdrop_page: None,
+            backdrop_opacity: None,
+        };
+        let (saved_opaque, _) = save_drawing_scene(&mut vault, &mut index, &params_opaque, 1_000)
+            .expect("save opaque drawing");
+        let svg_opaque = String::from_utf8(
+            vault
+                .read_binary(&saved_opaque.path)
+                .expect("opaque svg bytes"),
+        )
+        .expect("utf8 svg");
+        assert!(
+            !svg_opaque.contains("opacity=\"0.05\""),
+            "100% opacity must never produce 0.05: {svg_opaque}"
+        );
+        assert!(
+            !svg_opaque.contains("fill-opacity=\"0.05\""),
+            "100% opacity freedraw must never produce 0.05: {svg_opaque}"
+        );
+        assert!(
+            !svg_opaque.contains(" opacity=\"0."),
+            "100% opacity elements should omit fractional opacity attributes: {svg_opaque}"
+        );
+        let loaded_opaque = read_drawing_scene(
+            &mut vault,
+            &DrawingReadParams {
+                path: saved_opaque.path,
+            },
+        )
+        .expect("read opaque drawing");
+        assert_eq!(loaded_opaque.elements.len(), 3);
+        for el in &loaded_opaque.elements {
+            assert_eq!(
+                el.opacity, None,
+                "canonical 100% opacity loads as None (implicit 100): {:?}",
+                el
+            );
+        }
+
+        // 2. Canonical 50% opacity emits opacity="0.5" / fill-opacity="0.5" and round-trips to Some(50).
+        let params_half = DrawingSaveParams {
+            path: Some("assets/half.svg".into()),
+            name: None,
+            width: 400.0,
+            height: 300.0,
+            dark_backing: false,
+            elements: vec![
+                make_rect_dto("rect-50", Some(50)),
+                make_freedraw_dto("pen-50", Some(50)),
+            ],
+            insert_into_page_id: None,
+            paper_pattern: None,
+            paper_spacing: None,
+            backdrop_path: None,
+            backdrop_page: None,
+            backdrop_opacity: None,
+        };
+        let (saved_half, _) = save_drawing_scene(&mut vault, &mut index, &params_half, 2_000)
+            .expect("save half-opacity drawing");
+        let svg_half =
+            String::from_utf8(vault.read_binary(&saved_half.path).expect("half svg bytes"))
+                .expect("utf8 svg");
+        assert!(
+            svg_half.contains("opacity=\"0.5\""),
+            "rect with opacity 50 should write opacity=\"0.5\": {svg_half}"
+        );
+        assert!(
+            svg_half.contains("fill-opacity=\"0.5\""),
+            "freedraw with opacity 50 should write fill-opacity=\"0.5\": {svg_half}"
+        );
+        let loaded_half = read_drawing_scene(
+            &mut vault,
+            &DrawingReadParams {
+                path: saved_half.path,
+            },
+        )
+        .expect("read half-opacity drawing");
+        assert_eq!(loaded_half.elements.len(), 2);
+        assert_eq!(loaded_half.elements[0].opacity, Some(50));
+        assert_eq!(loaded_half.elements[1].opacity, Some(50));
+
+        // 3. Out-of-range low integer values stay clamped to canonical 5..=100 floor.
+        let clamped_drawing = scene_dto_to_drawing(
+            &DrawingSaveParams {
+                path: None,
+                name: Some("clamped".into()),
+                width: 200.0,
+                height: 200.0,
+                dark_backing: false,
+                elements: vec![make_rect_dto("rect-1", Some(1))],
+                insert_into_page_id: None,
+                paper_pattern: None,
+                paper_spacing: None,
+                backdrop_path: None,
+                backdrop_page: None,
+                backdrop_opacity: None,
+            },
+            3_000,
+            None,
+        );
+        assert_eq!(clamped_drawing.strokes[0].opacity, 5);
+        let dto = element_to_dto(&clamped_drawing.strokes[0], 0).expect("element dto");
+        assert_eq!(dto.opacity, Some(5));
+    }
+}
