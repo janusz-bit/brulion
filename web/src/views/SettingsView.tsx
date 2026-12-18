@@ -294,6 +294,7 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
   const analyzeCsvMemory = useAppStore((s) => s.analyzeCsvMemory);
   const importMemoryFiles = useAppStore((s) => s.importMemoryFiles);
   const refreshCoreData = useAppStore((s) => s.refreshCoreData);
+  const loadAttachments = useAppStore((s) => s.loadAttachments);
   const previewExportPlan = useAppStore((s) => s.previewExportPlan);
   const pushToast = useAppStore((s) => s.pushToast);
   const setAiConfigStore = useAppStore((s) => s.setAiConfig);
@@ -1991,7 +1992,9 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
       } else {
         setImportPreview(null);
         setImportResult(result);
-        await refreshCoreData();
+        // The notes and the list of attachments anew: a bare `![[zdjęcie ż.png]]` of an imported
+        // note is placed (and drawn) by that list.
+        await Promise.all([refreshCoreData(), loadAttachments().catch(() => {})]);
         pushToast({
           id: `io-import-ok-${Date.now()}`,
           message: t('settingsIoImportSuccessToast', {

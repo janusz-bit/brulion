@@ -4875,8 +4875,8 @@ test('import/export round trip: a Polish Obsidian vault (CRLF, front matter, lin
   browser,
 }, testInfo) => {
   const isMobile = testInfo.project.name === 'mobile';
-  // (Page errors and console errors as everywhere, except the picture's own 404: the known
-  // browser-edition defect the "is drawn" test below keeps track of.)
+  // (Page errors, console errors and any 404 fail it, as everywhere: the picture is drawn from the
+  // notebook's own bytes, never asked of the web server.)
   const pageErrors = [];
   const consoleErrors = [];
   const notFound = [];
@@ -4933,9 +4933,9 @@ test('import/export round trip: a Polish Obsidian vault (CRLF, front matter, lin
   // as the one that embeds it.
   expect(picture.referencedBy.map((ref) => ref.pageId)).toEqual([zolwId]);
 
-  // In the app: the note opens, the picture is an image embed of that attachment (whether the
-  // browser can draw it is the next test's), its link resolves to the note one folder deeper,
-  // and the payload is text — nothing ran.
+  // In the app: the note opens, the picture is an image embed of that attachment (its pixels are
+  // the next test's), its link resolves to the note one folder deeper, and the payload is text —
+  // nothing ran.
   const pageView = await openPageFromAllPages(page, isMobile, 'Żółw — łąka');
   await expect(pageView).toContainText('Zażółć gęślą jaźń: ąćęłńóśźż ĄĆĘŁŃÓŚŹŻ');
   await expect(pageView).toContainText(XSS_PAYLOAD);
@@ -4988,10 +4988,8 @@ test('import/export round trip: a Polish Obsidian vault (CRLF, front matter, lin
   expect(dialogs, 'nothing in the note ran as script').toEqual([]);
   await assertNoObjectObjectText(page);
   expect(pageErrors).toEqual([]);
-  expect(notFound.every((p) => p.endsWith('/zdjęcie ż.png')), `only the picture is not found: ${notFound}`).toBe(true);
-  const missingPicture = /^Failed to load resource: the server responded with a status of 404/;
-  expect(consoleErrors.filter((text) => !missingPicture.test(text))).toEqual([]);
-  expect(consoleErrors.length).toBeLessThanOrEqual(notFound.length);
+  expect(notFound, 'nothing the app asked for is missing').toEqual([]);
+  expect(consoleErrors).toEqual([]);
 });
 
 test('import of malformed files: an empty note and a Windows-1250 note are taken without a crash, a broken ZIP is a warning', async ({
@@ -5054,17 +5052,20 @@ test('import of malformed files: an empty note and a Windows-1250 note are taken
 });
 
 test('import: a picture of an imported vault is drawn in the browser edition', async ({ page }, testInfo) => {
-  // Known defects, kept failing on purpose so their fix is noticed (Playwright reports an
-  // expected failure that passes): in the browser edition `attachments.list` gives no
-  // `previewUrl` (brulion-app-shell `workspace_tools.rs`: always `None`), so
-  // `resolveNoteAssetUrl` (web/src/shell/assetUrls.ts) falls back to `/<vault path>` on the web
-  // server, a 404 — the embed shows "Nie udało się wczytać obrazu"; and the import does not
-  // read the list of attachments anew (`refreshCoreData`), so a bare `![[name]]` is not placed
-  // until it is. The desktop app draws it once its list is read again
-  // (tests/desktop/import-export.test.mjs).
-  test.fail(true, 'browser edition: vault pictures resolve to a 404 URL (no previewUrl)');
+  // The notebook lives in the WASM shell's memory, not on the web server: its pictures are drawn
+  // from `blob:` URLs the transport makes of the files' bytes (web/src/rpc/wasmVaultAssets.ts) —
+  // the listed ones as their `previewUrl`, one just saved by its path —, never from `/<vault path>`
+  // on the site (a 404). The import reads the list of attachments anew, so the imported note's bare
+  // `![[zdjęcie ż.png]]` is placed right away.
   const isMobile = testInfo.project.name === 'mobile';
+  const errors = attachErrorCollectors(page);
+  const notFound = [];
+  page.on('response', (res) => {
+    if (res.status() === 404) notFound.push(decodeURIComponent(res.url()));
+  });
+  page.on('requestfailed', (req) => notFound.push(`${req.failure()?.errorText}: ${decodeURIComponent(req.url())}`));
   const { files } = importFixtureSource();
+  const pictureSource = files.find((f) => f.path === PICTURE_SOURCE).data;
 
   await page.goto(`${baseUrl}/`, { waitUntil: 'domcontentloaded' });
   await waitForWasmAppBoot(page);
@@ -5079,13 +5080,50 @@ test('import: a picture of an imported vault is drawn in the browser edition', a
   await card.getByTestId('io-import-run-btn').click();
   await expect(card.getByTestId('io-import-result')).toContainText('Zaimportowano 2 stron i 1 załączników');
 
-  const pageView = await openPageFromAllPages(page, isMobile, 'Żółw — łąka');
+  /** The `<img>`'s drawn size once it has loaded (`error` when it could not be). */
+  const drawnSize = (image) =>
+    image.evaluate((img) =>
+      img.complete ? (img.naturalWidth ? `${img.naturalWidth}x${img.naturalHeight}` : 'error') : 'loading',
+    );
+
+  // The imported note: its bare `![[zdjęcie ż.png]]` drawn with its real pixels, from a blob: URL.
+  let pageView = await openPageFromAllPages(page, isMobile, 'Żółw — łąka');
   const image = pageView.getByTestId('ofm-embed-image').locator('img');
   await expect(image).toHaveCount(1, { timeout: 5_000 });
   await scrollCenter(image);
-  await expect
-    .poll(async () => image.evaluate((img) => (img.complete ? `${img.naturalWidth}x${img.naturalHeight}` : 'loading')), {
-      timeout: 5_000,
-    })
-    .toBe('4x3');
+  await expect.poll(() => drawnSize(image), { timeout: 5_000 }).toBe('4x3');
+  expect(await image.getAttribute('src')).toMatch(/^blob:/);
+  await expect(pageView.getByText('Nie udało się wczytać obrazu')).toHaveCount(0);
+
+  // A picture saved into another note (as a paste does: `page.saveAttachment` writes the file and
+  // appends `![[<its path>]]`), drawn although no list of attachments has named it yet.
+  const pasted = await wasmRpc(page, 'page.saveAttachment', {
+    base64Data: pictureSource.toString('base64'),
+    filename: 'Wklejony obraz — łódź.png',
+    pageId: `${IMPORT_TARGET}/${CEL_SOURCE}`,
+  });
+  expect(pasted.embedMarkdown).toBe(`![[${pasted.path}]]`);
+  pageView = await openPageFromAllPages(page, isMobile, 'Cel — ćma');
+  await expect(pageView).toContainText('Ćma siadła na źdźble trawy nad łąką');
+  const pastedImage = pageView.getByTestId('ofm-embed-image').locator('img');
+  await expect(pastedImage).toHaveCount(1, { timeout: 5_000 });
+  await scrollCenter(pastedImage);
+  await expect.poll(() => drawnSize(pastedImage), { timeout: 5_000 }).toBe('4x3');
+  expect(await pastedImage.getAttribute('src')).toMatch(/^blob:/);
+
+  // The Attachments view: each picture's card drawn from its `previewUrl`.
+  await navigateViaChrome(page, isMobile, CORE_DESTINATIONS.find((d) => d.id === 'attachments'));
+  const collection = page.getByTestId('attachments-collection');
+  await expect(collection).toBeVisible();
+  for (const name of ['zdjęcie ż.png', pasted.path.split('/').pop()]) {
+    const cardImage = collection.locator(`img[alt="${name}"]`);
+    await expect(cardImage, `the card of ${name}`).toHaveCount(1);
+    await scrollCenter(cardImage);
+    await expect.poll(() => drawnSize(cardImage), { timeout: 5_000 }).toBe('4x3');
+    expect(await cardImage.getAttribute('src')).toMatch(/^blob:/);
+  }
+
+  expect(notFound, 'nothing the app asked for is missing').toEqual([]);
+  await assertNoObjectObjectText(page);
+  errors.assertClean();
 });

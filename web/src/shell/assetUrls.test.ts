@@ -1,5 +1,11 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { BrulionClient, createMockTransport, type AttachmentItem } from '@/rpc';
+import {
+  BrulionClient,
+  createMockTransport,
+  createVaultAssetUrls,
+  setActiveVaultAssetUrls,
+  type AttachmentItem,
+} from '@/rpc';
 import { useAppStore } from '@/store/appStore';
 import { findVaultAttachment, resolveNoteAssetUrl } from './assetUrls';
 
@@ -44,6 +50,7 @@ const SAMPLE_ATTACHMENTS: AttachmentItem[] = [
 ];
 
 afterEach(() => {
+  setActiveVaultAssetUrls(null);
   delete window.__TAURI_INTERNALS__;
   useAppStore.getState().dispose();
 });
@@ -133,6 +140,66 @@ describe('assetUrls & non-note followLink routing', () => {
     expect(
       resolveNoteAssetUrl('zdjęcie-żółw.png', '/vault', [], { attachmentsHydrated: true }),
     ).toBe(`asset://localhost/${encodeURIComponent('/vault/zdjęcie-żółw.png')}`);
+  });
+
+  it('in the browser edition draws the notebook\'s own files and never guesses an address on the web server', () => {
+    const png = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 1, 2]);
+    const files = new Map<string, Uint8Array>([
+      ['Załączniki/zdjęcie ż.png', png],
+      ['assets/Wklejony obraz ż.png', png],
+    ]);
+    const reads: string[] = [];
+    let next = 0;
+    const urls = createVaultAssetUrls(
+      {
+        readVaultFile: (p) => {
+          reads.push(p);
+          return files.get(p) ?? null;
+        },
+        listVaultFiles: () =>
+          JSON.stringify(Array.from(files, ([path, b]) => ({ path, size: b.length, mtime: 1 }))),
+      },
+      { createObjectURL: () => `blob:http://localhost/${++next}`, revokeObjectURL: () => {} },
+    );
+    setActiveVaultAssetUrls(urls);
+    const picture: AttachmentItem = {
+      id: 'att-zdjecie',
+      path: 'Załączniki/zdjęcie ż.png',
+      name: 'zdjęcie ż.png',
+      kind: 'image',
+      sizeBytes: png.length,
+      updatedAt: 'dziś',
+      referencedBy: [],
+    };
+    const listed = urls.enrichAttachments({ items: [picture], totalBytes: png.length }, {}).items;
+    const pictureUrl = listed[0]!.previewUrl!;
+    expect(pictureUrl).toMatch(/^blob:/);
+
+    // A bare `![[zdjęcie ż.png]]` and its full path: the listed picture's URL.
+    expect(resolveNoteAssetUrl('zdjęcie ż.png', '/vault', listed)).toBe(pictureUrl);
+    expect(resolveNoteAssetUrl('Załączniki/zdjęcie ż.png', '/vault', listed)).toBe(pictureUrl);
+    // Listed without a URL (a list from before): made from the file's bytes, the same one.
+    expect(resolveNoteAssetUrl('zdjęcie ż.png', '/vault', [picture])).toBe(pictureUrl);
+    // A picture just pasted, not listed yet: read from the notebook by its path.
+    const pasted = resolveNoteAssetUrl('assets/Wklejony obraz ż.png', '/vault', listed);
+    expect(pasted).toMatch(/^blob:/);
+    expect(reads).toContain('assets/Wklejony obraz ż.png');
+    // Not in the notebook: the embed's placeholder, no `/<path>` 404 on the web server.
+    expect(resolveNoteAssetUrl('brak żółwia.png', '/vault', listed)).toBeNull();
+    expect(resolveNoteAssetUrl('Załączniki/brak.png', '/vault', listed)).toBeNull();
+    // Web addresses and ready URLs pass as they are.
+    expect(resolveNoteAssetUrl('https://example.com/ż.png', '/vault', listed)).toBe(
+      'https://example.com/ż.png',
+    );
+    expect(resolveNoteAssetUrl('preview.png', '/vault', SAMPLE_ATTACHMENTS)).toBe(
+      'data:image/png;base64,iVBORw0KGgo=',
+    );
+    // Before the list has answered, a bare name still waits.
+    expect(resolveNoteAssetUrl('zdjęcie ż.png', '/vault', [], { attachmentsHydrated: false })).toBeNull();
+
+    // Without the browser edition (mock, dev) nothing changes.
+    setActiveVaultAssetUrls(null);
+    expect(resolveNoteAssetUrl('brak żółwia.png', '/vault', [])).toBe('/brak żółwia.png');
   });
 
   it('routes followLink for .pdf (#page=N), .canvas, and .svg drawings instead of ignoring them', async () => {
