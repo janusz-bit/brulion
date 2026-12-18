@@ -534,8 +534,9 @@ pub fn save_base_or_row_edit(
             params.value_type.as_deref(),
         )
         .ok_or_else(|| RpcError::invalid_params("Property name is required"))?;
-        let content = vault
-            .read_text(page_id)
+        // Strict: a note that is not UTF-8 would be written back with U+FFFD in its letters,
+        // and one that is there but cannot be read is an error, not a missing page.
+        let content = read_utf8_for_edit(vault, page_id)?
             .ok_or_else(|| RpcError::not_found(format!("Page not found: {page_id}")))?;
         let outcome = apply_row_edit(&content, &edit, today, &English);
         if !outcome.error.is_empty() {
@@ -884,6 +885,14 @@ pub fn list_vault_properties(
     PropertiesListResult { properties }
 }
 
+/// The text of the note at `path` for a change across the whole notebook that writes it back:
+/// `None` — the note is passed by and the others are still changed — when there is no such
+/// file, when it cannot be read (never taken for an empty note) or when it is not UTF-8 (the
+/// vault's lossy read would write U+FFFD in place of its letters).
+fn note_for_edit(vault: &mut Vault, path: &str) -> Option<String> {
+    read_utf8_for_edit(vault, path).ok().flatten()
+}
+
 pub fn manage_vault_properties(
     fs: &dyn VaultFs,
     vault: &mut Vault,
@@ -928,7 +937,8 @@ pub fn manage_vault_properties(
                 .ok_or_else(|| RpcError::invalid_params("newKey is required for rename"))?;
             let paths_list: Vec<String> = index.paths().iter().map(|p| p.to_string()).collect();
             for path in paths_list {
-                let Some(content) = vault.read_text(&path) else {
+                // A note that cannot be read or is not UTF-8 is passed by (see `note_for_edit`).
+                let Some(content) = note_for_edit(vault, &path) else {
                     continue;
                 };
                 let props = read_page_properties(&content);
@@ -966,7 +976,8 @@ pub fn manage_vault_properties(
         "delete" => {
             let paths_list: Vec<String> = index.paths().iter().map(|p| p.to_string()).collect();
             for path in paths_list {
-                let Some(content) = vault.read_text(&path) else {
+                // A note that cannot be read or is not UTF-8 is passed by (see `note_for_edit`).
+                let Some(content) = note_for_edit(vault, &path) else {
                     continue;
                 };
                 let props = read_page_properties(&content);
@@ -2031,10 +2042,12 @@ pub fn save_base64_attachment(
     }
     // The note the link goes into is read before anything is written: a missing one is an
     // error, not an attachment saved with a link reported as appended.
+    // It is read strictly, also before the attachment is written: a note that is not UTF-8
+    // would be written back with U+FFFD in its letters, and one that cannot be read is no
+    // missing page — either refuses the call with no attachment left behind.
     let page_content = match target_page_id.as_deref() {
         Some(pid) => Some(
-            vault
-                .read_text(pid)
+            read_utf8_for_edit(vault, pid)?
                 .ok_or_else(|| RpcError::not_found(format!("Page not found: {pid}")))?,
         ),
         None => None,
@@ -4043,7 +4056,9 @@ pub fn convert_vault_format(
     let mut sample_paths = Vec::new();
 
     for path in paths_list {
-        let Some(orig) = vault.read_text(&path) else {
+        // A note that cannot be read or is not UTF-8 is passed by (see `note_for_edit`), also in
+        // a dry run, so that its plan is what a real run writes.
+        let Some(orig) = note_for_edit(vault, &path) else {
             continue;
         };
         let mut current = orig.clone();

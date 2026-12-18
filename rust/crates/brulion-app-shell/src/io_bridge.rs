@@ -42,6 +42,7 @@ use crate::protocol::{
     IoImportFilesResult, IoMemoryFileDto, PageQrParams, PageQrResult, QrEncodeParams, QrPartDto,
     QrReceiveParams, QrReceiveResult, RpcError,
 };
+use crate::unwritten::read_utf8_for_edit;
 
 const MAX_SAMPLE_PATHS: usize = 25;
 
@@ -223,7 +224,9 @@ pub fn receive_qr_into_vault(
                 date.day()
             )
         };
-        let existing = vault.read_text(&rel).unwrap_or_default();
+        // Strict: an unreadable day is never taken for an empty one, and a day that is not
+        // UTF-8 would be written back with U+FFFD in place of its letters.
+        let existing = read_utf8_for_edit(vault, &rel)?.unwrap_or_default();
         let next = if existing.trim().is_empty() {
             text.to_string()
         } else {
@@ -519,7 +522,8 @@ struct ImportCounts {
     imported_pages: usize,
     /// Attachments written (planned, in a dry run).
     imported_assets: usize,
-    /// Files with no usable path, and files whose write failed.
+    /// Files with no usable path, pages to be appended to a note that cannot be read or is not
+    /// UTF-8, and files whose write failed.
     skipped: usize,
     sample_paths: Vec<String>,
 }
@@ -541,16 +545,33 @@ fn write_imported_files(
             counts.skipped += 1;
             continue;
         }
+        let is_md = norm.to_ascii_lowercase().ends_with(".md");
+
+        // An appended page goes onto the note already there, which is read strictly: one that
+        // cannot be read is never taken for an empty note (it would be replaced by the import
+        // alone), and one that is not UTF-8 would be written back with U+FFFD in its letters.
+        // Such a target is skipped with a warning (also in a dry run, so the plan matches).
+        let existing = if is_md && file.append {
+            match read_utf8_for_edit(vault, &norm) {
+                Ok(existing) => existing,
+                Err(error) => {
+                    warnings.push(error.message);
+                    counts.skipped += 1;
+                    continue;
+                }
+            }
+        } else {
+            None
+        };
         if counts.sample_paths.len() < MAX_SAMPLE_PATHS {
             counts.sample_paths.push(norm.clone());
         }
-        let is_md = norm.to_ascii_lowercase().ends_with(".md");
 
         let written = if dry_run {
             true
         } else if is_md {
             let text = if file.append {
-                let existing = vault.read_text(&norm).unwrap_or_default();
+                let existing = existing.unwrap_or_default();
                 let merged = append_imported(existing.as_bytes(), &file.data);
                 String::from_utf8_lossy(&merged).into_owned()
             } else {

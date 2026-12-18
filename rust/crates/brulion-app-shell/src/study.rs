@@ -33,6 +33,7 @@ use crate::protocol::{
     HabitsSummaryResult, HabitsToggleParams, HabitsToggleResult, HabitsUpdateParams, RpcError,
     UiLanguage,
 };
+use crate::unwritten::read_utf8_for_edit;
 use crate::workspace_tools::is_any_conflict_copy;
 
 const FLASHCARD_STATE_PREFIX: &str = "shell/flashcards/card/";
@@ -1006,8 +1007,13 @@ fn append_review_log_entry(
         preview.trim(),
         card.id
     );
-    let existing = vault.read_text(&log_path).unwrap_or_default();
-    let updated = append_block(&existing, &line);
+    // Best effort, read strictly: a log that cannot be read is never taken for an empty one, and
+    // one that is not UTF-8 would be written back with U+FFFD in its letters. Either is left as
+    // it is; the review itself is kept in the card's state.
+    let Ok(existing) = read_utf8_for_edit(vault, &log_path) else {
+        return;
+    };
+    let updated = append_block(&existing.unwrap_or_default(), &line);
     let _ = vault.write_text(&log_path, &updated, ChangeSource::User);
 }
 
@@ -4532,9 +4538,12 @@ pub fn create_habit(
         };
         let schedule_text = format_habit_schedule_md(&new_habit, language);
         let block = format!("- {}\n  habit:: {schedule_text}", new_habit.name);
-        let existing = vault.read_text(md_path).unwrap_or_default();
-        let updated = append_block(&existing, &block);
-        let _ = vault.write_text(md_path, &updated, ChangeSource::User);
+        // Best effort, read strictly (as the review log): a note that cannot be read or is not
+        // UTF-8 is left as it is; the habit is in `.brulion/habits.json` all the same.
+        if let Ok(existing) = read_utf8_for_edit(vault, md_path) {
+            let updated = append_block(&existing.unwrap_or_default(), &block);
+            let _ = vault.write_text(md_path, &updated, ChangeSource::User);
+        }
     }
 
     Ok(HabitsToggleResult { habit: projected })
