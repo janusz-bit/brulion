@@ -44,6 +44,7 @@ use crate::protocol::{
     ReplaceApplyParams, ReplaceApplyResult, ReplaceFileMatch, ReplacePreviewParams,
     ReplacePreviewResult, ReplaceSample, RpcError, UiLanguage,
 };
+use crate::unwritten::read_utf8_for_edit;
 use crate::vault_ops::{ViewContext, format_updated_at, sync_vault_events};
 
 const CANVAS_TITLE_PREFIX: &str = "shell/canvas/title/";
@@ -1502,7 +1503,9 @@ pub fn preview_replace(
         if !is_replaceable_note(path) || is_any_conflict_copy(path) {
             continue;
         }
-        let Some(content) = vault.read_text(path) else {
+        // A note that cannot be read or is not UTF-8 is passed by (it would be saved with U+FFFD
+        // in place of its letters), the same in the preview as in the apply.
+        let Ok(Some(content)) = read_utf8_for_edit(vault, path) else {
             continue;
         };
 
@@ -1590,7 +1593,9 @@ pub fn apply_replace(
         {
             continue;
         }
-        let Some(content) = vault.read_text(path) else {
+        // A note that cannot be read or is not UTF-8 is passed by (it would be saved with U+FFFD
+        // in place of its letters), the same in the preview as in the apply.
+        let Ok(Some(content)) = read_utf8_for_edit(vault, path) else {
             continue;
         };
 
