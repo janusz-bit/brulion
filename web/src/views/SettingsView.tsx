@@ -147,6 +147,7 @@ import { useAppStore, type SettingsSectionId } from '@/store/appStore';
 import { BACK_PRIORITY, useAndroidBackHandler } from '@/shell/androidBack';
 import { copySecret } from '@/shell/copySecret';
 import { ObsidianSettingsPanels } from '@/shell/ObsidianSettingsPanels';
+import { recordQaSettingsSection } from '@/shell/qaCoverage';
 import { applyBorderlessSheetPreference } from '@/styles/theme';
 import { BackupDownloadZipButton, BrowserSnapshotCard } from './BackupsView';
 import { SettingsCalDavCard } from './SettingsCalDavCard';
@@ -3293,6 +3294,12 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
       ? visibleSectionIds[0]!
       : section;
 
+  useEffect(() => {
+    if (!compact || settingsMobileSection !== null) {
+      recordQaSettingsSection(effectiveSection);
+    }
+  }, [compact, settingsMobileSection, effectiveSection]);
+
   const prevScrolledSectionRef = useRef<SettingsSection>(effectiveSection);
   const prevNavScrollSeqRef = useRef<number>(navScrollSeq);
   useEffect(() => {
@@ -3917,6 +3924,7 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
                 key={lang.code}
                 type="button"
                 className={`sheet-row sheet-row--interactive ${language === lang.code ? 'sheet-row--active' : ''}`.trim()}
+                data-testid={`settings-lang-${lang.code}`}
                 aria-pressed={language === lang.code}
                 onClick={() =>
                   void updateSettings({ language: lang.code }).catch((err) =>

@@ -14,6 +14,7 @@ import { useAppStore, type SettingsSectionId } from '@/store/appStore';
 import { BACK_PRIORITY, useAndroidBackHandler } from './androidBack';
 import { ViewErrorBoundary } from './ErrorBoundary';
 import { Inspector } from './Inspector';
+import { recordQaSurface } from './qaCoverage';
 
 const DRAWER_FOCUSABLE = [
   'a[href]',
@@ -181,15 +182,23 @@ export function MobileChrome({ title }: { title: string }) {
 
   useEffect(() => {
     if (mobileDrawerOpen) {
+      recordQaSurface('mobile-drawer');
       drawerRef.current?.focus();
     }
   }, [mobileDrawerOpen]);
 
   useEffect(() => {
     if (mobileInspectorOpen) {
+      recordQaSurface('mobile-inspector');
       inspectorDrawerRef.current?.focus();
     }
   }, [mobileInspectorOpen]);
+
+  useEffect(() => {
+    if (overflowOpen) {
+      recordQaSurface('mobile-overflow-menu');
+    }
+  }, [overflowOpen]);
 
   const trapContainerTab = useCallback(
     (containerRef: { current: HTMLElement | null }) => (event: KeyboardEvent) => {
@@ -520,6 +529,7 @@ export function MobileChrome({ title }: { title: string }) {
                   type="button"
                   role="menuitem"
                   className="mobile-overflow-menu__item"
+                  data-testid="mobile-overflow-notifications-btn"
                   onClick={() => {
                     setOverflowOpen(false);
                     setNotificationsOpen(true);
@@ -558,6 +568,7 @@ export function MobileChrome({ title }: { title: string }) {
                   type="button"
                   role="menuitem"
                   className="mobile-overflow-menu__item"
+                  data-testid="mobile-overflow-switcher-btn"
                   onClick={() => {
                     setOverflowOpen(false);
                     setSwitcherOpen(true);
@@ -571,6 +582,7 @@ export function MobileChrome({ title }: { title: string }) {
                   type="button"
                   role="menuitem"
                   className="mobile-overflow-menu__item"
+                  data-testid="mobile-overflow-palette-btn"
                   onClick={() => {
                     setOverflowOpen(false);
                     setPaletteOpen(true);
@@ -605,6 +617,7 @@ export function MobileChrome({ title }: { title: string }) {
                     type="button"
                     role="menuitem"
                     className="mobile-overflow-menu__item"
+                    data-testid="mobile-overflow-replace-btn"
                     onClick={() => {
                       setOverflowOpen(false);
                       setGlobalReplaceOpen(true);
@@ -676,6 +689,7 @@ export function MobileChrome({ title }: { title: string }) {
                 key={item.id}
                 type="button"
                 className={`mobile-pill__item ${active ? 'mobile-pill__item--active' : ''}`.trim()}
+                data-destination={item.id}
                 aria-current={active ? 'page' : undefined}
                 onClick={() => void navigate({ destination: item.id }, { recordHistory: false })}
               >
@@ -976,6 +990,8 @@ export function MobileChrome({ title }: { title: string }) {
               <button
                 type="button"
                 className="mobile-drawer__foot-btn"
+                data-destination="settings"
+                data-testid="mobile-drawer-settings-btn"
                 onClick={() => void navigate({ destination: 'settings' })}
               >
                 <BrulionIcon name="settings" size={19} />

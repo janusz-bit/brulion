@@ -1163,6 +1163,13 @@ the previous one left:
    `KEYCODE_HOME` verify that `WindowEvent::Suspended` rewrites `index-cache.bin` immediately
    (without waiting for the 10-minute periodic dirty timer) and the next cold start still parses
    0 notes.
+10. **Mobile QA surface & pairwise option sweep**: seeds a kitchen-sink Polish/EN/DE QA vault
+    (`tests/android/lib/qa-vault.mjs`), sweeps every reachable mobile destination, all 20 Android
+    Settings sections, mobile chrome surfaces/overlays, and the 9-profile 2-way pairwise option
+    matrix (`theme × language × density × borderlessSheet × editorMode × viewport`) via
+    `tests/android/lib/sweep.mjs`, asserting zero uncaught JS errors, zero `render-error`
+    fallbacks, zero horizontal overflow, and 100% pairwise coverage, while writing `qa-report.md`
+    and `qa-report.json` to `dist-android-e2e/`.
 
 Typed and shared text is Polish with diacritics. Every step saves a screenshot (CDP
 `Page.captureScreenshot`, or `adb exec-out screencap` outside the app) to `dist-android-e2e/`;
@@ -1191,6 +1198,12 @@ the whole `logcat.txt`.
   `window.__TAURI_INTERNALS__.invoke('rpc', { method, params })` (present although
   `withGlobalTauri` is `false`). Elements are found by `data-testid` (`tid('journal-day-today')`) or
   by visible text (`{ text, within }`).
+- `mobile-qa.mjs`, `qa-vault.mjs`, `sweep.mjs` — the partially-automated mobile QA helpers:
+  canonical surface manifest (`tests/android/mobile-surface-manifest.json`, kept in 1:1 sync with
+  `DestinationKind`, `SettingsSectionId`, and `AppShell.tsx` overlays by
+  `tests/scripts/tst_mobile_qa_manifest.py`), deterministic 2-way pairwise option-matrix generator,
+  kitchen-sink QA vault seeder, runtime coverage evaluator (`window.__BRULION_QA_COVERAGE__`), and
+  the shared sweep runner used by `scripts/mobile-qa-sweep.mjs` and `.claude/skills/mobile-qa/`.
 
 ### Running it locally
 
@@ -1233,6 +1246,16 @@ await app.disconnect();
 ```
 
 Chrome's `chrome://inspect` on the host shows the same WebView once its port is forwarded.
+
+For full-surface mobile QA without skipping views, settings, or option combinations, run the
+partially-automated sweep CLI (`.claude/skills/mobile-qa/SKILL.md`):
+
+```bash
+node scripts/mobile-qa-sweep.mjs --plan                                  # surface plan + 9-profile pairwise matrix
+node scripts/mobile-qa-sweep.mjs --seed-dir /tmp/brulion-qa-vault        # offline kitchen-sink QA vault
+BRULION_E2E_SERIAL=emulator-5594 node scripts/mobile-qa-sweep.mjs --android --out /tmp/brulion-qa
+node scripts/mobile-qa-sweep.mjs --check-coverage /tmp/brulion-qa/qa-report.json --strict-auto --require-pairwise
+```
 
 ### In CI
 

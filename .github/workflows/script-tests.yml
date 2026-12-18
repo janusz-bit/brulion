@@ -8,6 +8,8 @@
 #     release (packaging/STORES.md);
 #   - tests/scripts/tst_android_resources.py: the Android plugin's string resources — English
 #     default, Polish and German translations with the same keys and placeholders;
+#   - tests/scripts/tst_mobile_qa_manifest.py: tests/android/mobile-surface-manifest.json stays in
+#     1:1 sync with DestinationKind, SettingsSectionId, and AppShell overlays;
 #   - tests/android/unit/*.test.mjs: the Android E2E lane's own helpers (index cache probes, the
 #     report summary; docs/TAURI.md "Android end-to-end tests") — android-e2e.yml runs only nightly
 #     and for labelled pull requests, and its glob does not reach unit/.
@@ -21,6 +23,10 @@ on:
       - scripts/store-manifests.py
       - docs/PRIVACY.md
       - src-tauri/plugins/brulion-android/android/src/main/**
+      - web/src/rpc/protocol.generated.ts
+      - web/src/store/appStore.ts
+      - web/src/shell/AppShell.tsx
+      - scripts/mobile-qa-sweep.mjs
       - tests/android/**
       - tests/**/*.test.mjs
       - tests/**/*.e2e.mjs
@@ -35,6 +41,10 @@ on:
       - scripts/store-manifests.py
       - docs/PRIVACY.md
       - src-tauri/plugins/brulion-android/android/src/main/**
+      - web/src/rpc/protocol.generated.ts
+      - web/src/store/appStore.ts
+      - web/src/shell/AppShell.tsx
+      - scripts/mobile-qa-sweep.mjs
       - tests/android/**
       - tests/**/*.test.mjs
       - tests/**/*.e2e.mjs
@@ -79,6 +89,9 @@ jobs:
 
       - name: Android string resources (tst_android_resources.py)
         run: python3 tests/scripts/tst_android_resources.py
+
+      - name: Mobile QA surface manifest sync (tst_mobile_qa_manifest.py)
+        run: python3 tests/scripts/tst_mobile_qa_manifest.py
 
   android-unit:
     name: Android E2E helpers' unit tests (node --test)

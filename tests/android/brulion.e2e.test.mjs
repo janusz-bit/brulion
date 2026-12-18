@@ -32,6 +32,7 @@ import {
   resolvePrivateShell,
   shellQuote,
 } from './lib/index-cache.mjs';
+import { runAndroidQaSweep } from './lib/sweep.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const OUT = path.resolve(process.env.BRULION_E2E_OUT || path.join(ROOT, 'dist-android-e2e'));
@@ -911,6 +912,62 @@ e2e('opening a notebook adopts legacy .brulion/state into private app storage', 
   }
 });
 
+e2e('mobile QA sweep covers all reachable views, all 20 Android Settings sections, and pairwise options', async (t) => {
+  await app.launch();
+  await app.waitForSelector(tid('journal-day-today'), { timeoutMs: 60_000 });
+
+  const { report } = await runAndroidQaSweep(app, adb, {
+    outDir: OUT,
+    seed: true,
+    includeMatrix: true,
+    screenshots: true,
+  });
+
+  t.diagnostic(
+    `mobile QA sweep: ${report.totals.passed}/${report.totals.total} surfaces passed, ` +
+      `auto missing=${report.totals.autoMissing}, bugs=${report.totals.bugs}, ` +
+      `pairwise=${report.pairwise.coveredPairs}/${report.pairwise.totalPairs}`,
+  );
+
+  // Every Android Settings section (all 20, including Android) must be visited without errors or overflow.
+  assert.equal(
+    report.buckets.settingsSections.total,
+    20,
+    'Android manifest includes all 20 Settings sections',
+  );
+  assert.equal(
+    report.buckets.settingsSections.passed,
+    20,
+    `expected all 20 Android Settings sections to pass: ${JSON.stringify(
+      report.buckets.settingsSections.entries.filter((e) => e.status !== 'PASS'),
+    )}`,
+  );
+
+  // Every automated destination, chrome surface, and automated modal must pass cleanly.
+  const destFails = report.buckets.destinations.entries.filter(
+    (e) => e.automated === 'auto' && e.status !== 'PASS',
+  );
+  assert.deepEqual(destFails, [], `automated destinations failed or missed: ${JSON.stringify(destFails)}`);
+
+  const surfaceFails = report.buckets.surfaces.entries.filter(
+    (e) => e.automated === 'auto' && e.status !== 'PASS',
+  );
+  assert.deepEqual(surfaceFails, [], `mobile chrome surfaces failed: ${JSON.stringify(surfaceFails)}`);
+
+  // Pairwise option matrix (theme x language x density x borderlessSheet x editorMode x viewport)
+  // must achieve 100% 2-way coverage with zero runtime or layout anomalies.
+  assert.equal(
+    report.pairwise.ok,
+    true,
+    `incomplete pairwise option coverage: ${JSON.stringify(report.pairwise)}`,
+  );
+  assert.deepEqual(
+    report.anomalies,
+    [],
+    `mobile QA sweep found anomalies: ${JSON.stringify(report.anomalies)}`,
+  );
+});
+
 e2e('the index cache is written on background and used by the next cold start', async (t) => {
   // The cache is kept for notebooks of 200 notes or more (docs/TAURI.md "The index cache").
   const NOTES = 220;
@@ -1122,4 +1179,60 @@ e2e('the index cache is written on background and used by the next cold start', 
     }
     await rm(localTmp, { recursive: true, force: true }).catch(() => {});
   }
+});
+
+e2e('mobile QA sweep covers all reachable views, all 20 Android Settings sections, and pairwise options', async (t) => {
+  await app.launch();
+  await app.waitForSelector(tid('journal-day-today'), { timeoutMs: 60_000 });
+
+  const { report } = await runAndroidQaSweep(app, adb, {
+    outDir: OUT,
+    seed: true,
+    includeMatrix: true,
+    screenshots: true,
+  });
+
+  t.diagnostic(
+    `mobile QA sweep: ${report.totals.passed}/${report.totals.total} surfaces passed, ` +
+      `auto missing=${report.totals.autoMissing}, bugs=${report.totals.bugs}, ` +
+      `pairwise=${report.pairwise.coveredPairs}/${report.pairwise.totalPairs}`,
+  );
+
+  // Every Android Settings section (all 20, including Android) must be visited without errors or overflow.
+  assert.equal(
+    report.buckets.settingsSections.total,
+    20,
+    'Android manifest includes all 20 Settings sections',
+  );
+  assert.equal(
+    report.buckets.settingsSections.passed,
+    20,
+    `expected all 20 Android Settings sections to pass: ${JSON.stringify(
+      report.buckets.settingsSections.entries.filter((e) => e.status !== 'PASS'),
+    )}`,
+  );
+
+  // Every automated destination, chrome surface, and automated modal must pass cleanly.
+  const destFails = report.buckets.destinations.entries.filter(
+    (e) => e.automated === 'auto' && e.status !== 'PASS',
+  );
+  assert.deepEqual(destFails, [], `automated destinations failed or missed: ${JSON.stringify(destFails)}`);
+
+  const surfaceFails = report.buckets.surfaces.entries.filter(
+    (e) => e.automated === 'auto' && e.status !== 'PASS',
+  );
+  assert.deepEqual(surfaceFails, [], `mobile chrome surfaces failed: ${JSON.stringify(surfaceFails)}`);
+
+  // Pairwise option matrix (theme x language x density x borderlessSheet x editorMode x viewport)
+  // must achieve 100% 2-way coverage with zero runtime or layout anomalies.
+  assert.equal(
+    report.pairwise.ok,
+    true,
+    `incomplete pairwise option coverage: ${JSON.stringify(report.pairwise)}`,
+  );
+  assert.deepEqual(
+    report.anomalies,
+    [],
+    `mobile QA sweep found anomalies: ${JSON.stringify(report.anomalies)}`,
+  );
 });
