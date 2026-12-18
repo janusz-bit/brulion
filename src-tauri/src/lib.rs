@@ -531,6 +531,9 @@ pub fn run() {
                 .app_data_dir()
                 .or_else(|_| app.path().app_config_dir())
                 .ok();
+            // Reminder delivery/missed state (`LocalStore`) stays under `app_data_dir()` so
+            // existing users keep their reminder history; CalDAV calendar caches are resolved
+            // separately from `backend.state_dir()` via `integrations::caldav_state_dir`.
             let reminders_store_dir = app
                 .path()
                 .app_data_dir()
@@ -703,9 +706,11 @@ fn manage_runtime_state<R: tauri::Runtime>(
         close_to_tray.set_enabled(backend.close_to_tray());
     }
     let initial_vault = backend.active_vault_path().map(str::to_owned);
+    let caldav_state_dir = integrations::caldav_state_dir(app, &backend);
     app.manage(Mutex::new(backend));
     app.manage(Mutex::new(integrations_state));
-    let reminder_runtime = reminders::ReminderRuntime::start(app.clone(), reminders_store_dir);
+    let reminder_runtime =
+        reminders::ReminderRuntime::start(app.clone(), reminders_store_dir, caldav_state_dir);
     app.manage(reminder_runtime);
     timeline.mark("reminders");
     automation_runtime.set_background_loop_active(true);
