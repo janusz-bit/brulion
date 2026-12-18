@@ -432,7 +432,12 @@ pub struct ReminderEngine {
     scheduler: ReminderScheduler,
     notifier: DesktopNotifier,
     fs: Arc<dyn VaultFs>,
+    /// Base directory for device-local reminder delivery persistence (`<store_dir>/reminders/`).
     store_dir: Option<PathBuf>,
+    /// Base directory where CalDAV sync stores cached calendars (`<caldav_state_dir>/calendars/`),
+    /// resolved via [`crate::integrations::caldav_state_dir`] (`backend.state_dir()` /
+    /// `app_config_dir()` on Linux).
+    caldav_state_dir: Option<PathBuf>,
     caldav_dir: Option<PathBuf>,
     store: Option<LocalStore>,
     active_vault: Option<String>,
@@ -462,6 +467,7 @@ impl ReminderEngine {
         bus: Option<Box<dyn NotificationBus>>,
         fs: Arc<dyn VaultFs>,
         store_dir: Option<PathBuf>,
+        caldav_state_dir: Option<PathBuf>,
         time_zone_provider: TimeZoneProvider,
         clock: Arc<dyn Fn() -> ZonedDateTime + Send + Sync>,
     ) -> Self {
@@ -484,6 +490,7 @@ impl ReminderEngine {
             notifier,
             fs,
             store_dir,
+            caldav_state_dir,
             caldav_dir: None,
             store: None,
             active_vault: None,
@@ -535,7 +542,10 @@ impl ReminderEngine {
                 _ => None,
             };
             self.caldav_dir = vault_path.and_then(|vp| {
-                crate::integrations::caldav_store_dir_for_vault(self.store_dir.as_deref(), vp)
+                crate::integrations::caldav_store_dir_for_vault(
+                    self.caldav_state_dir.as_deref(),
+                    vp,
+                )
             });
             self.known_missed_count = 0;
         }
@@ -1621,10 +1631,19 @@ pub struct ReminderRuntime {
 
 impl ReminderRuntime {
     /// Starts the background reminder scheduler on desktop, or returns a lightweight Android handle.
-    pub fn start<R: Runtime>(app: AppHandle<R>, store_dir: Option<PathBuf>) -> Self {
+    ///
+    /// `store_dir` holds the reminder scheduler's own delivery/missed `LocalStore`
+    /// (`app_data_dir()`), whereas `caldav_state_dir` is the base directory where CalDAV sync
+    /// writes cached calendars ([`crate::integrations::caldav_state_dir`], i.e.
+    /// `backend.state_dir()` / `app_config_dir()`).
+    pub fn start<R: Runtime>(
+        app: AppHandle<R>,
+        store_dir: Option<PathBuf>,
+        caldav_state_dir: Option<PathBuf>,
+    ) -> Self {
         #[cfg(target_os = "android")]
         {
-            let _ = (app, store_dir);
+            let _ = (app, store_dir, caldav_state_dir);
             Self {}
         }
 
@@ -1674,6 +1693,7 @@ impl ReminderRuntime {
                         bus_box,
                         Arc::new(StdFs::new()),
                         store_dir,
+                        caldav_state_dir,
                         system_time_zone_provider(),
                         clock,
                     );
@@ -2220,13 +2240,8 @@ async fn open_notebook_caldav_alarms<R: Runtime>(
             .try_state::<Mutex<AppBackend>>()
             .ok_or_else(|| "Backend state is not initialized".to_owned())?;
         let backend = state.lock().unwrap_or_else(|e| e.into_inner());
-        // The state folder as `caldav_sync_now` and `caldav_list_events` resolve it.
-        let state_dir = backend.state_dir().or_else(|| {
-            app.path()
-                .app_data_dir()
-                .or_else(|_| app.path().app_config_dir())
-                .ok()
-        });
+        // The state folder as `caldav_sync_now`, `caldav_list_events`, and `ReminderEngine` resolve it.
+        let state_dir = crate::integrations::caldav_state_dir(app, &backend);
         (
             backend.settings_snapshot(),
             backend.active_vault_path().map(str::to_owned),
@@ -2679,6 +2694,7 @@ mod tests {
             Some(Box::new(fake_bus.clone())),
             Arc::new(StdFs::new()),
             Some(tmp.path().join("state")),
+            Some(tmp.path().join("state")),
             Arc::new(|| TimeZone::UTC),
             engine_clock,
         );
@@ -2852,6 +2868,7 @@ mod tests {
             Some(Box::new(fake_bus1)),
             Arc::clone(&mem) as Arc<dyn VaultFs>,
             Some(store_dir.clone()),
+            Some(store_dir.clone()),
             Arc::new(|| TimeZone::UTC),
             Arc::clone(&clock_fn) as Arc<dyn Fn() -> ZonedDateTime + Send + Sync>,
         );
@@ -2869,6 +2886,7 @@ mod tests {
         let mut engine2 = ReminderEngine::new(
             Some(Box::new(fake_bus2)),
             Arc::clone(&mem) as Arc<dyn VaultFs>,
+            Some(store_dir.clone()),
             Some(store_dir),
             Arc::new(|| TimeZone::UTC),
             clock_fn,
@@ -2940,6 +2958,7 @@ mod tests {
             let mut engine = ReminderEngine::new(
                 Some(Box::new(bus.clone())),
                 Arc::new(StdFs::new()),
+                Some(tmp.path().join("state")),
                 Some(tmp.path().join("state")),
                 provider,
                 clock,
@@ -3168,10 +3187,16 @@ mod tests {
         assert_eq!(scheduled_rem[0].ring_minutes, None);
     }
 
-    /// A calendar store as the last CalDAV sync left it on the phone: "Praca" (its alarms
-    /// `praca_alarms`) with "Wizyta u dentysty ąę" on 2026-12-08 at 10:00 in Warsaw and a
-    /// `VALARM` half an hour before, and "Cichy" (alarms off) with an event of its own.
-    fn cached_caldav_store(praca_alarms: bool) -> (tempfile::TempDir, PathBuf) {
+    /// Populates `store_dir` as a cached CalDAV calendar store left by `run_caldav_sync_blocking`:
+    /// "Praca" (its alarms `praca_alarms`) with "Wizyta u dentysty ąę" starting at `dentist_start_utc`
+    /// and ending at `dentist_end_utc` with a `VALARM` half an hour before (`-PT30M`), and "Cichy"
+    /// (alarms off) with an event of its own.
+    fn populate_cached_caldav_store_at(
+        store_dir: &Path,
+        praca_alarms: bool,
+        dentist_start_utc: &str,
+        dentist_end_utc: &str,
+    ) {
         use brulion_caldav::files::StdFiles;
         use brulion_caldav::store::{
             Account, CalendarEntry, CalendarSettings, CalendarState, CalendarStore, Resource,
@@ -3222,8 +3247,6 @@ mod tests {
             ..CalendarEntry::default()
         };
 
-        let dir = tempfile::tempdir().unwrap();
-        let store_dir = dir.path().join("calendars").join("zeszyt-ąę");
         let mut store =
             CalendarStore::new(&store_dir.to_string_lossy(), std::rc::Rc::new(StdFiles));
         assert!(store.save_settings(&CalendarSettings {
@@ -3242,12 +3265,11 @@ mod tests {
         for (calendar, resource) in [
             (
                 "c-praca",
-                // 10:00 in Warsaw (CET) is 09:00Z.
                 event(
                     "dentysta-1",
                     "Wizyta u dentysty ąę",
-                    "20261208T090000Z",
-                    "20261208T100000Z",
+                    dentist_start_utc,
+                    dentist_end_utc,
                 ),
             ),
             (
@@ -3267,6 +3289,23 @@ mod tests {
             );
             assert!(store.save_state(calendar, &state));
         }
+    }
+
+    fn populate_cached_caldav_store(store_dir: &Path, praca_alarms: bool) {
+        // 10:00 in Warsaw (CET) is 09:00Z.
+        populate_cached_caldav_store_at(
+            store_dir,
+            praca_alarms,
+            "20261208T090000Z",
+            "20261208T100000Z",
+        );
+    }
+
+    /// A calendar store as the last CalDAV sync left it on the phone.
+    fn cached_caldav_store(praca_alarms: bool) -> (tempfile::TempDir, PathBuf) {
+        let dir = tempfile::tempdir().unwrap();
+        let store_dir = dir.path().join("calendars").join("zeszyt-ąę");
+        populate_cached_caldav_store(&store_dir, praca_alarms);
         (dir, store_dir)
     }
 
@@ -3436,5 +3475,268 @@ mod tests {
         );
         assert!(!de_rem.ok);
         assert!(de_rem.message.contains("Android"));
+    }
+
+    #[test]
+    fn desktop_engine_reads_caldav_valarms_from_state_dir_not_data_dir() {
+        let tmp = tempfile::tempdir().unwrap();
+        let vault_dir = tmp.path().join("Zeszyt ąę");
+        std::fs::create_dir_all(&vault_dir).unwrap();
+        std::fs::write(vault_dir.join("Notatka.md"), "- zwykła notatka\n").unwrap();
+
+        // Distinct Linux XDG directories: CalDAV sync writes under `config_dir` (`backend.state_dir()`),
+        // while reminder delivery `LocalStore` lives under `data_dir` (`reminders_store_dir`).
+        let config_dir = tmp.path().join("xdg-config").join("brulion");
+        let data_dir = tmp.path().join("xdg-data").join("brulion");
+        std::fs::create_dir_all(&config_dir).unwrap();
+        std::fs::create_dir_all(&data_dir).unwrap();
+
+        let state_path = crate::paths::vault_state_path(&config_dir);
+        let backend = AppBackend::with_shell_config(
+            Arc::new(StdFs::new()),
+            Arc::new(FixedClock::new(
+                jiff::civil::date(2026, 12, 8).at(9, 0, 0, 0),
+                warsaw_at(2026, 12, 8, 9, 0).timestamp().as_millisecond(),
+            )),
+            brulion_app_shell::ShellConfig {
+                vault_path: Some(vault_dir.to_string_lossy().into_owned()),
+                time_zone: warsaw(),
+                language: UiLanguage::Pl,
+                ..brulion_app_shell::ShellConfig::default()
+            },
+            Some(state_path),
+        );
+        assert_eq!(backend.state_dir().as_deref(), Some(config_dir.as_path()));
+
+        // Write the cached CalDAV store into the exact path `run_caldav_sync_blocking` produces
+        // from `backend.state_dir()` (`config_dir/calendars/<vault_id>`), leaving `data_dir` empty.
+        let active_vault = backend.active_vault_path().expect("open vault");
+        let vault_validated = crate::paths::validate_root(active_vault).unwrap();
+        let vault_root_norm = crate::paths::normalize_root_str(&vault_validated.to_string_lossy());
+        let mut vault = brulion_vault::Vault::new(
+            &vault_root_norm,
+            "",
+            Arc::new(StdFs::new()),
+            Arc::new(brulion_vault::SystemClock),
+        );
+        vault.open().unwrap();
+        let sync_caldav_dir = crate::integrations::caldav_store_dir(
+            backend.state_dir().as_deref(),
+            &vault_root_norm,
+            vault.id(),
+        );
+        assert!(sync_caldav_dir.starts_with(&config_dir));
+        populate_cached_caldav_store(&sync_caldav_dir, true);
+
+        let data_caldav_dir = crate::integrations::caldav_store_dir(
+            Some(data_dir.as_path()),
+            &vault_root_norm,
+            vault.id(),
+        );
+        assert_ne!(sync_caldav_dir, data_caldav_dir);
+        assert!(!data_caldav_dir.exists());
+
+        let clock_state = Arc::new(Mutex::new(warsaw_at(2026, 12, 8, 9, 0)));
+        let engine_clock: Arc<dyn Fn() -> ZonedDateTime + Send + Sync> = {
+            let cs = Arc::clone(&clock_state);
+            Arc::new(move || cs.lock().unwrap().clone())
+        };
+        let fake_bus = FakeBus::new();
+        let mut engine = ReminderEngine::new(
+            Some(Box::new(fake_bus.clone())),
+            Arc::new(StdFs::new()),
+            Some(data_dir.clone()),
+            backend.state_dir(),
+            Arc::new(warsaw),
+            engine_clock,
+        );
+
+        let _ = engine.sync_state(
+            backend.active_vault_path(),
+            backend.active_index(),
+            polish_settings(),
+            true,
+        );
+
+        let st = engine.status();
+        assert_eq!(st.upcoming_count, 1, "upcoming={:?}", st.upcoming);
+        assert_eq!(st.upcoming[0].title, "Wizyta u dentysty ąę");
+        assert_eq!(st.upcoming[0].date, "2026-12-08");
+        assert_eq!(st.upcoming[0].time, "09:30");
+        assert_eq!(st.upcoming[0].path, "calendar:2026-12-08");
+        assert_eq!(st.next_fire_at.as_deref(), Some("2026-12-08 09:30"));
+
+        // Advance clock to 09:30 Warsaw (-PT30M before 10:00 event): the CalDAV alarm fires.
+        *clock_state.lock().unwrap() = warsaw_at(2026, 12, 8, 9, 30);
+        let fired = engine.tick(backend.active_index(), Instant::now());
+        assert_eq!(fired.scheduler_events.len(), 1);
+        assert_eq!(fake_bus.borrow().sent.len(), 1);
+        let sent = &fake_bus.borrow().sent[0];
+        assert!(
+            sent.summary.contains("Wizyta u dentysty ąę"),
+            "{}",
+            sent.summary
+        );
+        assert!(sent.body.contains("Praca"), "{}", sent.body);
+        assert!(sent.body.contains("Gabinet „Uśmiech”"), "{}", sent.body);
+
+        // Reminder delivery persistence (`LocalStore`) stays under `data_dir`, not `config_dir`.
+        engine.stop_scheduler();
+        let data_local_store = store_path_for_vault(&data_dir, active_vault);
+        let config_local_store = store_path_for_vault(&config_dir, active_vault);
+        assert!(
+            data_local_store.is_file(),
+            "LocalStore must stay under data_dir: {}",
+            data_local_store.display()
+        );
+        assert!(
+            !config_local_store.exists(),
+            "LocalStore must not move to config_dir: {}",
+            config_local_store.display()
+        );
+    }
+
+    #[test]
+    fn desktop_engine_uses_in_vault_caldav_fallback_when_state_dir_is_none() {
+        let tmp = tempfile::tempdir().unwrap();
+        let vault_dir = tmp.path().join("Zeszyt źródło");
+        let data_dir = tmp.path().join("xdg-data").join("brulion");
+        std::fs::create_dir_all(&vault_dir).unwrap();
+        std::fs::create_dir_all(&data_dir).unwrap();
+        std::fs::write(vault_dir.join("Notatka.md"), "- notatka\n").unwrap();
+
+        let backend = AppBackend::with_shell_config(
+            Arc::new(StdFs::new()),
+            Arc::new(FixedClock::new(
+                jiff::civil::date(2026, 12, 8).at(9, 0, 0, 0),
+                warsaw_at(2026, 12, 8, 9, 0).timestamp().as_millisecond(),
+            )),
+            brulion_app_shell::ShellConfig {
+                vault_path: Some(vault_dir.to_string_lossy().into_owned()),
+                time_zone: warsaw(),
+                language: UiLanguage::Pl,
+                ..brulion_app_shell::ShellConfig::default()
+            },
+            None,
+        );
+        assert_eq!(backend.state_dir(), None);
+
+        let active_vault = backend.active_vault_path().expect("open vault");
+        let fallback_caldav_dir =
+            crate::integrations::caldav_store_dir_for_vault(None, active_vault)
+                .expect("in-vault fallback caldav dir");
+        assert!(fallback_caldav_dir.ends_with(Path::new(".brulion").join("calendars")));
+        populate_cached_caldav_store(&fallback_caldav_dir, true);
+
+        let clock_state = Arc::new(Mutex::new(warsaw_at(2026, 12, 8, 9, 0)));
+        let engine_clock: Arc<dyn Fn() -> ZonedDateTime + Send + Sync> = {
+            let cs = Arc::clone(&clock_state);
+            Arc::new(move || cs.lock().unwrap().clone())
+        };
+        let fake_bus = FakeBus::new();
+        let mut engine = ReminderEngine::new(
+            Some(Box::new(fake_bus.clone())),
+            Arc::new(StdFs::new()),
+            Some(data_dir.clone()),
+            None,
+            Arc::new(warsaw),
+            engine_clock,
+        );
+
+        let _ = engine.sync_state(
+            backend.active_vault_path(),
+            backend.active_index(),
+            polish_settings(),
+            true,
+        );
+        let st = engine.status();
+        assert_eq!(st.upcoming_count, 1, "upcoming={:?}", st.upcoming);
+        assert_eq!(st.upcoming[0].title, "Wizyta u dentysty ąę");
+
+        *clock_state.lock().unwrap() = warsaw_at(2026, 12, 8, 9, 30);
+        let fired = engine.tick(backend.active_index(), Instant::now());
+        assert_eq!(fired.scheduler_events.len(), 1);
+        assert_eq!(fake_bus.borrow().sent.len(), 1);
+        assert!(
+            fake_bus.borrow().sent[0]
+                .summary
+                .contains("Wizyta u dentysty ąę")
+        );
+
+        engine.stop_scheduler();
+        assert!(store_path_for_vault(&data_dir, active_vault).is_file());
+    }
+
+    #[test]
+    fn caldav_state_dir_resolver_is_shared_by_desktop_and_android_alarm_readers() {
+        let app = tauri::test::mock_app();
+        let handle = app.handle().clone();
+        let tmp = tempfile::tempdir().unwrap();
+        let vault_dir = tmp.path().join("Zeszyt współdzielony ąę");
+        let config_dir = tmp.path().join("xdg-config").join("brulion");
+        std::fs::create_dir_all(&vault_dir).unwrap();
+        std::fs::create_dir_all(&config_dir).unwrap();
+        std::fs::write(vault_dir.join("Notatka.md"), "- test\n").unwrap();
+
+        let state_path = crate::paths::vault_state_path(&config_dir);
+        let backend = AppBackend::with_paths(
+            Some(state_path),
+            Some(vault_dir.clone()),
+            Some(tmp.path().join("docs")),
+        );
+        let resolved = crate::integrations::caldav_state_dir(&handle, &backend);
+        assert_eq!(resolved.as_deref(), Some(config_dir.as_path()));
+        if let Ok(app_data) = handle.path().app_data_dir() {
+            assert_ne!(resolved.as_deref(), Some(app_data.as_path()));
+        }
+
+        // Fallback when backend has no persisted state_path matches app_data_dir -> app_config_dir.
+        let backend_without_state =
+            AppBackend::with_paths(None, None, Some(tmp.path().join("docs-none")));
+        let expected_fallback = handle
+            .path()
+            .app_data_dir()
+            .or_else(|_| handle.path().app_config_dir())
+            .ok();
+        assert_eq!(
+            crate::integrations::caldav_state_dir(&handle, &backend_without_state),
+            expected_fallback
+        );
+
+        // Populate a future event (2 hours ahead of wall-clock now) in `config_dir` and verify
+        // `open_notebook_caldav_alarms` (used by `reminders_android_caldav_alarms`) reads it from
+        // the exact same resolved directory.
+        let fmt_ics_utc = |ts: Timestamp| {
+            let dt = ZonedDateTime::new(ts, TimeZone::UTC).datetime();
+            format!(
+                "{:04}{:02}{:02}T{:02}{:02}{:02}Z",
+                dt.year(),
+                dt.month(),
+                dt.day(),
+                dt.hour(),
+                dt.minute(),
+                dt.second()
+            )
+        };
+        let start_ts = Timestamp::now() + jiff::SignedDuration::from_hours(2);
+        let end_ts = start_ts + jiff::SignedDuration::from_hours(1);
+        let active_vault = backend.active_vault_path().expect("open vault").to_owned();
+        let caldav_dir =
+            crate::integrations::caldav_store_dir_for_vault(resolved.as_deref(), &active_vault)
+                .expect("resolved caldav dir");
+        assert!(caldav_dir.starts_with(&config_dir));
+        populate_cached_caldav_store_at(
+            &caldav_dir,
+            true,
+            &fmt_ics_utc(start_ts),
+            &fmt_ics_utc(end_ts),
+        );
+
+        handle.manage(Mutex::new(backend));
+        let (_settings, alarms) =
+            tauri::async_runtime::block_on(open_notebook_caldav_alarms(&handle))
+                .expect("open_notebook_caldav_alarms");
+        assert_eq!(alarms.len(), 1, "{alarms:?}");
+        assert_eq!(alarms[0].title, "Wizyta u dentysty ąę");
     }
 }

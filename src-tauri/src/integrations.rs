@@ -2305,6 +2305,23 @@ fn format_caldav_error(err: &WebDavError) -> String {
     }
 }
 
+/// Resolves the device-local base directory for CalDAV calendar caches and ICS subscriptions:
+/// `backend.state_dir()` (the parent of `shell-state.json`, i.e. `app_config_dir()` on Linux,
+/// macOS, Windows, and Android), falling back to `app_data_dir()` and then `app_config_dir()`
+/// when `backend` has no persisted state file.
+///
+/// CalDAV sync, calendar commands, desktop [`crate::reminders::ReminderEngine`], and Android
+/// `reminders_android_caldav_alarms` all share this resolver so every writer and reader addresses
+/// the same `CalendarStore` directory.
+pub fn caldav_state_dir<R: Runtime>(app: &AppHandle<R>, backend: &AppBackend) -> Option<PathBuf> {
+    backend.state_dir().or_else(|| {
+        app.path()
+            .app_data_dir()
+            .or_else(|_| app.path().app_config_dir())
+            .ok()
+    })
+}
+
 /// Resolves the device-local directory storing CalDAV sync caches and ICS feeds for a vault.
 pub fn caldav_store_dir(state_dir: Option<&Path>, vault_root: &str, vault_id: &str) -> PathBuf {
     if let Some(dir) = state_dir {
@@ -4276,13 +4293,7 @@ pub async fn caldav_save_config<R: Runtime>(
             let backend_state = app_for_save.state::<Mutex<AppBackend>>();
             let backend = backend_state.lock().unwrap_or_else(|e| e.into_inner());
             let vault = backend.active_vault_path().map(str::to_owned);
-            let sd = backend.state_dir().or_else(|| {
-                app_for_save
-                    .path()
-                    .app_data_dir()
-                    .or_else(|_| app_for_save.path().app_config_dir())
-                    .ok()
-            });
+            let sd = caldav_state_dir(&app_for_save, &backend);
             (vault, sd)
         };
         if let Some(root) = vault_root
@@ -4417,12 +4428,7 @@ pub async fn caldav_sync_now<R: Runtime>(app: AppHandle<R>) -> Result<CalDavSync
             .active_vault_path()
             .map(str::to_owned)
             .ok_or_else(|| "No vault is currently open".to_owned())?;
-        let state_dir = backend.state_dir().or_else(|| {
-            app.path()
-                .app_data_dir()
-                .or_else(|_| app.path().app_config_dir())
-                .ok()
-        });
+        let state_dir = caldav_state_dir(&app, &backend);
         (vault, state_dir)
     };
 
@@ -4475,12 +4481,7 @@ pub async fn caldav_list_events<R: Runtime>(
         let state = app.state::<Mutex<AppBackend>>();
         let backend = state.lock().unwrap_or_else(|e| e.into_inner());
         let vault = backend.active_vault_path().map(str::to_owned);
-        let state_dir = backend.state_dir().or_else(|| {
-            app.path()
-                .app_data_dir()
-                .or_else(|_| app.path().app_config_dir())
-                .ok()
-        });
+        let state_dir = caldav_state_dir(&app, &backend);
         (vault, state_dir)
     };
     let cfg = {
@@ -4533,12 +4534,7 @@ async fn run_caldav_mutation_command<R: Runtime>(
             .active_vault_path()
             .map(str::to_owned)
             .ok_or_else(|| "No vault is currently open".to_owned())?;
-        let state_dir = backend.state_dir().or_else(|| {
-            app.path()
-                .app_data_dir()
-                .or_else(|_| app.path().app_config_dir())
-                .ok()
-        });
+        let state_dir = caldav_state_dir(&app, &backend);
         (vault, state_dir)
     };
     let cfg = {
