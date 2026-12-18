@@ -20,9 +20,9 @@ use brulion_host::Clock;
 use brulion_index::VaultIndex;
 use brulion_index::resolve::{TargetForm, clean_target, is_page_target};
 use brulion_markdown::{
-    ENCRYPTED_NOTE_EXTENSION, TaskStatus, find_encrypted_fragments, is_encrypted_note_path,
-    is_valid_encrypted_hint, journal_date_from_path, resolve_note_mode, set_note_mode_key,
-    set_task_status,
+    BlockKind, ENCRYPTED_NOTE_EXTENSION, TaskStatus, find_encrypted_fragments,
+    is_encrypted_note_path, is_valid_encrypted_hint, journal_date_from_path, resolve_note_mode,
+    set_note_mode_key, set_task_status,
 };
 use brulion_notebook::{
     CaptureKind, LoaderStats, PathProblemKind, Relocation, WorkerPool, append_block,
@@ -30,6 +30,7 @@ use brulion_notebook::{
     dialect_config, ensure_journal, journal_file_for, move_path, new_page_path, parse_item_ref,
     rename_page, resolve as resolve_item_ref,
 };
+use brulion_reminders::ScheduledNotification;
 use brulion_util::paths;
 use brulion_vault::config::{CHATS_FOLDER, VaultConfig, is_chat_data_file};
 use brulion_vault::{
@@ -565,6 +566,83 @@ impl fmt::Debug for AppShell {
             .field("tabs", &self.tabs.len())
             .field("pending_events", &self.events.len())
             .finish_non_exhaustive()
+    }
+}
+
+/// Where the reminder of a fired notification stands now.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct FoundReminder {
+    /// 0-based line of the reminder token.
+    line: usize,
+    /// 0-based first line of the task the reminder belongs to (`None`: not on a task).
+    task_line: Option<usize>,
+}
+
+/// Finds again, in the current `content` of its note, the reminder a fired `notification` stands
+/// for. The notification remembers the line it had when it fired, but notes change before the
+/// user taps "Done" or "Snooze" (typing, sync, quick capture, an agent): a line added above makes
+/// the remembered line hold a neighbour.
+///
+/// A reminder is the one when the notification id — a hash of the note's path, the time and the
+/// block text, exactly as the scheduler made it — comes out the same, and (a recurring series
+/// has many times) a one-off reminder is at the notification's time. Of several such reminders
+/// the one still on the remembered line wins, else the nearest one; two equally near are
+/// ambiguous. `None`: no such reminder (the task was deleted, rewritten or moved), so nothing
+/// may be changed.
+fn locate_fired_reminder(
+    path: &str,
+    content: &str,
+    config: &brulion_markdown::VaultConfig,
+    time_zone: &TimeZone,
+    notification: &ScheduledNotification,
+) -> Option<FoundReminder> {
+    let note = brulion_markdown::parse::parse_note(path, content, config, time_zone);
+    let at = &notification.at;
+    let mut found: Vec<FoundReminder> = Vec::new();
+    for (i, block) in note.blocks.iter().enumerate() {
+        for r in &block.reminders {
+            // The text the scheduler hashed: a bare "- ⏰" bullet belongs to its parent item.
+            let mut text = r.text.clone();
+            let mut task = block.task.clone();
+            let mut b = i;
+            while task.is_none() && text.trim().is_empty() {
+                let current = &note.blocks[b];
+                let Some(p) = current.parent else { break };
+                if current.kind != BlockKind::ListItem || p >= b {
+                    break;
+                }
+                let parent = &note.blocks[p];
+                if parent.kind != BlockKind::ListItem {
+                    break;
+                }
+                text = parent.text.to_string();
+                task = parent.task.clone();
+                b = p;
+            }
+            if brulion_reminders::notification_id(path, at, &text, time_zone) != notification.id {
+                continue;
+            }
+            let at_time =
+                r.at.time
+                    .is_none_or(|t| t.hour() == at.hour() && t.minute() == at.minute());
+            if r.recurrence.is_empty() && !(r.at.date == at.date() && at_time) {
+                continue;
+            }
+            found.push(FoundReminder {
+                line: r.line,
+                task_line: task.map(|t| t.line),
+            });
+        }
+    }
+    if let Some(same) = found.iter().find(|f| f.line == notification.line) {
+        return Some(*same);
+    }
+    let distance = |f: &FoundReminder| f.line.abs_diff(notification.line);
+    found.sort_by_key(distance);
+    match found.as_slice() {
+        [] => None,
+        [only] => Some(*only),
+        [first, second, ..] => (distance(first) < distance(second)).then_some(*first),
     }
 }
 
@@ -1752,6 +1830,34 @@ impl AppShell {
         line: usize,
         minutes: i32,
     ) -> Result<bool, RpcError> {
+        self.snooze_reminder_checked(path, line, minutes, None)
+    }
+
+    /// Snooze the reminder a fired `notification` stands for (its note, its line when it fired),
+    /// as [`AppShell::snooze_reminder_at`] does — but only after finding that reminder again by
+    /// the notification's identity ([`locate_fired_reminder`]): when lines were added or removed
+    /// above it since it fired, its new line is used, and when it is gone (deleted, rewritten,
+    /// moved to another time or already snoozed) nothing is written and `Ok(false)` is returned.
+    pub fn snooze_reminder_for(
+        &mut self,
+        notification: &ScheduledNotification,
+        minutes: i32,
+    ) -> Result<bool, RpcError> {
+        self.snooze_reminder_checked(
+            &notification.path,
+            notification.line,
+            minutes,
+            Some(notification),
+        )
+    }
+
+    fn snooze_reminder_checked(
+        &mut self,
+        path: &str,
+        line: usize,
+        minutes: i32,
+        fired: Option<&ScheduledNotification>,
+    ) -> Result<bool, RpcError> {
         let norm = normalize_page_id(path)?;
         let clamped = minutes.clamp(MIN_SNOOZE_MINUTES, MAX_SNOOZE_MINUTES);
         let now_zoned = brulion_reminders::local(self.clock.now_local(), &self.time_zone)
@@ -1764,7 +1870,17 @@ impl AppShell {
         let (changed, vault_path) = {
             let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
             let content = read_utf8_for_edit(&mut open.vault, &norm)?;
-            let updated = brulion_reminders::snooze_reminder(&content, line, &new_at, &tz);
+            let line = match fired {
+                None => Some(line),
+                Some(n) => {
+                    let config = dialect_config(open.vault.config());
+                    locate_fired_reminder(&norm, &content, &config, &tz, n).map(|found| found.line)
+                }
+            };
+            let updated = match line {
+                Some(line) => brulion_reminders::snooze_reminder(&content, line, &new_at, &tz),
+                None => content.clone(),
+            };
             if updated == content {
                 (false, open.vault.root_path().to_string())
             } else {
@@ -1797,13 +1913,48 @@ impl AppShell {
         task_line: usize,
         day: Option<jiff::civil::Date>,
     ) -> Result<bool, RpcError> {
+        self.complete_task_checked(path, task_line, day, None)
+    }
+
+    /// Mark done the task a fired `notification` belongs to, as [`AppShell::complete_task_at`]
+    /// does — but only after finding its reminder again by the notification's identity
+    /// ([`locate_fired_reminder`]): when lines were added or removed above the task since the
+    /// reminder fired, the task's new line is used, and when it is gone (deleted, rewritten or
+    /// moved to another time) nothing is written and `Ok(false)` is returned.
+    pub fn complete_task_for_reminder(
+        &mut self,
+        notification: &ScheduledNotification,
+        day: Option<jiff::civil::Date>,
+    ) -> Result<bool, RpcError> {
+        let line = notification.task_line.unwrap_or(notification.line);
+        self.complete_task_checked(&notification.path, line, day, Some(notification))
+    }
+
+    fn complete_task_checked(
+        &mut self,
+        path: &str,
+        task_line: usize,
+        day: Option<jiff::civil::Date>,
+        fired: Option<&ScheduledNotification>,
+    ) -> Result<bool, RpcError> {
         let norm = normalize_page_id(path)?;
         let effective_day = day.unwrap_or_else(|| self.clock.now_local().date());
 
         let (changed, vault_path) = {
             let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
             let content = read_utf8_for_edit(&mut open.vault, &norm)?;
-            let updated = set_task_status(&content, task_line, TaskStatus::Done, effective_day);
+            let task_line = match fired {
+                None => Some(task_line),
+                Some(n) => {
+                    let config = dialect_config(open.vault.config());
+                    locate_fired_reminder(&norm, &content, &config, &self.time_zone, n)
+                        .map(|found| found.task_line.unwrap_or(found.line))
+                }
+            };
+            let updated = match task_line {
+                Some(line) => set_task_status(&content, line, TaskStatus::Done, effective_day),
+                None => content.clone(),
+            };
             if updated == content {
                 (false, open.vault.root_path().to_string())
             } else {
