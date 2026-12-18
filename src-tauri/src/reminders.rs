@@ -37,10 +37,12 @@ use brulion_app_shell::{AppSettingsSnapshot, ReminderSoundConfig, ReminderSoundM
 use brulion_app_shell::{DestinationKind, NavigateTarget, NotificationKind, ShellEvent, ToastTone};
 use brulion_dates::{UiLocale, clock_time, iso_date};
 use brulion_index::VaultIndex;
+#[cfg(any(target_os = "android", test))]
+use brulion_reminders::merge_notifications;
 use brulion_reminders::scheduler::{DEFAULT_DEBOUNCE_MS, DEFAULT_HEARTBEAT_MS, REPLAN_INTERVAL_MS};
 use brulion_reminders::{
     NotificationSink, ReminderScheduler, ScheduledNotification, SchedulerEnv, SchedulerEvent,
-    local, upcoming_notifications,
+    assign_native_ids, local, upcoming_notifications,
 };
 #[cfg(any(not(target_os = "android"), test))]
 use brulion_vault::StdFs;
@@ -2141,12 +2143,152 @@ const ANDROID_TEST_ALARM_ID: i32 = -99_001;
 #[cfg(any(target_os = "android", test))]
 const ANDROID_TEST_REMINDER_ID: i32 = -99_002;
 
+/// How far ahead the Android schedule reads the cached calendars' alarms: the window the page
+/// reads the notes' reminders in (`calendar.range` of today + 90 days, `appStore.ts`).
+const ANDROID_CALDAV_WINDOW_DAYS: i64 = 90;
+
+/// `n` as the native scheduler's `AndroidReminder`; an alarm with no ring time of its own rings
+/// for `default_ring_minutes`.
+fn android_reminder_of(
+    n: &ScheduledNotification,
+    default_ring_minutes: i32,
+) -> tauri_plugin_brulion_android::AndroidReminder {
+    tauri_plugin_brulion_android::AndroidReminder {
+        id: n.native_id,
+        title: n.title.clone(),
+        body: n.body.clone(),
+        at: n.at.timestamp().as_millisecond(),
+        alarm: n.alarm,
+        path: n.path.clone(),
+        line: i32::try_from(n.line).unwrap_or(0),
+        ring_minutes: n.alarm.then(|| {
+            let mins = if n.ring_minutes > 0 {
+                n.ring_minutes
+            } else {
+                default_ring_minutes
+            };
+            u32::try_from(mins.clamp(1, 60))
+                .unwrap_or(tauri_plugin_brulion_android::DEFAULT_RING_MINUTES)
+        }),
+    }
+}
+
+/// The alarms (`VALARM`) of the notebook's cached CalDAV calendars and subscriptions for the
+/// Android scheduler: those ringing after `now` and within [`ANDROID_CALDAV_WINDOW_DAYS`], read
+/// in `now`'s zone. None while reminders are off or the notebook has no calendar store;
+/// `collect` ([`crate::integrations::collect_caldav_event_alarms`] in the app) leaves out the
+/// calendars whose alarms are off. Audio alarms ring for the settings' ring time, as the desktop
+/// scheduler's do. Sorted by time, the soonest
+/// [`MAX_REMINDERS`](tauri_plugin_brulion_android::MAX_REMINDERS), native ids unique among them.
+fn android_caldav_alarms(
+    caldav_dir: Option<&Path>,
+    settings: &AppSettingsSnapshot,
+    now: &ZonedDateTime,
+    collect: &CaldavAlarmCollector,
+) -> Vec<ScheduledNotification> {
+    let Some(dir) = caldav_dir.filter(|_| settings.reminders_enabled) else {
+        return Vec::new();
+    };
+    let Ok(to) = now.checked_add(jiff::Span::new().days(ANDROID_CALDAV_WINDOW_DAYS)) else {
+        return Vec::new();
+    };
+    let mut alarms = collect(
+        dir,
+        now,
+        &to,
+        now.time_zone(),
+        settings.language.to_dates_locale(),
+    );
+    alarms.retain(|n| n.at.timestamp() > now.timestamp());
+    alarms.truncate(tauri_plugin_brulion_android::MAX_REMINDERS);
+    for n in &mut alarms {
+        n.ring_minutes = settings.alarm_ring_minutes;
+    }
+    assign_native_ids(&mut alarms);
+    alarms
+}
+
+/// [`android_caldav_alarms`] of the notebook that is open, with the settings they were read
+/// under: the calendar store the CalDAV sync of this device writes
+/// ([`crate::integrations::caldav_store_dir_for_vault`]), read off the async runtime's threads.
+/// None with no notebook open.
+async fn open_notebook_caldav_alarms<R: Runtime>(
+    app: &AppHandle<R>,
+) -> Result<(AppSettingsSnapshot, Vec<ScheduledNotification>), String> {
+    let (settings, vault_root, state_dir, tz) = {
+        let state = app
+            .try_state::<Mutex<AppBackend>>()
+            .ok_or_else(|| "Backend state is not initialized".to_owned())?;
+        let backend = state.lock().unwrap_or_else(|e| e.into_inner());
+        // The state folder as `caldav_sync_now` and `caldav_list_events` resolve it.
+        let state_dir = backend.state_dir().or_else(|| {
+            app.path()
+                .app_data_dir()
+                .or_else(|_| app.path().app_config_dir())
+                .ok()
+        });
+        (
+            backend.settings_snapshot(),
+            backend.active_vault_path().map(str::to_owned),
+            state_dir,
+            backend.time_zone().clone(),
+        )
+    };
+    let Some(vault_root) = vault_root.filter(|_| settings.reminders_enabled) else {
+        return Ok((settings, Vec::new()));
+    };
+    let read_under = settings.clone();
+    let alarms = tauri::async_runtime::spawn_blocking(move || {
+        let dir =
+            crate::integrations::caldav_store_dir_for_vault(state_dir.as_deref(), &vault_root);
+        let collect: CaldavAlarmCollector =
+            Arc::new(crate::integrations::collect_caldav_event_alarms);
+        android_caldav_alarms(
+            dir.as_deref(),
+            &read_under,
+            &system_now_zoned(&tz),
+            &collect,
+        )
+    })
+    .await
+    .map_err(|e| format!("Reading the calendars' alarms failed: {e}"))?;
+    Ok((settings, alarms))
+}
+
+/// The Android alarm schedule: the notes' upcoming reminders (`notes`, native ids assigned)
+/// joined by the cached calendars' alarms (`caldav`, see [`android_caldav_alarms`]) — one entry
+/// per notification id, sorted by time, the soonest
+/// [`MAX_REMINDERS`](tauri_plugin_brulion_android::MAX_REMINDERS), native ids unique in the whole
+/// set (`merge_notifications`, as the desktop scheduler joins its extra source).
+#[cfg(any(target_os = "android", test))]
+fn android_schedule_notifications(
+    notes: &[ScheduledNotification],
+    caldav: &[ScheduledNotification],
+) -> Vec<ScheduledNotification> {
+    let mut list: Vec<ScheduledNotification> =
+        notes.iter().filter(|n| n.native_id != 0).cloned().collect();
+    let mut known: std::collections::HashSet<&str> = notes.iter().map(|n| n.id.as_str()).collect();
+    let extra: Vec<ScheduledNotification> = caldav
+        .iter()
+        .filter(|n| known.insert(n.id.as_str()))
+        .cloned()
+        .collect();
+    merge_notifications(
+        &mut list,
+        &extra,
+        Some(tauri_plugin_brulion_android::MAX_REMINDERS),
+        &mut 0,
+    );
+    list
+}
+
 /// Builds the full `AndroidReminder` batch sent to `brulion-android::schedule_reminders` when
 /// firing a test reminder or test alarm on Android.
 ///
 /// `AlarmScheduler.replaceAll` replaces all non-snoozed alarms, so we preserve all currently
-/// upcoming vault reminders alongside the near-immediate test item (which uses a dedicated
-/// negative ID that never collides with positive 31-bit `native_id`s).
+/// upcoming reminders (the notes' and the cached calendars', [`android_schedule_notifications`])
+/// alongside the near-immediate test item (which uses a dedicated negative ID that never collides
+/// with positive 31-bit `native_id`s).
 #[cfg(any(target_os = "android", test))]
 fn build_android_test_schedule(
     upcoming: &[ScheduledNotification],
@@ -2157,24 +2299,7 @@ fn build_android_test_schedule(
     let mut items: Vec<tauri_plugin_brulion_android::AndroidReminder> = upcoming
         .iter()
         .filter(|n| n.native_id != 0)
-        .map(|n| tauri_plugin_brulion_android::AndroidReminder {
-            id: n.native_id,
-            title: n.title.clone(),
-            body: n.body.clone(),
-            at: n.at.timestamp().as_millisecond(),
-            alarm: n.alarm,
-            path: n.path.clone(),
-            line: i32::try_from(n.line).unwrap_or(0),
-            ring_minutes: n.alarm.then(|| {
-                let mins = if n.ring_minutes > 0 {
-                    n.ring_minutes
-                } else {
-                    default_ring_minutes
-                };
-                u32::try_from(mins.clamp(1, 60))
-                    .unwrap_or(tauri_plugin_brulion_android::DEFAULT_RING_MINUTES)
-            }),
-        })
+        .map(|n| android_reminder_of(n, default_ring_minutes))
         .collect();
 
     let test_id = if payload.alarm {
@@ -2401,6 +2526,12 @@ pub async fn reminders_send_test<R: Runtime>(
                 .unwrap_or_default();
             (tz, list)
         };
+        // The set replaces the phone's whole schedule: the calendars' alarms stay in it too.
+        let caldav = open_notebook_caldav_alarms(&app)
+            .await
+            .map(|(_, alarms)| alarms)
+            .unwrap_or_default();
+        let schedule = android_schedule_notifications(&upcoming_list, &caldav);
         let now = system_now_zoned(&tz);
         let payload = test_notification_payload(
             now.clone(),
@@ -2411,12 +2542,13 @@ pub async fn reminders_send_test<R: Runtime>(
         );
         let fire_at_ms = now.timestamp().as_millisecond().saturating_add(1_500);
         let items = build_android_test_schedule(
-            &upcoming_list,
+            &schedule,
             &payload,
             fire_at_ms,
             settings.alarm_ring_minutes,
         );
-        let ok = match tauri_plugin_brulion_android::schedule_reminders(&app, items).await {
+        // No settings: the page sends them with its own schedule, the phone keeps what it has.
+        let ok = match tauri_plugin_brulion_android::schedule_reminders(&app, items, None).await {
             Ok(res) if res.scheduled > 0 => true,
             other => {
                 match other {
@@ -2454,6 +2586,22 @@ pub async fn reminders_send_test<R: Runtime>(
             message: localized_test_result_message(settings.language, false, is_alarm, "none"),
         })
     }
+}
+
+/// The alarms (`VALARM`) of the open notebook's cached CalDAV calendars and ICS subscriptions
+/// for the Android scheduler ([`android_caldav_alarms`]): the page joins them to the notes'
+/// reminders it hands to `brulion-android`'s `schedule_reminders`, which replaces the whole set.
+/// Tapping one opens the calendar on the event's day (`path` is `calendar:<day>`).
+#[tauri::command]
+pub async fn reminders_android_caldav_alarms<R: Runtime>(
+    app: AppHandle<R>,
+) -> Result<Vec<tauri_plugin_brulion_android::AndroidReminder>, String> {
+    crate::startup::wait_ready(&app).await?;
+    let (settings, alarms) = open_notebook_caldav_alarms(&app).await?;
+    Ok(alarms
+        .iter()
+        .map(|n| android_reminder_of(n, settings.alarm_ring_minutes))
+        .collect())
 }
 
 /// Dismisses one missed reminder by `id`, or clears all missed reminders when `id` is omitted.
@@ -3018,6 +3166,244 @@ mod tests {
         assert_eq!(scheduled_rem[0].id, ANDROID_TEST_REMINDER_ID);
         assert!(!scheduled_rem[0].alarm);
         assert_eq!(scheduled_rem[0].ring_minutes, None);
+    }
+
+    /// A calendar store as the last CalDAV sync left it on the phone: "Praca" (its alarms
+    /// `praca_alarms`) with "Wizyta u dentysty ąę" on 2026-12-08 at 10:00 in Warsaw and a
+    /// `VALARM` half an hour before, and "Cichy" (alarms off) with an event of its own.
+    fn cached_caldav_store(praca_alarms: bool) -> (tempfile::TempDir, PathBuf) {
+        use brulion_caldav::files::StdFiles;
+        use brulion_caldav::store::{
+            Account, CalendarEntry, CalendarSettings, CalendarState, CalendarStore, Resource,
+        };
+
+        fn event(uid: &str, summary: &str, start_utc: &str, end_utc: &str) -> Resource {
+            let ics = format!(
+                concat!(
+                    "BEGIN:VCALENDAR\r\n",
+                    "VERSION:2.0\r\n",
+                    "PRODID:-//Brulion//test//PL\r\n",
+                    "BEGIN:VEVENT\r\n",
+                    "UID:{uid}\r\n",
+                    "DTSTAMP:20261201T080000Z\r\n",
+                    "DTSTART:{start}\r\n",
+                    "DTEND:{end}\r\n",
+                    "SUMMARY:{summary}\r\n",
+                    "LOCATION:Gabinet „Uśmiech”\r\n",
+                    "BEGIN:VALARM\r\n",
+                    "ACTION:DISPLAY\r\n",
+                    "DESCRIPTION:Przypomnienie\r\n",
+                    "TRIGGER:-PT30M\r\n",
+                    "END:VALARM\r\n",
+                    "END:VEVENT\r\n",
+                    "END:VCALENDAR\r\n",
+                ),
+                uid = uid,
+                start = start_utc,
+                end = end_utc,
+                summary = summary,
+            );
+            Resource {
+                etag: format!("\"{uid}-1\""),
+                uid: uid.to_owned(),
+                kind: "VEVENT".to_owned(),
+                data: ics.into_bytes(),
+            }
+        }
+        let entry = |id: &str, name: &str, alarms: bool| CalendarEntry {
+            id: id.to_owned(),
+            // A calendar of no known account is not read back from the store.
+            account: "a-jan".to_owned(),
+            url: format!("https://dav.example.org/cal/jan/{id}/"),
+            name: name.to_owned(),
+            show_events: true,
+            alarms,
+            visible: true,
+            ..CalendarEntry::default()
+        };
+
+        let dir = tempfile::tempdir().unwrap();
+        let store_dir = dir.path().join("calendars").join("zeszyt-ąę");
+        let mut store =
+            CalendarStore::new(&store_dir.to_string_lossy(), std::rc::Rc::new(StdFiles));
+        assert!(store.save_settings(&CalendarSettings {
+            accounts: vec![Account {
+                id: "a-jan".to_owned(),
+                server: "https://dav.example.org".to_owned(),
+                user: "jan".to_owned(),
+                ..Account::default()
+            }],
+            calendars: vec![
+                entry("c-praca", "Praca", praca_alarms),
+                entry("c-cichy", "Cichy", false),
+            ],
+            subscriptions: Vec::new(),
+        }));
+        for (calendar, resource) in [
+            (
+                "c-praca",
+                // 10:00 in Warsaw (CET) is 09:00Z.
+                event(
+                    "dentysta-1",
+                    "Wizyta u dentysty ąę",
+                    "20261208T090000Z",
+                    "20261208T100000Z",
+                ),
+            ),
+            (
+                "c-cichy",
+                event(
+                    "cichy-1",
+                    "Zebranie w cichym kalendarzu",
+                    "20261208T110000Z",
+                    "20261208T120000Z",
+                ),
+            ),
+        ] {
+            let mut state = CalendarState::default();
+            state.resources.insert(
+                format!("/cal/jan/{calendar}/{}.ics", resource.uid),
+                resource,
+            );
+            assert!(store.save_state(calendar, &state));
+        }
+        (dir, store_dir)
+    }
+
+    fn warsaw_at(y: i16, m: i8, d: i8, hh: i8, mm: i8) -> ZonedDateTime {
+        local(jiff::civil::date(y, m, d).at(hh, mm, 0, 0), &warsaw()).unwrap()
+    }
+
+    fn polish_settings() -> AppSettingsSnapshot {
+        AppSettingsSnapshot {
+            language: UiLanguage::Pl,
+            reminders_enabled: true,
+            alarm_ring_minutes: 25,
+            ..AppSettingsSnapshot::default()
+        }
+    }
+
+    #[test]
+    fn android_schedule_includes_cached_caldav_valarms_when_enabled() {
+        let collect: CaldavAlarmCollector =
+            Arc::new(crate::integrations::collect_caldav_event_alarms);
+        let (_dir, store_dir) = cached_caldav_store(true);
+        let settings = polish_settings();
+        let now = warsaw_at(2026, 12, 7, 14, 0);
+
+        let caldav = android_caldav_alarms(Some(&store_dir), &settings, &now, &collect);
+        let items: Vec<_> = caldav
+            .iter()
+            .map(|n| android_reminder_of(n, settings.alarm_ring_minutes))
+            .collect();
+        // Only the calendar whose alarms are on: "Cichy" rings nothing.
+        assert_eq!(items.len(), 1, "{items:?}");
+        let dentist = &items[0];
+        assert_eq!(dentist.title, "Wizyta u dentysty ąę");
+        // -PT30M: half an hour before 10:00 in Warsaw.
+        assert_eq!(
+            dentist.at,
+            warsaw_at(2026, 12, 8, 9, 30).timestamp().as_millisecond()
+        );
+        assert!(dentist.body.starts_with("Praca · "), "{}", dentist.body);
+        assert!(dentist.body.contains("10:00"), "{}", dentist.body);
+        assert!(
+            dentist.body.ends_with("Gabinet „Uśmiech”"),
+            "{}",
+            dentist.body
+        );
+        // Tapping it opens the calendar on the event's day.
+        assert_eq!(dentist.path, "calendar:2026-12-08");
+        assert_eq!(dentist.line, 0);
+        assert!(dentist.id > 0);
+        assert!(!dentist.alarm);
+        assert_eq!(dentist.ring_minutes, None);
+
+        // Joined to the notes' reminders: one schedule, sorted by time, every id its own.
+        let mut note =
+            ScheduledNotification::new("note-1".to_owned(), warsaw_at(2026, 12, 7, 15, 30));
+        note.native_id = dentist.id;
+        note.title = "Zażółć gęślą jaźń".to_owned();
+        note.path = "Zadania.md".to_owned();
+        note.line = 7;
+        let schedule = android_schedule_notifications(std::slice::from_ref(&note), &caldav);
+        let titles: Vec<&str> = schedule.iter().map(|n| n.title.as_str()).collect();
+        assert_eq!(titles, ["Zażółć gęślą jaźń", "Wizyta u dentysty ąę"]);
+        assert_ne!(schedule[0].native_id, schedule[1].native_id);
+        assert!(schedule.iter().all(|n| n.native_id > 0));
+        // The same alarm twice (two reads of the store) is still one entry.
+        let twice: Vec<ScheduledNotification> =
+            caldav.iter().chain(caldav.iter()).cloned().collect();
+        assert_eq!(
+            android_schedule_notifications(std::slice::from_ref(&note), &twice).len(),
+            2
+        );
+        // The test alarm keeps them all (`AlarmScheduler.replaceAll` replaces the whole set).
+        let payload = test_notification_payload(now.clone(), true, 12, UiLanguage::Pl, 1);
+        let with_test = build_android_test_schedule(&schedule, &payload, 1, 10);
+        let titles: Vec<&str> = with_test.iter().map(|r| r.title.as_str()).collect();
+        assert_eq!(titles.len(), 3);
+        assert!(titles.contains(&"Wizyta u dentysty ąę"), "{titles:?}");
+    }
+
+    #[test]
+    fn android_schedule_omits_caldav_valarms_when_disabled_or_out_of_the_window() {
+        let collect: CaldavAlarmCollector =
+            Arc::new(crate::integrations::collect_caldav_event_alarms);
+        let (_dir, store_dir) = cached_caldav_store(true);
+        let settings = polish_settings();
+        let now = warsaw_at(2026, 12, 7, 14, 0);
+        let count = |dir: Option<&Path>, settings: &AppSettingsSnapshot, now: &ZonedDateTime| {
+            android_caldav_alarms(dir, settings, now, &collect).len()
+        };
+        assert_eq!(count(Some(&store_dir), &settings, &now), 1);
+
+        // Reminders off in Settings: nothing rings.
+        let off = AppSettingsSnapshot {
+            reminders_enabled: false,
+            ..settings.clone()
+        };
+        assert_eq!(count(Some(&store_dir), &off, &now), 0);
+        // The calendar's own alarms off.
+        let (_quiet_dir, quiet_store) = cached_caldav_store(false);
+        assert_eq!(count(Some(&quiet_store), &settings, &now), 0);
+        // No calendar store: no notebook open, or CalDAV never synced.
+        assert_eq!(count(None, &settings, &now), 0);
+        let missing = store_dir.join("nie-ma");
+        assert_eq!(count(Some(&missing), &settings, &now), 0);
+
+        // The window: the alarm's own minute is already past, 90 days ahead is the last day.
+        assert_eq!(
+            count(Some(&store_dir), &settings, &warsaw_at(2026, 12, 8, 9, 29)),
+            1
+        );
+        assert_eq!(
+            count(Some(&store_dir), &settings, &warsaw_at(2026, 12, 8, 9, 30)),
+            0
+        );
+        assert_eq!(
+            count(Some(&store_dir), &settings, &warsaw_at(2026, 9, 10, 9, 0)),
+            1
+        );
+        assert_eq!(
+            count(Some(&store_dir), &settings, &warsaw_at(2026, 9, 9, 9, 0)),
+            0
+        );
+
+        // An audio alarm rings for the ring time of Settings.
+        let audio: CaldavAlarmCollector = Arc::new(|_, _, _, _, _| {
+            let mut n = ScheduledNotification::new(
+                "calendar-źdźbło".to_owned(),
+                warsaw_at(2026, 12, 8, 6, 0),
+            );
+            n.alarm = true;
+            n.title = "Pobudka — żółw".to_owned();
+            vec![n]
+        });
+        let rung = android_caldav_alarms(Some(&store_dir), &settings, &now, &audio);
+        let reminder = android_reminder_of(&rung[0], 10);
+        assert!(reminder.alarm);
+        assert_eq!(reminder.ring_minutes, Some(25));
     }
 
     #[test]

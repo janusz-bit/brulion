@@ -72,7 +72,7 @@ internal object AlarmSetPlan {
       return items
     }
     val from = TimeZone.getTimeZone(storedZoneId)
-    // Snoozes are "in 10 minutes", not a wall-clock time: they stay where they are.
+    // Snoozes are "in N minutes", not a wall-clock time: they stay where they are.
     return items.map { if (it.snoozed) it else it.copy(at = WallClock.shift(it.at, from, currentZone)) }
   }
 
@@ -222,8 +222,9 @@ internal object AlarmScheduler {
   /**
    * Replaces the whole set with [incoming]: future entries are armed (last entry of a duplicated
    * id wins, pending native snoozes are kept unless the frontend sent the same id in the future),
-   * undelivered stored entries that came due within [MISSED_WINDOW_MS] are shown once as missed,
-   * and alarms of reminders no longer armed are cancelled.
+   * undelivered stored entries that came due within [MISSED_WINDOW_MS] are shown once as missed
+   * (unless "Show missed reminders" is off, [ReminderSettings.notifyMissed]), and alarms of
+   * reminders no longer armed are cancelled.
    */
   fun replaceAll(
     context: Context,
@@ -245,7 +246,10 @@ internal object AlarmScheduler {
         arm(context, reminder, exact)
       }
       store.save(plan.armed, zone.id, plan.delivered)
-      for (reminder in plan.missed) {
+      // Recorded as delivered either way: turning "Show missed reminders" on later does not
+      // bring back what was missed while it was off.
+      val notifyMissed = ReminderSettingsStore.load(context).notifyMissed
+      for (reminder in ReminderSettings.missedToShow(plan.missed, notifyMissed)) {
         ReminderNotifier.show(context, reminder, missed = true)
       }
       Result(plan.armed.size, exact)
@@ -255,7 +259,8 @@ internal object AlarmScheduler {
    * Re-arms the stored reminders (after a reboot, an app update, a clock or time-zone change,
    * or when the exact-alarm permission changed). After a time-zone change reminders keep their
    * local wall-clock time. Reminders that came due meanwhile (phone off) are shown at once as
-   * missed when they are at most [MISSED_WINDOW_MS] old, older ones are dropped.
+   * missed when they are at most [MISSED_WINDOW_MS] old (unless "Show missed reminders" is off,
+   * [ReminderSettings.notifyMissed]), older ones are dropped.
    */
   fun rearmFromStore(context: Context, now: Long = System.currentTimeMillis()) {
     synchronized(lock) {
@@ -279,7 +284,8 @@ internal object AlarmScheduler {
         arm(context, reminder, exact)
       }
       store.save(rearmed.armed, zone.id, rearmed.delivered)
-      for (reminder in rearmed.missed) {
+      val notifyMissed = ReminderSettingsStore.load(context).notifyMissed
+      for (reminder in ReminderSettings.missedToShow(rearmed.missed, notifyMissed)) {
         ReminderNotifier.show(context, reminder, missed = true)
       }
     }

@@ -211,6 +211,7 @@ and the `brulion-android` plugin).
 | `reminders_preview_sound` | `{ kind, sound? }` (`kind`: `"reminder" \| "alarm"`) | `{ ok, message }`; plays a short desktop/platform sound preview for reminders or alarms via `DesktopNotifier::preview_sound` |
 | `reminders_send_test` | `{ alarm? }` | `{ ok, backend, message }`; dispatches an immediate test reminder or test alarm through the active OS notification backend (D-Bus on Linux, WinRT Toast XML on Windows, UserNotifications on macOS, or Android notification) |
 | `reminders_dismiss_missed` | `{ id? }` | Updated `RemindersStatusDto`; dismisses one missed reminder by `id` or clears all missed reminders when `id` is omitted and flushes the device-local `LocalStore` |
+| `reminders_android_caldav_alarms` | – | `AndroidReminder[]`; the alarms (`VALARM`) of the open notebook's cached CalDAV calendars and ICS subscriptions ringing in the next 90 days, for the Android scheduler (`path` is `calendar:<day>`); empty while reminders are off, for calendars whose alarms are off and with no notebook open. The page joins them to the notes' reminders in `schedule_reminders`; a test reminder sent on Android keeps them in the set too |
 | `diag_get_logs` | `{ request?: { category?, minLevel?, search?, includeEarlier?, limit? } }` | `{ entries, problemCount, totalCount, hasEarlier, detailed, logDir, categories }`; returns filtered, secret-redacted diagnostic event log entries via `brulion-log` and `brulion-app-diag` |
 | `diag_set_detailed` | `{ enabled }` | Updated `DiagLogsSnapshotDto`; toggles `Verbosity::Detailed` (3 MiB file cap) vs `Normal` (1 MiB) and persists `detailedLog` in `shell-state.json` |
 | `diag_clear_logs` | – | Updated `DiagLogsSnapshotDto`; clears the ring buffer and rotating log files via `Logger::clear` |
@@ -513,7 +514,7 @@ neutral values (`granted: true`, `scheduled: 0`, empty activation).
 | `request_exact_alarms` | – | `null` (opens settings on Android 12+) |
 | `can_use_full_screen_intent` | – | `{ granted: boolean }` — may alarms open the alarm screen over the lock screen (Android 14+ `canUseFullScreenIntent()`; `true` below) |
 | `request_full_screen_intent` | – | `null` (Android 14+ when not granted: opens "Full-screen notifications" settings, fallback the app's notification settings; app re-checks on resume) |
-| `schedule_reminders` | `{ items: AndroidReminder[] }` | `{ scheduled: number; exact: boolean }` — replaces the whole set |
+| `schedule_reminders` | `{ items: AndroidReminder[]; settings?: AndroidReminderSettings }` | `{ scheduled: number; exact: boolean }` — replaces the whole set; `settings` (the app's reminder settings) are applied natively first, a field left out keeps what the phone has |
 | `open_notification_channel` | `{ channel: "reminders" \| "alarms" \| "missed-alarms" }` | `null` — opens Android 8+ system notification channel settings for the chosen Brulion channel (no-op on desktop) |
 | `take_activation` | – | `{ path?: string; line?: number }` — notification tap that opened the app (cleared on read) |
 | `set_system_bars` | `{ light: boolean; background?: string }` | `null` — aligns Android edge-to-edge status/navigation bar icon contrast and WebView/window background with Brulion's active dark or light theme |
@@ -544,6 +545,8 @@ neutral values (`granted: true`, `scheduled: 0`, empty activation).
 | `is_play_build` | – | `{ granted: boolean }` — `true` on Google Play builds (SAF manifest overlay without `MANAGE_EXTERNAL_STORAGE`), `false` on Direct/desktop |
 
 `AndroidReminder = { id: number /* int32; a uint32 is wrapped into int32 */; title: string; body: string; at: number /* epoch ms */; alarm: boolean; path: string; line: number; ringMinutes?: number /* alarms: ring time, default 10, clamped to 1–60 */ }`.
+
+`AndroidReminderSettings = { snoozeMinutes?: number /* "Snooze" length and its button's label, clamped to 1–120 */; notifyMissed?: boolean /* show reminders that came due while the phone was off */; reminderSound?: "default" | "custom" | "vibrate" | "silent"; alarmSound?: "default" | "custom" | "vibrate" | "silent" /* silent / vibrate take the sound off the notification channel, default / custom bring the user's ringtone back */ }`.
 
 The plugin also emits the events `notification-activated` `{ path, line }`, `share-received` `{ json }`, `automation-uri` `{ uri }`, `widget-inbox-updated` `{ pendingCount }`, and `agent-stop-requested` `{}` — Stop tapped in the `AgentService` notification (listen with
 `addPluginListener('brulion-android', '<event>', cb)`).

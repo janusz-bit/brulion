@@ -55,8 +55,9 @@ internal object SlideGesture {
 /**
  * Full-screen alarm slide-to-act control styled with the Nocny 2 / Papier 2 palette:
  * 72 dp `brulion_surface_raised` track with 1 dp `brulion_border`, neutral 60 dp `brulion_inverse`
- * thumb with `brulion_on_inverse` bell icon, "‹ Snooze 10 min" on the left and "Dismiss ›" on the
- * right. Requires sliding past 70% reach to confirm (taps shake instead of dismissing).
+ * thumb with `brulion_on_inverse` bell icon, "‹ Snooze 10 min" (the length of the app's settings)
+ * on the left and "Dismiss ›" on the right. Requires sliding past 70% reach to confirm (taps shake
+ * instead of dismissing).
  */
 @SuppressLint("ViewConstructor")
 internal class AlarmSlider(

@@ -62,10 +62,55 @@ pub struct AndroidReminder {
     pub ring_minutes: Option<u32>,
 }
 
+/// Longest "Snooze" the app's settings offer (`snoozeMinutes` is clamped to
+/// `1..=MAX_SNOOZE_MINUTES`; Kotlin: `ReminderSettings.MAX_SNOOZE_MINUTES`).
+pub const MAX_SNOOZE_MINUTES: u32 = 120;
+
+/// The sound modes of the app's settings the native side knows (`SoundChoice.withMode`).
+const SOUND_MODES: [&str; 4] = ["default", "custom", "vibrate", "silent"];
+
+/// `AndroidReminderSettings` of the contract: the reminder settings of the app the native side
+/// applies itself — a notification's "Snooze" button, the alarm screen and a reboot work while
+/// the page is closed. Every field is optional; one left out keeps what the phone has.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AndroidReminderSettings {
+    /// Minutes "Snooze" sleeps, also on the button's label. Rounded, clamped to
+    /// `1..=`[`MAX_SNOOZE_MINUTES`].
+    #[serde(
+        default,
+        deserialize_with = "snooze_minutes",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub snooze_minutes: Option<u32>,
+    /// "Show missed reminders": reminders that came due while the phone was off are still shown.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub notify_missed: Option<bool>,
+    /// Sound mode of reminders: `default`, `custom`, `vibrate` or `silent` (trimmed, lower-cased;
+    /// any other text is left out). Silent and Vibrate take the sound off the notification
+    /// channel, Default and Custom bring the user's ringtone back.
+    #[serde(
+        default,
+        deserialize_with = "sound_mode",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub reminder_sound: Option<String>,
+    /// Sound mode of alarms, as `reminder_sound`.
+    #[serde(
+        default,
+        deserialize_with = "sound_mode",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub alarm_sound: Option<String>,
+}
+
 /// Arguments of `schedule_reminders` (also the payload sent to Kotlin's `scheduleReminders`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ScheduleArgs {
     pub items: Vec<AndroidReminder>,
+    /// The app's reminder settings, applied natively before the set is armed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub settings: Option<AndroidReminderSettings>,
 }
 
 /// Result of `schedule_reminders`.
@@ -509,6 +554,27 @@ fn ring_minutes<'de, D: Deserializer<'de>>(d: D) -> Result<Option<u32>, D::Error
     ))
 }
 
+fn snooze_minutes<'de, D: Deserializer<'de>>(d: D) -> Result<Option<u32>, D::Error> {
+    let Some(minutes) = Option::<f64>::deserialize(d)? else {
+        return Ok(None);
+    };
+    if !minutes.is_finite() {
+        return Err(D::Error::custom("`snoozeMinutes` must be a finite number"));
+    }
+    // In range after the clamp, so the cast is exact.
+    Ok(Some(
+        minutes.round().clamp(1.0, f64::from(MAX_SNOOZE_MINUTES)) as u32,
+    ))
+}
+
+fn sound_mode<'de, D: Deserializer<'de>>(d: D) -> Result<Option<String>, D::Error> {
+    let Some(raw) = Option::<String>::deserialize(d)? else {
+        return Ok(None);
+    };
+    let mode = raw.trim().to_lowercase();
+    Ok(SOUND_MODES.contains(&mode.as_str()).then_some(mode))
+}
+
 /// Prepares the set handed to the native scheduler: drops reminders that are not in the
 /// future (`at <= now_ms`), keeps the last entry of a duplicated id, orders by time (then
 /// id) and keeps the [`MAX_REMINDERS`] soonest.
@@ -705,7 +771,85 @@ mod tests {
     fn schedule_args_shape() {
         let args: ScheduleArgs = serde_json::from_value(json!({ "items": [] })).unwrap();
         assert!(args.items.is_empty());
+        assert_eq!(args.settings, None);
         assert!(serde_json::from_value::<ScheduleArgs>(json!({})).is_err());
+        // No settings: Kotlin gets none (`ScheduleRemindersArgs.settings` stays null).
+        assert_eq!(serde_json::to_value(&args).unwrap(), json!({ "items": [] }));
+    }
+
+    #[test]
+    fn reminder_settings_reach_kotlin_under_its_names() {
+        let args: ScheduleArgs = serde_json::from_value(json!({
+            "items": [],
+            "settings": {
+                "snoozeMinutes": 30,
+                "notifyMissed": false,
+                "reminderSound": "silent",
+                "alarmSound": "vibrate",
+            },
+        }))
+        .unwrap();
+        assert_eq!(
+            args.settings,
+            Some(AndroidReminderSettings {
+                snooze_minutes: Some(30),
+                notify_missed: Some(false),
+                reminder_sound: Some("silent".to_owned()),
+                alarm_sound: Some("vibrate".to_owned()),
+            })
+        );
+        // The payload of Kotlin's `scheduleReminders` (`ReminderSettingsArg`).
+        assert_eq!(
+            serde_json::to_value(&args).unwrap(),
+            json!({
+                "items": [],
+                "settings": {
+                    "snoozeMinutes": 30,
+                    "notifyMissed": false,
+                    "reminderSound": "silent",
+                    "alarmSound": "vibrate",
+                },
+            })
+        );
+    }
+
+    #[test]
+    fn reminder_settings_left_out_stay_out_and_odd_values_are_tamed() {
+        let settings = |v: serde_json::Value| serde_json::from_value::<AndroidReminderSettings>(v);
+        // A field left out keeps what the phone has: it is not sent on as a default.
+        let only_snooze = settings(json!({ "snoozeMinutes": 45 })).unwrap();
+        assert_eq!(
+            serde_json::to_value(&only_snooze).unwrap(),
+            json!({ "snoozeMinutes": 45 })
+        );
+        assert_eq!(
+            serde_json::to_value(settings(json!({})).unwrap()).unwrap(),
+            json!({})
+        );
+        assert_eq!(
+            settings(json!({ "snoozeMinutes": null, "reminderSound": null })).unwrap(),
+            AndroidReminderSettings::default()
+        );
+        // The snooze length: rounded and clamped to 1–120 minutes.
+        let snooze = |v: serde_json::Value| {
+            settings(json!({ "snoozeMinutes": v }))
+                .unwrap()
+                .snooze_minutes
+        };
+        assert_eq!(snooze(json!(29.6)), Some(30));
+        assert_eq!(snooze(json!(0)), Some(1));
+        assert_eq!(snooze(json!(-7)), Some(1));
+        assert_eq!(snooze(json!(121)), Some(MAX_SNOOZE_MINUTES));
+        assert_eq!(snooze(json!(1e300)), Some(MAX_SNOOZE_MINUTES));
+        assert!(settings(json!({ "snoozeMinutes": "30" })).is_err());
+        // The sound modes: the four the native side knows, anything else is left out.
+        let mode = |v: &str| settings(json!({ "alarmSound": v })).unwrap().alarm_sound;
+        assert_eq!(mode(" Silent "), Some("silent".to_owned()));
+        assert_eq!(mode("VIBRATE"), Some("vibrate".to_owned()));
+        assert_eq!(mode("default"), Some("default".to_owned()));
+        assert_eq!(mode("custom"), Some("custom".to_owned()));
+        assert_eq!(mode("głośno"), None);
+        assert_eq!(mode(""), None);
     }
 
     #[test]

@@ -12,12 +12,12 @@ use tauri::{
 use crate::models::{
     normalize_channel_id, normalize_reminders, normalize_sound_kind, AckWidgetInboxArgs,
     AckWidgetInboxResult, Activation, AgentServiceArgs, AgentServiceResult, AndroidReminder,
-    AutomationUriResult, BackHandlerArgs, BackgroundCheckArgs, BackgroundCheckRunResult,
-    BackgroundCheckStatusResult, BiometricAuthArgs, BiometricAuthResult, CaptureCameraPhotoArgs,
-    CaptureCameraPhotoResult, EncodeWavToM4aArgs, EncodeWavToM4aResult, Granted,
-    NativeSpellCheckArgs, NativeSpellCheckResult, NotificationChannelArgs, OpenWithFileArgs,
-    OpenWithFileResult, PickRingtoneArgs, PickRingtoneResult, PrintPdfArgs, PrintPdfResult,
-    PublishWidgetSnapshotArgs, PublishWidgetSnapshotResult, RefreshShortcutsArgs,
+    AndroidReminderSettings, AutomationUriResult, BackHandlerArgs, BackgroundCheckArgs,
+    BackgroundCheckRunResult, BackgroundCheckStatusResult, BiometricAuthArgs, BiometricAuthResult,
+    CaptureCameraPhotoArgs, CaptureCameraPhotoResult, EncodeWavToM4aArgs, EncodeWavToM4aResult,
+    Granted, NativeSpellCheckArgs, NativeSpellCheckResult, NotificationChannelArgs,
+    OpenWithFileArgs, OpenWithFileResult, PickRingtoneArgs, PickRingtoneResult, PrintPdfArgs,
+    PrintPdfResult, PublishWidgetSnapshotArgs, PublishWidgetSnapshotResult, RefreshShortcutsArgs,
     RefreshShortcutsResult, SafListTreeArgs, SafListTreeResult, SafSyncFolderArgs,
     SafSyncFolderResult, SafTreeResult, ScheduleArgs, ScheduleResult, SecureWindowArgs,
     SensitiveClipboardArgs, SharePayloadResult, SystemBarsArgs, TakeWidgetInboxArgs,
@@ -106,9 +106,10 @@ pub(crate) async fn request_full_screen_intent<R: Runtime>(
 pub(crate) async fn schedule_reminders<R: Runtime>(
     app: &AppHandle<R>,
     items: Vec<AndroidReminder>,
+    settings: Option<AndroidReminderSettings>,
 ) -> Result<ScheduleResult, String> {
     let items = normalize_reminders(items, now_ms());
-    call(app, "scheduleReminders", ScheduleArgs { items }).await
+    call(app, "scheduleReminders", ScheduleArgs { items, settings }).await
 }
 
 pub(crate) async fn take_activation<R: Runtime>(app: &AppHandle<R>) -> Result<Activation, String> {

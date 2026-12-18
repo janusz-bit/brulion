@@ -21,12 +21,18 @@ class ReminderReceiver : BroadcastReceiver() {
   }
 }
 
-/** Notification buttons: "Drzemka 10 min" and "OK". */
+/** Notification buttons: "Snooze 10 min" (the length from the app's settings) and "OK". */
 class ActionReceiver : BroadcastReceiver() {
   override fun onReceive(context: Context, intent: Intent) {
     val reminder = Reminder.fromIntent(intent) ?: return
     when (intent.action) {
-      Actions.SNOOZE -> ReminderActions.snooze(context, reminder)
+      Actions.SNOOZE -> {
+        // The length the button was labelled with; the stored setting for a notification
+        // posted by a version that did not send one.
+        val labelled = intent.getIntExtra(Extras.SNOOZE_MINUTES, 0)
+        val minutes = if (labelled > 0) labelled else ReminderSettingsStore.load(context).snoozeMinutes
+        ReminderActions.snooze(context, reminder, minutes)
+      }
       Actions.DISMISS -> ReminderActions.dismiss(context, reminder.id)
     }
   }
@@ -67,12 +73,25 @@ class BootReceiver : BroadcastReceiver() {
 
 /** What the notification buttons and the alarm screen do. */
 internal object ReminderActions {
-  const val SNOOZE_MS = 10L * 60 * 1000
+  /**
+   * [reminder] as it is armed again by "Snooze" pressed at [now] (epoch ms): [minutes] later
+   * (clamped to 1..[ReminderSettings.MAX_SNOOZE_MINUTES]), marked as a native snooze.
+   */
+  fun snoozed(reminder: Reminder, now: Long, minutes: Int): Reminder =
+    reminder.copy(at = ReminderSettings.snoozeAt(now, minutes), snoozed = true)
 
-  /** Silences the notification and shows it again in 10 minutes (re-armed natively). */
-  fun snooze(context: Context, reminder: Reminder, now: Long = System.currentTimeMillis()) {
+  /**
+   * Silences the notification and shows it again in [minutes] — the snooze length of the app's
+   * settings ([ReminderSettingsStore]) — re-armed natively.
+   */
+  fun snooze(
+    context: Context,
+    reminder: Reminder,
+    minutes: Int = ReminderSettingsStore.load(context).snoozeMinutes,
+    now: Long = System.currentTimeMillis()
+  ) {
     ReminderNotifier.cancel(context, reminder.id)
-    val next = reminder.copy(at = now + SNOOZE_MS, snoozed = true)
+    val next = snoozed(reminder, now, minutes)
     synchronized(AlarmScheduler.lock) {
       ReminderStore(context).upsert(next)
       AlarmScheduler.arm(context, next, AlarmScheduler.canScheduleExact(context))

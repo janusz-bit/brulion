@@ -20,6 +20,7 @@ import {
   aiCancelStream,
   aiSendMessageStream,
   aiWritingRun,
+  androidReminderSettingsFrom,
   appCheckUpdate,
   appDismissUpdate,
   BrulionClient,
@@ -40,6 +41,7 @@ import {
   desktopSaveSettings,
   extVmEvalMacro,
   extVmRunCommand,
+  fetchAndroidCaldavAlarms,
   getAiConfig,
   getSyncConfig,
   initWebRuntime,
@@ -50,6 +52,7 @@ import {
   isDesktopTauri,
   isTauriRuntime,
   isWasmRuntime,
+  mergeAndroidReminders,
   normalizeRpcError,
   rpcConflictOf,
   runNativeSync,
@@ -81,6 +84,8 @@ import {
   type AiStreamFinalResultDto,
   type AiWritingArgs,
   type AiWritingResultDto,
+  type AndroidActivation,
+  type AndroidReminderInput,
   type SpeechSegmentDto,
   type UserMacroEntry,
   type MacrosSaveParams,
@@ -1708,29 +1713,76 @@ function nextWidgetRevisionPatch(state: {
   return state.isDocsVault ? {} : { widgetRevision: state.widgetRevision + 1 };
 }
 
+/**
+ * Replaces the phone's native schedule with the notes' reminders in `items` and the cached
+ * calendars' alarms in `calendarAlarms`, and sends the app's reminder settings along (the snooze
+ * length, the missed toggle, the Silent / Vibrate sound modes): the native side applies those
+ * itself while the page is closed.
+ */
 async function syncAndroidRemindersBestEffort(
   platform: PlatformKind,
   items: CalendarItem[],
   settings?: AppSettingsSnapshot | null,
   isDocsVault?: () => boolean,
+  calendarAlarms: AndroidReminderInput[] = [],
 ): Promise<void> {
   if (!isAndroidTauri(platform) || isDocsVault?.() || docsVaultTransitionInFlight) {
     return;
   }
   try {
+    const nativeSettings = settings ? androidReminderSettingsFrom(settings) : undefined;
     if (settings && !settings.remindersEnabled) {
-      await scheduleAndroidReminders([]).catch(() => {});
+      await scheduleAndroidReminders([], nativeSettings).catch(() => {});
       return;
     }
-    const reminders = buildAndroidRemindersFromCalendar(
-      items,
-      Date.now(),
-      settings?.alarmRingMinutes,
+    const reminders = mergeAndroidReminders(
+      buildAndroidRemindersFromCalendar(items, Date.now(), settings?.alarmRingMinutes),
+      calendarAlarms,
     );
-    await scheduleAndroidReminders(reminders).catch(() => {});
+    await scheduleAndroidReminders(reminders, nativeSettings).catch(() => {});
   } catch {
     // Best-effort native reminder sync; never crash UI flows.
   }
+}
+
+/** The path of a calendar event's notification: `calendar:` + the event's day (ISO). */
+const ANDROID_CALENDAR_ACTIVATION_PREFIX = 'calendar:';
+
+/**
+ * Opens what a tapped Android notification points at: the reminder's note at its line, or — for an
+ * alarm of a CalDAV event, whose path is `calendar:<day>` — the calendar on that day.
+ */
+function openAndroidActivation(activation: AndroidActivation, get: () => AppState): void {
+  if (!activation.path || !get().vaultPath) {
+    return;
+  }
+  if (activation.path.startsWith(ANDROID_CALENDAR_ACTIVATION_PREFIX)) {
+    const day = activation.path.slice(ANDROID_CALENDAR_ACTIVATION_PREFIX.length).trim();
+    void get()
+      .navigate({
+        destination: 'calendar',
+        ...(/^\d{4}-\d{2}-\d{2}$/.test(day) ? { date: day } : {}),
+      })
+      .catch(() => {});
+    return;
+  }
+  const line =
+    typeof activation.line === 'number' && Number.isFinite(activation.line) && activation.line >= 0
+      ? activation.line
+      : undefined;
+  void get()
+    .openPage(activation.path, line !== undefined ? { line } : undefined)
+    .catch(() => {});
+}
+
+/**
+ * After an event of a CalDAV calendar was added, changed or deleted on this device: the phone's
+ * schedule is built again, since the event's alarm (`VALARM`) is part of it. Best effort, not
+ * waited for.
+ */
+function resyncAndroidCalendarAlarms(get: () => AppState): void {
+  const { client, platform, settings } = get();
+  void syncAndroidRemindersFromBackend(client, platform, settings, () => get().isDocsVault);
 }
 
 async function syncAndroidRemindersFromBackend(
@@ -1747,21 +1799,32 @@ async function syncAndroidRemindersFromBackend(
     if (isDocsVault?.() || docsVaultTransitionInFlight) {
       return;
     }
-    await scheduleAndroidReminders([]).catch(() => {});
+    await scheduleAndroidReminders([], androidReminderSettingsFrom(settings)).catch(() => {});
     return;
   }
   try {
     const todayIso = currentIsoDate();
     const endIso = addIsoDays(todayIso, 90);
-    const res = await client.call('calendar.range', {
-      start: todayIso,
-      end: endIso,
-      view: 'month',
-    });
+    // The notes' reminders come from the shell's calendar, the alarms of the cached CalDAV
+    // calendars from the native shell (they are not part of `calendar.range`).
+    const [res, calendarAlarms] = await Promise.all([
+      client.call('calendar.range', {
+        start: todayIso,
+        end: endIso,
+        view: 'month',
+      }),
+      fetchAndroidCaldavAlarms(),
+    ]);
     if (syncSeq !== androidReminderSyncSeq || isDocsVault?.() || docsVaultTransitionInFlight) {
       return;
     }
-    await syncAndroidRemindersBestEffort(platform, res.items, settings, isDocsVault);
+    await syncAndroidRemindersBestEffort(
+      platform,
+      res.items,
+      settings,
+      isDocsVault,
+      calendarAlarms,
+    );
   } catch {
     // Best-effort native reminder sync; never crash UI flows.
   }
@@ -3155,17 +3218,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       if (isAndroidTauri(boot.platform)) {
         nativeCleanups.push(
           subscribeAndroidActivation((activation) => {
-            if (activation.path && get().vaultPath) {
-              const line =
-                typeof activation.line === 'number' &&
-                Number.isFinite(activation.line) &&
-                activation.line >= 0
-                  ? activation.line
-                  : undefined;
-              void get()
-                .openPage(activation.path, line !== undefined ? { line } : undefined)
-                .catch(() => {});
-            }
+            openAndroidActivation(activation, get);
           }),
         );
       }
@@ -3354,16 +3407,8 @@ export const useAppStore = create<AppState>((set, get) => ({
         );
         void takeAndroidActivation()
           .then((activation) => {
-            if (activation?.path && get().vaultPath) {
-              const line =
-                typeof activation.line === 'number' &&
-                Number.isFinite(activation.line) &&
-                activation.line >= 0
-                  ? activation.line
-                  : undefined;
-              void get()
-                .openPage(activation.path, line !== undefined ? { line } : undefined)
-                .catch(() => {});
+            if (activation) {
+              openAndroidActivation(activation, get);
             }
           })
           .catch(() => {});
@@ -4890,19 +4935,28 @@ export const useAppStore = create<AppState>((set, get) => ({
 
   createCaldavEvent: async (payload) => {
     const result = await caldavCreateEvent(payload);
-    if (result.ok) await relistExternalEvents(get, set);
+    if (result.ok) {
+      resyncAndroidCalendarAlarms(get);
+      await relistExternalEvents(get, set);
+    }
     return result;
   },
 
   updateCaldavEvent: async (payload) => {
     const result = await caldavUpdateEvent(payload);
-    if (result.ok) await relistExternalEvents(get, set);
+    if (result.ok) {
+      resyncAndroidCalendarAlarms(get);
+      await relistExternalEvents(get, set);
+    }
     return result;
   },
 
   deleteCaldavEvent: async (payload) => {
     const result = await caldavDeleteEvent(payload);
-    if (result.ok) await relistExternalEvents(get, set);
+    if (result.ok) {
+      resyncAndroidCalendarAlarms(get);
+      await relistExternalEvents(get, set);
+    }
     return result;
   },
 
@@ -7447,9 +7501,14 @@ export const useAppStore = create<AppState>((set, get) => ({
         .then((cfg) => set({ desktopSettings: cfg }))
         .catch(() => {});
     }
+    // What the phone's own scheduler and notifications apply: told at once, with the schedule.
     if (
       patch.remindersEnabled !== undefined ||
-      patch.alarmRingMinutes !== undefined
+      patch.alarmRingMinutes !== undefined ||
+      patch.snoozeMinutes !== undefined ||
+      patch.notifyMissed !== undefined ||
+      patch.reminderSound !== undefined ||
+      patch.alarmSound !== undefined
     ) {
       void syncAndroidRemindersFromBackend(
         client,

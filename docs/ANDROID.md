@@ -164,8 +164,16 @@ rings continuously like an alarm clock. See [docs/SYNTAX.md](SYNTAX.md) for remi
 
 ### How it works
 
-1. Whenever the notebook loads or changes, the frontend computes upcoming reminders and alarms and
-   calls `plugin:brulion-android|schedule_reminders` (`AlarmScheduler.replaceAll`).
+1. Whenever the notebook loads or changes, a CalDAV sync ends, an event of a calendar is added,
+   changed or deleted on the phone, or a reminder setting changes, the frontend computes upcoming
+   reminders and alarms and calls `plugin:brulion-android|schedule_reminders`
+   (`AlarmScheduler.replaceAll`). The set is the notes' reminders joined by the alarms (`VALARM`)
+   of the cached CalDAV calendars and ICS subscriptions whose alarms are on
+   (`reminders_android_caldav_alarms`, the next 90 days; an id a note's reminder already has is
+   moved to the next free one). The app's reminder settings go along (`AndroidReminderSettings`)
+   and are kept natively (`ReminderSettingsStore`, `ReminderSounds.applyMode`), so they hold while
+   the app is closed: the **snooze length** (1–120 minutes), **Show missed reminders**, and the
+   **Silent** / **Vibrate** sound modes of reminders and alarms.
 2. `AlarmScheduler.kt` stores the schedule in `ReminderStore` (`SharedPreferences`) alongside the
    current device time zone and arms up to **400 concurrent alarms** (`MAX_ALARMS = 400`, staying
    under Android's 500-alarm per-app cap while leaving room for snoozes):
@@ -176,7 +184,8 @@ rings continuously like an alarm clock. See [docs/SYNTAX.md](SYNTAX.md) for remi
      `setAndAllowWhileIdle`.
 3. When an alarm fires (`ReminderReceiver` → `ReminderNotifier.show`):
    * Regular reminders post on the `reminders` channel (`IMPORTANCE_HIGH`) with **Snooze** and
-     **OK** actions (`ActionReceiver`).
+     **OK** actions (`ActionReceiver`). The Snooze button names its length ("Snooze 30 min", from
+     *Settings → Reminders*) and sleeps that long; so does the alarm screen's.
    * Alarms post on the `alarms` channel with `CATEGORY_ALARM`, `FLAG_INSISTENT` (loops until
      acted on), alarm audio stream, public lock-screen visibility, and a full-screen intent
      launching **`AlarmActivity`** over the lock screen (`AlarmSlider` slide-to-snooze/dismiss,
@@ -186,7 +195,8 @@ rings continuously like an alarm clock. See [docs/SYNTAX.md](SYNTAX.md) for remi
      (default 10 minutes, clamped to 1–60 minutes) and replaces it with a silent notification on
      the `missed-alarms` channel (`showSilencedAlarm`).
 4. Tapping a notification opens Brulion straight to the reminder's note and line (`take_activation`
-   and the `notification-activated` plugin event).
+   and the `notification-activated` plugin event); the alarm of a calendar event opens the
+   calendar on the event's day.
 5. **Reboots, updates & time zones:** `BootReceiver` listens for `BOOT_COMPLETED`,
    `QUICKBOOT_POWERON`, `MY_PACKAGE_REPLACED`, `TIME_SET`, `TIMEZONE_CHANGED`, and
    `SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED`, calling `AlarmScheduler.rearmFromStore`:
@@ -195,7 +205,7 @@ rings continuously like an alarm clock. See [docs/SYNTAX.md](SYNTAX.md) for remi
      relative instant.
    * Reminders missed while the phone was powered off are posted immediately as missed (without
      alarm ringing) if they are at most **24 hours** old (`MISSED_WINDOW_MS`); older ones are
-     dropped.
+     dropped. With *Settings → Reminders → Show missed reminders* off they are not posted.
 
 ### Reminder and alarm sounds
 
@@ -208,6 +218,13 @@ On Android 8+ (API 26+), a notification channel's sound is immutable once create
 the sound changes and deleting stale channels automatically. You can also jump directly to
 Android's channel settings (`open_notification_channel`) for `reminders`, `alarms`, or
 `missed-alarms`.
+
+*Settings → Reminders* sets the sound **mode** of reminders and of alarms. **Silent** and
+**Vibrate** take the sound off the channel (a new channel version) and put the ringtone in use
+aside; **Default** and **Custom** bring it back. A ringtone picked meanwhile replaces the one put
+aside, and "None" picked in the ringtone picker itself stays silent. Each change of the mode is a
+new channel version, so a sound set in Android's own channel settings (not in Brulion's ringtone
+picker) stays with the old version and has to be set again there.
 
 ### Checking notes in the background
 

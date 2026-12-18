@@ -385,6 +385,7 @@ pub fn run() {
                 reminders::reminders_preview_sound,
                 reminders::reminders_send_test,
                 reminders::reminders_dismiss_missed,
+                reminders::reminders_android_caldav_alarms,
                 diagnostics::diag_get_logs,
                 diagnostics::diag_set_detailed,
                 diagnostics::diag_clear_logs,

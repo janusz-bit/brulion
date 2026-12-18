@@ -26,6 +26,9 @@ internal object Extras {
 
   /** When a ringing alarm stops by itself (`SystemClock.elapsedRealtime` ms) — alarm screen. */
   const val STOP_AT = "io.github.januszbit.brulion.android.extra.STOP_AT"
+
+  /** Minutes the "Snooze" button of a notification was labelled with — on its snooze intent. */
+  const val SNOOZE_MINUTES = "io.github.januszbit.brulion.android.extra.SNOOZE_MINUTES"
 }
 
 /** Intent actions of the plugin's own broadcasts. */
@@ -43,8 +46,8 @@ internal object Actions {
  *
  * [at] is epoch ms. [ringMinutes] (alarms only) is how long the alarm rings before it turns into
  * a silent "Przegapiony alarm", already resolved by [RingTimeout.minutes]. [snoozed] marks a
- * reminder re-armed natively by "Drzemka 10 min": the frontend does not know about it, so it
- * survives `scheduleReminders` replacing the set.
+ * reminder re-armed natively by "Snooze" ([ReminderActions.snooze]): the frontend does not know
+ * about it, so it survives `scheduleReminders` replacing the set.
  */
 internal data class Reminder(
   val id: Int,

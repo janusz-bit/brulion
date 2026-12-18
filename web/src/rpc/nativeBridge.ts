@@ -182,6 +182,22 @@ export interface AndroidReminderInput {
   ringMinutes?: number;
 }
 
+/**
+ * The reminder settings the Android side applies itself (`AndroidReminderSettings` of the
+ * `brulion-android` contract): a notification's "Snooze" button, the alarm screen and a reboot work
+ * while the page is closed. A field left out keeps what the phone has.
+ */
+export interface AndroidReminderSettingsInput {
+  /** Minutes "Snooze" sleeps (1–120), also on the button's label. */
+  snoozeMinutes?: number;
+  /** Whether reminders that came due while the phone was off are still shown. */
+  notifyMissed?: boolean;
+  /** Sound mode of reminders; Silent and Vibrate take the sound off the notification channel. */
+  reminderSound?: ReminderSoundMode;
+  /** Sound mode of alarms. */
+  alarmSound?: ReminderSoundMode;
+}
+
 export interface AndroidScheduleResult {
   scheduled: number;
   exact: boolean;
@@ -1630,11 +1646,45 @@ export async function requestAndroidPermission(
   }
 }
 
+const ANDROID_SOUND_MODES: readonly ReminderSoundMode[] = ['default', 'custom', 'vibrate', 'silent'];
+
 /**
- * Replaces the natively scheduled Android reminders/alarms via `brulion-android`.
+ * The app's reminder settings as the Android side takes them: the snooze length rounded and
+ * clamped to 1–120 minutes, the missed toggle, and the two sound modes. A value that is not what
+ * it should be is left out, so the phone keeps what it has.
+ */
+export function androidReminderSettingsFrom(
+  settings: Pick<
+    AppSettingsSnapshot,
+    'snoozeMinutes' | 'notifyMissed' | 'reminderSound' | 'alarmSound'
+  >,
+): AndroidReminderSettingsInput {
+  const out: AndroidReminderSettingsInput = {};
+  if (typeof settings.snoozeMinutes === 'number' && Number.isFinite(settings.snoozeMinutes)) {
+    out.snoozeMinutes = Math.min(120, Math.max(1, Math.round(settings.snoozeMinutes)));
+  }
+  if (typeof settings.notifyMissed === 'boolean') {
+    out.notifyMissed = settings.notifyMissed;
+  }
+  const reminderMode = settings.reminderSound?.mode;
+  if (ANDROID_SOUND_MODES.includes(reminderMode)) {
+    out.reminderSound = reminderMode;
+  }
+  const alarmMode = settings.alarmSound?.mode;
+  if (ANDROID_SOUND_MODES.includes(alarmMode)) {
+    out.alarmSound = alarmMode;
+  }
+  return out;
+}
+
+/**
+ * Replaces the natively scheduled Android reminders/alarms via `brulion-android`. `settings` (the
+ * app's reminder settings, `androidReminderSettingsFrom`) go along, so the phone has them before
+ * it arms the set.
  */
 export async function scheduleAndroidReminders(
   items: AndroidReminderInput[],
+  settings?: AndroidReminderSettingsInput,
 ): Promise<AndroidScheduleResult> {
   if (!isTauriRuntime()) {
     return { scheduled: 0, exact: false };
@@ -1643,7 +1693,7 @@ export async function scheduleAndroidReminders(
   try {
     const res = await invoke<{ scheduled?: number; exact?: boolean }>(
       `plugin:${ANDROID_PLUGIN_NAME}|schedule_reminders`,
-      { items },
+      settings ? { items, settings } : { items },
     );
     return {
       scheduled: typeof res?.scheduled === 'number' ? res.scheduled : 0,
@@ -1852,6 +1902,68 @@ export function buildAndroidRemindersFromCalendar(
   }
 
   return result;
+}
+
+function isAndroidReminderInput(value: unknown): value is AndroidReminderInput {
+  if (!value || typeof value !== 'object') {
+    return false;
+  }
+  const r = value as Partial<AndroidReminderInput>;
+  return (
+    typeof r.id === 'number' &&
+    Number.isInteger(r.id) &&
+    typeof r.at === 'number' &&
+    Number.isFinite(r.at) &&
+    typeof r.title === 'string' &&
+    typeof r.body === 'string' &&
+    typeof r.alarm === 'boolean' &&
+    typeof r.path === 'string' &&
+    typeof r.line === 'number' &&
+    (r.ringMinutes === undefined || typeof r.ringMinutes === 'number')
+  );
+}
+
+/**
+ * The alarms (`VALARM`) of the open notebook's cached CalDAV calendars and subscriptions, as the
+ * native shell reads them for the Android scheduler (`reminders_android_caldav_alarms`): the next
+ * 90 days, none while reminders are off or a calendar's own alarms are. Empty outside Tauri and
+ * when the shell cannot answer — the notes' reminders are scheduled either way.
+ */
+export async function fetchAndroidCaldavAlarms(): Promise<AndroidReminderInput[]> {
+  if (!isTauriRuntime()) {
+    return [];
+  }
+  try {
+    const raw = await invoke<unknown>('reminders_android_caldav_alarms');
+    return Array.isArray(raw) ? raw.filter(isAndroidReminderInput) : [];
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * `base` (the notes' reminders) followed by `extra` (the calendars' alarms). The native scheduler
+ * keeps one reminder per id, so an `extra` whose id is taken gets the next free int32 instead of
+ * replacing a reminder.
+ */
+export function mergeAndroidReminders(
+  base: AndroidReminderInput[],
+  extra: AndroidReminderInput[],
+): AndroidReminderInput[] {
+  if (extra.length === 0) {
+    return base;
+  }
+  const used = new Set(base.map((r) => r.id));
+  const out = [...base];
+  for (const item of extra) {
+    let id = item.id | 0;
+    while (used.has(id)) {
+      id = (id + 1) | 0;
+    }
+    used.add(id);
+    out.push(id === item.id ? item : { ...item, id });
+  }
+  return out;
 }
 
 function isSyncProviderKind(value: unknown): value is SyncProviderKind {

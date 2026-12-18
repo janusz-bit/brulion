@@ -5,7 +5,7 @@ use tauri::{plugin::PluginApi, AppHandle, Runtime};
 
 use crate::models::{
     AckWidgetInboxResult, Activation, AgentServiceArgs, AgentServiceResult, AndroidReminder,
-    AutomationUriResult, BackgroundCheckArgs, BackgroundCheckRunResult,
+    AndroidReminderSettings, AutomationUriResult, BackgroundCheckArgs, BackgroundCheckRunResult,
     BackgroundCheckStatusResult, BiometricAuthArgs, BiometricAuthResult, CaptureCameraPhotoArgs,
     CaptureCameraPhotoResult, EncodeWavToM4aArgs, EncodeWavToM4aResult, Granted,
     NativeSpellCheckArgs, NativeSpellCheckResult, OpenWithFileArgs, OpenWithFileResult,
@@ -72,6 +72,7 @@ pub(crate) async fn request_full_screen_intent<R: Runtime>(
 pub(crate) async fn schedule_reminders<R: Runtime>(
     _app: &AppHandle<R>,
     _items: Vec<AndroidReminder>,
+    _settings: Option<AndroidReminderSettings>,
 ) -> Result<ScheduleResult, String> {
     Ok(ScheduleResult {
         scheduled: 0,
