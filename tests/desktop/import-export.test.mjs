@@ -29,10 +29,24 @@ const XSS = '<script>alert("xss-żółć")</script>';
 const work = fs.mkdtempSync(path.join(os.tmpdir(), 'brl-io-'));
 after(() => fs.rmSync(work, { recursive: true, force: true }));
 
+/** Recursive copy without `fs.cpSync` (Node 22's C++ fast-path mishandles non-ASCII cross-drive paths on Windows). */
+function copyTreeSync(src, dst) {
+  fs.mkdirSync(dst, { recursive: true });
+  for (const entry of fs.readdirSync(src, { withFileTypes: true })) {
+    const from = path.join(src, entry.name);
+    const to = path.join(dst, entry.name);
+    if (entry.isDirectory()) {
+      copyTreeSync(from, to);
+    } else {
+      fs.copyFileSync(from, to);
+    }
+  }
+}
+
 /** A copy of a fixture folder at a path with Polish letters (a user's folder, not the repo's). */
 function copyFixture(name, as) {
   const to = path.join(work, as);
-  fs.cpSync(path.join(FIXTURES, name), to, { recursive: true });
+  copyTreeSync(path.join(FIXTURES, name), to);
   return to;
 }
 
@@ -143,7 +157,7 @@ test('import: a Polish Obsidian vault from its folder keeps its bytes, links, ba
     .map((rel) => String(rel).split(path.sep).join('/'))
     .filter((rel) => rel.endsWith('zdjęcie ż.png'));
   assert.equal(pictures.length, 1, `one copy of the picture: ${JSON.stringify(pictures)}`);
-  assert.ok(fs.readFileSync(path.join(vault, pictures[0])).equals(picture), 'the picture is the source byte for byte');
+  assert.ok(fs.readFileSync(path.join(vault, ...pictures[0].split('/'))).equals(picture), 'the picture is the source byte for byte');
 
   // The Attachments view lists the picture (and reads the app's list of attachments anew, by
   // which a bare `![[name]]` is placed: the import alone does not — the `todo` test at the end).
