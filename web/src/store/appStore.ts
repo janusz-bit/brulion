@@ -5254,8 +5254,20 @@ export const useAppStore = create<AppState>((set, get) => ({
   resolveSyncDeletionGuard: async (decision) => {
     const { language, syncPendingDeletions } = get();
     if (decision === 'cancel') {
-      await syncResolveDeletionGuard('cancel');
-      set({ syncDeletionGuardOpen: false });
+      // The modal closes and the held-back list is dropped whether or not the backend call works.
+      try {
+        await syncResolveDeletionGuard('cancel');
+      } catch (err) {
+        get().pushToast({
+          id: `sync-guard-cancel-ex-${Date.now()}`,
+          message: translate(language, 'syncToastFailed', {
+            message: normalizeRpcError(err).message,
+          }),
+          tone: 'danger',
+        });
+      } finally {
+        set({ syncDeletionGuardOpen: false, syncPendingDeletions: [] });
+      }
       return;
     }
     const prevCount = syncPendingDeletions.length;

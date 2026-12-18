@@ -2102,7 +2102,8 @@ pub async fn sync_get_pending_deletions<R: Runtime>(
 }
 
 /// Resolves a paused mass-deletion guard (`"allow"` applies deletions; `"keep"` preserves files
-/// and re-uploads via start-over reconciliation).
+/// and re-uploads via start-over reconciliation; `"cancel"` drops the held-back list and runs no
+/// sync pass).
 #[tauri::command]
 pub async fn sync_resolve_deletion_guard<R: Runtime>(
     app: AppHandle<R>,
@@ -2115,8 +2116,43 @@ pub async fn sync_resolve_deletion_guard<R: Runtime>(
         backend.active_vault_path().map(str::to_owned)
     }
     .ok_or_else(|| "No vault is currently open".to_owned())?;
+    if is_cancel_decision(&decision) {
+        let provider = {
+            let state = app.state::<Mutex<AppBackend>>();
+            let backend = state.lock().unwrap_or_else(|e| e.into_inner());
+            backend.sync_config().provider.display_name().to_owned()
+        };
+        return Ok(resolve_deletion_guard_cancel(&vault_root, &provider));
+    }
     let req = deletion_guard_request(&vault_root, &decision, expected)?;
     execute_sync_pass(app, req).await
+}
+
+/// Whether a deletion-guard `decision` is "Cancel" (pause: change nothing, run no sync).
+fn is_cancel_decision(decision: &str) -> bool {
+    decision.trim().eq_ignore_ascii_case("cancel")
+}
+
+/// Resolves "Cancel" in the deletion guard: nothing is deleted or synced; the held-back list for
+/// `vault_root` is dropped, so the scheduled sync may run (and trip the guard again) later.
+fn resolve_deletion_guard_cancel(vault_root: &str, provider: &str) -> SyncRunResultDto {
+    set_pending_deletions_for_vault(vault_root, Vec::new());
+    SyncRunResultDto {
+        ok: true,
+        state: SyncStateKind::Local,
+        provider: provider.to_owned(),
+        last_synced_at: current_clock_label(),
+        uploaded: 0,
+        downloaded: 0,
+        deleted: 0,
+        merged: 0,
+        conflicts: 0,
+        message: "Sync cancelled; no files were changed".to_owned(),
+        encrypted: false,
+        recovery_key: None,
+        needs_confirmation: false,
+        pending_deletions: Vec::new(),
+    }
 }
 
 /// Builds the sync request a deletion-guard `decision` runs.
@@ -2168,7 +2204,7 @@ fn deletion_guard_request(
             ..SyncExecutionRequest::manual()
         }),
         other => Err(format!(
-            "Invalid deletion guard decision '{other}'; expected 'allow' or 'keep'"
+            "Invalid deletion guard decision '{other}'; expected 'allow', 'keep' or 'cancel'"
         )),
     }
 }
@@ -3088,6 +3124,50 @@ mod tests {
             get_pending_deletions_for_vault(&fx.vault_str()).len(),
             GUARD_ARCHIVED + 1
         );
+    }
+
+    #[test]
+    fn deletion_guard_cancel_clears_pending_deletions_and_runs_no_sync() {
+        let vault = "/tmp/brulion-guard-cancel-test-vault";
+        let polish = SyncDeletionItemDto {
+            path: "Notatki/Żółw — łąka.md".to_owned(),
+            direction: "local".to_owned(),
+        };
+        set_pending_deletions_for_vault(vault, vec![polish]);
+        assert_eq!(get_pending_deletions_for_vault(vault).len(), 1);
+
+        let result = resolve_deletion_guard_cancel(vault, "Folder");
+
+        assert!(is_cancel_decision(" Cancel "));
+        assert!(!is_cancel_decision("allow"));
+        assert!(get_pending_deletions_for_vault(vault).is_empty());
+        assert!(result.ok, "cancel is not a failure: {result:?}");
+        assert_eq!(result.provider, "Folder");
+        assert_eq!(
+            (
+                result.uploaded,
+                result.downloaded,
+                result.deleted,
+                result.merged
+            ),
+            (0, 0, 0, 0)
+        );
+        assert!(!result.needs_confirmation);
+        assert!(result.pending_deletions.is_empty());
+    }
+
+    #[test]
+    fn deletion_guard_cancel_deletes_no_files() {
+        let (fx, _) = tripped_guard(true);
+        assert!(!get_pending_deletions_for_vault(&fx.vault_str()).is_empty());
+
+        let result = resolve_deletion_guard_cancel(&fx.vault_str(), "Folder");
+
+        assert_eq!(result.deleted, 0);
+        assert!(get_pending_deletions_for_vault(&fx.vault_str()).is_empty());
+        assert_eq!(fx.local_kept(), GUARD_KEPT);
+        assert_eq!(fx.remote_kept(), GUARD_KEPT);
+        assert_eq!(fx.remote_archived(), 0);
     }
 
     #[test]
