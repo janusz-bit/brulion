@@ -8552,7 +8552,8 @@ impl AppShell {
         let fragment = fragments::encrypt_fragment(&params.text, &pw, hint, hidden, None)
             .ok_or_else(|| RpcError::invalid_params("Invalid encrypted fragment hint"))?;
 
-        let updated = match inline_encryption_range(&content, params)? {
+        let range = inline_encryption_range(&content, params)?;
+        let updated = match range {
             Some((start_byte, end_byte)) => {
                 fragments::replace_range(&content, start_byte, end_byte, &fragment)
             }
@@ -8568,6 +8569,15 @@ impl AppShell {
         };
 
         let detail = self.write_note_markdown_preserving_encryption(&norm, &updated)?;
+        if range.is_some() {
+            // The selection was the page's own text: every earlier snapshot of the page (and the
+            // one this write just took of the page as it was) may hold it in plain text, so the
+            // page's local version history goes, as with a whole note's encryption
+            // (docs/SYNC-ENCRYPTION.md, "Encrypting a note: history and comments"). Text appended
+            // from the dialog was never on the page, so its history stays.
+            let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
+            purge_page_history(&open.vault, &norm);
+        }
         let mono_now = self.mono_now();
         self.security.remember_password(&norm, &pw, mono_now);
         if let Some(span) = find_encrypted_fragments(&fragment).into_iter().next()
@@ -9406,13 +9416,20 @@ fn purge_plaintext_traces(vault: &mut Vault, plain: &str, encrypted: &str, tz: &
             );
         }
     }
+    purge_page_history(vault, plain);
     if let Some(history) = vault.history().cloned() {
-        if !history.remove(plain) {
-            log::warn!("cannot purge the version history of {plain}");
-        }
         for id in &comment_ids {
             history.remove(&brulion_comments::comment_file(id));
         }
+    }
+}
+
+/// Deletes every snapshot of `page` from this device's version history (nothing without one).
+fn purge_page_history(vault: &Vault, page: &str) {
+    if let Some(history) = vault.history()
+        && !history.remove(page)
+    {
+        log::warn!("cannot purge the version history of {page}");
     }
 }
 
