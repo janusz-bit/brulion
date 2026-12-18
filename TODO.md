@@ -43,18 +43,6 @@ orchestrator runs.
     - Failing-first Rust integration tests in `rust/crates/brulion-app-shell/tests/` covering `drawing.save` with `insertIntoPageId` and `replace.preview`/`replace.apply` on Windows-1250 (`Żółw`) bytes and `MemFs::set_permissions` unreadable notes, asserting exact raw bytes before/after, exact error codes, no orphan `assets/*.svg`, and valid UTF-8 Polish/BOM/CRLF preservation.
     - Command: `(cd rust && cargo test --locked -p brulion-app-shell)`.
 
-- **[P1-BUG] Saved publish targets (`publish_save_target` / `publish_test_target`) keep and send stored Git tokens and WebDAV/Nextcloud passwords when edited to a new server** *(verified from PR #866, 2026-12-17)*
-  - **Scope:** `src-tauri/src/io_publish.rs` (`publish_save_target` `:2848-2919`, `publish_test_target` `:2942-2986`)
-  - **Problem:**
-    - When editing an existing saved publish target by `id`, `publish_save_target` (`src-tauri/src/io_publish.rs:2866-2896`) unconditionally carries over `existing.token`, `existing.password`, and `existing.share_password` whenever the incoming field is omitted/empty, regardless of changes to `kind`, `host_kind`, `api_base`, or `dav_url`.
-    - `publish_test_target` (`:2962-2981`) merges `existing.token`, `existing.password`, and `existing.share_password` by `request.id` without checking origin or target kind, transmitting the stored Git PAT or WebDAV/Nextcloud password directly to an unsaved newly entered server origin during a connection test.
-  - **Done when:**
-    - Stored Git tokens are bound to `(SavedPublishTargetKind::Git, host_kind, normalized HTTP(S) API origin)` (defaulting blank `api_base` per `host_kind` to its default API origin), and WebDAV/Nextcloud `password` / `share_password` are bound to `(SavedPublishTargetKind::Webdav, normalized HTTP(S) origin of dav_url)` (reusing `crate::integrations::http_origin`), fail-closed on malformed/non-HTTP(S) URLs, cleared on kind/host_kind/origin change without a replacement secret, and never sent to unsaved different origins in `publish_test_target`.
-    - Editing unrelated fields (`name`, `owner`, `repo`, `branch`, `subpath`, `remote_path`, `username`, `custom_url`, `nextcloud_share`, `share_expiry`, path on same origin) preserves the stored secrets.
-  - **Tests:**
-    - Extract pure helpers for merging saved publish targets and resolving `publish_test_target` candidates in `src-tauri/src/io_publish.rs` and write failing-first Rust unit tests covering `Git` (`Github`, `Gitlab`, `Forgejo` default vs custom `api_base`), `Webdav` (`dav_url` scheme/host/port changes, `kind` switches `Git` <-> `Webdav` <-> `Local`, malformed/non-HTTP(S) URLs, and same-origin updates with Polish names `Publikacje żółć`).
-    - Command: `(cd src-tauri && cargo test --locked io_publish)`.
-
 - **[P2-BUG] Notification "Done"/"Snooze" matches task by stale line number without checking content, potentially completing wrong task** *(council-audit-4 Sonnet 5.5, 2026-12-17)*
   - **Scope:** `src-tauri/src/reminders.rs` (`:1747`, `:1998`), `rust/crates/brulion-app-shell/src/shell.rs` (`complete_task_at` `:1795`)
   - **Problem:**
