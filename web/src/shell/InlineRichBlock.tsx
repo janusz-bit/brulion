@@ -27,6 +27,7 @@ import type {
   RichDiagramBlock,
   RichTableBlock,
   RichTransclusion,
+  RichXEmbedBlock,
 } from '@/rpc';
 import { useAppStore } from '@/store/appStore';
 import { BaseBlockRenderer, type BaseCellChange } from '@/views/BasesView';
@@ -41,6 +42,8 @@ import {
   DiagramBlockCard,
   TransclusionCard,
 } from './RichPageBlocks';
+import { XPostEmbedCard } from './XPostEmbedCard';
+import { parseXEmbedFallback } from './xEmbedFallback';
 
 export type InlineRichKind =
   | 'code'
@@ -52,7 +55,8 @@ export type InlineRichKind =
   | 'diagram'
   | 'chart'
   | 'base'
-  | 'transclusion';
+  | 'transclusion'
+  | 'xEmbed';
 
 export interface DetectedInlineRichBlock {
   kind: InlineRichKind;
@@ -73,6 +77,7 @@ export interface DetectedInlineRichBlock {
   chartBlock?: RichChartBlock;
   baseBlock?: RichBaseBlock;
   transclusion?: { item: RichTransclusion; index: number };
+  xEmbedBlock?: RichXEmbedBlock;
 }
 
 const IMAGE_AUDIO_VIDEO_PDF_RE =
@@ -286,6 +291,21 @@ export function detectInlineRichBlock(
     }
   }
 
+  // 4b. Embedded X post (official `<blockquote class="twitter-tweet">` + optional `widgets.js`
+  //     or standalone Obsidian `![](https://x.com/.../status/...)` / `![[https://x.com/...]]`)
+  const xFallback = parseXEmbedFallback(trimmed, occurrenceIndex);
+  if (xFallback) {
+    const matchedBackend = matchRichBySource(richBlocks?.xEmbeds, trimmed, occurrenceIndex);
+    const xEmbedBlock = matchedBackend ?? xFallback;
+    return {
+      kind: 'xEmbed',
+      body: trimmed,
+      xEmbedBlock,
+      richBlocksLoaded,
+      richKey: matchedBackend ? `xEmbed:${matchedBackend.index}` : undefined,
+    };
+  }
+
   // 5. Standalone note/block transclusion (`![[Note]]`, `!((block-id))`, or `{{embed [[Note]]}}`)
   const transMatch =
     /^!\[\[([^\]\n]+)\]\]$/.exec(trimmed) ??
@@ -478,6 +498,8 @@ export function InlineRichBlock({
         return t('richInlineKindBase');
       case 'transclusion':
         return t('richInlineKindTransclusion');
+      case 'xEmbed':
+        return t('richInlineKindXEmbed');
     }
   };
 
@@ -506,6 +528,8 @@ export function InlineRichBlock({
         ) : (
           <FileText size={13} aria-hidden="true" />
         );
+      case 'xEmbed':
+        return <Link2 size={13} aria-hidden="true" />;
     }
   };
 
@@ -645,6 +669,28 @@ export function InlineRichBlock({
   ]
     .filter(Boolean)
     .join(' ');
+
+  if (detected.kind === 'xEmbed' && detected.xEmbedBlock) {
+    return (
+      <div
+        className={cardClasses}
+        role="group"
+        tabIndex={0}
+        aria-label={t('richInlineAria', { kind: kindLabel() })}
+        data-kind="xEmbed"
+        data-testid={`inline-rich-block-${block.id}`}
+        onClick={(e) => e.stopPropagation()}
+        onDoubleClick={(e) => {
+          if ((e.target as HTMLElement).closest('button, input, textarea, a, iframe')) return;
+          e.stopPropagation();
+          onEditSource();
+        }}
+        onKeyDown={handleCardKeyDown}
+      >
+        <XPostEmbedCard embed={detected.xEmbedBlock} onEditSource={onEditSource} />
+      </div>
+    );
+  }
 
   return (
     <div

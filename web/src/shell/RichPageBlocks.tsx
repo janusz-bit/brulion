@@ -24,6 +24,7 @@ import type {
 
 import { InlineMarkdown } from './InlineMarkdown';
 import { InteractiveTableBlock } from './InteractiveTableBlock';
+import { XPostEmbedCard } from './XPostEmbedCard';
 import { BaseBlockRenderer, type BaseCellChange } from '@/views/BasesView';
 import { useAppStore } from '@/store/appStore';
 
@@ -61,7 +62,8 @@ export function hasRichBlocks(
     richBlocks.diagrams.some((b) => !ex?.has(`diagram:${b.index}`)) ||
     richBlocks.charts.some((b) => !ex?.has(`chart:${b.index}`)) ||
     richBlocks.transclusions.some((_, i) => !ex?.has(`transclusion:${i}`)) ||
-    (richBlocks.bases ?? []).some((b) => !ex?.has(`base:${b.index}`))
+    (richBlocks.bases ?? []).some((b) => !ex?.has(`base:${b.index}`)) ||
+    (richBlocks.xEmbeds ?? []).some((b) => !ex?.has(`xEmbed:${b.index}`))
   );
 }
 
@@ -863,6 +865,11 @@ export function RichPageBlocks({
             index={idx}
             onOpenPage={onOpenPage}
           />
+        ))}
+      {(richBlocks.xEmbeds ?? [])
+        .filter((embed) => !excludeKeys?.has(`xEmbed:${embed.index}`))
+        .map((embed) => (
+          <XPostEmbedCard key={`xembed-${embed.index}`} embed={embed} compact={compact} />
         ))}
     </div>
   );

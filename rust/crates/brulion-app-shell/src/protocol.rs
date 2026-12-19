@@ -1116,6 +1116,57 @@ pub struct RichTransclusion {
     pub found: bool,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub enum RichXEmbedSourceKind {
+    /// Official `<blockquote class="twitter-tweet">` HTML embed (with optional widgets.js script).
+    Html,
+    /// Obsidian-style `![](https://x.com/.../status/...)` or `![[https://x.com/.../status/...]]`.
+    MarkdownImage,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum RichXEmbedRun {
+    Text { text: String },
+    Link { label: String, href: String },
+    Break,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct RichXEmbedBlock {
+    pub index: usize,
+    pub start_line: usize,
+    pub source: String,
+    pub source_kind: RichXEmbedSourceKind,
+    pub status_id: String,
+    pub url: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub author_name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub author_handle: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub date_label: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lang: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dir: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub caption: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub theme_hint: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hide_thread: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hide_cards: Option<bool>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub paragraphs: Vec<Vec<RichXEmbedRun>>,
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
@@ -1132,6 +1183,8 @@ pub struct PageRichBlocksResult {
     pub bases: Vec<RichBaseBlock>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub footnotes: Vec<PageFootnoteDto>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub x_embeds: Vec<RichXEmbedBlock>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

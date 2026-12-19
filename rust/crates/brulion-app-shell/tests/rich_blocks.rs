@@ -11,7 +11,7 @@ use std::sync::Arc;
 
 use brulion_app_shell::{
     AppShell, PageRichBlocksResult, PlatformKind, RichDataviewKind, RichTransclusionKind,
-    ShellConfig, UiLanguage,
+    RichXEmbedRun, RichXEmbedSourceKind, ShellConfig, UiLanguage,
 };
 use brulion_host::testing::FixedClock;
 use brulion_vault::MemFs;
@@ -728,4 +728,95 @@ fn transclusions_preserve_structured_markdown_and_scope_headings() {
     assert_eq!(long.snippet.lines().count(), 16);
     assert!(long.snippet.ends_with('…'));
     assert!(!long.snippet.contains("Linia 17"));
+}
+
+#[test]
+fn x_embeds_parsed_for_html_and_obsidian_syntax() {
+    let fs = MemFs::new();
+    fs.mkdir_p("/vault");
+    fs.write_file(
+        "/vault/XEmbeds.md",
+        concat!(
+            "# Wpisy z X\n\n",
+            "<blockquote class=\"twitter-tweet\" data-theme=\"dark\"><p lang=\"en\" dir=\"ltr\">",
+            "RCO (Riemannian Constrained Optimization) has been accepted to ICLR 2027.\n\n",
+            "Want to see how we do state-of-the-art expert pruning and mixed-precision quantization for our GSQ-RCO models? https://t.co/SzGuBPL485",
+            "</p>&mdash; Michael Helcig (@mhelcig) ",
+            "<a href=\"https://x.com/mhelcig/status/2134274180698808668?ref_src=twsrc%5Etfw\">December 19, 2026</a>",
+            "</blockquote>\n",
+            "<script async src=\"https://platform.x.com/widgets.js\" charset=\"utf-8\"></script>\n\n",
+            "![Praca RCO](https://x.com/mhelcig/status/2134274180698808668)\n\n",
+            "- ![[https://twitter.com/janusz/status/1234567890123456789|Wątek z Twittera]]\n",
+        )
+        .as_bytes(),
+        None,
+    );
+
+    let mut shell = AppShell::new(
+        Arc::new(fs),
+        make_clock(),
+        ShellConfig {
+            platform: PlatformKind::Linux,
+            language: UiLanguage::Pl,
+            vault_path: Some("/vault".to_owned()),
+            ..ShellConfig::default()
+        },
+    );
+
+    let rich: PageRichBlocksResult = serde_json::from_value(
+        shell
+            .handle_rpc("page.richBlocks", json!({ "pageId": "XEmbeds.md" }))
+            .unwrap(),
+    )
+    .unwrap();
+
+    // X embeds must NOT appear as broken page transclusions.
+    assert!(
+        rich.transclusions.is_empty(),
+        "unexpected transclusions: {:?}",
+        rich.transclusions
+    );
+
+    assert_eq!(rich.x_embeds.len(), 3);
+
+    // 1. Official HTML blockquote + widgets.js folded into a single block.
+    let html_embed = &rich.x_embeds[0];
+    assert_eq!(html_embed.index, 0);
+    assert_eq!(html_embed.source_kind, RichXEmbedSourceKind::Html);
+    assert_eq!(html_embed.status_id, "2134274180698808668");
+    assert_eq!(html_embed.author_handle.as_deref(), Some("mhelcig"));
+    assert_eq!(html_embed.author_name.as_deref(), Some("Michael Helcig"));
+    assert_eq!(html_embed.date_label.as_deref(), Some("December 19, 2026"));
+    assert_eq!(html_embed.lang.as_deref(), Some("en"));
+    assert_eq!(html_embed.dir.as_deref(), Some("ltr"));
+    assert_eq!(html_embed.theme_hint.as_deref(), Some("dark"));
+    assert_eq!(
+        html_embed.url,
+        "https://x.com/mhelcig/status/2134274180698808668"
+    );
+    assert_eq!(html_embed.paragraphs.len(), 2);
+    assert!(html_embed.paragraphs[1].iter().any(|run| matches!(
+        run,
+        RichXEmbedRun::Link { href, .. } if href == "https://t.co/SzGuBPL485"
+    )));
+
+    // 2. Obsidian Markdown image embed.
+    let md_embed = &rich.x_embeds[1];
+    assert_eq!(md_embed.index, 1);
+    assert_eq!(md_embed.source_kind, RichXEmbedSourceKind::MarkdownImage);
+    assert_eq!(md_embed.status_id, "2134274180698808668");
+    assert_eq!(md_embed.author_handle.as_deref(), Some("mhelcig"));
+    assert_eq!(md_embed.caption.as_deref(), Some("Praca RCO"));
+
+    // 3. Obsidian wiki-embed inside a list item.
+    let wiki_embed = &rich.x_embeds[2];
+    assert_eq!(wiki_embed.index, 2);
+    assert_eq!(wiki_embed.source_kind, RichXEmbedSourceKind::MarkdownImage);
+    assert_eq!(wiki_embed.status_id, "1234567890123456789");
+    assert_eq!(wiki_embed.author_handle.as_deref(), Some("janusz"));
+    assert_eq!(wiki_embed.caption.as_deref(), Some("Wątek z Twittera"));
+    assert_eq!(
+        wiki_embed.url,
+        "https://x.com/janusz/status/1234567890123456789"
+    );
 }

@@ -134,6 +134,23 @@ fn pasted_web_pictures() {
     }
 }
 
+#[test]
+fn x_post_embeds_are_not_web_pictures() {
+    let x_url = "https://x.com/mhelcig/status/2134274180698808668";
+    let tw_url = "https://twitter.com/janusz/status/1234567890123456789";
+    assert!(embeds_of(&format!("![Praca RCO]({x_url})")).is_empty());
+    assert!(embeds_of(&format!("![[{tw_url}|opis]]")).is_empty());
+    let empty: &[&str] = &[];
+    assert_eq!(
+        brulion_app_editor::blocktext::pasted_web_pictures(
+            &format!("![]({x_url})\n![[{tw_url}]]"),
+            empty,
+            empty,
+        ),
+        Vec::<String>::new()
+    );
+}
+
 /// (name, body, is fence, lang, inner, closed)
 const FENCES: &[(&str, &str, bool, &str, &str, bool)] = &[
     (

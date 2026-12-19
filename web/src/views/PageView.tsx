@@ -81,6 +81,8 @@ import {
   detectInlineRichBlock,
   type DetectedInlineRichBlock,
 } from '@/shell/InlineRichBlock';
+import { XPostEmbedCard } from '@/shell/XPostEmbedCard';
+import { isXEmbedBlockquoteOpen, isXWidgetsScriptLine } from '@/shell/xEmbedFallback';
 import { renderTaskStateGlyph, type TaskStateValue } from '@/shell/TaskStatusMenu';
 import { MathRenderer } from '@/shell/MathRenderer';
 import {
@@ -658,6 +660,30 @@ export function groupReadingBlocks(blocks: EditorBlock[]): EditorBlock[] {
       }
       out.push({ ...block, text: lines.join('\n') });
       continue;
+    }
+
+    if (!block.isTask && isXEmbedBlockquoteOpen(trimmed)) {
+      const parts: string[] = [trimmed];
+      let hasClose = trimmed.toLowerCase().includes('</blockquote>');
+      let j = i + 1;
+      while (!hasClose && j < blocks.length && j - i < 40) {
+        const nextTrimmed = blocks[j]!.text.replace(/\r\n?/g, '\n').trim();
+        parts.push(nextTrimmed);
+        j += 1;
+        if (nextTrimmed.toLowerCase().includes('</blockquote>')) {
+          hasClose = true;
+          break;
+        }
+      }
+      if (hasClose) {
+        if (j < blocks.length && isXWidgetsScriptLine(blocks[j]!.text)) {
+          parts.push(blocks[j]!.text.replace(/\r\n?/g, '\n').trim());
+          j += 1;
+        }
+        out.push({ ...block, text: parts.join('\n\n') });
+        i = j;
+        continue;
+      }
     }
 
     out.push(block);
@@ -2471,6 +2497,8 @@ export function PageView({
               />,
             )
           : null;
+      case 'xEmbed':
+        return detected.xEmbedBlock ? wrap(<XPostEmbedCard embed={detected.xEmbedBlock} />) : null;
       case 'base':
         // Rendered (editable) by the evaluated section below the text.
         return null;

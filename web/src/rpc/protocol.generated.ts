@@ -3262,6 +3262,7 @@ export interface PageRichBlocksResult {
   pageId: string;
   tables: RichTableBlock[];
   transclusions: RichTransclusion[];
+  xEmbeds?: RichXEmbedBlock[];
 }
 
 export interface PageSaveAttachmentParams {
@@ -3645,6 +3646,41 @@ export interface RichTransclusion {
 }
 
 export type RichTransclusionKind = 'block' | 'page';
+
+export interface RichXEmbedBlock {
+  authorHandle?: string;
+  authorName?: string;
+  caption?: string;
+  dateLabel?: string;
+  dir?: string;
+  hideCards?: boolean;
+  hideThread?: boolean;
+  index: number;
+  lang?: string;
+  paragraphs?: RichXEmbedRun[][];
+  source: string;
+  sourceKind: RichXEmbedSourceKind;
+  startLine: number;
+  statusId: string;
+  themeHint?: string;
+  url: string;
+}
+
+export type RichXEmbedRun =
+  | {
+      kind: 'text';
+      text: string;
+    }
+  | {
+      kind: 'link';
+      href: string;
+      label: string;
+    }
+  | {
+      kind: 'break';
+    };
+
+export type RichXEmbedSourceKind = 'html' | 'markdownImage';
 
 export interface SavedSearchDto {
   createdAt: string;

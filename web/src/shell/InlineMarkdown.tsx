@@ -32,6 +32,8 @@ import {
   type ClozeParts,
 } from './clozeText';
 import { findMatchesInText, type FindMatchOptions } from './sourceHighlight';
+import { XPostEmbedCard } from './XPostEmbedCard';
+import { parseXEmbedFallback } from './xEmbedFallback';
 
 export type { ClozeKinds } from './clozeText';
 
@@ -657,6 +659,15 @@ function renderEmbedElement(
   ctx.embedCounter.count += 1;
   const rawToken = `![[${rawInner}]]`;
 
+  const xEmbed = parseXEmbedFallback(rawToken, embedIdx);
+  if (xEmbed) {
+    return (
+      <span key={key} className="ofm-embed ofm-embed--x" data-testid="ofm-embed-x">
+        <XPostEmbedCard embed={xEmbed} compact />
+      </span>
+    );
+  }
+
   if (IMAGE_EXT_RE.test(filePart)) {
     if (resolvedUrl) {
       const isWeb = isSafeExternalUrl(filePart);
@@ -959,46 +970,56 @@ function parseInlineNodes(
         nodes.push(<InlineMacroChip key={key} token={token} />);
       }
     } else if (token.startsWith('![')) {
-      const imgMatch = /^!\[([^\]\n]*)\]\(([^\s)]+)\)$/.exec(token);
-      if (imgMatch) {
-        const dims = parseEmbedDimensions(imgMatch[1] ?? '');
-        const rawSrc = imgMatch[2] ?? '';
-        const isWeb = isSafeExternalUrl(rawSrc);
-        const src = isWeb ? rawSrc : ctx.resolveAssetUrl?.(rawSrc) ?? null;
-        if (src) {
-          const embedIdx = ctx.embedCounter.count;
-          ctx.embedCounter.count += 1;
-          const vaultPath = !isWeb
-            ? (ctx.resolveAssetPath?.(rawSrc) ??
-                resolveNoteAssetPath(rawSrc, useAppStore.getState().attachments) ??
-                undefined)
-            : undefined;
-          nodes.push(
-            <span key={key} className="ofm-embed ofm-embed--image" data-testid="ofm-md-image">
-              <ImageEmbed
-                index={embedIdx}
-                src={src}
-                alt={dims.alt}
-                vaultPath={vaultPath}
-                width={dims.width}
-                height={dims.height}
-                isWebImage={isWeb}
-                onOpenLightbox={ctx.onOpenImage}
-                onResizeWidth={
-                  ctx.onResizeImage ? (w) => ctx.onResizeImage?.(token, w) : undefined
-                }
-              />
-            </span>,
-          );
-        } else {
-          nodes.push(
-            <span key={key} className="ofm-embed ofm-embed--placeholder">
-              {dims.alt || rawSrc}
-            </span>,
-          );
-        }
+      const xEmbed = parseXEmbedFallback(token, ctx.embedCounter.count);
+      if (xEmbed) {
+        ctx.embedCounter.count += 1;
+        nodes.push(
+          <span key={key} className="ofm-embed ofm-embed--x" data-testid="ofm-md-x-embed">
+            <XPostEmbedCard embed={xEmbed} compact />
+          </span>,
+        );
       } else {
-        nodes.push(token);
+        const imgMatch = /^!\[([^\]\n]*)\]\(([^\s)]+)\)$/.exec(token);
+        if (imgMatch) {
+          const dims = parseEmbedDimensions(imgMatch[1] ?? '');
+          const rawSrc = imgMatch[2] ?? '';
+          const isWeb = isSafeExternalUrl(rawSrc);
+          const src = isWeb ? rawSrc : ctx.resolveAssetUrl?.(rawSrc) ?? null;
+          if (src) {
+            const embedIdx = ctx.embedCounter.count;
+            ctx.embedCounter.count += 1;
+            const vaultPath = !isWeb
+              ? (ctx.resolveAssetPath?.(rawSrc) ??
+                  resolveNoteAssetPath(rawSrc, useAppStore.getState().attachments) ??
+                  undefined)
+              : undefined;
+            nodes.push(
+              <span key={key} className="ofm-embed ofm-embed--image" data-testid="ofm-md-image">
+                <ImageEmbed
+                  index={embedIdx}
+                  src={src}
+                  alt={dims.alt}
+                  vaultPath={vaultPath}
+                  width={dims.width}
+                  height={dims.height}
+                  isWebImage={isWeb}
+                  onOpenLightbox={ctx.onOpenImage}
+                  onResizeWidth={
+                    ctx.onResizeImage ? (w) => ctx.onResizeImage?.(token, w) : undefined
+                  }
+                />
+              </span>,
+            );
+          } else {
+            nodes.push(
+              <span key={key} className="ofm-embed ofm-embed--placeholder">
+                {dims.alt || rawSrc}
+              </span>,
+            );
+          }
+        } else {
+          nodes.push(token);
+        }
       }
     } else if (token.startsWith('[^') && token.endsWith(']')) {
       const fnId = token.slice(2, -1);

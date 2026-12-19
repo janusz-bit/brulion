@@ -24,7 +24,7 @@ fn text(h: &str) -> String {
 fn identity() -> Identity {
     Identity {
         format: FORMAT_VERSION,
-        parser: brulion_markdown::PARSER_VERSION as u32,
+        parser: 3,
         search: 2,
         qt: "6.12.0".into(),
         app: "0.36.8".into(),

@@ -38,9 +38,9 @@ use brulion_index::query::{
 };
 use brulion_index::run_query as run_index_query;
 use brulion_markdown::{
-    BlockKind, LinkKind, ParsedNote, TaskStatus, block_id_at_end, find_heading,
-    find_inline_expressions, heading_matches, match_property_line, parse_footnotes, parse_note,
-    standalone_block_id,
+    BlockKind, LinkKind, ParsedNote, TaskStatus, XEmbedRun, XEmbedSourceKind, block_id_at_end,
+    find_heading, find_inline_expressions, heading_matches, is_x_post_url, match_property_line,
+    parse_footnotes, parse_note, parse_x_embed, standalone_block_id,
 };
 use brulion_notebook::dialect_config;
 use brulion_text::split_lines;
@@ -56,7 +56,7 @@ use crate::protocol::{
     AccentName, PageFootnoteDto, PageRichBlocksResult, RichBaseBlock, RichCalcBlock, RichCalcLine,
     RichCellValue, RichChartBlock, RichDataviewBlock, RichDataviewItem, RichDataviewKind,
     RichDiagramBlock, RichInlineCalc, RichTableBlock, RichTableCell, RichTransclusion,
-    RichTransclusionKind, UiLanguage,
+    RichTransclusionKind, RichXEmbedBlock, RichXEmbedRun, RichXEmbedSourceKind, UiLanguage,
 };
 use crate::theme::compute_css_variables;
 
@@ -107,7 +107,7 @@ struct RichEnv<'a> {
 }
 
 /// Evaluate every rich block on a page (calc, inline `{=}` / `` `=` ``, formula tables,
-/// dataview queries, Mermaid diagrams, charts, block refs, and page transclusions).
+/// dataview queries, Mermaid diagrams, charts, block refs, page transclusions, and X embeds).
 pub(crate) fn compute_page_rich_blocks(
     vault: &mut Vault,
     index: &VaultIndex,
@@ -138,6 +138,7 @@ pub(crate) fn compute_page_rich_blocks(
     let transclusions = resolve_transclusions(vault, index, page_id, content, &ctx.tz);
     let bases = evaluate_base_blocks(vault, &fenced_blocks, content, &env);
     let footnotes = extract_page_footnotes(content);
+    let x_embeds = evaluate_x_embeds(vault, page_id, content, &ctx.tz);
 
     PageRichBlocksResult {
         page_id: page_id.to_owned(),
@@ -150,6 +151,7 @@ pub(crate) fn compute_page_rich_blocks(
         transclusions,
         bases,
         footnotes,
+        x_embeds,
     }
 }
 
@@ -1774,6 +1776,9 @@ fn resolve_transclusions(
                 }
             }
             LinkKind::Embed => {
+                if is_x_post_url(&link.target) {
+                    continue;
+                }
                 let target_ext = paths::extension(&link.target);
                 if !target_ext.is_empty() && paths::is_attachment_extension(&target_ext) {
                     continue;
@@ -1871,5 +1876,63 @@ fn resolve_transclusions(
         }
     }
 
+    out
+}
+
+fn evaluate_x_embeds(
+    vault: &Vault,
+    page_id: &str,
+    content: &str,
+    tz: &TimeZone,
+) -> Vec<RichXEmbedBlock> {
+    let dialect = dialect_config(vault.config());
+    let parsed = parse_note(page_id, content, &dialect, tz);
+    let mut out = Vec::new();
+    for block in &parsed.blocks {
+        if !matches!(
+            block.kind,
+            BlockKind::Html | BlockKind::Paragraph | BlockKind::ListItem
+        ) {
+            continue;
+        }
+        let Some(embed) = parse_x_embed(&block.text) else {
+            continue;
+        };
+        let source_kind = match embed.source_kind {
+            XEmbedSourceKind::Html => RichXEmbedSourceKind::Html,
+            XEmbedSourceKind::MarkdownImage => RichXEmbedSourceKind::MarkdownImage,
+        };
+        let paragraphs = embed
+            .paragraphs
+            .into_iter()
+            .map(|para| {
+                para.into_iter()
+                    .map(|run| match run {
+                        XEmbedRun::Text(text) => RichXEmbedRun::Text { text },
+                        XEmbedRun::Link { label, href } => RichXEmbedRun::Link { label, href },
+                        XEmbedRun::Break => RichXEmbedRun::Break,
+                    })
+                    .collect()
+            })
+            .collect();
+        out.push(RichXEmbedBlock {
+            index: out.len(),
+            start_line: block.line,
+            source: block.text.trim().to_owned(),
+            source_kind,
+            status_id: embed.status_id,
+            url: embed.url,
+            author_name: embed.author_name,
+            author_handle: embed.author_handle,
+            date_label: embed.date_label,
+            lang: embed.lang,
+            dir: embed.dir,
+            caption: embed.caption,
+            theme_hint: embed.theme_hint,
+            hide_thread: embed.hide_thread.then_some(true),
+            hide_cards: embed.hide_cards.then_some(true),
+            paragraphs,
+        });
+    }
     out
 }

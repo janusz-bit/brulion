@@ -72,6 +72,7 @@ import type {
   RichTableBlock,
   RichTableCell,
   RichTransclusion,
+  RichXEmbedBlock,
   RpcMethodName,
   RpcParams,
   RpcResult,
@@ -100,6 +101,12 @@ import type {
   VaultStatsDto,
   VaultStatus,
 } from '../protocol';
+import {
+  isXEmbedBlockquoteOpen,
+  isXPostStatusUrl,
+  isXWidgetsScriptLine,
+  parseXEmbedFallback,
+} from '@/shell/xEmbedFallback';
 
 /**
  * Exact Nocny 2 (dark) CSS custom properties matching
@@ -468,11 +475,55 @@ function blocksToMarkdown(blocks: EditorBlock[]): string {
 }
 
 function markdownToBlocks(pageId: string, content: string): EditorBlock[] {
-  const lines = content.split('\n').filter((line) => line.trim().length > 0);
-  if (lines.length === 0) {
-    return [{ id: `${pageId}-b0`, indent: 0, text: '', kind: 'paragraph' }];
-  }
-  return lines.map((line, index) => {
+  const rawLines = content.replace(/\r\n?/g, '\n').split('\n');
+  const blocks: EditorBlock[] = [];
+  let i = 0;
+
+  while (i < rawLines.length) {
+    const line = rawLines[i]!;
+    if (line.trim().length === 0) {
+      i += 1;
+      continue;
+    }
+
+    // Mirror `brulion-markdown` structure parser: keep `<blockquote class="twitter-tweet">...</blockquote>`
+    // (including internal blank lines) and an optional companion `widgets.js` script line as one block.
+    if (isXEmbedBlockquoteOpen(line)) {
+      const startLine = i;
+      let closeLine = -1;
+      for (let j = i; j < rawLines.length && j - i < 200; j += 1) {
+        if (rawLines[j]!.toLowerCase().includes('</blockquote>')) {
+          closeLine = j;
+          break;
+        }
+      }
+      if (closeLine >= 0) {
+        let endLine = closeLine;
+        let probe = closeLine + 1;
+        if (probe < rawLines.length && rawLines[probe]!.trim().length === 0) {
+          probe += 1;
+        }
+        if (probe < rawLines.length && isXWidgetsScriptLine(rawLines[probe]!)) {
+          endLine = probe;
+        }
+        const rawBlock = rawLines.slice(startLine, endLine + 1).join('\n').trim();
+        const leadingSpaces = line.length - line.trimStart().length;
+        const indent = Math.min(4, Math.floor(leadingSpaces / 2));
+        blocks.push({
+          id: `${pageId}-b${blocks.length + 1}`,
+          indent,
+          text: rawBlock,
+          kind: 'html',
+          isTask: false,
+          done: false,
+          tags: [],
+          links: [],
+        });
+        i = endLine + 1;
+        continue;
+      }
+    }
+
     const leadingSpaces = line.length - line.trimStart().length;
     const indent = Math.min(4, Math.floor(leadingSpaces / 2));
     let trimmed = line.trim();
@@ -514,8 +565,8 @@ function markdownToBlocks(pageId: string, content: string): EditorBlock[] {
     }
     const tags = Array.from(trimmed.matchAll(/#([\p{L}\p{N}_/-]+)/gu), (m) => m[1] ?? '');
     const links = Array.from(trimmed.matchAll(/\[\[([^\]]+)\]\]/g), (m) => m[1] ?? '');
-    return {
-      id: `${pageId}-b${index + 1}`,
+    blocks.push({
+      id: `${pageId}-b${blocks.length + 1}`,
       indent,
       text: trimmed,
       kind,
@@ -525,8 +576,14 @@ function markdownToBlocks(pageId: string, content: string): EditorBlock[] {
       done,
       tags,
       links,
-    };
-  });
+    });
+    i += 1;
+  }
+
+  if (blocks.length === 0) {
+    return [{ id: `${pageId}-b0`, indent: 0, text: '', kind: 'paragraph' }];
+  }
+  return blocks;
 }
 
 function extractHeadings(page: PageDetail): OutlineHeading[] {
@@ -932,7 +989,7 @@ function computeMockRichBlocks(
     }
   }
 
-  // Transclusions: `![[Page]]` (non-attachment) & `((block-id))`
+  // Transclusions: `![[Page]]` (non-attachment, non-X-post) & `((block-id))`
   const seenTokens = new Set<string>();
   const allPages = Array.from(pages.values());
   for (const match of content.matchAll(/!\[\[([^\]\n]+)\]\]|\(\(([A-Za-z0-9_-]+)\)\)/g)) {
@@ -940,7 +997,10 @@ function computeMockRichBlocks(
     if (seenTokens.has(token)) continue;
     if (match[1]) {
       const targetRaw = match[1].split('|')[0]?.split('#')[0]?.trim() ?? '';
-      if (/\.(?:png|jpe?g|gif|webp|svg|pdf|mp3|wav|mp4)$/i.test(targetRaw)) {
+      if (
+        /\.(?:png|jpe?g|gif|webp|svg|pdf|mp3|wav|mp4)$/i.test(targetRaw) ||
+        isXPostStatusUrl(targetRaw)
+      ) {
         continue;
       }
       seenTokens.add(token);
@@ -993,6 +1053,14 @@ function computeMockRichBlocks(
     }
   }
 
+  const xEmbeds: RichXEmbedBlock[] = [];
+  for (const blk of page.blocks) {
+    const parsed = parseXEmbedFallback(blk.text, xEmbeds.length);
+    if (parsed) {
+      xEmbeds.push(parsed);
+    }
+  }
+
   return {
     pageId: page.id,
     calcBlocks,
@@ -1002,6 +1070,7 @@ function computeMockRichBlocks(
     diagrams,
     charts,
     transclusions,
+    ...(xEmbeds.length > 0 ? { xEmbeds } : {}),
   };
 }
 
