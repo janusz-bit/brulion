@@ -149,3 +149,9 @@
   font-size: var(--brulion-text-meta);
   color: var(--brulion-fg);
 }
+.attachment-image-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--brulion-space-2);
+}

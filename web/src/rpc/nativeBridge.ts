@@ -11973,3 +11973,102 @@ export async function gymPhotoCacheClear(): Promise<GymPhotoCacheClearDto> {
   }
   return { removedFiles: 0, freedBytes: 0 };
 }
+
+export interface VaultImageCopyResult {
+  ok: boolean;
+  status: string;
+  path: string;
+  needsFallbackPng: boolean;
+  error?: string;
+}
+
+export interface VaultImageShareResult {
+  ok: boolean;
+  status: string;
+  path: string;
+  error?: string;
+}
+
+export interface VaultImageSaveResult {
+  ok: boolean;
+  cancelled: boolean;
+  savedPath?: string;
+  error?: string;
+}
+
+/**
+ * Copies a notebook image to the OS clipboard via the vault-jailed Rust command
+ * (`vault_copy_image` in `src-tauri/src/image_actions.rs`).
+ */
+export async function vaultCopyImage(
+  relPath: string,
+  fallbackPngBase64?: string,
+): Promise<VaultImageCopyResult> {
+  if (!isTauriRuntime()) {
+    return {
+      ok: false,
+      status: 'unsupported',
+      path: relPath,
+      needsFallbackPng: false,
+      error: 'Native runtime unavailable',
+    };
+  }
+  return invoke<VaultImageCopyResult>('vault_copy_image', {
+    relPath,
+    ...(fallbackPngBase64 ? { fallbackPngBase64 } : {}),
+  });
+}
+
+/**
+ * Opens Android's native `ACTION_SEND` Sharesheet for a notebook image via `vault_share_image`.
+ */
+export async function vaultShareImage(
+  relPath: string,
+  options?: { title?: string; chooserTitle?: string },
+): Promise<VaultImageShareResult> {
+  if (!isTauriRuntime()) {
+    return {
+      ok: false,
+      status: 'unsupported',
+      path: relPath,
+      error: 'Native runtime unavailable',
+    };
+  }
+  return invoke<VaultImageShareResult>('vault_share_image', {
+    relPath,
+    ...(options?.title ? { title: options.title } : {}),
+    ...(options?.chooserTitle ? { chooserTitle: options.chooserTitle } : {}),
+  });
+}
+
+/**
+ * Opens a desktop Save As dialog and writes a lossless byte-for-byte copy of a notebook image
+ * via `vault_save_image_copy`.
+ */
+export async function vaultSaveImageCopy(
+  relPath: string,
+  options?: { dialogTitle?: string },
+): Promise<VaultImageSaveResult> {
+  if (!isTauriRuntime()) {
+    return {
+      ok: false,
+      cancelled: false,
+      error: 'Native runtime unavailable',
+    };
+  }
+  return invoke<VaultImageSaveResult>('vault_save_image_copy', {
+    relPath,
+    ...(options?.dialogTitle ? { dialogTitle: options.dialogTitle } : {}),
+  });
+}
+
+/**
+ * Reveals a notebook image in the desktop OS file manager via `vault_reveal_image`.
+ */
+export async function vaultRevealImage(relPath: string): Promise<boolean> {
+  if (!isTauriRuntime()) {
+    return false;
+  }
+  return Boolean(await invoke<boolean>('vault_reveal_image', { relPath }));
+}
+

@@ -123,6 +123,9 @@ tauri = { version = "2.12", features = ["protocol-asset", "tray-icon"] }
 tauri-plugin-single-instance = "2.5"
 tauri-plugin-window-state = "2.5"
 tauri-plugin-global-shortcut = "2.4"
+# Already in Cargo.lock via `tauri`: used directly to decode PNG bytes to RGBA8 for desktop image
+# clipboard support (`src/image_actions.rs`) and tested on Linux as well as macOS/Windows.
+png = "0.18"
 
 [target.'cfg(target_os = "linux")'.dependencies]
 # Probe for libayatana-appindicator before creating the tray: Tauri's tray backend
@@ -154,11 +157,11 @@ windows-registry = "0.6.1"
 webview2-com = "0.39.1"
 
 [target.'cfg(any(target_os = "macos", target_os = "windows"))'.dependencies]
-# A secret is copied with the platform's word that it is one (`src/secret_clipboard.rs`): the
-# pasteboard's concealed type on macOS; kept out of the history, the cloud clipboard and
-# monitoring programs on Windows.
-# (Linux does it through GTK's own clipboard, which works on Wayland as copying from the app does.)
-arboard = { version = "3.6", default-features = false }
+# A secret is copied with the platform's word that it is one (`src/secret_clipboard.rs`), and
+# notebook images are placed on the system clipboard (`src/image_actions.rs` via `image-data`):
+# macOS pasteboard PNG/TIFF and Windows CF_DIBV5.
+# (Linux does both through GTK's own clipboard, which works on Wayland as copying from the app does.)
+arboard = { version = "3.6", default-features = false, features = ["image-data"] }
 
 [target.'cfg(target_os = "android")'.dependencies]
 # Available for Rust-side content:// URI handling on Android; no JS permissions granted.

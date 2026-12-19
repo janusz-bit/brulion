@@ -631,6 +631,124 @@ describe('ImageLightbox gallery', () => {
     });
     expect(collectLightboxGallery(null, { src: '/z.png', alt: 'Z' }).images).toHaveLength(1);
   });
+
+  it('preserves data-vault-path on collected gallery items', () => {
+    const { container } = render(
+      <div>
+        <img
+          className="ofm-embed__img"
+          src="asset://localhost/a.png"
+          alt="A"
+          data-vault-path="assets/zdjęcie-żółw.png"
+        />
+        <img className="ofm-embed__img" src="https://example.org/b.png" alt="B" />
+      </div>,
+    );
+    expect(
+      collectLightboxGallery(container, {
+        src: 'asset://localhost/a.png',
+        alt: 'A',
+        vaultPath: 'assets/zdjęcie-żółw.png',
+      }),
+    ).toEqual({
+      images: [
+        { src: 'asset://localhost/a.png', alt: 'A', vaultPath: 'assets/zdjęcie-żółw.png' },
+        { src: 'https://example.org/b.png', alt: 'B' },
+      ],
+      index: 0,
+    });
+  });
+});
+
+describe('ImageLightbox Variant A copy, share and save actions', () => {
+  afterEach(() => {
+    delete window.__TAURI_INTERNALS__;
+    useAppStore.setState({ platform: 'web' });
+    setViewportWidth(1280);
+  });
+
+  it('renders desktop toolbar actions (Copy, Save copy, Reveal) without a footer bar and handles Ctrl+C', async () => {
+    const invoke = vi.fn().mockResolvedValue({ ok: true, status: 'copied' });
+    window.__TAURI_INTERNALS__ = {
+      invoke,
+      convertFileSrc: (p: string) => p,
+      transformCallback: () => 1,
+    };
+    useAppStore.setState({ platform: 'linux' });
+    setViewportWidth(1280);
+
+    const { dialog } = openLightbox([
+      {
+        src: 'asset://localhost/zdj.png',
+        alt: 'zdjęcie-żółw.png',
+        vaultPath: 'assets/zdjęcie-żółw.png',
+      },
+    ]);
+
+    expect(within(dialog).queryByTestId('ofm-lightbox-footer')).not.toBeInTheDocument();
+    expect(within(dialog).getByTestId('ofm-lightbox-copy')).toBeInTheDocument();
+    expect(within(dialog).getByTestId('ofm-lightbox-save')).toBeInTheDocument();
+    expect(within(dialog).getByTestId('ofm-lightbox-reveal')).toBeInTheDocument();
+    expect(within(dialog).queryByTestId('ofm-lightbox-share')).not.toBeInTheDocument();
+
+    fireEvent.keyDown(dialog, { key: 'c', ctrlKey: true });
+    await waitFor(() => {
+      expect(invoke).toHaveBeenCalledWith(
+        'vault_copy_image',
+        { relPath: 'assets/zdjęcie-żółw.png' },
+        undefined,
+      );
+    });
+    expect(await within(dialog).findByTestId('ofm-lightbox-status')).toHaveTextContent(
+      'Skopiowano obraz do schowka',
+    );
+  });
+
+  it('renders a dedicated bottom action footer on phone width (Android: Copy + Share) with no duplicate buttons', async () => {
+    const invoke = vi.fn().mockResolvedValue({ ok: true, status: 'shared' });
+    window.__TAURI_INTERNALS__ = {
+      invoke,
+      convertFileSrc: (p: string) => p,
+      transformCallback: () => 1,
+    };
+    useAppStore.setState({ platform: 'android' });
+    setViewportWidth(412);
+
+    const { dialog } = openLightbox([
+      {
+        src: 'asset://localhost/zdj.jpg',
+        alt: 'zdjęcie-góry.jpg',
+        vaultPath: 'assets/zdjęcie-góry.jpg',
+      },
+    ]);
+
+    const footer = within(dialog).getByTestId('ofm-lightbox-footer');
+    expect(within(dialog).getAllByTestId('ofm-lightbox-copy')).toHaveLength(1);
+    expect(within(footer).getByTestId('ofm-lightbox-copy')).toBeInTheDocument();
+    expect(within(footer).getByTestId('ofm-lightbox-share')).toBeInTheDocument();
+    expect(within(dialog).queryByTestId('ofm-lightbox-save')).not.toBeInTheDocument();
+
+    fireEvent.click(within(footer).getByTestId('ofm-lightbox-share'));
+    await waitFor(() => {
+      expect(invoke).toHaveBeenCalledWith(
+        'vault_share_image',
+        {
+          relPath: 'assets/zdjęcie-góry.jpg',
+          title: 'zdjęcie-góry.jpg',
+          chooserTitle: 'Udostępnij',
+        },
+        undefined,
+      );
+    });
+
+    // Tab focus trap still wraps cleanly across top toolbar and bottom footer buttons.
+    const buttons = within(dialog).getAllByRole('button');
+    const first = buttons[0]!;
+    const last = buttons[buttons.length - 1]!;
+    last.focus();
+    fireEvent.keyDown(last, { key: 'Tab' });
+    expect(first).toHaveFocus();
+  });
 });
 
 describe('ImageLightbox closing', () => {

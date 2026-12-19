@@ -2292,8 +2292,11 @@ export function PageView({
   const noteFootnotes = extractNoteFootnotes(page.content);
   const noteRefLinks = extractReferenceLinks(page.content);
 
-  const openImageInLightbox = (src: string, alt: string) => {
-    setLightboxState({ images: [{ src, alt }], index: 0 });
+  const openImageInLightbox = (src: string, alt: string, imgVaultPath?: string) => {
+    setLightboxState({
+      images: [{ src, alt, ...(imgVaultPath ? { vaultPath: imgVaultPath } : {}) }],
+      index: 0,
+    });
   };
 
   const scrollToFootnote = (id: string) => {

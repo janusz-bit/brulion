@@ -337,3 +337,69 @@ describe('ImageEmbed: a picture whose address changes after a failed load', () =
     expect(screen.getByRole('alert')).not.toBeNull();
   });
 });
+
+describe('ImageEmbed: copy, save and reveal actions for notebook images', () => {
+  afterEach(() => {
+    inTauri(false);
+    vi.restoreAllMocks();
+  });
+
+  it('exposes data-vault-path and notebook image action buttons on vault images, and invokes vault_copy_image on desktop Tauri', async () => {
+    const invoke = vi.fn().mockResolvedValue({ ok: true, status: 'copied' });
+    (window as unknown as { __TAURI_INTERNALS__?: { invoke: unknown } }).__TAURI_INTERNALS__ = {
+      invoke,
+    };
+    const { useAppStore } = await import('@/store/appStore');
+    useAppStore.setState({ platform: 'linux' });
+
+    const onOpenLightbox = vi.fn();
+    render(
+      <ImageEmbed
+        index={0}
+        src="asset://localhost/vault/assets/zdj.png"
+        alt="zdjęcie-żółw.png"
+        vaultPath="assets/zdjęcie-żółw.png"
+        onOpenLightbox={onOpenLightbox}
+      />,
+    );
+
+    const img = screen.getByRole('img', { name: 'zdjęcie-żółw.png' });
+    expect(img).toHaveAttribute('data-vault-path', 'assets/zdjęcie-żółw.png');
+
+    fireEvent.click(img);
+    expect(onOpenLightbox).toHaveBeenCalledWith(
+      'asset://localhost/vault/assets/zdj.png',
+      'zdjęcie-żółw.png',
+      'assets/zdjęcie-żółw.png',
+    );
+
+    expect(screen.getByTestId('image-copy-0')).toBeInTheDocument();
+    expect(screen.getByTestId('image-save-0')).toBeInTheDocument();
+    expect(screen.getByTestId('image-reveal-0')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByTestId('image-copy-0'));
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(invoke).toHaveBeenCalledWith(
+      'vault_copy_image',
+      { relPath: 'assets/zdjęcie-żółw.png' },
+      undefined,
+    );
+
+    useAppStore.setState({ platform: 'web' });
+  });
+
+  it('keeps web image toolbar focused on web URL actions', () => {
+    render(
+      <ImageEmbed
+        index={1}
+        src="https://example.org/pic.png"
+        alt="Web pic"
+        isWebImage
+      />,
+    );
+    expect(screen.queryByTestId('image-copy-1')).toBeNull();
+    expect(screen.getByTestId('image-copy-url-1')).toBeInTheDocument();
+  });
+});

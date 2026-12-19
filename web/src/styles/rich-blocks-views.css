@@ -1237,6 +1237,7 @@
   border-radius: var(--brulion-radius-sm);
   box-shadow: var(--brulion-shadow-float);
   opacity: 0;
+  pointer-events: none;
   transition: opacity var(--brulion-duration-fast) var(--brulion-ease-enter);
 }
 
@@ -1244,6 +1245,7 @@
 .met-img:focus-within .met-img__bar,
 .met-img[data-bar-open='true'] .met-img__bar {
   opacity: 1;
+  pointer-events: auto;
 }
 
 .met-img__handle {

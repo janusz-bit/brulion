@@ -520,6 +520,43 @@ pub struct NativeSpellCheckResult {
     pub suggestions_json: String,
 }
 
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CopyImageClipboardArgs {
+    pub path: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mime: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CopyImageClipboardResult {
+    pub ok: bool,
+    pub status: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ShareFileArgs {
+    pub path: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mime: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub chooser_title: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ShareFileResult {
+    pub status: String,
+}
+
 fn int32_id<'de, D: Deserializer<'de>>(d: D) -> Result<i32, D::Error> {
     let n = i64::deserialize(d)?;
     if !(i64::from(i32::MIN)..=i64::from(u32::MAX)).contains(&n) {
@@ -994,6 +1031,49 @@ mod tests {
         assert_eq!(
             serde_json::to_value(&with_reset).unwrap(),
             json!({ "kind": "reminder", "reset": true })
+        );
+    }
+
+    #[test]
+    fn copy_image_clipboard_and_share_file_args_round_trip() {
+        let clip_args = CopyImageClipboardArgs {
+            path: "/storage/emulated/0/Brulion/assets/zdjęcie żółw.png".into(),
+            mime: Some("image/png".into()),
+            label: Some("zdjęcie żółw.png".into()),
+        };
+        let clip_val = serde_json::to_value(&clip_args).unwrap();
+        assert_eq!(
+            clip_val,
+            json!({
+                "path": "/storage/emulated/0/Brulion/assets/zdjęcie żółw.png",
+                "mime": "image/png",
+                "label": "zdjęcie żółw.png"
+            })
+        );
+        assert_eq!(
+            serde_json::from_value::<CopyImageClipboardArgs>(clip_val).unwrap(),
+            clip_args
+        );
+
+        let share_args = ShareFileArgs {
+            path: "/storage/emulated/0/Brulion/assets/widok góry.jpg".into(),
+            mime: Some("image/jpeg".into()),
+            title: Some("widok góry.jpg".into()),
+            chooser_title: Some("Udostępnij obraz".into()),
+        };
+        let share_val = serde_json::to_value(&share_args).unwrap();
+        assert_eq!(
+            share_val,
+            json!({
+                "path": "/storage/emulated/0/Brulion/assets/widok góry.jpg",
+                "mime": "image/jpeg",
+                "title": "widok góry.jpg",
+                "chooserTitle": "Udostępnij obraz"
+            })
+        );
+        assert_eq!(
+            serde_json::from_value::<ShareFileArgs>(share_val).unwrap(),
+            share_args
         );
     }
 }

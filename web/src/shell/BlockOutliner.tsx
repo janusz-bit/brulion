@@ -244,7 +244,7 @@ export interface BlockOutlinerProps {
   /** Evaluated inline calculations shown in place of `` `= expr` `` in display mode. */
   inlineCalcs?: RichInlineCalc[];
   onOpenPage?: (pageId: string) => void;
-  onOpenImage?: (src: string, alt: string) => void;
+  onOpenImage?: (src: string, alt: string, vaultPath?: string) => void;
   resolveAssetUrl?: (target: string) => string | null;
   footnotes?: Map<string, ParsedFootnoteItem>;
   refLinks?: Map<string, string>;

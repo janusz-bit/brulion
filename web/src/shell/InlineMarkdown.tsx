@@ -5,6 +5,7 @@ import { useI18n } from '@/i18n/useI18n';
 import { isSafeExternalUrl, isTauriRuntime, openExternalUrl, type SpellMarkDto } from '@/rpc';
 import { useAppStore } from '@/store/appStore';
 import { resolvePageByWikilink, wikiLinkPagePart } from './fuzzy';
+import { resolveNoteAssetPath } from './assetUrls';
 import { LinkHoverPreview } from './LinkHoverPreview';
 import { MathRenderer } from './MathRenderer';
 import { dispatchBrulionDeepLinkUrl } from './useNativeAppEvents';
@@ -38,10 +39,11 @@ export interface InlineMarkdownProps {
   text: string;
   onOpenLink?: (title: string) => void;
   onClickTag?: (tag: string) => void;
-  onOpenImage?: (src: string, alt: string) => void;
+  onOpenImage?: (src: string, alt: string, vaultPath?: string) => void;
   onResizeImage?: (rawToken: string, width: number | null) => void;
   onClickFootnote?: (id: string) => void;
   resolveAssetUrl?: (target: string) => string | null;
+  resolveAssetPath?: (target: string) => string | null;
   footnotes?: Map<string, ParsedFootnoteItem>;
   refLinks?: Map<string, string>;
   mediaTranscript?: TranscriptLine[];
@@ -527,10 +529,11 @@ function localIsoDate(date: Date): string {
 interface InlineRenderCtx {
   onOpenLink?: (title: string) => void;
   onClickTag?: (tag: string) => void;
-  onOpenImage?: (src: string, alt: string) => void;
+  onOpenImage?: (src: string, alt: string, vaultPath?: string) => void;
   onResizeImage?: (rawToken: string, width: number | null) => void;
   onClickFootnote?: (id: string) => void;
   resolveAssetUrl?: (target: string) => string | null;
+  resolveAssetPath?: (target: string) => string | null;
   footnotes?: Map<string, ParsedFootnoteItem>;
   refLinks?: Map<string, string>;
   mediaTranscript?: TranscriptLine[];
@@ -656,15 +659,22 @@ function renderEmbedElement(
 
   if (IMAGE_EXT_RE.test(filePart)) {
     if (resolvedUrl) {
+      const isWeb = isSafeExternalUrl(filePart);
+      const vaultPath = !isWeb
+        ? (ctx.resolveAssetPath?.(filePart) ??
+            resolveNoteAssetPath(filePart, useAppStore.getState().attachments) ??
+            undefined)
+        : undefined;
       return (
         <span key={key} className="ofm-embed ofm-embed--image" data-testid="ofm-embed-image">
           <ImageEmbed
             index={embedIdx}
             src={resolvedUrl}
             alt={alt}
+            vaultPath={vaultPath}
             width={dims.width}
             height={dims.height}
-            isWebImage={isSafeExternalUrl(filePart)}
+            isWebImage={isWeb}
             onOpenLightbox={ctx.onOpenImage}
             onResizeWidth={
               ctx.onResizeImage ? (w) => ctx.onResizeImage?.(rawToken, w) : undefined
@@ -953,19 +963,26 @@ function parseInlineNodes(
       if (imgMatch) {
         const dims = parseEmbedDimensions(imgMatch[1] ?? '');
         const rawSrc = imgMatch[2] ?? '';
-        const src = isSafeExternalUrl(rawSrc) ? rawSrc : ctx.resolveAssetUrl?.(rawSrc) ?? null;
+        const isWeb = isSafeExternalUrl(rawSrc);
+        const src = isWeb ? rawSrc : ctx.resolveAssetUrl?.(rawSrc) ?? null;
         if (src) {
           const embedIdx = ctx.embedCounter.count;
           ctx.embedCounter.count += 1;
+          const vaultPath = !isWeb
+            ? (ctx.resolveAssetPath?.(rawSrc) ??
+                resolveNoteAssetPath(rawSrc, useAppStore.getState().attachments) ??
+                undefined)
+            : undefined;
           nodes.push(
             <span key={key} className="ofm-embed ofm-embed--image" data-testid="ofm-md-image">
               <ImageEmbed
                 index={embedIdx}
                 src={src}
                 alt={dims.alt}
+                vaultPath={vaultPath}
                 width={dims.width}
                 height={dims.height}
-                isWebImage={isSafeExternalUrl(rawSrc)}
+                isWebImage={isWeb}
                 onOpenLightbox={ctx.onOpenImage}
                 onResizeWidth={
                   ctx.onResizeImage ? (w) => ctx.onResizeImage?.(token, w) : undefined
@@ -1315,6 +1332,7 @@ export function InlineMarkdown({
   onResizeImage,
   onClickFootnote,
   resolveAssetUrl,
+  resolveAssetPath,
   footnotes,
   refLinks,
   mediaTranscript,
@@ -1350,6 +1368,7 @@ export function InlineMarkdown({
     onResizeImage,
     onClickFootnote,
     resolveAssetUrl,
+    resolveAssetPath,
     footnotes,
     refLinks,
     mediaTranscript,

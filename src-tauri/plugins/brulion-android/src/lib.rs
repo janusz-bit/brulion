@@ -42,15 +42,16 @@ pub use models::{
     AckWidgetInboxResult, Activation, AgentServiceArgs, AgentServiceResult, AndroidReminder,
     AndroidReminderSettings, AutomationUriResult, BackHandlerArgs, BackgroundCheckArgs,
     BackgroundCheckRunResult, BackgroundCheckStatusResult, BiometricAuthArgs, BiometricAuthResult,
-    CaptureCameraPhotoArgs, CaptureCameraPhotoResult, EncodeWavToM4aArgs, EncodeWavToM4aResult,
-    Granted, NativeSpellCheckArgs, NativeSpellCheckResult, NotificationChannelArgs,
-    OpenWithFileArgs, OpenWithFileResult, PickRingtoneArgs, PickRingtoneResult, PrintPdfArgs,
-    PrintPdfResult, PublishWidgetSnapshotArgs, PublishWidgetSnapshotResult, RefreshShortcutsArgs,
+    CaptureCameraPhotoArgs, CaptureCameraPhotoResult, CopyImageClipboardArgs,
+    CopyImageClipboardResult, EncodeWavToM4aArgs, EncodeWavToM4aResult, Granted,
+    NativeSpellCheckArgs, NativeSpellCheckResult, NotificationChannelArgs, OpenWithFileArgs,
+    OpenWithFileResult, PickRingtoneArgs, PickRingtoneResult, PrintPdfArgs, PrintPdfResult,
+    PublishWidgetSnapshotArgs, PublishWidgetSnapshotResult, RefreshShortcutsArgs,
     RefreshShortcutsResult, SafListTreeArgs, SafListTreeResult, SafSyncFolderArgs,
     SafSyncFolderResult, SafTreeResult, ScheduleArgs, ScheduleResult, SecureWindowArgs,
-    SensitiveClipboardArgs, SharePayloadResult, SystemBarsArgs, TakeWidgetInboxArgs,
-    WidgetDoneItem, WidgetInboxPayload, WidgetStatusArgs, WidgetStatusResult, DEFAULT_RING_MINUTES,
-    MAX_REMINDERS, MAX_RING_MINUTES, MAX_SNOOZE_MINUTES,
+    SensitiveClipboardArgs, ShareFileArgs, ShareFileResult, SharePayloadResult, SystemBarsArgs,
+    TakeWidgetInboxArgs, WidgetDoneItem, WidgetInboxPayload, WidgetStatusArgs, WidgetStatusResult,
+    DEFAULT_RING_MINUTES, MAX_REMINDERS, MAX_RING_MINUTES, MAX_SNOOZE_MINUTES,
 };
 
 /// Plugin name (`plugin:brulion-android|...`, capability `brulion-android:default`).
@@ -110,6 +111,8 @@ pub fn init<R: Runtime>() -> TauriPlugin<R> {
         commands::saf_sync_folder,
         commands::pick_ringtone,
         commands::open_with_file,
+        commands::copy_image_clipboard,
+        commands::share_file,
         commands::print_pdf,
         commands::capture_camera_photo,
         commands::encode_wav_to_m4a,
@@ -151,6 +154,8 @@ pub fn init<R: Runtime>() -> TauriPlugin<R> {
         commands::saf_sync_folder,
         commands::pick_ringtone,
         commands::open_with_file,
+        commands::copy_image_clipboard,
+        commands::share_file,
         commands::print_pdf,
         commands::capture_camera_photo,
         commands::encode_wav_to_m4a,
@@ -173,6 +178,24 @@ pub async fn schedule_reminders<R: Runtime>(
     settings: Option<AndroidReminderSettings>,
 ) -> Result<ScheduleResult, String> {
     platform::schedule_reminders(app, items, settings).await
+}
+
+/// Places a vault image file on the Android clipboard via `BrulionFileProvider` (`MediaShare.kt`),
+/// returning a neutral failure on desktop (where the desktop shell copies directly).
+pub async fn copy_image_clipboard<R: Runtime>(
+    app: &tauri::AppHandle<R>,
+    args: CopyImageClipboardArgs,
+) -> Result<CopyImageClipboardResult, String> {
+    platform::copy_image_clipboard(app, args).await
+}
+
+/// Opens the Android Sharesheet (`ACTION_SEND`) for a vault file via `BrulionFileProvider`,
+/// returning a neutral failure on desktop.
+pub async fn share_file<R: Runtime>(
+    app: &tauri::AppHandle<R>,
+    args: ShareFileArgs,
+) -> Result<ShareFileResult, String> {
+    platform::share_file(app, args).await
 }
 
 /// The plugin's three faces (Rust commands, ACL permissions, Kotlin methods) and the

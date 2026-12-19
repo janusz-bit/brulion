@@ -7,12 +7,13 @@ use crate::models::{
     AckWidgetInboxResult, Activation, AgentServiceArgs, AgentServiceResult, AndroidReminder,
     AndroidReminderSettings, AutomationUriResult, BackgroundCheckArgs, BackgroundCheckRunResult,
     BackgroundCheckStatusResult, BiometricAuthArgs, BiometricAuthResult, CaptureCameraPhotoArgs,
-    CaptureCameraPhotoResult, EncodeWavToM4aArgs, EncodeWavToM4aResult, Granted,
-    NativeSpellCheckArgs, NativeSpellCheckResult, OpenWithFileArgs, OpenWithFileResult,
-    PickRingtoneArgs, PickRingtoneResult, PrintPdfArgs, PrintPdfResult,
+    CaptureCameraPhotoResult, CopyImageClipboardArgs, CopyImageClipboardResult, EncodeWavToM4aArgs,
+    EncodeWavToM4aResult, Granted, NativeSpellCheckArgs, NativeSpellCheckResult, OpenWithFileArgs,
+    OpenWithFileResult, PickRingtoneArgs, PickRingtoneResult, PrintPdfArgs, PrintPdfResult,
     PublishWidgetSnapshotResult, RefreshShortcutsArgs, RefreshShortcutsResult, SafListTreeArgs,
     SafListTreeResult, SafSyncFolderArgs, SafSyncFolderResult, SafTreeResult, ScheduleResult,
-    SecureWindowArgs, SharePayloadResult, WidgetInboxPayload, WidgetStatusResult,
+    SecureWindowArgs, ShareFileArgs, ShareFileResult, SharePayloadResult, WidgetInboxPayload,
+    WidgetStatusResult,
 };
 use crate::platform;
 
@@ -321,6 +322,36 @@ pub(crate) async fn open_with_file<R: Runtime>(
     mime: Option<String>,
 ) -> Result<OpenWithFileResult, String> {
     platform::open_with_file(&app, OpenWithFileArgs { path, mime }).await
+}
+
+#[command]
+pub(crate) async fn copy_image_clipboard<R: Runtime>(
+    app: AppHandle<R>,
+    path: String,
+    mime: Option<String>,
+    label: Option<String>,
+) -> Result<CopyImageClipboardResult, String> {
+    platform::copy_image_clipboard(&app, CopyImageClipboardArgs { path, mime, label }).await
+}
+
+#[command]
+pub(crate) async fn share_file<R: Runtime>(
+    app: AppHandle<R>,
+    path: String,
+    mime: Option<String>,
+    title: Option<String>,
+    chooser_title: Option<String>,
+) -> Result<ShareFileResult, String> {
+    platform::share_file(
+        &app,
+        ShareFileArgs {
+            path,
+            mime,
+            title,
+            chooser_title,
+        },
+    )
+    .await
 }
 
 #[command]

@@ -36,6 +36,8 @@ pub const COMMANDS: &[&str] = &[
     "saf_sync_folder",
     "pick_ringtone",
     "open_with_file",
+    "copy_image_clipboard",
+    "share_file",
     "print_pdf",
     "capture_camera_photo",
     "encode_wav_to_m4a",

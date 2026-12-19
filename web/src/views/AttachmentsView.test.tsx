@@ -253,8 +253,9 @@ describe('AttachmentsView (Media, Images & PDF Gallery)', () => {
     const convertFileSrc = vi.fn(
       (filePath: string) => `asset://localhost/${encodeURIComponent(filePath)}`,
     );
+    const invokeMock = vi.fn().mockResolvedValue(undefined);
     window.__TAURI_INTERNALS__ = {
-      invoke: vi.fn().mockResolvedValue(undefined),
+      invoke: invokeMock,
       convertFileSrc,
       transformCallback: vi.fn(() => 1),
     };
@@ -312,5 +313,32 @@ describe('AttachmentsView (Media, Images & PDF Gallery)', () => {
       'src',
       expectedSrc,
     );
+
+    const actions = within(drawer).getByTestId('attachment-image-actions');
+    const copyBtn = within(actions).getByTestId('attachment-image-copy');
+    const saveBtn = within(actions).getByTestId('attachment-image-save');
+    const revealBtn = within(actions).getByTestId('attachment-image-reveal');
+    expect(saveBtn).toBeInTheDocument();
+    expect(revealBtn).toBeInTheDocument();
+
+    invokeMock.mockResolvedValueOnce({ ok: true, status: 'copied' });
+    fireEvent.click(copyBtn);
+    await waitFor(() => {
+      expect(invokeMock).toHaveBeenCalledWith(
+        'vault_copy_image',
+        { relPath: 'assets/photo.png' },
+        undefined,
+      );
+    });
+
+    invokeMock.mockResolvedValueOnce(true);
+    fireEvent.click(revealBtn);
+    await waitFor(() => {
+      expect(invokeMock).toHaveBeenCalledWith(
+        'vault_reveal_image',
+        { relPath: 'assets/photo.png' },
+        undefined,
+      );
+    });
   });
 });
