@@ -7000,7 +7000,7 @@ export const DEFAULT_DESKTOP_SETTINGS: DesktopSettingsDto = {
   detailedLog: false,
   onboardingCompleted: false,
   trayLanguage: '',
-  appVersion: '0.50.4',
+  appVersion: '0.51.0',
   sourceUrl: 'https://github.com/janusz-bit/brulion',
   licenseUrl: 'https://github.com/janusz-bit/brulion/blob/main/LICENSE',
   defaultShortcut: 'CommandOrControl+Shift+Space',
