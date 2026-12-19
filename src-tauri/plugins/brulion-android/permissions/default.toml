@@ -42,8 +42,9 @@ permissions = [
   "allow-saf-sync-folder",
   "allow-pick-ringtone",
   "allow-open-with-file",
-  "allow-copy-image-clipboard",
-  "allow-share-file",
+  # `allow-copy-image-clipboard` and `allow-share-file` are intentionally omitted: they accept
+  # absolute OS paths and are invoked strictly from Rust (`src-tauri/src/image_actions.rs`) after
+  # active-vault jail validation, never directly from the WebView.
   "allow-print-pdf",
   "allow-capture-camera-photo",
   "allow-encode-wav-to-m4a",
