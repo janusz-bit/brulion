@@ -1,6 +1,6 @@
 //! Remote MCP server (`mcp serve|password|clients|revoke`), remote ACP host (`acp serve|pair|clients|grant|revoke`),
-//! Brulion's built-in ACP stdio agent (`acp agent`), and local agent usage reporting (`acp usage`),
-//! wired over `brulion-cli-serve`.
+//! Brulion's built-in ACP stdio agent (`acp agent`), webhook HTTP server (`app hooks serve`), and
+//! local agent usage reporting (`acp usage`), wired over `brulion-cli-serve`.
 
 use std::cell::RefCell;
 use std::collections::{HashMap, VecDeque};
@@ -13,9 +13,10 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use brulion_acp::{LineSink, OWN_APP_TOKEN_VARIABLE};
-use brulion_ai::{Client as AiClient, Post, Task, Transport};
+use brulion_ai::{Client as AiClient, Post, Settings as AiSettings, Task, Transport};
 use brulion_cli_serve::acp::agent::{
-    AcpAgent, AcpAgentOptions, AgentNotebook, ai_problem_for_cli, ai_settings_of_app,
+    AcpAgent, AcpAgentOptions, AgentNotebook, ai_problem_for_cli,
+    ai_settings_from_shell_state_json, ai_settings_of_app,
 };
 use brulion_cli_serve::acp::host::{
     AcpCommandOutput, AcpHost, AcpHostOptions, DEFAULT_PORT as ACP_DEFAULT_PORT,
@@ -29,6 +30,10 @@ use brulion_cli_serve::authserver::{MetadataFetcher, NoMetadataFetcher};
 use brulion_cli_serve::cli_types::{
     CliError as ServeCliError, CommandResult as ServeCommandResult,
 };
+use brulion_cli_serve::hooks::{
+    HOOK_TOKEN_VARIABLE, HookAppClient, HookRelay, HookTransportAction,
+    started_envelope as hooks_started_envelope, validate_hook_serve_args, verify_hook_grant,
+};
 use brulion_cli_serve::host::{ClockHandle, StateFs, StdStateFs, SystemClock, std_fs};
 use brulion_cli_serve::hostsync::{HostSync, HostSyncOptions, SyncOutcomeReport};
 use brulion_cli_serve::http::ConnId;
@@ -41,7 +46,9 @@ use brulion_cli_serve::oauth::{PASSWORD_ITERATIONS, Store as OAuthStore};
 use brulion_dates::ui_language;
 use brulion_host::Clock;
 use brulion_index::VaultIndex;
-use brulion_ipc::client::{SHARE_TOKEN_VARIABLE, SOCKET_VARIABLE};
+use brulion_ipc::client::{INSTANCE_VARIABLE, SHARE_TOKEN_VARIABLE, SOCKET_VARIABLE};
+use brulion_ipc::instance::{runtime_folder_for, single_instance_key as ipc_single_instance_key};
+use brulion_ipc::{Platform, control_key_for};
 use brulion_notebook::dialect_config;
 use brulion_qsettings::{Settings as QSettings, Value as SettingsValue};
 use brulion_qt::{HostAddress, Protocol, clean_path, dir_file_path, from_utf8};
@@ -58,6 +65,9 @@ use crate::commands::serve_runtime::{
     build_tailscale_whois, drain_proc_events, probe_tailscale,
 };
 use crate::commands::serve_sync::{NextcloudPass, NextcloudSyncRunner};
+use crate::commands::serve_tls::{
+    PeerStream, RustlsTlsLoader, SharedTlsConfig, write_all_tcp_nonblocking,
+};
 use crate::context::{Call, Context, parse_fixed_now};
 use crate::mcp::{McpDispatcher, McpPolicy, Outcome, find_tool};
 use crate::registry::{Command, tool_name};
@@ -320,25 +330,6 @@ fn drain_logs(log_buf: &Rc<RefCell<Vec<String>>>, stderr: &mut dyn Write) {
     for line in lines {
         write_log_line(stderr, &line);
     }
-}
-
-fn write_all_nonblocking(stream: &mut TcpStream, mut data: &[u8]) -> bool {
-    let deadline = Instant::now() + Duration::from_secs(5);
-    while !data.is_empty() {
-        match stream.write(data) {
-            Ok(0) => return false,
-            Ok(n) => data = &data[n..],
-            Err(e) if e.kind() == ErrorKind::Interrupted => continue,
-            Err(e) if e.kind() == ErrorKind::WouldBlock => {
-                if Instant::now() >= deadline {
-                    return false;
-                }
-                thread::sleep(Duration::from_millis(1));
-            }
-            Err(_) => return false,
-        }
-    }
-    true
 }
 
 fn fail_run(
@@ -625,8 +616,18 @@ pub(crate) fn serve_remote_mcp(
         String::new()
     };
 
-    let tls_certificate = args.value("tlsCert").to_qstring();
-    let tls_key = args.value("tlsKey").to_qstring();
+    let tls_cert_raw = args.value("tlsCert").to_qstring();
+    let tls_key_raw = args.value("tlsKey").to_qstring();
+    let tls_certificate = if tls_cert_raw.trim().is_empty() {
+        String::new()
+    } else {
+        ctx.expand_home(tls_cert_raw.trim())
+    };
+    let tls_key = if tls_key_raw.trim().is_empty() {
+        String::new()
+    } else {
+        ctx.expand_home(tls_key_raw.trim())
+    };
     let public_url = args.value("publicUrl").to_qstring();
 
     if tls_certificate.is_empty() != tls_key.is_empty() {
@@ -763,12 +764,14 @@ pub(crate) fn serve_remote_mcp(
 
     let log_buf: Rc<RefCell<Vec<String>>> = Rc::new(RefCell::new(Vec::new()));
     let log_sink_buf = Rc::clone(&log_buf);
+    let tls_config: SharedTlsConfig = Rc::new(RefCell::new(None));
     let mut server = RemoteMcpServer::with_seams(
         Box::new(DispatcherBackend::new(ctx)),
         options,
         fs,
         clock.clone(),
     );
+    server.set_tls_loader(Box::new(RustlsTlsLoader::new(Rc::clone(&tls_config))));
     server.set_log(Box::new(move |line| {
         log_sink_buf.borrow_mut().push(line.to_owned());
     }));
@@ -784,11 +787,30 @@ pub(crate) fn serve_remote_mcp(
         );
     }
 
+    let tls_enabled = server.is_tls();
+    if tls_enabled && tls_config.borrow().is_none() {
+        drain_logs(&log_buf, streams.stderr);
+        return fail_run_with_vault(
+            &err_globals,
+            &vault_root,
+            command,
+            CliError::new(
+                EXIT_UNAVAILABLE,
+                "cannot_serve",
+                tr!(
+                    "brulion::cli",
+                    "TLS was requested but no TLS configuration was loaded"
+                ),
+            ),
+            streams,
+        );
+    }
+
     let mut result = Object::new();
     result.insert("endpoint", server.endpoint());
     result.insert("port", i64::from(server.port()));
     result.insert("address", address.to_string());
-    result.insert("tls", server.is_tls());
+    result.insert("tls", tls_enabled);
     result.insert("readOnly", read_only);
     result.insert("allowDestructive", allow_destructive);
     result.insert("authFile", auth_file.as_str());
@@ -807,7 +829,7 @@ pub(crate) fn serve_remote_mcp(
     let _ = streams.stdout.write_all(line.as_bytes());
     let _ = streams.stdout.flush();
 
-    let tls_note = if server.is_tls() { ", HTTPS" } else { "" };
+    let tls_note = if tls_enabled { ", HTTPS" } else { "" };
     let ro_note = if read_only { ", read-only" } else { "" };
     write_log_line(
         streams.stderr,
@@ -826,6 +848,8 @@ pub(crate) fn serve_remote_mcp(
     run_mcp_tcp_loop(
         listener,
         &mut server,
+        tls_enabled,
+        &tls_config,
         &clock,
         stop.as_ref(),
         &log_buf,
@@ -834,16 +858,19 @@ pub(crate) fn serve_remote_mcp(
     0
 }
 
+#[allow(clippy::too_many_arguments)]
 fn run_mcp_tcp_loop(
     listener: TcpListener,
     server: &mut RemoteMcpServer,
+    tls_enabled: bool,
+    tls_config: &SharedTlsConfig,
     clock: &ClockHandle,
     stop: Option<&Arc<AtomicBool>>,
     log_buf: &Rc<RefCell<Vec<String>>>,
     stderr: &mut dyn Write,
 ) {
     let _ = listener.set_nonblocking(true);
-    let mut conns: HashMap<ConnId, TcpStream> = HashMap::new();
+    let mut conns: HashMap<ConnId, PeerStream> = HashMap::new();
     let mut next_conn: ConnId = 1;
     let mut buf = [0u8; 16384];
     let mut last_maintain = clock.monotonic_ms();
@@ -858,10 +885,23 @@ fn run_mcp_tcp_loop(
             match listener.accept() {
                 Ok((stream, peer)) => {
                     let _ = stream.set_nonblocking(true);
+                    let peer_stream = if tls_enabled {
+                        let Some(cfg) = tls_config.borrow().clone() else {
+                            // Never downgrade to plaintext when TLS is requested.
+                            let _ = stream.shutdown(Shutdown::Both);
+                            continue;
+                        };
+                        match PeerStream::tls(cfg, stream) {
+                            Ok(s) => s,
+                            Err(_) => continue,
+                        }
+                    } else {
+                        PeerStream::plain(stream)
+                    };
                     let id = next_conn;
                     next_conn += 1;
                     let peer_addr = HostAddress::parse(&peer.ip().to_string());
-                    conns.insert(id, stream);
+                    conns.insert(id, peer_stream);
                     server.accept(id, peer_addr, peer.port(), clock.monotonic_ms());
                     did_work = true;
                 }
@@ -917,17 +957,25 @@ fn run_mcp_tcp_loop(
                     did_work = true;
                     let ok = conns
                         .get_mut(&conn)
-                        .is_some_and(|stream| write_all_nonblocking(stream, &bytes));
+                        .is_some_and(|stream| stream.write_all_nonblocking(&bytes));
                     if !ok {
-                        conns.remove(&conn);
+                        if let Some(stream) = conns.remove(&conn) {
+                            stream.abort();
+                        }
                         server.disconnect(conn);
                     }
                 }
-                RemoteTransportAction::Disconnect { conn }
-                | RemoteTransportAction::Abort { conn } => {
+                RemoteTransportAction::Disconnect { conn } => {
                     did_work = true;
                     if let Some(stream) = conns.remove(&conn) {
-                        let _ = stream.shutdown(Shutdown::Both);
+                        stream.shutdown_graceful();
+                    }
+                    server.disconnect(conn);
+                }
+                RemoteTransportAction::Abort { conn } => {
+                    did_work = true;
+                    if let Some(stream) = conns.remove(&conn) {
+                        stream.abort();
                     }
                     server.disconnect(conn);
                 }
@@ -1132,8 +1180,18 @@ pub(crate) fn serve_acp_host(
     };
     options.port = port;
     options.public_url = args.value("publicUrl").to_qstring();
-    options.tls_certificate = args.value("tlsCert").to_qstring();
-    options.tls_key = args.value("tlsKey").to_qstring();
+    let tls_cert_raw = args.value("tlsCert").to_qstring();
+    let tls_key_raw = args.value("tlsKey").to_qstring();
+    options.tls_certificate = if tls_cert_raw.trim().is_empty() {
+        String::new()
+    } else {
+        ctx.expand_home(tls_cert_raw.trim())
+    };
+    options.tls_key = if tls_key_raw.trim().is_empty() {
+        String::new()
+    } else {
+        ctx.expand_home(tls_key_raw.trim())
+    };
     options.allowed_hosts = list_argument(args, "allowedHost");
     options.allowed_origins = list_argument(args, "allowedOrigin");
     options.tools = !args.value("noTools").to_bool();
@@ -1461,7 +1519,9 @@ pub(crate) fn serve_acp_host(
 
     let (proc_tx, proc_rx) = std::sync::mpsc::channel::<ProcEvent>();
     let log_sink_buf = Rc::clone(&log_buf);
+    let tls_config: SharedTlsConfig = Rc::new(RefCell::new(None));
     let mut host = AcpHost::new(vault_root.as_str(), options, std_fs(), clock);
+    host.set_tls_loader(Box::new(RustlsTlsLoader::new(Rc::clone(&tls_config))));
     host.set_log(Box::new(move |line| {
         log_sink_buf.borrow_mut().push(line.to_owned());
     }));
@@ -1515,6 +1575,24 @@ pub(crate) fn serve_acp_host(
         );
     }
 
+    let tls_enabled = host.is_tls();
+    if tls_enabled && tls_config.borrow().is_none() {
+        drain_logs(&log_buf, streams.stderr);
+        return fail_run(
+            ctx,
+            command,
+            CliError::new(
+                EXIT_UNAVAILABLE,
+                "cannot_serve",
+                tr!(
+                    "brulion::cli",
+                    "TLS was requested but no TLS configuration was loaded"
+                ),
+            ),
+            streams,
+        );
+    }
+
     let started = host_started_envelope(
         command.def.id,
         &vault_root,
@@ -1535,7 +1613,7 @@ pub(crate) fn serve_acp_host(
     let _ = streams.stdout.write_all(line.as_bytes());
     let _ = streams.stdout.flush();
 
-    let tls_note = if host.is_tls() { ", HTTPS" } else { "" };
+    let tls_note = if tls_enabled { ", HTTPS" } else { "" };
     let sync_note = if sync_enabled {
         ", synced with Nextcloud"
     } else {
@@ -1576,6 +1654,8 @@ pub(crate) fn serve_acp_host(
     run_acp_tcp_loop(
         listener,
         &mut host,
+        tls_enabled,
+        &tls_config,
         app_socket_path,
         &proc_rx,
         stop.as_ref(),
@@ -1585,9 +1665,12 @@ pub(crate) fn serve_acp_host(
     0
 }
 
+#[allow(clippy::too_many_arguments)]
 fn run_acp_tcp_loop(
     listener: TcpListener,
     host: &mut AcpHost,
+    tls_enabled: bool,
+    tls_config: &SharedTlsConfig,
     app_socket_path: String,
     proc_rx: &std::sync::mpsc::Receiver<ProcEvent>,
     stop: Option<&Arc<AtomicBool>>,
@@ -1595,7 +1678,7 @@ fn run_acp_tcp_loop(
     stderr: &mut dyn Write,
 ) {
     let _ = listener.set_nonblocking(true);
-    let mut conns: HashMap<ConnId, TcpStream> = HashMap::new();
+    let mut conns: HashMap<ConnId, PeerStream> = HashMap::new();
     let mut next_conn: ConnId = 1;
     let mut buf = [0u8; 16384];
     let mut app_bridge = AppSocketBridge::new(app_socket_path);
@@ -1617,10 +1700,23 @@ fn run_acp_tcp_loop(
             match listener.accept() {
                 Ok((stream, peer)) => {
                     let _ = stream.set_nonblocking(true);
+                    let peer_stream = if tls_enabled {
+                        let Some(cfg) = tls_config.borrow().clone() else {
+                            // Never downgrade to plaintext when TLS is requested.
+                            let _ = stream.shutdown(Shutdown::Both);
+                            continue;
+                        };
+                        match PeerStream::tls(cfg, stream) {
+                            Ok(s) => s,
+                            Err(_) => continue,
+                        }
+                    } else {
+                        PeerStream::plain(stream)
+                    };
                     let id = next_conn;
                     next_conn += 1;
                     let peer_addr = HostAddress::parse(&peer.ip().to_string());
-                    conns.insert(id, stream);
+                    conns.insert(id, peer_stream);
                     host.accept(id, peer_addr, peer.port());
                     did_work = true;
                 }
@@ -1674,16 +1770,25 @@ fn run_acp_tcp_loop(
                     did_work = true;
                     let ok = conns
                         .get_mut(&conn)
-                        .is_some_and(|stream| write_all_nonblocking(stream, &bytes));
+                        .is_some_and(|stream| stream.write_all_nonblocking(&bytes));
                     if !ok {
-                        conns.remove(&conn);
+                        if let Some(stream) = conns.remove(&conn) {
+                            stream.abort();
+                        }
                         host.disconnect(conn);
                     }
                 }
-                HostTransportAction::Close { conn } | HostTransportAction::Abort { conn } => {
+                HostTransportAction::Close { conn } => {
                     did_work = true;
                     if let Some(stream) = conns.remove(&conn) {
-                        let _ = stream.shutdown(Shutdown::Both);
+                        stream.shutdown_graceful();
+                    }
+                    host.disconnect(conn);
+                }
+                HostTransportAction::Abort { conn } => {
+                    did_work = true;
+                    if let Some(stream) = conns.remove(&conn) {
+                        stream.abort();
                     }
                     host.disconnect(conn);
                 }
@@ -1748,6 +1853,12 @@ fn settings_for_agent(ctx: &Context) -> QSettings {
     settings
 }
 
+fn tauri_ai_settings_of_app(ctx: &Context) -> Option<AiSettings> {
+    let path = ctx.tauri_shell_state_path()?;
+    let bytes = std::fs::read(&path).ok()?;
+    ai_settings_from_shell_state_json(&bytes)
+}
+
 /// Starts `brulion-cli acp agent`: runs Brulion's built-in AI assistant over ACP JSON-RPC on
 /// `streams.stdin` and `streams.stdout`, logging diagnostics to `streams.stderr`.
 pub(crate) fn serve_acp_agent(
@@ -1765,12 +1876,20 @@ pub(crate) fn serve_acp_agent(
     let qsettings = settings_for_agent(ctx);
     let app_data_dir = if ctx.env("XDG_DATA_HOME").is_some_and(|v| !v.is_empty())
         || ctx.env("HOME").is_some_and(|v| !v.is_empty())
+        || ctx.env("APPDATA").is_some_and(|v| !v.is_empty())
+        || ctx.env("USERPROFILE").is_some_and(|v| !v.is_empty())
     {
         ctx.app_data_dir()
     } else {
         String::new()
     };
-    let ai = ai_settings_of_app(&qsettings, &app_data_dir, &StdStateFs::new());
+    let ai = if !qsettings.is_empty() {
+        ai_settings_of_app(&qsettings, &app_data_dir, &StdStateFs::new())
+    } else if let Some(tauri_ai) = tauri_ai_settings_of_app(ctx) {
+        tauri_ai
+    } else {
+        ai_settings_of_app(&qsettings, &app_data_dir, &StdStateFs::new())
+    };
     let ai_problem = ai_problem_for_cli(&ai);
 
     let mut options = AcpAgentOptions {
@@ -1875,6 +1994,345 @@ pub(crate) fn serve_acp_agent(
     flush_out(&out_buf, streams.stdout);
     drain_logs(&log_buf, streams.stderr);
     0
+}
+
+// ---- `app hooks serve` daemon entrypoint --------------------------------------------------------
+
+struct IpcHookAppClient {
+    #[cfg(unix)]
+    client: brulion_ipc::transport::ControlClient,
+    #[cfg(windows)]
+    client: brulion_ipc::windows_transport::ControlClient,
+    connected: bool,
+}
+
+impl std::fmt::Debug for IpcHookAppClient {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("IpcHookAppClient")
+            .field("connected", &self.connected)
+            .finish_non_exhaustive()
+    }
+}
+
+impl IpcHookAppClient {
+    fn new(control_key: &str, token: &str, ctx: &Context) -> Self {
+        #[cfg(unix)]
+        let mut client =
+            brulion_ipc::transport::ControlClient::with_environment(control_key, |name| {
+                ctx.env(name)
+            });
+        #[cfg(windows)]
+        let mut client =
+            brulion_ipc::windows_transport::ControlClient::with_environment(control_key, |name| {
+                ctx.env(name)
+            });
+        #[cfg(any(unix, windows))]
+        {
+            client.set_identity(token, "webhooks");
+            Self {
+                client,
+                connected: false,
+            }
+        }
+        #[cfg(not(any(unix, windows)))]
+        {
+            let _ = (control_key, token, ctx);
+            Self { connected: false }
+        }
+    }
+
+    fn ensure_connected(&mut self) -> Result<(), String> {
+        if self.connected {
+            return Ok(());
+        }
+        #[cfg(any(unix, windows))]
+        {
+            if !self.client.connect(Duration::from_millis(2000)) {
+                let why = self.client.error_string();
+                return Err(if why.is_empty() {
+                    tr!("brulion::cli", "nothing listens")
+                } else {
+                    why.to_owned()
+                });
+            }
+            self.connected = true;
+            Ok(())
+        }
+        #[cfg(not(any(unix, windows)))]
+        {
+            Err("IPC transport is not available on this platform".to_owned())
+        }
+    }
+}
+
+impl HookAppClient for IpcHookAppClient {
+    fn call(&mut self, method: &str, params: &Object) -> Result<Object, String> {
+        self.ensure_connected()?;
+        #[cfg(any(unix, windows))]
+        {
+            let mut resp = self.client.call(method, params, Duration::from_secs(10));
+            if resp.transport_error && method != "hello" {
+                self.connected = false;
+                if self.ensure_connected().is_ok() {
+                    resp = self.client.call(method, params, Duration::from_secs(10));
+                }
+            }
+            if resp.ok {
+                return Ok(resp.result.to_object());
+            }
+            if resp.transport_error {
+                self.connected = false;
+            }
+            let message = if !resp.message.is_empty() {
+                resp.message
+            } else if !resp.code.is_empty() {
+                resp.code
+            } else {
+                "IPC request failed".to_owned()
+            };
+            Err(message)
+        }
+        #[cfg(not(any(unix, windows)))]
+        {
+            let _ = (method, params);
+            Err("IPC transport is not available on this platform".to_owned())
+        }
+    }
+}
+
+/// Starts `brulion-cli app hooks serve`: validates options and the app's `GrantScope::Hook` grant,
+/// binds TCP, prints the startup JSON line, and serves `POST /…/hooks/<token>` via [`HookRelay`].
+pub(crate) fn serve_app_hooks(
+    ctx: &mut Context,
+    command: &'static Command,
+    args: &Object,
+    streams: &mut Streams<'_>,
+) -> i32 {
+    let token_env = ctx.env(HOOK_TOKEN_VARIABLE).unwrap_or_default();
+    let app_data_dir = ctx.app_data_dir();
+    let runtime_dir = runtime_folder_for(Platform::current(), |name| ctx.env(name));
+    let mut options = match validate_hook_serve_args(args, &token_env, &app_data_dir, &runtime_dir)
+    {
+        Ok(opts) => opts,
+        Err(err) => return fail_run(ctx, command, from_serve_error(err), streams),
+    };
+    if let Some(socket) = ctx
+        .env(SOCKET_VARIABLE)
+        .map(|s| s.trim().to_owned())
+        .filter(|s| !s.is_empty())
+    {
+        options.control_key = socket;
+    } else if ctx
+        .env(INSTANCE_VARIABLE)
+        .is_some_and(|s| !s.trim().is_empty())
+    {
+        let inst = ipc_single_instance_key(
+            Platform::current(),
+            |name| ctx.env(name),
+            &ctx.profile_name(),
+        );
+        options.control_key = control_key_for(&inst);
+    }
+
+    let mut app = IpcHookAppClient::new(&options.control_key, &options.token, ctx);
+    if let Err(err) = verify_hook_grant(&mut app) {
+        return fail_run(ctx, command, from_serve_error(err), streams);
+    }
+
+    let Some(ip) = host_address_to_ip(&options.listen) else {
+        return fail_run(
+            ctx,
+            command,
+            CliError::new(
+                EXIT_USAGE,
+                "bad_listen",
+                tr!("brulion::cli", "--listen is an IP address of this computer"),
+            ),
+            streams,
+        );
+    };
+    let listener = match TcpListener::bind(SocketAddr::new(ip, options.port)) {
+        Ok(l) => l,
+        Err(err) => {
+            return fail_run(
+                ctx,
+                command,
+                CliError::new(
+                    EXIT_UNAVAILABLE,
+                    "cannot_serve",
+                    format_cannot_listen(&options.listen, options.port, &err.to_string()),
+                ),
+                streams,
+            );
+        }
+    };
+    let bound_port = match listener.local_addr() {
+        Ok(addr) => addr.port(),
+        Err(err) => {
+            return fail_run(
+                ctx,
+                command,
+                CliError::new(
+                    EXIT_UNAVAILABLE,
+                    "cannot_serve",
+                    format_cannot_listen(&options.listen, options.port, &err.to_string()),
+                ),
+                streams,
+            );
+        }
+    };
+
+    let clock = host_clock(ctx);
+    let log_buf: Rc<RefCell<Vec<String>>> = Rc::new(RefCell::new(Vec::new()));
+    let log_sink_buf = Rc::clone(&log_buf);
+    let mut relay = HookRelay::new(app, clock);
+    relay.set_log(Box::new(move |line| {
+        log_sink_buf.borrow_mut().push(line.to_owned());
+    }));
+
+    let (started, startup_log) = hooks_started_envelope(command.def.id, &options, bound_port);
+    let line = format!(
+        "{}\n",
+        to_json(&Value::Object(started), JsonFormat::Compact)
+    );
+    let _ = streams.stdout.write_all(line.as_bytes());
+    let _ = streams.stdout.flush();
+    write_log_line(streams.stderr, &startup_log);
+    drain_logs(&log_buf, streams.stderr);
+
+    ctx.notify_listening(bound_port);
+
+    let stop = match ctx.stop_signal() {
+        Some(flag) => Some(flag),
+        None if options.stop_on_eof => {
+            let eof_stop = Arc::new(AtomicBool::new(false));
+            let watcher = Arc::clone(&eof_stop);
+            thread::spawn(move || {
+                let mut stdin = std::io::stdin();
+                let mut sink = [0u8; 256];
+                while let Ok(n) = stdin.read(&mut sink) {
+                    if n == 0 {
+                        break;
+                    }
+                }
+                watcher.store(true, Ordering::Relaxed);
+            });
+            Some(eof_stop)
+        }
+        None => None,
+    };
+
+    run_hooks_tcp_loop(
+        listener,
+        &mut relay,
+        stop.as_ref(),
+        &log_buf,
+        streams.stderr,
+    );
+    0
+}
+
+fn run_hooks_tcp_loop<A: HookAppClient>(
+    listener: TcpListener,
+    relay: &mut HookRelay<A>,
+    stop: Option<&Arc<AtomicBool>>,
+    log_buf: &Rc<RefCell<Vec<String>>>,
+    stderr: &mut dyn Write,
+) {
+    let _ = listener.set_nonblocking(true);
+    let mut conns: HashMap<ConnId, TcpStream> = HashMap::new();
+    let mut next_conn: ConnId = 1;
+    let mut buf = [0u8; 16384];
+
+    loop {
+        if stop.is_some_and(|flag| flag.load(Ordering::Relaxed)) {
+            break;
+        }
+        let mut did_work = false;
+
+        loop {
+            match listener.accept() {
+                Ok((stream, peer)) => {
+                    let _ = stream.set_nonblocking(true);
+                    let id = next_conn;
+                    next_conn += 1;
+                    let peer_addr = HostAddress::parse(&peer.ip().to_string());
+                    conns.insert(id, stream);
+                    relay.accept(id, peer_addr, peer.port());
+                    did_work = true;
+                }
+                Err(e) if e.kind() == ErrorKind::WouldBlock => break,
+                Err(e) if e.kind() == ErrorKind::Interrupted => continue,
+                Err(_) => break,
+            }
+        }
+
+        let ids: Vec<ConnId> = conns.keys().copied().collect();
+        for id in ids {
+            let mut closed = false;
+            for _ in 0..4 {
+                let read_res = match conns.get_mut(&id) {
+                    Some(stream) => stream.read(&mut buf),
+                    None => break,
+                };
+                match read_res {
+                    Ok(0) => {
+                        closed = true;
+                        did_work = true;
+                        break;
+                    }
+                    Ok(n) => {
+                        relay.receive(id, &buf[..n]);
+                        did_work = true;
+                    }
+                    Err(e) if e.kind() == ErrorKind::WouldBlock => break,
+                    Err(e) if e.kind() == ErrorKind::Interrupted => continue,
+                    Err(_) => {
+                        closed = true;
+                        did_work = true;
+                        break;
+                    }
+                }
+            }
+            if closed {
+                conns.remove(&id);
+                relay.disconnect(id);
+            }
+        }
+
+        relay.poll();
+
+        for action in relay.take_actions() {
+            match action {
+                HookTransportAction::Write { conn, bytes } => {
+                    did_work = true;
+                    let ok = conns
+                        .get_mut(&conn)
+                        .is_some_and(|stream| write_all_tcp_nonblocking(stream, &bytes));
+                    if !ok {
+                        conns.remove(&conn);
+                        relay.disconnect(conn);
+                    }
+                }
+                HookTransportAction::Disconnect { conn } | HookTransportAction::Abort { conn } => {
+                    did_work = true;
+                    if let Some(stream) = conns.remove(&conn) {
+                        let _ = stream.shutdown(Shutdown::Both);
+                    }
+                    relay.disconnect(conn);
+                }
+                HookTransportAction::Log(_) => {}
+            }
+        }
+
+        drain_logs(log_buf, stderr);
+
+        if !did_work {
+            thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    drain_logs(log_buf, stderr);
 }
 
 #[cfg(test)]

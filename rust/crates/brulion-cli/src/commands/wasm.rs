@@ -325,7 +325,7 @@ fn resolve_wasm_plugin(
     };
 
     // 1. Check special-folder plugin notes first (allows built-in overrides).
-    let mut found_page: Option<(String, String)> = None;
+    let mut found_page = None;
     {
         let idx = nb.index();
         for shared in idx.paths().iter() {
@@ -344,15 +344,13 @@ fn resolve_wasm_plugin(
                 || fold_key(&page.title) == wanted_fold
                 || (!page.overrides.is_empty() && page.overrides == wanted_id)
             {
-                found_page = Some((path.to_string(), content.to_string()));
+                found_page = Some((path.to_string(), content.to_string(), page));
                 break;
             }
         }
     }
 
-    if let Some((path, content)) = found_page {
-        let note = nb.index().note(&path).cloned().unwrap();
-        let page = read_wasm_plugin_page(&path, &note, &content);
+    if let Some((path, content, page)) = found_page {
         let builtin = builtin_for(if page.overrides.is_empty() {
             &page.id
         } else {

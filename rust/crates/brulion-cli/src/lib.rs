@@ -8,7 +8,7 @@
 //! | Part (C++) | Here |
 //! |---|---|
 //! | arguments: global options, the command's words, values, errors (`args.cpp`) | [`args`]: [`parse_arguments`], [`check_arguments`] |
-//! | the registry: descriptors, usage, help, JSON Schema, completion (`registry.cpp`, `cli_p.h`) | [`registry`]: [`registry::commands`], [`registry::help_text`], [`registry::input_schema`], [`registry::schema_document`], [`registry::completion_script`]; the 183 descriptors are `registry/defs.rs`, generated from the C++ by `tools/gen_registry.py` |
+//! | the registry: descriptors, usage, help, JSON Schema, completion (`registry.cpp`, `cli_p.h`) | [`registry`]: [`registry::commands`], [`registry::help_text`], [`registry::input_schema`], [`registry::schema_document`], [`registry::completion_script`]; the 187 descriptors are `registry/defs.rs`, generated from the C++ by `tools/gen_registry.py` |
 //! | the envelope, the text for people, unified diffs, the terminal's safe text (`output.cpp`) | [`output`] |
 //! | running one command: policy checks, warnings, exit codes (`context.cpp`) | [`execute`] |
 //! | the run's context and one call's helpers (`context.cpp`, `cli_p.h`) | [`context`] |
@@ -31,12 +31,12 @@
 //! | publishing targets, preview, run and unpublish (`commands_publish.cpp`) | `commands::publish`: `publish targets\|add\|set\|include\|exclude\|secret\|remove\|preview\|run\|unpublish`, over `brulion-publish` |
 //! | external calendars and CalDAV event intents (`commands_calendar.cpp`) | `commands::calendar`: `calendar list\|events\|add\|edit\|delete\|answer`, over `brulion-caldav` |
 //! | controlling the running app, live changes and AI chat (`commands_app.cpp`) | `commands::app`: `app open\|today\|capture\|state\|…\|chat …\|hooks serve`, over `brulion-ipc`, `brulion-extensions` and `brulion-acp` |
-//! | remote MCP HTTP+OAuth server, ACP remote host, ACP stdio agent, usage (`mcpremote.cpp`, `acphost.cpp`, `acpagent.cpp`, `acpusage.cpp`) | `commands::serve`: `mcp serve\|password\|clients\|revoke`, `acp serve\|pair\|clients\|grant\|revoke\|agent\|usage`, over `brulion-cli-serve` |
+//! | remote MCP HTTP+OAuth server, ACP remote host, ACP stdio agent, usage (`mcpremote.cpp`, `acphost.cpp`, `acpagent.cpp`, `acpusage.cpp`) | `commands::serve`: `mcp serve\|password\|clients\|revoke`, `acp serve\|pair\|clients\|grant\|revoke\|agent\|usage`, `app hooks serve`, over `brulion-cli-serve` |
 //!
 //! # What waits for other ports
 //!
 //! * **The notebook** is `brulion_notebook::Notebook`, opened over the real file system by
-//!   [`context::Context::notebook`]; all 183 of 183 registered commands run in Rust.
+//!   [`context::Context::notebook`]; all 187 of 187 registered commands run in Rust.
 //! * **The settings file** (QSettings' INI, `brulion-qsettings`): wired by default through
 //!   [`context::IniSettings`] (`ui/language`, `vaults/current`, `vaults/recent` docs fallback,
 //!   `vaults/followOutsideLinks`), with [`context::Context::with_settings`] for test overrides.

@@ -457,7 +457,7 @@ impl HttpTransport for UreqTransport {
 /// has no post-quantum key exchange, hence rustls' deprecation note; X25519 and the NIST curves
 /// are what Nextcloud servers offer.
 #[allow(deprecated)]
-fn ring_provider() -> rustls::crypto::CryptoProvider {
+pub(crate) fn ring_provider() -> rustls::crypto::CryptoProvider {
     rustls::crypto::ring::default_provider()
 }
 

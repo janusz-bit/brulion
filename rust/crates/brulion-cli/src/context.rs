@@ -536,16 +536,19 @@ impl Context {
         brulion_ipc::organization_name(&self.profile_name())
     }
 
-    /// Reads `lastVault` and `recentVaults` from the Tauri desktop app's `shell-state.json` when
-    /// running on the default profile without a custom [`Settings`] override.
-    fn read_tauri_shell_state(&self) -> Option<TauriShellState> {
+    /// Path to the Tauri desktop app's `shell-state.json` when running on the default profile
+    /// without a custom [`Settings`] override.
+    pub(crate) fn tauri_shell_state_path(&self) -> Option<String> {
         if self.settings.is_some() || !self.profile_name().is_empty() {
             return None;
         }
-        let path =
-            brulion_ipc::profile::tauri_shell_state_path(SettingsPlatform::current(), |k| {
-                self.env(k)
-            })?;
+        brulion_ipc::profile::tauri_shell_state_path(SettingsPlatform::current(), |k| self.env(k))
+    }
+
+    /// Reads `lastVault` and `recentVaults` from the Tauri desktop app's `shell-state.json` when
+    /// running on the default profile without a custom [`Settings`] override.
+    fn read_tauri_shell_state(&self) -> Option<TauriShellState> {
+        let path = self.tauri_shell_state_path()?;
         let bytes = std::fs::read(&path).ok()?;
         let modified = std::fs::metadata(&path).and_then(|m| m.modified()).ok();
         let Value::Object(obj) = brulion_qtjson::parse(&bytes).ok()? else {
@@ -884,6 +887,22 @@ impl Context {
             };
             CliError::new(EXIT_UNAVAILABLE, code, message).detail("path", self.root.as_str())
         })
+    }
+
+    /// Processes pending watcher events and rescans the opened notebook for external filesystem
+    /// changes (created, modified, renamed, or deleted files), syncing any delta into the in-memory
+    /// index without re-reading unchanged files. Returns the number of vault changes detected, or
+    /// `0` when no notebook is open.
+    pub fn refresh_notebook(&mut self) -> usize {
+        let Some(nb) = self.notebook.as_mut() else {
+            return 0;
+        };
+        nb.vault().process_pending_events();
+        let changes = nb.vault().rescan();
+        nb.sync();
+        self.week_start =
+            weekday_of(i32::from(nb.vault().config().week_starts_on)).unwrap_or(Weekday::Monday);
+        changes.len()
     }
 
     /// Closes the notebook (the MCP server, between runs).

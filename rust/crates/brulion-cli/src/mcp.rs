@@ -487,9 +487,11 @@ impl<'a> McpDispatcher<'a> {
             ));
         }
         let mut args = raw_args.to_object();
-        // TODO(Phase 6): other programs' changes since the last call — the watcher's pending
-        // events, and a rescan now and then for in-place edits watchers do not report — once the
-        // notebook is behind the seam.
+        // Pick up external filesystem changes (edits by the desktop app, sync, or other tools)
+        // before running any tool that inspects or writes the notebook.
+        if command.def.needs_vault || command.def.id == "info" {
+            self.ctx.refresh_notebook();
+        }
         // The caller's policy for this call (over HTTP it is the token's).
         self.ctx.globals.read_only = policy.read_only;
         self.ctx.globals.allow_destructive = policy.allow_destructive;
@@ -647,10 +649,14 @@ pub fn serve(
     input: &mut dyn BufRead,
     output: &mut dyn Write,
 ) -> i32 {
+    context.serving = true;
     // Open the notebook before the first request: its index is ready (warm) for the first call.
     // A missing notebook is reported by every tool call instead.
-    if !policy.no_notes && context.resolve_vault().is_ok() {
-        let _ = context.notebook();
+    if !policy.no_notes
+        && context.resolve_vault().is_ok()
+        && let Ok(nb) = context.notebook()
+    {
+        nb.index();
     }
     let mut dispatcher = McpDispatcher::new(context);
     loop {

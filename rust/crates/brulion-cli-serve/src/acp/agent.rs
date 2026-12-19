@@ -45,6 +45,54 @@ const TURN_FAILED: i32 = -32603;
 const MAX_EMBEDDED_CHARS: usize = 30_000;
 const MAX_KEY_FILE_BYTES: usize = 64 * 1024;
 
+/// Marker written by Tauri's keychain helper in `shell-state.json` when the real API key lives
+/// in the OS credential store; never sent as a bearer/API key.
+pub const KEYCHAIN_SENTINEL: &str = "__brulion_keychain__";
+
+/// Parses the Tauri desktop app's `shell-state.json` `"ai"` section (`PersistedAiConfig`) into
+/// [`AiSettings`], returning `None` when the file is invalid JSON, has no `"ai"` object, or
+/// leaves `provider` unset / `"none"`.
+pub fn ai_settings_from_shell_state_json(bytes: &[u8]) -> Option<AiSettings> {
+    let Value::Object(root) = brulion_qtjson::parse(bytes).ok()? else {
+        return None;
+    };
+    let ai = root.value("ai").as_object()?;
+    let provider = ai
+        .value("provider")
+        .to_qstring()
+        .trim()
+        .to_ascii_lowercase();
+    let mut out = AiSettings::default();
+    match provider.as_str() {
+        "local" => {
+            out.provider = "local".to_owned();
+            let local_id = ai.value("localModelId").to_qstring().trim().to_owned();
+            out.model = if local_id.is_empty() {
+                ai.value("model").to_qstring().trim().to_owned()
+            } else {
+                local_id
+            };
+            Some(out)
+        }
+        "anthropic" | "openai" => {
+            out.provider = provider;
+            out.model = ai.value("model").to_qstring().trim().to_owned();
+            out.base_url = ai
+                .value("baseUrl")
+                .to_qstring()
+                .trim()
+                .trim_end_matches('/')
+                .to_owned();
+            let raw_key = ai.value("apiKey").to_qstring().trim().to_owned();
+            if !raw_key.is_empty() && raw_key != KEYCHAIN_SENTINEL {
+                out.api_key = raw_key;
+            }
+            Some(out)
+        }
+        _ => None,
+    }
+}
+
 /// Reads the AI model settings configured in the desktop app's `Brulion.ini` and
 /// `<app_data_dir>/secrets/ai-key` (`aiSettingsOfApp` in `src/cli/acpagent.cpp`).
 pub fn ai_settings_of_app(

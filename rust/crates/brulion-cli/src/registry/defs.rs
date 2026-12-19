@@ -5449,7 +5449,7 @@ pub(super) static COMMANDS: &[CommandDef] = &[
     CommandDef {
         id: "app.state",
         summary: "What the running app shows: status, notebook, route, focus, the edited block, toasts, window",
-        help: "The app commands below need the app's remote control: Settings → Application → For developers, or Brulion started with --remote-control (exit 5 remote_control_off otherwise).",
+        help: "The app commands below need the app's remote control: Settings → System → Remote control (CLI / IPC), or Brulion started with --remote-control (exit 5 remote_control_off otherwise).",
         args: &[],
         writes: false,
         destructive: false,

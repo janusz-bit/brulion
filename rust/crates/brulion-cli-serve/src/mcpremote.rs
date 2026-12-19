@@ -420,40 +420,10 @@ impl RemoteMcpServer {
     fn load_tls(&mut self) -> Result<(), String> {
         let cert = self.options.tls_certificate.clone();
         let key = self.options.tls_key.clone();
-        if let Some(loader) = &mut self.tls_loader {
-            loader.load_pem(&cert, &key)?;
-        } else {
-            // Validate PEM presence via StateFs when no external TLS loader is attached.
-            let cert_bytes = self.fs.borrow().read(&cert).map_err(|e| {
-                tr!(
-                    "brulion::cli",
-                    "Cannot read the certificate or its key: %1",
-                    e
-                )
-            })?;
-            let key_bytes = self.fs.borrow().read(&key).map_err(|e| {
-                tr!(
-                    "brulion::cli",
-                    "Cannot read the certificate or its key: %1",
-                    e
-                )
-            })?;
-            let cert_text = from_utf8(&cert_bytes);
-            if !cert_text.contains("-----BEGIN CERTIFICATE-----") {
-                return Err(tr!("brulion::cli", "%1 holds no PEM certificate", cert));
-            }
-            let key_text = from_utf8(&key_bytes);
-            let has_key = key_text.contains("-----BEGIN PRIVATE KEY-----")
-                || key_text.contains("-----BEGIN RSA PRIVATE KEY-----")
-                || key_text.contains("-----BEGIN EC PRIVATE KEY-----");
-            if !has_key || key_text.contains("ENCRYPTED") {
-                return Err(tr!(
-                    "brulion::cli",
-                    "%1 holds no PEM private key (RSA or EC) without a passphrase",
-                    key
-                ));
-            }
-        }
+        let Some(loader) = &mut self.tls_loader else {
+            return Err(tr!("brulion::cli", "This build has no TLS"));
+        };
+        loader.load_pem(&cert, &key)?;
         self.http.set_tls(true);
         self.cert_modified = self.fs.borrow().modified_ms(&cert);
         self.key_modified = self.fs.borrow().modified_ms(&key);

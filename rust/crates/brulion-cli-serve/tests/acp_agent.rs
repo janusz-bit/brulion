@@ -924,3 +924,46 @@ fn failure_modes_and_prompt_blocks() {
     assert!(asked.contains("[main.cpp](file:///home/ala/kod/main.cpp):"));
     assert!(asked.contains("int main() { return 0; }"));
 }
+
+#[test]
+fn shell_state_json_ai_settings_parsing() {
+    use brulion_cli_serve::acp::agent::{KEYCHAIN_SENTINEL, ai_settings_from_shell_state_json};
+
+    // Malformed, missing `ai`, or `provider: none` -> None.
+    assert!(ai_settings_from_shell_state_json(b"not json").is_none());
+    assert!(ai_settings_from_shell_state_json(b"{}").is_none());
+    assert!(ai_settings_from_shell_state_json(br#"{"ai":{"provider":"none"}}"#).is_none());
+    assert!(ai_settings_from_shell_state_json(br#"{"ai":{"provider":"unknown"}}"#).is_none());
+
+    // OpenAI-compatible with trailing slash and Polish model name.
+    let openai = ai_settings_from_shell_state_json(
+        r#"{"ai":{"provider":"openai","baseUrl":" https://llm.example.com/v1/ ","model":" model-żółć ","apiKey":" sk-123 "}}"#
+            .as_bytes(),
+    )
+    .expect("openai settings");
+    assert_eq!(openai.provider, "openai");
+    assert_eq!(openai.base_url, "https://llm.example.com/v1");
+    assert_eq!(openai.model, "model-żółć");
+    assert_eq!(openai.api_key, "sk-123");
+    assert!(openai.usable());
+
+    // Anthropic with keychain sentinel strips sentinel so it is never sent as an API key.
+    let sentinel_json = format!(
+        r#"{{"ai":{{"provider":"anthropic","model":"claude-sonnet-4-5","apiKey":"{KEYCHAIN_SENTINEL}"}}}}"#
+    );
+    let anthropic =
+        ai_settings_from_shell_state_json(sentinel_json.as_bytes()).expect("anthropic settings");
+    assert_eq!(anthropic.provider, "anthropic");
+    assert_eq!(anthropic.model, "claude-sonnet-4-5");
+    assert!(anthropic.api_key.is_empty());
+    assert!(!anthropic.usable());
+
+    // Local GGUF uses localModelId (falling back to model).
+    let local = ai_settings_from_shell_state_json(
+        br#"{"ai":{"provider":"local","localModelId":"lfm3-vl-2b","model":"ignored"}}"#,
+    )
+    .expect("local settings");
+    assert_eq!(local.provider, "local");
+    assert_eq!(local.model, "lfm3-vl-2b");
+    assert!(ai_problem_for_cli(&local).contains("runs only in the Brulion app"));
+}

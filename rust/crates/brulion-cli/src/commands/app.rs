@@ -283,7 +283,7 @@ fn control_key(call: &Call<'_>) -> String {
 fn remote_control_hint() -> String {
     tr!(
         "brulion::cli",
-        "Allow it in the app: Settings → Application → For developers → “Allow agents to control the app” (in Polish: Ustawienia → Aplikacja → Dla programistów → „Pozwól agentom sterować aplikacją”), or start Brulion with --remote-control"
+        "Allow it in the app: Settings → System → Remote control (CLI / IPC) → “Allow the CLI and agents to control the app” (in Polish: Ustawienia → System → Zdalne sterowanie (CLI / IPC) → „Pozwól CLI i agentom sterować aplikacją”), or start Brulion with --remote-control"
     )
 }
 
