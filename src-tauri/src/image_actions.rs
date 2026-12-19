@@ -372,9 +372,12 @@ fn decode_png_to_rgba(png_bytes: &[u8]) -> Result<DecodedRgba, String> {
     };
     let mut decoder = png::Decoder::new_with_limits(std::io::Cursor::new(png_bytes), limits);
     decoder.set_transformations(png::Transformations::EXPAND | png::Transformations::STRIP_16);
-    let mut reader = decoder
-        .read_info()
-        .map_err(|e| format!("EINVAL: could not decode PNG header: {e}"))?;
+    let mut reader = decoder.read_info().map_err(|e| match e {
+        png::DecodingError::LimitsExceeded => {
+            "EFBIG: PNG header exceeds decoder memory limits".to_owned()
+        }
+        other => format!("EINVAL: could not decode PNG header: {other}"),
+    })?;
     let header_width = reader.info().width as usize;
     let header_height = reader.info().height as usize;
     let header_pixels = header_width
@@ -393,9 +396,12 @@ fn decode_png_to_rgba(png_bytes: &[u8]) -> Result<DecodedRgba, String> {
         return Err("EFBIG: decoded PNG exceeds memory limit".to_owned());
     }
     let mut buf = vec![0u8; buf_size];
-    let info = reader
-        .next_frame(&mut buf)
-        .map_err(|e| format!("EINVAL: could not decode PNG frame: {e}"))?;
+    let info = reader.next_frame(&mut buf).map_err(|e| match e {
+        png::DecodingError::LimitsExceeded => {
+            "EFBIG: PNG frame exceeds decoder memory limits".to_owned()
+        }
+        other => format!("EINVAL: could not decode PNG frame: {other}"),
+    })?;
     let width = info.width as usize;
     let height = info.height as usize;
     let pixels = width
