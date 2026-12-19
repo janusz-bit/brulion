@@ -1356,7 +1356,9 @@ fn spawn_mcp_cli_supervisor<R: Runtime>(
 
                 let mut running_since: Option<Instant> = None;
                 let mut refused = false;
-                let mut handle_startup = |parsed: McpStartupLine| {
+                let handle_startup = |parsed: McpStartupLine,
+                                      running_since: &mut Option<Instant>,
+                                      refused: &mut bool| {
                     match parsed {
                         McpStartupLine::Ok { endpoint, tls, .. } => {
                             let effective = if endpoint.is_empty() {
@@ -1364,7 +1366,7 @@ fn spawn_mcp_cli_supervisor<R: Runtime>(
                             } else {
                                 endpoint
                             };
-                            running_since = Some(Instant::now());
+                            *running_since = Some(Instant::now());
                             {
                                 let mut guard = inner.lock().unwrap_or_else(|e| e.into_inner());
                                 guard.mcp_state = "running".to_owned();
@@ -1387,7 +1389,7 @@ fn spawn_mcp_cli_supervisor<R: Runtime>(
                             emit_status(&inner, &app, &vault_path);
                         }
                         McpStartupLine::Refused(msg) => {
-                            refused = true;
+                            *refused = true;
                             {
                                 let mut guard = inner.lock().unwrap_or_else(|e| e.into_inner());
                                 guard.mcp_state = "error".to_owned();
@@ -1401,7 +1403,7 @@ fn spawn_mcp_cli_supervisor<R: Runtime>(
                             emit_status(&inner, &app, &vault_path);
                         }
                         McpStartupLine::Invalid(raw) => {
-                            refused = true;
+                            *refused = true;
                             let msg = format!(
                                 "Remote MCP server returned unexpected startup output: {raw}"
                             );
@@ -1419,7 +1421,7 @@ fn spawn_mcp_cli_supervisor<R: Runtime>(
 
                 let exit_status = loop {
                     if let Ok(parsed) = startup_rx.try_recv() {
-                        handle_startup(parsed);
+                        handle_startup(parsed, &mut running_since, &mut refused);
                         if refused {
                             let _ = child.kill();
                             let _ = child.wait();
@@ -1447,7 +1449,7 @@ fn spawn_mcp_cli_supervisor<R: Runtime>(
                 if !refused
                     && let Ok(parsed) = startup_rx.try_recv()
                 {
-                    handle_startup(parsed);
+                    handle_startup(parsed, &mut running_since, &mut refused);
                 }
 
                 if stop_flag.load(Ordering::SeqCst) || refused {

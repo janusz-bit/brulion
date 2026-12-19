@@ -1493,12 +1493,6 @@ struct PendingRevert {
 
 /// A `revert` plan carrying backend-reverted totals plus queued `setProperty` records to restore
 /// in the window and verify via `ipc_ui_reply`.
-#[cfg(any(
-    all(unix, not(any(target_os = "android", target_os = "ios"))),
-    windows,
-    test,
-    feature = "e2e"
-))]
 #[derive(Debug)]
 struct RevertPlan {
     undone: usize,
@@ -7750,7 +7744,7 @@ done
 
     impl Stage {
         fn with_full_runtimes(script: Box<WindowScript>) -> (Stage, tempfile::TempDir) {
-            let mut stage = Stage::new(script);
+            let stage = Stage::new(script);
             let vault_dir = tempfile::tempdir().unwrap();
             let vault_str = vault_dir.path().to_string_lossy().into_owned();
             {

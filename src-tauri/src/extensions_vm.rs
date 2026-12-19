@@ -6313,12 +6313,16 @@ mod tests {
         let on = switches(&[(PAGE_ID, true)]);
 
         let mut slot: Option<VmSession> = None;
-        let title =
-            |slot: &mut Option<VmSession>, locale: Option<&str>, map: Option<&EnabledMap>| {
-                let session = ensure_session(slot, &root, locale, map).expect("session");
-                let _ = session.list_dto();
-                session.render_view(PAGE_ID, Some("main"), None).title
-            };
+        let console_log = Arc::new(Mutex::new(ConsoleLogBuffer::default()));
+        let live_registry = Arc::new(Mutex::new(BTreeMap::new()));
+        let title = |slot: &mut Option<VmSession>,
+                     locale: Option<&str>,
+                     map: Option<&EnabledMap>| {
+            let session = ensure_session(slot, &root, locale, map, &console_log, &live_registry)
+                .expect("session");
+            let _ = session.list_dto();
+            session.render_view(PAGE_ID, Some("main"), None).title
+        };
 
         // Each request — a list, a render — finds the session as the last one left it: the
         // page's own counter goes on instead of starting over with freshly loaded code.
@@ -6338,10 +6342,26 @@ mod tests {
 
         // Switched off: unloaded with the very request that says so.
         let off = switches(&[(PAGE_ID, false)]);
-        let session = ensure_session(&mut slot, &root, Some("pl"), Some(&off)).expect("session");
+        let session = ensure_session(
+            &mut slot,
+            &root,
+            Some("pl"),
+            Some(&off),
+            &console_log,
+            &live_registry,
+        )
+        .expect("session");
         assert!(!is_loaded(session, PAGE_ID));
         // A new language makes a new session; the switches go with it.
-        let session = ensure_session(&mut slot, &root, Some("en"), None).expect("session");
+        let session = ensure_session(
+            &mut slot,
+            &root,
+            Some("en"),
+            None,
+            &console_log,
+            &live_registry,
+        )
+        .expect("session");
         assert_eq!(session.locale, "en");
         assert!(!is_loaded(session, PAGE_ID));
         assert_eq!(listed(&session.list_dto(), PAGE_ID).state, "off");
