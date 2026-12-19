@@ -10,6 +10,9 @@
 #     default, Polish and German translations with the same keys and placeholders;
 #   - tests/scripts/tst_mobile_qa_manifest.py: tests/android/mobile-surface-manifest.json stays in
 #     1:1 sync with DestinationKind, SettingsSectionId, and AppShell overlays;
+#   - tests/scripts/tst_recursion_audit.py: scripts/recursion-audit.py static recursion/stack-budget
+#     audit for untrusted-input parser crates and scripts/recursion-audit-allowlist.txt;
+#   - tests/scripts/tst_devloop.sh: scripts/devloop.sh isolated verification gate;
 #   - tests/android/unit/*.test.mjs: the Android E2E lane's own helpers (index cache probes, the
 #     report summary; docs/TAURI.md "Android end-to-end tests") — android-e2e.yml runs only nightly
 #     and for labelled pull requests, and its glob does not reach unit/.
@@ -21,7 +24,15 @@ on:
     paths:
       - scripts/markdown-page.py
       - scripts/store-manifests.py
+      - scripts/recursion-audit.py
+      - scripts/recursion-audit-allowlist.txt
+      - scripts/devloop.sh
       - docs/PRIVACY.md
+      - rust/crates/brulion-markdown/src/**
+      - rust/crates/brulion-calc/src/**
+      - rust/crates/brulion-dataview/src/**
+      - rust/crates/brulion-clipper/src/**
+      - rust/crates/brulion-pdfoutline/src/**
       - src-tauri/plugins/brulion-android/android/src/main/**
       - web/src/rpc/protocol.generated.ts
       - web/src/store/appStore.ts
@@ -40,7 +51,15 @@ on:
     paths:
       - scripts/markdown-page.py
       - scripts/store-manifests.py
+      - scripts/recursion-audit.py
+      - scripts/recursion-audit-allowlist.txt
+      - scripts/devloop.sh
       - docs/PRIVACY.md
+      - rust/crates/brulion-markdown/src/**
+      - rust/crates/brulion-calc/src/**
+      - rust/crates/brulion-dataview/src/**
+      - rust/crates/brulion-clipper/src/**
+      - rust/crates/brulion-pdfoutline/src/**
       - src-tauri/plugins/brulion-android/android/src/main/**
       - web/src/rpc/protocol.generated.ts
       - web/src/store/appStore.ts
@@ -66,7 +85,7 @@ permissions:
 
 jobs:
   scripts:
-    name: Script tests (CI coverage, markdown-page.py, store-manifests.py, Android resources)
+    name: Script tests (CI coverage, markdown-page.py, store-manifests.py, Android resources, recursion-audit, devloop)
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -94,6 +113,12 @@ jobs:
 
       - name: Mobile QA surface manifest sync (tst_mobile_qa_manifest.py)
         run: python3 tests/scripts/tst_mobile_qa_manifest.py
+
+      - name: Static recursion audit (tst_recursion_audit.py)
+        run: python3 tests/scripts/tst_recursion_audit.py
+
+      - name: Devloop gate script (tst_devloop.sh)
+        run: bash tests/scripts/tst_devloop.sh
 
   android-unit:
     name: Android E2E helpers' unit tests (node --test)

@@ -59,9 +59,36 @@ import {
 } from '@/views/m10a/code/CodeModals';
 import { EnhancedCodeTerminalPanel } from '@/views/m10a/code/CodeTerminalPanel';
 import { M10aFindBar, M10aInlineConfirm } from '@/views/m10a/shared/M10aPrimitives';
+import {
+  detectInvisibleChars,
+  detectInvisibleCharsInMany,
+  formatInvisibleCodeList,
+  splitInvisibleChars,
+} from './invisibleChars';
+
+function renderInvisibleChunk(chunk: string, keyPrefix: string) {
+  const segments = splitInvisibleChars(chunk);
+  if (segments.length === 0) return null;
+  if (segments.length === 1 && segments[0]!.kind === 'text') return chunk;
+  return segments.map((seg, idx) =>
+    seg.kind === 'text' ? (
+      <span key={`${keyPrefix}-t-${idx}`}>{seg.text}</span>
+    ) : (
+      <span
+        key={`${keyPrefix}-inv-${seg.match.index}-${idx}`}
+        className={`invisible-char-token invisible-char-token--${seg.match.category}`}
+        title={`${seg.match.code} ${seg.match.name}`}
+        data-testid="invisible-char-token"
+        data-code={seg.match.code}
+      >
+        {seg.match.code}
+      </span>
+    ),
+  );
+}
 
 function renderHighlightedText(text: string, tokens?: HighlightTokenDto[]) {
-  if (!tokens || tokens.length === 0) return text;
+  if (!tokens || tokens.length === 0) return renderInvisibleChunk(text, 'plain');
   const nodes: Array<{ key: string; text: string; kind?: string }> = [];
   let cursor = 0;
   for (const tok of tokens) {
@@ -81,10 +108,10 @@ function renderHighlightedText(text: string, tokens?: HighlightTokenDto[]) {
   return nodes.map((n) =>
     n.kind ? (
       <span key={n.key} className={`cide-tok--${n.kind}`}>
-        {n.text}
+        {renderInvisibleChunk(n.text, n.key)}
       </span>
     ) : (
-      <span key={n.key}>{n.text}</span>
+      <span key={n.key}>{renderInvisibleChunk(n.text, n.key)}</span>
     ),
   );
 }
@@ -1341,6 +1368,18 @@ export function CodeChangesPanel({ ws }: { ws: CodeWorkspace }) {
   const [revertConfirmHunk, setRevertConfirmHunk] = useState<number | null>(null);
   const [pickedLines, setPickedLines] = useState<{ hunkIdx: number; indices: Set<number> } | null>(null);
 
+  const diffInvisibleSummary = useMemo(() => {
+    if (!activeDiff || activeDiff.isBinary) return null;
+    const chunks: string[] = [activeDiff.filePath];
+    for (const hunk of activeDiff.hunks) {
+      for (const line of hunk.lines) {
+        chunks.push(line.text);
+      }
+    }
+    const summary = detectInvisibleCharsInMany(chunks);
+    return summary.total > 0 ? summary : null;
+  }, [activeDiff]);
+
   useEffect(() => {
     setPickedLines(null);
     setRevertConfirmHunk(null);
@@ -1580,7 +1619,9 @@ export function CodeChangesPanel({ ws }: { ws: CodeWorkspace }) {
             ) : (
               <>
                 <div className="code-diff-pane__header">
-                  <span className="code-diff-pane__path">{activeDiff.filePath}</span>
+                  <span className="code-diff-pane__path">
+                    {renderInvisibleChunk(activeDiff.filePath, 'diff-path')}
+                  </span>
                   <Chip kind={activeDiff.staged ? 'done' : 'reminder'}>
                     <span className="voice-meta">
                       {activeDiff.staged
@@ -1607,6 +1648,27 @@ export function CodeChangesPanel({ ws }: { ws: CodeWorkspace }) {
                   >
                     <BrulionIcon name="circle-alert" size={14} aria-hidden="true" />
                     <span>{t('codeModeDiffTruncated')}</span>
+                  </div>
+                ) : null}
+                {diffInvisibleSummary ? (
+                  <div
+                    className={`invisible-char-banner invisible-char-banner--${diffInvisibleSummary.hasBidi ? 'bidi' : 'zero-width'}`}
+                    role="alert"
+                    data-testid="code-diff-invisible-warning"
+                    data-severity={diffInvisibleSummary.hasBidi ? 'bidi' : 'zero-width'}
+                  >
+                    <BrulionIcon name="circle-alert" size={14} aria-hidden="true" />
+                    <span>
+                      {t(
+                        diffInvisibleSummary.hasBidi
+                          ? 'codeModeDiffInvisibleBidiWarning'
+                          : 'codeModeDiffInvisibleZeroWidthWarning',
+                        {
+                          count: diffInvisibleSummary.total,
+                          codes: formatInvisibleCodeList(diffInvisibleSummary),
+                        },
+                      )}
+                    </span>
                   </div>
                 ) : null}
                 {activeDiff.isBinary ? (
@@ -1690,12 +1752,14 @@ export function CodeChangesPanel({ ws }: { ws: CodeWorkspace }) {
                               const picked =
                                 pickedLines?.hunkIdx === hunkIdx && pickedLines.indices.has(lineIdx);
                               const canPick = line.kind === 'add' || line.kind === 'del';
+                              const lineInvisible = detectInvisibleChars(line.text);
                               return (
                                 <div
                                   key={`${hunkIdx}-${lineIdx}`}
                                   className={`code-diff-line code-diff-line--${line.kind} cide-line`}
                                   data-kind={line.kind === 'context' ? 'ctx' : line.kind}
                                   data-picked={picked ? 'true' : undefined}
+                                  data-has-invisible={lineInvisible.total > 0 ? 'true' : undefined}
                                 >
                                   {canPick ? (
                                     <button
@@ -1720,6 +1784,15 @@ export function CodeChangesPanel({ ws }: { ws: CodeWorkspace }) {
                                   </span>
                                   <span className="code-diff-line__text">
                                     {renderHighlightedText(line.text, richLine?.tokens)}
+                                    {lineInvisible.total > 0 ? (
+                                      <span
+                                        className={`code-diff-line__invisible-badge code-diff-line__invisible-badge--${lineInvisible.hasBidi ? 'bidi' : 'zero-width'}`}
+                                        data-testid={`code-diff-line-invisible-${hunkIdx}-${lineIdx}`}
+                                        title={formatInvisibleCodeList(lineInvisible)}
+                                      >
+                                        {t('invisibleCharLineBadge', { count: lineInvisible.total })}
+                                      </span>
+                                    ) : null}
                                   </span>
                                 </div>
                               );
