@@ -1630,6 +1630,14 @@
   min-height: 420px;
 }
 
+.block-outliner--file-drag-over,
+.source-editor-wrap--file-drag-over {
+  outline: 2px dashed var(--brulion-focus-ring);
+  outline-offset: 4px;
+  border-radius: var(--brulion-radius-md);
+  background: color-mix(in srgb, var(--brulion-bg-elevated) 92%, var(--brulion-info-bg));
+}
+
 .source-highlight {
   position: absolute;
   inset: 0;

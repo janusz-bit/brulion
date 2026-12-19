@@ -11,6 +11,7 @@ import {
   Heading,
   Heading2,
   Hourglass,
+  Image as ImageIcon,
   Link2,
   MessageSquareQuote,
   Minus,
@@ -69,6 +70,7 @@ export type SlashActionKind =
   | 'callout'
   | 'today'
   | 'date-picker'
+  | 'image'
   | 'drawing'
   | 'ai-writing'
   | 'separator'
@@ -739,6 +741,27 @@ export function buildAutocompleteOptions({
       ],
     },
     {
+      id: 'slash-image',
+      label: t('slashImageTitle'),
+      description: t('slashImageDesc'),
+      badge: 'IMG',
+      kind: 'slash',
+      action: 'image',
+      keywords: [
+        'image',
+        'img',
+        'photo',
+        'picture',
+        'obraz',
+        'obrazek',
+        'zdjecie',
+        'zdjęcie',
+        'grafika',
+        'foto',
+        'bild',
+      ],
+    },
+    {
       id: 'slash-drawing',
       label: t('slashDrawingTitle'),
       description: t('slashDrawingDesc'),
@@ -916,6 +939,8 @@ function iconForOption(option: AutocompleteOption): ReactNode {
       return <Calendar size={14} />;
     case 'date-picker':
       return <AlarmClock size={14} />;
+    case 'image':
+      return <ImageIcon size={14} />;
     case 'separator':
       return <Minus size={14} />;
     case 'extension':

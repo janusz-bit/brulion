@@ -21,6 +21,7 @@ import {
   useMemo,
   useRef,
   useState,
+  type ClipboardEvent,
   type CompositionEvent,
   type CSSProperties,
   type FocusEvent,
@@ -61,6 +62,7 @@ import { sourceOffsetAtPoint, type RenderedSource } from './clickCaretOffset';
 import { resolvePageByWikilink } from './fuzzy';
 import { InlineMarkdown } from './InlineMarkdown';
 import { DraftEditLog, replaceSpan, type EditMark } from './inputRuleRebase';
+import { extractImageFilesFromDataTransfer } from './insertVaultImage';
 import { isFlashcardDeckTags, textHasFlashcardTag } from './plainText';
 import { detectInlineRichBlock, InlineRichBlock } from './InlineRichBlock';
 import { slugifyHeading, type ParsedFootnoteItem } from './OfmBlocks';
@@ -318,6 +320,14 @@ export interface BlockItemProps {
     caretOffset: number,
   ) => boolean;
   onOpenDrawingBoard?: () => void;
+  onRequestInsertImage?: (blockId: string, caretOffset: number, currentDraft: string) => void;
+  onPasteImageFiles?: (
+    blockId: string,
+    files: File[],
+    caretStart: number,
+    caretEnd: number,
+    currentDraft: string,
+  ) => void;
   onEncryptSelection?: (text: string) => void;
   /** "Comment on selection": the selected text and the block (its editor id) it was selected in. */
   onCommentSelection?: (text: string, blockId: string) => void;
@@ -719,6 +729,8 @@ export function BlockItem({
   onVimFeed,
   onCrossBlockVimKey,
   onOpenDrawingBoard,
+  onRequestInsertImage,
+  onPasteImageFiles,
   onEncryptSelection,
   onCommentSelection,
   commentCount,
@@ -852,6 +864,10 @@ export function BlockItem({
   const draftRef = useRef(draft);
   draftRef.current = draft;
   const lastSyncVersionRef = useRef(draftSyncVersion);
+  const pendingCaretOffsetRef = useRef(pendingCaretOffset);
+  pendingCaretOffsetRef.current = pendingCaretOffset;
+  const onConsumePendingCaretRef = useRef(onConsumePendingCaret);
+  onConsumePendingCaretRef.current = onConsumePendingCaret;
   const lastCommittedRef = useRef<string | null>(null);
   const onCommitTextRef = useRef(onCommitText);
   onCommitTextRef.current = onCommitText;
@@ -878,8 +894,22 @@ export function BlockItem({
       onDraftBaseRef.current?.(block.id, block.text);
       setDraft(block.text);
       if (forceSync) {
-        pendingProgrammaticSelectionRef.current = null;
-        setCaret(block.text.length);
+        const requestedCaret = pendingCaretOffsetRef.current;
+        if (requestedCaret !== null && requestedCaret !== undefined) {
+          const clamped = Math.max(0, Math.min(block.text.length, requestedCaret));
+          pendingProgrammaticSelectionRef.current = {
+            expectedDraft: block.text,
+            start: clamped,
+            end: clamped,
+            focus: isFocusedRef.current,
+          };
+          setCaret(clamped);
+          setSelectionSyncSeq((n) => n + 1);
+          onConsumePendingCaretRef.current?.();
+        } else {
+          pendingProgrammaticSelectionRef.current = null;
+          setCaret(block.text.length);
+        }
       }
     }
   }, [block.id, block.text, draftSyncVersion, splitCapture]);
@@ -1004,7 +1034,11 @@ export function BlockItem({
       window.clearTimeout(clickCaretTimerRef.current);
       clickCaretTimerRef.current = null;
     }
-    if (pendingCaretOffset !== null && pendingCaretOffset !== undefined) {
+    if (
+      pendingCaretOffset !== null &&
+      pendingCaretOffset !== undefined &&
+      lastSyncVersionRef.current === draftSyncVersion
+    ) {
       pendingProgrammaticSelectionRef.current = null;
       const clamped = Math.max(0, Math.min(el.value.length, pendingCaretOffset));
       el.setSelectionRange(clamped, clamped);
@@ -1021,7 +1055,7 @@ export function BlockItem({
       setCaret(pos);
       onCaretPositionChangeRef.current?.(block.id, pos);
     }
-  }, [isFocused, pendingCaretOffset, onConsumePendingCaret, block.id, editLog]);
+  }, [isFocused, pendingCaretOffset, draftSyncVersion, onConsumePendingCaret, block.id, editLog]);
 
   const rawTrigger = useMemo(
     () => (isFocused ? detectAutocompleteTrigger(draft, caret) : null),
@@ -1220,6 +1254,24 @@ export function BlockItem({
 
     if (option.action === 'date-picker') {
       setDatePickerOpen(true);
+      return;
+    }
+
+    if (option.action === 'image') {
+      const trimmedBefore = before.replace(/[ \t]+$/, '');
+      const cleaned =
+        trimmedBefore.length > 0 && after.length > 0 && !/^\s/.test(after)
+          ? `${trimmedBefore} ${after}`
+          : `${trimmedBefore}${after}`;
+      const nextCaret = trimmedBefore.length;
+      commitProgrammaticDraft(cleaned, nextCaret, nextCaret);
+      setDismissedTriggerKey(null);
+      setDatePickerOpen(false);
+      if (cleaned !== block.text) {
+        lastCommittedRef.current = cleaned;
+        void onCommitText?.(block.id, cleaned);
+      }
+      onRequestInsertImage?.(block.id, nextCaret, cleaned);
       return;
     }
 
@@ -2404,6 +2456,16 @@ export function BlockItem({
                 placeholder={t('emptyBlockPlaceholder')}
                 value={draft}
                 onChange={(e) => handleDraftChange(e.target.value, e.target)}
+                onPaste={(e: ClipboardEvent<HTMLTextAreaElement>) => {
+                  if (!editable || !onPasteImageFiles) return;
+                  const imageFiles = extractImageFilesFromDataTransfer(e.clipboardData);
+                  if (imageFiles.length === 0) return;
+                  e.preventDefault();
+                  e.stopPropagation();
+                  const start = e.currentTarget.selectionStart ?? draft.length;
+                  const end = e.currentTarget.selectionEnd ?? start;
+                  onPasteImageFiles(block.id, imageFiles, start, end, draft);
+                }}
                 onCompositionStart={handleCompositionStart}
                 onCompositionEnd={handleCompositionEnd}
                 onSelect={(e) => syncTextareaSelection(e.currentTarget)}

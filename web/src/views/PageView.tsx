@@ -11,6 +11,7 @@ import {
   GitMerge,
   History,
   Image,
+  ImagePlus,
   KeyRound,
   Lock,
   Maximize2,
@@ -45,6 +46,9 @@ import {
   useMemo,
   useRef,
   useState,
+  type ChangeEvent,
+  type ClipboardEvent,
+  type DragEvent,
   type FormEvent,
   type KeyboardEvent,
   type PointerEvent as ReactPointerEvent,
@@ -71,10 +75,19 @@ import {
 } from '@/rpc';
 import { resolveNoteAssetUrl } from '@/shell/assetUrls';
 import { isFlashcardDeckPage, ReadOnlyTaskChips, taskDisplayText } from '@/shell/BlockItem';
-import { BlockOutliner } from '@/shell/BlockOutliner';
+import { BlockOutliner, type BlockOutlinerImageHandle } from '@/shell/BlockOutliner';
 import { FindBar } from '@/shell/FindBar';
 import { foldText } from '@/shell/fuzzy';
 import { InlineMarkdown } from '@/shell/InlineMarkdown';
+import {
+  VAULT_IMAGE_ACCEPT,
+  extractDataTransferFiles,
+  extractImageFilesFromDataTransfer,
+  formatVaultImageErrorMessage,
+  hasFileTransfer,
+  insertEmbedIntoText,
+  saveVaultImages,
+} from '@/shell/insertVaultImage';
 import { textHasFlashcardTag } from '@/shell/plainText';
 import {
   collectInlineRichKeys,
@@ -933,6 +946,38 @@ export function PageView({
   const [titleFocusTick, setTitleFocusTick] = useState(0);
   const titleInputRef = useRef<HTMLInputElement | null>(null);
   const modeShortcutRef = useRef<((mode: 'source' | 'reading') => void) | null>(null);
+  const documentImageInputRef = useRef<HTMLInputElement | null>(null);
+  const outlinerImageHandleRef = useRef<BlockOutlinerImageHandle | null>(null);
+  const pendingOutlinerReleaseRef = useRef<(() => void) | null>(null);
+  const pendingSourceSelectionRef = useRef<{
+    start: number;
+    end: number;
+    draft: string;
+    vaultPath: string | null;
+  } | null>(null);
+  const [sourceFileDragOver, setSourceFileDragOver] = useState(false);
+
+  const handleOutlinerImageHandleChange = useCallback((handle: BlockOutlinerImageHandle | null) => {
+    outlinerImageHandleRef.current = handle;
+  }, []);
+
+  useEffect(() => {
+    const input = documentImageInputRef.current;
+    if (!input) return;
+    const onCancel = () => {
+      pendingSourceSelectionRef.current = null;
+      const release = pendingOutlinerReleaseRef.current;
+      pendingOutlinerReleaseRef.current = null;
+      release?.();
+    };
+    input.addEventListener('cancel', onCancel);
+    return () => {
+      input.removeEventListener('cancel', onCancel);
+      const release = pendingOutlinerReleaseRef.current;
+      pendingOutlinerReleaseRef.current = null;
+      release?.();
+    };
+  }, [page?.id]);
 
   const cancelSourceDebounce = useCallback(() => {
     if (sourceDebounceTimerRef.current !== null) {
@@ -1373,6 +1418,7 @@ export function PageView({
     setEncModalMode(null);
     setEncModalInitialText('');
     setSourceSelection(null);
+    setSourceFileDragOver(false);
     setReadingSelection('');
     setUnlockPassword('');
     setUnlockError(null);
@@ -1394,6 +1440,7 @@ export function PageView({
 
   useEffect(() => {
     setSourceSelection(null);
+    setSourceFileDragOver(false);
     setReadingSelection('');
     setSavedFlag(false);
   }, [editorView]);
@@ -1663,6 +1710,193 @@ export function PageView({
     session.dirty = true;
     setSourceDraft(nextValue);
     await persistSourceContent(page.id, nextValue, { markSaved: false });
+  };
+
+  const insertImagesIntoSource = async (
+    files: readonly File[],
+    range?: { start: number; end: number; draft: string; vaultPath: string | null },
+  ): Promise<void> => {
+    if (files.length === 0) return;
+    const expectedVaultPath = range?.vaultPath ?? useAppStore.getState().vaultPath;
+    const { client: activeClient, vaultPath: currentVaultPath } = useAppStore.getState();
+    if (!activeClient || currentVaultPath !== expectedVaultPath) return;
+
+    const { saved, errors } = await saveVaultImages({
+      client: activeClient,
+      files,
+      onSaved: async () => {
+        const store = useAppStore.getState();
+        if (store.activeDestination !== 'attachments') {
+          await store.loadAttachments('all', '').catch(() => {});
+        } else {
+          await store.loadAttachments().catch(() => {});
+        }
+        if (isSplitPane) {
+          await reloadSplitPaneMeta();
+        }
+      },
+    });
+
+    for (let i = 0; i < errors.length; i += 1) {
+      const err = errors[i]!;
+      pushToast({
+        id: `page-img-err-${Date.now()}-${i}`,
+        message: formatVaultImageErrorMessage(err, t),
+        tone: 'danger',
+      });
+    }
+
+    if (saved.length === 0 || !mountedRef.current) return;
+    const session = sourceSessionRef.current;
+    if (session.pageId !== page.id) return;
+
+    const currentDraft = session.draft;
+    const el = sourceTextareaRef.current;
+    const start =
+      range && currentDraft === range.draft
+        ? range.start
+        : (el?.selectionStart ?? currentDraft.length);
+    const end =
+      range && currentDraft === range.draft
+        ? range.end
+        : (el?.selectionEnd ?? start);
+    const embedGroup = saved.map((item) => item.embedMarkdown).join('\n');
+    const { text: nextText, caret: nextCaret } = insertEmbedIntoText(
+      currentDraft,
+      start,
+      end,
+      embedGroup,
+    );
+
+    try {
+      await applyAndSaveSource(nextText);
+    } catch (err) {
+      pushToast({
+        id: `page-img-save-err-${Date.now()}`,
+        message: err instanceof Error ? err.message : String(err),
+        tone: 'danger',
+      });
+    }
+
+    requestAnimationFrame(() => {
+      const textarea = sourceTextareaRef.current;
+      if (textarea && textarea.value === nextText) {
+        textarea.focus();
+        textarea.setSelectionRange(nextCaret, nextCaret);
+      }
+    });
+  };
+
+  const handleTriggerPageImagePicker = () => {
+    if (editorView === 'reading' || (Boolean(page.encrypted) && !page.unlocked)) return;
+    const input = documentImageInputRef.current;
+    if (!input) return;
+    pendingOutlinerReleaseRef.current?.();
+    pendingOutlinerReleaseRef.current = null;
+    pendingSourceSelectionRef.current = null;
+
+    if (editorView === 'source') {
+      const el = sourceTextareaRef.current;
+      const draft = sourceSessionRef.current.draft;
+      const start = el?.selectionStart ?? draft.length;
+      const end = el?.selectionEnd ?? start;
+      pendingSourceSelectionRef.current = {
+        start,
+        end,
+        draft,
+        vaultPath: useAppStore.getState().vaultPath,
+      };
+    } else {
+      pendingOutlinerReleaseRef.current =
+        outlinerImageHandleRef.current?.captureTargetForExternalPicker() ?? null;
+    }
+
+    input.value = '';
+    input.click();
+  };
+
+  const handleDocumentImageInputChange = (event: ChangeEvent<HTMLInputElement>) => {
+    const files = Array.from(event.target.files ?? []);
+    event.target.value = '';
+    const release = pendingOutlinerReleaseRef.current;
+    pendingOutlinerReleaseRef.current = null;
+    const sourceRange = pendingSourceSelectionRef.current;
+    pendingSourceSelectionRef.current = null;
+    if (files.length === 0) {
+      release?.();
+      return;
+    }
+    if (editorView === 'source') {
+      release?.();
+      void insertImagesIntoSource(files, sourceRange ?? undefined);
+      return;
+    }
+    const handle = outlinerImageHandleRef.current;
+    if (!handle) {
+      release?.();
+      return;
+    }
+    void handle
+      .insertImageFiles(files)
+      .catch((err: unknown) => {
+        pushToast({
+          id: `page-img-insert-err-${Date.now()}`,
+          message: err instanceof Error ? err.message : String(err),
+          tone: 'danger',
+        });
+      })
+      .finally(() => {
+        release?.();
+      });
+  };
+
+  const handleSourcePaste = (event: ClipboardEvent<HTMLTextAreaElement>) => {
+    const imageFiles = extractImageFilesFromDataTransfer(event.clipboardData);
+    if (imageFiles.length === 0) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const draft = sourceSessionRef.current.draft;
+    const start = event.currentTarget.selectionStart ?? draft.length;
+    const end = event.currentTarget.selectionEnd ?? start;
+    void insertImagesIntoSource(imageFiles, {
+      start,
+      end,
+      draft,
+      vaultPath: useAppStore.getState().vaultPath,
+    });
+  };
+
+  const handleSourceDragOver = (event: DragEvent<HTMLElement>) => {
+    if (!hasFileTransfer(event.dataTransfer)) return;
+    event.preventDefault();
+    event.dataTransfer.dropEffect = 'copy';
+    if (!sourceFileDragOver) setSourceFileDragOver(true);
+  };
+
+  const handleSourceDragLeave = (event: DragEvent<HTMLElement>) => {
+    if (!sourceFileDragOver) return;
+    const nextTarget = event.relatedTarget as Node | null;
+    if (nextTarget && event.currentTarget.contains(nextTarget)) return;
+    setSourceFileDragOver(false);
+  };
+
+  const handleSourceDrop = (event: DragEvent<HTMLElement>) => {
+    setSourceFileDragOver(false);
+    if (!hasFileTransfer(event.dataTransfer)) return;
+    const droppedFiles = extractDataTransferFiles(event.dataTransfer);
+    if (droppedFiles.length === 0) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const el = sourceTextareaRef.current;
+    const draft = sourceSessionRef.current.draft;
+    const start = el?.selectionStart ?? draft.length;
+    const end = el?.selectionEnd ?? start;
+    void insertImagesIntoSource(droppedFiles, {
+      start,
+      end,
+      draft,
+      vaultPath: useAppStore.getState().vaultPath,
+    });
   };
 
   const commitTitle = () => {
@@ -2583,6 +2817,17 @@ export function PageView({
       data-testid={isSplitPane ? 'split-view-pane' : 'page-view'}
       data-split-orientation={isSplitPane ? splitLayoutOrientation : undefined}
     >
+      <input
+        ref={documentImageInputRef}
+        type="file"
+        accept={VAULT_IMAGE_ACCEPT}
+        multiple
+        hidden
+        tabIndex={-1}
+        aria-hidden="true"
+        data-testid="document-image-file-input"
+        onChange={handleDocumentImageInputChange}
+      />
       {isSplitPane && !compact ? (
         <div
           role="separator"
@@ -3225,6 +3470,14 @@ export function PageView({
                         <>
                           <div className="eo-menu__group" role="group" aria-label={moreInsertLabel}>
                             <div className="eo-menu__label">{moreInsertLabel}</div>
+                            {!isReading
+                              ? moreItem(
+                                  'page-insert-image-btn',
+                                  <ImagePlus size={15} />,
+                                  t('editorInsertImageBtn'),
+                                  handleTriggerPageImagePicker,
+                                )
+                              : null}
                             {moreItem('page-drawing-btn', <PenTool size={15} />, t('drawingOpenButton'), () =>
                               openDrawingBoard({ insertIntoPageId: page.id }),
                             )}
@@ -3424,9 +3677,22 @@ export function PageView({
                       />
                     </div>
                   ) : null}
-                  {!isReading && !isSplitPane ? (
+                  {!isReading ? (
                     <>
                       <span className="page-toolbar__divider" aria-hidden="true" />
+                      <Button
+                        variant="icon"
+                        aria-label={t('editorInsertImageBtn')}
+                        title={t('editorInsertImageBtn')}
+                        data-testid="editor-insert-image-btn"
+                        onMouseDown={(e) => e.preventDefault()}
+                        onClick={handleTriggerPageImagePicker}
+                        icon={<ImagePlus size={15} />}
+                      />
+                    </>
+                  ) : null}
+                  {!isReading && !isSplitPane ? (
+                    <>
                       <Button
                         variant="icon"
                         aria-label={t('findInFileTitle')}
@@ -4216,6 +4482,7 @@ export function PageView({
             footnotes={noteFootnotes.defMap}
             refLinks={noteRefLinks}
             onClickFootnote={scrollToFootnote}
+            onImageHandleChange={handleOutlinerImageHandleChange}
           />
 
           {(() => {
@@ -4246,7 +4513,13 @@ export function PageView({
                 onAskAi={handleSelectionAskAi}
               />
             ) : null}
-            <div className="source-editor-wrap">
+            <div
+              className={`source-editor-wrap${sourceFileDragOver ? ' source-editor-wrap--file-drag-over' : ''}`}
+              data-file-drag-over={sourceFileDragOver ? 'true' : undefined}
+              onDragOver={handleSourceDragOver}
+              onDragLeave={handleSourceDragLeave}
+              onDrop={handleSourceDrop}
+            >
               <pre
                 ref={sourceHighlightRef}
                 className="source-highlight"
@@ -4281,6 +4554,7 @@ export function PageView({
                 aria-label={t('pageSourceAria')}
                 value={sourceDraft}
                 onKeyDown={handleSourceKeyDown}
+                onPaste={handleSourcePaste}
                 onScroll={(e) => {
                   if (sourceHighlightRef.current) {
                     sourceHighlightRef.current.scrollTop = e.currentTarget.scrollTop;

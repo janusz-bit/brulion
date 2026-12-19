@@ -13,7 +13,10 @@ import {
   useMemo,
   useRef,
   useState,
+  type ChangeEvent,
+  type ClipboardEvent,
   type CSSProperties,
+  type DragEvent,
   type FocusEvent,
   type KeyboardEvent,
   type PointerEvent as ReactPointerEvent,
@@ -34,6 +37,15 @@ import { useAppStore } from '@/store/appStore';
 import { BACK_PRIORITY, useAndroidBackHandler } from './androidBack';
 import { BlockItem, findWikiLinkAtCaret, type BlockCommentCount } from './BlockItem';
 import { detectInlineRichBlock } from './InlineRichBlock';
+import {
+  VAULT_IMAGE_ACCEPT,
+  extractDataTransferFiles,
+  extractImageFilesFromDataTransfer,
+  formatVaultImageErrorMessage,
+  hasFileTransfer,
+  insertEmbedIntoText,
+  saveVaultImages,
+} from './insertVaultImage';
 import {
   MOBILE_BLOCK_TARGET_EVENT,
   insertionSnippet,
@@ -212,6 +224,37 @@ interface PendingSplitSession {
   } | null;
 }
 
+export interface BlockOutlinerImageHandle {
+  /** Opens the outliner's hidden image file picker for the active block or appends a new block. */
+  openImagePicker: () => void;
+  /** Saves and inserts `files` into the captured (or current) target block / page. */
+  insertImageFiles: (files: readonly File[]) => Promise<void>;
+  /** Snapshots the active block & caret and holds focus while an external file picker is open. */
+  captureTargetForExternalPicker: () => () => void;
+}
+
+type PendingImageTarget =
+  | {
+      kind: 'block';
+      blockId: string;
+      start: number;
+      end: number;
+      draft: string;
+      wasFocused: boolean;
+      vaultPath: string | null;
+    }
+  | {
+      kind: 'append';
+      start: number;
+      end: number;
+      draft: string;
+      vaultPath: string | null;
+    }
+  | {
+      kind: 'page-append';
+      vaultPath: string | null;
+    };
+
 export interface BlockOutlinerProps {
   pageId: string;
   pageTitle: string;
@@ -254,6 +297,8 @@ export interface BlockOutlinerProps {
    * bullets, lists drawn as Markdown lists; clicking a block still edits its Markdown in place.
    */
   documentMode?: boolean;
+  /** Registers an imperative image-insertion handle for PageView / JournalView toolbar controls. */
+  onImageHandleChange?: (handle: BlockOutlinerImageHandle | null) => void;
 }
 
 /** `data-block-input` of the add-a-block row's editor. */
@@ -288,6 +333,7 @@ export function BlockOutliner({
   refLinks,
   onClickFootnote,
   documentMode = false,
+  onImageHandleChange,
 }: BlockOutlinerProps) {
   const { t } = useI18n();
   const viewport = useViewport();
@@ -487,6 +533,12 @@ export function BlockOutliner({
   const bulletGestureCleanupRef = useRef<(() => void) | null>(null);
   // The block (or the add-a-block row) whose editor stays open while a picker has the focus.
   const heldBlockRef = useRef<string | null>(null);
+  const imageInputRef = useRef<HTMLInputElement | null>(null);
+  const pendingImageTargetRef = useRef<PendingImageTarget | null>(null);
+  const appendActiveRef = useRef(appendActive);
+  appendActiveRef.current = appendActive;
+  const openImagePickerForTargetRef = useRef<(target: PendingImageTarget) => void>(() => {});
+  const [fileDragOver, setFileDragOver] = useState(false);
   const outlinerRootRef = useRef<HTMLDivElement | null>(null);
   const suppressNextBulletClickRef = useRef<string | null>(null);
   const prevVimModeRef = useRef(vimMode);
@@ -539,6 +591,7 @@ export function BlockOutliner({
     setSelectionRange(null);
     setMobileSelectionMode(false);
     setDragState(null);
+    setFileDragOver(false);
     setLiftedBlockId(null);
     setVimVisualRange(null);
     setBlockMenuState(null);
@@ -546,6 +599,8 @@ export function BlockOutliner({
     setTaskMenuState(null);
     setTaskDepsBlockId(null);
     setDateChipMenuState(null);
+    pendingImageTargetRef.current = null;
+    heldBlockRef.current = null;
     ephemeralEmptyBlockIdRef.current = null;
     pointerBandAnchorRef.current = null;
     pointerBandPointerIdRef.current = null;
@@ -2346,9 +2401,25 @@ export function BlockOutliner({
           break;
         }
         case 'insert-image': {
-          const next = block.text ? `${block.text} ![[image.png]]` : '![[image.png]]';
-          await runEditorCommand(pageId, { type: 'updateBlock', blockId: block.id, text: next });
-          setFocusedBlockId(block.id);
+          const currentText = liveDraftsRef.current.get(block.id) ?? block.text;
+          const wasFocused = focusedBlockId === block.id;
+          const activeEl =
+            wasFocused &&
+            document.activeElement instanceof HTMLTextAreaElement &&
+            document.activeElement.getAttribute('data-block-input') === block.id
+              ? document.activeElement
+              : null;
+          const start = activeEl?.selectionStart ?? currentText.length;
+          const end = activeEl?.selectionEnd ?? start;
+          openImagePickerForTargetRef.current({
+            kind: 'block',
+            blockId: block.id,
+            start,
+            end,
+            draft: currentText,
+            wasFocused,
+            vaultPath: useAppStore.getState().vaultPath,
+          });
           break;
         }
         case 'insert-drawing': {
@@ -2400,6 +2471,7 @@ export function BlockOutliner({
     [
       blockMenuState,
       blocks,
+      focusedBlockId,
       selectedCount,
       selectedBlockIds,
       ensureExplicitBlockId,
@@ -2834,6 +2906,26 @@ export function BlockOutliner({
 
     if (option.action === 'date-picker') {
       setAppendDatePickerOpen(true);
+      return;
+    }
+
+    if (option.action === 'image') {
+      const trimmedBefore = before.replace(/[ \t]+$/, '');
+      const cleaned =
+        trimmedBefore.length > 0 && after.length > 0 && !/^\s/.test(after)
+          ? `${trimmedBefore} ${after}`
+          : `${trimmedBefore}${after}`;
+      const nextCaret = trimmedBefore.length;
+      commitAppendProgrammaticDraft(cleaned, nextCaret, nextCaret);
+      setAppendDismissedTriggerKey(null);
+      setAppendDatePickerOpen(false);
+      openImagePickerForTargetRef.current({
+        kind: 'append',
+        start: nextCaret,
+        end: nextCaret,
+        draft: cleaned,
+        vaultPath: useAppStore.getState().vaultPath,
+      });
       return;
     }
 
@@ -3327,6 +3419,393 @@ export function BlockOutliner({
     return () => root?.removeEventListener(MOBILE_BLOCK_TARGET_EVENT, onRequest);
   }, []);
 
+  // ── Desktop & Web image insertion (BlockMenu, SlashMenu, Paste, Drop, Toolbar) ──
+  const releaseImageTargetHold = (target: PendingImageTarget | null) => {
+    if (!target) return;
+    if (target.kind === 'block' && heldBlockRef.current === target.blockId) {
+      heldBlockRef.current = null;
+    } else if (target.kind === 'append' && heldBlockRef.current === APPEND_BLOCK_INPUT) {
+      heldBlockRef.current = null;
+    }
+  };
+
+  const holdImageTarget = (target: PendingImageTarget) => {
+    if (target.kind === 'block') {
+      heldBlockRef.current = target.blockId;
+      if (ephemeralEmptyBlockIdRef.current === target.blockId) {
+        ephemeralEmptyBlockIdRef.current = null;
+      }
+    } else if (target.kind === 'append') {
+      heldBlockRef.current = APPEND_BLOCK_INPUT;
+    }
+  };
+
+  const snapshotCurrentImageTarget = (): PendingImageTarget => {
+    const vaultPath = useAppStore.getState().vaultPath;
+    if (focusedBlockId) {
+      const currentBlock = shownRef.current.blocks.find((b) => b.id === focusedBlockId);
+      if (currentBlock) {
+        const draft = liveDraftsRef.current.get(focusedBlockId) ?? currentBlock.text;
+        const activeEl =
+          document.activeElement instanceof HTMLTextAreaElement &&
+          document.activeElement.getAttribute('data-block-input') === focusedBlockId
+            ? document.activeElement
+            : null;
+        const start = activeEl?.selectionStart ?? draft.length;
+        const end = activeEl?.selectionEnd ?? start;
+        return {
+          kind: 'block',
+          blockId: focusedBlockId,
+          start,
+          end,
+          draft,
+          wasFocused: true,
+          vaultPath,
+        };
+      }
+    }
+    if (appendActiveRef.current) {
+      const el = appendTextareaRef.current;
+      const draft = appendDraftRef.current;
+      const start = el?.selectionStart ?? draft.length;
+      const end = el?.selectionEnd ?? start;
+      return {
+        kind: 'append',
+        start,
+        end,
+        draft,
+        vaultPath,
+      };
+    }
+    return { kind: 'page-append', vaultPath };
+  };
+
+  const insertImagesIntoTarget = async (
+    files: readonly File[],
+    target: PendingImageTarget,
+  ): Promise<void> => {
+    if (files.length === 0) return;
+    const { client, vaultPath } = useAppStore.getState();
+    if (!client || vaultPath !== target.vaultPath) return;
+
+    const { saved, errors } = await saveVaultImages({
+      client,
+      files,
+      onSaved: async () => {
+        const store = useAppStore.getState();
+        if (store.activeDestination !== 'attachments') {
+          await store.loadAttachments('all', '').catch(() => {});
+        } else {
+          await store.loadAttachments().catch(() => {});
+        }
+        await onRichBlocksReload?.();
+      },
+    });
+
+    for (let i = 0; i < errors.length; i += 1) {
+      const err = errors[i]!;
+      pushToast({
+        id: `outliner-img-err-${Date.now()}-${i}`,
+        message: formatVaultImageErrorMessage(err, t),
+        tone: 'danger',
+      });
+    }
+
+    if (saved.length === 0 || !isMountedRef.current) return;
+    const activePageId = shownRef.current.pageId;
+    const renamed = useAppStore.getState().lastPageRename;
+    const targetPageId =
+      activePageId === pageId || (renamed?.from === pageId && renamed?.to === activePageId)
+        ? activePageId
+        : pageId;
+    const embedGroup = saved.map((item) => item.embedMarkdown).join(' ');
+
+    if (target.kind === 'block') {
+      const existing = shownRef.current.blocks.find((b) => b.id === target.blockId);
+      if (existing) {
+        const { text: nextText, caret: nextCaret } = insertEmbedIntoText(
+          target.draft,
+          target.start,
+          target.end,
+          embedGroup,
+        );
+        await runEditorCommand(targetPageId, {
+          type: 'updateBlock',
+          blockId: target.blockId,
+          text: nextText,
+        });
+        if (!isMountedRef.current) return;
+        setBlockSyncVersions((prev) => ({
+          ...prev,
+          [target.blockId]: (prev[target.blockId] ?? 0) + 1,
+        }));
+        if (target.wasFocused) {
+          setFocusedBlockId(target.blockId);
+          setPendingCaret({ blockId: target.blockId, offset: nextCaret });
+        }
+        return;
+      }
+      await runEditorCommand(targetPageId, {
+        type: 'appendBlock',
+        text: embedGroup,
+        indent: minAppendIndent,
+        isTask: false,
+      });
+      return;
+    }
+
+    if (target.kind === 'append') {
+      const { text: nextText, caret: nextCaret } = insertEmbedIntoText(
+        target.draft,
+        target.start,
+        target.end,
+        embedGroup,
+      );
+      if (appendActiveRef.current) {
+        commitAppendProgrammaticDraft(nextText, nextCaret, nextCaret, { focus: true });
+      } else {
+        await runEditorCommand(targetPageId, {
+          type: 'appendBlock',
+          text: nextText,
+          indent: appendIndent,
+          isTask: appendIsTask,
+        });
+      }
+      return;
+    }
+
+    const currentBlocks = shownRef.current.blocks;
+    if (
+      currentBlocks.length === 1 &&
+      currentBlocks[0]!.text.trim() === '' &&
+      !currentBlocks[0]!.isTask
+    ) {
+      await runEditorCommand(targetPageId, {
+        type: 'updateBlock',
+        blockId: currentBlocks[0]!.id,
+        text: embedGroup,
+      });
+      return;
+    }
+
+    await runEditorCommand(targetPageId, {
+      type: 'appendBlock',
+      text: embedGroup,
+      indent: minAppendIndent,
+      isTask: false,
+    });
+  };
+
+  const openImagePickerForTarget = (target: PendingImageTarget) => {
+    const input = imageInputRef.current;
+    if (!input) return;
+    releaseImageTargetHold(pendingImageTargetRef.current);
+    pendingImageTargetRef.current = target;
+    holdImageTarget(target);
+    input.value = '';
+    input.click();
+  };
+  openImagePickerForTargetRef.current = openImagePickerForTarget;
+
+  const cancelPendingImagePicker = () => {
+    const prev = pendingImageTargetRef.current;
+    pendingImageTargetRef.current = null;
+    releaseImageTargetHold(prev);
+  };
+  const cancelPendingImagePickerRef = useRef(cancelPendingImagePicker);
+  cancelPendingImagePickerRef.current = cancelPendingImagePicker;
+
+  useEffect(() => {
+    const input = imageInputRef.current;
+    if (!input) return;
+    const onCancel = () => cancelPendingImagePickerRef.current();
+    input.addEventListener('cancel', onCancel);
+    return () => input.removeEventListener('cancel', onCancel);
+  }, []);
+
+  const handleOutlinerImageInputChange = (event: ChangeEvent<HTMLInputElement>) => {
+    const files = Array.from(event.target.files ?? []);
+    event.target.value = '';
+    const target = pendingImageTargetRef.current ?? snapshotCurrentImageTarget();
+    pendingImageTargetRef.current = null;
+    if (files.length === 0) {
+      releaseImageTargetHold(target);
+      return;
+    }
+    void insertImagesIntoTarget(files, target)
+      .catch(reportCommandError)
+      .finally(() => releaseImageTargetHold(target));
+  };
+
+  const handleRequestBlockInsertImage = (
+    blockId: string,
+    caretOffset: number,
+    currentDraft: string,
+  ) => {
+    openImagePickerForTarget({
+      kind: 'block',
+      blockId,
+      start: caretOffset,
+      end: caretOffset,
+      draft: currentDraft,
+      wasFocused: true,
+      vaultPath: useAppStore.getState().vaultPath,
+    });
+  };
+
+  const handleBlockPasteImageFiles = (
+    blockId: string,
+    files: File[],
+    caretStart: number,
+    caretEnd: number,
+    currentDraft: string,
+  ) => {
+    runSafely(
+      insertImagesIntoTarget(files, {
+        kind: 'block',
+        blockId,
+        start: caretStart,
+        end: caretEnd,
+        draft: currentDraft,
+        wasFocused: true,
+        vaultPath: useAppStore.getState().vaultPath,
+      }),
+    );
+  };
+
+  const handleAppendPaste = (event: ClipboardEvent<HTMLTextAreaElement>) => {
+    const imageFiles = extractImageFilesFromDataTransfer(event.clipboardData);
+    if (imageFiles.length === 0) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const start = event.currentTarget.selectionStart ?? appendDraft.length;
+    const end = event.currentTarget.selectionEnd ?? start;
+    runSafely(
+      insertImagesIntoTarget(imageFiles, {
+        kind: 'append',
+        start,
+        end,
+        draft: appendDraft,
+        vaultPath: useAppStore.getState().vaultPath,
+      }),
+    );
+  };
+
+  const handleOutlinerDragOver = (event: DragEvent<HTMLDivElement>) => {
+    if (!hasFileTransfer(event.dataTransfer)) return;
+    event.preventDefault();
+    event.dataTransfer.dropEffect = 'copy';
+    if (!fileDragOver) setFileDragOver(true);
+  };
+
+  const handleOutlinerDragLeave = (event: DragEvent<HTMLDivElement>) => {
+    if (!fileDragOver) return;
+    const nextTarget = event.relatedTarget as Node | null;
+    if (nextTarget && event.currentTarget.contains(nextTarget)) return;
+    setFileDragOver(false);
+  };
+
+  const handleOutlinerDrop = (event: DragEvent<HTMLDivElement>) => {
+    setFileDragOver(false);
+    if (!hasFileTransfer(event.dataTransfer)) return;
+    const droppedFiles = extractDataTransferFiles(event.dataTransfer);
+    if (droppedFiles.length === 0) return;
+    event.preventDefault();
+    event.stopPropagation();
+
+    const vaultPath = useAppStore.getState().vaultPath;
+    const targetEl = event.target instanceof Element ? event.target : null;
+    const blockRow = targetEl?.closest<HTMLElement>('[data-block-id]');
+    const dropBlockId = blockRow?.dataset.blockId;
+
+    let target: PendingImageTarget;
+    if (dropBlockId) {
+      const foundBlock = shownRef.current.blocks.find((b) => b.id === dropBlockId);
+      if (foundBlock) {
+        const wasFocused = focusedBlockId === dropBlockId;
+        const draft = liveDraftsRef.current.get(dropBlockId) ?? foundBlock.text;
+        const activeEl =
+          wasFocused &&
+          document.activeElement instanceof HTMLTextAreaElement &&
+          document.activeElement.getAttribute('data-block-input') === dropBlockId
+            ? document.activeElement
+            : null;
+        const start = activeEl?.selectionStart ?? draft.length;
+        const end = activeEl?.selectionEnd ?? start;
+        target = {
+          kind: 'block',
+          blockId: dropBlockId,
+          start,
+          end,
+          draft,
+          wasFocused,
+          vaultPath,
+        };
+      } else {
+        target = { kind: 'page-append', vaultPath };
+      }
+    } else if (targetEl?.closest('[data-testid="outliner-append-row"]') && appendActiveRef.current) {
+      const el = appendTextareaRef.current;
+      const draft = appendDraftRef.current;
+      const start = el?.selectionStart ?? draft.length;
+      const end = el?.selectionEnd ?? start;
+      target = { kind: 'append', start, end, draft, vaultPath };
+    } else {
+      target = snapshotCurrentImageTarget();
+    }
+
+    runSafely(insertImagesIntoTarget(droppedFiles, target));
+  };
+
+  const imageHandleImplRef = useRef<BlockOutlinerImageHandle>({
+    openImagePicker: () => {},
+    insertImageFiles: async () => {},
+    captureTargetForExternalPicker: () => () => {},
+  });
+  imageHandleImplRef.current = {
+    openImagePicker: () => {
+      openImagePickerForTarget(snapshotCurrentImageTarget());
+    },
+    insertImageFiles: async (files) => {
+      const target = pendingImageTargetRef.current ?? snapshotCurrentImageTarget();
+      pendingImageTargetRef.current = null;
+      try {
+        await insertImagesIntoTarget(files, target);
+      } finally {
+        releaseImageTargetHold(target);
+      }
+    },
+    captureTargetForExternalPicker: () => {
+      releaseImageTargetHold(pendingImageTargetRef.current);
+      const target = snapshotCurrentImageTarget();
+      pendingImageTargetRef.current = target;
+      holdImageTarget(target);
+      return () => {
+        if (pendingImageTargetRef.current === target) {
+          pendingImageTargetRef.current = null;
+        }
+        releaseImageTargetHold(target);
+      };
+    },
+  };
+
+  const onImageHandleChangeRef = useRef(onImageHandleChange);
+  onImageHandleChangeRef.current = onImageHandleChange;
+  useEffect(() => {
+    const register = onImageHandleChangeRef.current;
+    if (!register) return;
+    const proxy: BlockOutlinerImageHandle = {
+      openImagePicker: () => imageHandleImplRef.current.openImagePicker(),
+      insertImageFiles: (files) => imageHandleImplRef.current.insertImageFiles(files),
+      captureTargetForExternalPicker: () =>
+        imageHandleImplRef.current.captureTargetForExternalPicker(),
+    };
+    register(proxy);
+    return () => {
+      onImageHandleChangeRef.current?.(null);
+    };
+  }, [pageId]);
+
   return (
     <div
       ref={outlinerRootRef}
@@ -3334,13 +3813,29 @@ export function BlockOutliner({
         'block-outliner',
         documentMode ? 'block-outliner--document' : '',
         dragState ? 'block-outliner--dragging' : '',
+        fileDragOver ? 'block-outliner--file-drag-over' : '',
         selectionRange ? 'block-outliner--selecting' : '',
         mobileSelectionMode ? 'block-outliner--selection-mode' : '',
       ]
         .filter(Boolean)
         .join(' ')}
+      data-file-drag-over={fileDragOver ? 'true' : undefined}
       style={dragState?.invalid ? { cursor: 'not-allowed' } : undefined}
+      onDragOver={handleOutlinerDragOver}
+      onDragLeave={handleOutlinerDragLeave}
+      onDrop={handleOutlinerDrop}
     >
+      <input
+        ref={imageInputRef}
+        type="file"
+        accept={VAULT_IMAGE_ACCEPT}
+        multiple
+        hidden
+        tabIndex={-1}
+        aria-hidden="true"
+        data-testid="outliner-image-file-input"
+        onChange={handleOutlinerImageInputChange}
+      />
       <div className="eo-sr-only" aria-live="polite" data-testid="outliner-live">
         {liveMessage}
       </div>
@@ -3446,6 +3941,8 @@ export function BlockOutliner({
               onVimFeed={feedVimKey}
               onCrossBlockVimKey={handleCrossBlockVimKey}
               onOpenDrawingBoard={() => openDrawingBoard({ insertIntoPageId: pageId })}
+              onRequestInsertImage={handleRequestBlockInsertImage}
+              onPasteImageFiles={handleBlockPasteImageFiles}
               onEncryptSelection={handleEncryptSelection}
               onCommentSelection={handleCommentSelection}
               commentCount={
@@ -3627,6 +4124,7 @@ export function BlockOutliner({
                         setAppendDraft(e.target.value);
                         setAppendCaret(e.target.selectionStart ?? e.target.value.length);
                       }}
+                      onPaste={handleAppendPaste}
                       onSelect={(e) => syncAppendCaret(e.currentTarget)}
                       onKeyUp={(e) => syncAppendCaret(e.currentTarget)}
                       onKeyDown={handleAppendKeyDown}
