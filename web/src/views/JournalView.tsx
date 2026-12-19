@@ -1,10 +1,10 @@
-import { AlarmClock, Bell, Check, X } from 'lucide-react';
+import { AlarmClock, Bell, Check, ImagePlus, X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { BrulionIcon, Button, Modal } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
 import { normalizeRpcError, type MarginTick } from '@/rpc';
 import { resolveNoteAssetUrl } from '@/shell/assetUrls';
-import { BlockOutliner } from '@/shell/BlockOutliner';
+import { BlockOutliner, type BlockOutlinerImageHandle } from '@/shell/BlockOutliner';
 import { collectLightboxGallery, ImageLightbox, type LightboxImageItem } from '@/shell/OfmBlocks';
 import { markdownToPreviewText } from '@/shell/plainText';
 import { useAppStore } from '@/store/appStore';
@@ -102,6 +102,7 @@ export function JournalView({ compact = false, focusMode = false }: JournalViewP
   const streamRef = useRef<HTMLDivElement | null>(null);
   // The picture last clicked: tells two embeds of one file apart when the gallery opens.
   const clickedImageRef = useRef<Element | null>(null);
+  const dayImageHandlesRef = useRef<Map<string, BlockOutlinerImageHandle>>(new Map());
   const resolveAssetUrl = (target: string): string | null =>
     resolveNoteAssetUrl(target, vaultPath, attachments, { attachmentsHydrated });
   const openPage = useAppStore((s) => s.openPage);
@@ -516,6 +517,22 @@ export function JournalView({ compact = false, focusMode = false }: JournalViewP
                   ) : null}
                   <Button
                     type="button"
+                    variant="icon"
+                    size="sm"
+                    className="journal-day__open"
+                    aria-label={t('editorInsertImageBtn')}
+                    title={t('editorInsertImageBtn')}
+                    data-testid={
+                      day.isToday
+                        ? 'journal-today-insert-image-btn'
+                        : `journal-day-${day.date}-insert-image-btn`
+                    }
+                    icon={<ImagePlus size={14} />}
+                    onMouseDown={(e) => e.preventDefault()}
+                    onClick={() => dayImageHandlesRef.current.get(day.pageId)?.openImagePicker()}
+                  />
+                  <Button
+                    type="button"
                     variant="ghost"
                     size="sm"
                     className="journal-day__open"
@@ -546,6 +563,13 @@ export function JournalView({ compact = false, focusMode = false }: JournalViewP
               }
               resolveAssetUrl={resolveAssetUrl}
               onClickTick={handleTickClick}
+              onImageHandleChange={(handle) => {
+                if (handle) {
+                  dayImageHandlesRef.current.set(day.pageId, handle);
+                } else {
+                  dayImageHandlesRef.current.delete(day.pageId);
+                }
+              }}
             />
           </section>
         );

@@ -12,6 +12,7 @@ import {
   Heading1,
   Heading2,
   Heading3,
+  Image as ImageIcon,
   MessageSquareQuote,
   Minus,
   PenTool,
@@ -84,6 +85,8 @@ function iconForSlashOption(option: AutocompleteOption): ReactNode {
       return <Calendar size={14} />;
     case 'date-picker':
       return <CalendarClock size={14} />;
+    case 'image':
+      return <ImageIcon size={14} />;
     case 'drawing':
       return <PenTool size={14} />;
     case 'separator':
