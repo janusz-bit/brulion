@@ -10619,8 +10619,6 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn acp_thread_orchestrator_end_to_end_send_notes_toggle_handoff_and_delegate() {
-        use std::os::unix::fs::PermissionsExt;
-
         let dir = tempfile::tempdir().unwrap();
         let vault_dir = dir.path().join("vault");
         let docs_dir = dir.path().join("docs");
@@ -10657,8 +10655,7 @@ mod tests {
         let log_a = dir.path().join("wire-a.jsonl");
         let log_b = dir.path().join("wire-b.jsonl");
         let script_path = dir.path().join("mock-acp-orch.py");
-        let script = r#"#!/usr/bin/env python3
-import json, sys
+        let script = r#"import json, sys
 
 log_path = sys.argv[1]
 agent_label = sys.argv[2]
@@ -10712,9 +10709,6 @@ for raw in sys.stdin:
         send({"jsonrpc": "2.0", "id": req_id, "result": {"stopReason": "end_turn"}})
 "#;
         std::fs::write(&script_path, script).unwrap();
-        let mut perms = std::fs::metadata(&script_path).unwrap().permissions();
-        perms.set_mode(0o755);
-        std::fs::set_permissions(&script_path, perms).unwrap();
 
         let app = tauri::test::mock_app();
         let backend = AppBackend::with_paths(
@@ -10739,8 +10733,9 @@ for raw in sys.stdin:
                 "add",
                 Some("mock-a".to_owned()),
                 Some("Mock A".to_owned()),
-                Some(script_path.to_string_lossy().into_owned()),
+                Some("python3".to_owned()),
                 Some(vec![
+                    script_path.to_string_lossy().into_owned(),
                     log_a.to_string_lossy().into_owned(),
                     "MockA".to_owned(),
                 ]),
@@ -10751,8 +10746,9 @@ for raw in sys.stdin:
                 "add",
                 Some("mock-b".to_owned()),
                 Some("Mock B".to_owned()),
-                Some(script_path.to_string_lossy().into_owned()),
+                Some("python3".to_owned()),
                 Some(vec![
+                    script_path.to_string_lossy().into_owned(),
                     log_b.to_string_lossy().into_owned(),
                     "MockB".to_owned(),
                 ]),
