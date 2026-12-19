@@ -707,8 +707,12 @@ describe('QA UI/UX Shell & Modal Regression Fixes', () => {
       ],
     });
     render(<StatusBar />);
-    expect(screen.getByTestId('statusbar-sync-btn')).toHaveTextContent('To urządzenie');
-    expect(screen.getByTestId('statusbar-conflicts-btn')).toHaveTextContent('1 konflikt');
+    const cluster = screen.getByTestId('statusbar-sync-cluster');
+    const syncBtn = within(cluster).getByTestId('statusbar-sync-btn');
+    const conflictsBtn = within(cluster).getByTestId('statusbar-conflicts-btn');
+    expect(syncBtn).toHaveTextContent('To urządzenie');
+    expect(conflictsBtn).toHaveTextContent('1 konflikt');
+    expect(syncBtn.nextElementSibling).toBe(conflictsBtn);
   });
 
   it('P2: QuickCaptureModal compact header keeps close button on top row and TrayCalendarBody includes capture submit button', () => {

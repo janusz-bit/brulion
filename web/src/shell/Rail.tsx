@@ -9,7 +9,7 @@ import {
   isExtensionEnabled,
   type DestinationSpec,
 } from '@/shell/destinations';
-import { useAppStore } from '@/store/appStore';
+import { isLocalSyncProvider, useAppStore } from '@/store/appStore';
 import { ExtensionSlot } from './ShellContributionItems';
 
 export interface RailProps {
@@ -71,6 +71,8 @@ export function Rail({ tablet = false }: RailProps) {
   const setAppearance = useAppStore((s) => s.setAppearance);
   const triggerSync = useAppStore((s) => s.triggerSync);
   const syncStatus = useAppStore((s) => s.syncStatus);
+  const conflicts = useAppStore((s) => s.conflicts);
+  const setConflictModalOpen = useAppStore((s) => s.setConflictModalOpen);
   const setVaultSwitcherOpen = useAppStore((s) => s.setVaultSwitcherOpen);
   const isDocsVault = useAppStore((s) => s.isDocsVault);
   const toggleDocsVault = useAppStore((s) => s.toggleDocsVault);
@@ -378,33 +380,72 @@ export function Rail({ tablet = false }: RailProps) {
         <div className="shell-rail__footer-divider" aria-hidden="true" />
         <div className="shell-rail__group shell-rail__footer">
           {(() => {
+            const totalConflicts = Math.max(0, syncStatus.conflictCount, conflicts.length);
+            const hasConflicts = totalConflicts > 0;
+            const isLocalProvider = isLocalSyncProvider(syncStatus.provider);
             const syncLabel =
               syncStatus.state === 'syncing'
                 ? t('syncSyncing')
-                : syncStatus.state === 'conflict'
-                  ? tp('syncConflict', syncStatus.conflictCount)
-                  : syncStatus.state === 'offline'
-                    ? t('syncOffline')
-                    : syncStatus.state === 'local'
-                      ? t('syncLocal')
-                      : t('syncSynced');
+                : syncStatus.state === 'offline'
+                  ? t('syncOffline')
+                  : syncStatus.state === 'local' ||
+                      (syncStatus.state === 'conflict' && isLocalProvider)
+                    ? t('syncLocal')
+                    : t('syncSynced');
+            const conflictLabel = hasConflicts ? tp('syncConflict', totalConflicts) : '';
             return (
-              <button
-                type="button"
-                className="shell-rail__item"
-                aria-label={t('settingsSyncNow')}
-                aria-describedby={activeTip?.id === 'sync' ? RAIL_FOCUS_TIP_ID : undefined}
-                onClick={() => void triggerSync()}
-                onFocus={(e) => handleItemFocus('sync', syncLabel, e.currentTarget)}
-                onBlur={() => handleItemBlur('sync')}
-                onPointerEnter={(e) => handleItemPointerEnter('sync', syncLabel, e.currentTarget)}
-                onPointerLeave={() => handleItemPointerLeave('sync')}
+              <div
+                className={`shell-rail__sync-cluster ${hasConflicts ? 'shell-rail__sync-cluster--conflict' : ''}`.trim()}
+                data-testid="rail-sync-cluster"
               >
-                <span className="shell-rail__icon">
-                  <BrulionIcon name="refresh-cw" size={18} strokeWidth={1.85} />
-                </span>
-                <span className="shell-rail__label">{syncLabel}</span>
-              </button>
+                <button
+                  type="button"
+                  className="shell-rail__item"
+                  data-testid="rail-sync-btn"
+                  aria-label={t('settingsSyncNow')}
+                  aria-describedby={activeTip?.id === 'sync' ? RAIL_FOCUS_TIP_ID : undefined}
+                  onClick={() => void triggerSync()}
+                  onFocus={(e) => handleItemFocus('sync', syncLabel, e.currentTarget)}
+                  onBlur={() => handleItemBlur('sync')}
+                  onPointerEnter={(e) => handleItemPointerEnter('sync', syncLabel, e.currentTarget)}
+                  onPointerLeave={() => handleItemPointerLeave('sync')}
+                >
+                  <span className="shell-rail__icon">
+                    <BrulionIcon name="refresh-cw" size={18} strokeWidth={1.85} />
+                  </span>
+                  <span className="shell-rail__label">{syncLabel}</span>
+                </button>
+
+                {hasConflicts ? (
+                  <button
+                    type="button"
+                    className="shell-rail__item shell-rail__item--conflict"
+                    data-testid="rail-conflicts-btn"
+                    aria-label={t('conflictsOpenResolver')}
+                    aria-describedby={
+                      activeTip?.id === 'sync-conflicts' ? RAIL_FOCUS_TIP_ID : undefined
+                    }
+                    title={`${t('conflictsOpenResolver')} · ${conflictLabel}`}
+                    onClick={() => setConflictModalOpen(true)}
+                    onFocus={(e) =>
+                      handleItemFocus('sync-conflicts', conflictLabel, e.currentTarget)
+                    }
+                    onBlur={() => handleItemBlur('sync-conflicts')}
+                    onPointerEnter={(e) =>
+                      handleItemPointerEnter('sync-conflicts', conflictLabel, e.currentTarget)
+                    }
+                    onPointerLeave={() => handleItemPointerLeave('sync-conflicts')}
+                  >
+                    <span className="shell-rail__icon">
+                      <BrulionIcon name="file-diff" size={18} strokeWidth={1.85} />
+                      <span className="shell-rail__conflict-badge voice-meta" aria-hidden="true">
+                        {totalConflicts > 9 ? '9+' : totalConflicts}
+                      </span>
+                    </span>
+                    <span className="shell-rail__label">{conflictLabel}</span>
+                  </button>
+                ) : null}
+              </div>
             );
           })()}
 

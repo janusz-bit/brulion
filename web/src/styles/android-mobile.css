@@ -624,6 +624,41 @@
   background: var(--brulion-bg-hover);
 }
 
+.mobile-drawer__conflicts-btn {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  gap: var(--brulion-space-2);
+  min-height: 42px;
+  padding: 8px 12px;
+  border-radius: var(--brulion-radius-lg);
+  background: var(--brulion-danger-bg);
+  color: var(--brulion-danger-text);
+  font-size: var(--brulion-text-label);
+  font-weight: 600;
+  text-align: left;
+  min-width: 0;
+}
+
+.mobile-drawer__conflicts-btn:hover,
+.mobile-drawer__conflicts-btn:active {
+  color: var(--brulion-danger);
+}
+
+.mobile-drawer__conflicts-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mobile-drawer__conflicts-action {
+  margin-left: auto;
+  font-weight: 500;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
 /* ==========================================================================
    4. Mobile Journal (v0.38.3 01-home.webp — Content Above The Fold)
    ========================================================================== */
