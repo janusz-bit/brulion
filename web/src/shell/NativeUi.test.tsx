@@ -615,7 +615,7 @@ describe('Native Tauri UI integration (VaultSwitcherModal & SettingsView)', () =
     });
   });
 
-  it('configures Anthropic and OpenAI-compatible AI providers in SettingsView, tests connection, saves, and shows badge in AgentsView', async () => {
+  it('configures Anthropic and OpenAI-compatible AI providers in SettingsView, tests connection, saves, and keeps AgentsView ACP-first', async () => {
     setViewportWidth(1280);
     let storedAiConfig = {
       provider: 'none',
@@ -669,16 +669,12 @@ describe('Native Tauri UI integration (VaultSwitcherModal & SettingsView)', () =
     render(<App client={client} />);
     await screen.findByTestId('journal-view');
 
-    // Open Agents view first -> unconfigured state shows 1-click "Skonfiguruj AI" button
+    // Open Settings directly -> AI assistant section still manages direct API providers
     fireEvent.click(
-      within(screen.getByTestId('desktop-rail')).getByRole('button', { name: 'Agenci' }),
+      within(screen.getByTestId('desktop-rail')).getByRole('button', { name: 'Ustawienia' }),
     );
-    const agentsView = await screen.findByTestId('agents-view');
-    const configureBtn = await within(agentsView).findByTestId('agents-configure-ai-btn');
-    fireEvent.click(configureBtn);
-
-    // Clicking "Skonfiguruj AI" opens Settings directly on the AI section
     const settings = await screen.findByTestId('settings-view');
+    fireEvent.click(within(settings).getByRole('button', { name: 'Asystent AI' }));
     const aiSection = await within(settings).findByTestId('settings-ai-section');
     const aiCard = await within(aiSection).findByTestId('settings-ai-config');
 
@@ -761,12 +757,12 @@ describe('Native Tauri UI integration (VaultSwitcherModal & SettingsView)', () =
       );
     });
 
-    // Return to Agents view -> header badge shows configured provider & model
+    // Return to Agents view -> stays ACP-first with no direct-API provider badge or Configure AI nag
     fireEvent.click(
       within(screen.getByTestId('desktop-rail')).getByRole('button', { name: 'Agenci' }),
     );
     const agentsAfter = await screen.findByTestId('agents-view');
-    const badge = await within(agentsAfter).findByTestId('agents-ai-provider-badge');
-    expect(badge).toHaveTextContent('OpenAI · llama3.2');
+    expect(within(agentsAfter).queryByTestId('agents-ai-provider-badge')).toBeNull();
+    expect(within(agentsAfter).queryByTestId('agents-configure-ai-btn')).toBeNull();
   });
 });

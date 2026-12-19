@@ -244,10 +244,71 @@ pub struct AcpSessionStartDto {
     pub working_dir: String,
     pub capabilities: AcpCapabilitiesDto,
     pub status: String,
+    #[serde(default)]
+    pub notes_access: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub target_device_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub target_device_name: Option<String>,
+}
+
+/// Persisted custom ACP agent entry returned by `acp_agents_manage`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PersistedAcpAgentDto {
+    pub id: String,
+    pub name: String,
+    pub command: String,
+    pub args: Vec<String>,
+}
+
+/// Response of `acp_agents_manage`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AcpAgentsManageDto {
+    pub agents: Vec<AcpAgentInfoDto>,
+    pub custom_agents: Vec<PersistedAcpAgentDto>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub message: Option<String>,
+}
+
+/// Response of `acp_session_set_option`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AcpSessionOptionResultDto {
+    pub ok: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session_info: Option<AcpSessionInfoDto>,
+}
+
+/// Response of `acp_session_queue` and `acp_session_resume_queue`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AcpQueueResultDto {
+    pub ok: bool,
+    pub queued_prompts: Vec<String>,
+    pub queue_held: bool,
+    pub status: String,
+}
+
+/// Specification for starting a local or paired-remote ACP session bound to a thread.
+#[derive(Debug, Clone, Default)]
+pub struct LocalAcpSessionStartSpec {
+    pub agent_id: String,
+    pub working_dir: String,
+    pub custom_command: Option<String>,
+    pub custom_args: Option<Vec<String>>,
+    pub target_device_id: Option<String>,
+    pub project: String,
+    pub branch: String,
+    /// When `true`, attaches `brulion-cli mcp --vault <root>`; when `false`, strictly isolates
+    /// the session from vault notes MCP access.
+    pub notes_access: bool,
+    pub resume_acp_session_id: Option<String>,
+    /// Context prepended once to the first prompt turn of a fresh session (handoff history).
+    pub first_prompt_context: Option<String>,
+    /// Initial ACP config options (`option_id -> value`) applied on open / first prompt.
+    pub initial_config: BTreeMap<String, String>,
 }
 
 /// Response of `acp_session_send`.
@@ -448,6 +509,8 @@ pub struct AcpSessionPollDto {
     pub agent_name: String,
     pub working_dir: String,
     pub status: String,
+    #[serde(default)]
+    pub notes_access: bool,
     pub capabilities: AcpCapabilitiesDto,
     pub messages: Vec<AcpMessageDto>,
     pub pending_approvals: Vec<AcpApprovalRequestDto>,
@@ -456,6 +519,10 @@ pub struct AcpSessionPollDto {
     pub session_info: Option<AcpSessionInfoDto>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub activity: Option<AcpActivityDto>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub queued_prompts: Vec<String>,
+    #[serde(default)]
+    pub queue_held: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
 }
@@ -1218,6 +1285,11 @@ pub(crate) struct AcpPromptPicture {
 }
 
 /// Snapshot of one live desktop ACP session exposed to `remote_threads` for `chatLive` / `chatRead`.
+///
+/// NOTE: Field layout is intentionally kept backward-compatible for struct-literal callers in
+/// `remote_threads.rs` (Wave 1). Use [`AcpAgentsRuntime::session_poll_by_id`],
+/// [`AcpAgentsRuntime::session_notes_access`], or [`AcpAgentsRuntime::session_acp_session_id`]
+/// to inspect `notes_access` and `acp_session_id`.
 #[cfg_attr(
     not(any(
         all(unix, not(any(target_os = "android", target_os = "ios"))),
@@ -1262,6 +1334,7 @@ struct AcpSessionSnapshot {
     project: String,
     branch: String,
     status: String,
+    notes_access: bool,
     acp_session_id: String,
     capabilities: AcpCapabilitiesDto,
     messages: Vec<AcpMessageDto>,
@@ -1301,12 +1374,15 @@ impl AcpSessionSnapshot {
             agent_name: self.agent_name.clone(),
             working_dir: self.working_dir.clone(),
             status: self.status.clone(),
+            notes_access: self.notes_access,
             capabilities: self.capabilities.clone(),
             messages: self.messages.clone(),
             pending_approvals: self.pending_approvals.clone(),
             events: self.events.clone(),
             session_info: self.session_info.clone(),
             activity: self.activity.clone(),
+            queued_prompts: self.queued_prompts.iter().cloned().collect(),
+            queue_held: self.queue_held,
             error: self.error.clone(),
         }
     }
@@ -1627,6 +1703,15 @@ struct SessionThreadCtx<R: Runtime> {
     agent_id: String,
     working_dir: String,
     mcp_servers: Vec<McpServer>,
+    resume_acp_session_id: Option<String>,
+    /// Prepended once on the very first prompt turn of a fresh session (handoff history); cleared
+    /// once dispatched.
+    first_prompt_context: Option<String>,
+    /// Initial ACP config options (`option_id -> value`) applied on open / first prompt when
+    /// non-empty; cleared once applied.
+    initial_config: BTreeMap<String, String>,
+    /// Set to `true` when `ClientEvent::SessionStarted` reports `resumed == true`.
+    session_resumed: bool,
     snapshot: Arc<Mutex<AcpSessionSnapshot>>,
     rx: mpsc::Receiver<SessionMsg>,
     stdin_writer: Arc<Mutex<Option<ChildStdin>>>,
@@ -1900,20 +1985,31 @@ fn handle_client_events<R: Runtime>(
     let events = client.take_events();
     for ev in events {
         match ev {
-            ClientEvent::SessionStarted { session_id, .. } => {
-                {
+            ClientEvent::SessionStarted {
+                session_id,
+                resumed,
+                ..
+            } => {
+                ctx.session_resumed = resumed;
+                if !session_id.is_empty() {
                     let mut guard = ctx.snapshot.lock().unwrap_or_else(|e| e.into_inner());
                     guard.acp_session_id = session_id;
                 }
                 let event = make_status_event(
                     &ctx.session_id,
                     "ready",
-                    Some("ACP session established".to_owned()),
+                    Some(if resumed {
+                        "ACP session resumed".to_owned()
+                    } else {
+                        "ACP session established".to_owned()
+                    }),
                     tracker.turn_id.clone(),
                 );
                 emit_and_buffer_event(&ctx.app, &ctx.snapshot, event);
             }
             ClientEvent::Opened { .. } => {
+                ctx.initial_config.clear();
+                let real_sid = client.session_id(&ctx.session_id);
                 let caps = AcpCapabilitiesDto {
                     agent_name: if client.agent_name().is_empty() {
                         ctx.agent_id.clone()
@@ -1930,6 +2026,9 @@ fn handle_client_events<R: Runtime>(
                     let mut guard = ctx.snapshot.lock().unwrap_or_else(|e| e.into_inner());
                     if !caps.agent_name.is_empty() {
                         guard.agent_name = caps.agent_name.clone();
+                    }
+                    if !real_sid.is_empty() {
+                        guard.acp_session_id = real_sid;
                     }
                     guard.capabilities = caps;
                     if guard.status == "starting" {
@@ -2184,8 +2283,12 @@ fn handle_client_events<R: Runtime>(
             }
             ClientEvent::SessionChanged { key } => {
                 let dto = session_info_to_dto(&client.session(&key));
+                let real_sid = client.session_id(&ctx.session_id);
                 {
                     let mut guard = ctx.snapshot.lock().unwrap_or_else(|e| e.into_inner());
+                    if !real_sid.is_empty() {
+                        guard.acp_session_id = real_sid;
+                    }
                     guard.session_info = Some(dto.clone());
                 }
                 let event = AcpEventDto {
@@ -2252,6 +2355,101 @@ fn prompt_blocks(prompt: &str, pictures: &[AcpPromptPicture]) -> Vec<Block> {
     blocks
 }
 
+fn build_turn_config(
+    initial_config: &BTreeMap<String, String>,
+    mode: Option<&str>,
+) -> BTreeMap<String, QtValue> {
+    let mut config = BTreeMap::new();
+    for (k, v) in initial_config {
+        let key = k.trim();
+        let val = v.trim();
+        if !key.is_empty() && !val.is_empty() {
+            config.insert(key.to_owned(), QtValue::from(val));
+        }
+    }
+    if let Some(m) = mode.map(str::trim).filter(|m| !m.is_empty()) {
+        config.insert("mode".to_owned(), QtValue::from(m));
+    }
+    config
+}
+
+fn build_open_turn_input(
+    working_dir: &str,
+    mcp_servers: &[McpServer],
+    resume_acp_session_id: Option<&str>,
+    initial_config: &BTreeMap<String, String>,
+) -> TurnInput {
+    let resume = resume_acp_session_id
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("")
+        .to_owned();
+    TurnInput {
+        cwd: working_dir.to_owned(),
+        mcp_servers: mcp_servers.to_vec(),
+        resume,
+        config: build_turn_config(initial_config, None),
+        ..TurnInput::default()
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn build_prompt_turn_input(
+    working_dir: &str,
+    mcp_servers: &[McpServer],
+    session_already_open: bool,
+    session_resumed: bool,
+    resume_acp_session_id: Option<&str>,
+    first_prompt_context: Option<&str>,
+    initial_config: &BTreeMap<String, String>,
+    turn_id: &str,
+    prompt: &str,
+    pictures: &[AcpPromptPicture],
+    mode: Option<&str>,
+) -> TurnInput {
+    let blocks = prompt_blocks(prompt, pictures);
+    let prefix = first_prompt_context
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    let first_prompt = match prefix {
+        Some(ctx_prefix) => {
+            let mut out = Vec::with_capacity(blocks.len() + 1);
+            out.push(Block::text_block(ctx_prefix));
+            out.extend(blocks.iter().cloned());
+            out
+        }
+        None => blocks.clone(),
+    };
+    // When `client.open()` already finished establishing a fresh (non-resumed) session,
+    // `brulion_acp::Client::send_prompt` sends `input.prompt` rather than `input.first_prompt`
+    // because `t.fresh` was cleared when the `open_only` turn ended. Include the handoff context
+    // in `prompt` in that case so it is delivered exactly once on the first user turn.
+    let prompt_for_wire = if session_already_open && !session_resumed && prefix.is_some() {
+        first_prompt.clone()
+    } else {
+        blocks
+    };
+    let resume = if session_already_open {
+        String::new()
+    } else {
+        resume_acp_session_id
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or("")
+            .to_owned()
+    };
+    TurnInput {
+        cwd: working_dir.to_owned(),
+        mcp_servers: mcp_servers.to_vec(),
+        first_prompt,
+        prompt: prompt_for_wire,
+        resume,
+        config: build_turn_config(initial_config, mode),
+        turn_id: turn_id.to_owned(),
+        ..TurnInput::default()
+    }
+}
+
 fn dispatch_prompt_turn<R: Runtime>(
     ctx: &mut SessionThreadCtx<R>,
     client: &mut Client,
@@ -2261,21 +2459,24 @@ fn dispatch_prompt_turn<R: Runtime>(
     pictures: Vec<AcpPromptPicture>,
     mode: Option<String>,
 ) -> Result<(), String> {
-    let mut config = BTreeMap::new();
-    if let Some(m) = mode.as_deref().map(str::trim).filter(|m| !m.is_empty()) {
-        config.insert("mode".to_owned(), QtValue::from(m));
-    }
-    let blocks = prompt_blocks(&prompt, &pictures);
-    let input = TurnInput {
-        cwd: ctx.working_dir.clone(),
-        mcp_servers: ctx.mcp_servers.clone(),
-        first_prompt: blocks.clone(),
-        prompt: blocks,
-        config,
-        turn_id: turn_id.clone(),
-        ..TurnInput::default()
-    };
+    let session_already_open = !client.session_id(&ctx.session_id).is_empty();
+    let input = build_prompt_turn_input(
+        &ctx.working_dir,
+        &ctx.mcp_servers,
+        session_already_open,
+        ctx.session_resumed,
+        ctx.resume_acp_session_id.as_deref(),
+        ctx.first_prompt_context.as_deref(),
+        &ctx.initial_config,
+        &turn_id,
+        &prompt,
+        &pictures,
+        mode.as_deref(),
+    );
     if client.prompt(&ctx.session_id, input) {
+        // Consume one-shot handoff context and initial config only once accepted.
+        ctx.first_prompt_context = None;
+        ctx.initial_config.clear();
         tracker.turn_id = Some(turn_id.clone());
         tracker.assistant_msg_id = Some(next_id("acp_msg"));
         tracker.prev_text.clear();
@@ -2327,11 +2528,12 @@ fn run_session_thread<R: Runtime>(mut ctx: SessionThreadCtx<R>) {
     let clock: Arc<dyn Clock + Send + Sync> = Arc::new(HostClock::new());
     client.set_clock(clock);
 
-    let open_input = TurnInput {
-        cwd: ctx.working_dir.clone(),
-        mcp_servers: ctx.mcp_servers.clone(),
-        ..TurnInput::default()
-    };
+    let open_input = build_open_turn_input(
+        &ctx.working_dir,
+        &ctx.mcp_servers,
+        ctx.resume_acp_session_id.as_deref(),
+        &ctx.initial_config,
+    );
     client.open(&ctx.session_id, open_input);
     let mut tracker = TurnTracker::new();
 
@@ -3179,124 +3381,519 @@ impl AcpAgentsRuntime {
             .map_err(|_| "Timed out waiting for ACP queue resume".to_owned())?
     }
 
-    pub(crate) fn start_local_session_for_remote<R: Runtime>(
-        &self,
-        app: &AppHandle<R>,
-        agent_id: &str,
-        working_dir: String,
-        project: String,
-        branch: String,
-    ) -> Result<String, String> {
+    /// Returns all discovered built-in and persisted custom ACP agents (both installed and missing).
+    pub fn discover_local_agents_live(&self) -> Vec<AcpAgentInfoDto> {
         let home = current_home_dir();
         let dirs = standard_search_dirs(&home);
         let persisted = self.load_persisted_state();
-        let discovered = discover_agents_in_dirs(&dirs, &persisted.acp_agents);
-        let trimmed_agent = agent_id.trim();
-        let chosen = if trimmed_agent.is_empty() {
-            discovered.iter().find(|a| a.installed)
-        } else {
-            discovered
-                .iter()
-                .find(|a| a.id == trimmed_agent && a.installed)
-        }
-        .ok_or_else(|| {
-            if trimmed_agent.is_empty() {
-                "No installed ACP agent available on this computer".to_owned()
-            } else {
-                format!("ACP agent '{trimmed_agent}' is not installed on this computer")
+        discover_agents_in_dirs(&dirs, &persisted.acp_agents)
+    }
+
+    /// Lists, adds, or removes persisted custom ACP agents in `shell-state.json`.
+    pub fn manage_custom_agents(
+        &self,
+        action: &str,
+        id: Option<String>,
+        name: Option<String>,
+        command: Option<String>,
+        args: Option<Vec<String>>,
+    ) -> Result<AcpAgentsManageDto, String> {
+        let home = current_home_dir();
+        let dirs = standard_search_dirs(&home);
+        self.manage_custom_agents_in_dirs(&dirs, action, id, name, command, args)
+    }
+
+    fn manage_custom_agents_in_dirs(
+        &self,
+        dirs: &[PathBuf],
+        action: &str,
+        id: Option<String>,
+        name: Option<String>,
+        command: Option<String>,
+        args: Option<Vec<String>>,
+    ) -> Result<AcpAgentsManageDto, String> {
+        let mut persisted = self.load_persisted_state();
+        let message = match action.trim() {
+            "list" => None,
+            "add" => {
+                let agent_id = validate_custom_agent_id(id.as_deref().unwrap_or(""))?;
+                if persisted.acp_agents.iter().any(|a| a.id == agent_id) {
+                    return Err(format!("Custom ACP agent '{agent_id}' already exists"));
+                }
+                let raw_cmd = command.unwrap_or_default();
+                let trimmed_cmd = raw_cmd.trim();
+                if trimmed_cmd.is_empty() {
+                    return Err("Custom ACP command must not be empty".to_owned());
+                }
+                let parts = split_acp_command(trimmed_cmd)?;
+                if parts.is_empty() {
+                    return Err("Custom ACP command must not be empty".to_owned());
+                }
+                let clean_args: Vec<String> = args.unwrap_or_default();
+                if clean_args.iter().any(|a| a.contains('\0')) {
+                    return Err("Custom ACP argument contains NUL byte".to_owned());
+                }
+                let display_name = name
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or(&agent_id)
+                    .to_owned();
+                if display_name.contains('\0') {
+                    return Err("Custom ACP agent name contains NUL byte".to_owned());
+                }
+                persisted.acp_agents.push(PersistedAcpAgentConfig {
+                    id: agent_id,
+                    name: display_name.clone(),
+                    command: trimmed_cmd.to_owned(),
+                    args: clean_args,
+                });
+                self.save_persisted_state(&persisted)?;
+                Some(format!("Added custom ACP agent '{display_name}'"))
             }
-        })?;
-
-        let resolved_cwd = if working_dir.trim().is_empty() {
-            read_active_vault_path(app)
-                .or_else(|| {
-                    env::current_dir()
-                        .ok()
-                        .map(|p| p.to_string_lossy().into_owned())
-                })
-                .unwrap_or_else(|| ".".to_owned())
-        } else {
-            working_dir.trim().to_owned()
+            "remove" => {
+                let agent_id = id.as_deref().map(str::trim).unwrap_or("");
+                if agent_id.is_empty() {
+                    return Err("Custom ACP agent id must not be empty".to_owned());
+                }
+                if BUILTIN_AGENTS.iter().any(|spec| spec.id == agent_id) {
+                    return Err(format!("Cannot remove built-in ACP agent '{agent_id}'"));
+                }
+                let before = persisted.acp_agents.len();
+                persisted.acp_agents.retain(|a| a.id != agent_id);
+                if persisted.acp_agents.len() == before {
+                    return Err(format!("Custom ACP agent '{agent_id}' not found"));
+                }
+                self.save_persisted_state(&persisted)?;
+                Some(format!("Removed custom ACP agent '{agent_id}'"))
+            }
+            other => {
+                return Err(format!(
+                    "Unsupported acp_agents_manage action '{other}' (expected 'list', 'add', or 'remove')"
+                ));
+            }
         };
-        if !Path::new(&resolved_cwd).is_dir() {
-            return Err(format!("Working directory does not exist: {resolved_cwd}"));
+
+        let agents = discover_agents_in_dirs(dirs, &persisted.acp_agents);
+        let custom_agents = persisted
+            .acp_agents
+            .iter()
+            .map(|a| PersistedAcpAgentDto {
+                id: a.id.clone(),
+                name: a.name.clone(),
+                command: a.command.clone(),
+                args: a.args.clone(),
+            })
+            .collect();
+        Ok(AcpAgentsManageDto {
+            agents,
+            custom_agents,
+            message,
+        })
+    }
+
+    /// Stops and removes a live ACP session, killing its child process / remote stream and
+    /// discarding any ephemeral Secret Drops owned by that session.
+    pub fn stop_session_sync(&self, session_id: &str) -> Result<bool, String> {
+        let sid = session_id.trim().to_owned();
+        let handle = {
+            let mut sessions = self.sessions.lock().unwrap_or_else(|e| e.into_inner());
+            sessions.remove(&sid)
+        };
+        let existed = handle.is_some();
+        if let Some(handle) = handle {
+            let (reply_tx, reply_rx) = mpsc::channel();
+            if handle
+                .send_msg(SessionMsg::Stop { reply: reply_tx })
+                .is_ok()
+            {
+                let _ = reply_rx.recv_timeout(Duration::from_secs(3));
+            }
+            handle.kill_child();
+            bump_chat_live_revision();
         }
+        // Always discard any ephemeral Secret Drops owned by this session.
+        {
+            let mut drops = self.secret_drops.lock();
+            let now = drops.mono_now_ms();
+            let _ = drops.discard_owner_at(&sid, now);
+        }
+        Ok(existed)
+    }
 
-        let active_vault = read_active_vault_path(app);
-        let local_mcp_servers =
-            build_local_mcp_servers(find_brulion_cli().as_deref(), active_vault.as_deref());
-        let program = chosen
-            .resolved_path
-            .clone()
-            .unwrap_or_else(|| chosen.command.clone());
-        let args = chosen.args.clone();
+    /// Applies a session config option (model, mode, effort, boolean flag) and returns the latest
+    /// `AcpSessionInfoDto` snapshot.
+    pub fn session_set_option_sync(
+        &self,
+        session_id: &str,
+        option_id: String,
+        value: String,
+    ) -> Result<Option<AcpSessionInfoDto>, String> {
+        let trimmed_id = session_id.trim();
+        let handle = {
+            let sessions = self.sessions.lock().unwrap_or_else(|e| e.into_inner());
+            sessions
+                .get(trimmed_id)
+                .cloned()
+                .ok_or_else(|| format!("Unknown ACP session '{session_id}'"))?
+        };
+        let (reply_tx, reply_rx) = mpsc::channel();
+        handle.send_msg(SessionMsg::SetOption {
+            option_id: option_id.trim().to_owned(),
+            value,
+            reply: reply_tx,
+        })?;
+        reply_rx
+            .recv_timeout(Duration::from_secs(5))
+            .map_err(|_| "Timed out waiting for ACP option update".to_owned())??;
+        let info = handle
+            .snapshot
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .session_info
+            .clone();
+        Ok(info)
+    }
 
-        let mut child = Command::new(&program)
-            .args(&args)
-            .current_dir(&resolved_cwd)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .map_err(|e| format!("Failed to spawn ACP agent '{program}': {e}"))?;
+    /// Queues or steers a prompt in an active ACP session and returns the updated queue state.
+    pub fn session_queue_sync(
+        &self,
+        session_id: &str,
+        prompt: String,
+        steer: bool,
+    ) -> Result<AcpQueueResultDto, String> {
+        let trimmed_prompt = prompt.trim();
+        if trimmed_prompt.is_empty() {
+            return Err("Prompt must not be empty".to_owned());
+        }
+        let trimmed_id = session_id.trim();
+        let handle = {
+            let sessions = self.sessions.lock().unwrap_or_else(|e| e.into_inner());
+            sessions
+                .get(trimmed_id)
+                .cloned()
+                .ok_or_else(|| format!("Unknown ACP session '{session_id}'"))?
+        };
+        let (reply_tx, reply_rx) = mpsc::channel();
+        let msg = if steer {
+            SessionMsg::SteerPrompt {
+                prompt: trimmed_prompt.to_owned(),
+                pictures: Vec::new(),
+                reply: reply_tx,
+            }
+        } else {
+            SessionMsg::QueuePrompt {
+                prompt: trimmed_prompt.to_owned(),
+                pictures: Vec::new(),
+                reply: reply_tx,
+            }
+        };
+        handle.send_msg(msg)?;
+        reply_rx
+            .recv_timeout(Duration::from_secs(5))
+            .map_err(|_| "Timed out waiting for ACP queue update".to_owned())??;
+        let guard = handle.snapshot.lock().unwrap_or_else(|e| e.into_inner());
+        Ok(AcpQueueResultDto {
+            ok: true,
+            queued_prompts: guard.queued_prompts.iter().cloned().collect(),
+            queue_held: guard.queue_held,
+            status: guard.status.clone(),
+        })
+    }
 
-        let child_stdin = child.stdin.take();
-        let child_stdout = child
-            .stdout
-            .take()
-            .ok_or_else(|| "Failed to capture ACP agent stdout".to_owned())?;
-        let child_stderr = child.stderr.take();
+    /// Releases a held prompt queue and starts the next queued prompt if idle.
+    pub fn session_resume_queue_sync(&self, session_id: &str) -> Result<bool, String> {
+        self.session_resume_queue(session_id)
+    }
 
-        let (tx, rx) = mpsc::channel::<SessionMsg>();
-        let tx_stdout = tx.clone();
-        thread::spawn(move || {
-            let mut reader = child_stdout;
-            let mut buf = [0u8; 8192];
-            loop {
-                match reader.read(&mut buf) {
-                    Ok(0) => {
-                        let _ = tx_stdout.send(SessionMsg::StdoutEof(
-                            "ACP agent closed its standard output".to_owned(),
-                        ));
-                        break;
+    /// Returns the live snapshot for a single ACP session by ID.
+    #[allow(dead_code)] // Wired by remote_threads.rs in Wave 2.
+    pub(crate) fn session_live_by_id(&self, session_id: &str) -> Option<AcpLiveSessionSnapshot> {
+        let sessions = self.sessions.lock().unwrap_or_else(|e| e.into_inner());
+        let handle = sessions.get(session_id.trim())?;
+        let guard = handle.snapshot.lock().unwrap_or_else(|e| e.into_inner());
+        Some(guard.to_live_snapshot())
+    }
+
+    /// Returns the poll DTO (including `notes_access`, `acp_session_id`, `queued_prompts`,
+    /// `queue_held`, and `session_info`) for a single ACP session by ID.
+    pub fn session_poll_by_id(&self, session_id: &str) -> Option<AcpSessionPollDto> {
+        let sessions = self.sessions.lock().unwrap_or_else(|e| e.into_inner());
+        let handle = sessions.get(session_id.trim())?;
+        let guard = handle.snapshot.lock().unwrap_or_else(|e| e.into_inner());
+        Some(guard.to_poll_dto())
+    }
+
+    /// Returns whether a live ACP session has vault notes MCP access enabled.
+    pub fn session_notes_access(&self, session_id: &str) -> Option<bool> {
+        let sessions = self.sessions.lock().unwrap_or_else(|e| e.into_inner());
+        let handle = sessions.get(session_id.trim())?;
+        let guard = handle.snapshot.lock().unwrap_or_else(|e| e.into_inner());
+        Some(guard.notes_access)
+    }
+
+    /// Returns the underlying agent ACP session ID if established.
+    pub fn session_acp_session_id(&self, session_id: &str) -> Option<String> {
+        let sessions = self.sessions.lock().unwrap_or_else(|e| e.into_inner());
+        let handle = sessions.get(session_id.trim())?;
+        let guard = handle.snapshot.lock().unwrap_or_else(|e| e.into_inner());
+        (!guard.acp_session_id.is_empty()).then(|| guard.acp_session_id.clone())
+    }
+
+    /// Spawns a local ACP subprocess OR opens a paired remote ACP HTTPS stream configured by
+    /// `spec`, performs the handshake, and returns the started session descriptor.
+    pub fn start_session_for_thread<R: Runtime>(
+        &self,
+        app: &AppHandle<R>,
+        spec: LocalAcpSessionStartSpec,
+    ) -> Result<AcpSessionStartDto, String> {
+        let persisted = self.load_persisted_state();
+        let trimmed_agent = spec.agent_id.trim();
+        let trimmed_target = spec
+            .target_device_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty());
+
+        let (
+            resolved_cwd,
+            agent_name,
+            mcp_servers,
+            effective_notes_access,
+            child_arc,
+            stdin_writer,
+            remote_transport,
+            target_dev_id,
+            target_dev_name,
+            tx,
+            rx,
+        ) = if let Some(dev_id) = trimmed_target {
+            let device = persisted
+                .acp_devices
+                .iter()
+                .find(|d| d.id == dev_id)
+                .ok_or_else(|| format!("Paired remote ACP device '{dev_id}' not found"))?;
+            let remote_agent_id = if trimmed_agent.is_empty() {
+                device
+                    .agents
+                    .first()
+                    .map(String::as_str)
+                    .unwrap_or("claude")
+            } else {
+                trimmed_agent
+            };
+            let label = format!("{remote_agent_id} @ {}", device.name);
+
+            let (transport, remote_root) =
+                RemoteAcpStreamTransport::open(&device.url, &device.token, remote_agent_id)?;
+            let cwd = if !spec.working_dir.trim().is_empty() {
+                spec.working_dir.trim().to_owned()
+            } else if !remote_root.is_empty() {
+                remote_root
+            } else {
+                ".".to_owned()
+            };
+            let (tx, rx) = mpsc::channel::<SessionMsg>();
+            let recv_transport = Arc::clone(&transport);
+            let tx_recv = tx.clone();
+            thread::spawn(move || recv_transport.run_receive_loop(tx_recv));
+            (
+                cwd,
+                label,
+                Vec::new(),
+                false,
+                Arc::new(Mutex::new(None)),
+                Arc::new(Mutex::new(None)),
+                Some(transport),
+                Some(device.id.clone()),
+                Some(device.name.clone()),
+                tx,
+                rx,
+            )
+        } else {
+            let home = current_home_dir();
+            let dirs = standard_search_dirs(&home);
+            let discovered = discover_agents_in_dirs(&dirs, &persisted.acp_agents);
+
+            let (program, args, agent_name) = if let Some(cmd) = spec
+                .custom_command
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+            {
+                let mut parts = split_acp_command(cmd)?;
+                if parts.is_empty() {
+                    return Err("Custom ACP command must not be empty".to_owned());
+                }
+                let prog_token = parts.remove(0);
+                let resolved = find_executable_in_dirs(&prog_token, &dirs).ok_or_else(|| {
+                    format!("Custom ACP command '{prog_token}' was not found or is not executable")
+                })?;
+                if let Some(extra) = spec.custom_args.clone() {
+                    parts.extend(extra);
+                }
+                let label = if trimmed_agent.is_empty() {
+                    prog_token
+                } else {
+                    trimmed_agent.to_owned()
+                };
+                (resolved, parts, label)
+            } else {
+                let info = discovered
+                    .iter()
+                    .find(|a| a.id == trimmed_agent)
+                    .ok_or_else(|| format!("Unknown ACP agent '{trimmed_agent}'"))?;
+                let resolved = info.resolved_path.clone().ok_or_else(|| {
+                    if let Some(note) = &info.note {
+                        format!("ACP agent '{}' is not ready: {note}", info.name)
+                    } else {
+                        format!(
+                            "ACP agent '{}' ({}) is not installed on PATH",
+                            info.name, info.command
+                        )
                     }
-                    Ok(n) => {
-                        if tx_stdout
-                            .send(SessionMsg::StdoutBytes(buf[..n].to_vec()))
-                            .is_err()
-                        {
+                })?;
+                let effective_args = spec
+                    .custom_args
+                    .clone()
+                    .unwrap_or_else(|| info.args.clone());
+                (resolved, effective_args, info.name.clone())
+            };
+
+            let active_vault = read_active_vault_path(app);
+            let resolved_cwd = {
+                if spec.working_dir.contains('\0') {
+                    return Err("Working directory contains NUL byte".to_owned());
+                }
+                let trimmed = spec.working_dir.trim();
+                if trimmed.is_empty() {
+                    active_vault
+                        .clone()
+                        .or_else(|| {
+                            env::current_dir()
+                                .ok()
+                                .map(|p| p.to_string_lossy().into_owned())
+                        })
+                        .unwrap_or_else(|| ".".to_owned())
+                } else {
+                    trimmed.to_owned()
+                }
+            };
+            if !Path::new(&resolved_cwd).is_dir() {
+                return Err(format!("Working directory does not exist: {resolved_cwd}"));
+            }
+            let local_mcp_servers = build_local_mcp_servers(
+                find_brulion_cli().as_deref(),
+                active_vault.as_deref(),
+                spec.notes_access,
+            );
+            let notes_attached = !local_mcp_servers.is_empty();
+
+            let mut child = Command::new(&program)
+                .args(&args)
+                .current_dir(&resolved_cwd)
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped())
+                .spawn()
+                .map_err(|e| format!("Failed to spawn ACP agent '{program}': {e}"))?;
+
+            let child_stdin = child.stdin.take();
+            let child_stdout = child
+                .stdout
+                .take()
+                .ok_or_else(|| "Failed to capture ACP agent stdout".to_owned())?;
+            let child_stderr = child.stderr.take();
+
+            let (tx, rx) = mpsc::channel::<SessionMsg>();
+            let tx_stdout = tx.clone();
+            thread::spawn(move || {
+                let mut reader = child_stdout;
+                let mut buf = [0u8; 8192];
+                loop {
+                    match reader.read(&mut buf) {
+                        Ok(0) => {
+                            let _ = tx_stdout.send(SessionMsg::StdoutEof(
+                                "ACP agent closed its standard output".to_owned(),
+                            ));
+                            break;
+                        }
+                        Ok(n) => {
+                            if tx_stdout
+                                .send(SessionMsg::StdoutBytes(buf[..n].to_vec()))
+                                .is_err()
+                            {
+                                break;
+                            }
+                        }
+                        Err(e) => {
+                            let _ = tx_stdout
+                                .send(SessionMsg::StdoutEof(format!("ACP stdout read error: {e}")));
                             break;
                         }
                     }
-                    Err(e) => {
-                        let _ = tx_stdout
-                            .send(SessionMsg::StdoutEof(format!("ACP stdout read error: {e}")));
-                        break;
-                    }
                 }
-            }
-        });
-        if let Some(stderr) = child_stderr {
-            let tx_stderr = tx.clone();
-            thread::spawn(move || {
-                drain_stderr_lines(stderr, |line| {
-                    tx_stderr.send(SessionMsg::StderrLine(line)).is_ok()
-                });
             });
-        }
+
+            if let Some(stderr) = child_stderr {
+                let tx_stderr = tx.clone();
+                thread::spawn(move || {
+                    drain_stderr_lines(stderr, |line| {
+                        tx_stderr.send(SessionMsg::StderrLine(line)).is_ok()
+                    });
+                });
+            }
+
+            (
+                resolved_cwd,
+                agent_name,
+                local_mcp_servers,
+                notes_attached,
+                Arc::new(Mutex::new(Some(child))),
+                Arc::new(Mutex::new(child_stdin)),
+                None,
+                None,
+                None,
+                tx,
+                rx,
+            )
+        };
 
         let session_id = next_id("acp");
+        let resolved_project = if !spec.project.trim().is_empty() {
+            spec.project.trim().to_owned()
+        } else {
+            app.try_state::<crate::code_mode::CodeModeRuntime>()
+                .map(|cm| {
+                    cm.host_projects()
+                        .into_iter()
+                        .find(|p| {
+                            resolved_cwd == p.path
+                                || resolved_cwd
+                                    .starts_with(&format!("{}/", p.path.trim_end_matches('/')))
+                        })
+                        .map(|p| p.id)
+                        .unwrap_or_default()
+                })
+                .unwrap_or_default()
+        };
+        let resolved_agent_id = if trimmed_agent.is_empty() {
+            "custom".to_owned()
+        } else {
+            trimmed_agent.to_owned()
+        };
         let snapshot = Arc::new(Mutex::new(AcpSessionSnapshot {
             session_id: session_id.clone(),
-            agent_id: chosen.id.clone(),
-            agent_name: chosen.name.clone(),
+            agent_id: resolved_agent_id.clone(),
+            agent_name: agent_name.clone(),
             working_dir: resolved_cwd.clone(),
-            project,
-            branch,
+            project: resolved_project,
+            branch: spec.branch.trim().to_owned(),
             status: "starting".to_owned(),
+            notes_access: effective_notes_access,
             acp_session_id: String::new(),
             capabilities: AcpCapabilitiesDto {
-                agent_name: chosen.name.clone(),
+                agent_name,
                 agent_version: String::new(),
                 images: false,
                 embedded_context: false,
@@ -3314,14 +3911,13 @@ impl AcpAgentsRuntime {
             queued_prompts: VecDeque::new(),
             queue_held: false,
         }));
-        let child_arc = Arc::new(Mutex::new(Some(child)));
-        let stdin_writer = Arc::new(Mutex::new(child_stdin));
+
         let (startup_tx, startup_rx) = mpsc::channel::<Result<(), String>>();
         let handle = Arc::new(AcpSessionHandle {
             snapshot: Arc::clone(&snapshot),
             tx: Mutex::new(tx),
             child: Arc::clone(&child_arc),
-            remote_transport: None,
+            remote_transport: remote_transport.clone(),
         });
         {
             let mut sessions = self.sessions.lock().unwrap_or_else(|e| e.into_inner());
@@ -3332,14 +3928,24 @@ impl AcpAgentsRuntime {
             app: app.clone(),
             sessions: Arc::clone(&self.sessions),
             session_id: session_id.clone(),
-            agent_id: chosen.id.clone(),
+            agent_id: resolved_agent_id,
             working_dir: resolved_cwd,
-            mcp_servers: local_mcp_servers,
-            snapshot,
+            mcp_servers,
+            resume_acp_session_id: spec
+                .resume_acp_session_id
+                .map(|s| s.trim().to_owned())
+                .filter(|s| !s.is_empty()),
+            first_prompt_context: spec
+                .first_prompt_context
+                .map(|s| s.trim().to_owned())
+                .filter(|s| !s.is_empty()),
+            initial_config: spec.initial_config,
+            session_resumed: false,
+            snapshot: Arc::clone(&snapshot),
             rx,
             stdin_writer,
             child: child_arc,
-            remote_transport: None,
+            remote_transport,
             startup_tx: Some(startup_tx),
             queued_pictures: HashMap::new(),
         };
@@ -3348,21 +3954,65 @@ impl AcpAgentsRuntime {
         match startup_rx.recv_timeout(STARTUP_HANDSHAKE_TIMEOUT) {
             Ok(Ok(())) | Err(mpsc::RecvTimeoutError::Timeout) => {
                 bump_chat_live_revision();
-                Ok(session_id)
             }
             Ok(Err(err_msg)) => {
                 handle.kill_child();
                 let mut sessions = self.sessions.lock().unwrap_or_else(|e| e.into_inner());
                 sessions.remove(&session_id);
-                Err(format!("ACP handshake failed: {err_msg}"))
+                return Err(format!("ACP handshake failed: {err_msg}"));
             }
             Err(mpsc::RecvTimeoutError::Disconnected) => {
                 handle.kill_child();
                 let mut sessions = self.sessions.lock().unwrap_or_else(|e| e.into_inner());
                 sessions.remove(&session_id);
-                Err("ACP session worker exited during handshake".to_owned())
+                return Err("ACP session worker exited during handshake".to_owned());
             }
         }
+
+        let guard = snapshot.lock().unwrap_or_else(|e| e.into_inner());
+        Ok(AcpSessionStartDto {
+            session_id: guard.session_id.clone(),
+            agent_id: guard.agent_id.clone(),
+            working_dir: guard.working_dir.clone(),
+            capabilities: guard.capabilities.clone(),
+            status: guard.status.clone(),
+            notes_access: guard.notes_access,
+            target_device_id: target_dev_id,
+            target_device_name: target_dev_name,
+        })
+    }
+
+    pub(crate) fn start_local_session_for_remote<R: Runtime>(
+        &self,
+        app: &AppHandle<R>,
+        agent_id: &str,
+        working_dir: String,
+        project: String,
+        branch: String,
+    ) -> Result<String, String> {
+        let trimmed_agent = agent_id.trim();
+        let chosen_id = if trimmed_agent.is_empty() {
+            let discovered = self.discover_local_agents_live();
+            discovered
+                .into_iter()
+                .find(|a| a.installed)
+                .map(|a| a.id)
+                .ok_or_else(|| "No installed ACP agent available on this computer".to_owned())?
+        } else {
+            trimmed_agent.to_owned()
+        };
+        let started = self.start_session_for_thread(
+            app,
+            LocalAcpSessionStartSpec {
+                agent_id: chosen_id,
+                working_dir,
+                project,
+                branch,
+                notes_access: false,
+                ..LocalAcpSessionStartSpec::default()
+            },
+        )?;
+        Ok(started.session_id)
     }
 
     fn active_session_summary(&self) -> Option<AcpActiveSessionSummaryDto> {
@@ -3701,7 +4351,37 @@ fn discover_agents_in_dirs(
     out
 }
 
-fn build_local_mcp_servers(cli_path: Option<&Path>, vault_root: Option<&str>) -> Vec<McpServer> {
+fn validate_custom_agent_id(raw_id: &str) -> Result<String, String> {
+    let id = raw_id.trim();
+    if id.is_empty() {
+        return Err("Custom ACP agent id must not be empty".to_owned());
+    }
+    if id.len() > 64 {
+        return Err("Custom ACP agent id must be 64 characters or fewer".to_owned());
+    }
+    if !id
+        .bytes()
+        .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_' || b == b'-')
+    {
+        return Err(
+            "Custom ACP agent id may only contain lowercase letters, digits, '-' and '_'"
+                .to_owned(),
+        );
+    }
+    if BUILTIN_AGENTS.iter().any(|spec| spec.id == id) {
+        return Err(format!("Cannot overwrite built-in ACP agent '{id}'"));
+    }
+    Ok(id.to_owned())
+}
+
+fn build_local_mcp_servers(
+    cli_path: Option<&Path>,
+    vault_root: Option<&str>,
+    notes_access: bool,
+) -> Vec<McpServer> {
+    if !notes_access {
+        return Vec::new();
+    }
     let Some(cli) = cli_path else {
         return Vec::new();
     };
@@ -4624,9 +5304,11 @@ pub async fn acp_discover_agents<R: Runtime>(
 }
 
 /// 2. Spawns a local ACP coding agent subprocess over stdio OR opens a remote ACP HTTPS stream on a
-/// paired linked device (`target_device_id`), performs the ACP `initialize` + `session/new`
-/// handshake, emits live `"brulion://acp-event"` events, and returns the session descriptor.
+/// paired linked device (`target_device_id`), performs the ACP `initialize` + `session/new` (or
+/// `session/resume` / `session/load` when `resume_session_id` is supplied) handshake, emits live
+/// `"brulion://acp-event"` events, and returns the session descriptor.
 #[tauri::command]
+#[allow(clippy::too_many_arguments)]
 pub async fn acp_session_start<R: Runtime>(
     app: AppHandle<R>,
     agent_id: String,
@@ -4634,317 +5316,30 @@ pub async fn acp_session_start<R: Runtime>(
     custom_command: Option<String>,
     custom_args: Option<Vec<String>>,
     target_device_id: Option<String>,
+    notes_access: Option<bool>,
+    resume_session_id: Option<String>,
+    project: Option<String>,
+    branch: Option<String>,
 ) -> Result<AcpSessionStartDto, String> {
     let app_for_work = app.clone();
     tauri::async_runtime::spawn_blocking(move || {
         let runtime = app_for_work.state::<AcpAgentsRuntime>();
-        let persisted = runtime.load_persisted_state();
-        let trimmed_agent = agent_id.trim();
-        let trimmed_target = target_device_id
-            .as_deref()
-            .map(str::trim)
-            .filter(|s| !s.is_empty());
-
-        let (
-            resolved_cwd,
-            agent_name,
-            mcp_servers,
-            child_arc,
-            stdin_writer,
-            remote_transport,
-            target_dev_id,
-            target_dev_name,
-            tx,
-            rx,
-        ) = if let Some(dev_id) = trimmed_target {
-            let device = persisted
-                .acp_devices
-                .iter()
-                .find(|d| d.id == dev_id)
-                .ok_or_else(|| format!("Paired remote ACP device '{dev_id}' not found"))?;
-            let remote_agent_id = if trimmed_agent.is_empty() {
-                device
-                    .agents
-                    .first()
-                    .map(String::as_str)
-                    .unwrap_or("claude")
-            } else {
-                trimmed_agent
-            };
-            let label = format!("{remote_agent_id} @ {}", device.name);
-
-            let (transport, remote_root) =
-                RemoteAcpStreamTransport::open(&device.url, &device.token, remote_agent_id)?;
-            let cwd = if !working_dir.trim().is_empty() {
-                working_dir.trim().to_owned()
-            } else if !remote_root.is_empty() {
-                remote_root
-            } else {
-                ".".to_owned()
-            };
-            let (tx, rx) = mpsc::channel::<SessionMsg>();
-            let recv_transport = Arc::clone(&transport);
-            let tx_recv = tx.clone();
-            thread::spawn(move || recv_transport.run_receive_loop(tx_recv));
-            (
-                cwd,
-                label,
-                Vec::new(),
-                Arc::new(Mutex::new(None)),
-                Arc::new(Mutex::new(None)),
-                Some(transport),
-                Some(device.id.clone()),
-                Some(device.name.clone()),
-                tx,
-                rx,
-            )
-        } else {
-            let home = current_home_dir();
-            let dirs = standard_search_dirs(&home);
-            let discovered = discover_agents_in_dirs(&dirs, &persisted.acp_agents);
-
-            let (program, args, agent_name) = if let Some(cmd) = custom_command
-                .as_deref()
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-            {
-                let mut parts = split_acp_command(cmd)?;
-                if parts.is_empty() {
-                    return Err("Custom ACP command must not be empty".to_owned());
-                }
-                let prog_token = parts.remove(0);
-                let resolved = find_executable_in_dirs(&prog_token, &dirs).ok_or_else(|| {
-                    format!("Custom ACP command '{prog_token}' was not found or is not executable")
-                })?;
-                if let Some(extra) = custom_args {
-                    parts.extend(extra);
-                }
-                let label = if trimmed_agent.is_empty() {
-                    prog_token
-                } else {
-                    trimmed_agent.to_owned()
-                };
-                (resolved, parts, label)
-            } else {
-                let info = discovered
-                    .iter()
-                    .find(|a| a.id == trimmed_agent)
-                    .ok_or_else(|| format!("Unknown ACP agent '{trimmed_agent}'"))?;
-                let resolved = info.resolved_path.clone().ok_or_else(|| {
-                    if let Some(note) = &info.note {
-                        format!("ACP agent '{}' is not ready: {note}", info.name)
-                    } else {
-                        format!(
-                            "ACP agent '{}' ({}) is not installed on PATH",
-                            info.name, info.command
-                        )
-                    }
-                })?;
-                let effective_args = custom_args.unwrap_or_else(|| info.args.clone());
-                (resolved, effective_args, info.name.clone())
-            };
-
-            let active_vault = read_active_vault_path(&app_for_work);
-            let resolved_cwd = {
-                if working_dir.contains('\0') {
-                    return Err("Working directory contains NUL byte".to_owned());
-                }
-                let trimmed = working_dir.trim();
-                if trimmed.is_empty() {
-                    active_vault
-                        .clone()
-                        .or_else(|| {
-                            env::current_dir()
-                                .ok()
-                                .map(|p| p.to_string_lossy().into_owned())
-                        })
-                        .unwrap_or_else(|| ".".to_owned())
-                } else {
-                    trimmed.to_owned()
-                }
-            };
-            if !Path::new(&resolved_cwd).is_dir() {
-                return Err(format!("Working directory does not exist: {resolved_cwd}"));
-            }
-            let local_mcp_servers =
-                build_local_mcp_servers(find_brulion_cli().as_deref(), active_vault.as_deref());
-
-            let mut child = Command::new(&program)
-                .args(&args)
-                .current_dir(&resolved_cwd)
-                .stdin(Stdio::piped())
-                .stdout(Stdio::piped())
-                .stderr(Stdio::piped())
-                .spawn()
-                .map_err(|e| format!("Failed to spawn ACP agent '{program}': {e}"))?;
-
-            let child_stdin = child.stdin.take();
-            let child_stdout = child
-                .stdout
-                .take()
-                .ok_or_else(|| "Failed to capture ACP agent stdout".to_owned())?;
-            let child_stderr = child.stderr.take();
-
-            let (tx, rx) = mpsc::channel::<SessionMsg>();
-            let tx_stdout = tx.clone();
-            thread::spawn(move || {
-                let mut reader = child_stdout;
-                let mut buf = [0u8; 8192];
-                loop {
-                    match reader.read(&mut buf) {
-                        Ok(0) => {
-                            let _ = tx_stdout.send(SessionMsg::StdoutEof(
-                                "ACP agent closed its standard output".to_owned(),
-                            ));
-                            break;
-                        }
-                        Ok(n) => {
-                            if tx_stdout
-                                .send(SessionMsg::StdoutBytes(buf[..n].to_vec()))
-                                .is_err()
-                            {
-                                break;
-                            }
-                        }
-                        Err(e) => {
-                            let _ = tx_stdout
-                                .send(SessionMsg::StdoutEof(format!("ACP stdout read error: {e}")));
-                            break;
-                        }
-                    }
-                }
-            });
-
-            if let Some(stderr) = child_stderr {
-                let tx_stderr = tx.clone();
-                thread::spawn(move || {
-                    drain_stderr_lines(stderr, |line| {
-                        tx_stderr.send(SessionMsg::StderrLine(line)).is_ok()
-                    });
-                });
-            }
-
-            (
-                resolved_cwd,
-                agent_name,
-                local_mcp_servers,
-                Arc::new(Mutex::new(Some(child))),
-                Arc::new(Mutex::new(child_stdin)),
-                None,
-                None,
-                None,
-                tx,
-                rx,
-            )
-        };
-
-        let session_id = next_id("acp");
-        let matched_project = app_for_work
-            .try_state::<crate::code_mode::CodeModeRuntime>()
-            .map(|cm| {
-                cm.host_projects()
-                    .into_iter()
-                    .find(|p| {
-                        resolved_cwd == p.path
-                            || resolved_cwd
-                                .starts_with(&format!("{}/", p.path.trim_end_matches('/')))
-                    })
-                    .map(|p| p.id)
-                    .unwrap_or_default()
-            })
-            .unwrap_or_default();
-        let snapshot = Arc::new(Mutex::new(AcpSessionSnapshot {
-            session_id: session_id.clone(),
-            agent_id: if trimmed_agent.is_empty() {
-                "custom".to_owned()
-            } else {
-                trimmed_agent.to_owned()
+        runtime.start_session_for_thread(
+            &app_for_work,
+            LocalAcpSessionStartSpec {
+                agent_id,
+                working_dir,
+                custom_command,
+                custom_args,
+                target_device_id,
+                project: project.unwrap_or_default(),
+                branch: branch.unwrap_or_default(),
+                notes_access: notes_access.unwrap_or(false),
+                resume_acp_session_id: resume_session_id,
+                first_prompt_context: None,
+                initial_config: BTreeMap::new(),
             },
-            agent_name: agent_name.clone(),
-            working_dir: resolved_cwd.clone(),
-            project: matched_project,
-            branch: String::new(),
-            status: "starting".to_owned(),
-            acp_session_id: String::new(),
-            capabilities: AcpCapabilitiesDto {
-                agent_name,
-                agent_version: String::new(),
-                images: false,
-                embedded_context: false,
-                resumes: false,
-                protocol_version: PROTOCOL_VERSION,
-            },
-            messages: Vec::new(),
-            pending_approvals: Vec::new(),
-            events: Vec::new(),
-            session_info: None,
-            activity: None,
-            last_stderr: None,
-            error: None,
-            ended_at_ms: None,
-            queued_prompts: VecDeque::new(),
-            queue_held: false,
-        }));
-
-        let (startup_tx, startup_rx) = mpsc::channel::<Result<(), String>>();
-        let handle = Arc::new(AcpSessionHandle {
-            snapshot: Arc::clone(&snapshot),
-            tx: Mutex::new(tx),
-            child: Arc::clone(&child_arc),
-            remote_transport: remote_transport.clone(),
-        });
-        {
-            let mut sessions = runtime.sessions.lock().unwrap_or_else(|e| e.into_inner());
-            sessions.insert(session_id.clone(), Arc::clone(&handle));
-        }
-
-        let ctx = SessionThreadCtx {
-            app: app_for_work.clone(),
-            sessions: Arc::clone(&runtime.sessions),
-            session_id: session_id.clone(),
-            agent_id: if trimmed_agent.is_empty() {
-                "custom".to_owned()
-            } else {
-                trimmed_agent.to_owned()
-            },
-            working_dir: resolved_cwd.clone(),
-            mcp_servers,
-            snapshot: Arc::clone(&snapshot),
-            rx,
-            stdin_writer,
-            child: child_arc,
-            remote_transport,
-            startup_tx: Some(startup_tx),
-            queued_pictures: HashMap::new(),
-        };
-        thread::spawn(move || run_session_thread(ctx));
-
-        match startup_rx.recv_timeout(STARTUP_HANDSHAKE_TIMEOUT) {
-            Ok(Ok(())) | Err(mpsc::RecvTimeoutError::Timeout) => {}
-            Ok(Err(err_msg)) => {
-                handle.kill_child();
-                let mut sessions = runtime.sessions.lock().unwrap_or_else(|e| e.into_inner());
-                sessions.remove(&session_id);
-                return Err(format!("ACP handshake failed: {err_msg}"));
-            }
-            Err(mpsc::RecvTimeoutError::Disconnected) => {
-                handle.kill_child();
-                let mut sessions = runtime.sessions.lock().unwrap_or_else(|e| e.into_inner());
-                sessions.remove(&session_id);
-                return Err("ACP session worker exited during handshake".to_owned());
-            }
-        }
-
-        let guard = snapshot.lock().unwrap_or_else(|e| e.into_inner());
-        Ok::<_, String>(AcpSessionStartDto {
-            session_id: guard.session_id.clone(),
-            agent_id: guard.agent_id.clone(),
-            working_dir: guard.working_dir.clone(),
-            capabilities: guard.capabilities.clone(),
-            status: guard.status.clone(),
-            target_device_id: target_dev_id,
-            target_device_name: target_dev_name,
-        })
+        )
     })
     .await
     .map_err(|e| format!("ACP session start task failed: {e}"))?
@@ -5063,27 +5458,7 @@ pub async fn acp_session_stop<R: Runtime>(
     let app_for_work = app.clone();
     tauri::async_runtime::spawn_blocking(move || {
         let runtime = app_for_work.state::<AcpAgentsRuntime>();
-        let sid = session_id.trim().to_owned();
-        let handle = {
-            let mut sessions = runtime.sessions.lock().unwrap_or_else(|e| e.into_inner());
-            sessions.remove(&sid)
-        };
-        if let Some(handle) = handle {
-            let (reply_tx, reply_rx) = mpsc::channel();
-            if handle
-                .send_msg(SessionMsg::Stop { reply: reply_tx })
-                .is_ok()
-            {
-                let _ = reply_rx.recv_timeout(Duration::from_secs(3));
-            }
-            handle.kill_child();
-        }
-        // Always discard any ephemeral Secret Drops owned by this session.
-        {
-            let mut drops = runtime.secret_drops.lock();
-            let now = drops.mono_now_ms();
-            let _ = drops.discard_owner_at(&sid, now);
-        }
+        let _ = runtime.stop_session_sync(&session_id)?;
         Ok::<_, String>(AcpOkDto { ok: true })
     })
     .await
@@ -5100,18 +5475,95 @@ pub async fn acp_session_poll<R: Runtime>(
     let app_for_work = app.clone();
     tauri::async_runtime::spawn_blocking(move || {
         let runtime = app_for_work.state::<AcpAgentsRuntime>();
-        let handle = {
-            let sessions = runtime.sessions.lock().unwrap_or_else(|e| e.into_inner());
-            sessions
-                .get(session_id.trim())
-                .cloned()
-                .ok_or_else(|| format!("Unknown ACP session '{session_id}'"))?
-        };
-        let guard = handle.snapshot.lock().unwrap_or_else(|e| e.into_inner());
-        Ok::<_, String>(guard.to_poll_dto())
+        runtime
+            .session_poll_by_id(&session_id)
+            .ok_or_else(|| format!("Unknown ACP session '{session_id}'"))
     })
     .await
     .map_err(|e| format!("ACP poll task failed: {e}"))?
+}
+
+/// 6a. Lists, adds, or removes custom ACP agent definitions persisted in `shell-state.json`.
+#[tauri::command]
+pub async fn acp_agents_manage<R: Runtime>(
+    app: AppHandle<R>,
+    action: String,
+    id: Option<String>,
+    name: Option<String>,
+    command: Option<String>,
+    args: Option<Vec<String>>,
+) -> Result<AcpAgentsManageDto, String> {
+    let app_for_work = app.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let runtime = app_for_work.state::<AcpAgentsRuntime>();
+        runtime.manage_custom_agents(&action, id, name, command, args)
+    })
+    .await
+    .map_err(|e| format!("ACP agents manage task failed: {e}"))?
+}
+
+/// 6b. Sets an ACP session config option (model, mode, effort, boolean flag) and returns the
+/// updated session info snapshot.
+#[tauri::command]
+pub async fn acp_session_set_option<R: Runtime>(
+    app: AppHandle<R>,
+    session_id: String,
+    option_id: String,
+    value: String,
+) -> Result<AcpSessionOptionResultDto, String> {
+    let app_for_work = app.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let runtime = app_for_work.state::<AcpAgentsRuntime>();
+        let session_info = runtime.session_set_option_sync(&session_id, option_id, value)?;
+        Ok::<_, String>(AcpSessionOptionResultDto {
+            ok: true,
+            session_info,
+        })
+    })
+    .await
+    .map_err(|e| format!("ACP set option task failed: {e}"))?
+}
+
+/// 6c. Queues or steers a prompt in an active ACP coding session.
+#[tauri::command]
+pub async fn acp_session_queue<R: Runtime>(
+    app: AppHandle<R>,
+    session_id: String,
+    prompt: String,
+    steer: Option<bool>,
+) -> Result<AcpQueueResultDto, String> {
+    let app_for_work = app.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let runtime = app_for_work.state::<AcpAgentsRuntime>();
+        runtime.session_queue_sync(&session_id, prompt, steer.unwrap_or(false))
+    })
+    .await
+    .map_err(|e| format!("ACP queue task failed: {e}"))?
+}
+
+/// 6d. Resumes a held prompt queue for an active ACP coding session.
+#[tauri::command]
+pub async fn acp_session_resume_queue<R: Runtime>(
+    app: AppHandle<R>,
+    session_id: String,
+) -> Result<AcpQueueResultDto, String> {
+    let app_for_work = app.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let runtime = app_for_work.state::<AcpAgentsRuntime>();
+        let ok = runtime.session_resume_queue_sync(&session_id)?;
+        let snapshot = runtime.session_poll_by_id(&session_id);
+        let (queued_prompts, queue_held, status) = snapshot
+            .map(|s| (s.queued_prompts, s.queue_held, s.status))
+            .unwrap_or_else(|| (Vec::new(), false, "stopped".to_owned()));
+        Ok::<_, String>(AcpQueueResultDto {
+            ok,
+            queued_prompts,
+            queue_held,
+            status,
+        })
+    })
+    .await
+    .map_err(|e| format!("ACP resume queue task failed: {e}"))?
 }
 
 /// 7. Scans local Claude Code and Codex session logs via `brulion-agentusage` and returns token
@@ -8120,11 +8572,23 @@ mod tests {
                 .push(String::from_utf8_lossy(bytes).into_owned());
         });
 
-        let mcp = build_local_mcp_servers(Some(Path::new("/usr/bin/brulion-cli")), Some("/vault"));
+        let mcp = build_local_mcp_servers(
+            Some(Path::new("/usr/bin/brulion-cli")),
+            Some("/vault"),
+            true,
+        );
         assert_eq!(mcp.len(), 1);
         assert_eq!(mcp[0].name, "brulion");
         assert_eq!(mcp[0].args, vec!["mcp", "--vault", "/vault"]);
-        assert!(build_local_mcp_servers(None, Some("/vault")).is_empty());
+        assert!(build_local_mcp_servers(None, Some("/vault"), true).is_empty());
+        assert!(
+            build_local_mcp_servers(
+                Some(Path::new("/usr/bin/brulion-cli")),
+                Some("/vault"),
+                false
+            )
+            .is_empty()
+        );
 
         let mut client = Client::new(sink, "0.46.2");
         client.open(
@@ -8214,6 +8678,7 @@ mod tests {
             project: String::new(),
             branch: String::new(),
             status: "error".to_owned(),
+            notes_access: false,
             acp_session_id: String::new(),
             capabilities: AcpCapabilitiesDto::default(),
             messages: Vec::new(),
@@ -8962,6 +9427,689 @@ mod tests {
         assert_eq!(
             reloaded.tailscale_url.as_deref(),
             Some("http://nixos.tail1ea20e.ts.net:8891")
+        );
+    }
+
+    #[test]
+    fn notes_mcp_isolation_strictly_gates_vault_server_including_polish_paths() {
+        let cli = Path::new("/usr/local/bin/brulion-cli");
+        let polish_vault = "/home/janusz/notatki-żółć";
+
+        // Strict isolation: notes_access=false must never attach the vault MCP server.
+        assert!(build_local_mcp_servers(Some(cli), Some(polish_vault), false).is_empty());
+        assert!(build_local_mcp_servers(Some(cli), Some("/vault"), false).is_empty());
+
+        // notes_access=true attaches brulion-cli mcp --vault <root> preserving Unicode paths.
+        let attached = build_local_mcp_servers(Some(cli), Some(polish_vault), true);
+        assert_eq!(attached.len(), 1);
+        assert_eq!(attached[0].name, "brulion");
+        assert_eq!(attached[0].command, "/usr/local/bin/brulion-cli");
+        assert_eq!(attached[0].args, vec!["mcp", "--vault", polish_vault]);
+        assert!(attached[0].env.is_empty());
+
+        // Missing CLI or empty/blank vault returns empty even when notes_access=true.
+        assert!(build_local_mcp_servers(None, Some(polish_vault), true).is_empty());
+        assert!(build_local_mcp_servers(Some(cli), None, true).is_empty());
+        assert!(build_local_mcp_servers(Some(cli), Some("   "), true).is_empty());
+    }
+
+    #[test]
+    fn custom_agents_manage_crud_persistence_validation_and_polish_names() {
+        let dir = tempfile::tempdir().unwrap();
+        let state_path = dir.path().join("shell-state.json");
+        let bin_dir = dir.path().join("bin");
+        fs::create_dir_all(&bin_dir).unwrap();
+        let exec_path = bin_dir.join("my-custom-acp");
+        fs::write(&exec_path, "#!/bin/sh\nexit 0\n").unwrap();
+        #[cfg(unix)]
+        fs::set_permissions(&exec_path, fs::Permissions::from_mode(0o755)).unwrap();
+
+        let runtime = AcpAgentsRuntime::with_paths(Some(state_path.clone()), None, None);
+
+        // Initial list contains built-ins and no custom agents.
+        let initial = runtime
+            .manage_custom_agents_in_dirs(
+                std::slice::from_ref(&bin_dir),
+                "list",
+                None,
+                None,
+                None,
+                None,
+            )
+            .expect("list");
+        assert!(initial.custom_agents.is_empty());
+        assert!(initial.agents.iter().any(|a| a.id == "antigravity"));
+        assert!(initial.agents.iter().any(|a| a.id == "claude"));
+
+        // Reject invalid IDs, built-in overwrites, empty/malformed commands, and NUL bytes.
+        assert!(
+            runtime
+                .manage_custom_agents_in_dirs(
+                    std::slice::from_ref(&bin_dir),
+                    "add",
+                    Some("".to_owned()),
+                    Some("Empty".to_owned()),
+                    Some("my-custom-acp".to_owned()),
+                    None,
+                )
+                .is_err()
+        );
+        assert!(
+            runtime
+                .manage_custom_agents_in_dirs(
+                    std::slice::from_ref(&bin_dir),
+                    "add",
+                    Some("Bad ID!".to_owned()),
+                    Some("Bad".to_owned()),
+                    Some("my-custom-acp".to_owned()),
+                    None,
+                )
+                .is_err()
+        );
+        for builtin in ["antigravity", "claude", "codex", "gemini", "opencode"] {
+            assert!(
+                runtime
+                    .manage_custom_agents_in_dirs(
+                        std::slice::from_ref(&bin_dir),
+                        "add",
+                        Some(builtin.to_owned()),
+                        Some("Override".to_owned()),
+                        Some("my-custom-acp".to_owned()),
+                        None,
+                    )
+                    .is_err()
+            );
+        }
+        assert!(
+            runtime
+                .manage_custom_agents_in_dirs(
+                    std::slice::from_ref(&bin_dir),
+                    "add",
+                    Some("unclosed".to_owned()),
+                    None,
+                    Some("my-custom-acp 'unclosed".to_owned()),
+                    None,
+                )
+                .is_err()
+        );
+        assert!(
+            runtime
+                .manage_custom_agents_in_dirs(
+                    std::slice::from_ref(&bin_dir),
+                    "add",
+                    Some("nul-cmd".to_owned()),
+                    None,
+                    Some("my-custom-acp\0--acp".to_owned()),
+                    None,
+                )
+                .is_err()
+        );
+        assert!(
+            runtime
+                .manage_custom_agents_in_dirs(
+                    std::slice::from_ref(&bin_dir),
+                    "add",
+                    Some("nul-arg".to_owned()),
+                    None,
+                    Some("my-custom-acp".to_owned()),
+                    Some(vec!["--flag\0bad".to_owned()]),
+                )
+                .is_err()
+        );
+        assert!(
+            runtime
+                .manage_custom_agents_in_dirs(
+                    std::slice::from_ref(&bin_dir),
+                    "add",
+                    Some("empty-cmd".to_owned()),
+                    None,
+                    Some("   ".to_owned()),
+                    None,
+                )
+                .is_err()
+        );
+
+        // Add valid custom agent with Polish display name.
+        let added = runtime
+            .manage_custom_agents_in_dirs(
+                std::slice::from_ref(&bin_dir),
+                "add",
+                Some("moj-agent".to_owned()),
+                Some("Mój agent żółć".to_owned()),
+                Some("my-custom-acp --stdio".to_owned()),
+                Some(vec!["--mode".to_owned(), "acp".to_owned()]),
+            )
+            .expect("add custom agent");
+        assert_eq!(added.custom_agents.len(), 1);
+        assert_eq!(added.custom_agents[0].id, "moj-agent");
+        assert_eq!(added.custom_agents[0].name, "Mój agent żółć");
+        let discovered = added
+            .agents
+            .iter()
+            .find(|a| a.id == "moj-agent")
+            .expect("custom agent discovered");
+        assert!(discovered.installed);
+        assert_eq!(discovered.name, "Mój agent żółć");
+        assert_eq!(discovered.args, vec!["--stdio", "--mode", "acp"]);
+
+        // Reject duplicate custom agent ID.
+        assert!(
+            runtime
+                .manage_custom_agents_in_dirs(
+                    std::slice::from_ref(&bin_dir),
+                    "add",
+                    Some("moj-agent".to_owned()),
+                    Some("Dup".to_owned()),
+                    Some("my-custom-acp".to_owned()),
+                    None,
+                )
+                .is_err()
+        );
+
+        // Reload from disk and verify persistence.
+        let reloaded = AcpAgentsRuntime::with_paths(Some(state_path.clone()), None, None);
+        let listed = reloaded
+            .manage_custom_agents_in_dirs(
+                std::slice::from_ref(&bin_dir),
+                "list",
+                None,
+                None,
+                None,
+                None,
+            )
+            .expect("reloaded list");
+        assert_eq!(listed.custom_agents.len(), 1);
+        assert_eq!(listed.custom_agents[0].name, "Mój agent żółć");
+
+        // Reject removing built-in or unknown custom agents, and unsupported actions.
+        assert!(
+            reloaded
+                .manage_custom_agents_in_dirs(
+                    std::slice::from_ref(&bin_dir),
+                    "remove",
+                    Some("claude".to_owned()),
+                    None,
+                    None,
+                    None,
+                )
+                .is_err()
+        );
+        assert!(
+            reloaded
+                .manage_custom_agents_in_dirs(
+                    std::slice::from_ref(&bin_dir),
+                    "remove",
+                    Some("missing".to_owned()),
+                    None,
+                    None,
+                    None,
+                )
+                .is_err()
+        );
+        assert!(
+            reloaded
+                .manage_custom_agents_in_dirs(
+                    std::slice::from_ref(&bin_dir),
+                    "explode",
+                    None,
+                    None,
+                    None,
+                    None,
+                )
+                .is_err()
+        );
+
+        // Remove persisted custom agent and verify it stays gone after reload.
+        let removed = reloaded
+            .manage_custom_agents_in_dirs(
+                std::slice::from_ref(&bin_dir),
+                "remove",
+                Some("moj-agent".to_owned()),
+                None,
+                None,
+                None,
+            )
+            .expect("remove custom agent");
+        assert!(removed.custom_agents.is_empty());
+        let reloaded2 = AcpAgentsRuntime::with_paths(Some(state_path), None, None);
+        let listed2 = reloaded2
+            .manage_custom_agents_in_dirs(
+                std::slice::from_ref(&bin_dir),
+                "list",
+                None,
+                None,
+                None,
+                None,
+            )
+            .expect("reloaded2 list");
+        assert!(listed2.custom_agents.is_empty());
+    }
+
+    #[test]
+    fn turn_input_resume_initial_config_and_first_prompt_context_handoff() {
+        let mut init_cfg = BTreeMap::new();
+        init_cfg.insert("model".to_owned(), "gemini-2.5-pro".to_owned());
+        init_cfg.insert("  ".to_owned(), "ignored".to_owned());
+        let open = build_open_turn_input("/repo", &[], Some("  sess_resume_1  "), &init_cfg);
+        assert_eq!(open.resume, "sess_resume_1");
+        assert_eq!(
+            open.config.get("model"),
+            Some(&QtValue::from("gemini-2.5-pro"))
+        );
+        assert_eq!(open.config.len(), 1);
+
+        // While opening (`session_already_open == false`), prefix goes ONLY in first_prompt.
+        let before_open = build_prompt_turn_input(
+            "/repo",
+            &[],
+            false,
+            false,
+            Some("sess_resume_1"),
+            Some("Handoff: zażółć gęślą jaźń"),
+            &init_cfg,
+            "t1",
+            "User prompt",
+            &[],
+            Some("plan"),
+        );
+        assert_eq!(before_open.resume, "sess_resume_1");
+        assert_eq!(before_open.first_prompt.len(), 2);
+        assert_eq!(
+            before_open.first_prompt[0].text,
+            "Handoff: zażółć gęślą jaźń"
+        );
+        assert_eq!(before_open.first_prompt[1].text, "User prompt");
+        assert_eq!(before_open.prompt.len(), 1);
+        assert_eq!(before_open.prompt[0].text, "User prompt");
+        assert_eq!(before_open.config.get("mode"), Some(&QtValue::from("plan")));
+
+        // After open on a fresh session, wire prompt carries prefix so Client::send_prompt sends it.
+        let after_open_fresh = build_prompt_turn_input(
+            "/repo",
+            &[],
+            true,
+            false,
+            Some("sess_ignored"),
+            Some("Handoff: zażółć gęślą jaźń"),
+            &BTreeMap::new(),
+            "t2",
+            "User prompt",
+            &[],
+            None,
+        );
+        assert!(after_open_fresh.resume.is_empty());
+        assert_eq!(after_open_fresh.prompt.len(), 2);
+        assert_eq!(
+            after_open_fresh.prompt[0].text,
+            "Handoff: zażółć gęślą jaźń"
+        );
+        assert_eq!(after_open_fresh.prompt[1].text, "User prompt");
+
+        // After open on a resumed session, wire prompt stays clean (history already lives in session).
+        let after_open_resumed = build_prompt_turn_input(
+            "/repo",
+            &[],
+            true,
+            true,
+            Some("sess_resume_1"),
+            Some("Handoff ignored on resumed"),
+            &BTreeMap::new(),
+            "t3",
+            "Follow up",
+            &[],
+            None,
+        );
+        assert_eq!(after_open_resumed.prompt.len(), 1);
+        assert_eq!(after_open_resumed.prompt[0].text, "Follow up");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn live_session_option_queue_steer_resume_handoff_and_notes_access_round_trip() {
+        let dir = tempfile::tempdir().unwrap();
+        let cwd = dir.path().join("repo");
+        fs::create_dir_all(&cwd).unwrap();
+        let log_path = dir.path().join("wire.jsonl");
+        let release_path = dir.path().join("release");
+        let script_path = dir.path().join("mock-acp.py");
+
+        let script = r#"#!/usr/bin/env python3
+import json, os, sys, threading, time
+
+log_path = sys.argv[1]
+release_path = sys.argv[2]
+lock = threading.Lock()
+state = {"model": "alpha", "effort": "low", "cancelled": False}
+
+def log(obj):
+    with lock:
+        with open(log_path, "a", encoding="utf-8") as f:
+            f.write(json.dumps(obj, ensure_ascii=False) + "\n")
+
+def send(obj):
+    with lock:
+        sys.stdout.write(json.dumps(obj, ensure_ascii=False) + "\n")
+        sys.stdout.flush()
+
+def config_options():
+    return [
+        {
+            "id": "model",
+            "name": "Model",
+            "category": "model",
+            "type": "select",
+            "currentValue": state["model"],
+            "options": [
+                {"value": "alpha", "name": "Alpha"},
+                {"value": "beta", "name": "Beta"},
+            ],
+        },
+        {
+            "id": "effort",
+            "name": "Effort",
+            "category": "thought_level",
+            "type": "select",
+            "currentValue": state["effort"],
+            "options": [
+                {"value": "low", "name": "Low"},
+                {"value": "high", "name": "High"},
+            ],
+        },
+    ]
+
+def handle_prompt(req_id, params):
+    text = " ".join(b.get("text", "") for b in params.get("prompt", []))
+    send({
+        "jsonrpc": "2.0",
+        "method": "session/update",
+        "params": {
+            "sessionId": params.get("sessionId", "s1"),
+            "update": {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": f"ACK:{text}"}},
+        },
+    })
+    if "HOLD" in text:
+        deadline = time.time() + 10.0
+        while time.time() < deadline and not state["cancelled"] and not os.path.exists(release_path):
+            time.sleep(0.02)
+        stop = "cancelled" if state["cancelled"] else "end_turn"
+        state["cancelled"] = False
+        send({"jsonrpc": "2.0", "id": req_id, "result": {"stopReason": stop}})
+    else:
+        send({"jsonrpc": "2.0", "id": req_id, "result": {"stopReason": "end_turn"}})
+
+for raw in sys.stdin:
+    line = raw.strip()
+    if not line:
+        continue
+    msg = json.loads(line)
+    log(msg)
+    method = msg.get("method")
+    req_id = msg.get("id")
+    params = msg.get("params") or {}
+    if method == "initialize":
+        send({
+            "jsonrpc": "2.0",
+            "id": req_id,
+            "result": {
+                "protocolVersion": 1,
+                "agentInfo": {"name": "Mock ACP", "version": "1.0.0"},
+                "agentCapabilities": {"loadSession": True, "sessionCapabilities": {"resume": {}}},
+            },
+        })
+    elif method == "session/new":
+        send({
+            "jsonrpc": "2.0",
+            "id": req_id,
+            "result": {"sessionId": "acp_fresh_żółć", "configOptions": config_options()},
+        })
+    elif method == "session/resume":
+        send({
+            "jsonrpc": "2.0",
+            "id": req_id,
+            "result": {"sessionId": params.get("sessionId", "res_123"), "configOptions": config_options()},
+        })
+    elif method == "session/set_config_option":
+        cid = params.get("configId")
+        val = params.get("value")
+        if cid in state and isinstance(val, str):
+            state[cid] = val
+        send({
+            "jsonrpc": "2.0",
+            "id": req_id,
+            "result": {"configOptions": config_options()},
+        })
+    elif method == "session/prompt":
+        state["cancelled"] = False
+        threading.Thread(target=handle_prompt, args=(req_id, params), daemon=True).start()
+    elif method == "session/cancel":
+        state["cancelled"] = True
+"#;
+        fs::write(&script_path, script).unwrap();
+        fs::set_permissions(&script_path, fs::Permissions::from_mode(0o755)).unwrap();
+
+        let state_path = dir.path().join("shell-state.json");
+        let runtime = AcpAgentsRuntime::with_paths(Some(state_path), None, None);
+        let app = tauri::test::mock_app();
+        app.manage(Mutex::new(AppBackend::default()));
+
+        let wait_until = |pred: &dyn Fn() -> bool| {
+            let deadline = Instant::now() + Duration::from_secs(5);
+            while Instant::now() < deadline {
+                if pred() {
+                    return true;
+                }
+                thread::sleep(Duration::from_millis(20));
+            }
+            false
+        };
+
+        // 1. Fresh session with notes_access=false, initial_config, and first_prompt_context handoff.
+        let mut initial_config = BTreeMap::new();
+        initial_config.insert("model".to_owned(), "beta".to_owned());
+        let started = runtime
+            .start_session_for_thread(
+                app.handle(),
+                LocalAcpSessionStartSpec {
+                    agent_id: "mock-fresh".to_owned(),
+                    working_dir: cwd.to_string_lossy().into_owned(),
+                    custom_command: Some(script_path.to_string_lossy().into_owned()),
+                    custom_args: Some(vec![
+                        log_path.to_string_lossy().into_owned(),
+                        release_path.to_string_lossy().into_owned(),
+                    ]),
+                    notes_access: false,
+                    first_prompt_context: Some("Kontekst: zażółć gęślą jaźń".to_owned()),
+                    initial_config,
+                    ..LocalAcpSessionStartSpec::default()
+                },
+            )
+            .expect("start fresh session");
+
+        assert!(!started.notes_access);
+        assert_eq!(
+            runtime.session_notes_access(&started.session_id),
+            Some(false)
+        );
+        assert!(wait_until(&|| {
+            runtime
+                .session_acp_session_id(&started.session_id)
+                .as_deref()
+                == Some("acp_fresh_żółć")
+                && runtime
+                    .session_poll_by_id(&started.session_id)
+                    .is_some_and(|p| p.status == "ready" && p.session_info.is_some())
+        }));
+
+        // Verify initial_config applied model=beta and no vault MCP server was attached.
+        let poll_ready = runtime.session_poll_by_id(&started.session_id).unwrap();
+        assert!(!poll_ready.notes_access);
+        let model_opt = poll_ready
+            .session_info
+            .as_ref()
+            .unwrap()
+            .options
+            .iter()
+            .find(|o| o.id == "model")
+            .unwrap();
+        assert_eq!(model_opt.current_value, serde_json::json!("beta"));
+
+        // Switch effort option via session_set_option_sync.
+        let updated_info = runtime
+            .session_set_option_sync(&started.session_id, "effort".to_owned(), "high".to_owned())
+            .expect("set option");
+        assert!(updated_info.is_some());
+        assert!(wait_until(&|| {
+            runtime
+                .session_poll_by_id(&started.session_id)
+                .and_then(|p| p.session_info)
+                .and_then(|info| info.options.into_iter().find(|o| o.id == "effort"))
+                .is_some_and(|o| o.current_value == serde_json::json!("high"))
+        }));
+
+        // First prompt carries handoff context on wire, while UI transcript stays clean.
+        runtime
+            .session_send_with_mode(&started.session_id, "HOLD first".to_owned(), "prompt")
+            .expect("send first prompt");
+        assert!(wait_until(&|| {
+            runtime
+                .session_poll_by_id(&started.session_id)
+                .is_some_and(|p| p.status == "working")
+        }));
+        let working_poll = runtime.session_poll_by_id(&started.session_id).unwrap();
+        assert_eq!(
+            working_poll.messages.first().map(|m| m.text.as_str()),
+            Some("HOLD first")
+        );
+
+        // Queue a prompt while turn 1 is in flight.
+        let queued = runtime
+            .session_queue_sync(&started.session_id, "queued-next".to_owned(), false)
+            .expect("queue prompt");
+        assert!(queued.ok);
+        assert_eq!(queued.queued_prompts, vec!["queued-next"]);
+        assert!(!queued.queue_held);
+
+        // Cancel holds the queue; session_resume_queue_sync releases and runs queued-next.
+        assert!(runtime.session_cancel(&started.session_id).expect("cancel"));
+        let held_poll = runtime.session_poll_by_id(&started.session_id).unwrap();
+        assert!(held_poll.queue_held);
+        assert_eq!(held_poll.queued_prompts, vec!["queued-next"]);
+        assert!(
+            runtime
+                .session_resume_queue_sync(&started.session_id)
+                .expect("resume queue")
+        );
+        assert!(wait_until(&|| {
+            runtime
+                .session_poll_by_id(&started.session_id)
+                .is_some_and(|p| {
+                    p.queued_prompts.is_empty()
+                        && !p.queue_held
+                        && p.messages.iter().any(|m| m.text == "queued-next")
+                })
+        }));
+
+        // Steer while a HOLD prompt is running cancels it and dispatches the steer prompt.
+        assert!(wait_until(&|| {
+            runtime
+                .session_poll_by_id(&started.session_id)
+                .is_some_and(|p| p.status == "ready")
+        }));
+        runtime
+            .session_send_with_mode(&started.session_id, "HOLD second".to_owned(), "prompt")
+            .expect("send second HOLD");
+        assert!(wait_until(&|| {
+            runtime
+                .session_poll_by_id(&started.session_id)
+                .is_some_and(|p| p.status == "working")
+        }));
+        let steered = runtime
+            .session_queue_sync(&started.session_id, "steer-now".to_owned(), true)
+            .expect("steer prompt");
+        assert!(steered.ok);
+        assert!(wait_until(&|| {
+            runtime
+                .session_poll_by_id(&started.session_id)
+                .is_some_and(|p| {
+                    p.messages.iter().any(|m| m.text == "steer-now")
+                        && p.messages
+                            .iter()
+                            .any(|m| m.role == "assistant" && m.text.contains("ACK:steer-now"))
+                })
+        }));
+
+        assert!(
+            runtime
+                .stop_session_sync(&started.session_id)
+                .expect("stop")
+        );
+        assert!(
+            !runtime
+                .stop_session_sync(&started.session_id)
+                .expect("stop again")
+        );
+
+        // Verify wire log: no brulion MCP server, handoff context sent ONLY on first prompt.
+        let wire = fs::read_to_string(&log_path).expect("read wire log");
+        let lines: Vec<serde_json::Value> = wire
+            .lines()
+            .map(|l| serde_json::from_str(l).unwrap())
+            .collect();
+        let new_req = lines
+            .iter()
+            .find(|v| v.get("method").and_then(|m| m.as_str()) == Some("session/new"))
+            .expect("session/new request");
+        assert_eq!(
+            new_req["params"]["mcpServers"]
+                .as_array()
+                .map(|a| a.len())
+                .unwrap_or(0),
+            0
+        );
+        let prompt_reqs: Vec<&serde_json::Value> = lines
+            .iter()
+            .filter(|v| v.get("method").and_then(|m| m.as_str()) == Some("session/prompt"))
+            .collect();
+        assert!(prompt_reqs.len() >= 3);
+        let first_wire_text = prompt_reqs[0]["params"]["prompt"].to_string();
+        assert!(first_wire_text.contains("Kontekst: zażółć gęślą jaźń"));
+        assert!(first_wire_text.contains("HOLD first"));
+        let second_wire_text = prompt_reqs[1]["params"]["prompt"].to_string();
+        assert!(!second_wire_text.contains("Kontekst: zażółć gęślą jaźń"));
+        assert!(second_wire_text.contains("queued-next"));
+
+        // 2. Verify resume_acp_session_id sends session/resume over the wire.
+        let log_resume = dir.path().join("wire-resume.jsonl");
+        let resumed = runtime
+            .start_session_for_thread(
+                app.handle(),
+                LocalAcpSessionStartSpec {
+                    agent_id: "mock-resume".to_owned(),
+                    working_dir: cwd.to_string_lossy().into_owned(),
+                    custom_command: Some(script_path.to_string_lossy().into_owned()),
+                    custom_args: Some(vec![
+                        log_resume.to_string_lossy().into_owned(),
+                        release_path.to_string_lossy().into_owned(),
+                    ]),
+                    notes_access: false,
+                    resume_acp_session_id: Some("res_123".to_owned()),
+                    ..LocalAcpSessionStartSpec::default()
+                },
+            )
+            .expect("start resumed session");
+        assert!(wait_until(&|| {
+            runtime
+                .session_acp_session_id(&resumed.session_id)
+                .as_deref()
+                == Some("res_123")
+        }));
+        let resume_wire = fs::read_to_string(&log_resume).expect("read resume wire log");
+        assert!(resume_wire.contains("\"session/resume\""));
+        assert!(resume_wire.contains("\"res_123\""));
+        assert!(
+            runtime
+                .stop_session_sync(&resumed.session_id)
+                .expect("stop resumed")
         );
     }
 }

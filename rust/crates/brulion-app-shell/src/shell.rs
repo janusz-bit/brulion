@@ -6607,6 +6607,16 @@ impl AppShell {
                     default_notes_project.clone()
                 };
                 let branch = (!conv.branch.is_empty()).then(|| conv.branch.clone());
+                let worktree_path = (!conv.worktree.is_empty()).then(|| conv.worktree.clone());
+                let env_mode = if worktree_path.is_some() {
+                    Some("worktree".to_string())
+                } else if mode == AgentMode::Notes {
+                    Some("notes".to_string())
+                } else {
+                    None
+                };
+                let target_device_id = (!conv.computer.is_empty()).then(|| conv.computer.clone());
+                let notes_access = (mode == AgentMode::Notes).then_some(true);
                 let model = if !conv.partner.is_empty() {
                     conv.partner.clone()
                 } else {
@@ -6666,6 +6676,12 @@ impl AppShell {
                     fork_from_message_id: None,
                     branch_label: None,
                     updated_at_ms: mtime_ms,
+                    notes_access,
+                    acp_agent_id: None,
+                    acp_session_id: None,
+                    worktree_path,
+                    env_mode,
+                    target_device_id,
                 });
             }
         }
@@ -6904,6 +6920,20 @@ impl AppShell {
         }
     }
 
+    fn non_empty_trimmed(value: Option<String>) -> Option<String> {
+        value.and_then(|raw| {
+            let trimmed = raw.trim();
+            (!trimmed.is_empty()).then(|| trimmed.to_owned())
+        })
+    }
+
+    fn apply_opt_trimmed(target: &mut Option<String>, incoming: Option<String>) {
+        if let Some(raw) = incoming {
+            let trimmed = raw.trim();
+            *target = (!trimmed.is_empty()).then(|| trimmed.to_owned());
+        }
+    }
+
     fn agents_send(&mut self, params: AgentsSendParams) -> AgentsSendResult {
         let now_ms = self.clock.now_utc_ms();
         let now_label = clock_time(self.clock.now_local().time());
@@ -6913,7 +6943,28 @@ impl AppShell {
             .and_then(|id| self.agent_threads.iter().position(|t| t.id == id));
 
         let pos = match existing_pos {
-            Some(idx) => idx,
+            Some(idx) => {
+                let thread = &mut self.agent_threads[idx];
+                if let Some(project) = Self::non_empty_trimmed(params.project) {
+                    thread.project = project;
+                }
+                if let Some(model) = Self::non_empty_trimmed(params.model) {
+                    thread.model = model;
+                }
+                if let Some(mode) = params.mode {
+                    thread.mode = mode;
+                }
+                if let Some(notes_access) = params.notes_access {
+                    thread.notes_access = Some(notes_access);
+                }
+                Self::apply_opt_trimmed(&mut thread.branch, params.branch);
+                Self::apply_opt_trimmed(&mut thread.acp_agent_id, params.acp_agent_id);
+                Self::apply_opt_trimmed(&mut thread.acp_session_id, params.acp_session_id);
+                Self::apply_opt_trimmed(&mut thread.worktree_path, params.worktree_path);
+                Self::apply_opt_trimmed(&mut thread.env_mode, params.env_mode);
+                Self::apply_opt_trimmed(&mut thread.target_device_id, params.target_device_id);
+                idx
+            }
             None => {
                 let id = self.next_id("thread");
                 let raw_title = params
@@ -6928,20 +6979,19 @@ impl AppShell {
                     });
                 let title: String = raw_title.chars().take(48).collect();
                 let mode = params.mode.unwrap_or(AgentMode::Notes);
-                let project = params
-                    .project
-                    .filter(|p| !p.trim().is_empty())
+                let project = Self::non_empty_trimmed(params.project)
                     .unwrap_or_else(|| self.default_agent_project(mode));
+                let notes_access = params
+                    .notes_access
+                    .or_else(|| (mode == AgentMode::Notes).then_some(true));
                 self.agent_threads.insert(
                     0,
                     AgentThread {
                         id,
                         title,
                         project,
-                        branch: None,
-                        model: params
-                            .model
-                            .filter(|m| !m.trim().is_empty())
+                        branch: Self::non_empty_trimmed(params.branch),
+                        model: Self::non_empty_trimmed(params.model)
                             .unwrap_or_else(|| "local-shell".to_string()),
                         mode,
                         state: AgentThreadState::Idle,
@@ -6953,6 +7003,12 @@ impl AppShell {
                         fork_from_message_id: None,
                         branch_label: None,
                         updated_at_ms: now_ms,
+                        notes_access,
+                        acp_agent_id: Self::non_empty_trimmed(params.acp_agent_id),
+                        acp_session_id: Self::non_empty_trimmed(params.acp_session_id),
+                        worktree_path: Self::non_empty_trimmed(params.worktree_path),
+                        env_mode: Self::non_empty_trimmed(params.env_mode),
+                        target_device_id: Self::non_empty_trimmed(params.target_device_id),
                     },
                 );
                 0
@@ -7072,6 +7128,10 @@ impl AppShell {
             thread.unread = Some(false);
             thread.updated_ago = now_label;
             thread.updated_at_ms = now_ms;
+        } else if existing_pos.is_some() {
+            let thread = &mut self.agent_threads[pos];
+            thread.updated_ago = now_label;
+            thread.updated_at_ms = now_ms;
         }
 
         let thread_snapshot = self.agent_threads[pos].clone();
@@ -7138,6 +7198,12 @@ impl AppShell {
             fork_from_message_id: params.from_message_id,
             branch_label: Some(src.title),
             updated_at_ms: now_ms,
+            notes_access: src.notes_access,
+            acp_agent_id: src.acp_agent_id.clone(),
+            acp_session_id: src.acp_session_id.clone(),
+            worktree_path: src.worktree_path.clone(),
+            env_mode: src.env_mode.clone(),
+            target_device_id: src.target_device_id.clone(),
         };
         self.agent_threads.insert(0, forked.clone());
         let forked = self.persist_agent_thread(&forked);
@@ -7188,38 +7254,68 @@ impl AppShell {
             .and_then(|id| self.agent_threads.iter().position(|t| t.id == id));
 
         let pos = match existing_pos {
-            Some(idx) => idx,
+            Some(idx) => {
+                let thread = &mut self.agent_threads[idx];
+                if let Some(title) = Self::non_empty_trimmed(params.title) {
+                    thread.title = title.chars().take(80).collect();
+                }
+                if let Some(project) = Self::non_empty_trimmed(params.project) {
+                    thread.project = project;
+                }
+                if let Some(m) = Self::non_empty_trimmed(params.model) {
+                    thread.model = m;
+                }
+                if let Some(mode) = params.mode {
+                    thread.mode = mode;
+                }
+                if let Some(notes_access) = params.notes_access {
+                    thread.notes_access = Some(notes_access);
+                }
+                Self::apply_opt_trimmed(&mut thread.acp_agent_id, params.acp_agent_id);
+                Self::apply_opt_trimmed(&mut thread.acp_session_id, params.acp_session_id);
+                Self::apply_opt_trimmed(&mut thread.worktree_path, params.worktree_path);
+                Self::apply_opt_trimmed(&mut thread.branch, params.branch);
+                Self::apply_opt_trimmed(&mut thread.env_mode, params.env_mode);
+                Self::apply_opt_trimmed(&mut thread.target_device_id, params.target_device_id);
+                Self::apply_opt_trimmed(&mut thread.parent_thread_id, params.parent_thread_id);
+                Self::apply_opt_trimmed(
+                    &mut thread.fork_from_message_id,
+                    params.fork_from_message_id,
+                );
+                Self::apply_opt_trimmed(&mut thread.branch_label, params.branch_label);
+                idx
+            }
             None => {
-                let id = params
-                    .thread_id
-                    .clone()
-                    .filter(|s| !s.trim().is_empty())
+                let id = Self::non_empty_trimmed(params.thread_id)
                     .unwrap_or_else(|| self.next_id("thread"));
-                let raw_title = params
-                    .title
-                    .as_deref()
-                    .or(params.user_message.as_deref())
-                    .map(str::trim)
-                    .filter(|s| !s.is_empty())
-                    .unwrap_or("AI Chat");
-                let title: String = raw_title.chars().take(60).collect();
+                let explicit_title = Self::non_empty_trimmed(params.title);
+                let title: String = if let Some(explicit) = explicit_title {
+                    explicit.chars().take(80).collect()
+                } else {
+                    params
+                        .user_message
+                        .as_deref()
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .unwrap_or("AI Chat")
+                        .chars()
+                        .take(60)
+                        .collect()
+                };
                 let mode = params.mode.unwrap_or(AgentMode::Notes);
-                let project = params
-                    .project
-                    .clone()
-                    .filter(|p| !p.trim().is_empty())
+                let project = Self::non_empty_trimmed(params.project)
                     .unwrap_or_else(|| self.default_agent_project(mode));
+                let notes_access = params
+                    .notes_access
+                    .or_else(|| (mode == AgentMode::Notes).then_some(true));
                 self.agent_threads.insert(
                     0,
                     AgentThread {
                         id,
                         title,
                         project,
-                        branch: None,
-                        model: params
-                            .model
-                            .clone()
-                            .filter(|m| !m.trim().is_empty())
+                        branch: Self::non_empty_trimmed(params.branch),
+                        model: Self::non_empty_trimmed(params.model)
                             .unwrap_or_else(|| "ai".to_string()),
                         mode,
                         state: AgentThreadState::Idle,
@@ -7227,26 +7323,35 @@ impl AppShell {
                         unread: Some(false),
                         changed_files_count: 0,
                         messages: Vec::new(),
-                        parent_thread_id: None,
-                        fork_from_message_id: None,
-                        branch_label: None,
+                        parent_thread_id: Self::non_empty_trimmed(params.parent_thread_id),
+                        fork_from_message_id: Self::non_empty_trimmed(params.fork_from_message_id),
+                        branch_label: Self::non_empty_trimmed(params.branch_label),
                         updated_at_ms: now_ms,
+                        notes_access,
+                        acp_agent_id: Self::non_empty_trimmed(params.acp_agent_id),
+                        acp_session_id: Self::non_empty_trimmed(params.acp_session_id),
+                        worktree_path: Self::non_empty_trimmed(params.worktree_path),
+                        env_mode: Self::non_empty_trimmed(params.env_mode),
+                        target_device_id: Self::non_empty_trimmed(params.target_device_id),
                     },
                 );
                 0
             }
         };
 
-        let user_msg_id = self.next_id("msg");
-        let assistant_msg_id = self.next_id("msg");
+        let user_text = params.user_message.filter(|s| !s.trim().is_empty());
+        let has_assistant_payload = params
+            .assistant_message
+            .as_deref()
+            .is_some_and(|s| !s.trim().is_empty())
+            || params.proposed_changes.is_some()
+            || params.question.is_some()
+            || params.drawings.is_some();
+
+        let user_msg_id = user_text.is_some().then(|| self.next_id("msg"));
+        let assistant_msg_id = has_assistant_payload.then(|| self.next_id("msg"));
         let thread = &mut self.agent_threads[pos];
-        if let Some(m) = params.model.filter(|s| !s.trim().is_empty()) {
-            thread.model = m;
-        }
-        if let Some(mode) = params.mode {
-            thread.mode = mode;
-        }
-        if let Some(user_text) = params.user_message.filter(|s| !s.trim().is_empty()) {
+        if let (Some(user_msg_id), Some(user_text)) = (user_msg_id, user_text) {
             thread.messages.push(AgentMessage {
                 id: user_msg_id,
                 role: AgentMessageRole::User,
@@ -7262,11 +7367,7 @@ impl AppShell {
                 drawings: None,
             });
         }
-        if params.assistant_message.is_some()
-            || params.proposed_changes.is_some()
-            || params.question.is_some()
-            || params.drawings.is_some()
-        {
+        if let Some(assistant_msg_id) = assistant_msg_id {
             let proposed = params.proposed_changes;
             if let Some(ref changes) = proposed {
                 thread.changed_files_count = thread.changed_files_count.max(changes.len());

@@ -361,6 +361,21 @@ sub-conversations, scheduled conversations, notifications, unread marks, search.
   — the partner when it is one, else the agent of the same id (a partner paired from a computer,
   `<computer>-claude`, finds `claude`), else the first one —, a thread of another computer's project by
   that computer's agents the same way (below).
+* **Tauri shell ACP-first auto-orchestrator (`src-tauri/src/remote_threads.rs`, `acp_agents.rs`)**:
+  `acp_thread_send` automatically manages the full thread lifecycle so users simply start threads and
+  write messages — resolving target agents (`agentId` → `model` → persisted `acpAgentId` → priority
+  auto-selection across `claude`, `codex`, `opencode`, `antigravity`, `gemini`, and custom agents via
+  `acp_agents_manage`, surfacing `needsAcpSetup` if none is installed), provisioning isolated git
+  worktrees (`~/.brulion/worktrees/<project>/<slug>`, branch `brulion/<slug>`, Polish diacritics folded)
+  or scratch folders (`~/.brulion/scratch/<yyyy-MM-dd>-<slug>`), enforcing strict Notes MCP isolation
+  (`notesAccess: false` by default in `build`/`plan` mode, `true` in `notes` mode or when explicitly
+  enabled on a project thread), resuming persisted `acpSessionId`s or handing off recent transcript
+  context on agent/policy switches, and supporting live `queue` / `steer` (`acp_session_queue`,
+  `acp_session_resume_queue`) and live config options (`acp_session_set_option`). Mid-thread Notes
+  access toggling (`acp_thread_set_notes_access`) persists `notesAccess` and cleanly restarts an idle
+  linked session with handoff context, while `acp_thread_delegate` spawns a linked child thread
+  (`parentThreadId`, `forkFromMessageId`, `branchLabel`) delegated to another ACP agent in either the
+  parent workspace (`envMode: "same"`) or a fresh isolated worktree (`envMode: "worktree"`).
 
 ## Projects of two computers with one id
 

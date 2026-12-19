@@ -31,7 +31,15 @@ pub(crate) struct ThreadBase {
     mode: AgentMode,
     state: AgentThreadState,
     unread: Option<bool>,
+    parent_thread_id: Option<String>,
+    fork_from_message_id: Option<String>,
     branch_label: Option<String>,
+    notes_access: Option<bool>,
+    acp_agent_id: Option<String>,
+    acp_session_id: Option<String>,
+    worktree_path: Option<String>,
+    env_mode: Option<String>,
+    target_device_id: Option<String>,
     /// Each message's fingerprint by its id.
     messages: HashMap<String, u64>,
 }
@@ -46,7 +54,15 @@ impl ThreadBase {
             mode: thread.mode,
             state: thread.state,
             unread: thread.unread,
+            parent_thread_id: thread.parent_thread_id.clone(),
+            fork_from_message_id: thread.fork_from_message_id.clone(),
             branch_label: thread.branch_label.clone(),
+            notes_access: thread.notes_access,
+            acp_agent_id: thread.acp_agent_id.clone(),
+            acp_session_id: thread.acp_session_id.clone(),
+            worktree_path: thread.worktree_path.clone(),
+            env_mode: thread.env_mode.clone(),
+            target_device_id: thread.target_device_id.clone(),
             messages: thread
                 .messages
                 .iter()
@@ -144,14 +160,66 @@ pub(crate) fn merge_thread(
         base.map(|b| &b.branch_label),
         theirs_newer,
     );
-    merged.parent_thread_id = ours
-        .parent_thread_id
-        .clone()
-        .or_else(|| theirs.parent_thread_id.clone());
-    merged.fork_from_message_id = ours
-        .fork_from_message_id
-        .clone()
-        .or_else(|| theirs.fork_from_message_id.clone());
+    merged.notes_access = pick(
+        &ours.notes_access,
+        &theirs.notes_access,
+        base.map(|b| &b.notes_access),
+        theirs_newer,
+    );
+    merged.acp_agent_id = pick(
+        &ours.acp_agent_id,
+        &theirs.acp_agent_id,
+        base.map(|b| &b.acp_agent_id),
+        theirs_newer,
+    );
+    merged.acp_session_id = pick(
+        &ours.acp_session_id,
+        &theirs.acp_session_id,
+        base.map(|b| &b.acp_session_id),
+        theirs_newer,
+    );
+    merged.worktree_path = pick(
+        &ours.worktree_path,
+        &theirs.worktree_path,
+        base.map(|b| &b.worktree_path),
+        theirs_newer,
+    );
+    merged.env_mode = pick(
+        &ours.env_mode,
+        &theirs.env_mode,
+        base.map(|b| &b.env_mode),
+        theirs_newer,
+    );
+    merged.target_device_id = pick(
+        &ours.target_device_id,
+        &theirs.target_device_id,
+        base.map(|b| &b.target_device_id),
+        theirs_newer,
+    );
+    merged.parent_thread_id = match base {
+        Some(base) => pick(
+            &ours.parent_thread_id,
+            &theirs.parent_thread_id,
+            Some(&base.parent_thread_id),
+            theirs_newer,
+        ),
+        None => ours
+            .parent_thread_id
+            .clone()
+            .or_else(|| theirs.parent_thread_id.clone()),
+    };
+    merged.fork_from_message_id = match base {
+        Some(base) => pick(
+            &ours.fork_from_message_id,
+            &theirs.fork_from_message_id,
+            Some(&base.fork_from_message_id),
+            theirs_newer,
+        ),
+        None => ours
+            .fork_from_message_id
+            .clone()
+            .or_else(|| theirs.fork_from_message_id.clone()),
+    };
     merged.changed_files_count = ours.changed_files_count.max(theirs.changed_files_count);
     if theirs_newer {
         merged.updated_at_ms = theirs.updated_at_ms;
@@ -259,6 +327,12 @@ mod tests {
             fork_from_message_id: None,
             branch_label: None,
             updated_at_ms,
+            notes_access: None,
+            acp_agent_id: None,
+            acp_session_id: None,
+            worktree_path: None,
+            env_mode: None,
+            target_device_id: None,
         }
     }
 
@@ -360,5 +434,50 @@ mod tests {
             ChangeSource::Sync
         )]));
         assert!(!events_change_threads(&[VaultEvent::ConfigChanged]));
+    }
+
+    #[test]
+    fn merging_preserves_independent_updates_to_acp_and_notes_access_metadata() {
+        let mut base = thread("Projekt — ąćęłńóśźż", 1, &[("m1", "Start")]);
+        base.mode = AgentMode::Build;
+        base.project = "brulion".to_string();
+        base.notes_access = Some(false);
+        base.acp_agent_id = Some("claude".to_string());
+        base.acp_session_id = Some("sess-1".to_string());
+        base.worktree_path = Some("/tmp/wt/źródło".to_string());
+        base.env_mode = Some("worktree".to_string());
+        base.target_device_id = Some("laptop-łódź".to_string());
+
+        let mut ours = base.clone();
+        ours.updated_at_ms = 2;
+        ours.notes_access = Some(true);
+        ours.worktree_path = Some("/tmp/wt/gałąź-ąę".to_string());
+
+        let mut theirs = base.clone();
+        theirs.updated_at_ms = 5;
+        theirs.acp_session_id = Some("sess-2".to_string());
+        theirs.target_device_id = Some("stacjonarny-gdańsk".to_string());
+        theirs.messages.push(message("m2", "Odpowiedź z ACP"));
+
+        let merged = merge_thread(&ours, &theirs, Some(&ThreadBase::of(&base)));
+        assert_eq!(merged.notes_access, Some(true), "ours toggled notes_access");
+        assert_eq!(
+            merged.worktree_path.as_deref(),
+            Some("/tmp/wt/gałąź-ąę"),
+            "ours updated worktree_path"
+        );
+        assert_eq!(
+            merged.acp_session_id.as_deref(),
+            Some("sess-2"),
+            "theirs updated acp_session_id"
+        );
+        assert_eq!(
+            merged.target_device_id.as_deref(),
+            Some("stacjonarny-gdańsk"),
+            "theirs updated target_device_id"
+        );
+        assert_eq!(merged.acp_agent_id.as_deref(), Some("claude"));
+        assert_eq!(merged.env_mode.as_deref(), Some("worktree"));
+        assert_eq!(ids(&merged), vec!["m1", "m2"]);
     }
 }

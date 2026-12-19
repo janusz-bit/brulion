@@ -132,21 +132,40 @@ export interface AgentQuestionOption {
 }
 
 export interface AgentThread {
+  /**
+   * Stable ACP agent identifier (e.g. `"claude"`, `"codex"`, `"opencode"`, `"antigravity"`,
+   * `"gemini"`, or a custom agent id).
+   */
+  acpAgentId?: string;
+  /** Persisted ACP session identifier from the agent for resuming sessions. */
+  acpSessionId?: string;
   branch?: string;
   branchLabel?: string;
   changedFilesCount: number;
+  /** Execution environment mode: `"local"` | `"worktree"` | `"scratch"` | `"notes"`. */
+  envMode?: string;
   forkFromMessageId?: string;
   id: string;
   messages: AgentMessage[];
   mode: AgentMode;
   model: string;
+  /**
+   * Explicit flag controlling whether the ACP agent gets Brulion Notes MCP access
+   * (`Some(true)` in Notes mode or when toggled on in a T3Code project thread;
+   * `Some(false)` or `None` in pure T3Code mode).
+   */
+  notesAccess?: boolean;
   parentThreadId?: string;
   project: string;
   state: AgentThreadState;
+  /** Paired remote computer identifier when this thread runs remotely. */
+  targetDeviceId?: string;
   title: string;
   unread?: boolean;
   updatedAgo: string;
   updatedAtMs: number;
+  /** Isolated git worktree (or scratch folder) path bound to this thread. */
+  worktreePath?: string;
 }
 
 export type AgentThreadState = 'idle' | 'working' | 'waiting' | 'failed';
@@ -174,21 +193,31 @@ export interface AgentsListResult {
 }
 
 export interface AgentsRecordTurnParams {
+  acpAgentId?: string;
+  acpSessionId?: string;
   assistantMessage?: string;
+  branch?: string;
+  branchLabel?: string;
   changeStatusUpdate?: AgentChangeStatusUpdate;
   changedFiles?: string[];
   drawings?: AgentDrawingPreview[];
+  envMode?: string;
+  forkFromMessageId?: string;
   mode?: AgentMode;
   model?: string;
+  notesAccess?: boolean;
+  parentThreadId?: string;
   project?: string;
   proposedChanges?: AgentProposedChangeInput[];
   question?: AgentQuestionCardInput;
   questionAnswerUpdate?: AgentQuestionAnswerUpdate;
+  targetDeviceId?: string;
   thinking?: string;
   threadId?: string;
   title?: string;
   userMessage?: string;
   workLog?: string;
+  worktreePath?: string;
 }
 
 export interface AgentsRenameParams {
@@ -197,12 +226,19 @@ export interface AgentsRenameParams {
 }
 
 export interface AgentsSendParams {
+  acpAgentId?: string;
+  acpSessionId?: string;
   approvalDecision?: AgentApprovalDecision;
+  branch?: string;
+  envMode?: string;
   message?: string;
   mode?: AgentMode;
   model?: string;
+  notesAccess?: boolean;
   project?: string;
+  targetDeviceId?: string;
   threadId?: string;
+  worktreePath?: string;
 }
 
 export interface AgentsSendResult {

@@ -1183,29 +1183,39 @@ export function useCodeWorkspace() {
     ...gitStatus.untracked.map((e) => e.path),
   ];
 
+  const projectsRef = useRef(projects);
+  projectsRef.current = projects;
+
   /**
    * Switches the workspace to a git worktree. Re-uses an already registered project rooted at
    * the worktree path, otherwise registers the worktree as a new Code project first.
    */
-  const activateWorktree = async (worktreePath: string) => {
-    const trimmed = worktreePath.trim();
-    if (!trimmed) return;
-    const existing = projects.find((p) => p.rootPath === trimmed);
-    if (existing) {
-      setActiveProjectId(existing.id);
-      return;
-    }
-    setAddingProject(true);
-    try {
-      const added = await codeProjectsAdd(trimmed);
-      await loadProjects(added.id);
-      notify(t('codeModeProjectAddedToast', { name: added.name }), 'success');
-    } catch (err) {
-      notify(formatError(err), 'danger');
-    } finally {
-      setAddingProject(false);
-    }
-  };
+  const activateWorktree = useCallback(
+    async (worktreePath: string, opts?: { silent?: boolean }) => {
+      const trimmed = worktreePath.trim();
+      if (!trimmed) return;
+      const existing = projectsRef.current.find((p) => p.rootPath === trimmed);
+      if (existing) {
+        setActiveProjectId(existing.id);
+        return;
+      }
+      setAddingProject(true);
+      try {
+        const added = await codeProjectsAdd(trimmed);
+        await loadProjects(added.id);
+        if (!opts?.silent) {
+          notify(t('codeModeProjectAddedToast', { name: added.name }), 'success');
+        }
+      } catch (err) {
+        if (!opts?.silent) {
+          notify(formatError(err), 'danger');
+        }
+      } finally {
+        setAddingProject(false);
+      }
+    },
+    [loadProjects, notify, t],
+  );
 
   return {
     projects,

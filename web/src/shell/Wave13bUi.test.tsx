@@ -255,46 +255,123 @@ describe('Wave 13B: Unified Agents + Code Mode (T3 Code layout)', () => {
     });
   });
 
-  it('filters the provider-grouped model chooser in real time and selects a model', async () => {
-    await renderEnglishApp();
+  it('filters the ACP-first agent chooser in real time and selects an agent', async () => {
+    installMockTauriInvoke((cmd) => {
+      switch (cmd) {
+        case 'acp_discover_agents':
+          return {
+            agents: [
+              {
+                id: 'claude',
+                name: 'Claude Code',
+                command: 'claude-agent-acp',
+                args: [],
+                installed: true,
+                resolvedPath: '/usr/bin/claude-agent-acp',
+                protocol: 'acp',
+              },
+              {
+                id: 'codex',
+                name: 'Codex',
+                command: 'codex-acp',
+                args: [],
+                installed: true,
+                resolvedPath: '/usr/bin/codex-acp',
+                protocol: 'acp',
+              },
+              {
+                id: 'gemini',
+                name: 'Gemini CLI',
+                command: 'gemini',
+                args: ['--acp'],
+                installed: true,
+                resolvedPath: '/usr/bin/gemini',
+                protocol: 'acp',
+              },
+              {
+                id: 'antigravity',
+                name: 'Antigravity',
+                command: 'agy-acp',
+                args: [],
+                installed: false,
+                resolvedPath: '',
+                protocol: 'acp',
+              },
+            ],
+          };
+        case 'acp_devices_manage':
+          return {
+            ok: true,
+            action: 'status',
+            devices: [],
+            notebookOffers: [],
+            tailscale: {
+              available: false,
+              running: false,
+              backendState: '',
+              dnsName: '',
+              hostName: '',
+              login: '',
+              displayName: '',
+              tailnet: '',
+              peers: [],
+            },
+          };
+        case 'code_projects_list':
+          return [];
+        case 'secret_drop_list_or_discard':
+          return { drops: [], discardedCount: 0 };
+        case 'agent_limits_status':
+          return { accounts: [] };
+        default:
+          return undefined;
+      }
+    });
+
+    const client = new BrulionClient(createSpyPlatformTransport('linux'));
+    render(<App client={client} />);
+    await screen.findByTestId('journal-view');
     const agents = await openUnifiedAgents();
 
     const trigger = within(agents).getByTestId('agents-model-picker-btn');
-    // AI is off here: no model is claimed until one is chosen
-    expect(trigger).toHaveTextContent('Choose model');
-    fireEvent.click(trigger);
-    fireEvent.click(await within(agents).findByRole('option', { name: /Claude Sonnet/ }));
-    expect(trigger).toHaveTextContent('Claude Sonnet');
+    await waitFor(() => {
+      expect(trigger).toHaveTextContent('Claude Code');
+    });
     fireEvent.click(trigger);
 
     const picker = await within(agents).findByTestId('agents-model-picker');
-    for (const group of ['anthropic', 'openai', 'google', 'ollama']) {
-      expect(within(picker).getByTestId(`agents-model-group-${group}`)).toBeInTheDocument();
+    expect(within(picker).getByTestId('agents-model-group-acp')).toBeInTheDocument();
+    for (const removedGroup of ['anthropic', 'openai', 'google', 'ollama']) {
+      expect(within(picker).queryByTestId(`agents-model-group-${removedGroup}`)).toBeNull();
     }
-    const activeOption = within(picker)
-      .getAllByTestId('agents-model-option')
-      .find((el) => el.getAttribute('data-model') === 'Claude Sonnet');
+    expect(within(picker).getByTestId('agents-model-footer-manage-acp')).toBeInTheDocument();
+
+    const options = within(picker).getAllByTestId('agents-model-option');
+    const activeOption = options.find((el) => el.getAttribute('data-model') === 'Claude Code');
     expect(activeOption).toHaveAttribute('aria-selected', 'true');
+    expect(activeOption).toHaveAttribute('data-installed', 'true');
+    expect(activeOption).toHaveTextContent('Ready');
     expect(activeOption?.querySelector('svg[data-brulion-icon="check"]')).not.toBeNull();
+
+    const missingOption = options.find((el) => el.getAttribute('data-model') === 'Antigravity');
+    expect(missingOption).toHaveAttribute('data-installed', 'false');
+    expect(missingOption).toHaveTextContent('Not installed');
 
     const search = within(picker).getByTestId('agents-model-search');
     fireEvent.change(search, { target: { value: 'gemini' } });
-    expect(within(picker).queryByTestId('agents-model-group-anthropic')).toBeNull();
-    const google = within(picker).getByTestId('agents-model-group-google');
-    expect(google).toHaveTextContent('Google');
     const geminiOptions = within(picker).getAllByTestId('agents-model-option');
-    expect(geminiOptions.map((el) => el.getAttribute('data-model'))).toEqual(['Gemini Pro', 'Gemini Flash']);
-    expect(within(geminiOptions[0]!).getByTestId('agents-model-effort-badge')).toHaveTextContent('Thinking');
+    expect(geminiOptions.map((el) => el.getAttribute('data-model'))).toEqual(['Gemini CLI']);
 
     fireEvent.change(search, { target: { value: 'zzz-no-model' } });
     expect(within(picker).getByTestId('agents-model-empty')).toHaveTextContent('No matching models.');
+    expect(within(picker).getByTestId('agents-model-use-custom')).toBeInTheDocument();
 
-    fireEvent.change(search, { target: { value: 'gpt-5 mini' } });
-    fireEvent.click(within(picker).getByRole('option', { name: /GPT-5 mini/ }));
+    fireEvent.change(search, { target: { value: 'codex' } });
+    fireEvent.click(within(picker).getByRole('option', { name: /Codex/ }));
     await waitFor(() => {
       expect(within(agents).queryByTestId('agents-model-picker')).toBeNull();
     });
-    expect(within(agents).getByTestId('agents-model-picker-btn')).toHaveTextContent('GPT-5 mini');
+    expect(within(agents).getByTestId('agents-model-picker-btn')).toHaveTextContent('Codex');
   });
 
   it('renders the live plan checklist with the approval card beneath the waiting step and answers 1 / 2 / 3 shortcuts', async () => {
