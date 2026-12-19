@@ -674,7 +674,7 @@ fn outline(blocks: i64) -> String {
 
 /// The C++'s `renderContext()`.
 fn render_context() -> RenderContext<'static> {
-    let pages: std::collections::HashMap<String, String> = (0..500)
+    let pages: std::collections::BTreeMap<String, String> = (0..500)
         .map(|i| {
             (
                 format!("Strona {i}"),

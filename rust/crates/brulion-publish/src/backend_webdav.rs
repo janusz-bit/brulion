@@ -4,7 +4,7 @@
 //! file changed meanwhile is never overwritten (`backend_webdav.cpp`).
 
 use std::cell::RefCell;
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::rc::{Rc, Weak};
 use std::sync::Arc;
 
@@ -56,7 +56,7 @@ struct State {
     nextcloud: bool,
     cancelled: bool,
     remote: RemoteState,
-    dirs: HashSet<String>,
+    dirs: BTreeSet<String>,
     plan: PublishPlan,
     writes: Vec<PlannedFile>,
     deletes: Vec<PlannedFile>,
@@ -68,8 +68,8 @@ struct State {
     fatal: bool,
     fatal_code: String,
     fatal_message: String,
-    written: HashMap<String, String>,
-    deleted: HashSet<String>,
+    written: BTreeMap<String, String>,
+    deleted: BTreeSet<String>,
     late_conflicts: Vec<PlannedFile>,
     failures: Vec<FileFailure>,
     prune_queue: VecDeque<String>,
@@ -232,7 +232,7 @@ impl WebDavBackend {
             return;
         }
         let mut remote = RemoteState::new();
-        let mut dirs: HashSet<String> = HashSet::new();
+        let mut dirs: BTreeSet<String> = BTreeSet::new();
         for e in &result.entries {
             if e.is_dir {
                 dirs.insert(e.path.clone());
@@ -444,14 +444,14 @@ impl WebDavBackend {
         if first {
             let mut st = self.st.borrow_mut();
             st.pruned = true;
-            let mut remaining: HashSet<String> = st
+            let mut remaining: BTreeSet<String> = st
                 .remote
                 .keys()
                 .filter(|k| !st.deleted.contains(*k))
                 .cloned()
                 .collect();
             remaining.extend(st.written.keys().cloned());
-            let mut candidates: HashSet<String> = HashSet::new();
+            let mut candidates: BTreeSet<String> = BTreeSet::new();
             for path in &st.deleted {
                 let mut dir = path.as_str();
                 while let Some((parent, _)) = dir.rsplit_once('/') {

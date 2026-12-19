@@ -6,7 +6,7 @@
 #![allow(dead_code)]
 
 use std::cell::RefCell;
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
 use brulion_github::blob_sha;
@@ -169,17 +169,17 @@ struct Gh {
     login: String,
     /// The X-OAuth-Scopes header of /user (`None`: a fine-grained token).
     scopes: Option<String>,
-    repos: HashMap<String, Repo>,
-    blobs: HashMap<String, Vec<u8>>,
-    trees: HashMap<String, BTreeMap<String, Entry>>,
-    commits: HashMap<String, Commit>,
-    fork_waits: HashMap<String, i32>,
+    repos: BTreeMap<String, Repo>,
+    blobs: BTreeMap<String, Vec<u8>>,
+    trees: BTreeMap<String, BTreeMap<String, Entry>>,
+    commits: BTreeMap<String, Commit>,
+    fork_waits: BTreeMap<String, i32>,
     commit_counter: i32,
     anonymous: i32,
     pull_requests: Vec<PullRequest>,
     anonymous_limit: i32,
     fork_delay: i32,
-    corrupt: HashMap<String, Vec<u8>>,
+    corrupt: BTreeMap<String, Vec<u8>>,
     stall_next: bool,
     hook: Option<Hook>,
     requests: Vec<Logged>,
@@ -309,7 +309,7 @@ impl Gh {
         // a parent.
         let mut reachable: Vec<String> = Vec::new();
         let mut todo = vec![head];
-        let mut seen: HashSet<String> = HashSet::new();
+        let mut seen: BTreeSet<String> = BTreeSet::new();
         while let Some(c) = todo.pop() {
             if c.is_empty() || seen.contains(&c) || !self.commits.contains_key(&c) {
                 continue;
@@ -380,7 +380,7 @@ impl Gh {
             return true;
         }
         let mut todo = vec![commit.to_owned()];
-        let mut seen: HashSet<String> = HashSet::new();
+        let mut seen: BTreeSet<String> = BTreeSet::new();
         while let Some(c) = todo.pop() {
             if c == ancestor {
                 return true;
@@ -766,7 +766,7 @@ impl Gh {
             let mut entries = Vec::new();
             if logged.query.contains("recursive=1") {
                 // Folders too, as GitHub lists them.
-                let mut folders: HashSet<String> = HashSet::new();
+                let mut folders: BTreeSet<String> = BTreeSet::new();
                 for (key, value) in self.flatten(&sha) {
                     let mut folder = key
                         .rsplit_once('/')
@@ -1273,17 +1273,17 @@ impl FakeGitHub {
                 token: "ghp_TestTokenŹdźbło1234567890abcdefghij".to_owned(),
                 login: "jan".to_owned(),
                 scopes: Some("repo".to_owned()),
-                repos: HashMap::new(),
-                blobs: HashMap::new(),
-                trees: HashMap::new(),
-                commits: HashMap::new(),
-                fork_waits: HashMap::new(),
+                repos: BTreeMap::new(),
+                blobs: BTreeMap::new(),
+                trees: BTreeMap::new(),
+                commits: BTreeMap::new(),
+                fork_waits: BTreeMap::new(),
                 commit_counter: 0,
                 anonymous: 0,
                 pull_requests: Vec::new(),
                 anonymous_limit: -1,
                 fork_delay: 0,
-                corrupt: HashMap::new(),
+                corrupt: BTreeMap::new(),
                 stall_next: false,
                 hook: None,
                 requests: Vec::new(),

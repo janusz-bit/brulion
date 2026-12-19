@@ -14,7 +14,7 @@
 
 use std::any::Any;
 use std::cell::RefCell;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet};
 use std::io::Read;
 use std::rc::{Rc, Weak};
 use std::sync::Arc;
@@ -202,18 +202,18 @@ pub(crate) struct Run {
     pub engine: Option<Weak<RefCell<crate::syncengine::EngineInner>>>,
     pub options: SyncRunOptions,
     pub report: SyncReport,
-    pub local: HashMap<VaultPath, FileStat>,
-    pub remote: HashMap<VaultPath, RemoteEntry>,
-    pub states: HashMap<VaultPath, SyncFileState>,
+    pub local: BTreeMap<VaultPath, FileStat>,
+    pub remote: BTreeMap<VaultPath, RemoteEntry>,
+    pub states: BTreeMap<VaultPath, SyncFileState>,
     /// Every entry of the server as this run knows it.
-    pub remote_all: HashMap<VaultPath, RemoteEntry>,
-    pub folder_states: HashSet<VaultPath>,
+    pub remote_all: BTreeMap<VaultPath, RemoteEntry>,
+    pub folder_states: BTreeSet<VaultPath>,
     /// The rename journal: new local path -> synced path.
-    pub renamed_here: HashMap<VaultPath, VaultPath>,
+    pub renamed_here: BTreeMap<VaultPath, VaultPath>,
     pub moves: Vec<FolderMove>,
     pub file_moves: Vec<FolderMove>,
-    pub uploaded_new: HashMap<String, i32>,
-    pub downloaded_new: HashMap<String, i32>,
+    pub uploaded_new: BTreeMap<String, i32>,
+    pub downloaded_new: BTreeMap<String, i32>,
     pub later_groups: Vec<Vec<String>>,
     /// The deferred groups to run again once the collected deletions match
     /// `SyncRunOptions::expected_deletions`.
@@ -354,16 +354,16 @@ pub(crate) fn new_run(
         engine: Some(Rc::downgrade(engine)),
         options,
         report,
-        local: HashMap::new(),
-        remote: HashMap::new(),
-        states: HashMap::new(),
-        remote_all: HashMap::new(),
-        folder_states: HashSet::new(),
-        renamed_here: HashMap::new(),
+        local: BTreeMap::new(),
+        remote: BTreeMap::new(),
+        states: BTreeMap::new(),
+        remote_all: BTreeMap::new(),
+        folder_states: BTreeSet::new(),
+        renamed_here: BTreeMap::new(),
         moves: Vec::new(),
         file_moves: Vec::new(),
-        uploaded_new: HashMap::new(),
-        downloaded_new: HashMap::new(),
+        uploaded_new: BTreeMap::new(),
+        downloaded_new: BTreeMap::new(),
         later_groups: Vec::new(),
         replay_groups: None,
         recheck_remote_empty: false,
@@ -868,7 +868,7 @@ fn guard_empty_sides(rc: &RunRc) -> bool {
         return false;
     }
     if !remote_has && local_has {
-        let mut none = HashMap::new();
+        let mut none = BTreeMap::new();
         let moved = crate::syncfolders::count_moved(rc, &only_local, false, &mut none);
         if moved * 2 > only_local.len() as i32 {
             rc.borrow_mut().remote_looked_empty = true;
@@ -878,7 +878,7 @@ fn guard_empty_sides(rc: &RunRc) -> bool {
         // content after the first pass.
         let plausible = {
             let r = rc.borrow();
-            let mut sizes: HashMap<i64, i32> = HashMap::new();
+            let mut sizes: BTreeMap<i64, i32> = BTreeMap::new();
             for (path, entry) in &r.remote {
                 if !r.states.contains_key(path) {
                     *sizes.entry(entry.size).or_default() += 1;
@@ -952,7 +952,7 @@ pub(crate) fn trips_mass_deletion_guard(deletions: i32, files: i32) -> bool {
         && f64::from(deletions) > f64::from(files) * MASS_DELETION_RATIO
 }
 
-fn count_without_config<V>(files: &HashMap<VaultPath, V>) -> i32 {
+fn count_without_config<V>(files: &BTreeMap<VaultPath, V>) -> i32 {
     files.len() as i32
         - NOTEBOOK_SETTINGS_FILES
             .iter()

@@ -18,7 +18,7 @@
 //! `comment_in_indentation`.
 
 use std::cell::{Cell, RefCell};
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet};
 
 use brulion_dates::{QtLocale, UiLocale};
 use brulion_markdown::*;
@@ -859,7 +859,7 @@ fn comment_in_indentation() {
 
 #[test]
 fn generated_ids() {
-    let mut ids = HashSet::new();
+    let mut ids = BTreeSet::new();
     for _ in 0..200 {
         let id = generate_block_id();
         assert!(is_generated_id(&id), "{id}");
@@ -982,7 +982,7 @@ fn ids_for_copied_links() {
     assert_eq!(existing.id, uuid);
     assert_eq!(existing.content, logseq);
     // Ids already used elsewhere (is_taken) are never given: the first candidates refused.
-    let refused = RefCell::new(HashSet::new());
+    let refused = RefCell::new(BTreeSet::new());
     let fresh = ensure_block_id_with("- nowy", 0, |id| {
         let mut r = refused.borrow_mut();
         if r.len() < 5 {
@@ -1801,7 +1801,7 @@ fn retarget_tags_rows() {
         ("nothing to do", "#dom", &[], "#dom"),
     ];
     for &(name, content, names, expected) in rows {
-        let map: HashMap<String, String> = names
+        let map: BTreeMap<String, String> = names
             .iter()
             .map(|n| {
                 let (k, v) = n.split_once('=').unwrap();

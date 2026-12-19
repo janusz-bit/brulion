@@ -1,7 +1,7 @@
 //! The page-property keys and values in use (`properties.cpp`): the suggestions of the
 //! "Properties" panel and the type an empty value takes from the notebook.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use brulion_markdown::{
@@ -24,7 +24,7 @@ struct NoteProperty<'a> {
 /// keys the YAML does not have.
 fn page_properties_of(note: &ParsedNote) -> Vec<NoteProperty<'_>> {
     let mut out = Vec::new();
-    let mut yaml_keys: HashSet<String> = HashSet::new();
+    let mut yaml_keys: BTreeSet<String> = BTreeSet::new();
     for (key, value) in &note.frontmatter {
         if key == NOTE_MODE_KEY || key.trim().is_empty() {
             continue;
@@ -91,10 +91,10 @@ impl<T: PartialEq + Clone> Counts<T> {
 
 /// The values of the page property with the folded key `key`, most used first.
 fn value_counts(entries: &[Arc<Entry>], key: &str) -> Vec<PropertyValueCount> {
-    let mut spellings: HashMap<String, Counts<String>> = HashMap::new();
+    let mut spellings: BTreeMap<String, Counts<String>> = BTreeMap::new();
     let mut order: Vec<String> = Vec::new();
     for e in entries {
-        let mut seen: HashSet<String> = HashSet::new();
+        let mut seen: BTreeSet<String> = BTreeSet::new();
         for p in page_properties_of(&e.note) {
             if folded_key(p.key) != key {
                 continue;
@@ -146,11 +146,11 @@ impl VaultIndex {
             spellings: Counts<String>,
             types: Counts<PropertyType>,
         }
-        let mut acc: HashMap<String, Acc> = HashMap::new();
+        let mut acc: BTreeMap<String, Acc> = BTreeMap::new();
         let mut order: Vec<String> = Vec::new();
         let sorted = self.sorted_entries();
         for e in sorted.iter() {
-            let mut seen: HashSet<String> = HashSet::new();
+            let mut seen: BTreeSet<String> = BTreeSet::new();
             for p in page_properties_of(&e.note) {
                 let k = folded_key(p.key);
                 if !seen.insert(k.clone()) {

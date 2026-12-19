@@ -5,7 +5,7 @@
 //! [`VaultIndex::link_target`]: crate::VaultIndex::link_target
 //! [`VaultIndex::tag_target`]: crate::VaultIndex::tag_target
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, OnceLock};
 
 use brulion_markdown::{
@@ -188,8 +188,8 @@ struct PageNames {
 
 #[derive(Debug, Default)]
 struct MovedNames {
-    after: HashMap<String, Vec<String>>,
-    any: HashSet<String>,
+    after: BTreeMap<String, Vec<String>>,
+    any: BTreeSet<String>,
 }
 
 type KeyedPaths = Vec<(String, String)>;
@@ -200,18 +200,18 @@ type KeyedPaths = Vec<(String, String)>;
 struct PlanData {
     before: Arc<NameTable>,
     after: NameTable,
-    moved: HashMap<String, String>,
+    moved: BTreeMap<String, String>,
     moves: Vec<FileMove>,
-    keys: HashSet<String>,
-    tag_names: HashMap<String, String>,
+    keys: BTreeSet<String>,
+    tag_names: BTreeMap<String, String>,
     all_paths: Vec<String>,
-    query_notes: HashSet<String>,
-    tagged_notes: HashSet<String>,
+    query_notes: BTreeSet<String>,
+    tagged_notes: BTreeSet<String>,
     folded_paths: OnceLock<KeyedPaths>,
     folded_targets: OnceLock<KeyedPaths>,
     page_names: Vec<PageNames>,
     moved_page_names: Vec<PageNames>,
-    pages_by_name: OnceLock<HashMap<String, Vec<String>>>,
+    pages_by_name: OnceLock<BTreeMap<String, Vec<String>>>,
     moved_names: OnceLock<MovedNames>,
 }
 
@@ -253,9 +253,9 @@ impl PlanData {
         })
     }
 
-    fn pages_by_folded_name(&self) -> &HashMap<String, Vec<String>> {
+    fn pages_by_folded_name(&self) -> &BTreeMap<String, Vec<String>> {
         self.pages_by_name.get_or_init(|| {
-            let mut map: HashMap<String, Vec<String>> = HashMap::new();
+            let mut map: BTreeMap<String, Vec<String>> = BTreeMap::new();
             for n in &self.page_names {
                 map.entry(n.folded_path.clone())
                     .or_default()
@@ -304,10 +304,10 @@ impl PlanData {
     }
 
     /// The notes `page:value` matches in a query of the note at `from`, before or after the move.
-    fn pages_matching(&self, value: &str, from: &str, after_move: bool) -> HashSet<String> {
+    fn pages_matching(&self, value: &str, from: &str, after_move: bool) -> BTreeSet<String> {
         let v = value.trim();
         let folded = fold_key(v);
-        let mut out = HashSet::new();
+        let mut out = BTreeSet::new();
         if let Some(list) = self.pages_by_folded_name().get(&folded) {
             for p in list {
                 if !after_move || !self.moved.contains_key(p) {
@@ -362,7 +362,7 @@ impl PlanData {
         }
         let named = matched.into_iter().next().expect("one");
         let wanted = self.moved_or(&named).to_owned();
-        let exactly: HashSet<String> = HashSet::from([wanted.clone()]);
+        let exactly: BTreeSet<String> = BTreeSet::from([wanted.clone()]);
         if self.pages_matching(value, new_path, true) == exactly {
             return String::new();
         }
@@ -496,7 +496,7 @@ impl PlanData {
             return String::new();
         }
         let mut new_prefix = String::new();
-        let mut matched: HashSet<&str> = HashSet::new();
+        let mut matched: BTreeSet<&str> = BTreeSet::new();
         let prefix_chars = prefix.chars().count();
         for (_, file) in prefix_range(self.paths_by_folded_key(), &fold_key(&prefix)) {
             let Some(to) = self.moved.get(file) else {
@@ -1024,7 +1024,7 @@ impl RelocationPlanner {
         }
         p.before = index.names.clone();
         p.after = NameTable::overlay(p.before.clone());
-        let mut sources: HashSet<String> = HashSet::new();
+        let mut sources: BTreeSet<String> = BTreeSet::new();
         for k in &known {
             if k.note {
                 p.after.remove_note(&k.from, &k.aliases);

@@ -3,7 +3,7 @@
 //!
 //! Local wall-clock times are measured in a time zone passed in (the C++ reads the process's).
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet};
 
 use brulion_markdown::{MAX_CLOCK_SECONDS, ParsedNote, Task};
 use jiff::civil::{Date, DateTime};
@@ -95,8 +95,8 @@ pub fn summarize_time(
     zone: &TimeZone,
 ) -> TimeSummary {
     let mut out = TimeSummary::default();
-    let mut row_of: HashMap<String, usize> = HashMap::new();
-    let mut counted: Vec<HashSet<String>> = Vec::new();
+    let mut row_of: BTreeMap<String, usize> = BTreeMap::new();
+    let mut counted: Vec<BTreeSet<String>> = Vec::new();
     let mut add = |out: &mut TimeSummary,
                    key: &str,
                    label: &str,
@@ -112,7 +112,7 @@ pub fn summarize_time(
                 line,
                 ..Default::default()
             });
-            counted.push(HashSet::new());
+            counted.push(BTreeSet::new());
             out.rows.len() - 1
         });
         out.rows[at].seconds += seconds;

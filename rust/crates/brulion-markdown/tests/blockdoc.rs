@@ -4,7 +4,7 @@
 //! (data-driven ones with their `_data` rows); `typingMatchesTheLongWay` and its
 //! `_tookTheShortWay` check are one test here.
 
-use std::collections::HashSet;
+use std::collections::BTreeSet;
 use std::time::{Duration, Instant};
 
 use brulion_dates::Date;
@@ -3439,7 +3439,7 @@ fn uids_unique_in_the_process() {
     let docs: Vec<BlockDocument> = (0..50)
         .map(|_| BlockDocument::new("- a\n- b\n\t- c\n"))
         .collect();
-    let mut seen = HashSet::new();
+    let mut seen = BTreeSet::new();
     for d in &docs {
         for u in uids(d) {
             assert!(seen.insert(u));

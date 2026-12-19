@@ -1,7 +1,7 @@
 //! Task dependencies (Obsidian Tasks `🆔` / `⛔`, docs/SYNTAX.md §5 "Dependencies") and running
 //! clocks (`taskdeps.cpp`). The id maps are kept by the index's filing of notes.
 
-use std::collections::HashSet;
+use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use brulion_markdown::{Task, TaskStatus};
@@ -171,7 +171,7 @@ impl VaultIndex {
 
         if !out.cycle && !task.depends_on.is_empty() {
             let place = |p: &str, b: usize| format!("{p}#{b}");
-            let mut visited: HashSet<String> = HashSet::from([place(&e.path, block)]);
+            let mut visited: BTreeSet<String> = BTreeSet::from([place(&e.path, block)]);
             let mut stack: Vec<Arc<Task>> = vec![task.clone()];
             while let Some(current) = stack.pop() {
                 if out.cycle || visited.len() >= MAX_CYCLE_SEARCH {

@@ -8,6 +8,11 @@
 //! Paths are `Arc<str>`: one allocation per note path shared by every map that files it (the
 //! C++'s implicitly shared `QString`).
 
+#![expect(
+    clippy::disallowed_types,
+    reason = "O(1) hash overflow tables for PathSet/PathCounts above SMALL_LIMIT; callers always sort results deterministically"
+)]
+
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 

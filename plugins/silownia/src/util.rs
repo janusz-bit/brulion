@@ -351,7 +351,9 @@ pub fn strip_inline_tags(text: &str) -> String {
                 continue;
             }
         }
-        let ch = padded[i..].chars().next().unwrap();
+        let Some(ch) = padded[i..].chars().next() else {
+            break;
+        };
         out.push(ch);
         i += ch.len_utf8();
     }

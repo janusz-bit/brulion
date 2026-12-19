@@ -28,6 +28,11 @@
 //! `Arc<Vec<_>>` patched copy-on-write (a list a consumer still holds is copied first, as Qt
 //! detaches a shared `QList`).
 
+#![expect(
+    clippy::disallowed_types,
+    reason = "O(1) vault-wide inverted index lookup tables; all public query and view outputs sort deterministically before returning"
+)]
+
 use jiff::tz::TimeZone;
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet, VecDeque};

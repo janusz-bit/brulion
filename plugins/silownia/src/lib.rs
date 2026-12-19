@@ -103,17 +103,19 @@ impl Default for SilowniaPlugin {
     }
 }
 
-impl SilowniaPlugin {
-    pub fn ensure_catalog(&mut self) -> Result<(), String> {
-        if self.catalog.is_none() {
-            self.catalog = Some(Catalog::load()?);
+pub fn loaded_catalog(slot: &mut Option<Catalog>) -> Result<&Catalog, String> {
+    match slot {
+        Some(cat) => Ok(cat),
+        None => {
+            let loaded = Catalog::load()?;
+            Ok(slot.insert(loaded))
         }
-        Ok(())
     }
+}
 
+impl SilowniaPlugin {
     pub fn catalog(&mut self) -> Result<&Catalog, String> {
-        self.ensure_catalog()?;
-        Ok(self.catalog.as_ref().unwrap())
+        loaded_catalog(&mut self.catalog)
     }
 }
 

@@ -5,7 +5,7 @@
 
 mod fixture;
 
-use std::collections::HashMap;
+use std::collections::BTreeMap;
 
 use brulion_index::relocate::{RelocationPlan, RelocationPlanner};
 use brulion_index::{FileMove, VaultIndex};
@@ -73,12 +73,12 @@ fn check_plan_of_the_text(index: &VaultIndex, plan: &RelocationPlan) {
     }
 }
 
-fn moved_of<'a>(moved: &'a HashMap<String, String>, p: &'a str) -> &'a str {
+fn moved_of<'a>(moved: &'a BTreeMap<String, String>, p: &'a str) -> &'a str {
     moved.get(p).map_or(p, String::as_str)
 }
 
 /// Every resolved link of every note: "note: target -> file".
-fn resolutions(index: &VaultIndex, moved: &HashMap<String, String>) -> Vec<String> {
+fn resolutions(index: &VaultIndex, moved: &BTreeMap<String, String>) -> Vec<String> {
     let mut out = Vec::new();
     for p in index.paths().iter() {
         for l in index.outgoing_links(p) {
@@ -94,7 +94,7 @@ fn resolutions(index: &VaultIndex, moved: &HashMap<String, String>) -> Vec<Strin
 }
 
 /// Every tag of every note that names a page: "note: page".
-fn tag_resolutions(index: &VaultIndex, moved: &HashMap<String, String>) -> Vec<String> {
+fn tag_resolutions(index: &VaultIndex, moved: &BTreeMap<String, String>) -> Vec<String> {
     let mut out = Vec::new();
     for p in index.paths().iter() {
         for tag in &index.note(p).unwrap().tags {
@@ -115,7 +115,7 @@ fn tag_resolutions(index: &VaultIndex, moved: &HashMap<String, String>) -> Vec<S
     out
 }
 
-fn moved_map(moves: &[FileMove]) -> HashMap<String, String> {
+fn moved_map(moves: &[FileMove]) -> BTreeMap<String, String> {
     moves
         .iter()
         .map(|m| (m.from.clone(), m.to.clone()))
@@ -351,7 +351,7 @@ fn rename_next_to_same_name() {
     assert_eq!(plan.tags(), 2);
     let before = resolutions(&index, &moved_map(&moves));
     apply(&mut index, &plan);
-    assert_eq!(resolutions(&index, &HashMap::new()), before);
+    assert_eq!(resolutions(&index, &BTreeMap::new()), before);
 }
 
 #[test]
@@ -390,7 +390,7 @@ fn folder_rename_keeps_bare_links() {
     }
     let before = resolutions(&index, &moved_map(&moves));
     apply(&mut index, &plan);
-    assert_eq!(resolutions(&index, &HashMap::new()), before);
+    assert_eq!(resolutions(&index, &BTreeMap::new()), before);
 }
 
 #[test]
@@ -412,7 +412,7 @@ fn move_to_shallower_folder_qualifies_others() {
     );
     let before = resolutions(&index, &moved_map(&moves));
     apply(&mut index, &plan);
-    assert_eq!(resolutions(&index, &HashMap::new()), before);
+    assert_eq!(resolutions(&index, &BTreeMap::new()), before);
 }
 
 #[test]
@@ -438,7 +438,7 @@ fn folder_rename_moves_attachment_links() {
     );
     let before = resolutions(&index, &moved_map(&moves));
     apply(&mut index, &plan);
-    assert_eq!(resolutions(&index, &HashMap::new()), before);
+    assert_eq!(resolutions(&index, &BTreeMap::new()), before);
 }
 
 #[test]
@@ -464,7 +464,7 @@ fn moved_note_keeps_relative_links() {
     let before = resolutions(&index, &moved_map(&moves));
     check_plan_of_the_text(&index, &plan);
     apply(&mut index, &plan);
-    assert_eq!(resolutions(&index, &HashMap::new()), before);
+    assert_eq!(resolutions(&index, &BTreeMap::new()), before);
 }
 
 #[test]
@@ -511,7 +511,7 @@ fn markdown_paths_follow_a_moved_folder() {
     assert_eq!(plan.links(), 8);
     check_plan_of_the_text(&index, &plan);
     apply(&mut index, &plan);
-    assert_eq!(resolutions(&index, &HashMap::new()), before);
+    assert_eq!(resolutions(&index, &BTreeMap::new()), before);
 }
 
 #[test]
@@ -574,7 +574,7 @@ fn markdown_paths_keep_their_encoding() {
         );
         let before = resolutions(&index, &moved_map(&moves));
         apply(&mut index, &plan);
-        assert_eq!(resolutions(&index, &HashMap::new()), before, "{name}");
+        assert_eq!(resolutions(&index, &BTreeMap::new()), before, "{name}");
     }
 }
 
@@ -607,7 +607,7 @@ fn markdown_relative_paths() {
     );
     let before = resolutions(&index, &moved_map(&moves));
     apply(&mut index, &plan);
-    assert_eq!(resolutions(&index, &HashMap::new()), before);
+    assert_eq!(resolutions(&index, &BTreeMap::new()), before);
     // A rename in place: the relative path keeps its folder; the suffix link stays.
     let moves = [
         mv("A/y/Dom.md", "A/y/Chata.md"),
@@ -624,7 +624,7 @@ fn markdown_relative_paths() {
     );
     let before = resolutions(&index, &moved_map(&moves));
     apply(&mut index, &rename);
-    assert_eq!(resolutions(&index, &HashMap::new()), before);
+    assert_eq!(resolutions(&index, &BTreeMap::new()), before);
 }
 
 #[test]
@@ -1339,7 +1339,7 @@ fn fixture_folder_move_keeps_every_link() {
     let plan = index.plan_relocation(&moves);
     check_plan_of_the_text(&index, &plan);
     apply(&mut index, &plan);
-    assert_eq!(resolutions(&index, &HashMap::new()), before);
+    assert_eq!(resolutions(&index, &BTreeMap::new()), before);
 }
 
 /// A small deterministic generator (the C++ uses `QRandomGenerator(20261023)`: the notebooks here
@@ -1438,9 +1438,9 @@ fn random_moves_keep_every_link() {
             plan.files()
         );
         apply(&mut index, &plan);
-        assert_eq!(resolutions(&index, &HashMap::new()), before, "{debug}");
+        assert_eq!(resolutions(&index, &BTreeMap::new()), before, "{debug}");
         assert_eq!(
-            tag_resolutions(&index, &HashMap::new()),
+            tag_resolutions(&index, &BTreeMap::new()),
             tags_before,
             "{debug}"
         );

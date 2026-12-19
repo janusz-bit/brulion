@@ -26,7 +26,7 @@
 //!   nothing — what `QString::toUtf8` makes of the C++'s string (so `"\uD800"` and `""` are one
 //!   key here, two in the C++).
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::LazyLock;
 
 use brulion_dates::iso_date;
@@ -1261,7 +1261,7 @@ fn emit_seq(arr: &[Value], indent: usize, out: &mut Vec<String>) {
 
 fn ordered_keys<'m>(data: &'m VariantMap, key_order: &[String]) -> Vec<&'m str> {
     let mut keys: Vec<&str> = Vec::new();
-    let mut seen: HashSet<&str> = HashSet::new();
+    let mut seen: BTreeSet<&str> = BTreeSet::new();
     for k in key_order {
         if let Some((key, _)) = data.get_key_value(k)
             && seen.insert(key)

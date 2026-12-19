@@ -8,7 +8,7 @@
 //! UTF-16 unit: scanners look for ASCII syntax in masked text and read values from the original,
 //! so this never shows.)
 
-use std::collections::HashMap;
+use std::collections::BTreeMap;
 
 use brulion_text::Line;
 
@@ -167,8 +167,8 @@ fn run_length(s: &[u8], i: usize, ch: u8) -> usize {
 struct BacktickRuns<'a> {
     s: &'a [u8],
     built: bool,
-    by_length: HashMap<usize, Vec<usize>>,
-    cursor: HashMap<usize, usize>,
+    by_length: BTreeMap<usize, Vec<usize>>,
+    cursor: BTreeMap<usize, usize>,
 }
 
 impl<'a> BacktickRuns<'a> {
@@ -176,8 +176,8 @@ impl<'a> BacktickRuns<'a> {
         BacktickRuns {
             s: s.as_bytes(),
             built: false,
-            by_length: HashMap::new(),
-            cursor: HashMap::new(),
+            by_length: BTreeMap::new(),
+            cursor: BTreeMap::new(),
         }
     }
 

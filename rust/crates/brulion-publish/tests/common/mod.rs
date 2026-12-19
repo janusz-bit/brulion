@@ -9,7 +9,7 @@ pub mod fakenextcloud;
 pub mod fakeserver;
 
 use std::cell::{Cell, RefCell};
-use std::collections::{HashMap, VecDeque};
+use std::collections::{BTreeMap, VecDeque};
 use std::fs;
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -186,7 +186,7 @@ impl Drop for TempDir {
 
 /// An in-memory notebook: files by vault path and the index over them (`publishtest::Notebook`).
 pub struct Notebook {
-    pub files: HashMap<String, Vec<u8>>,
+    pub files: BTreeMap<String, Vec<u8>>,
     pub config: VaultConfig,
     pub index: VaultIndex,
 }
@@ -200,7 +200,7 @@ impl Default for Notebook {
 impl Notebook {
     pub fn new() -> Self {
         Notebook {
-            files: HashMap::new(),
+            files: BTreeMap::new(),
             config: VaultConfig::default(),
             index: VaultIndex::new(DialectConfig::default()),
         }

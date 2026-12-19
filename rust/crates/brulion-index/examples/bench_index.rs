@@ -16,7 +16,7 @@
 //! once (building, preparing, the cache) the median of three to five runs. relocationSteps' "turns"
 //! rows print a count ×1000.
 
-use std::collections::HashMap;
+use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -706,9 +706,9 @@ fn identity() -> Identity {
 /// The generated vaults and their indexes, made when a row first needs them.
 #[derive(Default)]
 struct Fixtures {
-    vaults: HashMap<i64, Vec<VaultFile>>,
-    indexes: HashMap<i64, VaultIndex>,
-    relocation: HashMap<i64, (Vec<VaultFile>, VaultIndex)>,
+    vaults: BTreeMap<i64, Vec<VaultFile>>,
+    indexes: BTreeMap<i64, VaultIndex>,
+    relocation: BTreeMap<i64, (Vec<VaultFile>, VaultIndex)>,
 }
 
 impl Fixtures {
@@ -907,7 +907,7 @@ fn main() {
             continue;
         }
         let (files, index) = fx.index(n);
-        let sizes: HashMap<&str, i64> = files
+        let sizes: BTreeMap<&str, i64> = files
             .iter()
             .map(|f| (f.path.as_str(), f.content.len() as i64))
             .collect();

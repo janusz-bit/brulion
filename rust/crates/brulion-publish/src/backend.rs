@@ -3,7 +3,7 @@
 //! and the manifest after it. Internal to the crate's publishers.
 
 use std::cell::{Cell, RefCell};
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::rc::Rc;
 
@@ -256,8 +256,8 @@ pub fn failed(job: &Job, code: &str, message: &str, plan: &PublishPlan) -> Publi
 pub fn manifest_after(
     job: &Job,
     plan: &PublishPlan,
-    written: &HashMap<String, String>,
-    deleted: &HashSet<String>,
+    written: &BTreeMap<String, String>,
+    deleted: &BTreeSet<String>,
     versions: VersionKind,
 ) -> PublishManifest {
     let mut m = job.manifest.clone();
@@ -306,7 +306,7 @@ pub fn manifest_after(
             FileAction::Conflict => {}
         }
     }
-    let planned: HashSet<&str> = plan.files.iter().map(|p| p.path.as_str()).collect();
+    let planned: BTreeSet<&str> = plan.files.iter().map(|p| p.path.as_str()).collect();
     if job.unpublish() {
         m.files.retain(|path, _| planned.contains(path.as_str()));
     } else {
@@ -321,8 +321,8 @@ pub fn manifest_after(
 pub fn count_done(
     report: &mut PublishReport,
     plan: &PublishPlan,
-    written: &HashMap<String, String>,
-    deleted: &HashSet<String>,
+    written: &BTreeMap<String, String>,
+    deleted: &BTreeSet<String>,
 ) {
     report.uploaded = 0;
     report.updated = 0;

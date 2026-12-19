@@ -1,0 +1,5 @@
+# Architectural lint: prevent accidental non-deterministic HashMap/HashSet iteration in index.
+disallowed-types = [
+    { path = "std::collections::HashMap", reason = "its iteration order is non-deterministic: use BTreeMap/BTreeSet, or justify hash-only lookup with #[expect(clippy::disallowed_types, reason = \"...\")]" },
+    { path = "std::collections::HashSet", reason = "its iteration order is non-deterministic: use BTreeMap/BTreeSet, or justify hash-only lookup with #[expect(clippy::disallowed_types, reason = \"...\")]" },
+]

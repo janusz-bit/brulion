@@ -6,6 +6,9 @@
   R13  every active Cargo workspace (rust/, src-tauri/, src-wasm/, plugins/) is checked in CI
        with `cargo deny` (advisories, licenses, bans, sources) against the shared rust/deny.toml,
        and edits to rust/deny.toml trigger those workflows.
+  Deps every crate in rust/crates/brulion-*/Cargo.toml inherits all external dependencies from
+       rust/Cargo.toml [workspace.dependencies] (`<dep>.workspace = true`); only in-workspace
+       sibling `brulion-*` path dependencies may use `path = ...`.
 
 Usage: scripts/rust-bridge-check.py [<repository root>]   (exit 1 and a line per problem)
 """
@@ -612,8 +615,98 @@ def check_workspace_crates(root: pathlib.Path) -> list[str]:
     return problems
 
 
+_DEP_SECTIONS: tuple[str, ...] = ("dependencies", "dev-dependencies", "build-dependencies")
+_FORBIDDEN_WITH_WORKSPACE: tuple[str, ...] = ("version", "path", "git", "registry")
+_FORBIDDEN_WITH_PATH: tuple[str, ...] = ("version", "git", "registry")
+
+
+def check_workspace_dependencies(root: pathlib.Path) -> list[str]:
+    """Ensure every external dependency in `rust/crates/brulion-*/Cargo.toml` uses `.workspace = true`."""
+    problems: list[str] = []
+    ws_manifest = root / "rust" / "Cargo.toml"
+    workspace_deps: set[str] = set()
+    if ws_manifest.is_file():
+        try:
+            ws_data = tomllib.loads(ws_manifest.read_text(encoding="utf-8"))
+        except tomllib.TOMLDecodeError as exc:
+            return [f"rust/Cargo.toml: invalid TOML ({exc})"]
+        ws_table = ws_data.get("workspace")
+        if isinstance(ws_table, dict):
+            deps_table = ws_table.get("dependencies")
+            if isinstance(deps_table, dict):
+                workspace_deps = set(deps_table.keys())
+
+    crates_dir = (root / "rust" / "crates").resolve()
+    for crate in sorted((root / "rust" / "crates").glob("brulion-*")):
+        manifest = crate / "Cargo.toml"
+        if not manifest.is_file():
+            continue
+        rel = manifest.relative_to(root).as_posix()
+        try:
+            data = tomllib.loads(manifest.read_text(encoding="utf-8"))
+        except tomllib.TOMLDecodeError as exc:
+            problems.append(f"{rel}: invalid TOML ({exc})")
+            continue
+
+        def check_table(table: object, section: str) -> None:
+            if not isinstance(table, dict):
+                return
+            for dep_name, spec in sorted(table.items()):
+                if isinstance(spec, dict) and spec.get("workspace") is True:
+                    for forbidden in _FORBIDDEN_WITH_WORKSPACE:
+                        if forbidden in spec:
+                            problems.append(
+                                f"{rel}: [{section}].{dep_name} combines `workspace = true` with `{forbidden}`"
+                            )
+                    if dep_name not in workspace_deps:
+                        problems.append(
+                            f"{rel}: [{section}].{dep_name} sets `workspace = true`, "
+                            f"but `{dep_name}` is not declared in rust/Cargo.toml [workspace.dependencies]"
+                        )
+                    continue
+
+                if isinstance(spec, dict) and isinstance(spec.get("path"), str):
+                    for forbidden in _FORBIDDEN_WITH_PATH:
+                        if forbidden in spec:
+                            problems.append(
+                                f"{rel}: [{section}].{dep_name} combines `path` with `{forbidden}`; "
+                                f"external dependencies must inherit from [workspace.dependencies] "
+                                f"({dep_name}.workspace = true)"
+                            )
+                    resolved = (manifest.parent / spec["path"]).resolve()
+                    if not resolved.is_relative_to(crates_dir) or not resolved.name.startswith("brulion-"):
+                        problems.append(
+                            f"{rel}: [{section}].{dep_name} path `{spec['path']}` escapes "
+                            f"rust/crates/brulion-*; external dependencies must inherit from "
+                            f"[workspace.dependencies] ({dep_name}.workspace = true)"
+                        )
+                    continue
+
+                problems.append(
+                    f"{rel}: [{section}].{dep_name} specifies an external dependency directly "
+                    f"instead of inheriting from [workspace.dependencies] ({dep_name}.workspace = true)"
+                )
+
+        for section in _DEP_SECTIONS:
+            check_table(data.get(section), section)
+
+        targets = data.get("target")
+        if isinstance(targets, dict):
+            for target_cfg, target_table in sorted(targets.items()):
+                if not isinstance(target_table, dict):
+                    continue
+                for section in _DEP_SECTIONS:
+                    check_table(target_table.get(section), f"target.{target_cfg}.{section}")
+
+    return problems
+
+
 def check_repo(root: pathlib.Path) -> list[str]:
-    return check_workspace_crates(root) + check_cargo_deny_coverage(root)
+    return (
+        check_workspace_crates(root)
+        + check_workspace_dependencies(root)
+        + check_cargo_deny_coverage(root)
+    )
 
 
 def main(argv: list[str] | None = None) -> int:

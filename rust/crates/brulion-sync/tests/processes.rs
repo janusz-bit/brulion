@@ -13,7 +13,7 @@
 mod common;
 
 use std::cell::{Cell, RefCell};
-use std::collections::HashSet;
+use std::collections::BTreeSet;
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -28,7 +28,7 @@ use common::webdav::DavDevice;
 const STORE_FILE: &str = "/state/store.json";
 
 /// The lock paths held, as `QLockFile`s of the processes would hold them.
-type Registry = Rc<RefCell<HashSet<String>>>;
+type Registry = Rc<RefCell<BTreeSet<String>>>;
 
 struct Guard {
     registry: Registry,

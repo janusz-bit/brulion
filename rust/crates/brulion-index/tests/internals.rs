@@ -11,7 +11,7 @@
 mod common;
 
 use std::cmp::Ordering;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use brulion_index::access::{build_count, link_keys};
@@ -796,7 +796,7 @@ fn path_set_matches_a_set() {
     for &(row, universe, steps, seed) in rows {
         let mut rng = Rng::new(seed);
         let mut set = PathSet::new();
-        let mut reference: HashSet<String> = HashSet::new();
+        let mut reference: BTreeSet<String> = BTreeSet::new();
         assert!(set.is_empty());
         for i in 0..universe {
             let path = path_of(i);
@@ -859,7 +859,7 @@ fn path_counts_match_a_map() {
     for &(row, universe, steps, seed) in rows {
         let mut rng = Rng::new(seed);
         let mut counts = PathCounts::new();
-        let mut reference: HashMap<String, i32> = HashMap::new();
+        let mut reference: BTreeMap<String, i32> = BTreeMap::new();
         for _ in 0..steps {
             let path = format!("Dziennik/2026-10-{} środa.md", rng.bounded(universe));
             match rng.bounded(4) {
@@ -900,7 +900,7 @@ fn path_counts_match_a_map() {
         }
         let keys = utf16_sorted(reference.keys().cloned().collect());
         assert_eq!(common::strs(&counts.keys()), keys, "{row}");
-        let mut iterated: HashMap<String, i32> = HashMap::new();
+        let mut iterated: BTreeMap<String, i32> = BTreeMap::new();
         counts.for_each(|p, c| {
             iterated.insert(p.to_string(), c);
         });
@@ -983,7 +983,7 @@ fn read_all(i: &VaultIndex) -> Vec<String> {
     out
 }
 
-fn fresh(files: &HashMap<String, String>) -> VaultIndex {
+fn fresh(files: &BTreeMap<String, String>) -> VaultIndex {
     let mut f = VaultIndex::default();
     for (p, c) in files {
         f.update(p, c);
@@ -993,7 +993,7 @@ fn fresh(files: &HashMap<String, String>) -> VaultIndex {
 
 #[test]
 fn lists_are_patched_not_rebuilt() {
-    let start: HashMap<String, String> = [
+    let start: BTreeMap<String, String> = [
         (
             "journals/2026-10-14.md",
             "- [ ] zadanie 📅 2026-10-15 #praca\n- przypomnienie ⏰ 2026-10-16 10:00\n",

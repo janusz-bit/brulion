@@ -8,7 +8,7 @@
 //! link from a private one is not chosen (the linked pages follow one step from the published
 //! pages only). The properties of both are tests (`tests/selection.rs`).
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::LazyLock;
 
 use brulion_index::VaultIndex;
@@ -479,9 +479,9 @@ pub fn select_files(
     let mut out = PublishSelection::default();
     let templates = paths::normalize(&config.templates_folder);
     let conversations = brulion_chat::folder();
-    let mut left_out: HashMap<VaultPath, LeftOutReason> = HashMap::new();
-    let mut explicit_pages: HashSet<VaultPath> = HashSet::new();
-    let mut candidates: HashSet<VaultPath> = HashSet::new();
+    let mut left_out: BTreeMap<VaultPath, LeftOutReason> = BTreeMap::new();
+    let mut explicit_pages: BTreeSet<VaultPath> = BTreeSet::new();
+    let mut candidates: BTreeSet<VaultPath> = BTreeSet::new();
     let all = index.paths();
 
     // The pages the items name.
@@ -571,7 +571,7 @@ pub fn select_files(
         None
     };
 
-    let mut pages: HashSet<VaultPath> = HashSet::new();
+    let mut pages: BTreeSet<VaultPath> = BTreeSet::new();
     for p in &candidates {
         match verdict(p, explicit_pages.contains(p)) {
             Some(reason) => {
@@ -609,8 +609,8 @@ pub fn select_files(
         }
     }
     // The attachments of the published pages.
-    let mut attachments: HashSet<VaultPath> = HashSet::new();
-    let mut add_attachment = |target: &str, left_out: &mut HashMap<VaultPath, LeftOutReason>| {
+    let mut attachments: BTreeSet<VaultPath> = BTreeSet::new();
+    let mut add_attachment = |target: &str, left_out: &mut BTreeMap<VaultPath, LeftOutReason>| {
         if target.is_empty()
             || index.note(target).is_some()
             || attachments.contains(target)

@@ -18,7 +18,7 @@
 //!   [`Value::Int`] / [`Value::Double`]; a `QVariant` holding a null `QString` is
 //!   `Value::String("")` (both read as an empty text).
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet};
 
 use brulion_text::{Line, detect_eol, split_lines};
 use brulion_util::unicode::{eq_ignore_case, nfc, to_lower};
@@ -678,7 +678,7 @@ fn yaml_doc(content: &str) -> Option<YamlDoc<'_>> {
     let problem = if !is_yaml_mapping(&fm.yaml) {
         "notMapping"
     } else {
-        let placed: HashSet<&str> = entries.iter().map(|e| e.key.as_str()).collect();
+        let placed: BTreeSet<&str> = entries.iter().map(|e| e.key.as_str()).collect();
         if keys.iter().any(|k| !placed.contains(k.as_str())) {
             "indented"
         } else {
@@ -1586,7 +1586,7 @@ fn read_page(content: &str) -> PageRead<'_> {
             editable,
             problem: doc.problem,
         });
-        let mut line_of: HashMap<&str, usize> = HashMap::new();
+        let mut line_of: BTreeMap<&str, usize> = BTreeMap::new();
         for e in &doc.entries {
             line_of.entry(e.key.as_str()).or_insert(e.first);
         }
@@ -1711,7 +1711,7 @@ fn logseq_value_text(t: &Intended, old: Option<&LogseqLine>) -> String {
             out.join(", ")
         }
         PropertyType::Tags | PropertyType::Aliases => {
-            let mut old_by_name: HashMap<String, String> = HashMap::new(); // name -> as written
+            let mut old_by_name: BTreeMap<String, String> = BTreeMap::new(); // name -> as written
             let mut hash = false;
             if let Some(old) = old {
                 for p in comma_parts(&old.raw) {
@@ -1937,7 +1937,7 @@ fn set_logseq(
 }
 
 fn remove_logseq(content: &str, page: &PageRead<'_>, key: &str) -> PropertyEditResult {
-    let mut drop: HashSet<usize> = HashSet::new();
+    let mut drop: BTreeSet<usize> = BTreeSet::new();
     let mut expected = Vec::new();
     for l in &page.logseq {
         if same_name(&l.key, key) {
@@ -1951,7 +1951,7 @@ fn remove_logseq(content: &str, page: &PageRead<'_>, key: &str) -> PropertyEditR
     }
     let lines = &page.lines;
     // The lines without `dropped`; `blank`: the first dropped line stays as an empty line.
-    let without = |dropped: &HashSet<usize>, blank: bool| -> String {
+    let without = |dropped: &BTreeSet<usize>, blank: bool| -> String {
         let mut out = String::new();
         let mut last_kept: Option<usize> = None;
         let first_dropped = dropped.iter().copied().min();
@@ -2385,7 +2385,7 @@ pub fn remove_page_list_item(content: &str, kind: PropertyType, item: &str) -> P
     let mut current = content.to_string();
     let mut any = false;
     // Each holder in turn (lines move after an edit: read again every time).
-    let mut done: HashSet<String> = HashSet::new();
+    let mut done: BTreeSet<String> = BTreeSet::new();
     for _round in 0..16 {
         let props = read_page_properties(&current);
         let mut holder = None;

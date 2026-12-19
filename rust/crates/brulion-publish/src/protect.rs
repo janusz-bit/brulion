@@ -27,7 +27,7 @@
 //! the system's database (`QMimeDatabase`): a few types differ (`.ico`: image/x-icon) and the rare
 //! file types the table does not know are "application/octet-stream".
 
-use std::collections::HashMap;
+use std::collections::BTreeMap;
 use std::fmt;
 use std::sync::{Arc, LazyLock, Mutex};
 
@@ -276,8 +276,8 @@ fn rewrite_links(
     html: &str,
     old_path: &str,
     new_path: &str,
-    moved: &HashMap<String, String>,
-    sealed_files: &HashMap<String, String>,
+    moved: &BTreeMap<String, String>,
+    sealed_files: &BTreeMap<String, String>,
 ) -> String {
     static ATTRIBUTE: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(r#"([ \t\n\x0B\x0C\r])(href|src)="([^"]*)""#).expect("a valid pattern")
@@ -433,9 +433,9 @@ pub fn protect_site(
     let k = pbkdf2(Hash::Sha256, password.as_slice(), &salt, iterations, 32);
 
     // The new names.
-    let mut moved: HashMap<String, String> = HashMap::new(); // old path -> new path (pages and the site's own files)
-    let mut sealed_files: HashMap<String, String> = HashMap::new(); // old path -> new path (files)
-    let mut taken: HashMap<String, String> = HashMap::new();
+    let mut moved: BTreeMap<String, String> = BTreeMap::new(); // old path -> new path (pages and the site's own files)
+    let mut sealed_files: BTreeMap<String, String> = BTreeMap::new(); // old path -> new path (files)
+    let mut taken: BTreeMap<String, String> = BTreeMap::new();
     let name = |path: &str| {
         let mac = hmac_of(k.as_slice(), &labelled("name", path));
         to_hex(&mac[..NAME_BYTES])

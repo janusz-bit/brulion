@@ -12,7 +12,7 @@
 
 mod common;
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use brulion_index::access::{describe_state, link_plans};
@@ -29,10 +29,10 @@ use common::compare::*;
 /// over plain hashes of sets: the oracle a planned resolution must agree with.
 #[derive(Default)]
 struct ReferenceNames {
-    by_path: HashMap<String, HashSet<String>>,
-    note_names: HashMap<String, HashSet<String>>,
-    file_names: HashMap<String, HashSet<String>>,
-    aliases: HashMap<String, HashSet<String>>,
+    by_path: BTreeMap<String, BTreeSet<String>>,
+    note_names: BTreeMap<String, BTreeSet<String>>,
+    file_names: BTreeMap<String, BTreeSet<String>>,
+    aliases: BTreeMap<String, BTreeSet<String>>,
 }
 
 fn better(a: &str, b: &str) -> bool {
@@ -51,7 +51,7 @@ fn note_path_key(path: &str) -> String {
     paths::strip_markdown_extension(&path_key(path)).to_owned()
 }
 
-fn best(set: &HashSet<String>) -> String {
+fn best(set: &BTreeSet<String>) -> String {
     let mut b: Option<&String> = None;
     for p in set {
         if b.is_none_or(|x| better(p, x)) {
@@ -62,7 +62,7 @@ fn best(set: &HashSet<String>) -> String {
 }
 
 fn pick_by_suffix(
-    map: &HashMap<String, HashSet<String>>,
+    map: &BTreeMap<String, BTreeSet<String>>,
     key: &str,
     name: &str,
     key_of: impl Fn(&str) -> String,
@@ -413,7 +413,7 @@ struct GenFile {
 /// A notebook of tricky files.
 fn generated_vault(seed: u64, pages: usize) -> Vec<GenFile> {
     let mut rng = Rng::new(seed);
-    let mut notes: HashMap<String, String> = HashMap::new();
+    let mut notes: BTreeMap<String, String> = BTreeMap::new();
     let note = |rng: &mut Rng| {
         let mut text = random_header(rng);
         let lines = rng.bounded(8);
@@ -477,7 +477,7 @@ fn generated_vault(seed: u64, pages: usize) -> Vec<GenFile> {
 
 /// The loader's merge order: attachments, the journals newest first, the rest by path; `rank` =
 /// the note's position in path order.
-fn loader_order(files: &[GenFile], rank: &mut HashMap<usize, u64>) -> Vec<usize> {
+fn loader_order(files: &[GenFile], rank: &mut BTreeMap<usize, u64>) -> Vec<usize> {
     let (mut attachments, mut journals, mut rest) = (Vec::new(), Vec::new(), Vec::new());
     let mut position = 0u64;
     for (i, f) in files.iter().enumerate() {
@@ -550,8 +550,8 @@ fn serial_index(files: &[GenFile], config: &VaultConfig) -> VaultIndex {
 }
 
 fn first_difference(a: &[String], b: &[String]) -> String {
-    let sa: HashSet<&String> = a.iter().collect();
-    let sb: HashSet<&String> = b.iter().collect();
+    let sa: BTreeSet<&String> = a.iter().collect();
+    let sb: BTreeSet<&String> = b.iter().collect();
     if let Some(l) = a.iter().find(|l| !sb.contains(l)) {
         return format!("only in the first: {l}");
     }
@@ -820,7 +820,7 @@ fn load_equals_serial() {
         let config = VaultConfig::default();
         let mut prepared = prepare_on_threads(&files, &config, 4);
         let mut loaded = VaultIndex::new(config.clone());
-        let mut rank = HashMap::new();
+        let mut rank = BTreeMap::new();
         let order = loader_order(&files, &mut rank);
         let base = loaded.reserve_sequence(rank.len());
         for chunk in order.chunks(16) {
@@ -857,7 +857,7 @@ fn prepared_merge_changes_like_update() {
     let mut by_prepared = VaultIndex::new(config.clone());
     assert_eq!(by_prepared.version(), by_update.version());
     let mut step = 0;
-    let mut rank = HashMap::new();
+    let mut rank = BTreeMap::new();
     for i in loader_order(&files, &mut rank) {
         let before = by_update.version();
         assert_eq!(by_prepared.version(), before);

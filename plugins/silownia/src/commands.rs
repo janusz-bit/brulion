@@ -404,12 +404,9 @@ fn cmd_volume_report(
     let args = params.get("args");
     let weeks = count_arg(args, "weeks", 12.0, 104.0);
 
-    plugin.ensure_catalog()?;
-    let _ = plugin.sessions.get(env.w)?;
-    let _ = plugin.weights.get(&env.unit)?;
     let sessions = plugin.sessions.get(env.w)?;
     let (_, weight_days) = plugin.weights.get(&env.unit)?;
-    let cat = plugin.catalog.as_ref().unwrap();
+    let cat = crate::loaded_catalog(&mut plugin.catalog)?;
     let r = volume_report(weeks, sessions, weight_days, cat, &env.unit)?;
 
     let mut muscles_out: Vec<Value> = Vec::with_capacity(r.muscles.len());

@@ -63,7 +63,7 @@
 //!   call the parity check themselves (`tests/render_common`).
 
 use std::cell::Cell;
-use std::collections::HashMap;
+use std::collections::BTreeMap;
 use std::fmt;
 use std::rc::Rc;
 
@@ -2031,7 +2031,7 @@ impl<'a> InlineRenderer<'a> {
             }
         }
         // A mark tag whose partner went with another construct is text.
-        let mut mark_tags: HashMap<usize, usize> = HashMap::new();
+        let mut mark_tags: BTreeMap<usize, usize> = BTreeMap::new();
         for a in &kept {
             if let Some(p) = a.pair {
                 *mark_tags.entry(p).or_default() += 1;

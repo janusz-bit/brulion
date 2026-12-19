@@ -136,14 +136,13 @@ impl SessionsCache {
                 if !seen.insert(ref_str.to_string()) {
                     continue;
                 }
-                let children = workout.get("children").and_then(Value::as_array);
-                let has_children = children.is_some_and(|c| !c.is_empty());
-                if has_children {
-                    for line in children.unwrap() {
-                        collect_session_line(line, date, &mut out);
+                match workout.get("children").and_then(Value::as_array) {
+                    Some(children) if !children.is_empty() => {
+                        for line in children {
+                            collect_session_line(line, date, &mut out);
+                        }
                     }
-                } else {
-                    collect_session_line(&workout, date, &mut out);
+                    _ => collect_session_line(&workout, date, &mut out),
                 }
             }
         }

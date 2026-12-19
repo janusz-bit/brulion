@@ -14,7 +14,7 @@
 #![allow(dead_code)]
 
 use std::cell::RefCell;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::BTreeMap;
 use std::rc::Rc;
 
 use brulion_qurl::{ParsingMode, Url, from_percent_encoding};
@@ -196,17 +196,17 @@ fn quoted(etag: &str) -> String {
 /// Requests in flight by method and the highest numbers so far.
 #[derive(Default)]
 struct Counts {
-    in_flight: HashMap<String, i32>,
-    peak: HashMap<String, i32>,
+    in_flight: BTreeMap<String, i32>,
+    peak: BTreeMap<String, i32>,
 }
 
 #[derive(Default)]
 struct State {
     nodes: BTreeMap<String, Node>,
-    versions: HashMap<String, Vec<Version>>,
+    versions: BTreeMap<String, Vec<Version>>,
     log: Vec<LoggedRequest>,
-    latency: HashMap<String, u32>,
-    virtual_ms: HashMap<String, i64>,
+    latency: BTreeMap<String, u32>,
+    virtual_ms: BTreeMap<String, i64>,
     largest_payload: usize,
     drop_suffix: Option<String>,
     drop_after: i64,

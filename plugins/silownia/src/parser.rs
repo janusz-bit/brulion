@@ -220,7 +220,9 @@ fn strip_meta_and_tags(text: &str) -> (Cow<'_, str>, Vec<String>) {
                         continue;
                     }
                 }
-                let ch = t[i..].chars().next().unwrap();
+                let Some(ch) = t[i..].chars().next() else {
+                    break;
+                };
                 out.push(ch);
                 i += ch.len_utf8();
             }
@@ -247,7 +249,9 @@ fn strip_meta_and_tags(text: &str) -> (Cow<'_, str>, Vec<String>) {
                     continue;
                 }
             }
-            let ch = t[i..].chars().next().unwrap();
+            let Some(ch) = t[i..].chars().next() else {
+                break;
+            };
             out.push(ch);
             i += ch.len_utf8();
         }

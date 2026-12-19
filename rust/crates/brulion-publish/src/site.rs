@@ -3,7 +3,7 @@
 //! pages, backlinks among the published pages only, search) or one HTML document; every file with
 //! its hashes for the incremental publish (`site.h`, `site.cpp`).
 
-use std::collections::HashSet;
+use std::collections::BTreeSet;
 
 use brulion_calc::CalcLocale;
 use brulion_crypto::{Base64Mode, decode_base64, sha256_hex};
@@ -187,7 +187,7 @@ pub fn build_site(input: &SiteInput) -> SiteBuild {
         files = protected.files;
         out.protected_pages = true;
     }
-    let mut seen: HashSet<String> = HashSet::new();
+    let mut seen: BTreeSet<String> = BTreeSet::new();
     for f in files {
         if f.path.is_empty() || !seen.insert(f.path.clone()) {
             continue;

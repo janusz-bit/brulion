@@ -140,7 +140,7 @@ pub fn group_by_case(
     is_remote: &dyn Fn(&str) -> bool,
 ) -> Vec<Vec<String>> {
     let mut groups: Vec<Vec<String>> = Vec::new();
-    let mut group_of: std::collections::HashMap<String, usize> = Default::default();
+    let mut group_of: std::collections::BTreeMap<String, usize> = Default::default();
     for path in sorted_paths {
         let key = to_lower(path);
         match group_of.get(&key) {

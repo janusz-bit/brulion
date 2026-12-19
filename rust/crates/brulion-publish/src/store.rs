@@ -13,7 +13,7 @@
 //! The file system is `std::fs`: the host of a platform without one (the browser) keeps the store
 //! in memory (`PublishStore::new("")`).
 
-use std::collections::HashMap;
+use std::collections::BTreeMap;
 use std::fs;
 use std::io::Write;
 use std::path::Path;
@@ -88,7 +88,7 @@ pub struct PublishStore {
     folder: String,
     // In memory (no state folder).
     memory_targets: Vec<PublishTarget>,
-    memory_manifests: HashMap<String, PublishManifest>,
+    memory_manifests: BTreeMap<String, PublishManifest>,
 }
 
 impl PublishStore {

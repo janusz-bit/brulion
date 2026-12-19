@@ -291,7 +291,7 @@ fn answer(f: &[&str]) -> String {
         ),
         "DT" => opt(decode_sync_text(&unhex(v(1)))),
         "EP" => {
-            let mut facts: std::collections::HashMap<String, SyncFacts> = Default::default();
+            let mut facts: std::collections::BTreeMap<String, SyncFacts> = Default::default();
             let mut paths: Vec<String> = Vec::new();
             for e in list_of(v(1)) {
                 let (path, flags) = e.split_once(I).expect("entry");

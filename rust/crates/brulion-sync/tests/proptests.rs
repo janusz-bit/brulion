@@ -9,7 +9,7 @@
 //! * union_lines keeps every line of both sides (as a multiset, common ones once);
 //! * the encrypted formats round-trip: names, paths, files whole and in pieces.
 
-use std::collections::HashMap;
+use std::collections::BTreeMap;
 
 use brulion_sync::encryption::{self, Keys};
 use brulion_sync::*;
@@ -84,8 +84,8 @@ fn texts() -> impl Strategy<Value = (String, String, String)> {
         })
 }
 
-fn counts(lines: &[String]) -> HashMap<&str, usize> {
-    let mut m = HashMap::new();
+fn counts(lines: &[String]) -> BTreeMap<&str, usize> {
+    let mut m = BTreeMap::new();
     for l in lines {
         *m.entry(l.as_str()).or_default() += 1;
     }
@@ -113,7 +113,7 @@ proptest! {
         let r = merge3(&base, &a, &b);
         let merged = split_text(&r.text).lines;
         let (o, l, rm) = (split_text(&base).lines, split_text(&a).lines, split_text(&b).lines);
-        let all: std::collections::HashSet<&str> =
+        let all: std::collections::BTreeSet<&str> =
             o.iter().chain(&l).chain(&rm).map(String::as_str).collect();
         for line in &merged {
             let known = all.contains(line.as_str());

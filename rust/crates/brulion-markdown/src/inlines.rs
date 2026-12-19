@@ -18,7 +18,7 @@
 //!   too), so the rule has nothing to act on: the e-mail regex is matched by hand, with the same
 //!   result on every valid string.
 
-use std::collections::HashSet;
+use std::collections::BTreeSet;
 
 use brulion_text::split_lines;
 use brulion_util::paths::is_attachment_extension;
@@ -164,7 +164,7 @@ pub fn tag_syntax(name: &str) -> String {
 
 /// Deduplicate tag names case-insensitively (Qt's `toLower`), keeping the first spelling.
 pub fn unique_tags(names: &[String]) -> Vec<String> {
-    let mut seen = HashSet::with_capacity(names.len());
+    let mut seen = BTreeSet::new();
     let mut out = Vec::with_capacity(names.len());
     for name in names {
         if seen.insert(to_lower(name)) {

@@ -10,7 +10,7 @@
 //!   other once it holds nothing there.
 
 use std::cell::RefCell;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
 use brulion_qtjson::{Object, Value};
@@ -35,7 +35,7 @@ pub(crate) fn is_within(path: &str, folder: &str) -> bool {
             && path.as_bytes()[folder.len()] == b'/')
 }
 
-fn add_ancestors(path: &str, out: &mut HashSet<VaultPath>) {
+fn add_ancestors(path: &str, out: &mut BTreeSet<VaultPath>) {
     for (i, c) in path.char_indices() {
         if c == '/' && i > 0 {
             out.insert(path[..i].to_owned());
@@ -47,7 +47,7 @@ fn depth_of(path: &str) -> usize {
     path.matches('/').count()
 }
 
-fn sorted_list(paths: &HashSet<VaultPath>) -> Vec<VaultPath> {
+fn sorted_list(paths: &BTreeSet<VaultPath>) -> Vec<VaultPath> {
     let mut list: Vec<VaultPath> = paths.iter().cloned().collect();
     list.sort_by(|a, b| utf16_cmp(a, b));
     list
@@ -61,8 +61,8 @@ fn bare_entry(path: &str, is_dir: bool) -> RemoteEntry {
     }
 }
 
-fn add_remote_parents(listing: &mut HashMap<VaultPath, RemoteEntry>, path: &str) {
-    let mut parents = HashSet::new();
+fn add_remote_parents(listing: &mut BTreeMap<VaultPath, RemoteEntry>, path: &str) {
+    let mut parents = BTreeSet::new();
     add_ancestors(path, &mut parents);
     for parent in parents {
         listing
@@ -86,7 +86,7 @@ impl HasPath for brulion_vault::types::FileStat {
 }
 
 /// `from` renamed to `to` in a listing keyed by path.
-fn rehome<E: HasPath>(entries: &mut HashMap<VaultPath, E>, from: &str, to: &str, folder: bool) {
+fn rehome<E: HasPath>(entries: &mut BTreeMap<VaultPath, E>, from: &str, to: &str, folder: bool) {
     if !folder {
         if let Some(mut entry) = entries.remove(from) {
             *entry.path_mut() = to.to_owned();
@@ -106,8 +106,8 @@ fn rehome<E: HasPath>(entries: &mut HashMap<VaultPath, E>, from: &str, to: &str,
 }
 
 fn synced_below(
-    known: &HashSet<VaultPath>,
-    states: &HashMap<VaultPath, SyncFileState>,
+    known: &BTreeSet<VaultPath>,
+    states: &BTreeMap<VaultPath, SyncFileState>,
     folder: &str,
 ) -> bool {
     known.iter().any(|p| is_within(p, folder)) || states.keys().any(|p| is_within(p, folder))
@@ -131,7 +131,7 @@ fn exists_abs(rc: &RunRc, abs: &str) -> bool {
 }
 
 /// The synced files of `folder`, the ones directly in it first.
-fn files_below(states: &HashMap<VaultPath, SyncFileState>, folder: &str) -> Vec<VaultPath> {
+fn files_below(states: &BTreeMap<VaultPath, SyncFileState>, folder: &str) -> Vec<VaultPath> {
     let mut files: Vec<VaultPath> = states
         .keys()
         .filter(|k| k.as_str() != folder && is_within(k, folder) && !is_notebook_settings_file(k))
@@ -142,9 +142,9 @@ fn files_below(states: &HashMap<VaultPath, SyncFileState>, folder: &str) -> Vec<
 }
 
 /// At least half of the folder's parts are proven at the new name.
-fn mostly_proven(folder: &str, files: &[VaultPath], proven: &HashSet<VaultPath>) -> bool {
+fn mostly_proven(folder: &str, files: &[VaultPath], proven: &BTreeSet<VaultPath>) -> bool {
     let (mut parts, mut proven_parts) = (0, 0);
-    let mut subfolders: HashMap<String, (i32, i32)> = HashMap::new();
+    let mut subfolders: BTreeMap<String, (i32, i32)> = BTreeMap::new();
     for file in files {
         let rel = &file[folder.len() + 1..];
         match rel.find('/') {
@@ -179,7 +179,7 @@ pub(crate) fn is_deletion_candidate(r: &Run, path: &str) -> bool {
     r.states.contains_key(path) && r.local.contains_key(path) != r.remote.contains_key(path)
 }
 
-fn known_folders(r: &Run) -> HashSet<VaultPath> {
+fn known_folders(r: &Run) -> BTreeSet<VaultPath> {
     let mut out = r.folder_states.clone();
     for path in r.states.keys() {
         if !is_notebook_settings_file(path) {
@@ -189,8 +189,8 @@ fn known_folders(r: &Run) -> HashSet<VaultPath> {
     out
 }
 
-pub(crate) fn new_local_hashes(rc: &RunRc, wanted: &[SyncFileState]) -> HashMap<String, i32> {
-    let sizes: HashSet<i64> = wanted.iter().map(|s| s.size).collect();
+pub(crate) fn new_local_hashes(rc: &RunRc, wanted: &[SyncFileState]) -> BTreeMap<String, i32> {
+    let sizes: BTreeSet<i64> = wanted.iter().map(|s| s.size).collect();
     let max = max_file_size(rc);
     let candidates: Vec<(VaultPath, brulion_vault::types::FileStat)> = {
         let r = rc.borrow();
@@ -200,7 +200,7 @@ pub(crate) fn new_local_hashes(rc: &RunRc, wanted: &[SyncFileState]) -> HashMap<
             .map(|(p, s)| (p.clone(), s.clone()))
             .collect()
     };
-    let mut out = HashMap::new();
+    let mut out = BTreeMap::new();
     for (path, stat) in candidates {
         if let Some(snap) = read_local(rc, &path, &stat, None).snap {
             *out.entry(snap.hash).or_default() += 1;
@@ -213,12 +213,12 @@ pub(crate) fn count_moved(
     rc: &RunRc,
     paths: &[VaultPath],
     here: bool,
-    arrived: &mut HashMap<String, i32>,
+    arrived: &mut BTreeMap<String, i32>,
 ) -> i32 {
     let r = rc.borrow();
-    let mut renamed_case: HashSet<String> = HashSet::new();
-    let mut versions: HashMap<String, i32> = HashMap::new();
-    let mut ids: HashSet<String> = HashSet::new();
+    let mut renamed_case: BTreeSet<String> = BTreeSet::new();
+    let mut versions: BTreeMap<String, i32> = BTreeMap::new();
+    let mut ids: BTreeSet<String> = BTreeSet::new();
     if here {
         for path in r.local.keys() {
             if !r.states.contains_key(path) {
@@ -239,7 +239,7 @@ pub(crate) fn count_moved(
             }
         }
     }
-    let take_one = |counts: &mut HashMap<String, i32>, key: &str| match counts.get_mut(key) {
+    let take_one = |counts: &mut BTreeMap<String, i32>, key: &str| match counts.get_mut(key) {
         Some(n) if *n > 0 => {
             *n -= 1;
             true
@@ -264,7 +264,7 @@ pub(crate) fn find_folder_moves(rc: &RunRc) -> Vec<FolderMove> {
     if rc.borrow().states.is_empty() {
         return Vec::new();
     }
-    let mut new_by_name: HashMap<String, Vec<VaultPath>> = HashMap::new();
+    let mut new_by_name: BTreeMap<String, Vec<VaultPath>> = BTreeMap::new();
     {
         let r = rc.borrow();
         for path in r.local.keys() {
@@ -304,7 +304,7 @@ pub(crate) fn find_folder_moves(rc: &RunRc) -> Vec<FolderMove> {
         .cloned()
         .collect();
     let mut moves = Vec::new();
-    let mut taken = HashSet::new();
+    let mut taken = BTreeSet::new();
     while let Some(from) = queue.pop_front() {
         if let Some(to) = rename_target(rc, &from, &known, &here, &new_by_name, &taken) {
             taken.insert(to.clone());
@@ -324,10 +324,10 @@ pub(crate) fn find_folder_moves(rc: &RunRc) -> Vec<FolderMove> {
 fn rename_target(
     rc: &RunRc,
     from: &str,
-    known: &HashSet<VaultPath>,
-    local_folders: &HashSet<VaultPath>,
-    new_by_name: &HashMap<String, Vec<VaultPath>>,
-    taken: &HashSet<VaultPath>,
+    known: &BTreeSet<VaultPath>,
+    local_folders: &BTreeSet<VaultPath>,
+    new_by_name: &BTreeMap<String, Vec<VaultPath>>,
+    taken: &BTreeSet<VaultPath>,
 ) -> Option<VaultPath> {
     let files = files_below(&rc.borrow().states, from);
     if files.is_empty() {
@@ -354,7 +354,7 @@ fn rename_target(
         if clash {
             return false;
         }
-        let mut unchanged = HashSet::new();
+        let mut unchanged = BTreeSet::new();
         let mut found = 0;
         for file in &files {
             let target = format!("{to}{}", &file[from.len()..]);
@@ -383,7 +383,7 @@ fn rename_target(
         }
         mostly_proven(from, &files, &unchanged)
     };
-    let mut tried = HashSet::new();
+    let mut tried = BTreeSet::new();
     for file in &files {
         let rel = &file[from.len()..];
         let Some(candidates) = new_by_name.get(paths::basename(file)) else {
@@ -485,7 +485,7 @@ pub(crate) fn find_file_moves(rc: &RunRc) -> Vec<FolderMove> {
             && !r.states.contains_key(path)
             && !r.remote.contains_key(path)
     };
-    let mut remote_names: HashMap<String, i32> = HashMap::new();
+    let mut remote_names: BTreeMap<String, i32> = BTreeMap::new();
     for key in rc.borrow().remote_all.keys() {
         *remote_names.entry(to_lower(key)).or_default() += 1;
     }
@@ -494,10 +494,10 @@ pub(crate) fn find_file_moves(rc: &RunRc) -> Vec<FolderMove> {
         remote_names.get(&lower).copied().unwrap_or(0) - i32::from(to_lower(from) == lower) <= 0
     };
     let mut moves = Vec::new();
-    let mut journaled: HashSet<VaultPath> = HashSet::new();
+    let mut journaled: BTreeSet<VaultPath> = BTreeSet::new();
     {
         let r = rc.borrow();
-        let mut origins: HashMap<&str, i32> = HashMap::new();
+        let mut origins: BTreeMap<&str, i32> = BTreeMap::new();
         for from in r.renamed_here.values() {
             *origins.entry(from.as_str()).or_default() += 1;
         }
@@ -517,8 +517,8 @@ pub(crate) fn find_file_moves(rc: &RunRc) -> Vec<FolderMove> {
             journaled.insert(to.clone());
         }
     }
-    let mut gone_by_hash: HashMap<String, Vec<VaultPath>> = HashMap::new();
-    let mut sizes: HashSet<i64> = HashSet::new();
+    let mut gone_by_hash: BTreeMap<String, Vec<VaultPath>> = BTreeMap::new();
+    let mut sizes: BTreeSet<i64> = BTreeSet::new();
     {
         let r = rc.borrow();
         let mut keys: Vec<&VaultPath> = r.states.keys().collect();
@@ -536,7 +536,7 @@ pub(crate) fn find_file_moves(rc: &RunRc) -> Vec<FolderMove> {
             sizes.insert(s.size);
         }
     }
-    let mut new_by_hash: HashMap<String, Vec<VaultPath>> = HashMap::new();
+    let mut new_by_hash: BTreeMap<String, Vec<VaultPath>> = BTreeMap::new();
     if !gone_by_hash.is_empty() {
         let candidates: Vec<(VaultPath, brulion_vault::types::FileStat)> = {
             let r = rc.borrow();
@@ -732,7 +732,7 @@ fn rebase_journal(rc: &RunRc, here: Option<&str>, from: &str, to: &str, folder: 
     };
     let old = std::mem::take(&mut rc.borrow_mut().renamed_here);
     let store = st(rc);
-    let mut journal = HashMap::new();
+    let mut journal = BTreeMap::new();
     for (key, value) in old {
         let new_key = here.and_then(|h| moved(&key, h, to));
         let origin = moved(&value, from, to);
@@ -757,7 +757,7 @@ fn rebase_journal(rc: &RunRc, here: Option<&str>, from: &str, to: &str, folder: 
 }
 
 pub(crate) fn adopt_case_only_folder_renames(rc: &RunRc) {
-    let remote_dirs: HashMap<String, VaultPath> = {
+    let remote_dirs: BTreeMap<String, VaultPath> = {
         let r = rc.borrow();
         r.remote_all
             .iter()
@@ -869,13 +869,13 @@ pub(crate) fn adopt_remote_folder_moves(rc: &RunRc) {
     if rc.borrow().states.is_empty() {
         return;
     }
-    let mut taken: HashSet<VaultPath> = HashSet::new();
-    let mut refused: HashSet<VaultPath> = HashSet::new();
+    let mut taken: BTreeSet<VaultPath> = BTreeSet::new();
+    let mut refused: BTreeSet<VaultPath> = BTreeSet::new();
     let mut renamed = true;
     while renamed {
         renamed = false;
-        let mut by_id: HashMap<String, VaultPath> = HashMap::new();
-        let mut by_etag: HashMap<String, Vec<VaultPath>> = HashMap::new();
+        let mut by_id: BTreeMap<String, VaultPath> = BTreeMap::new();
+        let mut by_etag: BTreeMap<String, Vec<VaultPath>> = BTreeMap::new();
         {
             let r = rc.borrow();
             let mut keys: Vec<&VaultPath> = r.remote.keys().collect();
@@ -900,7 +900,7 @@ pub(crate) fn adopt_remote_folder_moves(rc: &RunRc) {
             return;
         }
         let known = known_folders(&rc.borrow());
-        let vanished = |folder: &str, refused: &HashSet<VaultPath>| {
+        let vanished = |folder: &str, refused: &BTreeSet<VaultPath>| {
             if folder.is_empty()
                 || !known.contains(folder)
                 || !is_syncable_path(folder)
@@ -950,10 +950,10 @@ pub(crate) fn adopt_remote_folder_moves(rc: &RunRc) {
 fn remote_rename_target(
     rc: &RunRc,
     from: &str,
-    known: &HashSet<VaultPath>,
-    by_id: &HashMap<String, VaultPath>,
-    by_etag: &HashMap<String, Vec<VaultPath>>,
-    taken: &HashSet<VaultPath>,
+    known: &BTreeSet<VaultPath>,
+    by_id: &BTreeMap<String, VaultPath>,
+    by_etag: &BTreeMap<String, Vec<VaultPath>>,
+    taken: &BTreeSet<VaultPath>,
 ) -> Option<VaultPath> {
     let files = files_below(&rc.borrow().states, from);
     if files.is_empty() {
@@ -971,7 +971,7 @@ fn remote_rename_target(
             return false;
         }
         let r = rc.borrow();
-        let mut proven = HashSet::new();
+        let mut proven = BTreeSet::new();
         let mut found = 0;
         for file in &files {
             let Some(remote) = r.remote.get(&format!("{to}{}", &file[from.len()..])) else {
@@ -987,7 +987,7 @@ fn remote_rename_target(
         }
         mostly_proven(from, &files, &proven)
     };
-    let mut tried = HashSet::new();
+    let mut tried = BTreeSet::new();
     for file in &files {
         let state = rc.borrow().states[file].clone();
         let rel = &file[from.len()..];
@@ -1018,10 +1018,10 @@ pub(crate) fn adopt_remote_file_moves(rc: &RunRc) {
             return;
         }
     }
-    let mut by_id: HashMap<String, VaultPath> = HashMap::new();
-    let mut by_etag: HashMap<String, Vec<VaultPath>> = HashMap::new();
+    let mut by_id: BTreeMap<String, VaultPath> = BTreeMap::new();
+    let mut by_etag: BTreeMap<String, Vec<VaultPath>> = BTreeMap::new();
     let mut gone: Vec<VaultPath> = Vec::new();
-    let mut synced_etags: HashMap<String, i32> = HashMap::new();
+    let mut synced_etags: BTreeMap<String, i32> = BTreeMap::new();
     {
         let r = rc.borrow();
         let mut keys: Vec<&VaultPath> = r.remote.keys().collect();
@@ -1065,11 +1065,11 @@ pub(crate) fn adopt_remote_file_moves(rc: &RunRc) {
         }
     }
     gone.sort_by(|a, b| utf16_cmp(a, b));
-    let here: Rc<RefCell<HashSet<String>>> = Rc::new(RefCell::new(HashSet::new()));
+    let here: Rc<RefCell<BTreeSet<String>>> = Rc::new(RefCell::new(BTreeSet::new()));
     let add_here = |path: &str| {
         let mut h = here.borrow_mut();
         h.insert(to_lower(path));
-        let mut parents = HashSet::new();
+        let mut parents = BTreeSet::new();
         add_ancestors(path, &mut parents);
         for parent in parents {
             h.insert(to_lower(&parent));
@@ -1094,7 +1094,7 @@ pub(crate) fn adopt_remote_file_moves(rc: &RunRc) {
         };
         exists_abs(rc, &abs_to) && !same_entry_on_disk(rc, &abs_from, &abs_to)
     };
-    let mut taken: HashSet<VaultPath> = HashSet::new();
+    let mut taken: BTreeSet<VaultPath> = BTreeSet::new();
     let mut renamed = true;
     while renamed && !gone.is_empty() {
         renamed = false;
@@ -1209,7 +1209,7 @@ pub(crate) fn note_remote_deleted(rc: &RunRc, path: &str) {
 // ---------------------------------------------------------------------------------------------
 // Folders
 
-fn local_folders(rc: &RunRc) -> HashSet<VaultPath> {
+fn local_folders(rc: &RunRc) -> BTreeSet<VaultPath> {
     v(rc)
         .borrow()
         .folders()
@@ -1219,7 +1219,7 @@ fn local_folders(rc: &RunRc) -> HashSet<VaultPath> {
         .collect()
 }
 
-fn remote_folders(r: &Run) -> HashSet<VaultPath> {
+fn remote_folders(r: &Run) -> BTreeSet<VaultPath> {
     r.remote_all
         .iter()
         .filter(|(k, e)| e.is_dir && is_syncable_path(k))
@@ -1247,7 +1247,7 @@ pub(crate) fn sync_folders(rc: &RunRc, done: Next) {
         let r = rc.borrow();
         (remote_folders(&r), known_folders(&r), r.hold_deletions)
     };
-    let mut all: HashSet<VaultPath> = local.union(&remote).cloned().collect();
+    let mut all: BTreeSet<VaultPath> = local.union(&remote).cloned().collect();
     for f in &known {
         if is_syncable_path(f) {
             all.insert(f.clone());
@@ -1526,7 +1526,7 @@ fn record_folders(rc: &RunRc) {
             r.folder_states.clone(),
         )
     };
-    let mut keep: HashSet<VaultPath> = local.intersection(&remote).cloned().collect();
+    let mut keep: BTreeSet<VaultPath> = local.intersection(&remote).cloned().collect();
     for folder in &known {
         if is_syncable_path(folder) && (local.contains(folder) || remote.contains(folder)) {
             keep.insert(folder.clone());

@@ -3,8 +3,6 @@
 
 mod common_query;
 
-use std::collections::HashSet;
-
 use brulion_index::query::{Query, QueryItem, QueryOptions, QueryResult, QueryType, parse_query};
 use brulion_index::{QueryCache, VaultIndex, query_resolves_names, run_query};
 use common_query::{TODAY, block_text, built};
@@ -958,7 +956,12 @@ fn query_cache_follows_edits() {
     );
     assert!(cache.items_of_path("Nie ma.md", &index).is_empty());
     assert_eq!(cache.total(), 6);
+    #[expect(
+        clippy::disallowed_types,
+        reason = "tests public QueryCache::items_of(&HashSet<&str>) membership-filter API"
+    )]
     {
+        use std::collections::HashSet;
         let some: HashSet<&str> = HashSet::from(["Zebra.md", "A.md", "Łódź.md", "Nie ma.md"]);
         let mut expected = run_query(&q, &index, TODAY, mon, &none);
         expected.items.retain(|i| some.contains(&*i.path));

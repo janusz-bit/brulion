@@ -3,7 +3,7 @@
 //!
 //! Pure, bounded, UTF-8 byte-offset parser with zero unsafe code.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet};
 
 use brulion_text::split_lines;
 
@@ -105,9 +105,9 @@ pub fn parse_footnotes(content: &str) -> FootnotesDocument {
     }
 
     // Pass 1: collect explicit `[^id]:` definitions (with indented continuation lines).
-    let mut def_map: HashMap<String, (usize, String)> = HashMap::new();
+    let mut def_map: BTreeMap<String, (usize, String)> = BTreeMap::new();
     let mut def_order: Vec<String> = Vec::new();
-    let mut def_lines: HashSet<usize> = HashSet::new();
+    let mut def_lines: BTreeSet<usize> = BTreeSet::new();
 
     let mut fence: Option<(char, usize)> = None;
     let mut i = start_line;
@@ -167,8 +167,8 @@ pub fn parse_footnotes(content: &str) -> FootnotesDocument {
 
     // Pass 2: collect `[^id]` references and inline `^[...]` footnotes outside code & def lines.
     let mut references: Vec<FootnoteRef> = Vec::new();
-    let mut id_to_index: HashMap<String, usize> = HashMap::new();
-    let mut ref_lines_by_id: HashMap<String, Vec<usize>> = HashMap::new();
+    let mut id_to_index: BTreeMap<String, usize> = BTreeMap::new();
+    let mut ref_lines_by_id: BTreeMap<String, Vec<usize>> = BTreeMap::new();
     let mut inline_defs: Vec<FootnoteDef> = Vec::new();
     let mut next_index = 1usize;
     let mut inline_seq = 0usize;
