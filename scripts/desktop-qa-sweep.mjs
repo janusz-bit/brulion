@@ -47,7 +47,7 @@ Options:
   --socket <path>             Direct path to the desktop app control socket
   --start                     Launch a fresh isolated desktop App instance instead of connecting to app-control.sh
   --size <WxH>                Window size when used with --start (default: 1200x800)
-  --domain <id>               Limit to one QA domain (editor, planning, knowledge, settings, ai-extensions, desktop-native)
+  --domain <id>               Limit to one QA domain (editor, planning, knowledge, settings, ai-extensions, menus, desktop-native)
   --format md|json            Output format for --plan (default: md)
   --out <dir>                 Output folder for screenshots and qa-report.{md,json} (default: dist-desktop-qa)
   --no-matrix                 Skip the pairwise option matrix sweep during --run

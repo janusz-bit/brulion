@@ -1167,6 +1167,15 @@ e2e('mobile QA sweep covers all reachable views, all 20 Android Settings section
   );
   assert.deepEqual(surfaceFails, [], `mobile chrome surfaces failed: ${JSON.stringify(surfaceFails)}`);
 
+  const menuFails = report.buckets.menus.entries.filter(
+    (e) => e.automated === 'auto' && e.status !== 'PASS',
+  );
+  assert.deepEqual(
+    menuFails,
+    [],
+    `automated mobile menus/sheets/popovers failed or missed: ${JSON.stringify(menuFails)}`,
+  );
+
   // Pairwise option matrix (theme x language x density x borderlessSheet x editorMode x viewport)
   // must achieve 100% 2-way coverage with zero runtime or layout anomalies.
   assert.equal(

@@ -34,6 +34,7 @@ import { useI18n } from '@/i18n/useI18n';
 import type { DatesParseResult } from '@/rpc';
 import { useAppStore } from '@/store/appStore';
 import type { AutocompleteOption, AutocompleteTrigger } from './EditorAutocomplete';
+import { recordQaMenu } from './qaCoverage';
 import { useViewport } from './useViewport';
 
 export interface SlashMenuProps {
@@ -222,6 +223,10 @@ export function SlashMenu({
       : maxHeightPx !== undefined
         ? { maxHeight: `${maxHeightPx}px` }
         : undefined;
+
+  useEffect(() => {
+    recordQaMenu('slash-command-menu');
+  }, []);
 
   useEffect(() => {
     if (!datePickerOpen) return;

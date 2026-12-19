@@ -29,6 +29,7 @@ import { useI18n } from '@/i18n/useI18n';
 import type { RichTableBlock, TableOp } from '@/rpc';
 import { useAppStore } from '@/store/appStore';
 import { InlineMarkdown } from './InlineMarkdown';
+import { recordQaMenu } from './qaCoverage';
 
 export interface InteractiveTableBlockProps {
   table: RichTableBlock;
@@ -137,6 +138,12 @@ export function InteractiveTableBlock({
   }, [editing, selectedCell?.row, selectedCell?.col]);
 
   useEffect(() => {
+    if (openColMenu !== null) {
+      recordQaMenu('table-column-popover');
+    }
+  }, [openColMenu]);
+
+  useEffect(() => {
     if (!selectedCell && openColMenu === null) return;
     const onDocDown = (ev: MouseEvent) => {
       if (containerRef.current && !containerRef.current.contains(ev.target as Node)) {
@@ -151,11 +158,20 @@ export function InteractiveTableBlock({
         setEditing(false);
       }
     };
+    const onKeyDown = (ev: globalThis.KeyboardEvent) => {
+      if (ev.key === 'Escape' && openColMenu !== null) {
+        ev.preventDefault();
+        ev.stopPropagation();
+        setOpenColMenu(null);
+      }
+    };
     document.addEventListener('mousedown', onDocDown);
     document.addEventListener('click', onDocClick);
+    window.addEventListener('keydown', onKeyDown, true);
     return () => {
       document.removeEventListener('mousedown', onDocDown);
       document.removeEventListener('click', onDocClick);
+      window.removeEventListener('keydown', onKeyDown, true);
     };
   }, [selectedCell, openColMenu]);
 

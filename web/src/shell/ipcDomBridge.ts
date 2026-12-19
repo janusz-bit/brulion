@@ -31,7 +31,7 @@ import {
 } from './ipcDomInput';
 import { lastToasts } from './ipcToastLog';
 import uiMethods from './ipcUiMethods.json';
-import { getQaCoverageSnapshot } from './qaCoverage';
+import { getQaCoverageSnapshot, observeRenderedQaMenus } from './qaCoverage';
 import { applyRenderFaultAttribute, RENDER_FAULT_ATTRIBUTE } from './renderFaults';
 
 /** The control methods the page answers (the same names the Rust side sends). */
@@ -1473,6 +1473,64 @@ function setProperty(params: Params): Json {
 // ---- What the window shows (for `state`) --------------------------------------------------------
 
 const POPUPS = '[role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"], dialog[open]';
+const POPUP_HEALTH_SELECTOR = [
+  '[role="menu"]',
+  '[role="tooltip"]',
+  '[data-testid="editor-autocomplete"]',
+  '[data-testid="slash-date-picker"]',
+  '[data-testid="itable-sort-filter-popover"]',
+  '[data-testid="base-columns-popover"]',
+  '[data-testid="date-chip-menu"]',
+  '[data-testid="task-date-popover"]',
+  '[data-testid="page-icon-cover-popover"]',
+  '[data-testid="split-view-picker"]',
+  '[data-testid="allpages-bulk-tag-popover"]',
+  '.met-img[data-bar-open="true"] .met-img__bar',
+].join(', ');
+const POPUP_ACTION_SELECTOR =
+  'button:not([disabled]), [role="menuitem"]:not([aria-disabled="true"]), [role="option"]:not([aria-disabled="true"]), a[href], input:not([disabled]), select:not([disabled])';
+
+function inspectOpenPopupsHealth(): Json[] {
+  if (!hasLayout()) return [];
+  const size = windowSize();
+  const tol = 2;
+  const out: Json[] = [];
+  for (const el of document.querySelectorAll(POPUP_HEALTH_SELECTOR)) {
+    if (!isShown(el)) continue;
+    const rect = el.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) continue;
+    const clippedEdges: string[] = [];
+    if (rect.left < -tol) clippedEdges.push('left');
+    if (rect.right > size.width + tol) clippedEdges.push('right');
+    if (rect.top < -tol) clippedEdges.push('top');
+    if (rect.bottom > size.height + tol) clippedEdges.push('bottom');
+
+    const obscuredItems: string[] = [];
+    for (const item of el.querySelectorAll(POPUP_ACTION_SELECTOR)) {
+      if (!isShown(item) || !onScreen(item)) continue;
+      if (!isOnTop(item)) {
+        obscuredItems.push(objectNameOf(item) || textOf(item) || typeOf(item));
+      }
+    }
+
+    out.push({
+      objectName: objectNameOf(el),
+      role: roleOf(el) || el.localName,
+      placement: el.getAttribute('data-placement') || null,
+      rect: {
+        left: Math.round(rect.left),
+        top: Math.round(rect.top),
+        right: Math.round(rect.right),
+        bottom: Math.round(rect.bottom),
+        width: Math.round(rect.width),
+        height: Math.round(rect.height),
+      },
+      clippedEdges,
+      obscuredItems,
+    });
+  }
+  return out;
+}
 
 function layoutHealth(): Json {
   const docEl = document.documentElement;
@@ -1483,16 +1541,25 @@ function layoutHealth(): Json {
     ? collapse(renderErrorEl.innerText || renderErrorEl.textContent || 'render-error').slice(0, 300)
     : null;
   const bodyText = (document.body?.innerText || document.body?.textContent || '').trim();
+  const popups = inspectOpenPopupsHealth();
+  const clippedPopups = popups.filter(
+    (p) =>
+      (Array.isArray(p.clippedEdges) && p.clippedEdges.length > 0) ||
+      (Array.isArray(p.obscuredItems) && p.obscuredItems.length > 0),
+  );
   return {
     scrollWidth,
     clientWidth,
     overflow: clientWidth > 0 && scrollWidth > clientWidth + 1,
     renderError,
     bodyLength: bodyText.length,
+    popups,
+    clippedPopups,
   };
 }
 
 function uiState(): Json {
+  observeRenderedQaMenus();
   const state = useAppStore.getState();
   const size = windowSize();
   return {

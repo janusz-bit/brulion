@@ -403,3 +403,70 @@ describe('ImageEmbed: copy, save and reveal actions for notebook images', () => 
     expect(screen.getByTestId('image-copy-url-1')).toBeInTheDocument();
   });
 });
+
+describe('ImageEmbed: keyboard focus & clickable toolbar toggle without pure :hover', () => {
+  it('reveals image-toolbar via image-toolbar-toggle without opening lightbox and closes via Escape or outside click', async () => {
+    const { getQaCoverageSnapshot, resetQaCoverage } = await import('@/shell/qaCoverage');
+    resetQaCoverage();
+    const onOpenLightbox = vi.fn();
+
+    render(
+      <div>
+        <button type="button" data-testid="outside-target">
+          Zewnętrzny przycisk ąćęłńóśźż
+        </button>
+        <ImageEmbed
+          index={0}
+          src="asset://localhost/vault/assets/wykres-żółw.png"
+          alt="Wykres żółw ąćęłńóśźż"
+          vaultPath="assets/wykres-żółw.png"
+          onOpenLightbox={onOpenLightbox}
+        />
+      </div>,
+    );
+
+    const figure = screen.getByTestId('image-embed-0');
+    const toggle = screen.getByTestId('image-toolbar-toggle-0');
+    const toolbar = screen.getByTestId('image-toolbar-0');
+
+    expect(figure).toHaveAttribute('tabindex', '0');
+    expect(figure).toHaveAttribute('data-bar-open', 'false');
+    expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    expect(toggle).toHaveAttribute('aria-controls', 'image-toolbar-0');
+    expect(toolbar).toHaveAttribute('id', 'image-toolbar-0');
+
+    // Clicking the toggle opens the toolbar without launching the fullscreen lightbox.
+    fireEvent.click(toggle);
+    expect(figure).toHaveAttribute('data-bar-open', 'true');
+    expect(toggle).toHaveAttribute('aria-expanded', 'true');
+    expect(onOpenLightbox).not.toHaveBeenCalled();
+    expect(getQaCoverageSnapshot().menus).toContain('image-embed-toolbar');
+
+    // Pressing Escape dismisses the toolbar and drops focus inside the figure.
+    toggle.focus();
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(figure).toHaveAttribute('data-bar-open', 'false');
+    expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    expect(figure.contains(document.activeElement)).toBe(false);
+
+    // Keyboard Enter / Space on the focused figure toggles the toolbar.
+    figure.focus();
+    fireEvent.keyDown(figure, { key: 'Enter' });
+    expect(figure).toHaveAttribute('data-bar-open', 'true');
+
+    // Clicking outside the figure closes the toolbar cleanly.
+    fireEvent.mouseDown(screen.getByTestId('outside-target'));
+    expect(figure).toHaveAttribute('data-bar-open', 'false');
+  });
+
+  it('keeps image-toolbar-toggle reachable on desktop while hiding it on mobile to avoid covering images', async () => {
+    const { readStylesheet } = await import('@/test/stylesheets');
+    const css = readStylesheet('rich-blocks-views.css');
+    expect(css).toContain('.met-img__bar-toggle');
+    expect(css).toMatch(/\.met-img__bar-toggle\s*\{[^}]*opacity:\s*0\.[5-9]/);
+    expect(css).toMatch(/:root\[data-mobile-shell='true'\]\s+\.met-img__bar-toggle\s*\{[^}]*display:\s*none/);
+    expect(css).toMatch(
+      /:root\[data-mobile-shell='true'\]\s+\.met-img\[data-bar-open='true'\]\s+\.met-img__bar\s*\{[^}]*pointer-events:\s*auto/,
+    );
+  });
+});

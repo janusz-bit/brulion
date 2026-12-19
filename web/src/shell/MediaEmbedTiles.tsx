@@ -9,6 +9,7 @@ import {
   Film,
   FolderOpen,
   Frame,
+  MoreHorizontal,
   Music,
   Share2,
   Sun,
@@ -33,6 +34,7 @@ import {
   saveNotebookImageCopy,
   shareNotebookImage,
 } from './imageActions';
+import { recordQaMenu } from './qaCoverage';
 
 const TRANSPARENT_IMAGE_RE = /\.(?:png|svg|webp|gif)(?:[?#]|$)/i;
 const MIN_IMG_WIDTH = 64;
@@ -257,10 +259,61 @@ export function ImageEmbed({
   };
 
   const currentWidthVal = liveWidth ?? 320;
+  const toolbarId = `image-toolbar-${index}`;
+
+  const closeBarAndBlur = useCallback(() => {
+    setBarOpen(false);
+    const active = document.activeElement;
+    if (active instanceof HTMLElement && figureRef.current?.contains(active)) {
+      active.blur();
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!barOpen) return;
+    recordQaMenu('image-embed-toolbar');
+    const onPointerDown = (ev: MouseEvent | TouchEvent) => {
+      const target = ev.target;
+      if (target instanceof Node && figureRef.current?.contains(target)) return;
+      closeBarAndBlur();
+    };
+    const onKeyDown = (ev: globalThis.KeyboardEvent) => {
+      if (ev.key === 'Escape') {
+        ev.preventDefault();
+        ev.stopPropagation();
+        closeBarAndBlur();
+      }
+    };
+    window.addEventListener('mousedown', onPointerDown, true);
+    window.addEventListener('touchstart', onPointerDown, true);
+    window.addEventListener('keydown', onKeyDown, true);
+    return () => {
+      window.removeEventListener('mousedown', onPointerDown, true);
+      window.removeEventListener('touchstart', onPointerDown, true);
+      window.removeEventListener('keydown', onKeyDown, true);
+    };
+  }, [barOpen, closeBarAndBlur]);
+
+  const handleFigureKeyDown = (ev: KeyboardEvent<HTMLElement>) => {
+    if (ev.key === 'Escape') {
+      if (barOpen || figureRef.current?.contains(document.activeElement)) {
+        ev.preventDefault();
+        ev.stopPropagation();
+        closeBarAndBlur();
+      }
+      return;
+    }
+    if ((ev.key === 'Enter' || ev.key === ' ') && ev.target === figureRef.current) {
+      ev.preventDefault();
+      ev.stopPropagation();
+      setBarOpen((v) => !v);
+    }
+  };
 
   return (
     <figure
       ref={figureRef}
+      tabIndex={0}
       className="met-img"
       data-testid={`image-embed-${index}`}
       data-framed={framed ? 'true' : 'false'}
@@ -268,6 +321,9 @@ export function ImageEmbed({
       data-resizing={resizing ? 'true' : 'false'}
       data-bar-open={barOpen ? 'true' : 'false'}
       style={liveWidth ? { width: `${liveWidth}px` } : undefined}
+      onKeyDown={handleFigureKeyDown}
+      onPointerEnter={() => recordQaMenu('image-embed-toolbar')}
+      onFocus={() => recordQaMenu('image-embed-toolbar')}
       onClick={(e) => {
         e.stopPropagation();
         setBarOpen((v) => !v);
@@ -291,16 +347,37 @@ export function ImageEmbed({
           onLoad={() => setFailedSrc(null)}
           onClick={(e) => {
             e.stopPropagation();
-            setBarOpen((v) => !v);
-            onOpenLightbox?.(src, alt, vaultPath);
+            if (onOpenLightbox) {
+              onOpenLightbox(src, alt, vaultPath);
+            } else {
+              setBarOpen((v) => !v);
+            }
           }}
         />
       )}
 
+      <button
+        type="button"
+        className="met-img__bar-toggle rbv-icon-btn"
+        data-testid={`image-toolbar-toggle-${index}`}
+        aria-label={t('mediaImageToolbarAria')}
+        aria-expanded={barOpen}
+        aria-controls={toolbarId}
+        title={t('mediaImageToolbarAria')}
+        onClick={(e) => {
+          e.stopPropagation();
+          setBarOpen((v) => !v);
+        }}
+      >
+        <MoreHorizontal size={14} aria-hidden="true" />
+      </button>
+
       <div
+        id={toolbarId}
         className="met-img__bar rbv-toolbar"
         role="toolbar"
         aria-label={t('mediaImageToolbarAria')}
+        data-testid={toolbarId}
         onClick={(e) => e.stopPropagation()}
       >
         <button

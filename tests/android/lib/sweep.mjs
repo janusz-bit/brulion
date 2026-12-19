@@ -14,6 +14,7 @@ import { sleep } from './adb.mjs';
 import { tid } from './app.mjs';
 import {
   evaluateCoverage,
+  evaluatePopupHealth,
   filterSurfaceEntries,
   generatePairwiseMatrix,
   loadSurfaceManifest,
@@ -64,6 +65,69 @@ export function inspectScreenHealth(app) {
       renderError: renderErrorText,
       bodyLength: (document.body?.innerText ?? '').trim().length,
     };
+  });
+}
+
+/**
+ * Inspects an open mobile popup, dropdown, popover, or bottom sheet via WebView CDP:
+ * measures bounding rect vs viewport, placement attribute, and checks `elementFromPoint` on
+ * visible interactive controls inside the popup to catch obscured options.
+ */
+export async function inspectPopupHealth(
+  app,
+  selector,
+  { id = selector, requireActionableItems = true, checkVerticalBounds = true } = {},
+) {
+  const raw = await app.evaluate((sel) => {
+    const el = document.querySelector(sel);
+    if (!el) return null;
+    const r = el.getBoundingClientRect();
+    const vw = window.innerWidth || document.documentElement.clientWidth;
+    const vh = window.innerHeight || document.documentElement.clientHeight;
+    const actionSel =
+      'button:not([disabled]), [role="menuitem"]:not([aria-disabled="true"]), [role="option"]:not([aria-disabled="true"]), a[href], input:not([disabled]), select:not([disabled])';
+    const items = [];
+    for (const item of el.querySelectorAll(actionSel)) {
+      const ir = item.getBoundingClientRect();
+      if (ir.width <= 0 || ir.height <= 0) continue;
+      const cx = ir.left + ir.width / 2;
+      const cy = ir.top + ir.height / 2;
+      const inPopup = cx >= r.left && cx <= r.right && cy >= r.top && cy <= r.bottom;
+      const onScreen = inPopup && cx >= 0 && cx < vw && cy >= 0 && cy < vh;
+      let obscured = false;
+      if (onScreen && typeof document.elementFromPoint === 'function') {
+        const hit = document.elementFromPoint(cx, cy);
+        obscured = !(hit && (hit === item || item.contains(hit) || hit.contains(item)));
+      }
+      items.push({
+        objectName: item.getAttribute('data-testid') || item.id || '',
+        text: (item.innerText || item.getAttribute('aria-label') || '').trim().slice(0, 80),
+        visible: true,
+        enabled: true,
+        onScreen,
+        obscured,
+      });
+    }
+    return {
+      objectName: el.getAttribute('data-testid') || el.id || sel,
+      placement: el.getAttribute('data-placement') || null,
+      rect: { left: r.left, top: r.top, right: r.right, bottom: r.bottom, width: r.width, height: r.height },
+      viewport: { width: vw, height: vh },
+      items,
+    };
+  }, selector);
+
+  if (!raw) {
+    return evaluatePopupHealth({ objectName: id, rect: null, viewport: { width: 0, height: 0 }, items: [] });
+  }
+  return evaluatePopupHealth({
+    objectName: raw.objectName || id,
+    rect: raw.rect,
+    viewport: raw.viewport,
+    placement: raw.placement,
+    items: raw.items,
+    requireActionableItems,
+    checkVerticalBounds,
   });
 }
 
@@ -609,6 +673,225 @@ export async function runAndroidQaSweep(
       } catch (err) {
         anomalies.push({ where: 'overlays/vault-switcher', message: err.message });
         probeResults.push({ bucket: 'overlays', id: 'vault-switcher', status: 'BUG', note: err.message });
+      }
+    }
+
+    // 3b. Sweep automated mobile menus, action sheets, and popovers.
+    const autoMenus = new Set(
+      (filtered.menus ?? []).filter((m) => m.automated === 'auto').map((m) => m.id),
+    );
+    const probeMobileMenu = async (
+      id,
+      { openFn, popupSelector, dismissFn = null, checkVerticalBounds = true, shotName },
+    ) => {
+      const errStart = telemetry.errors.length;
+      try {
+        await openFn();
+        await app.waitForSelector(popupSelector, { timeoutMs: 15_000 });
+        await sleep(250);
+        const screenHealth = await inspectScreenHealth(app);
+        const popupHealth = await inspectPopupHealth(app, popupSelector, {
+          id,
+          checkVerticalBounds,
+        });
+        const newErrors = telemetry.takeSince(errStart);
+        const shotPath = screenshots ? await app.screenshot(shotName).catch(() => null) : null;
+        const shotFile = shotPath ? path.basename(shotPath) : null;
+
+        const issues = [...popupHealth.issues];
+        if (screenHealth.renderError) issues.push(`render-error: ${screenHealth.renderError}`);
+        if (screenHealth.overflow) {
+          issues.push(
+            `horizontal overflow ${screenHealth.scrollWidth} > ${screenHealth.clientWidth}`,
+          );
+        }
+        for (const err of newErrors) issues.push(`${err.kind}: ${err.message}`);
+
+        try {
+          if (dismissFn) {
+            await dismissFn();
+          } else {
+            await app.press('Escape');
+          }
+          await app.waitForGone(popupSelector, { timeoutMs: 10_000 });
+        } catch (err) {
+          issues.push(`${id}: failed to dismiss (${err.message})`);
+        }
+
+        if (issues.length > 0) {
+          for (const msg of issues) anomalies.push({ where: `menus/${id}`, message: msg });
+          probeResults.push({
+            bucket: 'menus',
+            id,
+            status: 'BUG',
+            screenshot: shotFile,
+            note: issues.join(' | '),
+          });
+        } else {
+          probeResults.push({
+            bucket: 'menus',
+            id,
+            status: 'PASS',
+            screenshot: shotFile,
+            note: `OK (${popupHealth.placement ? `placement=${popupHealth.placement}, ` : ''}actions=${popupHealth.actionableCount}, 0 clipped, 0 obscured)`,
+          });
+        }
+      } catch (err) {
+        const errs = telemetry.takeSince(errStart);
+        const msg = [err.message, ...errs.map((e) => e.message)].join(' | ');
+        anomalies.push({ where: `menus/${id}`, message: msg });
+        const shotPath = screenshots ? await app.screenshot(`${shotName}-ERR`).catch(() => null) : null;
+        probeResults.push({
+          bucket: 'menus',
+          id,
+          status: 'BUG',
+          screenshot: shotPath ? path.basename(shotPath) : null,
+          note: msg,
+        });
+        await settleToRootPill(app, adb, 'journal').catch(() => {});
+      }
+    };
+
+    const openMobileSeededPage = async () => {
+      await navigateMobileDestination(
+        app,
+        { id: 'page', reach: 'drawer-page', testid: 'page-mobile-top-row' },
+        { adb },
+      );
+      await sleep(250);
+    };
+
+    if (autoMenus.has('page-mobile-actions-sheet')) {
+      await probeMobileMenu('page-mobile-actions-sheet', {
+        openFn: async () => {
+          await openMobileSeededPage();
+          await app.tap(tid('page-mobile-actions-btn'));
+        },
+        popupSelector: tid('page-mobile-menu'),
+        dismissFn: async () => {
+          if (await app.exists(tid('page-mobile-menu-close'))) {
+            await app.tap(tid('page-mobile-menu-close'));
+          } else {
+            await app.press('Escape');
+          }
+        },
+        shotName: 'qa-menu-page-mobile-actions',
+      });
+    }
+
+    if (autoMenus.has('block-context-menu')) {
+      await probeMobileMenu('block-context-menu', {
+        openFn: async () => {
+          await openMobileSeededPage();
+          await app.tap(
+            { text: 'Zwykły blok QA do menu kontekstowego i slash (ąćęłńóśźż)', within: 'main.shell-sheet' },
+            { timeoutMs: 10_000 },
+          );
+          await app.waitForSelector('[data-testid^="block-actions-"]', { timeoutMs: 10_000 });
+          await app.tap('[data-testid^="block-actions-"]');
+        },
+        popupSelector: tid('block-menu'),
+        shotName: 'qa-menu-block-context',
+      });
+      await dismissSoftKeyboard(app, adb).catch(() => {});
+    }
+
+    if (autoMenus.has('slash-command-menu')) {
+      await probeMobileMenu('slash-command-menu', {
+        openFn: async () => {
+          await openMobileSeededPage();
+          await app.tap(
+            { text: 'Zwykły blok QA do menu kontekstowego i slash (ąćęłńóśźż)', within: 'main.shell-sheet' },
+            { timeoutMs: 10_000 },
+          );
+          await app.waitForSelector(tid('mkb-slash'), { timeoutMs: 10_000 });
+          await app.tap(tid('mkb-slash'));
+        },
+        popupSelector: tid('editor-autocomplete'),
+        shotName: 'qa-menu-slash-command',
+      });
+      await app.press('Backspace').catch(() => {});
+      await dismissSoftKeyboard(app, adb).catch(() => {});
+    }
+
+    if (autoMenus.has('journal-jump-popover')) {
+      await probeMobileMenu('journal-jump-popover', {
+        openFn: async () => {
+          await settleToRootPill(app, adb, 'journal');
+          await app.tap(tid('journal-jump-btn'));
+        },
+        popupSelector: tid('journal-jump-dialog'),
+        shotName: 'qa-menu-journal-jump',
+      });
+    }
+
+    if (autoMenus.has('tasks-filter-sort-panel')) {
+      await probeMobileMenu('tasks-filter-sort-panel', {
+        openFn: async () => {
+          await settleToRootPill(app, adb, 'tasks');
+          await app.tap(tid('tasks-filter-toggle'));
+        },
+        popupSelector: tid('tasks-filter-panel'),
+        dismissFn: async () => {
+          await app.tap(tid('tasks-filter-toggle'));
+        },
+        checkVerticalBounds: false,
+        shotName: 'qa-menu-tasks-filter',
+      });
+    }
+
+    if (autoMenus.has('calendar-add-event-popover')) {
+      await probeMobileMenu('calendar-add-event-popover', {
+        openFn: async () => {
+          await navigateMobileDestination(
+            app,
+            { id: 'calendar', reach: 'drawer', testid: 'calendar-view' },
+            { adb },
+          );
+          await app.tap(tid('calendar-add-btn'));
+        },
+        popupSelector: tid('calendar-add-dialog'),
+        shotName: 'qa-menu-calendar-add',
+      });
+    }
+
+    if (autoMenus.has('bases-columns-popover')) {
+      await probeMobileMenu('bases-columns-popover', {
+        openFn: async () => {
+          await navigateMobileDestination(
+            app,
+            { id: 'bases', reach: 'drawer', testid: 'bases-view' },
+            { adb },
+          );
+          await app.waitForSelector(tid('base-columns-btn'), { timeoutMs: 15_000 });
+          await app.tap(tid('base-columns-btn'));
+        },
+        popupSelector: tid('base-columns-popover'),
+        shotName: 'qa-menu-bases-columns',
+      });
+    }
+
+    if (autoMenus.has('allpages-sort-filter-controls')) {
+      await probeMobileMenu('allpages-sort-filter-controls', {
+        openFn: async () => {
+          await navigateMobileDestination(
+            app,
+            { id: 'allPages', reach: 'drawer', testid: 'all-pages-view' },
+            { adb },
+          );
+          await app.waitForSelector(tid('allpages-sort-select'), { timeoutMs: 15_000 });
+          await app.evaluate(() => {
+            const cb = document.querySelector('[data-testid^="allpages-row-check-"]');
+            if (cb instanceof HTMLInputElement && !cb.checked) cb.click();
+          });
+          await app.waitForSelector(tid('allpages-bulk-bar'), { timeoutMs: 10_000 });
+          await app.tap(tid('allpages-bulk-tag'));
+        },
+        popupSelector: tid('allpages-bulk-tag-popover'),
+        shotName: 'qa-menu-allpages-bulk-tag',
+      });
+      if (await app.exists(tid('allpages-bulk-clear'))) {
+        await app.tap(tid('allpages-bulk-clear')).catch(() => {});
       }
     }
 

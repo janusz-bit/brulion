@@ -25,6 +25,9 @@ ROOT = pathlib.Path(
 ).resolve()
 
 VALID_AUTOMATED = {"auto", "agent", "device-only"}
+VALID_MENU_KINDS = {"hover-toolbar", "dropdown", "popover", "context-menu", "sheet-menu"}
+VALID_DISMISS_MODES = {"escape", "outside-click", "toggle", "back", "pointer-leave"}
+VALID_PLATFORMS = {"desktop", "android"}
 
 failed = 0
 
@@ -61,12 +64,42 @@ def extract_app_shell_overlays(source: str) -> set[str]:
     )
 
 
+def extract_frontend_testids(web_src: pathlib.Path) -> set[str]:
+    """Extracts literal `data-testid`, template-prefix `data-testid`, and literal `id` tokens in web/src."""
+    found: set[str] = set()
+    if not web_src.exists():
+        return found
+    for path in web_src.rglob("*.tsx"):
+        if path.name.endswith(".test.tsx"):
+            continue
+        text = path.read_text(encoding="utf-8")
+        found.update(re.findall(r"data-testid\s*=\s*['\"]([A-Za-z0-9_-]+)['\"]", text))
+        found.update(re.findall(r"data-testid\s*=\s*\{`([A-Za-z0-9_-]+)\$\{", text))
+        found.update(re.findall(r"\b(?:id|const\s+[A-Z0-9_]+_ID)\s*=\s*['\"]([A-Za-z0-9_-]+)['\"]", text))
+        found.update(re.findall(r"toolbarId\s*=\s*`([A-Za-z0-9_-]+)\$\{", text))
+    return found
+
+
+def testid_matches_source(testid: str, source_testids: set[str]) -> bool:
+    if testid in source_testids:
+        return True
+    if testid.endswith("*"):
+        prefix = testid[:-1]
+        return any(s == prefix or s.startswith(prefix) for s in source_testids)
+    # Match concrete indexed testids like `image-toolbar-0` against prefix `image-toolbar-`
+    m = re.match(r"^([A-Za-z0-9_-]+-)\d+$", testid)
+    if m and m.group(1) in source_testids:
+        return True
+    return False
+
+
 def check_manifest(
     manifest: dict,
     *,
     source_destinations: set[str],
     source_settings: set[str],
     source_overlays: set[str],
+    source_testids: set[str] | None = None,
 ) -> list[str]:
     """Returns a list of error strings; empty list means the manifest matches the source cleanly."""
     errors: list[str] = []
@@ -83,6 +116,7 @@ def check_manifest(
         bucket_name: str,
         expected_ids: set[str] | None,
         require_reach: bool = False,
+        is_menus: bool = False,
     ) -> set[str]:
         items = manifest.get(bucket_name)
         if not isinstance(items, list) or not items:
@@ -141,6 +175,38 @@ def check_manifest(
                         f"{bucket_name}.{item_id}: unknown seed artifacts {unknown_seeds}"
                     )
 
+            if is_menus:
+                kind = item.get("kind")
+                if kind not in VALID_MENU_KINDS:
+                    errors.append(
+                        f"{bucket_name}.{item_id}: kind='{kind}' not in {sorted(VALID_MENU_KINDS)}"
+                    )
+                dismissible = item.get("dismissible")
+                if (
+                    not isinstance(dismissible, list)
+                    or not dismissible
+                    or not all(isinstance(m, str) and m in VALID_DISMISS_MODES for m in dismissible)
+                ):
+                    errors.append(
+                        f"{bucket_name}.{item_id}: dismissible must be a non-empty subset of {sorted(VALID_DISMISS_MODES)}"
+                    )
+                platforms = item.get("platforms")
+                if (
+                    not isinstance(platforms, list)
+                    or not platforms
+                    or not all(isinstance(p, str) and p in VALID_PLATFORMS for p in platforms)
+                ):
+                    errors.append(
+                        f"{bucket_name}.{item_id}: platforms must be a non-empty subset of {sorted(VALID_PLATFORMS)}"
+                    )
+                if source_testids is not None:
+                    for key in ("testid", "triggerTestid"):
+                        tid = item.get(key)
+                        if isinstance(tid, str) and tid and not testid_matches_source(tid, source_testids):
+                            errors.append(
+                                f"{bucket_name}.{item_id}: {key}='{tid}' not found in web/src"
+                            )
+
         if expected_ids is not None:
             missing = sorted(expected_ids - seen)
             stale = sorted(seen - expected_ids)
@@ -154,6 +220,7 @@ def check_manifest(
     check_bucket("settingsSections", source_settings)
     check_bucket("overlays", source_overlays, require_reach=True)
     check_bucket("surfaces", None, require_reach=True)
+    check_bucket("menus", None, require_reach=True, is_menus=True)
     check_bucket("nativeAndroid", None, require_reach=True)
     if "nativeDesktop" in manifest:
         check_bucket("nativeDesktop", None, require_reach=True)
@@ -211,7 +278,7 @@ def run_self_tests() -> None:
     )
 
     good = {
-        "domains": [{"id": "core", "title": "Core"}],
+        "domains": [{"id": "core", "title": "Core"}, {"id": "menus", "title": "Menus"}],
         "seedArtifacts": ["journal", "zażółć"],
         "optionMatrix": {
             "dimensions": {"theme": ["dark", "light"], "language": ["pl", "en"]},
@@ -253,6 +320,19 @@ def run_self_tests() -> None:
                 "optionsToCheck": ["open"],
             }
         ],
+        "menus": [
+            {
+                "id": "block-context-menu",
+                "domain": "menus",
+                "kind": "context-menu",
+                "automated": "auto",
+                "platforms": ["desktop", "android"],
+                "testid": "block-menu",
+                "dismissible": ["escape", "outside-click"],
+                "howToReach": "Click block-actions-* or long-press block row",
+                "optionsToCheck": ["viewport flip", "no obscured items"],
+            }
+        ],
         "nativeAndroid": [
             {
                 "id": "android-share-sheet",
@@ -271,6 +351,7 @@ def run_self_tests() -> None:
             source_destinations={"journal"},
             source_settings={"android"},
             source_overlays={"palette"},
+            source_testids={"block-menu"},
         )
         == [],
     )
@@ -323,6 +404,25 @@ def run_self_tests() -> None:
         str(stale_errs),
     )
 
+    bad_menu = json.loads(json.dumps(good))
+    bad_menu["menus"][0]["kind"] = "bogus-kind"
+    bad_menu["menus"][0]["dismissible"] = []
+    bad_menu["menus"][0]["testid"] = "missing-menu-testid"
+    menu_errs = check_manifest(
+        bad_menu,
+        source_destinations={"journal"},
+        source_settings={"android"},
+        source_overlays={"palette"},
+        source_testids={"block-menu"},
+    )
+    expect(
+        "self-test: catches invalid menu kind, empty dismissible, and missing testid in web/src",
+        any("kind='bogus-kind'" in e for e in menu_errs)
+        and any("dismissible" in e for e in menu_errs)
+        and any("testid='missing-menu-testid'" in e for e in menu_errs),
+        str(menu_errs),
+    )
+
 
 def main() -> int:
     run_self_tests()
@@ -331,6 +431,7 @@ def main() -> int:
     protocol_path = ROOT / "web/src/rpc/protocol.generated.ts"
     store_path = ROOT / "web/src/store/appStore.ts"
     shell_path = ROOT / "web/src/shell/AppShell.tsx"
+    web_src_dir = ROOT / "web/src"
 
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
     source_destinations = extract_ts_string_union(
@@ -340,6 +441,7 @@ def main() -> int:
         store_path.read_text(encoding="utf-8"), "SettingsSectionId"
     )
     source_overlays = extract_app_shell_overlays(shell_path.read_text(encoding="utf-8"))
+    source_testids = extract_frontend_testids(web_src_dir)
 
     expect(
         f"parsed DestinationKind from protocol.generated.ts ({len(source_destinations)} views)",
@@ -353,17 +455,28 @@ def main() -> int:
         f"parsed shell overlays from AppShell.tsx ({len(source_overlays)} overlays)",
         len(source_overlays) >= 15,
     )
+    expect(
+        f"parsed frontend data-testid/id inventory from web/src ({len(source_testids)} ids)",
+        len(source_testids) >= 50,
+    )
 
     errors = check_manifest(
         manifest,
         source_destinations=source_destinations,
         source_settings=source_settings,
         source_overlays=source_overlays,
+        source_testids=source_testids,
     )
     expect(
-        "mobile-surface-manifest.json matches DestinationKind, SettingsSectionId, and AppShell overlays 1:1",
+        "mobile-surface-manifest.json matches DestinationKind, SettingsSectionId, AppShell overlays, and menu testids 1:1",
         not errors,
         "; ".join(errors),
+    )
+
+    menu_count = len(manifest.get("menus", []))
+    expect(
+        f"manifest defines hover/dropdown/popover/context menu surfaces ({menu_count} entries)",
+        menu_count >= 15,
     )
 
     if failed:
@@ -372,7 +485,7 @@ def main() -> int:
     print(
         f"\ntst_mobile_qa_manifest: all checks passed "
         f"({len(source_destinations)} destinations, {len(source_settings)} settings sections, "
-        f"{len(source_overlays)} overlays)"
+        f"{len(source_overlays)} overlays, {menu_count} menus/popovers)"
     )
     return 0
 

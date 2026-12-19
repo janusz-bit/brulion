@@ -20,6 +20,7 @@ import { BrulionApp, tid } from '../tests/android/lib/app.mjs';
 import {
   generatePairwiseMatrix,
   loadSurfaceManifest,
+  optionMatrixForPlatform,
   renderQaPlanMarkdown,
 } from '../tests/android/lib/mobile-qa.mjs';
 import { buildQaVaultSpec, writeQaVaultToDir } from '../tests/android/lib/qa-vault.mjs';
@@ -37,7 +38,7 @@ Commands:
   --check-coverage <file>     Validate an existing qa-report.json and fail on bugs or coverage gaps
 
 Options:
-  --domain <id>               Limit to one QA domain (editor, planning, knowledge, settings, ai-extensions, android-native)
+  --domain <id>               Limit to one QA domain (editor, planning, knowledge, settings, ai-extensions, menus, android-native)
   --platform <name>           Manifest platform filter for --plan (default: android)
   --format md|json            Output format for --plan (default: md)
   --out <dir>                 Output folder for screenshots and qa-report.{md,json} (default: dist-android-qa)
@@ -123,7 +124,7 @@ async function main() {
   if (opts.mode === 'plan') {
     const manifest = await loadSurfaceManifest();
     if (opts.format === 'json') {
-      const matrix = generatePairwiseMatrix(manifest.optionMatrix.dimensions);
+      const matrix = generatePairwiseMatrix(optionMatrixForPlatform(manifest, opts.platform).dimensions);
       console.log(JSON.stringify({ domain: opts.domain ?? 'all', platform: opts.platform, matrix, manifest }, null, 2));
     } else {
       process.stdout.write(renderQaPlanMarkdown(manifest, { domain: opts.domain, platform: opts.platform }));

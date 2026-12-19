@@ -14,6 +14,7 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import {
   evaluateCoverage,
+  evaluatePopupHealth,
   filterSurfaceEntries,
   generatePairwiseMatrix,
   loadSurfaceManifest,
@@ -54,6 +55,157 @@ async function closeAllPopups(app) {
     await app.key('Escape');
     await sleep(150);
   }
+}
+
+/**
+ * Opens a desktop hover toolbar, dropdown, popover, tooltip, or context menu and verifies:
+ *   1. It renders inside the viewport without clipping (including bottom/right edge flip).
+ *   2. Its interactive options are reachable (`obscured !== true`).
+ *   3. `layoutHealth` has zero render errors, zero horizontal overflow, and zero clipped popups.
+ *   4. It dismisses cleanly via `Escape`, outside click, or toggle button as configured.
+ */
+export async function verifyDesktopPopup(
+  app,
+  {
+    id,
+    openFn,
+    popupSelector,
+    anchorSelector = null,
+    itemTypes = ['menuitem', 'option', 'button', 'checkbox', 'combobox', 'textbox'],
+    dismissMode = 'escape',
+    dismissFn = null,
+    outsideClickFn = null,
+    requireActionableItems = true,
+    checkVerticalBounds = true,
+    takeShot = null,
+    shotName = null,
+  },
+) {
+  const issues = [];
+  let shotFile = null;
+  let healthSummary = null;
+
+  let anchorRect = null;
+  if (anchorSelector) {
+    const [anchor] = await app.find(anchorSelector).catch(() => []);
+    if (anchor?.geometry) anchorRect = anchor.geometry;
+  }
+
+  await openFn();
+  await app.waitFor(popupSelector, 15_000);
+  await app.idle().catch(() => {});
+
+  const [popup] = await app.find(popupSelector);
+  if (!popup) {
+    return {
+      ok: false,
+      issues: [`${id}: popup did not appear after open`],
+      shotFile,
+      health: null,
+    };
+  }
+
+  let placement = null;
+  if (popup.handle && typeof app.control?.call === 'function') {
+    const inspected = await app.control
+      .call('inspect', { handle: popup.handle, depth: 0, properties: true })
+      .catch(() => null);
+    placement = inspected?.root?.properties?.attributes?.['data-placement'] ?? null;
+  }
+
+  const itemByHandle = new Map();
+  if (popup.handle && itemTypes.length > 0) {
+    for (const type of itemTypes) {
+      const found = await app.find({ within: popup.handle, type, limit: 80 }).catch(() => []);
+      for (const item of found) {
+        if (item?.handle && item.handle !== popup.handle) {
+          itemByHandle.set(item.handle, item);
+        }
+      }
+    }
+  }
+  const items = Array.from(itemByHandle.values());
+
+  const st = await app.state();
+  const viewport = st.window ?? { width: 1200, height: 800 };
+  const layout = st.layoutHealth ?? { overflow: false, renderError: null, clippedPopups: [] };
+
+  healthSummary = evaluatePopupHealth({
+    objectName: popup.objectName || id,
+    rect: popup.geometry,
+    viewport,
+    anchorRect,
+    placement,
+    items,
+    requireActionableItems,
+    checkVerticalBounds,
+  });
+  issues.push(...healthSummary.issues);
+
+  if (layout.renderError) issues.push(`render-error: ${layout.renderError}`);
+  if (layout.overflow) {
+    issues.push(`horizontal overflow ${layout.scrollWidth} > ${layout.clientWidth}`);
+  }
+  if (Array.isArray(layout.clippedPopups) && layout.clippedPopups.length > 0) {
+    const matching = layout.clippedPopups.filter(
+      (p) => !popup.objectName || p.objectName === popup.objectName,
+    );
+    for (const bad of matching) {
+      if (
+        Array.isArray(bad.clippedEdges) &&
+        bad.clippedEdges.length > 0 &&
+        healthSummary.clippedEdges.length === 0
+      ) {
+        issues.push(
+          `${bad.objectName || id}: layoutHealth reported clipped ${bad.clippedEdges.join('/')}`,
+        );
+      }
+      if (
+        Array.isArray(bad.obscuredItems) &&
+        bad.obscuredItems.length > 0 &&
+        healthSummary.obscuredItems.length === 0
+      ) {
+        issues.push(
+          `${bad.objectName || id}: layoutHealth reported obscured ${bad.obscuredItems.join(', ')}`,
+        );
+      }
+    }
+  }
+
+  if (takeShot && shotName) {
+    shotFile = await takeShot(shotName);
+  }
+
+  try {
+    if (dismissFn) {
+      await dismissFn();
+    } else if (dismissMode === 'outside-click' && outsideClickFn) {
+      await outsideClickFn();
+    } else {
+      await app.key('Escape');
+    }
+    await app.waitFor({ ...popupSelector, gone: true }, 10_000);
+  } catch (err) {
+    issues.push(`${id}: failed to dismiss via ${dismissMode} (${err.message})`);
+  }
+
+  if (dismissMode === 'escape+outside' && outsideClickFn && issues.length === 0) {
+    try {
+      await openFn();
+      await app.waitFor(popupSelector, 15_000);
+      await outsideClickFn();
+      await app.waitFor({ ...popupSelector, gone: true }, 10_000);
+    } catch (err) {
+      issues.push(`${id}: failed to dismiss via outside-click (${err.message})`);
+    }
+  }
+
+  return {
+    ok: issues.length === 0,
+    issues,
+    shotFile,
+    health: healthSummary,
+  };
 }
 
 /** Navigates the desktop app to any manifest destination using its native remote control. */
@@ -473,6 +625,455 @@ export async function runDesktopQaSweep(
           await app.click({ objectName: 'settings-open-conflicts-btn' });
         });
       }
+    }
+
+    // 4b. Sweep automated desktop hover toolbars, dropdowns, popovers, and context menus.
+    const autoMenus = new Set(
+      (filtered.menus ?? []).filter((m) => m.automated === 'auto').map((m) => m.id),
+    );
+    const recordMenuResult = (id, res) => {
+      if (res.ok) {
+        const meta = [
+          res.health?.placement ? `placement=${res.health.placement}` : null,
+          res.health?.flippedVertical ? 'flipped-vertical' : null,
+          `actions=${res.health?.actionableCount ?? 0}`,
+          '0 clipped, 0 obscured',
+        ]
+          .filter(Boolean)
+          .join(', ');
+        probeResults.push({
+          bucket: 'menus',
+          id,
+          status: 'PASS',
+          screenshot: res.shotFile ?? null,
+          note: `OK (${meta})`,
+        });
+      } else {
+        for (const msg of res.issues) anomalies.push({ where: `menus/${id}`, message: msg });
+        probeResults.push({
+          bucket: 'menus',
+          id,
+          status: 'BUG',
+          screenshot: res.shotFile ?? null,
+          note: res.issues.join(' | '),
+        });
+      }
+    };
+
+    const runMenuProbe = async (id, fn) => {
+      try {
+        await closeAllPopups(app);
+        const res = await fn();
+        recordMenuResult(id, res);
+      } catch (err) {
+        const shotFile = await takeShot(`qa-desktop-menu-${id}-ERR`);
+        anomalies.push({ where: `menus/${id}`, message: err.message });
+        probeResults.push({
+          bucket: 'menus',
+          id,
+          status: 'BUG',
+          screenshot: shotFile,
+          note: err.message,
+        });
+        await closeAllPopups(app).catch(() => {});
+      }
+    };
+
+    const openSeededOverviewPage = async () => {
+      await navigateDesktopDestination(app, { id: 'page' });
+      await app.waitFor({ objectName: 'page-view' }, 20_000);
+      await app.idle();
+    };
+
+    const clickSafePageOutside = async () => {
+      const [bar] = await app.find({ objectName: 'page-meta-bar' });
+      if (bar?.geometry && bar.geometry.width > 40) {
+        await app.click({
+          x: Math.round(bar.geometry.x + bar.geometry.width - 12),
+          y: Math.round(bar.geometry.y + bar.geometry.height / 2),
+        });
+        return;
+      }
+      const st = await app.state();
+      const vw = st.window?.width ?? 1200;
+      await app.click({ x: Math.max(80, Math.round(vw / 2)), y: 12 });
+    };
+
+    if (autoMenus.has('image-embed-toolbar')) {
+      await runMenuProbe('image-embed-toolbar', async () => {
+        await openSeededOverviewPage();
+        await app.waitFor({ objectName: 'image-embed-0' }, 15_000);
+        await app.waitFor({ objectName: 'image-toolbar-toggle-0' }, 15_000);
+        return verifyDesktopPopup(app, {
+          id: 'image-embed-toolbar',
+          openFn: async () => {
+            await app.click({ objectName: 'image-toolbar-toggle-0' });
+          },
+          popupSelector: { objectName: 'image-toolbar-0' },
+          anchorSelector: { objectName: 'image-embed-0' },
+          dismissMode: 'escape+outside',
+          outsideClickFn: async () => {
+            const [fig] = await app.find({ objectName: 'image-embed-0' });
+            const st = await app.state();
+            const vw = st.window?.width ?? 1200;
+            if (fig?.geometry && fig.geometry.x + fig.geometry.width + 24 < vw - 16) {
+              await app.click({
+                x: Math.round(fig.geometry.x + fig.geometry.width + 24),
+                y: Math.max(24, Math.round(fig.geometry.y + 12)),
+              });
+            } else {
+              await clickSafePageOutside();
+            }
+          },
+          takeShot,
+          shotName: 'qa-desktop-menu-image-embed-toolbar',
+        });
+      });
+    }
+
+    if (autoMenus.has('rail-hover-tooltips')) {
+      await runMenuProbe('rail-hover-tooltips', async () => {
+        await onJournal();
+        const [railBefore] = await app.find({ objectName: 'desktop-rail' });
+        const [railNav] = await app.find({ objectName: 'desktop-rail-nav' });
+        if (!railBefore || !railNav) {
+          return { ok: false, issues: ['desktop-rail or desktop-rail-nav missing'], shotFile: null, health: null };
+        }
+        const navButtons = await app.find({ type: 'button', within: railNav.handle, limit: 30 });
+        const journalBtn = navButtons[0];
+        if (!journalBtn) {
+          return { ok: false, issues: ['no navigation buttons inside desktop-rail-nav'], shotFile: null, health: null };
+        }
+
+        // 1. Pointer hover widens the rail cleanly without horizontal overflow.
+        await app.click({ handle: journalBtn.handle });
+        await app.idle().catch(() => {});
+        const expandedInspect = await app.control
+          .call('inspect', { handle: railBefore.handle, depth: 0, properties: true })
+          .catch(() => null);
+        const expandedAttr = expandedInspect?.root?.properties?.attributes?.['data-expanded'];
+        const expandedWidth = expandedInspect?.root?.geometry?.width ?? 0;
+        const hoverIssues = [];
+        if (expandedAttr !== 'true' || expandedWidth <= railBefore.geometry.width) {
+          hoverIssues.push(
+            `desktop-rail did not expand on pointer enter (data-expanded=${expandedAttr}, width ${expandedWidth} vs ${railBefore.geometry.width})`,
+          );
+        }
+
+        // Collapse rail by moving pointer outside it onto neutral journal-stream-meta left edge.
+        const [meta] = await app.find({ objectName: 'journal-stream-meta' });
+        if (meta?.geometry) {
+          await app.click({
+            x: Math.round(meta.geometry.x + 8),
+            y: Math.round(meta.geometry.y + meta.geometry.height / 2),
+          });
+        }
+        await app.idle().catch(() => {});
+
+        // 2. Keyboard Tab focus on collapsed rail displays focus tooltip inside viewport and Escape closes it.
+        const tipRes = await verifyDesktopPopup(app, {
+          id: 'rail-hover-tooltips',
+          openFn: async () => {
+            const [navNow] = await app.find({ objectName: 'desktop-rail-nav' });
+            const btnsNow = navNow
+              ? await app.find({ type: 'button', within: navNow.handle, limit: 30 })
+              : [];
+            if (!btnsNow[0]) throw new Error('rail nav button missing before focus tooltip probe');
+            await app.click({ handle: btnsNow[0].handle, device: 'touch' });
+            await app.key('Tab');
+          },
+          popupSelector: { objectName: 'shell-rail-focus-tip' },
+          requireActionableItems: false,
+          dismissMode: 'escape',
+          takeShot,
+          shotName: 'qa-desktop-menu-rail-tooltip',
+        });
+
+        const allIssues = [...hoverIssues, ...tipRes.issues];
+        return {
+          ok: allIssues.length === 0,
+          issues: allIssues,
+          shotFile: tipRes.shotFile,
+          health: tipRes.health,
+        };
+      });
+    }
+
+    if (autoMenus.has('block-context-menu')) {
+      await runMenuProbe('block-context-menu', async () => {
+        await openSeededOverviewPage();
+        const openBlockMenu = async () => {
+          await app.click({ text: 'Zwykły blok QA do menu kontekstowego', exact: false });
+          const [pageView] = await app.find({ objectName: 'page-view' });
+          const actionBtn = await until(async () => {
+            const btns = await app.find({ type: 'button', within: pageView?.handle, limit: 200 });
+            return btns.find((b) => b.objectName.startsWith('block-actions-')) ?? null;
+          }, 'block-actions-* trigger to reveal on focused block', 10_000);
+          await app.click({ handle: actionBtn.handle });
+        };
+        return verifyDesktopPopup(app, {
+          id: 'block-context-menu',
+          openFn: openBlockMenu,
+          popupSelector: { objectName: 'block-menu' },
+          dismissMode: 'escape+outside',
+          outsideClickFn: clickSafePageOutside,
+          takeShot,
+          shotName: 'qa-desktop-menu-block-context-menu',
+        });
+      });
+    }
+
+    if (autoMenus.has('slash-command-menu')) {
+      await runMenuProbe('slash-command-menu', async () => {
+        await openSeededOverviewPage();
+        try {
+          return await verifyDesktopPopup(app, {
+            id: 'slash-command-menu',
+            openFn: async () => {
+              await app.click({ text: 'Zwykły blok QA do menu kontekstowego', exact: false });
+              await app.key('End');
+              await app.type(' /');
+            },
+            popupSelector: { objectName: 'editor-autocomplete' },
+            dismissMode: 'escape',
+            takeShot,
+            shotName: 'qa-desktop-menu-slash-command-menu',
+          });
+        } finally {
+          await app.key('Backspace', 2).catch(() => {});
+          await app.key('Escape').catch(() => {});
+        }
+      });
+    }
+
+    if (autoMenus.has('page-more-menu')) {
+      await runMenuProbe('page-more-menu', async () => {
+        await openSeededOverviewPage();
+        return verifyDesktopPopup(app, {
+          id: 'page-more-menu',
+          openFn: async () => {
+            await app.click({ objectName: 'page-desktop-more-btn' });
+          },
+          popupSelector: { objectName: 'page-desktop-more-menu' },
+          anchorSelector: { objectName: 'page-desktop-more-btn' },
+          dismissMode: 'escape+outside',
+          outsideClickFn: clickSafePageOutside,
+          takeShot,
+          shotName: 'qa-desktop-menu-page-more-menu',
+        });
+      });
+    }
+
+    if (autoMenus.has('page-icon-cover-popover')) {
+      await runMenuProbe('page-icon-cover-popover', async () => {
+        await openSeededOverviewPage();
+        return verifyDesktopPopup(app, {
+          id: 'page-icon-cover-popover',
+          openFn: async () => {
+            await app.click({ objectName: 'page-desktop-more-btn' });
+            await app.waitFor({ objectName: 'page-icon-cover-btn' }, 10_000);
+            await app.click({ objectName: 'page-icon-cover-btn' });
+          },
+          popupSelector: { objectName: 'page-icon-cover-popover' },
+          dismissMode: 'escape',
+          takeShot,
+          shotName: 'qa-desktop-menu-page-icon-cover',
+        });
+      });
+    }
+
+    if (autoMenus.has('table-column-popover')) {
+      await runMenuProbe('table-column-popover', async () => {
+        await openSeededOverviewPage();
+        return verifyDesktopPopup(app, {
+          id: 'table-column-popover',
+          openFn: async () => {
+            await app.waitFor({ objectName: 'itable-cell-0-0' }, 15_000);
+            await app.click({ objectName: 'itable-cell-0-0' });
+            await app.waitFor({ objectName: 'itable-col-menu-0' }, 10_000);
+            await app.click({ objectName: 'itable-col-menu-0' });
+          },
+          popupSelector: { objectName: 'itable-sort-filter-popover' },
+          anchorSelector: { objectName: 'itable-col-menu-0' },
+          dismissMode: 'escape',
+          takeShot,
+          shotName: 'qa-desktop-menu-table-column-popover',
+        });
+      });
+    }
+
+    if (autoMenus.has('journal-jump-popover')) {
+      await runMenuProbe('journal-jump-popover', async () => {
+        await onJournal();
+        return verifyDesktopPopup(app, {
+          id: 'journal-jump-popover',
+          openFn: async () => {
+            await app.click({ objectName: 'journal-jump-btn' });
+          },
+          popupSelector: { objectName: 'journal-jump-dialog' },
+          anchorSelector: { objectName: 'journal-jump-btn' },
+          dismissMode: 'escape',
+          takeShot,
+          shotName: 'qa-desktop-menu-journal-jump',
+        });
+      });
+    }
+
+    if (autoMenus.has('tasks-filter-sort-panel')) {
+      await runMenuProbe('tasks-filter-sort-panel', async () => {
+        await navigateDesktopDestination(app, { id: 'tasks', testid: 'tasks-view' });
+        return verifyDesktopPopup(app, {
+          id: 'tasks-filter-sort-panel',
+          openFn: async () => {
+            await app.click({ objectName: 'tasks-filter-toggle' });
+          },
+          popupSelector: { objectName: 'tasks-filter-panel' },
+          anchorSelector: { objectName: 'tasks-filter-toggle' },
+          dismissMode: 'toggle',
+          dismissFn: async () => {
+            await app.click({ objectName: 'tasks-filter-toggle' });
+          },
+          checkVerticalBounds: false,
+          takeShot,
+          shotName: 'qa-desktop-menu-tasks-filter-panel',
+        });
+      });
+    }
+
+    if (autoMenus.has('task-status-menu')) {
+      await runMenuProbe('task-status-menu', async () => {
+        await navigateDesktopDestination(app, { id: 'tasks', testid: 'tasks-view' });
+        const [tasksView] = await app.find({ objectName: 'tasks-view' });
+        const checkboxes = await app.find({ type: 'checkbox', within: tasksView?.handle, limit: 20 });
+        if (!checkboxes[0]) {
+          return { ok: false, issues: ['no task checkbox found in tasks-view'], shotFile: null, health: null };
+        }
+        return verifyDesktopPopup(app, {
+          id: 'task-status-menu',
+          openFn: async () => {
+            await app.click({ handle: checkboxes[0].handle, button: 'right' });
+          },
+          popupSelector: { objectName: 'task-status-menu' },
+          dismissMode: 'escape',
+          takeShot,
+          shotName: 'qa-desktop-menu-task-status',
+        });
+      });
+    }
+
+    if (autoMenus.has('calendar-add-event-popover')) {
+      await runMenuProbe('calendar-add-event-popover', async () => {
+        await navigateDesktopDestination(app, { id: 'calendar', testid: 'calendar-view' });
+        return verifyDesktopPopup(app, {
+          id: 'calendar-add-event-popover',
+          openFn: async () => {
+            await app.click({ objectName: 'calendar-add-btn' });
+          },
+          popupSelector: { objectName: 'calendar-add-dialog' },
+          anchorSelector: { objectName: 'calendar-add-btn' },
+          dismissMode: 'escape',
+          takeShot,
+          shotName: 'qa-desktop-menu-calendar-add',
+        });
+      });
+    }
+
+    if (autoMenus.has('bases-columns-popover')) {
+      await runMenuProbe('bases-columns-popover', async () => {
+        await navigateDesktopDestination(app, { id: 'bases', testid: 'bases-view' });
+        return verifyDesktopPopup(app, {
+          id: 'bases-columns-popover',
+          openFn: async () => {
+            await app.waitFor({ objectName: 'base-columns-btn' }, 15_000);
+            await app.click({ objectName: 'base-columns-btn' });
+          },
+          popupSelector: { objectName: 'base-columns-popover' },
+          anchorSelector: { objectName: 'base-columns-btn' },
+          dismissMode: 'escape',
+          takeShot,
+          shotName: 'qa-desktop-menu-bases-columns',
+        });
+      });
+    }
+
+    if (autoMenus.has('allpages-sort-filter-controls')) {
+      await runMenuProbe('allpages-sort-filter-controls', async () => {
+        await navigateDesktopDestination(app, { id: 'allPages', testid: 'all-pages-view' });
+        const [sortSelect] = await app.find({ objectName: 'allpages-sort-select' });
+        const [sortDir] = await app.find({ objectName: 'allpages-sort-direction' });
+        const extraIssues = [];
+        if (!sortSelect || sortSelect.obscured) extraIssues.push('allpages-sort-select missing or obscured');
+        if (!sortDir || sortDir.obscured) extraIssues.push('allpages-sort-direction missing or obscured');
+
+        const [allPagesView] = await app.find({ objectName: 'all-pages-view' });
+        const checks = await app.find({
+          type: 'checkbox',
+          within: allPagesView?.handle,
+          visibleOnly: false,
+          limit: 50,
+        });
+        const rowCheck = checks.find((c) => c.objectName.startsWith('allpages-row-check-'));
+        if (!rowCheck) {
+          return {
+            ok: false,
+            issues: [...extraIssues, 'no allpages-row-check-* checkbox found'],
+            shotFile: null,
+            health: null,
+          };
+        }
+
+        await app.control.call('setProperty', { handle: rowCheck.handle, name: 'checked', value: true });
+        await app.waitFor({ objectName: 'allpages-bulk-bar' }, 10_000);
+        let popRes;
+        try {
+          popRes = await verifyDesktopPopup(app, {
+            id: 'allpages-sort-filter-controls',
+            openFn: async () => {
+              await app.click({ objectName: 'allpages-bulk-tag' });
+            },
+            popupSelector: { objectName: 'allpages-bulk-tag-popover' },
+            anchorSelector: { objectName: 'allpages-bulk-tag' },
+            dismissMode: 'escape',
+            takeShot,
+            shotName: 'qa-desktop-menu-allpages-bulk-tag',
+          });
+        } finally {
+          await app.click({ objectName: 'allpages-bulk-clear' }).catch(() => {});
+          await app.waitFor({ objectName: 'allpages-bulk-bar', gone: true }, 10_000).catch(() => {});
+        }
+        const issues = [...extraIssues, ...popRes.issues];
+        return { ok: issues.length === 0, issues, shotFile: popRes.shotFile, health: popRes.health };
+      });
+    }
+
+    if (autoMenus.has('pagetree-context-menu')) {
+      await runMenuProbe('pagetree-context-menu', async () => {
+        await onJournal();
+        const [tree] = await app.find({ objectName: 'page-tree' });
+        if (!tree) {
+          return { ok: false, issues: ['page-tree not visible'], shotFile: null, health: null };
+        }
+        let rows = await app.find({ text: 'Fiszki QA', within: tree.handle });
+        if (rows.length === 0) {
+          rows = await app.find({ text: 'Brulion QA Przegląd', within: tree.handle });
+        }
+        if (rows.length === 0) {
+          rows = await app.find({ text: 'Projekty', within: tree.handle });
+        }
+        if (!rows[0]) {
+          return { ok: false, issues: ['no seeded row found in page-tree for context menu'], shotFile: null, health: null };
+        }
+        return verifyDesktopPopup(app, {
+          id: 'pagetree-context-menu',
+          openFn: async () => {
+            await app.click({ handle: rows[0].handle, button: 'right' });
+          },
+          popupSelector: { objectName: 'pagetree-context-menu' },
+          dismissMode: 'escape',
+          takeShot,
+          shotName: 'qa-desktop-menu-pagetree-context',
+        });
+      });
     }
 
     // 5. Native desktop checks (Focus Mode F8 + keyboard shortcuts).

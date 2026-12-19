@@ -28,6 +28,7 @@ import {
 import { Kbd } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
 import { BACK_PRIORITY, useAndroidBackHandler } from './androidBack';
+import { recordQaMenu } from './qaCoverage';
 import { ShellContributionItems } from './ShellContributionItems';
 import { useViewport } from './useViewport';
 
@@ -101,6 +102,10 @@ export function BlockMenu({
   const itemRefs = useRef<Array<HTMLButtonElement | null>>([]);
   const [activeIndex, setActiveIndex] = useState(0);
   const [measuredSize, setMeasuredSize] = useState<{ width: number; height: number } | null>(null);
+
+  useEffect(() => {
+    if (open) recordQaMenu('block-context-menu');
+  }, [open]);
 
   useLayoutEffect(() => {
     if (!open || isMobile) return;

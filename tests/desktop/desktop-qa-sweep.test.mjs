@@ -75,6 +75,16 @@ test('desktop QA sweep covers all automated views, all 19 desktop Settings secti
     `automated desktop overlays failed or missed: ${JSON.stringify(overlayFails)}`,
   );
 
+  // Every automated hover toolbar, dropdown, popover, and context menu must pass cleanly.
+  const menuFails = report.buckets.menus.entries.filter(
+    (e) => e.automated === 'auto' && e.status !== 'PASS',
+  );
+  assert.deepEqual(
+    menuFails,
+    [],
+    `automated desktop menus/popovers failed or missed: ${JSON.stringify(menuFails)}`,
+  );
+
   const nativeFails = report.buckets.nativeDesktop.entries.filter(
     (e) => e.automated === 'auto' && e.status !== 'PASS',
   );
