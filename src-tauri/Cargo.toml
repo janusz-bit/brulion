@@ -155,6 +155,9 @@ windows-registry = "0.6.1"
 # WebView2's form autofill and password autosave off, and their stored data cleared
 # (`src/webview_privacy.rs`): the version wry builds the WebView with.
 webview2-com = "0.39.1"
+# Safe Windows named-pipe remote-control server (`src/ipc_server.rs::WindowsPipeControl`):
+# already in `src-tauri/Cargo.lock` via `tauri` and `tauri-plugin-single-instance`.
+tokio = { version = "1", features = ["net", "io-util", "rt", "sync", "time", "macros"] }
 
 [target.'cfg(any(target_os = "macos", target_os = "windows"))'.dependencies]
 # A secret is copied with the platform's word that it is one (`src/secret_clipboard.rs`), and

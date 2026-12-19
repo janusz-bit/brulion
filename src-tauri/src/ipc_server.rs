@@ -4,9 +4,10 @@
 //! 1. The single-instance socket (`brulion-ipc::transport::SingleInstance` on Unix) so
 //!    `brulion-cli app open|today|capture`, `brulion-cli uri open`, and `brulion-cli info`
 //!    detect and address the running Tauri desktop app.
-//! 2. The remote-control JSON-lines socket (`brulion-ipc::transport::ControlSocketServer` on Unix;
-//!    canonical pipe path derived via `brulion_ipc::windows_transport::pipe_path_for_key` on
-//!    Windows) answering all `brulion-ipc` `app.*` control methods:
+//! 2. The remote-control JSON-lines transport (`brulion-ipc::transport::ControlSocketServer` on
+//!    Unix; `WindowsPipeControl` over `\\.\pipe\...` derived via
+//!    `brulion_ipc::windows_transport::pipe_path_for_key` on Windows) answering all `brulion-ipc`
+//!    `app.*` control methods:
 //!    - Direct Rust-backed commands (`hello`, `state`, `navigate`, `open`, `commands`, `command`,
 //!      `capture`, `quit`, `settings`, `set`, `theme`, `extensions`, `load`, `unload`, `reload`,
 //!      `eval`, `console`, `contributions`, `events`, `changes`, `revert`, `chats`, `chatRead`,
@@ -566,16 +567,26 @@ impl IpcRuntime {
         let _ = app;
     }
 
-    /// Windows has no control socket of its own yet: the agent sharing's grants are served on
-    /// a loopback port ([`LoopbackShareControl`], listening only while a grant is held), and a
-    /// build for the end-to-end tests adds its own port (`crate::e2e_control`).
+    /// Serves the remote-control protocol on Windows:
+    /// 1. [`windows_pipe::WindowsPipeControl`] (`\\.\pipe\brulion-<hash>-control`, `is_main() == true`)
+    ///    when remote control is enabled via Settings or `--remote-control`, matching
+    ///    `brulion-cli app …`'s [`brulion_ipc::windows_transport::ControlClient`].
+    /// 2. [`LoopbackShareControl`] (`tcp://127.0.0.1:<port>`, `issues_grants() == true`), listening
+    ///    only while a scoped agent-sharing grant is active.
+    /// 3. Optional `crate::e2e_control::TcpControl` in `e2e` test builds.
     #[cfg(windows)]
     fn spawn_windows_loop<R: Runtime>(&self, app: AppHandle<R>) {
         let shared = Arc::clone(&self.shared);
         let _ = std::thread::Builder::new()
             .name("brulion-ipc-srv".to_owned())
             .spawn(move || {
+                let control_key = shared
+                    .socket_path
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .clone();
                 let mut pump = ControlPump::new();
+                pump.add(Box::new(windows_pipe::WindowsPipeControl::new(control_key)));
                 pump.add(Box::new(LoopbackShareControl::new()));
                 #[cfg(feature = "e2e")]
                 if let Some(port) = crate::e2e_control::TcpControl::from_environment() {
@@ -1379,6 +1390,579 @@ impl ControlTransport for LoopbackShareControl {
     fn is_connected(&self, reply: &ControlReply) -> bool {
         self.server.is_connected(reply)
     }
+}
+
+/// Safe Windows named-pipe remote-control transport (`\\.\pipe\brulion-<hash>-control`) matching
+/// `brulion-cli app …`'s [`brulion_ipc::windows_transport::ControlClient`].
+///
+/// [`PipeControlCore`] is platform-independent so the `ControlServer` event/action bridge,
+/// write-before-close ordering, and backpressure accounting are unit-tested on Linux as well as
+/// Windows. On Windows, [`WindowsPipeControl`] pairs it with a dedicated `tokio` `current_thread`
+/// runtime serving `ServerOptions::new().first_pipe_instance(true).reject_remote_clients(true)`
+/// (`PipeMode::Byte`, zero `unsafe`).
+#[cfg(any(windows, test))]
+pub(crate) mod windows_pipe {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    use brulion_ipc::protocol::ControlRequest;
+    use brulion_ipc::server::{ConnId, ControlReply, ControlServer, ServerAction};
+    use brulion_qtjson::{Object as QtObject, Value as QtValue};
+
+    /// Maximum simultaneous named-pipe client connections accepted at once.
+    pub(crate) const MAX_CONNECTIONS: usize = 64;
+    /// Maximum unread bytes buffered in flight per connection before the reader yields.
+    pub(crate) const MAX_INFLIGHT_BYTES: usize = 2 * 1024 * 1024;
+    /// Maximum queued outgoing bytes per slow reader before dropping the connection.
+    pub(crate) const MAX_PENDING_OUT: usize = 4 * 1024 * 1024;
+    /// Read buffer chunk size per pipe read.
+    pub(crate) const READ_CHUNK: usize = 8 * 1024;
+
+    /// Events pushed from the Windows named-pipe I/O worker to the `ControlPump` thread.
+    #[derive(Debug)]
+    pub(crate) enum PipeWorkerEvent {
+        Connected {
+            conn_id: ConnId,
+        },
+        Received {
+            conn_id: ConnId,
+            bytes: Vec<u8>,
+            in_flight: Option<Arc<AtomicUsize>>,
+        },
+        Disconnected {
+            conn_id: ConnId,
+        },
+    }
+
+    /// Commands pushed from the `ControlPump` thread to the Windows named-pipe I/O worker.
+    #[derive(Debug, PartialEq, Eq)]
+    pub(crate) enum PipeWorkerCmd {
+        Write { conn_id: ConnId, bytes: Vec<u8> },
+        Close { conn_id: ConnId },
+    }
+
+    /// Platform-independent bridge between pipe worker events/commands and `brulion-ipc`'s
+    /// [`ControlServer`] state machine.
+    pub(crate) struct PipeControlCore {
+        server: ControlServer,
+    }
+
+    impl PipeControlCore {
+        pub(crate) fn new() -> Self {
+            let mut server = ControlServer::new();
+            server.set_has_handler(true);
+            server.set_open(true);
+            Self { server }
+        }
+
+        fn carry_out(
+            &mut self,
+            out_cmds: &mut Vec<PipeWorkerCmd>,
+        ) -> Vec<(Box<ControlRequest>, ControlReply)> {
+            let mut requests = Vec::new();
+            for action in self.server.take_actions() {
+                match action {
+                    ServerAction::Write { conn, bytes } => {
+                        out_cmds.push(PipeWorkerCmd::Write {
+                            conn_id: conn,
+                            bytes,
+                        });
+                    }
+                    ServerAction::Close { conn } => {
+                        out_cmds.push(PipeWorkerCmd::Close { conn_id: conn });
+                    }
+                    ServerAction::Request { request, reply } => {
+                        requests.push((request, reply));
+                    }
+                    ServerAction::Refused { .. } => {}
+                }
+            }
+            requests
+        }
+
+        pub(crate) fn drain_events<I>(
+            &mut self,
+            events: I,
+            out_cmds: &mut Vec<PipeWorkerCmd>,
+        ) -> Vec<(Box<ControlRequest>, ControlReply)>
+        where
+            I: IntoIterator<Item = PipeWorkerEvent>,
+        {
+            let mut requests = Vec::new();
+            for event in events {
+                match event {
+                    PipeWorkerEvent::Connected { conn_id } => {
+                        self.server.accept(conn_id, 0, 0);
+                    }
+                    PipeWorkerEvent::Received {
+                        conn_id,
+                        bytes,
+                        in_flight,
+                    } => {
+                        let len = bytes.len();
+                        self.server.receive(conn_id, &bytes);
+                        if let Some(counter) = in_flight {
+                            counter.fetch_sub(len, Ordering::AcqRel);
+                        }
+                    }
+                    PipeWorkerEvent::Disconnected { conn_id } => {
+                        self.server.disconnect(conn_id);
+                    }
+                }
+                requests.extend(self.carry_out(out_cmds));
+            }
+            requests
+        }
+
+        pub(crate) fn answer_ok(
+            &mut self,
+            reply: &ControlReply,
+            result: &QtValue,
+            out_cmds: &mut Vec<PipeWorkerCmd>,
+        ) -> bool {
+            let sent = self.server.answer_ok(reply, result);
+            let _ = self.carry_out(out_cmds);
+            sent
+        }
+
+        pub(crate) fn answer_fail(
+            &mut self,
+            reply: &ControlReply,
+            code: &str,
+            message: &str,
+            details: &QtObject,
+            out_cmds: &mut Vec<PipeWorkerCmd>,
+        ) -> bool {
+            let sent = self.server.answer_fail(reply, code, message, details);
+            let _ = self.carry_out(out_cmds);
+            sent
+        }
+
+        pub(crate) fn is_connected(&self, reply: &ControlReply) -> bool {
+            self.server.is_connected(reply)
+        }
+
+        pub(crate) fn close_all(&mut self) {
+            self.server.close_all();
+            let _ = self.server.take_actions();
+        }
+    }
+
+    #[cfg(windows)]
+    mod win {
+        use std::collections::BTreeMap;
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use std::sync::mpsc as std_mpsc;
+        use std::time::Duration;
+
+        use brulion_ipc::protocol::ControlRequest;
+        use brulion_ipc::server::{ConnId, ControlReply};
+        use brulion_qtjson::{Object as QtObject, Value as QtValue};
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        use tokio::net::windows::named_pipe::{PipeMode, ServerOptions};
+        use tokio::sync::{mpsc as tokio_mpsc, oneshot};
+
+        use super::{
+            MAX_CONNECTIONS, MAX_INFLIGHT_BYTES, MAX_PENDING_OUT, PipeControlCore, PipeWorkerCmd,
+            PipeWorkerEvent, READ_CHUNK,
+        };
+        use crate::ipc_server::{ControlTransport, IpcShared};
+
+        const PEER_WRITE_QUEUE_CAP: usize = 128;
+
+        enum PeerWriteCmd {
+            Write(Vec<u8>),
+            Close,
+        }
+
+        struct PeerHandle {
+            write_tx: tokio_mpsc::Sender<PeerWriteCmd>,
+            pending_out: Arc<AtomicUsize>,
+            task: tokio::task::JoinHandle<()>,
+        }
+
+        struct ActivePipeWorker {
+            cmd_tx: tokio_mpsc::UnboundedSender<PipeWorkerCmd>,
+            evt_rx: std_mpsc::Receiver<PipeWorkerEvent>,
+            shutdown_tx: Option<oneshot::Sender<()>>,
+            join: Option<std::thread::JoinHandle<()>>,
+        }
+
+        /// Main remote-control transport on Windows (`\\.\pipe\brulion-<hash>-control`),
+        /// listening while remote control is enabled (`Settings` or `--remote-control`).
+        pub(crate) struct WindowsPipeControl {
+            pipe_name: String,
+            core: PipeControlCore,
+            error: String,
+            active: Option<ActivePipeWorker>,
+        }
+
+        impl WindowsPipeControl {
+            pub(crate) fn new(control_key: String) -> Self {
+                Self {
+                    pipe_name: brulion_ipc::windows_transport::pipe_path_for_key(&control_key),
+                    core: PipeControlCore::new(),
+                    error: String::new(),
+                    active: None,
+                }
+            }
+
+            fn forward_cmds(&self, cmds: Vec<PipeWorkerCmd>) {
+                let Some(active) = &self.active else {
+                    return;
+                };
+                for cmd in cmds {
+                    let _ = active.cmd_tx.send(cmd);
+                }
+            }
+        }
+
+        impl Drop for WindowsPipeControl {
+            fn drop(&mut self) {
+                self.close();
+            }
+        }
+
+        impl ControlTransport for WindowsPipeControl {
+            fn wanted(&self, shared: &IpcShared) -> bool {
+                shared.enabled.load(Ordering::Relaxed)
+            }
+
+            fn is_main(&self) -> bool {
+                true
+            }
+
+            fn issues_grants(&self) -> bool {
+                false
+            }
+
+            fn listen(&mut self) -> bool {
+                self.close();
+                if self.pipe_name.is_empty() {
+                    self.error = "Empty Windows named pipe path".to_owned();
+                    return false;
+                }
+
+                let pipe_name = self.pipe_name.clone();
+                let (cmd_tx, mut cmd_rx) = tokio_mpsc::unbounded_channel::<PipeWorkerCmd>();
+                let (evt_tx, evt_rx) = std_mpsc::channel::<PipeWorkerEvent>();
+                let (shutdown_tx, mut shutdown_rx) = oneshot::channel::<()>();
+                let (ready_tx, ready_rx) = std_mpsc::channel::<Result<(), String>>();
+
+                let spawned = std::thread::Builder::new()
+                    .name("brulion-win-pipe".to_owned())
+                    .spawn(move || {
+                        let rt = match tokio::runtime::Builder::new_current_thread()
+                            .enable_io()
+                            .enable_time()
+                            .build()
+                        {
+                            Ok(rt) => rt,
+                            Err(e) => {
+                                let _ = ready_tx.send(Err(format!("tokio runtime: {e}")));
+                                return;
+                            }
+                        };
+
+                        rt.block_on(async move {
+                            // Bind the first pipe instance synchronously before signalling ready,
+                            // preventing pipe squatting (`first_pipe_instance(true)`) and blocking
+                            // remote SMB clients (`reject_remote_clients(true)`).
+                            let mut current_server = match ServerOptions::new()
+                                .first_pipe_instance(true)
+                                .reject_remote_clients(true)
+                                .pipe_mode(PipeMode::Byte)
+                                .create(&pipe_name)
+                            {
+                                Ok(srv) => srv,
+                                Err(e) => {
+                                    let _ = ready_tx.send(Err(e.to_string()));
+                                    return;
+                                }
+                            };
+                            let _ = ready_tx.send(Ok(()));
+
+                            let mut peers: BTreeMap<ConnId, PeerHandle> = BTreeMap::new();
+                            let mut next_conn_id: ConnId = 1;
+                            let (peer_done_tx, mut peer_done_rx) =
+                                tokio_mpsc::unbounded_channel::<ConnId>();
+
+                            loop {
+                                tokio::select! {
+                                    _ = &mut shutdown_rx => {
+                                        break;
+                                    }
+                                    accept_res = current_server.connect() => {
+                                        let accepted_ok = accept_res.is_ok();
+                                        let next = ServerOptions::new()
+                                            .first_pipe_instance(false)
+                                            .reject_remote_clients(true)
+                                            .pipe_mode(PipeMode::Byte)
+                                            .create(&pipe_name);
+                                        let accepted = match next {
+                                            Ok(replacement) => {
+                                                std::mem::replace(&mut current_server, replacement)
+                                            }
+                                            Err(_) => {
+                                                break;
+                                            }
+                                        };
+                                        if !accepted_ok {
+                                            drop(accepted);
+                                            continue;
+                                        }
+                                        if peers.len() >= MAX_CONNECTIONS {
+                                            drop(accepted);
+                                            continue;
+                                        }
+
+                                        let conn_id = next_conn_id;
+                                        next_conn_id = next_conn_id.wrapping_add(1).max(1);
+                                        if evt_tx.send(PipeWorkerEvent::Connected { conn_id }).is_err() {
+                                            drop(accepted);
+                                            break;
+                                        }
+
+                                        let (write_tx, mut write_rx) =
+                                            tokio_mpsc::channel::<PeerWriteCmd>(PEER_WRITE_QUEUE_CAP);
+                                        let pending_out = Arc::new(AtomicUsize::new(0));
+                                        let pending_out_task = Arc::clone(&pending_out);
+                                        let in_flight = Arc::new(AtomicUsize::new(0));
+                                        let evt_tx_task = evt_tx.clone();
+                                        let done_tx_task = peer_done_tx.clone();
+
+                                        let task = tokio::spawn(async move {
+                                            let (mut reader, mut writer) = tokio::io::split(accepted);
+                                            let mut read_buf = [0u8; READ_CHUNK];
+                                            loop {
+                                                let paused = in_flight.load(Ordering::Acquire)
+                                                    >= MAX_INFLIGHT_BYTES;
+                                                tokio::select! {
+                                                    read_res = async {
+                                                        if paused {
+                                                            tokio::time::sleep(Duration::from_millis(5)).await;
+                                                            None
+                                                        } else {
+                                                            Some(reader.read(&mut read_buf).await)
+                                                        }
+                                                    } => {
+                                                        match read_res {
+                                                            None => {}
+                                                            Some(Ok(0)) => break,
+                                                            Some(Ok(n)) => {
+                                                                in_flight.fetch_add(n, Ordering::AcqRel);
+                                                                if evt_tx_task.send(PipeWorkerEvent::Received {
+                                                                    conn_id,
+                                                                    bytes: read_buf[..n].to_vec(),
+                                                                    in_flight: Some(Arc::clone(&in_flight)),
+                                                                }).is_err() {
+                                                                    break;
+                                                                }
+                                                            }
+                                                            Some(Err(_)) => break,
+                                                        }
+                                                    }
+                                                    cmd = write_rx.recv() => {
+                                                        match cmd {
+                                                            Some(PeerWriteCmd::Write(bytes)) => {
+                                                                pending_out_task.fetch_sub(
+                                                                    bytes.len(),
+                                                                    Ordering::AcqRel,
+                                                                );
+                                                                if writer.write_all(&bytes).await.is_err()
+                                                                    || writer.flush().await.is_err()
+                                                                {
+                                                                    break;
+                                                                }
+                                                            }
+                                                            Some(PeerWriteCmd::Close) | None => {
+                                                                let _ = writer.flush().await;
+                                                                break;
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                            let _ = evt_tx_task
+                                                .send(PipeWorkerEvent::Disconnected { conn_id });
+                                            let _ = done_tx_task.send(conn_id);
+                                        });
+
+                                        peers.insert(
+                                            conn_id,
+                                            PeerHandle {
+                                                write_tx,
+                                                pending_out,
+                                                task,
+                                            },
+                                        );
+                                    }
+                                    cmd = cmd_rx.recv() => {
+                                        let Some(cmd) = cmd else {
+                                            break;
+                                        };
+                                        match cmd {
+                                            PipeWorkerCmd::Write { conn_id, bytes } => {
+                                                if let Some(peer) = peers.get(&conn_id) {
+                                                    let len = bytes.len();
+                                                    let queued = peer.pending_out.load(Ordering::Acquire);
+                                                    let fits = queued.saturating_add(len) <= MAX_PENDING_OUT
+                                                        || queued == 0;
+                                                    if fits {
+                                                        peer.pending_out.fetch_add(len, Ordering::AcqRel);
+                                                        if peer
+                                                            .write_tx
+                                                            .try_send(PeerWriteCmd::Write(bytes))
+                                                            .is_err()
+                                                        {
+                                                            peer.pending_out
+                                                                .fetch_sub(len, Ordering::AcqRel);
+                                                            if let Some(dropped) = peers.remove(&conn_id) {
+                                                                dropped.task.abort();
+                                                                let _ = evt_tx.send(
+                                                                    PipeWorkerEvent::Disconnected { conn_id },
+                                                                );
+                                                            }
+                                                        }
+                                                    } else if let Some(dropped) = peers.remove(&conn_id) {
+                                                        dropped.task.abort();
+                                                        let _ = evt_tx.send(
+                                                            PipeWorkerEvent::Disconnected { conn_id },
+                                                        );
+                                                    }
+                                                }
+                                            }
+                                            PipeWorkerCmd::Close { conn_id } => {
+                                                if let Some(peer) = peers.get(&conn_id)
+                                                    && peer.write_tx.try_send(PeerWriteCmd::Close).is_err()
+                                                    && let Some(dropped) = peers.remove(&conn_id)
+                                                {
+                                                    dropped.task.abort();
+                                                    let _ = evt_tx.send(
+                                                        PipeWorkerEvent::Disconnected { conn_id },
+                                                    );
+                                                }
+                                            }
+                                        }
+                                    }
+                                    done = peer_done_rx.recv() => {
+                                        if let Some(done_id) = done {
+                                            peers.remove(&done_id);
+                                        }
+                                    }
+                                }
+                            }
+
+                            // Drop the listening instance and abort/await every peer task so zero
+                            // OS named-pipe handles remain open when `close()` returns.
+                            drop(current_server);
+                            for peer in peers.into_values() {
+                                peer.task.abort();
+                                let _ = peer.task.await;
+                            }
+                        });
+                    });
+
+                let join = match spawned {
+                    Ok(j) => j,
+                    Err(e) => {
+                        self.error = format!("named pipe thread {}: {e}", self.pipe_name);
+                        return false;
+                    }
+                };
+
+                match ready_rx.recv_timeout(Duration::from_secs(5)) {
+                    Ok(Ok(())) => {
+                        self.error.clear();
+                        self.active = Some(ActivePipeWorker {
+                            cmd_tx,
+                            evt_rx,
+                            shutdown_tx: Some(shutdown_tx),
+                            join: Some(join),
+                        });
+                        true
+                    }
+                    Ok(Err(msg)) => {
+                        let _ = join.join();
+                        self.error = format!("named pipe {}: {msg}", self.pipe_name);
+                        false
+                    }
+                    Err(_) => {
+                        let _ = shutdown_tx.send(());
+                        let _ = join.join();
+                        self.error =
+                            format!("named pipe {}: timed out starting listener", self.pipe_name);
+                        false
+                    }
+                }
+            }
+
+            fn close(&mut self) {
+                if let Some(mut active) = self.active.take() {
+                    if let Some(tx) = active.shutdown_tx.take() {
+                        let _ = tx.send(());
+                    }
+                    drop(active.cmd_tx);
+                    if let Some(join) = active.join.take() {
+                        let _ = join.join();
+                    }
+                }
+                self.core.close_all();
+            }
+
+            fn address(&self) -> String {
+                self.pipe_name.clone()
+            }
+
+            fn error(&self) -> String {
+                self.error.clone()
+            }
+
+            fn poll(&mut self) -> Vec<(Box<ControlRequest>, ControlReply)> {
+                let events: Vec<PipeWorkerEvent> = match &self.active {
+                    Some(active) => active.evt_rx.try_iter().collect(),
+                    None => return Vec::new(),
+                };
+                if events.is_empty() {
+                    return Vec::new();
+                }
+                let mut cmds = Vec::new();
+                let requests = self.core.drain_events(events, &mut cmds);
+                self.forward_cmds(cmds);
+                requests
+            }
+
+            fn answer_ok(&mut self, reply: &ControlReply, result: &QtValue) -> bool {
+                let mut cmds = Vec::new();
+                let sent = self.core.answer_ok(reply, result, &mut cmds);
+                self.forward_cmds(cmds);
+                sent
+            }
+
+            fn answer_fail(
+                &mut self,
+                reply: &ControlReply,
+                code: &str,
+                message: &str,
+                details: &QtObject,
+            ) -> bool {
+                let mut cmds = Vec::new();
+                let sent = self
+                    .core
+                    .answer_fail(reply, code, message, details, &mut cmds);
+                self.forward_cmds(cmds);
+                sent
+            }
+
+            fn is_connected(&self, reply: &ControlReply) -> bool {
+                self.core.is_connected(reply)
+            }
+        }
+    }
+
+    #[cfg(windows)]
+    pub(crate) use win::WindowsPipeControl;
 }
 
 #[cfg(any(
@@ -9763,5 +10347,316 @@ mod loopback_share_tests {
         }
         client.send("hello", serde_json::json!({ "token": fresh }));
         assert_eq!(client.receive(|| stage.turn()).unwrap()["ok"], true);
+    }
+}
+
+/// Cross-platform bridge tests for [`windows_pipe::PipeControlCore`] plus Windows end-to-end
+/// tests of [`windows_pipe::WindowsPipeControl`] against
+/// [`brulion_ipc::windows_transport::ControlClient`].
+#[cfg(test)]
+mod windows_pipe_tests {
+    use super::windows_pipe::{
+        MAX_CONNECTIONS, MAX_INFLIGHT_BYTES, MAX_PENDING_OUT, PipeControlCore, PipeWorkerCmd,
+        PipeWorkerEvent, READ_CHUNK,
+    };
+    use super::*;
+
+    #[test]
+    fn pipe_control_core_bridges_polish_requests_backpressure_and_disconnects() {
+        const {
+            assert!(MAX_CONNECTIONS >= 16);
+            assert!(MAX_INFLIGHT_BYTES >= 64 * 1024);
+            assert!(MAX_PENDING_OUT >= 1024 * 1024);
+            assert!(READ_CHUNK >= 1024);
+        }
+
+        let mut core = PipeControlCore::new();
+        let mut cmds = Vec::new();
+        let in_flight = Arc::new(AtomicUsize::new(0));
+
+        // Deliver a Polish UTF-8 JSON-lines request split across two pipe chunks (splitting
+        // across multi-byte UTF-8 boundaries is valid in PipeMode::Byte).
+        let req_line =
+            r#"{"id":7,"method":"capture","params":{"text":"Zażółć gęślą jaźń"}}"#.as_bytes();
+        let mut framed = req_line.to_vec();
+        framed.push(b'\n');
+        let split_at = framed.len() / 2;
+        let first_half = framed[..split_at].to_vec();
+        let second_half = framed[split_at..].to_vec();
+
+        in_flight.fetch_add(first_half.len() + second_half.len(), Ordering::AcqRel);
+        let reqs = core.drain_events(
+            [
+                PipeWorkerEvent::Connected { conn_id: 1 },
+                PipeWorkerEvent::Received {
+                    conn_id: 1,
+                    bytes: first_half,
+                    in_flight: Some(Arc::clone(&in_flight)),
+                },
+                PipeWorkerEvent::Received {
+                    conn_id: 1,
+                    bytes: second_half,
+                    in_flight: Some(Arc::clone(&in_flight)),
+                },
+            ],
+            &mut cmds,
+        );
+        assert_eq!(
+            in_flight.load(Ordering::Acquire),
+            0,
+            "all drained bytes must be released from the in-flight counter"
+        );
+        assert!(cmds.is_empty(), "valid request emits no immediate writes");
+        assert_eq!(reqs.len(), 1);
+        let (req, reply) = &reqs[0];
+        assert_eq!(req.method, "capture");
+        assert_eq!(qt_object_to_serde(&req.params)["text"], "Zażółć gęślą jaźń");
+        assert!(core.is_connected(reply));
+
+        // Answer ok with Polish text and verify the outgoing JSON-line command.
+        let mut payload = QtObject::new();
+        payload.insert("saved", "Zażółć gęślą jaźń");
+        assert!(core.answer_ok(reply, &QtValue::Object(payload), &mut cmds));
+        assert_eq!(cmds.len(), 1);
+        let PipeWorkerCmd::Write { conn_id, bytes } = &cmds[0] else {
+            panic!("expected Write command, got {:?}", cmds[0]);
+        };
+        assert_eq!(*conn_id, 1);
+        assert!(bytes.ends_with(b"\n"));
+        let parsed = parse_qt_json(bytes).expect("valid JSON response");
+        let resp = qt_to_serde(&parsed);
+        assert_eq!(resp["id"], 7);
+        assert_eq!(resp["ok"], true);
+        assert_eq!(resp["result"]["saved"], "Zażółć gęślą jaźń");
+
+        // Second request answered via `answer_fail`.
+        cmds.clear();
+        let req2_bytes = br#"{"id":8,"method":"state","params":{}}"#.to_vec();
+        let mut req2_framed = req2_bytes;
+        req2_framed.push(b'\n');
+        let reqs2 = core.drain_events(
+            [PipeWorkerEvent::Received {
+                conn_id: 1,
+                bytes: req2_framed,
+                in_flight: None,
+            }],
+            &mut cmds,
+        );
+        assert_eq!(reqs2.len(), 1);
+        let mut details = QtObject::new();
+        details.insert("field", "żółć");
+        assert!(core.answer_fail(
+            &reqs2[0].1,
+            control_error::BAD_PARAMS,
+            "Zły parametr",
+            &details,
+            &mut cmds
+        ));
+        let PipeWorkerCmd::Write { bytes, .. } = cmds.last().expect("error write") else {
+            panic!("expected Write for answer_fail");
+        };
+        let err_json = qt_to_serde(&parse_qt_json(bytes).unwrap());
+        assert_eq!(err_json["id"], 8);
+        assert_eq!(err_json["ok"], false);
+        assert_eq!(err_json["error"]["code"], control_error::BAD_PARAMS);
+        assert_eq!(err_json["error"]["details"]["field"], "żółć");
+
+        // Malformed JSON line yields an immediate parse_error write.
+        cmds.clear();
+        let bad_reqs = core.drain_events(
+            [PipeWorkerEvent::Received {
+                conn_id: 1,
+                bytes: b"{not valid json\n".to_vec(),
+                in_flight: None,
+            }],
+            &mut cmds,
+        );
+        assert!(bad_reqs.is_empty());
+        assert!(
+            cmds.iter().any(|c| matches!(c, PipeWorkerCmd::Write { conn_id: 1, bytes } if String::from_utf8_lossy(bytes).contains("parse_error"))),
+            "expected parse_error write in {cmds:?}"
+        );
+
+        // Disconnect clears `is_connected`.
+        cmds.clear();
+        let _ = core.drain_events([PipeWorkerEvent::Disconnected { conn_id: 1 }], &mut cmds);
+        assert!(!core.is_connected(reply));
+
+        // `close_all` clears any remaining live connection cleanly.
+        let _ = core.drain_events([PipeWorkerEvent::Connected { conn_id: 2 }], &mut cmds);
+        let reqs3 = core.drain_events(
+            [PipeWorkerEvent::Received {
+                conn_id: 2,
+                bytes: b"{\"id\":9,\"method\":\"hello\",\"params\":{}}\n".to_vec(),
+                in_flight: None,
+            }],
+            &mut cmds,
+        );
+        assert_eq!(reqs3.len(), 1);
+        assert!(core.is_connected(&reqs3[0].1));
+        core.close_all();
+        assert!(!core.is_connected(&reqs3[0].1));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_pipe_control_serves_control_client_polish_reopen_and_blocks_squatting() {
+        use brulion_ipc::windows_transport::{ControlClient, pipe_path_for_key};
+
+        let rand = brulion_crypto::random_bytes(8, None);
+        let suffix: String = rand.iter().map(|b| format!("{b:02x}")).collect();
+        let raw_key = format!(
+            "brulion-test-winpipe-{}-{suffix}-control",
+            std::process::id()
+        );
+        let pipe_path = pipe_path_for_key(&raw_key);
+
+        let app = tauri::test::mock_app();
+        app.manage(Mutex::new(AppBackend::new()));
+        let handle = app.handle().clone();
+        let shared = Arc::new(IpcShared::new(
+            format!("brulion-test-winpipe-{suffix}"),
+            pipe_path.clone(),
+            true,
+        ));
+        let runtime = IpcRuntime {
+            shared: Arc::clone(&shared),
+        };
+
+        let mut pump = ControlPump::new();
+        pump.add(Box::new(windows_pipe::WindowsPipeControl::new(
+            pipe_path.clone(),
+        )));
+        pump.add(Box::new(LoopbackShareControl::new()));
+
+        // 1. First tick binds the named pipe and marks `ipc_get_status().running == true`.
+        pump.tick(&handle, &shared);
+        let status = runtime.status();
+        assert!(
+            status.running,
+            "WindowsPipeControl should be running; error={:?}",
+            status.error
+        );
+        assert_eq!(status.socket_path, pipe_path);
+        assert!(status.error.is_none());
+
+        // 2. Pipe squatting protection: a second WindowsPipeControl on the same pipe name MUST
+        //    fail synchronously in `listen()` (`first_pipe_instance(true)`).
+        let mut squatter = windows_pipe::WindowsPipeControl::new(pipe_path.clone());
+        assert!(
+            !squatter.listen(),
+            "first_pipe_instance(true) must refuse a duplicate listener on {pipe_path}"
+        );
+        assert!(!squatter.error().is_empty());
+
+        // Helper: run a closure on a worker thread while pumping `ControlPump`.
+        let serve = |pump: &mut ControlPump, f: Box<dyn FnOnce() + Send>| {
+            let worker = std::thread::spawn(f);
+            let deadline = Instant::now() + Duration::from_secs(10);
+            while !worker.is_finished() {
+                assert!(
+                    Instant::now() < deadline,
+                    "timed out serving Windows pipe client"
+                );
+                pump.tick(&handle, &shared);
+                std::thread::sleep(Duration::from_millis(2));
+            }
+            worker.join().unwrap();
+        };
+
+        // 3. Real `brulion_ipc::windows_transport::ControlClient`: `hello`, `commands`, and
+        //    Polish UTF-8 `command` (`toggle-inspector`).
+        let pipe_for_client = pipe_path.clone();
+        serve(
+            &mut pump,
+            Box::new(move || {
+                let mut client = ControlClient::with_environment(&pipe_for_client, |k| {
+                    (k == brulion_ipc::client::CLIENT_VARIABLE).then(|| "win-pipe-test".to_owned())
+                });
+                assert!(
+                    client.connect(Duration::from_secs(5)),
+                    "connect failed: {}",
+                    client.error_string()
+                );
+
+                let hello = client.call("hello", &QtObject::new(), Duration::from_secs(5));
+                assert!(
+                    hello.ok,
+                    "hello failed: {} {}",
+                    hello.error_code, hello.error_message
+                );
+
+                let mut cmd_params = QtObject::new();
+                cmd_params.insert("id", "toggle-inspector");
+                cmd_params.insert("arg", "zażółć gęślą jaźń");
+                let cmd = client.call("command", &cmd_params, Duration::from_secs(5));
+                assert!(
+                    cmd.ok,
+                    "command failed: {} {}",
+                    cmd.error_code, cmd.error_message
+                );
+                let QtValue::Object(obj) = &cmd.result else {
+                    panic!("expected object result");
+                };
+                assert_eq!(obj.value("commandId").to_qstring(), "toggle-inspector");
+                assert!(obj.value("uiOnly").to_bool());
+
+                // Concurrent second client while first is still connected (proves zero-gap accept).
+                let mut client2 = ControlClient::with_environment(&pipe_for_client, |_| None);
+                assert!(
+                    client2.connect(Duration::from_secs(5)),
+                    "second concurrent client failed: {}",
+                    client2.error_string()
+                );
+                let hello2 = client2.call("hello", &QtObject::new(), Duration::from_secs(5));
+                assert!(hello2.ok, "second client hello failed");
+            }),
+        );
+
+        // 4. Toggling Remote Control OFF closes the pipe completely so `ControlClient::connect`
+        //    returns `false` with an EMPTY `error_string()` (enabling `app_not_running`).
+        shared.enabled.store(false, Ordering::Relaxed);
+        pump.tick(&handle, &shared);
+        assert!(!runtime.status().running);
+
+        let mut probe = ControlClient::with_environment(&pipe_path, |_| None);
+        assert!(
+            !probe.connect(Duration::from_millis(200)),
+            "pipe must refuse connections when Remote Control is OFF"
+        );
+        assert_eq!(
+            probe.error_string(),
+            "",
+            "missing pipe should leave error_string empty so CLI reports app_not_running"
+        );
+
+        // 5. Toggling Remote Control back ON cleanly reopens the exact same pipe name without
+        //    `ERROR_ACCESS_DENIED` or `ERROR_PIPE_BUSY`.
+        shared.enabled.store(true, Ordering::Relaxed);
+        pump.tick(&handle, &shared);
+        let reopened = runtime.status();
+        assert!(
+            reopened.running,
+            "reopening WindowsPipeControl failed: {:?}",
+            reopened.error
+        );
+        assert!(reopened.error.is_none());
+
+        let pipe_after_reopen = pipe_path.clone();
+        serve(
+            &mut pump,
+            Box::new(move || {
+                let mut client = ControlClient::with_environment(&pipe_after_reopen, |_| None);
+                assert!(
+                    client.connect(Duration::from_secs(5)),
+                    "reconnect after reopen failed: {}",
+                    client.error_string()
+                );
+                let hello = client.call("hello", &QtObject::new(), Duration::from_secs(5));
+                assert!(hello.ok, "hello after reopen failed");
+            }),
+        );
+
+        pump.close(&shared);
     }
 }

@@ -487,6 +487,7 @@ dependencies = [
  "tauri-plugin-single-instance",
  "tauri-plugin-window-state",
  "tempfile",
+ "tokio",
  "url",
  "urlpattern",
  "walkdir",

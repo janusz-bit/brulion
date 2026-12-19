@@ -5,8 +5,9 @@
 # Linux and macOS `brulion-cli app …` against it.
 #   - Linux (ubuntu-24.04): WebKitGTK on Xvfb with a session bus of its own; the app's socket
 #   - macOS (macos-15):     WKWebView; the app's socket
-#   - Windows (windows-2022): WebView2; the app has no control socket there yet, so the binary is
-#     built with the `e2e` feature and reached through its loopback port (src-tauri/src/e2e_control.rs)
+#   - Windows (windows-2022): WebView2; the app serves general remote control on its Windows named
+#     pipe (`WindowsPipeControl`, exercised by `brulion-cli app …` in `cli.test.mjs` and unit tests)
+#     while the Node harness (`tests/desktop/lib/app.mjs`) reaches the `e2e` loopback port
 name: Desktop E2E
 
 on:
@@ -85,7 +86,7 @@ jobs:
           - name: Windows
             runner: windows-2022
             features: tauri/custom-protocol,e2e
-            cli: false
+            cli: true
     steps:
       - name: Keep LF line endings on Windows
         if: runner.os == 'Windows'
@@ -182,6 +183,12 @@ jobs:
         working-directory: src-tauri
         run: cargo build --locked --bin brulion --features "${{ matrix.features }}"
 
+      - name: Run Windows named-pipe IPC unit tests
+        if: runner.os == 'Windows'
+        shell: bash
+        working-directory: src-tauri
+        run: cargo test --locked --lib ipc_server::windows_pipe_tests
+
       - name: Build brulion-cli
         if: matrix.cli
         shell: bash
@@ -214,7 +221,7 @@ jobs:
           rm -rf src-tauri/target/debug/incremental rust/target/debug/incremental \
             src-tauri/target/debug/brulion src-tauri/target/debug/brulion.exe \
             src-tauri/target/debug/deps/brulion-* src-tauri/target/debug/deps/libbrulion_lib* \
-            rust/target/debug/brulion-cli-rs rust/target/debug/deps/brulion_cli*
+            rust/target/debug/brulion-cli-rs rust/target/debug/brulion-cli-rs.exe rust/target/debug/deps/brulion_cli*
           du -sh src-tauri/target rust/target 2> /dev/null || true
 
       - name: Save Cargo cache

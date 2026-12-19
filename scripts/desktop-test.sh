@@ -67,7 +67,11 @@ if [[ -n $app ]]; then
   export BRULION_APP
 fi
 if [[ -z $cli ]]; then
-  for candidate in "$root/rust/target/release/brulion-cli-rs" "$root/rust/target/debug/brulion-cli-rs"; do
+  for candidate in \
+    "$root/rust/target/release/brulion-cli-rs.exe" \
+    "$root/rust/target/release/brulion-cli-rs" \
+    "$root/rust/target/debug/brulion-cli-rs.exe" \
+    "$root/rust/target/debug/brulion-cli-rs"; do
     if [[ -x $candidate ]]; then
       cli=$candidate
       break

@@ -1931,14 +1931,16 @@ brulion-cli app changes && brulion-cli app revert          # what changed, and a
   and the write lock are the app's, also when it runs with `--profile` or XDG folders of its own.
 * **Security**: a grant is only made for an agent the user marked, only while its program runs,
   and only in the desktop app; on Unix the socket keeps its owner-only file and other users'
-  connections are refused as before. On Windows, where no Unix control socket exists yet, only
-  scoped agent-sharing grants (`GrantScope::Share`, passed in `BRULION_APP_SOCKET` as
-  `tcp://127.0.0.1:<port>` with `BRULION_APP_SHARE_TOKEN`) are served over loopback TCP by
-  `LoopbackShareControl` — bound only while a share grant is held, answering `unauthorized` until
-  `hello {token}` matches the 256-bit token in constant time, and never serving general remote
-  control or live changes (`brulion-cli` refuses any non-loopback `tcp://` address in
-  `BRULION_APP_SOCKET`). A granted live-control agent on Unix can do what the remote control can —
-  drive the UI, read
+  connections are refused as before. On Windows, general remote control (when enabled via Settings
+  or `--remote-control`) is served over the local named pipe `\\.\pipe\brulion-<hash>-control` by
+  `WindowsPipeControl` (`first_pipe_instance(true)` against pipe squatting,
+  `reject_remote_clients(true)` blocking SMB/network clients, Windows default process-token DACL;
+  see `docs/THREAT_MODEL.md`), while scoped agent-sharing grants (`GrantScope::Share`, passed in
+  `BRULION_APP_SOCKET` as `tcp://127.0.0.1:<port>` with `BRULION_APP_SHARE_TOKEN`) continue to be
+  served over loopback TCP by `LoopbackShareControl` — bound only while a share grant is held,
+  answering `unauthorized` until `hello {token}` matches the 256-bit token in constant time
+  (`brulion-cli` refuses any non-loopback `tcp://` address in `BRULION_APP_SOCKET`). A granted
+  live-control agent on Unix can do what the remote control can — drive the UI, read
   what it shows — and run Luau with every permission, so it can change notes too: give it only to
   an agent you trust with the notebook.
 * **An agent on another computer** (`acp serve`, the phone's case) with "Let it change the app while
@@ -2184,7 +2186,8 @@ the 52 methods and their parameters, targets, routes), the single-instance messa
 (`rust/crates/brulion-ipc/src/appmessage.rs`), the server state machine and grants
 (`rust/crates/brulion-ipc/src/server.rs`), the Unix owner-only socket and `SO_PEERCRED` transport
 (`rust/crates/brulion-ipc/src/transport.rs`), the Windows named-pipe client
-(`rust/crates/brulion-ipc/src/windows_transport.rs`), and the sync/async clients
+(`rust/crates/brulion-ipc/src/windows_transport.rs`, paired with `WindowsPipeControl` in
+`src-tauri/src/ipc_server.rs`), and the sync/async clients
 (`rust/crates/brulion-ipc/src/client.rs`, `rust/crates/brulion-ipc/src/async_client.rs`, taking
 identity from `BRULION_APP_TOKEN` and `BRULION_APP_CLIENT`). The desktop app's side lives in
 `src-tauri/src/ipc_server.rs` (wired with `src-tauri/src/remote_threads.rs`,

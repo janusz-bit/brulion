@@ -1,19 +1,20 @@
 // `brulion-cli app …` against the real app: the command line an AI agent or a script drives the
 // window with finds the app by itself, passes its answers on and turns its errors into exit codes
-// (docs/CLI.md "Remote control"). Needs a built brulion-cli (BRULION_CLI) and the app's socket,
-// so Linux and macOS.
+// (docs/CLI.md "Remote control"). Needs a built brulion-cli (BRULION_CLI) and the app's socket
+// (Unix domain socket on Linux/macOS; Windows named pipe `\\.\pipe\brulion-<hash>-control`).
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { after, afterEach, test } from 'node:test';
-import { canScreenshot, until, useApp, usesPort } from './lib/app.mjs';
+import { canScreenshot, until, useApp } from './lib/app.mjs';
 import { readPng } from './lib/png.mjs';
 
 const cli = process.env.BRULION_CLI ?? '';
 const skip =
-  (usesPort && 'the command line speaks to the socket, not to the test port') ||
+  (process.env.BRULION_E2E_TRANSPORT === 'tcp' &&
+    'the command line speaks to the socket/pipe, not to the test port') ||
   (!cli && 'no brulion-cli (BRULION_CLI, or scripts/desktop-test.sh --cli)');
 
 const session = skip ? null : useApp({ after, afterEach }, { setup: true });

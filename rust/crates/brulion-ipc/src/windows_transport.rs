@@ -7,7 +7,7 @@
 #[cfg(windows)]
 use std::fs::{File, OpenOptions};
 #[cfg(windows)]
-use std::io::{BufRead, BufReader, Write};
+use std::io::{Read, Write};
 #[cfg(windows)]
 use std::time::{Duration, Instant};
 
@@ -21,6 +21,15 @@ use crate::protocol::MAX_LINE_BYTES;
 
 /// Prefix for local Windows named pipes.
 pub const WINDOWS_PIPE_PREFIX: &str = r"\\.\pipe\";
+
+/// Returns `true` when opening a Windows named pipe failed solely because no server currently
+/// listens on that pipe (`ERROR_FILE_NOT_FOUND` = 2 / `ErrorKind::NotFound`).
+///
+/// Just like Unix's `connect_trusted`, `ControlClient::connect` leaves `error_string()` empty in
+/// this case so callers such as `brulion-cli` report `app_not_running` instead of `foreign_socket`.
+pub fn is_pipe_not_found(err: &std::io::Error) -> bool {
+    err.kind() == std::io::ErrorKind::NotFound || err.raw_os_error() == Some(2)
+}
 
 /// Converts an IPC key (bare name like `brulion-0123456789abcdef-control`, Unix-style path, or
 /// already-prefixed Windows pipe path) into a canonical Windows named pipe path
@@ -61,6 +70,7 @@ pub struct ControlClient {
     key: String,
     session: ClientSession,
     file: Option<File>,
+    buffer: Vec<u8>,
     error: String,
 }
 
@@ -77,6 +87,7 @@ impl ControlClient {
             key: pipe_path_for_key(&effective),
             session: ClientSession::from_environment(get),
             file: None,
+            buffer: Vec::new(),
             error: String::new(),
         }
     }
@@ -99,6 +110,7 @@ impl ControlClient {
 
     pub fn connect(&mut self, timeout: Duration) -> bool {
         self.file = None;
+        self.buffer.clear();
         self.error.clear();
         self.session.reset();
         if self.key.is_empty() {
@@ -123,7 +135,9 @@ impl ControlClient {
         let file = match opened {
             Ok(f) => f,
             Err(e) => {
-                self.error = e.to_string();
+                if !is_pipe_not_found(&e) {
+                    self.error = e.to_string();
+                }
                 return false;
             }
         };
@@ -131,7 +145,7 @@ impl ControlClient {
 
         if let Some(params) = self.session.hello_params() {
             let reply = self.send_and_read("hello", &params);
-            if !reply.ok {
+            if !reply.ok && !reply.transport_error {
                 self.session.refuse(reply);
             }
         }
@@ -159,25 +173,31 @@ impl ControlClient {
             return Response::transport_failure("disconnected", &self.error);
         }
 
-        let mut reader = BufReader::new(file);
-        let mut buf = Vec::new();
+        let mut chunk = [0u8; 4096];
         loop {
-            buf.clear();
-            match reader.read_until(b'\n', &mut buf) {
+            while let Some(end) = self.buffer.iter().position(|&b| b == b'\n') {
+                let raw: Vec<u8> = self.buffer.drain(..=end).collect();
+                if let Some(resp) = answer_to(&raw, id) {
+                    return resp;
+                }
+            }
+            if self.buffer.len() > MAX_LINE_BYTES {
+                self.error = "Response line exceeded maximum size".to_owned();
+                self.buffer.clear();
+                self.file = None;
+                return Response::transport_failure("no_answer", &self.error);
+            }
+            let Some(file) = self.file.as_mut() else {
+                return Response::transport_failure("disconnected", "Pipe is closed");
+            };
+            match file.read(&mut chunk) {
                 Ok(0) => {
                     self.error = "The app closed the connection".to_owned();
                     self.file = None;
                     return Response::transport_failure("no_answer", &self.error);
                 }
-                Ok(_) => {
-                    if buf.len() > MAX_LINE_BYTES {
-                        self.error = "Response line exceeded maximum size".to_owned();
-                        self.file = None;
-                        return Response::transport_failure("no_answer", &self.error);
-                    }
-                    if let Some(resp) = answer_to(&buf, id) {
-                        return resp;
-                    }
+                Ok(n) => {
+                    self.buffer.extend_from_slice(&chunk[..n]);
                 }
                 Err(e) => {
                     self.error = e.to_string();
@@ -282,5 +302,18 @@ mod tests {
             r"\\.\pipe\brulion-custom"
         );
         assert_eq!(pipe_path_for_key("   "), "");
+    }
+
+    #[test]
+    fn not_found_pipe_errors_are_distinguished_from_access_denied() {
+        assert!(is_pipe_not_found(&std::io::Error::new(
+            std::io::ErrorKind::NotFound,
+            "pipe missing",
+        )));
+        assert!(is_pipe_not_found(&std::io::Error::from_raw_os_error(2)));
+        assert!(!is_pipe_not_found(&std::io::Error::new(
+            std::io::ErrorKind::PermissionDenied,
+            "access denied",
+        )));
     }
 }
