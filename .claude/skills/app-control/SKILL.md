@@ -86,8 +86,9 @@ A UI change needs pictures of the desktop and the phone width, before and after 
   `scripts/app-control.sh cli …`, which gives it the instance's environment.
 - A behaviour worth keeping gets a test in `tests/desktop/` (`scripts/desktop-test.sh`,
   docs/TAURI.md "Desktop end-to-end tests") — the same commands, written down.
-- For full-surface desktop QA (every view, all 19 Settings sections, overlays, and the pairwise
-  option matrix without skipping screens), use `.claude/skills/desktop-qa/SKILL.md` and
+- For full-surface desktop QA (every view, all 19 desktop Settings sections (20 on Android),
+  overlays, and the pairwise option matrix without skipping screens), use
+  `.claude/skills/desktop-qa/SKILL.md` and
   `node scripts/desktop-qa-sweep.mjs --run --name <name> --out /tmp/brulion-desktop-qa` (`app state`
   also exposes live `qaCoverage` and `layoutHealth`).
 

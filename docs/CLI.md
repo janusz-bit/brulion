@@ -16,31 +16,31 @@ Brulion's own AI assistant answers in an editor that talks to agents, Zed or a J
 assistant in Zed and JetBrains" below).
 The agent gets the notes as a plain folder (Syncthing, the Nextcloud client). The agent's changes go into the version history described as "Replaced from
 the command line (agent)", commands that delete or overwrite something need `--allow-destructive`,
-and deleted pages go to the trash. When you turn on "Allow agents to control the app" in the app
-(Settings → Application → For developers) or start it with `--remote-control`, the agent can also
-drive the running window: check what it shows, click, type, press a shortcut and take a screenshot
-(`brulion-cli app …`, "Remote control" below). Help, errors and warnings are in Polish when the
-system's language is Polish (e.g. `LANG=pl_PL.UTF-8`), otherwise in English; command and option
-names, JSON keys, error codes and the MCP server are always in English ("Language" below). User
-guide: the page "Command line and AI agents" in the app's documentation. The technical
-documentation follows below.
+and deleted pages go to the trash. When you turn on "Allow the CLI and agents to control the app"
+in the app (Settings → System → Remote control (CLI / IPC)) or start it with `--remote-control`,
+the agent can also drive the running window: check what it shows, click, type, press a shortcut
+and take a screenshot (`brulion-cli app …`, "Remote control" below). Command and option names, JSON
+keys, error codes, and the MCP server are always in English; CLI help and error messages currently
+output in English as well ("Language" below), while `--lang en|pl|de` chooses the language for
+written dates and templates. User guide: the page "Command line and AI agents" in the app's
+documentation. The technical documentation follows below.
 
 ---
 
-`brulion-cli` reads and changes a Brulion notebook folder headless. It is built on the same core
-code as the app (`src/core/notebook`), so a capture, a journal append, a task, a rename or a move
-writes exactly what the app writes. It never starts reminders and never writes the app's
-settings, and it syncs only where asked to: `acp serve --nextcloud` keeps its agents' copy of a
-notebook in sync ("AI agents for other devices").
+`brulion-cli` reads and changes a Brulion notebook folder headless. It is built on the same pure-Rust
+core crates as the app (`rust/crates/brulion-notebook/`), so a capture, a journal append, a task, a
+rename or a move writes exactly what the app writes. It never starts reminders and never writes the
+app's settings, and it syncs only where asked to: `acp serve --nextcloud` keeps its agents' copy of
+a notebook in sync ("AI agents for other devices").
 
-* Desktop only (Linux): `brulion-cli` in the Nix package and in `cmake --install`; `brulion cli …`
-  inside the app's binary (also `Brulion.AppImage cli …`). Android and the browser have no command
-  line: agents reach those notes through the synced folder.
-* The `app …` commands talk to the Brulion running in this user session; with its remote control
-  on (off by default) they drive it: state, input, screenshots ("Remote control" below).
+* **Desktop (Linux, macOS, and Windows):** standalone pure-Rust binary (`rust/crates/brulion-cli/`,
+  Cargo binary `brulion-cli-rs`, installed as `brulion-cli` in Nix and release archives; built via
+  `cargo build --locked -p brulion-cli` or `nix build .#brulion-cli`). Android and the browser have
+  no command line: agents reach those notes through the synced folder.
+* The `app …` commands talk to the Brulion desktop app running in this user session; with its remote
+  control on (off by default) they drive it: state, input, screenshots ("Remote control" below).
 * `nix run github:janusz-bit/brulion#brulion-cli -- …`, or the CLI-only package
-  `packages.<system>.brulion-cli` (no Qt Quick, QML, SVG or Wayland: small, quick to build on a
-  Raspberry Pi).
+  `packages.<system>.brulion-cli` (no WebKit/WebView or GUI libraries: small and fast to build).
 * An agent skill: `packaging/agent/brulion/SKILL.md`, installed to
   `share/brulion/agent-skills/brulion/SKILL.md`.
 
@@ -61,14 +61,16 @@ standard input with `--stdin`.
 
 1. `--vault <folder>`, else
 2. the environment variable `BRULION_VAULT`, else
-3. the app's current notebook (`vaults/current` of `~/.config/Brulion/Brulion.ini`, read only) —
-   while the app shows its documentation notebook, the last notebook of yours it opened (where
-   the app itself starts next time); with none, exit 5 `no_vault`.
+3. the app's current notebook — read-only from the Tauri desktop app's `shell-state.json`
+   (`lastVault`) or legacy `~/.config/Brulion/Brulion.ini` (`vaults/current`, whichever is newer;
+   `rust/crates/brulion-cli/src/context.rs`) — while the app shows its documentation notebook, the
+   last notebook of yours it opened (where the app itself starts next time); with none, exit 5
+   `no_vault`.
 
 The folder must exist: `brulion-cli init <folder>` is the only command that creates one (a
 mistyped path never becomes an empty notebook). Folder links that point outside the notebook are
-followed only as the app on this device follows them (`vaults/followOutsideLinks` of `Brulion.ini`,
-read only, off by default: Settings → Notebook), so a command sees and writes the files the app does.
+followed only as the app on this device follows them (`vaults/followOutsideLinks`, read-only, off
+by default: Settings → Notebook), so a command sees and writes the files the app does.
 A link to a file, and a file in a linked folder that is not followed, is no page of the notebook:
 it is never read (`page read`: `page_not_found`, a daily note: `exists: false`) nor written
 through — a notebook that arrived by sync, from a repository or an archive can carry such a link
@@ -118,7 +120,7 @@ organisation name: "Brulion", or "Brulion-<name>" for a separate profile, chosen
 `--profile <name>` (both programs; it wins) or the environment variable `BRULION_PROFILE=<name>`
 (letters, digits, `-`, `_`, at most 32; another `--profile` is a usage error, exit 2 `bad_profile`,
 and the app refuses to start). A profile keeps everything of its own: on Linux
-`~/.config/Brulion-<name>/Brulion.ini`, `~/.local/share/Brulion-<name>/…`; on Windows
+`~/.config/Brulion-<name>/…` and `~/.local/share/Brulion-<name>/…`; on Windows
 `%APPDATA%\Brulion-<name>\…` (docs/WINDOWS.md). The app data — where the device state of each
 notebook lives, `<app data>/vaults/<id>` — is `~/.local/share/Brulion/Brulion` on Linux,
 `%LOCALAPPDATA%\Brulion\Brulion` on Windows and `~/Library/Application Support/Brulion/Brulion` on
@@ -131,13 +133,11 @@ brulion --profile shots --vault /tmp/zeszyt --remote-control &
 brulion-cli --profile shots app screenshot /tmp/zeszyt.png
 ```
 
-Test runs keep out of the user's profile by themselves: a run of the app with `--selftest-*`,
-`--journey` or `--screenshot` that has no home of its own — no `--profile`, no `BRULION_PROFILE`,
-and `XDG_CONFIG_HOME` unset or `~/.config` — uses the profile "test" (and says so on stderr), so
-its notebooks never land among the user's recent notebooks. ctest's GUI tests and the screenshot
-scripts run in private homes (XDG folders on Linux, `BRULION_PROFILE=test-<name>` on Windows).
-A notebook of the system's temporary folder that is gone leaves the recent notebooks anyway
-(docs/UI.md "The start screen").
+Test runs keep out of the user's profile by themselves: desktop E2E suites (`tests/desktop/`,
+`scripts/desktop-test.sh`) and `scripts/app-control.sh` run with isolated profiles and private
+config/data directories (XDG folders on Linux, `BRULION_PROFILE` on macOS/Windows), so test
+notebooks never land among the user's recent notebooks. A notebook of the system's temporary
+folder that is gone leaves the recent notebooks anyway (docs/UI.md "The start screen").
 
 ## Output
 
@@ -174,34 +174,27 @@ command.
 
 ### Language
 
-Messages for people are in the system's language for messages when the app speaks it (Polish,
-German), else English:
-the help (`help`, `--help`), error and warning messages (`error.message`, `warnings[].message`),
-the words of `--format text` (`błąd:`, `ostrzeżenie:`, `tak`/`nie`), and the core's messages the
-CLI passes on (a query's error, a vault error). The language comes from the environment as gettext
-programs take it — `LANGUAGE`, then `LC_ALL`, `LC_MESSAGES`, `LANG` (`QLocale::system()`'s UI
-languages; on Windows the user's display language): the first entry the app speaks wins, `C` /
-`POSIX` and anything else mean English. `LANGUAGE=en brulion-cli …` forces English without changing
-anything else. This is not `--lang`, which sets the language of what is written into notes (dates,
-templates).
+Human-facing strings in `brulion-cli` — help (`help`, `--help`), error and warning messages
+(`error.message`, `warnings[].message`), `--format text` labels, and core diagnostics — are marked
+for translation through `brulion_tr::tr!` (`rust/crates/brulion-tr/src/lib.rs`, context
+`brulion::cli`). `run::message_language()` (`rust/crates/brulion-cli/src/run.rs`) resolves the
+system message locale from `LANGUAGE`, then `LC_ALL`, `LC_MESSAGES`, and `LANG` (`C` / `POSIX` and
+unrecognized locales resolve to English). In the current standalone pure-Rust CLI build, no
+translated catalog is installed at startup yet, so CLI help, errors, and warnings output in English
+(whereas `--lang en|pl|de` controls the language of written dates, reminders, and templates inside
+notes, and `mcp serve`'s browser sign-in and consent pages honor `Accept-Language` for Polish,
+German, and English).
 
 Stable and English whatever the language: command and option names, JSON keys, values such as
 statuses and kinds, error and warning codes, exit codes, `help --json`, `schema` (JSON Schema),
 completion scripts, and the whole MCP server (`brulion-cli mcp`: tool names, descriptions and
 input schemas, `instructions`, tool results' messages and JSON-RPC errors). The MCP server's client
 is a program (an AI agent) that reads tool descriptions and messages as one English text with the
-schemas, and its replies may go into logs or other tools; plain `brulion-cli` runs for whoever
-started it, often a person at a terminal, so its `message` fields — declared as text for people
-— follow that person's language, while everything a program branches on stays English. The remote
-server (`mcp serve`) is English for its clients and in its log as well; only its sign-in and
-consent pages, read by the owner in a browser, are in the app's language the browser prefers most
-(`Accept-Language`: Polish, German; English when none of them is asked).
-
-The translations are the app's catalogues (`i18n/brulion_pl.ts`, `brulion_de.ts`, context
-`brulion::cli`; `lupdate` collects `src/cli` with the app, target `update_translations`): brulion-cli
-embeds the compiled `brulion_pl.qm` / `brulion_de.qm` / `brulion_en.qm`, `brulion cli …` uses the app's
-own copy. A CLI-only build without
-Qt's LinguistTools (`BRULION_BUILD_APP=OFF`, `find_package` finds no `lrelease`) is English only.
+schemas, and its replies may go into logs or other tools; everything a program branches on stays
+English. The remote server (`mcp serve`) is English for its clients and in its log as well; only
+its sign-in and consent pages (`rust/crates/brulion-cli-serve/src/authserver.rs`), read by the
+owner in a browser, are in the app's language the browser prefers most (`Accept-Language`: Polish,
+German; English when none of them is asked).
 
 ### Exit codes
 
@@ -305,9 +298,9 @@ Never compute a hash yourself.
 | `remind add <text>` | `--at D [--alarm] [--every R] [--task] [--page P \| --date D]` | a reminder ⏰ / alarm ⏰!; a time already past is written with the warning `date_in_past` — also a day without a time whose default reminder time has passed (`--at today` in the afternoon) | yes |
 | `remind list` | `[--upcoming DAYS] [--from D --to D] [--limit N]` | reminders due, recurring ones expanded; no state kept | |
 | `remind snooze <ref>` | `--minutes N \| --to D` | move a reminder (a recurring one gets a one-off child; one of a paragraph, heading or callout a one-off bullet with its text after it) | yes |
-| `query <query>` | `[--page P] [--month D]` | a query (docs/SYNTAX.md §10), results as a ```` ```query ```` block shows them; a query with `view:` gives its view (notebook/views.h: `{kind, columns, rows [{path, cells [{markdown, text, value}]…}], groups, total, …}`; the text form is a table — groups as headings, summaries under it; `--month`: a calendar's month) | |
+| `query <query>` | `[--page P] [--month D]` | a query (docs/SYNTAX.md §10), results as a ```` ```query ```` block shows them; a query with `view:` gives its view (`rust/crates/brulion-views/`: `{kind, columns, rows [{path, cells [{markdown, text, value}]…}], groups, total, …}`; the text form is a table — groups as headings, summaries under it; `--month`: a calendar's month) | |
 | `base <ref>` | `[--view NAME\|N] [--month D]` | an Obsidian base (docs/SYNTAX.md §10 "Obsidian Bases"): a `.base` file, or the first ```` ```base ```` block of a page; its view (default the first; `--view` takes a view's name, any letter case, or its number from 1 — one the base does not have is exit 3 `view_not_found` with the `views` there are) as `query` gives a view, plus `views [{name, type, kind}]` and `problems` (each also a `base_problem` warning) | |
-| `search <text>` | `[--limit N] [--attachments] [--semantic]` | full text, diacritic-insensitive (`zolw` finds `żółw`); the search field's filters (`in:notes`, `in:pages`, `in:journals`, `in:pdf`, `in:documents`, `in:pictures`, `in:attachments`, Polish `w:…`) narrow it; `--attachments` (or a filter naming only attachments) adds `attachments [{path, kind: pdf \| picture \| document \| presentation, page, pageCount, matchedPages, ocr, excerpt, find}]` — the text of PDFs, documents (DOCX, ODT, EPUB: `document`; PPTX: `presentation`, `page` a slide) and pictures the app has read on this device (docs/UI.md "Searching attachments": its cache, read-only; a file changed since is left out; the command line reads no PDF and recognizes no text itself); `--semantic` also by meaning, as the app's search (docs/UI.md "Search by meaning"): the hits fused with the notes closest in meaning, each with `byMeaning` (found by meaning alone; `≈` in the text output), and `semantic {used, notes, changedSince}` — it reads the vectors the app keeps for the notebook on this device and loads the model's plugin to embed the query (a second or so); a note changed since the app read it is found by its words alone. Without the plugin (a build without the model on the device), the model or the app's vectors for the notebook: the full-text hits with the warning `semantic_unavailable`, `semantic_no_model` or `semantic_not_indexed` (`semantic.used` false) | |
+| `search <text>` | `[--limit N] [--attachments] [--semantic]` | full text, diacritic-insensitive (`zolw` finds `żółw`); the search field's filters (`in:notes`, `in:pages`, `in:journals`, `in:pdf`, `in:documents`, `in:pictures`, `in:attachments`, Polish `w:…`) narrow it; `--attachments` (or a filter naming only attachments) adds `attachments [{path, kind: pdf \| picture \| document \| presentation, page, pageCount, matchedPages, ocr, excerpt, find}]` — the text of PDFs, documents (DOCX, ODT, EPUB: `document`; PPTX: `presentation`, `page` a slide) and pictures the app has read on this device (docs/UI.md "Searching attachments": its cache, read-only; a file changed since is left out; the command line reads no PDF and recognizes no text itself); `--semantic` requests semantic search fusion (`semantic {used, …}`): in the current standalone CLI build (`rust/crates/brulion-cli/src/commands/index.rs`), semantic embedding is not yet wired to `brulion-semantic` and returns full-text hits with `semantic: {used: false}` and warning `semantic_unavailable` (tracked in `TODO.md`) | |
 | `tags` | `[--prefix P]` | every tag with its count and the page it names | |
 | `tag <name>` | | a tag: its page, sub-tags, the blocks carrying it | |
 | `backlinks <ref>` | | links to the page and tags naming it (`kind: link \| tag`) | |
@@ -339,10 +332,10 @@ Never compute a hash yourself.
 | `uri parse <uri>` | `[--stdin]` | what an address asks: `{action, access (open, write, run), scheme, params, vault?, source?, id?, xSuccess?, xError?, hasKey}` — never the key itself | |
 | `uri run <uri>` | `[--stdin]` | carry an address out in the notebook (below "brulion:// addresses"): a write's `{ok, action, path, line, block, kind, reminder?, created, changed, hashBefore, hashAfter, diff?}`, an opening's `route` | yes |
 | `uri open <uri>` | `[--stdin]` | hand an address to the running app (exit 5 when none runs), which checks it as any link's: a write without the key asks the user | yes |
-| `clip save` | `[--url U] [--title T] (--html H \| --stdin) [--selection H] [--kind K] [--place page\|journal\|heading] [--folder F] [--page P --heading H] [--template T] [--tags "a, b"] [--no-pictures] [--journal-link] [--preview]` | the Web Clipper's clip (docs/CLIPPER.md): HTML as Markdown into a new page, today's journal or a heading's section, its pictures saved as attachments, filled into a template (`brulion`, `obsidian`, `joplin`, `link` or a template page): `{path, title, created, line, ref, pictures {total, saved, kept, failed}, template}`; `--preview` the Markdown alone | yes |
+| `clip save` | `[--url U] [--title T] (--html H \| --stdin) [--selection H] [--kind K] [--place page\|journal\|heading] [--folder F] [--page P --heading H] [--template T] [--tags "a, b"] [--author A] [--site S] [--published D] [--description T] [--base-url U] [--link-url U] [--link-text T] [--picture-url U] [--no-pictures] [--journal-link] [--preview]` | the Web Clipper's clip (docs/CLIPPER.md): HTML as Markdown into a new page, today's journal or a heading's section, its pictures saved as attachments, filled into a template (`brulion`, `obsidian`, `joplin`, `link` or a template page): `{path, title, created, line, ref, pictures {total, saved, kept, failed}, template}`; `--preview` the Markdown alone | yes |
 | `clip host` | | the Web Clipper's native messaging host on standard input and output (a browser starts it, also with its own arguments) | |
-| `clip install` | `[--browser chrome,chromium,brave,edge,firefox] [--system] [--all] [--extension-id ID] [--program P]` | connect the browsers to brulion-cli: the host manifests (Linux, macOS; Windows: and the registry) | |
-| `clip uninstall` | `[--browser B] [--system]` | remove Brulion's host manifests | |
+| `clip install` | `[--browser chrome,chromium,brave,edge,firefox] [--system] [--all] [--extension-id ID] [--program P]` | connect the browsers to brulion-cli: the host manifests (Linux, macOS; Windows: and the registry) | yes |
+| `clip uninstall` | `[--browser B] [--system]` | remove Brulion's host manifests | yes |
 | `clip status` | `[--browser B] [--system]` | each browser's manifest, the program it starts, whether it is this one | |
 | `clip manifest <browser>` | `[--program P] [--extension-id ID]` | a host manifest's JSON (for packages) | |
 | `publish targets` | | the notebook's publishing targets on this device ("Publishing" below): `{targets [{id, name, kind, address, siteUrl, title, content, items [{kind, value}], linkedPages, onlyMarked, extensionPages, aiConversations, hasPassword?, protect?, protectSalt?, hasPagesPassword?, last {at, operation, ok, url, pages, uploaded, deleted, unchanged, commit?, errorCode?, message?}, …}]}` | |
@@ -386,14 +379,14 @@ Never compute a hash yourself.
 | `app theme` | `[--tokens JSON \| --stdin] [--clear] [--catalog]` | this client's theme tokens (checked first, exit 2 `bad_tokens`), cleared, or none: `{extensions, live, light, dark, catalog?}` | yes |
 | `app contributions` | `[--slot S]` | the items extensions put into the UI (toolbar, statusbar, sidebar, pageMenu, blockMenu, slash, tabMenu, folderMenu, bottomNav, keyboardToolbar, share) | |
 | `app inspect [<handle>]` | `[--depth N] [--properties] [--limit N]` | the window's item tree: `{root: {handle, type, objectName, text?, geometry, visible, secret?, properties?, children? \| childCount?}, items, truncated}` | |
-| `app set-property <handle> <name> <value>` | a JSON value | write an item's property (its binding goes): `{handle, name, before, after}` | yes |
+| `app set-property <handle> <name> <value>` | `[--value V]` (a JSON value; a bare word is a string) | write an item's property (its binding goes): `{handle, name, before, after}` | yes |
 | `app events` | `[--since N] [--wait MS]` | the app's recent events `{events [{id, type, at, …}], next, first}`; waits up to 30 s for a new one | |
 | `app changes` | | the live changes not undone: `{changes [{at, who, kind, key?, before?, after?}], clients, revision}` | |
 | `app revert` | `[--who W]` | undo the live changes (one client's or all), newest first: `{undone, changes}` | yes |
 | `app chat list` | `[--parent C] [--limit N]` | the app's AI conversations, newest change first: `{conversations [{path, name, partner, partnerName, state, failure?, question?, parent?, messages, changed}], total}` ("Conversations" below) | |
 | `app chat read <conversation>` | `[--from N] [--limit N] [--offset N]` | its messages `{…, total, messages [{position, role, time?, text, length, offset?, cut?}], next?, partial?}`, 30 000 characters at once | |
 | `app chat start <text>` | `[--partner P] [--page P] [--parent C] [--project ID] [--worktree DIR] [--branch B] [--pictures F,…] [--wake] [--wait] [--timeout MS] [--stdin]` | a new conversation with a partner (none: the default partner), its turn started (an agent the app started: a sub-conversation of its own); `--project`: a thread of Code mode in that project, answered by an AI agent working in its folder — or, `--worktree`, in a git worktree of it (`--branch` its branch); `--pictures`: picture files sent with the message (comma-separated; PNG, JPEG, WebP or GIF by their bytes, 8 at most, 4 MiB each, 8 MiB in all: exit 2 `bad_pictures`) — the app takes pictures with `app chat send` and refuses a first message with pictures (exit 2 `bad_pictures`) rather than drop them: start the conversation with its text, send the pictures next | yes |
-| `app chat send <conversation> <text>` | `[--queue \| --steer] [--pictures F,…] [--wait] [--timeout MS] [--stdin]` | its next message (with `--pictures`: picture files — PNG, JPEG, WebP or GIF by their bytes, 8 at most, 4 MiB each, 8 MiB in all, exit 2 `bad_pictures` — kept among the notebook's attachments and named in the message; a message of pictures alone too: `""` its text); exit 4 `busy` while its turn runs — `--queue` puts it in line instead, sent when the answer is written (docs/UI.md "AI chat": writing on while it answers; `--wait` then waits for the turn that runs), `--steer` sends it now (the running turn stopped first, ahead of the waiting ones) | yes |
+| `app chat send <conversation> <text>` | `[--queue \| --steer] [--pictures F,…] [--wake] [--wait] [--timeout MS] [--stdin]` | its next message (with `--pictures`: picture files — PNG, JPEG, WebP or GIF by their bytes, 8 at most, 4 MiB each, 8 MiB in all, exit 2 `bad_pictures` — kept among the notebook's attachments and named in the message; a message of pictures alone too: `""` its text); exit 4 `busy` while its turn runs — `--queue` puts it in line instead, sent when the answer is written (docs/UI.md "AI chat": writing on while it answers; `--wait` then waits for the turn that runs), `--steer` sends it now (the running turn stopped first, ahead of the waiting ones) | yes |
 | `app chat option <conversation> <option> <value>` | | set one of its AI agent's options (its model, mode, reasoning effort …: `live --path`'s `detail.options`) to one of its choices' values (`true` / `false` for one on or off): `{path, option, value}`; exit 2 `bad_option` (with `options` or `values`) | yes |
 | `app chat resume <conversation>` | | the messages held after its turn stopped or failed go on — the first sent now (`live --path`'s `detail.held`): `{path, resumed}`; exit 4 `not_held` | yes |
 | `app chat wait <conversation>` | `[--timeout MS]` | until its turn ends: `{state, answer}`; exit 1 `turn_failed`, 5 `waiting_for_user`, 3 `timeout` | |
@@ -410,16 +403,16 @@ Never compute a hash yourself.
 | `app chat notify <text>` | `[--title T] [--page P] [--conversation C]` | a notification on the device the app runs on, titled with who sends it (a toast while the app is in front), kept in its list of notifications: `{sent, conversation?, opens?}`; exit 7 `refused` (`reason`: off, limit — 10 an hour, `retryAfterMs`), 3 `not_found` (the page) ("Conversations" below) | |
 | `app hooks serve` | `[--listen A] [--port N] [--public-url U] [--stop-on-eof]` | the webhooks of the app's scheduled conversations over HTTP, with the app's grant (`BRULION_APP_HOOK_TOKEN`: the app starts it; "Webhooks" below) | |
 | `init <path>` | | create a notebook folder | yes |
-| `version` | `[--plugins]` | `{version, qt, mcpProtocol, mcpProtocols, plugins}` (the newest MCP version and all of them; `plugins`: `{model, semantic, speech}`, the plugins over llama.cpp of the model on the device, search by meaning and speech recognition, each `{found}` where the app looks for it — `<lib>/brulion`, on Windows next to the program). `--plugins` loads each one found without a model — the plugin, llama.cpp's libraries, a processor plugin this processor runs — as `{found, loaded, error?}`, and fails with `plugin_not_loaded` (exit 5) when one does not load here: the AppImage's and the Windows packages' check | |
+| `version` | `[--plugins]` | `{version, qt, mcpProtocol, mcpProtocols, plugins}` (the newest MCP version and all supported versions; `qt` is kept as `""` in the pure-Rust CLI for JSON compatibility; `plugins: {model, semantic, speech}` currently reports `{found: false}` in the standalone CLI build — see `rust/crates/brulion-cli/src/commands/meta.rs`) | |
 | `help [<command>]` | `[--json]` | help | |
 | `schema [<command>]` | | JSON Schema (draft 2020-12) of the arguments | |
 | `completion <shell>` | bash, fish, zsh | a completion script (`brulion-cli completion bash > ~/.local/share/bash-completion/completions/brulion-cli`) | |
-| `mcp` | `[--read-only] [--allow-destructive] [--app-control] [--app-chat]` | the MCP server (below) | |
+| `mcp` | `[--read-only] [--allow-destructive] [--app-control] [--app-chat] [--no-notes]` | the MCP server (below) | |
 | `mcp serve` | `[--listen A] [--port N] [--public-url U] [--tls-cert F --tls-key F] [--password-file F] [--auth-file F] [--allowed-origin O] [--allowed-host H] [--read-only] [--allow-destructive]` | the remote MCP server over HTTPS with sign-in ("Remote MCP server" below) | |
 | `mcp password` | `[--stdin] [--print-hash] [--auth-file F]` | set its password (kept as a salted PBKDF2 hash) | |
 | `mcp clients` | `[--auth-file F]` | the apps connected to it: `{connections [{id, client, clientId, kind, returnsTo, scopes, write, connected, lastUsed, expires}], clients, passwordSet}` | |
 | `mcp revoke [<connection>]` | `[--all] [--auth-file F]` | end a connection (`bgr_…`) or all of a client's (`bcl_…`, an https client ID); takes effect in a running server at once | |
-| `acp serve` | `(--agent SPEC \| --agents F) [--projects F] [--listen A] [--port N] [--public-url U] [--tls-cert F --tls-key F] [--state-file F] [--allowed-host H] [--allowed-origin O] [--no-tools] [--question-wait S] [--tailscale \| --tailscale-serve] [--tailnet-user L] [--no-tailnet-trust] [--allow-http] [--stop-on-eof] [--nextcloud U --nextcloud-user N --nextcloud-folder F --nextcloud-password-file F [--sync-interval S] [--device-name N]]` | AI agents of this computer for the app on other devices (a phone), over the Agent Client Protocol ("AI agents for other devices" below) | |
+| `acp serve` | `(--agent SPEC \| --agents F) [--projects F] [--listen A] [--port N] [--public-url U] [--tls-cert F --tls-key F] [--state-file F] [--allowed-host H] [--allowed-origin O] [--no-tools] [--no-app-tools] [--question-wait S] [--tailscale \| --tailscale-serve] [--tailnet-user L] [--no-tailnet-trust] [--allow-http] [--stop-on-eof] [--nextcloud U --nextcloud-user N --nextcloud-folder F --nextcloud-password-file F [--sync-interval S] [--device-name N]]` | AI agents of this computer for the app on other devices (a phone), over the Agent Client Protocol ("AI agents for other devices" below) | |
 | `acp pair` | `[--state-file F]` | a pairing code for a device: `{code, expires, url, link}` — 10 minutes, one device, five wrong tries; `--format text` shows the link as a QR code | |
 | `acp clients` | `[--state-file F]` | the paired devices: `{devices [{id, name, paired, lastUsed, scopes}], pairingCodeValid, url}` | |
 | `acp grant <device> <scopes>` | `[--state-file F]` | what a paired device may do on this computer's threads and on the devices it relays: `see`, `steer`, `start` (comma-separated, all replaced; `""` none): `{device, scopes, stateFile}` ("Devices and their threads" below) | |
@@ -625,9 +618,10 @@ The command line is meant to run next to the app, Syncthing and Nextcloud:
 * **Additive by default.** Destructive commands (page write, rename, move, delete; folder move,
   rename, delete; history restore) need `--allow-destructive`; deleting moves to `.trash/`
   (the app's trash). `--read-only` refuses every write; `--dry-run` shows the unified diff.
-* **Never** the app's settings (`Brulion.ini` is only read), never reminder state (the command
-  line creates no reminder scheduler, so it never marks a reminder as shown), and never the
-  calendars' state: a change of an event is left for the app ("Calendar events").
+* **Never** the app's settings (`shell-state.json` and legacy `Brulion.ini` are only read), never
+  reminder state (the command line creates no reminder scheduler, so it never marks a reminder as
+  shown), and never the calendars' state: a change of an event is left for the app ("Calendar
+  events").
 
 A running app on the same computer sees the change within a moment (its folder watcher) and
 updates its views, open pages, the index and its reminders.
@@ -680,7 +674,7 @@ brulion-cli calendar add "Przegląd" --start "2026-12-01 10:00" --invite "ala@ex
   rule?, reminderMinutes?}`, only the fields given, times as the device's wall clock
   (`2026-12-04T13:00`, `14:30`, `2026-12-24`; never converted through UTC) — and the app applies it
   to the event as it has it then, with the same function its own event dialog uses
-  (`caldav::plannedChange`, caldav/eventchange.h): a server change since is kept in the fields not
+  (`brulion_caldav::eventchange::planned_change`, `rust/crates/brulion-caldav/src/eventchange.rs`): a server change since is kept in the fields not
   given, and one in the same fields is decided by the account's policy as for the dialog's edits
   (`at`, when the change was asked, is its time). Taken twice — the app stopped between applying
   one and deleting its file — a creation changes the event it made instead of making a second one.
@@ -715,7 +709,8 @@ brulion-cli calendar add "Przegląd" --start "2026-12-01 10:00" --invite "ala@ex
 
 `brulion-cli mcp` serves the commands as Model Context Protocol tools: JSON-RPC 2.0, one message per
 line on standard input and output (the stdio transport), tools only. Both eras of the protocol
-(`McpDispatcher`, `src/cli/mcp_p.h`, shared with `mcp serve`):
+(`McpDispatcher`, `rust/crates/brulion-cli/src/mcp.rs`, shared with
+`rust/crates/brulion-cli-serve/src/mcpremote.rs`):
 
 * the handshake versions `2025-11-25`, `2025-06-18`, `2025-03-26` and `2024-11-05`: `initialize`
   (the version the client asks for, else `2025-11-25`), `tools/list`, `tools/call`, `ping`;
@@ -756,14 +751,27 @@ line on standard input and output (the stdio transport), tools only. Both eras o
   tunnel instead of an app of this desktop (the instructions name the device, `BRULION_APP_DEVICE`;
   `app today` and `app open` go there too, `app capture` needs its text, a notebook named here is
   not checked against the device's copy).
-  Meta commands (help, schema, completion, `mcp` and its `serve`, `password`, `clients`, `revoke`,
-  init) and the `task done`… aliases are no tools.
-* The notebook stays open, watched and indexed: calls after the first are fast. The first one
-  loads the index from the device's index cache (shared with the app) and parses only the notes
-  changed since, on worker threads (10 000 notes on the laptop: ≈ 0.3 s from the cache, ≈ 0.35 s
-  all parsed; on a Raspberry Pi parsing took about 15 s before the worker threads and the cache
-  and is not measured since). The server keeps the cache up to date after quiet changes. Files
-  other programs write are seen before the next call.
+* **Excluded from MCP (`mcp: false`, 39 of 187 registered commands in
+  `rust/crates/brulion-cli/src/registry/defs.rs`):**
+  * 8 convenience aliases (`task done`, `task doing`, `task todo`, `task cancel`, `task defer`,
+    `habit tick`, `habit skip`, `card grade`);
+  * 4 meta/init commands (`init`, `help`, `schema`, `completion`);
+  * 5 MCP server management commands (`mcp`, `mcp serve`, `mcp password`, `mcp clients`,
+    `mcp revoke`);
+  * 7 ACP host/agent/usage commands (`acp serve`, `acp pair`, `acp clients`, `acp grant`,
+    `acp revoke`, `acp agent`, `acp usage`);
+  * 6 publishing configuration/removal commands (`publish add`, `publish set`, `publish include`,
+    `publish exclude`, `publish secret`, `publish remove`);
+  * 5 Web Clipper host/browser setup commands (`clip host`, `clip install`, `clip uninstall`,
+    `clip status`, `clip manifest`);
+  * 2 host-filesystem importer commands (`import`, `import formats`);
+  * 1 webhook server command (`app hooks serve`);
+  * 1 WASM binary packer command (`wasm pack`).
+* The notebook stays open and indexed across calls: calls after the first reuse the loaded index
+  from the device's index cache (shared with the app) and parse only changed notes on worker
+  threads (10 000 notes on a laptop: ≈ 0.3 s from cache, ≈ 0.35 s full parse). *(Status: automatic
+  rescanning of external filesystem edits made by other programs between consecutive MCP tool calls
+  in `rust/crates/brulion-cli/src/mcp.rs` is tracked as a P0 item in `TODO.md`.)*
 
 Claude Code (`.mcp.json`):
 
@@ -845,9 +853,11 @@ notebook): the app sees what its tool calls return.
      ```
    * **HTTPS by itself**: `mcp serve --listen 0.0.0.0 --port 8443 --tls-cert fullchain.pem
      --tls-key privkey.pem --public-url https://notes.example.com:8443`. The certificate and key
-     (PEM; an RSA or EC key without a passphrase) are read again when their files change, so a
-     renewal (certbot, ACME) needs no restart. This needs a Qt with its TLS (OpenSSL) backend, as
-     the Nix packages have.
+     (PEM; an RSA, ECDSA, or Ed25519 key without a passphrase) are read again when their files
+     change, so a renewal (certbot, ACME) needs no restart. *(Status: direct `rustls` TLS wrapping
+     for `--tls-cert`/`--tls-key` in `rust/crates/brulion-cli/src/commands/serve.rs` is tracked as
+     a P0 item in `TODO.md`; terminating TLS at Tailscale Funnel, Cloudflare Tunnel, Caddy, or
+     nginx works out of the box.)*
 
    A proxy that serves Brulion under a path keeps or strips the prefix — both work. Behind one
    that rewrites `Host` to something else than the public name or `127.0.0.1:<port>`, name it with
@@ -897,36 +907,31 @@ use, a bad certificate or public URL).
 
 ### From the app
 
-The desktop app runs `mcp serve` in the background while it runs, for the notebook open in it
-(while the documentation is open: the last notebook of the user's) — Settings → Extensions →
-**claude.ai and ChatGPT** (`src/app/shell/mcpserversupervisor.h`):
+The desktop app exposes a Remote MCP Server control in Settings (`src-tauri/src/services.rs`,
+alongside the shared supervisor state machine in
+`rust/crates/brulion-app-services/src/mcpserver.rs`):
 
-* **Connector server** switches it on (off by default) and says its state: starting, running, not
-  running and why — the server's own message: no password, the port in use, a public address that
-  is no https — or stopped and starting again.
-* **Password**: the sign-in password (8 characters at least), kept in the app's secrets
-  (`<app data>/secrets/mcp-password`, owner-only, never in the notebook or the settings file) and
-  given to the server with `--password-file`. The connections it signs in are the command line's
-  (`mcp-remote.json` of the notebook's device state): `mcp clients` lists them, `mcp revoke` ends
-  them, also while the app runs the server.
-* **Public address** (`--public-url`): the https address that reaches the port — a tunnel
-  (`tailscale funnel --bg 8780`, `cloudflared tunnel --url http://127.0.0.1:8780`) or a proxy, as
-  in "Setting it up". Without one the server answers on this computer only: the address shown
-  says so.
-* **Port** (`--port`, 1024 … 65535, 8780 by default; it listens on `127.0.0.1`), **Only reading**
-  (`--read-only`).
-* **Connector URL**: the endpoint the server printed when it listened (`<public address>/mcp`),
-  with **Copy** and where to paste it (claude.ai's custom connector, ChatGPT's MCP app).
-* **Requests**: the server's last lines (one per request, standard error); every one of them is
-  in the event log too (`brulion.net`, "mcp serve: …").
+> **Current Tauri app status:** `src-tauri/src/services.rs` currently runs an embedded minimal
+> loopback HTTP listener (`spawn_mcp_http_server`) speaking MCP `2024-11-05` with only 3
+> legacy-named tools (`search_notes`, `list_pages`, `append_daily`) and without OAuth 2.1.
+> Replacing that minimal listener with the full OAuth 2.1, 86/97-tool `brulion-cli mcp serve`
+> engine (`rust/crates/brulion-cli-serve/src/mcpremote.rs`) is tracked as a P0 item in `TODO.md`.
+> Until that lands, run `brulion-cli mcp serve` directly (or the NixOS `services.brulion-mcp`
+> module) for full OAuth 2.1 authentication, protocol `2026-07-28`, and the full notebook tool set.
 
-The program is `brulion-cli` next to the app's binary, else the app's binary itself (`brulion cli
-mcp serve …`, as an AppImage runs it). A change of a setting or of the notebook starts it again; a
-server that refuses to start (its first line is an error envelope) is not started again until a
-setting changes; one that ends by itself after it listened is started again after 1, 2, 4 … 60
-seconds (after a minute of running the count starts again; five ends in a row before it ever
-listened leave it off with the last reason). Quitting the app stops it; closing the window to the
-tray does not.
+The intended desktop supervisor contract (already implemented in
+`rust/crates/brulion-app-services/src/mcpserver.rs` and `brulion-cli mcp serve`) covers:
+
+* **Connector server** switches it on (off by default) and reports its state (`off`, `starting`,
+  `running`, or error/backoff reason).
+* **Password**: the sign-in password (8 characters at least), kept outside the synced notebook
+  (OS keychain / owner-only app data) and passed to `brulion-cli mcp serve` via `--password-file`
+  so connections live in `mcp-remote.json` (`mcp clients`, `mcp revoke`).
+* **Public address** (`--public-url`), **Port** (`127.0.0.1`, default 8780), **Only reading**
+  (`--read-only`), **Connector URL** (`<public address>/mcp`), and bounded request log lines.
+* Launches the standalone `brulion-cli` binary next to the app or on `PATH`; restarts on setting
+  or vault change with exponential backoff on unexpected exit, and stops when quitting the app
+  (closing the window to the tray keeps it running).
 
 ### Authorization
 
@@ -1086,7 +1091,7 @@ written, its plan and steps, the diffs of files, its questions, its model and mo
   `--allowed-origin https://notes.example.com` (comma-separated; CORS answers for it, also to
   Chrome's Private Network Access preflight: a public page that calls an address of your own
   network). Any other page is refused.
-* **The app's own conversations** (core `acp/appchats.h`): the desktop app's sharing starts the
+* **The app's own conversations** (`rust/crates/brulion-acp/src/appchats.rs`): the desktop app's sharing starts the
   server with a grant of the app's remote control of its own (the agent sharing's: the chat's methods
   a phone needs — reading, `chatLive`, sending, starting, stopping, `chatAnswer`, `chatOption`,
   `chatResume` — never the
@@ -1218,7 +1223,7 @@ device of the user's own tailnet reaches), never pairs with an offer by itself, 
 address next to the agent's name. A computer outside a tailnet writes nothing there: its devices
 pair once with its code (the QR code of the app, or `acp pair`).
 
-The API (`<public URL>/acp/v1/`, JSON; `src/core/acp/remote.h` is the app's side):
+The API (`<public URL>/acp/v1/`, JSON; `rust/crates/brulion-acp/src/remote.rs` is the app's side):
 
 | Request | Body / query | Answer |
 |---|---|---|
@@ -1233,7 +1238,7 @@ The API (`<public URL>/acp/v1/`, JSON; `src/core/acp/remote.h` is the app's side
 | `DELETE sessions/<id>/turn` | | 204: the agent stops that turn (`session/cancel`; its questions `cancelled`) |
 | `GET projects` | | `{projects [{id, name, path}]}` — Code mode's projects of this computer (below); 404 `no_projects` without `--projects` |
 | `POST projects/<id>/worktrees` | `{title, base?}` | 201 `{folder, branch}`: a git worktree made for a new thread; 400 `bad_title`, `bad_base`; 404 `unknown_project`; 409 `git_failed` |
-| `GET projects/<id>/branches` | | `{branches: [{name, remote?, current?, isDefault?}]}`: the project's branches as the app's branch picker lists them (gitcli::pickerBranches: local ones, then the remote-tracking ones none of them tracks; the default origin's HEAD, else main, master or trunk), 500 at most — a new worktree's base picked on the device; 404 `unknown_project`; 409 `git_failed` |
+| `GET projects/<id>/branches` | | `{branches: [{name, remote?, current?, isDefault?}]}`: the project's branches as the app's branch picker lists them (`rust/crates/brulion-gitcli/`: local ones, then the remote-tracking ones none of them tracks; the default origin's HEAD, else main, master or trunk), 500 at most — a new worktree's base picked on the device; 404 `unknown_project`; 409 `git_failed` |
 | `GET projects/<id>/changes` | `?worktree=F&since=C` | `{changes [{path, oldPath?, change, additions, deletions, binary}], truncated}` — the files changed since the checkpoint `C` (none: since the last commit) in the project's folder or its worktree `F`; 400 `bad_checkpoint`, `bad_worktree`; 403 `not_a_worktree` |
 | `GET projects/<id>/diff` | `?worktree=F&since=C&path=P&oldPath=O` | `{path, oldText, newText, oldExists, newExists, binary, tooLarge}`; 400 `bad_path` (not a path of the work tree: absolute, `..`, `.git`, or through a folder that links out of it) |
 | `POST projects/<id>/commit` | `{worktree?, message, files?}` | `{commit, branch, message}` — every change of the project's folder (or its worktree), or only `files` among them, committed with `message` (never empty: no AI writes it here); 400 `bad_message`, `bad_files`, `bad_worktree`; 403 `not_a_worktree`; 409 `nothing_to_commit`, `not_a_repository`, `git_failed` (a hook, conflict markers …), `busy` (a device's turn of a thread runs in that folder: the agent may be writing its files) |
@@ -1253,7 +1258,7 @@ brulion-cli --vault ~/Notatki acp serve --agent claude --public-url https://agen
 ### Code mode's projects
 
 With `--projects <file>` the server also runs **threads of Code mode** for the devices
-(docs/CODE.md "Threads on the phone"; `src/core/acp/codehost.h`): the projects this computer's
+(docs/CODE.md "Threads on the phone"; `rust/crates/brulion-acp/src/codehost.rs`): the projects this computer's
 user added in Code mode — folders of this computer, git repositories usually — whose threads a
 phone continues while the agent works here, in the project, as on the desktop.
 
@@ -1307,8 +1312,9 @@ phone continues while the agent works here, in the project, as on the desktop.
   → `{from, data, next, exited, exitCode}`: the last 1 MiB is kept, a reader behind it gets it from
   where it starts). A terminal is the device's that opened it (another's: 404), eight a device at
   most; `DELETE terminals/<t>` hangs up on its program, as unpairing the device and the server's
-  end do (acp/remoteterminal.h, acpterminals.h). With `--projects` a paired device gets a shell of
-  the user running `acp serve` — as its agents' terminals do: pair only devices of your own.
+  end do (`rust/crates/brulion-acp/src/remoteterminal.rs`,
+  `rust/crates/brulion-cli-serve/src/acp/terminals.rs`). With `--projects` a paired device gets a
+  shell of the user running `acp serve` — as its agents' terminals do: pair only devices of your own.
 * A stream that asks for the feature (`POST streams {features: ["code"]}`) is told the server has
   it (`features` of the answer).
 * **Threads without a project** (`features: ["scratch"]`, with or without `--projects`): a session
@@ -1323,7 +1329,7 @@ An agent here may also drive and change **the app on the device** while it answe
 script the app on the phone from the home server, as an agent of a desktop does with its own app
 ("Live changes" below) —, and give its other AI partners a task (its `brulion_app_chat_*` tools,
 "Conversations"): the device lets it (its "Let it change the app while it runs", off by default,
-and the conversation's chat), this server carries the calls (`src/core/acp/apptunnel.h`;
+and the conversation's chat), this server carries the calls (`rust/crates/brulion-acp/src/apptunnel.rs`;
 `--no-app-tools` turns it off, as does `--no-tools`):
 
 * **Who answers them**: a device whose stream names the feature (`POST streams {features:
@@ -1452,7 +1458,7 @@ an editor that talks to agents — Zed, JetBrains' IDEs (AI Assistant), any ACP 
 starts it and speaks JSON-RPC 2.0 with it, one message per line on its standard input and output;
 each of the editor's conversations is one with the assistant over the notebook, as in the app's
 AI chat: it searches, queries and reads the notes, looks things up and asks before it changes
-anything (`src/cli/acpagent.h`).
+anything (`rust/crates/brulion-cli-serve/src/acp/agent.rs`).
 
 * **The model** is the one of the app on this computer: Settings → AI — the
   provider, the model and the address from the app's settings file, the key from its secrets
@@ -1517,7 +1523,6 @@ anything (`src/cli/acpagent.h`).
 }
 ```
 
-An AppImage: `"command": "/home/ala/Apps/Brulion.AppImage", "args": ["cli", "acp", "agent", …]`.
 A separate profile of the app (its settings and key): `"args": ["--profile", "praca", "acp",
 "agent"]`.
 
@@ -1526,7 +1531,7 @@ A separate profile of the app (its settings and key): `"args": ["--profile", "pr
 `brulion-cli acp usage` counts what Claude Code and Codex used on this computer — tokens by kind,
 requests and an estimate of what the same tokens would cost on the API, per day (local time), model
 and project folder — from the agents' own session logs, as the app's Settings → AI
-agents shows it (docs/UI.md "AI agents (ACP)", "Its usage"; core `agentusage/`):
+agents shows it (docs/UI.md "AI agents (ACP)", "Its usage"; `rust/crates/brulion-agentusage/`):
 
 ```sh
 brulion-cli acp usage                          # both agents, the last 30 days, every project
@@ -1546,7 +1551,7 @@ brulion-cli --vault ~/Notatki acp usage --notebook --format text
   notebook's folder and the folders below it (the notebook as `--vault`, `BRULION_VAULT` or the
   app's), `--all` every folder (the default).
 * **The cost** is the API's price of the same tokens (`pricesAsOf`: the date of the price table,
-  `src/core/agentusage/prices.cpp`), or the log's own `costUSD`; a subscription pays nothing more for
+  `rust/crates/brulion-agentusage/src/prices.rs`), or the log's own `costUSD`; a subscription pays nothing more for
   them. A model the table does not know: its tokens count, `costKnown: false` with
   `unpricedRequests` / `unpricedTokens`, and `priced: false` on its row. Codex's automatic approval
   review (`codex-auto-review`) is priced as `gpt-5.6-luna`, the model Codex asks for it with an API
@@ -1561,7 +1566,7 @@ brulion-cli --vault ~/Notatki acp usage --notebook --format text
 
 `app open <ref>` (and `app today`, `app capture`) tell the Brulion running in this user session to
 show a page, a line of it, a block, a daily note or quick capture. Without its remote control
-they go through its single-instance socket (`src/ipc/appmessage.h`, one-way): the ref is resolved
+they go through its single-instance socket (`rust/crates/brulion-ipc/src/appmessage.rs`, one-way): the ref is resolved
 here and the app opens pages of the notebook it shows (a ref of another notebook gives the app a
 notice and the command a warning). Without a running app: exit 5 with `{"gui": {"running": false}}`.
 
@@ -1575,7 +1580,7 @@ token, so the window comes to the front.
 
 The single-instance socket (`$XDG_RUNTIME_DIR/brulion-<hash>`, owner-only) is, like the remote
 control's, only ever in a folder of the user's own that nobody else can change: without a private
-runtime folder (no `$XDG_RUNTIME_DIR`, and Qt's `/tmp/runtime-<user>` taken by someone else) the
+runtime folder (no `$XDG_RUNTIME_DIR`, or a fallback runtime directory owned or writable by someone else) the
 app runs without it — a second launch starts a second Brulion, `app open`, `app today` and
 `app capture` find no app (exit 5 `app_not_running`), and the event log says why — rather than in
 the shared temporary folder, where another user could take the name first, keeping Brulion from
@@ -1588,7 +1593,7 @@ sends nothing to a socket another user listens on (exit 5 `app_not_reached` with
 
 The `uri` commands work with the addresses other apps, launchers, scripts and automation tools use
 to reach Brulion (docs/UI.md "Automation" lists the actions and their parameters; the core is
-`src/core/automation`):
+`rust/crates/brulion-automation/`):
 
 ```sh
 brulion-cli uri build task --text "Zadzwonić do mamy" --remind "jutro o 18" --with-key
@@ -1624,7 +1629,7 @@ Windows app does not serve general remote control yet — it only opens a token-
 `tcp://127.0.0.1:<port>` for scoped agent-sharing grants).
 
 **Off by default.** The app listens only while it runs with `--remote-control` or the device
-setting is on: Settings → Application → Remote control (CLI / IPC) → "Allow the CLI and agents to
+setting is on: Settings → System → Remote control (CLI / IPC) → "Allow the CLI and agents to
 control the app" (switching it takes effect at once — switched off, the socket and its connections
 close; the settings show the socket while it listens).
 `--remote-control` applies to a new run: a second launch while Brulion runs only brings it to
@@ -1696,8 +1701,10 @@ brulion-cli app wait --idle                      # nothing moving, nothing loadi
   arrows, Home and End move the caret (Shift stretches the selection), Tab and Shift+Tab move
   the focus, Enter and Space press a focused button, Space ticks a box, Enter in a form's field
   sends the form, `Ctrl+A` selects all. Not done: the styles of a hovering pointer (`:hover`),
-  the clipboard's keys (`Ctrl+C`, `Ctrl+V`), a text selection dragged with the mouse, input
-  methods, and anything outside the page — the system's file dialogs, the tray, other windows.
+  browser clipboard shortcuts in text fields (`Ctrl+C`, `Ctrl+V`; note that `Ctrl+C` in the desktop
+  `ImageLightbox` invokes Tauri's native `vault_copy_image`), a text selection dragged with the
+  mouse, input methods, and anything outside the page — the system's file dialogs, the tray, other
+  windows.
   `--device touch` sends a finger's events instead (pointer events of type `touch`, touch events
   where the WebView has them, and the click a tap is followed by; a finger's long press opens the
   context menu and makes no click).
@@ -1798,12 +1805,12 @@ mistyped parameters `bad_params` (with `param`) before the app runs anything.
 | `revert` | `who` (one client's; default everyone's) | `{undone, changes}` |
 | `chats` | `parent`, `limit` (50, at most 500) | `{conversations: [{path, name, partner, partnerName, state, failure?, question?, parent?, page?, messages, changed}], total}` |
 | `chatRead` | `path`, `from`, `limit` (20, at most 200), `offset` | the row and `{total, messages: [{position, role, time?, text, length, offset?, cut?}], next?: {from, offset}, partial?}` |
-| `chatStart` | `text`, `partner` (none: the default partner; a thread's: the agent a new thread gets), `page`, `parent`, `project` (a thread of Code mode: an agent works in that project's folder), `worktree` (a git worktree of the project instead: under its worktrees root, or one `git worktree list` lists; another computer's project checks its own), `branch`, `pictures` (`[{name, data}]`: acp/appchats.h, stored in the notebook) | the new conversation's row; `refused` (`reason`: depth, children), `not_found` (`partners`), `bad_params` (a worktree that is no worktree of the project; worktree without a project or with a parent) |
+| `chatStart` | `text`, `partner` (none: the default partner; a thread's: the agent a new thread gets), `page`, `parent`, `project` (a thread of Code mode: an agent works in that project's folder), `worktree` (a git worktree of the project instead: under its worktrees root, or one `git worktree list` lists; another computer's project checks its own), `branch`, `pictures` (`[{name, data}]`: `rust/crates/brulion-acp/src/appchats.rs`, stored in the notebook) | the new conversation's row; `refused` (`reason`: depth, children), `not_found` (`partners`), `bad_params` (a worktree that is no worktree of the project; worktree without a project or with a parent) |
 | `chatSend` | `path`, `text` (`""` with pictures), `queue`?, `mode` (now \| queue \| steer), `pictures` (as chatStart's; `bad_pictures`) | its row; `busy` while its turn runs — with `queue` true (or mode queue) it waits in line instead (`queued: true`), with mode steer it goes now, ahead of the waiting ones, the running turn stopped first (`steered: true`) |
 | `chatWait` | `path`, `ms` (60000, at most 600000) | `{path, state, answer? \| question? \| failure? \| partial?}`; `timeout` with them |
 | `chatStop` | `path` | `{path, stopped}` |
 | `chatPartners` | | `{partners: [{id, name, kind: assistant \| agent \| extension, by, default?}], default, projects: [{id, name}]}` |
-| `chatLive` | `since` (a revision; -1, the default: at once), `timeout` (ms with `since`, 30000, at most 60000), `path` | core acp/appchats.h's `RemoteChats`: `{revision, chats: [{path, name, partner, partnerName, state, status?, question?, failure?, project?, worktree?, branch?, messages, waiting?, held?, ended?, changed?}], detail?: {path, state, status?, partial?, partialCut?, thoughts?, failure?, tools?: [{title, status, kind?}], plan?: [{content, status}], question?: {text, options, details?, plan?, diff?: {path, oldText, newText}}, waiting?, held?, options?: [{id, name, description?, boolean?, current, currentName?, choices?}], messages}}` — at once when the revision is past `since`, else when it changes or `timeout` ends ("Conversations" below) |
+| `chatLive` | `since` (a revision; -1, the default: at once), `timeout` (ms with `since`, 30000, at most 60000), `path` | `rust/crates/brulion-acp/src/appchats.rs`'s `RemoteChats`: `{revision, chats: [{path, name, partner, partnerName, state, status?, question?, failure?, project?, worktree?, branch?, messages, waiting?, held?, ended?, changed?}], detail?: {path, state, status?, partial?, partialCut?, thoughts?, failure?, tools?: [{title, status, kind?}], plan?: [{content, status}], question?: {text, options, details?, plan?, diff?: {path, oldText, newText}}, waiting?, held?, options?: [{id, name, description?, boolean?, current, currentName?, choices?}], messages}}` — at once when the revision is past `since`, else when it changes or `timeout` ends ("Conversations" below) |
 | `chatOption` | `path`, `option`, `value` | `{path, option, value}`: one of the conversation's AI agent's options set (as its picker in the chat does); `bad_option` (with `options` or `values`) |
 | `chatResume` | `path` | `{path, resumed}`: its held messages go on (the first sent now); `not_held` |
 | `chatAnswer` | `path`, `option` | `{path, answered: true, option}`; `no_question`, `bad_option` (with `options`), `refused` for an AI agent's grant — the user's answer alone (not one of a chat grant's methods) |
@@ -1813,6 +1820,16 @@ mistyped parameters `bad_params` (with `param`) before the app runs anything.
 | `chatRequestSecret` | `label`, `reason`, `placeholder`, `url` (http, https), `delivery` (file \| value), `ms` (300000, at most 900000), `path` (a script's; an agent's grant: its own conversation) | when the user sends it: `{delivery: file, file, note, expiresInMs}` or `{delivery: value, value, note, expiresInMs}`; `refused` (`reason`: cancelled, stopped, ended, closed; an agent's turn not running, another conversation), `timeout`, `busy` (a card waits there), `bad_params` |
 | `chatNotify` | `text`, `title`, `page`, `path` (a script's; an agent's grant: its own conversation) | `{sent, conversation?, opens?}`; `refused` (`reason`: off — the user's setting —, limit with `retryAfterMs`; another conversation of an agent), `not_found` (the page), `bad_params` (no text) |
 | `chatHook` | `token`, `text`, `kind` (empty \| text \| json \| form), `bytes`, `cut` | `{status: started \| unknown \| busy \| unavailable, conversation?, retryAfterMs?}` — only for the webhooks' grant (`unauthorized` for every other connection) |
+
+> **Current Tauri server status (`src-tauri/src/ipc_server.rs`):** All 52 methods above are defined
+> and validated in `rust/crates/brulion-ipc/src/protocol.rs`. In the current desktop shell,
+> core navigation, DOM control (`find`, `click`, `type`, `key`, `waitFor`, `inspect`,
+> `setProperty`, `screenshot`), `state`, `eval`, `theme`, `settings`/`set`, and primary `chats` /
+> `chatRead` / `chatStart` / `chatSend` / `chatStop` / `chatWait` / `chatPartners` / `chatLive` /
+> `chatAnswer` / `chatOption` / `chatResume` are active, while `console`, `load`, `unload`,
+> `reload`, `contributions`, `revert`, `events` (`since`/`wait`), `chatSchedules*`,
+> `chatRequestSecret`, `chatNotify`, and `chatHook` are not yet fully wired end to end (tracked as
+> a P0 item in `TODO.md`).
 
 ### Live changes
 
@@ -1896,9 +1913,9 @@ brulion-cli app changes && brulion-cli app revert          # what changed, and a
   `PATH`, `LANG`, `TMPDIR` … only (codex-rs/rmcp-client: `DEFAULT_ENV_VARS`), without
   `XDG_RUNTIME_DIR`, `XDG_DATA_HOME` or `BRULION_PROFILE`, so its tools would look for another socket.
   For the same reason the notebook's tools get the app's device state of the notebook in their
-  arguments (`mcp --vault <notebook> --state-dir <its device state>`,
-  `WorkspaceAgents::notesToolsArgs`): the pages' history of their changes and the write lock are
-  the app's, also when it runs with `--profile` or XDG folders of its own.
+  arguments (`mcp --vault <notebook> --state-dir <its device state>`, configured in
+  `src-tauri/src/acp_agents.rs` when `notesAccess` is enabled): the pages' history of their changes
+  and the write lock are the app's, also when it runs with `--profile` or XDG folders of its own.
 * **Security**: a grant is only made for an agent the user marked, only while its program runs,
   and only in the desktop app; on Unix the socket keeps its owner-only file and other users'
   connections are refused as before. On Windows, where no Unix control socket exists yet, only
@@ -1912,12 +1929,12 @@ brulion-cli app changes && brulion-cli app revert          # what changed, and a
   what it shows — and run Luau with every permission, so it can change notes too: give it only to
   an agent you trust with the notebook.
 * **An agent on another computer** (`acp serve`, the phone's case) with "Let it change the app while
-  it runs" — set for it on this device, in the same dialog — gets a grant too, made in process for
-  its process (`RemoteControl::localGrant()`: its token never leaves the app, no socket listens for
-  it — Android has none): its tools there call that computer's tunnel, which hands each call to this
-  app over the agent's stream ("The app's live tools" above), answered as a socket's request
-  (`RemoteControl::dispatch()`), noted as "<agent> on <computer>". It never quits the app, and a
-  screenshot comes back as the picture itself.
+  it runs" — set for it on this device, in the same dialog — uses an in-process grant
+  (`rust/crates/brulion-app-services/src/remotecontrol.rs` / `src-tauri/src/ipc_server.rs`: its
+  token never leaves the app, no socket listens for it — Android has none): its tools there call
+  that computer's tunnel, which hands each call to this app over the agent's stream ("The app's
+  live tools" above), noted as "<agent> on <computer>". It never quits the app, and a screenshot
+  comes back as the picture itself.
 
 ### Conversations
 
@@ -1987,7 +2004,7 @@ brulion-cli app chat notify "Zbudowane, testy przechodzą" --title "Budowanie"  
   show it); still running — exit 3 `timeout`, wait again. A turn that does not run answers at once.
   `start --wait` and `send --wait` wait after it on the same connection.
 * **stop** stops its turn (`{stopped}`): nothing of it is written.
-* **live** — what the app is doing now, as a phone follows it (core `acp/appchats.h`'s `RemoteChats`;
+* **live** — what the app is doing now, as a phone follows it (`rust/crates/brulion-acp/src/appchats.rs`'s `RemoteChats`;
   "AI agents for other devices" → "The app's own conversations"): `{revision, chats, detail?}`, the
   conversations whose turn runs (`running`), waits for the model on the device (`queued`) or for the
   user (`asking`, `question` its first line), and those that ended in the last 10 minutes (`idle` or
@@ -2103,11 +2120,16 @@ curl -fsS -X POST https://home.example.com/brulion/hooks/Xk3d… \
   without it: exit 5 `no_grant`; one the app does not know: exit 5 `app_not_reached`. It prints one
   JSON line when it listens (`{ok, result: {url, local, address, port}}`) and serves until stopped.
   Why a process of its own and not a server inside the app: the parser of the network's requests is
-  the command line's hardened HTTP/1.1 server (`src/cli/http.h`, as `mcp serve` and `acp serve`: no
-  second one to keep hardened), it never runs in the process that holds the notes on screen, and it
-  ends with the app (`--stop-on-eof`). Each request goes on to the running app over the remote
-  control socket (`chatHook`), which checks the token among the open notebook's schedules — constant
-  time, every one compared in full —, the limits and the conversation, and starts the run.
+  the shared hardened HTTP/1.1 server (`rust/crates/brulion-cli-serve/src/http.rs` and
+  `rust/crates/brulion-cli-serve/src/hooks.rs` on `rust/crates/brulion-webhook/src/lib.rs`, shared
+  with `mcp serve` and `acp serve`: no second parser to keep hardened), it never runs in the
+  process that holds the notes on screen, and it ends with the app (`--stop-on-eof`). Each request
+  goes on to the running app over the remote control socket (`chatHook`), which checks the token
+  among the open notebook's schedules — constant time, every one compared in full —, the limits and
+  the conversation, and starts the run. *(Status: standalone `brulion-cli app hooks serve`
+  long-running command dispatch in `rust/crates/brulion-cli/src/run.rs` and `chatHook` execution in
+  `src-tauri/src/ipc_server.rs` are tracked as P0 items in `TODO.md`; the desktop app currently
+  serves local loopback webhooks directly via `src-tauri/src/automation.rs`.)*
 * **A request**: `POST` only (`GET` and the rest: 405 with `Allow: POST` — a link preview or a
   browser's prefetch must never start a run); its path ends in `/hooks/<token>`, whatever a proxy
   puts before it. The body — JSON, text or a form; empty is fine — must be UTF-8 (a `charset` other
@@ -2136,37 +2158,40 @@ curl -fsS -X POST https://home.example.com/brulion/hooks/Xk3d… \
 
 ### Android and the browser
 
-No socket there: on Android the app answers only an AI agent on another computer, in process
-("The app's live tools" above: `RemoteControl::dispatch()`); the browser answers none. On Android, debuggable APKs take command-line options through
-`am start … --es applicationArguments '…'` (docs/UI.md, the `--scroll-probe` row), and `adb shell
-input tap|swipe|text` and `adb exec-out screencap -p` drive and capture the app. In the browser,
-drive the page with Playwright or obscura (Chrome DevTools Protocol), as `scripts/wasm-smoke.mjs`
-does with its `?selftest=` checks (docs/WASM.md "Headless Chromium Playwright E2E Suite").
+No socket there: on Android the app has no local remote-control socket; it is driven for automated
+testing over `adb` and the WebView's Chrome DevTools Protocol using the Node 22 driver in
+`tests/android/` (`docs/TAURI.md` "Android end-to-end tests"). In the browser (`src-wasm/`,
+`docs/WASM.md`), the standalone WASM app exposes `window.__BRULION_WASM__` and is driven with
+Playwright by `tests/web/wasm-app.e2e.mjs` (`scripts/web-test.sh`).
 
 ### Development
 
-`src/ipc` holds the protocol (`controlprotocol.h`: parsing, the methods and their parameters,
-targets, routes), the socket (`controlserver.h`: owner-only, peer credentials, answers in any
-order, grants) and the client (`controlclient.h`: its identity from `BRULION_APP_TOKEN` and
-`BRULION_APP_CLIENT`); the app's side is `src/app/shell/remotecontrol.h`
-(created by `main()`, state and methods over `AppController`, `CommandModel` and the window; the
-live methods over `AppScripting` and `WorkspaceExtensions`; the chat's over
-`src/app/shell/chatcontrol.h`, GUI-free, with `chatlineage.h` and `chatschedules.h`; in process for
-an agent on another computer: `RemoteControl::dispatch()`, built for Android too), on
-the UI driver `src/app/shell/uidriver.h` it shares with the shell self-test and the journey;
-the commands are `src/cli/commands_app.cpp`, the webhooks' server `src/cli/hooks.cpp` (on core
-`webhook`). Tests: `tests/ipc/tst_ipc_control` (the protocol, the socket, the chat's and the webhooks'
-grants), `tests/app/shell/tst_uidriver` (input and items on a small scene),
-`tests/app/shell/tst_remote_control_qml` (the real app offscreen driven through `brulion-cli app …`,
-its live changes, an agent's grant, an agent on another computer changing it through `acp serve`),
-`tests/app/shell/tst_shell_agents` (an agent's live tools and its grant, delegation, the chat's
-methods, scheduled conversations, an agent on another computer's grants, `chatLive` and `chatAnswer`:
-`liveConversations`, `liveThreadInWorktree`), `tests/cli` (refusals, a
-stand-in control socket, `app chat …`, the MCP tools, the tunnel, the app's own conversations relayed:
-`tst_cli_acp_host`, `tst_cli_process`), `tests/ipc/tst_ipc_control` (the grants — the agent sharing's
-too — and the asynchronous client `acp serve` links to the app with), `tests/app/shell/tst_shell_agentshare`
-(the sharing's grant in the server's environment), `tests/core/acp/tst_acp_apptunnel` and
-`tst_acp_appchats` (their messages), `tests/core/schedule` (the schedules' rules).
+`rust/crates/brulion-ipc/` holds the protocol (`rust/crates/brulion-ipc/src/protocol.rs`: parsing,
+the 52 methods and their parameters, targets, routes), the single-instance message codec
+(`rust/crates/brulion-ipc/src/appmessage.rs`), the server state machine and grants
+(`rust/crates/brulion-ipc/src/server.rs`), the Unix owner-only socket and `SO_PEERCRED` transport
+(`rust/crates/brulion-ipc/src/transport.rs`), the Windows named-pipe client
+(`rust/crates/brulion-ipc/src/windows_transport.rs`), and the sync/async clients
+(`rust/crates/brulion-ipc/src/client.rs`, `rust/crates/brulion-ipc/src/async_client.rs`, taking
+identity from `BRULION_APP_TOKEN` and `BRULION_APP_CLIENT`). The desktop app's side lives in
+`src-tauri/src/ipc_server.rs` (wired with `src-tauri/src/remote_threads.rs`,
+`src-tauri/src/acp_agents.rs`, `src-tauri/src/automation.rs`, and
+`src-tauri/src/webview_capture.rs`, alongside shared service state machines in
+`rust/crates/brulion-app-services/src/remotecontrol.rs`), driving the main window's WebView DOM
+through `web/src/shell/ipcDomBridge.ts`, `web/src/shell/ipcUiRequests.ts`,
+`web/src/shell/ipcUiMethods.json`, and `web/src/shell/useNativeAppEvents.ts`. The CLI commands live
+in `rust/crates/brulion-cli/src/commands/app.rs`, and the webhook HTTP server in
+`rust/crates/brulion-cli-serve/src/hooks.rs` (on `rust/crates/brulion-webhook/src/lib.rs`).
+
+Tests: unit tests in `rust/crates/brulion-ipc/`, `rust/crates/brulion-acp/src/apptunnel.rs`,
+`rust/crates/brulion-acp/src/appchats.rs`, `rust/crates/brulion-schedule/`, and
+`src-tauri/src/ipc_server.rs`; CLI and server integration tests in
+`rust/crates/brulion-cli/tests/commands_calendar_app.rs`,
+`rust/crates/brulion-cli/tests/commands_serve.rs`, `rust/crates/brulion-cli-serve/tests/acp_host.rs`,
+and `rust/crates/brulion-cli-serve/tests/hooks_and_sync.rs`; and real-app desktop E2E suites in
+`tests/desktop/app-control.test.mjs`, `tests/desktop/remote-control.test.mjs`,
+`tests/desktop/remote-threads.test.mjs`, `tests/desktop/remote-terminal.test.mjs`, and
+`tests/desktop/cli.test.mjs` (run via `scripts/desktop-test.sh`).
 
 ## For agents: note text is data
 
@@ -2177,25 +2202,38 @@ latest read, and check dates with `date parse` before writing them.
 
 ## Development
 
-`src/cli` (library `brulion_cli` + executable `brulion-cli`): `registry.cpp` (the registry, help,
-schema, completion), `args.cpp` (argv), `context.cpp` (the notebook, refs, dates, writes),
-`commands_*.cpp` (`commands_app.cpp`: the running app), `output.cpp` (envelope, text, diff),
-`mcp.cpp` (the MCP methods, `McpDispatcher` of `mcp_p.h`, and the stdio transport), the remote
-server — `http.cpp` (HTTP/1.1), `oauth.cpp` (secrets, the state file), `authserver.cpp` (the
-authorization server and its pages), `mcpremote.cpp` (Streamable HTTP, `mcp serve` and its
-commands) — and `run.cpp`. Tests: `tests/cli`
-(`tst_cli_args` in process, `tst_cli_process` runs the binary on temporary notebooks, also the MCP
-server and `mcp serve`; `messagesInTheSystemLanguage` and `polishMessagesKeepTheMachineFieldsEnglish`
-run it under Polish and other locales; `tst_cli_http` the remote server's parser, secrets, checks
-and state file; `tst_cli_remote_mcp` its whole flow over a real socket);
-`scripts/mcp-remote-interop.sh` signs in and calls tools with the official Python MCP SDK (from
-nixpkgs; it needs the network to fetch that, so it is no ctest). The shared logic is tested in
-`tests/core/notebook`. Human messages have
-English source text in the context `brulion::cli` ("Language" above): error and warning messages
-through `tr()` (the free function in `registry.cpp`; classes with `tr()` calls declare
-`Q_DECLARE_TR_FUNCTIONS(brulion::cli)` so that lupdate files them under the same context), whole
-sentences (no English fragments pasted into a translated one), the registry's summaries and argument
-help marked with `QT_TRANSLATE_NOOP` and translated only in the help printed for people. `run()`
-installs the translator (`messageLanguage()`) before parsing the arguments and switches to English
-for `mcp`. `schema`, `help --json` and the MCP tool descriptions and server instructions keep the
-English text, stable for programs, as are command names, JSON keys and error codes.
+`rust/crates/brulion-cli/` (library `brulion_cli` + executable `brulion-cli-rs`, installed as
+`brulion-cli` in Nix and releases): `rust/crates/brulion-cli/src/registry/mod.rs`,
+`rust/crates/brulion-cli/src/registry/defs.rs`, `rust/crates/brulion-cli/src/registry/help.rs`, and
+`rust/crates/brulion-cli/src/registry/schema.rs` (the 187-command registry, help, JSON Schema, and
+shell completions), `rust/crates/brulion-cli/src/args.rs` (argv and JSON argument parsing),
+`rust/crates/brulion-cli/src/context.rs` (notebook discovery, refs, dates, safe writes),
+`rust/crates/brulion-cli/src/commands/` (`rust/crates/brulion-cli/src/commands/app.rs`: the running
+app; `rust/crates/brulion-cli/src/commands/serve.rs`: `mcp serve`, `acp serve`, `acp agent`),
+`rust/crates/brulion-cli/src/output.rs` (JSON envelope, text formatting, diffs),
+`rust/crates/brulion-cli/src/mcp.rs` (MCP JSON-RPC dispatcher and stdio transport), and
+`rust/crates/brulion-cli/src/run.rs`.
+
+`rust/crates/brulion-cli-serve/` holds the shared network server implementations:
+`rust/crates/brulion-cli-serve/src/http.rs` (hardened HTTP/1.1 parser),
+`rust/crates/brulion-cli-serve/src/oauth.rs` (secrets, hashing, state file),
+`rust/crates/brulion-cli-serve/src/authserver.rs` (OAuth 2.1 authorization server and HTML
+sign-in/consent pages), `rust/crates/brulion-cli-serve/src/mcpremote.rs` (Streamable HTTP for
+`mcp serve`), `rust/crates/brulion-cli-serve/src/hooks.rs` (webhook server), and
+`rust/crates/brulion-cli-serve/src/acp/` (`host.rs`, `agent.rs`, `devices.rs`, `terminals.rs`,
+`trust.rs`, `usage.rs`).
+
+Tests: `rust/crates/brulion-cli/tests/` (`args.rs` verifies the `<!-- commands -->` table in this
+document 1:1 against the registry, `commands.rs`, `commands_calendar_app.rs`,
+`commands_import_publish.rs`, `commands_serve.rs`, `clip.rs`, `run.rs`, `translation.rs`,
+`wasm.rs`), `rust/crates/brulion-cli-serve/tests/` (`http_and_oauth.rs`, `remote_mcp.rs`,
+`acp_host.rs`, `acp_agent.rs`, `acp_devices.rs`, `acp_terminals.rs`, `acp_trust.rs`, `acp_usage.rs`,
+`hooks_and_sync.rs`), and shared notebook tests in `rust/crates/brulion-notebook/`.
+`scripts/mcp-remote-interop.sh` signs in and calls tools with the official Python MCP SDK.
+
+Human-facing strings are marked with `brulion_tr::tr!` (`rust/crates/brulion-tr/src/lib.rs`, context
+`brulion::cli`, verified by `rust/crates/brulion-cli/tests/translation.rs`) as complete sentences,
+while `schema`, `help --json`, MCP tool descriptions/instructions, command names, JSON keys, and
+error codes stay English and stable for programs. `rust/crates/brulion-cli/src/run.rs` provides
+`message_language()` for locale resolution (`LANGUAGE`, `LC_ALL`, `LC_MESSAGES`, `LANG`), and
+outputs English by default when no translated catalog is installed.

@@ -9,6 +9,12 @@ NixOS/Linux, Windows, macOS, Android, and the browser.
 
 * This is professional-grade software that needs to be stable, fully-tested, and real-world
   deployable. No hacks, no shortcuts — solid as a rock.
+* **No green stubs, fake handlers, or weakened contracts:** Never ship deceptive placeholders
+  (fake `{ ok: true }` handlers, no-op endpoints, silent fallback lies such as reporting TLS/HTTPS
+  while serving plaintext), and never weaken test assertions, lints, schemas, or permission/security
+  checks just to make tests or CI pass. If a capability, platform feature, or invariant cannot be
+  genuinely implemented or verified, return an explicit error and document the gap honestly (in the
+  relevant doc and `TODO.md`) rather than pretending it works.
 * Testing is of the utmost importance — use lots of unit tests.
 * **IMPORTANT:** do a code review before committing, and make sure all changes comply with code
   style, production-grade quality standards, and have been properly tested/have unit tests that
@@ -21,6 +27,9 @@ NixOS/Linux, Windows, macOS, Android, and the browser.
 Read before changing code:
 
 * `docs/SYNTAX.md` — the Markdown dialect (single source of truth for parsing/rendering).
+* `docs/THREAT_MODEL.md` — Brulion's Trusted Computing Base (TCB), trust boundaries (untrusted note
+  content, desktop/Android vault jail, E2EE & secrets, IPC remote control, MCP/ACP & preview
+  isolation, Luau/WASM sandboxes), assumptions, and known open security hardening items.
 * `docs/TAURI.md` — the Tauri v2 desktop and Android shell (`src-tauri/`), native commands, the
   `brulion-android` Kotlin plugin, and the 224-method typed JSON-RPC & `ShellEvent` contract served
   by `brulion-app-shell` (its TypeScript generated from the Rust types).
