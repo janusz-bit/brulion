@@ -532,4 +532,55 @@ describe('InlineRichBlock — embedded ```query blocks', () => {
     expect(calls.filter((c) => c.method === 'bases.saveCells')).toHaveLength(1);
     expect(reloadSpy).toHaveBeenCalledTimes(1);
   });
+
+  it('uses backend richBlocks.xEmbeds even when TS parseXEmbedFallback returns null, without falsely matching unrelated blocks', () => {
+    // Source that Rust backend recognized into richBlocks.xEmbeds, but that TS parseXEmbedFallback
+    // returns null on (simulating any future or edge-case Rust-only embed form).
+    const backendOnlySource = '<!-- rust-parsed-x-embed --> https://x.com/lukasz/status/2134274180698808668';
+    const unrelatedText = 'Zwykły akapit z polskimi znakami ąćęłńóśźż';
+    const richBlocks: PageRichBlocksResult = {
+      ...makeRichBlocks([]),
+      xEmbeds: [
+        {
+          index: 0,
+          startLine: 3,
+          source: backendOnlySource,
+          sourceKind: 'html',
+          statusId: '2134274180698808668',
+          url: 'https://x.com/lukasz/status/2134274180698808668',
+          authorName: 'Łukasz Żółć',
+          authorHandle: 'lukasz',
+          dateLabel: '19 grudnia 2026',
+          paragraphs: [[{ kind: 'text', text: 'Treść z backendu Rust ąćęłńóśźż' }]],
+        },
+      ],
+    };
+
+    // Unrelated plain text block MUST NOT be misclassified as the X embed
+    expect(detectInlineRichBlock(unrelatedText, richBlocks, 0)).toBeNull();
+
+    // Backend-matched block MUST be detected and rendered as xEmbed without TS fallback gating
+    const detected = detectInlineRichBlock(backendOnlySource, richBlocks, 0);
+    expect(detected?.kind).toBe('xEmbed');
+    expect(detected?.richKey).toBe('xEmbed:0');
+    expect(detected?.xEmbedBlock?.authorName).toBe('Łukasz Żółć');
+
+    // collectInlineRichKeys MUST also register xEmbed:0 so RichPageBlocks does not duplicate it
+    const keys = collectInlineRichKeys(
+      [makeBlock('blk-plain', unrelatedText), makeBlock('blk-x', backendOnlySource)],
+      richBlocks,
+    );
+    expect(keys.has('xEmbed:0')).toBe(true);
+
+    render(
+      <InlineRichBlock
+        block={makeBlock('blk-x', backendOnlySource)}
+        detected={detected!}
+        onEditSource={vi.fn()}
+      />,
+    );
+    const card = screen.getByTestId('x-embed-card');
+    expect(card).toHaveTextContent('Łukasz Żółć');
+    expect(card).toHaveTextContent('Treść z backendu Rust ąćęłńóśźż');
+  });
 });

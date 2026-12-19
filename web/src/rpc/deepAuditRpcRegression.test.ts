@@ -299,4 +299,110 @@ describe('Deep Audit RPC & Browser Parity Regressions', () => {
       cancelled: false,
     });
   });
+
+  it('mock transport agents.send and agents.recordTurn persist and update all 10 PR #910 AgentThread fields', async () => {
+    const client = new BrulionClient(createMockTransport({ language: 'pl' }));
+
+    // 1. agents.send creates a thread persisting all send-supported ACP metadata fields
+    const sent = await client.call('agents.send', {
+      project: 'Projekt Żółć',
+      model: 'Claude Code',
+      mode: 'build',
+      message: 'Sprawdź testy ąćęłńóśźż',
+      acpAgentId: 'claude',
+      acpSessionId: 'acp_sess_send_1',
+      branch: 'brulion/zolc',
+      envMode: 'worktree',
+      notesAccess: true,
+      targetDeviceId: 'dev-biuro',
+      worktreePath: '/tmp/wt/projekt-zolc',
+    });
+
+    expect(sent.thread).toMatchObject({
+      project: 'Projekt Żółć',
+      model: 'Claude Code',
+      mode: 'build',
+      acpAgentId: 'claude',
+      acpSessionId: 'acp_sess_send_1',
+      branch: 'brulion/zolc',
+      envMode: 'worktree',
+      notesAccess: true,
+      targetDeviceId: 'dev-biuro',
+      worktreePath: '/tmp/wt/projekt-zolc',
+    });
+
+    // Updating an existing thread via agents.send updates/clears optional fields
+    const sentUpdated = await client.call('agents.send', {
+      threadId: sent.thread.id,
+      acpAgentId: 'codex',
+      acpSessionId: 'acp_sess_send_2',
+      notesAccess: false,
+      targetDeviceId: '',
+    });
+    expect(sentUpdated.thread.acpAgentId).toBe('codex');
+    expect(sentUpdated.thread.acpSessionId).toBe('acp_sess_send_2');
+    expect(sentUpdated.thread.notesAccess).toBe(false);
+    expect(sentUpdated.thread.targetDeviceId).toBeUndefined();
+
+    // 2. agents.recordTurn creates a delegated child thread persisting ALL 10 fields
+    const recorded = await client.call('agents.recordTurn', {
+      title: 'Podwątek żółć',
+      project: 'Projekt Żółć',
+      model: 'Codex',
+      mode: 'build',
+      userMessage: 'Przeanalizuj ąćęłńóśźż',
+      assistantMessage: 'Gotowe',
+      acpAgentId: 'codex',
+      acpSessionId: 'acp_sess_child_1',
+      branch: 'brulion/podwatek-zolc',
+      branchLabel: 'Delegated → Codex',
+      envMode: 'worktree',
+      forkFromMessageId: 'msg-parent-7',
+      notesAccess: true,
+      parentThreadId: sent.thread.id,
+      targetDeviceId: 'dev-dom',
+      worktreePath: '/tmp/wt/podwatek-zolc',
+    });
+
+    expect(recorded.thread).toMatchObject({
+      acpAgentId: 'codex',
+      acpSessionId: 'acp_sess_child_1',
+      branch: 'brulion/podwatek-zolc',
+      branchLabel: 'Delegated → Codex',
+      envMode: 'worktree',
+      forkFromMessageId: 'msg-parent-7',
+      notesAccess: true,
+      parentThreadId: sent.thread.id,
+      targetDeviceId: 'dev-dom',
+      worktreePath: '/tmp/wt/podwatek-zolc',
+    });
+
+    // Updating existing thread via agents.recordTurn updates metadata & clears empty string
+    const recUpdated = await client.call('agents.recordTurn', {
+      threadId: recorded.thread.id,
+      notesAccess: false,
+      acpSessionId: 'acp_sess_child_2',
+      branchLabel: 'Zaktualizowana etykieta żółć',
+      worktreePath: '',
+    });
+    expect(recUpdated.thread.notesAccess).toBe(false);
+    expect(recUpdated.thread.acpSessionId).toBe('acp_sess_child_2');
+    expect(recUpdated.thread.branchLabel).toBe('Zaktualizowana etykieta żółć');
+    expect(recUpdated.thread.worktreePath).toBeUndefined();
+
+    // agents.list returns the persisted fields intact
+    const listed = await client.call('agents.list', {});
+    const foundChild = listed.threads.find((th) => th.id === recorded.thread.id);
+    expect(foundChild).toMatchObject({
+      acpAgentId: 'codex',
+      acpSessionId: 'acp_sess_child_2',
+      branch: 'brulion/podwatek-zolc',
+      branchLabel: 'Zaktualizowana etykieta żółć',
+      envMode: 'worktree',
+      forkFromMessageId: 'msg-parent-7',
+      notesAccess: false,
+      parentThreadId: sent.thread.id,
+      targetDeviceId: 'dev-dom',
+    });
+  });
 });

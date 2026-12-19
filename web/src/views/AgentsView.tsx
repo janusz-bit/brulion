@@ -4421,6 +4421,7 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
                     enabled={effectiveNotesAccess}
                     busy={notesAccessBusy}
                     compact
+                    testId="agents-header-notes-access-toggle"
                     onToggle={(next) => void handleToggleNotesAccess(next)}
                   />
                 ) : null}

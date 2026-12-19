@@ -7,6 +7,9 @@ export interface ParsedXPostUrl {
   canonicalUrl: string;
 }
 
+const MAX_OPEN_TAG_BYTES = 4096;
+const MAX_EMBED_BYTES = 65_536;
+
 const X_ALLOWED_HOSTS = new Set([
   'x.com',
   'www.x.com',
@@ -20,81 +23,155 @@ const X_ALLOWED_HOSTS = new Set([
   'fixupx.com',
 ]);
 
-const X_WIDGET_SCRIPT_HOSTS = new Set(['platform.x.com', 'platform.twitter.com']);
+const X_ALLOWED_SUBPATHS = new Set([
+  'photo',
+  'video',
+  'history',
+  'analytics',
+  'quotes',
+  'retweets',
+  'likes',
+]);
+
+const X_WIDGET_SCRIPT_SRCS = new Set([
+  'https://platform.x.com/widgets.js',
+  'http://platform.x.com/widgets.js',
+  '//platform.x.com/widgets.js',
+  'https://platform.twitter.com/widgets.js',
+  'http://platform.twitter.com/widgets.js',
+  '//platform.twitter.com/widgets.js',
+]);
+
+const NAMED_HTML_ENTITIES: Record<string, string> = {
+  amp: '&',
+  lt: '<',
+  gt: '>',
+  quot: '"',
+  apos: "'",
+  nbsp: '\u00a0',
+  mdash: '\u2014',
+  ndash: '\u2013',
+  hellip: '\u2026',
+  lsquo: '\u2018',
+  rsquo: '\u2019',
+  ldquo: '\u201c',
+  rdquo: '\u201d',
+  laquo: '\u00ab',
+  raquo: '\u00bb',
+  copy: '\u00a9',
+  middot: '\u00b7',
+};
 
 const HANDLE_RE = /^[A-Za-z0-9_]{1,32}$/;
-const STATUS_ID_RE = /^[0-9]{1,32}$/;
+const STATUS_ID_RE = /^[0-9]{1,25}$/;
+const LANG_RE = /^[A-Za-z0-9_-]{1,16}$/;
+
+function stripAsciiPrefixIgnoreCase(s: string, prefix: string): string | null {
+  if (s.length < prefix.length) return null;
+  if (s.slice(0, prefix.length).toLowerCase() === prefix.toLowerCase()) {
+    return s.slice(prefix.length);
+  }
+  return null;
+}
+
+function trimUpTo3Spaces(s: string): string {
+  let i = 0;
+  while (i < 3 && i < s.length && s.charCodeAt(i) === 0x20) {
+    i += 1;
+  }
+  return s.slice(i);
+}
 
 /**
  * Parses an X / Twitter post status URL into its status ID, optional handle, and canonical
  * `https://x.com/...` URL. Returns `null` for non-status URLs or disallowed hosts/schemes.
+ *
+ * Parity with `rust/crates/brulion-markdown/src/xembed.rs::parse_x_post_url`:
+ * - Only accepts raw `http://` or `https://` URLs (angle-bracket `<url>` syntax is stripped only
+ *   in Markdown image destinations, not on raw URLs).
+ * - Rejects authority with `@` credentials or `:port`.
+ * - Enforces max 25 ASCII digits on `statusId` and whitelists subpaths after `/status/<id>`.
  */
 export function parseXPostUrl(rawUrl: string): ParsedXPostUrl | null {
-  let candidate = rawUrl.trim();
-  if (candidate.startsWith('<') && candidate.endsWith('>') && candidate.length > 2) {
-    candidate = candidate.slice(1, -1).trim();
-  }
-  if (!candidate) return null;
-  let parsed: URL;
-  try {
-    parsed = new URL(candidate);
-  } catch {
+  const trimmed = rawUrl.trim();
+  const rest =
+    stripAsciiPrefixIgnoreCase(trimmed, 'https://') ??
+    stripAsciiPrefixIgnoreCase(trimmed, 'http://');
+  if (rest === null) return null;
+
+  const slash = rest.indexOf('/');
+  if (slash <= 0) return null;
+
+  const authority = rest.slice(0, slash);
+  // Reject credentials (`user@host`) or explicit `:port` in authority.
+  if (authority.includes('@') || authority.includes(':')) {
     return null;
   }
-  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
-    return null;
-  }
-  const host = parsed.hostname.toLowerCase();
+  const host = authority.toLowerCase();
   if (!X_ALLOWED_HOSTS.has(host)) {
     return null;
   }
-  const segments = parsed.pathname
-    .split('/')
-    .map((s) => s.trim())
-    .filter(Boolean);
 
-  // `/i/web/status/<id>` or `/i/status/<id>`
+  const pathAndMore = rest.slice(slash + 1);
+  let pathEnd = pathAndMore.length;
+  const qIdx = pathAndMore.indexOf('?');
+  const hIdx = pathAndMore.indexOf('#');
+  if (qIdx >= 0 && qIdx < pathEnd) pathEnd = qIdx;
+  if (hIdx >= 0 && hIdx < pathEnd) pathEnd = hIdx;
+
+  const path = pathAndMore.slice(0, pathEnd).replace(/\/+$/, '');
+  const segments = path.split('/').filter((s) => s.length > 0);
+
+  let authorHandle: string | undefined;
+  let idRaw: string | undefined;
+  let tailStart = 0;
+
   if (
+    segments.length >= 3 &&
+    segments[0]!.toLowerCase() !== 'i' &&
+    (segments[1]!.toLowerCase() === 'status' || segments[1]!.toLowerCase() === 'statuses')
+  ) {
+    if (!HANDLE_RE.test(segments[0]!)) return null;
+    authorHandle = segments[0]!;
+    idRaw = segments[2]!;
+    tailStart = 3;
+  } else if (
+    segments.length >= 3 &&
+    segments[0]!.toLowerCase() === 'i' &&
+    (segments[1]!.toLowerCase() === 'status' || segments[1]!.toLowerCase() === 'statuses')
+  ) {
+    idRaw = segments[2]!;
+    tailStart = 3;
+  } else if (
     segments.length >= 4 &&
     segments[0]!.toLowerCase() === 'i' &&
     segments[1]!.toLowerCase() === 'web' &&
-    (segments[2]!.toLowerCase() === 'status' || segments[2]!.toLowerCase() === 'statuses') &&
-    STATUS_ID_RE.test(segments[3]!)
+    (segments[2]!.toLowerCase() === 'status' || segments[2]!.toLowerCase() === 'statuses')
   ) {
-    const statusId = segments[3]!;
-    return {
-      statusId,
-      canonicalUrl: `https://x.com/i/status/${statusId}`,
-    };
+    idRaw = segments[3]!;
+    tailStart = 4;
+  } else {
+    return null;
   }
-  if (
-    segments.length >= 3 &&
-    segments[0]!.toLowerCase() === 'i' &&
-    (segments[1]!.toLowerCase() === 'status' || segments[1]!.toLowerCase() === 'statuses') &&
-    STATUS_ID_RE.test(segments[2]!)
-  ) {
-    const statusId = segments[2]!;
-    return {
-      statusId,
-      canonicalUrl: `https://x.com/i/status/${statusId}`,
-    };
+
+  if (!idRaw || !STATUS_ID_RE.test(idRaw)) {
+    return null;
   }
-  // `/<handle>/status/<id>` or `/<handle>/statuses/<id>`
-  if (
-    segments.length >= 3 &&
-    HANDLE_RE.test(segments[0]!) &&
-    (segments[1]!.toLowerCase() === 'status' || segments[1]!.toLowerCase() === 'statuses') &&
-    STATUS_ID_RE.test(segments[2]!)
-  ) {
-    const authorHandle = segments[0]!;
-    const statusId = segments[2]!;
-    return {
-      statusId,
-      authorHandle,
-      canonicalUrl: `https://x.com/${authorHandle}/status/${statusId}`,
-    };
+
+  const nextSeg = segments[tailStart];
+  if (nextSeg !== undefined && !X_ALLOWED_SUBPATHS.has(nextSeg.toLowerCase())) {
+    return null;
   }
-  return null;
+
+  const canonicalUrl = authorHandle
+    ? `https://x.com/${authorHandle}/status/${idRaw}`
+    : `https://x.com/i/status/${idRaw}`;
+
+  return {
+    statusId: idRaw,
+    ...(authorHandle ? { authorHandle } : {}),
+    canonicalUrl,
+  };
 }
 
 /** Returns `true` when `rawUrl` points to a specific X / Twitter post status URL. */
@@ -116,256 +193,618 @@ function readTagAttributes(rawAttrs: string): Map<string, string> {
   return attrs;
 }
 
+function hasXEmbedClass(attrs: Map<string, string>): boolean {
+  const cls = attrs.get('class') ?? '';
+  return cls.split(/\s+/).some((token) => {
+    const lower = token.toLowerCase();
+    return lower === 'twitter-tweet' || lower === 'twitter-video';
+  });
+}
+
+/**
+ * Matches a single opening HTML tag at the start of `s` (respecting quoted attribute values that
+ * may contain `>`). Returns parsed attributes and the character index immediately after `>`.
+ */
+function parseOpeningTagAtStart(
+  s: string,
+  tagName: string,
+): { attrs: Map<string, string>; end: number } | null {
+  if (!s.startsWith('<')) return null;
+  const afterName = stripAsciiPrefixIgnoreCase(s.slice(1), tagName);
+  if (afterName === null || afterName.length === 0) return null;
+  const nextCh = afterName[0]!;
+  if (!/[\s>/]/.test(nextCh)) return null;
+
+  const limit = Math.min(afterName.length, MAX_OPEN_TAG_BYTES);
+  let quote: string | null = null;
+  for (let i = 0; i < limit; i += 1) {
+    const ch = afterName[i]!;
+    if (quote !== null) {
+      if (ch === quote) quote = null;
+    } else if (ch === '"' || ch === "'") {
+      quote = ch;
+    } else if (ch === '>') {
+      const rawAttrs = afterName.slice(0, i).replace(/\/$/, '');
+      const totalConsumed = 1 + tagName.length + i + 1;
+      return { attrs: readTagAttributes(rawAttrs), end: totalConsumed };
+    }
+  }
+  return null;
+}
+
 /** Returns `true` when a line opens an official X / Twitter embed blockquote. */
 export function isXEmbedBlockquoteOpen(line: string): boolean {
-  const trimmed = line.trimStart();
-  const match = /^<blockquote\b([^>]*)>/i.exec(trimmed);
-  if (!match) return false;
-  const attrs = readTagAttributes(match[1] ?? '');
-  const cls = attrs.get('class') ?? '';
-  return cls
-    .split(/\s+/)
-    .some((token) => {
-      const lower = token.toLowerCase();
-      return lower === 'twitter-tweet' || lower === 'twitter-video';
-    });
+  const trimmed = trimUpTo3Spaces(line);
+  const open = parseOpeningTagAtStart(trimmed, 'blockquote');
+  return open !== null && hasXEmbedClass(open.attrs);
 }
 
 /** Returns `true` when a line is the companion X `widgets.js` script tag and nothing else. */
 export function isXWidgetsScriptLine(line: string): boolean {
   const trimmed = line.trim();
-  const match = /^<script\b([^>]*)>\s*<\/script>$/i.exec(trimmed);
-  if (!match) return false;
-  const attrs = readTagAttributes(match[1] ?? '');
-  const src = (attrs.get('src') ?? '').trim();
+  if (!trimmed || trimmed.length > MAX_OPEN_TAG_BYTES) return false;
+  const open = parseOpeningTagAtStart(trimmed, 'script');
+  if (!open) return false;
+  const src = (open.attrs.get('src') ?? '').trim();
   if (!src) return false;
-  try {
-    const parsed = new URL(src);
-    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return false;
-    return X_WIDGET_SCRIPT_HOSTS.has(parsed.hostname.toLowerCase()) && parsed.pathname === '/widgets.js';
-  } catch {
+  if (!X_WIDGET_SCRIPT_SRCS.has(decodeHtmlEntities(src).trim().toLowerCase())) {
     return false;
   }
+  const rest = trimmed.slice(open.end).trimStart();
+  return /^<\/script\s*>$/i.test(rest);
 }
 
+/**
+ * Decodes the exact 17 named HTML entities and valid numeric character references matching
+ * `rust/crates/brulion-markdown/src/xembed.rs::decode_html_entities`.
+ * Invalid code points (`0`, UTF-16 surrogates `0xD800..=0xDFFF`, `> 0x10FFFF`, or overlong
+ * entities > 15 chars) are preserved verbatim.
+ */
 export function decodeHtmlEntities(input: string): string {
   if (!input.includes('&')) return input;
-  return input.replace(/&(#x[0-9a-fA-F]+|#[0-9]+|[A-Za-z]+);/g, (full, body: string) => {
-    if (body.startsWith('#x') || body.startsWith('#X')) {
-      const cp = Number.parseInt(body.slice(2), 16);
-      if (Number.isFinite(cp) && cp > 0 && cp <= 0x10ffff && !(cp >= 0xd800 && cp <= 0xdfff)) {
-        return String.fromCodePoint(cp);
+  let out = '';
+  let cursor = 0;
+  while (cursor < input.length) {
+    const amp = input.indexOf('&', cursor);
+    if (amp < 0) {
+      out += input.slice(cursor);
+      break;
+    }
+    out += input.slice(cursor, amp);
+    const afterStart = amp + 1;
+    const maxScan = Math.min(input.length, afterStart + 16);
+    const semi = input.indexOf(';', afterStart);
+    if (semi >= afterStart && semi < maxScan) {
+      const entity = input.slice(afterStart, semi);
+      const decoded = decodeSingleEntity(entity);
+      if (decoded !== null) {
+        out += decoded;
+        cursor = semi + 1;
+        continue;
       }
-      return full;
     }
-    if (body.startsWith('#')) {
-      const cp = Number.parseInt(body.slice(1), 10);
-      if (Number.isFinite(cp) && cp > 0 && cp <= 0x10ffff && !(cp >= 0xd800 && cp <= 0xdfff)) {
-        return String.fromCodePoint(cp);
-      }
-      return full;
-    }
-    switch (body.toLowerCase()) {
-      case 'amp':
-        return '&';
-      case 'lt':
-        return '<';
-      case 'gt':
-        return '>';
-      case 'quot':
-        return '"';
-      case 'apos':
-        return "'";
-      case 'nbsp':
-        return '\u00a0';
-      case 'mdash':
-        return '—';
-      case 'ndash':
-        return '–';
-      case 'hellip':
-        return '…';
-      case 'ldquo':
-        return '“';
-      case 'rdquo':
-        return '”';
-      case 'lsquo':
-        return '‘';
-      case 'rsquo':
-        return '’';
-      default:
-        return full;
-    }
-  });
+    out += '&';
+    cursor = afterStart;
+  }
+  return out;
 }
 
-function pushTextWithAutolinks(runs: RichXEmbedRun[], rawText: string): void {
-  if (!rawText) return;
-  const urlRe = /https?:\/\/[^\s<>]+/g;
-  let last = 0;
-  let match: RegExpExecArray | null;
-  while ((match = urlRe.exec(rawText)) !== null) {
-    if (match.index > last) {
-      runs.push({ kind: 'text', text: rawText.slice(last, match.index) });
+function decodeSingleEntity(entity: string): string | null {
+  if (entity.startsWith('#')) {
+    const num = entity.slice(1);
+    let code = Number.NaN;
+    if (num.startsWith('x') || num.startsWith('X')) {
+      const hex = num.slice(1);
+      if (/^[0-9a-fA-F]+$/.test(hex)) {
+        code = Number.parseInt(hex, 16);
+      }
+    } else if (/^[0-9]+$/.test(num)) {
+      code = Number.parseInt(num, 10);
     }
-    let href = match[0]!;
-    let trailing = '';
-    while (href.length > 0 && /[.,!?;:)\]]$/.test(href)) {
-      trailing = href.slice(-1) + trailing;
-      href = href.slice(0, -1);
+    if (
+      Number.isFinite(code) &&
+      code > 0 &&
+      code <= 0x10ffff &&
+      !(code >= 0xd800 && code <= 0xdfff)
+    ) {
+      return String.fromCodePoint(code);
     }
-    if (isSafeExternalUrl(href)) {
-      runs.push({ kind: 'link', label: href, href });
+    return null;
+  }
+  return Object.prototype.hasOwnProperty.call(NAMED_HTML_ENTITIES, entity)
+    ? NAMED_HTML_ENTITIES[entity]!
+    : null;
+}
+
+function sanitizeLang(raw: string | undefined): string | undefined {
+  if (!raw) return undefined;
+  const t = raw.trim();
+  return LANG_RE.test(t) ? t : undefined;
+}
+
+function sanitizeDir(raw: string | undefined): string | undefined {
+  if (!raw) return undefined;
+  const low = raw.trim().toLowerCase();
+  return low === 'ltr' || low === 'rtl' || low === 'auto' ? low : undefined;
+}
+
+function cleanDateLabel(label: string): string | undefined {
+  const t = label.trim();
+  if (!t || parseXPostUrl(t) !== null) return undefined;
+  return t;
+}
+
+/**
+ * Parses `"— Michael Helcig (@mhelcig)"` -> `{ authorName: "Michael Helcig", authorHandle: "mhelcig" }`
+ * and standalone `"— @mhelcig"` -> `{ authorHandle: "mhelcig" }`, matching `xembed.rs::parse_attribution`.
+ */
+function parseAttribution(raw: string): { authorName?: string; authorHandle?: string } {
+  let s = raw.trim();
+  while (s.length > 0) {
+    if (s.startsWith('\u2014') || s.startsWith('\u2013')) {
+      s = s.slice(1).trimStart();
+    } else if (s.startsWith('--')) {
+      s = s.slice(2).trimStart();
+    } else if (s.startsWith('-')) {
+      s = s.slice(1).trimStart();
     } else {
-      runs.push({ kind: 'text', text: href });
+      break;
     }
-    if (trailing) {
-      runs.push({ kind: 'text', text: trailing });
+  }
+  if (!s) return {};
+
+  // Trailing `(@handle)` (last occurrence, so names containing parentheses keep working)
+  const open = s.lastIndexOf('(@');
+  if (open >= 0) {
+    const after = s.slice(open + 2);
+    const close = after.indexOf(')');
+    if (close >= 0) {
+      const candidate = after.slice(0, close).trim();
+      if (HANDLE_RE.test(candidate)) {
+        const namePart = s.slice(0, open).trim();
+        return {
+          ...(namePart ? { authorName: namePart } : {}),
+          authorHandle: candidate,
+        };
+      }
     }
-    last = match.index + match[0]!.length;
   }
-  if (last < rawText.length) {
-    runs.push({ kind: 'text', text: rawText.slice(last) });
+
+  // Standalone `@handle`
+  if (s.startsWith('@')) {
+    const stripped = s.slice(1);
+    if (HANDLE_RE.test(stripped)) {
+      return { authorHandle: stripped };
+    }
   }
+
+  return { authorName: s };
+}
+
+function pushText(runs: RichXEmbedRun[], text: string): void {
+  if (!text) return;
+  const prev = runs[runs.length - 1];
+  if (prev && prev.kind === 'text') {
+    prev.text += text;
+  } else {
+    runs.push({ kind: 'text', text });
+  }
+}
+
+function pushBreak(runs: RichXEmbedRun[]): void {
+  if (runs.length > 0 && runs[runs.length - 1]!.kind !== 'break') {
+    runs.push({ kind: 'break' });
+  }
+}
+
+function trimRuns(runs: RichXEmbedRun[]): RichXEmbedRun[] {
+  while (runs.length > 0 && runs[0]!.kind === 'break') {
+    runs.shift();
+  }
+  while (runs.length > 0 && runs[runs.length - 1]!.kind === 'break') {
+    runs.pop();
+  }
+  const first = runs[0];
+  if (first && first.kind === 'text') {
+    first.text = first.text.trimStart();
+    if (!first.text) runs.shift();
+  }
+  const last = runs[runs.length - 1];
+  if (last && last.kind === 'text') {
+    last.text = last.text.trimEnd();
+    if (!last.text) runs.pop();
+  }
+  return runs;
+}
+
+function countChar(s: string, ch: string): number {
+  let n = 0;
+  for (let i = 0; i < s.length; i += 1) {
+    if (s[i] === ch) n += 1;
+  }
+  return n;
+}
+
+function stripTrailingUrlPunct(url: string): { clean: string; trailingLen: number } {
+  let clean = url;
+  while (clean.length > 0) {
+    const last = clean[clean.length - 1]!;
+    let drop = false;
+    if (
+      last === '.' ||
+      last === ',' ||
+      last === ';' ||
+      last === ':' ||
+      last === '!' ||
+      last === '?'
+    ) {
+      drop = true;
+    } else if (last === ')') {
+      drop = countChar(clean, ')') > countChar(clean, '(');
+    } else if (last === ']') {
+      drop = countChar(clean, ']') > countChar(clean, '[');
+    }
+    if (drop) {
+      clean = clean.slice(0, -1);
+    } else {
+      break;
+    }
+  }
+  return { clean, trailingLen: url.length - clean.length };
+}
+
+function isAlphanumericChar(ch: string): boolean {
+  return /[\p{L}\p{N}]/u.test(ch);
+}
+
+function pushLineWithAutolinks(runs: RichXEmbedRun[], line: string): void {
+  let cursor = 0;
+  while (cursor < line.length) {
+    const rest = line.slice(cursor);
+    const restLower = rest.toLowerCase();
+    const nextHttps = restLower.indexOf('https://');
+    const nextHttp = restLower.indexOf('http://');
+    let rel = -1;
+    if (nextHttps >= 0 && nextHttp >= 0) {
+      rel = Math.min(nextHttps, nextHttp);
+    } else if (nextHttps >= 0) {
+      rel = nextHttps;
+    } else if (nextHttp >= 0) {
+      rel = nextHttp;
+    }
+    if (rel < 0) {
+      pushText(runs, rest);
+      break;
+    }
+
+    const urlStart = cursor + rel;
+    if (urlStart > cursor) {
+      const prevChars = Array.from(line.slice(0, urlStart));
+      const prev = prevChars[prevChars.length - 1];
+      if (prev && isAlphanumericChar(prev)) {
+        const advance = urlStart + 4;
+        pushText(runs, line.slice(cursor, advance));
+        cursor = advance;
+        continue;
+      }
+      pushText(runs, line.slice(cursor, urlStart));
+    }
+
+    const afterStart = line.slice(urlStart);
+    const stopMatch = /[\s<>"']/.exec(afterStart);
+    const rawEnd = stopMatch ? stopMatch.index : afterStart.length;
+    const candidate = afterStart.slice(0, rawEnd);
+    const { clean, trailingLen } = stripTrailingUrlPunct(candidate);
+    if (isSafeExternalUrl(clean) && clean.length > 'https://'.length) {
+      runs.push({ kind: 'link', label: clean, href: clean });
+      if (trailingLen > 0) {
+        pushText(runs, candidate.slice(candidate.length - trailingLen));
+      }
+    } else {
+      pushText(runs, candidate);
+    }
+    cursor = urlStart + rawEnd;
+  }
+}
+
+function pushDecodedTextWithAutolinks(runs: RichXEmbedRun[], raw: string): void {
+  const decoded = decodeHtmlEntities(raw);
+  const lines = decoded.split('\n');
+  for (let i = 0; i < lines.length; i += 1) {
+    if (i > 0) {
+      pushBreak(runs);
+    }
+    pushLineWithAutolinks(runs, lines[i]!);
+  }
+}
+
+function findClosingTag(html: string, from: number, tagName: string): { start: number; end: number } | null {
+  const re = new RegExp(`</${tagName}\\s*>`, 'gi');
+  re.lastIndex = from;
+  const m = re.exec(html);
+  if (!m) return null;
+  return { start: m.index, end: m.index + m[0]!.length };
+}
+
+function matchAnyTagAt(s: string, pos: number): number | null {
+  if (s.startsWith('<!--', pos)) {
+    const end = s.indexOf('-->', pos + 4);
+    return end >= 0 ? end + 3 - pos : null;
+  }
+  if (s[pos] !== '<') return null;
+  let i = pos + 1;
+  if (s[i] === '/') i += 1;
+  if (i >= s.length || !/[A-Za-z]/.test(s[i]!)) return null;
+  const limit = Math.min(s.length, pos + MAX_OPEN_TAG_BYTES);
+  let quote: string | null = null;
+  while (i < limit) {
+    const ch = s[i]!;
+    if (quote !== null) {
+      if (ch === quote) quote = null;
+    } else if (ch === '"' || ch === "'") {
+      quote = ch;
+    } else if (ch === '>') {
+      return i + 1 - pos;
+    }
+    i += 1;
+  }
+  return null;
+}
+
+function stripTagsAndDecode(html: string): string {
+  let raw = '';
+  let i = 0;
+  while (i < html.length) {
+    if (html[i] === '<') {
+      const tagLen = matchAnyTagAt(html, i);
+      if (tagLen !== null) {
+        i += tagLen;
+        continue;
+      }
+    }
+    raw += html[i]!;
+    i += 1;
+  }
+  return decodeHtmlEntities(raw);
+}
+
+function tokenizeInlineHtml(html: string): RichXEmbedRun[] {
+  const runs: RichXEmbedRun[] = [];
+  let i = 0;
+  let textStart = 0;
+
+  while (i < html.length) {
+    if (html[i] !== '<') {
+      i += 1;
+      continue;
+    }
+    if (i > textStart) {
+      pushDecodedTextWithAutolinks(runs, html.slice(textStart, i));
+    }
+
+    const slice = html.slice(i);
+    // `<br>` / `<br/>` / `<br />`
+    const brMatch = /^<br\s*\/?>/i.exec(slice);
+    if (brMatch) {
+      pushBreak(runs);
+      i += brMatch[0]!.length;
+      textStart = i;
+      continue;
+    }
+
+    // `<script>` / `<style>`: skip element + body completely
+    const scriptOpen = parseOpeningTagAtStart(slice, 'script');
+    if (scriptOpen) {
+      const close = findClosingTag(html, i + scriptOpen.end, 'script');
+      i = close ? close.end : html.length;
+      textStart = i;
+      continue;
+    }
+    const styleOpen = parseOpeningTagAtStart(slice, 'style');
+    if (styleOpen) {
+      const close = findClosingTag(html, i + styleOpen.end, 'style');
+      i = close ? close.end : html.length;
+      textStart = i;
+      continue;
+    }
+
+    // `<a ...>label</a>`
+    const aOpen = parseOpeningTagAtStart(slice, 'a');
+    if (aOpen) {
+      const close = findClosingTag(html, i + aOpen.end, 'a');
+      if (close) {
+        const rawLabel = stripTagsAndDecode(html.slice(i + aOpen.end, close.start));
+        const href = (aOpen.attrs.get('href') ?? '').trim();
+        const label = rawLabel.trim().length > 0 ? rawLabel : href;
+        if (href && isSafeExternalUrl(href) && label.length > 0) {
+          runs.push({ kind: 'link', label, href });
+        } else if (label.length > 0) {
+          pushText(runs, label);
+        }
+        i = close.end;
+        textStart = i;
+        continue;
+      }
+    }
+
+    // Strip any other HTML tag while keeping inner text
+    const tagLen = matchAnyTagAt(html, i);
+    if (tagLen !== null) {
+      i += tagLen;
+      textStart = i;
+      continue;
+    }
+
+    // Literal `<`
+    textStart = i;
+    i += 1;
+  }
+
+  if (textStart < html.length) {
+    pushDecodedTextWithAutolinks(runs, html.slice(textStart));
+  }
+
+  return trimRuns(runs);
 }
 
 function parseParagraphRuns(innerHtml: string): RichXEmbedRun[][] {
-  // Strip any embedded script/style elements completely before tokenizing safe text/a/br.
-  const stripped = innerHtml
-    .replace(/<(script|style)\b[^>]*>[\s\S]*?<\/\1>/gi, '')
-    .replace(/\r\n?/g, '\n');
+  const normalized = innerHtml.replace(/\r\n?/g, '\n');
+  const chunks: string[] = [];
+  let current = '';
+  for (const line of normalized.split('\n')) {
+    if (line.trim().length === 0) {
+      if (current.trim().length > 0) {
+        chunks.push(current);
+        current = '';
+      }
+    } else {
+      if (current.length > 0) current += '\n';
+      current += line;
+    }
+  }
+  if (current.trim().length > 0) {
+    chunks.push(current);
+  }
 
-  const chunks = stripped.split(/\n[ \t]*\n+/);
   const paragraphs: RichXEmbedRun[][] = [];
-
   for (const chunk of chunks) {
-    const runs: RichXEmbedRun[] = [];
-    const tokenRe = /<br\s*\/?>|<a\b([^>]*)>([\s\S]*?)<\/a>|<[^>]+>/gi;
-    let cursor = 0;
-    let m: RegExpExecArray | null;
-    while ((m = tokenRe.exec(chunk)) !== null) {
-      if (m.index > cursor) {
-        const plain = decodeHtmlEntities(chunk.slice(cursor, m.index));
-        pushTextWithAutolinks(runs, plain);
-      }
-      const tag = m[0]!;
-      if (/^<br\b/i.test(tag)) {
-        runs.push({ kind: 'break' });
-      } else if (/^<a\b/i.test(tag)) {
-        const attrs = readTagAttributes(m[1] ?? '');
-        const href = (attrs.get('href') ?? '').trim();
-        const label = decodeHtmlEntities((m[2] ?? '').replace(/<[^>]+>/g, '')).trim();
-        if (href && isSafeExternalUrl(href)) {
-          runs.push({ kind: 'link', label: label || href, href });
-        } else if (label) {
-          runs.push({ kind: 'text', text: label });
-        }
-      }
-      cursor = m.index + tag.length;
-    }
-    if (cursor < chunk.length) {
-      const plain = decodeHtmlEntities(chunk.slice(cursor));
-      pushTextWithAutolinks(runs, plain);
-    }
-    const hasContent = runs.some(
-      (r) => r.kind === 'link' || (r.kind === 'text' && r.text.trim().length > 0),
-    );
-    if (hasContent) {
+    const runs = tokenizeInlineHtml(chunk);
+    if (runs.length > 0) {
       paragraphs.push(runs);
     }
   }
   return paragraphs;
 }
 
+function findNextOpeningTag(
+  html: string,
+  from: number,
+  tagName: string,
+): { start: number; attrs: Map<string, string>; bodyStart: number } | null {
+  let cursor = from;
+  while (cursor < html.length) {
+    const lt = html.indexOf('<', cursor);
+    if (lt < 0) return null;
+    const parsed = parseOpeningTagAtStart(html.slice(lt), tagName);
+    if (parsed) {
+      return { start: lt, attrs: parsed.attrs, bodyStart: lt + parsed.end };
+    }
+    cursor = lt + 1;
+  }
+  return null;
+}
+
+interface AnchorHit {
+  start: number;
+  href: string;
+  label: string;
+}
+
+function collectAnchorLinks(html: string): AnchorHit[] {
+  const out: AnchorHit[] = [];
+  let cursor = 0;
+  while (cursor < html.length) {
+    const open = findNextOpeningTag(html, cursor, 'a');
+    if (!open) break;
+    const close = findClosingTag(html, open.bodyStart, 'a');
+    if (!close) {
+      cursor = open.bodyStart;
+      continue;
+    }
+    const href = (open.attrs.get('href') ?? '').trim();
+    const label = stripTagsAndDecode(html.slice(open.bodyStart, close.start));
+    out.push({ start: open.start, href, label });
+    cursor = close.end;
+  }
+  return out;
+}
+
 function parseHtmlEmbedFallback(trimmed: string, index: number): RichXEmbedBlock | null {
-  const firstLine = trimmed.split('\n')[0] ?? '';
-  if (!isXEmbedBlockquoteOpen(firstLine)) return null;
+  if (!trimmed || trimmed.length > MAX_EMBED_BYTES) return null;
 
-  const openMatch = /^<blockquote\b([^>]*)>/i.exec(trimmed);
-  if (!openMatch) return null;
-  const closeIdx = trimmed.toLowerCase().indexOf('</blockquote>', openMatch[0]!.length);
-  if (closeIdx < 0) return null;
+  const bqOpen = parseOpeningTagAtStart(trimmed, 'blockquote');
+  if (!bqOpen || !hasXEmbedClass(bqOpen.attrs)) return null;
 
-  const afterClose = trimmed.slice(closeIdx + '</blockquote>'.length).trim();
-  if (afterClose) {
-    const trailingLines = afterClose
-      .split('\n')
-      .map((l) => l.trim())
-      .filter(Boolean);
-    if (trailingLines.some((line) => !isXWidgetsScriptLine(line))) {
-      return null;
-    }
+  const closeBq = findClosingTag(trimmed, bqOpen.end, 'blockquote');
+  if (!closeBq) return null;
+
+  const trailing = trimmed.slice(closeBq.end).trim();
+  if (trailing && !isXWidgetsScriptLine(trailing)) {
+    return null;
   }
 
-  const bqAttrs = readTagAttributes(openMatch[1] ?? '');
-  const inner = trimmed.slice(openMatch[0]!.length, closeIdx);
-
-  // Extract optional <p ...>...</p>
-  let lang: string | undefined;
-  let dir: string | undefined;
-  let paragraphs: RichXEmbedRun[][] = [];
-  let footer = inner;
-
-  const pMatch = /<p\b([^>]*)>([\s\S]*?)<\/p>/i.exec(inner);
-  if (pMatch) {
-    const pAttrs = readTagAttributes(pMatch[1] ?? '');
-    const rawLang = pAttrs.get('lang')?.trim();
-    const rawDir = pAttrs.get('dir')?.trim().toLowerCase();
-    if (rawLang && /^[A-Za-z0-9-]{2,16}$/.test(rawLang)) lang = rawLang;
-    if (rawDir === 'ltr' || rawDir === 'rtl' || rawDir === 'auto') dir = rawDir;
-    paragraphs = parseParagraphRuns(pMatch[2] ?? '');
-    footer = inner.slice(pMatch.index + pMatch[0]!.length);
-  }
-
-  // Find status link (last matching X status link in footer, fallback to whole inner HTML)
-  const linkRe = /<a\b([^>]*)>([\s\S]*?)<\/a>/gi;
-  let statusParsed: ParsedXPostUrl | null = null;
-  let dateLabel: string | undefined;
-  let statusLinkStart = -1;
-
-  for (const searchIn of [footer, inner]) {
-    let lm: RegExpExecArray | null;
-    linkRe.lastIndex = 0;
-    while ((lm = linkRe.exec(searchIn)) !== null) {
-      const attrs = readTagAttributes(lm[1] ?? '');
-      const href = attrs.get('href') ?? '';
-      const parsed = parseXPostUrl(href);
-      if (parsed) {
-        statusParsed = parsed;
-        const labelText = decodeHtmlEntities((lm[2] ?? '').replace(/<[^>]+>/g, '')).trim();
-        dateLabel = labelText || undefined;
-        if (searchIn === footer) {
-          statusLinkStart = lm.index;
-        }
-      }
-    }
-    if (statusParsed) break;
-  }
-  if (!statusParsed) return null;
-
-  // Parse author name & handle from footer text before the status link: `— Michael Helcig (@mhelcig)`
-  let authorName: string | undefined;
-  let authorHandle: string | undefined = statusParsed.authorHandle;
-  const authorRegion = (statusLinkStart >= 0 ? footer.slice(0, statusLinkStart) : footer)
-    .replace(/<[^>]+>/g, ' ');
-  const decodedAuthor = decodeHtmlEntities(authorRegion)
-    .replace(/^[\s—–-]+/, '')
-    .trim();
-  if (decodedAuthor) {
-    const handleMatch = /\(@([A-Za-z0-9_]{1,32})\)\s*$/.exec(decodedAuthor);
-    if (handleMatch) {
-      authorHandle = handleMatch[1]!;
-      const namePart = decodedAuthor.slice(0, handleMatch.index).trim();
-      if (namePart) authorName = namePart;
-    } else {
-      authorName = decodedAuthor;
-    }
-  }
+  const bqAttrs = bqOpen.attrs;
+  const inner = trimmed.slice(bqOpen.end, closeBq.start);
 
   const themeRaw = bqAttrs.get('data-theme')?.trim().toLowerCase();
   const themeHint = themeRaw === 'dark' || themeRaw === 'light' ? themeRaw : undefined;
-  const hideCards = bqAttrs.get('data-cards')?.trim().toLowerCase() === 'hidden' ? true : undefined;
   const hideThread =
     bqAttrs.get('data-conversation')?.trim().toLowerCase() === 'none' ? true : undefined;
+  const hideCards =
+    bqAttrs.get('data-cards')?.trim().toLowerCase() === 'hidden' ? true : undefined;
+  let lang = sanitizeLang(bqAttrs.get('data-lang'));
+  let dir: string | undefined;
+
+  // Iterate ALL `<p ...>...</p>` blocks and collect everything outside `<p>` as `tailHtml`.
+  const paragraphs: RichXEmbedRun[][] = [];
+  let tailHtml = '';
+  let cursor = 0;
+  while (cursor < inner.length) {
+    const pOpen = findNextOpeningTag(inner, cursor, 'p');
+    if (!pOpen) {
+      tailHtml += inner.slice(cursor);
+      break;
+    }
+    tailHtml += inner.slice(cursor, pOpen.start);
+    if (!lang) {
+      lang = sanitizeLang(pOpen.attrs.get('lang'));
+    }
+    if (!dir) {
+      dir = sanitizeDir(pOpen.attrs.get('dir'));
+    }
+    const pClose = findClosingTag(inner, pOpen.bodyStart, 'p');
+    const pBody = inner.slice(pOpen.bodyStart, pClose ? pClose.start : inner.length);
+    paragraphs.push(...parseParagraphRuns(pBody));
+    cursor = pClose ? pClose.end : inner.length;
+  }
+
+  // Locate canonical status link (prefer last matching link in `tailHtml`, fallback to all of `inner`)
+  const tailLinks = collectAnchorLinks(tailHtml);
+  let matchedLink: { parsed: ParsedXPostUrl; label: string; start: number } | undefined;
+  for (let i = tailLinks.length - 1; i >= 0; i -= 1) {
+    const link = tailLinks[i]!;
+    const parsed = parseXPostUrl(link.href);
+    if (parsed) {
+      matchedLink = { parsed, label: link.label, start: link.start };
+      break;
+    }
+  }
+
+  let statusParsed: ParsedXPostUrl | undefined;
+  let dateLabel: string | undefined;
+  let attributionPrefix = '';
+
+  if (matchedLink) {
+    statusParsed = matchedLink.parsed;
+    dateLabel = cleanDateLabel(matchedLink.label);
+    attributionPrefix = stripTagsAndDecode(tailHtml.slice(0, matchedLink.start));
+  } else {
+    const allLinks = collectAnchorLinks(inner);
+    for (let i = allLinks.length - 1; i >= 0; i -= 1) {
+      const link = allLinks[i]!;
+      const parsed = parseXPostUrl(link.href);
+      if (parsed) {
+        statusParsed = parsed;
+        dateLabel = cleanDateLabel(link.label);
+        break;
+      }
+    }
+    if (!statusParsed) return null;
+    attributionPrefix = stripTagsAndDecode(tailHtml);
+  }
+
+  const { authorName, authorHandle: parsedHandle } = parseAttribution(attributionPrefix);
+  const authorHandle = parsedHandle ?? statusParsed.authorHandle;
 
   return {
     index,
@@ -386,37 +825,99 @@ function parseHtmlEmbedFallback(trimmed: string, index: number): RichXEmbedBlock
   };
 }
 
-function parseMarkdownEmbedFallback(trimmed: string, index: number): RichXEmbedBlock | null {
-  if (trimmed.includes('\n')) return null;
+function parsePositivePx(raw: string): number | null {
+  const s = raw.trim();
+  if (!s || s.length > 5 || !/^[0-9]+$/.test(s)) return null;
+  const val = Number.parseInt(s, 10);
+  return val >= 1 && val <= 16_384 ? val : null;
+}
 
-  // `![caption](url)` or `![caption](<url>)`
-  const mdMatch = /^!\[([^\]\n]*)\]\(\s*(?:<([^>\n]+)>|([^\s)]+))\s*\)$/.exec(trimmed);
-  if (mdMatch) {
-    const caption = (mdMatch[1] ?? '').trim() || undefined;
-    const rawUrl = (mdMatch[2] ?? mdMatch[3] ?? '').trim();
-    const parsed = parseXPostUrl(rawUrl);
-    if (!parsed) return null;
-    return {
-      index,
-      startLine: 0,
-      source: trimmed,
-      sourceKind: 'markdownImage',
-      statusId: parsed.statusId,
-      url: parsed.canonicalUrl,
-      ...(parsed.authorHandle ? { authorHandle: parsed.authorHandle } : {}),
-      ...(caption ? { caption } : {}),
-    };
+function parseDimToken(token: string): boolean {
+  const trimmed = token.trim();
+  if (parsePositivePx(trimmed) !== null) return true;
+  const xIdx = trimmed.toLowerCase().indexOf('x');
+  const sepIdx = xIdx >= 0 ? xIdx : trimmed.indexOf('×');
+  if (sepIdx > 0) {
+    const w = parsePositivePx(trimmed.slice(0, sepIdx));
+    const h = parsePositivePx(trimmed.slice(sepIdx + 1));
+    return w !== null && h !== null;
   }
+  return false;
+}
 
-  // `![[url]]` or `![[url|caption]]`
-  const wikiMatch = /^!\[\[([^\]\n]+)\]\]$/.exec(trimmed);
-  if (wikiMatch) {
-    const inner = wikiMatch[1]!;
+/** Strips Obsidian `|width` / `|widthxheight` sizing suffix from embed alt/caption text. */
+function cleanEmbedCaption(raw: string): string | undefined {
+  const trimmed = raw.trim();
+  if (!trimmed) return undefined;
+  if (parseDimToken(trimmed)) return undefined;
+  const pipeIdx = trimmed.lastIndexOf('|');
+  if (pipeIdx >= 0 && parseDimToken(trimmed.slice(pipeIdx + 1))) {
+    const left = trimmed.slice(0, pipeIdx).trim();
+    return left || undefined;
+  }
+  return trimmed;
+}
+
+function findUnescapedCloseBracket(s: string, start: number): number {
+  let i = start;
+  while (i < s.length) {
+    const ch = s[i]!;
+    if (ch === '\\') {
+      i += 2;
+    } else if (ch === ']') {
+      return i;
+    } else if (ch === '[') {
+      return -1;
+    } else {
+      i += 1;
+    }
+  }
+  return -1;
+}
+
+function isMdTitle(tail: string): boolean {
+  return (
+    tail.length >= 2 &&
+    ((tail.startsWith('"') && tail.endsWith('"')) ||
+      (tail.startsWith("'") && tail.endsWith("'")) ||
+      (tail.startsWith('(') && tail.endsWith(')')))
+  );
+}
+
+function extractMdImageUrl(dest: string): string | null {
+  if (dest.startsWith('<')) {
+    const end = dest.indexOf('>', 1);
+    if (end < 0) return null;
+    const url = dest.slice(1, end).trim();
+    const tail = dest.slice(end + 1).trim();
+    if (!tail || isMdTitle(tail)) {
+      return url;
+    }
+    return null;
+  }
+  const wsMatch = /\s/.exec(dest);
+  const split = wsMatch ? wsMatch.index : dest.length;
+  const url = dest.slice(0, split);
+  const tail = dest.slice(split).trim();
+  if (!tail || isMdTitle(tail)) {
+    return url;
+  }
+  return null;
+}
+
+function parseMarkdownEmbedFallback(trimmed: string, index: number): RichXEmbedBlock | null {
+  if (!trimmed || trimmed.includes('\n') || trimmed.length > MAX_OPEN_TAG_BYTES) return null;
+
+  // 1. Wiki-embed `![[https://x.com/.../status/...(|caption)]]`
+  if (trimmed.startsWith('![[') && trimmed.endsWith(']]') && trimmed.length > 5) {
+    const inner = trimmed.slice(3, -2);
+    if (inner.includes(']]') || inner.includes('[[')) return null;
     const pipe = inner.indexOf('|');
     const rawUrl = (pipe >= 0 ? inner.slice(0, pipe) : inner).trim();
-    const caption = (pipe >= 0 ? inner.slice(pipe + 1) : '').trim() || undefined;
+    const rawDisplay = (pipe >= 0 ? inner.slice(pipe + 1) : '').trim();
     const parsed = parseXPostUrl(rawUrl);
     if (!parsed) return null;
+    const caption = cleanEmbedCaption(rawDisplay);
     return {
       index,
       startLine: 0,
@@ -429,7 +930,30 @@ function parseMarkdownEmbedFallback(trimmed: string, index: number): RichXEmbedB
     };
   }
 
-  return null;
+  // 2. Markdown image `![alt](url)`, `![alt](<url>)`, or `![alt](url "title")`
+  if (!trimmed.startsWith('![') || !trimmed.endsWith(')')) return null;
+  const closeBracket = findUnescapedCloseBracket(trimmed, 2);
+  if (closeBracket < 0) return null;
+  const alt = trimmed.slice(2, closeBracket);
+  if (trimmed[closeBracket + 1] !== '(') return null;
+  const destInner = trimmed.slice(closeBracket + 2, -1).trim();
+  if (!destInner) return null;
+  const rawUrl = extractMdImageUrl(destInner);
+  if (!rawUrl) return null;
+  const parsed = parseXPostUrl(rawUrl);
+  if (!parsed) return null;
+  const caption = cleanEmbedCaption(alt);
+
+  return {
+    index,
+    startLine: 0,
+    source: trimmed,
+    sourceKind: 'markdownImage',
+    statusId: parsed.statusId,
+    url: parsed.canonicalUrl,
+    ...(parsed.authorHandle ? { authorHandle: parsed.authorHandle } : {}),
+    ...(caption ? { caption } : {}),
+  };
 }
 
 /**

@@ -1777,3 +1777,45 @@ fn html_x_post_embeds() {
     let md = zip_of(&export_with("markdown-zip", &input));
     assert_eq!(text_of(&md, "Skarbiec/X.md"), note);
 }
+
+#[test]
+fn html_x_post_embeds_video_mirrors_entities_and_polish_diacritics() {
+    let note = concat!(
+        "# Wpisy ąćęłńóśźż\n\n",
+        "<blockquote class=\"twitter-video\" data-lang=\"pl\" data-cards=\"hidden\"><p dir=\"rtl\">",
+        "Zażółć gęślą jaźń: https://en.wikipedia.org/wiki/Rust_(programming_language) &#xD800; &#x110000; &#0;",
+        "</p>&mdash; Łukasz Żółć (@lukasz_zolc) ",
+        "<a href=\"https://vxtwitter.com/lukasz_zolc/status/777888999/video/1\">19 grudnia 2026</a>",
+        "</blockquote>\n",
+        "<script async src=\"//platform.twitter.com/widgets.js\"></script>\n\n",
+        "![Wpis o żółwiu|400](https://fxtwitter.com/lukasz_zolc/status/777888999 \"Tytuł\")\n\n",
+        "Inline mirror: ![](https://fixupx.com/janusz/status/555444333) oraz obrazek ![](https://example.com/żółw.png)\n",
+    );
+    let input = ExportInput {
+        files: vec![text("Zażółć.md", note)],
+        vault_name: "Skarbiec".to_owned(),
+        ..ExportInput::default()
+    };
+
+    // Mirror X URLs must never be collected as downloadable web pictures.
+    let pics = web_picture_targets(&input);
+    assert_eq!(pics, vec!["https://example.com/żółw.png".to_owned()]);
+
+    let html = html_of("html-single", &input, "");
+    assert!(html.contains("Łukasz Żółć"), "{html}");
+    assert!(html.contains("@lukasz_zolc"), "{html}");
+    assert!(html.contains("Zażółć gęślą jaźń"), "{html}");
+    assert!(
+        html.contains("href=\"https://en.wikipedia.org/wiki/Rust_(programming_language)\""),
+        "{html}"
+    );
+    assert!(html.contains("&amp;#xD800;"), "{html}");
+    assert!(html.contains("&amp;#x110000;"), "{html}");
+    assert!(html.contains("&amp;#0;"), "{html}");
+    assert!(html.contains("https://x.com/lukasz_zolc/status/777888999"));
+    assert!(html.contains("href=\"https://x.com/janusz/status/555444333\""));
+    assert!(!html.contains("<script"));
+    assert!(!html.contains("platform.twitter.com/widgets.js"));
+    assert!(!html.contains("<img src=\"https://fxtwitter.com/"));
+    assert!(!html.contains("<img src=\"https://fixupx.com/"));
+}

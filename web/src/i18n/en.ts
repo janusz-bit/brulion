@@ -2029,6 +2029,8 @@ export const en: TranslationDict = {
   agentsAcpNoInstalledHint: 'No local ACP agent detected yet. Install Claude Code, Codex, OpenCode, or Antigravity, add a custom ACP command, or connect a remote computer.',
   agentsAcpInstalledBadge: 'Ready',
   agentsAcpMissingBadge: 'Not installed',
+  agentsAcpSelectedBadge: 'Selected',
+  agentsAcpCustomBadge: 'Custom',
   agentsAcpLiveSessionsTitle: 'Active ACP sessions',
   agentsAcpNoLiveSessions: 'Sessions start automatically when you send a message in any thread.',
   agentsAcpAutoStartHint: 'Start a thread — {agent} receives it automatically over ACP.',

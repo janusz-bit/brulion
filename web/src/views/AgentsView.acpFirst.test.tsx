@@ -1218,9 +1218,13 @@ describe('AgentsView ACP-first T3Code & Notes integration', () => {
     expect(harness.calls.some((c) => c.cmd === 'acp_thread_send')).toBe(false);
 
     // 3. Pick Codex, choose worktree, toggle Notes access ON, and submit
+    // Verify composer, header, and delegate modal each expose a unique notes-access testid
+    expect(screen.getAllByTestId('agents-notes-access-toggle')).toHaveLength(1);
+    expect(screen.getAllByTestId('agents-header-notes-access-toggle')).toHaveLength(1);
+    expect(screen.getAllByTestId('acp-delegate-notes-access-toggle')).toHaveLength(1);
     fireEvent.click(within(modal).getByTestId('acp-delegate-agent-codex'));
     fireEvent.click(within(modal).getByTestId('acp-delegate-env-worktree'));
-    const modalNotesToggle = within(modal).getByTestId('agents-notes-access-toggle');
+    const modalNotesToggle = within(modal).getByTestId('acp-delegate-notes-access-toggle');
     expect(modalNotesToggle).toHaveAttribute('aria-pressed', 'false');
     fireEvent.click(modalNotesToggle);
     expect(modalNotesToggle).toHaveAttribute('aria-pressed', 'true');

@@ -6287,19 +6287,74 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
 
       case 'agents.send': {
         const p = params as RpcParams<'agents.send'>;
+        const nonEmptyTrimmed = (raw?: string): string | undefined => {
+          if (raw === undefined) return undefined;
+          const t = raw.trim();
+          return t.length > 0 ? t : undefined;
+        };
+        const applyOptTrimmed = <
+          K extends
+            | 'branch'
+            | 'acpAgentId'
+            | 'acpSessionId'
+            | 'worktreePath'
+            | 'envMode'
+            | 'targetDeviceId',
+        >(
+          target: AgentThread,
+          key: K,
+          incoming: string | undefined,
+        ) => {
+          if (incoming === undefined) return;
+          const trimmed = incoming.trim();
+          if (trimmed.length > 0) {
+            target[key] = trimmed;
+          } else {
+            delete target[key];
+          }
+        };
         let thread = p.threadId ? threads.find((th) => th.id === p.threadId) : undefined;
-        if (!thread) {
+        if (thread) {
+          const nextProject = nonEmptyTrimmed(p.project);
+          if (nextProject) thread.project = nextProject;
+          const nextModel = nonEmptyTrimmed(p.model);
+          if (nextModel) thread.model = nextModel;
+          if (p.mode !== undefined) thread.mode = p.mode;
+          if (p.notesAccess !== undefined) thread.notesAccess = p.notesAccess;
+          applyOptTrimmed(thread, 'branch', p.branch);
+          applyOptTrimmed(thread, 'acpAgentId', p.acpAgentId);
+          applyOptTrimmed(thread, 'acpSessionId', p.acpSessionId);
+          applyOptTrimmed(thread, 'worktreePath', p.worktreePath);
+          applyOptTrimmed(thread, 'envMode', p.envMode);
+          applyOptTrimmed(thread, 'targetDeviceId', p.targetDeviceId);
+        } else {
+          const mode = p.mode ?? 'notes';
+          const notesAccess =
+            p.notesAccess !== undefined ? p.notesAccess : mode === 'notes' ? true : undefined;
+          const branch = nonEmptyTrimmed(p.branch);
+          const acpAgentId = nonEmptyTrimmed(p.acpAgentId);
+          const acpSessionId = nonEmptyTrimmed(p.acpSessionId);
+          const worktreePath = nonEmptyTrimmed(p.worktreePath);
+          const envMode = nonEmptyTrimmed(p.envMode);
+          const targetDeviceId = nonEmptyTrimmed(p.targetDeviceId);
           thread = {
             id: nextId('thread'),
             title: (p.message ?? 'Nowy wątek').slice(0, 48),
-            project: p.project ?? 'Notatki',
-            model: p.model ?? 'Claude Sonnet',
-            mode: p.mode ?? 'notes',
+            project: nonEmptyTrimmed(p.project) ?? 'Notatki',
+            model: nonEmptyTrimmed(p.model) ?? 'Claude Sonnet',
+            mode,
             state: 'idle',
             updatedAgo: 'teraz',
             updatedAtMs: Date.now(),
             changedFilesCount: 0,
             messages: [],
+            ...(notesAccess !== undefined ? { notesAccess } : {}),
+            ...(branch ? { branch } : {}),
+            ...(acpAgentId ? { acpAgentId } : {}),
+            ...(acpSessionId ? { acpSessionId } : {}),
+            ...(worktreePath ? { worktreePath } : {}),
+            ...(envMode ? { envMode } : {}),
+            ...(targetDeviceId ? { targetDeviceId } : {}),
           };
           threads.unshift(thread);
         }
@@ -6418,19 +6473,91 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
 
       case 'agents.recordTurn': {
         const p = params as RpcParams<'agents.recordTurn'>;
+        const nonEmptyTrimmed = (raw?: string): string | undefined => {
+          if (raw === undefined) return undefined;
+          const t = raw.trim();
+          return t.length > 0 ? t : undefined;
+        };
+        const applyOptTrimmed = <
+          K extends
+            | 'acpAgentId'
+            | 'acpSessionId'
+            | 'worktreePath'
+            | 'branch'
+            | 'envMode'
+            | 'targetDeviceId'
+            | 'parentThreadId'
+            | 'forkFromMessageId'
+            | 'branchLabel',
+        >(
+          target: AgentThread,
+          key: K,
+          incoming: string | undefined,
+        ) => {
+          if (incoming === undefined) return;
+          const trimmed = incoming.trim();
+          if (trimmed.length > 0) {
+            target[key] = trimmed;
+          } else {
+            delete target[key];
+          }
+        };
         let thread = p.threadId ? threads.find((th) => th.id === p.threadId) : undefined;
-        if (!thread) {
+        if (thread) {
+          const nextTitle = nonEmptyTrimmed(p.title);
+          if (nextTitle) thread.title = nextTitle.slice(0, 80);
+          const nextProject = nonEmptyTrimmed(p.project);
+          if (nextProject) thread.project = nextProject;
+          const nextModel = nonEmptyTrimmed(p.model);
+          if (nextModel) thread.model = nextModel;
+          if (p.mode !== undefined) thread.mode = p.mode;
+          if (p.notesAccess !== undefined) thread.notesAccess = p.notesAccess;
+          applyOptTrimmed(thread, 'acpAgentId', p.acpAgentId);
+          applyOptTrimmed(thread, 'acpSessionId', p.acpSessionId);
+          applyOptTrimmed(thread, 'worktreePath', p.worktreePath);
+          applyOptTrimmed(thread, 'branch', p.branch);
+          applyOptTrimmed(thread, 'envMode', p.envMode);
+          applyOptTrimmed(thread, 'targetDeviceId', p.targetDeviceId);
+          applyOptTrimmed(thread, 'parentThreadId', p.parentThreadId);
+          applyOptTrimmed(thread, 'forkFromMessageId', p.forkFromMessageId);
+          applyOptTrimmed(thread, 'branchLabel', p.branchLabel);
+        } else {
+          const mode = p.mode ?? 'notes';
+          const notesAccess =
+            p.notesAccess !== undefined ? p.notesAccess : mode === 'notes' ? true : undefined;
+          const acpAgentId = nonEmptyTrimmed(p.acpAgentId);
+          const acpSessionId = nonEmptyTrimmed(p.acpSessionId);
+          const worktreePath = nonEmptyTrimmed(p.worktreePath);
+          const branch = nonEmptyTrimmed(p.branch);
+          const envMode = nonEmptyTrimmed(p.envMode);
+          const targetDeviceId = nonEmptyTrimmed(p.targetDeviceId);
+          const parentThreadId = nonEmptyTrimmed(p.parentThreadId);
+          const forkFromMessageId = nonEmptyTrimmed(p.forkFromMessageId);
+          const branchLabel = nonEmptyTrimmed(p.branchLabel);
           thread = {
-            id: p.threadId?.trim() || nextId('thread'),
-            title: (p.title || p.userMessage || 'Nowy wątek').slice(0, 64),
-            project: p.project ?? 'Notatki',
-            model: p.model ?? 'Claude Sonnet',
-            mode: p.mode ?? 'notes',
+            id: nonEmptyTrimmed(p.threadId) ?? nextId('thread'),
+            title: (nonEmptyTrimmed(p.title) ?? nonEmptyTrimmed(p.userMessage) ?? 'Nowy wątek').slice(
+              0,
+              80,
+            ),
+            project: nonEmptyTrimmed(p.project) ?? 'Notatki',
+            model: nonEmptyTrimmed(p.model) ?? 'Claude Sonnet',
+            mode,
             state: 'idle',
             updatedAgo: 'teraz',
             changedFilesCount: 0,
             messages: [],
             updatedAtMs: Date.now(),
+            ...(notesAccess !== undefined ? { notesAccess } : {}),
+            ...(acpAgentId ? { acpAgentId } : {}),
+            ...(acpSessionId ? { acpSessionId } : {}),
+            ...(worktreePath ? { worktreePath } : {}),
+            ...(branch ? { branch } : {}),
+            ...(envMode ? { envMode } : {}),
+            ...(targetDeviceId ? { targetDeviceId } : {}),
+            ...(parentThreadId ? { parentThreadId } : {}),
+            ...(forkFromMessageId ? { forkFromMessageId } : {}),
+            ...(branchLabel ? { branchLabel } : {}),
           };
           threads.unshift(thread);
         }

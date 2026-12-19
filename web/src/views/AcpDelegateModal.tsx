@@ -80,18 +80,68 @@ export function AcpDelegateModal({
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  const wasOpenRef = useRef(false);
+  const initializedParentIdRef = useRef<string | null>(null);
+  const initInputsRef = useRef({
+    parentThread,
+    initialPrompt,
+    defaultAgentId,
+    selectableAgents,
+  });
+  initInputsRef.current = {
+    parentThread,
+    initialPrompt,
+    defaultAgentId,
+    selectableAgents,
+  };
+
   useEffect(() => {
-    if (!open) return;
+    if (!open) {
+      wasOpenRef.current = false;
+      initializedParentIdRef.current = null;
+      return;
+    }
+    const justOpened = !wasOpenRef.current;
+    const parentChanged = initializedParentIdRef.current !== parentThread.id;
+    if (!justOpened && !parentChanged) return;
+    wasOpenRef.current = true;
+    initializedParentIdRef.current = parentThread.id;
+    const {
+      parentThread: currentParent,
+      initialPrompt: currentInitialPrompt,
+      defaultAgentId: currentDefaultAgentId,
+      selectableAgents: currentSelectableAgents,
+    } = initInputsRef.current;
     setTargetAgentId(
-      pickDefaultTargetAgentId(selectableAgents, parentThread.acpAgentId, defaultAgentId),
+      pickDefaultTargetAgentId(
+        currentSelectableAgents,
+        currentParent.acpAgentId,
+        currentDefaultAgentId,
+      ),
     );
-    setPrompt(initialPrompt);
-    setNotesAccess(threadHasVaultAccess(parentThread));
+    setPrompt(currentInitialPrompt);
+    setNotesAccess(threadHasVaultAccess(currentParent));
     setEnvMode('same');
     setBaseBranch('');
     setError(null);
     setSubmitting(false);
-  }, [open, parentThread, initialPrompt, defaultAgentId, selectableAgents]);
+  }, [open, parentThread.id]);
+
+  // If agents finish discovering after the modal opens (or the chosen agent is removed),
+  // reconcile targetAgentId without touching the user's prompt or other options.
+  useEffect(() => {
+    if (!open) return;
+    setTargetAgentId((prev) => {
+      if (prev && selectableAgents.some((a) => a.id === prev)) {
+        return prev;
+      }
+      return pickDefaultTargetAgentId(
+        selectableAgents,
+        initInputsRef.current.parentThread.acpAgentId,
+        initInputsRef.current.defaultAgentId,
+      );
+    });
+  }, [open, selectableAgents]);
 
   const handleClose = useCallback(() => {
     if (submitting) return;
@@ -303,6 +353,7 @@ export function AcpDelegateModal({
             <AgentsNotesAccessToggle
               enabled={notesAccess}
               disabled={submitting}
+              testId="acp-delegate-notes-access-toggle"
               onToggle={setNotesAccess}
             />
           </div>
@@ -312,6 +363,7 @@ export function AcpDelegateModal({
               type="button"
               variant="ghost"
               size="sm"
+              data-testid="acp-delegate-cancel"
               disabled={submitting}
               onClick={handleClose}
             >

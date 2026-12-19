@@ -869,7 +869,9 @@ export function RichPageBlocks({
       {(richBlocks.xEmbeds ?? [])
         .filter((embed) => !excludeKeys?.has(`xEmbed:${embed.index}`))
         .map((embed) => (
-          <XPostEmbedCard key={`xembed-${embed.index}`} embed={embed} compact={compact} />
+          <div key={`xembed-${embed.index}`} data-testid={`rich-x-embed-block-${embed.index}`}>
+            <XPostEmbedCard embed={embed} compact={compact} />
+          </div>
         ))}
     </div>
   );

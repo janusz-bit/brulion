@@ -39,8 +39,8 @@ export interface AcpAgentsManagerModalProps {
 }
 
 function readAgentNote(agent: AcpAgentInfoDto): string | undefined {
-  const note = (agent as AcpAgentInfoDto & { note?: unknown }).note;
-  return typeof note === 'string' && note.trim().length > 0 ? note.trim() : undefined;
+  const trimmed = agent.note?.trim();
+  return trimmed ? trimmed : undefined;
 }
 
 function formatAgentCommand(agent: AcpAgentInfoDto): string {
@@ -264,7 +264,7 @@ export function AcpAgentsManagerModal({
                             ? t('agentsAcpInstalledBadge')
                             : t('agentsAcpMissingBadge')}
                         </Badge>
-                        {isCustom ? <Badge kind="info">Custom</Badge> : null}
+                        {isCustom ? <Badge kind="info">{t('agentsAcpCustomBadge')}</Badge> : null}
                       </div>
                       {cmd ? (
                         <code className="acp-manager-agent__cmd voice-mono">{cmd}</code>
@@ -285,7 +285,7 @@ export function AcpAgentsManagerModal({
                         aria-pressed={isSelected}
                         onClick={() => onSelectAgent(agent.id)}
                       >
-                        {isSelected ? t('agentsAcpInstalledBadge') : t('agentsChooseAcpAgent')}
+                        {isSelected ? t('agentsAcpSelectedBadge') : t('agentsChooseAcpAgent')}
                       </Button>
                       {isCustom ? (
                         <Button

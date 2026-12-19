@@ -138,12 +138,20 @@ fn pasted_web_pictures() {
 fn x_post_embeds_are_not_web_pictures() {
     let x_url = "https://x.com/mhelcig/status/2134274180698808668";
     let tw_url = "https://twitter.com/janusz/status/1234567890123456789";
+    let fx_url = "https://fxtwitter.com/lukasz_zolc/status/777888999/video/1";
+    let vx_url = "https://vxtwitter.com/lukasz_zolc/status/777888998";
+    let fixup_url = "https://fixupx.com/lukasz_zolc/status/777888997";
     assert!(embeds_of(&format!("![Praca RCO]({x_url})")).is_empty());
-    assert!(embeds_of(&format!("![[{tw_url}|opis]]")).is_empty());
+    assert!(embeds_of(&format!("![[{tw_url}|opis ąćęłńóśźż]]")).is_empty());
+    assert!(embeds_of(&format!("![Wpis żółć|400]({fx_url} \"Tytuł\")")).is_empty());
+    assert!(embeds_of(&format!("![]({vx_url})")).is_empty());
+    assert!(embeds_of(&format!("![[{fixup_url}|500]]")).is_empty());
     let empty: &[&str] = &[];
     assert_eq!(
         brulion_app_editor::blocktext::pasted_web_pictures(
-            &format!("![]({x_url})\n![[{tw_url}]]"),
+            &format!(
+                "![]({x_url})\n![[{tw_url}]]\n![żółć|400]({fx_url})\n![]({vx_url})\n![[{fixup_url}]]"
+            ),
             empty,
             empty,
         ),
