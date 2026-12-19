@@ -104,13 +104,21 @@ import {
   codeTerminalExec,
   DEFAULT_GIT_STATUS,
   ACP_EVENT,
+  acpAgentsManage,
   acpDevicesManage,
   acpDiscoverAgents,
   acpSessionPoll,
+  acpSessionQueue,
   acpSessionRespondPermission,
+  acpSessionResumeQueue,
   acpSessionSend,
+  acpSessionSetOption,
   acpSessionStart,
   acpSessionStop,
+  acpThreadDelegate,
+  acpThreadSend,
+  acpThreadSession,
+  acpThreadSetNotesAccess,
   agentLimitsStatus,
   agentUsageSummary,
   DEFAULT_ACP_DEVICES_MANAGE,
@@ -3583,6 +3591,367 @@ describe('appStore native bridge lifecycle', () => {
 
       const diff = await codeGitDiff('proj-1', 'big.txt', false);
       expect(diff.truncated).toBe(true);
+    });
+  });
+
+  describe('Wave 2 ACP-first bridge commands', () => {
+    it('returns safe fallbacks outside Tauri', async () => {
+      expect(await acpAgentsManage({ action: 'list' })).toEqual({ agents: [], customAgents: [] });
+      expect(await acpSessionSetOption('s1', 'effort', 'high')).toEqual({ ok: false });
+      expect(await acpSessionQueue('s1', 'hello')).toEqual({
+        ok: false,
+        queuedPrompts: [],
+        queueHeld: false,
+        status: 'stopped',
+      });
+      expect(await acpSessionResumeQueue('s1')).toEqual({
+        ok: false,
+        queuedPrompts: [],
+        queueHeld: false,
+        status: 'stopped',
+      });
+      expect(await acpThreadSetNotesAccess('t1', true)).toEqual({
+        ok: false,
+        threadId: 't1',
+        notesAccess: true,
+        restarted: false,
+      });
+      expect(
+        await acpThreadDelegate({
+          parentThreadId: 'p1',
+          targetAgentId: 'codex',
+          prompt: 'delegate',
+        }),
+      ).toEqual({ routed: false });
+    });
+
+    it('invokes acp_agents_manage, session options, queue, notes access, enriched thread send/session, and delegate', async () => {
+      const sampleSessionInfo = {
+        title: 'Refactor',
+        options: [
+          {
+            id: 'effort',
+            name: 'Effort',
+            boolean: false,
+            currentValue: 'high',
+            choices: [{ value: 'high', name: 'High' }],
+            via: 'configOption',
+          },
+        ],
+        commands: [{ name: '/test', description: 'Run tests' }],
+        usage: { used: 1200, size: 128000, cost: 0.02, currency: 'USD' },
+      };
+
+      const harness = installMockTauri((cmd) => {
+        switch (cmd) {
+          case 'acp_agents_manage':
+            return {
+              agents: [
+                {
+                  id: 'my-acp',
+                  name: 'Mój Agent ACP',
+                  command: '/usr/local/bin/my-acp',
+                  args: ['--stdio'],
+                  installed: true,
+                  protocol: 'acp',
+                },
+              ],
+              customAgents: [
+                {
+                  id: 'my-acp',
+                  name: 'Mój Agent ACP',
+                  command: '/usr/local/bin/my-acp',
+                  args: ['--stdio'],
+                },
+              ],
+              message: 'Added custom ACP agent',
+            };
+          case 'acp_session_start':
+            return {
+              sessionId: 'acp_w2_1',
+              agentId: 'claude',
+              workingDir: '/repo',
+              notesAccess: true,
+              capabilities: {
+                agentName: 'Claude Code',
+                agentVersion: '2.1.0',
+                images: true,
+                embeddedContext: true,
+                resumes: true,
+                protocolVersion: 1,
+              },
+              status: 'ready',
+              targetDeviceId: 'dev_1',
+              targetDeviceName: 'Workstation',
+            };
+          case 'acp_session_set_option':
+            return { ok: true, sessionInfo: sampleSessionInfo };
+          case 'acp_session_queue':
+            return {
+              ok: true,
+              queuedPrompts: ['Następne zadanie ąćę'],
+              queueHeld: false,
+              status: 'working',
+            };
+          case 'acp_session_resume_queue':
+            return {
+              ok: true,
+              queuedPrompts: [],
+              queueHeld: false,
+              status: 'working',
+            };
+          case 'acp_session_poll':
+            return {
+              sessionId: 'acp_w2_1',
+              agentId: 'claude',
+              agentName: 'Claude Code',
+              workingDir: '/repo',
+              status: 'working',
+              notesAccess: true,
+              capabilities: {
+                agentName: 'Claude Code',
+                agentVersion: '2.1.0',
+                images: true,
+                embeddedContext: true,
+                resumes: true,
+                protocolVersion: 1,
+              },
+              messages: [],
+              pendingApprovals: [],
+              events: [],
+              sessionInfo: sampleSessionInfo,
+              queuedPrompts: ['Queued 1'],
+              queueHeld: true,
+            };
+          case 'acp_thread_session':
+            return {
+              linked: true,
+              sessionId: 'acp_w2_1',
+              threadId: 'th-w2',
+              agentId: 'claude',
+              agentName: 'Claude Code',
+              status: 'working',
+              notesAccess: true,
+              workingDir: '/repo-wt',
+              worktreePath: '/repo-wt',
+              branch: 'feat/acp',
+              acpSessionId: 'proto_w2',
+              sessionInfo: sampleSessionInfo,
+              queuedPrompts: ['Queued 1'],
+              queueHeld: false,
+              pendingApprovals: [],
+            };
+          case 'acp_thread_send':
+            return {
+              routed: true,
+              sessionId: 'acp_w2_1',
+              threadId: 'th-w2',
+              agentId: 'claude',
+              agentName: 'Claude Code',
+              status: 'working',
+              notesAccess: true,
+              workingDir: '/repo-wt',
+              worktreePath: '/repo-wt',
+              branch: 'feat/acp',
+              envMode: 'worktree',
+              acpSessionId: 'proto_w2',
+              queued: true,
+              queuedPrompts: ['Prompt żółć'],
+              sessionInfo: sampleSessionInfo,
+            };
+          case 'acp_thread_set_notes_access':
+            return {
+              ok: true,
+              threadId: 'th-w2',
+              notesAccess: false,
+              sessionId: 'acp_w2_2',
+              restarted: true,
+            };
+          case 'acp_thread_delegate':
+            return {
+              routed: true,
+              sessionId: 'acp_child_1',
+              threadId: 'th-child-1',
+              agentId: 'codex',
+              agentName: 'Codex',
+              status: 'working',
+              notesAccess: false,
+              envMode: 'worktree',
+              worktreePath: '/repo-child-wt',
+              branch: 'agent/child-1',
+            };
+          default:
+            return undefined;
+        }
+      });
+
+      const managed = await acpAgentsManage({
+        action: 'add',
+        id: 'my-acp',
+        name: 'Mój Agent ACP',
+        command: '/usr/local/bin/my-acp',
+        args: ['--stdio'],
+      });
+      expect(managed.customAgents).toHaveLength(1);
+      expect(managed.message).toBe('Added custom ACP agent');
+      expect(harness.invoke).toHaveBeenCalledWith(
+        'acp_agents_manage',
+        {
+          action: 'add',
+          id: 'my-acp',
+          name: 'Mój Agent ACP',
+          command: '/usr/local/bin/my-acp',
+          args: ['--stdio'],
+        },
+        undefined,
+      );
+
+      const started = await acpSessionStart({
+        agentId: 'claude',
+        workingDir: '/repo',
+        notesAccess: true,
+        resumeSessionId: 'proto_prev',
+        project: 'pantry',
+        branch: 'main',
+      });
+      expect(started.notesAccess).toBe(true);
+      expect(started.targetDeviceId).toBe('dev_1');
+      expect(harness.invoke).toHaveBeenCalledWith(
+        'acp_session_start',
+        {
+          agentId: 'claude',
+          workingDir: '/repo',
+          notesAccess: true,
+          resumeSessionId: 'proto_prev',
+          project: 'pantry',
+          branch: 'main',
+        },
+        undefined,
+      );
+
+      const opt = await acpSessionSetOption('acp_w2_1', 'effort', 'high');
+      expect(opt.ok).toBe(true);
+      expect(opt.sessionInfo?.title).toBe('Refactor');
+      expect(harness.invoke).toHaveBeenCalledWith(
+        'acp_session_set_option',
+        { sessionId: 'acp_w2_1', optionId: 'effort', value: 'high' },
+        undefined,
+      );
+
+      const queued = await acpSessionQueue('acp_w2_1', 'Następne zadanie ąćę', true);
+      expect(queued.queuedPrompts).toEqual(['Następne zadanie ąćę']);
+      expect(harness.invoke).toHaveBeenCalledWith(
+        'acp_session_queue',
+        { sessionId: 'acp_w2_1', prompt: 'Następne zadanie ąćę', steer: true },
+        undefined,
+      );
+
+      const resumed = await acpSessionResumeQueue('acp_w2_1');
+      expect(resumed.ok).toBe(true);
+      expect(harness.invoke).toHaveBeenCalledWith(
+        'acp_session_resume_queue',
+        { sessionId: 'acp_w2_1' },
+        undefined,
+      );
+
+      const polled = await acpSessionPoll('acp_w2_1');
+      expect(polled.notesAccess).toBe(true);
+      expect(polled.queueHeld).toBe(true);
+      expect(polled.queuedPrompts).toEqual(['Queued 1']);
+      expect(polled.sessionInfo?.usage?.used).toBe(1200);
+
+      const threadSession = await acpThreadSession({ threadId: 'th-w2', sync: false });
+      expect(threadSession.notesAccess).toBe(true);
+      expect(threadSession.worktreePath).toBe('/repo-wt');
+      expect(threadSession.branch).toBe('feat/acp');
+      expect(threadSession.acpSessionId).toBe('proto_w2');
+      expect(threadSession.sessionInfo?.commands).toHaveLength(1);
+
+      const sent = await acpThreadSend({
+        threadId: 'th-w2',
+        prompt: 'Prompt żółć',
+        project: 'pantry',
+        mode: 'build',
+        agentId: 'claude',
+        notesAccess: true,
+        envMode: 'worktree',
+        baseBranch: 'main',
+        targetDeviceId: 'dev_1',
+        deliveryMode: 'queue',
+        autoStart: true,
+        sessionOptions: { effort: 'high' },
+      });
+      expect(sent.queued).toBe(true);
+      expect(sent.envMode).toBe('worktree');
+      expect(harness.invoke).toHaveBeenCalledWith(
+        'acp_thread_send',
+        {
+          threadId: 'th-w2',
+          prompt: 'Prompt żółć',
+          project: 'pantry',
+          mode: 'build',
+          agentId: 'claude',
+          notesAccess: true,
+          envMode: 'worktree',
+          baseBranch: 'main',
+          targetDeviceId: 'dev_1',
+          deliveryMode: 'queue',
+          autoStart: true,
+          sessionOptions: { effort: 'high' },
+        },
+        undefined,
+      );
+
+      const notesRes = await acpThreadSetNotesAccess('th-w2', false);
+      expect(notesRes).toEqual({
+        ok: true,
+        threadId: 'th-w2',
+        notesAccess: false,
+        sessionId: 'acp_w2_2',
+        restarted: true,
+      });
+      expect(harness.invoke).toHaveBeenCalledWith(
+        'acp_thread_set_notes_access',
+        { threadId: 'th-w2', notesAccess: false },
+        undefined,
+      );
+
+      const delegated = await acpThreadDelegate({
+        parentThreadId: 'th-w2',
+        fromMessageId: 'm-1',
+        targetAgentId: 'codex',
+        prompt: 'Review PR',
+        notesAccess: false,
+        envMode: 'worktree',
+        baseBranch: 'main',
+      });
+      expect(delegated.threadId).toBe('th-child-1');
+      expect(delegated.branch).toBe('agent/child-1');
+      expect(harness.invoke).toHaveBeenCalledWith(
+        'acp_thread_delegate',
+        {
+          parentThreadId: 'th-w2',
+          fromMessageId: 'm-1',
+          targetAgentId: 'codex',
+          prompt: 'Review PR',
+          notesAccess: false,
+          envMode: 'worktree',
+          baseBranch: 'main',
+        },
+        undefined,
+      );
+
+      harness.invoke.mockResolvedValueOnce({
+        routed: false,
+        needsAcpSetup: true,
+        setupReason: 'No ACP agent installed',
+      });
+      const setupNeeded = await acpThreadSend({ prompt: 'Hi' });
+      expect(setupNeeded).toEqual({
+        routed: false,
+        needsAcpSetup: true,
+        setupReason: 'No ACP agent installed',
+      });
     });
   });
 });

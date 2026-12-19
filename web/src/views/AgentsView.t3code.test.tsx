@@ -1,19 +1,92 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { BrulionClient, createMockTransport } from '@/rpc';
+import {
+  BrulionClient,
+  createMockTransport,
+  type RpcMethodName,
+  type RpcParams,
+  type RpcResult,
+  type RpcTransport,
+} from '@/rpc';
 import { useAppStore } from '@/store/appStore';
 import { readStylesheet } from '@/test/stylesheets';
 import { AgentsView } from './AgentsView';
 import { ChatWorklogSummary } from './ChatRichCards';
 
-const AI_OFF = {
-  provider: 'none' as const,
-  baseUrl: '',
-  model: '',
-  hasApiKey: false,
-  systemPrompt: '',
-  effectiveModel: '',
-};
+function installMockTauri(
+  handler: (cmd: string, args: Record<string, unknown>) => unknown,
+) {
+  let cbId = 1;
+  const invoke = vi.fn(async (cmd: string, args: Record<string, unknown> = {}) => {
+    if (cmd === 'plugin:event|listen') return cbId++;
+    return handler(cmd, args);
+  });
+  window.__TAURI_INTERNALS__ = {
+    invoke,
+    convertFileSrc: vi.fn((p: string) => `asset://localhost/${encodeURIComponent(p)}`),
+    transformCallback: vi.fn(() => cbId++),
+    unregisterCallback: vi.fn(),
+  };
+  window.__TAURI_EVENT_PLUGIN_INTERNALS__ = {
+    unregisterListener: vi.fn(),
+  };
+  return { invoke };
+}
+
+function defaultAcpTauriStub(cmd: string, agents: unknown[] = []): unknown {
+  switch (cmd) {
+    case 'acp_discover_agents':
+      return { agents };
+    case 'acp_agents_manage':
+      return { agents, customAgents: [] };
+    case 'acp_devices_manage':
+      return {
+        ok: true,
+        action: 'status',
+        devices: [],
+        notebookOffers: [],
+        tailscale: {
+          available: false,
+          running: false,
+          backendState: '',
+          dnsName: '',
+          hostName: '',
+          login: '',
+          displayName: '',
+          tailnet: '',
+          peers: [],
+        },
+      };
+    case 'acp_remote_overview':
+      return { devices: [] };
+    case 'secret_drop_list_or_discard':
+      return { drops: [], discardedCount: 0 };
+    case 'agent_limits_status':
+      return { accounts: [] };
+    case 'code_projects_list':
+      return [];
+    default:
+      return {};
+  }
+}
+
+function createTauriMockTransport(): RpcTransport {
+  const base = createMockTransport({ language: 'en', platform: 'linux' });
+  return {
+    kind: 'tauri',
+    async call<M extends RpcMethodName>(method: M, params: RpcParams<M>): Promise<RpcResult<M>> {
+      const res = await base.call(method, params);
+      if (method === 'agents.list') {
+        return {
+          ...(res as RpcResult<'agents.list'>),
+          devices: [],
+        } as RpcResult<M>;
+      }
+      return res;
+    },
+    subscribe: base.subscribe.bind(base),
+  };
+}
 
 /** The declarations of every rule in `css` whose selector list holds exactly `selector`. */
 function declarationsOf(css: string, selector: string): string {
@@ -50,6 +123,9 @@ describe('T3 Code v0.1.14 AgentsView redesign', () => {
   afterEach(() => {
     cleanup();
     useAppStore.getState().dispose();
+    delete window.__TAURI_INTERNALS__;
+    delete (window as { __TAURI_EVENT_PLUGIN_INTERNALS__?: unknown })
+      .__TAURI_EVENT_PLUGIN_INTERNALS__;
     vi.restoreAllMocks();
   });
 
@@ -142,12 +218,23 @@ describe('T3 Code v0.1.14 AgentsView redesign', () => {
     const composer = screen.getByTestId('agents-floating-composer');
     expect(within(composer).getByTestId('agents-model-picker-btn')).toBeInTheDocument();
 
-    // Mode picker opens and switches modes
+    // Mode picker exposes strictly 2 modes (T3Code and Notes) and switches cleanly
     const modeBtn = within(composer).getByTestId('agents-mode-picker-btn');
     fireEvent.click(modeBtn);
     const modePopover = await within(composer).findByTestId('agents-mode-picker');
-    fireEvent.click(within(modePopover).getByRole('menuitemradio', { name: 'Auto' }));
-    expect(modeBtn).toHaveTextContent('Auto');
+    const modeOptions = within(modePopover).getAllByRole('menuitemradio');
+    expect(modeOptions).toHaveLength(2);
+    expect(within(modePopover).getByTestId('agents-mode-opt-t3code')).toHaveTextContent('T3Code');
+    expect(within(modePopover).getByTestId('agents-mode-opt-notes')).toHaveTextContent('Notes');
+    fireEvent.click(within(modePopover).getByTestId('agents-mode-opt-notes'));
+    expect(modeBtn).toHaveTextContent('Notes');
+    fireEvent.click(modeBtn);
+    fireEvent.click(
+      within(await within(composer).findByTestId('agents-mode-picker')).getByTestId(
+        'agents-mode-opt-t3code',
+      ),
+    );
+    expect(modeBtn).toHaveTextContent('T3Code');
 
     // Circular Send button is disabled while draft is empty and enables when text is typed
     const sendBtn = within(composer).getByTestId('chat-send');
@@ -158,12 +245,16 @@ describe('T3 Code v0.1.14 AgentsView redesign', () => {
     fireEvent.change(textarea, { target: { value: 'Check build status' } });
     expect(sendBtn).not.toBeDisabled();
 
-    // Quiet BranchToolbar below composer exposes Local/Worktree toggle, project selector, and git branch
+    // Quiet BranchToolbar below composer exposes Local/Worktree/Scratch toggle, project selector, and git branch
     const branchToolbar = screen.getByTestId('agents-branch-toolbar');
     const envToggle = within(branchToolbar).getByTestId('agents-env-mode-toggle');
-    expect(envToggle).toHaveTextContent('Local');
+    expect(envToggle).toHaveTextContent('Local folder');
     fireEvent.click(envToggle);
-    expect(envToggle).toHaveTextContent('Worktree');
+    expect(envToggle).toHaveTextContent('New worktree');
+    fireEvent.click(envToggle);
+    expect(envToggle).toHaveTextContent('No project (Scratch)');
+    fireEvent.click(envToggle);
+    expect(envToggle).toHaveTextContent('Local folder');
 
     expect(within(branchToolbar).getByTestId('agents-project-select')).toBeInTheDocument();
     expect(within(branchToolbar).getByTestId('agents-project-branch')).toHaveTextContent(
@@ -270,70 +361,109 @@ describe('T3 Code v0.1.14 AgentsView redesign', () => {
     expect(css).toMatch(/\.t3-prose__list\s*\{[\s\S]*?padding-inline-start:\s*1\.4em/);
   });
 
-  it('offers one prominent "Configure AI" in the header and on every tab while no provider is set (web build too)', async () => {
-    const openSettingsSection = vi.fn(async () => {});
-    useAppStore.setState({ aiConfig: AI_OFF, openSettingsSection });
+  it('shows the ACP setup strip across tabs on native runtime when no local ACP agent or paired device exists (and omits direct-API nags)', async () => {
+    // Web build omits direct-API Configure AI nags and native-only ACP setup strip
+    const webRender = render(<AgentsView />);
+    expect(screen.queryByTestId('agents-configure-ai-btn')).toBeNull();
+    expect(screen.queryByTestId('agents-configure-ai-strip')).toBeNull();
+    expect(screen.queryByTestId('agents-acp-setup-strip')).toBeNull();
+    webRender.unmount();
+
+    // Native runtime with 0 installed ACP agents and 0 paired devices shows the ACP setup strip
+    installMockTauri((cmd) => defaultAcpTauriStub(cmd, []));
+    await act(async () => {
+      await useAppStore.getState().bootstrap(new BrulionClient(createTauriMockTransport()));
+    });
     render(<AgentsView />);
 
-    // Chat: the header's own primary button, no longer a faint link under the composer
-    const head = screen.getByTestId('agents-unified-head');
-    const button = within(head).getByTestId('agents-configure-ai-btn');
-    expect(button).toHaveTextContent('Configure AI');
-    expect(button.className).toContain('b-btn--primary');
-    expect(
-      within(screen.getByTestId('agents-branch-toolbar')).queryByTestId('agents-configure-ai-btn'),
-    ).toBeNull();
-    fireEvent.click(button);
-    expect(openSettingsSection).toHaveBeenCalledWith('ai');
+    const strip = await screen.findByTestId('agents-acp-setup-strip');
+    const manageBtn = within(strip).getByTestId('agents-open-acp-manager-btn');
+    expect(manageBtn).toHaveTextContent('Manage ACP agents');
+    expect(manageBtn.className).toContain('b-btn--primary');
+    expect(within(strip).getByTestId('agents-connect-computer-btn')).toHaveTextContent(
+      'Connect to computer',
+    );
+    expect(screen.queryByTestId('agents-configure-ai-btn')).toBeNull();
 
     const footer = screen.getByTestId('agents-utility-footer');
     for (const name of ['ACP Agents', 'Usage & Limits', 'Secret Drop & Devices']) {
       fireEvent.click(within(footer).getByRole('tab', { name }));
-      expect(
-        within(screen.getByTestId('agents-unified-head')).getAllByTestId('agents-configure-ai-btn'),
-      ).toHaveLength(1);
+      expect(screen.getAllByTestId('agents-open-acp-manager-btn')).toHaveLength(1);
+      expect(screen.getAllByTestId('agents-connect-computer-btn')).toHaveLength(1);
     }
 
-    // Code has no thread header: the same button stands above the workspace
+    // Code workspace keeps the same single setup strip above the workspace
     fireEvent.click(screen.getByTestId('agents-header-code-btn'));
     expect(screen.getByTestId('agents-code-workspace')).toBeInTheDocument();
-    expect(screen.getAllByTestId('agents-configure-ai-btn')).toHaveLength(1);
+    expect(screen.getAllByTestId('agents-open-acp-manager-btn')).toHaveLength(1);
+
+    // Clicking Manage ACP agents opens the ACP Agents Manager modal
+    fireEvent.click(screen.getByTestId('agents-open-acp-manager-btn'));
+    expect(await screen.findByTestId('acp-agents-manager-modal')).toBeInTheDocument();
   });
 
-  it('keeps "Configure AI" a full touch target on the phone and drops it once a provider is set', async () => {
-    useAppStore.setState({ aiConfig: AI_OFF });
-    render(<AgentsView compact />);
+  it('shows the ACP setup strip on the phone and hides it once an installed ACP agent is discovered', async () => {
+    installMockTauri((cmd) => defaultAcpTauriStub(cmd, []));
+    await act(async () => {
+      await useAppStore.getState().bootstrap(new BrulionClient(createTauriMockTransport()));
+    });
+    const firstRender = render(<AgentsView compact />);
 
-    const strip = screen.getByTestId('agents-configure-ai-strip');
-    expect(within(strip).getByTestId('agents-configure-ai-btn')).toHaveTextContent('Configure AI');
-    expect(strip).toHaveTextContent('No AI provider is set up yet.');
+    const strip = await screen.findByTestId('agents-acp-setup-strip');
+    expect(within(strip).getByTestId('agents-open-acp-manager-btn')).toHaveTextContent(
+      'Manage ACP agents',
+    );
+    expect(within(strip).getByTestId('agents-connect-computer-btn')).toHaveTextContent(
+      'Connect to computer',
+    );
+    expect(screen.queryByTestId('agents-configure-ai-btn')).toBeNull();
+    expect(screen.queryByTestId('agents-configure-ai-strip')).toBeNull();
 
     fireEvent.click(screen.getByTestId('agents-mobile-threads-btn'));
     fireEvent.click(screen.getByTestId('agents-mobile-tab-usage'));
-    expect(screen.getAllByTestId('agents-configure-ai-btn')).toHaveLength(1);
+    expect(screen.getAllByTestId('agents-open-acp-manager-btn')).toHaveLength(1);
 
     const css = readStylesheet('android-mobile.css');
+    expect(declarationsOf(css, ":root[data-mobile-shell='true'] .agents-acp-setup-strip")).toMatch(
+      /padding:/,
+    );
     expect(
-      declarationsOf(css, ":root[data-mobile-shell='true'] .agents-configure-ai-btn"),
+      declarationsOf(css, ":root[data-mobile-shell='true'] .acp-manager-agent__actions .b-btn"),
     ).toMatch(/min-height:\s*44px/);
 
-    act(() => {
-      useAppStore.setState({
-        aiConfig: { ...AI_OFF, provider: 'openai', model: 'gpt-5', effectiveModel: 'gpt-5' },
-      });
+    firstRender.unmount();
+
+    // Once an installed ACP agent is discovered, the setup strip is hidden cleanly
+    installMockTauri((cmd) =>
+      defaultAcpTauriStub(cmd, [
+        {
+          id: 'claude',
+          name: 'Claude Code',
+          command: 'claude-agent-acp',
+          args: [],
+          installed: true,
+          resolvedPath: '/usr/bin/claude-agent-acp',
+          protocol: 'acp',
+        },
+      ]),
+    );
+    render(<AgentsView compact />);
+    await waitFor(() => {
+      expect(screen.getByTestId('agents-model-picker-btn')).toHaveTextContent('Claude Code');
     });
-    expect(screen.queryByTestId('agents-configure-ai-btn')).toBeNull();
-    expect(screen.queryByTestId('agents-configure-ai-strip')).toBeNull();
+    expect(screen.queryByTestId('agents-acp-setup-strip')).toBeNull();
+    expect(screen.queryByTestId('agents-open-acp-manager-btn')).toBeNull();
   });
 
-  it('claims no model while AI is off and records none on the threads it starts', async () => {
+  it('claims no model while no ACP agent is discovered, omits direct-API models, and supports custom ACP agent selection', async () => {
     const sendAgentMessage = vi.fn(async () => {});
-    useAppStore.setState({ aiConfig: AI_OFF, sendAgentMessage });
+    useAppStore.setState({ sendAgentMessage });
     render(<AgentsView />);
 
     const picker = screen.getByTestId('agents-model-picker-btn');
-    expect(picker).toHaveTextContent('Choose model');
+    expect(picker).toHaveTextContent('Choose ACP agent');
     expect(picker).not.toHaveTextContent('Claude Sonnet');
+    expect(picker).not.toHaveTextContent('GPT-5 mini');
     expect(picker).not.toHaveTextContent('Thinking');
 
     fireEvent.click(screen.getByTestId('agents-sidebar-new-thread-btn'));
@@ -342,10 +472,19 @@ describe('T3 Code v0.1.14 AgentsView redesign', () => {
       expect.not.objectContaining({ model: expect.anything() }),
     );
 
-    // A model picked on purpose, and then a configured one, are named as they are
+    // Picker omits direct-API models and lets the user enter a custom ACP agent id
     fireEvent.click(picker);
-    fireEvent.click(within(screen.getByTestId('agents-model-picker')).getByText('GPT-5 mini'));
-    expect(picker).toHaveTextContent('GPT-5 mini');
+    const popover = screen.getByTestId('agents-model-picker');
+    expect(within(popover).getByTestId('agents-model-unconfigured-hint')).toBeInTheDocument();
+    expect(within(popover).getByTestId('agents-model-manage-acp-btn')).toBeInTheDocument();
+    expect(within(popover).queryByTestId('agents-model-configure-ai-btn')).toBeNull();
+    expect(within(popover).queryByText('GPT-5 mini')).toBeNull();
+
+    fireEvent.change(within(popover).getByTestId('agents-model-search'), {
+      target: { value: 'custom-acp-agent' },
+    });
+    fireEvent.click(within(popover).getByTestId('agents-model-use-custom'));
+    expect(picker).toHaveTextContent('custom-acp-agent');
   });
 
   it('opens the model popover on the side with room and never taller than that room', async () => {

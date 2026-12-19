@@ -357,10 +357,13 @@ describe('Android Agents view: Connect to computer discoverability and real API 
 
     render(<AgentsView compact />);
 
-    // 1. Mobile unconfigured strip exposes secondary Connect to computer button alongside single primary Configure AI
-    await screen.findByTestId('agents-configure-ai-btn');
-    expect(screen.getAllByTestId('agents-configure-ai-btn')).toHaveLength(1);
-    const connectBtn = screen.getByTestId('agents-connect-computer-btn');
+    // 1. Mobile ACP setup strip exposes Manage ACP agents + Connect to computer (no direct API-key nags)
+    const strip = await screen.findByTestId('agents-acp-setup-strip');
+    expect(screen.queryByTestId('agents-configure-ai-btn')).toBeNull();
+    expect(screen.queryByTestId('agents-configure-ai-strip')).toBeNull();
+    expect(within(strip).getByTestId('agents-open-acp-manager-btn')).toBeInTheDocument();
+    expect(screen.getAllByTestId('agents-open-acp-manager-btn')).toHaveLength(1);
+    const connectBtn = within(strip).getByTestId('agents-connect-computer-btn');
     expect(connectBtn).toBeInTheDocument();
 
     // 2. Mobile Threads & devices sheet shows Devices section even with 0 paired devices
@@ -381,7 +384,7 @@ describe('Android Agents view: Connect to computer discoverability and real API 
     fireEvent.click(screen.getByTestId('agents-mobile-threads-btn'));
     fireEvent.click(screen.getByTestId('agents-mobile-tab-chat'));
 
-    // 4. Opening model picker blurs active textarea, shows unconfigured hint, and sends real API modelId
+    // 4. Opening model picker blurs active textarea, shows ACP setup hint, and excludes direct API models
     const composerInput = await screen.findByTestId('chat-composer-input');
     composerInput.focus();
     expect(document.activeElement).toBe(composerInput);
@@ -392,37 +395,28 @@ describe('Android Agents view: Connect to computer discoverability and real API 
 
     const picker = await screen.findByTestId('agents-model-picker');
     expect(within(picker).getByTestId('agents-model-unconfigured-hint')).toBeInTheDocument();
-    expect(within(picker).getByTestId('agents-model-configure-ai-btn')).toBeInTheDocument();
+    expect(within(picker).getByTestId('agents-model-manage-acp-btn')).toBeInTheDocument();
     expect(within(picker).getByTestId('agents-model-connect-computer-btn')).toBeInTheDocument();
+    expect(within(picker).queryByTestId('agents-model-configure-ai-btn')).toBeNull();
+    expect(within(picker).queryByText('GPT-5 mini')).toBeNull();
 
-    fireEvent.click(within(picker).getByText('GPT-5 mini'));
-    expect(pickerBtn).toHaveTextContent('GPT-5 mini');
-
-    fireEvent.change(composerInput, { target: { value: 'Podsumuj notatki zażółć' } });
-    fireEvent.click(screen.getByTestId('chat-send'));
-    await waitFor(() => expect(sendAgentMessage).toHaveBeenCalled());
-    expect(sendAgentMessage).toHaveBeenLastCalledWith(
-      expect.objectContaining({
-        model: 'gpt-5-mini',
-        message: 'Podsumuj notatki zażółć',
-      }),
-    );
-
-    // 5. Typing an unlisted model ID in search offers 1-tap custom model selection
-    fireEvent.click(pickerBtn);
-    const reopened = await screen.findByTestId('agents-model-picker');
-    fireEvent.change(within(reopened).getByTestId('agents-model-search'), {
+    // 5. Typing an unlisted agent/model ID in search offers 1-tap custom selection (Polish diacritics intact)
+    fireEvent.change(within(picker).getByTestId('agents-model-search'), {
       target: { value: 'deepseek-r1:14b-zażółć' },
     });
-    const customBtn = within(reopened).getByTestId('agents-model-use-custom');
+    const customBtn = within(picker).getByTestId('agents-model-use-custom');
     fireEvent.click(customBtn);
     expect(pickerBtn).toHaveTextContent('deepseek-r1:14b-zażółć');
 
-    fireEvent.change(composerInput, { target: { value: 'Test custom' } });
+    fireEvent.change(composerInput, { target: { value: 'Podsumuj notatki zażółć' } });
     fireEvent.click(screen.getByTestId('chat-send'));
     await waitFor(() =>
       expect(sendAgentMessage).toHaveBeenLastCalledWith(
-        expect.objectContaining({ model: 'deepseek-r1:14b-zażółć' }),
+        expect.objectContaining({
+          model: 'deepseek-r1:14b-zażółć',
+          agentId: 'deepseek-r1:14b-zażółć',
+          message: 'Podsumuj notatki zażółć',
+        }),
       ),
     );
   });

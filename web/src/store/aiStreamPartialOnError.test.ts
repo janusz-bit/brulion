@@ -583,3 +583,356 @@ describe('a failed ACP agent turn keeps what had already been written', () => {
     expect(thread().state).toBe('failed');
   });
 });
+
+describe('ACP-first thread orchestration, setup notice, queue, notesAccess, and delegation', () => {
+  afterEach(() => {
+    useAppStore.getState().dispose();
+    delete window.__TAURI_INTERNALS__;
+    delete (window as { __TAURI_EVENT_PLUGIN_INTERNALS__?: unknown })
+      .__TAURI_EVENT_PLUGIN_INTERNALS__;
+    vi.restoreAllMocks();
+  });
+
+  it('passes agentId, notesAccess, envMode, baseBranch, and sessionOptions to acp_thread_send on auto-start', async () => {
+    window.localStorage.clear();
+    const invokeCalls: Array<{ cmd: string; args: Record<string, unknown> }> = [];
+    const tauri = installTauri((cmd, args) => {
+      invokeCalls.push({ cmd, args });
+      if (cmd === 'acp_thread_send') {
+        return {
+          routed: true,
+          sessionId: 'acp_auto_1',
+          threadId: 'thread-auto-1',
+          agentId: 'codex',
+          agentName: 'Codex ACP',
+          status: 'working',
+          notesAccess: true,
+          envMode: 'worktree',
+          worktreePath: '/tmp/wt/pantry-feat',
+          branch: 'feat/notes-bridge',
+          acpSessionId: 'proto_auto_1',
+        };
+      }
+      if (cmd === 'acp_thread_session') {
+        return {
+          linked: true,
+          sessionId: 'acp_auto_1',
+          threadId: 'thread-auto-1',
+          agentId: 'codex',
+          agentName: 'Codex ACP',
+          status: 'ready',
+          notesAccess: true,
+          pendingApprovals: [],
+        };
+      }
+      return {};
+    });
+
+    await useAppStore.getState().bootstrap(new BrulionClient(createMockTransport()));
+    useAppStore.setState({ language: 'pl' });
+
+    await useAppStore.getState().sendAgentMessage({
+      message: 'Przeanalizuj notatki i kod ąćęłńóśźż',
+      project: 'pantry',
+      mode: 'build',
+      agentId: 'codex',
+      notesAccess: true,
+      envMode: 'worktree',
+      baseBranch: 'main',
+      sessionOptions: { effort: 'high' },
+    });
+
+    const sendCall = invokeCalls.find((c) => c.cmd === 'acp_thread_send');
+    expect(sendCall?.args).toEqual({
+      prompt: 'Przeanalizuj notatki i kod ąćęłńóśźż',
+      project: 'pantry',
+      mode: 'build',
+      agentId: 'codex',
+      notesAccess: true,
+      envMode: 'worktree',
+      baseBranch: 'main',
+      sessionOptions: { effort: 'high' },
+    });
+
+    const created = useAppStore.getState().agentThreads.find((th) => th.id === 'thread-auto-1');
+    expect(created).toMatchObject({
+      acpAgentId: 'codex',
+      acpSessionId: 'proto_auto_1',
+      notesAccess: true,
+      envMode: 'worktree',
+      worktreePath: '/tmp/wt/pantry-feat',
+      branch: 'feat/notes-bridge',
+    });
+
+    tauri.emit(ACP_EVENT, {
+      sessionId: 'acp_auto_1',
+      kind: 'done',
+      text: 'Gotowe ąćęłńóśźż',
+    });
+    await vi.waitFor(() => expect(useAppStore.getState().activeAiStream).toBeNull());
+  });
+
+  it('sets acpSetupNotice and never falls back to direct AI or agents.send when needsAcpSetup is true', async () => {
+    window.localStorage.clear();
+    const rpcMethods: string[] = [];
+    const invokeCalls: string[] = [];
+    installTauri((cmd) => {
+      invokeCalls.push(cmd);
+      if (cmd === 'acp_thread_send') {
+        return {
+          routed: false,
+          needsAcpSetup: true,
+          setupReason: 'Zainstaluj agenta ACP (np. claude lub codex).',
+        };
+      }
+      if (cmd === 'ai_get_config') {
+        return {
+          provider: 'anthropic',
+          baseUrl: '',
+          model: 'claude-sonnet-4-5',
+          hasApiKey: true,
+          systemPrompt: '',
+          effectiveModel: 'claude-sonnet-4-5',
+        };
+      }
+      return {};
+    });
+
+    const base = createMockTransport();
+    const transport: RpcTransport = {
+      ...base,
+      call: ((method: string, params: unknown) => {
+        rpcMethods.push(method);
+        return (base.call as (m: string, p: unknown) => Promise<unknown>)(method, params);
+      }) as RpcTransport['call'],
+    };
+
+    await useAppStore.getState().bootstrap(new BrulionClient(transport));
+    useAppStore.setState({ language: 'pl' });
+    rpcMethods.length = 0;
+
+    await expect(
+      useAppStore.getState().sendAgentMessage({
+        threadId: THREAD_ID,
+        message: 'Pytanie bez agenta ACP',
+        project: 'pantry',
+        mode: 'build',
+      }),
+    ).rejects.toThrow('Zainstaluj agenta ACP');
+
+    expect(useAppStore.getState().acpSetupNotice).toBe('Zainstaluj agenta ACP (np. claude lub codex).');
+    expect(useAppStore.getState().toasts.some((t) => t.tone === 'warning')).toBe(true);
+    expect(rpcMethods).not.toContain('agents.send');
+    expect(invokeCalls).not.toContain('ai_send_message_stream');
+    expect(invokeCalls).not.toContain('ai_get_config');
+
+    useAppStore.getState().clearAcpSetupNotice();
+    expect(useAppStore.getState().acpSetupNotice).toBeNull();
+  });
+
+  it('keeps the live ACP stream untouched when deliveryMode queue returns queued: true', async () => {
+    window.localStorage.clear();
+    let callIndex = 0;
+    const tauri = installTauri((cmd, args) => {
+      if (cmd === 'acp_thread_send') {
+        callIndex += 1;
+        if (callIndex === 1) {
+          return {
+            routed: true,
+            sessionId: 'acp_q_1',
+            threadId: THREAD_ID,
+            agentId: 'claude',
+            agentName: 'Claude Code',
+            status: 'working',
+          };
+        }
+        expect(args.deliveryMode).toBe('queue');
+        return {
+          routed: true,
+          sessionId: 'acp_q_1',
+          threadId: THREAD_ID,
+          queued: true,
+          queuedPrompts: ['Kolejne pytanie żółć'],
+          status: 'working',
+        };
+      }
+      if (cmd === 'acp_thread_session') {
+        return { linked: true, sessionId: 'acp_q_1', status: 'working', pendingApprovals: [] };
+      }
+      return {};
+    });
+
+    await useAppStore.getState().bootstrap(new BrulionClient(createMockTransport()));
+    useAppStore.setState({ language: 'pl' });
+
+    await useAppStore.getState().sendAgentMessage({
+      threadId: THREAD_ID,
+      message: 'Pierwszy prompt',
+      project: 'pantry',
+      mode: 'build',
+    });
+    tauri.emit(ACP_EVENT, { sessionId: 'acp_q_1', kind: 'delta', text: 'Strumień trwa…' });
+    const streamBefore = useAppStore.getState().activeAiStream;
+    expect(streamBefore?.text).toBe('Strumień trwa…');
+
+    await useAppStore.getState().sendAgentMessage({
+      threadId: THREAD_ID,
+      message: 'Kolejne pytanie żółć',
+      deliveryMode: 'queue',
+    });
+
+    const streamAfter = useAppStore.getState().activeAiStream;
+    expect(streamAfter?.streamId).toBe(streamBefore?.streamId);
+    expect(streamAfter?.text).toBe('Strumień trwa…');
+    expect(useAppStore.getState().toasts.some((t) => t.tone === 'neutral')).toBe(true);
+
+    tauri.emit(ACP_EVENT, { sessionId: 'acp_q_1', kind: 'done', text: 'Koniec.' });
+    await vi.waitFor(() => expect(useAppStore.getState().activeAiStream).toBeNull());
+  });
+
+  it('toggles notesAccess on a code project thread via setThreadNotesAccess', async () => {
+    window.localStorage.clear();
+    const calls: Array<{ cmd: string; args: Record<string, unknown> }> = [];
+    installTauri((cmd, args) => {
+      calls.push({ cmd, args });
+      if (cmd === 'acp_thread_set_notes_access') {
+        return {
+          ok: true,
+          threadId: String(args.threadId),
+          notesAccess: Boolean(args.notesAccess),
+          sessionId: 'acp_restarted_1',
+          restarted: true,
+        };
+      }
+      return {};
+    });
+
+    await useAppStore.getState().bootstrap(new BrulionClient(createMockTransport()));
+    useAppStore.setState({
+      agentThreads: [
+        {
+          id: 'code-thread-1',
+          title: 'Refactor parser',
+          project: 'pantry',
+          model: 'Claude Code',
+          mode: 'build',
+          state: 'idle',
+          updatedAgo: '10:00',
+          updatedAtMs: 1_765_000_000_000,
+          changedFilesCount: 0,
+          notesAccess: false,
+          messages: [],
+        },
+      ],
+    });
+
+    const res = await useAppStore.getState().setThreadNotesAccess('code-thread-1', true);
+    expect(res).toEqual({
+      ok: true,
+      threadId: 'code-thread-1',
+      notesAccess: true,
+      sessionId: 'acp_restarted_1',
+      restarted: true,
+    });
+    expect(calls.find((c) => c.cmd === 'acp_thread_set_notes_access')).toEqual({
+      cmd: 'acp_thread_set_notes_access',
+      args: { threadId: 'code-thread-1', notesAccess: true },
+    });
+    expect(
+      useAppStore.getState().agentThreads.find((th) => th.id === 'code-thread-1')?.notesAccess,
+    ).toBe(true);
+  });
+
+  it('delegates a thread to another ACP agent, switches active thread, and streams with Polish diacritics', async () => {
+    window.localStorage.clear();
+    const tauri = installTauri((cmd, args) => {
+      if (cmd === 'acp_thread_delegate') {
+        expect(args).toEqual({
+          parentThreadId: 'parent-1',
+          fromMessageId: 'm-42',
+          targetAgentId: 'codex',
+          prompt: 'Sprawdź testy ąćęłńóśźż',
+          notesAccess: true,
+          envMode: 'worktree',
+          baseBranch: 'main',
+        });
+        return {
+          routed: true,
+          sessionId: 'acp_child_99',
+          threadId: 'child-thread-99',
+          agentId: 'codex',
+          agentName: 'Codex ACP',
+          status: 'working',
+          notesAccess: true,
+          envMode: 'worktree',
+          worktreePath: '/tmp/wt/child-99',
+          branch: 'agent/child-99',
+          acpSessionId: 'proto_child_99',
+        };
+      }
+      if (cmd === 'acp_thread_session') {
+        return {
+          linked: true,
+          sessionId: 'acp_child_99',
+          threadId: 'child-thread-99',
+          status: 'ready',
+          pendingApprovals: [],
+        };
+      }
+      return {};
+    });
+
+    await useAppStore.getState().bootstrap(new BrulionClient(createMockTransport()));
+    useAppStore.setState({
+      language: 'pl',
+      activeThreadId: 'parent-1',
+      agentThreads: [
+        {
+          id: 'parent-1',
+          title: 'Main task',
+          project: 'pantry',
+          model: 'Claude Code',
+          mode: 'build',
+          state: 'idle',
+          updatedAgo: '10:00',
+          updatedAtMs: 1_765_000_000_000,
+          changedFilesCount: 0,
+          messages: [],
+        },
+      ],
+    });
+
+    const delegated = await useAppStore.getState().delegateAgentThread({
+      parentThreadId: 'parent-1',
+      fromMessageId: 'm-42',
+      targetAgentId: 'codex',
+      prompt: 'Sprawdź testy ąćęłńóśźż',
+      notesAccess: true,
+      envMode: 'worktree',
+      baseBranch: 'main',
+    });
+
+    expect(delegated?.threadId).toBe('child-thread-99');
+    expect(useAppStore.getState().activeThreadId).toBe('child-thread-99');
+    expect(useAppStore.getState().activeAiStream?.acpSessionId).toBe('acp_child_99');
+
+    tauri.emit(ACP_EVENT, {
+      sessionId: 'acp_child_99',
+      kind: 'delta',
+      text: 'Zażółć gęślą jaźń — testy OK',
+      thoughts: 'Analizuję wyniki ąćęłńóśźż',
+    });
+    expect(useAppStore.getState().activeAiStream?.text).toBe('Zażółć gęślą jaźń — testy OK');
+
+    tauri.emit(ACP_EVENT, {
+      sessionId: 'acp_child_99',
+      kind: 'done',
+      text: 'Zażółć gęślą jaźń — testy OK',
+    });
+    await vi.waitFor(() => expect(useAppStore.getState().activeAiStream).toBeNull());
+    const child = useAppStore.getState().agentThreads.find((th) => th.id === 'child-thread-99');
+    expect(child?.messages.at(-1)?.text).toBe('Zażółć gęślą jaźń — testy OK');
+    expect(child?.notesAccess).toBe(true);
+    expect(child?.worktreePath).toBe('/tmp/wt/child-99');
+  });
+});

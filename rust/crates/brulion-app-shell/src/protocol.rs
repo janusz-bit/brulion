@@ -2465,6 +2465,27 @@ pub struct AgentThread {
     pub branch_label: Option<String>,
     #[serde(default)]
     pub updated_at_ms: i64,
+    /// Explicit flag controlling whether the ACP agent gets Brulion Notes MCP access
+    /// (`Some(true)` in Notes mode or when toggled on in a T3Code project thread;
+    /// `Some(false)` or `None` in pure T3Code mode).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub notes_access: Option<bool>,
+    /// Stable ACP agent identifier (e.g. `"claude"`, `"codex"`, `"opencode"`, `"antigravity"`,
+    /// `"gemini"`, or a custom agent id).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub acp_agent_id: Option<String>,
+    /// Persisted ACP session identifier from the agent for resuming sessions.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub acp_session_id: Option<String>,
+    /// Isolated git worktree (or scratch folder) path bound to this thread.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub worktree_path: Option<String>,
+    /// Execution environment mode: `"local"` | `"worktree"` | `"scratch"` | `"notes"`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub env_mode: Option<String>,
+    /// Paired remote computer identifier when this thread runs remotely.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target_device_id: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -2522,6 +2543,20 @@ pub struct AgentsSendParams {
     pub mode: Option<AgentMode>,
     #[serde(default)]
     pub approval_decision: Option<AgentApprovalDecision>,
+    #[serde(default)]
+    pub notes_access: Option<bool>,
+    #[serde(default)]
+    pub acp_agent_id: Option<String>,
+    #[serde(default)]
+    pub acp_session_id: Option<String>,
+    #[serde(default)]
+    pub worktree_path: Option<String>,
+    #[serde(default)]
+    pub branch: Option<String>,
+    #[serde(default)]
+    pub env_mode: Option<String>,
+    #[serde(default)]
+    pub target_device_id: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -2620,6 +2655,26 @@ pub struct AgentsRecordTurnParams {
     pub change_status_update: Option<AgentChangeStatusUpdate>,
     #[serde(default)]
     pub question_answer_update: Option<AgentQuestionAnswerUpdate>,
+    #[serde(default)]
+    pub notes_access: Option<bool>,
+    #[serde(default)]
+    pub acp_agent_id: Option<String>,
+    #[serde(default)]
+    pub acp_session_id: Option<String>,
+    #[serde(default)]
+    pub worktree_path: Option<String>,
+    #[serde(default)]
+    pub branch: Option<String>,
+    #[serde(default)]
+    pub env_mode: Option<String>,
+    #[serde(default)]
+    pub target_device_id: Option<String>,
+    #[serde(default)]
+    pub parent_thread_id: Option<String>,
+    #[serde(default)]
+    pub fork_from_message_id: Option<String>,
+    #[serde(default)]
+    pub branch_label: Option<String>,
 }
 
 /// Default snooze duration offered by reminder notifications (minutes).

@@ -4555,6 +4555,78 @@ export interface AcpAgentInfoDto {
   installed: boolean;
   resolvedPath?: string;
   protocol: string;
+  note?: string;
+}
+
+export interface PersistedAcpAgentDto {
+  id: string;
+  name: string;
+  command: string;
+  args: string[];
+}
+
+export interface AcpAgentsManageOptions {
+  action: 'list' | 'add' | 'remove';
+  id?: string;
+  name?: string;
+  command?: string;
+  args?: string[];
+}
+
+export interface AcpAgentsManageDto {
+  agents: AcpAgentInfoDto[];
+  customAgents: PersistedAcpAgentDto[];
+  message?: string;
+}
+
+export interface AcpConfigChoiceDto {
+  value: string;
+  name: string;
+  description?: string;
+  group?: string;
+}
+
+export interface AcpConfigOptionDto {
+  id: string;
+  name: string;
+  description?: string;
+  category?: string;
+  boolean: boolean;
+  currentValue: unknown;
+  choices: AcpConfigChoiceDto[];
+  via: string;
+}
+
+export interface AcpSlashCommandDto {
+  name: string;
+  description?: string;
+  hint?: string;
+}
+
+export interface AcpSessionUsageDto {
+  used: number;
+  size: number;
+  cost?: number;
+  currency?: string;
+}
+
+export interface AcpSessionInfoDto {
+  title?: string;
+  options: AcpConfigOptionDto[];
+  commands: AcpSlashCommandDto[];
+  usage?: AcpSessionUsageDto;
+}
+
+export interface AcpSessionOptionResultDto {
+  ok: boolean;
+  sessionInfo?: AcpSessionInfoDto;
+}
+
+export interface AcpQueueResultDto {
+  ok: boolean;
+  queuedPrompts: string[];
+  queueHeld: boolean;
+  status: string;
 }
 
 export interface AcpActiveSessionSummaryDto {
@@ -4585,6 +4657,10 @@ export interface AcpSessionStartOptions {
   customCommand?: string;
   customArgs?: string[];
   targetDeviceId?: string;
+  notesAccess?: boolean;
+  resumeSessionId?: string;
+  project?: string;
+  branch?: string;
 }
 
 export interface AcpSessionStartDto {
@@ -4593,6 +4669,9 @@ export interface AcpSessionStartDto {
   workingDir: string;
   capabilities: AcpCapabilitiesDto;
   status: string;
+  notesAccess?: boolean;
+  targetDeviceId?: string;
+  targetDeviceName?: string;
 }
 
 export interface AcpSessionSendDto {
@@ -4655,7 +4734,14 @@ export interface AcpActivityDto {
   plan: AcpPlanEntryDto[];
 }
 
-export type AcpEventKind = 'delta' | 'toolApproval' | 'activity' | 'status' | 'done' | 'error';
+export type AcpEventKind =
+  | 'delta'
+  | 'toolApproval'
+  | 'sessionInfo'
+  | 'activity'
+  | 'status'
+  | 'done'
+  | 'error';
 
 export interface AcpEventDto {
   sessionId: string;
@@ -4669,6 +4755,7 @@ export interface AcpEventDto {
   stopReason?: string;
   error?: string;
   approval?: AcpApprovalRequestDto;
+  sessionInfo?: AcpSessionInfoDto;
   activity?: AcpActivityDto;
   timestampMs: number;
 }
@@ -4680,11 +4767,15 @@ export interface AcpSessionPollDto {
   agentName: string;
   workingDir: string;
   status: string;
+  notesAccess?: boolean;
   capabilities: AcpCapabilitiesDto;
   messages: AcpMessageDto[];
   pendingApprovals: AcpApprovalRequestDto[];
   events: AcpEventDto[];
+  sessionInfo?: AcpSessionInfoDto;
   activity?: AcpActivityDto;
+  queuedPrompts?: string[];
+  queueHeld?: boolean;
   error?: string;
 }
 
@@ -4943,31 +5034,59 @@ function normalizeTailscaleStatus(
   };
 }
 
+function normalizeAcpAgents(raw: unknown): AcpAgentInfoDto[] {
+  if (!Array.isArray(raw)) return [];
+  return raw
+    .filter((a): a is AcpAgentInfoDto => Boolean(a && typeof a.id === 'string'))
+    .map((a) => ({
+      id: a.id,
+      name: typeof a.name === 'string' ? a.name : a.id,
+      command: typeof a.command === 'string' ? a.command : a.id,
+      args: Array.isArray(a.args)
+        ? a.args.filter((arg): arg is string => typeof arg === 'string')
+        : [],
+      installed: Boolean(a.installed),
+      ...(typeof a.resolvedPath === 'string' && a.resolvedPath.length > 0
+        ? { resolvedPath: a.resolvedPath }
+        : {}),
+      protocol: typeof a.protocol === 'string' ? a.protocol : 'acp',
+      ...(typeof a.note === 'string' && a.note.length > 0 ? { note: a.note } : {}),
+    }));
+}
+
+function normalizePersistedAcpAgents(raw: unknown): PersistedAcpAgentDto[] {
+  if (!Array.isArray(raw)) return [];
+  return raw
+    .filter((a): a is PersistedAcpAgentDto => Boolean(a && typeof a.id === 'string'))
+    .map((a) => ({
+      id: a.id,
+      name: typeof a.name === 'string' ? a.name : a.id,
+      command: typeof a.command === 'string' ? a.command : '',
+      args: Array.isArray(a.args)
+        ? a.args.filter((arg): arg is string => typeof arg === 'string')
+        : [],
+    }));
+}
+
+function normalizeAcpQueueResult(raw: Partial<AcpQueueResultDto> | null | undefined): AcpQueueResultDto {
+  return {
+    ok: Boolean(raw?.ok),
+    queuedPrompts: Array.isArray(raw?.queuedPrompts)
+      ? raw.queuedPrompts.filter((p): p is string => typeof p === 'string')
+      : [],
+    queueHeld: Boolean(raw?.queueHeld),
+    status: typeof raw?.status === 'string' ? raw.status : 'stopped',
+  };
+}
+
 export async function acpDiscoverAgents(): Promise<AcpDiscoverResultDto> {
   if (!isTauriRuntime()) {
     return { agents: [] };
   }
   try {
     const res = await invoke<Partial<AcpDiscoverResultDto>>('acp_discover_agents', {});
-    const agents: AcpAgentInfoDto[] = Array.isArray(res?.agents)
-      ? res.agents
-          .filter((a): a is AcpAgentInfoDto => Boolean(a && typeof a.id === 'string'))
-          .map((a) => ({
-            id: a.id,
-            name: typeof a.name === 'string' ? a.name : a.id,
-            command: typeof a.command === 'string' ? a.command : a.id,
-            args: Array.isArray(a.args)
-              ? a.args.filter((arg): arg is string => typeof arg === 'string')
-              : [],
-            installed: Boolean(a.installed),
-            ...(typeof a.resolvedPath === 'string' && a.resolvedPath.length > 0
-              ? { resolvedPath: a.resolvedPath }
-              : {}),
-            protocol: typeof a.protocol === 'string' ? a.protocol : 'acp',
-          }))
-      : [];
     return {
-      agents,
+      agents: normalizeAcpAgents(res?.agents),
       ...(res?.activeSession && typeof res.activeSession.sessionId === 'string'
         ? { activeSession: res.activeSession }
         : {}),
@@ -4975,6 +5094,35 @@ export async function acpDiscoverAgents(): Promise<AcpDiscoverResultDto> {
   } catch {
     return { agents: [] };
   }
+}
+
+export async function acpAgentsManage(
+  options: AcpAgentsManageOptions,
+): Promise<AcpAgentsManageDto> {
+  if (!isTauriRuntime()) {
+    return { agents: [], customAgents: [] };
+  }
+  const args: Record<string, unknown> = { action: options.action };
+  if (typeof options.id === 'string' && options.id.trim().length > 0) {
+    args.id = options.id.trim();
+  }
+  if (typeof options.name === 'string' && options.name.trim().length > 0) {
+    args.name = options.name.trim();
+  }
+  if (typeof options.command === 'string' && options.command.trim().length > 0) {
+    args.command = options.command.trim();
+  }
+  if (Array.isArray(options.args)) {
+    args.args = options.args;
+  }
+  const res = await invoke<Partial<AcpAgentsManageDto>>('acp_agents_manage', args);
+  return {
+    agents: normalizeAcpAgents(res?.agents),
+    customAgents: normalizePersistedAcpAgents(res?.customAgents),
+    ...(typeof res?.message === 'string' && res.message.length > 0
+      ? { message: res.message }
+      : {}),
+  };
 }
 
 export async function acpSessionStart(
@@ -4996,6 +5144,18 @@ export async function acpSessionStart(
   if (typeof options.targetDeviceId === 'string' && options.targetDeviceId.trim().length > 0) {
     args.targetDeviceId = options.targetDeviceId.trim();
   }
+  if (typeof options.notesAccess === 'boolean') {
+    args.notesAccess = options.notesAccess;
+  }
+  if (typeof options.resumeSessionId === 'string' && options.resumeSessionId.trim().length > 0) {
+    args.resumeSessionId = options.resumeSessionId.trim();
+  }
+  if (typeof options.project === 'string' && options.project.trim().length > 0) {
+    args.project = options.project.trim();
+  }
+  if (typeof options.branch === 'string' && options.branch.trim().length > 0) {
+    args.branch = options.branch.trim();
+  }
   const res = await invoke<Partial<AcpSessionStartDto>>('acp_session_start', args);
   return {
     sessionId: typeof res?.sessionId === 'string' ? res.sessionId : '',
@@ -5003,6 +5163,13 @@ export async function acpSessionStart(
     workingDir: typeof res?.workingDir === 'string' ? res.workingDir : options.workingDir,
     capabilities: normalizeAcpCapabilities(res?.capabilities, options.agentId),
     status: typeof res?.status === 'string' ? res.status : 'starting',
+    ...(typeof res?.notesAccess === 'boolean' ? { notesAccess: res.notesAccess } : {}),
+    ...(typeof res?.targetDeviceId === 'string' && res.targetDeviceId.length > 0
+      ? { targetDeviceId: res.targetDeviceId }
+      : {}),
+    ...(typeof res?.targetDeviceName === 'string' && res.targetDeviceName.length > 0
+      ? { targetDeviceName: res.targetDeviceName }
+      : {}),
   };
 }
 
@@ -5023,6 +5190,51 @@ export async function acpSessionSend(
     ok: Boolean(res?.ok),
     turnId: typeof res?.turnId === 'string' ? res.turnId : '',
   };
+}
+
+export async function acpSessionSetOption(
+  sessionId: string,
+  optionId: string,
+  value: string,
+): Promise<AcpSessionOptionResultDto> {
+  if (!isTauriRuntime()) {
+    return { ok: false };
+  }
+  const res = await invoke<Partial<AcpSessionOptionResultDto>>('acp_session_set_option', {
+    sessionId,
+    optionId,
+    value,
+  });
+  return {
+    ok: Boolean(res?.ok),
+    ...(res?.sessionInfo ? { sessionInfo: res.sessionInfo } : {}),
+  };
+}
+
+export async function acpSessionQueue(
+  sessionId: string,
+  prompt: string,
+  steer?: boolean,
+): Promise<AcpQueueResultDto> {
+  if (!isTauriRuntime()) {
+    return { ok: false, queuedPrompts: [], queueHeld: false, status: 'stopped' };
+  }
+  const res = await invoke<Partial<AcpQueueResultDto>>('acp_session_queue', {
+    sessionId,
+    prompt,
+    ...(typeof steer === 'boolean' ? { steer } : {}),
+  });
+  return normalizeAcpQueueResult(res);
+}
+
+export async function acpSessionResumeQueue(sessionId: string): Promise<AcpQueueResultDto> {
+  if (!isTauriRuntime()) {
+    return { ok: false, queuedPrompts: [], queueHeld: false, status: 'stopped' };
+  }
+  const res = await invoke<Partial<AcpQueueResultDto>>('acp_session_resume_queue', {
+    sessionId,
+  });
+  return normalizeAcpQueueResult(res);
 }
 
 export async function acpSessionRespondPermission(
@@ -5082,11 +5294,19 @@ export async function acpSessionPoll(sessionId: string): Promise<AcpSessionPollD
     agentName: typeof res?.agentName === 'string' ? res.agentName : '',
     workingDir: typeof res?.workingDir === 'string' ? res.workingDir : '',
     status: typeof res?.status === 'string' ? res.status : 'stopped',
+    ...(typeof res?.notesAccess === 'boolean' ? { notesAccess: res.notesAccess } : {}),
     capabilities: normalizeAcpCapabilities(res?.capabilities),
     messages: Array.isArray(res?.messages) ? res.messages : [],
     pendingApprovals: Array.isArray(res?.pendingApprovals) ? res.pendingApprovals : [],
     events: Array.isArray(res?.events) ? res.events : [],
+    ...(res?.sessionInfo ? { sessionInfo: res.sessionInfo } : {}),
     ...(res?.activity ? { activity: res.activity } : {}),
+    ...(Array.isArray(res?.queuedPrompts)
+      ? {
+          queuedPrompts: res.queuedPrompts.filter((p): p is string => typeof p === 'string'),
+        }
+      : {}),
+    ...(typeof res?.queueHeld === 'boolean' ? { queueHeld: res.queueHeld } : {}),
     ...(typeof res?.error === 'string' && res.error.length > 0 ? { error: res.error } : {}),
   };
 }
@@ -8711,10 +8931,18 @@ export interface AcpThreadSessionDto {
   agentId?: string;
   agentName?: string;
   status?: string;
+  notesAccess?: boolean;
+  workingDir?: string;
+  worktreePath?: string;
+  branch?: string;
+  acpSessionId?: string;
   streamingText?: string;
   streamingThoughts?: string;
   pendingApprovals: AcpApprovalRequestDto[];
+  sessionInfo?: AcpSessionInfoDto;
   activity?: AcpActivityDto;
+  queuedPrompts?: string[];
+  queueHeld?: boolean;
   error?: string;
 }
 
@@ -8726,6 +8954,102 @@ export interface AcpThreadSendResultDto {
   agentId?: string;
   agentName?: string;
   status?: string;
+  notesAccess?: boolean;
+  workingDir?: string;
+  worktreePath?: string;
+  branch?: string;
+  envMode?: string;
+  acpSessionId?: string;
+  queued?: boolean;
+  queuedPrompts?: string[];
+  sessionInfo?: AcpSessionInfoDto;
+  needsAcpSetup?: boolean;
+  setupReason?: string;
+}
+
+export interface AcpThreadSendArgs {
+  threadId?: string;
+  prompt: string;
+  project?: string;
+  mode?: string;
+  model?: string;
+  agentId?: string;
+  notesAccess?: boolean;
+  envMode?: string;
+  baseBranch?: string;
+  targetDeviceId?: string;
+  deliveryMode?: 'send' | 'queue' | 'steer';
+  autoStart?: boolean;
+  sessionOptions?: Record<string, string>;
+}
+
+export interface AcpThreadNotesAccessDto {
+  ok: boolean;
+  threadId: string;
+  notesAccess: boolean;
+  sessionId?: string;
+  restarted: boolean;
+}
+
+export interface AcpThreadDelegateArgs {
+  parentThreadId: string;
+  fromMessageId?: string;
+  targetAgentId: string;
+  prompt: string;
+  notesAccess?: boolean;
+  envMode?: 'same' | 'worktree';
+  baseBranch?: string;
+  targetDeviceId?: string;
+}
+
+function normalizeAcpThreadSendResult(
+  res: Partial<AcpThreadSendResultDto> | null | undefined,
+): AcpThreadSendResultDto {
+  if (!res || res.routed !== true || typeof res.sessionId !== 'string' || !res.sessionId) {
+    return {
+      routed: false,
+      ...(typeof res?.needsAcpSetup === 'boolean' ? { needsAcpSetup: res.needsAcpSetup } : {}),
+      ...(typeof res?.setupReason === 'string' && res.setupReason.length > 0
+        ? { setupReason: res.setupReason }
+        : {}),
+    };
+  }
+  return {
+    routed: true,
+    sessionId: res.sessionId,
+    ...(typeof res.path === 'string' && res.path.length > 0 ? { path: res.path } : {}),
+    ...(typeof res.threadId === 'string' && res.threadId.length > 0
+      ? { threadId: res.threadId }
+      : {}),
+    ...(typeof res.agentId === 'string' && res.agentId.length > 0 ? { agentId: res.agentId } : {}),
+    ...(typeof res.agentName === 'string' && res.agentName.length > 0
+      ? { agentName: res.agentName }
+      : {}),
+    ...(typeof res.status === 'string' && res.status.length > 0 ? { status: res.status } : {}),
+    ...(typeof res.notesAccess === 'boolean' ? { notesAccess: res.notesAccess } : {}),
+    ...(typeof res.workingDir === 'string' && res.workingDir.length > 0
+      ? { workingDir: res.workingDir }
+      : {}),
+    ...(typeof res.worktreePath === 'string' && res.worktreePath.length > 0
+      ? { worktreePath: res.worktreePath }
+      : {}),
+    ...(typeof res.branch === 'string' && res.branch.length > 0 ? { branch: res.branch } : {}),
+    ...(typeof res.envMode === 'string' && res.envMode.length > 0 ? { envMode: res.envMode } : {}),
+    ...(typeof res.acpSessionId === 'string' && res.acpSessionId.length > 0
+      ? { acpSessionId: res.acpSessionId }
+      : {}),
+    ...(typeof res.queued === 'boolean' ? { queued: res.queued } : {}),
+    ...(Array.isArray(res.queuedPrompts)
+      ? {
+          queuedPrompts: res.queuedPrompts.filter((p): p is string => typeof p === 'string'),
+        }
+      : {}),
+    ...(res.sessionInfo ? { sessionInfo: res.sessionInfo } : {}),
+    ...(typeof res.needsAcpSetup === 'boolean' ? { needsAcpSetup: res.needsAcpSetup } : {}),
+    ...(typeof res.setupReason === 'string' && res.setupReason.length > 0
+      ? { setupReason: res.setupReason }
+      : {}),
+  };
 }
 
 export async function acpThreadSession(args: {
@@ -8764,6 +9088,17 @@ export async function acpThreadSession(args: {
         ? { agentName: res.agentName }
         : {}),
       ...(typeof res.status === 'string' && res.status.length > 0 ? { status: res.status } : {}),
+      ...(typeof res.notesAccess === 'boolean' ? { notesAccess: res.notesAccess } : {}),
+      ...(typeof res.workingDir === 'string' && res.workingDir.length > 0
+        ? { workingDir: res.workingDir }
+        : {}),
+      ...(typeof res.worktreePath === 'string' && res.worktreePath.length > 0
+        ? { worktreePath: res.worktreePath }
+        : {}),
+      ...(typeof res.branch === 'string' && res.branch.length > 0 ? { branch: res.branch } : {}),
+      ...(typeof res.acpSessionId === 'string' && res.acpSessionId.length > 0
+        ? { acpSessionId: res.acpSessionId }
+        : {}),
       ...(typeof res.streamingText === 'string' && res.streamingText.length > 0
         ? { streamingText: res.streamingText }
         : {}),
@@ -8771,7 +9106,14 @@ export async function acpThreadSession(args: {
         ? { streamingThoughts: res.streamingThoughts }
         : {}),
       pendingApprovals: Array.isArray(res.pendingApprovals) ? res.pendingApprovals : [],
+      ...(res.sessionInfo ? { sessionInfo: res.sessionInfo } : {}),
       ...(res.activity ? { activity: res.activity } : {}),
+      ...(Array.isArray(res.queuedPrompts)
+        ? {
+            queuedPrompts: res.queuedPrompts.filter((p): p is string => typeof p === 'string'),
+          }
+        : {}),
+      ...(typeof res.queueHeld === 'boolean' ? { queueHeld: res.queueHeld } : {}),
       ...(typeof res.error === 'string' && res.error.length > 0 ? { error: res.error } : {}),
     };
   } catch {
@@ -8779,39 +9121,75 @@ export async function acpThreadSession(args: {
   }
 }
 
-export async function acpThreadSend(args: {
-  threadId?: string;
-  prompt: string;
-  project?: string;
-  mode?: string;
-  model?: string;
-}): Promise<AcpThreadSendResultDto> {
+export async function acpThreadSend(args: AcpThreadSendArgs): Promise<AcpThreadSendResultDto> {
   if (!isTauriRuntime() || !args.prompt.trim()) {
     return { routed: false };
   }
-  const res = await invoke<Partial<AcpThreadSendResultDto> | null | undefined>('acp_thread_send', {
-    ...(args.threadId ? { threadId: args.threadId } : {}),
-    prompt: args.prompt,
-    ...(args.project ? { project: args.project } : {}),
-    ...(args.mode ? { mode: args.mode } : {}),
-    ...(args.model ? { model: args.model } : {}),
-  });
-  if (!res || res.routed !== true || typeof res.sessionId !== 'string' || !res.sessionId) {
+  const payload: Record<string, unknown> = { prompt: args.prompt };
+  if (args.threadId) payload.threadId = args.threadId;
+  if (args.project) payload.project = args.project;
+  if (args.mode) payload.mode = args.mode;
+  if (args.model) payload.model = args.model;
+  if (args.agentId) payload.agentId = args.agentId;
+  if (typeof args.notesAccess === 'boolean') payload.notesAccess = args.notesAccess;
+  if (args.envMode) payload.envMode = args.envMode;
+  if (args.baseBranch) payload.baseBranch = args.baseBranch;
+  if (args.targetDeviceId) payload.targetDeviceId = args.targetDeviceId;
+  if (args.deliveryMode) payload.deliveryMode = args.deliveryMode;
+  if (typeof args.autoStart === 'boolean') payload.autoStart = args.autoStart;
+  if (args.sessionOptions && Object.keys(args.sessionOptions).length > 0) {
+    payload.sessionOptions = args.sessionOptions;
+  }
+  const res = await invoke<Partial<AcpThreadSendResultDto> | null | undefined>(
+    'acp_thread_send',
+    payload,
+  );
+  return normalizeAcpThreadSendResult(res);
+}
+
+export async function acpThreadSetNotesAccess(
+  threadId: string,
+  notesAccess: boolean,
+): Promise<AcpThreadNotesAccessDto> {
+  if (!isTauriRuntime() || !threadId.trim()) {
+    return { ok: false, threadId, notesAccess, restarted: false };
+  }
+  const res = await invoke<Partial<AcpThreadNotesAccessDto> | null | undefined>(
+    'acp_thread_set_notes_access',
+    { threadId, notesAccess },
+  );
+  return {
+    ok: Boolean(res?.ok),
+    threadId: typeof res?.threadId === 'string' && res.threadId.length > 0 ? res.threadId : threadId,
+    notesAccess: typeof res?.notesAccess === 'boolean' ? res.notesAccess : notesAccess,
+    ...(typeof res?.sessionId === 'string' && res.sessionId.length > 0
+      ? { sessionId: res.sessionId }
+      : {}),
+    restarted: Boolean(res?.restarted),
+  };
+}
+
+export async function acpThreadDelegate(
+  args: AcpThreadDelegateArgs,
+): Promise<AcpThreadSendResultDto> {
+  if (!isTauriRuntime() || !args.parentThreadId.trim() || !args.prompt.trim()) {
     return { routed: false };
   }
-  return {
-    routed: true,
-    sessionId: res.sessionId,
-    ...(typeof res.path === 'string' && res.path.length > 0 ? { path: res.path } : {}),
-    ...(typeof res.threadId === 'string' && res.threadId.length > 0
-      ? { threadId: res.threadId }
-      : {}),
-    ...(typeof res.agentId === 'string' && res.agentId.length > 0 ? { agentId: res.agentId } : {}),
-    ...(typeof res.agentName === 'string' && res.agentName.length > 0
-      ? { agentName: res.agentName }
-      : {}),
-    ...(typeof res.status === 'string' && res.status.length > 0 ? { status: res.status } : {}),
+  const payload: Record<string, unknown> = {
+    parentThreadId: args.parentThreadId,
+    targetAgentId: args.targetAgentId,
+    prompt: args.prompt,
   };
+  if (args.fromMessageId) payload.fromMessageId = args.fromMessageId;
+  if (typeof args.notesAccess === 'boolean') payload.notesAccess = args.notesAccess;
+  if (args.envMode) payload.envMode = args.envMode;
+  if (args.baseBranch) payload.baseBranch = args.baseBranch;
+  if (args.targetDeviceId) payload.targetDeviceId = args.targetDeviceId;
+  const res = await invoke<Partial<AcpThreadSendResultDto> | null | undefined>(
+    'acp_thread_delegate',
+    payload,
+  );
+  return normalizeAcpThreadSendResult(res);
 }
 
 export const DEFAULT_REMOTE_OVERVIEW: RemoteOverviewDto = { devices: [] };

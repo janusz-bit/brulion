@@ -14,8 +14,10 @@ import {
 import { NON_NOTE_FILE_RE, resolvePageByWikilink, wikiLinkPagePart } from '@/shell/fuzzy';
 import {
   acpSessionCancel,
+  acpThreadDelegate,
   acpThreadSend,
   acpThreadSession,
+  acpThreadSetNotesAccess,
   aiApplyProposedChange,
   aiCancelStream,
   aiSendMessageStream,
@@ -73,6 +75,9 @@ import {
   webhookList,
   type AccentName,
   type AcpEventDto,
+  type AcpThreadDelegateArgs,
+  type AcpThreadNotesAccessDto,
+  type AcpThreadSendResultDto,
   type AcpToolCallDto,
   type AgentDrawingPreview,
   type AgentMode,
@@ -412,6 +417,493 @@ function mapAcpToolsToStreamSteps(
       startedAtMs,
     };
   });
+}
+
+function defaultAcpSetupMessage(language: UiLanguage, setupReason?: string): string {
+  const trimmed = setupReason?.trim();
+  if (trimmed) return trimmed;
+  return language === 'pl'
+    ? 'Brak skonfigurowanego agenta ACP. Zainstaluj lub dodaj agenta w zakładce Agenty ACP.'
+    : 'No ACP coding agent is configured. Install or add an ACP agent to start a thread.';
+}
+
+function defaultAcpQueuedToast(language: UiLanguage): string {
+  return language === 'pl'
+    ? 'Dodano wiadomość do kolejki aktywnej sesji ACP.'
+    : 'Queued message for the active ACP session.';
+}
+
+interface StartAcpTurnStreamParams {
+  get: () => AppState;
+  set: (
+    partial:
+      | AppState
+      | Partial<AppState>
+      | ((state: AppState) => AppState | Partial<AppState>),
+  ) => void;
+  acpRouted: AcpThreadSendResultDto & { sessionId: string };
+  trimmedMessage: string;
+  fallbackThreadId?: string;
+  effectiveProject?: string;
+  effectiveMode?: AgentMode;
+  effectiveModel?: string;
+  explicitAgentId?: string;
+  explicitNotesAccess?: boolean;
+  explicitEnvMode?: string;
+  explicitTargetDeviceId?: string;
+  unsubAcp: () => void;
+  earlyEvents: AcpEventDto[];
+  bindSubscription: (targetSessionId: string, onEvent: (ev: AcpEventDto) => void) => void;
+}
+
+async function startAcpTurnStream(params: StartAcpTurnStreamParams): Promise<void> {
+  const {
+    get,
+    set,
+    acpRouted,
+    trimmedMessage,
+    fallbackThreadId,
+    effectiveProject,
+    effectiveMode,
+    effectiveModel,
+    explicitAgentId,
+    explicitNotesAccess,
+    explicitEnvMode,
+    explicitTargetDeviceId,
+    unsubAcp,
+    earlyEvents,
+    bindSubscription,
+  } = params;
+
+  const { client, language } = get();
+  cleanupActiveAcpThreadStream();
+
+  const acpSessionId = acpRouted.sessionId;
+  const targetThreadId =
+    acpRouted.threadId ||
+    fallbackThreadId ||
+    `acp-thread-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+  const resolvedAgentName =
+    acpRouted.agentName || effectiveModel || acpRouted.agentId || explicitAgentId || 'ACP';
+  const resolvedAgentId = acpRouted.agentId ?? explicitAgentId;
+  const resolvedNotesAccess = acpRouted.notesAccess ?? explicitNotesAccess;
+  const resolvedEnvMode = acpRouted.envMode ?? explicitEnvMode;
+  const now = new Date();
+  const timestamp = `${pad2(now.getHours())}:${pad2(now.getMinutes())}`;
+  const streamId = `acp-stream-${acpSessionId}-${Date.now()}`;
+  const replyMessageId = `acp-assistant-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+  const startedAtMs = Date.now();
+
+  const listAfterSend = client ? await client.call('agents.list', {}).catch(() => null) : null;
+  const baseThreads = listAfterSend ? listAfterSend.threads : get().agentThreads;
+  const existingIdx = baseThreads.findIndex((th) => th.id === targetThreadId);
+  let nextThreads: AgentThread[];
+  let baseMessageCount = 0;
+
+  if (existingIdx >= 0) {
+    const current = baseThreads[existingIdx]!;
+    const lastMsg = current.messages.at(-1);
+    const hasUserPrompt = lastMsg?.role === 'user' && lastMsg.text.trim() === trimmedMessage;
+    const nextMessages = hasUserPrompt
+      ? current.messages
+      : [
+          ...current.messages,
+          {
+            id: `acp-user-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+            role: 'user' as const,
+            text: trimmedMessage,
+            timestamp,
+          },
+        ];
+    baseMessageCount = nextMessages.length;
+    const mergedNotesAccess = resolvedNotesAccess ?? current.notesAccess;
+    const mergedAgentId = resolvedAgentId ?? current.acpAgentId;
+    const mergedAcpSessionId = acpRouted.acpSessionId ?? current.acpSessionId;
+    const mergedWorktreePath = acpRouted.worktreePath ?? current.worktreePath;
+    const mergedBranch = acpRouted.branch ?? current.branch;
+    const mergedEnvMode = resolvedEnvMode ?? current.envMode;
+    const mergedTargetDeviceId = explicitTargetDeviceId ?? current.targetDeviceId;
+    const updated: AgentThread = {
+      ...current,
+      model: resolvedAgentName,
+      updatedAgo: timestamp,
+      unread: false,
+      messages: nextMessages,
+      ...(typeof mergedNotesAccess === 'boolean' ? { notesAccess: mergedNotesAccess } : {}),
+      ...(mergedAgentId ? { acpAgentId: mergedAgentId } : {}),
+      ...(mergedAcpSessionId ? { acpSessionId: mergedAcpSessionId } : {}),
+      ...(mergedWorktreePath ? { worktreePath: mergedWorktreePath } : {}),
+      ...(mergedBranch ? { branch: mergedBranch } : {}),
+      ...(mergedEnvMode ? { envMode: mergedEnvMode } : {}),
+      ...(mergedTargetDeviceId ? { targetDeviceId: mergedTargetDeviceId } : {}),
+    };
+    nextThreads = baseThreads.map((th, idx) => (idx === existingIdx ? updated : th));
+  } else {
+    const created: AgentThread = {
+      id: targetThreadId,
+      title:
+        trimmedMessage.length > 48
+          ? `${trimmedMessage.slice(0, 48).trimEnd()}…`
+          : trimmedMessage,
+      project: effectiveProject ?? translate(language, 'agentsUnifiedSectionNotes'),
+      model: resolvedAgentName,
+      mode: effectiveMode ?? 'build',
+      state: 'idle',
+      updatedAgo: timestamp,
+      updatedAtMs: startedAtMs,
+      unread: false,
+      changedFilesCount: 0,
+      ...(typeof resolvedNotesAccess === 'boolean' ? { notesAccess: resolvedNotesAccess } : {}),
+      ...(resolvedAgentId ? { acpAgentId: resolvedAgentId } : {}),
+      ...(acpRouted.acpSessionId ? { acpSessionId: acpRouted.acpSessionId } : {}),
+      ...(acpRouted.worktreePath ? { worktreePath: acpRouted.worktreePath } : {}),
+      ...(acpRouted.branch ? { branch: acpRouted.branch } : {}),
+      ...(resolvedEnvMode ? { envMode: resolvedEnvMode } : {}),
+      ...(explicitTargetDeviceId ? { targetDeviceId: explicitTargetDeviceId } : {}),
+      messages: [
+        {
+          id: `acp-user-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+          role: 'user',
+          text: trimmedMessage,
+          timestamp,
+        },
+      ],
+    };
+    baseMessageCount = 1;
+    nextThreads = [created, ...baseThreads];
+  }
+
+  set({
+    activeThreadId: targetThreadId,
+    agentThreads: nextThreads,
+    acpSetupNotice: null,
+    ...(listAfterSend
+      ? {
+          agentDevices: listAfterSend.devices,
+          waitingAgentsCount: listAfterSend.waitingCount,
+        }
+      : {}),
+    runningAgentsCount: Math.max(
+      listAfterSend?.runningCount ?? 0,
+      nextThreads.filter((th) => th.state === 'working').length,
+      1,
+    ),
+    activeAiStream: {
+      streamId,
+      acpSessionId,
+      threadId: targetThreadId,
+      messageId: replyMessageId,
+      status: 'connecting',
+      text: '',
+      thinking: '',
+      toolSteps: [],
+      proposedChanges: [],
+      drawings: [],
+      startedAtMs,
+    },
+  });
+
+  let settled = false;
+  let sawTurnActivity = false;
+  let sawLinkedPoll = false;
+  let pollTimer: number | null = null;
+
+  const teardown = () => {
+    if (pollTimer !== null) {
+      window.clearInterval(pollTimer);
+      pollTimer = null;
+    }
+    unsubAcp();
+    if (activeAcpThreadStreamCleanup === teardown) {
+      activeAcpThreadStreamCleanup = null;
+    }
+  };
+  activeAcpThreadStreamCleanup = teardown;
+
+  const finalizeAcpTurn = async (outcome: {
+    kind: 'done' | 'error' | 'cancelled';
+    text?: string;
+    error?: string;
+  }) => {
+    if (settled) return;
+    settled = true;
+    teardown();
+
+    const activeStream = get().activeAiStream;
+    const streamSnapshot = activeStream?.streamId === streamId ? activeStream : null;
+    await acpThreadSession({
+      threadId: targetThreadId,
+      ...(effectiveProject ? { project: effectiveProject } : {}),
+      ...(effectiveMode ? { mode: effectiveMode } : {}),
+      ...(effectiveModel ? { model: effectiveModel } : {}),
+      sync: true,
+    });
+    const currentClient = get().client;
+    const refreshed = currentClient
+      ? await currentClient.call('agents.list', {}).catch(() => null)
+      : null;
+
+    const refreshedThread = refreshed?.threads.find((th) => th.id === targetThreadId);
+    const backendRecordedReply = Boolean(
+      refreshedThread &&
+        refreshedThread.messages.length > baseMessageCount &&
+        refreshedThread.messages.at(-1)?.role === 'assistant',
+    );
+
+    const replyTime = new Date();
+    const replyTimestamp = `${pad2(replyTime.getHours())}:${pad2(replyTime.getMinutes())}`;
+    const finalText = outcome.text || streamSnapshot?.text || '';
+    const finalThinking = streamSnapshot?.thinking || undefined;
+    const errMsg = outcome.error || streamSnapshot?.error || 'ACP agent error';
+
+    if (backendRecordedReply && refreshed) {
+      set((state) => ({
+        ...(state.activeAiStream?.streamId === streamId ? { activeAiStream: null } : {}),
+        agentThreads: refreshed.threads,
+        agentDevices: refreshed.devices,
+        waitingAgentsCount: refreshed.waitingCount,
+        runningAgentsCount: refreshed.runningCount,
+      }));
+    } else if (outcome.kind === 'error') {
+      const errorText = failedAiReplyText(get().language, finalText, errMsg);
+      const trimmedThinking = finalThinking?.trim() ? finalThinking : undefined;
+      let persistedThread: AgentThread | null = null;
+      if (currentClient) {
+        try {
+          const backendHasUserPrompt = Boolean(
+            refreshedThread &&
+              refreshedThread.messages.at(-1)?.role === 'user' &&
+              refreshedThread.messages.at(-1)?.text.trim() === trimmedMessage,
+          );
+          const persisted = await currentClient.call('agents.recordTurn', {
+            threadId: targetThreadId,
+            title:
+              refreshedThread?.title ??
+              get().agentThreads.find((th) => th.id === targetThreadId)?.title,
+            project: effectiveProject ?? translate(get().language, 'agentsUnifiedSectionNotes'),
+            model: resolvedAgentName,
+            mode: effectiveMode ?? 'build',
+            ...(typeof resolvedNotesAccess === 'boolean' ? { notesAccess: resolvedNotesAccess } : {}),
+            ...(resolvedAgentId ? { acpAgentId: resolvedAgentId } : {}),
+            ...(acpRouted.acpSessionId ? { acpSessionId: acpRouted.acpSessionId } : {}),
+            ...(acpRouted.worktreePath ? { worktreePath: acpRouted.worktreePath } : {}),
+            ...(acpRouted.branch ? { branch: acpRouted.branch } : {}),
+            ...(resolvedEnvMode ? { envMode: resolvedEnvMode } : {}),
+            ...(explicitTargetDeviceId ? { targetDeviceId: explicitTargetDeviceId } : {}),
+            ...(backendHasUserPrompt ? {} : { userMessage: trimmedMessage }),
+            assistantMessage: errorText,
+            ...(trimmedThinking ? { thinking: trimmedThinking } : {}),
+            workLog: resolvedAgentName,
+          });
+          persistedThread = { ...persisted.thread, state: 'failed' };
+        } catch {
+          // Keep in-memory thread if vault isn't writable
+        }
+      }
+
+      set((state) => {
+        if (persistedThread) {
+          const mergedThread = persistedThread;
+          const hasTarget = state.agentThreads.some(
+            (th) => th.id === mergedThread.id || th.id === targetThreadId,
+          );
+          const updatedThreads = hasTarget
+            ? state.agentThreads
+                .map((th) =>
+                  th.id === mergedThread.id || th.id === targetThreadId ? mergedThread : th,
+                )
+                .filter((th, idx, arr) => arr.findIndex((item) => item.id === th.id) === idx)
+            : [mergedThread, ...state.agentThreads];
+          return {
+            ...(state.activeAiStream?.streamId === streamId ? { activeAiStream: null } : {}),
+            ...(state.activeThreadId === targetThreadId
+              ? { activeThreadId: mergedThread.id }
+              : {}),
+            agentThreads: updatedThreads,
+            runningAgentsCount: updatedThreads.filter((th) => th.state === 'working').length,
+          };
+        }
+        const errorMessage = {
+          id: replyMessageId,
+          role: 'assistant' as const,
+          text: errorText,
+          timestamp: replyTimestamp,
+          ...(trimmedThinking ? { thinking: trimmedThinking } : {}),
+          workLog: resolvedAgentName,
+        };
+        const updatedThreads = state.agentThreads.map((th) =>
+          th.id === targetThreadId
+            ? {
+                ...th,
+                state: 'failed' as const,
+                updatedAgo: replyTimestamp,
+                messages: [...th.messages, errorMessage],
+              }
+            : th,
+        );
+        return {
+          ...(state.activeAiStream?.streamId === streamId ? { activeAiStream: null } : {}),
+          agentThreads: updatedThreads,
+          runningAgentsCount: updatedThreads.filter((th) => th.state === 'working').length,
+        };
+      });
+    } else if (finalText) {
+      const assistantMessage = {
+        id: replyMessageId,
+        role: 'assistant' as const,
+        text: finalText,
+        timestamp: replyTimestamp,
+        ...(finalThinking ? { thinking: finalThinking } : {}),
+        workLog: resolvedAgentName,
+      };
+      set((state) => {
+        const updatedThreads = state.agentThreads.map((th) =>
+          th.id === targetThreadId
+            ? {
+                ...th,
+                model: resolvedAgentName,
+                state: 'idle' as const,
+                updatedAgo: replyTimestamp,
+                messages: [...th.messages, assistantMessage],
+              }
+            : th,
+        );
+        return {
+          ...(state.activeAiStream?.streamId === streamId ? { activeAiStream: null } : {}),
+          agentThreads: updatedThreads,
+          runningAgentsCount: updatedThreads.filter((th) => th.state === 'working').length,
+        };
+      });
+    } else {
+      set((state) => ({
+        ...(state.activeAiStream?.streamId === streamId ? { activeAiStream: null } : {}),
+        ...(refreshed
+          ? {
+              agentThreads: refreshed.threads,
+              agentDevices: refreshed.devices,
+              waitingAgentsCount: refreshed.waitingCount,
+              runningAgentsCount: refreshed.runningCount,
+            }
+          : {}),
+      }));
+    }
+
+    if (outcome.kind === 'error') {
+      get().pushToast({
+        id: `acp-error-${Date.now()}`,
+        message: translate(get().language, 'agentsAiErrorToast', { message: errMsg }),
+        tone: 'danger',
+      });
+    }
+  };
+
+  const handleAcpEvent = (ev: AcpEventDto) => {
+    if (settled || ev.sessionId !== acpSessionId) return;
+    const cur = get().activeAiStream;
+    if (!cur || cur.streamId !== streamId) {
+      teardown();
+      return;
+    }
+    if (ev.kind === 'delta') {
+      sawTurnActivity = true;
+      set((state) => {
+        const active = state.activeAiStream;
+        if (!active || active.streamId !== streamId) return {};
+        return {
+          activeAiStream: {
+            ...active,
+            status: 'streaming',
+            text: typeof ev.text === 'string' ? ev.text : active.text + (ev.delta ?? ''),
+            thinking: typeof ev.thoughts === 'string' ? ev.thoughts : active.thinking,
+          },
+        };
+      });
+      return;
+    }
+    if (ev.kind === 'activity' && ev.activity) {
+      sawTurnActivity = true;
+      const activity = ev.activity;
+      set((state) => {
+        const active = state.activeAiStream;
+        if (!active || active.streamId !== streamId) return {};
+        return {
+          activeAiStream: {
+            ...active,
+            status: 'tool',
+            toolSteps: mapAcpToolsToStreamSteps(activity.tools, active.startedAtMs),
+          },
+        };
+      });
+      return;
+    }
+    if (ev.kind === 'toolApproval') {
+      sawTurnActivity = true;
+      set((state) => {
+        const active = state.activeAiStream;
+        if (!active || active.streamId !== streamId) return {};
+        return {
+          activeAiStream: {
+            ...active,
+            status: 'tool',
+          },
+        };
+      });
+      return;
+    }
+    if (ev.kind === 'done') {
+      void finalizeAcpTurn({ kind: 'done', text: ev.text });
+      return;
+    }
+    if (ev.kind === 'error') {
+      void finalizeAcpTurn({ kind: 'error', error: ev.error });
+      return;
+    }
+    if (ev.kind === 'status') {
+      if (ev.status === 'working' || ev.status === 'waiting_approval') {
+        sawTurnActivity = true;
+      } else if (
+        ev.status === 'stopped' ||
+        (ev.status === 'ready' && (sawTurnActivity || cur.status === 'stopped'))
+      ) {
+        void finalizeAcpTurn({
+          kind: cur.status === 'stopped' ? 'cancelled' : 'done',
+        });
+      }
+    }
+  };
+
+  bindSubscription(acpSessionId, handleAcpEvent);
+  for (const queued of earlyEvents) {
+    handleAcpEvent(queued);
+  }
+
+  if (!settled) {
+    pollTimer = window.setInterval(() => {
+      if (settled) return;
+      void acpThreadSession({
+        threadId: targetThreadId,
+        ...(effectiveProject ? { project: effectiveProject } : {}),
+        ...(effectiveMode ? { mode: effectiveMode } : {}),
+        ...(effectiveModel ? { model: effectiveModel } : {}),
+        sync: false,
+      }).then((info) => {
+        if (settled) return;
+        if (info.linked) {
+          sawLinkedPoll = true;
+          if (info.status === 'error') {
+            void finalizeAcpTurn({ kind: 'error', error: info.error });
+          } else if (info.status === 'ready' || info.status === 'stopped') {
+            const active = get().activeAiStream;
+            void finalizeAcpTurn({
+              kind: active?.status === 'stopped' ? 'cancelled' : 'done',
+            });
+          }
+        } else if (sawLinkedPoll) {
+          void finalizeAcpTurn({ kind: 'done' });
+        }
+      });
+    }, 1500);
+  }
 }
 
 export interface AiReportTarget {
@@ -853,7 +1345,21 @@ export interface AppState {
     model?: string;
     mode?: AgentMode;
     approvalDecision?: { approvalId: string; decision: 'once' | 'always' | 'reject' };
+    agentId?: string;
+    notesAccess?: boolean;
+    envMode?: 'local' | 'worktree' | 'scratch' | 'notes';
+    baseBranch?: string;
+    targetDeviceId?: string;
+    deliveryMode?: 'send' | 'queue' | 'steer';
+    sessionOptions?: Record<string, string>;
   }) => Promise<void>;
+  acpSetupNotice: string | null;
+  clearAcpSetupNotice: () => void;
+  setThreadNotesAccess: (
+    threadId: string,
+    notesAccess: boolean,
+  ) => Promise<AcpThreadNotesAccessDto | null>;
+  delegateAgentThread: (args: AcpThreadDelegateArgs) => Promise<AcpThreadSendResultDto | null>;
   activeAiStream: ActiveAiStreamState | null;
   cancelActiveAiStream: () => Promise<void>;
   forkAgentThread: (
@@ -2854,6 +3360,7 @@ const INITIAL_DATA_STATE = {
   pendingJumpLine: null as { pageId: string; line: number } | null,
   lastPageRename: null as { from: string; to: string } | null,
   activeAiStream: null as ActiveAiStreamState | null,
+  acpSetupNotice: null as string | null,
   aiChangeConflicts: {} as Record<string, string>,
   chatSidePaneOpen: false,
   aiReportTarget: null as AiReportTarget | null,
@@ -5463,6 +5970,8 @@ export const useAppStore = create<AppState>((set, get) => ({
 
   clearPreferredExtensionId: () => set({ preferredExtensionId: null }),
 
+  clearAcpSetupNotice: () => set({ acpSetupNotice: null }),
+
   sendAgentMessage: async (params) => {
     const { client, language } = get();
     if (!client) return;
@@ -5476,6 +5985,10 @@ export const useAppStore = create<AppState>((set, get) => ({
         const effectiveProject = params.project ?? existingThread?.project;
         const effectiveMode = params.mode ?? existingThread?.mode;
         const effectiveModel = params.model ?? existingThread?.model;
+        const effectiveAgentId = params.agentId ?? existingThread?.acpAgentId;
+        const effectiveNotesAccess = params.notesAccess ?? existingThread?.notesAccess;
+        const effectiveEnvMode = params.envMode ?? existingThread?.envMode;
+        const effectiveTargetDeviceId = params.targetDeviceId ?? existingThread?.targetDeviceId;
 
         let targetSessionId: string | null = null;
         let onAcpEvent: ((ev: AcpEventDto) => void) | null = null;
@@ -5488,7 +6001,7 @@ export const useAppStore = create<AppState>((set, get) => ({
           onAcpEvent(ev);
         });
 
-        let acpRouted;
+        let acpRouted: AcpThreadSendResultDto;
         try {
           acpRouted = await acpThreadSend({
             ...(params.threadId ? { threadId: params.threadId } : {}),
@@ -5496,421 +6009,84 @@ export const useAppStore = create<AppState>((set, get) => ({
             ...(effectiveProject ? { project: effectiveProject } : {}),
             ...(effectiveMode ? { mode: effectiveMode } : {}),
             ...(effectiveModel ? { model: effectiveModel } : {}),
+            ...(effectiveAgentId ? { agentId: effectiveAgentId } : {}),
+            ...(typeof effectiveNotesAccess === 'boolean'
+              ? { notesAccess: effectiveNotesAccess }
+              : {}),
+            ...(effectiveEnvMode ? { envMode: effectiveEnvMode } : {}),
+            ...(params.baseBranch ? { baseBranch: params.baseBranch } : {}),
+            ...(effectiveTargetDeviceId ? { targetDeviceId: effectiveTargetDeviceId } : {}),
+            ...(params.deliveryMode ? { deliveryMode: params.deliveryMode } : {}),
+            ...(params.sessionOptions && Object.keys(params.sessionOptions).length > 0
+              ? { sessionOptions: params.sessionOptions }
+              : {}),
           });
         } catch (err) {
           unsubAcp();
           throw err;
         }
 
-        if (acpRouted.routed && acpRouted.sessionId) {
-          cleanupActiveAcpThreadStream();
-
-          const acpSessionId = acpRouted.sessionId;
-          const targetThreadId =
-            acpRouted.threadId ||
-            params.threadId ||
-            `acp-thread-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
-          const resolvedAgentName =
-            acpRouted.agentName || effectiveModel || acpRouted.agentId || 'ACP';
-          const now = new Date();
-          const timestamp = `${pad2(now.getHours())}:${pad2(now.getMinutes())}`;
-          const streamId = `acp-stream-${acpSessionId}-${Date.now()}`;
-          const replyMessageId = `acp-assistant-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
-          const startedAtMs = Date.now();
-
-          const listAfterSend = await client.call('agents.list', {}).catch(() => null);
-          const baseThreads = listAfterSend ? listAfterSend.threads : get().agentThreads;
-          const existingIdx = baseThreads.findIndex((th) => th.id === targetThreadId);
-          let nextThreads: AgentThread[];
-          let baseMessageCount = 0;
-
-          if (existingIdx >= 0) {
-            const current = baseThreads[existingIdx]!;
-            const lastMsg = current.messages.at(-1);
-            const hasUserPrompt =
-              lastMsg?.role === 'user' && lastMsg.text.trim() === trimmedMessage;
-            const nextMessages = hasUserPrompt
-              ? current.messages
-              : [
-                  ...current.messages,
-                  {
-                    id: `acp-user-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
-                    role: 'user' as const,
-                    text: trimmedMessage,
-                    timestamp,
-                  },
-                ];
-            baseMessageCount = nextMessages.length;
-            const updated: AgentThread = {
-              ...current,
-              model: resolvedAgentName,
-              updatedAgo: timestamp,
-              unread: false,
-              messages: nextMessages,
-            };
-            nextThreads = baseThreads.map((th, idx) => (idx === existingIdx ? updated : th));
-          } else {
-            const created: AgentThread = {
-              id: targetThreadId,
-              title:
-                trimmedMessage.length > 48
-                  ? `${trimmedMessage.slice(0, 48).trimEnd()}…`
-                  : trimmedMessage,
-              project: effectiveProject ?? translate(language, 'agentsUnifiedSectionNotes'),
-              model: resolvedAgentName,
-              mode: effectiveMode ?? 'build',
-              state: 'idle',
-              updatedAgo: timestamp,
-              updatedAtMs: startedAtMs,
-              unread: false,
-              changedFilesCount: 0,
-              messages: [
-                {
-                  id: `acp-user-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
-                  role: 'user',
-                  text: trimmedMessage,
-                  timestamp,
-                },
-              ],
-            };
-            baseMessageCount = 1;
-            nextThreads = [created, ...baseThreads];
-          }
-
-          set({
-            activeThreadId: targetThreadId,
-            agentThreads: nextThreads,
-            ...(listAfterSend
-              ? {
-                  agentDevices: listAfterSend.devices,
-                  waitingAgentsCount: listAfterSend.waitingCount,
-                }
-              : {}),
-            runningAgentsCount: Math.max(
-              listAfterSend?.runningCount ?? 0,
-              nextThreads.filter((th) => th.state === 'working').length,
-              1,
-            ),
-            activeAiStream: {
-              streamId,
-              acpSessionId,
-              threadId: targetThreadId,
-              messageId: replyMessageId,
-              status: 'connecting',
-              text: '',
-              thinking: '',
-              toolSteps: [],
-              proposedChanges: [],
-              drawings: [],
-              startedAtMs,
-            },
-          });
-
-          let settled = false;
-          let sawTurnActivity = false;
-          let sawLinkedPoll = false;
-          let pollTimer: number | null = null;
-
-          const teardown = () => {
-            if (pollTimer !== null) {
-              window.clearInterval(pollTimer);
-              pollTimer = null;
-            }
-            unsubAcp();
-            if (activeAcpThreadStreamCleanup === teardown) {
-              activeAcpThreadStreamCleanup = null;
-            }
-          };
-          activeAcpThreadStreamCleanup = teardown;
-
-          const finalizeAcpTurn = async (outcome: {
-            kind: 'done' | 'error' | 'cancelled';
-            text?: string;
-            error?: string;
-          }) => {
-            if (settled) return;
-            settled = true;
-            teardown();
-
-            const activeStream = get().activeAiStream;
-            const streamSnapshot = activeStream?.streamId === streamId ? activeStream : null;
-            await acpThreadSession({
-              threadId: targetThreadId,
-              ...(effectiveProject ? { project: effectiveProject } : {}),
-              ...(effectiveMode ? { mode: effectiveMode } : {}),
-              ...(effectiveModel ? { model: effectiveModel } : {}),
-              sync: true,
-            });
-            const currentClient = get().client;
-            const refreshed = currentClient
-              ? await currentClient.call('agents.list', {}).catch(() => null)
-              : null;
-
-            const refreshedThread = refreshed?.threads.find((th) => th.id === targetThreadId);
-            const backendRecordedReply = Boolean(
-              refreshedThread &&
-                refreshedThread.messages.length > baseMessageCount &&
-                refreshedThread.messages.at(-1)?.role === 'assistant',
-            );
-
-            const replyTime = new Date();
-            const replyTimestamp = `${pad2(replyTime.getHours())}:${pad2(replyTime.getMinutes())}`;
-            const finalText = outcome.text || streamSnapshot?.text || '';
-            const finalThinking = streamSnapshot?.thinking || undefined;
-            const errMsg = outcome.error || streamSnapshot?.error || 'ACP agent error';
-
-            if (backendRecordedReply && refreshed) {
-              set((state) => ({
-                ...(state.activeAiStream?.streamId === streamId ? { activeAiStream: null } : {}),
+        if (acpRouted.routed && acpRouted.queued) {
+          unsubAcp();
+          set({ acpSetupNotice: null });
+          void client
+            .call('agents.list', {})
+            .then((refreshed) => {
+              set({
                 agentThreads: refreshed.threads,
                 agentDevices: refreshed.devices,
                 waitingAgentsCount: refreshed.waitingCount,
-                runningAgentsCount: refreshed.runningCount,
-              }));
-            } else if (outcome.kind === 'error') {
-              const errorText = failedAiReplyText(get().language, finalText, errMsg);
-              const trimmedThinking = finalThinking?.trim() ? finalThinking : undefined;
-              let persistedThread: AgentThread | null = null;
-              if (currentClient) {
-                try {
-                  const backendHasUserPrompt = Boolean(
-                    refreshedThread &&
-                      refreshedThread.messages.at(-1)?.role === 'user' &&
-                      refreshedThread.messages.at(-1)?.text.trim() === trimmedMessage,
-                  );
-                  const persisted = await currentClient.call('agents.recordTurn', {
-                    threadId: targetThreadId,
-                    title:
-                      refreshedThread?.title ??
-                      get().agentThreads.find((th) => th.id === targetThreadId)?.title,
-                    project:
-                      effectiveProject ?? translate(get().language, 'agentsUnifiedSectionNotes'),
-                    model: resolvedAgentName,
-                    mode: effectiveMode ?? 'build',
-                    ...(backendHasUserPrompt ? {} : { userMessage: trimmedMessage }),
-                    assistantMessage: errorText,
-                    ...(trimmedThinking ? { thinking: trimmedThinking } : {}),
-                    workLog: resolvedAgentName,
-                  });
-                  persistedThread = { ...persisted.thread, state: 'failed' };
-                } catch {
-                  // Keep in-memory thread if vault isn't writable
-                }
-              }
+                runningAgentsCount: Math.max(
+                  refreshed.runningCount,
+                  get().activeAiStream ? 1 : 0,
+                ),
+              });
+            })
+            .catch(() => {});
+          get().pushToast({
+            id: `acp-queued-${Date.now()}`,
+            message: defaultAcpQueuedToast(get().language),
+            tone: 'neutral',
+          });
+          return;
+        }
 
-              set((state) => {
-                if (persistedThread) {
-                  const mergedThread = persistedThread;
-                  const hasTarget = state.agentThreads.some(
-                    (th) => th.id === mergedThread.id || th.id === targetThreadId,
-                  );
-                  const updatedThreads = hasTarget
-                    ? state.agentThreads
-                        .map((th) =>
-                          th.id === mergedThread.id || th.id === targetThreadId ? mergedThread : th,
-                        )
-                        .filter(
-                          (th, idx, arr) => arr.findIndex((item) => item.id === th.id) === idx,
-                        )
-                    : [mergedThread, ...state.agentThreads];
-                  return {
-                    ...(state.activeAiStream?.streamId === streamId
-                      ? { activeAiStream: null }
-                      : {}),
-                    ...(state.activeThreadId === targetThreadId
-                      ? { activeThreadId: mergedThread.id }
-                      : {}),
-                    agentThreads: updatedThreads,
-                    runningAgentsCount: updatedThreads.filter((th) => th.state === 'working')
-                      .length,
-                  };
-                }
-                const errorMessage = {
-                  id: replyMessageId,
-                  role: 'assistant' as const,
-                  text: errorText,
-                  timestamp: replyTimestamp,
-                  ...(trimmedThinking ? { thinking: trimmedThinking } : {}),
-                  workLog: resolvedAgentName,
-                };
-                const updatedThreads = state.agentThreads.map((th) =>
-                  th.id === targetThreadId
-                    ? {
-                        ...th,
-                        state: 'failed' as const,
-                        updatedAgo: replyTimestamp,
-                        messages: [...th.messages, errorMessage],
-                      }
-                    : th,
-                );
-                return {
-                  ...(state.activeAiStream?.streamId === streamId ? { activeAiStream: null } : {}),
-                  agentThreads: updatedThreads,
-                  runningAgentsCount: updatedThreads.filter((th) => th.state === 'working').length,
-                };
-              });
-            } else if (finalText) {
-              const assistantMessage = {
-                id: replyMessageId,
-                role: 'assistant' as const,
-                text: finalText,
-                timestamp: replyTimestamp,
-                ...(finalThinking ? { thinking: finalThinking } : {}),
-                workLog: resolvedAgentName,
-              };
-              set((state) => {
-                const updatedThreads = state.agentThreads.map((th) =>
-                  th.id === targetThreadId
-                    ? {
-                        ...th,
-                        model: resolvedAgentName,
-                        state: 'idle' as const,
-                        updatedAgo: replyTimestamp,
-                        messages: [...th.messages, assistantMessage],
-                      }
-                    : th,
-                );
-                return {
-                  ...(state.activeAiStream?.streamId === streamId ? { activeAiStream: null } : {}),
-                  agentThreads: updatedThreads,
-                  runningAgentsCount: updatedThreads.filter((th) => th.state === 'working').length,
-                };
-              });
-            } else {
-              set((state) => ({
-                ...(state.activeAiStream?.streamId === streamId ? { activeAiStream: null } : {}),
-                ...(refreshed
-                  ? {
-                      agentThreads: refreshed.threads,
-                      agentDevices: refreshed.devices,
-                      waitingAgentsCount: refreshed.waitingCount,
-                      runningAgentsCount: refreshed.runningCount,
-                    }
-                  : {}),
-              }));
-            }
-
-            if (outcome.kind === 'error') {
-              get().pushToast({
-                id: `acp-error-${Date.now()}`,
-                message: translate(get().language, 'agentsAiErrorToast', { message: errMsg }),
-                tone: 'danger',
-              });
-            }
-          };
-
-          const handleAcpEvent = (ev: AcpEventDto) => {
-            if (settled || ev.sessionId !== acpSessionId) return;
-            const cur = get().activeAiStream;
-            if (!cur || cur.streamId !== streamId) {
-              teardown();
-              return;
-            }
-            if (ev.kind === 'delta') {
-              sawTurnActivity = true;
-              set((state) => {
-                const active = state.activeAiStream;
-                if (!active || active.streamId !== streamId) return {};
-                return {
-                  activeAiStream: {
-                    ...active,
-                    status: 'streaming',
-                    text: typeof ev.text === 'string' ? ev.text : active.text + (ev.delta ?? ''),
-                    thinking: typeof ev.thoughts === 'string' ? ev.thoughts : active.thinking,
-                  },
-                };
-              });
-              return;
-            }
-            if (ev.kind === 'activity' && ev.activity) {
-              sawTurnActivity = true;
-              const activity = ev.activity;
-              set((state) => {
-                const active = state.activeAiStream;
-                if (!active || active.streamId !== streamId) return {};
-                return {
-                  activeAiStream: {
-                    ...active,
-                    status: 'tool',
-                    toolSteps: mapAcpToolsToStreamSteps(activity.tools, active.startedAtMs),
-                  },
-                };
-              });
-              return;
-            }
-            if (ev.kind === 'toolApproval') {
-              sawTurnActivity = true;
-              set((state) => {
-                const active = state.activeAiStream;
-                if (!active || active.streamId !== streamId) return {};
-                return {
-                  activeAiStream: {
-                    ...active,
-                    status: 'tool',
-                  },
-                };
-              });
-              return;
-            }
-            if (ev.kind === 'done') {
-              void finalizeAcpTurn({ kind: 'done', text: ev.text });
-              return;
-            }
-            if (ev.kind === 'error') {
-              void finalizeAcpTurn({ kind: 'error', error: ev.error });
-              return;
-            }
-            if (ev.kind === 'status') {
-              if (ev.status === 'working' || ev.status === 'waiting_approval') {
-                sawTurnActivity = true;
-              } else if (
-                ev.status === 'stopped' ||
-                (ev.status === 'ready' && (sawTurnActivity || cur.status === 'stopped'))
-              ) {
-                void finalizeAcpTurn({
-                  kind: cur.status === 'stopped' ? 'cancelled' : 'done',
-                });
-              }
-            }
-          };
-
-          targetSessionId = acpSessionId;
-          onAcpEvent = handleAcpEvent;
-          for (const queued of earlyEvents) {
-            handleAcpEvent(queued);
-          }
-
-          if (!settled) {
-            pollTimer = window.setInterval(() => {
-              if (settled) return;
-              void acpThreadSession({
-                threadId: targetThreadId,
-                ...(effectiveProject ? { project: effectiveProject } : {}),
-                ...(effectiveMode ? { mode: effectiveMode } : {}),
-                ...(effectiveModel ? { model: effectiveModel } : {}),
-                sync: false,
-              }).then((info) => {
-                if (settled) return;
-                if (info.linked) {
-                  sawLinkedPoll = true;
-                  if (info.status === 'error') {
-                    void finalizeAcpTurn({ kind: 'error', error: info.error });
-                  } else if (info.status === 'ready' || info.status === 'stopped') {
-                    const active = get().activeAiStream;
-                    void finalizeAcpTurn({
-                      kind: active?.status === 'stopped' ? 'cancelled' : 'done',
-                    });
-                  }
-                } else if (sawLinkedPoll) {
-                  void finalizeAcpTurn({ kind: 'done' });
-                }
-              });
-            }, 1500);
-          }
+        if (acpRouted.routed && acpRouted.sessionId) {
+          await startAcpTurnStream({
+            get,
+            set,
+            acpRouted: { ...acpRouted, sessionId: acpRouted.sessionId },
+            trimmedMessage,
+            fallbackThreadId: params.threadId,
+            effectiveProject,
+            effectiveMode,
+            effectiveModel,
+            explicitAgentId: effectiveAgentId,
+            explicitNotesAccess: effectiveNotesAccess,
+            explicitEnvMode: effectiveEnvMode,
+            explicitTargetDeviceId: effectiveTargetDeviceId,
+            unsubAcp,
+            earlyEvents,
+            bindSubscription: (sid, handler) => {
+              targetSessionId = sid;
+              onAcpEvent = handler;
+            },
+          });
           return;
         }
 
         unsubAcp();
+
+        if (acpRouted.needsAcpSetup || params.agentId) {
+          const reason = defaultAcpSetupMessage(get().language, acpRouted.setupReason);
+          set({ acpSetupNotice: reason });
+          get().pushToast({
+            id: `acp-setup-${Date.now()}`,
+            message: reason,
+            tone: 'warning',
+          });
+          throw new Error(reason);
+        }
       }
 
       const aiCfg = await getAiConfig();
@@ -6325,7 +6501,20 @@ export const useAppStore = create<AppState>((set, get) => ({
       }
     }
 
-    const res = await client.call('agents.send', params);
+    const sendPayload = {
+      ...(params.threadId ? { threadId: params.threadId } : {}),
+      ...(params.message !== undefined ? { message: params.message } : {}),
+      ...(params.project ? { project: params.project } : {}),
+      ...(params.model ? { model: params.model } : {}),
+      ...(params.mode ? { mode: params.mode } : {}),
+      ...(params.approvalDecision ? { approvalDecision: params.approvalDecision } : {}),
+      ...(params.agentId ? { acpAgentId: params.agentId } : {}),
+      ...(typeof params.notesAccess === 'boolean' ? { notesAccess: params.notesAccess } : {}),
+      ...(params.envMode ? { envMode: params.envMode } : {}),
+      ...(params.baseBranch ? { branch: params.baseBranch } : {}),
+      ...(params.targetDeviceId ? { targetDeviceId: params.targetDeviceId } : {}),
+    };
+    const res = await client.call('agents.send', sendPayload);
     const list = await client.call('agents.list', {}).catch(() => null);
     if (list) {
       set({
@@ -6343,6 +6532,134 @@ export const useAppStore = create<AppState>((set, get) => ({
           : [res.thread, ...state.agentThreads],
       }));
     }
+  },
+
+  setThreadNotesAccess: async (threadId, notesAccess) => {
+    const trimmedId = threadId.trim();
+    if (!trimmedId) return null;
+    if (isTauriRuntime()) {
+      const res = await acpThreadSetNotesAccess(trimmedId, notesAccess);
+      if (res.ok) {
+        set((state) => ({
+          agentThreads: state.agentThreads.map((th) =>
+            th.id === trimmedId
+              ? {
+                  ...th,
+                  notesAccess: res.notesAccess,
+                  ...(res.sessionId ? { acpSessionId: res.sessionId } : {}),
+                }
+              : th,
+          ),
+        }));
+        const currentClient = get().client;
+        if (currentClient) {
+          void currentClient
+            .call('agents.list', {})
+            .then((refreshed) => {
+              if (!refreshed.threads.some((th) => th.id === trimmedId)) return;
+              set({
+                agentThreads: refreshed.threads,
+                agentDevices: refreshed.devices,
+                waitingAgentsCount: refreshed.waitingCount,
+                runningAgentsCount: refreshed.runningCount,
+              });
+            })
+            .catch(() => {});
+        }
+      }
+      return res;
+    }
+
+    const { client } = get();
+    let updatedThread: AgentThread | null = null;
+    if (client) {
+      const recorded = await client
+        .call('agents.recordTurn', { threadId: trimmedId, notesAccess })
+        .catch(() => null);
+      updatedThread = recorded?.thread ?? null;
+    }
+    set((state) => ({
+      agentThreads: state.agentThreads.map((th) =>
+        th.id === trimmedId
+          ? updatedThread
+            ? { ...updatedThread, notesAccess }
+            : { ...th, notesAccess }
+          : th,
+      ),
+    }));
+    return {
+      ok: true,
+      threadId: trimmedId,
+      notesAccess,
+      restarted: false,
+    };
+  },
+
+  delegateAgentThread: async (args) => {
+    if (!isTauriRuntime()) return null;
+    const trimmedPrompt = args.prompt.trim();
+    if (!args.parentThreadId.trim() || !trimmedPrompt) return null;
+
+    const parentThread =
+      get().agentThreads.find((th) => th.id === args.parentThreadId) ?? null;
+
+    let targetSessionId: string | null = null;
+    let onAcpEvent: ((ev: AcpEventDto) => void) | null = null;
+    const earlyEvents: AcpEventDto[] = [];
+    const unsubAcp = await subscribeAcpEvents((ev) => {
+      if (!targetSessionId || !onAcpEvent) {
+        earlyEvents.push(ev);
+        return;
+      }
+      onAcpEvent(ev);
+    });
+
+    let acpRouted: AcpThreadSendResultDto;
+    try {
+      acpRouted = await acpThreadDelegate(args);
+    } catch (err) {
+      unsubAcp();
+      throw err;
+    }
+
+    if (acpRouted.needsAcpSetup) {
+      unsubAcp();
+      const reason = defaultAcpSetupMessage(get().language, acpRouted.setupReason);
+      set({ acpSetupNotice: reason });
+      get().pushToast({
+        id: `acp-setup-${Date.now()}`,
+        message: reason,
+        tone: 'warning',
+      });
+      throw new Error(reason);
+    }
+
+    if (acpRouted.routed && acpRouted.sessionId) {
+      await startAcpTurnStream({
+        get,
+        set,
+        acpRouted: { ...acpRouted, sessionId: acpRouted.sessionId },
+        trimmedMessage: trimmedPrompt,
+        fallbackThreadId: acpRouted.threadId,
+        effectiveProject: parentThread?.project,
+        effectiveMode: parentThread?.mode ?? 'build',
+        explicitAgentId: acpRouted.agentId ?? args.targetAgentId,
+        explicitNotesAccess: acpRouted.notesAccess ?? args.notesAccess,
+        explicitEnvMode:
+          acpRouted.envMode ?? (args.envMode === 'worktree' ? 'worktree' : parentThread?.envMode),
+        explicitTargetDeviceId: args.targetDeviceId ?? parentThread?.targetDeviceId,
+        unsubAcp,
+        earlyEvents,
+        bindSubscription: (sid, handler) => {
+          targetSessionId = sid;
+          onAcpEvent = handler;
+        },
+      });
+      return acpRouted;
+    }
+
+    unsubAcp();
+    return acpRouted;
   },
 
   cancelActiveAiStream: async () => {

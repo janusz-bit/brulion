@@ -31,7 +31,7 @@
     allow(dead_code)
 )]
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
@@ -49,12 +49,14 @@ use brulion_acp::isotime::iso_ms;
 use brulion_acp::{
     DEVICES_FEATURE, DeviceKind, DevicePublication, INBOX_WAIT_SECONDS, MAX_INBOX_REQUESTS,
     MAX_INBOX_RESULT_BYTES, MAX_TERMINAL_INPUT_BYTES, MAX_WATCHED, RemoteDevices, Scope, Scopes,
-    connection_name, connection_of, device_kind_name, watched_from,
+    connection_name, connection_of, default_scratch_root, default_worktrees_root, device_kind_name,
+    project_slug, watched_from,
 };
 use brulion_app_shell::{
     AgentMessageRole, AgentMode, AgentThread, AgentThreadState, AgentsListResult, ShellEvent,
 };
 use brulion_chat::{Role as ChatRole, format_message, parse as parse_chat_markdown};
+use brulion_gitcli::{is_safe_revision, is_valid_branch_name};
 use brulion_ipc::protocol::control_error;
 use brulion_qt::{base64, percent_encoded};
 use brulion_qtjson::{
@@ -67,8 +69,10 @@ use serde_json::{Value, json};
 use tauri::{AppHandle, Emitter, Manager, Runtime};
 
 use crate::acp_agents::{
-    AcpActivityDto, AcpAgentsRuntime, AcpApprovalRequestDto, AcpLiveSessionSnapshot, AcpMessageDto,
-    AcpPromptPicture, build_no_redirect_http_client, bump_chat_live_revision, chat_live_revision,
+    AcpActivityDto, AcpAgentInfoDto, AcpAgentsRuntime, AcpApprovalRequestDto,
+    AcpLiveSessionSnapshot, AcpMessageDto, AcpPromptPicture, AcpSessionInfoDto,
+    LocalAcpSessionStartSpec, build_no_redirect_http_client, bump_chat_live_revision,
+    chat_live_revision,
 };
 use crate::ai::{AiChatMessageInput, AiStreamRuntime, AiStreamSendArgs, ai_send_message_stream};
 use crate::backend::AppBackend;
@@ -270,6 +274,10 @@ struct AcpThreadLink {
     failure_noted: bool,
     /// A [`spawn_acp_thread_mirror`] thread follows the session.
     watched: bool,
+    /// The `notes_access` policy requested when this session was spawned/linked by the orchestrator.
+    requested_notes_access: Option<bool>,
+    /// The last ACP protocol session ID (`acp_session_id`) persisted onto the saved thread.
+    mirrored_acp_session_id: Option<String>,
 }
 
 /// Managed state: the threads of the conversations with AI agents ([`AcpThreadLink`]).
@@ -312,6 +320,17 @@ fn linked_session_id_for_thread<R: Runtime>(app: &AppHandle<R>, thread_id: &str)
         .map(|l| l.session_id.clone())
 }
 
+/// Returns the orchestrator-requested `notes_access` policy recorded on a session link, if any.
+fn linked_requested_notes_access<R: Runtime>(app: &AppHandle<R>, session_id: &str) -> Option<bool> {
+    let links = app.try_state::<AcpThreadLinks>()?;
+    let guard = links.links.lock().unwrap_or_else(|e| e.into_inner());
+    guard
+        .iter()
+        .rev()
+        .find(|l| l.session_id == session_id)
+        .and_then(|l| l.requested_notes_access)
+}
+
 /// Thread id → the ACP session whose conversation it keeps.
 fn linked_sessions_by_thread<R: Runtime>(app: &AppHandle<R>) -> HashMap<String, String> {
     let Some(links) = app.try_state::<AcpThreadLinks>() else {
@@ -341,6 +360,16 @@ fn register_acp_thread_link<R: Runtime>(
     thread_id: &str,
     initial_mirrored: HashSet<String>,
 ) {
+    register_acp_thread_link_with_notes(app, session_id, thread_id, initial_mirrored, None);
+}
+
+fn register_acp_thread_link_with_notes<R: Runtime>(
+    app: &AppHandle<R>,
+    session_id: &str,
+    thread_id: &str,
+    initial_mirrored: HashSet<String>,
+    requested_notes_access: Option<bool>,
+) {
     let links = acp_thread_links(app);
     let mut guard = links.links.lock().unwrap_or_else(|e| e.into_inner());
     if let Some(existing) = guard
@@ -350,6 +379,9 @@ fn register_acp_thread_link<R: Runtime>(
     {
         existing.mirrored.extend(initial_mirrored);
         existing.failure_noted = false;
+        if requested_notes_access.is_some() {
+            existing.requested_notes_access = requested_notes_access;
+        }
         return;
     }
     if guard.len() >= MAX_ACP_THREAD_LINKS {
@@ -362,6 +394,8 @@ fn register_acp_thread_link<R: Runtime>(
         mirrored: initial_mirrored,
         failure_noted: false,
         watched: false,
+        requested_notes_access,
+        mirrored_acp_session_id: None,
     });
 }
 
@@ -695,11 +729,13 @@ fn mirror_acp_session<R: Runtime>(app: &AppHandle<R>, session_id: &str) -> bool 
     else {
         return false;
     };
-    let Some(session) = app.try_state::<AcpAgentsRuntime>().and_then(|acp| {
-        acp.all_sessions_live()
-            .into_iter()
-            .find(|s| s.session_id == session_id)
-    }) else {
+    let Some((session, live_acp_session_id)) =
+        app.try_state::<AcpAgentsRuntime>().and_then(|acp| {
+            let snap = acp.session_live_by_id(session_id)?;
+            let acp_sid = acp.session_acp_session_id(session_id);
+            Some((snap, acp_sid))
+        })
+    else {
         return false;
     };
     let pending = messages_to_mirror(&session, &link.mirrored);
@@ -708,18 +744,38 @@ fn mirror_acp_session<R: Runtime>(app: &AppHandle<R>, session_id: &str) -> bool 
         .as_deref()
         .map(str::trim)
         .filter(|e| !e.is_empty() && session.status == "error" && !link.failure_noted);
-    if !pending.is_empty() || failure.is_some() {
+    let needs_acp_sid_sync = live_acp_session_id.is_some()
+        && link.mirrored_acp_session_id.as_deref() != live_acp_session_id.as_deref();
+    if !pending.is_empty() || failure.is_some() || needs_acp_sid_sync {
         // A thread deleted in the app stays deleted: `agents.recordTurn` would make it anew.
-        if !load_saved_threads(app)
-            .iter()
-            .any(|t| t.id == link.thread_id)
-        {
+        let saved_threads = load_saved_threads(app);
+        let Some(saved_thread) = saved_threads.iter().find(|t| t.id == link.thread_id) else {
             links
                 .links
                 .lock()
                 .unwrap_or_else(|e| e.into_inner())
                 .retain(|l| l.session_id != session_id);
             return false;
+        };
+        if needs_acp_sid_sync
+            && let Some(ref real_acp_sid) = live_acp_session_id
+            && saved_thread.acp_session_id.as_deref() != Some(real_acp_sid.as_str())
+            && record_turn(
+                app,
+                json!({
+                    "threadId": link.thread_id,
+                    "acpSessionId": real_acp_sid,
+                }),
+            )
+            .is_err()
+        {
+            return true;
+        }
+        if needs_acp_sid_sync {
+            let mut guard = links.links.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some(l) = guard.iter_mut().rev().find(|l| l.session_id == session_id) {
+                l.mirrored_acp_session_id = live_acp_session_id.clone();
+            }
         }
     }
     for message in pending {
@@ -3681,8 +3737,705 @@ async fn fetch_published_devices(
     out
 }
 
+const AUTO_AGENT_PRIORITY: &[&str] = &["claude", "codex", "opencode", "antigravity", "gemini"];
+const MAX_HANDOFF_CONTEXT_CHARS: usize = 6000;
+const MAX_HANDOFF_MESSAGE_CHARS: usize = 1200;
+const NO_INSTALLED_ACP_SETUP_REASON: &str = "No installed ACP agent detected. Install Claude Code, Codex, OpenCode, or Antigravity, add a custom ACP agent, or connect a remote computer.";
+
+fn is_scratch_project_label(project: &str) -> bool {
+    let trimmed = project.trim();
+    trimmed.eq_ignore_ascii_case("scratch")
+        || trimmed.eq_ignore_ascii_case("no project")
+        || trimmed.eq_ignore_ascii_case("bez projektu")
+}
+
+/// Converts a thread title or prompt into a clean ASCII branch/folder slug, folding Polish
+/// diacritics (`ąćęłńóśźż` → `acelnoszz`) via `brulion_acp::project_slug`.
+fn slugify_thread_title(raw: &str) -> String {
+    let first = first_line_trimmed(raw, 120);
+    if !first.chars().any(char::is_alphanumeric) {
+        return "thread".to_owned();
+    }
+    project_slug(&first)
+}
+
+/// Validates a user-supplied base branch or git revision before passing it to `git worktree add`,
+/// blocking flag injection (`-evil`), NUL/control bytes, traversal (`..`), and invalid ref syntax.
+fn validate_base_branch_ref(raw: &str) -> Result<String, String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Err("Base branch must not be empty".to_owned());
+    }
+    if trimmed.starts_with('-')
+        || trimmed.contains('\0')
+        || trimmed.contains("..")
+        || trimmed.contains("@{")
+        || !is_safe_revision(trimmed)
+    {
+        return Err(format!("Invalid base branch reference '{trimmed}'"));
+    }
+    if trimmed != "HEAD" && !is_valid_branch_name(trimmed) {
+        return Err(format!("Invalid base branch name '{trimmed}'"));
+    }
+    Ok(trimmed.to_owned())
+}
+
+fn today_iso_date() -> String {
+    let local = jiff::tz::TimeZone::system().to_datetime(jiff::Timestamp::now());
+    format!(
+        "{:04}-{:02}-{:02}",
+        local.year(),
+        local.month(),
+        local.day()
+    )
+}
+
+fn read_active_vault_path_from_backend<R: Runtime>(app: &AppHandle<R>) -> Option<String> {
+    app.try_state::<Mutex<AppBackend>>().and_then(|state| {
+        let backend = state.lock().unwrap_or_else(|e| e.into_inner());
+        backend.active_vault_path().map(str::to_owned)
+    })
+}
+
+fn detect_git_current_branch(dir: &Path) -> Option<String> {
+    let out = std::process::Command::new("git")
+        .args(["rev-parse", "--abbrev-ref", "HEAD"])
+        .current_dir(dir)
+        .output()
+        .ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    let branch = String::from_utf8_lossy(&out.stdout).trim().to_owned();
+    if branch.is_empty() || branch == "HEAD" {
+        None
+    } else {
+        Some(branch)
+    }
+}
+
+fn list_local_git_branches(repo_root: &Path) -> HashSet<String> {
+    let Ok(out) = std::process::Command::new("git")
+        .args(["for-each-ref", "--format=%(refname:short)", "refs/heads/"])
+        .current_dir(repo_root)
+        .output()
+    else {
+        return HashSet::new();
+    };
+    if !out.status.success() {
+        return HashSet::new();
+    }
+    String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+        .map(str::to_owned)
+        .collect()
+}
+
+/// Automatically creates an isolated git worktree under `<worktrees_root>/<project_slug>/<slug>`
+/// with a free `brulion/<slug>` branch (deduplicated `-2`, `-3`, ...).
+fn create_auto_worktree_in_root(
+    repo_root: &Path,
+    worktrees_root: &Path,
+    project_id_or_name: &str,
+    prompt_or_title: &str,
+    base_branch: Option<&str>,
+) -> Result<(String, String), String> {
+    let validated_base = base_branch
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(validate_base_branch_ref)
+        .transpose()?;
+
+    let proj_slug = project_slug(project_id_or_name);
+    let base_slug = slugify_thread_title(prompt_or_title);
+    let proj_dir = worktrees_root.join(&proj_slug);
+    std::fs::create_dir_all(&proj_dir).map_err(|e| {
+        format!(
+            "Failed to create worktrees directory '{}': {e}",
+            proj_dir.display()
+        )
+    })?;
+
+    let existing_branches = list_local_git_branches(repo_root);
+    let mut candidate_slug = base_slug.clone();
+    let mut folder = proj_dir.join(&candidate_slug);
+    let mut branch = format!("brulion/{candidate_slug}");
+    let mut suffix = 2usize;
+    while folder.exists() || existing_branches.contains(&branch) || !is_valid_branch_name(&branch) {
+        if suffix > 500 {
+            return Err("Could not allocate a unique worktree folder and branch name".to_owned());
+        }
+        candidate_slug = format!("{base_slug}-{suffix}");
+        folder = proj_dir.join(&candidate_slug);
+        branch = format!("brulion/{candidate_slug}");
+        suffix += 1;
+    }
+
+    let folder_str = folder.to_string_lossy().into_owned();
+    let mut cmd = std::process::Command::new("git");
+    cmd.current_dir(repo_root)
+        .args(["worktree", "add", "-b", &branch, "--", &folder_str]);
+    if let Some(ref base) = validated_base {
+        cmd.arg(base);
+    }
+    let output = cmd
+        .output()
+        .map_err(|e| format!("Failed to invoke git worktree add: {e}"))?;
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr).trim().to_owned();
+        let stdout = String::from_utf8_lossy(&output.stdout).trim().to_owned();
+        let detail = if !stderr.is_empty() { stderr } else { stdout };
+        return Err(format!("git worktree add failed: {detail}"));
+    }
+    Ok((folder_str, branch))
+}
+
+/// Automatically creates a dedicated scratch folder `<scratch_root>/<date_prefix>-<slug>`
+/// (deduplicated `-2`, `-3`, ...).
+fn create_scratch_dir_in_root(
+    scratch_root: &Path,
+    date_prefix: &str,
+    prompt_or_title: &str,
+) -> Result<String, String> {
+    std::fs::create_dir_all(scratch_root).map_err(|e| {
+        format!(
+            "Failed to create scratch root '{}': {e}",
+            scratch_root.display()
+        )
+    })?;
+    let base_slug = slugify_thread_title(prompt_or_title);
+    let clean_date = date_prefix.trim();
+    let base_name = if clean_date.is_empty() {
+        base_slug
+    } else {
+        format!("{clean_date}-{base_slug}")
+    };
+    let mut candidate = base_name.clone();
+    let mut target = scratch_root.join(&candidate);
+    let mut suffix = 2usize;
+    while target.exists() {
+        if suffix > 500 {
+            return Err("Could not allocate a unique scratch folder".to_owned());
+        }
+        candidate = format!("{base_name}-{suffix}");
+        target = scratch_root.join(&candidate);
+        suffix += 1;
+    }
+    std::fs::create_dir_all(&target).map_err(|e| {
+        format!(
+            "Failed to create scratch folder '{}': {e}",
+            target.display()
+        )
+    })?;
+    Ok(target.to_string_lossy().into_owned())
+}
+
+fn truncate_chars_utf8(text: &str, max_chars: usize) -> String {
+    let mut chars = text.chars();
+    let collected: String = chars.by_ref().take(max_chars).collect();
+    if chars.next().is_some() {
+        format!("{collected}…")
+    } else {
+        collected
+    }
+}
+
+/// Builds a concise, UTF-8-safe handoff summary of recent turns when starting a fresh ACP session
+/// on an existing thread (e.g. after switching agents, toggling Notes access, or when resume is
+/// unavailable).
+fn build_handoff_context(thread: &AgentThread) -> Option<String> {
+    let non_empty: Vec<_> = thread
+        .messages
+        .iter()
+        .filter(|m| !m.text.trim().is_empty())
+        .collect();
+    if non_empty.is_empty() {
+        return None;
+    }
+    let header = format!(
+        "[Conversation handoff from previous session in thread \"{}\"]\nContinue naturally using this recent conversation context:\n",
+        truncate_chars_utf8(thread.title.trim(), 120)
+    );
+    let budget = MAX_HANDOFF_CONTEXT_CHARS.saturating_sub(header.chars().count());
+    let mut entries = Vec::new();
+    let mut used = 0usize;
+    for msg in non_empty.into_iter().rev() {
+        let role = match msg.role {
+            AgentMessageRole::User => "USER",
+            AgentMessageRole::Assistant => "ASSISTANT",
+        };
+        let body = truncate_chars_utf8(msg.text.trim(), MAX_HANDOFF_MESSAGE_CHARS);
+        let entry = format!("{role}: {body}\n");
+        let entry_chars = entry.chars().count();
+        if used + entry_chars > budget {
+            if entries.is_empty() && budget > 16 {
+                entries.push(truncate_chars_utf8(&entry, budget.saturating_sub(1)));
+            }
+            break;
+        }
+        used += entry_chars;
+        entries.push(entry);
+    }
+    entries.reverse();
+    let mut out = header;
+    for entry in entries {
+        out.push_str(&entry);
+    }
+    Some(truncate_chars_utf8(
+        out.trim_end(),
+        MAX_HANDOFF_CONTEXT_CHARS,
+    ))
+}
+
+/// Builds a concise, UTF-8-safe delegation briefing from a parent thread (optionally truncated at
+/// `from_message_id`) for a delegated child ACP agent thread.
+fn build_delegation_context(parent: &AgentThread, from_message_id: Option<&str>) -> Option<String> {
+    let trimmed_mid = from_message_id.map(str::trim).filter(|s| !s.is_empty());
+    let slice = match trimmed_mid.and_then(|mid| parent.messages.iter().position(|m| m.id == mid)) {
+        Some(idx) => &parent.messages[..=idx],
+        None => &parent.messages[..],
+    };
+    let header = format!(
+        "[Delegated task from parent thread \"{}\" (project: {})]\nYou have been delegated a focused subtask from the parent conversation below:\n",
+        truncate_chars_utf8(parent.title.trim(), 120),
+        truncate_chars_utf8(parent.project.trim(), 80),
+    );
+    let non_empty: Vec<_> = slice.iter().filter(|m| !m.text.trim().is_empty()).collect();
+    if non_empty.is_empty() {
+        return Some(header.trim_end().to_owned());
+    }
+    let budget = MAX_HANDOFF_CONTEXT_CHARS.saturating_sub(header.chars().count());
+    let mut entries = Vec::new();
+    let mut used = 0usize;
+    for msg in non_empty.into_iter().rev() {
+        let role = match msg.role {
+            AgentMessageRole::User => "USER",
+            AgentMessageRole::Assistant => "ASSISTANT",
+        };
+        let body = truncate_chars_utf8(msg.text.trim(), MAX_HANDOFF_MESSAGE_CHARS);
+        let entry = format!("{role}: {body}\n");
+        let entry_chars = entry.chars().count();
+        if used + entry_chars > budget {
+            if entries.is_empty() && budget > 16 {
+                entries.push(truncate_chars_utf8(&entry, budget.saturating_sub(1)));
+            }
+            break;
+        }
+        used += entry_chars;
+        entries.push(entry);
+    }
+    entries.reverse();
+    let mut out = header;
+    for entry in entries {
+        out.push_str(&entry);
+    }
+    Some(truncate_chars_utf8(
+        out.trim_end(),
+        MAX_HANDOFF_CONTEXT_CHARS,
+    ))
+}
+
+/// Resolves effective `(mode, notes_access)` for a thread send.
+/// - Notes mode defaults `notes_access = true`.
+/// - T3Code (`build` / `plan`) mode defaults `notes_access = false` (strict Notes MCP isolation),
+///   unless explicitly enabled (`notes_access = Some(true)` or saved on the thread).
+fn resolve_effective_mode_and_notes_access(
+    explicit_mode: Option<&str>,
+    explicit_notes_access: Option<bool>,
+    explicit_project: Option<&str>,
+    saved: Option<&AgentThread>,
+) -> (&'static str, bool) {
+    let project_for_mode = explicit_project
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .or_else(|| {
+            saved
+                .map(|t| t.project.as_str())
+                .filter(|s| !s.trim().is_empty())
+        })
+        .unwrap_or("");
+
+    let effective_mode = explicit_mode
+        .map(str::trim)
+        .and_then(|m| {
+            if m.eq_ignore_ascii_case("notes") {
+                Some("notes")
+            } else if m.eq_ignore_ascii_case("plan") {
+                Some("plan")
+            } else if m.eq_ignore_ascii_case("build") {
+                Some("build")
+            } else {
+                None
+            }
+        })
+        .or_else(|| {
+            saved.map(|t| match t.mode {
+                AgentMode::Notes => "notes",
+                AgentMode::Plan => "plan",
+                AgentMode::Build => "build",
+            })
+        })
+        .unwrap_or_else(|| {
+            if is_notes_project_label(project_for_mode) {
+                "notes"
+            } else {
+                "build"
+            }
+        });
+
+    let effective_notes_access = explicit_notes_access
+        .or_else(|| saved.and_then(|t| t.notes_access))
+        .unwrap_or(effective_mode == "notes");
+
+    (effective_mode, effective_notes_access)
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct ResolvedAgentChoice {
+    agent_id: String,
+    agent_name: String,
+    /// `true` when explicitly selected by `agent_id` or an ACP-matching `model` hint.
+    explicit: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum AgentResolutionOutcome {
+    Selected(ResolvedAgentChoice),
+    NeedsSetup(String),
+    NoneAvailable,
+}
+
+fn find_discovered_agent<'a>(
+    discovered: &'a [AcpAgentInfoDto],
+    query: &str,
+) -> Option<&'a AcpAgentInfoDto> {
+    let trimmed = query.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let bare = trimmed.strip_prefix("acp:").unwrap_or(trimmed).trim();
+    if bare.is_empty() {
+        return None;
+    }
+    discovered.iter().find(|a| {
+        a.id.eq_ignore_ascii_case(bare)
+            || a.name.eq_ignore_ascii_case(bare)
+            || a.name.eq_ignore_ascii_case(trimmed)
+    })
+}
+
+/// Resolves the target ACP agent according to orchestrator priority:
+/// explicit `agent_id` -> `model` matching a discovered ACP agent (stripping `acp:`) ->
+/// saved thread's `acp_agent_id` -> auto-select in priority order
+/// `["claude", "codex", "opencode", "antigravity", "gemini"]`, then any other installed custom agent.
+fn resolve_target_acp_agent(
+    discovered: &[AcpAgentInfoDto],
+    explicit_agent_id: Option<&str>,
+    model_hint: Option<&str>,
+    saved_agent_id: Option<&str>,
+    target_device_id: Option<&str>,
+    allow_auto_select: bool,
+) -> AgentResolutionOutcome {
+    let is_remote = target_device_id
+        .map(str::trim)
+        .is_some_and(|s| !s.is_empty());
+
+    // 1. Explicit agent_id.
+    if let Some(raw_id) = explicit_agent_id.map(str::trim).filter(|s| !s.is_empty()) {
+        let bare = raw_id.strip_prefix("acp:").unwrap_or(raw_id).trim();
+        if is_remote {
+            let name = find_discovered_agent(discovered, bare)
+                .map(|a| a.name.clone())
+                .unwrap_or_else(|| bare.to_owned());
+            return AgentResolutionOutcome::Selected(ResolvedAgentChoice {
+                agent_id: bare.to_owned(),
+                agent_name: name,
+                explicit: true,
+            });
+        }
+        if let Some(found) = find_discovered_agent(discovered, bare) {
+            if found.installed {
+                return AgentResolutionOutcome::Selected(ResolvedAgentChoice {
+                    agent_id: found.id.clone(),
+                    agent_name: found.name.clone(),
+                    explicit: true,
+                });
+            }
+            return AgentResolutionOutcome::NeedsSetup(format!(
+                "ACP agent '{}' ({}) is not installed on PATH. Install it, choose another installed ACP agent, or connect a remote computer.",
+                found.name, found.command
+            ));
+        }
+        return AgentResolutionOutcome::Selected(ResolvedAgentChoice {
+            agent_id: bare.to_owned(),
+            agent_name: bare.to_owned(),
+            explicit: true,
+        });
+    }
+
+    // 2. Match model hint against discovered ACP agent ids/names (strip `acp:` prefix).
+    if let Some(raw_model) = model_hint.map(str::trim).filter(|s| !s.is_empty()) {
+        let bare = raw_model.strip_prefix("acp:").unwrap_or(raw_model).trim();
+        if let Some(found) = find_discovered_agent(discovered, bare)
+            && (found.installed || is_remote)
+        {
+            return AgentResolutionOutcome::Selected(ResolvedAgentChoice {
+                agent_id: found.id.clone(),
+                agent_name: found.name.clone(),
+                explicit: true,
+            });
+        }
+        if is_remote && raw_model.starts_with("acp:") && !bare.is_empty() {
+            return AgentResolutionOutcome::Selected(ResolvedAgentChoice {
+                agent_id: bare.to_owned(),
+                agent_name: bare.to_owned(),
+                explicit: true,
+            });
+        }
+    }
+
+    // 3. Saved thread's persisted `acp_agent_id`.
+    if let Some(saved_id) = saved_agent_id.map(str::trim).filter(|s| !s.is_empty()) {
+        let bare = saved_id.strip_prefix("acp:").unwrap_or(saved_id).trim();
+        if is_remote {
+            let name = find_discovered_agent(discovered, bare)
+                .map(|a| a.name.clone())
+                .unwrap_or_else(|| bare.to_owned());
+            return AgentResolutionOutcome::Selected(ResolvedAgentChoice {
+                agent_id: bare.to_owned(),
+                agent_name: name,
+                explicit: false,
+            });
+        }
+        if let Some(found) = find_discovered_agent(discovered, bare)
+            && found.installed
+        {
+            return AgentResolutionOutcome::Selected(ResolvedAgentChoice {
+                agent_id: found.id.clone(),
+                agent_name: found.name.clone(),
+                explicit: false,
+            });
+        }
+    }
+
+    // 4. Auto-select when permitted.
+    if !allow_auto_select {
+        return AgentResolutionOutcome::NoneAvailable;
+    }
+    if is_remote {
+        return AgentResolutionOutcome::Selected(ResolvedAgentChoice {
+            agent_id: String::new(),
+            agent_name: "ACP".to_owned(),
+            explicit: false,
+        });
+    }
+    for prio in AUTO_AGENT_PRIORITY {
+        if let Some(found) = discovered
+            .iter()
+            .find(|a| a.id.eq_ignore_ascii_case(prio) && a.installed)
+        {
+            return AgentResolutionOutcome::Selected(ResolvedAgentChoice {
+                agent_id: found.id.clone(),
+                agent_name: found.name.clone(),
+                explicit: false,
+            });
+        }
+    }
+    if let Some(custom) = discovered.iter().find(|a| a.installed) {
+        return AgentResolutionOutcome::Selected(ResolvedAgentChoice {
+            agent_id: custom.id.clone(),
+            agent_name: custom.name.clone(),
+            explicit: false,
+        });
+    }
+    AgentResolutionOutcome::NeedsSetup(NO_INSTALLED_ACP_SETUP_REASON.to_owned())
+}
+
+/// Checks whether an existing live ACP session's Notes MCP access conflicts with `desired`.
+/// Always flags a mismatch when the live session actually has Notes MCP attached while `desired`
+/// is `false` (strict isolation).
+fn session_notes_mismatch(
+    actual_session_notes: bool,
+    link_requested_notes: Option<bool>,
+    desired_notes_access: bool,
+) -> bool {
+    let effective = link_requested_notes.unwrap_or(actual_session_notes);
+    effective != desired_notes_access || (actual_session_notes && !desired_notes_access)
+}
+
+/// Resolved execution workspace for a new or restarted ACP session.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct ResolvedThreadWorkspace {
+    working_dir: String,
+    worktree_path: Option<String>,
+    branch: Option<String>,
+    env_mode: String,
+    project_slug: String,
+    project_label: Option<String>,
+}
+
+#[allow(clippy::too_many_arguments)]
+fn resolve_thread_workspace_in_roots(
+    saved: Option<&AgentThread>,
+    project_input: &str,
+    resolved_code_proj: Option<(&str, &str, &str)>,
+    requested_env_mode: Option<&str>,
+    base_branch: Option<&str>,
+    prompt_or_title: &str,
+    target_device_id: Option<&str>,
+    effective_mode: &str,
+    active_vault_path: Option<&str>,
+    worktrees_root: &Path,
+    scratch_root: &Path,
+    date_prefix: &str,
+) -> Result<ResolvedThreadWorkspace, String> {
+    let is_remote = target_device_id
+        .map(str::trim)
+        .is_some_and(|s| !s.is_empty());
+    let req_env = requested_env_mode
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .or_else(|| {
+            saved
+                .and_then(|t| t.env_mode.as_deref())
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+        });
+    let is_scratch = req_env.is_some_and(|e| e.eq_ignore_ascii_case("scratch"))
+        || is_scratch_project_label(project_input);
+
+    if is_remote {
+        let env_mode = req_env.map(str::to_ascii_lowercase).unwrap_or_else(|| {
+            if effective_mode == "notes" {
+                "notes".to_owned()
+            } else {
+                "local".to_owned()
+            }
+        });
+        let proj_label = if !project_input.trim().is_empty() {
+            Some(project_input.trim().to_owned())
+        } else {
+            None
+        };
+        return Ok(ResolvedThreadWorkspace {
+            working_dir: String::new(),
+            worktree_path: saved.and_then(|t| t.worktree_path.clone()),
+            branch: saved.and_then(|t| t.branch.clone()),
+            env_mode,
+            project_slug: resolved_code_proj
+                .map(|(slug, _, _)| slug.to_owned())
+                .unwrap_or_else(|| project_input.trim().to_owned()),
+            project_label: proj_label,
+        });
+    }
+
+    // 1. Reuse an existing saved worktree/scratch folder if it still exists on disk.
+    if let Some(existing_wt) = saved
+        .and_then(|t| t.worktree_path.as_deref())
+        .map(str::trim)
+        .filter(|p| !p.is_empty() && Path::new(p).is_dir())
+    {
+        let branch = saved
+            .and_then(|t| t.branch.clone())
+            .filter(|b| !b.trim().is_empty())
+            .or_else(|| detect_git_current_branch(Path::new(existing_wt)));
+        let env_mode = req_env.map(str::to_ascii_lowercase).unwrap_or_else(|| {
+            if is_scratch {
+                "scratch".to_owned()
+            } else {
+                "worktree".to_owned()
+            }
+        });
+        let (proj_slug, proj_label) = match resolved_code_proj {
+            Some((slug, name, _)) => (slug.to_owned(), Some(name.to_owned())),
+            None => (
+                if is_scratch {
+                    "scratch".to_owned()
+                } else {
+                    String::new()
+                },
+                (!project_input.trim().is_empty()).then(|| project_input.trim().to_owned()),
+            ),
+        };
+        return Ok(ResolvedThreadWorkspace {
+            working_dir: existing_wt.to_owned(),
+            worktree_path: Some(existing_wt.to_owned()),
+            branch,
+            env_mode,
+            project_slug: proj_slug,
+            project_label: proj_label,
+        });
+    }
+
+    // 2. Scratch folder mode (`env_mode == "scratch"` or project is `"scratch"` / `"No project"`).
+    if is_scratch {
+        let scratch_dir = create_scratch_dir_in_root(scratch_root, date_prefix, prompt_or_title)?;
+        return Ok(ResolvedThreadWorkspace {
+            working_dir: scratch_dir.clone(),
+            worktree_path: Some(scratch_dir),
+            branch: None,
+            env_mode: "scratch".to_owned(),
+            project_slug: "scratch".to_owned(),
+            project_label: Some("scratch".to_owned()),
+        });
+    }
+
+    // 3. Registered local Code project (worktree or local root).
+    if let Some((proj_slug, proj_name, proj_path)) = resolved_code_proj {
+        if req_env.is_some_and(|e| e.eq_ignore_ascii_case("worktree")) {
+            let (wt_folder, wt_branch) = create_auto_worktree_in_root(
+                Path::new(proj_path),
+                worktrees_root,
+                proj_slug,
+                prompt_or_title,
+                base_branch,
+            )?;
+            return Ok(ResolvedThreadWorkspace {
+                working_dir: wt_folder.clone(),
+                worktree_path: Some(wt_folder),
+                branch: Some(wt_branch),
+                env_mode: "worktree".to_owned(),
+                project_slug: proj_slug.to_owned(),
+                project_label: Some(proj_name.to_owned()),
+            });
+        }
+        let branch = detect_git_current_branch(Path::new(proj_path));
+        return Ok(ResolvedThreadWorkspace {
+            working_dir: proj_path.to_owned(),
+            worktree_path: None,
+            branch,
+            env_mode: "local".to_owned(),
+            project_slug: proj_slug.to_owned(),
+            project_label: Some(proj_name.to_owned()),
+        });
+    }
+
+    // 4. Notes mode (active vault directory, falling back to current working directory).
+    let vault_cwd = active_vault_path
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned)
+        .or_else(|| {
+            std::env::current_dir()
+                .ok()
+                .map(|p| p.to_string_lossy().into_owned())
+        })
+        .unwrap_or_else(|| ".".to_owned());
+
+    Ok(ResolvedThreadWorkspace {
+        working_dir: vault_cwd,
+        worktree_path: None,
+        branch: None,
+        env_mode: "notes".to_owned(),
+        project_slug: String::new(),
+        project_label: None,
+    })
+}
+
 /// Live ACP session metadata linked to a local Agents view thread (`acp_thread_session`).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AcpThreadSessionDto {
     pub linked: bool,
@@ -3708,6 +4461,22 @@ pub struct AcpThreadSessionDto {
     pub activity: Option<AcpActivityDto>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub notes_access: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub working_dir: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub worktree_path: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub branch: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub acp_session_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session_info: Option<AcpSessionInfoDto>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub queued_prompts: Vec<String>,
+    #[serde(default)]
+    pub queue_held: bool,
 }
 
 impl AcpThreadSessionDto {
@@ -3725,12 +4494,33 @@ impl AcpThreadSessionDto {
             pending_approvals: Vec::new(),
             activity: None,
             error: None,
+            notes_access: None,
+            working_dir: None,
+            worktree_path: None,
+            branch: None,
+            acp_session_id: None,
+            session_info: None,
+            queued_prompts: Vec::new(),
+            queue_held: false,
         }
+    }
+
+    fn unlinked_with_saved(saved: Option<&AgentThread>) -> Self {
+        let mut dto = Self::unlinked();
+        if let Some(t) = saved {
+            dto.thread_id = Some(t.id.clone());
+            dto.notes_access = t.notes_access;
+            dto.worktree_path = t.worktree_path.clone();
+            dto.branch = t.branch.clone();
+            dto.acp_session_id = t.acp_session_id.clone();
+        }
+        dto
     }
 }
 
-/// Result of routing a thread composer prompt to a linked live ACP session (`acp_thread_send`).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+/// Result of routing a thread composer prompt to an ACP session (`acp_thread_send`,
+/// `acp_thread_delegate`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AcpThreadSendResultDto {
     pub routed: bool,
@@ -3746,6 +4536,28 @@ pub struct AcpThreadSendResultDto {
     pub agent_name: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub status: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub notes_access: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub working_dir: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub worktree_path: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub branch: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub env_mode: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub acp_session_id: Option<String>,
+    #[serde(default)]
+    pub queued: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub queued_prompts: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session_info: Option<AcpSessionInfoDto>,
+    #[serde(default)]
+    pub needs_acp_setup: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub setup_reason: Option<String>,
 }
 
 impl AcpThreadSendResultDto {
@@ -3758,13 +4570,44 @@ impl AcpThreadSendResultDto {
             agent_id: None,
             agent_name: None,
             status: None,
+            notes_access: None,
+            working_dir: None,
+            worktree_path: None,
+            branch: None,
+            env_mode: None,
+            acp_session_id: None,
+            queued: false,
+            queued_prompts: Vec::new(),
+            session_info: None,
+            needs_acp_setup: false,
+            setup_reason: None,
+        }
+    }
+
+    fn needs_setup(reason: String) -> Self {
+        Self {
+            needs_acp_setup: true,
+            setup_reason: Some(reason),
+            ..Self::unrouted()
         }
     }
 }
 
+/// Result of toggling vault Notes MCP access on a thread (`acp_thread_set_notes_access`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AcpThreadNotesAccessDto {
+    pub ok: bool,
+    pub thread_id: String,
+    pub notes_access: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session_id: Option<String>,
+    pub restarted: bool,
+}
+
 /// Resolves whether a local Agents thread is linked to (or matches) a live ACP coding session,
-/// returning its live streaming/approval snapshot and optionally flushing completed messages into
-/// the thread.
+/// returning its live streaming/approval/queue/config snapshot and optionally flushing completed
+/// messages and `acp_session_id` into the thread.
 #[tauri::command]
 pub async fn acp_thread_session<R: Runtime>(
     app: AppHandle<R>,
@@ -3780,6 +4623,8 @@ pub async fn acp_thread_session<R: Runtime>(
         if trimmed_tid.is_empty() {
             return Ok(AcpThreadSessionDto::unlinked());
         }
+        let saved_threads = load_saved_threads(&app_for_work);
+        let saved = saved_threads.iter().find(|t| t.id == trimmed_tid);
         let Some(resolved) = resolve_live_acp_session_for_thread(
             &app_for_work,
             Some(trimmed_tid),
@@ -3787,21 +4632,40 @@ pub async fn acp_thread_session<R: Runtime>(
             mode.as_deref(),
             model.as_deref(),
         ) else {
-            return Ok(AcpThreadSessionDto::unlinked());
+            return Ok(AcpThreadSessionDto::unlinked_with_saved(saved));
         };
-        if sync.unwrap_or(false) && resolved.already_linked {
+        let should_sync = sync.unwrap_or(false);
+        if should_sync && resolved.already_linked {
             let _ = mirror_acp_session(&app_for_work, &resolved.session_id);
         }
-        let Some(session) = app_for_work
-            .try_state::<AcpAgentsRuntime>()
-            .and_then(|acp| {
-                acp.all_sessions_live()
-                    .into_iter()
-                    .find(|s| s.session_id == resolved.session_id && s.status != "stopped")
-            })
-        else {
-            return Ok(AcpThreadSessionDto::unlinked());
+        let Some(acp) = app_for_work.try_state::<AcpAgentsRuntime>() else {
+            return Ok(AcpThreadSessionDto::unlinked_with_saved(saved));
         };
+        let Some(session) = acp
+            .session_live_by_id(&resolved.session_id)
+            .filter(|s| s.status != "stopped")
+        else {
+            return Ok(AcpThreadSessionDto::unlinked_with_saved(saved));
+        };
+        let poll = acp.session_poll_by_id(&session.session_id);
+        let live_acp_sid = poll
+            .as_ref()
+            .and_then(|p| p.acp_session_id.clone())
+            .or_else(|| acp.session_acp_session_id(&session.session_id));
+
+        if should_sync
+            && let Some(ref real_acp_sid) = live_acp_sid
+            && saved.is_some_and(|t| t.acp_session_id.as_deref() != Some(real_acp_sid.as_str()))
+        {
+            let _ = record_turn(
+                &app_for_work,
+                json!({
+                    "threadId": trimmed_tid,
+                    "acpSessionId": real_acp_sid,
+                }),
+            );
+        }
+
         let streaming = session
             .messages
             .iter()
@@ -3811,6 +4675,37 @@ pub async fn acp_thread_session<R: Runtime>(
         let streaming_thoughts = streaming
             .and_then(|m| m.thoughts.clone())
             .filter(|t| !t.is_empty());
+
+        let notes_access = poll
+            .as_ref()
+            .map(|p| p.notes_access)
+            .or_else(|| saved.and_then(|t| t.notes_access));
+        let working_dir = poll
+            .as_ref()
+            .map(|p| p.working_dir.clone())
+            .filter(|s| !s.is_empty())
+            .or_else(|| (!session.working_dir.is_empty()).then(|| session.working_dir.clone()));
+        let worktree_path = saved
+            .and_then(|t| t.worktree_path.clone())
+            .filter(|s| !s.is_empty());
+        let branch = saved
+            .and_then(|t| t.branch.clone())
+            .filter(|s| !s.is_empty())
+            .or_else(|| (!session.branch.is_empty()).then(|| session.branch.clone()));
+        let acp_session_id = live_acp_sid.or_else(|| saved.and_then(|t| t.acp_session_id.clone()));
+        let session_info = poll
+            .as_ref()
+            .and_then(|p| p.session_info.clone())
+            .or(session.session_info);
+        let queued_prompts = poll
+            .as_ref()
+            .map(|p| p.queued_prompts.clone())
+            .unwrap_or(session.queued_prompts);
+        let queue_held = poll
+            .as_ref()
+            .map(|p| p.queue_held)
+            .unwrap_or(session.queue_held);
+
         Ok(AcpThreadSessionDto {
             linked: true,
             path: Some(acp_session_path(&session.session_id)),
@@ -3824,17 +4719,26 @@ pub async fn acp_thread_session<R: Runtime>(
             pending_approvals: session.pending_approvals,
             activity: session.activity,
             error: session.error,
+            notes_access,
+            working_dir,
+            worktree_path,
+            branch,
+            acp_session_id,
+            session_info,
+            queued_prompts,
+            queue_held,
         })
     })
     .await
     .map_err(|e| format!("ACP thread session lookup failed: {e}"))?
 }
 
-/// Forwards a thread composer message to the thread's linked live ACP agent session (or an
-/// unlinked live ACP session matching the same Code project) and mirrors turns back into the
-/// thread. Returns `{ routed: false }` when no live ACP session applies so callers can fall back
-/// to the built-in AI provider or `agents.send`.
+/// ACP-first thread auto-orchestrator: routes a thread message to an existing live ACP session
+/// (with live queue/steer support and mid-thread agent/Notes-access handoff), or automatically
+/// provisions a worktree/scratch/vault workspace and spawns/resumes an ACP session with strict
+/// Notes MCP isolation.
 #[tauri::command]
+#[allow(clippy::too_many_arguments)]
 pub async fn acp_thread_send<R: Runtime>(
     app: AppHandle<R>,
     thread_id: Option<String>,
@@ -3842,6 +4746,14 @@ pub async fn acp_thread_send<R: Runtime>(
     project: Option<String>,
     mode: Option<String>,
     model: Option<String>,
+    agent_id: Option<String>,
+    notes_access: Option<bool>,
+    env_mode: Option<String>,
+    base_branch: Option<String>,
+    target_device_id: Option<String>,
+    delivery_mode: Option<String>,
+    auto_start: Option<bool>,
+    session_options: Option<BTreeMap<String, String>>,
 ) -> Result<AcpThreadSendResultDto, String> {
     let app_for_work = app.clone();
     tauri::async_runtime::spawn_blocking(move || {
@@ -3849,113 +4761,933 @@ pub async fn acp_thread_send<R: Runtime>(
         if trimmed_prompt.is_empty() {
             return Ok(AcpThreadSendResultDto::unrouted());
         }
-        let Some(resolved) = resolve_live_acp_session_for_thread(
-            &app_for_work,
-            thread_id.as_deref(),
-            project.as_deref(),
-            mode.as_deref(),
-            model.as_deref(),
-        ) else {
-            return Ok(AcpThreadSendResultDto::unrouted());
-        };
         let Some(acp) = app_for_work.try_state::<AcpAgentsRuntime>() else {
             return Ok(AcpThreadSendResultDto::unrouted());
         };
-        let Some(session) = acp
-            .all_sessions_live()
-            .into_iter()
-            .find(|s| s.session_id == resolved.session_id)
-        else {
-            return Ok(AcpThreadSendResultDto::unrouted());
-        };
-        if session.status == "stopped" {
-            return Ok(AcpThreadSendResultDto::unrouted());
-        }
-        if matches!(
-            session.status.as_str(),
-            "working" | "starting" | "waiting_approval"
-        ) {
-            return Err("A turn is already running in this ACP session".to_owned());
-        }
 
-        let target_thread_id = if let Some(tid) = thread_id
+        let trimmed_tid = thread_id
             .as_deref()
             .map(str::trim)
             .filter(|s| !s.is_empty())
-            && load_saved_threads(&app_for_work)
-                .iter()
-                .any(|t| t.id == tid)
+            .map(str::to_owned);
+        let saved_threads = load_saved_threads(&app_for_work);
+        let saved = trimmed_tid
+            .as_deref()
+            .and_then(|tid| saved_threads.iter().find(|t| t.id == tid));
+
+        let (effective_mode, effective_notes_access) = resolve_effective_mode_and_notes_access(
+            mode.as_deref(),
+            notes_access,
+            project.as_deref(),
+            saved,
+        );
+        let effective_target_device = target_device_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned)
+            .or_else(|| {
+                saved
+                    .and_then(|t| t.target_device_id.as_deref())
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_owned)
+            });
+
+        let allow_auto_start = auto_start.unwrap_or(true);
+        let discovered = acp.discover_local_agents_live();
+        let agent_outcome = resolve_target_acp_agent(
+            &discovered,
+            agent_id.as_deref(),
+            model.as_deref(),
+            saved.and_then(|t| t.acp_agent_id.as_deref()),
+            effective_target_device.as_deref(),
+            allow_auto_start,
+        );
+        let desired_choice = match &agent_outcome {
+            AgentResolutionOutcome::Selected(choice) => Some(choice.clone()),
+            AgentResolutionOutcome::NeedsSetup(_) | AgentResolutionOutcome::NoneAvailable => None,
+        };
+
+        let mut force_handoff = false;
+        let mut restarted_for_handoff = false;
+
+        // 1. Check for an existing reusable live ACP session.
+        if let Some(resolved) = resolve_live_acp_session_for_thread(
+            &app_for_work,
+            trimmed_tid.as_deref(),
+            project.as_deref(),
+            Some(effective_mode),
+            model.as_deref(),
+        ) && let Some(session) = acp
+            .session_live_by_id(&resolved.session_id)
+            .filter(|s| s.status != "stopped")
         {
-            tid.to_owned()
+            let actual_notes = acp.session_notes_access(&session.session_id).unwrap_or(false);
+            let link_req_notes = linked_requested_notes_access(&app_for_work, &session.session_id);
+
+            // For unlinked sessions, only reuse when working_dir, notes_access, and any explicit
+            // agent_id all match strictly; otherwise fall through and spawn a clean session.
+            let unlinked_compatible = if resolved.already_linked {
+                true
+            } else {
+                let notes_ok = actual_notes == effective_notes_access;
+                let wt_ok = saved
+                    .and_then(|t| t.worktree_path.as_deref())
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .is_none_or(|wt| working_dir_matches_project(&session.working_dir, wt));
+                let agent_ok = agent_id
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(|id| id.strip_prefix("acp:").unwrap_or(id))
+                    .is_none_or(|id| session.agent_id.eq_ignore_ascii_case(id));
+                notes_ok && wt_ok && agent_ok
+            };
+
+            if unlinked_compatible {
+                let is_busy = matches!(
+                    session.status.as_str(),
+                    "working" | "starting" | "waiting_approval"
+                );
+                let explicit_agent_mismatch = desired_choice.as_ref().is_some_and(|c| {
+                    c.explicit
+                        && !c.agent_id.is_empty()
+                        && !c.agent_id.eq_ignore_ascii_case(&session.agent_id)
+                });
+                let notes_mismatch =
+                    session_notes_mismatch(actual_notes, link_req_notes, effective_notes_access);
+
+                if explicit_agent_mismatch || notes_mismatch {
+                    if is_busy {
+                        return Err(
+                            "Cannot switch ACP agent or notes access while a turn is running; stop or wait for the current turn first"
+                                .to_owned(),
+                        );
+                    }
+                    if resolved.already_linked {
+                        let _ = mirror_acp_session(&app_for_work, &session.session_id);
+                    }
+                    let _ = acp.stop_session_sync(&session.session_id);
+                    force_handoff = true;
+                    restarted_for_handoff = true;
+                } else if is_busy {
+                    let delivery = delivery_mode
+                        .as_deref()
+                        .map(str::trim)
+                        .unwrap_or("")
+                        .to_ascii_lowercase();
+                    if delivery == "queue" || delivery == "steer" {
+                        let steer = delivery == "steer";
+                        let qres = acp.session_queue_sync(
+                            &session.session_id,
+                            trimmed_prompt.to_owned(),
+                            steer,
+                        )?;
+                        let poll = acp.session_poll_by_id(&session.session_id);
+                        return Ok(AcpThreadSendResultDto {
+                            routed: true,
+                            path: Some(acp_session_path(&session.session_id)),
+                            session_id: Some(session.session_id.clone()),
+                            thread_id: trimmed_tid
+                                .clone()
+                                .or_else(|| linked_thread_id(&app_for_work, &session.session_id)),
+                            agent_id: Some(session.agent_id),
+                            agent_name: Some(session.agent_name),
+                            status: Some(qres.status),
+                            notes_access: Some(
+                                poll.as_ref().map(|p| p.notes_access).unwrap_or(actual_notes),
+                            ),
+                            working_dir: Some(session.working_dir),
+                            worktree_path: saved.and_then(|t| t.worktree_path.clone()),
+                            branch: saved
+                                .and_then(|t| t.branch.clone())
+                                .or_else(|| (!session.branch.is_empty()).then_some(session.branch)),
+                            env_mode: saved.and_then(|t| t.env_mode.clone()),
+                            acp_session_id: poll
+                                .as_ref()
+                                .and_then(|p| p.acp_session_id.clone())
+                                .or_else(|| saved.and_then(|t| t.acp_session_id.clone())),
+                            queued: !steer,
+                            queued_prompts: qres.queued_prompts,
+                            session_info: poll.and_then(|p| p.session_info),
+                            needs_acp_setup: false,
+                            setup_reason: None,
+                        });
+                    }
+                    return Err("A turn is already running in this ACP session".to_owned());
+                } else {
+                    // Reuse idle live session directly.
+                    if let Some(ref opts) = session_options {
+                        for (opt_id, val) in opts {
+                            let clean_id = opt_id.trim();
+                            if !clean_id.is_empty() {
+                                let _ = acp.session_set_option_sync(
+                                    &session.session_id,
+                                    clean_id.to_owned(),
+                                    val.clone(),
+                                );
+                            }
+                        }
+                    }
+
+                    let target_thread_id = if let Some(existing) = saved {
+                        existing.id.clone()
+                    } else {
+                        let mut create_params = serde_json::Map::new();
+                        if let Some(ref req_tid) = trimmed_tid {
+                            create_params
+                                .insert("threadId".to_owned(), Value::String(req_tid.clone()));
+                        }
+                        create_params.insert(
+                            "title".to_owned(),
+                            Value::String(first_line_trimmed(trimmed_prompt, 64)),
+                        );
+                        create_params.insert(
+                            "model".to_owned(),
+                            Value::String(session.agent_name.clone()),
+                        );
+                        create_params.insert(
+                            "acpAgentId".to_owned(),
+                            Value::String(session.agent_id.clone()),
+                        );
+                        create_params.insert(
+                            "notesAccess".to_owned(),
+                            Value::Bool(effective_notes_access),
+                        );
+                        let proj_label = project
+                            .as_deref()
+                            .map(str::trim)
+                            .filter(|s| !s.is_empty())
+                            .or_else(|| {
+                                (!session.project.trim().is_empty())
+                                    .then_some(session.project.as_str())
+                            });
+                        if let Some(p) = proj_label {
+                            create_params.insert("project".to_owned(), Value::String(p.to_owned()));
+                        }
+                        if !session.branch.trim().is_empty() {
+                            create_params.insert(
+                                "branch".to_owned(),
+                                Value::String(session.branch.clone()),
+                            );
+                        }
+                        if let Some(ref real_acp_sid) = acp.session_acp_session_id(&session.session_id)
+                        {
+                            create_params.insert(
+                                "acpSessionId".to_owned(),
+                                Value::String(real_acp_sid.clone()),
+                            );
+                        }
+                        create_params
+                            .insert("mode".to_owned(), Value::String(effective_mode.to_owned()));
+                        let created = record_turn(&app_for_work, Value::Object(create_params))
+                            .map_err(|(_, msg)| msg)?;
+                        let created_id = created
+                            .get("thread")
+                            .and_then(|t| t.get("id"))
+                            .and_then(Value::as_str)
+                            .unwrap_or_default()
+                            .to_owned();
+                        if created_id.is_empty() {
+                            return Err("Failed to allocate conversation thread".to_owned());
+                        }
+                        created_id
+                    };
+
+                    if !resolved.already_linked {
+                        let existing_ids: HashSet<String> =
+                            session.messages.iter().map(|m| m.id.clone()).collect();
+                        register_acp_thread_link_with_notes(
+                            &app_for_work,
+                            &session.session_id,
+                            &target_thread_id,
+                            existing_ids,
+                            Some(effective_notes_access),
+                        );
+                    } else {
+                        reset_acp_link_failure(&app_for_work, &session.session_id);
+                    }
+
+                    acp.session_send_with_mode(
+                        &session.session_id,
+                        trimmed_prompt.to_owned(),
+                        "",
+                    )?;
+                    let _ = mirror_acp_session(&app_for_work, &session.session_id);
+                    ensure_acp_thread_mirror(&app_for_work, &session.session_id);
+
+                    let poll = acp.session_poll_by_id(&session.session_id);
+                    return Ok(AcpThreadSendResultDto {
+                        routed: true,
+                        path: Some(acp_session_path(&session.session_id)),
+                        session_id: Some(session.session_id),
+                        thread_id: Some(target_thread_id),
+                        agent_id: Some(session.agent_id),
+                        agent_name: Some(session.agent_name),
+                        status: Some("working".to_owned()),
+                        notes_access: Some(
+                            poll.as_ref()
+                                .map(|p| p.notes_access)
+                                .unwrap_or(effective_notes_access),
+                        ),
+                        working_dir: Some(session.working_dir),
+                        worktree_path: saved.and_then(|t| t.worktree_path.clone()),
+                        branch: saved
+                            .and_then(|t| t.branch.clone())
+                            .or_else(|| (!session.branch.is_empty()).then_some(session.branch)),
+                        env_mode: saved.and_then(|t| t.env_mode.clone()),
+                        acp_session_id: poll
+                            .as_ref()
+                            .and_then(|p| p.acp_session_id.clone())
+                            .or_else(|| saved.and_then(|t| t.acp_session_id.clone())),
+                        queued: false,
+                        queued_prompts: poll
+                            .as_ref()
+                            .map(|p| p.queued_prompts.clone())
+                            .unwrap_or_default(),
+                        session_info: poll.and_then(|p| p.session_info),
+                        needs_acp_setup: false,
+                        setup_reason: None,
+                    });
+                }
+            }
+        }
+
+        // 2. Auto-start / Resume / Handoff when no reusable live session exists.
+        if !allow_auto_start && !restarted_for_handoff {
+            return Ok(AcpThreadSendResultDto::unrouted());
+        }
+
+        let choice = match agent_outcome {
+            AgentResolutionOutcome::Selected(choice) => choice,
+            AgentResolutionOutcome::NeedsSetup(reason) => {
+                return Ok(AcpThreadSendResultDto::needs_setup(reason));
+            }
+            AgentResolutionOutcome::NoneAvailable => {
+                return Ok(AcpThreadSendResultDto::needs_setup(
+                    NO_INSTALLED_ACP_SETUP_REASON.to_owned(),
+                ));
+            }
+        };
+
+        // Reload saved thread if we just flushed messages before handoff.
+        let refreshed_threads;
+        let saved_latest = if restarted_for_handoff {
+            refreshed_threads = load_saved_threads(&app_for_work);
+            trimmed_tid
+                .as_deref()
+                .and_then(|tid| refreshed_threads.iter().find(|t| t.id == tid))
         } else {
-            let mut create_params = serde_json::Map::new();
-            create_params.insert(
+            saved
+        };
+
+        let project_input = project
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .or_else(|| {
+                saved_latest
+                    .map(|t| t.project.as_str())
+                    .filter(|s| !s.trim().is_empty())
+            })
+            .unwrap_or("");
+        let resolved_code_proj = if !is_notes_project_label(project_input)
+            && !is_scratch_project_label(project_input)
+        {
+            resolve_code_project(&app_for_work, project_input)
+        } else {
+            None
+        };
+        let resolved_code_proj_ref = resolved_code_proj
+            .as_ref()
+            .map(|(slug, name, path)| (slug.as_str(), name.as_str(), path.as_str()));
+        let active_vault = read_active_vault_path_from_backend(&app_for_work);
+        let workspace = resolve_thread_workspace_in_roots(
+            saved_latest,
+            project_input,
+            resolved_code_proj_ref,
+            env_mode.as_deref(),
+            base_branch.as_deref(),
+            trimmed_prompt,
+            effective_target_device.as_deref(),
+            effective_mode,
+            active_vault.as_deref(),
+            Path::new(&default_worktrees_root()),
+            Path::new(&default_scratch_root()),
+            &today_iso_date(),
+        )?;
+
+        let final_notes_access = if workspace.env_mode == "notes" {
+            notes_access
+                .or_else(|| saved_latest.and_then(|t| t.notes_access))
+                .unwrap_or(true)
+        } else {
+            effective_notes_access
+        };
+
+        let same_agent = saved_latest
+            .and_then(|t| t.acp_agent_id.as_deref())
+            .is_some_and(|id| !choice.agent_id.is_empty() && id.eq_ignore_ascii_case(&choice.agent_id));
+        let notes_changed = saved_latest
+            .and_then(|t| t.notes_access)
+            .is_some_and(|n| n != final_notes_access);
+        let can_resume = !force_handoff
+            && same_agent
+            && !notes_changed
+            && saved_latest
+                .and_then(|t| t.acp_session_id.as_deref())
+                .is_some_and(|s| !s.trim().is_empty());
+
+        let resume_acp_session_id = if can_resume {
+            saved_latest.and_then(|t| t.acp_session_id.clone())
+        } else {
+            None
+        };
+        // Pass handoff context even when attempting resume: `acp_agents::build_prompt_turn_input`
+        // skips it automatically when `session/resume` succeeds and uses it as a graceful fallback
+        // if the agent does not support resuming or the old session expired.
+        let first_prompt_context = saved_latest.and_then(build_handoff_context);
+
+        let started = acp.start_session_for_thread(
+            &app_for_work,
+            LocalAcpSessionStartSpec {
+                agent_id: choice.agent_id.clone(),
+                working_dir: workspace.working_dir.clone(),
+                custom_command: None,
+                custom_args: None,
+                target_device_id: effective_target_device.clone(),
+                project: workspace.project_slug.clone(),
+                branch: workspace.branch.clone().unwrap_or_default(),
+                notes_access: final_notes_access,
+                resume_acp_session_id,
+                first_prompt_context,
+                initial_config: session_options.unwrap_or_default(),
+            },
+        )?;
+
+        let live_acp_sid = acp.session_acp_session_id(&started.session_id);
+        let effective_agent_name = if !started.capabilities.agent_name.trim().is_empty() {
+            started.capabilities.agent_name.clone()
+        } else {
+            choice.agent_name.clone()
+        };
+
+        // Create or update the saved thread with full ACP orchestration metadata.
+        let mut meta_params = serde_json::Map::new();
+        if let Some(existing) = saved_latest {
+            meta_params.insert("threadId".to_owned(), Value::String(existing.id.clone()));
+        } else {
+            if let Some(ref req_tid) = trimmed_tid {
+                meta_params.insert("threadId".to_owned(), Value::String(req_tid.clone()));
+            }
+            meta_params.insert(
                 "title".to_owned(),
                 Value::String(first_line_trimmed(trimmed_prompt, 64)),
             );
-            create_params.insert(
-                "model".to_owned(),
-                Value::String(session.agent_name.clone()),
+        }
+        meta_params.insert("mode".to_owned(), Value::String(effective_mode.to_owned()));
+        meta_params.insert(
+            "model".to_owned(),
+            Value::String(effective_agent_name.clone()),
+        );
+        meta_params.insert(
+            "acpAgentId".to_owned(),
+            Value::String(started.agent_id.clone()),
+        );
+        meta_params.insert("notesAccess".to_owned(), Value::Bool(final_notes_access));
+        meta_params.insert(
+            "envMode".to_owned(),
+            Value::String(workspace.env_mode.clone()),
+        );
+        if let Some(ref proj_label) = workspace.project_label {
+            meta_params.insert("project".to_owned(), Value::String(proj_label.clone()));
+        }
+        if let Some(ref wt) = workspace.worktree_path {
+            meta_params.insert("worktreePath".to_owned(), Value::String(wt.clone()));
+        }
+        if let Some(ref br) = workspace.branch {
+            meta_params.insert("branch".to_owned(), Value::String(br.clone()));
+        }
+        if let Some(ref dev) = effective_target_device {
+            meta_params.insert("targetDeviceId".to_owned(), Value::String(dev.clone()));
+        }
+        if let Some(ref real_acp_sid) = live_acp_sid {
+            meta_params.insert(
+                "acpSessionId".to_owned(),
+                Value::String(real_acp_sid.clone()),
             );
-            let proj_label = project
-                .as_deref()
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-                .or_else(|| {
-                    (!session.project.trim().is_empty()).then_some(session.project.as_str())
-                });
-            if let Some(p) = proj_label {
-                create_params.insert("project".to_owned(), Value::String(p.to_owned()));
-            }
-            let effective_mode = mode
-                .as_deref()
-                .map(str::trim)
-                .filter(|m| matches!(*m, "notes" | "plan" | "build"))
-                .unwrap_or("build");
-            create_params.insert("mode".to_owned(), Value::String(effective_mode.to_owned()));
-            let created =
-                record_turn(&app_for_work, Value::Object(create_params)).map_err(|(_, msg)| msg)?;
-            let created_id = created
-                .get("thread")
-                .and_then(|t| t.get("id"))
-                .and_then(Value::as_str)
-                .unwrap_or_default()
-                .to_owned();
-            if created_id.is_empty() {
-                return Err("Failed to allocate conversation thread".to_owned());
-            }
-            created_id
-        };
-
-        if !resolved.already_linked {
-            let existing_ids: HashSet<String> =
-                session.messages.iter().map(|m| m.id.clone()).collect();
-            register_acp_thread_link(
-                &app_for_work,
-                &session.session_id,
-                &target_thread_id,
-                existing_ids,
-            );
-        } else {
-            reset_acp_link_failure(&app_for_work, &session.session_id);
+        }
+        let recorded = record_turn(&app_for_work, Value::Object(meta_params))
+            .map_err(|(_, msg)| msg)?;
+        let target_thread_id = recorded
+            .get("thread")
+            .and_then(|t| t.get("id"))
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_owned();
+        if target_thread_id.is_empty() {
+            return Err("Failed to allocate conversation thread".to_owned());
         }
 
-        acp.session_send_with_mode(&session.session_id, trimmed_prompt.to_owned(), "")?;
-        let _ = mirror_acp_session(&app_for_work, &session.session_id);
-        ensure_acp_thread_mirror(&app_for_work, &session.session_id);
+        register_acp_thread_link_with_notes(
+            &app_for_work,
+            &started.session_id,
+            &target_thread_id,
+            HashSet::new(),
+            Some(final_notes_access),
+        );
 
+        acp.session_send_with_mode(&started.session_id, trimmed_prompt.to_owned(), "")?;
+        let _ = mirror_acp_session(&app_for_work, &started.session_id);
+        ensure_acp_thread_mirror(&app_for_work, &started.session_id);
+
+        let poll = acp.session_poll_by_id(&started.session_id);
         Ok(AcpThreadSendResultDto {
             routed: true,
-            path: Some(acp_session_path(&session.session_id)),
-            session_id: Some(session.session_id),
+            path: Some(acp_session_path(&started.session_id)),
+            session_id: Some(started.session_id),
             thread_id: Some(target_thread_id),
-            agent_id: Some(session.agent_id),
-            agent_name: Some(session.agent_name),
+            agent_id: Some(started.agent_id),
+            agent_name: Some(effective_agent_name),
             status: Some("working".to_owned()),
+            notes_access: Some(
+                poll.as_ref()
+                    .map(|p| p.notes_access)
+                    .unwrap_or(started.notes_access),
+            ),
+            working_dir: Some(started.working_dir),
+            worktree_path: workspace.worktree_path,
+            branch: workspace.branch,
+            env_mode: Some(workspace.env_mode),
+            acp_session_id: poll
+                .as_ref()
+                .and_then(|p| p.acp_session_id.clone())
+                .or(live_acp_sid),
+            queued: false,
+            queued_prompts: poll
+                .as_ref()
+                .map(|p| p.queued_prompts.clone())
+                .unwrap_or_default(),
+            session_info: poll.and_then(|p| p.session_info),
+            needs_acp_setup: false,
+            setup_reason: None,
         })
     })
     .await
     .map_err(|e| format!("ACP thread send task failed: {e}"))?
+}
+
+/// Toggles vault Notes MCP access (`notes_access`) on a thread. If an idle live ACP session is
+/// linked to the thread with a different Notes access policy, stops it and spawns a clean
+/// replacement session carrying the thread's handoff context.
+#[tauri::command]
+pub async fn acp_thread_set_notes_access<R: Runtime>(
+    app: AppHandle<R>,
+    thread_id: String,
+    notes_access: bool,
+) -> Result<AcpThreadNotesAccessDto, String> {
+    let app_for_work = app.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let trimmed_tid = thread_id.trim();
+        if trimmed_tid.is_empty() {
+            return Err("Thread id must not be empty".to_owned());
+        }
+        let saved_threads = load_saved_threads(&app_for_work);
+        let saved = saved_threads
+            .iter()
+            .find(|t| t.id == trimmed_tid)
+            .cloned()
+            .ok_or_else(|| format!("Thread '{trimmed_tid}' not found"))?;
+
+        if let Some(acp) = app_for_work.try_state::<AcpAgentsRuntime>()
+            && let Some(live_sid) = linked_session_id_for_thread(&app_for_work, trimmed_tid)
+            && let Some(session) = acp
+                .session_live_by_id(&live_sid)
+                .filter(|s| s.status != "stopped")
+        {
+            let actual_notes = acp.session_notes_access(&session.session_id).unwrap_or(false);
+            let link_req_notes = linked_requested_notes_access(&app_for_work, &session.session_id);
+            if session_notes_mismatch(actual_notes, link_req_notes, notes_access) {
+                if matches!(
+                    session.status.as_str(),
+                    "working" | "starting" | "waiting_approval"
+                ) {
+                    return Err(
+                        "Cannot change notes access while an ACP turn is running; stop or wait for it first"
+                            .to_owned(),
+                    );
+                }
+                let _ = mirror_acp_session(&app_for_work, &session.session_id);
+                let latest_saved = load_saved_threads(&app_for_work)
+                    .into_iter()
+                    .find(|t| t.id == trimmed_tid)
+                    .unwrap_or(saved);
+                let _ = acp.stop_session_sync(&session.session_id);
+
+                record_turn(
+                    &app_for_work,
+                    json!({
+                        "threadId": trimmed_tid,
+                        "notesAccess": notes_access,
+                    }),
+                )
+                .map_err(|(_, msg)| msg)?;
+
+                let started = acp.start_session_for_thread(
+                    &app_for_work,
+                    LocalAcpSessionStartSpec {
+                        agent_id: session.agent_id,
+                        working_dir: session.working_dir,
+                        custom_command: None,
+                        custom_args: None,
+                        target_device_id: latest_saved.target_device_id.clone(),
+                        project: session.project,
+                        branch: session.branch,
+                        notes_access,
+                        resume_acp_session_id: None,
+                        first_prompt_context: build_handoff_context(&latest_saved),
+                        initial_config: BTreeMap::new(),
+                    },
+                )?;
+                register_acp_thread_link_with_notes(
+                    &app_for_work,
+                    &started.session_id,
+                    trimmed_tid,
+                    HashSet::new(),
+                    Some(notes_access),
+                );
+                if let Some(real_acp_sid) = acp.session_acp_session_id(&started.session_id) {
+                    let _ = record_turn(
+                        &app_for_work,
+                        json!({
+                            "threadId": trimmed_tid,
+                            "acpSessionId": real_acp_sid,
+                        }),
+                    );
+                }
+                ensure_acp_thread_mirror(&app_for_work, &started.session_id);
+                return Ok(AcpThreadNotesAccessDto {
+                    ok: true,
+                    thread_id: trimmed_tid.to_owned(),
+                    notes_access,
+                    session_id: Some(started.session_id),
+                    restarted: true,
+                });
+            }
+
+            record_turn(
+                &app_for_work,
+                json!({
+                    "threadId": trimmed_tid,
+                    "notesAccess": notes_access,
+                }),
+            )
+            .map_err(|(_, msg)| msg)?;
+            return Ok(AcpThreadNotesAccessDto {
+                ok: true,
+                thread_id: trimmed_tid.to_owned(),
+                notes_access,
+                session_id: Some(session.session_id),
+                restarted: false,
+            });
+        }
+
+        record_turn(
+            &app_for_work,
+            json!({
+                "threadId": trimmed_tid,
+                "notesAccess": notes_access,
+            }),
+        )
+        .map_err(|(_, msg)| msg)?;
+        Ok(AcpThreadNotesAccessDto {
+            ok: true,
+            thread_id: trimmed_tid.to_owned(),
+            notes_access,
+            session_id: None,
+            restarted: false,
+        })
+    })
+    .await
+    .map_err(|e| format!("ACP thread notes access update failed: {e}"))?
+}
+
+/// Delegates a subtask from a parent thread to another ACP agent in a linked child thread,
+/// optionally isolating it in a fresh git worktree (`env_mode = "worktree"`) or sharing the parent
+/// thread's working directory (`env_mode = "same"` / default).
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
+pub async fn acp_thread_delegate<R: Runtime>(
+    app: AppHandle<R>,
+    parent_thread_id: String,
+    from_message_id: Option<String>,
+    target_agent_id: String,
+    prompt: String,
+    notes_access: Option<bool>,
+    env_mode: Option<String>,
+    base_branch: Option<String>,
+    target_device_id: Option<String>,
+) -> Result<AcpThreadSendResultDto, String> {
+    let app_for_work = app.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let trimmed_parent = parent_thread_id.trim();
+        if trimmed_parent.is_empty() {
+            return Err("Parent thread id must not be empty".to_owned());
+        }
+        let trimmed_prompt = prompt.trim();
+        if trimmed_prompt.is_empty() {
+            return Err("Delegation prompt must not be empty".to_owned());
+        }
+        let trimmed_agent = target_agent_id.trim();
+        if trimmed_agent.is_empty() {
+            return Err("Target ACP agent id must not be empty".to_owned());
+        }
+
+        let saved_threads = load_saved_threads(&app_for_work);
+        let parent = saved_threads
+            .iter()
+            .find(|t| t.id == trimmed_parent)
+            .cloned()
+            .ok_or_else(|| format!("Parent thread '{trimmed_parent}' not found"))?;
+
+        let acp = app_for_work
+            .try_state::<AcpAgentsRuntime>()
+            .ok_or_else(|| "ACP agent runtime is unavailable".to_owned())?;
+
+        let effective_target_device = target_device_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned)
+            .or_else(|| {
+                parent
+                    .target_device_id
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_owned)
+            });
+
+        let discovered = acp.discover_local_agents_live();
+        let choice = match resolve_target_acp_agent(
+            &discovered,
+            Some(trimmed_agent),
+            None,
+            None,
+            effective_target_device.as_deref(),
+            false,
+        ) {
+            AgentResolutionOutcome::Selected(c) => c,
+            AgentResolutionOutcome::NeedsSetup(reason) => return Err(reason),
+            AgentResolutionOutcome::NoneAvailable => {
+                return Err(format!("ACP agent '{trimmed_agent}' is unavailable"));
+            }
+        };
+
+        let child_mode = match parent.mode {
+            AgentMode::Notes => "notes",
+            AgentMode::Plan => "plan",
+            AgentMode::Build => "build",
+        };
+        let child_notes_access = notes_access
+            .or(parent.notes_access)
+            .unwrap_or(parent.mode == AgentMode::Notes);
+        let resolved_code_proj = if !is_notes_project_label(&parent.project)
+            && !is_scratch_project_label(&parent.project)
+        {
+            resolve_code_project(&app_for_work, &parent.project)
+        } else {
+            None
+        };
+        let resolved_code_proj_ref = resolved_code_proj
+            .as_ref()
+            .map(|(slug, name, path)| (slug.as_str(), name.as_str(), path.as_str()));
+
+        let req_env = env_mode
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or("same");
+        let active_vault = read_active_vault_path_from_backend(&app_for_work);
+
+        // When `env_mode == "worktree"`, create a fresh isolated worktree rather than reusing
+        // the parent's `worktree_path`. Otherwise (`"same"` / default), inherit the parent's
+        // workspace (including any existing worktree & branch).
+        let workspace = if req_env.eq_ignore_ascii_case("worktree") {
+            resolve_thread_workspace_in_roots(
+                None,
+                &parent.project,
+                resolved_code_proj_ref,
+                Some("worktree"),
+                base_branch.as_deref(),
+                trimmed_prompt,
+                effective_target_device.as_deref(),
+                child_mode,
+                active_vault.as_deref(),
+                Path::new(&default_worktrees_root()),
+                Path::new(&default_scratch_root()),
+                &today_iso_date(),
+            )?
+        } else {
+            resolve_thread_workspace_in_roots(
+                Some(&parent),
+                &parent.project,
+                resolved_code_proj_ref,
+                parent.env_mode.as_deref(),
+                base_branch.as_deref(),
+                trimmed_prompt,
+                effective_target_device.as_deref(),
+                child_mode,
+                active_vault.as_deref(),
+                Path::new(&default_worktrees_root()),
+                Path::new(&default_scratch_root()),
+                &today_iso_date(),
+            )?
+        };
+
+        let delegation_ctx = build_delegation_context(&parent, from_message_id.as_deref());
+        let started = acp.start_session_for_thread(
+            &app_for_work,
+            LocalAcpSessionStartSpec {
+                agent_id: choice.agent_id.clone(),
+                working_dir: workspace.working_dir.clone(),
+                custom_command: None,
+                custom_args: None,
+                target_device_id: effective_target_device.clone(),
+                project: workspace.project_slug.clone(),
+                branch: workspace.branch.clone().unwrap_or_default(),
+                notes_access: child_notes_access,
+                resume_acp_session_id: None,
+                first_prompt_context: delegation_ctx,
+                initial_config: BTreeMap::new(),
+            },
+        )?;
+
+        let effective_agent_name = if !started.capabilities.agent_name.trim().is_empty() {
+            started.capabilities.agent_name.clone()
+        } else {
+            choice.agent_name.clone()
+        };
+        let live_acp_sid = acp.session_acp_session_id(&started.session_id);
+
+        let mut child_params = serde_json::Map::new();
+        child_params.insert(
+            "title".to_owned(),
+            Value::String(first_line_trimmed(trimmed_prompt, 64)),
+        );
+        if !parent.project.trim().is_empty() {
+            child_params.insert("project".to_owned(), Value::String(parent.project.clone()));
+        } else if let Some(ref proj_label) = workspace.project_label {
+            child_params.insert("project".to_owned(), Value::String(proj_label.clone()));
+        }
+        child_params.insert("mode".to_owned(), Value::String(child_mode.to_owned()));
+        child_params.insert(
+            "model".to_owned(),
+            Value::String(effective_agent_name.clone()),
+        );
+        child_params.insert(
+            "acpAgentId".to_owned(),
+            Value::String(started.agent_id.clone()),
+        );
+        child_params.insert("notesAccess".to_owned(), Value::Bool(child_notes_access));
+        child_params.insert(
+            "envMode".to_owned(),
+            Value::String(workspace.env_mode.clone()),
+        );
+        child_params.insert(
+            "parentThreadId".to_owned(),
+            Value::String(parent.id.clone()),
+        );
+        if let Some(mid) = from_message_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            child_params.insert(
+                "forkFromMessageId".to_owned(),
+                Value::String(mid.to_owned()),
+            );
+        }
+        child_params.insert(
+            "branchLabel".to_owned(),
+            Value::String(format!("Delegated → {effective_agent_name}")),
+        );
+        if let Some(ref wt) = workspace.worktree_path {
+            child_params.insert("worktreePath".to_owned(), Value::String(wt.clone()));
+        }
+        if let Some(ref br) = workspace.branch {
+            child_params.insert("branch".to_owned(), Value::String(br.clone()));
+        }
+        if let Some(ref dev) = effective_target_device {
+            child_params.insert("targetDeviceId".to_owned(), Value::String(dev.clone()));
+        }
+        if let Some(ref real_acp_sid) = live_acp_sid {
+            child_params.insert(
+                "acpSessionId".to_owned(),
+                Value::String(real_acp_sid.clone()),
+            );
+        }
+
+        let created =
+            record_turn(&app_for_work, Value::Object(child_params)).map_err(|(_, msg)| msg)?;
+        let child_thread_id = created
+            .get("thread")
+            .and_then(|t| t.get("id"))
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_owned();
+        if child_thread_id.is_empty() {
+            return Err("Failed to allocate delegated child thread".to_owned());
+        }
+
+        register_acp_thread_link_with_notes(
+            &app_for_work,
+            &started.session_id,
+            &child_thread_id,
+            HashSet::new(),
+            Some(child_notes_access),
+        );
+
+        acp.session_send_with_mode(&started.session_id, trimmed_prompt.to_owned(), "")?;
+        let _ = mirror_acp_session(&app_for_work, &started.session_id);
+        ensure_acp_thread_mirror(&app_for_work, &started.session_id);
+
+        let poll = acp.session_poll_by_id(&started.session_id);
+        Ok(AcpThreadSendResultDto {
+            routed: true,
+            path: Some(acp_session_path(&started.session_id)),
+            session_id: Some(started.session_id),
+            thread_id: Some(child_thread_id),
+            agent_id: Some(started.agent_id),
+            agent_name: Some(effective_agent_name),
+            status: Some("working".to_owned()),
+            notes_access: Some(
+                poll.as_ref()
+                    .map(|p| p.notes_access)
+                    .unwrap_or(started.notes_access),
+            ),
+            working_dir: Some(started.working_dir),
+            worktree_path: workspace.worktree_path,
+            branch: workspace.branch,
+            env_mode: Some(workspace.env_mode),
+            acp_session_id: poll
+                .as_ref()
+                .and_then(|p| p.acp_session_id.clone())
+                .or(live_acp_sid),
+            queued: false,
+            queued_prompts: poll
+                .as_ref()
+                .map(|p| p.queued_prompts.clone())
+                .unwrap_or_default(),
+            session_info: poll.and_then(|p| p.session_info),
+            needs_acp_setup: false,
+            setup_reason: None,
+        })
+    })
+    .await
+    .map_err(|e| format!("ACP thread delegation task failed: {e}"))?
 }
 
 // ---------------------------------------------------------------------------
@@ -8527,5 +10259,685 @@ mod tests {
             *deleted_ids.lock().unwrap()
         );
         let _ = tauri::async_runtime::block_on(runtime.close_session(&exiting.session_id));
+    }
+
+    fn make_saved_thread_for_orchestrator(
+        id: &str,
+        title: &str,
+        project: &str,
+        mode: AgentMode,
+        messages: Vec<brulion_app_shell::AgentMessage>,
+    ) -> AgentThread {
+        AgentThread {
+            id: id.to_owned(),
+            title: title.to_owned(),
+            project: project.to_owned(),
+            branch: None,
+            model: "Claude Code".to_owned(),
+            mode,
+            state: AgentThreadState::Idle,
+            updated_ago: "now".to_owned(),
+            unread: Some(false),
+            changed_files_count: 0,
+            messages,
+            parent_thread_id: None,
+            fork_from_message_id: None,
+            branch_label: None,
+            updated_at_ms: 1_700_000_000_000,
+            notes_access: None,
+            acp_agent_id: None,
+            acp_session_id: None,
+            worktree_path: None,
+            env_mode: None,
+            target_device_id: None,
+        }
+    }
+
+    fn make_agent_msg(
+        id: &str,
+        role: AgentMessageRole,
+        text: &str,
+    ) -> brulion_app_shell::AgentMessage {
+        brulion_app_shell::AgentMessage {
+            id: id.to_owned(),
+            role,
+            text: text.to_owned(),
+            timestamp: "12:00".to_owned(),
+            thinking: None,
+            work_log: None,
+            plan: None,
+            approval: None,
+            changed_files: None,
+            proposed_changes: None,
+            question: None,
+            drawings: None,
+        }
+    }
+
+    fn make_discovered_agent(id: &str, name: &str, installed: bool) -> AcpAgentInfoDto {
+        AcpAgentInfoDto {
+            id: id.to_owned(),
+            name: name.to_owned(),
+            command: id.to_owned(),
+            args: Vec::new(),
+            installed,
+            resolved_path: installed.then(|| format!("/usr/bin/{id}")),
+            protocol: "acp".to_owned(),
+            note: None,
+        }
+    }
+
+    #[test]
+    fn slugify_thread_title_folds_polish_diacritics_and_handles_empty() {
+        assert_eq!(
+            slugify_thread_title("Dodaj żółty moduł ąćęłńóśźż"),
+            "dodaj-zolty-modul-acelnoszz"
+        );
+        assert_eq!(
+            slugify_thread_title("  Zażółć gęślą jaźń!\nDruga linia ignorowana"),
+            "zazolc-gesla-jazn"
+        );
+        assert_eq!(slugify_thread_title("!!!   ---"), "thread");
+    }
+
+    #[test]
+    fn handoff_and_delegation_context_preserve_polish_utf8_and_truncate_safely() {
+        let mut thread = make_saved_thread_for_orchestrator(
+            "th-1",
+            "Refaktoryzacja żółwia ąćęłńóśźż",
+            "sklep",
+            AgentMode::Build,
+            vec![
+                make_agent_msg("m1", AgentMessageRole::User, "Pierwsze pytanie: zażółć"),
+                make_agent_msg("m2", AgentMessageRole::Assistant, "Odpowiedź z gęślą jaźń"),
+                make_agent_msg("m3", AgentMessageRole::User, "Kolejny krok po m2"),
+            ],
+        );
+
+        let handoff = build_handoff_context(&thread).expect("handoff context");
+        assert!(handoff.contains("Refaktoryzacja żółwia ąćęłńóśźż"));
+        assert!(handoff.contains("USER: Pierwsze pytanie: zażółć"));
+        assert!(handoff.contains("ASSISTANT: Odpowiedź z gęślą jaźń"));
+        assert!(handoff.contains("USER: Kolejny krok po m2"));
+        assert!(handoff.chars().count() <= MAX_HANDOFF_CONTEXT_CHARS + 1);
+
+        // Delegation truncated at m2 must omit m3.
+        let delegated = build_delegation_context(&thread, Some("m2")).expect("delegation context");
+        assert!(delegated.contains("sklep"));
+        assert!(delegated.contains("Odpowiedź z gęślą jaźń"));
+        assert!(!delegated.contains("Kolejny krok po m2"));
+
+        // Very long multi-byte Polish messages must truncate cleanly on UTF-8 char boundaries.
+        let huge_polish = "żółć ".repeat(1500);
+        thread.messages.push(make_agent_msg(
+            "m4",
+            AgentMessageRole::Assistant,
+            &huge_polish,
+        ));
+        let capped = build_handoff_context(&thread).expect("capped handoff");
+        assert!(capped.chars().count() <= MAX_HANDOFF_CONTEXT_CHARS + 1);
+        assert!(capped.contains("żółć"));
+    }
+
+    #[test]
+    fn auto_worktree_base_branch_validation_and_scratch_dir_creation() {
+        // Base branch validation rejects flag injection, NUL/control chars, and traversal.
+        for bad in [
+            "",
+            "-evil",
+            "--upload-pack=sh",
+            "main\0evil",
+            "main\nevil",
+            "../etc",
+            "main@{0}",
+            "a b",
+            "bad:ref",
+        ] {
+            assert!(
+                validate_base_branch_ref(bad).is_err(),
+                "expected base branch '{bad:?}' to be rejected"
+            );
+        }
+        for good in ["main", "origin/main", "HEAD", "feat/zażółć"] {
+            assert_eq!(validate_base_branch_ref(good).unwrap(), good);
+        }
+
+        // Real temporary git repo for worktree creation + deduplication + flag rejection.
+        let tmp = tempfile::tempdir().unwrap();
+        let repo = tmp.path().join("repo");
+        let wt_root = tmp.path().join("worktrees");
+        let scratch_root = tmp.path().join("scratch");
+        std::fs::create_dir_all(&repo).unwrap();
+
+        let run_git = |args: &[&str]| {
+            let out = std::process::Command::new("git")
+                .args(args)
+                .current_dir(&repo)
+                .output()
+                .expect("run git");
+            assert!(
+                out.status.success(),
+                "git {:?} failed: {}",
+                args,
+                String::from_utf8_lossy(&out.stderr)
+            );
+        };
+        run_git(&["init", "-b", "main"]);
+        run_git(&["config", "user.email", "test@brulion.local"]);
+        run_git(&["config", "user.name", "Test"]);
+        std::fs::write(repo.join("README.md"), "# Test\n").unwrap();
+        run_git(&["add", "README.md"]);
+        run_git(&["commit", "-m", "init"]);
+
+        // Reject flag injection before touching git.
+        let err = create_auto_worktree_in_root(
+            &repo,
+            &wt_root,
+            "Sklep Żółw",
+            "Dodaj żółty moduł",
+            Some("-evil"),
+        )
+        .unwrap_err();
+        assert!(err.contains("Invalid base branch"), "{err}");
+
+        // First auto-worktree folds Polish diacritics cleanly.
+        let (wt1, br1) = create_auto_worktree_in_root(
+            &repo,
+            &wt_root,
+            "Sklep Żółw",
+            "Dodaj żółty moduł ąćęłńóśźż",
+            Some("main"),
+        )
+        .expect("create first worktree");
+        assert!(Path::new(&wt1).is_dir(), "worktree dir missing: {wt1}");
+        assert!(
+            wt1.ends_with("sklep-zolw/dodaj-zolty-modul-acelnoszz"),
+            "{wt1}"
+        );
+        assert_eq!(br1, "brulion/dodaj-zolty-modul-acelnoszz");
+
+        // Second worktree for the same prompt deduplicates to `-2`.
+        let (wt2, br2) = create_auto_worktree_in_root(
+            &repo,
+            &wt_root,
+            "Sklep Żółw",
+            "Dodaj żółty moduł ąćęłńóśźż",
+            None,
+        )
+        .expect("create deduplicated worktree");
+        assert!(Path::new(&wt2).is_dir());
+        assert!(
+            wt2.ends_with("sklep-zolw/dodaj-zolty-modul-acelnoszz-2"),
+            "{wt2}"
+        );
+        assert_eq!(br2, "brulion/dodaj-zolty-modul-acelnoszz-2");
+
+        // Scratch directory auto-creation & deduplication.
+        let s1 = create_scratch_dir_in_root(&scratch_root, "2026-12-19", "Notatka żółwia")
+            .expect("scratch 1");
+        let s2 = create_scratch_dir_in_root(&scratch_root, "2026-12-19", "Notatka żółwia")
+            .expect("scratch 2");
+        assert!(Path::new(&s1).is_dir());
+        assert!(Path::new(&s2).is_dir());
+        assert!(s1.ends_with("2026-12-19-notatka-zolwia"), "{s1}");
+        assert!(s2.ends_with("2026-12-19-notatka-zolwia-2"), "{s2}");
+    }
+
+    #[test]
+    fn auto_start_routing_notes_isolation_agent_priority_and_workspace_resolution() {
+        // 1. Notes mode defaults notes_access = true; T3Code build/plan defaults false;
+        //    explicit notes_access = Some(true) on T3Code project enables BOTH code cwd + notes MCP.
+        assert_eq!(
+            resolve_effective_mode_and_notes_access(None, None, Some("Notes"), None),
+            ("notes", true)
+        );
+        assert_eq!(
+            resolve_effective_mode_and_notes_access(None, None, Some("brulion"), None),
+            ("build", false)
+        );
+        assert_eq!(
+            resolve_effective_mode_and_notes_access(Some("plan"), None, Some("brulion"), None),
+            ("plan", false)
+        );
+        assert_eq!(
+            resolve_effective_mode_and_notes_access(
+                Some("build"),
+                Some(true),
+                Some("brulion"),
+                None
+            ),
+            ("build", true)
+        );
+        let mut saved_code_with_notes = make_saved_thread_for_orchestrator(
+            "th-code",
+            "Kod + Notatki",
+            "brulion",
+            AgentMode::Build,
+            Vec::new(),
+        );
+        saved_code_with_notes.notes_access = Some(true);
+        assert_eq!(
+            resolve_effective_mode_and_notes_access(None, None, None, Some(&saved_code_with_notes)),
+            ("build", true)
+        );
+
+        // 2. Agent selection priority: explicit -> model -> saved -> priority list -> custom -> NeedsSetup.
+        let agents = vec![
+            make_discovered_agent("gemini", "Gemini CLI", true),
+            make_discovered_agent("codex", "Codex", true),
+            make_discovered_agent("claude", "Claude Code", false),
+            make_discovered_agent("my-custom", "My Custom ACP", true),
+        ];
+        // Priority picks codex over gemini/custom when claude is not installed.
+        assert_eq!(
+            resolve_target_acp_agent(&agents, None, None, None, None, true),
+            AgentResolutionOutcome::Selected(ResolvedAgentChoice {
+                agent_id: "codex".to_owned(),
+                agent_name: "Codex".to_owned(),
+                explicit: false,
+            })
+        );
+        // Model hint with `acp:` prefix selects matching installed agent.
+        assert_eq!(
+            resolve_target_acp_agent(&agents, None, Some("acp:my-custom"), None, None, true),
+            AgentResolutionOutcome::Selected(ResolvedAgentChoice {
+                agent_id: "my-custom".to_owned(),
+                agent_name: "My Custom ACP".to_owned(),
+                explicit: true,
+            })
+        );
+        // Uninstalled explicit agent returns NeedsSetup.
+        assert!(matches!(
+            resolve_target_acp_agent(&agents, Some("claude"), None, None, None, true),
+            AgentResolutionOutcome::NeedsSetup(_)
+        ));
+        // Remote device allows starting even when nothing is installed locally.
+        let none_installed = vec![make_discovered_agent("claude", "Claude Code", false)];
+        assert!(matches!(
+            resolve_target_acp_agent(&none_installed, None, None, None, None, true),
+            AgentResolutionOutcome::NeedsSetup(_)
+        ));
+        assert!(matches!(
+            resolve_target_acp_agent(&none_installed, Some("claude"), None, None, Some("dev-1"), true),
+            AgentResolutionOutcome::Selected(ResolvedAgentChoice { ref agent_id, .. }) if agent_id == "claude"
+        ));
+
+        // 3. T3Code project with notes_access=true STILL resolves cwd to the project folder (not vault).
+        let tmp = tempfile::tempdir().unwrap();
+        let proj_dir = tmp.path().join("my-repo");
+        let vault_dir = tmp.path().join("my-vault");
+        std::fs::create_dir_all(&proj_dir).unwrap();
+        std::fs::create_dir_all(&vault_dir).unwrap();
+        let proj_str = proj_dir.to_string_lossy().into_owned();
+        let vault_str = vault_dir.to_string_lossy().into_owned();
+
+        let ws_code = resolve_thread_workspace_in_roots(
+            None,
+            "my-repo",
+            Some(("my-repo", "My Repo", &proj_str)),
+            Some("local"),
+            None,
+            "Sprawdź kod i notatki",
+            None,
+            "build",
+            Some(&vault_str),
+            &tmp.path().join("wt"),
+            &tmp.path().join("scratch"),
+            "2026-12-19",
+        )
+        .expect("code workspace");
+        assert_eq!(ws_code.working_dir, proj_str);
+        assert_eq!(ws_code.env_mode, "local");
+
+        let ws_notes = resolve_thread_workspace_in_roots(
+            None,
+            "Notes",
+            None,
+            None,
+            None,
+            "Podsumuj notatki",
+            None,
+            "notes",
+            Some(&vault_str),
+            &tmp.path().join("wt"),
+            &tmp.path().join("scratch"),
+            "2026-12-19",
+        )
+        .expect("notes workspace");
+        assert_eq!(ws_notes.working_dir, vault_str);
+        assert_eq!(ws_notes.env_mode, "notes");
+
+        // 4. Notes mismatch detection strictly enforces isolation.
+        assert!(!session_notes_mismatch(false, Some(false), false));
+        assert!(session_notes_mismatch(false, Some(false), true));
+        assert!(session_notes_mismatch(true, Some(true), false));
+        assert!(session_notes_mismatch(true, None, false));
+        assert!(!session_notes_mismatch(false, Some(true), true));
+        assert!(session_notes_mismatch(false, Some(true), false));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn acp_thread_orchestrator_end_to_end_send_notes_toggle_handoff_and_delegate() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = tempfile::tempdir().unwrap();
+        let vault_dir = dir.path().join("vault");
+        let docs_dir = dir.path().join("docs");
+        let repo_dir = dir.path().join("repo");
+        let state_path = dir.path().join("shell-state.json");
+        std::fs::create_dir_all(&vault_dir).unwrap();
+        std::fs::create_dir_all(&docs_dir).unwrap();
+        std::fs::create_dir_all(&repo_dir).unwrap();
+
+        // Initialize a real git repo for the registered Code project.
+        for args in [
+            vec!["init", "-b", "main"],
+            vec!["config", "user.email", "test@brulion.local"],
+            vec!["config", "user.name", "Test"],
+        ] {
+            let out = std::process::Command::new("git")
+                .args(&args)
+                .current_dir(&repo_dir)
+                .output()
+                .expect("git init");
+            assert!(out.status.success());
+        }
+        std::fs::write(repo_dir.join("lib.rs"), "pub fn ok() {}\n").unwrap();
+        for args in [vec!["add", "lib.rs"], vec!["commit", "-m", "init"]] {
+            let out = std::process::Command::new("git")
+                .args(&args)
+                .current_dir(&repo_dir)
+                .output()
+                .expect("git commit");
+            assert!(out.status.success());
+        }
+
+        // Write a tiny real mock ACP agent script supporting initialize, session/new, session/prompt.
+        let log_a = dir.path().join("wire-a.jsonl");
+        let log_b = dir.path().join("wire-b.jsonl");
+        let script_path = dir.path().join("mock-acp-orch.py");
+        let script = r#"#!/usr/bin/env python3
+import json, sys
+
+log_path = sys.argv[1]
+agent_label = sys.argv[2]
+
+def log(obj):
+    with open(log_path, "a", encoding="utf-8") as f:
+        f.write(json.dumps(obj, ensure_ascii=False) + "\n")
+
+def send(obj):
+    sys.stdout.write(json.dumps(obj, ensure_ascii=False) + "\n")
+    sys.stdout.flush()
+
+for raw in sys.stdin:
+    line = raw.strip()
+    if not line:
+        continue
+    msg = json.loads(line)
+    log(msg)
+    method = msg.get("method")
+    req_id = msg.get("id")
+    params = msg.get("params") or {}
+    if method == "initialize":
+        send({
+            "jsonrpc": "2.0",
+            "id": req_id,
+            "result": {
+                "protocolVersion": 1,
+                "agentInfo": {"name": agent_label, "version": "1.0.0"},
+                "agentCapabilities": {"loadSession": True},
+            },
+        })
+    elif method == "session/new":
+        send({
+            "jsonrpc": "2.0",
+            "id": req_id,
+            "result": {"sessionId": f"acp_sess_{agent_label}"},
+        })
+    elif method == "session/prompt":
+        text = " ".join(b.get("text", "") for b in params.get("prompt", []))
+        send({
+            "jsonrpc": "2.0",
+            "method": "session/update",
+            "params": {
+                "sessionId": params.get("sessionId", "s1"),
+                "update": {
+                    "sessionUpdate": "agent_message_chunk",
+                    "content": {"type": "text", "text": f"[{agent_label}] OK: {text}"},
+                },
+            },
+        })
+        send({"jsonrpc": "2.0", "id": req_id, "result": {"stopReason": "end_turn"}})
+"#;
+        std::fs::write(&script_path, script).unwrap();
+        let mut perms = std::fs::metadata(&script_path).unwrap().permissions();
+        perms.set_mode(0o755);
+        std::fs::set_permissions(&script_path, perms).unwrap();
+
+        let app = tauri::test::mock_app();
+        let backend = AppBackend::with_paths(
+            Some(state_path.clone()),
+            Some(vault_dir.clone()),
+            Some(docs_dir),
+        );
+        let code_mode = CodeModeRuntime::from_persisted(
+            Some(state_path.clone()),
+            crate::paths::PersistedCodeModeState {
+                code_projects: vec![crate::paths::PersistedCodeProject {
+                    id: "sklep".to_owned(),
+                    name: "Sklep".to_owned(),
+                    root_path: repo_dir.to_string_lossy().into_owned(),
+                    added_at: "2026-12-19T00:00:00Z".to_owned(),
+                }],
+            },
+        );
+        let acp_rt = AcpAgentsRuntime::with_paths(Some(state_path), None, None);
+        acp_rt
+            .manage_custom_agents(
+                "add",
+                Some("mock-a".to_owned()),
+                Some("Mock A".to_owned()),
+                Some(script_path.to_string_lossy().into_owned()),
+                Some(vec![
+                    log_a.to_string_lossy().into_owned(),
+                    "MockA".to_owned(),
+                ]),
+            )
+            .expect("register custom mock-a");
+        acp_rt
+            .manage_custom_agents(
+                "add",
+                Some("mock-b".to_owned()),
+                Some("Mock B".to_owned()),
+                Some(script_path.to_string_lossy().into_owned()),
+                Some(vec![
+                    log_b.to_string_lossy().into_owned(),
+                    "MockB".to_owned(),
+                ]),
+            )
+            .expect("register custom mock-b");
+
+        app.manage(Mutex::new(backend));
+        app.manage(code_mode);
+        app.manage(acp_rt);
+
+        let handle = app.handle().clone();
+
+        // 1. Auto-start a T3Code project thread with mock-a (notes_access defaults to false).
+        let sent = tauri::async_runtime::block_on(acp_thread_send(
+            handle.clone(),
+            None,
+            "Sprawdź kod żółwia".to_owned(),
+            Some("sklep".to_owned()),
+            Some("build".to_owned()),
+            None,
+            Some("mock-a".to_owned()),
+            None,
+            Some("local".to_owned()),
+            None,
+            None,
+            None,
+            Some(true),
+            None,
+        ))
+        .expect("acp_thread_send auto-start");
+
+        assert!(sent.routed);
+        assert!(!sent.needs_acp_setup);
+        let thread_id = sent.thread_id.clone().expect("thread_id");
+        let first_session_id = sent.session_id.clone().expect("session_id");
+        assert_eq!(sent.agent_id.as_deref(), Some("mock-a"));
+        assert_eq!(sent.notes_access, Some(false));
+        assert_eq!(
+            sent.working_dir.as_deref(),
+            Some(repo_dir.to_string_lossy().as_ref())
+        );
+        assert_eq!(sent.env_mode.as_deref(), Some("local"));
+
+        // Wait until first turn finishes and mirrors into the saved thread.
+        wait_for("first turn ready and mirrored", || {
+            let acp = handle.state::<AcpAgentsRuntime>();
+            let poll = acp.session_poll_by_id(&first_session_id)?;
+            if poll.status != "ready" {
+                return None;
+            }
+            let _ = mirror_acp_session(&handle, &first_session_id);
+            let saved = load_saved_threads(&handle)
+                .into_iter()
+                .find(|t| t.id == thread_id)?;
+            (saved.messages.len() >= 2 && saved.acp_session_id.as_deref() == Some("acp_sess_MockA"))
+                .then_some(())
+        });
+
+        // 2. Verify acp_thread_session surfaces enriched metadata including acp_session_id & working_dir.
+        let sess_dto = tauri::async_runtime::block_on(acp_thread_session(
+            handle.clone(),
+            thread_id.clone(),
+            Some("sklep".to_owned()),
+            Some("build".to_owned()),
+            None,
+            Some(true),
+        ))
+        .expect("acp_thread_session");
+        assert!(sess_dto.linked);
+        assert_eq!(sess_dto.acp_session_id.as_deref(), Some("acp_sess_MockA"));
+        assert_eq!(
+            sess_dto.working_dir.as_deref(),
+            Some(repo_dir.to_string_lossy().as_ref())
+        );
+
+        // 3. Toggle notes_access mid-thread via acp_thread_set_notes_access -> restarts cleanly!
+        let toggled = tauri::async_runtime::block_on(acp_thread_set_notes_access(
+            handle.clone(),
+            thread_id.clone(),
+            true,
+        ))
+        .expect("acp_thread_set_notes_access");
+        assert!(toggled.ok);
+        assert!(toggled.notes_access);
+        assert!(toggled.restarted);
+        let restarted_sid = toggled.session_id.clone().expect("restarted session_id");
+        assert_ne!(restarted_sid, first_session_id);
+
+        let saved_after_toggle = load_saved_threads(&handle)
+            .into_iter()
+            .find(|t| t.id == thread_id)
+            .expect("saved thread");
+        assert_eq!(saved_after_toggle.notes_access, Some(true));
+
+        // Wait until restarted session handshake completes (`ready`).
+        wait_for("restarted session ready", || {
+            let acp = handle.state::<AcpAgentsRuntime>();
+            let poll = acp.session_poll_by_id(&restarted_sid)?;
+            (poll.status == "ready").then_some(())
+        });
+
+        // 4. Delegate from parent thread to mock-b (inheriting workspace & notes_access=true).
+        let delegated = tauri::async_runtime::block_on(acp_thread_delegate(
+            handle.clone(),
+            thread_id.clone(),
+            None,
+            "mock-b".to_owned(),
+            "Napisz testy dla żółwia".to_owned(),
+            None,
+            Some("same".to_owned()),
+            None,
+            None,
+        ))
+        .expect("acp_thread_delegate");
+        assert!(delegated.routed);
+        let child_id = delegated.thread_id.clone().expect("child_id");
+        let child_sid = delegated.session_id.clone().expect("child_sid");
+        assert_ne!(child_id, thread_id);
+        assert_eq!(delegated.agent_id.as_deref(), Some("mock-b"));
+        assert_eq!(
+            delegated.working_dir.as_deref(),
+            Some(repo_dir.to_string_lossy().as_ref())
+        );
+
+        let child_thread = load_saved_threads(&handle)
+            .into_iter()
+            .find(|t| t.id == child_id)
+            .expect("child thread persisted");
+        assert_eq!(
+            child_thread.parent_thread_id.as_deref(),
+            Some(thread_id.as_str())
+        );
+        assert_eq!(child_thread.notes_access, Some(true));
+        assert!(
+            child_thread
+                .branch_label
+                .as_deref()
+                .is_some_and(|l| l.starts_with("Delegated → ")),
+            "{:?}",
+            child_thread.branch_label
+        );
+
+        // Wait for delegated child prompt to arrive at mock-b with parent delegation context.
+        wait_for("mock-b received delegation context", || {
+            let raw = std::fs::read_to_string(&log_b).ok()?;
+            (raw.contains("Delegated task from parent thread")
+                && raw.contains("Sprawdź kod żółwia")
+                && raw.contains("Napisz testy dla żółwia"))
+            .then_some(())
+        });
+
+        // 5. Switch agent mid-thread on parent thread from mock-a to mock-b via acp_thread_send
+        //    -> stops restarted mock-a session and starts mock-b with conversation handoff context.
+        let switched = tauri::async_runtime::block_on(acp_thread_send(
+            handle.clone(),
+            Some(thread_id.clone()),
+            "Przejmij wątek w mock-b".to_owned(),
+            Some("sklep".to_owned()),
+            Some("build".to_owned()),
+            None,
+            Some("mock-b".to_owned()),
+            None,
+            None,
+            None,
+            None,
+            None,
+            Some(true),
+            None,
+        ))
+        .expect("mid-thread agent switch");
+        assert!(switched.routed);
+        let switched_sid = switched.session_id.clone().expect("switched_sid");
+        assert_ne!(switched_sid, restarted_sid);
+        assert_eq!(switched.agent_id.as_deref(), Some("mock-b"));
+
+        wait_for("mock-b received conversation handoff context", || {
+            let raw = std::fs::read_to_string(&log_b).ok()?;
+            (raw.contains("Conversation handoff from previous session")
+                && raw.contains("Przejmij wątek w mock-b"))
+            .then_some(())
+        });
+
+        // Cleanly stop spawned test sessions.
+        let acp = handle.state::<AcpAgentsRuntime>();
+        let _ = acp.stop_session_sync(&switched_sid);
+        let _ = acp.stop_session_sync(&child_sid);
     }
 }

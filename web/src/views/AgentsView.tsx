@@ -10,7 +10,9 @@ import {
   FolderGit2,
   Gauge,
   GitBranch,
+  GitFork,
   KeyRound,
+  Layers,
   MessageSquare,
   Mic,
   PanelBottom,
@@ -20,7 +22,9 @@ import {
   SquarePen,
   Terminal,
   Trash2,
+  Wrench,
   X,
+  Zap,
 } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState, type CSSProperties, type FormEvent } from 'react';
 import { Badge, BrulionIcon, Button, Chip, Kbd, SegmentedControl, Spinner } from '@/components';
@@ -33,7 +37,9 @@ import {
   acpSessionCancel,
   acpSessionPoll,
   acpSessionRespondPermission,
+  acpSessionResumeQueue,
   acpSessionSend,
+  acpSessionSetOption,
   acpSessionStart,
   acpSessionStop,
   acpThreadSession,
@@ -43,7 +49,6 @@ import {
   DEFAULT_AGENT_LIMITS_STATUS,
   DEFAULT_AGENT_USAGE_SUMMARY,
   isTauriRuntime,
-  isWasmRuntime,
   pickVaultDirectory,
   scheduleRunNow,
   secretDropCreate,
@@ -56,6 +61,7 @@ import {
   type AcpDevicesManageDto,
   type AcpEventDto,
   type AcpMessageDto,
+  type AcpSessionInfoDto,
   type AgentDrawingPreview,
   type AgentLimitsStatusDto,
   type AgentThread,
@@ -73,11 +79,14 @@ import { InlineMarkdown } from '@/shell/InlineMarkdown';
 import { CodeBlockView } from '@/shell/OfmBlocks';
 import { useAppStore } from '@/store/appStore';
 import {
+  AgentsAcpOptionsBar,
   AgentsApprovalCard,
   AgentsDestinationSwitcher,
   AgentsModePicker,
   AgentsModelPicker,
+  AgentsNotesAccessToggle,
   AgentsPlanChecklist,
+  AgentsQueueBar,
   AgentsSidebarSearch,
   AgentsSidebarSection,
   AgentsUsageFooter,
@@ -88,8 +97,14 @@ import {
   type AgentsScope,
   type ApprovalDecision,
   type ApprovalShortcutKey,
-  type ComposerModeValue,
+  type ModelOption,
+  type RemoteAcpAgentEntry,
 } from './agentsUnified';
+import {
+  AcpAgentsManagerModal,
+  type AcpAgentsManagerSessionItem,
+} from './AcpAgentsManagerModal';
+import { AcpDelegateModal, type AcpDelegateSubmitPayload } from './AcpDelegateModal';
 import {
   CodeChangesPanel,
   CodeTerminalPanel,
@@ -556,6 +571,17 @@ export interface AgentsViewProps {
   initialScope?: AgentsScope;
 }
 
+function isScratchThread(thread: AgentThread): boolean {
+  return (
+    thread.mode !== 'notes' &&
+    (thread.envMode === 'scratch' || thread.project.trim().toLowerCase() === 'scratch')
+  );
+}
+
+function isNotesThread(thread: AgentThread): boolean {
+  return thread.mode === 'notes';
+}
+
 export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsViewProps) {
   const { t, language } = useI18n();
   const platform = useAppStore((s) => s.platform);
@@ -563,7 +589,8 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
   const devices = useAppStore((s) => s.agentDevices);
   const activeThreadId = useAppStore((s) => s.activeThreadId);
   const activeProjectFilter = useAppStore((s) => s.activeProjectFilter);
-  const aiConfig = useAppStore((s) => s.aiConfig);
+  const acpSetupNotice = useAppStore((s) => s.acpSetupNotice);
+  const clearAcpSetupNotice = useAppStore((s) => s.clearAcpSetupNotice);
   const scheduledRules = useAppStore((s) => s.scheduledRules);
   const scheduledDueCount = useAppStore((s) => s.scheduledDueCount);
   const webhookState = useAppStore((s) => s.webhookState);
@@ -571,7 +598,8 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
   const selectAgentThread = useAppStore((s) => s.selectAgentThread);
   const setActiveProjectFilter = useAppStore((s) => s.setActiveProjectFilter);
   const sendAgentMessage = useAppStore((s) => s.sendAgentMessage);
-  const loadAiConfig = useAppStore((s) => s.loadAiConfig);
+  const setThreadNotesAccess = useAppStore((s) => s.setThreadNotesAccess);
+  const delegateAgentThread = useAppStore((s) => s.delegateAgentThread);
   const loadAutomations = useAppStore((s) => s.loadAutomations);
   const refreshCoreData = useAppStore((s) => s.refreshCoreData);
   const pushToast = useAppStore((s) => s.pushToast);
@@ -608,10 +636,6 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
   const [quickRunningId, setQuickRunningId] = useState<string | null>(null);
   const [mobileThreadsOpen, setMobileThreadsOpen] = useState(false);
   const nativeTauri = isTauriRuntime();
-  // The desktop, the phone and the browser app each keep an AI configuration; until it is read,
-  // "none" means "not known yet" and must not flash "Configure AI" at somebody who has one.
-  const hasAiConfigStore = nativeTauri || isWasmRuntime();
-  const [aiConfigRead, setAiConfigRead] = useState(!hasAiConfigStore);
   const composerControlsRef = useRef<HTMLDivElement>(null);
   const [popoverPlacement, setPopoverPlacement] = useState<ComposerPopoverPlacement | null>(null);
 
@@ -647,16 +671,20 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [compact, mobileThreadsOpen]);
 
-  // Wave 12B: ACP Coding Agents state
+  // ACP-first Coding & Notes Agents state
   const [acpAgents, setAcpAgents] = useState<AcpAgentInfoDto[]>([]);
   const [acpDiscovering, setAcpDiscovering] = useState(false);
-  const [selectedAgentId, setSelectedAgentId] = useState('claude');
+  const [acpDiscoveredOnce, setAcpDiscoveredOnce] = useState(false);
+  const [acpManagerOpen, setAcpManagerOpen] = useState(false);
+  const [selectedAgentId, setSelectedAgentId] = useState('');
   const [acpWorkingDir, setAcpWorkingDir] = useState('');
   const acpWorkingDirInitRef = useRef<string | null>(null);
   const [acpCustomCommand, setAcpCustomCommand] = useState('');
+  const [acpManualNotesAccess, setAcpManualNotesAccess] = useState(false);
   const [acpSessionId, setAcpSessionId] = useState<string | null>(null);
   const [acpSessionAgentName, setAcpSessionAgentName] = useState('');
   const [acpSessionStatus, setAcpSessionStatus] = useState<string>('stopped');
+  const [acpSessionNotesAccess, setAcpSessionNotesAccess] = useState(false);
   const [acpCapabilities, setAcpCapabilities] = useState<AcpCapabilitiesDto | null>(null);
   const [acpMessages, setAcpMessages] = useState<AcpMessageDto[]>([]);
   const [acpApprovals, setAcpApprovals] = useState<AcpApprovalRequestDto[]>([]);
@@ -668,14 +696,24 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
   const [acpResolvingPermId, setAcpResolvingPermId] = useState<string | null>(null);
   const [acpSetupExpanded, setAcpSetupExpanded] = useState(false);
   const [acpToolOpenOverrides, setAcpToolOpenOverrides] = useState<Record<string, boolean>>({});
+  const [busyAcpOptionId, setBusyAcpOptionId] = useState<string | null>(null);
   const [threadAcpSession, setThreadAcpSession] = useState<{
     threadId: string;
     sessionId: string;
+    agentId?: string;
     agentName: string;
     status: string;
+    notesAccess?: boolean;
+    workingDir?: string;
+    worktreePath?: string;
+    branch?: string;
+    acpSessionId?: string;
     streamingText: string;
     streamingThoughts: string;
     pendingApprovals: AcpApprovalRequestDto[];
+    sessionInfo: AcpSessionInfoDto | null;
+    queuedPrompts: string[];
+    queueHeld: boolean;
     activity: AcpActivityDto | null;
     error: string | null;
   } | null>(null);
@@ -729,23 +767,34 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
     project?: string;
   } | null>(null);
 
-  // Wave 13B / T3 Code redesign state
+  // Wave 13B / T3 Code + ACP-first state
   const [scope, setScope] = useState<AgentsScope>(initialScope);
   const [mainView, setMainView] = useState<AgentsMainView>(
     initialScope === 'projects' ? 'code' : 'thread',
   );
   const [diffOpen, setDiffOpen] = useState(false);
   const [terminalOpen, setTerminalOpen] = useState(false);
-  const [selectedModel, setSelectedModel] = useState<{ label: string; modelId: string } | null>(
-    null,
-  );
+  const [selectedModel, setSelectedModel] = useState<{
+    label: string;
+    modelId: string;
+    agentId?: string;
+    deviceId?: string;
+  } | null>(null);
   const [targetDeviceId, setTargetDeviceId] = useState<string | null>(null);
   const [legacyActiveProjectId, setLegacyActiveProjectId] = useState<string | null>(null);
   const [threadSearch, setThreadSearch] = useState('');
   const [collapsedProjects, setCollapsedProjects] = useState<Record<string, boolean>>({});
   const [automationsOpen, setAutomationsOpen] = useState(false);
-  const [composerModeOverride, setComposerModeOverride] = useState<ComposerModeValue | null>(null);
-  const [envMode, setEnvMode] = useState<'local' | 'worktree'>('local');
+  const [composerModeOverride, setComposerModeOverride] = useState<'t3code' | 'notes' | null>(null);
+  const [draftNotesAccess, setDraftNotesAccess] = useState(false);
+  const [notesAccessBusy, setNotesAccessBusy] = useState(false);
+  const [envMode, setEnvMode] = useState<'local' | 'worktree' | 'scratch'>('local');
+  const [baseBranch, setBaseBranch] = useState('');
+  const [delegateModal, setDelegateModal] = useState<{
+    open: boolean;
+    fromMessageId?: string;
+    initialPrompt?: string;
+  }>({ open: false });
   const [headerRenaming, setHeaderRenaming] = useState(false);
   const [headerRenameDraft, setHeaderRenameDraft] = useState('');
   const [showScrollToBottom, setShowScrollToBottom] = useState(false);
@@ -837,17 +886,6 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
   }, [pendingAgentPrompt, setPendingAgentPrompt]);
 
   useEffect(() => {
-    if (!hasAiConfigStore) return;
-    let cancelled = false;
-    void loadAiConfig().finally(() => {
-      if (!cancelled) setAiConfigRead(true);
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, [hasAiConfigStore, loadAiConfig]);
-
-  useEffect(() => {
     if (!nativeTauri) return;
     void loadAutomations();
   }, [nativeTauri, loadAutomations]);
@@ -864,6 +902,7 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
       const polled = await acpSessionPoll(sessionId);
       setAcpSessionStatus(polled.status);
       setAcpSessionAgentName(polled.agentName || polled.agentId);
+      setAcpSessionNotesAccess(Boolean(polled.notesAccess));
       setAcpCapabilities(polled.capabilities);
       setAcpMessages(polled.messages);
       setAcpApprovals(polled.pendingApprovals);
@@ -887,6 +926,10 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
         setSelectedAgentId((prev) =>
           res.agents.some((a) => a.id === prev && a.installed) ? prev : preferredInstalled.id,
         );
+      } else if (res.agents.length > 0) {
+        setSelectedAgentId((prev) =>
+          res.agents.some((a) => a.id === prev) ? prev : res.agents[0]!.id,
+        );
       }
       if (res.activeSession && res.activeSession.status !== 'stopped') {
         setAcpSessionId(res.activeSession.sessionId);
@@ -897,8 +940,14 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
       }
     } finally {
       setAcpDiscovering(false);
+      setAcpDiscoveredOnce(true);
     }
   }, [nativeTauri, syncAcpSession]);
+
+  useEffect(() => {
+    if (!nativeTauri) return;
+    void refreshAcpDiscovery();
+  }, [nativeTauri, refreshAcpDiscovery]);
 
   const refreshUsageAndLimits = useCallback(
     async (daysOverride?: number) => {
@@ -1252,7 +1301,7 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
           (prev.state === 'working' || prev.state === 'waiting') &&
           (next.state === 'idle' || next.state === 'failed');
         const projectReplyLanded =
-          !threadHasVaultAccess(th) && next.assistantCount > prev.assistantCount;
+          !isNotesThread(th) && next.assistantCount > prev.assistantCount;
         if (settledFromActive || projectReplyLanded) {
           turnEnded = true;
           break;
@@ -1301,18 +1350,6 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
       setQuickRunningId(null);
     }
   };
-
-  const aiProviderBadgeLabel = (() => {
-    if (aiConfig.provider === 'none') return null;
-    const providerName =
-      aiConfig.provider === 'anthropic'
-        ? t('settingsAiProviderAnthropicShort')
-        : aiConfig.provider === 'local'
-          ? t('settingsAiProviderLocal')
-          : t('settingsAiProviderOpenaiShort');
-    const modelLabel = aiConfig.effectiveModel || aiConfig.model;
-    return modelLabel ? `${providerName} · ${modelLabel}` : providerName;
-  })();
 
   const handleSaveDrawingToNote = async (drawing: AgentDrawingPreview): Promise<string | null> => {
     const safeSvg = sanitizeSvgMarkup(drawing.svg);
@@ -1377,11 +1414,20 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
         setThreadAcpSession({
           threadId,
           sessionId: sid,
+          agentId: res.agentId,
           agentName: res.agentName || opts?.model || res.agentId || 'ACP',
           status: res.status || 'ready',
+          notesAccess: res.notesAccess,
+          workingDir: res.workingDir,
+          worktreePath: res.worktreePath,
+          branch: res.branch,
+          acpSessionId: res.acpSessionId,
           streamingText: res.streamingText || '',
           streamingThoughts: res.streamingThoughts || '',
           pendingApprovals: res.pendingApprovals,
+          sessionInfo: res.sessionInfo ?? null,
+          queuedPrompts: res.queuedPrompts ?? [],
+          queueHeld: Boolean(res.queueHeld),
           activity: res.activity ?? null,
           error: res.error ?? null,
         });
@@ -1409,11 +1455,20 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
         setThreadAcpSession({
           threadId: activeThreadIdForAcp,
           sessionId: res.sessionId,
+          agentId: res.agentId,
           agentName: res.agentName || activeThreadModelForAcp || res.agentId || 'ACP',
           status: res.status || 'ready',
+          notesAccess: res.notesAccess,
+          workingDir: res.workingDir,
+          worktreePath: res.worktreePath,
+          branch: res.branch,
+          acpSessionId: res.acpSessionId,
           streamingText: res.streamingText || '',
           streamingThoughts: res.streamingThoughts || '',
           pendingApprovals: res.pendingApprovals,
+          sessionInfo: res.sessionInfo ?? null,
+          queuedPrompts: res.queuedPrompts ?? [],
+          queueHeld: Boolean(res.queueHeld),
           activity: res.activity ?? null,
           error: res.error ?? null,
         });
@@ -1453,18 +1508,35 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
             : {
                 threadId: activeThreadIdForAcp,
                 sessionId: linkedThreadAcpSessionId,
+                agentId: undefined,
                 agentName: activeThreadModelForAcp || 'ACP',
                 status: 'ready',
+                notesAccess: undefined,
+                workingDir: undefined,
+                worktreePath: undefined,
+                branch: undefined,
+                acpSessionId: undefined,
                 streamingText: '',
                 streamingThoughts: '',
                 pendingApprovals: [],
+                sessionInfo: null,
+                queuedPrompts: [],
+                queueHeld: false,
                 activity: null,
                 error: null,
               };
+        const mergedSessionInfo = ev.sessionInfo ?? base.sessionInfo;
+        if (ev.kind === 'sessionInfo' && ev.sessionInfo) {
+          return {
+            ...base,
+            sessionInfo: ev.sessionInfo,
+          };
+        }
         if (ev.kind === 'delta') {
           return {
             ...base,
             status: 'working',
+            sessionInfo: mergedSessionInfo,
             streamingText: typeof ev.text === 'string' ? ev.text : base.streamingText + (ev.delta ?? ''),
             streamingThoughts:
               typeof ev.thoughts === 'string' ? ev.thoughts : base.streamingThoughts,
@@ -1474,6 +1546,7 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
           return {
             ...base,
             status: base.pendingApprovals.length > 0 ? 'waiting_approval' : 'working',
+            sessionInfo: mergedSessionInfo,
             activity: ev.activity,
           };
         }
@@ -1482,6 +1555,7 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
           return {
             ...base,
             status: 'waiting_approval',
+            sessionInfo: mergedSessionInfo,
             pendingApprovals: base.pendingApprovals.some((p) => p.requestId === approval.requestId)
               ? base.pendingApprovals
               : [...base.pendingApprovals, approval],
@@ -1491,6 +1565,7 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
           return {
             ...base,
             status: 'ready',
+            sessionInfo: mergedSessionInfo,
             streamingText: '',
             streamingThoughts: '',
             pendingApprovals: [],
@@ -1502,6 +1577,7 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
           return {
             ...base,
             status: 'error',
+            sessionInfo: mergedSessionInfo,
             pendingApprovals: [],
             error: ev.error ?? base.error,
           };
@@ -1513,19 +1589,23 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
           return {
             ...base,
             status: ev.status,
+            sessionInfo: mergedSessionInfo,
             ...(ev.status === 'ready'
               ? { streamingText: '', streamingThoughts: '', pendingApprovals: [] }
               : {}),
           };
         }
-        return base;
+        return ev.sessionInfo ? { ...base, sessionInfo: ev.sessionInfo } : base;
       });
-      if (ev.kind === 'done' && activeStreamAcpSessionId !== linkedThreadAcpSessionId) {
+      if (
+        (ev.kind === 'done' && activeStreamAcpSessionId !== linkedThreadAcpSessionId) ||
+        (ev.kind === 'status' && ev.status === 'ready')
+      ) {
         void refreshLinkedThreadAcpSession(activeThreadIdForAcp, {
           project: activeThreadProjectForAcp,
           mode: activeThreadModeForAcp,
           model: activeThreadModelForAcp,
-          sync: true,
+          sync: ev.kind === 'done',
         });
       }
     }).then((fn) => {
@@ -1617,39 +1697,93 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
     }
   };
 
-  const configuredModel =
-    aiConfig.provider !== 'none' ? (aiConfig.effectiveModel || aiConfig.model || '').trim() : '';
-  // A thread keeps the name of the model it was started with. With AI off that model answers
-  // nothing here, so it is named only when it is a coding agent of this computer.
-  const recordedThreadModel =
-    activeThread && activeThread.model !== NO_MODEL_PLACEHOLDER ? activeThread.model.trim() : '';
-  const threadModelAnswers =
-    aiConfig.provider !== 'none' ||
-    acpAgents.some((agent) => agent.name.toLowerCase() === recordedThreadModel.toLowerCase());
-  const newThreadModel = selectedModel?.modelId ?? configuredModel;
-  /** The real provider API model ID that answers in this thread, or `undefined` when none is set up. */
+  const hasInstalledAcpAgent = acpAgents.some((agent) => agent.installed);
+  const matchedSelectedAgent =
+    acpAgents.find((agent) => agent.id === selectedAgentId) ??
+    pickPreferredInstalledAgent(acpAgents) ??
+    acpAgents[0] ??
+    null;
+  const matchedThreadAgent = activeThread?.acpAgentId
+    ? (acpAgents.find((agent) => agent.id === activeThread.acpAgentId) ?? null)
+    : null;
+  const matchedRecordedAcpAgent =
+    activeThread && activeThread.model !== NO_MODEL_PLACEHOLDER
+      ? (acpAgents.find(
+          (agent) => agent.name.toLowerCase() === activeThread.model.trim().toLowerCase(),
+        ) ?? null)
+      : null;
+  const effectiveAgentId =
+    selectedModel?.agentId ??
+    linkedThreadAcpSession?.agentId ??
+    activeThread?.acpAgentId ??
+    matchedRecordedAcpAgent?.id ??
+    matchedSelectedAgent?.id ??
+    undefined;
+  const newThreadModel = selectedModel?.modelId || matchedSelectedAgent?.name || '';
+  const newThreadAgentId = selectedModel?.agentId || matchedSelectedAgent?.id || undefined;
+  /** Real ACP agent display/model label recorded on the thread. */
   const currentModel =
-    (selectedModel?.modelId ??
-      (linkedThreadAcpSession?.agentName ||
-        configuredModel ||
-        (threadModelAnswers ? recordedThreadModel : ''))) ||
+    (selectedModel?.modelId ||
+      linkedThreadAcpSession?.agentName ||
+      matchedThreadAgent?.name ||
+      activeThread?.acpAgentId ||
+      matchedRecordedAcpAgent?.name ||
+      matchedSelectedAgent?.name ||
+      '') ||
     undefined;
-  /** Human-readable model label shown on the composer picker trigger button. */
+  /** Human-readable ACP agent label shown on the composer picker trigger button. */
   const currentModelDisplay =
-    (selectedModel?.label ??
-      (linkedThreadAcpSession?.agentName ||
-        configuredModel ||
-        (threadModelAnswers ? recordedThreadModel : ''))) ||
+    (selectedModel?.label ||
+      linkedThreadAcpSession?.agentName ||
+      matchedThreadAgent?.name ||
+      activeThread?.acpAgentId ||
+      matchedRecordedAcpAgent?.name ||
+      matchedSelectedAgent?.name ||
+      '') ||
     undefined;
-  const activeComposerMode: ComposerModeValue =
+  const activeComposerMode: 't3code' | 'notes' =
     composerModeOverride ??
     (activeThread
-      ? activeThread.mode === 'notes'
+      ? isNotesThread(activeThread)
         ? 'notes'
-        : 'build'
+        : 't3code'
       : scope === 'projects'
-        ? 'build'
+        ? 't3code'
         : 'notes');
+  const effectiveNotesAccess: boolean =
+    activeComposerMode === 'notes'
+      ? true
+      : activeThread
+        ? typeof linkedThreadAcpSession?.notesAccess === 'boolean'
+          ? linkedThreadAcpSession.notesAccess
+          : typeof activeThread.notesAccess === 'boolean'
+            ? activeThread.notesAccess
+            : draftNotesAccess
+        : draftNotesAccess;
+
+  const activeThreadWorktreePath =
+    activeThread?.worktreePath?.trim() || linkedThreadAcpSession?.worktreePath?.trim() || '';
+  const lastSyncedWorktreeRef = useRef('');
+  useEffect(() => {
+    if (!nativeTauri || !activeThreadWorktreePath) {
+      lastSyncedWorktreeRef.current = '';
+      return;
+    }
+    if (codeWs.projectsLoading) return;
+    if (codeWs.activeProject?.rootPath === activeThreadWorktreePath) {
+      lastSyncedWorktreeRef.current = activeThreadWorktreePath;
+      return;
+    }
+    if (lastSyncedWorktreeRef.current === activeThreadWorktreePath) return;
+    lastSyncedWorktreeRef.current = activeThreadWorktreePath;
+    void codeWs.activateWorktree(activeThreadWorktreePath, { silent: true });
+  }, [
+    nativeTauri,
+    activeThreadWorktreePath,
+    codeWs.projectsLoading,
+    codeWs.activeProject?.rootPath,
+    codeWs.activateWorktree,
+  ]);
 
   useEffect(() => {
     const el = composerTextareaRef.current;
@@ -1661,6 +1795,25 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
   useEffect(() => {
     setHeaderRenaming(false);
     setComposerModeOverride(null);
+    setBaseBranch('');
+    if (activeThread) {
+      setDraftNotesAccess(threadHasVaultAccess(activeThread));
+      if (
+        activeThread.envMode === 'local' ||
+        activeThread.envMode === 'worktree' ||
+        activeThread.envMode === 'scratch'
+      ) {
+        setEnvMode(activeThread.envMode);
+      } else if (isScratchThread(activeThread)) {
+        setEnvMode('scratch');
+      } else if (activeThread.worktreePath) {
+        setEnvMode('worktree');
+      } else {
+        setEnvMode('local');
+      }
+    } else {
+      setDraftNotesAccess(false);
+    }
   }, [activeThread?.id]);
 
   const handleTranscriptScroll = () => {
@@ -1677,31 +1830,239 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
     setShowScrollToBottom(false);
   };
 
-  const handleSend = async (event: FormEvent) => {
-    event.preventDefault();
-    if (!draft.trim() || isActiveThreadBusy) {
+  const handleToggleNotesAccess = async (next: boolean) => {
+    if (activeThread) {
+      if (notesAccessBusy) return;
+      setNotesAccessBusy(true);
+      try {
+        const res = await setThreadNotesAccess(activeThread.id, next);
+        setDraftNotesAccess(next);
+        setThreadAcpSession((prev) =>
+          prev && prev.threadId === activeThread.id ? { ...prev, notesAccess: next } : prev,
+        );
+        pushToast({
+          id: `agents-notes-access-${activeThread.id}-${Date.now()}`,
+          message: t(next ? 'agentsNotesAccessEnabledToast' : 'agentsNotesAccessDisabledToast'),
+          tone: 'success',
+        });
+        if (res?.ok && nativeTauri) {
+          void refreshLinkedThreadAcpSession(activeThread.id, {
+            project: activeThread.project,
+            mode: activeThread.mode,
+            model: activeThread.model,
+          });
+        }
+      } catch (err) {
+        pushToast({
+          id: `agents-notes-access-err-${Date.now()}`,
+          message: err instanceof Error ? err.message : String(err),
+          tone: 'danger',
+        });
+      } finally {
+        setNotesAccessBusy(false);
+      }
+    } else {
+      setDraftNotesAccess(next);
+    }
+  };
+
+  const handleSelectAcpOption = async (optionId: string, value: string) => {
+    if (!linkedThreadAcpSession || busyAcpOptionId) return;
+    const optMeta = linkedThreadAcpSession.sessionInfo?.options.find((o) => o.id === optionId);
+    const choiceMeta = optMeta?.choices.find((c) => c.value === value);
+    setBusyAcpOptionId(optionId);
+    try {
+      const res = await acpSessionSetOption(linkedThreadAcpSession.sessionId, optionId, value);
+      if (res.ok) {
+        setThreadAcpSession((prev) =>
+          prev && prev.sessionId === linkedThreadAcpSession.sessionId
+            ? {
+                ...prev,
+                sessionInfo:
+                  res.sessionInfo ??
+                  (prev.sessionInfo
+                    ? {
+                        ...prev.sessionInfo,
+                        options: prev.sessionInfo.options.map((opt) =>
+                          opt.id === optionId ? { ...opt, currentValue: value } : opt,
+                        ),
+                      }
+                    : null),
+              }
+            : prev,
+        );
+        pushToast({
+          id: `acp-opt-${optionId}-${Date.now()}`,
+          message: t('agentsAcpOptionUpdatedToast', {
+            name: optMeta?.name ?? optionId,
+            value: choiceMeta?.name ?? value,
+          }),
+          tone: 'success',
+        });
+      }
+    } catch (err) {
+      pushToast({
+        id: `acp-opt-err-${Date.now()}`,
+        message: err instanceof Error ? err.message : String(err),
+        tone: 'danger',
+      });
+    } finally {
+      setBusyAcpOptionId(null);
+    }
+  };
+
+  const handleResumeQueue = async () => {
+    if (!linkedThreadAcpSession) return;
+    try {
+      const res = await acpSessionResumeQueue(linkedThreadAcpSession.sessionId);
+      setThreadAcpSession((prev) =>
+        prev && prev.sessionId === linkedThreadAcpSession.sessionId
+          ? {
+              ...prev,
+              queuedPrompts: res.queuedPrompts,
+              queueHeld: res.queueHeld,
+              ...(res.status ? { status: res.status } : {}),
+            }
+          : prev,
+      );
+    } catch (err) {
+      pushToast({
+        id: `acp-queue-resume-err-${Date.now()}`,
+        message: err instanceof Error ? err.message : String(err),
+        tone: 'danger',
+      });
+    }
+  };
+
+  const handleDelegateSubmit = async (payload: AcpDelegateSubmitPayload) => {
+    if (!activeThread) return;
+    const res = await delegateAgentThread({
+      parentThreadId: activeThread.id,
+      ...(delegateModal.fromMessageId ? { fromMessageId: delegateModal.fromMessageId } : {}),
+      targetAgentId: payload.targetAgentId,
+      prompt: payload.prompt,
+      notesAccess: payload.notesAccess,
+      envMode: payload.envMode,
+      ...(payload.baseBranch ? { baseBranch: payload.baseBranch } : {}),
+      ...(targetDeviceId ? { targetDeviceId } : {}),
+    });
+    const targetName =
+      res?.agentName ||
+      acpAgents.find((a) => a.id === payload.targetAgentId)?.name ||
+      payload.targetAgentId;
+    pushToast({
+      id: `agents-delegated-${Date.now()}`,
+      message: t('agentsDelegatedToast', { agent: targetName }),
+      tone: 'success',
+    });
+    if (res?.threadId) {
+      selectAgentThread(res.threadId);
+      setActiveTab('chat');
+      setMainView('thread');
+    }
+  };
+
+  const handleStopManagerSession = async (sessionId: string) => {
+    try {
+      await acpSessionStop(sessionId);
+      if (acpSessionId === sessionId) {
+        setAcpSessionStatus('stopped');
+        setAcpApprovals([]);
+        setAcpToolOpenOverrides({});
+        setAcpSessionId(null);
+      }
+      setThreadAcpSession((prev) => (prev?.sessionId === sessionId ? null : prev));
+      pushToast({
+        id: `acp-stop-${Date.now()}`,
+        message: t('acpSessionStoppedToast'),
+        tone: 'neutral',
+      });
+    } catch (err) {
+      pushToast({
+        id: `acp-stop-err-${Date.now()}`,
+        message: err instanceof Error ? err.message : String(err),
+        tone: 'danger',
+      });
+    }
+  };
+
+  const submitComposerMessage = async (deliveryMode: 'send' | 'queue' | 'steer' = 'send') => {
+    const trimmed = draft.trim();
+    if (!trimmed) return;
+    if (trimmed.startsWith('/delegate') && activeThread) {
+      const task = trimmed.slice('/delegate'.length).trim();
+      setDraft('');
+      setDelegateModal({ open: true, initialPrompt: task });
       return;
     }
+    if (isActiveThreadBusy && !linkedThreadAcpSessionId) {
+      return;
+    }
+    const effectiveDelivery: 'send' | 'queue' | 'steer' =
+      isActiveThreadBusy && linkedThreadAcpSessionId
+        ? deliveryMode === 'steer'
+          ? 'steer'
+          : 'queue'
+        : deliveryMode;
     const submittedText = draft;
     setDraft('');
-    const resolvedMode: AgentThread['mode'] =
-      activeComposerMode === 'notes'
-        ? 'notes'
-        : activeComposerMode === 'ask'
-          ? (activeThread?.mode ?? 'plan')
-          : 'build';
+    const resolvedMode: AgentThread['mode'] = activeComposerMode === 'notes' ? 'notes' : 'build';
+    const resolvedEnvMode: 'local' | 'worktree' | 'scratch' | 'notes' =
+      activeComposerMode === 'notes' ? 'notes' : envMode;
+    const finalMode = activeThread
+      ? composerModeOverride
+        ? resolvedMode
+        : activeThread.mode
+      : resolvedMode;
+    const isEmptyDraftReplacement = Boolean(
+      activeThread &&
+        activeThread.messages.length === 0 &&
+        (composerModeOverride !== null || resolvedEnvMode === 'scratch'),
+    );
     const fallbackProject =
-      resolvedMode === 'notes'
+      finalMode === 'notes'
         ? (activeProjectFilter ?? t('agentsUnifiedSectionNotes'))
-        : (activeSidebarProject?.name ?? activeProjectFilter ?? t('agentsUnifiedSectionNotes'));
+        : resolvedEnvMode === 'scratch'
+          ? 'scratch'
+          : (activeSidebarProject?.name ?? activeProjectFilter ?? t('agentsUnifiedSectionNotes'));
+    const finalProject =
+      activeThread && !isEmptyDraftReplacement ? activeThread.project : fallbackProject;
+    const finalNotesAccess = finalMode === 'notes' ? true : effectiveNotesAccess;
+    const finalEnvMode: 'local' | 'worktree' | 'scratch' | 'notes' =
+      finalMode === 'notes' ? 'notes' : resolvedEnvMode;
     try {
       await sendAgentMessage({
         threadId: activeThread?.id,
         message: submittedText,
-        project: activeThread?.project ?? fallbackProject,
+        project: finalProject,
         ...(currentModel ? { model: currentModel } : {}),
-        mode: activeThread ? (composerModeOverride ? resolvedMode : activeThread.mode) : resolvedMode,
+        mode: finalMode,
+        ...(effectiveAgentId ? { agentId: effectiveAgentId } : {}),
+        notesAccess: finalNotesAccess,
+        envMode: finalEnvMode,
+        ...(finalMode !== 'notes' &&
+        finalEnvMode === 'worktree' &&
+        !activeThreadWorktreePath &&
+        baseBranch
+          ? { baseBranch }
+          : {}),
+        ...(targetDeviceId ? { targetDeviceId } : {}),
+        ...(effectiveDelivery !== 'send' ? { deliveryMode: effectiveDelivery } : {}),
       });
+      if (effectiveDelivery === 'steer') {
+        pushToast({
+          id: `acp-steered-${Date.now()}`,
+          message: t('agentsSteeredToast', { agent: currentModelDisplay || 'ACP' }),
+          tone: 'success',
+        });
+      }
+      if (effectiveDelivery !== 'send' && activeThreadIdForAcp) {
+        void refreshLinkedThreadAcpSession(activeThreadIdForAcp, {
+          project: activeThreadProjectForAcp,
+          mode: activeThreadModeForAcp,
+          model: activeThreadModelForAcp,
+        });
+      }
     } catch (err) {
       setDraft((cur) => (cur ? cur : submittedText));
       pushToast({
@@ -1712,16 +2073,46 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
     }
   };
 
+  const handleSend = async (event: FormEvent) => {
+    event.preventDefault();
+    await submitComposerMessage(isActiveThreadBusy && linkedThreadAcpSessionId ? 'queue' : 'send');
+  };
+
   const startNewThread = async () => {
     setActiveRemoteThread(null);
     setNewRemoteDraft(null);
+    setDraftNotesAccess(true);
+    setComposerModeOverride('notes');
     await sendAgentMessage({
       message: '',
       project: activeProjectFilter ?? t('agentsUnifiedSectionNotes'),
       ...(newThreadModel ? { model: newThreadModel } : {}),
+      ...(newThreadAgentId ? { agentId: newThreadAgentId } : {}),
       mode: 'notes',
+      notesAccess: true,
+      envMode: 'notes',
     });
     setScope('notes');
+    setMainView('thread');
+    setActiveTab('chat');
+  };
+
+  const startNewScratchThread = async () => {
+    setActiveRemoteThread(null);
+    setNewRemoteDraft(null);
+    setEnvMode('scratch');
+    setDraftNotesAccess(false);
+    setComposerModeOverride('t3code');
+    await sendAgentMessage({
+      message: '',
+      project: 'scratch',
+      ...(newThreadModel ? { model: newThreadModel } : {}),
+      ...(newThreadAgentId ? { agentId: newThreadAgentId } : {}),
+      mode: 'build',
+      notesAccess: false,
+      envMode: 'scratch',
+    });
+    setScope('projects');
     setMainView('thread');
     setActiveTab('chat');
   };
@@ -1743,14 +2134,16 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
     setAcpSessionError(null);
     try {
       const started = await acpSessionStart({
-        agentId: selectedAgentId,
+        agentId: selectedAgentId || 'claude',
         workingDir: acpWorkingDir || vaultPath || '.',
+        notesAccess: acpManualNotesAccess,
         ...(acpCustomCommand.trim() ? { customCommand: acpCustomCommand.trim() } : {}),
         ...(targetDeviceId ? { targetDeviceId } : {}),
       });
       setAcpSessionId(started.sessionId);
       setAcpSessionAgentName(started.capabilities.agentName || started.agentId);
       setAcpSessionStatus(started.status);
+      setAcpSessionNotesAccess(Boolean(started.notesAccess ?? acpManualNotesAccess));
       setAcpCapabilities(started.capabilities);
       setAcpMessages([]);
       setAcpApprovals([]);
@@ -1931,9 +2324,13 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
       host.name.toLowerCase().includes(normalizedThreadSearch)
     );
   };
-  const allNoteThreads = filteredThreads.filter((th) => threadHasVaultAccess(th));
-  const allProjectThreads = filteredThreads.filter((th) => !threadHasVaultAccess(th));
+  const allNoteThreads = filteredThreads.filter((th) => isNotesThread(th));
+  const allScratchThreads = filteredThreads.filter((th) => isScratchThread(th));
+  const allProjectThreads = filteredThreads.filter(
+    (th) => !isNotesThread(th) && !isScratchThread(th),
+  );
   const noteThreads = allNoteThreads.filter(matchesThreadSearch);
+  const scratchThreads = allScratchThreads.filter(matchesThreadSearch);
   const projectThreads = allProjectThreads.filter(matchesThreadSearch);
 
   const sidebarProjects: SidebarProject[] = nativeTauri
@@ -2066,6 +2463,18 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
       : [],
   );
 
+  const remoteAgents: RemoteAcpAgentEntry[] = remoteHosts.flatMap((host) =>
+    host.online
+      ? host.agents.map((agent) => ({
+          id: `${host.deviceId}:${agent.id}`,
+          agentId: agent.id,
+          name: agent.name || agent.id,
+          deviceId: host.deviceId,
+          deviceName: host.name,
+        }))
+      : [],
+  );
+
   const remoteActiveCount = remoteHosts.reduce(
     (sum, h) =>
       sum +
@@ -2108,25 +2517,28 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
   };
 
   const breadcrumbScope: AgentsScope = activeThread
-    ? threadHasVaultAccess(activeThread)
+    ? isNotesThread(activeThread)
       ? 'notes'
       : 'projects'
     : scope;
   const breadcrumbProject =
-    breadcrumbScope === 'projects' ? (activeThread?.project ?? activeSidebarProject?.name ?? null) : null;
+    breadcrumbScope === 'projects'
+      ? activeThread && isScratchThread(activeThread)
+        ? t('agentsEnvScratch')
+        : (activeThread?.project ?? activeSidebarProject?.name ?? null)
+      : null;
   const breadcrumbBranch =
     breadcrumbScope === 'projects'
-      ? activeThread?.branch ||
+      ? linkedThreadAcpSession?.branch ||
+        activeThread?.branch ||
         (activeSidebarProject && activeSidebarProject.name === breadcrumbProject
           ? activeSidebarProject.branch
           : '')
       : '';
 
   const modelOptions = buildModelOptions({
-    aiConfig: aiConfig.provider !== 'none' ? aiConfig : null,
-    threadModels: threads.map((th) => th.model).filter((model) => model !== NO_MODEL_PLACEHOLDER),
-    usageModels: usageSummary.models,
     acpAgents,
+    remoteAgents,
   });
 
   const threadChangedFiles = activeThread
@@ -2139,6 +2551,14 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
 
   const syncCodeProjectForThread = (thread: AgentThread) => {
     if (nativeTauri) {
+      const wtPath = thread.worktreePath?.trim();
+      if (wtPath) {
+        if (codeWs.activeProject?.rootPath !== wtPath) {
+          lastSyncedWorktreeRef.current = wtPath;
+          void codeWs.activateWorktree(wtPath, { silent: true });
+        }
+        return;
+      }
       const match = codeWs.projects.find((project) => project.name === thread.project);
       if (match && match.id !== codeWs.activeProjectId) codeWs.setActiveProjectId(match.id);
     } else {
@@ -2154,7 +2574,7 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
     setActiveTab('chat');
     setMainView('thread');
     setSelectedModel(null);
-    const nextScope: AgentsScope = threadHasVaultAccess(thread) ? 'notes' : 'projects';
+    const nextScope: AgentsScope = isNotesThread(thread) ? 'notes' : 'projects';
     setScope(nextScope);
     if (nextScope === 'projects') syncCodeProjectForThread(thread);
   };
@@ -2187,26 +2607,48 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
     setNewRemoteDraft(null);
     const chosenProject =
       projectNameOverride ?? activeSidebarProject?.name ?? activeProjectFilter ?? t('agentsUnifiedSectionNotes');
+    const nextEnvMode = envMode === 'scratch' ? 'local' : envMode;
+    setEnvMode(nextEnvMode);
+    setDraftNotesAccess(false);
+    setComposerModeOverride('t3code');
     await sendAgentMessage({
       message: '',
       project: chosenProject,
       ...(newThreadModel ? { model: newThreadModel } : {}),
+      ...(newThreadAgentId ? { agentId: newThreadAgentId } : {}),
       mode: 'build',
+      notesAccess: false,
+      envMode: nextEnvMode,
     });
     setScope('projects');
     setMainView('thread');
     setActiveTab('chat');
   };
 
-  const handleModelOptionChange = (option: { label: string; modelId: string; provider: string }) => {
-    setSelectedModel({ label: option.label, modelId: option.modelId });
-    if (option.provider === 'acp') {
+  const handleModelOptionChange = (option: ModelOption) => {
+    setSelectedModel({
+      label: option.label,
+      modelId: option.modelId,
+      agentId: option.agentId,
+      deviceId: option.deviceId,
+    });
+    if (option.agentId) {
+      setSelectedAgentId(option.agentId);
+    } else if (option.provider === 'acp') {
       const matched = acpAgents.find(
         (agent) => agent.name.toLowerCase() === option.label.toLowerCase(),
       );
       if (matched) {
         setSelectedAgentId(matched.id);
       }
+    }
+    if (option.deviceId) {
+      setTargetDeviceId(option.deviceId);
+    } else {
+      setTargetDeviceId(null);
+    }
+    if (acpSetupNotice) {
+      clearAcpSetupNotice();
     }
   };
 
@@ -2445,7 +2887,11 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
 
   const formatProjectLabel = (project: string) =>
     // 'Notatki' is the legacy default project name stored on older note threads.
-    project === 'notes' || project === 'Notatki' ? t('agentsUnifiedSectionNotes') : project;
+    project === 'notes' || project === 'Notatki'
+      ? t('agentsUnifiedSectionNotes')
+      : project.toLowerCase() === 'scratch'
+        ? t('agentsEnvScratch')
+        : project;
 
   // A device's row in the Devices list (`prefix`: the sidebar's or the phone sheet's test ids).
   // A computer is chosen with it as the place its agents run; a device that publishes through a
@@ -2545,7 +2991,7 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
     );
   };
 
-  const renderThreadRow = (thread: AgentThread) => {
+  const renderThreadRow = (thread: AgentThread, isChild = false) => {
     const active = !activeRemoteThread && !newRemoteDraft && thread.id === activeThread?.id;
     const isRenaming = renamingThreadId === thread.id;
     const isConfirmingDelete = confirmDeleteThreadId === thread.id;
@@ -2554,12 +3000,18 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
         thread.branchLabel ||
         thread.parentThreadId
       : null;
+    const showNotesMcpBadge = !isNotesThread(thread) && thread.notesAccess === true;
+    const threadAgentBadge =
+      (thread.acpAgentId &&
+        (acpAgents.find((a) => a.id === thread.acpAgentId)?.name || thread.acpAgentId)) ||
+      (thread.model && thread.model !== NO_MODEL_PLACEHOLDER ? thread.model : '');
+    const showSubBadges = Boolean(parentTitle || showNotesMcpBadge || thread.branch || threadAgentBadge);
 
     if (isConfirmingDelete) {
       return (
         <div
           key={thread.id}
-          className="agents-thread-row t3-thread-row"
+          className={`agents-thread-row t3-thread-row ${isChild ? 't3-thread-row--child' : ''}`.trim()}
           data-testid={`agents-thread-row-${thread.id}`}
         >
           <InlineConfirm
@@ -2581,7 +3033,7 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
         key={thread.id}
         role="button"
         tabIndex={0}
-        className={`agents-thread-row t3-thread-row ${active ? 'agents-thread-row--active' : ''}`.trim()}
+        className={`agents-thread-row t3-thread-row ${active ? 'agents-thread-row--active' : ''} ${isChild ? 't3-thread-row--child' : ''}`.trim()}
         data-testid={`agents-thread-row-${thread.id}`}
         data-state={thread.state}
         aria-current={active ? 'true' : undefined}
@@ -2657,6 +3109,8 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
                   />
                 ) : thread.state === 'failed' ? (
                   <span className="t3-status-dot t3-status-dot--danger" />
+                ) : isChild ? (
+                  <GitFork size={11} className="t3-thread-row__icon" />
                 ) : parentTitle ? (
                   <GitBranch size={12} className="t3-thread-row__icon" />
                 ) : (
@@ -2695,21 +3149,79 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
             </div>
           </div>
         </div>
-        {parentTitle ? (
-          <div className="t3-thread-row__sub">
-            <span className="chat-fork-chip" data-testid="thread-fork-chip">
-              <GitBranch size={10} aria-hidden="true" />
-              <span>{t('aiChatForkedFrom', { parent: parentTitle })}</span>
-            </span>
+        {showSubBadges ? (
+          <div className="t3-thread-row__sub t3-thread-row__badges">
+            {showNotesMcpBadge ? (
+              <span
+                className="t3-thread-notes-badge"
+                data-testid={`thread-notes-badge-${thread.id}`}
+              >
+                {t('agentsNotesAccessBadge')}
+              </span>
+            ) : null}
+            {thread.branch ? (
+              <span className="t3-thread-branch-badge voice-meta">
+                <GitBranch size={10} aria-hidden="true" />
+                <span>{thread.branch}</span>
+              </span>
+            ) : null}
+            {threadAgentBadge ? (
+              <span className="t3-thread-agent-badge voice-meta">{threadAgentBadge}</span>
+            ) : null}
+            {parentTitle && !isChild ? (
+              <span className="chat-fork-chip" data-testid="thread-fork-chip">
+                <GitBranch size={10} aria-hidden="true" />
+                <span>{t('aiChatForkedFrom', { parent: parentTitle })}</span>
+              </span>
+            ) : null}
           </div>
         ) : null}
         <span className="agents-unified-thread__meta sp-sr">
           {formatProjectLabel(thread.project)}
           {thread.branch ? ` · ${thread.branch}` : ''}
+          {showNotesMcpBadge ? ` · ${t('agentsNotesAccessBadge')}` : ''}
           {thread.state === 'waiting' ? ` · ${t('agentsNeedsApproval')}` : ''}
         </span>
       </div>
     );
+  };
+
+  const renderThreadTree = (list: AgentThread[]) => {
+    const byId = new Set(list.map((th) => th.id));
+    const childrenByParent = new Map<string, AgentThread[]>();
+    for (const th of list) {
+      if (th.parentThreadId && byId.has(th.parentThreadId)) {
+        const arr = childrenByParent.get(th.parentThreadId);
+        if (arr) {
+          arr.push(th);
+        } else {
+          childrenByParent.set(th.parentThreadId, [th]);
+        }
+      }
+    }
+    const roots = list.filter((th) => !th.parentThreadId || !byId.has(th.parentThreadId));
+    const visited = new Set<string>();
+    const nodes: ReturnType<typeof renderThreadRow>[] = [];
+    const visit = (th: AgentThread, isChild: boolean) => {
+      if (visited.has(th.id)) return;
+      visited.add(th.id);
+      nodes.push(renderThreadRow(th, isChild));
+      const kids = childrenByParent.get(th.id);
+      if (kids) {
+        for (const kid of kids) {
+          visit(kid, true);
+        }
+      }
+    };
+    for (const root of roots) {
+      visit(root, false);
+    }
+    for (const th of list) {
+      if (!visited.has(th.id)) {
+        visit(th, false);
+      }
+    }
+    return nodes;
   };
 
   const sidebarProjectNames = new Set(sidebarProjects.map((project) => project.name));
@@ -2719,6 +3231,7 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
   const totalSearchMatches =
     noteThreads.length +
     projectThreads.length +
+    scratchThreads.length +
     remoteHosts.reduce(
       (sum, host) =>
         sum +
@@ -2835,7 +3348,7 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
               </div>
               {!collapsed && folderThreads.length > 0 ? (
                 <div className="t3-project-folder__threads">
-                  {folderThreads.map(renderThreadRow)}
+                  {renderThreadTree(folderThreads)}
                 </div>
               ) : null}
             </div>
@@ -2849,14 +3362,36 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
     const showStreamingStop = Boolean(
       activeThread && (activeAiStream?.threadId === activeThread.id || isLinkedAcpBusy),
     );
+    const canQueueOrSteer = Boolean(showStreamingStop && linkedThreadAcpSessionId);
     const activeBranchLabel =
-      activeSidebarProject?.branch || breadcrumbBranch || (activeSidebarProject ? 'HEAD' : '');
-    const showEnvToggle = Boolean(
-      sidebarProjects.length > 0 && (breadcrumbScope === 'projects' || activeComposerMode !== 'notes'),
-    );
+      linkedThreadAcpSession?.branch ||
+      (activeThread?.worktreePath ? activeThread.branch : '') ||
+      activeSidebarProject?.branch ||
+      breadcrumbBranch ||
+      (activeSidebarProject ? 'HEAD' : '');
+    const isT3CodeComposer = activeComposerMode === 't3code';
+    const showEnvToggle = isT3CodeComposer;
+    const availableBaseBranches = (codeWs.gitStatus.branches ?? []).map((b) => b.name);
+    const cycleEnvMode = () => {
+      if (sidebarProjects.length === 0) {
+        setEnvMode('scratch');
+        return;
+      }
+      setEnvMode((prev) =>
+        prev === 'local' ? 'worktree' : prev === 'worktree' ? 'scratch' : 'local',
+      );
+    };
 
     return (
       <div className="t3-composer-shell">
+        {linkedThreadAcpSession &&
+        (linkedThreadAcpSession.queuedPrompts.length > 0 || linkedThreadAcpSession.queueHeld) ? (
+          <AgentsQueueBar
+            queuedPrompts={linkedThreadAcpSession.queuedPrompts}
+            queueHeld={linkedThreadAcpSession.queueHeld}
+            onResumeQueue={() => void handleResumeQueue()}
+          />
+        ) : null}
         <form
           className="agents-composer-wrap t3-composer-form"
           onSubmit={(e) => void handleSend(e)}
@@ -2885,8 +3420,10 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
                 }
                 if (e.key === 'Enter' && !e.shiftKey) {
                   e.preventDefault();
-                  if (!isActiveThreadBusy) {
-                    void handleSend(e);
+                  if (isActiveThreadBusy && linkedThreadAcpSessionId) {
+                    void submitComposerMessage(e.metaKey || e.ctrlKey ? 'steer' : 'queue');
+                  } else if (!isActiveThreadBusy) {
+                    void submitComposerMessage('send');
                   }
                 }
               }}
@@ -2905,17 +3442,36 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
               >
                 <AgentsModelPicker
                   options={modelOptions}
-                  value={currentModelDisplay ?? t('agentsModelSheetTitle')}
+                  value={currentModelDisplay ?? t('agentsChooseAcpAgent')}
                   placement="up"
-                  aiConfigured={aiConfig.provider !== 'none'}
-                  onOpenAiSettings={nativeTauri ? () => void openSettingsSection('ai') : undefined}
+                  hasInstalledAcpAgent={hasInstalledAcpAgent || remoteAgents.length > 0}
+                  onManageAcpAgents={() => setAcpManagerOpen(true)}
                   onOpenDevices={nativeTauri ? () => openAgentsTab('security') : undefined}
                   onChange={handleModelOptionChange}
                 />
                 <AgentsModePicker
                   value={activeComposerMode}
-                  onChange={(nextMode) => setComposerModeOverride(nextMode)}
+                  onChange={(nextMode) => {
+                    setComposerModeOverride(nextMode);
+                    if (nextMode === 'notes') {
+                      setDraftNotesAccess(true);
+                    }
+                  }}
                 />
+                {isT3CodeComposer ? (
+                  <AgentsNotesAccessToggle
+                    enabled={effectiveNotesAccess}
+                    busy={notesAccessBusy}
+                    onToggle={(next) => void handleToggleNotesAccess(next)}
+                  />
+                ) : null}
+                {linkedThreadAcpSession?.sessionInfo?.options?.length ? (
+                  <AgentsAcpOptionsBar
+                    sessionInfo={linkedThreadAcpSession.sessionInfo}
+                    busyOptionId={busyAcpOptionId}
+                    onSelectOption={(optionId, val) => void handleSelectAcpOption(optionId, val)}
+                  />
+                ) : null}
                 {targetDevice ? (
                   <button
                     type="button"
@@ -2943,7 +3499,40 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
                     <Mic size={15} aria-hidden="true" />
                   </button>
                 ) : null}
-                {showStreamingStop ? (
+                {canQueueOrSteer ? (
+                  <div className="t3-composer-queue-actions">
+                    <button
+                      type="button"
+                      className="t3-composer-action-pill"
+                      disabled={!draft.trim()}
+                      data-testid="chat-queue-btn"
+                      onClick={() => void submitComposerMessage('queue')}
+                    >
+                      <Layers size={12} aria-hidden="true" />
+                      <span>{t('agentsQueueBtn')}</span>
+                    </button>
+                    <button
+                      type="button"
+                      className="t3-composer-action-pill t3-composer-action-pill--steer"
+                      disabled={!draft.trim()}
+                      data-testid="chat-steer-btn"
+                      onClick={() => void submitComposerMessage('steer')}
+                    >
+                      <Zap size={12} aria-hidden="true" />
+                      <span>{t('agentsSteerBtn')}</span>
+                    </button>
+                    <button
+                      type="button"
+                      className="t3-composer-circle-btn t3-composer-circle-btn--stop chat-stop-btn"
+                      aria-label={t('aiChatStop')}
+                      title={t('aiChatStop')}
+                      data-testid="chat-stop"
+                      onClick={() => void handleCancelActiveThreadTurn()}
+                    >
+                      <span className="t3-stop-square" aria-hidden="true" />
+                    </button>
+                  </div>
+                ) : showStreamingStop ? (
                   <button
                     type="button"
                     className="t3-composer-circle-btn t3-composer-circle-btn--stop chat-stop-btn"
@@ -2985,19 +3574,33 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
                   type="button"
                   className="t3-context-pill"
                   data-testid="agents-env-mode-toggle"
+                  data-env-mode={envMode}
                   aria-label={t('agentsEnvModeAria')}
-                  onClick={() => setEnvMode((prev) => (prev === 'local' ? 'worktree' : 'local'))}
+                  onClick={cycleEnvMode}
                 >
                   {envMode === 'worktree' ? (
                     <FolderGit2 size={12} aria-hidden="true" />
+                  ) : envMode === 'scratch' ? (
+                    <Terminal size={12} aria-hidden="true" />
                   ) : (
                     <Folder size={12} aria-hidden="true" />
                   )}
-                  <span>{envMode === 'worktree' ? t('agentsEnvWorktree') : t('agentsEnvLocal')}</span>
+                  <span>
+                    {envMode === 'worktree'
+                      ? t('agentsEnvWorktreeAuto')
+                      : envMode === 'scratch'
+                        ? t('agentsEnvScratch')
+                        : t('agentsEnvLocalCheckout')}
+                  </span>
                 </button>
               ) : null}
 
-              {sidebarProjects.length > 0 ? (
+              {isT3CodeComposer && envMode === 'scratch' ? (
+                <span className="t3-context-label" data-testid="agents-scratch-label">
+                  <Terminal size={12} aria-hidden="true" />
+                  <span>{t('agentsEnvScratch')}</span>
+                </span>
+              ) : sidebarProjects.length > 0 ? (
                 <label className="t3-context-select-wrap">
                   <Folder size={12} className="t3-context-select-wrap__icon" aria-hidden="true" />
                   <select
@@ -3023,14 +3626,37 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
                 </span>
               )}
 
-              {activeBranchLabel ? (
+              {isT3CodeComposer &&
+              envMode === 'worktree' &&
+              !activeThreadWorktreePath &&
+              availableBaseBranches.length > 0 ? (
+                <label className="t3-context-select-wrap">
+                  <GitBranch size={12} className="t3-context-select-wrap__icon" aria-hidden="true" />
+                  <select
+                    className="t3-context-select"
+                    aria-label={t('agentsBaseBranchLabel')}
+                    data-testid="agents-base-branch-select"
+                    value={baseBranch}
+                    onChange={(e) => setBaseBranch(e.target.value)}
+                  >
+                    <option value="">{t('agentsBaseBranchDefault')}</option>
+                    {availableBaseBranches.map((branch) => (
+                      <option key={branch} value={branch}>
+                        {branch}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              ) : null}
+
+              {activeBranchLabel && envMode !== 'scratch' ? (
                 <span className="t3-context-branch" data-testid="agents-project-branch">
                   <GitBranch size={12} aria-hidden="true" />
                   <span>{activeBranchLabel}</span>
                 </span>
               ) : null}
 
-              {worktrees.length > 1 ? (
+              {worktrees.length > 1 && envMode !== 'scratch' ? (
                 <label className="t3-context-select-wrap">
                   <FolderGit2 size={12} className="t3-context-select-wrap__icon" aria-hidden="true" />
                   <select
@@ -3053,19 +3679,7 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
               ) : null}
             </div>
 
-            <div className="t3-branch-toolbar__right">
-              {aiProviderBadgeLabel ? (
-                <button
-                  type="button"
-                  className="t3-context-provider-btn"
-                  data-testid="agents-ai-provider-badge"
-                  onClick={() => void openSettingsSection('ai')}
-                >
-                  <BrulionIcon name="sparkles" size={11} />
-                  <span>{aiProviderBadgeLabel}</span>
-                </button>
-              ) : null}
-            </div>
+            <div className="t3-branch-toolbar__right" />
           </div>
         </form>
       </div>
@@ -3190,26 +3804,45 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
     scheduledRules.length + (webhookState.listenerRunning ? 1 : 0) + webhookState.hooks.length;
   const showAutomationsStrip =
     nativeTauri && !compact && activeTab === 'chat' && (automationsOpen || automationsActiveCount > 0);
-  // The desktop's thread header holds "Configure AI"; the phone, Code and a remote thread have no
-  // such header (or one of their own), so there it stands in a strip above them.
   const showsRemoteCanvas =
     activeTab === 'chat' &&
     Boolean((activeRemoteHost && activeRemoteThread) || (newRemoteHost && newRemoteDraft));
-  const showsThreadHeader = !compact && mainView === 'thread' && !showsRemoteCanvas;
-  // One coral button a view (DESIGN.md): the other tabs have a primary action of their own.
-  const configureAiButton =
-    aiConfigRead && aiConfig.provider === 'none' ? (
-      <Button
-        type="button"
-        variant={mainView === 'thread' && activeTab === 'chat' && !showsRemoteCanvas ? 'primary' : 'secondary'}
-        className="agents-configure-ai-btn"
-        icon={<BrulionIcon name="sparkles" size={14} />}
-        data-testid="agents-configure-ai-btn"
-        onClick={() => void openSettingsSection('ai')}
-      >
-        {t('agentsConfigureAiBtn')}
-      </Button>
-    ) : null;
+  const showAcpSetupStrip =
+    nativeTauri &&
+    ((acpDiscoveredOnce && !hasInstalledAcpAgent && sidebarDevices.length === 0) ||
+      Boolean(acpSetupNotice));
+  const activeParentThread = activeThread?.parentThreadId
+    ? (threads.find((th) => th.id === activeThread.parentThreadId) ?? null)
+    : null;
+  const activeManagerSessions: AcpAgentsManagerSessionItem[] = (() => {
+    const map = new Map<string, AcpAgentsManagerSessionItem>();
+    if (acpSessionId && acpSessionStatus !== 'stopped') {
+      map.set(acpSessionId, {
+        sessionId: acpSessionId,
+        agentId: selectedAgentId || 'claude',
+        agentName: acpSessionAgentName || selectedAgentId || 'ACP',
+        workingDir: acpWorkingDir || vaultPath || '.',
+        status: acpSessionStatus,
+        notesAccess: acpSessionNotesAccess,
+      });
+    }
+    if (linkedThreadAcpSession && linkedThreadAcpSession.status !== 'stopped') {
+      map.set(linkedThreadAcpSession.sessionId, {
+        sessionId: linkedThreadAcpSession.sessionId,
+        agentId: linkedThreadAcpSession.agentId || effectiveAgentId || 'acp',
+        agentName: linkedThreadAcpSession.agentName || 'ACP',
+        workingDir:
+          linkedThreadAcpSession.worktreePath ||
+          linkedThreadAcpSession.workingDir ||
+          activeSidebarProject?.path ||
+          vaultPath ||
+          '.',
+        status: linkedThreadAcpSession.status,
+        notesAccess: linkedThreadAcpSession.notesAccess,
+      });
+    }
+    return [...map.values()];
+  })();
   const activeTabLabel =
     activeTab === 'acp'
       ? t('agentsTabAcp')
@@ -3243,22 +3876,34 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
         >
           <div className="agents-unified-sidebar__header t3-sidebar-header">
             <AgentsDestinationSwitcher />
-            <button
-              type="button"
-              className="t3-sidebar-new-btn"
-              data-testid="agents-sidebar-new-thread-btn"
-              aria-label={t('agentsNewThreadBtn')}
-              title={t('agentsNewThreadBtn')}
-              onClick={() => {
-                if (breadcrumbScope === 'projects' || (sidebarProjects.length > 0 && !activeThread)) {
-                  void startNewProjectThread();
-                } else {
-                  void startNewThread();
-                }
-              }}
-            >
-              <SquarePen size={15} aria-hidden="true" />
-            </button>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 2 }}>
+              <button
+                type="button"
+                className="t3-sidebar-new-btn"
+                data-testid="agents-sidebar-acp-manager-btn"
+                aria-label={t('agentsManageAcpAgents')}
+                title={t('agentsManageAcpAgents')}
+                onClick={() => setAcpManagerOpen(true)}
+              >
+                <Wrench size={14} aria-hidden="true" />
+              </button>
+              <button
+                type="button"
+                className="t3-sidebar-new-btn"
+                data-testid="agents-sidebar-new-thread-btn"
+                aria-label={t('agentsNewThreadBtn')}
+                title={t('agentsNewThreadBtn')}
+                onClick={() => {
+                  if (breadcrumbScope === 'projects' || (sidebarProjects.length > 0 && !activeThread)) {
+                    void startNewProjectThread();
+                  } else {
+                    void startNewThread();
+                  }
+                }}
+              >
+                <SquarePen size={15} aria-hidden="true" />
+              </button>
+            </div>
           </div>
 
           <div className="t3-sidebar-search-wrap">
@@ -3284,7 +3929,7 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
               id="projects"
               title={t('agentsUnifiedSectionProjects')}
               icon="code"
-              count={projectThreads.length + remoteProjectsList.length}
+              count={projectThreads.length + scratchThreads.length + remoteProjectsList.length}
               action={
                 <button
                   type="button"
@@ -3304,6 +3949,7 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
               {!normalizedThreadSearch &&
               sidebarProjects.length === 0 &&
               allProjectThreads.length === 0 &&
+              allScratchThreads.length === 0 &&
               remoteProjectsList.length === 0 ? (
                 <p className="agents-unified-empty" data-testid="agents-projects-empty">
                   {t('agentsUnifiedProjectsEmpty')}
@@ -3334,7 +3980,7 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
                   </button>
                 ))}
 
-              {orphanProjectThreads.map(renderThreadRow)}
+              {renderThreadTree(orphanProjectThreads)}
 
               <button
                 type="button"
@@ -3345,6 +3991,27 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
                 <BrulionIcon name="plus" size={13} />
                 <span>{t('agentsUnifiedNewProjectThread')}</span>
               </button>
+
+              <div className="t3-scratch-group" data-testid="agents-scratch-section">
+                {scratchThreads.length > 0 ? (
+                  <>
+                    <div className="t3-scratch-group__head voice-meta">
+                      <Terminal size={11} aria-hidden="true" />
+                      <span>{t('agentsEnvScratch')}</span>
+                    </div>
+                    {renderThreadTree(scratchThreads)}
+                  </>
+                ) : null}
+                <button
+                  type="button"
+                  className="agents-unified-new-row"
+                  data-testid="agents-new-scratch-thread-btn"
+                  onClick={() => void startNewScratchThread()}
+                >
+                  <Terminal size={12} aria-hidden="true" />
+                  <span>{t('agentsNewScratchThreadBtn')}</span>
+                </button>
+              </div>
             </AgentsSidebarSection>
 
             <AgentsSidebarSection
@@ -3462,7 +4129,7 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
                   <p className="agents-unified-empty">{t('agentsUnifiedNotesEmpty')}</p>
                 ) : null
               ) : (
-                noteThreads.map(renderThreadRow)
+                renderThreadTree(noteThreads)
               )}
               <button
                 type="button"
@@ -3488,7 +4155,10 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
             onOpenDetails={() => openAgentsTab('usage')}
             activeTab={activeTab}
             onSelectTab={openAgentsTab}
-            acpRunning={Boolean(acpSessionId && acpSessionStatus !== 'stopped')}
+            acpRunning={Boolean(
+              (acpSessionId && acpSessionStatus !== 'stopped') ||
+                (linkedThreadAcpSession && linkedThreadAcpSession.status !== 'stopped'),
+            )}
             automationsOpen={automationsOpen}
             automationsActiveCount={automationsActiveCount}
             onToggleAutomations={
@@ -3508,23 +4178,42 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
         data-main-view={mainView}
         data-terminal-open={mainView === 'thread' && terminalOpen ? 'true' : undefined}
       >
-        {configureAiButton && !showsThreadHeader ? (
-          <div className="agents-configure-ai-strip" data-testid="agents-configure-ai-strip">
-            <span className="agents-configure-ai-strip__text">{t('writingNotConfigured')}</span>
-            <div className="agents-configure-ai-strip__actions">
-              {nativeTauri && sidebarDevices.length === 0 ? (
-                <Button
+        {showAcpSetupStrip ? (
+          <div className="agents-acp-setup-strip" data-testid="agents-acp-setup-strip" role="status">
+            <span className="agents-acp-setup-strip__text">
+              {acpSetupNotice || t('agentsAcpNoInstalledHint')}
+            </span>
+            <div className="agents-acp-setup-strip__actions">
+              <Button
+                type="button"
+                variant={mainView === 'thread' && activeTab === 'chat' && !showsRemoteCanvas ? 'primary' : 'secondary'}
+                size="sm"
+                icon={<Wrench size={13} aria-hidden="true" />}
+                data-testid="agents-open-acp-manager-btn"
+                onClick={() => setAcpManagerOpen(true)}
+              >
+                {t('agentsManageAcpAgents')}
+              </Button>
+              <Button
+                type="button"
+                variant="secondary"
+                size="sm"
+                icon={<BrulionIcon name="laptop" size={14} />}
+                data-testid="agents-connect-computer-btn"
+                onClick={() => openAgentsTab('security')}
+              >
+                {t('acpConnectComputerBtn')}
+              </Button>
+              {acpSetupNotice ? (
+                <button
                   type="button"
-                  variant="secondary"
-                  size="sm"
-                  icon={<BrulionIcon name="laptop" size={14} />}
-                  data-testid="agents-connect-computer-btn"
-                  onClick={() => openAgentsTab('security')}
+                  className="agents-unified-icon-btn"
+                  aria-label={t('close')}
+                  onClick={clearAcpSetupNotice}
                 >
-                  {t('acpConnectComputerBtn')}
-                </Button>
+                  <X size={13} aria-hidden="true" />
+                </button>
               ) : null}
-              {configureAiButton}
             </div>
           </div>
         ) : null}
@@ -3714,6 +4403,27 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
                     <span>{breadcrumbBranch}</span>
                   </span>
                 ) : null}
+                {activeParentThread ? (
+                  <button
+                    type="button"
+                    className="t3-parent-thread-pill"
+                    data-testid="agents-parent-thread-link"
+                    onClick={() => handleSelectThread(activeParentThread)}
+                  >
+                    <GitFork size={11} aria-hidden="true" />
+                    <span>
+                      {t('agentsDelegatedFromBadge')}: {activeParentThread.title}
+                    </span>
+                  </button>
+                ) : null}
+                {activeThread && !isNotesThread(activeThread) && activeTab === 'chat' ? (
+                  <AgentsNotesAccessToggle
+                    enabled={effectiveNotesAccess}
+                    busy={notesAccessBusy}
+                    compact
+                    onToggle={(next) => void handleToggleNotesAccess(next)}
+                  />
+                ) : null}
               </>
             )}
             {activeTab !== 'chat' ? (
@@ -3730,7 +4440,19 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
           </nav>
 
           <div className="agents-unified-head__actions t3-panel-controls">
-            {configureAiButton}
+            {activeThread && activeTab === 'chat' ? (
+              <button
+                type="button"
+                className="t3-panel-btn t3-panel-btn--delegate"
+                data-testid="agents-delegate-btn"
+                aria-label={t('agentsDelegateTitle')}
+                title={t('agentsDelegateTitle')}
+                onClick={() => setDelegateModal({ open: true })}
+              >
+                <GitFork size={14} aria-hidden="true" />
+                <span>{t('agentsDelegateBtn')}</span>
+              </button>
+            ) : null}
             {acpSessionId && acpSessionStatus !== 'stopped' ? (
               <button
                 type="button"
@@ -4087,6 +4809,21 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
                           <button
                             type="button"
                             className="asm-icon-btn"
+                            aria-label={t('agentsDelegateBtn')}
+                            title={t('agentsDelegateTitle')}
+                            data-testid={`msg-delegate-${msg.id}`}
+                            onClick={() =>
+                              setDelegateModal({
+                                open: true,
+                                fromMessageId: msg.id,
+                              })
+                            }
+                          >
+                            <GitFork size={14} />
+                          </button>
+                          <button
+                            type="button"
+                            className="asm-icon-btn"
                             aria-label={t('aiChatReport')}
                             title={t('aiChatReport')}
                             data-testid="chat-msg-report"
@@ -4298,6 +5035,16 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
                         type="button"
                         variant="secondary"
                         size="sm"
+                        icon={<Wrench size={13} aria-hidden="true" />}
+                        data-testid="acp-open-manager-btn"
+                        onClick={() => setAcpManagerOpen(true)}
+                      >
+                        {t('agentsManageAcpAgents')}
+                      </Button>
+                      <Button
+                        type="button"
+                        variant="secondary"
+                        size="sm"
                         icon={<BrulionIcon name="refresh-cw" size={13} />}
                         loading={acpDiscovering}
                         disabled={!nativeTauri}
@@ -4375,6 +5122,15 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
                         value={acpCustomCommand}
                         onChange={(e) => setAcpCustomCommand(e.target.value)}
                       />
+                    </label>
+                    <label className="acp-manual-notes-toggle">
+                      <input
+                        type="checkbox"
+                        data-testid="acp-manual-notes-access-toggle"
+                        checked={acpManualNotesAccess}
+                        onChange={(e) => setAcpManualNotesAccess(e.target.checked)}
+                      />
+                      <span>{t('agentsNotesAccessToggle')}</span>
                     </label>
                     {!acpSessionId ? (
                       <Button
@@ -5178,7 +5934,8 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
                         </span>
                       </button>
                     ))}
-                  {orphanProjectThreads.map(renderThreadRow)}
+                  {renderThreadTree(orphanProjectThreads)}
+                  {scratchThreads.length > 0 ? renderThreadTree(scratchThreads) : null}
                   <button
                     type="button"
                     className="agents-unified-new-row"
@@ -5189,6 +5946,18 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
                   >
                     <BrulionIcon name="plus" size={14} />
                     <span>{t('agentsUnifiedNewProjectThread')}</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="agents-unified-new-row"
+                    data-testid="agents-mobile-new-scratch-thread-btn"
+                    onClick={() => {
+                      setMobileThreadsOpen(false);
+                      void startNewScratchThread();
+                    }}
+                  >
+                    <Terminal size={13} aria-hidden="true" />
+                    <span>{t('agentsNewScratchThreadBtn')}</span>
                   </button>
                 </div>
               </div>
@@ -5296,7 +6065,7 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
                   {noteThreads.length === 0 ? (
                     <p className="agents-unified-empty voice-meta">{t('agentsUnifiedNotesEmpty')}</p>
                   ) : (
-                    noteThreads.map(renderThreadRow)
+                    renderThreadTree(noteThreads)
                   )}
                   <button
                     type="button"
@@ -5352,19 +6121,79 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
                     type="button"
                     variant="secondary"
                     size="sm"
-                    icon={<BrulionIcon name="settings" size={13} />}
+                    icon={<Wrench size={13} aria-hidden="true" />}
+                    data-testid="agents-mobile-manage-acp-btn"
                     onClick={() => {
                       setMobileThreadsOpen(false);
-                      void openSettingsSection('ai');
+                      setAcpManagerOpen(true);
                     }}
                   >
-                    {aiProviderBadgeLabel ?? t('agentsConfigureAiBtn')}
+                    {t('agentsManageAcpAgents')}
                   </Button>
                 </div>
               ) : null}
             </div>
           </div>
         </div>
+      ) : null}
+
+      <AcpAgentsManagerModal
+        open={acpManagerOpen}
+        onClose={() => setAcpManagerOpen(false)}
+        agents={acpAgents}
+        activeSessions={activeManagerSessions}
+        selectedAgentId={effectiveAgentId ?? selectedAgentId}
+        onSelectAgent={(agentId) => {
+          const matched = acpAgents.find((a) => a.id === agentId);
+          setSelectedAgentId(agentId);
+          setTargetDeviceId(null);
+          if (matched) {
+            setSelectedModel({
+              label: matched.name,
+              modelId: matched.name,
+              agentId: matched.id,
+            });
+          } else {
+            setSelectedModel({
+              label: agentId,
+              modelId: agentId,
+              agentId,
+            });
+          }
+          if (acpSetupNotice) {
+            clearAcpSetupNotice();
+          }
+        }}
+        onAgentsChanged={(nextAgents) => {
+          setAcpAgents(nextAgents);
+          const preferred = pickPreferredInstalledAgent(nextAgents);
+          if (preferred) {
+            setSelectedAgentId((prev) =>
+              nextAgents.some((a) => a.id === prev && a.installed) ? prev : preferred.id,
+            );
+            if (acpSetupNotice) {
+              clearAcpSetupNotice();
+            }
+          }
+        }}
+        onStopSession={(sid) => void handleStopManagerSession(sid)}
+        onOpenDevices={nativeTauri ? () => openAgentsTab('security') : undefined}
+        nativeTauri={nativeTauri}
+      />
+
+      {activeThread ? (
+        <AcpDelegateModal
+          open={delegateModal.open}
+          onClose={() => setDelegateModal({ open: false })}
+          parentThread={activeThread}
+          fromMessageId={delegateModal.fromMessageId}
+          initialPrompt={delegateModal.initialPrompt}
+          agents={acpAgents}
+          defaultAgentId={undefined}
+          branches={(codeWs.gitStatus.branches ?? []).map((b) => b.name)}
+          isCodeProject={!isNotesThread(activeThread) && !isScratchThread(activeThread)}
+          onSubmit={handleDelegateSubmit}
+        />
       ) : null}
     </div>
   );

@@ -328,7 +328,7 @@ describe('Wave 2 Worker B regressions', () => {
     expect(banner).toHaveTextContent(/256 KB/);
   });
 
-  it('uses configured AI model for new threads, pretty-prints ACP approval JSON, and collapses completed ACP tools with diff', async () => {
+  it('uses discovered ACP agent for new threads, pretty-prints ACP approval JSON, and collapses completed ACP tools with diff', async () => {
     const harness = installMockTauri((cmd) => {
       switch (cmd) {
         case 'ai_get_config':
@@ -341,17 +341,19 @@ describe('Wave 2 Worker B regressions', () => {
             effectiveModel: 'lfm3:1.7b-bf16',
           };
         case 'acp_discover_agents':
-          return [
-            {
-              id: 'claude',
-              name: 'Claude Code',
-              command: 'claude',
-              args: [],
-              installed: true,
-              resolvedPath: '/usr/bin/claude',
-              protocol: 'acp',
-            },
-          ];
+          return {
+            agents: [
+              {
+                id: 'claude',
+                name: 'Claude Code',
+                command: 'claude',
+                args: [],
+                installed: true,
+                resolvedPath: '/usr/bin/claude',
+                protocol: 'acp',
+              },
+            ],
+          };
         case 'acp_session_start':
           return {
             sessionId: 'acp-sess-1',
@@ -437,13 +439,16 @@ describe('Wave 2 Worker B regressions', () => {
 
     render(<AgentsView />);
 
-    // Configured model is displayed and used for New Thread (not hardcoded 'Claude Sonnet')
-    expect(screen.getByTestId('agents-model-picker-btn')).toHaveTextContent('lfm3:1.7b-bf16');
+    // Discovered ACP agent is auto-selected and used for New Thread (direct aiConfig model is ignored)
+    await waitFor(() => {
+      expect(screen.getByTestId('agents-model-picker-btn')).toHaveTextContent('Claude Code');
+    });
+    expect(screen.getByTestId('agents-model-picker-btn')).not.toHaveTextContent('lfm3:1.7b-bf16');
     const newThreadBtn = screen.getByTestId('agents-new-note-thread-btn');
     fireEvent.click(newThreadBtn);
     await waitFor(() => {
       const sendCall = calls.find((c) => c.method === 'agents.send');
-      expect(sendCall?.params).toMatchObject({ model: 'lfm3:1.7b-bf16' });
+      expect(sendCall?.params).toMatchObject({ model: 'Claude Code' });
     });
 
     // Switch to ACP tab and start session

@@ -7,21 +7,24 @@
  * the compact usage / limits footer.
  */
 import {
+  BookOpen,
   ChevronDown,
   Code2,
   Database,
   Gauge,
   KeyRound,
+  Layers,
   MessageSquare,
   Search,
-  ShieldCheck,
   Sparkles,
   Terminal,
+  Wrench,
   X,
   Zap,
 } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
+  Badge,
   BRULION_ICONS,
   BrulionIcon,
   Button,
@@ -35,6 +38,9 @@ import { useI18n } from '@/i18n/useI18n';
 import type { TranslationKey } from '@/i18n';
 import type {
   AcpAgentInfoDto,
+  AcpConfigChoiceDto,
+  AcpConfigOptionDto,
+  AcpSessionInfoDto,
   AgentApproval,
   AgentLimitWindowDto,
   AgentLimitsStatusDto,
@@ -47,11 +53,7 @@ import type {
 import { useAppStore } from '@/store/appStore';
 import { BACK_PRIORITY, useAndroidBackHandler } from '@/shell/androidBack';
 import { readCurrentViewport } from '@/shell/useViewport';
-import {
-  CURATED_AI_MODELS,
-  findCuratedAiModel,
-  type ModelProviderGroup,
-} from './aiModels';
+import type { ModelProviderGroup } from './aiModels';
 
 export type { ModelProviderGroup };
 
@@ -59,10 +61,9 @@ export type AgentsScope = 'notes' | 'projects';
 export type ApprovalDecision = 'once' | 'always' | 'reject';
 export type ApprovalShortcutKey = '1' | '2' | '3';
 
-/** Threads that work against the notebook / vault (as opposed to a git project / worktree). */
+/** Threads that have Brulion Notes MCP / vault access enabled. */
 export function threadHasVaultAccess(thread: AgentThread): boolean {
-  const explicit = (thread as AgentThread & { hasVaultAccess?: boolean }).hasVaultAccess;
-  if (typeof explicit === 'boolean') return explicit;
+  if (typeof thread.notesAccess === 'boolean') return thread.notesAccess;
   return thread.mode === 'notes';
 }
 
@@ -364,25 +365,47 @@ export function AgentsSidebarSearch({
 }
 
 /* ------------------------------------------------------------------------------------------ */
-/* Searchable provider-grouped model chooser                                                   */
+/* Searchable ACP-first agent chooser                                                          */
 /* ------------------------------------------------------------------------------------------ */
 
 export interface ModelOption {
   id: string;
-  /** Real provider API model ID sent to backend (e.g. `claude-sonnet-4-5`, `gpt-5-mini`). */
+  /** Real agent/model identifier sent to backend (e.g. `claude`, `codex`, or live ACP model ID). */
   modelId: string;
   label: string;
   provider: ModelProviderGroup;
   reasoning: boolean;
+  /** Stable ACP agent identifier when backed by a local or remote ACP agent. */
+  agentId?: string;
+  /** Whether the local ACP agent binary/adapter is detected as installed. */
+  installed?: boolean;
+  /** Command preview (e.g. `claude-agent-acp` or `opencode acp`). */
+  command?: string;
+  /** Optional discovery note (e.g. npx adapter fallback hint). */
+  note?: string;
+  /** Live ACP session config option ID when representing a session model choice. */
+  optionId?: string;
+  /** Paired remote computer ID when this agent runs remotely. */
+  deviceId?: string;
+  /** Paired remote computer display name. */
+  deviceName?: string;
+}
+
+export interface RemoteAcpAgentEntry {
+  id: string;
+  agentId: string;
+  name: string;
+  deviceId: string;
+  deviceName: string;
 }
 
 export const MODEL_PROVIDER_ORDER: ModelProviderGroup[] = [
+  'acp',
   'anthropic',
   'openai',
   'google',
   'ollama',
   'local',
-  'acp',
 ];
 
 const PROVIDER_LABEL_KEYS: Record<ModelProviderGroup, TranslationKey> = {
@@ -415,65 +438,78 @@ export function modelSupportsReasoning(name: string): boolean {
 }
 
 export interface BuildModelOptionsInput {
-  aiConfig: AiConfigDto | null;
-  threadModels: string[];
-  usageModels: AgentUsageModelDto[];
+  /** @deprecated Ignored in ACP-first mode; kept optional for transitional callers. */
+  aiConfig?: AiConfigDto | null;
+  /** @deprecated Ignored in ACP-first mode; kept optional for transitional callers. */
+  threadModels?: string[];
+  /** @deprecated Ignored in ACP-first mode; kept optional for transitional callers. */
+  usageModels?: AgentUsageModelDto[];
   acpAgents: AcpAgentInfoDto[];
+  remoteAgents?: RemoteAcpAgentEntry[];
+}
+
+function readAgentNote(agent: AcpAgentInfoDto): string | undefined {
+  const note = (agent as AcpAgentInfoDto & { note?: unknown }).note;
+  return typeof note === 'string' && note.trim().length > 0 ? note.trim() : undefined;
 }
 
 /**
- * Merges the live model sources (configured AI provider, thread models, models seen in local
- * usage logs and discovered ACP agents) on top of a small curated catalog, de-duplicated by
- * real provider model ID.
+ * Builds ACP-first agent options exclusively from live discovered local ACP agents (installed
+ * first) and optional paired remote computer ACP agents. Direct API-key models are excluded.
  */
 export function buildModelOptions({
-  aiConfig,
-  threadModels,
-  usageModels,
   acpAgents,
+  remoteAgents = [],
 }: BuildModelOptionsInput): ModelOption[] {
-  const byKey = new Map<string, ModelOption>();
-  const add = (label: string, provider: ModelProviderGroup, modelId?: string) => {
-    const trimmedLabel = label.trim();
-    const resolvedModelId = (modelId ?? trimmedLabel).trim();
-    if (!trimmedLabel || !resolvedModelId) return;
-    const key = `${provider}:${resolvedModelId.toLowerCase()}`;
-    if (byKey.has(key)) return;
-    byKey.set(key, {
+  const byId = new Map<string, ModelOption>();
+
+  const sortedLocal = [...acpAgents].sort((a, b) => {
+    if (a.installed === b.installed) return 0;
+    return a.installed ? -1 : 1;
+  });
+
+  for (const agent of sortedLocal) {
+    const label = agent.name.trim() || agent.id.trim();
+    if (!label) continue;
+    const key = `acp:${agent.id.trim().toLowerCase()}`;
+    if (byId.has(key)) continue;
+    const command = [agent.command, ...(agent.args ?? [])]
+      .map((part) => part.trim())
+      .filter(Boolean)
+      .join(' ');
+    const note = readAgentNote(agent);
+    byId.set(key, {
       id: key,
-      modelId: resolvedModelId,
-      label: trimmedLabel,
-      provider,
-      reasoning: provider !== 'acp' && modelSupportsReasoning(trimmedLabel),
+      modelId: label,
+      label,
+      provider: 'acp',
+      reasoning: false,
+      agentId: agent.id,
+      installed: Boolean(agent.installed),
+      ...(command ? { command } : {}),
+      ...(note ? { note } : {}),
     });
-  };
-
-  const addLive = (rawName: string, providerHint = '', forceLocal = false) => {
-    const trimmed = rawName.trim();
-    if (!trimmed) return;
-    const curated = !forceLocal ? findCuratedAiModel(trimmed) : undefined;
-    if (curated) {
-      add(curated.label, curated.provider, curated.modelId);
-      return;
-    }
-    add(trimmed, forceLocal ? 'local' : classifyModelProvider(trimmed, providerHint), trimmed);
-  };
-
-  if (aiConfig && aiConfig.provider !== 'none') {
-    const configured = aiConfig.effectiveModel || aiConfig.model;
-    if (configured) {
-      const local = /localhost|127\.0\.0\.1|0\.0\.0\.0/.test(aiConfig.baseUrl);
-      addLive(configured, aiConfig.provider, local);
-    }
   }
-  for (const model of threadModels) addLive(model);
-  for (const usage of usageModels) addLive(usage.model, usage.provider);
-  for (const entry of CURATED_AI_MODELS) add(entry.label, entry.provider, entry.modelId);
-  for (const agent of acpAgents) add(agent.name, 'acp', agent.name);
 
-  return [...byKey.values()].sort(
-    (a, b) => MODEL_PROVIDER_ORDER.indexOf(a.provider) - MODEL_PROVIDER_ORDER.indexOf(b.provider),
-  );
+  for (const remote of remoteAgents) {
+    const label = remote.name.trim() || remote.agentId.trim();
+    if (!label) continue;
+    const key = `acp-remote:${remote.deviceId.trim().toLowerCase()}:${remote.agentId.trim().toLowerCase()}`;
+    if (byId.has(key)) continue;
+    byId.set(key, {
+      id: key,
+      modelId: label,
+      label,
+      provider: 'acp',
+      reasoning: false,
+      agentId: remote.agentId,
+      installed: true,
+      deviceId: remote.deviceId,
+      deviceName: remote.deviceName,
+    });
+  }
+
+  return [...byId.values()];
 }
 
 export interface AgentsModelPickerProps {
@@ -482,10 +518,16 @@ export interface AgentsModelPickerProps {
   onChange: (option: ModelOption) => void;
   /** Opens upward when housed inside the bottom floating composer (T3 Code default). */
   placement?: 'up' | 'down';
-  /** When false, shows an inline setup hint with quick buttons to AI settings / Connect computer. */
-  aiConfigured?: boolean;
-  onOpenAiSettings?: () => void;
+  /** When false, shows the ACP setup hint with Manage ACP agents / Connect computer actions. */
+  hasInstalledAcpAgent?: boolean;
+  /** Opens the ACP Agents Manager modal. */
+  onManageAcpAgents?: () => void;
+  /** Opens the paired devices / connect computer panel. */
   onOpenDevices?: () => void;
+  /** @deprecated Ignored in ACP-first mode; kept optional for transitional callers. */
+  aiConfigured?: boolean;
+  /** @deprecated Ignored in ACP-first mode; kept optional for transitional callers. */
+  onOpenAiSettings?: () => void;
 }
 
 export function AgentsModelPicker({
@@ -493,8 +535,8 @@ export function AgentsModelPicker({
   value,
   onChange,
   placement = 'up',
-  aiConfigured,
-  onOpenAiSettings,
+  hasInstalledAcpAgent,
+  onManageAcpAgents,
   onOpenDevices,
 }: AgentsModelPickerProps) {
   const { t } = useI18n();
@@ -520,6 +562,11 @@ export function AgentsModelPicker({
     setOpen(true);
   };
 
+  const installedPresent =
+    typeof hasInstalledAcpAgent === 'boolean'
+      ? hasInstalledAcpAgent
+      : options.some((option) => option.installed === true);
+
   const normalizedQuery = query.trim().toLowerCase();
   const filtered = options.filter((option) => {
     if (!normalizedQuery) return true;
@@ -527,6 +574,10 @@ export function AgentsModelPicker({
     return (
       option.label.toLowerCase().includes(normalizedQuery) ||
       option.modelId.toLowerCase().includes(normalizedQuery) ||
+      (option.agentId?.toLowerCase().includes(normalizedQuery) ?? false) ||
+      (option.command?.toLowerCase().includes(normalizedQuery) ?? false) ||
+      (option.deviceName?.toLowerCase().includes(normalizedQuery) ?? false) ||
+      (option.note?.toLowerCase().includes(normalizedQuery) ?? false) ||
       providerLabel.includes(normalizedQuery) ||
       option.provider.includes(normalizedQuery)
     );
@@ -535,10 +586,13 @@ export function AgentsModelPicker({
     provider,
     items: filtered.filter((option) => option.provider === provider),
   })).filter((group) => group.items.length > 0);
+  const valueNeedle = value.trim().toLowerCase();
   const activeOption =
     options.find(
       (option) =>
-        option.label === value || option.modelId.toLowerCase() === value.trim().toLowerCase(),
+        option.label === value ||
+        option.modelId.toLowerCase() === valueNeedle ||
+        (option.agentId !== undefined && option.agentId.toLowerCase() === valueNeedle),
     ) ?? null;
 
   const select = (option: ModelOption) => {
@@ -550,11 +604,12 @@ export function AgentsModelPicker({
     const customId = query.trim();
     if (!customId) return;
     select({
-      id: `custom:${customId.toLowerCase()}`,
+      id: `acp-custom:${customId.toLowerCase()}`,
       modelId: customId,
       label: customId,
-      provider: classifyModelProvider(customId),
-      reasoning: modelSupportsReasoning(customId),
+      provider: 'acp',
+      reasoning: false,
+      agentId: customId,
     });
   };
 
@@ -576,10 +631,10 @@ export function AgentsModelPicker({
         aria-label={t('agentsUnifiedModelPickerAria', { model: value })}
         onClick={() => (open ? close() : openPicker())}
       >
-        <BrulionIcon name={activeOption?.provider === 'acp' ? 'terminal' : 'cpu'} size={13} />
+        <BrulionIcon name="terminal" size={13} />
         <span className="agents-unified-model__value">{value}</span>
-        {activeOption?.reasoning ? (
-          <span className="agents-unified-effort-badge">{t('agentsUnifiedModelThinkingBadge')}</span>
+        {activeOption?.deviceName ? (
+          <Badge kind="info">{activeOption.deviceName}</Badge>
         ) : null}
         <ChevronDown size={12} className="t3-composer-control__chev" aria-hidden="true" />
       </button>
@@ -597,7 +652,7 @@ export function AgentsModelPicker({
             <div className="mobile-sheet-handle" aria-hidden="true" />
             <div className="agents-unified-model__sheet-head">
               <span className="agents-unified-model__sheet-title">
-                {t('agentsModelSheetTitle')}
+                {t('agentsChooseAcpAgent')}
               </span>
               <button
                 type="button"
@@ -609,28 +664,28 @@ export function AgentsModelPicker({
                 <BrulionIcon name="x" size={18} />
               </button>
             </div>
-            {aiConfigured === false ? (
+            {!installedPresent ? (
               <div
                 className="agents-unified-model__unconfigured"
                 data-testid="agents-model-unconfigured-hint"
               >
                 <span className="agents-unified-model__unconfigured-text">
-                  {t('agentsModelUnconfiguredHint')}
+                  {t('agentsAcpNoInstalledHint')}
                 </span>
-                {onOpenAiSettings || onOpenDevices ? (
+                {onManageAcpAgents || onOpenDevices ? (
                   <div className="agents-unified-model__unconfigured-actions">
-                    {onOpenAiSettings ? (
+                    {onManageAcpAgents ? (
                       <Button
                         type="button"
                         variant="secondary"
                         size="sm"
-                        data-testid="agents-model-configure-ai-btn"
+                        data-testid="agents-model-manage-acp-btn"
                         onClick={() => {
                           close();
-                          onOpenAiSettings();
+                          onManageAcpAgents();
                         }}
                       >
-                        {t('agentsConfigureAiBtn')}
+                        {t('agentsManageAcpAgents')}
                       </Button>
                     ) : null}
                     {onOpenDevices ? (
@@ -675,7 +730,7 @@ export function AgentsModelPicker({
                 }}
               />
             </div>
-            <div className="agents-unified-model__list" role="listbox" aria-label={t('agentsUnifiedModelListAria')}>
+            <div className="agents-unified-model__list" role="listbox" aria-label={t('agentsChooseAcpAgent')}>
               {groups.length === 0 ? (
                 <div className="agents-unified-model__empty" data-testid="agents-model-empty">
                   <span>{t('agentsUnifiedModelNoMatches')}</span>
@@ -705,7 +760,10 @@ export function AgentsModelPicker({
                       {group.items.map((option) => {
                         const active =
                           option.label === value ||
-                          option.modelId.toLowerCase() === value.trim().toLowerCase();
+                          option.modelId.toLowerCase() === valueNeedle ||
+                          (option.agentId !== undefined &&
+                            option.agentId.toLowerCase() === valueNeedle);
+                        const isInstalled = option.installed !== false;
                         return (
                           <button
                             key={option.id}
@@ -716,24 +774,34 @@ export function AgentsModelPicker({
                             data-testid="agents-model-option"
                             data-model={option.label}
                             data-model-id={option.modelId}
+                            data-agent-id={option.agentId}
+                            data-installed={isInstalled ? 'true' : 'false'}
                             onClick={() => select(option)}
                           >
                             <span className="agents-unified-model__option-text">
                               <span className="agents-unified-model__option-label">
                                 {option.label}
                               </span>
-                              {option.provider !== 'acp' &&
-                              option.modelId.toLowerCase() !== option.label.toLowerCase() ? (
+                              {option.command ? (
                                 <span className="agents-unified-model__option-id">
-                                  {option.modelId}
+                                  {option.command}
+                                </span>
+                              ) : null}
+                              {option.note ? (
+                                <span className="agents-unified-model__option-id">
+                                  {option.note}
                                 </span>
                               ) : null}
                             </span>
-                            {option.reasoning ? (
-                              <span className="agents-unified-effort-badge" data-testid="agents-model-effort-badge">
-                                {t('agentsUnifiedModelThinkingBadge')}
-                              </span>
-                            ) : null}
+                            {option.deviceName ? (
+                              <Badge kind="info">{option.deviceName}</Badge>
+                            ) : (
+                              <Badge kind={isInstalled ? 'success' : 'neutral'}>
+                                {isInstalled
+                                  ? t('agentsAcpInstalledBadge')
+                                  : t('agentsAcpMissingBadge')}
+                              </Badge>
+                            )}
                             <span className="agents-unified-model__check" aria-hidden="true">
                               {active ? <BrulionIcon name="check" size={14} /> : null}
                             </span>
@@ -745,6 +813,23 @@ export function AgentsModelPicker({
                 ))
               )}
             </div>
+            <div className="agents-unified-model__footer">
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                className="agents-unified-model__manage-btn"
+                data-testid="agents-model-footer-manage-acp"
+                disabled={!onManageAcpAgents}
+                icon={<Wrench size={13} aria-hidden="true" />}
+                onClick={() => {
+                  close();
+                  onManageAcpAgents?.();
+                }}
+              >
+                {t('agentsManageAcpAgents')}
+              </Button>
+            </div>
           </div>
         </div>
       ) : null}
@@ -753,14 +838,20 @@ export function AgentsModelPicker({
 }
 
 /* ------------------------------------------------------------------------------------------ */
-/* T3 Code Permissions / Mode selector inside floating composer footer                         */
+/* Mode selector (T3Code / Notes) inside floating composer footer                              */
 /* ------------------------------------------------------------------------------------------ */
 
-export type ComposerModeValue = 'ask' | 'auto' | 'notes' | 'build';
+/**
+ * Primary thread mode selector values.
+ *
+ * Legacy `'build' | 'ask' | 'auto'` values remain accepted temporarily so transitional callers
+ * keep compiling; `AgentsModePicker` normalizes them to `'t3code'`.
+ */
+export type ComposerModeValue = 't3code' | 'notes' | 'build' | 'ask' | 'auto';
 
 export interface AgentsModePickerProps {
   value: ComposerModeValue;
-  onChange: (next: ComposerModeValue) => void;
+  onChange: (next: 't3code' | 'notes') => void;
 }
 
 export function AgentsModePicker({ value, onChange }: AgentsModePickerProps) {
@@ -770,13 +861,27 @@ export function AgentsModePicker({ value, onChange }: AgentsModePickerProps) {
   const close = useMemo(() => () => setOpen(false), []);
   useDismissablePopover(open, rootRef, close);
 
-  const items: Array<{ id: ComposerModeValue; label: string; Icon: typeof ShieldCheck }> = [
-    { id: 'ask', label: t('agentsModeAsk'), Icon: ShieldCheck },
-    { id: 'auto', label: t('agentsModeAuto'), Icon: Zap },
-    { id: 'notes', label: t('agentsModeNotes'), Icon: Sparkles },
-    { id: 'build', label: t('agentsModeBuild'), Icon: Code2 },
+  const normalizedValue: 't3code' | 'notes' = value === 'notes' ? 'notes' : 't3code';
+  const items: Array<{
+    id: 't3code' | 'notes';
+    label: string;
+    hint: string;
+    Icon: typeof Code2;
+  }> = [
+    {
+      id: 't3code',
+      label: t('agentsModeT3Code'),
+      hint: t('agentsModeT3CodeHint'),
+      Icon: Code2,
+    },
+    {
+      id: 'notes',
+      label: t('agentsModeNotes'),
+      hint: t('agentsModeNotesHint'),
+      Icon: Sparkles,
+    },
   ];
-  const current = items.find((item) => item.id === value) ?? items[0]!;
+  const current = items.find((item) => item.id === normalizedValue) ?? items[0]!;
   const CurrentIcon = current.Icon;
 
   return (
@@ -788,6 +893,7 @@ export function AgentsModePicker({ value, onChange }: AgentsModePickerProps) {
         aria-haspopup="menu"
         aria-expanded={open}
         aria-label={`${t('agentsModePickerAria')}: ${current.label}`}
+        title={current.hint}
         onClick={() => setOpen((prev) => !prev)}
       >
         <CurrentIcon size={13} aria-hidden="true" />
@@ -803,7 +909,7 @@ export function AgentsModePicker({ value, onChange }: AgentsModePickerProps) {
         >
           {items.map((item) => {
             const Icon = item.Icon;
-            const active = item.id === value;
+            const active = item.id === normalizedValue;
             return (
               <button
                 key={item.id}
@@ -812,18 +918,380 @@ export function AgentsModePicker({ value, onChange }: AgentsModePickerProps) {
                 aria-checked={active}
                 className={`t3-composer-popover__item ${active ? 't3-composer-popover__item--active' : ''}`.trim()}
                 data-testid={`agents-mode-opt-${item.id}`}
+                title={item.hint}
                 onClick={() => {
                   onChange(item.id);
                   close();
                 }}
               >
                 <Icon size={14} aria-hidden="true" />
-                <span className="t3-composer-popover__label">{item.label}</span>
+                <span className="t3-composer-popover__label">
+                  <span>{item.label}</span>
+                  <span className="t3-composer-popover__hint voice-meta">{item.hint}</span>
+                </span>
                 {active ? <BrulionIcon name="check" size={13} /> : null}
               </button>
             );
           })}
         </div>
+      ) : null}
+    </div>
+  );
+}
+
+/* ------------------------------------------------------------------------------------------ */
+/* Notes MCP access pill toggle (inside T3Code threads & delegate modal)                       */
+/* ------------------------------------------------------------------------------------------ */
+
+export interface AgentsNotesAccessToggleProps {
+  enabled: boolean;
+  disabled?: boolean;
+  busy?: boolean;
+  compact?: boolean;
+  onToggle: (next: boolean) => void;
+}
+
+export function AgentsNotesAccessToggle({
+  enabled,
+  disabled = false,
+  busy = false,
+  compact = false,
+  onToggle,
+}: AgentsNotesAccessToggleProps) {
+  const { t } = useI18n();
+  const classes = [
+    't3-composer-control',
+    't3-notes-access-toggle',
+    enabled ? 't3-notes-access-toggle--on' : '',
+    compact ? 't3-notes-access-toggle--compact' : '',
+  ]
+    .filter(Boolean)
+    .join(' ');
+
+  return (
+    <button
+      type="button"
+      className={classes}
+      data-testid="agents-notes-access-toggle"
+      aria-pressed={enabled}
+      aria-busy={busy || undefined}
+      aria-label={t('agentsNotesAccessToggle')}
+      title={t('agentsModeNotesHint')}
+      disabled={disabled || busy}
+      onClick={() => onToggle(!enabled)}
+    >
+      {busy ? (
+        <Spinner size={12} />
+      ) : enabled ? (
+        <Sparkles size={13} aria-hidden="true" />
+      ) : (
+        <BookOpen size={13} aria-hidden="true" />
+      )}
+      <span>{enabled ? t('agentsNotesAccessOn') : t('agentsNotesAccessOff')}</span>
+    </button>
+  );
+}
+
+/* ------------------------------------------------------------------------------------------ */
+/* Live ACP session config options bar (models, modes, effort, boolean flags)                  */
+/* ------------------------------------------------------------------------------------------ */
+
+export interface AgentsAcpOptionsBarProps {
+  sessionInfo: AcpSessionInfoDto | null | undefined;
+  disabled?: boolean;
+  busyOptionId?: string | null;
+  onSelectOption: (optionId: string, value: string) => void;
+}
+
+function optionValueToString(value: unknown): string {
+  if (typeof value === 'string') return value;
+  if (typeof value === 'number' || typeof value === 'boolean') return String(value);
+  return '';
+}
+
+function optionValueToBoolean(value: unknown): boolean {
+  if (typeof value === 'boolean') return value;
+  if (typeof value === 'string') return value.toLowerCase() === 'true';
+  return Boolean(value);
+}
+
+interface GroupedChoices {
+  group: string | null;
+  items: AcpConfigChoiceDto[];
+}
+
+function groupAcpChoices(choices: AcpConfigChoiceDto[]): GroupedChoices[] {
+  const hasGroups = choices.some((c) => typeof c.group === 'string' && c.group.trim().length > 0);
+  if (!hasGroups) {
+    return [{ group: null, items: choices }];
+  }
+  const byGroup = new Map<string, AcpConfigChoiceDto[]>();
+  for (const choice of choices) {
+    const key = choice.group?.trim() || '';
+    const existing = byGroup.get(key);
+    if (existing) {
+      existing.push(choice);
+    } else {
+      byGroup.set(key, [choice]);
+    }
+  }
+  return [...byGroup.entries()].map(([group, items]) => ({
+    group: group.length > 0 ? group : null,
+    items,
+  }));
+}
+
+function AcpOptionSelectChip({
+  option,
+  disabled,
+  busy,
+  onSelect,
+}: {
+  option: AcpConfigOptionDto;
+  disabled: boolean;
+  busy: boolean;
+  onSelect: (value: string) => void;
+}) {
+  const { t } = useI18n();
+  const [open, setOpen] = useState(false);
+  const [query, setQuery] = useState('');
+  const rootRef = useRef<HTMLDivElement>(null);
+  const close = useMemo(
+    () => () => {
+      setOpen(false);
+      setQuery('');
+    },
+    [],
+  );
+  useDismissablePopover(open, rootRef, close);
+
+  const currentStr = optionValueToString(option.currentValue);
+  const activeChoice = option.choices.find((choice) => choice.value === currentStr) ?? null;
+  const activeLabel = activeChoice?.name || currentStr || '—';
+  const showSearch = option.choices.length > 8;
+  const normalizedQuery = query.trim().toLowerCase();
+  const filtered = normalizedQuery
+    ? option.choices.filter(
+        (choice) =>
+          choice.name.toLowerCase().includes(normalizedQuery) ||
+          choice.value.toLowerCase().includes(normalizedQuery) ||
+          (choice.description?.toLowerCase().includes(normalizedQuery) ?? false) ||
+          (choice.group?.toLowerCase().includes(normalizedQuery) ?? false),
+      )
+    : option.choices;
+  const grouped = groupAcpChoices(filtered);
+
+  return (
+    <div className="t3-acp-opt" ref={rootRef}>
+      <button
+        type="button"
+        className="t3-composer-control t3-acp-opt__trigger"
+        data-testid={`agents-acp-opt-${option.id}`}
+        aria-haspopup="listbox"
+        aria-expanded={open}
+        aria-label={`${option.name}: ${activeLabel}`}
+        title={option.description || option.name}
+        disabled={disabled || busy}
+        onClick={() => (open ? close() : setOpen(true))}
+      >
+        <span className="t3-acp-opt__name voice-meta">{option.name}</span>
+        <span className="t3-acp-opt__value">{activeLabel}</span>
+        {busy ? (
+          <Spinner size={11} />
+        ) : (
+          <ChevronDown size={12} className="t3-composer-control__chev" aria-hidden="true" />
+        )}
+      </button>
+      {open ? (
+        <div
+          className="t3-composer-popover t3-acp-opt__popover"
+          role="listbox"
+          aria-label={option.name}
+          data-testid={`agents-acp-opt-menu-${option.id}`}
+        >
+          {showSearch ? (
+            <div className="agents-unified-model__search t3-acp-opt__search">
+              <BrulionIcon name="search" size={13} />
+              <input
+                type="text"
+                className="agents-unified-model__search-input"
+                data-testid={`agents-acp-opt-search-${option.id}`}
+                aria-label={t('agentsUnifiedModelSearchAria')}
+                placeholder={t('agentsUnifiedModelSearchPlaceholder')}
+                value={query}
+                autoFocus
+                onChange={(e) => setQuery(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault();
+                    const first = filtered[0];
+                    if (first) {
+                      onSelect(first.value);
+                      close();
+                    }
+                  }
+                }}
+              />
+            </div>
+          ) : null}
+          {grouped.length === 0 || filtered.length === 0 ? (
+            <div className="agents-unified-model__empty">
+              <span>{t('agentsUnifiedModelNoMatches')}</span>
+            </div>
+          ) : (
+            grouped.map((section, idx) => (
+              <div key={section.group ?? `group-${idx}`} className="t3-acp-opt__group">
+                {section.group ? (
+                  <div className="agents-unified-model__group-title t3-acp-opt__group-title">
+                    {section.group}
+                  </div>
+                ) : null}
+                {section.items.map((choice) => {
+                  const active = choice.value === currentStr;
+                  return (
+                    <button
+                      key={choice.value}
+                      type="button"
+                      role="option"
+                      aria-selected={active}
+                      className={`t3-composer-popover__item ${active ? 't3-composer-popover__item--active' : ''}`.trim()}
+                      data-testid={`agents-acp-opt-${option.id}-choice-${choice.value}`}
+                      title={choice.description}
+                      onClick={() => {
+                        onSelect(choice.value);
+                        close();
+                      }}
+                    >
+                      <span className="t3-composer-popover__label">
+                        <span>{choice.name}</span>
+                        {choice.description ? (
+                          <span className="t3-composer-popover__hint voice-meta">
+                            {choice.description}
+                          </span>
+                        ) : null}
+                      </span>
+                      {active ? <BrulionIcon name="check" size={13} /> : null}
+                    </button>
+                  );
+                })}
+              </div>
+            ))
+          )}
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+export function AgentsAcpOptionsBar({
+  sessionInfo,
+  disabled = false,
+  busyOptionId = null,
+  onSelectOption,
+}: AgentsAcpOptionsBarProps) {
+  const { t } = useI18n();
+  const options = sessionInfo?.options ?? [];
+  if (options.length === 0) return null;
+
+  return (
+    <div
+      className="t3-acp-options-bar"
+      data-testid="agents-acp-options-bar"
+      role="group"
+      aria-label={t('agentsAcpOptionsAria')}
+    >
+      {options.map((opt) => {
+        const isBusy = busyOptionId === opt.id;
+        if (opt.boolean) {
+          const enabled = optionValueToBoolean(opt.currentValue);
+          return (
+            <button
+              key={opt.id}
+              type="button"
+              className={`t3-composer-control t3-acp-opt-toggle ${enabled ? 't3-acp-opt-toggle--on' : ''}`.trim()}
+              data-testid={`agents-acp-opt-${opt.id}`}
+              aria-pressed={enabled}
+              aria-busy={isBusy || undefined}
+              title={opt.description || opt.name}
+              disabled={disabled || isBusy}
+              onClick={() => onSelectOption(opt.id, enabled ? 'false' : 'true')}
+            >
+              {isBusy ? <Spinner size={11} /> : null}
+              <span>{opt.name}</span>
+            </button>
+          );
+        }
+        if (opt.choices.length === 0) return null;
+        return (
+          <AcpOptionSelectChip
+            key={opt.id}
+            option={opt}
+            disabled={disabled}
+            busy={isBusy}
+            onSelect={(val) => onSelectOption(opt.id, val)}
+          />
+        );
+      })}
+    </div>
+  );
+}
+
+/* ------------------------------------------------------------------------------------------ */
+/* Queued follow-up messages strip                                                             */
+/* ------------------------------------------------------------------------------------------ */
+
+export interface AgentsQueueBarProps {
+  queuedPrompts: string[];
+  queueHeld?: boolean;
+  onResumeQueue?: () => void;
+}
+
+export function AgentsQueueBar({
+  queuedPrompts,
+  queueHeld = false,
+  onResumeQueue,
+}: AgentsQueueBarProps) {
+  const { t } = useI18n();
+  if (queuedPrompts.length === 0 && !queueHeld) return null;
+
+  const previewLimit = 2;
+  const previews = queuedPrompts.slice(0, previewLimit);
+  const remaining = Math.max(0, queuedPrompts.length - previews.length);
+
+  return (
+    <div
+      className="t3-queue-bar"
+      data-testid="agents-queue-bar"
+      role="status"
+      aria-live="polite"
+    >
+      <div className="t3-queue-bar__summary">
+        <Layers size={13} aria-hidden="true" />
+        <span className="t3-queue-bar__count">
+          {t('agentsQueueCount', { count: queuedPrompts.length })}
+        </span>
+        {queueHeld ? (
+          <Badge kind="warning" data-testid="agents-queue-held-badge">
+            {t('agentsQueueHeldBadge')}
+          </Badge>
+        ) : null}
+        {previews.length > 0 ? (
+          <span className="t3-queue-bar__previews voice-meta">
+            {previews.join(' · ')}
+            {remaining > 0 ? ` (+${remaining})` : ''}
+          </span>
+        ) : null}
+      </div>
+      {queueHeld && onResumeQueue ? (
+        <Button
+          type="button"
+          variant="secondary"
+          size="sm"
+          data-testid="agents-queue-resume-btn"
+          onClick={onResumeQueue}
+        >
+          {t('agentsQueueResumeBtn')}
+        </Button>
       ) : null}
     </div>
   );

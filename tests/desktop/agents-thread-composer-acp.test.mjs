@@ -1,9 +1,8 @@
-// End-to-end verification in the real Tauri desktop app that sending a message from a project
-// thread's composer routes to its linked live ACP agent session (both when started via
-// `chatStart --project` / `app chat start --project` and when an ACP session is started in the
-// Agents view for that Code project), instead of falling back to `agents.send` ("no external AI
-// provider configured" / "brak zewnętrznego dostawcy AI"), while keeping non-ACP Notes threads
-// unchanged.
+// End-to-end verification in the real Tauri desktop app that sending a message from a thread's
+// composer routes through ACP (both when started via `chatStart --project` / `app chat start
+// --project`, when bound to an active project ACP session, and when auto-starting an isolated
+// ACP session for a Notes thread with notes access), never falling back to `agents.send` ("no
+// external AI provider configured" / "brak zewnętrznego dostawcy AI").
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
@@ -224,7 +223,7 @@ test('follow-up typed in a chatStart project thread composer routes to its linke
   assert.doesNotMatch(read.text, /brak zewnętrznego dostawcy AI|no external AI provider configured/i);
 });
 
-test('project thread composer routes to a live ACP session started in the ACP Agents tab while Notes threads stay local', async () => {
+test('project thread composer routes to a live ACP session while Notes threads auto-start their own isolated ACP session', async () => {
   const runningApp = await ensureApp();
 
   // Start a fresh Bench Agent session in the ACP Agents tab (from the sidebar utility footer)
@@ -273,9 +272,25 @@ test('project thread composer routes to a live ACP session started in the ACP Ag
     false,
     'project thread linked to active ACP session must not fall back to local offline shell',
   );
+  const liveAfterProject = await runningApp.control.call('chatLive', {});
+  const projectPaths = new Set((liveAfterProject.chats ?? []).map((c) => c.path));
 
-  // Non-ACP Notes thread must NOT be hijacked by the pantry project's ACP session.
+  // A new Notes thread must auto-start its own isolated ACP session (never hijacking the pantry
+  // project's session and never falling back to the local offline shell).
   await runningApp.click({ objectName: 'agents-new-note-thread-btn' });
-  await clickComposerAndSend(runningApp, 'Notatka bez ACP — explain');
-  await runningApp.waitFor({ text: 'brak zewnętrznego dostawcy AI' }, 20_000);
+  await clickComposerAndSend(runningApp, 'Notatka przez ACP — explain');
+  await runningApp.waitFor({ text: 'keeps every unit as its size in millilitres' }, 30_000);
+  assert.equal(
+    await runningApp.exists({ text: 'brak zewnętrznego dostawcy AI' }),
+    false,
+    'ACP-first Notes thread must auto-start ACP instead of falling back to local offline shell',
+  );
+  const liveAfterNotes = await runningApp.control.call('chatLive', {});
+  const notesOnlyPaths = (liveAfterNotes.chats ?? [])
+    .map((c) => c.path)
+    .filter((p) => !projectPaths.has(p));
+  assert.ok(
+    notesOnlyPaths.length >= 1,
+    `Notes thread should start its own distinct ACP session (before=${JSON.stringify([...projectPaths])}, after=${JSON.stringify((liveAfterNotes.chats ?? []).map((c) => c.path))})`,
+  );
 });
