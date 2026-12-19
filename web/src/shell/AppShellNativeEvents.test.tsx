@@ -46,7 +46,8 @@ function nativeSide() {
         case 'plugin:event|listen': {
           const id = nextId;
           nextId += 1;
-          await new Promise((resolve) => setTimeout(resolve, 5));
+          // Still settles asynchronously across turns (as a native IPC call does) without wall-clock sleeps.
+          await new Promise<void>((resolve) => queueMicrotask(resolve));
           listening.set(id, { event: String(args.event), handler: Number(args.handler) });
           return id;
         }
@@ -128,6 +129,15 @@ function notebookChanged() {
   act(() => useAppStore.setState({ tree: tree ? { ...tree } : tree }));
 }
 
+/** Drains pending React effects and native invoke microtasks deterministically without wall-clock sleeps. */
+async function flushMicrotasks(turns = 8) {
+  await act(async () => {
+    for (let i = 0; i < turns; i += 1) {
+      await new Promise<void>((resolve) => queueMicrotask(resolve));
+    }
+  });
+}
+
 describe('the desktop app\'s events while the notebook changes', () => {
   beforeEach(() => {
     localStorage.clear();
@@ -184,10 +194,8 @@ describe('the desktop app\'s events while the notebook changes', () => {
     for (let i = 0; i < 3; i += 1) {
       notebookChanged();
     }
-    // Long enough for a new subscription to have been asked for and answered.
-    await act(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 40));
-    });
+    // Enough turns for any duplicate subscription or update check to have been scheduled and resolved.
+    await flushMicrotasks();
 
     expect(EVENTS.map((event) => native.count('plugin:event|listen', event))).toEqual(before.listens);
     expect(native.count('plugin:event|unlisten')).toBe(0);
@@ -234,9 +242,7 @@ describe('the desktop app\'s events while the notebook changes', () => {
     for (let i = 0; i < 3; i += 1) {
       notebookChanged();
     }
-    await act(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 40));
-    });
+    await flushMicrotasks();
     expect(pagesTitled('Zakupy na sobotę')).toBe(1);
 
     // The same link once more is another link.
@@ -338,9 +344,7 @@ describe('the shell\'s `open` and `navigate` that come before the notebook is op
   });
 
   async function settle() {
-    await act(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 40));
-    });
+    await flushMicrotasks();
   }
 
   it('acts on a `navigate` that came before the notebook was open, once it is', async () => {

@@ -118,3 +118,37 @@ mod linux {
         })
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn capture_error_display_and_window_picture_preserve_details_and_polish_utf8() {
+        assert_eq!(
+            CaptureError::Unsupported.to_string(),
+            "not available on this platform"
+        );
+        assert_eq!(
+            CaptureError::Timeout.to_string(),
+            "the WebView did not answer in time"
+        );
+        let failed = CaptureError::Failed("Błąd zrzutu ekranu — żółć".to_owned());
+        assert_eq!(failed.to_string(), "Błąd zrzutu ekranu — żółć");
+        assert_eq!(failed.clone(), failed);
+        assert_ne!(CaptureError::Unsupported, CaptureError::Timeout);
+
+        // Verify `std::error::Error` trait implementation.
+        let err_ref: &dyn std::error::Error = &failed;
+        assert!(err_ref.source().is_none());
+
+        let pic = WindowPicture {
+            png: vec![0x89, b'P', b'N', b'G'],
+            width: 1280,
+            height: 720,
+        };
+        assert_eq!(pic.clone(), pic);
+        assert_eq!(pic.width, 1280);
+        assert_eq!(pic.height, 720);
+    }
+}

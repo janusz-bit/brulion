@@ -539,6 +539,31 @@ pub mod app {
                 open_args("Home", Some(12)),
                 json!({ "page": "Home", "line": 12 })
             );
+            assert_eq!(
+                open_args("Żółć/Łąka.md", Some(0)),
+                json!({ "page": "Żółć/Łąka.md", "line": 0 })
+            );
+            assert_eq!(
+                toast_args("Zapisano ąćęłńóśźż", Some("warning")),
+                json!({ "text": "Zapisano ąćęłńóśźż", "tone": "warning" })
+            );
+        }
+
+        #[test]
+        fn app_host_calls_return_error_on_native_target() {
+            assert!(state().is_err());
+            assert!(commands().is_err());
+            assert!(settings().is_err());
+            assert!(get("theme").is_err());
+            assert!(set("theme", json!("dark")).is_err());
+            assert!(navigate(json!("tasks")).is_err());
+            assert!(open("Żółć.md", Some(1)).is_err());
+            assert!(back().is_err());
+            assert!(run("go.tasks").is_err());
+            assert!(toast("Cześć", None).is_err());
+            assert!(theme(None).is_err());
+            assert!(contribute("sidebar", json!({})).is_err());
+            assert!(remove("sidebar", "id-1").is_err());
         }
     }
 }
@@ -567,5 +592,62 @@ mod tests {
             }]
         );
         assert_eq!(serde_json::to_value(&decoded).unwrap(), raw);
+    }
+
+    #[test]
+    fn note_link_rejects_malformed_json_payloads() {
+        let missing_count = json!({ "source": "a.md", "target": "b.md" });
+        assert!(serde_json::from_value::<NoteLink>(missing_count).is_err());
+
+        let negative_count = json!({ "source": "a.md", "target": "b.md", "count": -1 });
+        assert!(serde_json::from_value::<NoteLink>(negative_count).is_err());
+    }
+
+    #[test]
+    fn response_decoders_handle_polish_strings_nulls_and_mixed_arrays() {
+        assert_eq!(str_result(json!("Zażółć gęślą jaźń")), "Zażółć gęślą jaźń");
+        assert_eq!(str_result(json!(null)), "");
+        assert_eq!(str_result(json!(42)), "");
+        assert_eq!(str_result(json!({ "text": "x" })), "");
+
+        assert_eq!(
+            opt_str_result(json!("ĄĆĘŁŃÓŚŹŻ")),
+            Some("ĄĆĘŁŃÓŚŹŻ".to_string())
+        );
+        assert_eq!(opt_str_result(json!("")), Some(String::new()));
+        assert_eq!(opt_str_result(json!(null)), None);
+        assert_eq!(opt_str_result(json!(true)), None);
+
+        assert_eq!(
+            str_vec(json!(["Żółć.md", 123, null, "Łąka.md", { "nested": true }])),
+            vec!["Żółć.md".to_string(), "Łąka.md".to_string()]
+        );
+        assert!(str_vec(json!([])).is_empty());
+        assert!(str_vec(json!("not-an-array")).is_empty());
+    }
+
+    #[test]
+    fn native_host_wrappers_propagate_unavailable_host_error() {
+        assert!(pages(None).is_err());
+        assert!(page("Żółć").is_err());
+        assert!(read("Żółć").is_err());
+        assert!(blocks(json!({})).is_err());
+        assert!(search("gęślą", Some(10)).is_err());
+        assert!(query("LIST", Some(5), Some(0)).is_err());
+        assert!(lines("Żółć").is_err());
+        assert!(attachments().is_err());
+        assert!(links().is_err());
+        assert!(revision().is_err());
+        assert!(write("Żółć", "treść").is_err());
+        assert!(today().is_err());
+        assert!(now().is_err());
+        assert!(days_between("2026-12-01", "2026-12-19").is_err());
+        assert!(add_days("2026-12-19", 7).is_err());
+        assert!(format_number(12.345, Some(2)).is_err());
+        assert!(notify("Przypomnienie", Some("Tytuł"), None).is_err());
+        assert!(ask("Pytanie?").is_err());
+        assert!(choose("Wybierz", &["Tak".into(), "Nie".into()]).is_err());
+        assert!(form("Formularz", json!([])).is_err());
+        assert!(ai(json!({ "prompt": "Cześć" })).is_err());
     }
 }

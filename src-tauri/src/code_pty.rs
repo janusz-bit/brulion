@@ -1763,20 +1763,20 @@ mod tests {
     fn terminate_does_not_stall_when_child_closes_stdout_early() {
         let dir = tempfile::tempdir().expect("tempdir");
         let rt = PtyTerminalRuntime::new();
-        // Close stdout immediately while staying alive for 5s.
+        // Close stdout and stderr immediately, signal readiness via sentinel file, then stay alive.
         let info = rt
             .spawn_session(
                 "proj-stall",
                 &dir.path().to_path_buf(),
                 Some("/bin/sh"),
-                Some("exec 1>&- 2>&-; sleep 5"),
+                Some("exec 1>&- 2>&-; printf ok > closed.txt; sleep 5"),
                 Some(80),
                 Some(24),
                 Some("Stall Test"),
                 None,
             )
             .expect("spawn session");
-        thread::sleep(Duration::from_millis(100));
+        assert_eq!(wait_for_file(&dir.path().join("closed.txt"), "ok"), "ok");
         let started = Instant::now();
         assert!(rt.close_session(&info.session_id));
         assert!(
@@ -2007,25 +2007,36 @@ mod tests {
     fn child_that_closes_stdout_early_stays_running_until_it_really_exits() {
         let dir = tempfile::tempdir().expect("tempdir");
         let rt = PtyTerminalRuntime::new();
-        let started = Instant::now();
-        let info = spawn_command(&rt, dir.path(), "exec >&- 2>&-; sleep 3; exit 42", false);
-        assert!(!info.uses_pty, "test must exercise pipe-fallback mode");
-        // Past the old 2 s wait after stdout's EOF, the shell is still alive.
-        thread::sleep(Duration::from_millis(2300).saturating_sub(started.elapsed()));
-        let mid = session_info(&rt, &info.session_id);
-        assert!(mid.running, "reported exited while the child still runs");
-        assert_eq!(
-            mid.exit_code, None,
-            "invented an exit code for a live child"
+        // Close stdout and stderr, signal via file, then block on stdin until released so there
+        // is no wall-clock race between child exit and liveness verification.
+        let info = spawn_command(
+            &rt,
+            dir.path(),
+            "exec >&- 2>&-; printf ready > ready.txt; IFS= read -r _; exit 42",
+            false,
         );
+        assert!(!info.uses_pty, "test must exercise pipe-fallback mode");
+        assert_eq!(
+            wait_for_file(&dir.path().join("ready.txt"), "ready"),
+            "ready"
+        );
+        // Across multiple reader-thread poll_exit() backoff cycles after stdout EOF, the live
+        // child must remain running with no invented exit code.
+        for _ in 0..10 {
+            let mid = session_info(&rt, &info.session_id);
+            assert!(mid.running, "reported exited while the child still runs");
+            assert_eq!(
+                mid.exit_code, None,
+                "invented an exit code for a live child"
+            );
+            thread::sleep(Duration::from_millis(25));
+        }
+        // Deterministically unblock the shell so it exits with status 42.
+        rt.send_input(&info.session_id, None, Some("Enter"), None, false)
+            .expect("release waiting shell");
         let done = wait_until_exited(&rt, &info.session_id, Duration::from_secs(10));
         assert!(!done.running, "never noticed the child exit");
         assert_eq!(done.exit_code, Some(42));
-        let elapsed = started.elapsed();
-        assert!(
-            elapsed >= Duration::from_millis(2900) && elapsed < Duration::from_millis(6000),
-            "exit noticed after {elapsed:?}"
-        );
         let closing = Instant::now();
         assert!(rt.close_session(&info.session_id));
         assert!(closing.elapsed() < Duration::from_secs(2));
@@ -2036,8 +2047,16 @@ mod tests {
     fn closing_a_live_session_with_closed_stdout_reaps_it_without_stalling() {
         let dir = tempfile::tempdir().expect("tempdir");
         let rt = PtyTerminalRuntime::new();
-        let info = spawn_command(&rt, dir.path(), "exec >&- 2>&-; exec sleep 30", false);
-        thread::sleep(Duration::from_millis(300));
+        let info = spawn_command(
+            &rt,
+            dir.path(),
+            "exec >&- 2>&-; printf ready > ready.txt; exec sleep 30",
+            false,
+        );
+        assert_eq!(
+            wait_for_file(&dir.path().join("ready.txt"), "ready"),
+            "ready"
+        );
         let handle = rt.get_session(&info.session_id).expect("session");
         assert!(handle.info().running);
         let closing = Instant::now();

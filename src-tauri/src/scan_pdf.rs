@@ -622,10 +622,13 @@ fn extract_pdf_pages_text(bytes: &[u8], total_pages: u32) -> Vec<Vec<String>> {
                 } else if (0x20..=0x7E).contains(&b) {
                     s.push(b as char);
                 } else if b >= 0xC0 {
-                    // Preserve UTF-8 multi-byte sequences when present
-                    if let Ok(ch_str) = std::str::from_utf8(&bytes[i..(i + 4).min(bytes.len())])
-                        && let Some(c) = ch_str.chars().next()
-                    {
+                    // Preserve UTF-8 multi-byte sequences even when byte +3 starts another char.
+                    let slice = &bytes[i..(i + 4).min(bytes.len())];
+                    let valid = match std::str::from_utf8(slice) {
+                        Ok(valid) => valid,
+                        Err(err) => std::str::from_utf8(&slice[..err.valid_up_to()]).unwrap_or(""),
+                    };
+                    if let Some(c) = valid.chars().next() {
                         s.push(c);
                         i += c.len_utf8();
                         continue;
@@ -1199,5 +1202,244 @@ trailer << /Size 5 /Root 1 0 R >>\nstartxref\n291\n%%EOF\n";
 
         let mutool_out = "PDF-1.7\nInfo object (1 0 R):\nPages: 24\n";
         assert_eq!(parse_cli_pdf_page_count(mutool_out), Some(24));
+    }
+
+    #[test]
+    fn resolve_vault_file_rejects_traversal_nul_and_escaping_symlinks_and_accepts_polish_paths() {
+        let parent = tempfile::tempdir().expect("tempdir");
+        let vault = parent.path().join("skarbiec");
+        let outside = parent.path().join("outside.pdf");
+        fs::create_dir_all(vault.join("assets")).expect("mkdir");
+        fs::write(&outside, b"%PDF-1.4\n%%EOF\n").expect("write outside");
+        let polish_pdf = vault.join("assets/Załącznik żółć.pdf");
+        fs::write(&polish_pdf, b"%PDF-1.4\n%%EOF\n").expect("write polish pdf");
+
+        let root_str = vault.to_string_lossy().to_string();
+
+        // Accepts Polish UTF-8 path and normalizes Windows separators.
+        let (canon, norm) =
+            resolve_vault_file(&root_str, "assets\\Załącznik żółć.pdf").expect("valid polish path");
+        assert_eq!(norm, "assets/Załącznik żółć.pdf");
+        assert_eq!(canon, fs::canonicalize(&polish_pdf).unwrap());
+
+        for bad in [
+            "",
+            "   ",
+            "assets/\0bad.pdf",
+            "../outside.pdf",
+            "assets/../../outside.pdf",
+            "/etc/passwd",
+            "assets/nie-istnieje.pdf",
+        ] {
+            assert!(
+                resolve_vault_file(&root_str, bad).is_err(),
+                "expected resolve_vault_file to reject {bad:?}"
+            );
+        }
+
+        #[cfg(unix)]
+        {
+            let link = vault.join("assets/escape-link.pdf");
+            if std::os::unix::fs::symlink(&outside, &link).is_ok() {
+                let err = resolve_vault_file(&root_str, "assets/escape-link.pdf").unwrap_err();
+                assert!(err.starts_with("EACCES:"), "unexpected error: {err}");
+            }
+        }
+    }
+
+    #[test]
+    fn next_non_colliding_asset_path_and_decode_base64_handle_collisions_and_malformed_inputs() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let (p0, rel0) = next_non_colliding_asset_path(dir.path(), "Skan żółć.pdf").unwrap();
+        assert_eq!(rel0, "assets/Skan żółć.pdf");
+        fs::write(&p0, b"1").unwrap();
+
+        let (p1, rel1) = next_non_colliding_asset_path(dir.path(), "Skan żółć.pdf").unwrap();
+        assert_eq!(rel1, "assets/Skan żółć (1).pdf");
+        fs::write(&p1, b"2").unwrap();
+
+        let (_p2, rel2) = next_non_colliding_asset_path(dir.path(), "Skan żółć.pdf").unwrap();
+        assert_eq!(rel2, "assets/Skan żółć (2).pdf");
+
+        // Extensionless name and leading-dot name keep full name as stem.
+        let (no_ext0, _) = next_non_colliding_asset_path(dir.path(), "Dokument").unwrap();
+        fs::write(&no_ext0, b"a").unwrap();
+        let (_, no_ext1) = next_non_colliding_asset_path(dir.path(), "Dokument").unwrap();
+        assert_eq!(no_ext1, "assets/Dokument (1)");
+
+        // Base64 helper accepts raw base64, data URLs, and empty strings, rejecting garbage.
+        let encoded = base64::encode("Zażółć gęślą jaźń".as_bytes());
+        assert_eq!(
+            decode_base64_payload(&format!("  data:image/png;base64,{encoded}  ")).unwrap(),
+            "Zażółć gęślą jaźń".as_bytes()
+        );
+        assert!(decode_base64_payload("").unwrap().is_empty());
+        assert!(decode_base64_payload("!!!@@@###").is_err());
+    }
+
+    #[test]
+    fn docscan_validation_fallback_looks_and_save_pdf_with_note_embed() {
+        // Dimension and buffer validation.
+        assert!(docscan_detect_corners_blocking("", 0, 100).is_err());
+        assert!(docscan_detect_corners_blocking("", 100, 0).is_err());
+        assert!(docscan_detect_corners_blocking("", 8193, 100).is_err());
+        assert!(docscan_detect_corners_blocking("AAAA", 10, 10).is_err());
+        assert!(docscan_process_page_blocking("", 0, 10, None, None, 0).is_err());
+        assert!(docscan_process_page_blocking("AAAA", 10, 10, None, None, 0).is_err());
+
+        // Uniform white 32x24 RGBA image -> fallback quad with `detected == false`.
+        let rgba = vec![255u8; 32 * 24 * 4];
+        let b64 = base64::encode(&rgba);
+        let fallback = docscan_detect_corners_blocking(&b64, 32, 24).expect("fallback corners");
+        assert!(!fallback.detected);
+        assert!((fallback.corners[0].x - 0.06).abs() < 1e-6);
+
+        // Processing without corners with original look and negative rotation (-1 => 270 deg CW).
+        let proc_orig =
+            docscan_process_page_blocking(&b64, 32, 24, None, Some("original"), -1).unwrap();
+        assert_eq!(proc_orig.look, "original");
+        assert!(proc_orig.png_data_url.starts_with("data:image/png;base64,"));
+        assert_eq!(proc_orig.width, 24);
+        assert_eq!(proc_orig.height, 32);
+
+        // Save PDF validation: empty pages, > MAX_SCAN_PDF_PAGES, invalid JPEG bytes.
+        let dir = tempfile::tempdir().expect("tempdir");
+        let root_str = dir.path().to_string_lossy().to_string();
+        assert!(docscan_save_pages_pdf_blocking(&root_str, &[], None, None).is_err());
+        let too_many = vec![String::new(); MAX_SCAN_PDF_PAGES + 1];
+        assert!(docscan_save_pages_pdf_blocking(&root_str, &too_many, None, None).is_err());
+        let not_jpeg = base64::encode(b"not a jpeg payload");
+        assert!(
+            docscan_save_pages_pdf_blocking(&root_str, &[not_jpeg], Some("Skan"), None).is_err()
+        );
+
+        // Valid minimal JPEG (SOI + SOF0 32x16 3-component + EOI) saves PDF and appends embed to Polish note.
+        let minimal_jpeg: &[u8] = &[
+            0xFF, 0xD8, 0xFF, 0xC0, 0x00, 0x0B, 0x08, 0x00, 0x10, 0x00, 0x20, 0x03, 0xFF, 0xD9,
+        ];
+        assert!(jpeg_info(minimal_jpeg).is_some());
+        let jpeg_data_url = format!("data:image/jpeg;base64,{}", base64::encode(minimal_jpeg));
+        let note_path = dir.path().join("Notatka żółć.md");
+        fs::write(&note_path, "# Notatka żółć\n").unwrap();
+
+        let saved = docscan_save_pages_pdf_blocking(
+            &root_str,
+            &[jpeg_data_url],
+            Some("Faktura żółć"),
+            Some("Notatka żółć.md"),
+        )
+        .expect("save scanned PDF");
+        assert!(saved.ok);
+        assert_eq!(saved.page_count, 1);
+        assert!(saved.saved_path.ends_with(".pdf"));
+        assert!(saved.size_bytes > 0);
+        assert!(dir.path().join(&saved.saved_path).is_file());
+        let note_after = fs::read_to_string(&note_path).unwrap();
+        assert!(note_after.contains(&saved.markdown_embed));
+    }
+
+    #[test]
+    fn pdf_helpers_and_error_guards_handle_polish_text_case_sensitivity_and_malformed_files() {
+        // Pure-Rust helpers.
+        assert_eq!(parse_cli_pdf_page_count("Pages: 0\n"), None);
+        assert_eq!(parse_cli_pdf_page_count("Pages: abc\n"), None);
+        assert_eq!(parse_cli_pdf_page_count("Pages : 7\n"), Some(7));
+        assert_eq!(
+            parse_positive_count_in_slice("/CountExtra 99 /Count 0 /Count 4 /Count 9 0 R"),
+            Some(4)
+        );
+        assert!(dict_is_pages_tree("/Type /Pages /Count 3"));
+        assert!(!dict_is_pages_tree("/Type /Page /Parent 2 0 R"));
+        assert!(!dict_is_pages_tree("/Type /PagesExtra"));
+
+        let stream = "(Pierwsza \\(żółć\\) ąćęłńóśźż) Tj (pominięte) X [(Druga) -5 (linia)] TJ";
+        let extracted = extract_pdf_pages_text(stream.as_bytes(), 2);
+        assert_eq!(extracted.len(), 2);
+        assert!(extracted[0][0].contains("Pierwsza (żółć) ąćęłńóśźż"));
+
+        // Vault error guards: non-PDF file, empty query, case sensitivity, invalid annotation inputs.
+        let dir = tempfile::tempdir().expect("tempdir");
+        fs::create_dir_all(dir.path().join("assets")).unwrap();
+        fs::write(dir.path().join("assets/fake.pdf"), b"Not a PDF header").unwrap();
+        let polish_pdf = "%PDF-1.4\n\
+1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj\n\
+2 0 obj << /Type /Pages /Kids [3 0 R] /Count 1 >> endobj\n\
+3 0 obj << /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R >> endobj\n\
+4 0 obj << /Length 43 >> stream\nBT (Zażółć Gęślą Jaźń 2026) Tj ET\nendstream endobj\n\
+xref\n0 5\n0000000000 65535 f \n0000000009 00000 n \n0000000058 00000 n \n0000000115 00000 n \n0000000202 00000 n \n\
+trailer << /Size 5 /Root 1 0 R >>\nstartxref\n294\n%%EOF\n"
+            .as_bytes();
+        fs::write(dir.path().join("assets/pl.pdf"), polish_pdf).unwrap();
+        let root_str = dir.path().to_string_lossy().to_string();
+
+        let bad_pdf_err =
+            pdf_render_page_blocking(&root_str, "assets/fake.pdf", 1, 1.0).unwrap_err();
+        assert!(bad_pdf_err.contains("not a valid PDF file"));
+
+        let empty_search = pdf_search_text_blocking(&root_str, "assets/pl.pdf", "   ", false)
+            .expect("empty search");
+        assert_eq!(empty_search.total_hits, 0);
+
+        let ci_hits = pdf_search_text_blocking(&root_str, "assets/pl.pdf", "zażółć", false)
+            .expect("ci search");
+        assert_eq!(ci_hits.total_hits, 1);
+
+        let gesla_hits = pdf_search_text_blocking(&root_str, "assets/pl.pdf", "Gęślą", true)
+            .expect("polish gesla search");
+        assert_eq!(gesla_hits.total_hits, 1);
+
+        let cs_miss =
+            pdf_search_text_blocking(&root_str, "assets/pl.pdf", "zażółć", true).expect("cs miss");
+        assert_eq!(cs_miss.total_hits, 0);
+
+        // Annotation validation guards and Polish note/color clamping.
+        assert!(
+            pdf_add_visual_annotation_blocking(
+                &root_str,
+                "assets/pl.pdf",
+                0,
+                "note",
+                "Treść",
+                None,
+                0.1,
+                0.1,
+                0.2,
+                0.1,
+                None,
+            )
+            .is_err()
+        );
+        assert!(
+            pdf_add_visual_annotation_blocking(
+                &root_str,
+                "assets/pl.pdf",
+                1,
+                "note",
+                "   ",
+                None,
+                0.1,
+                0.1,
+                0.2,
+                0.1,
+                None,
+            )
+            .is_err()
+        );
+        let note_ann = pdf_add_visual_annotation_blocking(
+            &root_str,
+            "assets/pl.pdf",
+            1,
+            "note",
+            "Uwaga: ąćęłńóśźż",
+            Some("Łukasz"),
+            -0.5,
+            1.5,
+            0.001,
+            2.0,
+            Some("green"),
+        )
+        .expect("polish note annotation");
+        assert!(note_ann.ok);
+        assert_eq!(note_ann.annotations_count, 1);
     }
 }

@@ -1543,4 +1543,171 @@ mod tests {
             .expect_err("no such language");
         assert_eq!(texts_now(), texts_in(UiLanguage::De), "after a refused one");
     }
+
+    #[test]
+    fn all_cloud_request_debug_impls_redact_tokens_and_report_presence() {
+        let secret = "tajny-token-żółć-987654";
+
+        let todoist = CloudTodoistImportRequest {
+            token: secret.to_owned(),
+            target_folder: Some("Zadania żółć".to_owned()),
+            dry_run: true,
+        };
+        let todoist_dbg = format!("{todoist:?}");
+        assert!(!todoist_dbg.contains(secret));
+        assert!(todoist_dbg.contains("has_token: true"));
+        assert!(todoist_dbg.contains("dry_run: true"));
+
+        let tables = CloudAirtableTablesRequest {
+            token: "   ".to_owned(),
+            base_id: "app123".to_owned(),
+        };
+        let tables_dbg = format!("{tables:?}");
+        assert!(tables_dbg.contains("has_token: false"));
+        assert!(tables_dbg.contains("app123"));
+
+        let airtable = CloudAirtableImportRequest {
+            token: secret.to_owned(),
+            base_id: "app456".to_owned(),
+            base_name: "Baza łąka".to_owned(),
+            table_ids: vec!["tbl1".to_owned()],
+            target_folder: None,
+            dry_run: false,
+        };
+        let airtable_dbg = format!("{airtable:?}");
+        assert!(!airtable_dbg.contains(secret));
+        assert!(airtable_dbg.contains("has_token: true"));
+        assert!(airtable_dbg.contains("Baza łąka"));
+    }
+
+    #[test]
+    fn session_runtime_prunes_expired_rejects_empty_tokens_and_cancels_idempotently() {
+        let rt = CloudImportRuntime::new();
+        let make_session = |token: Option<&str>, created_at: Instant| {
+            let cancelled = Arc::new(AtomicBool::new(false));
+            let snap = Arc::new(Mutex::new(SessionSnapshot {
+                status: "signed_in".to_owned(),
+                user_code: "CODE-1".to_owned(),
+                verification_uri: "https://microsoft.com/devicelogin".to_owned(),
+                expires_at: Instant::now() + Duration::from_secs(600),
+                account: Some("janusz@example.com".to_owned()),
+                message: None,
+                access_token: token.map(str::to_owned),
+                created_at,
+            }));
+            (
+                ManagedSession {
+                    snapshot: Arc::clone(&snap),
+                    cancelled: Arc::clone(&cancelled),
+                },
+                snap,
+                cancelled,
+            )
+        };
+
+        let (empty_tok_sess, _, _) = make_session(Some(""), Instant::now());
+        let (valid_sess, valid_snap, valid_cancel) = make_session(Some("tok-żółć"), Instant::now());
+
+        {
+            let mut map = rt.sessions.lock().unwrap();
+            map.insert("ms-empty".to_owned(), empty_tok_sess);
+            map.insert("ms-live".to_owned(), valid_sess);
+            if let Some(expired_at) =
+                Instant::now().checked_sub(Duration::from_secs(SESSION_TTL_SECS + 10))
+            {
+                let (old_sess, _, old_cancel) = make_session(Some("tok-old"), expired_at);
+                map.insert("ms-old".to_owned(), old_sess);
+                CloudImportRuntime::prune_expired(&mut map);
+                assert!(!map.contains_key("ms-old"));
+                assert!(old_cancel.load(Ordering::Relaxed));
+                assert!(map.contains_key("ms-live"));
+            }
+        }
+
+        // Empty token is treated identically to an incomplete sign-in.
+        assert!(rt.take_token("ms-empty").is_err());
+        // Whitespace around session_id is trimmed.
+        assert_eq!(rt.take_token("  ms-live  ").unwrap(), "tok-żółć");
+
+        // Cancelling wipes token in RAM, marks cancelled flag, and is idempotent.
+        assert!(!rt.cancel_session("ms-unknown"));
+        assert!(rt.cancel_session(" ms-live "));
+        assert!(!rt.cancel_session("ms-live"));
+        assert!(valid_cancel.load(Ordering::Relaxed));
+        assert!(valid_snap.lock().unwrap().access_token.is_none());
+        assert_eq!(valid_snap.lock().unwrap().status, "cancelled");
+    }
+
+    #[test]
+    fn cloud_dtos_preserve_camelcase_skip_none_and_polish_utf8() {
+        let req: MsAuthStartRequest =
+            serde_json::from_value(json!({ "clientId": "00000000-0000-0000-0000-000000000000" }))
+                .expect("deserialize MsAuthStartRequest");
+        assert!(req.authority.is_none());
+        assert!(req.scope.is_none());
+
+        let pending = MsAuthPollResult {
+            status: "pending".to_owned(),
+            account: None,
+            message: None,
+            expires_in_seconds: 600,
+        };
+        let pending_json = serde_json::to_value(&pending).unwrap();
+        assert!(pending_json.get("account").is_none());
+        assert!(pending_json.get("message").is_none());
+        assert_eq!(pending_json["expiresInSeconds"], 600);
+
+        let nb = CloudOneNoteNotebookDto {
+            id: "nb-1".to_owned(),
+            name: "Zeszyt żółć — ąćęłńóśźż".to_owned(),
+        };
+        let nb_back: CloudOneNoteNotebookDto =
+            serde_json::from_value(serde_json::to_value(&nb).unwrap()).unwrap();
+        assert_eq!(nb_back.name, "Zeszyt żółć — ąćęłńóśźż");
+
+        let tbl = CloudAirtableTableDto {
+            id: "tbl-1".to_owned(),
+            name: "Tabela gęślą".to_owned(),
+            fields: 7,
+        };
+        let tbl_json = serde_json::to_value(&tbl).unwrap();
+        assert_eq!(tbl_json["name"], "Tabela gęślą");
+        assert_eq!(tbl_json["fields"], 7);
+    }
+
+    #[test]
+    fn todoist_download_handles_clean_polish_export_and_auth_failure() {
+        let _isolated = brulion_tr::isolate_thread();
+        let (files, warnings) = todoist_download("tok-ok", |req| {
+            if req.method == "POST" {
+                answer(
+                    200,
+                    r#"{"user": {"joined_at": "2026-06-01T10:00:00.000000Z"},
+                        "projects": [{"id": "p1", "name": "Zakupy żółć"}],
+                        "items": [{"id": "i1", "project_id": "p1", "content": "Kupić ąćęłńóśźż"}]}"#,
+                )
+            } else {
+                answer(200, r#"{"results": [], "items": [], "next_cursor": null}"#)
+            }
+        })
+        .expect("clean todoist download");
+        assert_eq!(files.len(), 1);
+        assert!(warnings.is_empty(), "unexpected warnings: {warnings:?}");
+        let body = String::from_utf8_lossy(&files[0].data);
+        assert!(body.contains("Zakupy żółć"));
+        assert!(body.contains("Kupić ąćęłńóśźż"));
+
+        // HTTP 401 unauthorized fails cleanly without panicking.
+        let auth_err = todoist_download("bad-tok", |_| answer(401, "Unauthorized"))
+            .expect_err("401 must fail");
+        assert!(!auth_err.is_empty());
+
+        // Missing token on `cloud_airtable_list_tables` fails immediately.
+        let missing_tok = at_once(cloud_airtable_list_tables(CloudAirtableTablesRequest {
+            token: "  ".to_owned(),
+            base_id: "app123".to_owned(),
+        }))
+        .expect_err("missing airtable token");
+        assert!(!missing_tok.is_empty());
+    }
 }

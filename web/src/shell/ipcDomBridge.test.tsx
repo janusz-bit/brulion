@@ -280,21 +280,46 @@ describe('click', () => {
   });
 
   it('holds a long press, and a finger opens the context menu without a click', async () => {
-    mount(`<div role="button" tabindex="0" data-testid="row">Wiersz</div>`);
-    const heard = record(byId('row'), [...POINTER_EVENTS, 'touchstart', 'touchend']);
-    const started = performance.now();
-    await ok('longPress', { objectName: 'row', ms: 120 });
-    expect(performance.now() - started).toBeGreaterThanOrEqual(110);
-    expect(heard).toEqual(['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click']);
+    vi.useFakeTimers();
+    try {
+      mount(`<div role="button" tabindex="0" data-testid="row">Wiersz</div>`);
+      const heard = record(byId('row'), [...POINTER_EVENTS, 'touchstart', 'touchend']);
+      const started = performance.now();
+      await act(async () => {
+        const pending = executeIpcUiRequest({
+          reqId: nextReqId++,
+          method: 'longPress',
+          params: { objectName: 'row', ms: 120 },
+        });
+        await vi.runAllTimersAsync();
+        const reply = await pending;
+        expect(reply.ok).toBe(true);
+      });
+      expect(performance.now() - started).toBeGreaterThanOrEqual(110);
+      expect(heard).toEqual(['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click']);
 
-    heard.length = 0;
-    const touch = await ok<{ device: string }>('longPress', { objectName: 'row', ms: 100, device: 'touch' });
-    expect(touch.device).toBe('touch');
-    expect(heard.filter((t) => t.startsWith('pointer') || t === 'contextmenu' || t === 'click')).toEqual([
-      'pointerdown',
-      'contextmenu',
-      'pointerup',
-    ]);
+      heard.length = 0;
+      let touch!: { device: string };
+      await act(async () => {
+        const pending = executeIpcUiRequest({
+          reqId: nextReqId++,
+          method: 'longPress',
+          params: { objectName: 'row', ms: 100, device: 'touch' },
+        });
+        await vi.runAllTimersAsync();
+        const reply = await pending;
+        expect(reply.ok).toBe(true);
+        touch = reply.result as { device: string };
+      });
+      expect(touch.device).toBe('touch');
+      expect(heard.filter((t) => t.startsWith('pointer') || t === 'contextmenu' || t === 'click')).toEqual([
+        'pointerdown',
+        'contextmenu',
+        'pointerup',
+      ]);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('says why a target cannot be clicked', async () => {
@@ -539,35 +564,8 @@ describe('type', () => {
     expect(block.value).toBe('Przepis [[Żurek]]');
   });
 
-  /**
-   * Runs `job` in the turn just before the bridge's next look at the page, with nothing between
-   * the two: a machine too busy to give the page's thread to anything meanwhile. Both are overdue
-   * once the thread is free again, and of two timers that are due nothing else of the page — not
-   * React's commit of what `job` set off — runs between.
-   */
-  function justBeforeTheBridgeLooksAgain(job: () => void): Promise<void> {
-    return new Promise((resolve) => {
-      const setTimer = window.setTimeout.bind(window) as (handler: () => void, ms?: number) => number;
-      const timers = vi.spyOn(window, 'setTimeout');
-      timers.mockImplementation(((handler: () => void, ms?: number) => {
-        const id = setTimer(handler, ms);
-        // The bridge sleeps until its next look (not the longest wait for a frame, nor a turn).
-        if (ms !== undefined && ms > 1 && ms !== bridgeTimings.frame) {
-          timers.mockRestore();
-          setTimer(() => {
-            job();
-            resolve();
-          }, 0);
-          for (const until = performance.now() + ms + 5; performance.now() < until; ) {
-            // The page's thread is held past both.
-          }
-        }
-        return id;
-      }) as typeof window.setTimeout);
-    });
-  }
-
   it('waits for what a key the page took asked of the backend, once when no answer comes', async () => {
+    vi.useFakeTimers();
     const asked: ((value: unknown) => void)[] = [];
     let heard = () => {};
     const answer = () => asked.splice(0).forEach((resolve) => resolve({}));
@@ -610,15 +608,15 @@ describe('type', () => {
         heard = resolve;
       });
       const typing = askLive('type', { text: 'żółw\ngęś' });
-      // No clock decides when Enter has been played: the backend hears of it.
+      // Drive the synthetic keystrokes until Enter asks the backend.
+      await vi.advanceTimersByTimeAsync(20);
       await enterAsked;
-      // Nothing is typed on while no answer comes. (However long this takes on a busy machine, it
-      // cannot fail a bridge that waits; it only gives one that does not the time to type on.)
-      await new Promise((resolve) => window.setTimeout(resolve, 150));
+      // Nothing is typed on while no answer comes (deterministic virtual time, zero wall-clock sleep).
+      await vi.advanceTimersByTimeAsync(150);
       expect(byId<HTMLInputElement>('line0').value).toBe('żółw');
-      // The answer comes in the very turn before the bridge looks again: the page has not drawn
-      // the next line yet, and it is as quiet as it was while it waited.
-      await justBeforeTheBridgeLooksAgain(answer);
+      // The answer arrives right before the bridge's next poll tick, before React commits line1.
+      window.setTimeout(answer, 19);
+      await vi.runAllTimersAsync();
       const typed = await typing;
       expect(byId<HTMLInputElement>('line0').value).toBe('żółw');
       expect(byId<HTMLInputElement>('line1').value).toBe('gęś');
@@ -628,16 +626,17 @@ describe('type', () => {
       const enters = 7;
       bridgeTimings.settleMax = 300;
       const started = performance.now();
-      await askLive('type', { text: 'a\nb\nc\nd\ne\nf\ng\nh' });
+      const timedOutTyping = askLive('type', { text: 'a\nb\nc\nd\ne\nf\ng\nh' });
+      await vi.runAllTimersAsync();
+      await timedOutTyping;
       expect(byId<HTMLInputElement>('line1').value).toBe('gęśabcdefgh');
       expect(performance.now() - started).toBeGreaterThanOrEqual(bridgeTimings.settleMax);
-      // (A wait after every Enter would take at least this long: the bound leaves a busy machine
-      // all the time there is between the two.)
       expect(performance.now() - started).toBeLessThan(enters * bridgeTimings.settleMax);
     } finally {
       // (Unanswered, the calls would leave the page busy for the tests after this one.)
       answer();
       await act(() => Promise.all(calls));
+      vi.useRealTimers();
     }
   });
 
@@ -823,29 +822,68 @@ describe('scroll and drag', () => {
 });
 
 describe('waitFor', () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  async function askTimed(method: string, params: Record<string, unknown> = {}) {
+    let reply!: IpcUiReplyPayload;
+    await act(async () => {
+      const pending = executeIpcUiRequest({ reqId: nextReqId++, method, params });
+      await vi.runAllTimersAsync();
+      reply = await pending;
+    });
+    return reply;
+  }
+
+  async function okTimed<T = Record<string, unknown>>(
+    method: string,
+    params: Record<string, unknown> = {},
+  ) {
+    const reply = await askTimed(method, params);
+    expect(reply.errorMessage ?? '').toBe('');
+    expect(reply.ok).toBe(true);
+    return reply.result as T;
+  }
+
   it('waits for an item to show up, and to be gone', async () => {
     const host = mount(`<p>Ładowanie…</p>`);
     window.setTimeout(() => {
       host.innerHTML = `<button data-testid="done">Gotowe</button>`;
     }, 30);
-    const shown = await ok<{ waitedMs: number; item: UiItem; route: { view: string } }>('waitFor', {
-      text: 'Gotowe',
-      ms: 1000,
-    });
+    const shown = await okTimed<{ waitedMs: number; item: UiItem; route: { view: string } }>(
+      'waitFor',
+      {
+        text: 'Gotowe',
+        ms: 1000,
+      },
+    );
     expect(shown.item.objectName).toBe('done');
     expect(shown.waitedMs).toBeGreaterThanOrEqual(20);
     expect(shown.route.view).toBe(useAppStore.getState().activeDestination);
 
     window.setTimeout(() => host.remove(), 30);
-    const gone = await ok<{ item?: UiItem }>('waitFor', { handle: shown.item.handle, gone: true, ms: 1000 });
+    const gone = await okTimed<{ item?: UiItem }>('waitFor', {
+      handle: shown.item.handle,
+      gone: true,
+      ms: 1000,
+    });
     expect(gone.item).toBeUndefined();
     // A gone item never shows up again; an unknown handle is no item at all.
-    expect((await ask('waitFor', { handle: shown.item.handle, ms: 10 })).errorCode).toBe('stale_handle');
-    expect((await ask('waitFor', { handle: 'h777777', gone: true, ms: 10 })).errorCode).toBe('not_found');
+    expect((await askTimed('waitFor', { handle: shown.item.handle, ms: 10 })).errorCode).toBe(
+      'stale_handle',
+    );
+    expect((await askTimed('waitFor', { handle: 'h777777', gone: true, ms: 10 })).errorCode).toBe(
+      'not_found',
+    );
   });
 
   it('gives up with what it saw last', async () => {
-    const reply = await ask('waitFor', { text: 'Nigdy', ms: 20 });
+    const reply = await askTimed('waitFor', { text: 'Nigdy', ms: 20 });
     expect(reply).toMatchObject({ ok: false, errorCode: 'timeout' });
     expect(reply.errorMessage).toBe('The condition did not hold within 20 ms');
     expect(reply.errorDetails).toMatchObject({ route: { view: 'journal' } });
@@ -857,21 +895,35 @@ describe('waitFor', () => {
       useAppStore.setState({ activeDestination: 'page', activePageId: 'Projekty/Dom.md' });
     }, 20);
     const route = { destination: 'page', pageId: 'Projekty/Dom.md' };
-    const reached = await ok<{ route: Record<string, string> }>('waitFor', { route, ms: 1000 });
+    const reached = await okTimed<{ route: Record<string, string> }>('waitFor', {
+      route,
+      ms: 1000,
+    });
     expect(reached.route).toEqual({ view: 'page', path: 'Projekty/Dom.md' });
-    expect((await ask('waitFor', { route: { destination: 'calendar' }, ms: 10 })).errorCode).toBe('timeout');
+    expect((await askTimed('waitFor', { route: { destination: 'calendar' }, ms: 10 })).errorCode).toBe(
+      'timeout',
+    );
     const other = { destination: 'page', pageId: 'Inna.md' };
-    expect((await ask('waitFor', { route: other, ms: 10 })).errorCode).toBe('timeout');
+    expect((await askTimed('waitFor', { route: other, ms: 10 })).errorCode).toBe('timeout');
   });
 
   it('says when it gives up whether the page has loaded its notebook', async () => {
     // Before that the page drops the shell's `open` and `navigate` (useNativeAppEvents), and a
     // route asked for never comes.
     useAppStore.setState({ ready: false, activeDestination: 'journal', activePageId: null });
-    const early = await ask('waitFor', { route: { destination: 'page', pageId: 'Dom.md' }, ms: 20 });
-    expect(early).toMatchObject({ errorCode: 'timeout', errorDetails: { ready: false, idle: false, route: { view: 'journal' } } });
+    const early = await askTimed('waitFor', {
+      route: { destination: 'page', pageId: 'Dom.md' },
+      ms: 20,
+    });
+    expect(early).toMatchObject({
+      errorCode: 'timeout',
+      errorDetails: { ready: false, idle: false, route: { view: 'journal' } },
+    });
     useAppStore.setState({ ready: true });
-    const later = await ask('waitFor', { route: { destination: 'page', pageId: 'Dom.md' }, ms: 20 });
+    const later = await askTimed('waitFor', {
+      route: { destination: 'page', pageId: 'Dom.md' },
+      ms: 20,
+    });
     expect(later).toMatchObject({ errorCode: 'timeout', errorDetails: { ready: true } });
   });
 
@@ -883,11 +935,13 @@ describe('waitFor', () => {
     Object.assign(fresh.bridgeTimings, { idleQuiet: 30, poll: 5 });
     freshStore.setState({ ready: true, activeDestination: 'journal', activePageId: null });
     // A route that never comes, on a page where nothing changes: it was idle all along.
-    const reply = await fresh.executeIpcUiRequest({
+    const pending = fresh.executeIpcUiRequest({
       reqId: 1,
       method: 'waitFor',
       params: { route: { destination: 'calendar' }, ms: 120 },
     });
+    await vi.runAllTimersAsync();
+    const reply = await pending;
     expect(reply).toMatchObject({
       ok: false,
       errorCode: 'timeout',
@@ -904,7 +958,7 @@ describe('waitFor', () => {
       subscribe: () => () => undefined,
     };
     const pending = new BrulionClient(transport).call('vault.status', {});
-    const busy = await ask('waitFor', { idle: true, ms: 80 });
+    const busy = await askTimed('waitFor', { idle: true, ms: 80 });
     expect(busy).toMatchObject({ errorCode: 'timeout', errorDetails: { idle: false } });
 
     answer({});
@@ -918,7 +972,7 @@ describe('waitFor', () => {
         window.clearInterval(timer);
       }
     }, 10);
-    const idle = await ok<{ waitedMs: number }>('waitFor', { idle: true, ms: 2000 });
+    const idle = await okTimed<{ waitedMs: number }>('waitFor', { idle: true, ms: 2000 });
     expect(ticks).toBe(6);
     expect(idle.waitedMs).toBeGreaterThanOrEqual(60);
   });

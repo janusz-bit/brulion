@@ -1,6 +1,17 @@
 import { fireEvent, render, screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
-import { Button, Chip, EmptyState, Modal, SegmentedControl, ToastStack } from './index';
+import {
+  BRULION_ICONS,
+  BrulionIcon,
+  Button,
+  Chip,
+  type BrulionIconName,
+  type ChipKind,
+  EmptyState,
+  Modal,
+  SegmentedControl,
+  ToastStack,
+} from './index';
 
 describe('UI primitives', () => {
   it('supports Button loading and disabled states', () => {
@@ -39,6 +50,48 @@ describe('UI primitives', () => {
     expect(onChange).toHaveBeenCalledWith('day');
   });
 
+  it('supports radiogroup role, disabled options, block layout, and testIdPrefix in SegmentedControl', () => {
+    const onChange = vi.fn();
+    render(
+      <SegmentedControl
+        ariaLabel="Tryb widoku żółć"
+        role="radiogroup"
+        block
+        testIdPrefix="mode"
+        data-testid="mode-group"
+        value="list"
+        onChange={onChange}
+        options={[
+          { value: 'list', label: 'Lista', title: 'Widok listy' },
+          { value: 'board', label: 'Tablica łąka', disabled: true },
+          { value: 'month', label: 'Miesiąc' },
+        ]}
+      />,
+    );
+
+    const group = screen.getByRole('radiogroup', { name: 'Tryb widoku żółć' });
+    expect(group).toHaveClass('b-segmented--block');
+    expect(group).toHaveAttribute('data-testid', 'mode-group');
+
+    const listRadio = screen.getByTestId('mode-list');
+    const boardRadio = screen.getByTestId('mode-board');
+    const monthRadio = screen.getByTestId('mode-month');
+
+    expect(listRadio).toHaveAttribute('role', 'radio');
+    expect(listRadio).toHaveAttribute('aria-checked', 'true');
+    expect(listRadio).toHaveAttribute('data-active', 'true');
+    expect(listRadio).toHaveAttribute('tabindex', '0');
+
+    expect(boardRadio).toBeDisabled();
+    expect(boardRadio).toHaveAttribute('aria-checked', 'false');
+    expect(boardRadio).toHaveAttribute('tabindex', '-1');
+    fireEvent.click(boardRadio);
+    expect(onChange).not.toHaveBeenCalled();
+
+    fireEvent.click(monthRadio);
+    expect(onChange).toHaveBeenCalledWith('month');
+  });
+
   it('renders interactive Chip, EmptyState, Modal (Esc closes), and ToastStack dismiss', () => {
     const onChip = vi.fn();
     const onCloseModal = vi.fn();
@@ -72,5 +125,154 @@ describe('UI primitives', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Zamknij' }));
     expect(onDismissToast).toHaveBeenCalledWith('t1');
+  });
+
+  it('renders static and interactive Chip across semantic kinds with aria-pressed and icons', () => {
+    const kinds: ChipKind[] = [
+      'neutral',
+      'due',
+      'reminder',
+      'overdue',
+      'scheduled',
+      'recurrence',
+      'done',
+      'tag',
+      'agent',
+      'accent',
+    ];
+    const onClick = vi.fn();
+    render(
+      <>
+        {kinds.map((kind) => (
+          <Chip key={kind} kind={kind} data-testid={`static-${kind}`} title={`Tip ${kind}`}>
+            {kind}
+          </Chip>
+        ))}
+        <Chip
+          kind="tag"
+          active
+          icon={<span data-testid="chip-icon">#</span>}
+          onClick={onClick}
+          data-testid="active-tag"
+        >
+          zażółć
+        </Chip>
+      </>,
+    );
+
+    for (const kind of kinds) {
+      const el = screen.getByTestId(`static-${kind}`);
+      expect(el.tagName).toBe('SPAN');
+      expect(el).toHaveClass('b-chip', `b-chip--${kind}`);
+      expect(el).not.toHaveClass('b-chip--interactive');
+    }
+
+    const activeBtn = screen.getByTestId('active-tag');
+    expect(activeBtn.tagName).toBe('BUTTON');
+    expect(activeBtn).toHaveClass('b-chip--interactive', 'b-chip--active', 'b-chip--tag');
+    expect(activeBtn).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByTestId('chip-icon')).toBeInTheDocument();
+    fireEvent.click(activeBtn);
+    expect(onClick).toHaveBeenCalledTimes(1);
+  });
+
+  it('renders ToastStack empty as null, supports all tones, action buttons, and multiple dismisses', () => {
+    const onDismiss = vi.fn();
+    const onAction = vi.fn();
+    const { container, rerender } = render(
+      <ToastStack toasts={[]} onDismiss={onDismiss} closeLabel="Zamknij" />,
+    );
+    expect(container.firstChild).toBeNull();
+
+    rerender(
+      <ToastStack
+        toasts={[
+          { id: 'n1', message: 'Neutralna wiadomość ąćę', tone: 'neutral' },
+          {
+            id: 'w1',
+            message: 'Uwaga na żółć',
+            tone: 'warning',
+            actionLabel: 'Cofnij',
+            onAction,
+          },
+          { id: 'd1', message: 'Błąd krytyczny gęślą', tone: 'danger' },
+        ]}
+        onDismiss={onDismiss}
+        closeLabel="Zamknij powiadomienie"
+      />,
+    );
+
+    const statuses = screen.getAllByRole('status');
+    expect(statuses).toHaveLength(3);
+    expect(statuses[0]).toHaveClass('b-toast--neutral');
+    expect(statuses[0]!.querySelector('.b-toast__mark')).toBeNull();
+    expect(statuses[1]).toHaveClass('b-toast--warning');
+    expect(statuses[1]!.querySelector('.b-toast__mark')).not.toBeNull();
+    expect(statuses[2]).toHaveClass('b-toast--danger');
+    expect(statuses[2]!.querySelector('.b-toast__mark')).not.toBeNull();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Cofnij' }));
+    expect(onAction).toHaveBeenCalledTimes(1);
+
+    const closeBtns = screen.getAllByRole('button', { name: 'Zamknij powiadomienie' });
+    fireEvent.click(closeBtns[2]!);
+    expect(onDismiss).toHaveBeenCalledWith('d1');
+  });
+
+  it('renders BrulionIcon SVG primitives, default/custom strokeWidth, and accessible labels', () => {
+    const { container } = render(
+      <>
+        <BrulionIcon name="alarm-clock" />
+        <BrulionIcon name="chevron-right-bold" size={24} className="custom-cls" />
+        <BrulionIcon name="calculator" strokeWidth={2.5} aria-label="Kalkulator żółć" />
+      </>,
+    );
+
+    const svgs = container.querySelectorAll('svg');
+    expect(svgs).toHaveLength(3);
+
+    // Decorative icon defaults to size 19, strokeWidth 1.85, aria-hidden true.
+    expect(svgs[0]).toHaveAttribute('data-brulion-icon', 'alarm-clock');
+    expect(svgs[0]).toHaveAttribute('width', '19');
+    expect(svgs[0]).toHaveAttribute('height', '19');
+    expect(svgs[0]).toHaveAttribute('stroke-width', '1.85');
+    expect(svgs[0]).toHaveAttribute('aria-hidden', 'true');
+    expect(svgs[0]!.querySelectorAll('circle, path').length).toBeGreaterThan(0);
+
+    // Icon with custom defaultStrokeWidth (3) uses it when strokeWidth prop is omitted.
+    expect(svgs[1]).toHaveAttribute('stroke-width', '3');
+    expect(svgs[1]).toHaveAttribute('width', '24');
+    expect(svgs[1]).toHaveClass('brulion-icon', 'custom-cls');
+
+    // Labelled icon clears default aria-hidden and honors explicit strokeWidth.
+    expect(svgs[2]).toHaveAttribute('aria-label', 'Kalkulator żółć');
+    expect(svgs[2]).not.toHaveAttribute('aria-hidden');
+    expect(svgs[2]).toHaveAttribute('stroke-width', '2.5');
+    expect(svgs[2]!.querySelectorAll('rect, line, path').length).toBeGreaterThan(0);
+
+    // Every registered primitive tag present in BRULION_ICONS renders cleanly without throwing.
+    const seenTags = new Set<string>();
+    const sampleIcons = new Set<BrulionIconName>();
+    for (const [name, def] of Object.entries(BRULION_ICONS) as Array<
+      [BrulionIconName, (typeof BRULION_ICONS)[BrulionIconName]]
+    >) {
+      for (const prim of def.primitives) {
+        if (!seenTags.has(prim.tag)) {
+          seenTags.add(prim.tag);
+          sampleIcons.add(name);
+        }
+      }
+    }
+    expect(sampleIcons.size).toBeGreaterThan(0);
+    const { container: allContainer } = render(
+      <>
+        {[...sampleIcons].map((name) => (
+          <BrulionIcon key={name} name={name} />
+        ))}
+      </>,
+    );
+    for (const tag of seenTags) {
+      expect(allContainer.querySelector(tag)).not.toBeNull();
+    }
   });
 });

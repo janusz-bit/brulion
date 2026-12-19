@@ -130,3 +130,30 @@ macro_rules! export_plugin {
         }
     };
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn call_request_deserializes_defaults_and_polish_params() {
+        let minimal: CallRequest =
+            serde_json::from_str(r#"{"kind":"command","name":"dodaj"}"#).expect("minimal req");
+        assert_eq!(minimal.kind, "command");
+        assert_eq!(minimal.name, "dodaj");
+        assert_eq!(minimal.action, "");
+        assert_eq!(minimal.params, Value::Null);
+
+        let full: CallRequest = serde_json::from_str(
+            r#"{"kind":"action","name":"widok","action":"zapisz","params":{"tytuł":"Zażółć gęślą jaźń","liczba":3}}"#,
+        )
+        .expect("full req");
+        assert_eq!(full.action, "zapisz");
+        assert_eq!(full.params["tytuł"], "Zażółć gęślą jaźń");
+        assert_eq!(full.params["liczba"], 3);
+
+        // Missing required `kind` or malformed JSON fails cleanly.
+        assert!(serde_json::from_str::<CallRequest>(r#"{"name":"x"}"#).is_err());
+        assert!(serde_json::from_str::<CallRequest>("{not-json").is_err());
+    }
+}
