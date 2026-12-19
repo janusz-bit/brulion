@@ -660,6 +660,60 @@ news_notes "$work" '* Clock (0.3.6)' 'From version 0.3.6: a clock. From version 
 rel "$work" --dry-run patch
 expect "new German news: no warning" lacks "has not changed"
 
+echo "--- concise English-only notes: a download table ends the news section"
+fixture concise-notes
+for locale in en-US pl de; do
+  mkdir -p "$work/fastlane/metadata/android/$locale"
+  printf 'Brulion\n' >"$work/fastlane/metadata/android/$locale/title.txt"
+done
+concise_notes() { # <clone> <news bullet> <cli count> [post-table bullet]
+  {
+    cat <<EOF
+**Brulion {{VERSION}}** — Markdown notes that work offline.
+
+**What's new in {{VERSION}}**
+
+$2
+
+| Platform | Download |
+|---|---|
+| Command line (\`brulion-cli\`, $3 commands) | \`brulion-cli-{{FILE_VERSION}}-linux-x86_64.tar.gz\` |
+EOF
+    [[ -z ${4-} ]] || printf '\n%s\n' "$4"
+    cat <<'EOF'
+
+**Installation**
+
+* **Linux:** install the package.
+
+SHA-256 checksums: `SHA256SUMS.txt` (`sha256sum -c SHA256SUMS.txt --ignore-missing`).
+EOF
+  } >"$1/.github/release-notes.md"
+  git -C "$1" add -A
+  git -C "$1" commit -q -m "Update concise release notes"
+}
+concise_notes "$work" '* **Auto-start** — picks an agent.' 187 '* **After table** — must not leak into fastlane.'
+rel "$work" patch --yes --push
+expect "concise English-only notes release succeeds" test "$status" = 0
+expect "... English fastlane changelog has only the news bullet" test "$(git -C "$work" show main:fastlane/metadata/android/en-US/changelogs/30060.txt)" = "What's new in 0.3.6:
+• Auto-start
+
+Full release notes: https://github.com/janusz-bit/brulion/releases/tag/v0.3.6"
+expect "... Polish fastlane changelog uses the English bullet under its Polish heading" test "$(git -C "$work" show main:fastlane/metadata/android/pl/changelogs/30060.txt)" = "Nowości w 0.3.6:
+• Auto-start
+
+Pełny opis: https://github.com/janusz-bit/brulion/releases/tag/v0.3.6"
+expect "... German fastlane changelog uses the English bullet under its German heading" test "$(git -C "$work" show main:fastlane/metadata/android/de/changelogs/30060.txt)" = "Neu in 0.3.6:
+• Auto-start
+
+Vollständige Versionshinweise: https://github.com/janusz-bit/brulion/releases/tag/v0.3.6"
+concise_notes "$work" '* **Auto-start** — picks an agent.' 190
+rel "$work" --dry-run patch
+expect "editing only the download table after What's new still warns about unchanged news" has ".github/release-notes.md has not changed since v0.3.6"
+concise_notes "$work" '* **Worktrees** — isolated per thread.' 190
+rel "$work" --dry-run patch
+expect "editing the What's new bullet clears the warning" lacks "has not changed"
+
 echo "--- the documentation's list of changes needs a section for the release"
 fixture changelog
 mkdir -p "$work/docs/guide"
@@ -1226,6 +1280,27 @@ PATH=$real_path
 anchored=$(grep -nE '(sub|gsub|match)\([^)]*\.\*\$/' "$script" "$scripts_dir"/*.sh "$(dirname -- "${BASH_SOURCE[0]}")"/*.sh || true)
 expect "no awk sub(), gsub() or match() pattern ends in .* and \$ (mawk 1.3.4-20240819)" test -z "$anchored"
 [[ -z $anchored ]] || sed 's/^/        | /' <<<"$anchored"
+
+echo "--- repository .github/release-notes.md matches the concise English-only format"
+repo_notes=$(realpath -- "$(dirname -- "${BASH_SOURCE[0]}")/../../.github/release-notes.md")
+expect ".github/release-notes.md exists" test -f "$repo_notes"
+if [[ -f $repo_notes ]]; then
+  expect "... starts with **Brulion {{VERSION}}** —" grep -qE '^\*\*Brulion \{\{VERSION\}\}\*\* — ' <(head -n 1 "$repo_notes")
+  # shellcheck disable=SC2016
+  expect "... has the required sections in order (What's new, Platform table, Installation, SHA-256)" awk '
+    /^\*\*What'\''s new in \{\{VERSION\}\}\*\*$/ && s == 0 { s = 1; next }
+    /^\| Platform \| Download \|$/ && s == 1 { s = 2; next }
+    /^\*\*Installation\*\*$/ && s == 2 { s = 3; next }
+    /^SHA-256 checksums: `SHA256SUMS\.txt`/ && s == 3 { s = 4; next }
+    END { exit(s == 4 ? 0 : 1) }
+  ' "$repo_notes"
+  for placeholder in '{{VERSION}}' '{{FILE_VERSION}}' '{{TAG}}' '{{REPO}}' '{{PAGES_URL}}'; do
+    expect "... uses placeholder $placeholder" grep -qF -- "$placeholder" "$repo_notes"
+  done
+  expect "... has no cumulative From version history, generic Highlights, or <details> PL/DE blocks" test -z "$(
+    grep -nE '^(From version |Z wersji |Aus Version |\*\*(Highlights|Najważniejsze|Wichtigste Funktionen)\*\*|\*\*(Nowości w|Neu in) |<details>|<summary>(Po polsku|Auf Deutsch)</summary>)' "$repo_notes" || true
+  )"
+fi
 
 echo
 if ((failed)); then

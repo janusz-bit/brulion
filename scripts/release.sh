@@ -48,9 +48,9 @@
 # "what's new" of the version, at most 500 characters, one file per locale under the versionCode
 # of the version's universal package (the .aab; ABI digit 0: 480010.txt for 0.48.1), which
 # scripts/fdroid-repo.sh hands to each ABI's APK under its own versionCode: the news of
-# .github/release-notes.md, from
-# its English "What's new in …" section (en-US and every other locale), its Polish "Nowości w …"
-# one (pl*) or its German "Neu in …" one (de*), with a link to the release notes. They are written from the notes on every release
+# .github/release-notes.md, from its English "What's new in …" section (or, if present, a Polish
+# "Nowości w …" section for pl* / German "Neu in …" section for de*), under each locale's own
+# heading and link to the release notes. They are written from the notes on every release
 # of the version (also its pre-releases, which share the versionCode): change the notes, not the
 # files. Releasing the version that is already recorded (a
 # further pre-release, or the final release after its pre-releases) makes no version commit when
@@ -297,12 +297,12 @@ esac
 # "What's new in …", the Polish "Nowości w …" and the German "Neu in …" sections without their
 # "From version …" / "Z wersji …" / "Aus Version …" summary lines, so that editing the summaries
 # alone does not hide unchanged news (the whole file when it has no section). A section ends at the
-# next bold line (**…**), heading or HTML line (<details>).
+# next bold line (**…**), heading, HTML line (<details>) or Markdown table (|).
 notes=.github/release-notes.md
 news_of() {
   git show "$1:$notes" 2>/dev/null | awk '
     /^\*\*(What'\''s new in|Nowości w|Neu in) / { on = 1; seen = 1; next }
-    on && /^(\*\*|#|<)/ { on = 0 }
+    on && /^(\*\*|#|<|\|)/ { on = 0 }
     on && !/^(From version|Z wersji|Aus Version) / { news = news $0 "\n" }
     { all = all $0 "\n" }
     END { printf "%s", seen ? news : all }'
@@ -360,7 +360,7 @@ changelog_of() { # <locale>: the changelog's text (at most 500 bytes, so 500 cha
       for (l in title) if (index($0, "**" title[l] " ") == 1) { on = l; seen[l] = 1; any = 1 }
       if (on != "") next
     }
-    /^(#|<)/ { on = "" }
+    /^(#|<|\|)/ { on = "" }
     /^[*-][[:space:]]+[^[:space:]]/ {
       item = $0
       sub(/^[*-][[:space:]]+/, "", item)

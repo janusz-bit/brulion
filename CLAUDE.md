@@ -303,8 +303,8 @@ a full x86_64 workstation) run compilations and test suites.
   `tests/scripts/tst_tauri_android_helpers.sh` and `tests/scripts/tst_tauri_android_signing.sh`),
   and unified release publishing (`tauri-release.yml`'s `preflight` checks `scripts/sync-versions.py --check`,
   `sha256sum -c --quiet rust/crates/brulion-wasm-plugins/builtin/SOURCE_SHA256`, `bash -n scripts/release.sh`,
-  workflow YAML syntax, and `tests/scripts/tst_pages_workflows.py`, plus on PRs touching release
-  scripts/tests/workflows/`builtin/SOURCE_SHA256`/`docs/RELEASE_TAURI.md`:
+  workflow YAML syntax, and `tests/scripts/tst_pages_workflows.py`, plus on PRs touching
+  `.github/release-notes.md`/release scripts/tests/workflows/`builtin/SOURCE_SHA256`/`docs/RELEASE_TAURI.md`:
   `tests/scripts/tst_sync_versions.py`, `tests/scripts/tst_release.sh`, and
   `scripts/release.sh <ver> --dry-run`).
 
@@ -336,6 +336,21 @@ a full x86_64 workstation) run compilations and test suites.
 * **Languages & i18n**: English is the project's main language: code, comments, identifiers, docs
   (`docs/`, `TODO.md`), release notes, store/F-Droid texts, and the default UI. Polish is the second
   user-facing language and German is the third: keep `web/src/i18n/{en,pl,de}.ts`, Rust `tr!`
-  strings (`brulion-tr`), `docs/guide/{en,pl,de}/`, `README.md` (English + Polish),
-  `.github/release-notes.md`, and `fastlane/metadata/android/` in sync when adding user-visible
-  text. Polish stays as data: parser keywords, examples, and test text.
+  strings (`brulion-tr`), `docs/guide/{en,pl,de}/`, `README.md` (English + Polish), and
+  `fastlane/metadata/android/` in sync when adding user-visible text. Polish stays as data: parser
+  keywords, examples, and test text.
+* **Release notes (`.github/release-notes.md`)**: Keep GitHub Release notes **concise and
+  English-only**, with exactly five parts in order:
+  1. One-line intro (`**Brulion {{VERSION}}** — …`),
+  2. `**What's new in {{VERSION}}**` with bullets covering **only this release** (never add a
+     cumulative `From version …` history paragraph and never include a generic `**Highlights**`
+     feature list),
+  3. The `| Platform | Download |` table,
+  4. `**Installation**`,
+  5. `SHA-256 checksums: \`SHA256SUMS.txt\` (\`sha256sum -c SHA256SUMS.txt --ignore-missing\`).`
+  Do **not** add `<details>` Polish or German sections (`Po polsku` / `Auf Deutsch`) to
+  `.github/release-notes.md`. `.github/workflows/tauri-release.yml` keeps
+  `generate_release_notes=true` so GitHub appends `## What's Changed` and `**Full Changelog**`
+  automatically; `scripts/release.sh` populates Android Fastlane `en-US`/`pl`/`de` changelogs from
+  the English `**What's new in {{VERSION}}**` bullets under each locale's own heading; and in-app
+  documentation changelogs (`docs/guide/{en,pl,de}/`) remain trilingual.

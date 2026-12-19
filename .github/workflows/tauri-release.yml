@@ -6,10 +6,10 @@
 #     points to main's HEAD, keeping Cargo/npm caches warm on main) or on the tag itself, with
 #     publish=true, deploy_pages=true for stable releases (false for pre-releases),
 #     desktop_targets=all, android_universal=true, and android_aab=true
-#   - pull_request (packaging/release scripts, their tests & docs, the built-in WASM plugins'
-#     manifest, the workflows that deploy GitHub Pages, and rust.yml / tauri-desktop.yml, which
-#     tst_pages_workflows.py checks too): runs preflight validation only, with the tests of the
-#     release scripts (tests/scripts/tst_sync_versions.py, tst_release.sh)
+#   - pull_request (.github/release-notes.md, packaging/release scripts, their tests & docs, the
+#     built-in WASM plugins' manifest, the workflows that deploy GitHub Pages, and rust.yml /
+#     tauri-desktop.yml, which tst_pages_workflows.py checks too): runs preflight validation only,
+#     with the tests of the release scripts (tests/scripts/tst_sync_versions.py, tst_release.sh)
 #   - workflow_dispatch with publish=false (default): full dry-run release build across desktop,
 #     Android, browser WASM, standalone brulion-cli-rs, and source/Web Clipper, uploading a
 #     combined `brulion-tauri-release-bundle` artifact without touching GitHub Releases
@@ -28,6 +28,7 @@ on:
     tags: ['v*']
   pull_request:
     paths:
+      - .github/release-notes.md
       - scripts/sync-versions.py
       - scripts/release.sh
       - scripts/build-wasm-plugins.sh

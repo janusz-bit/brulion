@@ -33,6 +33,15 @@ project, add a line here in the same commit.
 
 ## Chosen
 
+* **2026-12-19 — Concise English-only GitHub Release notes.** `.github/release-notes.md` stays
+  English-only with five parts in order: the one-line intro (`**Brulion {{VERSION}}**`),
+  `**What's new in {{VERSION}}**` (current release only — no cumulative `From version …` history
+  paragraph and no generic `**Highlights**` list), the `| Platform | Download |` table,
+  `**Installation**`, and `SHA-256 checksums`. `.github/workflows/tauri-release.yml` keeps
+  `generate_release_notes=true` so GitHub appends `## What's Changed` and `**Full Changelog**`;
+  Android Fastlane `pl`/`de` changelogs take the English bullets under localized headings via
+  `scripts/release.sh`; and in-app documentation changelogs (`docs/guide/{en,pl,de}/`) remain
+  trilingual. See `docs/RELEASE_TAURI.md`.
 * **2026-12-16 — Relicensed from AGPL-3.0-or-later to the MIT License.** Verified sole human
   copyright ownership (`janusz-bit`), zero third-party GPL/AGPL/LGPL-only Rust/npm/Gradle
   dependencies (only weak file-level `MPL-2.0` crates from crates.io, `r-efi` dual-licensed under

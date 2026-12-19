@@ -20,7 +20,7 @@ Five GitHub Actions workflows form the release pipeline:
 | `.github/workflows/tauri-android.yml` | Builds signed per-ABI Android APKs (`arm64-v8a` + `armeabi-v7a`, or `arm64-v8a` on PRs) with compressed `.so` + optional universal 4-ABI `.aab` via `scripts/tauri-android-build.sh` in parallel (`prepare` → per-ABI `rust` matrix with dependency-keyed pruned Cargo caches → Gradle `apk` packaging, `brulion-android` Kotlin unit tests, and Android lint); also builds the `x86_64` E2E APK when `e2e: true` | `workflow_call`, `workflow_dispatch`, PRs touching Android packaging/plugin files | `brulion-tauri-android` (`brulion-<ver>-arm64-v8a.apk`, `brulion-<ver>-armeabi-v7a.apk`, optional `brulion-<ver>-tauri.aab`) or `brulion-tauri-android-e2e`; outputs `version`, `signing` (`release` or `throwaway`), `artifact` |
 | `.github/workflows/wasm-pages.yml` | Builds the relocatable (`BRULION_BASE=./`) Rust+WASM browser edition (`src-wasm/` + `wasm-bindgen` + `web/` Vite) via `scripts/wasm-web-pack.sh` so the same bundle works at `/`, any subpath, and GitHub Pages `app/`; verifies it with a Node 22 ESM smoke test. Its `deploy` input is only for a site without the F-Droid repository (see [GitHub Pages](#github-pages-download-page-f-droid-repository-browser-edition)) | `workflow_call`, `workflow_dispatch`, PRs touching WASM/bundler files | `brulion-wasm-web` (`brulion-web-wasm-<ver>.zip` and unpacked `site/`) |
 | `.github/workflows/fdroid.yml` | The only workflow that deploys GitHub Pages: `scripts/fdroid-repo.sh` builds the download page, Brulion's own F-Droid repository (`repo/`, the last three releases' `arm64-v8a` and `armeabi-v7a` APKs with per-ABI `versionCode`s — `arm64-v8a` only for releases ≤ `0.48.0`), the browser edition (`app/`, the newest release's `brulion-web-wasm-<ver>.zip` unpacked) and `privacy.html` from the **published** releases, and deploys them together | `workflow_call` from `tauri-release.yml` after publishing, `workflow_dispatch`, pushes to `main` touching the site's sources; PRs touching them run `tests/scripts/tst_fdroid_repo.sh` only | the `github-pages` deployment |
-| `.github/workflows/tauri-release.yml` | Unified release orchestrator: hands `v*` tag pushes over to `main` for warm caches (`handoff`), runs `preflight` (version sync, `builtin/SOURCE_SHA256`, `release.sh` syntax, workflow YAML, `tst_pages_workflows.py`, plus `tst_sync_versions.py`, `tst_release.sh`, and `release.sh --dry-run` on PRs), builds desktop + Android + WASM + standalone `brulion-cli-rs` (4 targets) + source tarball & Web Clipper, aggregates all release assets with `SHA256SUMS.txt`, publishes the GitHub Release, and then calls `fdroid.yml` to rebuild GitHub Pages | `push` of `v*` tags (`handoff` → `workflow_dispatch`), `workflow_dispatch`, PRs touching release scripts, `builtin/SOURCE_SHA256`, release/Pages tests, workflows (`tauri-release.yml`, `fdroid.yml`, `wasm-pages.yml`, and `rust.yml` / `tauri-desktop.yml`, whose dictionary guards `tst_pages_workflows.py` checks), or `docs/RELEASE_TAURI.md` (`preflight` only) | `brulion-cli-<target>` (`brulion-cli-<ver>-<target>.tar.gz`/`.zip`), `brulion-tauri-source` (`brulion-<ver>-source.tar.gz`, `brulion-clipper-<ver>-chrome.zip`, `brulion-clipper-<ver>-firefox.xpi`), `brulion-tauri-release-bundle` (all release files + `SHA256SUMS.txt`, excluding unpacked WASM `site/`) |
+| `.github/workflows/tauri-release.yml` | Unified release orchestrator: hands `v*` tag pushes over to `main` for warm caches (`handoff`), runs `preflight` (version sync, `builtin/SOURCE_SHA256`, `release.sh` syntax, workflow YAML, `tst_pages_workflows.py`, plus `tst_sync_versions.py`, `tst_release.sh`, and `release.sh --dry-run` on PRs), builds desktop + Android + WASM + standalone `brulion-cli-rs` (4 targets) + source tarball & Web Clipper, aggregates all release assets with `SHA256SUMS.txt`, publishes the GitHub Release, and then calls `fdroid.yml` to rebuild GitHub Pages | `push` of `v*` tags (`handoff` → `workflow_dispatch`), `workflow_dispatch`, PRs touching `.github/release-notes.md`, release scripts, `builtin/SOURCE_SHA256`, release/Pages tests, workflows (`tauri-release.yml`, `fdroid.yml`, `wasm-pages.yml`, and `rust.yml` / `tauri-desktop.yml`, whose dictionary guards `tst_pages_workflows.py` checks), or `docs/RELEASE_TAURI.md` (`preflight` only) | `brulion-cli-<target>` (`brulion-cli-<ver>-<target>.tar.gz`/`.zip`), `brulion-tauri-source` (`brulion-<ver>-source.tar.gz`, `brulion-clipper-<ver>-chrome.zip`, `brulion-clipper-<ver>-firefox.xpi`), `brulion-tauri-release-bundle` (all release files + `SHA256SUMS.txt`, excluding unpacked WASM `site/`) |
 
 ### Continuous Integration Workflows
 
@@ -55,11 +55,12 @@ public repositories.
   dispatched run shares the `tauri-release-<tag>` concurrency group and starts once `handoff` ends.
 
 - **Pull request preflight (`pull_request`, `preflight` job only):** runs on PRs touching
-  `scripts/sync-versions.py`, `scripts/release.sh`, `scripts/build-wasm-plugins.sh`,
-  `rust/crates/brulion-wasm-plugins/builtin/SOURCE_SHA256`, `tests/scripts/tst_sync_versions.py`,
-  `tests/scripts/tst_release.sh`, `.github/workflows/tauri-release.yml`,
-  `.github/workflows/fdroid.yml`, `.github/workflows/wasm-pages.yml`,
-  `tests/scripts/tst_pages_workflows.py`, or `docs/RELEASE_TAURI.md`. Every non-push `preflight`
+  `.github/release-notes.md`, `scripts/sync-versions.py`, `scripts/release.sh`,
+  `scripts/build-wasm-plugins.sh`, `rust/crates/brulion-wasm-plugins/builtin/SOURCE_SHA256`,
+  `tests/scripts/tst_sync_versions.py`, `tests/scripts/tst_release.sh`,
+  `.github/workflows/tauri-release.yml`, `.github/workflows/fdroid.yml`,
+  `.github/workflows/wasm-pages.yml`, `tests/scripts/tst_pages_workflows.py`, or
+  `docs/RELEASE_TAURI.md`. Every non-push `preflight`
   run checks `python3 scripts/sync-versions.py --check`, `sha256sum -c --quiet
   rust/crates/brulion-wasm-plugins/builtin/SOURCE_SHA256` (so stale built-in WASM plugins fail
   before any release job builds), `bash -n scripts/release.sh`, YAML syntax of the five release
@@ -172,11 +173,14 @@ untouched). Never commit directly on `release`; fixes go on `main` followed by a
 
 Before tagging, update:
 
-1. **`.github/release-notes.md`** — GitHub Release description: English first (**What's new in
-   `{{VERSION}}`**, **Highlights**, download table, **Installation**, checksums) with the Polish
-   translation below inside `<details>` (**Po polsku** / **Nowości w `{{VERSION}}`**). Supported
-   placeholders expanded by `tauri-release.yml`: `{{VERSION}}`, `{{FILE_VERSION}}`, `{{TAG}}`,
-   `{{REPO}}`, `{{PAGES_URL}}`.
+1. **`.github/release-notes.md`** — concise **English-only** GitHub Release description with
+   exactly five parts in order: the one-line intro (`**Brulion {{VERSION}}** — …`),
+   `**What's new in {{VERSION}}**` covering **only this release** (no cumulative `From version …`
+   history paragraph and no generic `**Highlights**` list), the `| Platform | Download |` table,
+   `**Installation**`, and `SHA-256 checksums`. Do not add `<details>` Polish or German sections;
+   `tauri-release.yml` expands `{{VERSION}}`, `{{FILE_VERSION}}`, `{{TAG}}`, `{{REPO}}`, and
+   `{{PAGES_URL}}` and passes `generate_release_notes=true` so GitHub appends `## What's Changed`
+   and `**Full Changelog**` automatically.
 2. **In-app Changelog pages** — prepend a `## X.Y.Z — <date>` section to
    `docs/guide/en/Changelog.md`, `docs/guide/pl/Lista zmian.md`, and
    `docs/guide/de/Änderungsprotokoll.md` (wrap live syntax examples like `` `⏰ …` ``, `` `#tag` ``,
@@ -210,9 +214,10 @@ What a real run of `scripts/release.sh` does (on `main` with a clean working tre
    - Generates `fastlane/metadata/android/<locale>/changelogs/<versionCode>.txt` (≤ 500 characters,
      under the universal `versionCode` = `(major·1000000 + minor·1000 + patch)·10`, e.g.
      `480010.txt` for `0.48.1`; releases ≤ `0.48.0` kept names without the ABI digit such as
-     `48000.txt`) from `.github/release-notes.md` (English **What's new in …** for `en-US` and
-     other locales, Polish **Nowości w …** for `pl*`, and German **Neu in …** for `de*`, each with
-     a link to the full release notes).
+     `48000.txt`) from `.github/release-notes.md`: reads the English **What's new in …** bullets
+     (or a locale's own **Nowości w …** / **Neu in …** section if present) and writes them under
+     each locale's localized heading (`What's new in`, `Nowości w`, `Neu in`) and link to the full
+     release notes.
    - Commits the updated files on `main` as `"Release vX.Y.Z"`.
 3. **Fast-forward `release` & tag:** moves `release` to `main`'s HEAD and creates annotated tag
    `vX.Y.Z`.
@@ -458,7 +463,9 @@ What is in place:
   (`false` on pre-releases), `desktop_targets=all`, `android_universal=true`, and
   `android_aab=true`. `preflight` skips `push` events (`if: github.event_name != 'push'`) and all
   build/publish jobs stay gated on `workflow_dispatch`, so tag pushes never duplicate runs.
-- **Release notes & multilingual changelogs:** `.github/release-notes.md` (EN/PL) and
+- **Release notes & multilingual changelogs:** `.github/release-notes.md` (concise English-only:
+  intro, `**What's new in {{VERSION}}**`, download table, `**Installation**`, `SHA-256 checksums`;
+  GitHub appends `## What's Changed` and `**Full Changelog**`) and trilingual in-app changelogs
   `docs/guide/{en/Changelog.md,pl/Lista zmian.md,de/Änderungsprotokoll.md}` reference the Tauri v2
   desktop packages (`.AppImage`, `.deb`, `.rpm`, NSIS `.exe`, `.msi`, portable `.zip`, `.dmg`),
   `brulion-{{FILE_VERSION}}-arm64-v8a.apk` / `-armeabi-v7a.apk` / `-tauri.aab` (plus the F-Droid
