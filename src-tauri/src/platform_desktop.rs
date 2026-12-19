@@ -270,7 +270,7 @@ pub fn parse_deep_link_url(raw: &str) -> Option<DeepLinkAction> {
 // Cross-platform Autostart (`startAtLogin`)
 // ---------------------------------------------------------------------------
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", test))]
 const LINUX_AUTOSTART_FILE: &str = "io.github.januszbit.brulion.desktop";
 
 #[cfg(target_os = "macos")]
@@ -278,7 +278,10 @@ const MACOS_PLIST_FILE: &str = "io.github.januszbit.brulion.plist";
 
 #[cfg(any(target_os = "linux", test))]
 fn linux_desktop_entry(exe_path: &Path) -> String {
-    let exe = exe_path.to_string_lossy().replace('"', "\\\"");
+    let exe = exe_path
+        .to_string_lossy()
+        .replace('\\', "\\\\")
+        .replace('"', "\\\"");
     format!(
         "[Desktop Entry]\n\
          Type=Application\n\
@@ -289,7 +292,8 @@ fn linux_desktop_entry(exe_path: &Path) -> String {
          Icon=io.github.januszbit.brulion\n\
          Terminal=false\n\
          Categories=Office;Utility;\n\
-         X-GNOME-Autostart-enabled=true\n"
+         X-GNOME-Autostart-enabled=true\n\
+         X-KDE-autostart-phase=2\n"
     )
 }
 
@@ -325,7 +329,7 @@ fn apply_linux_autostart_in(
     enabled: bool,
     exe_path: &Path,
 ) -> Result<(), String> {
-    let entry_path = autostart_dir.join("io.github.januszbit.brulion.desktop");
+    let entry_path = autostart_dir.join(LINUX_AUTOSTART_FILE);
     if enabled {
         fs::create_dir_all(autostart_dir)
             .map_err(|e| format!("cannot create autostart dir: {e}"))?;
@@ -338,33 +342,384 @@ fn apply_linux_autostart_in(
     Ok(())
 }
 
+/// Environment inputs for resolving a stable Linux autostart executable (AppImage and NixOS).
+#[cfg(any(target_os = "linux", test))]
+struct LinuxAutostartEnv {
+    appimage: Option<std::ffi::OsString>,
+    path: Option<std::ffi::OsString>,
+    nix_store_prefix: PathBuf,
+    fallback_bin_dirs: Vec<PathBuf>,
+}
+
+#[cfg(target_os = "linux")]
+impl LinuxAutostartEnv {
+    fn from_process() -> Self {
+        let home = std::env::var_os("HOME")
+            .filter(|v| !v.is_empty())
+            .map(PathBuf::from);
+        let user = std::env::var_os("USER").filter(|v| !v.is_empty());
+        let xdg_state_home = std::env::var_os("XDG_STATE_HOME")
+            .filter(|v| !v.is_empty())
+            .map(PathBuf::from);
+        let fallback_bin_dirs =
+            nix_fallback_bin_dirs(home.as_deref(), user.as_deref(), xdg_state_home.as_deref());
+        Self {
+            appimage: std::env::var_os("APPIMAGE"),
+            path: std::env::var_os("PATH"),
+            nix_store_prefix: PathBuf::from("/nix/store"),
+            fallback_bin_dirs,
+        }
+    }
+}
+
+/// Standard Nix / NixOS profile `bin` directories checked when `$PATH` is minimal.
+#[cfg(any(target_os = "linux", test))]
+fn nix_fallback_bin_dirs(
+    home: Option<&Path>,
+    user: Option<&std::ffi::OsStr>,
+    xdg_state_home: Option<&Path>,
+) -> Vec<PathBuf> {
+    let mut dirs = Vec::new();
+    if let Some(u) = user {
+        let mut comps = Path::new(u).components();
+        if matches!(comps.next(), Some(std::path::Component::Normal(_))) && comps.next().is_none() {
+            dirs.push(Path::new("/etc/profiles/per-user").join(u).join("bin"));
+        }
+    }
+    if let Some(h) = home {
+        dirs.push(h.join(".nix-profile").join("bin"));
+    }
+    if let Some(state) = xdg_state_home {
+        dirs.push(state.join("nix").join("profile").join("bin"));
+    } else if let Some(h) = home {
+        dirs.push(
+            h.join(".local")
+                .join("state")
+                .join("nix")
+                .join("profile")
+                .join("bin"),
+        );
+    }
+    dirs.push(PathBuf::from("/run/current-system/sw/bin"));
+    dirs.push(PathBuf::from("/nix/var/nix/profiles/default/bin"));
+    dirs
+}
+
+/// Recovers the wrapper's logical program name from a Nix `makeWrapper` / `wrapGAppsHook3`
+/// binary name (e.g. `.brulion-wrapped` or `..brulion-wrapped-wrapped` -> `brulion`).
+#[cfg(any(target_os = "linux", test))]
+fn unwrap_nix_wrapper_name(mut name: &str) -> &str {
+    while let Some(inner) = name
+        .strip_prefix('.')
+        .and_then(|s| s.strip_suffix("-wrapped"))
+    {
+        if inner.is_empty() {
+            break;
+        }
+        name = inner;
+    }
+    name
+}
+
+#[cfg(any(target_os = "linux", test))]
+fn is_nix_wrapped_binary(path: &Path) -> bool {
+    path.file_name()
+        .and_then(|s| s.to_str())
+        .is_some_and(|name| unwrap_nix_wrapper_name(name) != name)
+}
+
+#[cfg(any(target_os = "linux", test))]
+fn is_executable_file(path: &Path) -> bool {
+    let Ok(meta) = fs::metadata(path) else {
+        return false;
+    };
+    if !meta.is_file() {
+        return false;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        meta.permissions().mode() & 0o111 != 0
+    }
+    #[cfg(not(unix))]
+    {
+        true
+    }
+}
+
+/// Resolves the executable path to write into `~/.config/autostart/io.github.januszbit.brulion.desktop`.
+///
+/// Precedence:
+/// 1. `$APPIMAGE` when running from an AppImage mount.
+/// 2. On Nix / NixOS (when `current_exe` is under `/nix/store`), a stable profile symlink outside
+///    `/nix/store` (e.g. `/run/current-system/sw/bin/brulion` or `~/.nix-profile/bin/brulion`)
+///    pointing to the wrapped launcher in `/nix/store`, so upgrades and garbage collection never
+///    leave a stale path and `wrapGAppsHook3` environment variables stay intact.
+/// 3. If no profile symlink exists (e.g. `nix run`), the unwrapped sibling wrapper in the same
+///    `/nix/store/.../bin/` directory instead of `.brulion-wrapped`.
+/// 4. Otherwise `current_exe` itself.
 #[cfg(any(target_os = "linux", test))]
 fn resolve_linux_autostart_exe(
-    appimage_env: Option<std::ffi::OsString>,
+    env: &LinuxAutostartEnv,
     current_exe: std::io::Result<PathBuf>,
 ) -> Result<PathBuf, String> {
-    if let Some(appimage) = appimage_env
+    if let Some(appimage) = env.appimage.as_ref()
         && !appimage.is_empty()
         && !appimage.to_string_lossy().trim().is_empty()
     {
         return Ok(PathBuf::from(appimage));
     }
-    current_exe.map_err(|e| format!("cannot locate binary: {e}"))
+    let exe = current_exe.map_err(|e| format!("cannot locate binary: {e}"))?;
+    if !exe.starts_with(&env.nix_store_prefix) {
+        return Ok(exe);
+    }
+    let Some(file_name) = exe.file_name().and_then(|s| s.to_str()) else {
+        return Ok(exe);
+    };
+    let logical_name = unwrap_nix_wrapper_name(file_name);
+    let canonical_store =
+        fs::canonicalize(&env.nix_store_prefix).unwrap_or_else(|_| env.nix_store_prefix.clone());
+
+    let path_dirs: Vec<PathBuf> = env
+        .path
+        .as_deref()
+        .map(|p| std::env::split_paths(p).collect())
+        .unwrap_or_default();
+
+    for dir in path_dirs.iter().chain(env.fallback_bin_dirs.iter()) {
+        if !dir.is_absolute()
+            || dir.starts_with(&env.nix_store_prefix)
+            || dir.starts_with(&canonical_store)
+        {
+            continue;
+        }
+        let candidate = dir.join(logical_name);
+        if !is_executable_file(&candidate) {
+            continue;
+        }
+        let Ok(canonical_target) = fs::canonicalize(&candidate) else {
+            continue;
+        };
+        let in_nix_store = canonical_target.starts_with(&env.nix_store_prefix)
+            || canonical_target.starts_with(&canonical_store);
+        if in_nix_store && !is_nix_wrapped_binary(&canonical_target) {
+            return Ok(std::path::absolute(&candidate).unwrap_or(candidate));
+        }
+    }
+
+    if logical_name != file_name {
+        let sibling = exe.with_file_name(logical_name);
+        if is_executable_file(&sibling) {
+            return Ok(sibling);
+        }
+    }
+    Ok(exe)
+}
+
+#[cfg(any(target_os = "linux", test))]
+#[derive(Debug, PartialEq, Eq)]
+struct ParsedAutostartEntry {
+    exec_program: Option<PathBuf>,
+    disabled: bool,
+}
+
+#[cfg(any(target_os = "linux", test))]
+fn parse_desktop_exec_program(value: &str) -> Option<PathBuf> {
+    let s = value.trim_start();
+    if s.is_empty() {
+        return None;
+    }
+    let mut out = String::new();
+    let mut chars = s.chars();
+    if s.starts_with('"') {
+        chars.next();
+        let mut escaped = false;
+        let mut closed = false;
+        for ch in chars {
+            if escaped {
+                out.push(ch);
+                escaped = false;
+            } else if ch == '\\' {
+                escaped = true;
+            } else if ch == '"' {
+                closed = true;
+                break;
+            } else {
+                out.push(ch);
+            }
+        }
+        if !closed {
+            return None;
+        }
+    } else {
+        let mut escaped = false;
+        for ch in chars {
+            if escaped {
+                out.push(ch);
+                escaped = false;
+            } else if ch == '\\' {
+                escaped = true;
+            } else if ch.is_whitespace() {
+                break;
+            } else {
+                out.push(ch);
+            }
+        }
+    }
+    if out.is_empty() {
+        None
+    } else {
+        Some(PathBuf::from(out))
+    }
+}
+
+#[cfg(any(target_os = "linux", test))]
+fn parse_linux_autostart_entry(content: &str) -> ParsedAutostartEntry {
+    let mut in_desktop_entry = false;
+    let mut exec_program = None;
+    let mut disabled = false;
+
+    for raw_line in content.lines() {
+        let line = raw_line.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        if line.starts_with('[') && line.ends_with(']') {
+            in_desktop_entry = line == "[Desktop Entry]";
+            continue;
+        }
+        if !in_desktop_entry {
+            continue;
+        }
+        let Some((key, val)) = line.split_once('=') else {
+            continue;
+        };
+        let key = key.trim();
+        let val = val.trim();
+        match key {
+            "Exec" if exec_program.is_none() => {
+                exec_program = parse_desktop_exec_program(val);
+            }
+            "Hidden" if val.eq_ignore_ascii_case("true") => {
+                disabled = true;
+            }
+            "X-GNOME-Autostart-enabled" if val.eq_ignore_ascii_case("false") => {
+                disabled = true;
+            }
+            _ => {}
+        }
+    }
+
+    ParsedAutostartEntry {
+        exec_program,
+        disabled,
+    }
+}
+
+#[cfg(any(target_os = "linux", test))]
+fn needs_nix_autostart_repair(
+    entry_exec: &Path,
+    resolved_exe: &Path,
+    nix_store_prefix: &Path,
+) -> bool {
+    if !entry_exec.starts_with(nix_store_prefix) || entry_exec == resolved_exe {
+        return false;
+    }
+    if is_nix_wrapped_binary(resolved_exe) {
+        return !entry_exec.exists();
+    }
+    is_nix_wrapped_binary(entry_exec)
+        || !resolved_exe.starts_with(nix_store_prefix)
+        || !entry_exec.exists()
+}
+
+/// Repairs a user autostart entry previously written with a `/nix/store/.../.brulion-wrapped`
+/// or stale store-pinned path, returning `Ok(Some((old_exec, new_exec)))` when updated.
+///
+/// Leaves disabled entries (`Hidden=true` or `X-GNOME-Autostart-enabled=false`), symlinks (such
+/// as Home Manager managed entries), and non-Nix custom commands untouched.
+#[cfg(any(target_os = "linux", test))]
+fn repair_linux_autostart_in(
+    autostart_dir: &Path,
+    env: &LinuxAutostartEnv,
+    current_exe: std::io::Result<PathBuf>,
+) -> Result<Option<(PathBuf, PathBuf)>, String> {
+    let entry_path = autostart_dir.join(LINUX_AUTOSTART_FILE);
+    let meta = match fs::symlink_metadata(&entry_path) {
+        Ok(m) => m,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(format!("cannot inspect autostart entry: {e}")),
+    };
+    if meta.file_type().is_symlink() || !meta.is_file() {
+        return Ok(None);
+    }
+
+    let content =
+        fs::read_to_string(&entry_path).map_err(|e| format!("cannot read autostart entry: {e}"))?;
+    let parsed = parse_linux_autostart_entry(&content);
+    if parsed.disabled {
+        return Ok(None);
+    }
+    let Some(entry_exec) = parsed.exec_program else {
+        return Ok(None);
+    };
+    if !entry_exec.starts_with(&env.nix_store_prefix) {
+        return Ok(None);
+    }
+
+    let resolved_exe = resolve_linux_autostart_exe(env, current_exe)?;
+    if !needs_nix_autostart_repair(&entry_exec, &resolved_exe, &env.nix_store_prefix) {
+        return Ok(None);
+    }
+
+    apply_linux_autostart_in(autostart_dir, true, &resolved_exe)?;
+    Ok(Some((entry_exec, resolved_exe)))
+}
+
+#[cfg(target_os = "linux")]
+fn linux_xdg_config_dir() -> Result<PathBuf, String> {
+    std::env::var_os("XDG_CONFIG_HOME")
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from)
+        .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")))
+        .ok_or_else(|| "cannot resolve XDG config directory".to_owned())
+}
+
+#[cfg(target_os = "linux")]
+fn repair_linux_autostart_entry() {
+    let Ok(config_dir) = linux_xdg_config_dir() else {
+        return;
+    };
+    let autostart_dir = config_dir.join("autostart");
+    let env = LinuxAutostartEnv::from_process();
+    match repair_linux_autostart_in(&autostart_dir, &env, std::env::current_exe()) {
+        Ok(Some((old_exe, new_exe))) => {
+            log::info!(
+                "repaired Linux autostart entry {}: {} -> {}",
+                autostart_dir.join(LINUX_AUTOSTART_FILE).display(),
+                old_exe.display(),
+                new_exe.display()
+            );
+        }
+        Ok(None) => {}
+        Err(err) => {
+            log::warn!("cannot repair Linux autostart entry: {err}");
+        }
+    }
 }
 
 /// Applies the OS autostart registration (`startAtLogin`) on desktop platforms.
 pub fn apply_os_autostart(enabled: bool) -> Result<(), String> {
     #[cfg(target_os = "linux")]
     {
-        let exe =
-            resolve_linux_autostart_exe(std::env::var_os("APPIMAGE"), std::env::current_exe())?;
-        let config_dir = std::env::var_os("XDG_CONFIG_HOME")
-            .filter(|v| !v.is_empty())
-            .map(PathBuf::from)
-            .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")))
-            .ok_or_else(|| "cannot resolve XDG config directory".to_owned())?;
-        let _ = LINUX_AUTOSTART_FILE;
-        apply_linux_autostart_in(&config_dir.join("autostart"), enabled, &exe)
+        let autostart_dir = linux_xdg_config_dir()?.join("autostart");
+        if enabled {
+            let env = LinuxAutostartEnv::from_process();
+            let exe = resolve_linux_autostart_exe(&env, std::env::current_exe())?;
+            apply_linux_autostart_in(&autostart_dir, true, &exe)
+        } else {
+            apply_linux_autostart_in(&autostart_dir, false, Path::new(""))
+        }
     }
 
     #[cfg(target_os = "macos")]
@@ -1349,6 +1704,9 @@ pub fn setup<R: Runtime>(app: &AppHandle<R>) {
     #[cfg(desktop)]
     apply_global_shortcut(app, &cfg.global_capture_shortcut);
 
+    #[cfg(target_os = "linux")]
+    repair_linux_autostart_entry();
+
     // Queue any `brulion://` arguments passed on startup.
     let cli_urls: Vec<String> = std::env::args()
         .skip(1)
@@ -1472,6 +1830,7 @@ mod tests {
         let text = fs::read_to_string(&desktop_file).unwrap();
         assert!(text.contains("Exec=\"/usr/bin/brulion\" --hidden"));
         assert!(text.contains("X-GNOME-Autostart-enabled=true"));
+        assert!(text.contains("X-KDE-autostart-phase=2"));
 
         apply_linux_autostart_in(tmp.path(), false, exe).unwrap();
         assert!(!desktop_file.exists());
@@ -1484,25 +1843,392 @@ mod tests {
     #[test]
     fn resolve_linux_autostart_exe_prefers_appimage_env() {
         let ephemeral = PathBuf::from("/tmp/.mount_BrulionXYZ/usr/bin/brulion");
-        let resolved = resolve_linux_autostart_exe(
-            Some(std::ffi::OsString::from(
+        let env_with_appimage = LinuxAutostartEnv {
+            appimage: Some(std::ffi::OsString::from(
                 "/home/user/Applications/Brulion.AppImage",
             )),
-            Ok(ephemeral.clone()),
-        )
-        .unwrap();
+            path: None,
+            nix_store_prefix: PathBuf::from("/nix/store"),
+            fallback_bin_dirs: Vec::new(),
+        };
+        let resolved =
+            resolve_linux_autostart_exe(&env_with_appimage, Ok(ephemeral.clone())).unwrap();
         assert_eq!(
             resolved,
             PathBuf::from("/home/user/Applications/Brulion.AppImage")
         );
 
-        let fallback =
-            resolve_linux_autostart_exe(Some(std::ffi::OsString::from("")), Ok(ephemeral.clone()))
-                .unwrap();
+        let env_empty = LinuxAutostartEnv {
+            appimage: Some(std::ffi::OsString::from("")),
+            path: None,
+            nix_store_prefix: PathBuf::from("/nix/store"),
+            fallback_bin_dirs: Vec::new(),
+        };
+        let fallback = resolve_linux_autostart_exe(&env_empty, Ok(ephemeral.clone())).unwrap();
         assert_eq!(fallback, ephemeral);
 
-        let none_fallback = resolve_linux_autostart_exe(None, Ok(ephemeral.clone())).unwrap();
+        let env_none = LinuxAutostartEnv {
+            appimage: None,
+            path: None,
+            nix_store_prefix: PathBuf::from("/nix/store"),
+            fallback_bin_dirs: Vec::new(),
+        };
+        let none_fallback = resolve_linux_autostart_exe(&env_none, Ok(ephemeral.clone())).unwrap();
         assert_eq!(none_fallback, ephemeral);
+    }
+
+    #[test]
+    fn unwrap_nix_wrapper_name_strips_nested_wrapper_affixes() {
+        assert_eq!(unwrap_nix_wrapper_name(".brulion-wrapped"), "brulion");
+        assert_eq!(
+            unwrap_nix_wrapper_name("..brulion-wrapped-wrapped"),
+            "brulion"
+        );
+        assert_eq!(
+            unwrap_nix_wrapper_name(".brulion-żółć-wrapped"),
+            "brulion-żółć"
+        );
+        assert_eq!(unwrap_nix_wrapper_name("brulion"), "brulion");
+        assert_eq!(unwrap_nix_wrapper_name(".brulion"), ".brulion");
+        assert_eq!(
+            unwrap_nix_wrapper_name("brulion-wrapped"),
+            "brulion-wrapped"
+        );
+        assert_eq!(unwrap_nix_wrapper_name(".-wrapped"), ".-wrapped");
+    }
+
+    #[test]
+    fn nix_fallback_bin_dirs_orders_user_profiles_before_system_and_rejects_traversal() {
+        let home = Path::new("/home/dinosaur");
+        let dirs = nix_fallback_bin_dirs(Some(home), Some(std::ffi::OsStr::new("dinosaur")), None);
+        assert_eq!(
+            dirs,
+            vec![
+                PathBuf::from("/etc/profiles/per-user/dinosaur/bin"),
+                PathBuf::from("/home/dinosaur/.nix-profile/bin"),
+                PathBuf::from("/home/dinosaur/.local/state/nix/profile/bin"),
+                PathBuf::from("/run/current-system/sw/bin"),
+                PathBuf::from("/nix/var/nix/profiles/default/bin"),
+            ]
+        );
+
+        let custom_state = nix_fallback_bin_dirs(
+            Some(home),
+            Some(std::ffi::OsStr::new("../root")),
+            Some(Path::new("/srv/state")),
+        );
+        assert_eq!(
+            custom_state,
+            vec![
+                PathBuf::from("/home/dinosaur/.nix-profile/bin"),
+                PathBuf::from("/srv/state/nix/profile/bin"),
+                PathBuf::from("/run/current-system/sw/bin"),
+                PathBuf::from("/nix/var/nix/profiles/default/bin"),
+            ]
+        );
+    }
+
+    #[test]
+    fn parse_linux_autostart_entry_handles_quotes_escapes_diacritics_and_disabled_flags() {
+        let old_brulion = "[Desktop Entry]\n\
+            Type=Application\n\
+            Exec=\"/nix/store/w2i7-brulion-0.46.0/bin/.brulion-wrapped\" --hidden\n\
+            X-GNOME-Autostart-enabled=true\n";
+        assert_eq!(
+            parse_linux_autostart_entry(old_brulion),
+            ParsedAutostartEntry {
+                exec_program: Some(PathBuf::from(
+                    "/nix/store/w2i7-brulion-0.46.0/bin/.brulion-wrapped"
+                )),
+                disabled: false,
+            }
+        );
+
+        let unquoted_with_escaped_space = "[Desktop Entry]\n\
+            Exec=/nix/store/abc\\ ąćęłńóśźż/bin/brulion --hidden\n\
+            [Desktop Action extra]\n\
+            Hidden=true\n\
+            Exec=/usr/bin/other\n";
+        assert_eq!(
+            parse_linux_autostart_entry(unquoted_with_escaped_space),
+            ParsedAutostartEntry {
+                exec_program: Some(PathBuf::from("/nix/store/abc ąćęłńóśźż/bin/brulion")),
+                disabled: false,
+            }
+        );
+
+        let kde_hidden = "[Desktop Entry]\n\
+            Exec=/nix/store/abc/bin/.brulion-wrapped --hidden\n\
+            Hidden=true\n";
+        assert!(parse_linux_autostart_entry(kde_hidden).disabled);
+
+        let gnome_disabled = "[Desktop Entry]\n\
+            Exec=\"/nix/store/abc/bin/.brulion-wrapped\" --hidden\n\
+            X-GNOME-Autostart-enabled=false\n";
+        assert!(parse_linux_autostart_entry(gnome_disabled).disabled);
+
+        assert_eq!(
+            parse_desktop_exec_program("\"/tmp/notatki \\\"żółć\\\"/brulion\" --hidden"),
+            Some(PathBuf::from("/tmp/notatki \"żółć\"/brulion"))
+        );
+        assert_eq!(
+            parse_desktop_exec_program("\"/unclosed/path --hidden"),
+            None
+        );
+    }
+
+    #[test]
+    fn repair_linux_autostart_unwraps_sibling_and_respects_disabled_and_custom_entries() {
+        let tmp = tempfile::tempdir().unwrap();
+        let nix_store = tmp.path().join("nix-store");
+        let pkg_bin = nix_store.join("fa1w-brulion-tauri-0.50.5").join("bin");
+        fs::create_dir_all(&pkg_bin).unwrap();
+        let wrapper = pkg_bin.join("brulion");
+        let wrapped = pkg_bin.join(".brulion-wrapped");
+        fs::write(&wrapper, "#!/bin/sh\n").unwrap();
+        fs::write(&wrapped, "elf").unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(&wrapper, fs::Permissions::from_mode(0o755)).unwrap();
+            fs::set_permissions(&wrapped, fs::Permissions::from_mode(0o755)).unwrap();
+        }
+
+        let autostart_dir = tmp.path().join("autostart");
+        let env = LinuxAutostartEnv {
+            appimage: None,
+            path: None,
+            nix_store_prefix: nix_store.clone(),
+            fallback_bin_dirs: Vec::new(),
+        };
+
+        // Missing file is a no-op and never creates an autostart entry.
+        assert_eq!(
+            repair_linux_autostart_in(&autostart_dir, &env, Ok(wrapped.clone())).unwrap(),
+            None
+        );
+        assert!(!autostart_dir.join(LINUX_AUTOSTART_FILE).exists());
+
+        // Broken `.brulion-wrapped` entry is repaired to the sibling wrapper.
+        let old_wrapped = nix_store
+            .join("w2i7-brulion-tauri-0.46.0")
+            .join("bin")
+            .join(".brulion-wrapped");
+        apply_linux_autostart_in(&autostart_dir, true, &old_wrapped).unwrap();
+        let repaired = repair_linux_autostart_in(&autostart_dir, &env, Ok(wrapped.clone()))
+            .unwrap()
+            .expect("wrapped entry should be repaired");
+        assert_eq!(repaired, (old_wrapped.clone(), wrapper.clone()));
+        let text = fs::read_to_string(autostart_dir.join(LINUX_AUTOSTART_FILE)).unwrap();
+        assert!(text.contains(&format!("Exec=\"{}\" --hidden", wrapper.display())));
+
+        // A second pass is a no-op once repaired.
+        assert_eq!(
+            repair_linux_autostart_in(&autostart_dir, &env, Ok(wrapped.clone())).unwrap(),
+            None
+        );
+
+        // User-disabled entries (`Hidden=true` or `X-GNOME-Autostart-enabled=false`) stay untouched.
+        let entry_path = autostart_dir.join(LINUX_AUTOSTART_FILE);
+        let hidden_content = format!(
+            "[Desktop Entry]\nType=Application\nExec=\"{}\" --hidden\nHidden=true\n",
+            old_wrapped.display()
+        );
+        fs::write(&entry_path, &hidden_content).unwrap();
+        assert_eq!(
+            repair_linux_autostart_in(&autostart_dir, &env, Ok(wrapped.clone())).unwrap(),
+            None
+        );
+        assert_eq!(fs::read_to_string(&entry_path).unwrap(), hidden_content);
+
+        let gnome_off = format!(
+            "[Desktop Entry]\nType=Application\nExec=\"{}\" --hidden\nX-GNOME-Autostart-enabled=false\n",
+            old_wrapped.display()
+        );
+        fs::write(&entry_path, &gnome_off).unwrap();
+        assert_eq!(
+            repair_linux_autostart_in(&autostart_dir, &env, Ok(wrapped.clone())).unwrap(),
+            None
+        );
+        assert_eq!(fs::read_to_string(&entry_path).unwrap(), gnome_off);
+
+        // Non-Nix custom launcher stays untouched.
+        let custom = "[Desktop Entry]\nType=Application\nExec=/usr/local/bin/my-brulion --hidden\n";
+        fs::write(&entry_path, custom).unwrap();
+        assert_eq!(
+            repair_linux_autostart_in(&autostart_dir, &env, Ok(wrapped)).unwrap(),
+            None
+        );
+        assert_eq!(fs::read_to_string(&entry_path).unwrap(), custom);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn resolve_linux_autostart_exe_prefers_stable_nix_profile_over_store_wrapped_binary() {
+        use std::os::unix::fs::{PermissionsExt, symlink};
+
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("Środowisko ąćęłńóśźż");
+        let nix_store = root.join("nix-store");
+        let pkg_bin = nix_store.join("fa1w-brulion-tauri-0.50.5").join("bin");
+        let non_nix_bin = root.join("usr-bin");
+        let bad_link_bin = root.join("bad-profile-bin");
+        let system_sw_bin = root.join("run-current-system-sw-bin");
+        for dir in [&pkg_bin, &non_nix_bin, &bad_link_bin, &system_sw_bin] {
+            fs::create_dir_all(dir).unwrap();
+        }
+
+        let wrapper = pkg_bin.join("brulion");
+        let wrapped = pkg_bin.join(".brulion-wrapped");
+        let non_nix_exe = non_nix_bin.join("brulion");
+        for file in [&wrapper, &wrapped, &non_nix_exe] {
+            fs::write(file, "#!/bin/sh\n").unwrap();
+            fs::set_permissions(file, fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        // A broken symlink pointing directly to `.brulion-wrapped` must be skipped.
+        symlink(&wrapped, bad_link_bin.join("brulion")).unwrap();
+        // A real NixOS profile symlink points to the `wrapGAppsHook3` wrapper (`bin/brulion`).
+        let stable_link = system_sw_bin.join("brulion");
+        symlink(&wrapper, &stable_link).unwrap();
+
+        // `$PATH` resolves the stable Nix profile link, skipping relative dirs, store dirs,
+        // non-Nix binaries, and links to `.brulion-wrapped`.
+        let path_env = std::env::join_paths([
+            PathBuf::from("relative/bin"),
+            pkg_bin.clone(),
+            non_nix_bin.clone(),
+            bad_link_bin.clone(),
+            system_sw_bin.clone(),
+        ])
+        .unwrap();
+        let env_from_path = LinuxAutostartEnv {
+            appimage: None,
+            path: Some(path_env),
+            nix_store_prefix: nix_store.clone(),
+            fallback_bin_dirs: Vec::new(),
+        };
+        assert_eq!(
+            resolve_linux_autostart_exe(&env_from_path, Ok(wrapped.clone())).unwrap(),
+            stable_link
+        );
+
+        // Even with an empty `$PATH`, `fallback_bin_dirs` finds the stable NixOS profile link.
+        let env_from_fallback = LinuxAutostartEnv {
+            appimage: None,
+            path: None,
+            nix_store_prefix: nix_store.clone(),
+            fallback_bin_dirs: vec![system_sw_bin],
+        };
+        assert_eq!(
+            resolve_linux_autostart_exe(&env_from_fallback, Ok(wrapped.clone())).unwrap(),
+            stable_link
+        );
+
+        // Without any profile symlink (e.g. `nix run`), fall back to the unwrapped store sibling
+        // `bin/brulion` rather than `bin/.brulion-wrapped`.
+        let env_nix_run = LinuxAutostartEnv {
+            appimage: None,
+            path: Some(std::env::join_paths([non_nix_bin]).unwrap()),
+            nix_store_prefix: nix_store,
+            fallback_bin_dirs: Vec::new(),
+        };
+        assert_eq!(
+            resolve_linux_autostart_exe(&env_nix_run, Ok(wrapped)).unwrap(),
+            wrapper
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn repair_linux_autostart_migrates_old_wrapped_and_store_entries_and_skips_symlinks() {
+        use std::os::unix::fs::{PermissionsExt, symlink};
+
+        let tmp = tempfile::tempdir().unwrap();
+        let nix_store = tmp.path().join("nix-store");
+        let old_bin = nix_store.join("w2i7-brulion-tauri-0.46.0").join("bin");
+        let new_bin = nix_store.join("fa1w-brulion-tauri-0.50.5").join("bin");
+        let system_sw_bin = tmp.path().join("run-current-system-sw-bin");
+        let autostart_dir = tmp.path().join("config-autostart");
+        for dir in [&old_bin, &new_bin, &system_sw_bin, &autostart_dir] {
+            fs::create_dir_all(dir).unwrap();
+        }
+
+        let old_wrapper = old_bin.join("brulion");
+        let old_wrapped = old_bin.join(".brulion-wrapped");
+        let new_wrapper = new_bin.join("brulion");
+        let new_wrapped = new_bin.join(".brulion-wrapped");
+        for file in [&old_wrapper, &old_wrapped, &new_wrapper, &new_wrapped] {
+            fs::write(file, "#!/bin/sh\n").unwrap();
+            fs::set_permissions(file, fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        let stable_link = system_sw_bin.join("brulion");
+        symlink(&new_wrapper, &stable_link).unwrap();
+
+        let env = LinuxAutostartEnv {
+            appimage: None,
+            path: None,
+            nix_store_prefix: nix_store.clone(),
+            fallback_bin_dirs: vec![system_sw_bin],
+        };
+
+        // 1. Old 0.46.0 entry pointing at `.brulion-wrapped` (exact bug reported on NixOS) is
+        //    migrated to `/run/current-system/sw/bin/brulion` with `X-KDE-autostart-phase=2`.
+        let entry_path = autostart_dir.join(LINUX_AUTOSTART_FILE);
+        fs::write(
+            &entry_path,
+            format!(
+                "[Desktop Entry]\n\
+                 Type=Application\n\
+                 Version=1.0\n\
+                 Name=Brulion\n\
+                 Exec=\"{}\" --hidden\n\
+                 X-GNOME-Autostart-enabled=true\n",
+                old_wrapped.display()
+            ),
+        )
+        .unwrap();
+        let migrated = repair_linux_autostart_in(&autostart_dir, &env, Ok(new_wrapped.clone()))
+            .unwrap()
+            .expect("stale wrapped entry should be migrated");
+        assert_eq!(migrated, (old_wrapped, stable_link.clone()));
+        let text = fs::read_to_string(&entry_path).unwrap();
+        assert!(text.contains(&format!("Exec=\"{}\" --hidden", stable_link.display())));
+        assert!(text.contains("X-KDE-autostart-phase=2"));
+        assert_eq!(
+            repair_linux_autostart_in(&autostart_dir, &env, Ok(new_wrapped.clone())).unwrap(),
+            None
+        );
+
+        // 2. Existing store-pinned `bin/brulion` entry is also migrated to the stable profile link.
+        apply_linux_autostart_in(&autostart_dir, true, &old_wrapper).unwrap();
+        let migrated_store =
+            repair_linux_autostart_in(&autostart_dir, &env, Ok(new_wrapped.clone()))
+                .unwrap()
+                .expect("store-pinned entry should migrate to stable link");
+        assert_eq!(migrated_store, (old_wrapper.clone(), stable_link));
+
+        // 3. Declarative symlink (e.g. Home Manager entry pointing into `/nix/store`) is left alone.
+        fs::remove_file(&entry_path).unwrap();
+        let hm_store_desktop = nix_store.join("hm-brulion.desktop");
+        fs::write(
+            &hm_store_desktop,
+            format!(
+                "[Desktop Entry]\nType=Application\nExec={} --hidden\n",
+                old_wrapper.display()
+            ),
+        )
+        .unwrap();
+        symlink(&hm_store_desktop, &entry_path).unwrap();
+        assert_eq!(
+            repair_linux_autostart_in(&autostart_dir, &env, Ok(new_wrapped)).unwrap(),
+            None
+        );
+        assert!(
+            fs::symlink_metadata(&entry_path)
+                .unwrap()
+                .file_type()
+                .is_symlink()
+        );
     }
 
     #[test]
