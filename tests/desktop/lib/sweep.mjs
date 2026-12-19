@@ -180,7 +180,7 @@ export async function verifyDesktopPopup(
     if (dismissFn) {
       await dismissFn();
     } else if (dismissMode === 'outside-click' && outsideClickFn) {
-      await outsideClickFn();
+      await outsideClickFn(popup.geometry);
     } else {
       await app.key('Escape');
     }
@@ -193,7 +193,8 @@ export async function verifyDesktopPopup(
     try {
       await openFn();
       await app.waitFor(popupSelector, 15_000);
-      await outsideClickFn();
+      const [reopened] = await app.find(popupSelector).catch(() => []);
+      await outsideClickFn(reopened?.geometry ?? popup.geometry);
       await app.waitFor({ ...popupSelector, gone: true }, 10_000);
     } catch (err) {
       issues.push(`${id}: failed to dismiss via outside-click (${err.message})`);
@@ -685,12 +686,29 @@ export async function runDesktopQaSweep(
       await app.idle();
     };
 
-    const clickSafePageOutside = async () => {
-      const [bar] = await app.find({ objectName: 'page-meta-bar' });
-      if (bar?.geometry && bar.geometry.width > 40) {
+    const pointInsideRect = (x, y, rect, pad = 12) =>
+      Boolean(
+        rect &&
+          x >= rect.x - pad &&
+          x <= rect.x + rect.width + pad &&
+          y >= rect.y - pad &&
+          y <= rect.y + rect.height + pad,
+      );
+
+    const clickSafePageOutside = async (popupRect = null) => {
+      const [pv] = await app.find({ objectName: 'page-view' });
+      if (pv?.geometry) {
+        const px = Math.round(pv.geometry.x + 12);
+        const py = Math.round(pv.geometry.y + 12);
+        if (!pointInsideRect(px, py, popupRect)) {
+          await app.click({ x: px, y: py });
+          return;
+        }
+      }
+      if (popupRect && popupRect.x >= 40) {
         await app.click({
-          x: Math.round(bar.geometry.x + bar.geometry.width - 12),
-          y: Math.round(bar.geometry.y + bar.geometry.height / 2),
+          x: Math.round(popupRect.x - 24),
+          y: Math.max(24, Math.round(popupRect.y + 12)),
         });
         return;
       }

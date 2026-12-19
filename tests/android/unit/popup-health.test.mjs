@@ -264,4 +264,23 @@ test('verifyDesktopPopup passes on clean open+Escape cycle and fails on clipping
   });
   assert.equal(stuckRes.ok, false);
   assert.ok(stuckRes.issues.some((i) => /Escape|stayed open/i.test(i)));
+
+  // 4. escape+outside passes popup geometry to outsideClickFn so clicks land outside right-anchored menus.
+  let receivedRect = null;
+  const outsideApp = makeMockApp({
+    rect: { x: 920, y: 80, width: 240, height: 320 },
+    items: [{ handle: 'h2', objectName: 'item-1', text: 'Akcja', visible: true, onScreen: true }],
+  });
+  const outsideRes = await verifyDesktopPopup(outsideApp, {
+    id: 'test-menu',
+    openFn: async () => outsideApp.openMenu(),
+    popupSelector: { objectName: 'test-menu' },
+    dismissMode: 'escape+outside',
+    outsideClickFn: async (rect) => {
+      receivedRect = rect;
+      await outsideApp.key('Escape');
+    },
+  });
+  assert.equal(outsideRes.ok, true, `unexpected escape+outside issues: ${outsideRes.issues.join('; ')}`);
+  assert.deepEqual(receivedRect, { x: 920, y: 80, width: 240, height: 320 });
 });
