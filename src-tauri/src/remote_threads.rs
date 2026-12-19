@@ -11595,9 +11595,10 @@ for raw in sys.stdin:
 
         // 3. Error rollback in acp_thread_send: when record_turn fails (no AppBackend managed),
         //    the newly spawned ACP session MUST be stopped so zero processes leak.
+        let state_path2 = dir.path().join("shell-state-2.json");
         let no_backend_app = tauri::test::mock_app();
         let code_mode2 = CodeModeRuntime::from_persisted(
-            Some(state_path.clone()),
+            Some(state_path2.clone()),
             crate::paths::PersistedCodeModeState {
                 code_projects: vec![crate::paths::PersistedCodeProject {
                     id: "sklep".to_owned(),
@@ -11607,19 +11608,19 @@ for raw in sys.stdin:
                 }],
             },
         );
-        let acp_rt2 = AcpAgentsRuntime::with_paths(Some(state_path), None, None);
+        let acp_rt2 = AcpAgentsRuntime::with_paths(Some(state_path2), None, None);
         acp_rt2
             .manage_custom_agents(
                 "add",
-                Some("mock-opts".to_owned()),
-                Some("Mock Opts".to_owned()),
+                Some("mock-opts-rollback".to_owned()),
+                Some("Mock Opts Rollback".to_owned()),
                 Some("python3".to_owned()),
                 Some(vec![
                     script_path.to_string_lossy().into_owned(),
                     log_path.to_string_lossy().into_owned(),
                 ]),
             )
-            .expect("register mock-opts on app2");
+            .expect("register mock-opts-rollback on app2");
         no_backend_app.manage(code_mode2);
         no_backend_app.manage(acp_rt2);
 
@@ -11630,7 +11631,7 @@ for raw in sys.stdin:
             Some("sklep".to_owned()),
             Some("build".to_owned()),
             None,
-            Some("mock-opts".to_owned()),
+            Some("mock-opts-rollback".to_owned()),
             None,
             Some("local".to_owned()),
             None,
