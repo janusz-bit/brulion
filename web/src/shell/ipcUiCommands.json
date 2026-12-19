@@ -1,0 +1,444 @@
+{
+  "commands": [
+    {
+      "id": "new-from-template",
+      "title": "New page from template",
+      "subtitle": "Create a note from a notebook template",
+      "shortcut": "",
+      "group": "create",
+      "aliases": ["lifecycle-new-template"]
+    },
+    {
+      "id": "open-weekly",
+      "title": "Open this week's note",
+      "subtitle": "Periodic notes",
+      "shortcut": "",
+      "group": "goTo",
+      "aliases": ["lifecycle-weekly"]
+    },
+    {
+      "id": "open-monthly",
+      "title": "Open this month's note",
+      "subtitle": "Periodic notes",
+      "shortcut": "",
+      "group": "goTo",
+      "aliases": ["lifecycle-monthly"]
+    },
+    {
+      "id": "open-trash",
+      "title": "Open Trash",
+      "subtitle": "Notebook maintenance",
+      "shortcut": "",
+      "group": "actions",
+      "aliases": ["lifecycle-trash"]
+    },
+    {
+      "id": "open-cleanup",
+      "title": "Open Notebook Cleanup",
+      "subtitle": "Notebook maintenance",
+      "shortcut": "",
+      "group": "actions",
+      "aliases": ["lifecycle-cleanup"]
+    },
+    {
+      "id": "open-stats",
+      "title": "Open Notebook Statistics",
+      "subtitle": "Notebook statistics",
+      "shortcut": "",
+      "group": "actions",
+      "aliases": ["lifecycle-stats"]
+    },
+    {
+      "id": "open-backups",
+      "title": "Open Backups",
+      "subtitle": "Notebook maintenance",
+      "shortcut": "",
+      "group": "actions",
+      "aliases": ["lifecycle-backups"]
+    },
+    {
+      "id": "open-applock",
+      "title": "Open App Lock settings",
+      "subtitle": "Security and PIN lock",
+      "shortcut": "",
+      "group": "actions",
+      "aliases": ["security-applock-settings"]
+    },
+    {
+      "id": "lock-all-notes",
+      "title": "Lock all encrypted notes",
+      "subtitle": "Clear in-memory encrypted note keyring",
+      "shortcut": "",
+      "group": "actions",
+      "aliases": ["security-lock-all-notes"]
+    },
+    {
+      "id": "toggle-vim",
+      "title": "Toggle Vim mode",
+      "subtitle": "Modal editor keybindings",
+      "shortcut": "",
+      "group": "actions",
+      "aliases": ["wave9-toggle-vim"]
+    },
+    {
+      "id": "open-themes",
+      "title": "Open Theme pages",
+      "subtitle": "Custom CSS themes",
+      "shortcut": "",
+      "group": "appearance",
+      "aliases": ["wave9-open-themes"]
+    },
+    {
+      "id": "open-drawing",
+      "title": "Open Drawing board",
+      "subtitle": "Sketch and insert SVG drawing",
+      "shortcut": "",
+      "group": "create",
+      "aliases": ["wave9-open-drawing"]
+    },
+    {
+      "id": "toggle-split",
+      "title": "Toggle split pane",
+      "subtitle": "Open or close side-by-side split view",
+      "shortcut": "",
+      "group": "actions",
+      "aliases": ["wave9-toggle-split"]
+    },
+    {
+      "id": "open-gym",
+      "title": "Open Gym",
+      "subtitle": "Workout log",
+      "shortcut": "",
+      "group": "goTo",
+      "aliases": ["gym-open"]
+    },
+    {
+      "id": "logs-open",
+      "title": "Open diagnostics logs",
+      "subtitle": "System logs and events",
+      "shortcut": "",
+      "group": "actions",
+      "aliases": []
+    },
+    {
+      "id": "capture-open",
+      "title": "Open Quick Capture",
+      "subtitle": "Capture a quick note or task",
+      "shortcut": "",
+      "group": "create",
+      "aliases": []
+    },
+    {
+      "id": "tray-calendar-preview",
+      "title": "Open Tray calendar preview",
+      "subtitle": "Desktop tray agenda popup",
+      "shortcut": "",
+      "group": "goTo",
+      "aliases": []
+    },
+    {
+      "id": "page-open-window",
+      "title": "Open current page in a new window",
+      "subtitle": "Detach current note into its own desktop window",
+      "shortcut": "",
+      "group": "actions",
+      "aliases": []
+    },
+    {
+      "id": "intro-open",
+      "title": "Open onboarding wizard",
+      "subtitle": "Welcome and setup assistant",
+      "shortcut": "",
+      "group": "actions",
+      "aliases": []
+    },
+    {
+      "id": "start-screen-open",
+      "title": "Open Start screen",
+      "subtitle": "Notebooks and start screen",
+      "shortcut": "",
+      "group": "actions",
+      "aliases": []
+    },
+    {
+      "id": "system-check-updates",
+      "title": "Check for updates",
+      "subtitle": "Application updates",
+      "shortcut": "",
+      "group": "actions",
+      "aliases": []
+    },
+    {
+      "id": "manage-macros",
+      "title": "Manage user macros",
+      "subtitle": "Create and edit reusable macros",
+      "shortcut": "",
+      "group": "actions",
+      "aliases": ["m9b-manage-macros"]
+    },
+    {
+      "id": "scan-open",
+      "title": "Scan document",
+      "subtitle": "Document scanner and PDF capture",
+      "shortcut": "",
+      "group": "create",
+      "aliases": ["m10a-scan-open"]
+    },
+    {
+      "id": "journal-yesterday",
+      "title": "Open yesterday's journal",
+      "subtitle": "Previous daily note",
+      "shortcut": "",
+      "group": "goTo",
+      "aliases": ["restored-journal-yesterday"]
+    },
+    {
+      "id": "journal-tomorrow",
+      "title": "Open tomorrow's journal",
+      "subtitle": "Next daily note",
+      "shortcut": "",
+      "group": "goTo",
+      "aliases": ["restored-journal-tomorrow"]
+    },
+    {
+      "id": "nav-back",
+      "title": "Navigate back",
+      "subtitle": "Previous view in history",
+      "shortcut": "Alt+←",
+      "group": "goTo",
+      "aliases": ["restored-nav-back"]
+    },
+    {
+      "id": "nav-forward",
+      "title": "Navigate forward",
+      "subtitle": "Next view in history",
+      "shortcut": "Alt+→",
+      "group": "goTo",
+      "aliases": ["restored-nav-forward"]
+    },
+    {
+      "id": "tab-next",
+      "title": "Next tab",
+      "subtitle": "Switch to next open tab",
+      "shortcut": "Ctrl+Tab",
+      "group": "actions",
+      "aliases": ["restored-tab-next"]
+    },
+    {
+      "id": "tab-prev",
+      "title": "Previous tab",
+      "subtitle": "Switch to previous open tab",
+      "shortcut": "Ctrl+Shift+Tab",
+      "group": "actions",
+      "aliases": ["restored-tab-prev"]
+    },
+    {
+      "id": "tab-close",
+      "title": "Close current tab",
+      "subtitle": "Close active tab in the tab bar",
+      "shortcut": "Ctrl+W",
+      "group": "actions",
+      "aliases": ["restored-tab-close"]
+    },
+    {
+      "id": "page-rename",
+      "title": "Rename current page",
+      "subtitle": "Focus the active page title",
+      "shortcut": "F2",
+      "group": "actions",
+      "aliases": ["restored-page-rename"]
+    },
+    {
+      "id": "page-toggle-mode",
+      "title": "Toggle note mode (document / outline)",
+      "subtitle": "Switch active note between document and outline mode",
+      "shortcut": "",
+      "group": "actions",
+      "aliases": ["restored-page-toggle-mode"]
+    },
+    {
+      "id": "page-source",
+      "title": "Toggle Markdown source mode",
+      "subtitle": "Switch raw Markdown source view",
+      "shortcut": "Ctrl+E",
+      "group": "actions",
+      "aliases": ["restored-page-source"]
+    },
+    {
+      "id": "page-reading",
+      "title": "Toggle reading mode",
+      "subtitle": "Switch read-only preview mode",
+      "shortcut": "Ctrl+Shift+E",
+      "group": "actions",
+      "aliases": ["restored-page-reading"]
+    },
+    {
+      "id": "page-find",
+      "title": "Find in current page",
+      "subtitle": "Open in-page search bar",
+      "shortcut": "Ctrl+F",
+      "group": "actions",
+      "aliases": ["restored-page-find"]
+    },
+    {
+      "id": "page-add-property",
+      "title": "Add page property",
+      "subtitle": "Add YAML frontmatter property to current page",
+      "shortcut": "",
+      "group": "actions",
+      "aliases": ["restored-page-add-property"]
+    },
+    {
+      "id": "page-favorite",
+      "title": "Toggle favorite on current page",
+      "subtitle": "Star or unstar current page",
+      "shortcut": "",
+      "group": "actions",
+      "aliases": ["restored-page-favorite"]
+    },
+    {
+      "id": "page-copy-link",
+      "title": "Copy wikilink to current page",
+      "subtitle": "Copy [[Page Title]] to clipboard",
+      "shortcut": "",
+      "group": "actions",
+      "aliases": ["restored-page-copy-link"]
+    },
+    {
+      "id": "page-history",
+      "title": "Open page history",
+      "subtitle": "Inspect saved revisions of current page",
+      "shortcut": "",
+      "group": "actions",
+      "aliases": ["restored-page-history"]
+    },
+    {
+      "id": "page-export",
+      "title": "Export current page",
+      "subtitle": "Export current note to PDF, DOCX, or HTML",
+      "shortcut": "",
+      "group": "actions",
+      "aliases": ["restored-page-export"]
+    },
+    {
+      "id": "page-qr",
+      "title": "Show QR code for current page",
+      "subtitle": "Share current page via QR code",
+      "shortcut": "",
+      "group": "actions",
+      "aliases": ["restored-page-qr"]
+    },
+    {
+      "id": "page-trash",
+      "title": "Move current page to Trash",
+      "subtitle": "Delete current page to Trash",
+      "shortcut": "",
+      "group": "actions",
+      "aliases": ["restored-page-trash"]
+    },
+    {
+      "id": "toggle-inspector",
+      "title": "Toggle inspector side panel",
+      "subtitle": "Show or hide right inspector panel",
+      "shortcut": "Ctrl+\\",
+      "group": "appearance",
+      "aliases": ["restored-toggle-inspector"]
+    },
+    {
+      "id": "toggle-chat-pane",
+      "title": "Toggle AI side chat pane",
+      "subtitle": "Show or hide AI side chat panel",
+      "shortcut": "Ctrl+Alt+C",
+      "group": "actions",
+      "aliases": ["restored-toggle-chat-pane"]
+    },
+    {
+      "id": "shortcuts-sheet",
+      "title": "Keyboard shortcuts",
+      "subtitle": "Show keyboard shortcuts reference",
+      "shortcut": "Ctrl+/",
+      "group": "actions",
+      "aliases": ["restored-shortcuts"]
+    },
+    {
+      "id": "theme-system",
+      "title": "Use system theme",
+      "subtitle": "Follow OS light/dark appearance",
+      "shortcut": "",
+      "group": "appearance",
+      "aliases": ["restored-theme-system"]
+    },
+    {
+      "id": "language-settings",
+      "title": "Open language settings",
+      "subtitle": "Switch UI language",
+      "shortcut": "",
+      "group": "appearance",
+      "aliases": ["restored-language"]
+    },
+    {
+      "id": "sync-settings",
+      "title": "Open Sync center settings",
+      "subtitle": "Configure Syncthing, Nextcloud, or WebDAV sync",
+      "shortcut": "",
+      "group": "actions",
+      "aliases": ["restored-sync-settings"]
+    },
+    {
+      "id": "ai-settings",
+      "title": "Open AI settings",
+      "subtitle": "Configure AI providers, local models, MCP, and ACP",
+      "shortcut": "",
+      "group": "actions",
+      "aliases": ["restored-ai-settings"]
+    },
+    {
+      "id": "about",
+      "title": "About Brulion",
+      "subtitle": "Version and application details",
+      "shortcut": "",
+      "group": "actions",
+      "aliases": ["restored-about"]
+    },
+    {
+      "id": "show-shortcuts",
+      "title": "Show keyboard shortcuts",
+      "subtitle": "Open the keyboard shortcuts modal",
+      "shortcut": "Ctrl+/",
+      "group": "actions",
+      "aliases": []
+    },
+    {
+      "id": "resolve-conflicts",
+      "title": "Resolve sync conflicts",
+      "subtitle": "Open the sync conflict resolution modal",
+      "shortcut": "",
+      "group": "actions",
+      "aliases": []
+    },
+    {
+      "id": "global-replace",
+      "title": "Global search and replace",
+      "subtitle": "Search and replace text across the notebook",
+      "shortcut": "",
+      "group": "actions",
+      "aliases": []
+    },
+    {
+      "id": "lock-vault",
+      "title": "Lock notebook",
+      "subtitle": "Lock the application with App Lock",
+      "shortcut": "",
+      "group": "actions",
+      "aliases": []
+    },
+    {
+      "id": "open-notifications",
+      "title": "Open notifications",
+      "subtitle": "Show notification center drawer",
+      "shortcut": "",
+      "group": "actions",
+      "aliases": []
+    }
+  ]
+}

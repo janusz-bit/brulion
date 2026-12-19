@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { App } from '@/App';
 import { BrulionClient, createMockTransport, type RpcTransport, type ShellEvent } from '@/rpc';
 import { useAppStore } from '@/store/appStore';
+import ipcUiCommands from './ipcUiCommands.json';
 import { forgetHandledDeepLinks, forgetHandledIpcActions } from './useNativeAppEvents';
 
 const eventInternals = window as unknown as {
@@ -262,5 +263,222 @@ describe('IPC remote-control parity (settings.changed language, navigate extensi
       expect(state.activeDestination).toBe('search');
       expect(state.searchQuery).toBe('zażółć gęślą');
     });
+  });
+
+  it('catalogs all 50 CommandPalette lifecycle actions plus 5 store UI-only commands without duplicates', () => {
+    const ids = ipcUiCommands.commands.map((c) => c.id);
+    const uniqueIds = new Set(ids);
+    expect(uniqueIds.size).toBe(ids.length);
+    expect(ids.length).toBe(55);
+
+    const allAliases = ipcUiCommands.commands.flatMap((c) => c.aliases);
+    expect(new Set(allAliases).size).toBe(allAliases.length);
+    for (const alias of allAliases) {
+      expect(uniqueIds.has(alias)).toBe(false);
+    }
+
+    for (const expected of [
+      'new-from-template',
+      'open-weekly',
+      'open-monthly',
+      'open-backups',
+      'open-trash',
+      'open-cleanup',
+      'open-stats',
+      'open-applock',
+      'lock-all-notes',
+      'toggle-vim',
+      'open-themes',
+      'open-drawing',
+      'toggle-split',
+      'open-gym',
+      'logs-open',
+      'capture-open',
+      'tray-calendar-preview',
+      'page-open-window',
+      'intro-open',
+      'start-screen-open',
+      'system-check-updates',
+      'manage-macros',
+      'scan-open',
+      'journal-yesterday',
+      'journal-tomorrow',
+      'nav-back',
+      'nav-forward',
+      'tab-close',
+      'tab-next',
+      'tab-prev',
+      'page-rename',
+      'page-trash',
+      'page-copy-link',
+      'page-history',
+      'page-export',
+      'page-qr',
+      'page-add-property',
+      'page-find',
+      'page-favorite',
+      'page-source',
+      'page-reading',
+      'page-toggle-mode',
+      'toggle-inspector',
+      'toggle-chat-pane',
+      'shortcuts-sheet',
+      'theme-system',
+      'language-settings',
+      'sync-settings',
+      'ai-settings',
+      'about',
+      'show-shortcuts',
+      'resolve-conflicts',
+      'global-replace',
+      'lock-vault',
+      'open-notifications',
+    ]) {
+      expect(uniqueIds.has(expected), `missing ${expected} in ipcUiCommands.json`).toBe(true);
+    }
+  });
+
+  it('executes UI-only CommandPalette actions via IPC action=command (including aliases and Polish args)', async () => {
+    const { native } = await mountDesktopShell();
+
+    // 1. Toggle inspector (direct ID + palette option alias)
+    const initialInspector = useAppStore.getState().inspectorOpen;
+    act(() => {
+      native.emit('brulion://ipc-action', { action: 'command', id: 'toggle-inspector' });
+    });
+    expect(useAppStore.getState().inspectorOpen).toBe(!initialInspector);
+    act(() => {
+      native.emit('brulion://ipc-action', { action: 'command', id: 'restored-toggle-inspector' });
+    });
+    expect(useAppStore.getState().inspectorOpen).toBe(initialInspector);
+
+    // 2. Toggle AI chat side pane
+    const initialChatPane = useAppStore.getState().chatSidePaneOpen;
+    act(() => {
+      native.emit('brulion://ipc-action', { action: 'command', id: 'toggle-chat-pane' });
+    });
+    expect(useAppStore.getState().chatSidePaneOpen).toBe(!initialChatPane);
+
+    // 3. Maintenance tabs (`open-backups`, `open-trash`)
+    act(() => {
+      native.emit('brulion://ipc-action', { action: 'command', id: 'open-backups' });
+    });
+    await waitFor(() => {
+      expect(useAppStore.getState().maintenanceModalOpen).toBe(true);
+      expect(useAppStore.getState().maintenanceModalTab).toBe('backups');
+    });
+    act(() => {
+      native.emit('brulion://ipc-action', { action: 'command', id: 'lifecycle-trash' });
+    });
+    await waitFor(() => {
+      expect(useAppStore.getState().maintenanceModalOpen).toBe(true);
+      expect(useAppStore.getState().maintenanceModalTab).toBe('trash');
+    });
+
+    // 4. Drawing board, logs, shortcuts, conflicts, global-replace, notifications, macros, templates
+    act(() => {
+      native.emit('brulion://ipc-action', { action: 'command', id: 'open-drawing' });
+    });
+    expect(useAppStore.getState().drawingBoardOpen).toBe(true);
+
+    act(() => {
+      native.emit('brulion://ipc-action', { action: 'command', id: 'logs-open' });
+    });
+    expect(useAppStore.getState().logsOpen).toBe(true);
+
+    act(() => {
+      native.emit('brulion://ipc-action', { action: 'command', id: 'shortcuts-sheet' });
+    });
+    expect(useAppStore.getState().shortcutsOpen).toBe(true);
+
+    act(() => {
+      native.emit('brulion://ipc-action', { action: 'command', id: 'resolve-conflicts' });
+    });
+    expect(useAppStore.getState().conflictModalOpen).toBe(true);
+
+    act(() => {
+      native.emit('brulion://ipc-action', { action: 'command', id: 'global-replace' });
+    });
+    expect(useAppStore.getState().globalReplaceOpen).toBe(true);
+
+    act(() => {
+      native.emit('brulion://ipc-action', { action: 'command', id: 'open-notifications' });
+    });
+    expect(useAppStore.getState().notificationsOpen).toBe(true);
+
+    act(() => {
+      native.emit('brulion://ipc-action', { action: 'command', id: 'new-from-template' });
+    });
+    expect(useAppStore.getState().templatePickerOpen).toBe(true);
+
+    act(() => {
+      native.emit('brulion://ipc-action', { action: 'command', id: 'manage-macros' });
+    });
+    expect(useAppStore.getState().macroDialog?.mode).toBe('manage');
+
+    // 5. Split pane toggle (open -> close)
+    expect(useAppStore.getState().splitPageId).toBeNull();
+    act(() => {
+      native.emit('brulion://ipc-action', { action: 'command', id: 'toggle-split' });
+    });
+    await waitFor(() => {
+      expect(useAppStore.getState().splitPageId).toBeTruthy();
+    });
+    act(() => {
+      native.emit('brulion://ipc-action', { action: 'command', id: 'toggle-split' });
+    });
+    expect(useAppStore.getState().splitPageId).toBeNull();
+
+    // 6. Page actions (`page-history`, `page-qr`) dispatch `brulion:page-action`
+    const dispatchedActions: string[] = [];
+    const onPageAction = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ action?: string }>).detail;
+      if (detail?.action) dispatchedActions.push(detail.action);
+    };
+    window.addEventListener('brulion:page-action', onPageAction);
+    try {
+      act(() => {
+        native.emit('brulion://ipc-action', { action: 'command', id: 'page-history' });
+        native.emit('brulion://ipc-action', { action: 'command', id: 'page-qr' });
+      });
+      expect(dispatchedActions).toEqual(['history', 'qr']);
+    } finally {
+      window.removeEventListener('brulion:page-action', onPageAction);
+    }
+
+    // 7. Settings shortcut (`ai-settings`) and periodic note (`open-weekly`)
+    act(() => {
+      native.emit('brulion://ipc-action', { action: 'command', id: 'ai-settings' });
+    });
+    await waitFor(() => {
+      expect(useAppStore.getState().activeDestination).toBe('settings');
+      expect(useAppStore.getState().preferredSettingsSection).toBe('ai');
+    });
+
+    const openPeriodicSpy = vi.spyOn(useAppStore.getState(), 'openPeriodicNote');
+    act(() => {
+      native.emit('brulion://ipc-action', { action: 'command', id: 'open-weekly' });
+    });
+    expect(openPeriodicSpy).toHaveBeenCalledWith('weekly');
+
+    // 8. `new-folder` with Polish argument creates the folder via `params.arg`
+    act(() => {
+      native.emit('brulion://ipc-action', {
+        action: 'command',
+        id: 'new-folder',
+        params: { arg: 'Projekty żółwia' },
+      });
+    });
+    await waitFor(() => {
+      const folders = useAppStore.getState().tree?.folders ?? [];
+      expect(folders.some((f) => f.name === 'Projekty żółwia')).toBe(true);
+    });
+
+    // 9. `sync-now` triggers store sync
+    const triggerSyncSpy = vi.spyOn(useAppStore.getState(), 'triggerSync');
+    act(() => {
+      native.emit('brulion://ipc-action', { action: 'command', id: 'sync-now' });
+    });
+    expect(triggerSyncSpy).toHaveBeenCalledTimes(1);
   });
 });

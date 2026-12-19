@@ -1193,3 +1193,76 @@ fn encoded_lines_stay_compact() {
     let parsed = parse(&line).unwrap();
     assert_eq!(to_json(&parsed, JsonFormat::Compact).as_bytes(), &line[..]);
 }
+
+#[test]
+fn chat_start_accepts_notes_access_and_env_mode_and_rejects_bad_values() {
+    for env_mode in [
+        "local", "worktree", "scratch", "same", "WORKTREE", "Scratch",
+    ] {
+        for notes_access in [true, false] {
+            let params = obj(&format!(
+                r#"{{"text":"Zażółć gęślą jaźń","partner":"acp:codex","project":"Żółty Sklep","parent":"AI/thread--t1.md","page":"Notatki/Żółw.md","wake":true,"notesAccess":{notes_access},"envMode":"{env_mode}"}}"#
+            ));
+            let req = ControlRequest::new(Value::Integer(42), "chatStart", params);
+            assert_eq!(
+                check_request(&req),
+                None,
+                "chatStart should accept envMode={env_mode}, notesAccess={notes_access}"
+            );
+        }
+    }
+
+    // Backwards compatibility: existing minimal chatStart without notesAccess/envMode still passes.
+    let minimal = ControlRequest::new(
+        Value::Integer(1),
+        "chatStart",
+        obj(r#"{"text":"Cześć ąćęłńóśźż"}"#),
+    );
+    assert_eq!(check_request(&minimal), None);
+
+    // Invalid envMode must be rejected with bad_params on `envMode`.
+    let bad_env = ControlRequest::new(
+        Value::Integer(2),
+        "chatStart",
+        obj(r#"{"text":"Test","envMode":"container"}"#),
+    );
+    let err = check_request(&bad_env).expect("invalid envMode should fail");
+    assert_eq!(err.code, control_error::BAD_PARAMS);
+    assert_eq!(err.details.value("param").to_qstring(), "envMode");
+
+    // Non-bool notesAccess must be rejected with bad_params on `notesAccess`.
+    let bad_notes = ControlRequest::new(
+        Value::Integer(3),
+        "chatStart",
+        obj(r#"{"text":"Test","notesAccess":"tak"}"#),
+    );
+    let err = check_request(&bad_notes).expect("non-bool notesAccess should fail");
+    assert_eq!(err.code, control_error::BAD_PARAMS);
+    assert_eq!(err.details.value("param").to_qstring(), "notesAccess");
+}
+
+#[test]
+fn command_accepts_optional_arg_with_polish_path_and_rejects_non_string_arg() {
+    let bare = ControlRequest::new(
+        Value::Integer(1),
+        "command",
+        obj(r#"{"id":"toggle-inspector"}"#),
+    );
+    assert_eq!(check_request(&bare), None);
+
+    let with_arg = ControlRequest::new(
+        Value::Integer(2),
+        "command",
+        obj(r#"{"id":"vault-copy-image","arg":"Załączniki/zdjęcie żółwia.png"}"#),
+    );
+    assert_eq!(check_request(&with_arg), None);
+
+    let bad_arg = ControlRequest::new(
+        Value::Integer(3),
+        "command",
+        obj(r#"{"id":"vault-copy-image","arg":123}"#),
+    );
+    let err = check_request(&bad_arg).expect("non-string arg should fail");
+    assert_eq!(err.code, control_error::BAD_PARAMS);
+    assert_eq!(err.details.value("param").to_qstring(), "arg");
+}

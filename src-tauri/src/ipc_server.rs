@@ -31,7 +31,7 @@
 use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex, mpsc};
+use std::sync::{Arc, Mutex, OnceLock, mpsc};
 use std::time::{Duration, Instant};
 
 use brulion_app_shell::{
@@ -2618,10 +2618,110 @@ pub fn parse_open_params(params: &serde_json::Value) -> ParsedOpenParams {
     }
 }
 
+#[derive(Debug, Clone, Deserialize)]
+struct UiOnlyCommandsFile {
+    commands: Vec<UiOnlyCommandEntry>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+struct UiOnlyCommandEntry {
+    id: String,
+    title: String,
+    subtitle: String,
+    shortcut: String,
+    group: String,
+    #[serde(default)]
+    aliases: Vec<String>,
+}
+
+/// Canonical UI-only commands shared with `web/src/shell/uiPaletteActions.ts` and
+/// `web/src/shell/CommandPalette.tsx` (`web/src/shell/ipcUiCommands.json`).
+fn ui_only_commands() -> &'static [UiOnlyCommandEntry] {
+    static CATALOG: OnceLock<Vec<UiOnlyCommandEntry>> = OnceLock::new();
+    CATALOG.get_or_init(|| {
+        let parsed: UiOnlyCommandsFile =
+            serde_json::from_str(include_str!("../../web/src/shell/ipcUiCommands.json"))
+                .expect("web/src/shell/ipcUiCommands.json must be valid JSON");
+        parsed.commands
+    })
+}
+
+/// Returns `true` when `canonical_id` is a WebView UI-only command listed in
+/// `web/src/shell/ipcUiCommands.json`.
+pub fn is_ui_only_command(canonical_id: &str) -> bool {
+    let trimmed = canonical_id.trim();
+    ui_only_commands().iter().any(|c| c.id == trimmed)
+}
+
+const DESKTOP_IMAGE_COMMANDS: &[(&str, &str, &str)] = &[
+    (
+        "vault-copy-image",
+        "Copy notebook image to clipboard",
+        "Copy a vault-relative image to the OS clipboard (arg: vault-relative path)",
+    ),
+    (
+        "vault-reveal-image",
+        "Reveal notebook image in folder",
+        "Show a vault-relative image in the OS file manager (arg: vault-relative path)",
+    ),
+];
+
+/// Parses `vault-copy-image` / `vault-reveal-image` in either structured form
+/// (`{ id: "vault-copy-image", arg: "assets/pic.png" }`) or inline prefix form
+/// (`{ id: "vault-copy-image:assets/pic.png" }`).
+pub fn parse_ipc_image_command<'a>(
+    raw_id: &'a str,
+    raw_arg: Option<&'a str>,
+) -> Option<(&'static str, Option<&'a str>)> {
+    let trimmed = raw_id.trim();
+    if trimmed == "vault-copy-image" {
+        return Some(("vault-copy-image", raw_arg));
+    }
+    if let Some(rest) = trimmed.strip_prefix("vault-copy-image:") {
+        let path = rest.trim();
+        return Some((
+            "vault-copy-image",
+            (!path.is_empty()).then_some(path).or(raw_arg),
+        ));
+    }
+    if trimmed == "vault-reveal-image" {
+        return Some(("vault-reveal-image", raw_arg));
+    }
+    if let Some(rest) = trimmed.strip_prefix("vault-reveal-image:") {
+        let path = rest.trim();
+        return Some((
+            "vault-reveal-image",
+            (!path.is_empty()).then_some(path).or(raw_arg),
+        ));
+    }
+    None
+}
+
+/// Maps `crate::image_actions` error prefixes (`ENOENT:`, `EINVAL:`, `EFBIG:`) onto control
+/// protocol error codes without swallowing vault-jail rejections.
+fn map_image_action_error(err: String) -> MethodFailure {
+    let trimmed = err.trim();
+    if trimmed.starts_with("ENOENT:") {
+        MethodFailure::new(control_error::NOT_FOUND, trimmed)
+            .with_details(serde_json::json!({ "param": "arg" }))
+    } else if trimmed.starts_with("EINVAL:") || trimmed.starts_with("EFBIG:") {
+        MethodFailure::new(control_error::BAD_PARAMS, trimmed)
+            .with_details(serde_json::json!({ "param": "arg" }))
+    } else if trimmed.contains("No active notebook is open")
+        || trimmed.contains("Backend state is not initialized")
+    {
+        MethodFailure::new(control_error::NOT_READY, trimmed)
+    } else {
+        MethodFailure::new(control_error::FAILED, trimmed)
+    }
+}
+
 /// Maps legacy Qt dotted palette command IDs (e.g. `journal.today`, `go.calendar`, `theme.toggle`)
-/// to `brulion-app-shell`'s canonical command IDs (`go-journal`, `go-calendar`, `toggle-theme`).
+/// and UI-only palette option aliases (`lifecycle-weekly`, `restored-toggle-inspector`, …) to
+/// their canonical command IDs.
 pub fn resolve_command_id(raw: &str) -> &str {
-    match raw.trim() {
+    let trimmed = raw.trim();
+    match trimmed {
         "journal.today" | "go.journal" | "go.journals" | "journals.today" => "go-journal",
         "go.calendar" => "go-calendar",
         "go.tasks" => "go-tasks",
@@ -2652,15 +2752,24 @@ pub fn resolve_command_id(raw: &str) -> &str {
         "sync.now" => "sync-now",
         "backup.now" => "backup-now",
         "vault.switch" => "switch-vault",
-        "docs.open" | "help.docs" => "open-docs",
-        other => other,
+        "docs.open" | "help.docs" | "toggle-docs" => "open-docs",
+        other => {
+            for entry in ui_only_commands() {
+                if entry.id == other || entry.aliases.iter().any(|a| a == other) {
+                    return entry.id.as_str();
+                }
+            }
+            other
+        }
     }
 }
 
 /// Shapes `commands.list` output from `brulion-app-shell` into the CLI's expected
-/// `{ commands: [{ id, title, subtitle, shortcut, enabled, ... }] }` contract.
+/// `{ commands: [{ id, title, subtitle, shortcut, enabled, ... }] }` contract, including all
+/// UI-only `CommandPalette` actions and desktop vault-image commands.
 pub fn format_commands_response(raw: &serde_json::Value) -> serde_json::Value {
-    let entries = raw
+    let mut seen = std::collections::HashSet::<String>::new();
+    let mut entries = raw
         .get("commands")
         .and_then(serde_json::Value::as_array)
         .map(|list| {
@@ -2670,6 +2779,9 @@ pub fn format_commands_response(raw: &serde_json::Value) -> serde_json::Value {
                         .get("id")
                         .and_then(serde_json::Value::as_str)
                         .unwrap_or("");
+                    if !id.is_empty() {
+                        seen.insert(id.to_owned());
+                    }
                     let title = cmd
                         .get("title")
                         .and_then(serde_json::Value::as_str)
@@ -2695,6 +2807,34 @@ pub fn format_commands_response(raw: &serde_json::Value) -> serde_json::Value {
                 .collect::<Vec<_>>()
         })
         .unwrap_or_default();
+
+    for ui in ui_only_commands() {
+        if seen.insert(ui.id.clone()) {
+            entries.push(serde_json::json!({
+                "id": ui.id,
+                "title": ui.title,
+                "subtitle": ui.subtitle,
+                "shortcut": ui.shortcut,
+                "enabled": true,
+                "group": ui.group,
+                "uiOnly": true,
+            }));
+        }
+    }
+
+    for (id, title, subtitle) in DESKTOP_IMAGE_COMMANDS {
+        if seen.insert((*id).to_owned()) {
+            entries.push(serde_json::json!({
+                "id": id,
+                "title": title,
+                "subtitle": subtitle,
+                "shortcut": "",
+                "enabled": true,
+                "group": "actions",
+            }));
+        }
+    }
+
     let recent_ids = raw
         .get("recentIds")
         .cloned()
@@ -4609,19 +4749,131 @@ fn dispatch_sync_method<R: Runtime>(
                     "command requires id",
                 ));
             }
+            let raw_arg = params
+                .get("arg")
+                .or_else(|| params.get("argument"))
+                .and_then(serde_json::Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty());
+
+            // PR #913 vault-jailed desktop image actions (`vault-copy-image` / `vault-reveal-image`).
+            if let Some((img_cmd, rel_path_opt)) = parse_ipc_image_command(raw_id, raw_arg) {
+                let Some(rel_path) = rel_path_opt else {
+                    return Err(MethodFailure::new(
+                        control_error::BAD_PARAMS,
+                        format!("{img_cmd} requires a vault-relative image path in `arg`"),
+                    )
+                    .with_details(serde_json::json!({ "param": "arg" })));
+                };
+                match img_cmd {
+                    "vault-copy-image" => {
+                        let copied =
+                            tauri::async_runtime::block_on(crate::image_actions::vault_copy_image(
+                                app.clone(),
+                                rel_path.to_owned(),
+                                None,
+                            ))
+                            .map_err(map_image_action_error)?;
+                        if !copied.ok {
+                            return Err(MethodFailure::new(
+                                control_error::FAILED,
+                                copied.error.unwrap_or_else(|| {
+                                    format!("Image copy returned status `{}`", copied.status)
+                                }),
+                            )
+                            .with_details(serde_json::json!({
+                                "status": copied.status,
+                                "path": copied.path,
+                                "needsFallbackPng": copied.needs_fallback_png,
+                            })));
+                        }
+                        return Ok(serde_json::json!({
+                            "ok": true,
+                            "id": raw_id,
+                            "commandId": img_cmd,
+                            "status": copied.status,
+                            "path": copied.path,
+                            "needsFallbackPng": copied.needs_fallback_png,
+                            "route": serde_json::Value::Null,
+                            "message": serde_json::Value::Null,
+                            "navigate": serde_json::Value::Null,
+                        }));
+                    }
+                    "vault-reveal-image" => {
+                        let revealed = tauri::async_runtime::block_on(
+                            crate::image_actions::vault_reveal_image(
+                                app.clone(),
+                                rel_path.to_owned(),
+                            ),
+                        )
+                        .map_err(map_image_action_error)?;
+                        if !revealed {
+                            return Err(MethodFailure::new(
+                                control_error::FAILED,
+                                "Revealing images in the file manager is not supported on this platform",
+                            ));
+                        }
+                        return Ok(serde_json::json!({
+                            "ok": true,
+                            "id": raw_id,
+                            "commandId": img_cmd,
+                            "revealed": true,
+                            "path": rel_path,
+                            "route": serde_json::Value::Null,
+                            "message": serde_json::Value::Null,
+                            "navigate": serde_json::Value::Null,
+                        }));
+                    }
+                    _ => {}
+                }
+            }
+
             let canonical_id = resolve_command_id(raw_id);
-            let res = dispatch_backend_rpc(
-                app,
-                "commands.run",
-                serde_json::json!({ "commandId": canonical_id }),
-            )
-            .map_err(MethodFailure::from)?;
-            // Only forward pure UI-only palette commands to the WebView; commands executed by
-            // `commands.run` already emit `ShellEvent`s (`navigate`, `theme.changed`, etc.).
-            if matches!(canonical_id, "toggle-focus" | "switch-vault" | "move-page") {
+            let action_params = match raw_arg {
+                Some(arg) => serde_json::json!({ "arg": arg }),
+                None => serde_json::json!({}),
+            };
+
+            // UI-only CommandPalette actions (shared via `web/src/shell/ipcUiCommands.json`) and
+            // `sync-now` (which triggers native WebDAV/Syncthing sync in the store) are executed
+            // by the WebView via `IPC_ACTION_EVENT` -> `useNativeAppEvents.ts`.
+            if is_ui_only_command(canonical_id) || canonical_id == "sync-now" {
                 let _ = app.emit(
                     IPC_ACTION_EVENT,
-                    serde_json::json!({ "action": "command", "id": canonical_id }),
+                    serde_json::json!({
+                        "action": "command",
+                        "id": canonical_id,
+                        "params": action_params,
+                    }),
+                );
+                return Ok(serde_json::json!({
+                    "ok": true,
+                    "id": raw_id,
+                    "commandId": canonical_id,
+                    "uiOnly": is_ui_only_command(canonical_id),
+                    "route": serde_json::Value::Null,
+                    "message": serde_json::Value::Null,
+                    "navigate": serde_json::Value::Null,
+                }));
+            }
+
+            let mut rpc_params = serde_json::json!({ "commandId": canonical_id });
+            if let Some(arg) = raw_arg {
+                rpc_params["argument"] = serde_json::Value::String(arg.to_owned());
+            }
+            let res = dispatch_backend_rpc(app, "commands.run", rpc_params)
+                .map_err(MethodFailure::from)?;
+            // Forward backend-registered commands whose UI modal/toggle lives in the WebView.
+            if matches!(canonical_id, "toggle-focus" | "switch-vault" | "move-page")
+                || (canonical_id == "new-folder" && raw_arg.is_none())
+            {
+                let _ = app.emit(
+                    IPC_ACTION_EVENT,
+                    serde_json::json!({
+                        "action": "command",
+                        "id": canonical_id,
+                        "params": action_params,
+                    }),
                 );
             }
             let mut route_out = serde_json::Value::Null;
@@ -8454,6 +8706,353 @@ done
         assert!(!refused.ok);
         assert_eq!(refused.code, control_error::REFUSED);
         assert_eq!(refused.details["reason"], "unavailable");
+    }
+
+    #[test]
+    fn commands_list_and_command_run_expose_all_ui_only_palette_actions_and_aliases() {
+        let mut stage = Stage::new(silent());
+        let vault_dir = tempfile::tempdir().unwrap();
+        let vault_str = vault_dir.path().to_string_lossy().into_owned();
+        {
+            let state = stage.handle.state::<Mutex<AppBackend>>();
+            let mut backend = state.lock().unwrap();
+            backend
+                .dispatch("vault.open", serde_json::json!({ "path": vault_str }))
+                .expect("open temp vault");
+        }
+
+        // Capture every emitted `IPC_ACTION_EVENT` payload.
+        let emitted = Arc::new(Mutex::new(Vec::<serde_json::Value>::new()));
+        let emitted_clone = Arc::clone(&emitted);
+        tauri::Listener::listen_any(&stage._app, IPC_ACTION_EVENT, move |ev| {
+            if let Ok(v) = serde_json::from_str::<serde_json::Value>(ev.payload()) {
+                emitted_clone.lock().unwrap().push(v);
+            }
+        });
+
+        let listed = stage.call("commands", serde_json::json!({}));
+        assert!(listed.ok, "{} {}", listed.code, listed.message);
+        let cmds = listed.result["commands"]
+            .as_array()
+            .expect("commands array");
+        let ids: std::collections::HashSet<&str> =
+            cmds.iter().filter_map(|c| c["id"].as_str()).collect();
+        // Zero duplicates across backend + UI-only + desktop image commands.
+        assert_eq!(ids.len(), cmds.len(), "duplicate command IDs in commands");
+
+        for expected in [
+            "open-weekly",
+            "open-monthly",
+            "open-backups",
+            "open-trash",
+            "open-drawing",
+            "toggle-split",
+            "toggle-inspector",
+            "toggle-chat-pane",
+            "logs-open",
+            "page-history",
+            "page-qr",
+            "show-shortcuts",
+            "shortcuts-sheet",
+            "resolve-conflicts",
+            "global-replace",
+            "lock-vault",
+            "open-notifications",
+            "new-folder",
+            "sync-now",
+            "vault-copy-image",
+            "vault-reveal-image",
+        ] {
+            assert!(
+                ids.contains(expected),
+                "app commands must list `{expected}`"
+            );
+        }
+
+        // Every single UI-only command from `ipcUiCommands.json` must succeed (not `not_found`)
+        // and emit an `IPC_ACTION_EVENT` to the WebView.
+        for entry in ui_only_commands() {
+            let res = stage.call("command", serde_json::json!({ "id": entry.id }));
+            assert!(
+                res.ok,
+                "UI-only command `{}` failed: {} {}",
+                entry.id, res.code, res.message
+            );
+            assert_eq!(res.result["commandId"], entry.id);
+            assert_eq!(res.result["uiOnly"], true);
+        }
+
+        // Palette aliases resolve to canonical IDs and forward Polish `arg` in `params.arg`.
+        let alias_res = stage.call("command", serde_json::json!({ "id": "lifecycle-weekly" }));
+        assert!(alias_res.ok, "{} {}", alias_res.code, alias_res.message);
+        assert_eq!(alias_res.result["commandId"], "open-weekly");
+
+        let sync_res = stage.call("command", serde_json::json!({ "id": "sync-now" }));
+        assert!(sync_res.ok, "{} {}", sync_res.code, sync_res.message);
+        assert_eq!(sync_res.result["commandId"], "sync-now");
+
+        // `new-folder` with Polish `arg` creates the folder directly in the vault.
+        let folder_res = stage.call(
+            "command",
+            serde_json::json!({ "id": "new-folder", "arg": "Projekty żółwia" }),
+        );
+        assert!(folder_res.ok, "{} {}", folder_res.code, folder_res.message);
+        assert!(vault_dir.path().join("Projekty żółwia").is_dir());
+
+        // `new-folder` without `arg` forwards the modal trigger to WebView.
+        let before_len = emitted.lock().unwrap().len();
+        let modal_res = stage.call("command", serde_json::json!({ "id": "new-folder" }));
+        assert!(modal_res.ok, "{} {}", modal_res.code, modal_res.message);
+        let events = emitted.lock().unwrap();
+        assert!(
+            events.len() > before_len,
+            "new-folder without arg should emit IPC_ACTION_EVENT"
+        );
+        assert_eq!(events.last().unwrap()["id"], "new-folder");
+        assert!(
+            events
+                .iter()
+                .any(|e| e["action"] == "command" && e["id"] == "open-weekly"),
+            "expected open-weekly event in {events:?}"
+        );
+        assert!(
+            events
+                .iter()
+                .any(|e| e["action"] == "command" && e["id"] == "sync-now"),
+            "expected sync-now event in {events:?}"
+        );
+    }
+
+    #[test]
+    fn command_vault_image_actions_enforce_vault_jail_and_polish_paths() {
+        let mut stage = Stage::new(silent());
+        let outer = tempfile::tempdir().unwrap();
+        let vault_dir = outer.path().join("vault");
+        let attachments_dir = vault_dir.join("Załączniki");
+        std::fs::create_dir_all(&attachments_dir).unwrap();
+        std::fs::create_dir_all(vault_dir.join(".brulion")).unwrap();
+
+        let outside_secret = outer.path().join("secret.png");
+        std::fs::write(&outside_secret, b"outside").unwrap();
+        std::fs::write(vault_dir.join(".brulion/cache.png"), b"hidden").unwrap();
+        std::fs::write(vault_dir.join("Notatka.md"), b"# Notatka").unwrap();
+        // A valid vault-relative `.jxl` passes the entire vault jail and reaches the real
+        // native copy routine (which returns `needs_fallback_png` cleanly without requiring an
+        // X11 display or GTK initialization on headless CI).
+        let jxl_rel = "Załączniki/szkic żółwia.jxl";
+        std::fs::write(vault_dir.join(jxl_rel), b"not-a-pixbuf").unwrap();
+
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(&outside_secret, attachments_dir.join("symlink_escape.png"))
+                .unwrap();
+        }
+
+        let vault_str = vault_dir.to_string_lossy().into_owned();
+        {
+            let state = stage.handle.state::<Mutex<AppBackend>>();
+            let mut backend = state.lock().unwrap();
+            backend
+                .dispatch("vault.open", serde_json::json!({ "path": vault_str }))
+                .expect("open temp vault");
+        }
+
+        // Missing `arg` is rejected cleanly.
+        for cmd in ["vault-copy-image", "vault-reveal-image"] {
+            let missing = stage.call("command", serde_json::json!({ "id": cmd }));
+            assert!(!missing.ok);
+            assert_eq!(missing.code, control_error::BAD_PARAMS);
+            assert_eq!(missing.details["param"], "arg");
+        }
+
+        // Vault-jail attacks MUST be refused with `bad_params` (never `ok`).
+        for bad_path in [
+            "../secret.png",
+            "/etc/passwd",
+            ".brulion/cache.png",
+            "Notatka.md",
+            "Załączniki/symlink_escape.png",
+        ] {
+            let copy_bad = stage.call(
+                "command",
+                serde_json::json!({ "id": "vault-copy-image", "arg": bad_path }),
+            );
+            assert!(!copy_bad.ok, "copy should reject `{bad_path}`");
+            assert_eq!(
+                copy_bad.code,
+                control_error::BAD_PARAMS,
+                "{bad_path}: {copy_bad:?}"
+            );
+
+            let reveal_bad = stage.call(
+                "command",
+                serde_json::json!({ "id": "vault-reveal-image", "arg": bad_path }),
+            );
+            assert!(!reveal_bad.ok, "reveal should reject `{bad_path}`");
+            assert_eq!(
+                reveal_bad.code,
+                control_error::BAD_PARAMS,
+                "{bad_path}: {reveal_bad:?}"
+            );
+        }
+
+        // Inline prefix form (`vault-copy-image:<relPath>`) also enforces the same vault jail.
+        let prefix_bad = stage.call(
+            "command",
+            serde_json::json!({ "id": "vault-copy-image:../secret.png" }),
+        );
+        assert!(!prefix_bad.ok);
+        assert_eq!(prefix_bad.code, control_error::BAD_PARAMS);
+
+        // Non-existent Polish image maps ENOENT -> `not_found`.
+        let enoent = stage.call(
+            "command",
+            serde_json::json!({
+                "id": "vault-copy-image",
+                "arg": "Załączniki/nie-ma-żółwia.png"
+            }),
+        );
+        assert!(!enoent.ok);
+        assert_eq!(enoent.code, control_error::NOT_FOUND, "{enoent:?}");
+
+        // Valid Polish path inside vault passes vault jail and reaches `vault_copy_image`,
+        // reporting `needs_fallback_png` honestly as `failed` (never a fake `{ ok: true }`).
+        let jxl = stage.call(
+            "command",
+            serde_json::json!({ "id": "vault-copy-image", "arg": jxl_rel }),
+        );
+        assert!(!jxl.ok, "un-decodable .jxl must not fake ok=true");
+        assert_eq!(jxl.code, control_error::FAILED, "{jxl:?}");
+        assert_eq!(jxl.details["status"], "needs_fallback_png");
+        assert_eq!(jxl.details["needsFallbackPng"], true);
+        assert_eq!(jxl.details["path"], jxl_rel);
+    }
+
+    #[test]
+    fn live_ipc_chat_orchestration_parent_filter_page_context_and_notes_access_option() {
+        let mut stage = Stage::new(silent());
+        let vault_dir = tempfile::tempdir().unwrap();
+        let notes_dir = vault_dir.path().join("Notatki");
+        std::fs::create_dir_all(&notes_dir).unwrap();
+        std::fs::write(
+            notes_dir.join("Żółw.md"),
+            "# Plan żółwia\n- Sprawdzić moduł IPC\n",
+        )
+        .unwrap();
+        let vault_str = vault_dir.path().to_string_lossy().into_owned();
+        {
+            let state = stage.handle.state::<Mutex<AppBackend>>();
+            let mut backend = state.lock().unwrap();
+            backend
+                .dispatch("vault.open", serde_json::json!({ "path": vault_str }))
+                .expect("open temp vault");
+        }
+
+        // 1. Start parent thread with Polish page context, notesAccess=false, envMode="local".
+        let parent = stage.call(
+            "chatStart",
+            serde_json::json!({
+                "text": "Główny wątek żółwia",
+                "page": "Notatki/Żółw.md",
+                "notesAccess": false,
+                "envMode": "local"
+            }),
+        );
+        assert!(
+            parent.ok,
+            "parent chatStart failed: {} {}",
+            parent.code, parent.message
+        );
+        let parent_path = parent.result["path"]
+            .as_str()
+            .expect("parent path")
+            .to_owned();
+        let parent_tid = parent.result["thread"]["id"]
+            .as_str()
+            .expect("parent thread id")
+            .to_owned();
+        assert_eq!(parent.result["page"], "Notatki/Żółw.md");
+        assert_eq!(parent.result["notesAccess"], false);
+        assert_eq!(parent.result["envMode"], "local");
+
+        // 2. Toggle `notesAccess` on the saved thread via `chatOption` using `AI/thread--*.md`.
+        let toggled = stage.call(
+            "chatOption",
+            serde_json::json!({
+                "path": parent_path,
+                "option": "notesAccess",
+                "value": "true"
+            }),
+        );
+        assert!(
+            toggled.ok,
+            "chatOption notesAccess failed: {} {}",
+            toggled.code, toggled.message
+        );
+        assert_eq!(toggled.result["notesAccess"], true);
+        assert_eq!(toggled.result["threadId"], parent_tid);
+
+        // Invalid boolean for `notesAccess` fails with `bad_option`.
+        let bad_bool = stage.call(
+            "chatOption",
+            serde_json::json!({
+                "path": parent_path,
+                "option": "notesAccess",
+                "value": "może"
+            }),
+        );
+        assert!(!bad_bool.ok);
+        assert_eq!(bad_bool.code, "bad_option");
+
+        // 3. Start a sub-conversation with `parent` and `wake: true`.
+        let child = stage.call(
+            "chatStart",
+            serde_json::json!({
+                "text": "Podwątek z polskimi znakami ąćęłńóśźż",
+                "parent": parent_path,
+                "wake": true
+            }),
+        );
+        assert!(
+            child.ok,
+            "child chatStart failed: {} {}",
+            child.code, child.message
+        );
+        assert_eq!(child.result["parentThreadId"], parent_tid);
+        assert_eq!(child.result["parent"], parent_path);
+        let child_path = child.result["path"]
+            .as_str()
+            .expect("child path")
+            .to_owned();
+
+        // 4. `chats` with `parent` returns ONLY the sub-conversation and annotates `parent`.
+        let filtered = stage.call("chats", serde_json::json!({ "parent": parent_path }));
+        assert!(filtered.ok, "{} {}", filtered.code, filtered.message);
+        let convs = filtered.result["conversations"]
+            .as_array()
+            .expect("conversations");
+        assert_eq!(
+            convs.len(),
+            1,
+            "expected only 1 child conversation: {convs:?}"
+        );
+        assert_eq!(convs[0]["path"], child_path);
+        assert_eq!(convs[0]["parent"], parent_path);
+        assert_eq!(convs[0]["parentThreadId"], parent_tid);
+        assert_eq!(filtered.result["total"], 1);
+
+        // 5. `wake: true` woke the parent conversation with the child's completion summary.
+        let parent_read = stage.call("chatRead", serde_json::json!({ "path": parent_path }));
+        assert!(
+            parent_read.ok,
+            "{} {}",
+            parent_read.code, parent_read.message
+        );
+        let parent_text = parent_read.result["text"].as_str().unwrap_or("");
+        assert!(
+            parent_text.contains(&child_path),
+            "expected parent conversation to receive wake summary naming `{child_path}`, got:\n{parent_text}"
+        );
     }
 }
 
