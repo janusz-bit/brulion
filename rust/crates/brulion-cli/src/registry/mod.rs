@@ -2,8 +2,7 @@
 //! argv parser ([`crate::args`]), the generated help, `schema` (JSON Schema) and the MCP server's
 //! `tools/list` all come from it.
 //!
-//! The descriptors are [`defs::COMMANDS`], generated from the C++ registry by
-//! `tools/gen_registry.py` (187 commands, in `registry.cpp`'s order plus `wasm.*`); the handlers
+//! The descriptors are [`defs::COMMANDS`] (200 commands, in help order); the handlers
 //! are [`crate::commands::handler_for`]'s.
 
 mod defs;

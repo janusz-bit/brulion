@@ -30,6 +30,7 @@ brulion-clipper.workspace = true
 brulion-cloudimport.workspace = true
 brulion-comments.workspace = true
 brulion-crypto.workspace = true
+brulion-dataview.workspace = true
 brulion-dates.workspace = true
 brulion-extensions.workspace = true
 brulion-gitcli = { path = "../brulion-gitcli" }
@@ -48,6 +49,7 @@ brulion-qt.workspace = true
 brulion-qtjson.workspace = true
 brulion-qurl.workspace = true
 brulion-reminders.workspace = true
+brulion-semantic.workspace = true
 brulion-sync.workspace = true
 brulion-tailscale.workspace = true
 brulion-text.workspace = true

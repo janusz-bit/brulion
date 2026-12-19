@@ -37,15 +37,18 @@ pub(crate) fn wasm_list(call: &mut Call<'_>) -> CommandResult {
         None => return call.failed(),
     };
 
+    let (enabled_cfg, disabled_cfg) = crate::commands::config::read_extension_toggles(nb.vault());
     let mut items: Vec<Value> = Vec::new();
     let mut lines: Vec<String> = Vec::new();
 
     for b in builtin_wasm_plugins() {
         let hash = wasm_plugin_hash(&b.plugin.bytes, &b.plugin.permissions);
+        let enabled = !disabled_cfg.contains(&b.plugin.id);
         let mut o = Object::new();
         o.insert("id", b.plugin.id.as_str());
         o.insert("title", b.title_en);
         o.insert("builtin", true);
+        o.insert("enabled", enabled);
         o.insert("bytes", b.plugin.bytes.len() as i64);
         o.insert(
             "permissions",
@@ -57,8 +60,9 @@ pub(crate) fn wasm_list(call: &mut Call<'_>) -> CommandResult {
         );
         o.insert("sha256", hash.as_str());
         lines.push(format!(
-            "{} (built-in WASM, {} B, sha256:{})",
+            "{} (built-in WASM, {}, {} B, sha256:{})",
             b.plugin.id,
+            if enabled { "enabled" } else { "disabled" },
             b.plugin.bytes.len(),
             &hash[..12.min(hash.len())]
         ));
@@ -77,6 +81,7 @@ pub(crate) fn wasm_list(call: &mut Call<'_>) -> CommandResult {
             continue;
         }
         let page = read_wasm_plugin_page(path, note, content);
+        let enabled = !disabled_cfg.contains(&page.id) && enabled_cfg.contains(&page.id);
         let (byte_len, hash) = match &page.payload {
             WasmPayloadSource::Embedded { bytes, .. } => (bytes.len(), page.hash.clone()),
             WasmPayloadSource::CompanionFile(rel) => {
@@ -93,6 +98,7 @@ pub(crate) fn wasm_list(call: &mut Call<'_>) -> CommandResult {
         o.insert("title", page.title.as_str());
         o.insert("path", page.path.as_str());
         o.insert("builtin", false);
+        o.insert("enabled", enabled);
         o.insert("bytes", byte_len as i64);
         o.insert("description", page.description.as_str());
         o.insert(
@@ -111,9 +117,10 @@ pub(crate) fn wasm_list(call: &mut Call<'_>) -> CommandResult {
                 .collect::<Vec<_>>(),
         );
         lines.push(format!(
-            "{} ({}, {} B{})",
+            "{} ({}, {}, {} B{})",
             page.id,
             page.path,
+            if enabled { "enabled" } else { "disabled" },
             byte_len,
             if page.problems.is_empty() {
                 String::new()
@@ -598,4 +605,38 @@ pub(crate) fn wasm_run(call: &mut Call<'_>) -> CommandResult {
     } else {
         call.fail(EXIT_PARSE, "wasm_run_failed", &result.error, out)
     }
+}
+
+/// `brulion-cli wasm toggle <id> --enable|--disable` — enables or disables a built-in WASM plugin
+/// or special-folder WASM plugin note in `.brulion/config.json`.
+pub(crate) fn wasm_toggle(call: &mut Call<'_>) -> CommandResult {
+    let raw_id = trimmed(&call.str("id")).to_owned();
+    let enable = call.flag("enable");
+    let disable = call.flag("disable");
+    if enable == disable {
+        return call.fail(
+            EXIT_USAGE,
+            "invalid_arguments",
+            &tr!(
+                "brulion::cli",
+                "Specify exactly one of --enable or --disable"
+            ),
+            Object::new(),
+        );
+    }
+    if raw_id.is_empty() {
+        return call.fail(
+            EXIT_USAGE,
+            "name_required",
+            &tr!("brulion::cli", "Which WASM plugin? (wasm list shows them)"),
+            Object::new(),
+        );
+    }
+    let canonical = crate::commands::config::canonical_builtin_alias(&raw_id).to_owned();
+    let ResolvedWasm { plugin, page } = match resolve_wasm_plugin(call, &canonical) {
+        Ok(found) => found,
+        Err(res) => return *res,
+    };
+    let is_builtin = page.is_none();
+    crate::commands::config::apply_extension_toggle(call, &plugin.id, enable, is_builtin)
 }

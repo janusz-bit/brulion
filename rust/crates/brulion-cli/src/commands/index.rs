@@ -476,70 +476,76 @@ pub(super) fn search(call: &mut Call<'_>) -> CommandResult {
     let limit = usize::try_from(call.integer("limit", 20).clamp(1, 500)).unwrap_or(20);
     let semantic = call.flag("semantic");
     let with_attachments = call.flag("attachments");
+    let read_only = call.ctx.globals.read_only;
+    let dry_run = call.dry_run();
+    let now = call.ctx.now().datetime;
     let cache = call.ctx.app_cache_dir();
     let mut hits: Vec<Value> = Vec::new();
     let mut out = String::new();
     let mut meaning = Object::new();
-    let mut semantic_warning = false;
     let Some((vault, index)) = parts(call) else {
         return call.failed();
     };
     if filters.scopes & (SCOPE_PAGES | SCOPE_JOURNALS) != 0 {
-        // Only some notes may come (in:journals, in:pages): the filter drops hits of the best
-        // `want`, so more are asked for until the list is full or every hit was looked at.
-        let some =
-            filters.scopes & (SCOPE_PAGES | SCOPE_JOURNALS) != (SCOPE_PAGES | SCOPE_JOURNALS);
-        let mut want = if some {
-            std::cmp::min(1000, limit * 4)
-        } else {
-            limit
-        };
-        // By meaning too (--semantic): this build has no model runner (the plugins over
-        // llama.cpp), which is what the C++ says without its plugin: the words' hits stay.
         if semantic {
-            meaning.insert("used", false);
-            meaning.insert("reason", "semantic_unavailable");
-            semantic_warning = true;
-            want = want.max(100);
-        }
-        let dialect = dialect_config(vault.config());
-        loop {
-            let found = index.search(&text, want);
-            hits.clear();
-            out.clear();
-            let mut listed = 0;
-            for hit in &found {
-                let journal = index
-                    .note(&hit.path)
-                    .is_some_and(|n| n.journal_date.is_some());
-                let scope = if journal { SCOPE_JOURNALS } else { SCOPE_PAGES };
-                if filters.scopes & scope == 0 {
-                    continue;
+            let req = crate::commands::semantic::SemanticSearchRequest {
+                text: &text,
+                scopes: filters.scopes,
+                limit,
+                read_only,
+                dry_run,
+                now,
+            };
+            let outcome = crate::commands::semantic::run_semantic_search(vault, index, &req);
+            hits = outcome.hits;
+            out = outcome.text;
+            meaning = outcome.metadata;
+        } else {
+            // Only some notes may come (in:journals, in:pages): the filter drops hits of the best
+            // `want`, so more are asked for until the list is full or every hit was looked at.
+            let some =
+                filters.scopes & (SCOPE_PAGES | SCOPE_JOURNALS) != (SCOPE_PAGES | SCOPE_JOURNALS);
+            let mut want = if some {
+                std::cmp::min(1000, limit * 4)
+            } else {
+                limit
+            };
+            let dialect = dialect_config(vault.config());
+            loop {
+                let found = index.search(&text, want);
+                hits.clear();
+                out.clear();
+                let mut listed = 0;
+                for hit in &found {
+                    let journal = index
+                        .note(&hit.path)
+                        .is_some_and(|n| n.journal_date.is_some());
+                    let scope = if journal { SCOPE_JOURNALS } else { SCOPE_PAGES };
+                    if filters.scopes & scope == 0 {
+                        continue;
+                    }
+                    if listed >= limit {
+                        break;
+                    }
+                    listed += 1;
+                    let mut o = search_hit_json(hit, &dialect);
+                    if let Some(line) = hit.line {
+                        let content = note_text(vault, index, &hit.path);
+                        o.insert("ref", line_ref(&hit.path, &content, int(line)));
+                    }
+                    hits.push(Value::Object(o));
+                    out.push_str(&hit.path);
+                    if let Some(line) = hit.line {
+                        out.push_str(&format!(":{}", line + 1));
+                    }
+                    out.push_str(&format!("  {}\n", simplified(&hit.excerpt)));
                 }
-                if listed >= limit {
+                // (Fewer than asked for: the index has no more.)
+                if !some || listed >= limit || found.len() < want {
                     break;
                 }
-                listed += 1;
-                let mut o = search_hit_json(hit, &dialect);
-                if let Some(line) = hit.line {
-                    let content = note_text(vault, index, &hit.path);
-                    o.insert("ref", line_ref(&hit.path, &content, int(line)));
-                }
-                if semantic {
-                    o.insert("byMeaning", false);
-                }
-                hits.push(Value::Object(o));
-                out.push_str(&hit.path);
-                if let Some(line) = hit.line {
-                    out.push_str(&format!(":{}", line + 1));
-                }
-                out.push_str(&format!("  {}\n", simplified(&hit.excerpt)));
+                want = want.saturating_mul(4);
             }
-            // (Fewer than asked for: the index has no more.)
-            if !some || listed >= limit || found.len() < want {
-                break;
-            }
-            want = want.saturating_mul(4);
         }
     }
     let mut result = Object::new();
@@ -553,16 +559,6 @@ pub(super) fn search(call: &mut Call<'_>) -> CommandResult {
     if kinds != 0 && (with_attachments || (filters.filtered && kinds == filters.scopes)) {
         let found = attachment_hits(&cache, vault, &text, limit, kinds, &mut out);
         result.insert("attachments", found);
-    }
-    if semantic_warning {
-        call.warn(
-            "semantic_unavailable",
-            &tr!(
-                "brulion::cli",
-                "This build searches by words only: it has no search by meaning."
-            ),
-            Object::new(),
-        );
     }
     call.ok(result, &out)
 }

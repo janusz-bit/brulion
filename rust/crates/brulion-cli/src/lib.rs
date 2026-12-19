@@ -8,7 +8,7 @@
 //! | Part (C++) | Here |
 //! |---|---|
 //! | arguments: global options, the command's words, values, errors (`args.cpp`) | [`args`]: [`parse_arguments`], [`check_arguments`] |
-//! | the registry: descriptors, usage, help, JSON Schema, completion (`registry.cpp`, `cli_p.h`) | [`registry`]: [`registry::commands`], [`registry::help_text`], [`registry::input_schema`], [`registry::schema_document`], [`registry::completion_script`]; the 187 descriptors are `registry/defs.rs`, generated from the C++ by `tools/gen_registry.py` |
+//! | the registry: descriptors, usage, help, JSON Schema, completion (`registry.cpp`, `cli_p.h`) | [`registry`]: [`registry::commands`], [`registry::help_text`], [`registry::input_schema`], [`registry::schema_document`], [`registry::completion_script`]; the 200 descriptors are `registry/defs.rs` |
 //! | the envelope, the text for people, unified diffs, the terminal's safe text (`output.cpp`) | [`output`] |
 //! | running one command: policy checks, warnings, exit codes (`context.cpp`) | [`execute`] |
 //! | the run's context and one call's helpers (`context.cpp`, `cli_p.h`) | [`context`] |
@@ -18,12 +18,13 @@
 //! | what a call does with the notebook: references, the write lock, edits, the write JSON (`context.cpp`'s `Call`) | `notes` |
 //! | pages and folders (`commands_pages.cpp`) | `commands::pages`: `page list\|read\|create\|append\|write\|rename\|move\|delete`, `file delete`, `folder list\|create\|move\|rename\|delete` |
 //! | daily, weekly and monthly notes, quick capture (`commands_journal.cpp`) | `commands::journal`: `journal`, `week`, `month` `read\|path\|append`, `capture` |
-//! | reading through the index (`commands_index.cpp`) | `commands::index`: `info`, `query`, `base`, `search`, `tags`, `tag`, `backlinks`, `links`, `unlinked`, `calendar` |
+//! | reading through the index (`commands_index.cpp`) | `commands::index`: `info`, `query`, `base`, `search` (with local `brulion-semantic` hybrid search), `tags`, `tag`, `backlinks`, `links`, `unlinked`, `calendar` |
 //! | tasks and reminders (`commands_tasks.cpp`) | `commands::tasks`: `task list\|add\|set\|start\|stop\|time\|depend`, `task done\|doing\|todo\|cancel\|defer`, `remind add\|list\|snooze` |
-//! | a shared notebook's comments (`commands_comments.cpp`) | `commands::comments`: `comment list\|add`, over `brulion-comments` |
+//! | a shared notebook's comments (`commands_comments.cpp`) | `commands::comments`: `comment list\|add\|resolve\|delete`, over `brulion-comments` |
+//! | trash, sync conflicts, templates, offline config | `commands::trash` (`trash list\|restore\|empty`), `commands::conflicts` (`conflict list\|resolve`), `commands::templates` (`template list\|apply`), `commands::config` (`config get\|set`) |
 //! | flashcards (`commands_cards.cpp`) | `commands::cards`: `card list\|due\|show\|review\|grade\|notes\|review-note\|stats` over `brulion-extensions`, `card fit` over `brulion-fsrsfit` |
 //! | habits and gym (`commands_habits.cpp`, `commands_gym.cpp`) | `commands::habits` (`habit list\|set\|tick\|skip`), `commands::gym` (`gym volume\|weights\|weigh\|exercises\|exercise`) over `brulion-extensions` |
-//! | extensions (`commands_extensions.cpp`) | `commands::extensions`: `extension docs\|list\|show\|check\|run\|eval\|write\|diff\|settings\|copy` over `brulion-extensions` |
+//! | extensions and WASM plugins (`commands_extensions.cpp`) | `commands::extensions`: `extension docs\|list\|show\|check\|run\|eval\|write\|diff\|settings\|copy\|toggle` over `brulion-extensions`, `commands::wasm`: `wasm list\|pack\|check\|run\|toggle` over `brulion-wasm-plugins` |
 //! | `brulion://` automation (`commands_uri.cpp`) | `commands::uri`: `uri build\|parse\|run\|open` over `brulion-automation` |
 //! | Web Clipper (`commands_clip.cpp`, `cliphost.cpp`, `clipinstall.cpp`) | `commands::clip`: `clip save\|host\|install\|uninstall\|status\|manifest` and the native messaging host over `brulion-clipper` |
 //! | `calc page`, `block link`, `history list\|show\|restore` (`commands_tools.cpp`) | `commands::tools` |
@@ -36,7 +37,7 @@
 //! # What waits for other ports
 //!
 //! * **The notebook** is `brulion_notebook::Notebook`, opened over the real file system by
-//!   [`context::Context::notebook`]; all 187 of 187 registered commands run in Rust.
+//!   [`context::Context::notebook`]; all 200 of 200 registered commands run in Rust.
 //! * **The settings file** (QSettings' INI, `brulion-qsettings`): wired by default through
 //!   [`context::IniSettings`] (`ui/language`, `vaults/current`, `vaults/recent` docs fallback,
 //!   `vaults/followOutsideLinks`), with [`context::Context::with_settings`] for test overrides.
@@ -60,8 +61,9 @@
 //! * `--profile` stands for `BRULION_PROFILE` through [`Context::env`]; the process's environment
 //!   is not changed.
 //! * The index is read on the calling thread (`info`'s `workers` is 0; the C++ parses on up to
-//!   four); `search --semantic` answers `semantic_unavailable` (no model plugin); `app.*` IPC
-//!   transports use Unix domain sockets (`brulion-ipc::transport`, `cfg(unix)`).
+//!   four); `search --semantic` runs hybrid local TF-IDF+n-gram vector search over
+//!   `brulion-semantic` (`.brulion/state/semantic-index.bin`); `app.*` IPC transports use Unix
+//!   domain sockets (`brulion-ipc::transport`, `cfg(unix)`).
 
 #![forbid(unsafe_code)]
 

@@ -198,12 +198,16 @@ struct Trust {
     off: HashSet<String>,
 }
 
-/// What the app approved and switched off on this device (read only: the app writes it).
+/// What the app approved and switched off on this device plus `.brulion/config.json`'s disabled list.
 fn trust(call: &mut Call<'_>) -> Trust {
     let mut t = Trust::default();
     let Some(nb) = call.nb() else {
         return t;
     };
+    let (_, disabled_cfg) = crate::commands::config::read_extension_toggles(nb.vault());
+    for id in disabled_cfg {
+        t.off.insert(id);
+    }
     let store = nb.vault().store_ref();
     if !store.is_persistent() {
         return t;
@@ -481,18 +485,28 @@ pub(crate) fn extension_list(call: &mut Call<'_>) -> CommandResult {
             overridden_by.insert(t.builtin.clone(), t.page.path.clone());
         }
     }
+    let disabled_cfg = call
+        .nb()
+        .map(|nb| crate::commands::config::read_extension_toggles(nb.vault()).1)
+        .unwrap_or_default();
     let mut builtins = Vec::new();
     for b in builtin_extensions() {
+        let enabled = !disabled_cfg.contains(&b.extension.id);
         let mut o = Object::new();
         o.insert("id", b.extension.id.as_str());
         o.insert("title", b.title_en);
         o.insert("titlePl", b.title_pl);
+        o.insert("enabled", enabled);
         o.insert("permissions", string_array(&b.extension.permissions));
         if let Some(by) = overridden_by.get(&b.extension.id) {
             o.insert("overriddenBy", by.as_str());
         }
         builtins.push(Value::Object(o));
-        text.push_str(&format!("{}  builtin\n", b.extension.id));
+        text.push_str(&format!(
+            "{}  builtin{}\n",
+            b.extension.id,
+            if enabled { "" } else { "  off" }
+        ));
     }
     let mut out = Object::new();
     out.insert("pages", list);
@@ -2061,4 +2075,75 @@ pub(crate) fn extension_copy(call: &mut Call<'_>) -> CommandResult {
         format!("{}\n", rep.written.join("\n"))
     };
     call.ok(o, &text)
+}
+
+/// `extension toggle <id> --enable|--disable` — enables or disables a built-in extension,
+/// Luau extension page, or WASM plugin note in `.brulion/config.json`.
+pub(crate) fn extension_toggle(call: &mut Call<'_>) -> CommandResult {
+    let raw_id = trimmed(&call.str("id")).to_owned();
+    let enable = call.flag("enable");
+    let disable = call.flag("disable");
+    if enable == disable {
+        return call.fail(
+            EXIT_USAGE,
+            "invalid_arguments",
+            &tr!(
+                "brulion::cli",
+                "Specify exactly one of --enable or --disable"
+            ),
+            Object::new(),
+        );
+    }
+    if raw_id.is_empty() {
+        return call.fail(
+            EXIT_USAGE,
+            "name_required",
+            &tr!(
+                "brulion::cli",
+                "Which extension? (extension list shows them)"
+            ),
+            Object::new(),
+        );
+    }
+
+    let canonical = crate::commands::config::canonical_builtin_alias(&raw_id).to_owned();
+    let (resolved_id, is_builtin) = if let Some(target) = find_extension(call, &canonical, true) {
+        (target.run_id, !target.is_page)
+    } else {
+        // Also allow toggling special-folder WASM plugin notes by id/title/path.
+        let prev_err = call.error.take();
+        let wasm_match = call.nb().and_then(|nb| {
+            let idx = nb.index();
+            let wanted_norm = paths::normalize(&canonical);
+            let wanted_fold = fold_key(&canonical);
+            let wanted_id = extension_id(&canonical);
+            for shared in idx.paths().iter() {
+                let path = shared.as_ref();
+                let Some(note) = idx.note(path) else {
+                    continue;
+                };
+                let content_arc = idx.content(path);
+                let content = content_arc.as_deref().unwrap_or("");
+                if !brulion_wasm_plugins::is_wasm_plugin_page(path, note, content) {
+                    continue;
+                }
+                let page = brulion_wasm_plugins::read_wasm_plugin_page(path, note, content);
+                if path.eq_ignore_ascii_case(&wanted_norm)
+                    || page.id == wanted_id
+                    || fold_key(&page.title) == wanted_fold
+                {
+                    return Some(page.id);
+                }
+            }
+            None
+        });
+        if let Some(id) = wasm_match {
+            (id, false)
+        } else {
+            call.error = prev_err;
+            return call.failed();
+        }
+    };
+
+    crate::commands::config::apply_extension_toggle(call, &resolved_id, enable, is_builtin)
 }

@@ -30,7 +30,7 @@ use crate::output::unified_diff;
 use crate::types::{CommandResult, EXIT_NOT_FOUND, EXIT_USAGE};
 
 /// "yyyy-MM-dd HH:mm" of a modification time in ms since the epoch, "" for none.
-fn iso_of(mtime: i64) -> String {
+pub(super) fn iso_of(mtime: i64) -> String {
     if mtime <= 0 {
         return String::new();
     }
@@ -238,7 +238,7 @@ fn existing_folder(call: &mut Call<'_>, raw: &str, root_allowed: bool) -> Option
 
 /// A folder argument saying where something goes: "." or "/" is the notebook root, an empty path
 /// that is not null (a null folder is the notebook's folder for new pages).
-fn destination_folder(call: &mut Call<'_>, arg: &str) -> Option<String> {
+pub(super) fn destination_folder(call: &mut Call<'_>, arg: &str) -> Option<String> {
     let raw = call.str(arg);
     let raw = trimmed(&raw);
     if raw == "." || raw == "/" {
@@ -362,6 +362,9 @@ pub(super) fn page_read(call: &mut Call<'_>) -> CommandResult {
     };
     let want_blocks = call.flag("blocks");
     let want_backlinks = call.flag("backlinks");
+    let want_rich_blocks = call.flag("richBlocks");
+    let now_dt = call.ctx.now().datetime;
+    let locale = call.ctx.locale();
     let zone = TimeZone::system();
     let mut warnings: Vec<(&str, String)> = Vec::new();
     let Some(current) = call.read_note(&page.path) else {
@@ -454,6 +457,19 @@ pub(super) fn page_read(call: &mut Call<'_>) -> CommandResult {
     if want_backlinks {
         let (vault, index) = nb.vault_and_index();
         o.insert("backlinks", backlinks_json(vault, index, &page.path));
+    }
+    if want_rich_blocks {
+        let (vault, index) = nb.vault_and_index();
+        let req = crate::commands::rich_blocks::RichBlocksRequest {
+            page_id: &page.path,
+            content: &current.text,
+            note: &note,
+            locale,
+            now: now_dt,
+            tz: &zone,
+        };
+        let rb = crate::commands::rich_blocks::compute_rich_blocks_json(vault, index, &req);
+        o.insert("richBlocks", rb);
     }
     for (code, message) in warnings {
         call.warn(code, &message, Object::new());

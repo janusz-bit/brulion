@@ -1,10 +1,10 @@
-//! The commands' handlers. [`handler_for`] gives every registered command (all 187 of 187) its
+//! The commands' handlers. [`handler_for`] gives every registered command (all 200 of 200) its
 //! real Rust handler: the commands that need no notebook (`version`, `help`, `schema`,
 //! `completion`, `init`, `date parse`, `calc`), those over the notebook (pages, folders, journals,
-//! capture, the index commands, tasks, reminders, comments, flashcards, habits, gym, extensions,
-//! `uri …`, `clip …`, `calc page`, `block link`, `history`, `import`, `publish`, `calendar`, and
-//! `app`), and the remote MCP / ACP server and management commands (`mcp …`, `acp …`) backed by
-//! `brulion-cli-serve`.
+//! capture, the index commands, tasks, reminders, comments, trash, conflicts, templates, config,
+//! flashcards, habits, gym, extensions, WASM plugins, `uri …`, `clip …`, `calc page`,
+//! `block link`, `history`, `import`, `publish`, `calendar`, and `app`), and the remote MCP / ACP
+//! server and management commands (`mcp …`, `acp …`) backed by `brulion-cli-serve`.
 
 mod app;
 mod calendar;
@@ -12,6 +12,8 @@ mod cards;
 pub(crate) mod clip;
 mod comments;
 mod common;
+mod config;
+mod conflicts;
 mod extensions;
 mod gym;
 mod habits;
@@ -21,12 +23,16 @@ mod journal;
 mod meta;
 mod pages;
 mod publish;
+mod rich_blocks;
+mod semantic;
 pub mod serve;
 mod serve_runtime;
 pub(crate) mod serve_sync;
 mod serve_tls;
 mod tasks;
+mod templates;
 mod tools;
+mod trash;
 mod uri;
 mod wasm;
 
@@ -54,6 +60,17 @@ pub fn find_handler(id: &str) -> Option<Handler> {
         "history.restore" => tools::history_restore,
         "comment.list" => comments::comment_list,
         "comment.add" => comments::comment_add,
+        "comment.resolve" => comments::comment_resolve,
+        "comment.delete" => comments::comment_delete,
+        "trash.list" => trash::trash_list,
+        "trash.restore" => trash::trash_restore,
+        "trash.empty" => trash::trash_empty,
+        "conflict.list" => conflicts::conflict_list,
+        "conflict.resolve" => conflicts::conflict_resolve,
+        "template.list" => templates::template_list,
+        "template.apply" => templates::template_apply,
+        "config.get" => config::config_get,
+        "config.set" => config::config_set,
         "card.list" => cards::card_list,
         "card.due" => cards::card_due,
         "card.show" => cards::card_show,
@@ -82,10 +99,12 @@ pub fn find_handler(id: &str) -> Option<Handler> {
         "extension.diff" => extensions::extension_diff,
         "extension.settings" => extensions::extension_settings,
         "extension.copy" => extensions::extension_copy,
+        "extension.toggle" => extensions::extension_toggle,
         "wasm.list" => wasm::wasm_list,
         "wasm.pack" => wasm::wasm_pack,
         "wasm.check" => wasm::wasm_check,
         "wasm.run" => wasm::wasm_run,
+        "wasm.toggle" => wasm::wasm_toggle,
         "uri.build" => uri::uri_build,
         "uri.parse" => uri::uri_parse,
         "uri.run" => uri::uri_run,
