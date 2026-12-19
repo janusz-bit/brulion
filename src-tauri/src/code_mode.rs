@@ -2738,4 +2738,309 @@ mod tests {
             assert!(res.output_lines.iter().all(|l| !l.contains('\x1b')));
         }
     }
+
+    #[test]
+    fn validate_repo_relative_path_and_stash_ref_enforce_strict_hygiene() {
+        // Valid relative paths including Polish diacritics and dynamic-route brackets.
+        assert_eq!(
+            validate_repo_relative_path("  src/Żółć/gęślą_jaźń.rs  ").unwrap(),
+            "src/Żółć/gęślą_jaźń.rs"
+        );
+        assert_eq!(
+            validate_repo_relative_path("./pages/[id].tsx").unwrap(),
+            "pages/[id].tsx"
+        );
+
+        for bad in [
+            "",
+            "   ",
+            "src/\0evil.rs",
+            "src\\windows\\sep.rs",
+            "../escape.rs",
+            "src/../../escape.rs",
+            "/etc/passwd",
+            ".git",
+            ".git/config",
+            "sub/.git/HEAD",
+        ] {
+            assert!(
+                validate_repo_relative_path(bad).is_err(),
+                "expected validate_repo_relative_path to reject {bad:?}"
+            );
+        }
+
+        // Safe checkpoint / stash refs.
+        assert!(is_safe_stash_ref(
+            "refs/brulion/checkpoints/cp-1700000_ab.1"
+        ));
+        assert!(is_safe_stash_ref("stash@{0}"));
+        assert!(is_safe_stash_ref("stash@{123456}"));
+        assert!(is_safe_stash_ref("abcdef0"));
+        assert!(is_safe_stash_ref(
+            "0123456789abcdef0123456789abcdef01234567"
+        ));
+
+        for bad_ref in [
+            "",
+            "-flag",
+            "--exec=sh",
+            "refs/brulion/checkpoints/",
+            "refs/brulion/checkpoints/a..b",
+            "refs/brulion/checkpoints/żółć",
+            "refs/brulion/checkpoints/id;rm",
+            "stash@{}",
+            "stash@{1234567}",
+            "stash@{abc}",
+            "abc123",
+            "zzzzzzz",
+            "HEAD",
+        ] {
+            assert!(
+                !is_safe_stash_ref(bad_ref),
+                "expected is_safe_stash_ref to reject {bad_ref:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn utf8_truncation_and_untracked_diff_synthesis_preserve_polish_content() {
+        // Empty stays empty.
+        let mut empty = Vec::new();
+        trim_incomplete_utf8_tail(&mut empty);
+        assert!(empty.is_empty());
+
+        // Cut mid 2-byte Polish character `ż` (0xC5 0xBC) -> drops lone lead byte cleanly.
+        let polish = "zaż";
+        let mut cut_polish = polish.as_bytes()[..3].to_vec();
+        trim_incomplete_utf8_tail(&mut cut_polish);
+        assert_eq!(std::str::from_utf8(&cut_polish).unwrap(), "za");
+
+        // Cut mid 4-byte emoji -> drops partial sequence cleanly.
+        let emoji = "a🙂";
+        let mut cut_emoji = emoji.as_bytes()[..3].to_vec();
+        trim_incomplete_utf8_tail(&mut cut_emoji);
+        assert_eq!(std::str::from_utf8(&cut_emoji).unwrap(), "a");
+
+        // `truncate_text_at_line_boundary` cuts multiline at last LF and single line at UTF-8 boundary.
+        let mut multiline = "pierwsza żółć\ndruga ucięta".as_bytes().to_vec();
+        truncate_text_at_line_boundary(&mut multiline);
+        assert_eq!(std::str::from_utf8(&multiline).unwrap(), "pierwsza żółć\n");
+
+        let mut single_cut = "gęślą".as_bytes()[..2].to_vec();
+        truncate_text_at_line_boundary(&mut single_cut);
+        assert_eq!(std::str::from_utf8(&single_cut).unwrap(), "g");
+
+        // `truncate_diff_at_line_boundary` trims hunk body at newline or finishes first cut line with LF.
+        let mut diff_body = b"diff --git a/a.rs b/a.rs\n@@ -1,2 +1,2 @@\n+ok\n+partial".to_vec();
+        truncate_diff_at_line_boundary(&mut diff_body);
+        assert_eq!(
+            std::str::from_utf8(&diff_body).unwrap(),
+            "diff --git a/a.rs b/a.rs\n@@ -1,2 +1,2 @@\n+ok\n"
+        );
+
+        let mut diff_first_line =
+            "diff --git a/a.rs b/a.rs\n@@ -0,0 +1,1 @@\n+zaż".as_bytes()[..46].to_vec();
+        truncate_diff_at_line_boundary(&mut diff_first_line);
+        assert!(std::str::from_utf8(&diff_first_line).is_ok());
+        assert!(diff_first_line.ends_with(b"\n"));
+
+        // `synthesize_untracked_diff`: empty, trailing LF, no LF (untruncated vs truncated).
+        let empty_diff =
+            String::from_utf8(synthesize_untracked_diff("pusty.md", b"", false)).unwrap();
+        assert!(empty_diff.contains("new file mode 100644"));
+        assert!(!empty_diff.contains("@@"));
+
+        let no_lf = String::from_utf8(synthesize_untracked_diff(
+            "notatki/żółć.md",
+            "Zażółć gęślą jaźń".as_bytes(),
+            false,
+        ))
+        .unwrap();
+        assert!(no_lf.contains("@@ -0,0 +1,1 @@"));
+        assert!(no_lf.contains("+Zażółć gęślą jaźń\n"));
+        assert!(no_lf.contains("\\ No newline at end of file\n"));
+
+        let no_lf_trunc = String::from_utf8(synthesize_untracked_diff(
+            "notatki/żółć.md",
+            "Zażółć".as_bytes(),
+            true,
+        ))
+        .unwrap();
+        assert!(!no_lf_trunc.contains("\\ No newline at end of file"));
+    }
+
+    #[test]
+    fn project_registry_slugs_lookup_and_validation_handle_polish_dirs_and_errors() {
+        let base = tempfile::tempdir().unwrap();
+        let cfg_dir = tempfile::tempdir().unwrap();
+        let state_file = vault_state_path(cfg_dir.path());
+
+        let dir_a = base.path().join("Projekt Żółć");
+        let dir_b = base.path().join("Inny Katalog");
+        let regular_file = base.path().join("plik.txt");
+        fs::create_dir_all(&dir_a).unwrap();
+        fs::create_dir_all(&dir_b).unwrap();
+        fs::write(&regular_file, "treść").unwrap();
+
+        let runtime = CodeModeRuntime::with_state_path(Some(state_file.clone()));
+        let state_arc = runtime.state_arc();
+
+        // Reject invalid root paths (empty, NUL, nonexistent, non-directory).
+        {
+            let mut st = state_arc.lock().unwrap();
+            assert!(st.add_project("   ", None).is_err());
+            assert!(st.add_project("/tmp/\0bad", None).is_err());
+            assert!(
+                st.add_project(&base.path().join("missing").to_string_lossy(), None)
+                    .is_err()
+            );
+            let not_dir = st
+                .add_project(&regular_file.to_string_lossy(), None)
+                .unwrap_err();
+            assert!(not_dir.starts_with("ENOTDIR:"), "unexpected: {not_dir}");
+
+            // Add Polish directory deriving name automatically, then rename via duplicate add.
+            let p1 = st.add_project(&dir_a.to_string_lossy(), None).unwrap();
+            assert_eq!(p1.name, "Projekt Żółć");
+            let p1_same = st.add_project(&dir_a.to_string_lossy(), None).unwrap();
+            assert_eq!(p1_same.id, p1.id);
+
+            // Second directory with colliding display name gets deduplicated slug in `host_projects()`.
+            let p2 = st
+                .add_project(&dir_b.to_string_lossy(), Some("Projekt Żółć"))
+                .unwrap();
+            assert_ne!(p2.id, p1.id);
+
+            // `resolve_project_root` validates empty/unknown IDs and resolves registered ones.
+            assert!(st.resolve_project_root("").is_err());
+            assert!(st.resolve_project_root("proj_missing").is_err());
+            assert_eq!(
+                st.resolve_project_root(&p1.id).unwrap(),
+                fs::canonicalize(&dir_a).unwrap()
+            );
+        }
+
+        let host_projects = runtime.host_projects();
+        assert_eq!(host_projects.len(), 2);
+        assert_ne!(host_projects[0].id, host_projects[1].id);
+        assert!(host_projects[1].id.ends_with("-2"));
+
+        // Lookup works by slug, case-insensitive name, and local ID; rejects empty/unknown.
+        assert!(runtime.find_project_by_slug_or_id("   ").is_none());
+        assert!(runtime.find_project_by_slug_or_id("nie-istnieje").is_none());
+        let found = runtime
+            .find_project_by_slug_or_id(&host_projects[1].id)
+            .expect("find by deduplicated slug");
+        assert_eq!(found.0, "Projekt Żółć");
+
+        // Reloading from disk preserves registered Polish projects.
+        let reloaded = CodeModeState::with_state_path(Some(state_file));
+        assert_eq!(reloaded.projects_snapshot().len(), 2);
+
+        // Non-git folder status & file/command validation errors.
+        let root_a = fs::canonicalize(&dir_a).unwrap();
+        let non_git = compute_git_status(&root_a).unwrap();
+        assert!(!non_git.is_git_repo);
+
+        assert!(git_stage_paths(&root_a, &[], false).is_err());
+        assert!(git_discard_paths(&root_a, &[]).is_err());
+        assert!(git_commit_changes(&root_a, "   ").is_err());
+        assert!(git_commit_changes(&root_a, "msg\0nul").is_err());
+        assert!(git_commit_changes(&root_a, &"ą".repeat(MAX_COMMIT_MESSAGE_CHARS + 1)).is_err());
+        assert!(git_checkpoint_action(&root_a, Some("bogus"), None, None).is_err());
+        assert!(git_checkpoint_action(&root_a, Some("apply"), None, Some("--evil")).is_err());
+        assert!(exec_terminal_command(&root_a, "   ", None, None).is_err());
+        assert!(exec_terminal_command(&root_a, "echo\0hi", None, None).is_err());
+        assert!(
+            exec_terminal_command(
+                &root_a,
+                &"x".repeat(MAX_TERMINAL_COMMAND_CHARS + 1),
+                None,
+                None
+            )
+            .is_err()
+        );
+
+        // Directory and binary file reads return structured errors; Polish UTF-8 file reads cleanly.
+        fs::create_dir_all(root_a.join("podkatalog")).unwrap();
+        fs::write(root_a.join("dane.bin"), [0u8, 1, 2, 3, 255]).unwrap();
+        fs::write(
+            root_a.join("podkatalog/zażółć.md"),
+            "# Tytuł\nGęślą jaźń ąćęłńóśźż\n",
+        )
+        .unwrap();
+
+        assert!(
+            read_project_file(&root_a, "podkatalog")
+                .unwrap_err()
+                .starts_with("EISDIR:")
+        );
+        assert!(
+            read_project_file(&root_a, "dane.bin")
+                .unwrap_err()
+                .starts_with("EINVAL:")
+        );
+        let read_pl = read_project_file(&root_a, "podkatalog/zażółć.md").unwrap();
+        assert_eq!(read_pl.line_count, 2);
+        assert!(read_pl.content.contains("ąćęłńóśźż"));
+    }
+
+    #[test]
+    fn bounded_reader_broken_pipe_error_formatting_and_skipped_dirs_behave_accurately() {
+        let (buf, trunc) = read_bounded(std::io::Cursor::new("zażółć".as_bytes()), 16, true);
+        assert_eq!(buf, "zażółć".as_bytes());
+        assert!(!trunc);
+
+        let (buf_cut, trunc_cut) =
+            read_bounded(std::io::Cursor::new(b"0123456789".as_slice()), 4, true);
+        assert_eq!(buf_cut, b"0123");
+        assert!(trunc_cut);
+
+        let base_out = BoundedCommandOutput {
+            exit_code: 1,
+            stdout: b"diff".to_vec(),
+            stderr: b"write failure on standard output".to_vec(),
+            stdout_truncated: true,
+            truncated: true,
+            timed_out: false,
+            killed_by_sigpipe: false,
+            duration_ms: 1,
+        };
+        assert!(is_broken_pipe_after_truncation(&base_out));
+        let not_trunc = BoundedCommandOutput {
+            stdout_truncated: false,
+            ..base_out
+        };
+        assert!(!is_broken_pipe_after_truncation(&not_trunc));
+
+        let timeout_out = BoundedCommandOutput {
+            exit_code: 124,
+            stdout: Vec::new(),
+            stderr: Vec::new(),
+            stdout_truncated: false,
+            truncated: true,
+            timed_out: true,
+            killed_by_sigpipe: false,
+            duration_ms: 20_000,
+        };
+        assert_eq!(
+            git_error_message(&["diff"], &timeout_out),
+            "git diff timed out"
+        );
+
+        let fallback_out = BoundedCommandOutput {
+            timed_out: false,
+            exit_code: 128,
+            ..timeout_out
+        };
+        assert_eq!(
+            git_error_message(&["status"], &fallback_out),
+            "git status exited with code 128"
+        );
+
+        assert!(path_has_skipped_dir("node_modules/pkg/index.js"));
+        assert!(path_has_skipped_dir("rust/target/debug/app"));
+        assert!(!path_has_skipped_dir("src/node_modules"));
+        assert!(!path_has_skipped_dir("src/żółć/main.rs"));
+    }
 }

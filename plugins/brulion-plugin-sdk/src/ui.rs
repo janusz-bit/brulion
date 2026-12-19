@@ -313,4 +313,200 @@ mod tests {
         assert_eq!(g["columns"], 2);
         assert_eq!(g["children"].as_array().map(Vec::len), Some(2));
     }
+
+    #[test]
+    fn layout_and_text_builders_preserve_polish_utf8_and_optional_fields() {
+        let tree = column(vec![
+            header(
+                "Zażółć gęślą jaźń",
+                Some("Podtytuł ąćęłńóśźż"),
+                Some(divider()),
+            ),
+            header("Bez opcji", None, None),
+            row(vec![card(vec![
+                heading("Nagłówek ĄĆĘŁŃÓŚŹŻ"),
+                text("Zwykły tekst"),
+                muted_text("Wyciszony"),
+                styled_text("Ostrzeżenie", false, Some("alert"), Some("danger")),
+                styled_text("Bez opcji", true, None, None),
+            ])]),
+            link("Notatki/Żółć.md", Some("Otwórz Żółć"), Some(42)),
+            link("Dom.md", None, None),
+            empty("Pusto", "Brak wpisów w łące", Some("inbox")),
+            empty("Pusto 2", "Opis", None),
+        ]);
+
+        // Full JSON string round-trip must preserve Polish diacritics and special characters.
+        let serialized = serde_json::to_string(&tree).expect("serialize UI tree");
+        let reparsed: Value = serde_json::from_str(&serialized).expect("reparse UI tree");
+        assert_eq!(reparsed, tree);
+
+        let children = reparsed["children"].as_array().unwrap();
+        assert_eq!(children[0]["type"], "header");
+        assert_eq!(children[0]["title"], "Zażółć gęślą jaźń");
+        assert_eq!(children[0]["text"], "Podtytuł ąćęłńóśźż");
+        assert_eq!(children[0]["button"]["type"], "divider");
+
+        assert!(children[1].get("text").is_none());
+        assert!(children[1].get("button").is_none());
+
+        let card_children = children[2]["children"][0]["children"].as_array().unwrap();
+        assert_eq!(
+            card_children[0],
+            json!({ "type": "heading", "text": "Nagłówek ĄĆĘŁŃÓŚŹŻ" })
+        );
+        assert_eq!(card_children[1]["muted"], false);
+        assert_eq!(card_children[2]["muted"], true);
+        assert_eq!(card_children[3]["icon"], "alert");
+        assert_eq!(card_children[3]["tone"], "danger");
+        assert!(card_children[4].get("icon").is_none());
+        assert!(card_children[4].get("tone").is_none());
+
+        assert_eq!(children[3]["page"], "Notatki/Żółć.md");
+        assert_eq!(children[3]["label"], "Otwórz Żółć");
+        assert_eq!(children[3]["line"], 42);
+        assert!(children[4].get("label").is_none());
+        assert!(children[4].get("line").is_none());
+
+        assert_eq!(children[5]["icon"], "inbox");
+        assert!(children[6].get("icon").is_none());
+    }
+
+    #[test]
+    fn interactive_builders_merge_options_and_handle_non_object_options_gracefully() {
+        let btn = button(
+            "Zapisz żółć",
+            "save",
+            json!({ "id": 7 }),
+            Some(json!({ "primary": true, "icon": "check" })),
+        );
+        assert_eq!(btn["type"], "button");
+        assert_eq!(btn["label"], "Zapisz żółć");
+        assert_eq!(btn["action"], "save");
+        assert_eq!(btn["args"], json!({ "id": 7 }));
+        assert_eq!(btn["primary"], true);
+        assert_eq!(btn["icon"], "check");
+
+        // Non-object options are ignored without panicking.
+        let btn_non_obj = button("OK", "ok", json!(null), Some(json!("ignored")));
+        assert_eq!(btn_non_obj["type"], "button");
+        assert!(btn_non_obj.get("primary").is_none());
+
+        // `open` adds `"button": true` only when `options` is an object.
+        let open_link = open("Kalendarz", "calendar", json!({}), None);
+        assert!(open_link.get("button").is_none());
+        let open_btn = open(
+            "Otwórz ćwiczenie",
+            "detail",
+            json!({ "name": "Przysiad" }),
+            Some(json!({ "tone": "accent" })),
+        );
+        assert_eq!(open_btn["button"], true);
+        assert_eq!(open_btn["tone"], "accent");
+
+        let run_node = run("Uruchom", "nawyki:add", Some("play"));
+        assert_eq!(run_node["command"], "nawyki:add");
+        assert_eq!(run_node["icon"], "play");
+        assert!(run("Bez ikony", "cmd", None).get("icon").is_none());
+
+        let md = markdown("**Gęślą jaźń**", Some(json!({ "compact": true })));
+        assert_eq!(md["type"], "markdown");
+        assert_eq!(md["text"], "**Gęślą jaźń**");
+        assert_eq!(md["compact"], true);
+    }
+
+    #[test]
+    fn check_data_and_form_builders_enforce_type_and_expected_shapes() {
+        let done_chk = check(
+            "done",
+            "toggle",
+            json!({ "day": "2026-12-19" }),
+            Some("Zrobione"),
+            Some(vec![json!({ "label": "Pomiń", "action": "skip" })]),
+        );
+        assert_eq!(done_chk["checked"], true);
+        assert_eq!(done_chk["state"], "done");
+        assert_eq!(done_chk["label"], "Zrobione");
+        assert_eq!(done_chk["menu"].as_array().map(Vec::len), Some(1));
+
+        let todo_chk = check("todo", "toggle", json!({}), None, None);
+        assert_eq!(todo_chk["checked"], false);
+        assert!(todo_chk.get("label").is_none());
+        assert!(todo_chk.get("menu").is_none());
+
+        assert_eq!(
+            menu(vec![json!({"a": 1})], Some("Więcej"))["label"],
+            "Więcej"
+        );
+        assert!(menu(vec![], None).get("label").is_none());
+
+        let m = month("2026-12", json!({ "19": "done" }), Some("Grudzień"));
+        assert_eq!(m["type"], "month");
+        assert_eq!(m["month"], "2026-12");
+        assert_eq!(m["label"], "Grudzień");
+
+        let tbl = table(
+            vec!["Ćwiczenie".into(), "Ciężar".into()],
+            vec![vec![json!("Martwy ciąg"), json!(120)]],
+        );
+        assert_eq!(tbl["type"], "table");
+        assert_eq!(tbl["columns"][0], "Ćwiczenie");
+        assert_eq!(tbl["rows"][0][1], 120);
+
+        let ch = chart(
+            "bar",
+            "Postęp ąćę",
+            vec!["Pn".into(), "Wt".into()],
+            vec![json!({ "name": "Seria", "values": [10, 12] })],
+        );
+        assert_eq!(ch["kind"], "bar");
+        assert_eq!(ch["title"], "Postęp ąćę");
+
+        let t = tabs(
+            vec![json!({ "id": "a", "label": "Dziś" })],
+            Some("a"),
+            Some("Zakładki"),
+        );
+        assert_eq!(t["selected"], "a");
+        assert_eq!(t["label"], "Zakładki");
+        assert!(tabs(vec![], None, None).get("selected").is_none());
+
+        assert_eq!(timer_banner(Some("Zatrzymaj"))["stop"], "Zatrzymaj");
+        assert!(timer_banner(None).get("stop").is_none());
+
+        let pg = pager(
+            "Grudzień 2026",
+            Some(json!("prev")),
+            Some(json!("next")),
+            Some(json!("today")),
+        );
+        assert_eq!(pg["title"], "Grudzień 2026");
+        assert_eq!(pg["previous"], "prev");
+        assert_eq!(pg["next"], "next");
+        assert_eq!(pg["reset"], "today");
+        assert!(pager("Solo", None, None, None).get("previous").is_none());
+
+        assert_eq!(
+            stats(vec![json!({ "label": "Seria", "value": 5 })])["type"],
+            "stats"
+        );
+        assert_eq!(
+            pictures(vec![json!({ "src": "a.png" })])["type"],
+            "pictures"
+        );
+
+        // `merge_type` builders always overwrite `"type"` and accept non-object specs safely.
+        assert_eq!(
+            stepper(json!({ "type": "wrong", "value": 3 }))["type"],
+            "stepper"
+        );
+        assert_eq!(stepper(json!({ "type": "wrong", "value": 3 }))["value"], 3);
+        assert_eq!(input(json!(null)), json!({ "type": "input" }));
+        assert_eq!(select(json!(["bad"])), json!({ "type": "select" }));
+        assert_eq!(slider(json!({ "min": 0, "max": 10 }))["type"], "slider");
+        assert_eq!(date(json!({ "value": "2026-12-19" }))["type"], "date");
+        assert_eq!(toggle(json!({ "checked": true }))["type"], "toggle");
+        assert_eq!(progress(json!({ "value": 0.75 }))["type"], "progress");
+        assert_eq!(heatmap(json!({ "days": [] }))["type"], "heatmap");
+    }
 }

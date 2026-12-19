@@ -2360,4 +2360,570 @@ tres::trzy
         let answers: Vec<&str> = ds.iter().map(|d| d.answer.as_str()).collect();
         assert_eq!(answers, vec!["ser", "estar"]);
     }
+
+    fn parse_cards_from(
+        st: &Settings,
+        content: &str,
+        page: &str,
+        path: &str,
+        decks: Vec<String>,
+        folder_deck: bool,
+    ) -> Vec<Rc<Card>> {
+        let lines = split_content_lines(content);
+        let found = find_cards(st, &lines, 1, &HashSet::new());
+        let page_rc: Rc<str> = Rc::from(page);
+        let path_rc: Rc<str> = Rc::from(path);
+        let folder_rc: Rc<str> = Rc::from(folder_of(path));
+        let decks_rc = Rc::new(decks);
+        let ctx_rc: Rc<str> = Rc::from(page);
+        let mut out = Vec::new();
+        for f in &found {
+            cards_of_found(
+                st,
+                &page_rc,
+                &path_rc,
+                &folder_rc,
+                &lines,
+                f,
+                decks_rc.clone(),
+                folder_deck,
+                &ctx_rc,
+                &mut out,
+            );
+        }
+        out
+    }
+
+    #[test]
+    fn split_content_lines_handles_line_endings_bom_empty_and_polish_utf8() {
+        assert_eq!(split_content_lines(""), vec![""]);
+        assert_eq!(split_content_lines("\u{FEFF}Zażółć"), vec!["Zażółć"]);
+        assert_eq!(
+            split_content_lines("\u{FEFF}ąćę\r\nłńó\rśźż\n"),
+            vec!["ąćę", "łńó", "śźż"]
+        );
+        assert_eq!(
+            split_content_lines("pierwsza\n\ntrzecia"),
+            vec!["pierwsza", "", "trzecia"]
+        );
+        // Trailing blank line before final EOL is preserved; only the empty tail after final EOL is dropped.
+        assert_eq!(split_content_lines("a\n\n"), vec!["a", ""]);
+    }
+
+    #[test]
+    fn single_line_basic_and_bidirectional_cards_handle_polish_tags_comments_and_malformed() {
+        let st = test_settings();
+        let content = "\
+- Zażółć gęślą jaźń::ĄĆĘŁŃÓŚŹŻ <!--SR:!2026-12-20,5,260-->
+- [x] Przód:::Tył ^blok-123
+#fiszki/język/polski Świt::Poranek #fiszki
+<!--SR:!2026-12-21,3,250-->
+::brak pytania
+Samo pytanie::
+Tylko::tekst
+<!--SR:!2026-12-22,7,270-->
+";
+        let cards = parse_cards_from(
+            &st,
+            content,
+            "Słówka",
+            "Nauka/Słówka.md",
+            vec!["fiszki".into()],
+            false,
+        );
+        // Expected cards:
+        // 1. Zażółć gęślą jaźń -> ĄĆĘŁŃÓŚŹŻ (basic, scheduled)
+        // 2-3. Przód <-> Tył (reversed -> 2 siblings, block id stripped)
+        // 4. Świt -> Poranek (basic, deck overridden by leading #fiszki/język/polski, next-line SR comment)
+        // (`::brak pytania` is skipped because question is empty!)
+        // 5. Samo pytanie -> "" (basic, empty answer allowed)
+        // 6. Tylko -> tekst (basic, next-line SR comment)
+        assert_eq!(cards.len(), 6);
+
+        assert_eq!(cards[0].kind, "basic");
+        assert_eq!(cards[0].question, "Zażółć gęślą jaźń");
+        assert_eq!(cards[0].answer, "ĄĆĘŁŃÓŚŹŻ");
+        assert_eq!(cards[0].memory.state, 2);
+        assert_eq!(cards[0].memory.ivl, 5);
+        assert!(!cards[0].state_own);
+        assert_eq!(cards[0].folder.as_ref(), "Nauka");
+
+        assert_eq!(cards[1].kind, "reversed");
+        assert_eq!(cards[1].sibling, 1);
+        assert_eq!(cards[1].siblings, 2);
+        assert_eq!(cards[1].question, "Przód");
+        assert_eq!(cards[1].answer, "Tył");
+        assert_eq!(cards[2].kind, "reversed");
+        assert_eq!(cards[2].sibling, 2);
+        assert_eq!(cards[2].question, "Tył");
+        assert_eq!(cards[2].answer, "Przód");
+        assert_ne!(cards[1].id, cards[2].id);
+
+        assert_eq!(cards[3].question, "Świt");
+        assert_eq!(cards[3].answer, "Poranek");
+        assert_eq!(*cards[3].decks, vec!["fiszki/język/polski".to_string()]);
+        assert!(cards[3].state_own);
+        assert_eq!(cards[3].memory.ivl, 3);
+
+        assert_eq!(cards[4].question, "Samo pytanie");
+        assert_eq!(cards[4].answer, "");
+
+        assert_eq!(cards[5].question, "Tylko");
+        assert_eq!(cards[5].answer, "tekst");
+        assert!(cards[5].state_own);
+        assert_eq!(cards[5].memory.ivl, 7);
+    }
+
+    #[test]
+    fn single_line_folder_deck_is_not_overridden_by_inline_leading_tag() {
+        let st = test_settings();
+        let cards = parse_cards_from(
+            &st,
+            "#fiszki/inna Pytanie::Odpowiedź\n",
+            "Notatka",
+            "Folder/Notatka.md",
+            vec!["folder".into()],
+            true,
+        );
+        assert_eq!(cards.len(), 1);
+        assert_eq!(cards[0].question, "Pytanie");
+        assert_eq!(*cards[0].decks, vec!["folder".to_string()]);
+        assert!(cards[0].folder_deck);
+    }
+
+    #[test]
+    fn multiline_and_multireversed_cards_support_end_marker_fences_and_skip_lines() {
+        let mut st = test_settings();
+        st.end_marker = "---".into();
+        let content = "\
+Pytanie wielolinijkowe
+z akapitem po pustym wierszu?
+?
+Pierwsza linia odpowiedzi
+
+```python
+# separator wewnątrz kodu nie kończy fiszki
+?
+```
+Druga linia: ąćęłńóśźż
+---
+Strona A (dwukierunkowa)
+??
+Strona B (odwrócona)
+---
+Samotny znak zapytania na początku bloku nie robi fiszki:
+";
+        let cards = parse_cards_from(
+            &st,
+            content,
+            "Test",
+            "Test.md",
+            vec!["fiszki".into()],
+            false,
+        );
+        assert_eq!(cards.len(), 3);
+
+        assert_eq!(cards[0].kind, "multiline");
+        assert_eq!(
+            cards[0].question,
+            "Pytanie wielolinijkowe\nz akapitem po pustym wierszu?"
+        );
+        assert!(cards[0].answer.contains("Pierwsza linia odpowiedzi"));
+        assert!(cards[0].answer.contains("```python"));
+        assert!(cards[0].answer.contains("Druga linia: ąćęłńóśźż"));
+
+        assert_eq!(cards[1].kind, "multireversed");
+        assert_eq!(cards[1].question, "Strona A (dwukierunkowa)");
+        assert_eq!(cards[1].answer, "Strona B (odwrócona)");
+        assert_eq!(cards[2].kind, "multireversed");
+        assert_eq!(cards[2].question, "Strona B (odwrócona)");
+        assert_eq!(cards[2].answer, "Strona A (dwukierunkowa)");
+
+        // `?` alone on the first line of a block (count == 1) is malformed and must not emit a card.
+        let orphan_sep =
+            split_content_lines("?\nOdpowiedź bez pytania\n\n??\nRównież bez pytania\n");
+        let found_orphan = find_cards(&st, &orphan_sep, 1, &HashSet::new());
+        assert!(found_orphan.is_empty());
+
+        // Skipped line indices split cards and omit skipped lines.
+        let mut skip = HashSet::new();
+        skip.insert(2);
+        let skip_lines = split_content_lines("a::1\nb::2\nc::3\n");
+        let found_skip = find_cards(&st, &skip_lines, 1, &skip);
+        assert_eq!(found_skip.len(), 2);
+        assert_eq!(found_skip[0].first, 1);
+        assert_eq!(found_skip[1].first, 3);
+    }
+
+    #[test]
+    fn cloze_deletions_handle_highlights_bold_curly_anki_numbered_custom_and_malformed() {
+        let mut st = test_settings();
+        st.cloze_highlights = true;
+        st.cloze_bold = true;
+        st.cloze_curly = true;
+        st.cloze_patterns = vec![crate::settings::ClozePattern {
+            open: "[(".into(),
+            close: ")]".into(),
+        }];
+
+        // Anki numbered clozes with hints, uppercase C, Polish diacritics, and grouped numbers.
+        let anki_line = "Stolicą Polski jest {{c1::Warszawa::miasto nad Wisłą}}, a rzeką {{C1::Wisła}} oraz {{c2::Odra}}.";
+        let ds = deletions_of(&st, anki_line);
+        assert_eq!(ds.len(), 3);
+        assert_eq!(ds[0].number, 1);
+        assert_eq!(ds[0].answer, "Warszawa");
+        assert_eq!(ds[0].hint.as_deref(), Some("miasto nad Wisłą"));
+        assert_eq!(ds[1].number, 1);
+        assert_eq!(ds[1].answer, "Wisła");
+        assert_eq!(ds[1].hint, None);
+        assert_eq!(ds[2].number, 2);
+        assert_eq!(ds[2].answer, "Odra");
+
+        // `cards_of_found` groups both c1 deletions into sibling 1 and c2 into sibling 2.
+        let anki_cards = parse_cards_from(
+            &st,
+            anki_line,
+            "Geografia",
+            "Geo.md",
+            vec!["fiszki".into()],
+            false,
+        );
+        assert_eq!(anki_cards.len(), 2);
+        assert_eq!(anki_cards[0].kind, "cloze");
+        assert_eq!(
+            anki_cards[0].question,
+            "Stolicą Polski jest **[miasto nad Wisłą]**, a rzeką **[…]** oraz Odra."
+        );
+        assert_eq!(
+            anki_cards[0].answer,
+            "Stolicą Polski jest ==Warszawa==, a rzeką ==Wisła== oraz Odra."
+        );
+        assert_eq!(
+            anki_cards[1].question,
+            "Stolicą Polski jest Warszawa, a rzeką Wisła oraz **[…]**."
+        );
+        assert_eq!(
+            anki_cards[1].answer,
+            "Stolicą Polski jest Warszawa, a rzeką Wisła oraz ==Odra==."
+        );
+
+        // Highlights with numbered syntax `1;;ans;;hint`, bold, curly, and custom pattern.
+        let mixed = "==1;;żółć;;podpowiedź== **gęślą** {{jaźń}} [(ćma)]";
+        let ds_mixed = deletions_of(&st, mixed);
+        assert_eq!(ds_mixed.len(), 4);
+        assert_eq!(ds_mixed[0].answer, "żółć");
+        assert_eq!(ds_mixed[0].number, 1);
+        assert_eq!(ds_mixed[0].hint.as_deref(), Some("podpowiedź"));
+        assert_eq!(ds_mixed[1].answer, "gęślą");
+        assert_eq!(ds_mixed[2].answer, "jaźń");
+        assert_eq!(ds_mixed[3].answer, "ćma");
+
+        // Logseq `{{cloze ...}}` must NOT be captured as an Obsidian curly cloze.
+        let logseq_only = "To jest {{cloze ukryta odpowiedź}} w Logseq.";
+        assert!(deletions_of(&st, logseq_only).is_empty());
+
+        // Unclosed delimiters produce no deletions.
+        assert!(deletions_of(&st, "Niedomknięte ==brak i {{c1::brak").is_empty());
+
+        // Whitespace-only deletions and spans inside inline code/comments/math are ignored.
+        let ignored =
+            "`==w kodzie==` <!-- ==komentarz== --> %% ==obs== %% $==matma==$ ==   == {{c1::   }}";
+        assert!(deletions_of(&st, ignored).is_empty());
+
+        // Overlapping spans keep the earlier span only (`==...==` starts before `**...**`).
+        let overlap = "==zewnętrzny **wewnętrzny** koniec==";
+        let ds_overlap = deletions_of(&st, overlap);
+        assert_eq!(ds_overlap.len(), 1);
+        assert_eq!(ds_overlap[0].answer, "zewnętrzny **wewnętrzny** koniec");
+
+        // Currency amounts like `$100` must not swallow subsequent clozes as math.
+        let currency = "Koszt to $100 za ==książkę== lub $200 za ==słownik==.";
+        let ds_curr = deletions_of(&st, currency);
+        let curr_answers: Vec<&str> = ds_curr.iter().map(|d| d.answer.as_str()).collect();
+        assert_eq!(curr_answers, vec!["książkę", "słownik"]);
+    }
+
+    #[test]
+    fn inline_code_multi_backticks_and_escaped_dollars_do_not_create_false_cards() {
+        let st = test_settings();
+        let content = "\
+Kod z podwójnym backtickiem ``foo `::` bar`` nie tworzy fiszki.
+Ucieknięty dolar \\$nie jest matmą::prawdziwa fiszka
+Obsidian %% ukryta::fiszka %% bez karty.
+~~~md
+wewnątrz tyld::nie jest fiszką
+~~~
+";
+        let lines = split_content_lines(content);
+        let found = find_cards(&st, &lines, 1, &HashSet::new());
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].kind, "basic");
+        assert_eq!(found[0].first, 2);
+        assert!(in_code("przed `a::b` po", 8));
+        assert!(!in_code("przed `a::b` po", 1));
+        assert!(!in_code("jeden `niezamknięty::separator", 10));
+    }
+
+    #[test]
+    fn picture_occlusion_cards_group_masks_labels_hints_and_polish_captions() {
+        let st = test_settings();
+        let content = "\
+#fiszki/anatomia Budowa serca — żółć
+![[Serce.png|400]]
+%%occlusion 1 10 20 30 15;;Komora lewa;;główna pompa%%
+%%occlusion 1 40 20 20 15;;Aorta;;tętnica główna%%
+%%occlusion 2 50 60 25 10%%
+";
+        let cards = parse_cards_from(
+            &st,
+            content,
+            "Anatomia",
+            "Medycyna/Anatomia.md",
+            vec!["fiszki".into()],
+            false,
+        );
+        assert_eq!(cards.len(), 2);
+        assert_eq!(cards[0].kind, "occlusion");
+        assert_eq!(*cards[0].decks, vec!["fiszki/anatomia".to_string()]);
+        assert!(cards[0].question.contains("Budowa serca — żółć"));
+        assert!(cards[0].question.contains("![[Serce.png|400]]"));
+        assert!(cards[0].question.contains("(główna pompa, tętnica główna)"));
+        assert_eq!(cards[0].answer, "Komora lewa, Aorta");
+        let occ0 = cards[0].occlusion.as_ref().expect("occlusion metadata");
+        assert_eq!(occ0.image, "Serce.png");
+        assert_eq!(occ0.group, 1);
+        assert_eq!(occ0.masks.len(), 3);
+
+        // Group 2 has no label -> falls back to region label.
+        assert_eq!(cards[1].kind, "occlusion");
+        let occ1 = cards[1].occlusion.as_ref().expect("occlusion metadata");
+        assert_eq!(occ1.group, 2);
+        assert!(cards[1].answer.ends_with(" 2"));
+    }
+
+    #[test]
+    fn logseq_clozes_render_questions_answers_cues_and_malformed_spans() {
+        let src = "Język {{cloze polski \\\\ ojczysty}} ma znaki {{cloze ąćęłńóśźż}} i {{cloze bez_wskazówki \\\\   }}.";
+        assert_eq!(
+            logseq_clozes(src, false),
+            "Język **(ojczysty)** ma znaki **[…]** i **[…]**."
+        );
+        assert_eq!(
+            logseq_clozes(src, true),
+            "Język ==polski== ma znaki ==ąćęłńóśźż== i ==bez_wskazówki==."
+        );
+        // Malformed: missing space after `{{cloze` or unclosed `}}` left verbatim.
+        assert_eq!(
+            logseq_clozes("{{clozeBezSpacji}} i {{cloze niedomknięte", false),
+            "{{clozeBezSpacji}} i {{cloze niedomknięte"
+        );
+    }
+
+    #[test]
+    fn properties_comments_block_ids_and_sm2_segments_parse_accurately() {
+        let st = test_settings();
+        // `is_property` vs inline card vs list markers
+        assert!(is_property("tags:: #fiszki"));
+        assert!(is_property("  card-last-interval:: 4"));
+        assert!(is_property("klucz::"));
+        assert!(!is_property("pytanie::odpowiedź"));
+        assert!(!is_property("- :: nie właściwość"));
+        assert!(!is_property("1. :: nie właściwość"));
+        assert!(!is_property("2) :: nie właściwość"));
+        assert!(!is_property("zły:klucz:: wartość"));
+        assert!(!is_property(":: puste"));
+
+        // Scheduling comments & trailing block IDs
+        let line = "Żółw::gęś <!--SR:!2026-12-20,4,250!2000-01-01,1,250--> ^id-99 ";
+        let (raw, start, segs) = comment_of(line).expect("SR comment");
+        assert_eq!(raw, "<!--SR:!2026-12-20,4,250!2000-01-01,1,250-->");
+        assert!(start > 0);
+        assert_eq!(segs, vec!["2026-12-20,4,250", "2000-01-01,1,250"]);
+        assert_eq!(without_comment(line), "Żółw::gęś ^id-99 ");
+        assert_eq!(
+            with_comment("Żółw::gęś ^id-99", "<!--SR:!2026-12-25,8,260-->"),
+            "Żółw::gęś <!--SR:!2026-12-25,8,260--> ^id-99"
+        );
+        assert_eq!(
+            with_comment(line, "<!--SR:!2026-12-30,10,270-->"),
+            "Żółw::gęś <!--SR:!2026-12-30,10,270--> ^id-99 "
+        );
+        assert_eq!(
+            with_comment("Zwykła linia   ", "<!--SR:!2026-12-30,10,270-->"),
+            "Zwykła linia <!--SR:!2026-12-30,10,270-->"
+        );
+
+        // `split_trailing_block_id` edge cases
+        assert_eq!(
+            split_trailing_block_id("tekst ^abc-1"),
+            Some(("tekst", " ^abc-1"))
+        );
+        assert_eq!(split_trailing_block_id("tekst^abc"), None);
+        assert_eq!(split_trailing_block_id("tekst ^"), None);
+        assert_eq!(split_trailing_block_id("tekst ^zły_id"), None);
+
+        // `parse_sm2` / `parse_segment`
+        assert!(parse_sm2(&st, NEW_SEGMENT).is_none());
+        let mem = parse_segment(&st, "2026-12-20,4,260").expect("valid SM-2");
+        assert_eq!(mem.state, 2);
+        assert_eq!(mem.ivl, 4);
+        assert!(mem.s > 0.0 && mem.d > 0.0);
+        // Zero / negative ease falls back to 2.5 rather than producing NaN.
+        let mem_bad_ease = parse_sm2(&st, "2026-12-20,3,0").expect("ease fallback");
+        assert!(mem_bad_ease.s.is_finite() && mem_bad_ease.d.is_finite());
+        assert!(parse_sm2(&st, "nie-data,3,250").is_none());
+        assert!(parse_sm2(&st, "").is_none());
+        // `from_iso` sentinel values return None.
+        assert_eq!(from_iso(""), None);
+        assert_eq!(from_iso("-"), None);
+        assert_eq!(from_iso("nil"), None);
+    }
+
+    #[test]
+    fn tags_dedent_clean_side_context_and_glob_matching_handle_polish_and_edge_cases() {
+        let st = test_settings();
+        let tags = tags_of("Notatka (#Fiszki/Żółć., #12345, `#ignoruj`, <!-- #kom -->) #Nauka/Pl:");
+        assert_eq!(tags, vec!["fiszki/żółć", "nauka/pl"]);
+
+        assert!(is_card_tag(&st, "fiszki"));
+        assert!(is_card_tag(&st, "fiszki/polski"));
+        assert!(!is_card_tag(&st, "fiszki2"));
+
+        assert!(tag_in(&["nauka".into()], "#Nauka/Polski"));
+        assert!(!tag_in(&["nauka".into()], "#nauka2"));
+
+        assert_eq!(
+            strip_trailing_tags("Tekst z #środkiem i końcem #card #fiszki/pl  "),
+            "Tekst z #środkiem i końcem"
+        );
+        assert_eq!(strip_trailing_tags("#tylko-tag"), "#tylko-tag");
+
+        // Single list item strips marker; multi-item list keeps all markers.
+        assert_eq!(
+            dedent(&["  - [x] Jedyny punkt".into()]),
+            vec!["Jedyny punkt".to_string()]
+        );
+        assert_eq!(
+            dedent(&["  - Pierwszy".into(), "  - Drugi".into()]),
+            vec!["- Pierwszy".to_string(), "- Drugi".to_string()]
+        );
+
+        let cleaned = clean_side(
+            &st,
+            &[
+                "  - Treść #fiszki/test <!--SR:!2026-12-10,1,250--> ^blk-1".into(),
+                "  tags:: ukryta".into(),
+                "   ".into(),
+            ],
+        );
+        assert_eq!(cleaned, "Treść");
+
+        // Heading context skips H1 matching page name (case/diacritic folded) and pops deeper headings.
+        let headings = vec![
+            Heading {
+                level: 1,
+                text: "Zażółć".into(),
+                line: 1,
+            },
+            Heading {
+                level: 2,
+                text: "Dział A".into(),
+                line: 3,
+            },
+            Heading {
+                level: 3,
+                text: "Poddział".into(),
+                line: 5,
+            },
+            Heading {
+                level: 2,
+                text: "Dział B".into(),
+                line: 8,
+            },
+            Heading {
+                level: 3,
+                text: "Po karcie".into(),
+                line: 20,
+            },
+        ];
+        assert_eq!(
+            context_of("zażółć", &headings, 6),
+            "zażółć › Dział A › Poddział"
+        );
+        assert_eq!(context_of("zażółć", &headings, 12), "zażółć › Dział B");
+        assert_eq!(context_of("Inna", &headings, 2), "Inna › Zażółć");
+
+        // Glob matching: `*` does not cross `/`, `**` does, `?` matches single char (including UTF-8).
+        assert!(glob_matches("Nauka/*.md", "Nauka/Żółć.md"));
+        assert!(!glob_matches("Nauka/*.md", "Nauka/Pod/Żółć.md"));
+        assert!(glob_matches("Nauka/**/*.md", "Nauka/Pod/Żółć.md"));
+        assert!(glob_matches("ż?łw", "żółw"));
+        assert!(!glob_matches("ż?łw", "ż/łw"));
+        assert!(in_folders(
+            &["Arch/*".into(), "Kosz/".into()],
+            "Kosz/stara.md"
+        ));
+        assert!(in_folders(&["Arch/*".into()], "Arch/notatka.md"));
+        assert!(!in_folders(&["Arch/*".into()], "Notatki/bieżąca.md"));
+
+        assert!(is_log_page("Fiszki/Powtórki 2026-12.md"));
+        assert!(is_log_page("Flashcards/Reviews 2026-12.md"));
+        assert!(!is_log_page("Fiszki/Pod/Powtórki 2026-12.md"));
+        assert!(!is_log_page("Inne/Powtórki 2026-12.md"));
+        assert_eq!(indent_of("\t  tekst"), 6);
+        assert!(is_bullet_line("  - element"));
+        assert!(!is_bullet_line("  -bez-spacji"));
+    }
+
+    #[test]
+    fn frontmatter_note_review_state_parses_formats_and_rejects_malformed() {
+        let texts: Vec<String> = vec![
+            "---".into(),
+            "title: \"Zażółć gęślą jaźń\"".into(),
+            "sr-due: '19-12-2026' # komentarz".into(),
+            "sr-interval: 14d # dni".into(),
+            "sr-ease: 250".into(),
+            "...".into(),
+            "Treść notatki".into(),
+        ];
+        assert_eq!(front_of(&texts), Some((1, 6)));
+        let part = parts_of("sr-due : \"2026-12-19\" # uwaga", "sr-due").expect("part");
+        assert_eq!(part.quote, "\"");
+        assert_eq!(part.value, "2026-12-19");
+        assert_eq!(part.tail, " # uwaga");
+
+        let (state, sig) = state_of(&texts);
+        let st = state.expect("valid note review state");
+        assert_eq!(st.due, note_day("2026-12-19").unwrap());
+        assert_eq!(st.interval, 14.0);
+        assert_eq!(st.ease, 250.0);
+        assert!(sig.contains("sr-due:"));
+
+        // Supported date formats and rejections.
+        assert_eq!(note_day("2026-12-19"), note_day("19-12-2026"));
+        assert_eq!(note_day("2026-12-19"), note_day("Sat Dec 19 2026"));
+        assert_eq!(note_day("2026-02-30"), None);
+        assert_eq!(note_day("32-01-2026"), None);
+        assert_eq!(note_day("Mon Xyz 10 2026"), None);
+        assert_eq!(note_day("nie-data"), None);
+
+        // JS parseFloat-style numbers.
+        assert_eq!(float_of("  -12.5px"), Some(-12.5));
+        assert_eq!(float_of(".75"), Some(0.75));
+        assert_eq!(float_of("+3"), Some(3.0));
+        assert_eq!(float_of("."), None);
+        assert_eq!(float_of("abc"), None);
+
+        // Missing closing delimiter or zero interval/ease must return None state.
+        let unclosed: Vec<String> = vec!["---".into(), "sr-due: 2026-12-19".into()];
+        assert_eq!(front_of(&unclosed), None);
+        let zero_ease: Vec<String> = vec![
+            "---".into(),
+            "sr-due: 2026-12-19".into(),
+            "sr-interval: 5".into(),
+            "sr-ease: 0".into(),
+            "---".into(),
+        ];
+        assert!(state_of(&zero_ease).0.is_none());
+    }
 }

@@ -271,6 +271,19 @@ describe('AgentsView: threads a phone publishes to this computer', () => {
   it('opens a published thread, follows it live through its host and steers it from here', async () => {
     const phone = publishedPhone('running');
     let reads = 0;
+    let overviewDone = 0;
+    let releaseSecondPoll!: () => void;
+    const secondPollGate = new Promise<void>((resolve) => {
+      releaseSecondPoll = resolve;
+    });
+    let releaseExtraPolls!: () => void;
+    const extraPollsGate = new Promise<void>((resolve) => {
+      releaseExtraPolls = resolve;
+    });
+    let markSecondPollStarted!: () => void;
+    const secondPollStarted = new Promise<void>((resolve) => {
+      markSecondPollStarted = resolve;
+    });
     const snapshot = (partial: string): RemoteThreadSnapshotDto => ({
       deviceId: PHONE_ID,
       path: THREAD_PATH,
@@ -299,13 +312,17 @@ describe('AgentsView: threads a phone publishes to this computer', () => {
     const harness = installMockTauriHarness(async (cmd, args) => {
       if (cmd === 'acp_remote_overview') {
         // (As over the real bridge: new objects with every answer.)
+        overviewDone += 1;
         return { devices: [structuredClone(phone)] };
       }
       if (cmd === 'acp_remote_thread_read') {
         reads += 1;
-        if (reads > 1 && typeof args.waitSecs === 'number' && args.waitSecs > 0) {
-          // The host's long poll: answered when the phone publishes its next words.
-          await new Promise((resolve) => setTimeout(resolve, 30));
+        if (reads === 2 && typeof args.waitSecs === 'number' && args.waitSecs > 0) {
+          // The host's long poll: answered deterministically when the phone publishes its next words.
+          markSecondPollStarted();
+          await secondPollGate;
+        } else if (reads > 2 && typeof args.waitSecs === 'number' && args.waitSecs > 0) {
+          await extraPollsGate;
         }
         return snapshot(reads === 1 ? 'Mąka, jajka' : 'Mąka, jajka, masło i drożdże');
       }
@@ -315,67 +332,81 @@ describe('AgentsView: threads a phone publishes to this computer', () => {
       return nativeStub(cmd);
     });
 
-    render(<App client={new BrulionClient(createPlatformTransport('linux'))} />);
-    const agents = await openAgentsViewDesktop();
-    const devicesSection = within(agents).getByTestId('agents-section-devices');
-    fireEvent.click(await within(devicesSection).findByTestId(`agents-remote-thread-${PHONE_ID}-0`));
+    try {
+      render(<App client={new BrulionClient(createPlatformTransport('linux'))} />);
+      const agents = await openAgentsViewDesktop();
+      const devicesSection = within(agents).getByTestId('agents-section-devices');
+      fireEvent.click(await within(devicesSection).findByTestId(`agents-remote-thread-${PHONE_ID}-0`));
 
-    // What the phone has of the conversation, and what its agent writes right now.
-    expect(await within(agents).findByText('Zrób listę zakupów na święta')).toBeInTheDocument();
-    await waitFor(() => {
-      expect(agents).toHaveTextContent('Mąka, jajka, masło i drożdże');
-    });
-    // It was asked of the phone through its host, the published device named in the id, and
-    // followed with a long poll from the revision last seen.
-    const readCalls = harness.invoke.mock.calls.filter(([cmd]) => cmd === 'acp_remote_thread_read');
-    expect(readCalls.every(([, args]) => (args as { deviceId: string }).deviceId === PHONE_ID)).toBe(
-      true,
-    );
-    expect(
-      readCalls.some(([, args]) => {
-        const a = args as { since?: number; waitSecs?: number };
-        return typeof a.since === 'number' && a.since >= 12 && (a.waitSecs ?? 0) > 0;
-      }),
-    ).toBe(true);
-    // The overview watches that conversation, so the phone publishes its details.
-    await waitFor(() => {
-      expect(harness.invoke).toHaveBeenCalledWith(
-        'acp_remote_overview',
-        { watchDeviceId: PHONE_ID, watchPath: THREAD_PATH },
-        undefined,
-      );
-    });
-
-    // The devices are looked at again (as every 8 s): the open thread goes on as it is — its
-    // transcript is not cleared and read anew with each look.
-    const pageReads = () =>
-      harness.invoke.mock.calls.filter(
-        ([cmd, args]) =>
-          cmd === 'acp_remote_thread_read' && (args as { includePage?: boolean }).includePage,
-      ).length;
-    expect(pageReads()).toBe(1);
-    const looks = () =>
-      harness.invoke.mock.calls.filter(([cmd]) => cmd === 'acp_remote_overview').length;
-    const looksBefore = looks();
-    fireEvent.click(within(devicesSection).getByTestId('agents-refresh-devices-btn'));
-    await waitFor(() => expect(looks()).toBeGreaterThan(looksBefore));
-    await new Promise((resolve) => setTimeout(resolve, 150));
-    expect(pageReads()).toBe(1);
-    expect(within(agents).getByText('Zrób listę zakupów na święta')).toBeInTheDocument();
-
-    // A message written here goes to the phone (the host hands it to the phone's inbox).
-    const composer = within(agents).getByTestId('remote-composer-input');
-    expect(composer).toHaveAttribute('placeholder', expect.stringContaining('Pixel Żanety'));
-    fireEvent.change(composer, { target: { value: 'Dopisz jeszcze mak' } });
-    fireEvent.keyDown(composer, { key: 'Enter' });
-    await waitFor(() => {
-      const sent = harness.invoke.mock.calls.find(([cmd]) => cmd === 'acp_remote_thread_send');
-      expect(sent?.[1]).toMatchObject({
-        deviceId: PHONE_ID,
-        path: THREAD_PATH,
-        text: 'Dopisz jeszcze mak',
+      // What the phone has of the conversation, and what its agent writes right now.
+      expect(await within(agents).findByText('Zrób listę zakupów na święta')).toBeInTheDocument();
+      await waitFor(() => {
+        expect(agents).toHaveTextContent('Mąka, jajka');
       });
-    });
+      await secondPollStarted;
+      await act(async () => {
+        releaseSecondPoll();
+      });
+      await waitFor(() => {
+        expect(agents).toHaveTextContent('Mąka, jajka, masło i drożdże');
+      });
+      // It was asked of the phone through its host, the published device named in the id, and
+      // followed with a long poll from the revision last seen.
+      const readCalls = harness.invoke.mock.calls.filter(([cmd]) => cmd === 'acp_remote_thread_read');
+      expect(readCalls.every(([, args]) => (args as { deviceId: string }).deviceId === PHONE_ID)).toBe(
+        true,
+      );
+      expect(
+        readCalls.some(([, args]) => {
+          const a = args as { since?: number; waitSecs?: number };
+          return typeof a.since === 'number' && a.since >= 12 && (a.waitSecs ?? 0) > 0;
+        }),
+      ).toBe(true);
+      // The overview watches that conversation, so the phone publishes its details.
+      await waitFor(() => {
+        expect(harness.invoke).toHaveBeenCalledWith(
+          'acp_remote_overview',
+          { watchDeviceId: PHONE_ID, watchPath: THREAD_PATH },
+          undefined,
+        );
+      });
+
+      // The devices are looked at again (as every 8 s): the open thread goes on as it is — its
+      // transcript is not cleared and read anew with each look.
+      const pageReads = () =>
+        harness.invoke.mock.calls.filter(
+          ([cmd, args]) =>
+            cmd === 'acp_remote_thread_read' && (args as { includePage?: boolean }).includePage,
+        ).length;
+      expect(pageReads()).toBe(1);
+      const looksBefore = overviewDone;
+      fireEvent.click(within(devicesSection).getByTestId('agents-refresh-devices-btn'));
+      await waitFor(() => expect(overviewDone).toBeGreaterThan(looksBefore));
+      await act(async () => {
+        for (let i = 0; i < 6; i += 1) {
+          await new Promise<void>((resolve) => queueMicrotask(resolve));
+        }
+      });
+      expect(pageReads()).toBe(1);
+      expect(within(agents).getByText('Zrób listę zakupów na święta')).toBeInTheDocument();
+
+      // A message written here goes to the phone (the host hands it to the phone's inbox).
+      const composer = within(agents).getByTestId('remote-composer-input');
+      expect(composer).toHaveAttribute('placeholder', expect.stringContaining('Pixel Żanety'));
+      fireEvent.change(composer, { target: { value: 'Dopisz jeszcze mak' } });
+      fireEvent.keyDown(composer, { key: 'Enter' });
+      await waitFor(() => {
+        const sent = harness.invoke.mock.calls.find(([cmd]) => cmd === 'acp_remote_thread_send');
+        expect(sent?.[1]).toMatchObject({
+          deviceId: PHONE_ID,
+          path: THREAD_PATH,
+          text: 'Dopisz jeszcze mak',
+        });
+      });
+    } finally {
+      releaseSecondPoll();
+      releaseExtraPolls();
+    }
   });
 
   it('says how a phone that is asleep or reached through another computer is connected, and offers no new thread where it may not start one', async () => {

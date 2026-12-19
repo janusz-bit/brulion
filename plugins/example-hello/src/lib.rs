@@ -114,3 +114,54 @@ impl Plugin for HelloPlugin {
 }
 
 brulion_plugin_sdk::export_plugin!(HelloPlugin);
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn manifest_declares_expected_commands_views_and_macros() {
+        let mut plugin = HelloPlugin::default();
+        let m = plugin.manifest();
+        assert_eq!(m["id"], "example-hello");
+        let cmds = m["commands"].as_array().expect("commands array");
+        assert!(cmds.iter().any(|c| c["name"] == "hello"));
+        assert!(cmds.iter().any(|c| c["name"] == "ask-note"));
+        assert_eq!(m["views"][0]["name"], "summary");
+        assert_eq!(m["macros"][0]["name"], "pages");
+    }
+
+    #[test]
+    fn increment_action_updates_counter_and_unknown_call_returns_error() {
+        let mut plugin = HelloPlugin::default();
+        let v1 = plugin
+            .call(CallRequest {
+                kind: "action".into(),
+                name: "summary".into(),
+                action: "increment".into(),
+                params: json!({}),
+            })
+            .expect("default increment");
+        assert_eq!(v1, json!(1));
+
+        let v2 = plugin
+            .call(CallRequest {
+                kind: "action".into(),
+                name: "summary".into(),
+                action: "increment".into(),
+                params: json!({ "delta": 5 }),
+            })
+            .expect("custom delta");
+        assert_eq!(v2, json!(6));
+
+        let err = plugin
+            .call(CallRequest {
+                kind: "command".into(),
+                name: "nieznane-żółć".into(),
+                action: String::new(),
+                params: Value::Null,
+            })
+            .expect_err("unknown command must fail");
+        assert!(err.contains("unknown call: command/nieznane-żółć/"));
+    }
+}
