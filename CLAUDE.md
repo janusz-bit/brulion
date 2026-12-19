@@ -5,12 +5,27 @@ journals, calendar, reminders/alarms, calculations, Syncthing/Nextcloud sync) bu
 **100% pure-Rust backend + Tauri v2 + React 19/TypeScript/Vite + WebAssembly** for
 NixOS/Linux, Windows, macOS, Android, and the browser.
 
+## Core standards
+
+* This is professional-grade software that needs to be stable, fully-tested, and real-world
+  deployable. No hacks, no shortcuts — solid as a rock.
+* Testing is of the utmost importance — use lots of unit tests.
+* **IMPORTANT:** do a code review before committing, and make sure all changes comply with code
+  style, production-grade quality standards, and have been properly tested/have unit tests that
+  have passed where necessary.
+* Brulion needs to be fully controllable by AI agents (keep `brulion-cli`, the MCP server, the
+  typed RPC contract, and the live app remote-control surface complete and up to date whenever
+  adding or changing capabilities — see `docs/CLI.md`, `docs/TAURI.md`, and
+  `.claude/skills/app-control/`).
+
 Read before changing code:
 
 * `docs/SYNTAX.md` — the Markdown dialect (single source of truth for parsing/rendering).
 * `docs/TAURI.md` — the Tauri v2 desktop and Android shell (`src-tauri/`), native commands, the
   `brulion-android` Kotlin plugin, and the 224-method typed JSON-RPC & `ShellEvent` contract served
   by `brulion-app-shell` (its TypeScript generated from the Rust types).
+* `docs/CLI.md` — `brulion-cli`, the MCP server, webhooks, and the live app remote-control
+  protocol for scripts and AI agents.
 * `docs/WASM.md` — the standalone browser WebAssembly shell (`src-wasm/`, `brulion-wasm`),
   `window.__BRULION_WASM__`, and IndexedDB snapshot persistence.
 * `docs/ARCHITECTURE.md` — layers, modules, platform strategy.
@@ -134,6 +149,8 @@ Read before changing code:
 
 "Done means merged" needs these first, and the pull request's description says how each was met.
 
+* **A code review before committing.** Review the full diff against code style, production-grade
+  quality standards (no hacks, no shortcuts), and unit/integration test coverage before committing.
 * **A test that fails without the change.** Put the old behaviour back once (or break what the
   test checks) and see the new test fail; name in the PR what you checked this way. A test that
   passes either way is no test of the change.
