@@ -16,6 +16,7 @@ import {
 import { useAppStore } from '@/store/appStore';
 import { startIpcToastLog } from './ipcToastLog';
 import { handleIpcUiRequest } from './ipcUiRequests';
+import { executeUiPaletteAction } from './uiPaletteActions';
 
 const DESTINATIONS = new Set<DestinationKind>([
   'journal',
@@ -269,7 +270,15 @@ function handleIpcAction(payload: IpcActionPayload): void {
       }
     }
   } else if (payload.action === 'command' && payload.id) {
-    void store.runCommand(payload.id);
+    const arg =
+      typeof payload.params?.arg === 'string'
+        ? payload.params.arg
+        : typeof payload.params?.argument === 'string'
+          ? payload.params.argument
+          : undefined;
+    if (!executeUiPaletteAction(payload.id, { arg })) {
+      void store.runCommand(payload.id, arg);
+    }
   } else if (payload.action === 'quick-capture') {
     store.openQuickCapture(typeof payload.params?.text === 'string' ? payload.params.text : '');
   } else if (payload.action === 'logs') {

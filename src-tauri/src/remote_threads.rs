@@ -278,6 +278,8 @@ struct AcpThreadLink {
     requested_notes_access: Option<bool>,
     /// The last ACP protocol session ID (`acp_session_id`) persisted onto the saved thread.
     mirrored_acp_session_id: Option<String>,
+    /// Optional parent thread ID to wake once the current child turn finishes.
+    wake_parent: Option<String>,
 }
 
 /// Managed state: the threads of the conversations with AI agents ([`AcpThreadLink`]).
@@ -387,7 +389,20 @@ fn register_acp_thread_link_with_notes<R: Runtime>(
         watched: false,
         requested_notes_access,
         mirrored_acp_session_id: None,
+        wake_parent: None,
     });
+}
+
+fn set_acp_link_wake_parent<R: Runtime>(app: &AppHandle<R>, session_id: &str, parent_tid: &str) {
+    let trimmed = parent_tid.trim();
+    if trimmed.is_empty() {
+        return;
+    }
+    let links = acp_thread_links(app);
+    let mut guard = links.links.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(link) = guard.iter_mut().rev().find(|l| l.session_id == session_id) {
+        link.wake_parent = Some(trimmed.to_owned());
+    }
 }
 
 fn unregister_acp_thread_link<R: Runtime>(app: &AppHandle<R>, session_id: &str) {
@@ -406,6 +421,108 @@ fn reset_acp_link_failure<R: Runtime>(app: &AppHandle<R>, session_id: &str) {
             }
         }
     }
+}
+
+/// Resolves any chat reference (`AI/thread--<id>.md`, `AI/acp--<sid>.md`, `<id>`, or `<sid>`)
+/// to its persisted [`AgentThread`], if present.
+fn resolve_saved_thread_for_chat_ref<R: Runtime>(
+    app: &AppHandle<R>,
+    raw_ref: &str,
+) -> Option<AgentThread> {
+    let trimmed = raw_ref.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let target_id = match parse_chat_target(trimmed) {
+        Some(ChatTarget::SavedThread(tid)) => tid,
+        Some(ChatTarget::AcpSession(sid)) => linked_thread_id(app, &sid).unwrap_or(sid),
+        None => trimmed.to_owned(),
+    };
+    load_saved_threads(app)
+        .into_iter()
+        .find(|t| t.id == target_id || saved_thread_path(&t.id).eq_ignore_ascii_case(trimmed))
+}
+
+/// Resolves an optional `page` reference supplied to `chatStart` into `(path, context_block)`.
+fn resolve_chat_page_context<R: Runtime>(
+    app: &AppHandle<R>,
+    raw_page: &str,
+) -> Result<(String, String), (String, String)> {
+    let trimmed = raw_page.trim();
+    let (resolved_path, resolved_title) = {
+        let Some(state) = app.try_state::<Mutex<AppBackend>>() else {
+            return Err((
+                control_error::NOT_READY.to_owned(),
+                "Backend state is not initialized".to_owned(),
+            ));
+        };
+        let mut backend = state.lock().unwrap_or_else(|e| e.into_inner());
+        let resolved = backend
+            .resolve_open_ref(trimmed, None, None, None)
+            .map_err(|err| {
+                let code = match err.code.as_str() {
+                    "not_found" => control_error::NOT_FOUND,
+                    "invalid_params" => control_error::BAD_PARAMS,
+                    "vault_not_open" => control_error::NOT_READY,
+                    _ => control_error::FAILED,
+                };
+                (code.to_owned(), err.message)
+            })?;
+        (resolved.path, resolved.title)
+    };
+    let page_val = dispatch_backend_json(app, "page.read", json!({ "pageId": resolved_path })).ok();
+    let title = page_val
+        .as_ref()
+        .and_then(|v| v.get("title").and_then(Value::as_str))
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or(&resolved_title);
+    let is_locked_encrypted = page_val.as_ref().is_some_and(|v| {
+        v.get("encrypted").and_then(Value::as_bool) == Some(true)
+            && v.get("unlocked").and_then(Value::as_bool) != Some(true)
+    });
+    let excerpt = if is_locked_encrypted {
+        String::new()
+    } else {
+        page_val
+            .as_ref()
+            .and_then(|v| v.get("content").and_then(Value::as_str))
+            .map(|c| truncate_chars_utf8(c.trim(), 4000))
+            .unwrap_or_default()
+    };
+    let context = if excerpt.is_empty() {
+        format!("[Attached notebook page: \"{title}\" ({resolved_path})]")
+    } else {
+        format!("[Attached notebook page: \"{title}\" ({resolved_path})]\n{excerpt}")
+    };
+    Ok((resolved_path, context))
+}
+
+/// Wakes a parent conversation once a child sub-conversation finishes or fails.
+fn wake_parent_conversation<R: Runtime>(app: &AppHandle<R>, parent_tid: &str, summary: &str) {
+    let parent_path = saved_thread_path(parent_tid);
+    let is_busy_acp = resolve_live_acp_session_for_chat_ref(app, &parent_path).is_some_and(|s| {
+        matches!(
+            s.status.as_str(),
+            "working" | "starting" | "waiting_approval"
+        )
+    });
+    let is_busy_ai = app
+        .try_state::<AiStreamRuntime>()
+        .is_some_and(|rt| rt.is_thread_running(parent_tid));
+    let mode = if is_busy_acp || is_busy_ai {
+        "queue"
+    } else {
+        "now"
+    };
+    let _ = host_chat_send(
+        app,
+        &json!({
+            "path": parent_path,
+            "text": summary,
+            "mode": mode,
+        }),
+    );
 }
 
 fn working_dir_matches_project(working_dir: &str, project_root: &str) -> bool {
@@ -671,54 +788,6 @@ fn messages_to_mirror<'a>(
         .collect()
 }
 
-/// Makes the thread of the Agents view for the conversation of the ACP session `session_id`
-/// (titled with `title`, in `project_name` — none: the notes), remembers the two together and
-/// starts writing the session's messages into the thread. Returns the thread.
-fn link_acp_session_to_thread<R: Runtime>(
-    app: &AppHandle<R>,
-    session_id: &str,
-    title: &str,
-    project_name: Option<&str>,
-    agent_name: &str,
-    notes_access: bool,
-) -> Result<Value, (String, String)> {
-    let mut params = serde_json::Map::new();
-    params.insert("title".to_owned(), Value::String(title.to_owned()));
-    params.insert("model".to_owned(), Value::String(agent_name.to_owned()));
-    params.insert("notesAccess".to_owned(), Value::Bool(notes_access));
-    match project_name {
-        Some(name) => {
-            params.insert("project".to_owned(), Value::String(name.to_owned()));
-            params.insert("mode".to_owned(), Value::String("build".to_owned()));
-        }
-        None => {
-            params.insert("mode".to_owned(), Value::String("notes".to_owned()));
-        }
-    }
-    let recorded = record_turn(app, Value::Object(params))?;
-    let thread = recorded.get("thread").cloned().unwrap_or(Value::Null);
-    let thread_id = thread
-        .get("id")
-        .and_then(Value::as_str)
-        .unwrap_or_default()
-        .to_owned();
-    if thread_id.is_empty() {
-        return Err((
-            control_error::FAILED.to_owned(),
-            "Failed to allocate conversation thread".to_owned(),
-        ));
-    }
-    register_acp_thread_link_with_notes(
-        app,
-        session_id,
-        &thread_id,
-        HashSet::new(),
-        Some(notes_access),
-    );
-    ensure_acp_thread_mirror(app, session_id);
-    Ok(thread)
-}
-
 /// Writes what the ACP session `session_id` said since the last time into its thread. `false`
 /// when there is nothing left to follow: no thread is kept for it (any more), or it has ended.
 fn mirror_acp_session<R: Runtime>(app: &AppHandle<R>, session_id: &str) -> bool {
@@ -822,9 +891,52 @@ fn mirror_acp_session<R: Runtime>(app: &AppHandle<R>, session_id: &str) -> bool 
             l.failure_noted = true;
         }
     }
+    let turn_finished = matches!(session.status.as_str(), "ready" | "error" | "stopped")
+        && !session
+            .messages
+            .iter()
+            .any(|m| m.role == "assistant" && m.status.as_deref() == Some("streaming"))
+        && (session.status == "error" || session.messages.iter().any(|m| m.role == "assistant"));
+    let wake_target = if turn_finished {
+        let mut guard = links.links.lock().unwrap_or_else(|e| e.into_inner());
+        guard
+            .iter_mut()
+            .rev()
+            .find(|l| l.session_id == session_id)
+            .and_then(|l| l.wake_parent.take())
+    } else {
+        None
+    };
+    let keep_watching = !matches!(session.status.as_str(), "stopped" | "error");
+    // Release `mirror_lock` before waking the parent, since `wake_parent_conversation` may mirror
+    // the parent's own ACP session and re-acquire `mirror_lock`.
+    drop(_mirror_guard);
+    if let Some(parent_tid) = wake_target {
+        let child_path = acp_session_path(session_id);
+        let summary = if session.status == "error" {
+            let err = session
+                .error
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .unwrap_or("failed");
+            format!("[Sub-conversation {child_path} failed]: {err}")
+        } else {
+            let reply = session
+                .messages
+                .iter()
+                .rev()
+                .find(|m| m.role == "assistant" && m.status.as_deref() != Some("streaming"))
+                .map(|m| first_line_trimmed(&m.text, 240))
+                .filter(|s| !s.is_empty())
+                .unwrap_or_else(|| "(done)".to_owned());
+            format!("[Sub-conversation {child_path} finished]: {reply}")
+        };
+        wake_parent_conversation(app, &parent_tid, &summary);
+    }
     // A stopped agent says nothing more; one that failed may be written to again
     // ([`host_chat_send`] then follows it anew).
-    !matches!(session.status.as_str(), "stopped" | "error")
+    keep_watching
 }
 
 /// Follows the ACP session `session_id` on a thread of its own — unless one does already —
@@ -1494,17 +1606,90 @@ pub(crate) fn host_chat_live<R: Runtime>(app: &AppHandle<R>, watch_path: Option<
 /// Handles IPC `chats` (`app chat list`): what `agents.list` answers — the threads of the Agents
 /// view, the linked devices, the counts — and with it `conversations`, every conversation the
 /// app has once as `chatLive` describes it (`{path, name, partner, partnerName, state, project,
-/// messages, …}`; `limit` of them at most), and their number, `total`.
+/// messages, parent?, notesAccess?, envMode?, …}`; `limit` of them at most; optional `parent`
+/// filters to sub-conversations of that parent), and their number, `total`.
 pub(crate) fn host_chat_list<R: Runtime>(
     app: &AppHandle<R>,
     params: &Value,
 ) -> Result<Value, (String, String)> {
     let mut listed = dispatch_backend_json(app, "agents.list", json!({}))?;
-    let mut conversations = host_chat_live(app, None)
+    let saved_threads = load_saved_threads(app);
+    let saved_by_id: HashMap<&str, &AgentThread> =
+        saved_threads.iter().map(|t| (t.id.as_str(), t)).collect();
+
+    let parent_filter_tid = params
+        .get("parent")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|raw_parent| {
+            resolve_saved_thread_for_chat_ref(app, raw_parent)
+                .map(|t| t.id)
+                .unwrap_or_else(|| match parse_chat_target(raw_parent) {
+                    Some(ChatTarget::SavedThread(tid)) => tid,
+                    Some(ChatTarget::AcpSession(sid)) => linked_thread_id(app, &sid).unwrap_or(sid),
+                    None => raw_parent.to_owned(),
+                })
+        });
+
+    let mut conversations: Vec<Value> = host_chat_live(app, None)
         .get("chats")
         .and_then(Value::as_array)
         .cloned()
-        .unwrap_or_default();
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|mut conv| {
+            let conv_path = conv
+                .get("path")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_owned();
+            let linked_tid = match parse_chat_target(&conv_path) {
+                Some(ChatTarget::SavedThread(tid)) => Some(tid),
+                Some(ChatTarget::AcpSession(sid)) => linked_thread_id(app, &sid),
+                None => None,
+            };
+            let thread = linked_tid
+                .as_deref()
+                .and_then(|tid| saved_by_id.get(tid).copied());
+
+            if let Some(ref want_parent) = parent_filter_tid {
+                let matches_parent = thread
+                    .and_then(|t| t.parent_thread_id.as_deref())
+                    .is_some_and(|pid| pid == want_parent);
+                if !matches_parent {
+                    return None;
+                }
+            }
+
+            if let Some(t) = thread
+                && let Some(obj) = conv.as_object_mut()
+            {
+                if let Some(ref pid) = t.parent_thread_id {
+                    obj.insert("parent".to_owned(), Value::String(saved_thread_path(pid)));
+                    obj.insert("parentThreadId".to_owned(), Value::String(pid.clone()));
+                }
+                if let Some(na) = t.notes_access {
+                    obj.insert("notesAccess".to_owned(), Value::Bool(na));
+                }
+                if let Some(ref em) = t.env_mode {
+                    obj.insert("envMode".to_owned(), Value::String(em.clone()));
+                }
+            }
+            Some(conv)
+        })
+        .collect();
+
+    if let Some(ref want_parent) = parent_filter_tid
+        && let Some(threads_arr) = listed.get_mut("threads").and_then(Value::as_array_mut)
+    {
+        threads_arr.retain(|t| {
+            t.get("parentThreadId")
+                .and_then(Value::as_str)
+                .is_some_and(|pid| pid == want_parent)
+        });
+    }
+
     let total = conversations.len();
     if let Some(limit) = params.get("limit").and_then(Value::as_u64) {
         conversations.truncate(usize::try_from(limit.max(1)).unwrap_or(usize::MAX));
@@ -1711,6 +1896,7 @@ fn spawn_builtin_ai_turn<R: Runtime>(
     history: Vec<AiChatMessageInput>,
     mode: String,
     model_override: Option<String>,
+    wake_parent: Option<String>,
 ) {
     tauri::async_runtime::spawn(async move {
         let result = ai_send_message_stream(
@@ -1733,7 +1919,7 @@ fn spawn_builtin_ai_turn<R: Runtime>(
             Err(_) => true,
         };
 
-        match result {
+        let wake_summary = match result {
             Ok(final_dto) => {
                 let assistant_text = if final_dto.ok {
                     if final_dto.text.trim().is_empty() && final_dto.question.is_none() {
@@ -1749,6 +1935,19 @@ fn spawn_builtin_ai_turn<R: Runtime>(
                             .unwrap_or_else(|| "Request failed".to_owned())
                     )
                 };
+                let summary = if final_dto.ok {
+                    format!(
+                        "[Sub-conversation {} finished]: {}",
+                        saved_thread_path(&thread_id),
+                        first_line_trimmed(&assistant_text, 240)
+                    )
+                } else {
+                    format!(
+                        "[Sub-conversation {} failed]: {}",
+                        saved_thread_path(&thread_id),
+                        first_line_trimmed(&assistant_text, 240)
+                    )
+                };
                 let _ = record_turn(
                     &app,
                     json!({
@@ -1762,6 +1961,7 @@ fn spawn_builtin_ai_turn<R: Runtime>(
                         "drawings": (!final_dto.drawings.is_empty()).then_some(final_dto.drawings),
                     }),
                 );
+                summary
             }
             Err(err) => {
                 let _ = record_turn(
@@ -1771,9 +1971,18 @@ fn spawn_builtin_ai_turn<R: Runtime>(
                         "assistantMessage": format!("AI error: {err}"),
                     }),
                 );
+                format!(
+                    "[Sub-conversation {} failed]: {}",
+                    saved_thread_path(&thread_id),
+                    first_line_trimmed(&err, 240)
+                )
             }
-        }
+        };
         bump_chat_live_revision();
+
+        if let Some(parent_tid) = wake_parent {
+            wake_parent_conversation(&app, &parent_tid, &wake_summary);
+        }
 
         if let Some(ai_rt) = app.try_state::<AiStreamRuntime>() {
             if failed_or_cancelled {
@@ -1785,6 +1994,7 @@ fn spawn_builtin_ai_turn<R: Runtime>(
                     &next_prompt,
                     Some(&mode),
                     model_override.as_deref(),
+                    None,
                 );
             }
         }
@@ -1797,6 +2007,7 @@ fn start_builtin_ai_followup<R: Runtime>(
     text: &str,
     mode_hint: Option<&str>,
     model_override: Option<&str>,
+    wake_parent: Option<String>,
 ) -> Result<Value, (String, String)> {
     let recorded = record_turn(
         app,
@@ -1846,6 +2057,7 @@ fn start_builtin_ai_followup<R: Runtime>(
         history,
         mode,
         model_override.map(str::to_owned),
+        wake_parent,
     );
     Ok(json!({
         "path": saved_thread_path(&parsed_thread.id),
@@ -1889,11 +2101,9 @@ fn validate_remote_worktree_dir(project_root: &str, requested_worktree: &str) ->
     None
 }
 
-/// Handles IPC `chatStart`: starts either a live desktop ACP coding session or a built-in AI
-/// conversation, returning `{ path: "AI/...", thread, sessionId?, threadPath? }`. Either way the
-/// conversation is a thread of the Agents view at once (`thread`): one with an AI agent is
-/// followed and steered by its session's `path`, and kept by its thread (`threadPath`,
-/// [`AcpThreadLink`]).
+/// Handles IPC `chatStart`: starts either a live desktop ACP coding/notes session (standalone or
+/// delegated from a `parent` thread) or a built-in AI conversation, returning
+/// `{ path: "AI/...", thread, sessionId?, threadPath?, notesAccess?, envMode?, workingDir?, worktreePath?, branch?, parent?, page? }`.
 pub(crate) fn host_chat_start<R: Runtime>(
     app: &AppHandle<R>,
     params: &Value,
@@ -1939,16 +2149,168 @@ pub(crate) fn host_chat_start<R: Runtime>(
         .map(str::trim)
         .unwrap_or_default()
         .to_owned();
-
-    let resolved_code_project = if !is_notes_project_label(&project) {
-        resolve_code_project(app, &project)
-    } else {
-        None
+    let notes_access_opt = params.get("notesAccess").and_then(Value::as_bool);
+    let env_mode = params
+        .get("envMode")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_ascii_lowercase);
+    if let Some(ref em) = env_mode
+        && !matches!(em.as_str(), "local" | "worktree" | "scratch" | "same")
+    {
+        return Err((
+            control_error::BAD_PARAMS.to_owned(),
+            format!("envMode must be one of: local, worktree, scratch, same (got '{em}')"),
+        ));
+    }
+    let wake = params.get("wake").and_then(Value::as_bool).unwrap_or(false);
+    let page_context = match params
+        .get("page")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        Some(raw_page) => Some(resolve_chat_page_context(app, raw_page)?),
+        None => None,
+    };
+    let parent_thread = match params
+        .get("parent")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        Some(raw_parent) => Some(
+            resolve_saved_thread_for_chat_ref(app, raw_parent).ok_or_else(|| {
+                (
+                    control_error::NOT_FOUND.to_owned(),
+                    format!("Parent conversation '{raw_parent}' not found"),
+                )
+            })?,
+        ),
+        None => None,
     };
 
+    // Delegated child conversation (`parent` specified): delegate via the real ACP orchestrator
+    // when an ACP partner is requested or inherited, otherwise create a linked sub-thread.
+    if let Some(ref parent) = parent_thread {
+        let effective_project = if !project.is_empty() {
+            project.as_str()
+        } else {
+            parent.project.as_str()
+        };
+        let parent_has_acp = parent
+            .acp_agent_id
+            .as_deref()
+            .is_some_and(|s| !s.trim().is_empty())
+            || linked_session_id_for_thread(app, &parent.id).is_some();
+        let wants_acp_delegate = partner.starts_with("acp:")
+            || (!partner.eq_ignore_ascii_case("assistant")
+                && (parent_has_acp
+                    || (!is_notes_project_label(effective_project)
+                        && !effective_project.trim().is_empty())
+                    || matches!(env_mode.as_deref(), Some("worktree" | "scratch")))
+                && app
+                    .try_state::<AcpAgentsRuntime>()
+                    .is_some_and(|acp| !acp.discover_installed_agents().is_empty()));
+
+        if wants_acp_delegate {
+            let Some(acp) = app.try_state::<AcpAgentsRuntime>() else {
+                return Err((
+                    control_error::FAILED.to_owned(),
+                    "ACP agent runtime is unavailable".to_owned(),
+                ));
+            };
+            let explicit_agent = partner
+                .strip_prefix("acp:")
+                .map(str::trim)
+                .filter(|s| !s.is_empty());
+            let target_agent_id = if let Some(id) = explicit_agent {
+                id.to_owned()
+            } else {
+                let discovered = acp.discover_local_agents_live();
+                parent
+                    .acp_agent_id
+                    .as_deref()
+                    .filter(|pid| {
+                        discovered
+                            .iter()
+                            .any(|a| a.installed && a.id.eq_ignore_ascii_case(pid))
+                    })
+                    .map(str::to_owned)
+                    .or_else(|| discovered.into_iter().find(|a| a.installed).map(|a| a.id))
+                    .ok_or_else(|| {
+                        (
+                            control_error::FAILED.to_owned(),
+                            "No installed ACP agent available on this computer".to_owned(),
+                        )
+                    })?
+            };
+            let delegated = acp_thread_delegate_blocking(
+                app,
+                &parent.id,
+                None,
+                &target_agent_id,
+                &text,
+                notes_access_opt,
+                env_mode.as_deref(),
+                (!branch.is_empty()).then_some(branch.as_str()),
+                None,
+                page_context.as_ref().map(|(_, ctx)| ctx.as_str()),
+                wake.then_some(parent.id.as_str()),
+            )
+            .map_err(|msg| {
+                let code = if msg.contains("not found") {
+                    control_error::NOT_FOUND
+                } else if msg.contains("must not be empty") {
+                    control_error::BAD_PARAMS
+                } else {
+                    control_error::FAILED
+                };
+                (code.to_owned(), msg)
+            })?;
+            let child_tid = delegated.thread_id.clone().unwrap_or_default();
+            let child_thread_val = load_saved_threads(app)
+                .into_iter()
+                .find(|t| t.id == child_tid)
+                .and_then(|t| serde_json::to_value(t).ok())
+                .unwrap_or(Value::Null);
+            let mut out = json!({
+                "path": delegated.path.unwrap_or_default(),
+                "sessionId": delegated.session_id,
+                "thread": child_thread_val,
+                "threadPath": saved_thread_path(&child_tid),
+                "parent": saved_thread_path(&parent.id),
+                "parentThreadId": parent.id,
+                "notesAccess": delegated.notes_access,
+                "envMode": delegated.env_mode,
+                "workingDir": delegated.working_dir,
+            });
+            if let Some(wt) = delegated.worktree_path {
+                out["worktreePath"] = Value::String(wt);
+            }
+            if let Some(br) = delegated.branch {
+                out["branch"] = Value::String(br);
+            }
+            if let Some((ref page_path, _)) = page_context {
+                out["page"] = Value::String(page_path.clone());
+            }
+            return Ok(out);
+        }
+    }
+
+    let resolved_code_project =
+        if !is_notes_project_label(&project) && !is_scratch_project_label(&project) {
+            resolve_code_project(app, &project)
+        } else {
+            None
+        };
+
     let wants_acp = partner.starts_with("acp:")
-        || (resolved_code_project.is_some()
-            && !partner.eq_ignore_ascii_case("assistant")
+        || (!partner.eq_ignore_ascii_case("assistant")
+            && (resolved_code_project.is_some()
+                || matches!(env_mode.as_deref(), Some("worktree" | "scratch"))
+                || is_scratch_project_label(&project))
             && app
                 .try_state::<AcpAgentsRuntime>()
                 .is_some_and(|acp| !acp.discover_installed_agents().is_empty()));
@@ -1960,61 +2322,219 @@ pub(crate) fn host_chat_start<R: Runtime>(
                 "ACP agent runtime is unavailable".to_owned(),
             ));
         };
-        let agent_id = partner.strip_prefix("acp:").unwrap_or("");
+        let requested_agent_id = partner.strip_prefix("acp:").unwrap_or("").trim();
         // An agent works in a folder: a project nobody registered is refused, never answered
         // in the notebook instead.
-        if resolved_code_project.is_none() && !is_notes_project_label(&project) {
+        if resolved_code_project.is_none()
+            && !is_notes_project_label(&project)
+            && !is_scratch_project_label(&project)
+        {
             return Err((
                 control_error::NOT_FOUND.to_owned(),
                 format!("No Code project '{project}' on this computer"),
             ));
         }
-        let (proj_slug, proj_name, working_dir, default_notes_access) = match resolved_code_project
+        if env_mode.as_deref() == Some("worktree")
+            && resolved_code_project.is_none()
+            && worktree.is_empty()
         {
-            Some((slug, name, proj_path)) => {
-                let cwd = validate_remote_worktree_dir(&proj_path, &worktree).unwrap_or(proj_path);
-                (slug, Some(name), cwd, false)
-            }
-            None => (String::new(), None, String::new(), true),
+            return Err((
+                control_error::BAD_PARAMS.to_owned(),
+                "envMode 'worktree' requires a registered Code project".to_owned(),
+            ));
+        }
+
+        let effective_mode = if resolved_code_project.is_some()
+            || matches!(env_mode.as_deref(), Some("worktree" | "scratch"))
+            || is_scratch_project_label(&project)
+        {
+            "build"
+        } else {
+            "notes"
         };
-        let notes_access = params
-            .get("notesAccess")
-            .and_then(Value::as_bool)
-            .unwrap_or(default_notes_access);
-        let session_id = acp
-            .start_local_session_for_remote(
-                app,
-                agent_id,
-                working_dir,
-                proj_slug,
-                branch,
-                notes_access,
+        let resolved_code_proj_ref = resolved_code_project
+            .as_ref()
+            .map(|(slug, name, path)| (slug.as_str(), name.as_str(), path.as_str()));
+        let active_vault = read_active_vault_path_from_backend(app);
+
+        let workspace = if !worktree.is_empty()
+            && let Some((slug, name, proj_path)) = resolved_code_proj_ref
+            && let Some(valid_wt) = validate_remote_worktree_dir(proj_path, &worktree)
+        {
+            let detected_branch = (!branch.is_empty())
+                .then(|| branch.clone())
+                .or_else(|| detect_git_current_branch(Path::new(&valid_wt)));
+            ResolvedThreadWorkspace {
+                working_dir: valid_wt.clone(),
+                worktree_path: Some(valid_wt),
+                branch: detected_branch,
+                env_mode: env_mode
+                    .clone()
+                    .filter(|e| e != "same")
+                    .unwrap_or_else(|| "worktree".to_owned()),
+                project_slug: slug.to_owned(),
+                project_label: Some(name.to_owned()),
+                created_worktree: None,
+                created_scratch_dir: None,
+            }
+        } else {
+            let effective_env = env_mode.as_deref().filter(|e| *e != "same");
+            resolve_thread_workspace_in_roots(
+                None,
+                &project,
+                resolved_code_proj_ref,
+                effective_env,
+                (!branch.is_empty()).then_some(branch.as_str()),
+                &text,
+                None,
+                effective_mode,
+                active_vault.as_deref(),
+                Path::new(&default_worktrees_root()),
+                Path::new(&default_scratch_root()),
+                &today_iso_date(),
             )
-            .map_err(|e| (control_error::FAILED.to_owned(), e))?;
+            .map_err(|e| (control_error::FAILED.to_owned(), e))?
+        };
+
+        let notes_access = notes_access_opt.unwrap_or(workspace.env_mode == "notes");
+        let (session_id, started_agent_id, started_working_dir) =
+            if let Some((_, ref ctx)) = page_context {
+                let chosen_agent_id = if requested_agent_id.is_empty() {
+                    let discovered = acp.discover_local_agents_live();
+                    discovered
+                        .into_iter()
+                        .find(|a| a.installed)
+                        .map(|a| a.id)
+                        .ok_or_else(|| {
+                            cleanup_created_workspace(&workspace);
+                            (
+                                control_error::FAILED.to_owned(),
+                                "No installed ACP agent available on this computer".to_owned(),
+                            )
+                        })?
+                } else {
+                    requested_agent_id.to_owned()
+                };
+                match acp.start_session_for_thread(
+                    app,
+                    LocalAcpSessionStartSpec {
+                        agent_id: chosen_agent_id,
+                        working_dir: workspace.working_dir.clone(),
+                        project: workspace.project_slug.clone(),
+                        branch: workspace.branch.clone().unwrap_or_default(),
+                        notes_access,
+                        first_prompt_context: Some(ctx.clone()),
+                        ..LocalAcpSessionStartSpec::default()
+                    },
+                ) {
+                    Ok(started) => (started.session_id, started.agent_id, started.working_dir),
+                    Err(err) => {
+                        cleanup_created_workspace(&workspace);
+                        return Err((control_error::FAILED.to_owned(), err));
+                    }
+                }
+            } else {
+                match acp.start_local_session_for_remote(
+                    app,
+                    requested_agent_id,
+                    workspace.working_dir.clone(),
+                    workspace.project_slug.clone(),
+                    workspace.branch.clone().unwrap_or_default(),
+                    notes_access,
+                ) {
+                    Ok(sid) => {
+                        let live = acp.session_live_by_id(&sid);
+                        let aid = live
+                            .as_ref()
+                            .map(|s| s.agent_id.clone())
+                            .unwrap_or_else(|| requested_agent_id.to_owned());
+                        let cwd = live
+                            .as_ref()
+                            .map(|s| s.working_dir.clone())
+                            .unwrap_or_else(|| workspace.working_dir.clone());
+                        (sid, aid, cwd)
+                    }
+                    Err(err) => {
+                        cleanup_created_workspace(&workspace);
+                        return Err((control_error::FAILED.to_owned(), err));
+                    }
+                }
+            };
+
         if !text.is_empty()
             && let Err(e) = acp.session_send_with_mode(&session_id, text.clone(), "")
         {
             let _ = acp.stop_session_sync(&session_id);
+            cleanup_created_workspace(&workspace);
             return Err((control_error::FAILED.to_owned(), e));
         }
-        // The conversation's thread of the Agents view, named as `chatLive` names the session.
+
+        // The conversation's thread of the Agents view, named as `chatLive` names the session
+        // and carrying the full PR #910 orchestrator metadata.
         let (title, agent_name) = acp
             .all_sessions_live()
             .iter()
             .find(|s| s.session_id == session_id)
             .map(|s| (acp_session_title(s), s.agent_name.clone()))
-            .unwrap_or_else(|| (first_line_trimmed(&text, 64), agent_id.to_owned()));
-        let thread = match link_acp_session_to_thread(
-            app,
-            &session_id,
-            &title,
-            proj_name.as_deref(),
-            &agent_name,
-            notes_access,
-        ) {
-            Ok(th) => th,
+            .unwrap_or_else(|| (first_line_trimmed(&text, 64), started_agent_id.clone()));
+        let live_acp_sid = acp.session_acp_session_id(&session_id);
+
+        let mut thread_params = serde_json::Map::new();
+        thread_params.insert("title".to_owned(), Value::String(title));
+        thread_params.insert("model".to_owned(), Value::String(agent_name));
+        thread_params.insert("acpAgentId".to_owned(), Value::String(started_agent_id));
+        thread_params.insert("notesAccess".to_owned(), Value::Bool(notes_access));
+        thread_params.insert(
+            "envMode".to_owned(),
+            Value::String(workspace.env_mode.clone()),
+        );
+        thread_params.insert("mode".to_owned(), Value::String(effective_mode.to_owned()));
+        if let Some(ref proj_name) = workspace.project_label {
+            thread_params.insert("project".to_owned(), Value::String(proj_name.clone()));
+        }
+        if let Some(ref wt) = workspace.worktree_path {
+            thread_params.insert("worktreePath".to_owned(), Value::String(wt.clone()));
+        }
+        if let Some(ref br) = workspace.branch {
+            thread_params.insert("branch".to_owned(), Value::String(br.clone()));
+        }
+        if let Some(ref real_acp_sid) = live_acp_sid {
+            thread_params.insert(
+                "acpSessionId".to_owned(),
+                Value::String(real_acp_sid.clone()),
+            );
+        }
+
+        let thread = match record_turn(app, Value::Object(thread_params)) {
+            Ok(recorded) => {
+                let th = recorded.get("thread").cloned().unwrap_or(Value::Null);
+                let tid = th
+                    .get("id")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+                    .to_owned();
+                if tid.is_empty() {
+                    let _ = acp.stop_session_sync(&session_id);
+                    cleanup_created_workspace(&workspace);
+                    return Err((
+                        control_error::FAILED.to_owned(),
+                        "Failed to allocate conversation thread".to_owned(),
+                    ));
+                }
+                register_acp_thread_link_with_notes(
+                    app,
+                    &session_id,
+                    &tid,
+                    HashSet::new(),
+                    Some(notes_access),
+                );
+                let _ = mirror_acp_session(app, &session_id);
+                ensure_acp_thread_mirror(app, &session_id);
+                th
+            }
             Err(err) => {
                 let _ = acp.stop_session_sync(&session_id);
+                cleanup_created_workspace(&workspace);
                 return Err(err);
             }
         };
@@ -2023,12 +2543,25 @@ pub(crate) fn host_chat_start<R: Runtime>(
             .and_then(Value::as_str)
             .map(saved_thread_path)
             .unwrap_or_default();
-        return Ok(json!({
+        let mut out = json!({
             "path": acp_session_path(&session_id),
             "sessionId": session_id,
             "thread": thread,
             "threadPath": thread_path,
-        }));
+            "notesAccess": notes_access,
+            "envMode": workspace.env_mode,
+            "workingDir": started_working_dir,
+        });
+        if let Some(wt) = workspace.worktree_path {
+            out["worktreePath"] = Value::String(wt);
+        }
+        if let Some(br) = workspace.branch {
+            out["branch"] = Value::String(br);
+        }
+        if let Some((ref page_path, _)) = page_context {
+            out["page"] = Value::String(page_path.clone());
+        }
+        return Ok(out);
     }
 
     let mode = if !is_notes_project_label(&project) {
@@ -2040,6 +2573,12 @@ pub(crate) fn host_chat_start<R: Runtime>(
             .filter(|m| matches!(*m, "notes" | "plan" | "build"))
             .unwrap_or("notes")
     };
+    let parent_tid = parent_thread.as_ref().map(|p| p.id.clone());
+    let prompt_with_page = match (&page_context, text.is_empty()) {
+        (Some((_, ctx)), false) => format!("{ctx}\n\n{text}"),
+        (Some((_, ctx)), true) => ctx.clone(),
+        (None, _) => text.clone(),
+    };
 
     if desktop_has_ai_provider(app) && !text.is_empty() {
         let mut record_params = serde_json::Map::new();
@@ -2047,9 +2586,22 @@ pub(crate) fn host_chat_start<R: Runtime>(
         record_params.insert("mode".to_owned(), Value::String(mode.to_owned()));
         if !project.is_empty() {
             record_params.insert("project".to_owned(), Value::String(project));
+        } else if let Some(ref p) = parent_thread
+            && !p.project.trim().is_empty()
+        {
+            record_params.insert("project".to_owned(), Value::String(p.project.clone()));
         }
         if !partner.is_empty() && !partner.eq_ignore_ascii_case("assistant") {
             record_params.insert("model".to_owned(), Value::String(partner.clone()));
+        }
+        if let Some(na) = notes_access_opt {
+            record_params.insert("notesAccess".to_owned(), Value::Bool(na));
+        }
+        if let Some(ref em) = env_mode {
+            record_params.insert("envMode".to_owned(), Value::String(em.clone()));
+        }
+        if let Some(ref pid) = parent_tid {
+            record_params.insert("parentThreadId".to_owned(), Value::String(pid.clone()));
         }
         let recorded = record_turn(app, Value::Object(record_params))?;
         let thread_val = recorded.get("thread").cloned().unwrap_or(Value::Null);
@@ -2080,39 +2632,114 @@ pub(crate) fn host_chat_start<R: Runtime>(
             stream_id,
             vec![AiChatMessageInput {
                 role: "user".to_owned(),
-                text,
+                text: prompt_with_page,
             }],
             mode.to_owned(),
             model_override,
+            wake.then(|| parent_tid.clone()).flatten(),
         );
-        return Ok(json!({
+        let mut out = json!({
             "path": saved_thread_path(&thread_id),
             "thread": thread_val,
-        }));
+        });
+        if let Some(ref pid) = parent_tid {
+            out["parent"] = Value::String(saved_thread_path(pid));
+            out["parentThreadId"] = Value::String(pid.clone());
+        }
+        if let Some(na) = notes_access_opt {
+            out["notesAccess"] = Value::Bool(na);
+        }
+        if let Some(ref em) = env_mode {
+            out["envMode"] = Value::String(em.clone());
+        }
+        if let Some((ref page_path, _)) = page_context {
+            out["page"] = Value::String(page_path.clone());
+        }
+        return Ok(out);
     }
 
     let mut send_params = serde_json::Map::new();
-    if !text.is_empty() {
-        send_params.insert("message".to_owned(), Value::String(text));
+    if !prompt_with_page.is_empty() {
+        send_params.insert("message".to_owned(), Value::String(prompt_with_page));
     }
     if !project.is_empty() {
         send_params.insert("project".to_owned(), Value::String(project));
+    } else if let Some(ref p) = parent_thread
+        && !p.project.trim().is_empty()
+    {
+        send_params.insert("project".to_owned(), Value::String(p.project.clone()));
     }
     if !partner.is_empty() {
         send_params.insert("model".to_owned(), Value::String(partner));
     }
+    if let Some(na) = notes_access_opt {
+        send_params.insert("notesAccess".to_owned(), Value::Bool(na));
+    }
+    if let Some(ref em) = env_mode {
+        send_params.insert("envMode".to_owned(), Value::String(em.clone()));
+    }
     send_params.insert("mode".to_owned(), Value::String(mode.to_owned()));
     let res = dispatch_backend_json(app, "agents.send", Value::Object(send_params))?;
-    let thread_val = res.get("thread").cloned().unwrap_or(Value::Null);
+    let mut thread_val = res.get("thread").cloned().unwrap_or(Value::Null);
     let thread_id = thread_val
         .get("id")
         .and_then(Value::as_str)
-        .unwrap_or_default();
+        .unwrap_or_default()
+        .to_owned();
+    if let Some(ref pid) = parent_tid
+        && !thread_id.is_empty()
+        && let Ok(updated) = record_turn(
+            app,
+            json!({
+                "threadId": thread_id,
+                "parentThreadId": pid,
+            }),
+        )
+        && let Some(updated_thread) = updated.get("thread").cloned()
+    {
+        thread_val = updated_thread;
+    }
     bump_chat_live_revision();
-    Ok(json!({
-        "path": saved_thread_path(thread_id),
+    if wake
+        && let Some(ref pid) = parent_tid
+        && !thread_id.is_empty()
+    {
+        let reply = thread_val
+            .get("messages")
+            .and_then(Value::as_array)
+            .and_then(|msgs| {
+                msgs.iter()
+                    .rev()
+                    .find(|m| m.get("role").and_then(Value::as_str) == Some("assistant"))
+                    .and_then(|m| m.get("text").and_then(Value::as_str))
+            })
+            .map(|t| first_line_trimmed(t, 240))
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| "(done)".to_owned());
+        let summary = format!(
+            "[Sub-conversation {} finished]: {reply}",
+            saved_thread_path(&thread_id)
+        );
+        wake_parent_conversation(app, pid, &summary);
+    }
+    let mut out = json!({
+        "path": saved_thread_path(&thread_id),
         "thread": thread_val,
-    }))
+    });
+    if let Some(ref pid) = parent_tid {
+        out["parent"] = Value::String(saved_thread_path(pid));
+        out["parentThreadId"] = Value::String(pid.clone());
+    }
+    if let Some(na) = notes_access_opt {
+        out["notesAccess"] = Value::Bool(na);
+    }
+    if let Some(ref em) = env_mode {
+        out["envMode"] = Value::String(em.clone());
+    }
+    if let Some((ref page_path, _)) = page_context {
+        out["page"] = Value::String(page_path.clone());
+    }
+    Ok(out)
 }
 
 /// `chatSend`'s `pictures`, read as the host reads them where they come in
@@ -2283,6 +2910,8 @@ pub(crate) fn host_chat_send<R: Runtime>(
             }
         });
 
+    let wake = params.get("wake").and_then(Value::as_bool).unwrap_or(false);
+
     if let Some(session) = resolve_live_acp_session_for_chat_ref(app, raw_path)
         && let Some(acp) = app.try_state::<AcpAgentsRuntime>()
     {
@@ -2302,6 +2931,15 @@ pub(crate) fn host_chat_send<R: Runtime>(
         // (Kept only now: a message that is refused leaves no picture behind.)
         let (text, pictures) = message_with_pictures(&text, keep_chat_pictures(app, pictures)?);
         reset_acp_link_failure(app, &sid);
+        if wake
+            && let Some(tid) = linked_thread_id(app, &sid)
+            && let Some(parent_tid) = load_saved_threads(app)
+                .into_iter()
+                .find(|t| t.id == tid)
+                .and_then(|t| t.parent_thread_id)
+        {
+            set_acp_link_wake_parent(app, &sid, &parent_tid);
+        }
         acp.session_send_with_pictures(&sid, text, eff_mode, pictures)
             .map_err(|e| (control_error::FAILED.to_owned(), e))?;
         // Mirror the just-recorded user prompt immediately and ensure the watcher follows the reply.
@@ -2310,14 +2948,7 @@ pub(crate) fn host_chat_send<R: Runtime>(
         return Ok(json!({ "path": acp_session_path(&sid) }));
     }
 
-    let target_id = match parse_chat_target(raw_path) {
-        Some(ChatTarget::SavedThread(id)) | Some(ChatTarget::AcpSession(id)) => id,
-        None => raw_path.to_owned(),
-    };
-    let existing = load_saved_threads(app)
-        .into_iter()
-        .find(|t| t.id == target_id || saved_thread_path(&t.id).eq_ignore_ascii_case(raw_path));
-    let Some(thread) = existing else {
+    let Some(thread) = resolve_saved_thread_for_chat_ref(app, raw_path) else {
         return Err((
             control_error::NOT_FOUND.to_owned(),
             format!("Chat thread '{raw_path}' not found"),
@@ -2360,8 +2991,9 @@ pub(crate) fn host_chat_send<R: Runtime>(
         }
     }
 
+    let wake_parent = wake.then(|| thread.parent_thread_id.clone()).flatten();
     if desktop_has_ai_provider(app) {
-        return start_builtin_ai_followup(app, &thread.id, &text, None, None);
+        return start_builtin_ai_followup(app, &thread.id, &text, None, None, wake_parent);
     }
 
     let res = dispatch_backend_json(
@@ -2374,6 +3006,25 @@ pub(crate) fn host_chat_send<R: Runtime>(
     )?;
     let thread_val = res.get("thread").cloned().unwrap_or(Value::Null);
     bump_chat_live_revision();
+    if let Some(ref pid) = wake_parent {
+        let reply = thread_val
+            .get("messages")
+            .and_then(Value::as_array)
+            .and_then(|msgs| {
+                msgs.iter()
+                    .rev()
+                    .find(|m| m.get("role").and_then(Value::as_str) == Some("assistant"))
+                    .and_then(|m| m.get("text").and_then(Value::as_str))
+            })
+            .map(|t| first_line_trimmed(t, 240))
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| "(done)".to_owned());
+        let summary = format!(
+            "[Sub-conversation {} finished]: {reply}",
+            saved_thread_path(&thread.id)
+        );
+        wake_parent_conversation(app, pid, &summary);
+    }
     Ok(json!({
         "path": saved_thread_path(&thread.id),
         "thread": thread_val,
@@ -2546,13 +3197,24 @@ pub(crate) fn host_chat_answer<R: Runtime>(
     ))
 }
 
-/// Handles IPC `chatOption`: updates a live ACP session's configuration option (model, mode, …).
+fn parse_chat_option_bool(raw: &str) -> Option<bool> {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "true" | "1" | "yes" | "on" => Some(true),
+        "false" | "0" | "no" | "off" => Some(false),
+        _ => None,
+    }
+}
+
+/// Handles IPC `chatOption`: updates a thread's `notesAccess` policy (restarting its idle ACP
+/// session with handoff context when needed) or updates a live ACP session's configuration option
+/// (model, mode, …), accepting both `AI/acp--*.md` and linked `AI/thread--*.md` paths.
 pub(crate) fn host_chat_option<R: Runtime>(
     app: &AppHandle<R>,
     params: &Value,
 ) -> Result<Value, (String, String)> {
     let raw_path = params
         .get("path")
+        .or_else(|| params.get("threadId"))
         .and_then(Value::as_str)
         .map(str::trim)
         .filter(|s| !s.is_empty())
@@ -2573,12 +3235,63 @@ pub(crate) fn host_chat_option<R: Runtime>(
         .and_then(Value::as_str)
         .ok_or_else(|| ("bad_option".to_owned(), "value is required".to_owned()))?;
 
-    if let Some(ChatTarget::AcpSession(sid)) = parse_chat_target(raw_path)
+    let opt_lower = option.to_ascii_lowercase();
+    if matches!(
+        opt_lower.as_str(),
+        "notesaccess" | "notes_access" | "notes-access"
+    ) {
+        let enabled = parse_chat_option_bool(value).ok_or_else(|| {
+            (
+                "bad_option".to_owned(),
+                format!("notesAccess value must be \"true\" or \"false\" (got '{value}')"),
+            )
+        })?;
+        let Some(thread) = resolve_saved_thread_for_chat_ref(app, raw_path) else {
+            return Err((
+                control_error::NOT_FOUND.to_owned(),
+                format!("Chat thread '{raw_path}' not found"),
+            ));
+        };
+        let dto =
+            acp_thread_set_notes_access_blocking(app, &thread.id, enabled).map_err(|msg| {
+                let code = if msg.contains("while an ACP turn is running") {
+                    "busy"
+                } else if msg.contains("not found") {
+                    control_error::NOT_FOUND
+                } else {
+                    control_error::FAILED
+                };
+                (code.to_owned(), msg)
+            })?;
+        let active_path = dto
+            .session_id
+            .as_deref()
+            .map(acp_session_path)
+            .unwrap_or_else(|| saved_thread_path(&dto.thread_id));
+        return Ok(json!({
+            "ok": dto.ok,
+            "path": active_path,
+            "threadPath": saved_thread_path(&dto.thread_id),
+            "threadId": dto.thread_id,
+            "option": "notesAccess",
+            "value": if dto.notes_access { "true" } else { "false" },
+            "notesAccess": dto.notes_access,
+            "sessionId": dto.session_id,
+            "restarted": dto.restarted,
+        }));
+    }
+
+    if let Some(session) = resolve_live_acp_session_for_chat_ref(app, raw_path)
         && let Some(acp) = app.try_state::<AcpAgentsRuntime>()
     {
+        let sid = session.session_id;
         acp.session_set_option(&sid, option, value.to_owned())
             .map_err(|e| ("bad_option".to_owned(), e))?;
-        return Ok(json!({ "path": acp_session_path(&sid) }));
+        return Ok(json!({
+            "path": acp_session_path(&sid),
+            "option": option,
+            "value": value,
+        }));
     }
 
     Err((
@@ -2631,7 +3344,7 @@ pub(crate) fn host_chat_resume<R: Runtime>(
         .try_state::<AiStreamRuntime>()
         .and_then(|rt| rt.pop_next_queued(&target_id, true));
     if let Some(prompt) = next_prompt {
-        let _ = start_builtin_ai_followup(app, &target_id, &prompt, None, None)?;
+        let _ = start_builtin_ai_followup(app, &target_id, &prompt, None, None, None)?;
         return Ok(json!({
             "path": saved_thread_path(&target_id),
             "resumed": true,
@@ -5413,6 +6126,141 @@ pub async fn acp_thread_send<R: Runtime>(
     .map_err(|e| format!("ACP thread send task failed: {e}"))?
 }
 
+fn acp_thread_set_notes_access_blocking<R: Runtime>(
+    app: &AppHandle<R>,
+    thread_id: &str,
+    notes_access: bool,
+) -> Result<AcpThreadNotesAccessDto, String> {
+    let trimmed_tid = thread_id.trim();
+    if trimmed_tid.is_empty() {
+        return Err("Thread id must not be empty".to_owned());
+    }
+    let saved_threads = load_saved_threads(app);
+    let saved = saved_threads
+        .iter()
+        .find(|t| t.id == trimmed_tid)
+        .cloned()
+        .ok_or_else(|| format!("Thread '{trimmed_tid}' not found"))?;
+
+    if let Some(acp) = app.try_state::<AcpAgentsRuntime>()
+        && let Some(live_sid) = linked_session_id_for_thread(app, trimmed_tid)
+        && let Some(session) = acp
+            .session_live_by_id(&live_sid)
+            .filter(|s| s.status != "stopped")
+    {
+        let actual_notes = acp
+            .session_notes_access(&session.session_id)
+            .unwrap_or(false);
+        let link_req_notes = linked_requested_notes_access(app, &session.session_id);
+        if session_notes_mismatch(actual_notes, link_req_notes, notes_access) {
+            if matches!(
+                session.status.as_str(),
+                "working" | "starting" | "waiting_approval"
+            ) {
+                return Err(
+                    "Cannot change notes access while an ACP turn is running; stop or wait for it first"
+                        .to_owned(),
+                );
+            }
+            let _ = mirror_acp_session(app, &session.session_id);
+            let preserved_session_info = acp
+                .session_poll_by_id(&session.session_id)
+                .and_then(|p| p.session_info)
+                .or_else(|| session.session_info.clone());
+            let (preserved_config, preserved_bool_config) =
+                extract_initial_config_from_session_info(preserved_session_info.as_ref());
+            let latest_saved = load_saved_threads(app)
+                .into_iter()
+                .find(|t| t.id == trimmed_tid)
+                .unwrap_or(saved);
+            let _ = acp.stop_session_sync(&session.session_id);
+
+            record_turn(
+                app,
+                json!({
+                    "threadId": trimmed_tid,
+                    "notesAccess": notes_access,
+                }),
+            )
+            .map_err(|(_, msg)| msg)?;
+
+            let started = acp.start_session_for_thread(
+                app,
+                LocalAcpSessionStartSpec {
+                    agent_id: session.agent_id,
+                    working_dir: session.working_dir,
+                    custom_command: None,
+                    custom_args: None,
+                    target_device_id: latest_saved.target_device_id.clone(),
+                    project: session.project,
+                    branch: session.branch,
+                    notes_access,
+                    resume_acp_session_id: None,
+                    first_prompt_context: build_handoff_context(&latest_saved),
+                    initial_config: preserved_config,
+                    initial_bool_config: preserved_bool_config,
+                },
+            )?;
+            register_acp_thread_link_with_notes(
+                app,
+                &started.session_id,
+                trimmed_tid,
+                HashSet::new(),
+                Some(notes_access),
+            );
+            if let Some(real_acp_sid) = acp.session_acp_session_id(&started.session_id) {
+                let _ = record_turn(
+                    app,
+                    json!({
+                        "threadId": trimmed_tid,
+                        "acpSessionId": real_acp_sid,
+                    }),
+                );
+            }
+            ensure_acp_thread_mirror(app, &started.session_id);
+            return Ok(AcpThreadNotesAccessDto {
+                ok: true,
+                thread_id: trimmed_tid.to_owned(),
+                notes_access,
+                session_id: Some(started.session_id),
+                restarted: true,
+            });
+        }
+
+        record_turn(
+            app,
+            json!({
+                "threadId": trimmed_tid,
+                "notesAccess": notes_access,
+            }),
+        )
+        .map_err(|(_, msg)| msg)?;
+        return Ok(AcpThreadNotesAccessDto {
+            ok: true,
+            thread_id: trimmed_tid.to_owned(),
+            notes_access,
+            session_id: Some(session.session_id),
+            restarted: false,
+        });
+    }
+
+    record_turn(
+        app,
+        json!({
+            "threadId": trimmed_tid,
+            "notesAccess": notes_access,
+        }),
+    )
+    .map_err(|(_, msg)| msg)?;
+    Ok(AcpThreadNotesAccessDto {
+        ok: true,
+        thread_id: trimmed_tid.to_owned(),
+        notes_access,
+        session_id: None,
+        restarted: false,
+    })
+}
+
 /// Toggles vault Notes MCP access (`notes_access`) on a thread. If an idle live ACP session is
 /// linked to the thread with a different Notes access policy, stops it and spawns a clean
 /// replacement session carrying the thread's handoff context.
@@ -5424,135 +6272,306 @@ pub async fn acp_thread_set_notes_access<R: Runtime>(
 ) -> Result<AcpThreadNotesAccessDto, String> {
     let app_for_work = app.clone();
     tauri::async_runtime::spawn_blocking(move || {
-        let trimmed_tid = thread_id.trim();
-        if trimmed_tid.is_empty() {
-            return Err("Thread id must not be empty".to_owned());
-        }
-        let saved_threads = load_saved_threads(&app_for_work);
-        let saved = saved_threads
-            .iter()
-            .find(|t| t.id == trimmed_tid)
-            .cloned()
-            .ok_or_else(|| format!("Thread '{trimmed_tid}' not found"))?;
-
-        if let Some(acp) = app_for_work.try_state::<AcpAgentsRuntime>()
-            && let Some(live_sid) = linked_session_id_for_thread(&app_for_work, trimmed_tid)
-            && let Some(session) = acp
-                .session_live_by_id(&live_sid)
-                .filter(|s| s.status != "stopped")
-        {
-            let actual_notes = acp.session_notes_access(&session.session_id).unwrap_or(false);
-            let link_req_notes = linked_requested_notes_access(&app_for_work, &session.session_id);
-            if session_notes_mismatch(actual_notes, link_req_notes, notes_access) {
-                if matches!(
-                    session.status.as_str(),
-                    "working" | "starting" | "waiting_approval"
-                ) {
-                    return Err(
-                        "Cannot change notes access while an ACP turn is running; stop or wait for it first"
-                            .to_owned(),
-                    );
-                }
-                let _ = mirror_acp_session(&app_for_work, &session.session_id);
-                let preserved_session_info = acp
-                    .session_poll_by_id(&session.session_id)
-                    .and_then(|p| p.session_info)
-                    .or_else(|| session.session_info.clone());
-                let (preserved_config, preserved_bool_config) =
-                    extract_initial_config_from_session_info(preserved_session_info.as_ref());
-                let latest_saved = load_saved_threads(&app_for_work)
-                    .into_iter()
-                    .find(|t| t.id == trimmed_tid)
-                    .unwrap_or(saved);
-                let _ = acp.stop_session_sync(&session.session_id);
-
-                record_turn(
-                    &app_for_work,
-                    json!({
-                        "threadId": trimmed_tid,
-                        "notesAccess": notes_access,
-                    }),
-                )
-                .map_err(|(_, msg)| msg)?;
-
-                let started = acp.start_session_for_thread(
-                    &app_for_work,
-                    LocalAcpSessionStartSpec {
-                        agent_id: session.agent_id,
-                        working_dir: session.working_dir,
-                        custom_command: None,
-                        custom_args: None,
-                        target_device_id: latest_saved.target_device_id.clone(),
-                        project: session.project,
-                        branch: session.branch,
-                        notes_access,
-                        resume_acp_session_id: None,
-                        first_prompt_context: build_handoff_context(&latest_saved),
-                        initial_config: preserved_config,
-                        initial_bool_config: preserved_bool_config,
-                    },
-                )?;
-                register_acp_thread_link_with_notes(
-                    &app_for_work,
-                    &started.session_id,
-                    trimmed_tid,
-                    HashSet::new(),
-                    Some(notes_access),
-                );
-                if let Some(real_acp_sid) = acp.session_acp_session_id(&started.session_id) {
-                    let _ = record_turn(
-                        &app_for_work,
-                        json!({
-                            "threadId": trimmed_tid,
-                            "acpSessionId": real_acp_sid,
-                        }),
-                    );
-                }
-                ensure_acp_thread_mirror(&app_for_work, &started.session_id);
-                return Ok(AcpThreadNotesAccessDto {
-                    ok: true,
-                    thread_id: trimmed_tid.to_owned(),
-                    notes_access,
-                    session_id: Some(started.session_id),
-                    restarted: true,
-                });
-            }
-
-            record_turn(
-                &app_for_work,
-                json!({
-                    "threadId": trimmed_tid,
-                    "notesAccess": notes_access,
-                }),
-            )
-            .map_err(|(_, msg)| msg)?;
-            return Ok(AcpThreadNotesAccessDto {
-                ok: true,
-                thread_id: trimmed_tid.to_owned(),
-                notes_access,
-                session_id: Some(session.session_id),
-                restarted: false,
-            });
-        }
-
-        record_turn(
-            &app_for_work,
-            json!({
-                "threadId": trimmed_tid,
-                "notesAccess": notes_access,
-            }),
-        )
-        .map_err(|(_, msg)| msg)?;
-        Ok(AcpThreadNotesAccessDto {
-            ok: true,
-            thread_id: trimmed_tid.to_owned(),
-            notes_access,
-            session_id: None,
-            restarted: false,
-        })
+        acp_thread_set_notes_access_blocking(&app_for_work, &thread_id, notes_access)
     })
     .await
     .map_err(|e| format!("ACP thread notes access update failed: {e}"))?
+}
+
+#[allow(clippy::too_many_arguments)]
+fn acp_thread_delegate_blocking<R: Runtime>(
+    app: &AppHandle<R>,
+    parent_thread_id: &str,
+    from_message_id: Option<&str>,
+    target_agent_id: &str,
+    prompt: &str,
+    notes_access: Option<bool>,
+    env_mode: Option<&str>,
+    base_branch: Option<&str>,
+    target_device_id: Option<&str>,
+    extra_context: Option<&str>,
+    wake_parent: Option<&str>,
+) -> Result<AcpThreadSendResultDto, String> {
+    let trimmed_parent = parent_thread_id.trim();
+    if trimmed_parent.is_empty() {
+        return Err("Parent thread id must not be empty".to_owned());
+    }
+    let trimmed_prompt = prompt.trim();
+    if trimmed_prompt.is_empty() {
+        return Err("Delegation prompt must not be empty".to_owned());
+    }
+    let trimmed_agent = target_agent_id.trim();
+    if trimmed_agent.is_empty() {
+        return Err("Target ACP agent id must not be empty".to_owned());
+    }
+
+    let saved_threads = load_saved_threads(app);
+    let parent = saved_threads
+        .iter()
+        .find(|t| t.id == trimmed_parent)
+        .cloned()
+        .ok_or_else(|| format!("Parent thread '{trimmed_parent}' not found"))?;
+
+    let acp = app
+        .try_state::<AcpAgentsRuntime>()
+        .ok_or_else(|| "ACP agent runtime is unavailable".to_owned())?;
+
+    let effective_target_device = target_device_id
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned)
+        .or_else(|| {
+            parent
+                .target_device_id
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_owned)
+        });
+
+    let discovered = acp.discover_local_agents_live();
+    let choice = match resolve_target_acp_agent(
+        &discovered,
+        Some(trimmed_agent),
+        None,
+        None,
+        effective_target_device.as_deref(),
+        false,
+    ) {
+        AgentResolutionOutcome::Selected(c) => c,
+        AgentResolutionOutcome::NeedsSetup(reason) => return Err(reason),
+        AgentResolutionOutcome::NoneAvailable => {
+            return Err(format!("ACP agent '{trimmed_agent}' is unavailable"));
+        }
+    };
+
+    let child_mode = match parent.mode {
+        AgentMode::Notes => "notes",
+        AgentMode::Plan => "plan",
+        AgentMode::Build => "build",
+    };
+    let child_notes_access = notes_access
+        .or(parent.notes_access)
+        .unwrap_or(parent.mode == AgentMode::Notes);
+    let resolved_code_proj =
+        if !is_notes_project_label(&parent.project) && !is_scratch_project_label(&parent.project) {
+            resolve_code_project(app, &parent.project)
+        } else {
+            None
+        };
+    let resolved_code_proj_ref = resolved_code_proj
+        .as_ref()
+        .map(|(slug, name, path)| (slug.as_str(), name.as_str(), path.as_str()));
+
+    let req_env = env_mode
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("same");
+    let active_vault = read_active_vault_path_from_backend(app);
+
+    // When `env_mode` asks for a fresh workspace (`"worktree"`, `"scratch"`, or `"local"`),
+    // allocate/resolve it cleanly instead of reusing the parent's `worktree_path`.
+    // Otherwise (`"same"` / default), inherit the parent's workspace (including any existing
+    // worktree & branch).
+    let workspace = if req_env.eq_ignore_ascii_case("worktree")
+        || req_env.eq_ignore_ascii_case("scratch")
+        || req_env.eq_ignore_ascii_case("local")
+    {
+        let explicit_env = req_env.to_ascii_lowercase();
+        resolve_thread_workspace_in_roots(
+            None,
+            &parent.project,
+            resolved_code_proj_ref,
+            Some(&explicit_env),
+            base_branch,
+            trimmed_prompt,
+            effective_target_device.as_deref(),
+            child_mode,
+            active_vault.as_deref(),
+            Path::new(&default_worktrees_root()),
+            Path::new(&default_scratch_root()),
+            &today_iso_date(),
+        )?
+    } else {
+        resolve_thread_workspace_in_roots(
+            Some(&parent),
+            &parent.project,
+            resolved_code_proj_ref,
+            parent.env_mode.as_deref(),
+            base_branch,
+            trimmed_prompt,
+            effective_target_device.as_deref(),
+            child_mode,
+            active_vault.as_deref(),
+            Path::new(&default_worktrees_root()),
+            Path::new(&default_scratch_root()),
+            &today_iso_date(),
+        )?
+    };
+
+    let delegation_ctx = match (
+        build_delegation_context(&parent, from_message_id),
+        extra_context.map(str::trim).filter(|s| !s.is_empty()),
+    ) {
+        (Some(d), Some(extra)) => Some(format!("{d}\n\n{extra}")),
+        (Some(d), None) => Some(d),
+        (None, Some(extra)) => Some(extra.to_owned()),
+        (None, None) => None,
+    };
+    let started = match acp.start_session_for_thread(
+        app,
+        LocalAcpSessionStartSpec {
+            agent_id: choice.agent_id.clone(),
+            working_dir: workspace.working_dir.clone(),
+            custom_command: None,
+            custom_args: None,
+            target_device_id: effective_target_device.clone(),
+            project: workspace.project_slug.clone(),
+            branch: workspace.branch.clone().unwrap_or_default(),
+            notes_access: child_notes_access,
+            resume_acp_session_id: None,
+            first_prompt_context: delegation_ctx,
+            initial_config: BTreeMap::new(),
+            initial_bool_config: BTreeMap::new(),
+        },
+    ) {
+        Ok(started) => started,
+        Err(err) => {
+            cleanup_created_workspace(&workspace);
+            return Err(err);
+        }
+    };
+
+    let effective_agent_name = if !started.capabilities.agent_name.trim().is_empty() {
+        started.capabilities.agent_name.clone()
+    } else {
+        choice.agent_name.clone()
+    };
+    let live_acp_sid = acp.session_acp_session_id(&started.session_id);
+
+    let mut child_params = serde_json::Map::new();
+    child_params.insert(
+        "title".to_owned(),
+        Value::String(first_line_trimmed(trimmed_prompt, 64)),
+    );
+    if !parent.project.trim().is_empty() {
+        child_params.insert("project".to_owned(), Value::String(parent.project.clone()));
+    } else if let Some(ref proj_label) = workspace.project_label {
+        child_params.insert("project".to_owned(), Value::String(proj_label.clone()));
+    }
+    child_params.insert("mode".to_owned(), Value::String(child_mode.to_owned()));
+    child_params.insert(
+        "model".to_owned(),
+        Value::String(effective_agent_name.clone()),
+    );
+    child_params.insert(
+        "acpAgentId".to_owned(),
+        Value::String(started.agent_id.clone()),
+    );
+    child_params.insert("notesAccess".to_owned(), Value::Bool(child_notes_access));
+    child_params.insert(
+        "envMode".to_owned(),
+        Value::String(workspace.env_mode.clone()),
+    );
+    child_params.insert(
+        "parentThreadId".to_owned(),
+        Value::String(parent.id.clone()),
+    );
+    if let Some(mid) = from_message_id.map(str::trim).filter(|s| !s.is_empty()) {
+        child_params.insert(
+            "forkFromMessageId".to_owned(),
+            Value::String(mid.to_owned()),
+        );
+    }
+    child_params.insert(
+        "branchLabel".to_owned(),
+        Value::String(format!("Delegated → {effective_agent_name}")),
+    );
+    if let Some(ref wt) = workspace.worktree_path {
+        child_params.insert("worktreePath".to_owned(), Value::String(wt.clone()));
+    }
+    if let Some(ref br) = workspace.branch {
+        child_params.insert("branch".to_owned(), Value::String(br.clone()));
+    }
+    if let Some(ref dev) = effective_target_device {
+        child_params.insert("targetDeviceId".to_owned(), Value::String(dev.clone()));
+    }
+    if let Some(ref real_acp_sid) = live_acp_sid {
+        child_params.insert(
+            "acpSessionId".to_owned(),
+            Value::String(real_acp_sid.clone()),
+        );
+    }
+
+    let bind_and_send = (|| -> Result<String, String> {
+        let created = record_turn(app, Value::Object(child_params)).map_err(|(_, msg)| msg)?;
+        let child_thread_id = created
+            .get("thread")
+            .and_then(|t| t.get("id"))
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_owned();
+        if child_thread_id.is_empty() {
+            return Err("Failed to allocate delegated child thread".to_owned());
+        }
+
+        register_acp_thread_link_with_notes(
+            app,
+            &started.session_id,
+            &child_thread_id,
+            HashSet::new(),
+            Some(child_notes_access),
+        );
+        if let Some(parent_to_wake) = wake_parent {
+            set_acp_link_wake_parent(app, &started.session_id, parent_to_wake);
+        }
+
+        acp.session_send_with_mode(&started.session_id, trimmed_prompt.to_owned(), "")?;
+        Ok(child_thread_id)
+    })();
+    let child_thread_id = match bind_and_send {
+        Ok(tid) => tid,
+        Err(err) => {
+            unregister_acp_thread_link(app, &started.session_id);
+            let _ = acp.stop_session_sync(&started.session_id);
+            cleanup_created_workspace(&workspace);
+            return Err(err);
+        }
+    };
+    let _ = mirror_acp_session(app, &started.session_id);
+    ensure_acp_thread_mirror(app, &started.session_id);
+
+    let poll = acp.session_poll_by_id(&started.session_id);
+    Ok(AcpThreadSendResultDto {
+        routed: true,
+        path: Some(acp_session_path(&started.session_id)),
+        session_id: Some(started.session_id),
+        thread_id: Some(child_thread_id),
+        agent_id: Some(started.agent_id),
+        agent_name: Some(effective_agent_name),
+        status: Some("working".to_owned()),
+        notes_access: Some(
+            poll.as_ref()
+                .map(|p| p.notes_access)
+                .unwrap_or(started.notes_access),
+        ),
+        working_dir: Some(started.working_dir),
+        worktree_path: workspace.worktree_path,
+        branch: workspace.branch,
+        env_mode: Some(workspace.env_mode),
+        acp_session_id: poll
+            .as_ref()
+            .and_then(|p| p.acp_session_id.clone())
+            .or(live_acp_sid),
+        queued: false,
+        queued_prompts: poll
+            .as_ref()
+            .map(|p| p.queued_prompts.clone())
+            .unwrap_or_default(),
+        session_info: poll.and_then(|p| p.session_info),
+        needs_acp_setup: false,
+        setup_reason: None,
+    })
 }
 
 /// Delegates a subtask from a parent thread to another ACP agent in a linked child thread,
@@ -5573,278 +6592,19 @@ pub async fn acp_thread_delegate<R: Runtime>(
 ) -> Result<AcpThreadSendResultDto, String> {
     let app_for_work = app.clone();
     tauri::async_runtime::spawn_blocking(move || {
-        let trimmed_parent = parent_thread_id.trim();
-        if trimmed_parent.is_empty() {
-            return Err("Parent thread id must not be empty".to_owned());
-        }
-        let trimmed_prompt = prompt.trim();
-        if trimmed_prompt.is_empty() {
-            return Err("Delegation prompt must not be empty".to_owned());
-        }
-        let trimmed_agent = target_agent_id.trim();
-        if trimmed_agent.is_empty() {
-            return Err("Target ACP agent id must not be empty".to_owned());
-        }
-
-        let saved_threads = load_saved_threads(&app_for_work);
-        let parent = saved_threads
-            .iter()
-            .find(|t| t.id == trimmed_parent)
-            .cloned()
-            .ok_or_else(|| format!("Parent thread '{trimmed_parent}' not found"))?;
-
-        let acp = app_for_work
-            .try_state::<AcpAgentsRuntime>()
-            .ok_or_else(|| "ACP agent runtime is unavailable".to_owned())?;
-
-        let effective_target_device = target_device_id
-            .as_deref()
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .map(str::to_owned)
-            .or_else(|| {
-                parent
-                    .target_device_id
-                    .as_deref()
-                    .map(str::trim)
-                    .filter(|s| !s.is_empty())
-                    .map(str::to_owned)
-            });
-
-        let discovered = acp.discover_local_agents_live();
-        let choice = match resolve_target_acp_agent(
-            &discovered,
-            Some(trimmed_agent),
-            None,
-            None,
-            effective_target_device.as_deref(),
-            false,
-        ) {
-            AgentResolutionOutcome::Selected(c) => c,
-            AgentResolutionOutcome::NeedsSetup(reason) => return Err(reason),
-            AgentResolutionOutcome::NoneAvailable => {
-                return Err(format!("ACP agent '{trimmed_agent}' is unavailable"));
-            }
-        };
-
-        let child_mode = match parent.mode {
-            AgentMode::Notes => "notes",
-            AgentMode::Plan => "plan",
-            AgentMode::Build => "build",
-        };
-        let child_notes_access = notes_access
-            .or(parent.notes_access)
-            .unwrap_or(parent.mode == AgentMode::Notes);
-        let resolved_code_proj = if !is_notes_project_label(&parent.project)
-            && !is_scratch_project_label(&parent.project)
-        {
-            resolve_code_project(&app_for_work, &parent.project)
-        } else {
-            None
-        };
-        let resolved_code_proj_ref = resolved_code_proj
-            .as_ref()
-            .map(|(slug, name, path)| (slug.as_str(), name.as_str(), path.as_str()));
-
-        let req_env = env_mode
-            .as_deref()
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .unwrap_or("same");
-        let active_vault = read_active_vault_path_from_backend(&app_for_work);
-
-        // When `env_mode == "worktree"`, create a fresh isolated worktree rather than reusing
-        // the parent's `worktree_path`. Otherwise (`"same"` / default), inherit the parent's
-        // workspace (including any existing worktree & branch).
-        let workspace = if req_env.eq_ignore_ascii_case("worktree") {
-            resolve_thread_workspace_in_roots(
-                None,
-                &parent.project,
-                resolved_code_proj_ref,
-                Some("worktree"),
-                base_branch.as_deref(),
-                trimmed_prompt,
-                effective_target_device.as_deref(),
-                child_mode,
-                active_vault.as_deref(),
-                Path::new(&default_worktrees_root()),
-                Path::new(&default_scratch_root()),
-                &today_iso_date(),
-            )?
-        } else {
-            resolve_thread_workspace_in_roots(
-                Some(&parent),
-                &parent.project,
-                resolved_code_proj_ref,
-                parent.env_mode.as_deref(),
-                base_branch.as_deref(),
-                trimmed_prompt,
-                effective_target_device.as_deref(),
-                child_mode,
-                active_vault.as_deref(),
-                Path::new(&default_worktrees_root()),
-                Path::new(&default_scratch_root()),
-                &today_iso_date(),
-            )?
-        };
-
-        let delegation_ctx = build_delegation_context(&parent, from_message_id.as_deref());
-        let started = match acp.start_session_for_thread(
+        acp_thread_delegate_blocking(
             &app_for_work,
-            LocalAcpSessionStartSpec {
-                agent_id: choice.agent_id.clone(),
-                working_dir: workspace.working_dir.clone(),
-                custom_command: None,
-                custom_args: None,
-                target_device_id: effective_target_device.clone(),
-                project: workspace.project_slug.clone(),
-                branch: workspace.branch.clone().unwrap_or_default(),
-                notes_access: child_notes_access,
-                resume_acp_session_id: None,
-                first_prompt_context: delegation_ctx,
-                initial_config: BTreeMap::new(),
-                initial_bool_config: BTreeMap::new(),
-            },
-        ) {
-            Ok(started) => started,
-            Err(err) => {
-                cleanup_created_workspace(&workspace);
-                return Err(err);
-            }
-        };
-
-        let effective_agent_name = if !started.capabilities.agent_name.trim().is_empty() {
-            started.capabilities.agent_name.clone()
-        } else {
-            choice.agent_name.clone()
-        };
-        let live_acp_sid = acp.session_acp_session_id(&started.session_id);
-
-        let mut child_params = serde_json::Map::new();
-        child_params.insert(
-            "title".to_owned(),
-            Value::String(first_line_trimmed(trimmed_prompt, 64)),
-        );
-        if !parent.project.trim().is_empty() {
-            child_params.insert("project".to_owned(), Value::String(parent.project.clone()));
-        } else if let Some(ref proj_label) = workspace.project_label {
-            child_params.insert("project".to_owned(), Value::String(proj_label.clone()));
-        }
-        child_params.insert("mode".to_owned(), Value::String(child_mode.to_owned()));
-        child_params.insert(
-            "model".to_owned(),
-            Value::String(effective_agent_name.clone()),
-        );
-        child_params.insert(
-            "acpAgentId".to_owned(),
-            Value::String(started.agent_id.clone()),
-        );
-        child_params.insert("notesAccess".to_owned(), Value::Bool(child_notes_access));
-        child_params.insert(
-            "envMode".to_owned(),
-            Value::String(workspace.env_mode.clone()),
-        );
-        child_params.insert(
-            "parentThreadId".to_owned(),
-            Value::String(parent.id.clone()),
-        );
-        if let Some(mid) = from_message_id
-            .as_deref()
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-        {
-            child_params.insert(
-                "forkFromMessageId".to_owned(),
-                Value::String(mid.to_owned()),
-            );
-        }
-        child_params.insert(
-            "branchLabel".to_owned(),
-            Value::String(format!("Delegated → {effective_agent_name}")),
-        );
-        if let Some(ref wt) = workspace.worktree_path {
-            child_params.insert("worktreePath".to_owned(), Value::String(wt.clone()));
-        }
-        if let Some(ref br) = workspace.branch {
-            child_params.insert("branch".to_owned(), Value::String(br.clone()));
-        }
-        if let Some(ref dev) = effective_target_device {
-            child_params.insert("targetDeviceId".to_owned(), Value::String(dev.clone()));
-        }
-        if let Some(ref real_acp_sid) = live_acp_sid {
-            child_params.insert(
-                "acpSessionId".to_owned(),
-                Value::String(real_acp_sid.clone()),
-            );
-        }
-
-        let bind_and_send = (|| -> Result<String, String> {
-            let created =
-                record_turn(&app_for_work, Value::Object(child_params)).map_err(|(_, msg)| msg)?;
-            let child_thread_id = created
-                .get("thread")
-                .and_then(|t| t.get("id"))
-                .and_then(Value::as_str)
-                .unwrap_or_default()
-                .to_owned();
-            if child_thread_id.is_empty() {
-                return Err("Failed to allocate delegated child thread".to_owned());
-            }
-
-            register_acp_thread_link_with_notes(
-                &app_for_work,
-                &started.session_id,
-                &child_thread_id,
-                HashSet::new(),
-                Some(child_notes_access),
-            );
-
-            acp.session_send_with_mode(&started.session_id, trimmed_prompt.to_owned(), "")?;
-            Ok(child_thread_id)
-        })();
-        let child_thread_id = match bind_and_send {
-            Ok(tid) => tid,
-            Err(err) => {
-                unregister_acp_thread_link(&app_for_work, &started.session_id);
-                let _ = acp.stop_session_sync(&started.session_id);
-                cleanup_created_workspace(&workspace);
-                return Err(err);
-            }
-        };
-        let _ = mirror_acp_session(&app_for_work, &started.session_id);
-        ensure_acp_thread_mirror(&app_for_work, &started.session_id);
-
-        let poll = acp.session_poll_by_id(&started.session_id);
-        Ok(AcpThreadSendResultDto {
-            routed: true,
-            path: Some(acp_session_path(&started.session_id)),
-            session_id: Some(started.session_id),
-            thread_id: Some(child_thread_id),
-            agent_id: Some(started.agent_id),
-            agent_name: Some(effective_agent_name),
-            status: Some("working".to_owned()),
-            notes_access: Some(
-                poll.as_ref()
-                    .map(|p| p.notes_access)
-                    .unwrap_or(started.notes_access),
-            ),
-            working_dir: Some(started.working_dir),
-            worktree_path: workspace.worktree_path,
-            branch: workspace.branch,
-            env_mode: Some(workspace.env_mode),
-            acp_session_id: poll
-                .as_ref()
-                .and_then(|p| p.acp_session_id.clone())
-                .or(live_acp_sid),
-            queued: false,
-            queued_prompts: poll
-                .as_ref()
-                .map(|p| p.queued_prompts.clone())
-                .unwrap_or_default(),
-            session_info: poll.and_then(|p| p.session_info),
-            needs_acp_setup: false,
-            setup_reason: None,
-        })
+            &parent_thread_id,
+            from_message_id.as_deref(),
+            &target_agent_id,
+            &prompt,
+            notes_access,
+            env_mode.as_deref(),
+            base_branch.as_deref(),
+            target_device_id.as_deref(),
+            None,
+            None,
+        )
     })
     .await
     .map_err(|e| format!("ACP thread delegation task failed: {e}"))?
@@ -11653,5 +12413,383 @@ for raw in sys.stdin:
             leaked.is_empty(),
             "spawned ACP session leaked after record_turn failure: {leaked:?}"
         );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn host_chat_ipc_orchestrates_worktree_page_notes_access_thread_options_delegate_and_wake() {
+        let dir = tempfile::tempdir().unwrap();
+        let vault_dir = dir.path().join("vault");
+        let docs_dir = dir.path().join("docs");
+        let repo_dir = dir.path().join("repo-zolty-sklep");
+        let state_path = dir.path().join("shell-state.json");
+        std::fs::create_dir_all(vault_dir.join("Notatki")).unwrap();
+        std::fs::create_dir_all(&docs_dir).unwrap();
+        std::fs::create_dir_all(&repo_dir).unwrap();
+        std::fs::write(
+            vault_dir.join("Notatki/Żółw.md"),
+            "# Specyfikacja żółwia\n- Wymóg: ąćęłńóśźż\n",
+        )
+        .unwrap();
+
+        for args in [
+            vec!["init", "-b", "main"],
+            vec!["config", "user.email", "test@brulion.local"],
+            vec!["config", "user.name", "Test"],
+        ] {
+            let out = std::process::Command::new("git")
+                .args(&args)
+                .current_dir(&repo_dir)
+                .output()
+                .expect("git init");
+            assert!(out.status.success());
+        }
+        std::fs::write(repo_dir.join("lib.rs"), "pub fn zolw() {}\n").unwrap();
+        for args in [vec!["add", "lib.rs"], vec!["commit", "-m", "init"]] {
+            let out = std::process::Command::new("git")
+                .args(&args)
+                .current_dir(&repo_dir)
+                .output()
+                .expect("git commit");
+            assert!(out.status.success());
+        }
+
+        // Mock ACP agent supporting initialize, session/new (with configOptions),
+        // session/set_config_option, and session/prompt.
+        let log_a = dir.path().join("ipc-wire-a.jsonl");
+        let log_b = dir.path().join("ipc-wire-b.jsonl");
+        let script_path = dir.path().join("mock-acp-ipc.py");
+        let script = r#"import json, sys
+
+log_path = sys.argv[1]
+agent_label = sys.argv[2]
+current_mode = "code"
+
+def log(obj):
+    with open(log_path, "a", encoding="utf-8") as f:
+        f.write(json.dumps(obj, ensure_ascii=False) + "\n")
+
+def send(obj):
+    sys.stdout.write(json.dumps(obj, ensure_ascii=False) + "\n")
+    sys.stdout.flush()
+
+for raw in sys.stdin:
+    line = raw.strip()
+    if not line:
+        continue
+    msg = json.loads(line)
+    log(msg)
+    method = msg.get("method")
+    req_id = msg.get("id")
+    params = msg.get("params") or {}
+    if method == "initialize":
+        send({
+            "jsonrpc": "2.0",
+            "id": req_id,
+            "result": {
+                "protocolVersion": 1,
+                "agentInfo": {"name": agent_label, "version": "1.0.0"},
+                "agentCapabilities": {"loadSession": True},
+            },
+        })
+    elif method == "session/new":
+        send({
+            "jsonrpc": "2.0",
+            "id": req_id,
+            "result": {
+                "sessionId": f"acp_sess_{agent_label}",
+                "configOptions": [
+                    {
+                        "id": "mode",
+                        "name": "Mode",
+                        "type": "select",
+                        "currentValue": current_mode,
+                        "options": [
+                            {"value": "code", "name": "Code"},
+                            {"value": "plan", "name": "Plan"},
+                        ],
+                    }
+                ],
+            },
+        })
+    elif method == "session/set_config_option":
+        current_mode = params.get("value", current_mode)
+        send({
+            "jsonrpc": "2.0",
+            "id": req_id,
+            "result": {
+                "configOptions": [
+                    {
+                        "id": "mode",
+                        "name": "Mode",
+                        "type": "select",
+                        "currentValue": current_mode,
+                        "options": [
+                            {"value": "code", "name": "Code"},
+                            {"value": "plan", "name": "Plan"},
+                        ],
+                    }
+                ],
+            },
+        })
+    elif method == "session/prompt":
+        text = " ".join(b.get("text", "") for b in params.get("prompt", []))
+        send({
+            "jsonrpc": "2.0",
+            "method": "session/update",
+            "params": {
+                "sessionId": params.get("sessionId", "s1"),
+                "update": {
+                    "sessionUpdate": "agent_message_chunk",
+                    "content": {"type": "text", "text": f"[{agent_label}:{current_mode}] OK: {text}"},
+                },
+            },
+        })
+        send({"jsonrpc": "2.0", "id": req_id, "result": {"stopReason": "end_turn"}})
+"#;
+        std::fs::write(&script_path, script).unwrap();
+
+        let app = tauri::test::mock_app();
+        let backend = AppBackend::with_paths(
+            Some(state_path.clone()),
+            Some(vault_dir.clone()),
+            Some(docs_dir),
+        );
+        let code_mode = CodeModeRuntime::from_persisted(
+            Some(state_path.clone()),
+            crate::paths::PersistedCodeModeState {
+                code_projects: vec![crate::paths::PersistedCodeProject {
+                    id: "zolty-sklep".to_owned(),
+                    name: "Żółty Sklep".to_owned(),
+                    root_path: repo_dir.to_string_lossy().into_owned(),
+                    added_at: "2026-12-19T00:00:00Z".to_owned(),
+                }],
+            },
+        );
+        let acp_rt = AcpAgentsRuntime::with_paths(Some(state_path), None, None);
+        acp_rt
+            .manage_custom_agents(
+                "add",
+                Some("mock-a".to_owned()),
+                Some("Mock A".to_owned()),
+                Some("python3".to_owned()),
+                Some(vec![
+                    script_path.to_string_lossy().into_owned(),
+                    log_a.to_string_lossy().into_owned(),
+                    "MockA".to_owned(),
+                ]),
+            )
+            .expect("register mock-a");
+        acp_rt
+            .manage_custom_agents(
+                "add",
+                Some("mock-b".to_owned()),
+                Some("Mock B".to_owned()),
+                Some("python3".to_owned()),
+                Some(vec![
+                    script_path.to_string_lossy().into_owned(),
+                    log_b.to_string_lossy().into_owned(),
+                    "MockB".to_owned(),
+                ]),
+            )
+            .expect("register mock-b");
+
+        app.manage(Mutex::new(backend));
+        app.manage(code_mode);
+        app.manage(acp_rt);
+        let handle = app.handle().clone();
+
+        // 1. Validation errors: bad envMode, missing parent, missing page.
+        let bad_env =
+            host_chat_start(&handle, &json!({ "text": "Test", "envMode": "docker" })).unwrap_err();
+        assert_eq!(bad_env.0, control_error::BAD_PARAMS);
+
+        let bad_parent = host_chat_start(
+            &handle,
+            &json!({ "text": "Test", "parent": "AI/thread--nie-ma.md" }),
+        )
+        .unwrap_err();
+        assert_eq!(bad_parent.0, control_error::NOT_FOUND);
+
+        let bad_page = host_chat_start(
+            &handle,
+            &json!({ "text": "Test", "page": "Notatki/NieMa.md" }),
+        )
+        .unwrap_err();
+        assert_eq!(bad_page.0, control_error::NOT_FOUND);
+
+        // 2. Start a Code project ACP conversation with `envMode: "worktree"`, `notesAccess: false`,
+        //    and Polish `page: "Notatki/Żółw.md"`.
+        let started = host_chat_start(
+            &handle,
+            &json!({
+                "text": "Sprawdź żółty sklep",
+                "partner": "acp:mock-a",
+                "project": "Żółty Sklep",
+                "envMode": "worktree",
+                "notesAccess": false,
+                "page": "Notatki/Żółw.md"
+            }),
+        )
+        .expect("host_chat_start worktree");
+        let first_sid = started["sessionId"].as_str().expect("sessionId").to_owned();
+        let thread_path = started["threadPath"]
+            .as_str()
+            .expect("threadPath")
+            .to_owned();
+        let thread_id = started["thread"]["id"]
+            .as_str()
+            .expect("thread id")
+            .to_owned();
+        let wt_path = started["worktreePath"]
+            .as_str()
+            .expect("worktreePath")
+            .to_owned();
+        let wt_branch = started["branch"].as_str().expect("branch").to_owned();
+        assert_eq!(started["envMode"], "worktree");
+        assert_eq!(started["notesAccess"], false);
+        assert_eq!(started["page"], "Notatki/Żółw.md");
+        assert!(
+            Path::new(&wt_path).is_dir(),
+            "worktree should exist at {wt_path}"
+        );
+
+        wait_for("first worktree turn completes", || {
+            let acp = handle.state::<AcpAgentsRuntime>();
+            let poll = acp.session_poll_by_id(&first_sid)?;
+            if poll.status != "ready" {
+                return None;
+            }
+            let _ = mirror_acp_session(&handle, &first_sid);
+            let saved = load_saved_threads(&handle)
+                .into_iter()
+                .find(|t| t.id == thread_id)?;
+            (saved.messages.len() >= 2).then_some(())
+        });
+
+        // Verify the attached Polish page context reached mock-a's first prompt.
+        let wire_a = std::fs::read_to_string(&log_a).unwrap_or_default();
+        assert!(
+            wire_a.contains("Specyfikacja żółwia") && wire_a.contains("ąćęłńóśźż"),
+            "expected attached Polish page context in ACP wire log: {wire_a}"
+        );
+
+        // 3. `host_chat_option` MUST accept `AI/thread--*.md` (linked to live ACP session)
+        //    for an ACP config option (`mode` -> `plan`).
+        let opt_res = host_chat_option(
+            &handle,
+            &json!({
+                "path": thread_path,
+                "option": "mode",
+                "value": "plan"
+            }),
+        )
+        .expect("chatOption on AI/thread--*.md");
+        assert_eq!(opt_res["path"], acp_session_path(&first_sid));
+        assert_eq!(opt_res["option"], "mode");
+        assert_eq!(opt_res["value"], "plan");
+
+        // 4. `host_chat_option` with `option: "notesAccess", value: "true"` restarts the idle
+        //    ACP session cleanly with handoff context!
+        let notes_res = host_chat_option(
+            &handle,
+            &json!({
+                "path": thread_path,
+                "option": "notesAccess",
+                "value": "true"
+            }),
+        )
+        .expect("chatOption notesAccess=true");
+        assert_eq!(notes_res["ok"], true);
+        assert_eq!(notes_res["notesAccess"], true);
+        assert_eq!(notes_res["restarted"], true);
+        let restarted_sid = notes_res["sessionId"]
+            .as_str()
+            .expect("restarted sessionId")
+            .to_owned();
+        assert_ne!(restarted_sid, first_sid);
+
+        wait_for("restarted parent ACP session ready", || {
+            let acp = handle.state::<AcpAgentsRuntime>();
+            let poll = acp.session_poll_by_id(&restarted_sid)?;
+            (poll.status == "ready").then_some(())
+        });
+
+        // 5. Delegate via `host_chat_start` with `parent` (using `AI/thread--*.md`),
+        //    `partner: "acp:mock-b"`, `envMode: "same"`, and `wake: true`.
+        let child = host_chat_start(
+            &handle,
+            &json!({
+                "text": "Napisz testy dla żółtego sklepu",
+                "parent": thread_path,
+                "partner": "acp:mock-b",
+                "envMode": "same",
+                "wake": true
+            }),
+        )
+        .expect("host_chat_start delegated child");
+        let child_sid = child["sessionId"]
+            .as_str()
+            .expect("child sessionId")
+            .to_owned();
+        let child_path = child["path"].as_str().expect("child path").to_owned();
+        let child_tid = child["thread"]["id"]
+            .as_str()
+            .expect("child thread id")
+            .to_owned();
+        assert_eq!(child["parentThreadId"], thread_id);
+        assert_eq!(child["parent"], thread_path);
+        assert_eq!(child["notesAccess"], true);
+        assert_eq!(child["workingDir"], wt_path);
+
+        // 6. `host_chat_list` with `parent` returns ONLY the delegated child (both when queried
+        //    by `AI/thread--*.md` and by `AI/acp--*.md`).
+        for parent_ref in [
+            thread_path.as_str(),
+            acp_session_path(&restarted_sid).as_str(),
+        ] {
+            let listed = host_chat_list(&handle, &json!({ "parent": parent_ref }))
+                .expect("host_chat_list parent filter");
+            let convs = listed["conversations"].as_array().expect("conversations");
+            assert_eq!(convs.len(), 1, "parent_ref={parent_ref}: {convs:?}");
+            assert_eq!(convs[0]["path"], child_path);
+            assert_eq!(convs[0]["parent"], thread_path);
+            assert_eq!(convs[0]["parentThreadId"], thread_id);
+            assert_eq!(convs[0]["notesAccess"], true);
+            assert_eq!(listed["total"], 1);
+            let threads_arr = listed["threads"].as_array().expect("threads");
+            assert_eq!(threads_arr.len(), 1);
+            assert_eq!(threads_arr[0]["id"], child_tid);
+        }
+
+        // 7. Once mock-b completes its turn, `wake: true` automatically wakes the parent
+        //    restarted ACP session (`restarted_sid`) with a summary referencing `child_path`!
+        wait_for("child completes and wakes parent ACP session", || {
+            let acp = handle.state::<AcpAgentsRuntime>();
+            let child_poll = acp.session_poll_by_id(&child_sid)?;
+            if child_poll.status != "ready" {
+                return None;
+            }
+            let _ = mirror_acp_session(&handle, &child_sid);
+            let parent_live = acp.session_live_by_id(&restarted_sid)?;
+            parent_live
+                .messages
+                .iter()
+                .any(|m| m.role == "user" && m.text.contains(&child_path))
+                .then_some(())
+        });
+
+        // Clean up live ACP sessions and created git worktree cleanly.
+        let acp = handle.state::<AcpAgentsRuntime>();
+        let _ = acp.stop_session_sync(&child_sid);
+        let _ = acp.stop_session_sync(&restarted_sid);
+        let _ = std::process::Command::new("git")
+            .args(["worktree", "remove", "--force", &wt_path])
+            .current_dir(&repo_dir)
+            .output();
+        let _ = std::process::Command::new("git")
+            .args(["branch", "-D", &wt_branch])
+            .current_dir(&repo_dir)
+            .output();
     }
 }

@@ -562,8 +562,8 @@ fn build_methods() -> Vec<MethodSpec> {
         ),
         method(
             "command",
-            "Run a command of the palette by its id",
-            vec![param("id", T::String, true)],
+            "Run a command of the palette by its id (arg: optional command argument)",
+            vec![param("id", T::String, true), param("arg", T::String, false)],
         ),
         method(
             "capture",
@@ -798,7 +798,7 @@ fn build_methods() -> Vec<MethodSpec> {
     out.push(chat_method(
         method(
             "chatStart",
-            "Start a conversation with a partner (\"\" the assistant, acp:<id>, an extension's); its turn runs (wake: its end wakes the parent conversation; project: a thread of Code mode, in its folder or a worktree of it)",
+            "Start a conversation with a partner (\"\" the assistant, acp:<id>, an extension's); its turn runs (wake: its end wakes the parent conversation; project: a thread of Code mode, in its folder or a worktree of it; notesAccess: grant Brulion notes MCP access; envMode: local, worktree, scratch, or same)",
             vec![
                 param("text", T::String, true),
                 param("partner", T::String, false),
@@ -808,6 +808,8 @@ fn build_methods() -> Vec<MethodSpec> {
                 param("project", T::String, false),
                 param("worktree", T::String, false),
                 param("branch", T::String, false),
+                param("notesAccess", T::Bool, false),
+                one_of("envMode", &["local", "worktree", "scratch", "same"]),
                 param("pictures", T::Json, false),
             ],
         ),

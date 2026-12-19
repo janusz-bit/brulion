@@ -42,11 +42,15 @@ import {
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { BrulionIcon, Kbd, Modal, type BrulionIconName } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
-import { desktopOpenPageWindow, isDesktopTauri, type CommandEntry } from '@/rpc';
+import { isDesktopTauri, type CommandEntry } from '@/rpc';
 import { getPluginDestinations, isExtensionEnabled } from '@/shell/destinations';
 import { useAppStore } from '@/store/appStore';
-import { requestPageTitleFocus } from '@/views/PageView';
 import { foldText, fuzzyScore } from './fuzzy';
+import {
+  executeUiPaletteAction,
+  isoDayFromToday,
+  type LifecycleActionId,
+} from './uiPaletteActions';
 
 /**
  * A command that goes to a place of the rail carries that place's icon (`shell/destinations.ts`),
@@ -83,69 +87,7 @@ interface PaletteOption {
   extensionId?: string;
   extensionViewId?: string;
   extensionCommandId?: string;
-  lifecycleAction?:
-    | 'new-from-template'
-    | 'open-weekly'
-    | 'open-monthly'
-    | 'open-backups'
-    | 'open-trash'
-    | 'open-cleanup'
-    | 'open-stats'
-    | 'open-applock'
-    | 'lock-all-notes'
-    | 'toggle-vim'
-    | 'open-themes'
-    | 'open-drawing'
-    | 'toggle-split'
-    | 'open-gym'
-    | 'logs-open'
-    | 'capture-open'
-    | 'tray-calendar-preview'
-    | 'page-open-window'
-    | 'intro-open'
-    | 'start-screen-open'
-    | 'system-check-updates'
-    | 'manage-macros'
-    | 'scan-open'
-    | 'journal-yesterday'
-    | 'journal-tomorrow'
-    | 'nav-back'
-    | 'nav-forward'
-    | 'tab-close'
-    | 'tab-next'
-    | 'tab-prev'
-    | 'page-rename'
-    | 'page-trash'
-    | 'page-copy-link'
-    | 'page-history'
-    | 'page-export'
-    | 'page-qr'
-    | 'page-add-property'
-    | 'page-find'
-    | 'page-favorite'
-    | 'page-source'
-    | 'page-reading'
-    | 'page-toggle-mode'
-    | 'toggle-inspector'
-    | 'toggle-chat-pane'
-    | 'shortcuts-sheet'
-    | 'theme-system'
-    | 'language-settings'
-    | 'sync-settings'
-    | 'ai-settings'
-    | 'about';
-}
-
-/** A day `offset` days from today as YYYY-MM-DD (local wall-clock date). */
-function isoDayFromToday(offset: number): string {
-  const d = new Date();
-  d.setDate(d.getDate() + offset);
-  const pad = (n: number) => String(n).padStart(2, '0');
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
-}
-
-function pageAction(action: string): void {
-  window.dispatchEvent(new CustomEvent('brulion:page-action', { detail: { action } }));
+  lifecycleAction?: LifecycleActionId;
 }
 
 const CREATE_PREFIXES = ['nowa strona ', 'new page ', 'neue seite '];
@@ -164,45 +106,12 @@ export function CommandPalette() {
   const runExtensionCommand = useAppStore((s) => s.runExtensionCommand);
   const openPage = useAppStore((s) => s.openPage);
   const navigate = useAppStore((s) => s.navigate);
-  const openJournalDay = useAppStore((s) => s.openJournalDay);
-  const setTemplatePickerOpen = useAppStore((s) => s.setTemplatePickerOpen);
-  const openMaintenanceTab = useAppStore((s) => s.openMaintenanceTab);
-  const openPeriodicNote = useAppStore((s) => s.openPeriodicNote);
-  const setAppLockModalOpen = useAppStore((s) => s.setAppLockModalOpen);
-  const lockEncryptedNote = useAppStore((s) => s.lockEncryptedNote);
-  const toggleVimMode = useAppStore((s) => s.toggleVimMode);
-  const setThemePagesModalOpen = useAppStore((s) => s.setThemePagesModalOpen);
-  const openDrawingBoard = useAppStore((s) => s.openDrawingBoard);
   const activePageId = useAppStore((s) => s.activePageId);
   const splitPageId = useAppStore((s) => s.splitPageId);
-  const openInSplitPane = useAppStore((s) => s.openInSplitPane);
-  const closeSplitPane = useAppStore((s) => s.closeSplitPane);
-  const openGymShortcut = useAppStore((s) => s.openGymShortcut);
   const platform = useAppStore((s) => s.platform);
   const activePage = useAppStore((s) => s.activePage);
   const desktopSettings = useAppStore((s) => s.desktopSettings);
-  const setLogsOpen = useAppStore((s) => s.setLogsOpen);
-  const openQuickCapture = useAppStore((s) => s.openQuickCapture);
-  const setTrayPreviewOpen = useAppStore((s) => s.setTrayPreviewOpen);
-  const setIntroOpen = useAppStore((s) => s.setIntroOpen);
-  const setStartScreenOpen = useAppStore((s) => s.setStartScreenOpen);
-  const checkForUpdates = useAppStore((s) => s.checkForUpdates);
-  const openMacroManager = useAppStore((s) => s.openMacroManager);
-  const openScanView = useAppStore((s) => s.openScanView);
-  const goBack = useAppStore((s) => s.goBack);
-  const goForward = useAppStore((s) => s.goForward);
   const tabs = useAppStore((s) => s.tabs);
-  const activeTabId = useAppStore((s) => s.activeTabId);
-  const closeTab = useAppStore((s) => s.closeTab);
-  const selectTab = useAppStore((s) => s.selectTab);
-  const deletePage = useAppStore((s) => s.deletePage);
-  const togglePageFavorite = useAppStore((s) => s.togglePageFavorite);
-  const runEditorCommand = useAppStore((s) => s.runEditorCommand);
-  const toggleInspector = useAppStore((s) => s.toggleInspector);
-  const toggleChatSidePane = useAppStore((s) => s.toggleChatSidePane);
-  const setShortcutsOpen = useAppStore((s) => s.setShortcutsOpen);
-  const setAppearance = useAppStore((s) => s.setAppearance);
-  const openSettingsSection = useAppStore((s) => s.openSettingsSection);
   const pushToast = useAppStore((s) => s.pushToast);
   const activeDestination = useAppStore((s) => s.activeDestination);
 
@@ -977,200 +886,7 @@ export function CommandPalette() {
   const executeOption = (option: PaletteOption | undefined) => {
     if (!option) return;
     if (option.kind === 'lifecycle-action' && option.lifecycleAction) {
-      setOpen(false);
-      switch (option.lifecycleAction) {
-        case 'new-from-template':
-          setTemplatePickerOpen(true);
-          break;
-        case 'open-weekly':
-          safeRun(openPeriodicNote('weekly'));
-          break;
-        case 'open-monthly':
-          safeRun(openPeriodicNote('monthly'));
-          break;
-        case 'open-backups':
-          safeRun(openMaintenanceTab('backups'));
-          break;
-        case 'open-trash':
-          safeRun(openMaintenanceTab('trash'));
-          break;
-        case 'open-cleanup':
-          safeRun(openMaintenanceTab('cleanup'));
-          break;
-        case 'open-stats':
-          safeRun(openMaintenanceTab('stats'));
-          break;
-        case 'open-applock':
-          setAppLockModalOpen(true);
-          break;
-        case 'lock-all-notes':
-          safeRun(lockEncryptedNote());
-          break;
-        case 'toggle-vim':
-          safeRun(toggleVimMode());
-          break;
-        case 'open-themes':
-          setThemePagesModalOpen(true);
-          break;
-        case 'open-drawing':
-          openDrawingBoard(activePageId ? { insertIntoPageId: activePageId } : undefined);
-          break;
-        case 'open-gym':
-          safeRun(openGymShortcut());
-          break;
-        case 'logs-open':
-          setLogsOpen(true);
-          break;
-        case 'capture-open':
-          openQuickCapture();
-          break;
-        case 'tray-calendar-preview':
-          setTrayPreviewOpen(true);
-          break;
-        case 'page-open-window':
-          if (activePageId) {
-            safeRun(desktopOpenPageWindow(activePageId, activePage?.title));
-          }
-          break;
-        case 'intro-open':
-          setIntroOpen(true, true);
-          break;
-        case 'start-screen-open':
-          setStartScreenOpen(true, 'switch');
-          break;
-        case 'system-check-updates':
-          safeRun(checkForUpdates());
-          break;
-        case 'manage-macros':
-          openMacroManager();
-          break;
-        case 'scan-open':
-          openScanView(activePageId ? { insertIntoPageId: activePageId } : undefined);
-          break;
-        // The day as its page, also when it has no note yet (nothing is made by going there).
-        case 'journal-yesterday':
-          safeRun(openJournalDay(isoDayFromToday(-1)));
-          break;
-        case 'journal-tomorrow':
-          safeRun(openJournalDay(isoDayFromToday(1)));
-          break;
-        case 'nav-back':
-          safeRun(goBack());
-          break;
-        case 'nav-forward':
-          safeRun(goForward());
-          break;
-        case 'tab-close':
-          if (activeTabId) safeRun(closeTab(activeTabId));
-          break;
-        case 'tab-next':
-        case 'tab-prev': {
-          const idx = tabs.findIndex((tab) => tab.id === activeTabId);
-          if (tabs.length > 1 && idx >= 0) {
-            const step = option.lifecycleAction === 'tab-next' ? 1 : -1;
-            const next = tabs[(idx + step + tabs.length) % tabs.length];
-            if (next) safeRun(selectTab(next.id));
-          }
-          break;
-        }
-        case 'page-rename': {
-          const pageId = activePageId ?? activePage?.id;
-          if (pageId) {
-            requestPageTitleFocus(pageId);
-          } else {
-            window.dispatchEvent(new CustomEvent('brulion:focus-page-title'));
-          }
-          break;
-        }
-        case 'page-toggle-mode':
-          if (activePage) {
-            safeRun(
-              runEditorCommand(activePage.id, {
-                type: 'setMode',
-                mode: activePage.mode === 'document' ? 'outline' : 'document',
-              }),
-            );
-          }
-          break;
-        case 'page-source':
-          window.dispatchEvent(new CustomEvent('brulion:toggle-source-mode'));
-          break;
-        case 'page-reading':
-          window.dispatchEvent(new CustomEvent('brulion:toggle-reading-mode'));
-          break;
-        case 'page-find':
-          pageAction('find');
-          break;
-        case 'page-add-property':
-          pageAction('add-property');
-          break;
-        case 'page-history':
-          pageAction('history');
-          break;
-        case 'page-export':
-          pageAction('export');
-          break;
-        case 'page-qr':
-          pageAction('qr');
-          break;
-        case 'page-favorite':
-          if (activePage) safeRun(togglePageFavorite(activePage.id));
-          break;
-        case 'page-copy-link':
-          if (activePage) {
-            const link = `[[${activePage.title}]]`;
-            void navigator.clipboard
-              ?.writeText(link)
-              .then(() =>
-                pushToast({
-                  id: `copied-link-${Date.now()}`,
-                  message: t('palCmdCopiedPageLink', { link }),
-                  tone: 'neutral',
-                }),
-              )
-              .catch(() => undefined);
-          }
-          break;
-        case 'page-trash':
-          if (activePage) safeRun(deletePage(activePage.id));
-          break;
-        case 'toggle-inspector':
-          toggleInspector();
-          break;
-        case 'toggle-chat-pane':
-          toggleChatSidePane();
-          break;
-        case 'shortcuts-sheet':
-          setShortcutsOpen(true);
-          break;
-        case 'theme-system':
-          safeRun(setAppearance({ themeMode: 'system' }));
-          break;
-        case 'language-settings':
-          safeRun(openSettingsSection('language'));
-          break;
-        case 'sync-settings':
-          safeRun(openSettingsSection('sync'));
-          break;
-        case 'ai-settings':
-          safeRun(openSettingsSection('ai'));
-          break;
-        case 'about':
-          safeRun(openSettingsSection('about'));
-          break;
-        case 'toggle-split': {
-          if (splitPageId) {
-            closeSplitPane();
-          } else {
-            const pages = tree?.folders.flatMap((f) => f.pages) ?? [];
-            const candidate = pages.find((p) => p.id !== activePageId) ?? pages[0];
-            if (candidate) {
-              safeRun(openInSplitPane(candidate.id));
-            }
-          }
-          break;
-        }
-      }
+      executeUiPaletteAction(option.lifecycleAction);
       return;
     }
     if (option.kind === 'page' && option.pageId) {
