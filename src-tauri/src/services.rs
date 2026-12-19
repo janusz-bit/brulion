@@ -1948,7 +1948,10 @@ mod tests {
         let cli_file = bin_dir.join(bin_name);
         std::fs::write(&cli_file, b"fake").unwrap();
 
-        assert_eq!(find_brulion_cli_in_dirs(&[empty_dir.clone()]), None);
+        assert_eq!(
+            find_brulion_cli_in_dirs(std::slice::from_ref(&empty_dir)),
+            None
+        );
         assert_eq!(
             find_brulion_cli_in_dirs(&[empty_dir, bin_dir]),
             Some(cli_file)
