@@ -2064,6 +2064,8 @@ export const pl = {
   agentsAcpNoInstalledHint: 'Nie wykryto lokalnego agenta ACP. Zainstaluj Claude Code, Codex, OpenCode lub Antigravity, dodaj własne polecenie ACP albo połącz zdalny komputer.',
   agentsAcpInstalledBadge: 'Gotowy',
   agentsAcpMissingBadge: 'Brak',
+  agentsAcpSelectedBadge: 'Wybrany',
+  agentsAcpCustomBadge: 'Własny',
   agentsAcpLiveSessionsTitle: 'Aktywne sesje ACP',
   agentsAcpNoLiveSessions: 'Sesje uruchamiają się automatycznie po wysłaniu wiadomości w dowolnym wątku.',
   agentsAcpAutoStartHint: 'Zacznij wątek — {agent} otrzyma go automatycznie przez ACP.',

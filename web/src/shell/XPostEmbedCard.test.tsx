@@ -31,11 +31,12 @@ describe('xEmbedFallback parser & helpers', () => {
       authorHandle: 'mhelcig',
       canonicalUrl: 'https://x.com/mhelcig/status/2134274180698808668',
     });
-    expect(parseXPostUrl('<https://twitter.com/janusz/statuses/1234567890>')).toEqual({
+    expect(parseXPostUrl('https://twitter.com/janusz/statuses/1234567890')).toEqual({
       statusId: '1234567890',
       authorHandle: 'janusz',
       canonicalUrl: 'https://x.com/janusz/status/1234567890',
     });
+    expect(parseXPostUrl('<https://twitter.com/janusz/statuses/1234567890>')).toBeNull();
     expect(parseXPostUrl('https://x.com/i/web/status/999888777')).toEqual({
       statusId: '999888777',
       canonicalUrl: 'https://x.com/i/status/999888777',
@@ -190,6 +191,19 @@ describe('XPostEmbedCard — Variant A offline-first card & opt-in live widget',
     expect(screen.getByTestId('x-embed-card')).toHaveTextContent('ICLR 2027 paper');
     expect(screen.queryByRole('img')).toBeNull();
   });
+
+  it('renders Polish diacritics (Łukasz Żółć, ąćęłńóśźż), monogram ŁŻ, and custom testId override cleanly', () => {
+    const polishSnippet = `<blockquote class="twitter-tweet" data-lang="pl"><p>Zażółć gęślą jaźń — ąćęłńóśźż &laquo;test&raquo;</p>&mdash; Łukasz Żółć (@lukasz_zolc) <a href="https://fxtwitter.com/lukasz_zolc/status/9876543210">19 grudnia 2026</a></blockquote>`;
+    const embed = parseXEmbedFallback(polishSnippet, 3)!;
+    render(<XPostEmbedCard embed={embed} testId="x-embed-polish-3" />);
+    const card = screen.getByTestId('x-embed-polish-3');
+    expect(card).toHaveAttribute('data-embed-index', '3');
+    expect(card).toHaveTextContent('ŁŻ');
+    expect(card).toHaveTextContent('Łukasz Żółć');
+    expect(card).toHaveTextContent('@lukasz_zolc');
+    expect(card).toHaveTextContent('Zażółć gęślą jaźń — ąćęłńóśźż «test»');
+    expect(card).toHaveTextContent('19 grudnia 2026');
+  });
 });
 
 describe('InlineRichBlock, InlineMarkdown, Reading mode, Journal, and Mock transport integration', () => {
@@ -235,10 +249,15 @@ describe('InlineRichBlock, InlineMarkdown, Reading mode, Journal, and Mock trans
     expect(keys.has('xEmbed:1')).toBe(true);
     expect(hasRichBlocks(richBlocks, false, keys)).toBe(false);
 
-    // Without excludeKeys, RichPageBlocks renders the fallback card.
+    // Without excludeKeys, RichPageBlocks renders indexed containers around each card.
     expect(hasRichBlocks(richBlocks, false)).toBe(true);
     const { unmount } = render(<RichPageBlocks richBlocks={richBlocks} />);
-    expect(screen.getAllByTestId('x-embed-card')).toHaveLength(2);
+    const cards = screen.getAllByTestId('x-embed-card');
+    expect(cards).toHaveLength(2);
+    expect(cards[0]).toHaveAttribute('data-embed-index', '0');
+    expect(cards[1]).toHaveAttribute('data-embed-index', '1');
+    expect(screen.getByTestId('rich-x-embed-block-0')).toContainElement(cards[0]!);
+    expect(screen.getByTestId('rich-x-embed-block-1')).toContainElement(cards[1]!);
     unmount();
 
     // Keyboard Enter triggers onEditSource on InlineRichBlock.

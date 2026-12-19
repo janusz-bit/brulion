@@ -136,6 +136,7 @@ export function XPostEmbedCard({
     <article
       className={cardClasses}
       data-testid={testId ?? 'x-embed-card'}
+      data-embed-index={embed.index}
       data-status-id={embed.statusId}
       data-source-kind={embed.sourceKind}
       data-live={liveWidget ? 'true' : 'false'}

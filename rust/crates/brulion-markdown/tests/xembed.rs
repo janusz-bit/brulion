@@ -193,3 +193,95 @@ fn outline_list_item_keeps_indented_x_embed_as_single_block() {
     assert_eq!(embed.status_id, "2134274180698808668");
     assert_eq!(embed.paragraphs.len(), 2);
 }
+
+#[test]
+fn parses_twitter_video_mirror_hosts_protocol_relative_script_and_multiple_paragraphs() {
+    for host in ["fxtwitter.com", "vxtwitter.com", "fixupx.com"] {
+        let url = format!("https://{host}/lukasz_zolc/status/1234567890123456789/video/1?s=20");
+        let parsed = parse_x_post_url(&url).unwrap_or_else(|| panic!("host {host} must parse"));
+        assert_eq!(parsed.status_id, "1234567890123456789");
+        assert_eq!(parsed.handle.as_deref(), Some("lukasz_zolc"));
+        assert_eq!(
+            parsed.canonical_url,
+            "https://x.com/lukasz_zolc/status/1234567890123456789"
+        );
+    }
+
+    // Reject angle brackets on raw URL, ports, credentials, >25-digit IDs, and disallowed subpaths.
+    assert!(parse_x_post_url("<https://x.com/jan/status/42>").is_none());
+    assert!(parse_x_post_url("https://x.com:443/jan/status/42").is_none());
+    assert!(parse_x_post_url("https://user:pass@x.com/jan/status/42").is_none());
+    assert!(parse_x_post_url("https://x.com/jan/status/12345678901234567890123456").is_none());
+    assert!(parse_x_post_url("https://x.com/jan/status/42/evil.png").is_none());
+
+    let html = concat!(
+        r#"<blockquote class="twitter-video" data-lang="pl" data-cards="hidden" data-conversation="none">"#,
+        r#"<p dir="rtl">Zażółć gęślą jaźń &laquo;ąćęłńóśźż&raquo; &middot; &copy; 2026</p>"#,
+        r#"<p>Drugi akapit z <a href="https://example.com/a">linkiem</a>.</p>"#,
+        r#"&mdash; Łukasz Żółć (@lukasz_zolc) <a href="https://vxtwitter.com/lukasz_zolc/status/777888999/video/1">19 grudnia 2026</a></blockquote>"#,
+        "\n",
+        r#"<script async src="//platform.twitter.com/widgets.js" charset="utf-8"></script>"#,
+    );
+    let embed = parse_x_embed_html(html).expect("twitter-video with protocol-relative widgets.js");
+    assert_eq!(embed.status_id, "777888999");
+    assert_eq!(embed.url, "https://x.com/lukasz_zolc/status/777888999");
+    assert_eq!(embed.author_name.as_deref(), Some("Łukasz Żółć"));
+    assert_eq!(embed.author_handle.as_deref(), Some("lukasz_zolc"));
+    assert_eq!(embed.lang.as_deref(), Some("pl"));
+    assert_eq!(embed.dir.as_deref(), Some("rtl"));
+    assert!(embed.hide_cards);
+    assert!(embed.hide_thread);
+    assert_eq!(embed.paragraphs.len(), 2);
+    assert_eq!(
+        embed.paragraphs[0],
+        vec![XEmbedRun::Text(
+            "Zażółć gęślą jaźń «ąćęłńóśźż» · © 2026".to_owned()
+        )]
+    );
+}
+
+#[test]
+fn handles_wikipedia_autolinks_single_newlines_standalone_handle_bare_url_date_and_malformed_entities()
+ {
+    let html = concat!(
+        r#"<blockquote class="twitter-tweet"><p>Linia 1: https://en.wikipedia.org/wiki/Rust_(programming_language)."#,
+        "\n",
+        r#"Błędne encje: &#xD800; &#x110000; &#0; ąćęłńóśźż (https://example.com/path[1]).</p>"#,
+        r#"&mdash; @jan_dev <a href="https://fixupx.com/jan_dev/status/999">https://x.com/jan_dev/status/999</a></blockquote>"#,
+    );
+    let embed = parse_x_embed_html(html).expect("must parse");
+    assert_eq!(embed.author_name, None);
+    assert_eq!(embed.author_handle.as_deref(), Some("jan_dev"));
+    assert_eq!(embed.date_label, None);
+    assert_eq!(
+        embed.paragraphs,
+        vec![vec![
+            XEmbedRun::Text("Linia 1: ".to_owned()),
+            XEmbedRun::Link {
+                label: "https://en.wikipedia.org/wiki/Rust_(programming_language)".to_owned(),
+                href: "https://en.wikipedia.org/wiki/Rust_(programming_language)".to_owned(),
+            },
+            XEmbedRun::Text(".".to_owned()),
+            XEmbedRun::Break,
+            XEmbedRun::Text("Błędne encje: &#xD800; &#x110000; &#0; ąćęłńóśźż (".to_owned()),
+            XEmbedRun::Link {
+                label: "https://example.com/path[1]".to_owned(),
+                href: "https://example.com/path[1]".to_owned(),
+            },
+            XEmbedRun::Text(").".to_owned()),
+        ]]
+    );
+
+    // Obsidian image with |400 sizing + quoted title
+    let sized = parse_x_embed_markdown_image(
+        r#"![Wpis o żółwiu|400](https://fxtwitter.com/lukasz/status/123456 "Tytuł ąćęłńóśźż")"#,
+    )
+    .expect("sized md image with title");
+    assert_eq!(sized.caption.as_deref(), Some("Wpis o żółwiu"));
+    assert_eq!(sized.url, "https://x.com/lukasz/status/123456");
+
+    let size_only =
+        parse_x_embed_markdown_image("![400x300](https://vxtwitter.com/lukasz/status/123456)")
+            .expect("size-only md image");
+    assert_eq!(size_only.caption, None);
+}

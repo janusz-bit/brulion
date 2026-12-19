@@ -449,8 +449,8 @@ export interface BuildModelOptionsInput {
 }
 
 function readAgentNote(agent: AcpAgentInfoDto): string | undefined {
-  const note = (agent as AcpAgentInfoDto & { note?: unknown }).note;
-  return typeof note === 'string' && note.trim().length > 0 ? note.trim() : undefined;
+  const trimmed = agent.note?.trim();
+  return trimmed ? trimmed : undefined;
 }
 
 /**
@@ -948,6 +948,8 @@ export interface AgentsNotesAccessToggleProps {
   disabled?: boolean;
   busy?: boolean;
   compact?: boolean;
+  /** Optional `data-testid` override to avoid duplicate testids when mounted alongside composer/header/modal. */
+  testId?: string;
   onToggle: (next: boolean) => void;
 }
 
@@ -956,6 +958,7 @@ export function AgentsNotesAccessToggle({
   disabled = false,
   busy = false,
   compact = false,
+  testId = 'agents-notes-access-toggle',
   onToggle,
 }: AgentsNotesAccessToggleProps) {
   const { t } = useI18n();
@@ -972,7 +975,7 @@ export function AgentsNotesAccessToggle({
     <button
       type="button"
       className={classes}
-      data-testid="agents-notes-access-toggle"
+      data-testid={testId}
       aria-pressed={enabled}
       aria-busy={busy || undefined}
       aria-label={t('agentsNotesAccessToggle')}

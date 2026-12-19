@@ -138,16 +138,16 @@ function normalizeRichSourceLines(source: string): string {
     .join('\n');
 }
 
-function matchRichBySource<T extends { source: string }>(
+function matchRichBySourceStrict<T extends { source: string }>(
   list: T[] | undefined,
   body: string,
-  fallbackIndex?: number,
+  preferredIndex?: number,
 ): T | undefined {
   if (!list || list.length === 0) return undefined;
   const normBody = normalizeRichSource(body);
   const strippedBody = normalizeRichSourceLines(body);
-  if (fallbackIndex !== undefined && fallbackIndex >= 0 && fallbackIndex < list.length) {
-    const atIndex = list[fallbackIndex]!;
+  if (preferredIndex !== undefined && preferredIndex >= 0 && preferredIndex < list.length) {
+    const atIndex = list[preferredIndex]!;
     if (
       normalizeRichSource(atIndex.source) === normBody ||
       normalizeRichSourceLines(atIndex.source) === strippedBody
@@ -157,8 +157,17 @@ function matchRichBySource<T extends { source: string }>(
   }
   const exact = list.find((item) => normalizeRichSource(item.source) === normBody);
   if (exact) return exact;
-  const loose = list.find((item) => normalizeRichSourceLines(item.source) === strippedBody);
-  if (loose) return loose;
+  return list.find((item) => normalizeRichSourceLines(item.source) === strippedBody);
+}
+
+function matchRichBySource<T extends { source: string }>(
+  list: T[] | undefined,
+  body: string,
+  fallbackIndex?: number,
+): T | undefined {
+  if (!list || list.length === 0) return undefined;
+  const strict = matchRichBySourceStrict(list, body, fallbackIndex);
+  if (strict) return strict;
   return fallbackIndex !== undefined ? list[fallbackIndex] : undefined;
 }
 
@@ -292,17 +301,40 @@ export function detectInlineRichBlock(
   }
 
   // 4b. Embedded X post (official `<blockquote class="twitter-tweet">` + optional `widgets.js`
-  //     or standalone Obsidian `![](https://x.com/.../status/...)` / `![[https://x.com/...]]`)
+  //     or standalone Obsidian `![](https://x.com/.../status/...)` / `![[https://x.com/...]]`).
+  //     Check backend-parsed `richBlocks.xEmbeds` FIRST (strictly by source) so Rust-parsed embeds
+  //     are never suppressed by TS fallback divergences; use `parseXEmbedFallback` only when the
+  //     backend did not match (e.g. while `richBlocks` is still loading or before save).
+  const matchedBackendXEmbed = matchRichBySourceStrict(
+    richBlocks?.xEmbeds,
+    trimmed,
+    occurrenceIndex,
+  );
+  if (matchedBackendXEmbed) {
+    return {
+      kind: 'xEmbed',
+      body: trimmed,
+      xEmbedBlock: matchedBackendXEmbed,
+      richBlocksLoaded,
+      richKey: `xEmbed:${matchedBackendXEmbed.index}`,
+    };
+  }
   const xFallback = parseXEmbedFallback(trimmed, occurrenceIndex);
   if (xFallback) {
-    const matchedBackend = matchRichBySource(richBlocks?.xEmbeds, trimmed, occurrenceIndex);
-    const xEmbedBlock = matchedBackend ?? xFallback;
+    const candidateAtIndex = richBlocks?.xEmbeds?.[occurrenceIndex];
+    const matchedByIdentity =
+      candidateAtIndex &&
+      candidateAtIndex.statusId === xFallback.statusId &&
+      candidateAtIndex.sourceKind === xFallback.sourceKind
+        ? candidateAtIndex
+        : undefined;
+    const xEmbedBlock = matchedByIdentity ?? xFallback;
     return {
       kind: 'xEmbed',
       body: trimmed,
       xEmbedBlock,
       richBlocksLoaded,
-      richKey: matchedBackend ? `xEmbed:${matchedBackend.index}` : undefined,
+      richKey: matchedByIdentity ? `xEmbed:${matchedByIdentity.index}` : undefined,
     };
   }
 
@@ -346,7 +378,8 @@ export function collectInlineRichKeys(
   if (!richBlocks) return keys;
   const counts: Record<string, number> = {};
   for (const blk of blocks) {
-    const probe = detectInlineRichBlock(blk.text, null);
+    const probe =
+      detectInlineRichBlock(blk.text, null) ?? detectInlineRichBlock(blk.text, richBlocks);
     if (!probe) continue;
     const occurrence = counts[probe.kind] ?? 0;
     counts[probe.kind] = occurrence + 1;

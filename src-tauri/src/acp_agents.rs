@@ -309,6 +309,8 @@ pub struct LocalAcpSessionStartSpec {
     pub first_prompt_context: Option<String>,
     /// Initial ACP config options (`option_id -> value`) applied on open / first prompt.
     pub initial_config: BTreeMap<String, String>,
+    /// Initial boolean ACP config options (`option_id -> bool`) preserved across restarts.
+    pub initial_bool_config: BTreeMap<String, bool>,
 }
 
 /// Response of `acp_session_send`.
@@ -1710,6 +1712,8 @@ struct SessionThreadCtx<R: Runtime> {
     /// Initial ACP config options (`option_id -> value`) applied on open / first prompt when
     /// non-empty; cleared once applied.
     initial_config: BTreeMap<String, String>,
+    /// Initial boolean ACP config options (`option_id -> bool`) preserved across restarts.
+    initial_bool_config: BTreeMap<String, bool>,
     /// Set to `true` when `ClientEvent::SessionStarted` reports `resumed == true`.
     session_resumed: bool,
     snapshot: Arc<Mutex<AcpSessionSnapshot>>,
@@ -2009,6 +2013,7 @@ fn handle_client_events<R: Runtime>(
             }
             ClientEvent::Opened { .. } => {
                 ctx.initial_config.clear();
+                ctx.initial_bool_config.clear();
                 let real_sid = client.session_id(&ctx.session_id);
                 let caps = AcpCapabilitiesDto {
                     agent_name: if client.agent_name().is_empty() {
@@ -2373,6 +2378,15 @@ fn build_turn_config(
     config
 }
 
+fn apply_bool_config(config: &mut BTreeMap<String, QtValue>, bool_config: &BTreeMap<String, bool>) {
+    for (k, v) in bool_config {
+        let key = k.trim();
+        if !key.is_empty() && !config.contains_key(key) {
+            config.insert(key.to_owned(), QtValue::Bool(*v));
+        }
+    }
+}
+
 fn build_open_turn_input(
     working_dir: &str,
     mcp_servers: &[McpServer],
@@ -2460,7 +2474,7 @@ fn dispatch_prompt_turn<R: Runtime>(
     mode: Option<String>,
 ) -> Result<(), String> {
     let session_already_open = !client.session_id(&ctx.session_id).is_empty();
-    let input = build_prompt_turn_input(
+    let mut input = build_prompt_turn_input(
         &ctx.working_dir,
         &ctx.mcp_servers,
         session_already_open,
@@ -2473,10 +2487,12 @@ fn dispatch_prompt_turn<R: Runtime>(
         &pictures,
         mode.as_deref(),
     );
+    apply_bool_config(&mut input.config, &ctx.initial_bool_config);
     if client.prompt(&ctx.session_id, input) {
         // Consume one-shot handoff context and initial config only once accepted.
         ctx.first_prompt_context = None;
         ctx.initial_config.clear();
+        ctx.initial_bool_config.clear();
         tracker.turn_id = Some(turn_id.clone());
         tracker.assistant_msg_id = Some(next_id("acp_msg"));
         tracker.prev_text.clear();
@@ -2528,12 +2544,13 @@ fn run_session_thread<R: Runtime>(mut ctx: SessionThreadCtx<R>) {
     let clock: Arc<dyn Clock + Send + Sync> = Arc::new(HostClock::new());
     client.set_clock(clock);
 
-    let open_input = build_open_turn_input(
+    let mut open_input = build_open_turn_input(
         &ctx.working_dir,
         &ctx.mcp_servers,
         ctx.resume_acp_session_id.as_deref(),
         &ctx.initial_config,
     );
+    apply_bool_config(&mut open_input.config, &ctx.initial_bool_config);
     client.open(&ctx.session_id, open_input);
     let mut tracker = TurnTracker::new();
 
@@ -3607,7 +3624,6 @@ impl AcpAgentsRuntime {
     }
 
     /// Returns the live snapshot for a single ACP session by ID.
-    #[allow(dead_code)] // Wired by remote_threads.rs in Wave 2.
     pub(crate) fn session_live_by_id(&self, session_id: &str) -> Option<AcpLiveSessionSnapshot> {
         let sessions = self.sessions.lock().unwrap_or_else(|e| e.into_inner());
         let handle = sessions.get(session_id.trim())?;
@@ -3940,6 +3956,7 @@ impl AcpAgentsRuntime {
                 .map(|s| s.trim().to_owned())
                 .filter(|s| !s.is_empty()),
             initial_config: spec.initial_config,
+            initial_bool_config: spec.initial_bool_config,
             session_resumed: false,
             snapshot: Arc::clone(&snapshot),
             rx,
@@ -3989,6 +4006,7 @@ impl AcpAgentsRuntime {
         working_dir: String,
         project: String,
         branch: String,
+        notes_access: bool,
     ) -> Result<String, String> {
         let trimmed_agent = agent_id.trim();
         let chosen_id = if trimmed_agent.is_empty() {
@@ -4008,7 +4026,7 @@ impl AcpAgentsRuntime {
                 working_dir,
                 project,
                 branch,
-                notes_access: false,
+                notes_access,
                 ..LocalAcpSessionStartSpec::default()
             },
         )?;
@@ -5338,6 +5356,7 @@ pub async fn acp_session_start<R: Runtime>(
                 resume_acp_session_id: resume_session_id,
                 first_prompt_context: None,
                 initial_config: BTreeMap::new(),
+                initial_bool_config: BTreeMap::new(),
             },
         )
     })
@@ -9761,6 +9780,19 @@ mod tests {
         );
         assert_eq!(after_open_resumed.prompt.len(), 1);
         assert_eq!(after_open_resumed.prompt[0].text, "Follow up");
+
+        // Boolean options preserved across restarts merge as QtValue::Bool without overwriting strings.
+        let mut cfg = open.config.clone();
+        let mut bools = BTreeMap::new();
+        bools.insert("thinking".to_owned(), true);
+        bools.insert("auto_approve".to_owned(), false);
+        bools.insert("model".to_owned(), true); // must not clobber string "model"
+        bools.insert("  ".to_owned(), true); // ignored blank key
+        apply_bool_config(&mut cfg, &bools);
+        assert_eq!(cfg.get("thinking"), Some(&QtValue::Bool(true)));
+        assert_eq!(cfg.get("auto_approve"), Some(&QtValue::Bool(false)));
+        assert_eq!(cfg.get("model"), Some(&QtValue::from("gemini-2.5-pro")));
+        assert!(!cfg.contains_key("  "));
     }
 
     #[cfg(unix)]
