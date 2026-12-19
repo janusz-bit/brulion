@@ -1,0 +1,277 @@
+import { ExternalLink, Pencil } from 'lucide-react';
+import { Fragment, useEffect, useId, useState, type MouseEvent } from 'react';
+import { useI18n } from '@/i18n/useI18n';
+import {
+  isSafeExternalUrl,
+  isTauriRuntime,
+  openExternalUrl,
+  type RichXEmbedBlock,
+} from '@/rpc';
+import { useAppStore } from '@/store/appStore';
+import { buildXWidgetIframeUrl, extractAuthorMonogram } from './xEmbedFallback';
+
+export interface XPostEmbedCardProps {
+  embed: RichXEmbedBlock;
+  /** Optional Edit source callback (shown in Editor/Outline mode, hidden in Reading mode). */
+  onEditSource?: () => void;
+  /** Compact spacing for narrow inline contexts. */
+  compact?: boolean;
+  /** Optional test ID override (defaults to `x-embed-card`). */
+  testId?: string;
+}
+
+const TRUSTED_WIDGET_ORIGINS = new Set([
+  'https://platform.twitter.com',
+  'https://platform.x.com',
+]);
+
+const DEFAULT_IFRAME_HEIGHT = 420;
+const MIN_IFRAME_HEIGHT = 180;
+const MAX_IFRAME_HEIGHT = 2400;
+
+function XLogoGlyph() {
+  return (
+    <svg
+      className="x-embed-card__logo"
+      width="14"
+      height="14"
+      viewBox="0 0 24 24"
+      fill="currentColor"
+      aria-hidden="true"
+    >
+      <path d="M18.244 2.25h3.308l-7.227 8.26 8.502 11.24H16.17l-5.214-6.817L4.99 21.75H1.68l7.73-8.835L1.254 2.25H8.08l4.713 6.231zm-1.161 17.52h1.833L7.084 4.126H5.117z" />
+    </svg>
+  );
+}
+
+function handleExternalClick(event: MouseEvent<HTMLAnchorElement>, href: string): void {
+  event.stopPropagation();
+  if (isTauriRuntime()) {
+    event.preventDefault();
+    void openExternalUrl(href);
+  }
+}
+
+/**
+ * Offline-first Nocny 2 card for embedded X posts (Variant A — Brulion Rich Card).
+ *
+ * By default renders strictly local parsed content with zero network requests and zero `<script>`
+ * execution. The user can click "Load X widget" to opt-in load the official X widget inside a
+ * sandboxed `<iframe>` (with `dnt=true` and origin-checked auto-resize), and toggle back at any
+ * time.
+ */
+export function XPostEmbedCard({
+  embed,
+  onEditSource,
+  compact = false,
+  testId,
+}: XPostEmbedCardProps) {
+  const { t, language } = useI18n();
+  const dark = useAppStore((s) => s.dark);
+  const rawReactId = useId();
+  const embedId = `brulion-x-${rawReactId.replace(/[^A-Za-z0-9_-]/g, '')}-${embed.statusId}`;
+
+  const [liveWidget, setLiveWidget] = useState(false);
+  const [widgetLoaded, setWidgetLoaded] = useState(false);
+  const [iframeHeight, setIframeHeight] = useState(DEFAULT_IFRAME_HEIGHT);
+
+  const safeCanonicalUrl = isSafeExternalUrl(embed.url)
+    ? embed.url
+    : `https://x.com/i/status/${embed.statusId}`;
+
+  const iframeUrl = liveWidget
+    ? buildXWidgetIframeUrl(embed, { dark, language, embedId })
+    : null;
+
+  useEffect(() => {
+    if (!liveWidget) {
+      setWidgetLoaded(false);
+      setIframeHeight(DEFAULT_IFRAME_HEIGHT);
+      return;
+    }
+
+    const onMessage = (event: MessageEvent) => {
+      if (!TRUSTED_WIDGET_ORIGINS.has(event.origin)) return;
+      const data = event.data as Record<string, unknown> | null;
+      if (!data || typeof data !== 'object') return;
+      const payload = data['twttr.embed'] as Record<string, unknown> | undefined;
+      if (!payload || typeof payload !== 'object') return;
+      if (payload.method !== 'twttr.private.resize') return;
+      if (typeof payload.id === 'string' && payload.id !== embedId) return;
+      const params = payload.params;
+      if (!Array.isArray(params) || params.length === 0) return;
+      const first = params[0] as Record<string, unknown> | undefined;
+      const rawHeight = typeof first?.height === 'number' ? first.height : Number.NaN;
+      if (Number.isFinite(rawHeight) && rawHeight > 0) {
+        const clamped = Math.min(MAX_IFRAME_HEIGHT, Math.max(MIN_IFRAME_HEIGHT, Math.ceil(rawHeight)));
+        setIframeHeight(clamped);
+        setWidgetLoaded(true);
+      }
+    };
+
+    window.addEventListener('message', onMessage);
+    return () => {
+      window.removeEventListener('message', onMessage);
+    };
+  }, [liveWidget, embedId]);
+
+  const primaryName =
+    embed.authorName || (embed.authorHandle ? `@${embed.authorHandle}` : 'X');
+  const secondaryHandle =
+    embed.authorName && embed.authorHandle ? `@${embed.authorHandle}` : undefined;
+  const monogram = extractAuthorMonogram(embed.authorName, embed.authorHandle);
+  const paragraphs = embed.paragraphs ?? [];
+  const textDir =
+    embed.dir === 'rtl' || embed.dir === 'ltr' || embed.dir === 'auto' ? embed.dir : 'auto';
+
+  const cardClasses = [
+    'x-embed-card',
+    compact ? 'x-embed-card--compact' : '',
+    liveWidget ? 'x-embed-card--live' : '',
+  ]
+    .filter(Boolean)
+    .join(' ');
+
+  return (
+    <article
+      className={cardClasses}
+      data-testid={testId ?? 'x-embed-card'}
+      data-status-id={embed.statusId}
+      data-source-kind={embed.sourceKind}
+      data-live={liveWidget ? 'true' : 'false'}
+      aria-label={t('xEmbedWidgetTitle')}
+      onClick={(e) => e.stopPropagation()}
+    >
+      <header className="x-embed-card__head">
+        <div className="x-embed-card__author">
+          <span className="x-embed-card__avatar" aria-hidden="true">
+            {monogram}
+          </span>
+          <div className="x-embed-card__identity">
+            <span className="x-embed-card__name">{primaryName}</span>
+            {secondaryHandle ? (
+              <span className="x-embed-card__handle">{secondaryHandle}</span>
+            ) : null}
+          </div>
+        </div>
+
+        <div className="x-embed-card__head-actions">
+          <XLogoGlyph />
+          {onEditSource ? (
+            <button
+              type="button"
+              className="rbv-quiet-pill x-embed-card__source-btn"
+              data-testid="x-embed-edit-source"
+              aria-label={t('richInlineEditSource')}
+              title={t('richInlineEditSource')}
+              onClick={(e) => {
+                e.stopPropagation();
+                onEditSource();
+              }}
+            >
+              <Pencil size={12} aria-hidden="true" />
+              <span>{t('xEmbedEditSource')}</span>
+            </button>
+          ) : null}
+        </div>
+      </header>
+
+      <div className="x-embed-card__body">
+        {liveWidget && iframeUrl ? (
+          <div className="x-embed-card__widget-wrap" data-testid="x-embed-widget-wrap">
+            {!widgetLoaded ? (
+              <div className="x-embed-card__loading" data-testid="x-embed-widget-loading">
+                {t('xEmbedWidgetLoading')}
+              </div>
+            ) : null}
+            <iframe
+              className="x-embed-card__iframe"
+              data-testid="x-embed-iframe"
+              title={t('xEmbedWidgetTitle')}
+              src={iframeUrl}
+              style={{ height: `${iframeHeight}px` }}
+              sandbox="allow-scripts allow-same-origin allow-popups allow-popups-to-escape-sandbox"
+              referrerPolicy="no-referrer"
+              loading="lazy"
+              onLoad={() => setWidgetLoaded(true)}
+            />
+          </div>
+        ) : paragraphs.length > 0 ? (
+          <div
+            className="x-embed-card__text"
+            lang={embed.lang || undefined}
+            dir={textDir}
+          >
+            {paragraphs.map((runs, pIdx) => (
+              <p key={pIdx} className="x-embed-card__p">
+                {runs.map((run, rIdx) => {
+                  if (run.kind === 'break') {
+                    return <br key={rIdx} />;
+                  }
+                  if (run.kind === 'link') {
+                    if (isSafeExternalUrl(run.href)) {
+                      return (
+                        <a
+                          key={rIdx}
+                          className="x-embed-card__link"
+                          href={run.href}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          onClick={(e) => handleExternalClick(e, run.href)}
+                        >
+                          {run.label || run.href}
+                        </a>
+                      );
+                    }
+                    return <Fragment key={rIdx}>{run.label || run.href}</Fragment>;
+                  }
+                  return <Fragment key={rIdx}>{run.text}</Fragment>;
+                })}
+              </p>
+            ))}
+          </div>
+        ) : (
+          <div className="x-embed-card__text">
+            {embed.caption ? (
+              <p className="x-embed-card__p x-embed-card__caption">{embed.caption}</p>
+            ) : null}
+            <p className="x-embed-card__hint">{t('xEmbedUrlHint')}</p>
+          </div>
+        )}
+      </div>
+
+      <footer className="x-embed-card__foot">
+        <span className="x-embed-card__date voice-meta">
+          {embed.dateLabel || 'x.com'}
+        </span>
+
+        <div className="x-embed-card__foot-actions">
+          <button
+            type="button"
+            className="x-embed-card__widget-btn"
+            data-testid="x-embed-toggle-widget"
+            aria-pressed={liveWidget}
+            onClick={(e) => {
+              e.stopPropagation();
+              setLiveWidget((v) => !v);
+            }}
+          >
+            {liveWidget ? t('xEmbedOfflineCard') : t('xEmbedLoadWidget')}
+          </button>
+
+          <a
+            className="x-embed-card__open-link"
+            data-testid="x-embed-open-link"
+            href={safeCanonicalUrl}
+            target="_blank"
+            rel="noopener noreferrer"
+            onClick={(e) => handleExternalClick(e, safeCanonicalUrl)}
+          >
+            <span>{t('xEmbedOpenOnX')}</span>
+            <ExternalLink size={12} aria-hidden="true" />
+          </a>
+        </div>
+      </footer>
+    </article>
+  );
+}

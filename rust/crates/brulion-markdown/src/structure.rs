@@ -1432,6 +1432,60 @@ impl<'p, 's> ContainerParser<'p, 's> {
     fn parse_html(&mut self, kind: u8) {
         let v = self.views[self.i];
         let idx = self.new_node(BlockKind::Html, v.line);
+        // Official X / Twitter embed (`<blockquote class="twitter-tweet">...</blockquote>` +
+        // optional companion `platform.x.com/widgets.js` script): keep internal blank lines inside
+        // the blockquote and fold the trailing script into the same Html block when a closing
+        // `</blockquote>` exists within a bounded lookahead.
+        if kind == 6 && crate::xembed::is_x_embed_blockquote_open(self.src.text(&v)) {
+            const MAX_X_EMBED_LOOKAHEAD: usize = 200;
+            let search_end = (self.i + MAX_X_EMBED_LOOKAHEAD).min(self.views.len());
+            if let Some(close_idx) = (self.i..search_end)
+                .find(|&k| crate::xembed::contains_blockquote_close(self.src.text(&self.views[k])))
+            {
+                while self.i <= close_idx {
+                    let w = self.views[self.i];
+                    self.node(idx).own.push(OwnLine {
+                        view: w,
+                        start: 0,
+                        role: LineRole::Code,
+                    });
+                    self.i += 1;
+                }
+                // Fold an immediately following X widgets.js `<script>` (optionally separated by
+                // one blank line) into the same block so the pasted embed stays atomic.
+                if self.i < self.views.len() {
+                    let next = self.views[self.i];
+                    if crate::xembed::is_x_widgets_script_line(self.src.text(&next)) {
+                        self.node(idx).own.push(OwnLine {
+                            view: next,
+                            start: 0,
+                            role: LineRole::Code,
+                        });
+                        self.i += 1;
+                    } else if is_blank(self.src.masked(&next))
+                        && self.i + 1 < self.views.len()
+                        && crate::xembed::is_x_widgets_script_line(
+                            self.src.text(&self.views[self.i + 1]),
+                        )
+                    {
+                        let script_view = self.views[self.i + 1];
+                        self.node(idx).own.push(OwnLine {
+                            view: next,
+                            start: 0,
+                            role: LineRole::Code,
+                        });
+                        self.node(idx).own.push(OwnLine {
+                            view: script_view,
+                            start: 0,
+                            role: LineRole::Code,
+                        });
+                        self.i += 2;
+                    }
+                }
+                self.roots.push(idx);
+                return;
+            }
+        }
         let mut first = true;
         while self.i < self.views.len() {
             let w = self.views[self.i];

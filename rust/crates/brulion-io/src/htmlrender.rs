@@ -620,6 +620,14 @@ impl<'a> HtmlRenderer<'a> {
                 }
             }
             LinkKind::Embed => {
+                if let Some(xurl) = brulion_markdown::parse_x_post_url(&l.target) {
+                    let label = if l.display.is_empty() {
+                        xurl.canonical_url.as_str()
+                    } else {
+                        &l.display
+                    };
+                    return external_anchor_tag(&xurl.canonical_url, &esc(label));
+                }
                 // `![[https://…/kot.jpg]]`: a picture from the internet, like `![](https://…)` —
                 // never a missing attachment for its extension.
                 if is_web_picture_target(&l.target) {
@@ -717,6 +725,14 @@ impl<'a> HtmlRenderer<'a> {
         if has_scheme(&l.target) {
             if !safe_external(&l.target) {
                 return esc(source);
+            }
+            if image && let Some(xurl) = brulion_markdown::parse_x_post_url(&l.target) {
+                let label = if l.display.is_empty() {
+                    xurl.canonical_url.as_str()
+                } else {
+                    &l.display
+                };
+                return external_anchor_tag(&xurl.canonical_url, &esc(label));
             }
             if image && is_web_picture_target(&l.target) {
                 return self.web_picture_html(&l.target, &l.display);
@@ -1160,6 +1176,9 @@ impl<'a> HtmlRenderer<'a> {
                 if !embedded.is_empty() {
                     return format!("<div class=\"embed\"{id}>{embedded}</div>");
                 }
+                if let Some(xembed) = brulion_markdown::parse_x_embed_markdown_image(&b.text) {
+                    return render_x_embed_html(&xembed, &id);
+                }
                 format!(
                     "<p{id}>{}{}</p>",
                     self.render_inline(&b.text, false),
@@ -1247,10 +1266,80 @@ impl<'a> HtmlRenderer<'a> {
                 }
             }
             BlockKind::Rule => "<hr>".to_owned(),
-            BlockKind::Html => format!("<pre class=\"raw-html\"{id}>{}</pre>", esc(&b.text)),
+            BlockKind::Html => {
+                if let Some(xembed) = brulion_markdown::parse_x_embed_html(&b.text) {
+                    render_x_embed_html(&xembed, &id)
+                } else {
+                    format!("<pre class=\"raw-html\"{id}>{}</pre>", esc(&b.text))
+                }
+            }
             BlockKind::ListItem => {
                 format!("<ul>{}</ul>", self.render_list_item(note, index, 0))
             }
         }
     }
+}
+
+fn render_x_embed_html(embed: &brulion_markdown::XPostEmbed, id: &str) -> String {
+    let mut out = format!("<figure class=\"x-embed\"{id}>");
+    if embed.author_name.is_some() || embed.author_handle.is_some() {
+        out.push_str("<div class=\"x-embed-head\">");
+        if let Some(name) = &embed.author_name {
+            out.push_str(&format!(
+                "<span class=\"x-embed-author\">{}</span>",
+                esc(name)
+            ));
+        }
+        if let Some(handle) = &embed.author_handle {
+            out.push_str(&format!(
+                "<span class=\"x-embed-handle\">@{}</span>",
+                esc(handle)
+            ));
+        }
+        out.push_str("</div>");
+    }
+    if !embed.paragraphs.is_empty() {
+        let lang_attr = embed
+            .lang
+            .as_deref()
+            .map(|l| format!(" lang={}", attr(l)))
+            .unwrap_or_default();
+        let dir_attr = embed
+            .dir
+            .as_deref()
+            .map(|d| format!(" dir={}", attr(d)))
+            .unwrap_or_default();
+        out.push_str(&format!(
+            "<div class=\"x-embed-body\"{lang_attr}{dir_attr}>"
+        ));
+        for para in &embed.paragraphs {
+            out.push_str("<p>");
+            for run in para {
+                match run {
+                    brulion_markdown::XEmbedRun::Text(t) => out.push_str(&esc(t)),
+                    brulion_markdown::XEmbedRun::Link { label, href } => {
+                        out.push_str(&external_anchor_tag(href, &esc(label)));
+                    }
+                    brulion_markdown::XEmbedRun::Break => out.push_str("<br>"),
+                }
+            }
+            out.push_str("</p>");
+        }
+        out.push_str("</div>");
+    } else if let Some(caption) = &embed.caption {
+        out.push_str(&format!(
+            "<div class=\"x-embed-body\"><p>{}</p></div>",
+            esc(caption)
+        ));
+    }
+    out.push_str("<figcaption class=\"x-embed-foot\">");
+    if let Some(date) = &embed.date_label {
+        out.push_str(&format!(
+            "<span class=\"x-embed-date\">{}</span>",
+            esc(date)
+        ));
+    }
+    out.push_str(&external_anchor_tag(&embed.url, &esc(&embed.url)));
+    out.push_str("</figcaption></figure>");
+    out
 }

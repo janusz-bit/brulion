@@ -107,6 +107,7 @@ pub mod tokenedit;
 pub mod tokens;
 pub mod types;
 pub mod value;
+pub mod xembed;
 
 pub use blockclipboard::{
     PlainTextOptions, block_ids_of, blocks_markdown, blocks_plain_text, strip_inline_markup,
@@ -229,3 +230,8 @@ pub use renderedtext::*;
 pub use templates::*;
 pub use types::*;
 pub use value::{Value, qt_number};
+pub use xembed::{
+    XEmbedRun, XEmbedSourceKind, XPostEmbed, XPostUrl, is_x_embed_blockquote_open, is_x_post_url,
+    is_x_widgets_script_line, parse_x_embed, parse_x_embed_html, parse_x_embed_markdown_image,
+    parse_x_post_url,
+};

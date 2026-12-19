@@ -59,9 +59,9 @@ use crate::types::{
 };
 use crate::value::Value;
 
-/// The version of `parse_note`'s output (`markdown::ParserVersion`): the C++ index cache keys
-/// parsed notes by it. The Rust parser gives the same output, so it carries the same number.
-pub const PARSER_VERSION: i32 = 3;
+/// The version of `parse_note`'s output (`markdown::ParserVersion`): the index cache keys parsed
+/// notes by it so devices re-parse cached notes after a parser change.
+pub const PARSER_VERSION: i32 = 4;
 
 /// How a tag occurrence is written (see [`crate::find_note_tags`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]

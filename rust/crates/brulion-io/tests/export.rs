@@ -1732,3 +1732,48 @@ fn tasks_csv() {
     );
     assert!(rows.iter().any(|r| r[4] == "'=SUM(A1) podejrzane"));
 }
+
+#[test]
+fn html_x_post_embeds() {
+    let note = concat!(
+        "# Notatka z X\n\n",
+        "<blockquote class=\"twitter-tweet\" data-theme=\"dark\"><p lang=\"en\" dir=\"ltr\">",
+        "RCO (Riemannian Constrained Optimization) has been accepted to ICLR 2027.\n\n",
+        "Want to see how we do expert pruning? https://t.co/SzGuBPL485",
+        "</p>&mdash; Michael Helcig (@mhelcig) ",
+        "<a href=\"https://x.com/mhelcig/status/2134274180698808668?ref_src=twsrc%5Etfw\">December 19, 2026</a>",
+        "</blockquote>\n",
+        "<script async src=\"https://platform.x.com/widgets.js\" charset=\"utf-8\"></script>\n\n",
+        "![Praca RCO &lt;ICLR&gt;](https://x.com/mhelcig/status/2134274180698808668)\n\n",
+        "Inline wpis: ![](https://twitter.com/janusz/status/1234567890123456789) oraz obrazek ![](https://example.com/pic.png)\n",
+    );
+    let input = ExportInput {
+        files: vec![text("X.md", note)],
+        vault_name: "Skarbiec".to_owned(),
+        ..ExportInput::default()
+    };
+
+    // X post URLs must never be collected as downloadable web pictures.
+    let pics = web_picture_targets(&input);
+    assert_eq!(pics, vec!["https://example.com/pic.png".to_owned()]);
+
+    // Single HTML export renders static escaped cards with zero <script> execution.
+    let html = html_of("html-single", &input, "");
+    assert!(html.contains("class=\"x-embed\""), "{html}");
+    assert!(html.contains("Michael Helcig"));
+    assert!(html.contains("@mhelcig"));
+    assert!(html.contains("December 19, 2026"));
+    assert!(html.contains("RCO (Riemannian Constrained Optimization)"));
+    assert!(html.contains("https://t.co/SzGuBPL485"));
+    assert!(html.contains("https://x.com/mhelcig/status/2134274180698808668"));
+    assert!(!html.contains("<script"));
+    assert!(!html.contains("platform.x.com/widgets.js"));
+    // Standalone Obsidian X embed becomes an x-embed card, not a broken <img>.
+    assert!(!html.contains("<img src=\"https://x.com/mhelcig/status/2134274180698808668\""));
+    // Inline X embed inside a sentence becomes a canonical link, not a broken <img>.
+    assert!(!html.contains("<img src=\"https://twitter.com/janusz/status/1234567890123456789\""));
+    assert!(html.contains("href=\"https://x.com/janusz/status/1234567890123456789\""));
+    // Regular Markdown export preserves the source byte-for-byte.
+    let md = zip_of(&export_with("markdown-zip", &input));
+    assert_eq!(text_of(&md, "Skarbiec/X.md"), note);
+}

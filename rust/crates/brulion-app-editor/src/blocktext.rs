@@ -1145,6 +1145,9 @@ pub struct Embed {
 /// A Markdown picture `![x](target)` the editor shows as an embed: a path (no URL scheme) or a
 /// picture from the internet; other URLs (ftp:, data:) stay text.
 fn shown_picture_target(target: &str) -> bool {
+    if brulion_markdown::is_x_post_url(target) {
+        return false;
+    }
     if brulion_webpicture::is_web_url(target) {
         return true;
     }
@@ -1190,7 +1193,10 @@ fn starts_with_bang(body: &str, link: &Link) -> bool {
 pub fn embeds_of(body: &str) -> Vec<Embed> {
     let mut out = Vec::new();
     for link in extract_inline(body, 0, 0).links {
-        if link.kind == LinkKind::Embed && brulion_webpicture::is_web_url(&link.target) {
+        if link.kind == LinkKind::Embed
+            && brulion_webpicture::is_web_url(&link.target)
+            && !brulion_markdown::is_x_post_url(&link.target)
+        {
             out.push(Embed {
                 target: link.target,
                 alt: link.display,

@@ -3,10 +3,12 @@ import type { JournalDay, PageRichBlocksResult } from '@/rpc';
 
 /**
  * Text that may hold rich content the backend evaluates per page (`page.richBlocks`): fenced
- * blocks (calc, tables of queries, charts, Mermaid…), embeds, inline calculations (`` `= …` ``),
- * GFM table rows and display math. A day without any of these needs no extra call.
+ * blocks (calc, tables of queries, charts, Mermaid…), embeds (including X posts), inline
+ * calculations (`` `= …` ``), GFM table rows and display math. A day without any of these needs
+ * no extra call.
  */
-const RICH_HINT = /```|~~~|!\[\[|`\s*=|^\s*\|.*\|\s*$|\$\$/m;
+const RICH_HINT =
+  /```|~~~|!\[\[|`\s*=|^\s*\|.*\|\s*$|\$\$|<blockquote\b|!\[[^\]\n]*\]\(\s*<?https?:\/\/(?:[\w-]+\.)?(?:x|twitter|fxtwitter|vxtwitter|fixupx)\.com\//im;
 
 function hashText(text: string): string {
   let h = 0x811c9dc5;

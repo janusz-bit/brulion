@@ -2411,12 +2411,13 @@ Telefon: `= [[Jan Kowalski]].telefon`, otwarte zadania: `= length(filter(this.fi
 `==highlight==`, coloured highlights (below), `%%hidden comment%%`, encrypted text (below: Meld
 Encrypt's `%%🔐γ … 🔐%%`), callouts `> [!note] Title`
 (`note`, `tip`, `warning`, `danger`, `info`, `todo`, `quote`), footnotes `[^1]`, GFM tables, task
-lists, strikethrough, autolinks, math formulas and Mermaid diagrams (below). Raw HTML in notes is
-rendered as escaped text (never executed) — apart from the `<mark>` tags of coloured highlights,
-which are read, never passed on, and `<br>` (`<br/>`, `<br />`, any case) in a table cell: GFM's
-line break in a cell, as Obsidian draws it and the CSV import writes it (§9 "CSV") — the editor
-shows a header's lines one under the other and a body cell's one after another; the file keeps
-the tag.
+lists, strikethrough, autolinks, math formulas, Mermaid diagrams and embedded X posts (below). Raw
+HTML in notes is rendered as escaped text (never executed) — apart from the `<mark>` tags of
+coloured highlights, which are read, never passed on, `<br>` (`<br/>`, `<br />`, any case) in a
+table cell: GFM's line break in a cell, as Obsidian draws it and the CSV import writes it (§9
+"CSV") — the editor shows a header's lines one under the other and a body cell's one after another;
+the file keeps the tag — and official X post embeds (`<blockquote class="twitter-tweet">`, parsed
+offline into a card, never executed).
 
 ### Coloured highlights
 
@@ -2621,6 +2622,45 @@ under it (`<details>`); a diagram Brulion cannot draw stays a code block. The cl
 the Markdown, Obsidian, Logseq and Pandoc exports keep the source (pandoc filters such as
 `mermaid-filter` can draw it). Embedded pages and blocks (`![[Page]]`, `!((id))`) show a
 diagram's source.
+
+### Embedded X posts
+
+An X (formerly Twitter) post can be embedded in two formats, both kept untouched in the Markdown
+file and parsed offline in pure Rust (`brulion-markdown::xembed`):
+
+1. **Official X HTML embed** — pasted verbatim from X's "Embed post" dialog
+   (`<blockquote class="twitter-tweet">` or `twitter-video`, optionally followed by X's
+   `<script async src="https://platform.x.com/widgets.js" …></script>` or `platform.twitter.com`):
+
+   ```markdown
+   <blockquote class="twitter-tweet" data-theme="dark"><p lang="en" dir="ltr">First paragraph.
+
+   Second paragraph with a link https://t.co/example</p>&mdash; Author (@handle) <a href="https://x.com/handle/status/1234567890123456789">December 19, 2026</a></blockquote>
+   <script async src="https://platform.x.com/widgets.js" charset="utf-8"></script>
+   ```
+
+   Internal blank lines inside `<p>…</p>` and the companion `widgets.js` script line (even after a
+   single blank line) are folded into one atomic HTML block (`BlockKind::Html`), so the post stays
+   a single block in the outline, document view, reading mode, and exports. Scripts from any other
+   origin are never folded and never executed.
+
+2. **Obsidian-compatible URL embeds** — `![](https://x.com/<handle>/status/<id>)`,
+   `![Caption](https://twitter.com/<handle>/status/<id>)`, `![](<https://x.com/…>)`,
+   `![[https://x.com/<handle>/status/<id>]]`, or `![[https://x.com/<handle>/status/<id>|Caption]]`
+   (hosts `x.com`, `twitter.com`, `mobile.*`, `fxtwitter.com`, `vxtwitter.com`, `fixupx.com`, plus
+   `/i/status/<id>` and `/i/web/status/<id>`). X status URLs are excluded from web-picture
+   downloading and page transclusions.
+
+**Offline-first rendering and privacy:** by default, Brulion renders a native card parsed locally
+from the note (author, `@handle`, decoded text paragraphs, safe `http://`/`https://` links, date,
+and "Open on X"), making zero network requests and never executing raw HTML or `<script>` tags.
+Each card offers a **Load X widget** toggle that loads X's official embed (`dnt=true`) inside an
+isolated sandboxed `<iframe>` (`platform.twitter.com/embed/Tweet.html`) for attached photos,
+videos, cards, or polls, and switches back to the offline card on click.
+
+The HTML exports render embedded X posts as static, HTML-escaped `<figure class="x-embed">` cards
+with zero `<script>` tags (inline X embeds inside a paragraph become plain external links).
+Markdown, Obsidian, and Logseq exports preserve the source verbatim.
 
 ### Encrypted text
 

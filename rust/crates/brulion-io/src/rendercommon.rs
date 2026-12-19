@@ -424,6 +424,9 @@ pub fn safe_external(url: &str) -> bool {
 /// `![[…]]`) names it (docs/SYNTAX.md §2; the app's `webpicture::isWebUrl`, without the network).
 pub fn is_web_picture_target(target: &str) -> bool {
     let text = target.trim();
+    if brulion_markdown::is_x_post_url(text) {
+        return false;
+    }
     let lower = to_lower(text);
     if !lower.starts_with("http://") && !lower.starts_with("https://") {
         return false;

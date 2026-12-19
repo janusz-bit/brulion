@@ -582,7 +582,7 @@ fn model_digest() {
         PARSE_DIGEST,
         "parse_note() output differs from the C++ parser's"
     );
-    assert_eq!(PARSER_VERSION, 3);
+    assert_eq!(PARSER_VERSION, 4);
 }
 
 /// The `&str` entry (its own shared copy) and the shared one parse alike.
