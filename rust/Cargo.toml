@@ -11,7 +11,7 @@ resolver = "3"
 members = ["crates/brulion-*"]
 
 [workspace.package]
-version = "0.50.4"
+version = "0.51.0"
 edition = "2024"
 rust-version = "1.99"
 license = "MIT"

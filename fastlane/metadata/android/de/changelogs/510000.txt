@@ -1,0 +1,6 @@
+Neu in 0.51.0:
+• ACP-first-Steuerung für T3Code & Notizen
+• Autostart, isolierte Git-Worktrees, Live-Notizzugriff & Agenten-Delegierung
+• NixOS-Autostart- & Paketierungs-Korrekturen
+
+Vollständige Versionshinweise: https://github.com/janusz-bit/brulion/releases/tag/v0.51.0

@@ -1,0 +1,6 @@
+Nowości w 0.51.0:
+• Panel Agentów ACP-first (tryby T3Code i Notatki)
+• Autostart sesji, izolowane git worktree, przełącznik notatek i delegowanie
+• Poprawki autostartu i pakietowania na NixOS
+
+Pełny opis: https://github.com/janusz-bit/brulion/releases/tag/v0.51.0

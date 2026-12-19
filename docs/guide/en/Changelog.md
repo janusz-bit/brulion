@@ -7,6 +7,15 @@ brulion: document
 
 Here you'll find what changed in every version of Brulion, newest first. Full release notes with downloads are on GitHub: https://github.com/janusz-bit/brulion/releases
 
+## 0.51.0 — December 19, 2026
+
+**ACP-First T3Code & Notes Control Plane**
+- **Two-mode Agents workspace & custom ACP agents (`web`, `src-tauri`, `brulion-app-shell`)** — rebuilt Agents around BYOS ACP coding agents (**Claude Code, Codex, OpenCode, Antigravity, Gemini CLI**, and user-defined custom ACP agents via `acp_agents_manage` and `AcpAgentsManagerModal`) with two modes: **T3Code** (code projects, isolated per-thread `git worktree` with base-branch selection, or Scratch folders — strictly isolated from vault Notes MCP by default) and **Notes** (attaching `brulion-cli mcp --vault` only when Notes access is enabled); removed direct API model / "Configure AI" prompts from Agents, added live ACP session options (`AgentsAcpOptionsBar` / `acp_session_set_option`) and queue/steer controls (`AgentsQueueBar` / `acp_session_queue`, `acp_session_resume_queue`), and added 57 EN/PL/DE i18n keys.
+- **Auto-start orchestrator, live Notes toggle & agent delegation (`src-tauri`, `brulion-app-shell`, `web`)** — added `acp_thread_send` auto-orchestration (automatically picking, spawning, or resuming ACP sessions per thread without manual session start, provisioning `git worktree` / Scratch directories, queuing/steering active turns, and passing one-shot handoff context on agent or permission changes); added `acp_thread_set_notes_access` to toggle vault Notes MCP access mid-thread including inside code-project threads (restarting idle sessions with conversation handoff); added `acp_thread_delegate` (`/delegate` command and `AcpDelegateModal`) to spawn linked child threads delegated to another ACP agent in the same or a new `git worktree`; and extended `AgentThread`, `AgentsSendParams`, `AgentsRecordTurnParams`, and 3-way thread sync with backward-compatible `notesAccess`, `acpAgentId`, `acpSessionId`, `worktreePath`, `branch`, `envMode`, `targetDeviceId`, `parentThreadId`, `forkFromMessageId`, and `branchLabel` metadata.
+
+**NixOS Linux Autostart & Packaging**
+- **NixOS wrapper resolution & autostart self-healing (`src-tauri`, `nix`)** — unwrapped Nix `makeWrapper` / `wrapGAppsHook3` `.brulion-wrapped` executables to stable Nix profile wrappers (falling back to unwrapped sibling `bin/brulion` under `nix run`) when enabling **Start at login**, added `X-KDE-autostart-phase=2`, and self-healed existing stale `~/.config/autostart/io.github.januszbit.brulion.desktop` entries on startup (preserving disabled entries, declarative Home Manager symlinks, and custom non-Nix launchers); added `git` and `python3` to `nix/packages/tauri.nix` `nativeCheckInputs` and invoked `python3` directly in ACP unit tests so `nix build .#brulion` and NixOS VM tests pass cleanly inside the sandbox; and stabilized `MediaSemanticUi.test.tsx` against async status badge hydration races.
+
 ## 0.50.4 — December 18, 2026
 
 **Desktop, Mobile, Tablet & Android UI/UX Fixes**
