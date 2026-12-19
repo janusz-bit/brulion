@@ -2561,4 +2561,28 @@ fn tls_hot_reload_and_companion_commands() {
             .iter()
             .any(|a| matches!(a, RemoteTransportAction::Log(s) if s.contains("reloaded")))
     );
+
+    // Without an attached TlsLoader, TLS startup MUST fail instead of silently serving plaintext.
+    let mut ctx_no_tls = Context::new();
+    ctx_no_tls.globals.vault = tmp.join("Notatki");
+    ctx_no_tls.resolve_vault().expect("resolve");
+    let mut no_loader_server = RemoteMcpServer::with_seams(
+        Box::new(DispatcherBackend::new(ctx_no_tls)),
+        RemoteOptions {
+            auth_file: "/state/mcp.json".to_owned(),
+            tls_certificate: "/tls/cert.pem".to_owned(),
+            tls_key: "/tls/key.pem".to_owned(),
+            ..RemoteOptions::default()
+        },
+        mem.clone(),
+        Arc::new(FixedClock::new(
+            civil::date(2026, 10, 14).at(10, 30, 0, 0),
+            1_791_973_800_000,
+        )),
+    );
+    let err = no_loader_server
+        .start(18444)
+        .expect_err("TLS without a TlsLoader must be rejected");
+    assert!(err.contains("has no TLS"), "{err}");
+    assert!(!no_loader_server.is_tls());
 }

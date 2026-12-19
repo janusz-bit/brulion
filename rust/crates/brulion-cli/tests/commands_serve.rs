@@ -1,7 +1,7 @@
-//! Integration tests for the 11 server, OAuth, ACP host, ACP stdio agent, and ACP usage commands
-//! wired from `brulion-cli-serve` into `brulion-cli`:
-//! `mcp.{serve,password,clients,revoke}` and `acp.{serve,pair,clients,revoke,grant,agent,usage}`,
-//! plus the 183/183 registry completeness invariant.
+//! Integration tests for the server, OAuth, ACP host, ACP stdio agent, webhook server, and ACP
+//! usage commands wired from `brulion-cli-serve` into `brulion-cli`:
+//! `mcp.{serve,password,clients,revoke}`, `acp.{serve,pair,clients,revoke,grant,agent,usage}`, and
+//! `app.hooks.serve`, plus the 187/187 registry completeness invariant.
 
 use std::fs;
 use std::io::{Cursor, Read, Write};
@@ -111,7 +111,7 @@ fn http_get_loopback(port: u16, path: &str, auth_header: Option<&str>) -> String
     String::from_utf8_lossy(&resp).into_owned()
 }
 
-// ---- 1. Registry completeness (183/183 commands mapped, zero `not_ported`) ----------------------
+// ---- 1. Registry completeness (187/187 commands mapped, zero `not_ported`) ----------------------
 
 #[test]
 fn all_registered_commands_have_real_handlers() {
@@ -127,7 +127,7 @@ fn all_registered_commands_have_real_handlers() {
     assert!(find_handler("unknown.command").is_none());
 
     // Direct `execute()` on server/stdio commands returns `not_a_tool` (exit 2), never `not_ported`.
-    for id in ["mcp.serve", "acp.serve", "acp.agent"] {
+    for id in ["mcp.serve", "acp.serve", "acp.agent", "app.hooks.serve"] {
         let cmd = find_command(id).expect("registered command");
         let tmp = TempDir::new("exec");
         let mut ctx = empty_context();

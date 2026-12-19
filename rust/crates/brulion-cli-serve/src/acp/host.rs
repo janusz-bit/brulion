@@ -2948,7 +2948,13 @@ impl AcpHost {
         }
         loader
             .load_pem(&self.options.tls_certificate, &self.options.tls_key)
-            .map_err(|_| tr!("brulion::cli", "The certificate or its key is not PEM"))?;
+            .map_err(|why| {
+                if why.is_empty() {
+                    tr!("brulion::cli", "The certificate or its key is not PEM")
+                } else {
+                    why
+                }
+            })?;
         self.http.set_tls(true);
         let fs = self.fs.borrow();
         self.cert_modified_ms = fs.modified_ms(&self.options.tls_certificate);

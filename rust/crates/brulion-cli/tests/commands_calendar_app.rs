@@ -1695,10 +1695,9 @@ fn app_local_refusals_dry_run_and_hooks_serve() {
             .error_code(),
         "bad_args"
     );
-    assert_eq!(
-        sandbox.cli(&["app", "hooks", "serve"]).error_code(),
-        "not_a_tool"
-    );
+    let hooks_no_grant = sandbox.cli(&["app", "hooks", "serve"]);
+    assert_eq!(hooks_no_grant.code, 5, "{}", hooks_no_grant.describe());
+    assert_eq!(hooks_no_grant.error_code(), "no_grant");
 
     // Dry-run and read-only checks.
     let r = sandbox.cli(&["--dry-run", "app", "click", "h3", "--button", "right"]);

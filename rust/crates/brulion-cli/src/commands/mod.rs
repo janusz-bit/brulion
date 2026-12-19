@@ -1,4 +1,4 @@
-//! The commands' handlers. [`handler_for`] gives every registered command (all 183 of 183) its
+//! The commands' handlers. [`handler_for`] gives every registered command (all 187 of 187) its
 //! real Rust handler: the commands that need no notebook (`version`, `help`, `schema`,
 //! `completion`, `init`, `date parse`, `calc`), those over the notebook (pages, folders, journals,
 //! capture, the index commands, tasks, reminders, comments, flashcards, habits, gym, extensions,
@@ -24,6 +24,7 @@ mod publish;
 pub mod serve;
 mod serve_runtime;
 pub(crate) mod serve_sync;
+mod serve_tls;
 mod tasks;
 mod tools;
 mod uri;

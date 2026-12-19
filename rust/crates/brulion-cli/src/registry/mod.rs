@@ -3,8 +3,8 @@
 //! `tools/list` all come from it.
 //!
 //! The descriptors are [`defs::COMMANDS`], generated from the C++ registry by
-//! `tools/gen_registry.py` (183 commands, in `registry.cpp`'s order); the handlers are
-//! [`crate::commands::handler_for`]'s — those not ported yet answer `not_ported`.
+//! `tools/gen_registry.py` (187 commands, in `registry.cpp`'s order plus `wasm.*`); the handlers
+//! are [`crate::commands::handler_for`]'s.
 
 mod defs;
 mod help;
