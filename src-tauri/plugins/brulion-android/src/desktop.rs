@@ -7,12 +7,13 @@ use crate::models::{
     AckWidgetInboxResult, Activation, AgentServiceArgs, AgentServiceResult, AndroidReminder,
     AndroidReminderSettings, AutomationUriResult, BackgroundCheckArgs, BackgroundCheckRunResult,
     BackgroundCheckStatusResult, BiometricAuthArgs, BiometricAuthResult, CaptureCameraPhotoArgs,
-    CaptureCameraPhotoResult, EncodeWavToM4aArgs, EncodeWavToM4aResult, Granted,
-    NativeSpellCheckArgs, NativeSpellCheckResult, OpenWithFileArgs, OpenWithFileResult,
-    PickRingtoneArgs, PickRingtoneResult, PrintPdfArgs, PrintPdfResult,
+    CaptureCameraPhotoResult, CopyImageClipboardArgs, CopyImageClipboardResult, EncodeWavToM4aArgs,
+    EncodeWavToM4aResult, Granted, NativeSpellCheckArgs, NativeSpellCheckResult, OpenWithFileArgs,
+    OpenWithFileResult, PickRingtoneArgs, PickRingtoneResult, PrintPdfArgs, PrintPdfResult,
     PublishWidgetSnapshotResult, RefreshShortcutsArgs, RefreshShortcutsResult, SafListTreeArgs,
     SafListTreeResult, SafSyncFolderArgs, SafSyncFolderResult, SafTreeResult, ScheduleResult,
-    SecureWindowArgs, SharePayloadResult, WidgetInboxPayload, WidgetStatusResult,
+    SecureWindowArgs, ShareFileArgs, ShareFileResult, SharePayloadResult, WidgetInboxPayload,
+    WidgetStatusResult,
 };
 
 pub(crate) fn setup<R: Runtime, C: serde::de::DeserializeOwned>(
@@ -253,6 +254,26 @@ pub(crate) async fn open_with_file<R: Runtime>(
     _args: OpenWithFileArgs,
 ) -> Result<OpenWithFileResult, String> {
     Ok(OpenWithFileResult {
+        status: "failed".into(),
+    })
+}
+
+pub(crate) async fn copy_image_clipboard<R: Runtime>(
+    _app: &AppHandle<R>,
+    _args: CopyImageClipboardArgs,
+) -> Result<CopyImageClipboardResult, String> {
+    Ok(CopyImageClipboardResult {
+        ok: false,
+        status: "failed".into(),
+        error: Some("Android image clipboard unavailable on desktop".into()),
+    })
+}
+
+pub(crate) async fn share_file<R: Runtime>(
+    _app: &AppHandle<R>,
+    _args: ShareFileArgs,
+) -> Result<ShareFileResult, String> {
+    Ok(ShareFileResult {
         status: "failed".into(),
     })
 }

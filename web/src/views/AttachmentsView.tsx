@@ -34,6 +34,13 @@ import {
   type SpeechSegmentDto,
 } from '@/rpc';
 import { BACK_PRIORITY, useAndroidBackHandler } from '@/shell/androidBack';
+import {
+  copyNotebookImage,
+  getImageActionCapabilities,
+  revealNotebookImage,
+  saveNotebookImageCopy,
+  shareNotebookImage,
+} from '@/shell/imageActions';
 import { canPlayEmbeddedMedia, embeddedMediaKind } from '@/shell/MediaEmbedTiles';
 import { ImageLightbox } from '@/shell/OfmBlocks';
 import { InlineConfirm } from './SettingsM7Primitives';
@@ -138,6 +145,8 @@ export function AttachmentsView() {
   const playGlobalMedia = useAppStore((s) => s.playGlobalMedia);
   const openScanView = useAppStore((s) => s.openScanView);
   const settings = useAppStore((s) => s.settings);
+  const platform = useAppStore((s) => s.platform);
+  const pushToast = useAppStore((s) => s.pushToast);
 
   const isNative = isTauriRuntime();
   // A WebView without a media backend gets no `<audio>` or `<video>` at all: loading a file there
@@ -148,6 +157,10 @@ export function AttachmentsView() {
   const [selectedId, setSelectedId] = useState<string | null>(null);
   // The drawer's picture opened in the fullscreen viewer (zoom, pan, pinch).
   const [imageViewerOpen, setImageViewerOpen] = useState(false);
+  const [imageCopied, setImageCopied] = useState(false);
+  const [imageActionBusy, setImageActionBusy] = useState<'copy' | 'share' | 'save' | null>(null);
+  const previewImgRef = useRef<HTMLImageElement | null>(null);
+  const imageCopiedTimerRef = useRef<number | null>(null);
   const [activePdfPage, setActivePdfPage] = useState(1);
   const [pdfZoom, setPdfZoom] = useState<PdfZoomLevel>(100);
   const [pdfPreviewVisible, setPdfPreviewVisible] = useState(true);
@@ -299,6 +312,12 @@ export function AttachmentsView() {
       setWhisperError(null);
       setWhisperSegments([]);
       setConfirmRetranscribe(false);
+      setImageCopied(false);
+      setImageActionBusy(null);
+      if (imageCopiedTimerRef.current !== null) {
+        window.clearTimeout(imageCopiedTimerRef.current);
+        imageCopiedTimerRef.current = null;
+      }
       if (selectedItem) {
         const defaultPage =
           selectedItem.referencedBy[0]?.pageId ?? activePageId ?? availablePages[0]?.id ?? '';
@@ -306,6 +325,112 @@ export function AttachmentsView() {
       }
     }
   }, [selectedId, selectedItem, activePageId, availablePages]);
+
+  useEffect(
+    () => () => {
+      if (imageCopiedTimerRef.current !== null) {
+        window.clearTimeout(imageCopiedTimerRef.current);
+      }
+    },
+    [],
+  );
+
+  const selectedImageCaps = useMemo(
+    () => getImageActionCapabilities(platform, Boolean(selectedItem?.path)),
+    [platform, selectedItem?.path],
+  );
+
+  const buildSelectedImageTarget = () =>
+    selectedItem && selectedPreviewUrl
+      ? {
+          src: selectedPreviewUrl,
+          vaultPath: selectedItem.path,
+          alt: selectedItem.name,
+          imgElement: previewImgRef.current,
+        }
+      : null;
+
+  const handleCopySelectedImage = async () => {
+    const target = buildSelectedImageTarget();
+    if (!target || imageActionBusy) return;
+    setImageActionBusy('copy');
+    const res = await copyNotebookImage(target, platform);
+    setImageActionBusy(null);
+    if (res.ok) {
+      setImageCopied(true);
+      if (imageCopiedTimerRef.current !== null) {
+        window.clearTimeout(imageCopiedTimerRef.current);
+      }
+      imageCopiedTimerRef.current = window.setTimeout(() => {
+        setImageCopied(false);
+        imageCopiedTimerRef.current = null;
+      }, 1800);
+      pushToast({
+        id: `att-img-copy-${Date.now()}`,
+        message: t('mediaImageCopied'),
+        tone: 'success',
+      });
+    } else {
+      pushToast({
+        id: `att-img-copy-err-${Date.now()}`,
+        message: res.error ? `${t('mediaImageCopyFailed')}: ${res.error}` : t('mediaImageCopyFailed'),
+        tone: 'danger',
+      });
+    }
+  };
+
+  const handleShareSelectedImage = async () => {
+    const target = buildSelectedImageTarget();
+    if (!target || imageActionBusy) return;
+    setImageActionBusy('share');
+    const res = await shareNotebookImage(target, { chooserTitle: t('mediaImageShare'), platform });
+    setImageActionBusy(null);
+    if (!res.ok && !res.cancelled) {
+      pushToast({
+        id: `att-img-share-err-${Date.now()}`,
+        message: res.error ? `${t('mediaImageShareFailed')}: ${res.error}` : t('mediaImageShareFailed'),
+        tone: 'danger',
+      });
+    }
+  };
+
+  const handleSaveSelectedImage = async () => {
+    const target = buildSelectedImageTarget();
+    if (!target || imageActionBusy) return;
+    setImageActionBusy('save');
+    const res = await saveNotebookImageCopy(target, {
+      dialogTitle: t('mediaImageSaveCopy'),
+      platform,
+    });
+    setImageActionBusy(null);
+    if (res.cancelled) return;
+    if (res.ok) {
+      pushToast({
+        id: `att-img-save-${Date.now()}`,
+        message: t('mediaImageSavedCopy'),
+        tone: 'success',
+      });
+    } else {
+      pushToast({
+        id: `att-img-save-err-${Date.now()}`,
+        message: res.error ? `${t('mediaImageSaveFailed')}: ${res.error}` : t('mediaImageSaveFailed'),
+        tone: 'danger',
+      });
+    }
+  };
+
+  const handleRevealSelectedImage = async () => {
+    const target = buildSelectedImageTarget();
+    if (!target) return;
+    const ok = await revealNotebookImage(target, platform);
+    if (!ok) {
+      pushToast({
+        id: `att-img-reveal-err-${Date.now()}`,
+        message: t('mediaImageRevealFailed'),
+        tone: 'danger',
+      });
+    }
+  };
 
   useEffect(() => {
     if (!selectedItem || transcriptPageId) return;
@@ -1192,25 +1317,90 @@ export function AttachmentsView() {
 
             <div className="attachment-drawer__body">
               {selectedItem.kind === 'image' && selectedPreviewUrl ? (
-                <div className="attachment-lightbox__frame" data-testid="attachment-image-preview">
-                  <button
-                    type="button"
-                    className="attachment-lightbox__open"
-                    data-testid="attachment-image-open"
-                    aria-label={`${t('mediaImageOpen')}: ${selectedItem.name}`}
-                    onClick={() => setImageViewerOpen(true)}
+                <>
+                  <div className="attachment-lightbox__frame" data-testid="attachment-image-preview">
+                    <button
+                      type="button"
+                      className="attachment-lightbox__open"
+                      data-testid="attachment-image-open"
+                      aria-label={`${t('mediaImageOpen')}: ${selectedItem.name}`}
+                      onClick={() => setImageViewerOpen(true)}
+                    >
+                      <img
+                        ref={previewImgRef}
+                        src={selectedPreviewUrl}
+                        alt={selectedItem.name}
+                        className="attachment-lightbox__img"
+                      />
+                    </button>
+                  </div>
+                  <div
+                    className="attachment-image-actions"
+                    data-testid="attachment-image-actions"
+                    role="toolbar"
+                    aria-label={selectedItem.name}
                   >
-                    <img
-                      src={selectedPreviewUrl}
-                      alt={selectedItem.name}
-                      className="attachment-lightbox__img"
-                    />
-                  </button>
-                </div>
+                    {selectedImageCaps.canCopy ? (
+                      <Button
+                        variant="secondary"
+                        size="sm"
+                        data-testid="attachment-image-copy"
+                        disabled={imageActionBusy !== null}
+                        icon={<BrulionIcon name={imageCopied ? 'check' : 'copy'} size={14} />}
+                        onClick={() => void handleCopySelectedImage()}
+                      >
+                        {imageCopied ? t('mediaImageCopiedShort') : t('mediaImageCopy')}
+                      </Button>
+                    ) : null}
+                    {selectedImageCaps.canShare ? (
+                      <Button
+                        variant="primary"
+                        size="sm"
+                        data-testid="attachment-image-share"
+                        disabled={imageActionBusy !== null}
+                        icon={<BrulionIcon name="share" size={14} />}
+                        onClick={() => void handleShareSelectedImage()}
+                      >
+                        {t('mediaImageShare')}
+                      </Button>
+                    ) : null}
+                    {selectedImageCaps.canSaveCopy ? (
+                      <Button
+                        variant="secondary"
+                        size="sm"
+                        data-testid="attachment-image-save"
+                        disabled={imageActionBusy !== null}
+                        icon={<BrulionIcon name="download" size={14} />}
+                        onClick={() => void handleSaveSelectedImage()}
+                      >
+                        {t('mediaImageSaveCopy')}
+                      </Button>
+                    ) : null}
+                    {selectedImageCaps.canReveal ? (
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        data-testid="attachment-image-reveal"
+                        aria-label={t('mediaImageReveal')}
+                        title={t('mediaImageReveal')}
+                        icon={<BrulionIcon name="folder-open" size={14} />}
+                        onClick={() => void handleRevealSelectedImage()}
+                      >
+                        {t('mediaImageReveal')}
+                      </Button>
+                    ) : null}
+                  </div>
+                </>
               ) : null}
               {imageViewerOpen && selectedItem.kind === 'image' && selectedPreviewUrl ? (
                 <ImageLightbox
-                  images={[{ src: selectedPreviewUrl, alt: selectedItem.name }]}
+                  images={[
+                    {
+                      src: selectedPreviewUrl,
+                      alt: selectedItem.name,
+                      vaultPath: selectedItem.path,
+                    },
+                  ]}
                   initialIndex={0}
                   onClose={() => setImageViewerOpen(false)}
                 />

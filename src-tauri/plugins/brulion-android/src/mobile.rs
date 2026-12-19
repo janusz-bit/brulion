@@ -14,14 +14,15 @@ use crate::models::{
     AckWidgetInboxResult, Activation, AgentServiceArgs, AgentServiceResult, AndroidReminder,
     AndroidReminderSettings, AutomationUriResult, BackHandlerArgs, BackgroundCheckArgs,
     BackgroundCheckRunResult, BackgroundCheckStatusResult, BiometricAuthArgs, BiometricAuthResult,
-    CaptureCameraPhotoArgs, CaptureCameraPhotoResult, EncodeWavToM4aArgs, EncodeWavToM4aResult,
-    Granted, NativeSpellCheckArgs, NativeSpellCheckResult, NotificationChannelArgs,
-    OpenWithFileArgs, OpenWithFileResult, PickRingtoneArgs, PickRingtoneResult, PrintPdfArgs,
-    PrintPdfResult, PublishWidgetSnapshotArgs, PublishWidgetSnapshotResult, RefreshShortcutsArgs,
+    CaptureCameraPhotoArgs, CaptureCameraPhotoResult, CopyImageClipboardArgs,
+    CopyImageClipboardResult, EncodeWavToM4aArgs, EncodeWavToM4aResult, Granted,
+    NativeSpellCheckArgs, NativeSpellCheckResult, NotificationChannelArgs, OpenWithFileArgs,
+    OpenWithFileResult, PickRingtoneArgs, PickRingtoneResult, PrintPdfArgs, PrintPdfResult,
+    PublishWidgetSnapshotArgs, PublishWidgetSnapshotResult, RefreshShortcutsArgs,
     RefreshShortcutsResult, SafListTreeArgs, SafListTreeResult, SafSyncFolderArgs,
     SafSyncFolderResult, SafTreeResult, ScheduleArgs, ScheduleResult, SecureWindowArgs,
-    SensitiveClipboardArgs, SharePayloadResult, SystemBarsArgs, TakeWidgetInboxArgs,
-    WidgetInboxPayload, WidgetStatusArgs, WidgetStatusResult,
+    SensitiveClipboardArgs, ShareFileArgs, ShareFileResult, SharePayloadResult, SystemBarsArgs,
+    TakeWidgetInboxArgs, WidgetInboxPayload, WidgetStatusArgs, WidgetStatusResult,
 };
 
 const PLUGIN_IDENTIFIER: &str = "io.github.januszbit.brulion.android";
@@ -277,6 +278,20 @@ pub(crate) async fn open_with_file<R: Runtime>(
     args: OpenWithFileArgs,
 ) -> Result<OpenWithFileResult, String> {
     call(app, "openWithFile", args).await
+}
+
+pub(crate) async fn copy_image_clipboard<R: Runtime>(
+    app: &AppHandle<R>,
+    args: CopyImageClipboardArgs,
+) -> Result<CopyImageClipboardResult, String> {
+    call(app, "copyImageClipboard", args).await
+}
+
+pub(crate) async fn share_file<R: Runtime>(
+    app: &AppHandle<R>,
+    args: ShareFileArgs,
+) -> Result<ShareFileResult, String> {
+    call(app, "shareFile", args).await
 }
 
 pub(crate) async fn print_pdf<R: Runtime>(

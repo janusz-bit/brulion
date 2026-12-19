@@ -30,6 +30,7 @@ pub mod diagnostics;
 pub mod e2e_control;
 pub mod extensions_vm;
 pub mod gym_photo_cache;
+pub mod image_actions;
 pub mod index_cache;
 pub mod integrations;
 pub mod io_publish;
@@ -413,6 +414,10 @@ pub fn run() {
                 ipc_server::ipc_take_pending_actions,
                 webview_recovery::webview_recovery_take,
                 secret_clipboard::clipboard_copy_secret,
+                image_actions::vault_copy_image,
+                image_actions::vault_share_image,
+                image_actions::vault_save_image_copy,
+                image_actions::vault_reveal_image,
                 code_pty::code_pty_spawn,
                 code_pty::code_pty_input,
                 code_pty::code_pty_resize,

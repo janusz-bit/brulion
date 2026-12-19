@@ -375,7 +375,7 @@ export interface BlockItemProps {
   richOccurrenceIndex?: number;
   onRichBlocksReload?: () => void | Promise<void>;
   onOpenPage?: (pageId: string) => void;
-  onOpenImage?: (src: string, alt: string) => void;
+  onOpenImage?: (src: string, alt: string, vaultPath?: string) => void;
   draftSyncVersion?: number;
   canNavigateUp?: boolean;
   canMergePrevious?: boolean;

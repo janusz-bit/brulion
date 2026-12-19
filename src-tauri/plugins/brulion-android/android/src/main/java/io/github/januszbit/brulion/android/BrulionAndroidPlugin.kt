@@ -272,6 +272,21 @@ class OpenWithFileArgs {
 }
 
 @InvokeArg
+class CopyImageClipboardArgs {
+  var path: String = ""
+  var mime: String? = null
+  var label: String? = null
+}
+
+@InvokeArg
+class ShareFileArgs {
+  var path: String = ""
+  var mime: String? = null
+  var title: String? = null
+  var chooserTitle: String? = null
+}
+
+@InvokeArg
 class PrintPdfArgs {
   var path: String = ""
   var jobName: String? = null
@@ -1074,6 +1089,65 @@ class BrulionAndroidPlugin(private val activity: Activity) : Plugin(activity) {
       invoke.resolve(JSObject().apply { put("status", OpenWith.statusName(code)) })
     } catch (e: Exception) {
       invoke.reject("openWithFile failed: ${e.message}", e)
+    }
+  }
+
+  @Command
+  fun copyImageClipboard(invoke: Invoke) {
+    try {
+      val args = invoke.parseArgs(CopyImageClipboardArgs::class.java)
+      worker.execute {
+        try {
+          val prepared = MediaShare.prepareForClipboard(activity, args.path, args.mime)
+          if (prepared == null) {
+            invoke.resolve(
+              JSObject().apply {
+                put("ok", false)
+                put("status", MediaShare.STATUS_FAILED)
+                put("error", "Cannot prepare image for clipboard")
+              },
+            )
+            return@execute
+          }
+          activity.runOnUiThread {
+            val copied = MediaShare.setClipboardUri(activity, prepared, args.label)
+            val answer = JSObject().apply {
+              put("ok", copied)
+              put("status", if (copied) MediaShare.STATUS_COPIED else MediaShare.STATUS_FAILED)
+              if (!copied) put("error", "Clipboard manager rejected the image")
+            }
+            invoke.resolve(answer)
+          }
+        } catch (e: Exception) {
+          invoke.reject("copyImageClipboard failed: ${e.message}", e)
+        }
+      }
+    } catch (e: Exception) {
+      invoke.reject("copyImageClipboard failed: ${e.message}", e)
+    }
+  }
+
+  @Command
+  fun shareFile(invoke: Invoke) {
+    try {
+      val args = invoke.parseArgs(ShareFileArgs::class.java)
+      worker.execute {
+        try {
+          val prepared = MediaShare.prepareForShare(activity, args.path, args.mime)
+          if (prepared == null) {
+            invoke.resolve(JSObject().apply { put("status", MediaShare.STATUS_FAILED) })
+            return@execute
+          }
+          activity.runOnUiThread {
+            val status = MediaShare.launchShareSheet(activity, prepared, args.title, args.chooserTitle)
+            invoke.resolve(JSObject().apply { put("status", status) })
+          }
+        } catch (e: Exception) {
+          invoke.reject("shareFile failed: ${e.message}", e)
+        }
+      }
+    } catch (e: Exception) {
+      invoke.reject("shareFile failed: ${e.message}", e)
     }
   }
 

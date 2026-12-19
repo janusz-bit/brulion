@@ -7,8 +7,10 @@ import {
   ExternalLink,
   FileText,
   Film,
+  FolderOpen,
   Frame,
   Music,
+  Share2,
   Sun,
 } from 'lucide-react';
 import {
@@ -23,6 +25,14 @@ import {
 import { Button } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
 import { isSafeExternalUrl, isTauriRuntime, openExternalUrl } from '@/rpc';
+import { useAppStore } from '@/store/appStore';
+import {
+  copyNotebookImage,
+  getImageActionCapabilities,
+  revealNotebookImage,
+  saveNotebookImageCopy,
+  shareNotebookImage,
+} from './imageActions';
 
 const TRANSPARENT_IMAGE_RE = /\.(?:png|svg|webp|gif)(?:[?#]|$)/i;
 const MIN_IMG_WIDTH = 64;
@@ -33,10 +43,12 @@ export interface ImageEmbedProps {
   index: number;
   src: string;
   alt: string;
+  /** Vault-relative path for images stored in the active notebook (e.g. `assets/photo.png`). */
+  vaultPath?: string;
   width?: number;
   height?: number;
   isWebImage?: boolean;
-  onOpenLightbox?: (src: string, alt: string) => void;
+  onOpenLightbox?: (src: string, alt: string, vaultPath?: string) => void;
   onResizeWidth?: (width: number | null) => void;
   onDownloadWebImage?: (src: string) => void;
 }
@@ -45,6 +57,7 @@ export function ImageEmbed({
   index,
   src,
   alt,
+  vaultPath,
   width,
   height,
   isWebImage = false,
@@ -53,10 +66,13 @@ export function ImageEmbed({
   onDownloadWebImage,
 }: ImageEmbedProps) {
   const { t } = useI18n();
+  const platform = useAppStore((s) => s.platform);
+  const pushToast = useAppStore((s) => s.pushToast);
   const [framed, setFramed] = useState(false);
   const [lightBacking, setLightBacking] = useState(false);
   const [barOpen, setBarOpen] = useState(false);
   const [copiedUrl, setCopiedUrl] = useState(false);
+  const [copiedImage, setCopiedImage] = useState(false);
   // The address that failed to load: another address (the attachment index arriving after a
   // cold start) is tried at once instead of keeping the old error.
   const [failedSrc, setFailedSrc] = useState<string | null>(null);
@@ -65,6 +81,7 @@ export function ImageEmbed({
   const [liveWidth, setLiveWidth] = useState<number | undefined>(width);
 
   const figureRef = useRef<HTMLElement>(null);
+  const imgRef = useRef<HTMLImageElement>(null);
   const startRef = useRef<{ x: number; y: number; width: number; axis: 'e' | 's' } | null>(null);
   const preResizeWidthRef = useRef<number | undefined>(width);
 
@@ -166,6 +183,79 @@ export function ImageEmbed({
     window.setTimeout(() => setCopiedUrl(false), 1200);
   };
 
+  const imageTarget = {
+    src,
+    vaultPath,
+    alt,
+    imgElement: imgRef.current,
+  };
+  const caps = getImageActionCapabilities(platform, Boolean(vaultPath));
+
+  const handleCopyImage = async () => {
+    const res = await copyNotebookImage(imageTarget, platform);
+    if (res.ok) {
+      setCopiedImage(true);
+      window.setTimeout(() => setCopiedImage(false), 1500);
+      pushToast({
+        id: `img-copy-${Date.now()}`,
+        message: t('mediaImageCopied'),
+        tone: 'success',
+      });
+    } else {
+      pushToast({
+        id: `img-copy-err-${Date.now()}`,
+        message: t('mediaImageCopyFailed'),
+        tone: 'danger',
+      });
+    }
+  };
+
+  const handleShareImage = async () => {
+    const res = await shareNotebookImage(imageTarget, {
+      chooserTitle: t('mediaImageShare'),
+      platform,
+    });
+    if (!res.ok && !res.cancelled) {
+      pushToast({
+        id: `img-share-err-${Date.now()}`,
+        message: t('mediaImageShareFailed'),
+        tone: 'danger',
+      });
+    }
+  };
+
+  const handleSaveImageCopy = async () => {
+    const res = await saveNotebookImageCopy(imageTarget, {
+      dialogTitle: t('mediaImageSaveCopy'),
+      platform,
+    });
+    if (res.cancelled) return;
+    if (res.ok) {
+      pushToast({
+        id: `img-save-${Date.now()}`,
+        message: t('mediaImageSavedCopy'),
+        tone: 'success',
+      });
+    } else {
+      pushToast({
+        id: `img-save-err-${Date.now()}`,
+        message: t('mediaImageSaveFailed'),
+        tone: 'danger',
+      });
+    }
+  };
+
+  const handleRevealImage = async () => {
+    const ok = await revealNotebookImage(imageTarget, platform);
+    if (!ok) {
+      pushToast({
+        id: `img-reveal-err-${Date.now()}`,
+        message: t('mediaImageRevealFailed'),
+        tone: 'danger',
+      });
+    }
+  };
+
   const currentWidthVal = liveWidth ?? 320;
 
   return (
@@ -189,8 +279,10 @@ export function ImageEmbed({
         </span>
       ) : (
         <img
+          ref={imgRef}
           src={src}
           alt={alt}
+          data-vault-path={vaultPath || undefined}
           width={liveWidth ?? width}
           height={liveWidth !== undefined && liveWidth !== width ? undefined : height}
           className="met-img__el ofm-embed__img"
@@ -200,7 +292,7 @@ export function ImageEmbed({
           onClick={(e) => {
             e.stopPropagation();
             setBarOpen((v) => !v);
-            onOpenLightbox?.(src, alt);
+            onOpenLightbox?.(src, alt, vaultPath);
           }}
         />
       )}
@@ -235,6 +327,61 @@ export function ImageEmbed({
           >
             <Sun size={14} aria-hidden="true" />
           </button>
+        ) : null}
+
+        {!isWebImage && !loadError ? (
+          <>
+            <span className="rbv-toolbar__sep" aria-hidden="true" />
+            <button
+              type="button"
+              className="rbv-icon-btn"
+              data-testid={`image-copy-${index}`}
+              aria-label={t('mediaImageCopy')}
+              title={t('mediaImageCopy')}
+              onClick={() => void handleCopyImage()}
+            >
+              {copiedImage ? (
+                <Check size={14} aria-hidden="true" />
+              ) : (
+                <Copy size={14} aria-hidden="true" />
+              )}
+            </button>
+            {caps.canShare ? (
+              <button
+                type="button"
+                className="rbv-icon-btn"
+                data-testid={`image-share-${index}`}
+                aria-label={t('mediaImageShare')}
+                title={t('mediaImageShare')}
+                onClick={() => void handleShareImage()}
+              >
+                <Share2 size={14} aria-hidden="true" />
+              </button>
+            ) : caps.canSaveCopy ? (
+              <button
+                type="button"
+                className="rbv-icon-btn"
+                data-testid={`image-save-${index}`}
+                aria-label={t('mediaImageSaveCopy')}
+                title={t('mediaImageSaveCopy')}
+                onClick={() => void handleSaveImageCopy()}
+              >
+                <Download size={14} aria-hidden="true" />
+              </button>
+            ) : null}
+            {caps.canReveal ? (
+              <button
+                type="button"
+                className="rbv-icon-btn"
+                data-testid={`image-reveal-${index}`}
+                aria-label={t('mediaImageReveal')}
+                title={t('mediaImageReveal')}
+                onClick={() => void handleRevealImage()}
+              >
+                <FolderOpen size={14} aria-hidden="true" />
+              </button>
+            ) : null}
+          </>
         ) : null}
 
         {isWebImage && isSafeExternalUrl(src) ? (
@@ -283,6 +430,11 @@ export function ImageEmbed({
       {copiedUrl ? (
         <span className="rbv-sr-only" aria-live="polite">
           {t('mediaImageUrlCopied')}
+        </span>
+      ) : null}
+      {copiedImage ? (
+        <span className="rbv-sr-only" aria-live="polite">
+          {t('mediaImageCopied')}
         </span>
       ) : null}
 

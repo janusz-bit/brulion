@@ -41,6 +41,8 @@ return neutral values.
 - `allow-saf-sync-folder`
 - `allow-pick-ringtone`
 - `allow-open-with-file`
+- `allow-copy-image-clipboard`
+- `allow-share-file`
 - `allow-print-pdf`
 - `allow-capture-camera-photo`
 - `allow-encode-wav-to-m4a`
@@ -184,6 +186,32 @@ Enables the capture_camera_photo command without any pre-configured scope.
 <td>
 
 Denies the capture_camera_photo command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`brulion-android:allow-copy-image-clipboard`
+
+</td>
+<td>
+
+Enables the copy_image_clipboard command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`brulion-android:deny-copy-image-clipboard`
+
+</td>
+<td>
+
+Denies the copy_image_clipboard command without any pre-configured scope.
 
 </td>
 </tr>
@@ -938,6 +966,32 @@ Enables the set_system_bars command without any pre-configured scope.
 <td>
 
 Denies the set_system_bars command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`brulion-android:allow-share-file`
+
+</td>
+<td>
+
+Enables the share_file command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`brulion-android:deny-share-file`
+
+</td>
+<td>
+
+Denies the share_file command without any pre-configured scope.
 
 </td>
 </tr>

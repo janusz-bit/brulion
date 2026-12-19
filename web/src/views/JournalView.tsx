@@ -535,9 +535,13 @@ export function JournalView({ compact = false, focusMode = false }: JournalViewP
               richBlocks={dayRichBlocks[day.pageId] ?? null}
               onOpenLink={(title) => openLinkedTitle(title, day.heading, day.pageId)}
               onClickTag={(tag) => void navigate({ destination: 'tags', tag })}
-              onOpenImage={(src, alt) =>
+              onOpenImage={(src, alt, imgVaultPath) =>
                 setLightbox(
-                  collectLightboxGallery(streamRef.current, { src, alt }, clickedImageRef.current),
+                  collectLightboxGallery(
+                    streamRef.current,
+                    { src, alt, ...(imgVaultPath ? { vaultPath: imgVaultPath } : {}) },
+                    clickedImageRef.current,
+                  ),
                 )
               }
               resolveAssetUrl={resolveAssetUrl}

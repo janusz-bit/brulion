@@ -867,6 +867,105 @@
     right: max(8px, env(safe-area-inset-right, 0px));
   }
 }
+.ofm-lightbox--has-footer {
+  padding-bottom: 0;
+}
+.ofm-lightbox__sep {
+  width: 1px;
+  height: 20px;
+  background: var(--brulion-border);
+  flex: none;
+  margin: 0 2px;
+}
+.ofm-lightbox__btn--label {
+  gap: 6px;
+  padding: 6px 10px;
+  font-size: var(--brulion-text-label);
+  font-weight: 500;
+  line-height: 16px;
+  white-space: nowrap;
+}
+.ofm-lightbox__btn--copied,
+.ofm-lightbox__footer-btn--copied {
+  color: var(--brulion-success-text);
+  border-color: var(--brulion-success);
+  background: var(--brulion-success-bg);
+}
+.ofm-lightbox__btn--copied:hover,
+.ofm-lightbox__footer-btn--copied:hover {
+  background: var(--brulion-success-bg);
+}
+.ofm-lightbox__footer {
+  position: relative;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px max(12px, env(safe-area-inset-right, 0px))
+    calc(10px + max(env(safe-area-inset-bottom, 0px), var(--brulion-safe-bottom)))
+    max(12px, env(safe-area-inset-left, 0px));
+  background: var(--brulion-bg-pane);
+  border-top: 1px solid var(--brulion-border);
+}
+.ofm-lightbox__footer-btn {
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: 44px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 8px 12px;
+  border: 1px solid var(--brulion-border);
+  border-radius: var(--brulion-radius-sm);
+  background: var(--brulion-bg-elevated);
+  color: var(--brulion-fg);
+  font-size: var(--brulion-text-body);
+  font-weight: 500;
+  line-height: 1.2;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.ofm-lightbox__footer-btn:hover {
+  background: var(--brulion-bg-elevated2);
+}
+.ofm-lightbox__footer-btn--accent {
+  background: var(--brulion-accent-solid);
+  border-color: var(--brulion-accent-solid);
+  color: var(--brulion-accent-on);
+}
+.ofm-lightbox__footer-btn--accent:hover {
+  background: var(--brulion-accent-hover);
+  border-color: var(--brulion-accent-hover);
+}
+.ofm-lightbox__footer-btn--icon {
+  flex: none;
+  min-width: 44px;
+  padding: 8px;
+}
+.ofm-lightbox__status {
+  position: absolute;
+  left: 50%;
+  bottom: 16px;
+  transform: translateX(-50%);
+  z-index: 3;
+  max-width: calc(100% - 32px);
+  padding: 7px 14px;
+  border-radius: var(--brulion-radius-full);
+  border: 1px solid var(--brulion-border-strong);
+  background: var(--brulion-bg-pane);
+  color: var(--brulion-fg);
+  font-size: var(--brulion-text-label);
+  font-weight: 500;
+  box-shadow: var(--brulion-shadow-float);
+  pointer-events: none;
+  text-align: center;
+}
+.ofm-lightbox__status--error {
+  border-color: var(--brulion-danger);
+  background: var(--brulion-danger-bg);
+  color: var(--brulion-danger-text);
+}
 
 /* The picture in the attachments' drawer: a button that opens it in the viewer. */
 .attachment-lightbox__open {

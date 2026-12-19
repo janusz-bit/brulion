@@ -156,8 +156,9 @@ describe('InlineMarkdown', () => {
     expect(img.getAttribute('width')).toBe('300');
     expect(img.getAttribute('height')).toBe('200');
     expect(img.getAttribute('alt')).toBe('Plan');
+    expect(img.getAttribute('data-vault-path')).toBe('plan.png');
     fireEvent.click(img);
-    expect(onOpenImage).toHaveBeenCalledWith('/vault/plan.png', 'Plan');
+    expect(onOpenImage).toHaveBeenCalledWith('/vault/plan.png', 'Plan', 'plan.png');
   });
 
   describe('audio and video embeds', () => {

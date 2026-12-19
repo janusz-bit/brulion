@@ -18,20 +18,32 @@ import {
   ChevronLeft,
   ChevronRight,
   Copy,
+  Download,
   Flame,
+  FolderOpen,
   HelpCircle,
   Info,
   ListChecks,
   Pencil,
   Quote,
+  Share2,
   Sparkles,
   X,
   ZoomIn,
   ZoomOut,
 } from 'lucide-react';
 import { useI18n } from '@/i18n/useI18n';
+import { useAppStore } from '@/store/appStore';
 import { BACK_PRIORITY, useAndroidBackHandler } from './androidBack';
+import {
+  copyNotebookImage,
+  getImageActionCapabilities,
+  revealNotebookImage,
+  saveNotebookImageCopy,
+  shareNotebookImage,
+} from './imageActions';
 import { recordQaOverlay } from './qaCoverage';
+import { useViewport } from './useViewport';
 
 // ---- Obsidian Embed Dimensions (`![[img.png|300]]`, `|300x200`, `|Alt|300x200`) ----------------
 
@@ -466,6 +478,8 @@ export function CodeBlockView({ language, code, showLineNumbers = false }: CodeB
 export interface LightboxImageItem {
   src: string;
   alt: string;
+  /** Vault-relative path for images stored in the active notebook (e.g. `assets/photo.png`). */
+  vaultPath?: string;
 }
 
 export interface ImageLightboxProps {
@@ -563,11 +577,19 @@ export function collectLightboxGallery(
     const src = node.getAttribute('src');
     if (!src) continue;
     if (node === tappedElement && src === tapped.src) index = images.length;
-    images.push({ src, alt: node.getAttribute('alt') ?? '' });
+    const vaultPath = node.getAttribute('data-vault-path')?.trim() || undefined;
+    images.push(
+      vaultPath
+        ? { src, alt: node.getAttribute('alt') ?? '', vaultPath }
+        : { src, alt: node.getAttribute('alt') ?? '' },
+    );
   }
   if (index < 0) index = images.findIndex((i) => i.src === tapped.src && i.alt === tapped.alt);
   if (index < 0) index = images.findIndex((i) => i.src === tapped.src);
   if (index < 0) return { images: [tapped], index: 0 };
+  if (tapped.vaultPath && !images[index]!.vaultPath) {
+    images[index] = { ...images[index]!, vaultPath: tapped.vaultPath };
+  }
   return { images, index };
 }
 
@@ -590,6 +612,8 @@ interface LightboxGesture {
 
 export function ImageLightbox({ images, initialIndex, onClose }: ImageLightboxProps) {
   const { t } = useI18n();
+  const viewport = useViewport();
+  const platform = useAppStore((s) => s.platform);
   const [index, setIndex] = useState(() =>
     Math.max(0, Math.min(initialIndex, Math.max(0, images.length - 1))),
   );
@@ -598,10 +622,18 @@ export function ImageLightbox({ images, initialIndex, onClose }: ImageLightboxPr
   // fingers at once, and so does the next picture of the gallery.
   const [smooth, setSmooth] = useState(false);
   const [dragging, setDragging] = useState(false);
+  const [copied, setCopied] = useState(false);
+  const [actionBusy, setActionBusy] = useState<'copy' | 'share' | 'save' | null>(null);
+  const [statusBanner, setStatusBanner] = useState<{
+    kind: 'ok' | 'error';
+    message: string;
+  } | null>(null);
   const rootRef = useRef<HTMLDivElement | null>(null);
   const stageRef = useRef<HTMLDivElement | null>(null);
   const imgRef = useRef<HTMLImageElement | null>(null);
   const viewRef = useRef<LightboxView>(LIGHTBOX_FIT_VIEW);
+  const copiedTimerRef = useRef<number | null>(null);
+  const statusTimerRef = useRef<number | null>(null);
   const gestureRef = useRef<LightboxGesture>({
     pointers: new Map(),
     mode: 'idle',
@@ -618,11 +650,41 @@ export function ImageLightbox({ images, initialIndex, onClose }: ImageLightboxPr
   const current = images[Math.min(index, images.length - 1)];
   const hasImage = Boolean(current);
   const many = images.length > 1;
+  const isPhone = viewport.mode === 'phone';
+  const caps = getImageActionCapabilities(platform, Boolean(current?.vaultPath));
+  const showActionButtons = caps.canCopy || caps.canShare || caps.canSaveCopy || caps.canReveal;
+
+  const clearFeedbackTimers = () => {
+    if (copiedTimerRef.current !== null) {
+      window.clearTimeout(copiedTimerRef.current);
+      copiedTimerRef.current = null;
+    }
+    if (statusTimerRef.current !== null) {
+      window.clearTimeout(statusTimerRef.current);
+      statusTimerRef.current = null;
+    }
+  };
+
+  useEffect(() => () => clearFeedbackTimers(), []);
 
   useAndroidBackHandler(hasImage, BACK_PRIORITY.MODAL, () => {
     onClose();
     return true;
   });
+
+  const showStatus = (kind: 'ok' | 'error', message: string) => {
+    if (statusTimerRef.current !== null) {
+      window.clearTimeout(statusTimerRef.current);
+    }
+    setStatusBanner({ kind, message });
+    statusTimerRef.current = window.setTimeout(
+      () => {
+        setStatusBanner(null);
+        statusTimerRef.current = null;
+      },
+      kind === 'error' ? 4000 : 2600,
+    );
+  };
 
   /** The stage's centre on the screen, its size and the picture's fitted size. */
   const measure = (): LightboxBounds & { cx: number; cy: number } => {
@@ -677,8 +739,99 @@ export function ImageLightbox({ images, initialIndex, onClose }: ImageLightboxPr
     g.mode = 'idle';
     g.lastTap = null;
     setDragging(false);
+    clearFeedbackTimers();
+    setCopied(false);
+    setStatusBanner(null);
     resetView(false);
     setIndex((i) => (Math.min(i, images.length - 1) + delta + images.length) % images.length);
+  };
+
+  const handleCopyImage = async () => {
+    if (!current || actionBusy) return;
+    setActionBusy('copy');
+    const outcome = await copyNotebookImage(
+      {
+        src: current.src,
+        vaultPath: current.vaultPath,
+        alt: current.alt,
+        imgElement: imgRef.current,
+      },
+      platform,
+    );
+    setActionBusy(null);
+    if (outcome.ok) {
+      setCopied(true);
+      if (copiedTimerRef.current !== null) {
+        window.clearTimeout(copiedTimerRef.current);
+      }
+      copiedTimerRef.current = window.setTimeout(() => {
+        setCopied(false);
+        copiedTimerRef.current = null;
+      }, 1800);
+      showStatus('ok', t('mediaImageCopied'));
+    } else {
+      showStatus(
+        'error',
+        outcome.error ? `${t('mediaImageCopyFailed')}: ${outcome.error}` : t('mediaImageCopyFailed'),
+      );
+    }
+  };
+
+  const handleShareImage = async () => {
+    if (!current || actionBusy) return;
+    setActionBusy('share');
+    const outcome = await shareNotebookImage(
+      {
+        src: current.src,
+        vaultPath: current.vaultPath,
+        alt: current.alt,
+        imgElement: imgRef.current,
+      },
+      { chooserTitle: t('mediaImageShare'), platform },
+    );
+    setActionBusy(null);
+    if (!outcome.ok && !outcome.cancelled) {
+      showStatus(
+        'error',
+        outcome.error
+          ? `${t('mediaImageShareFailed')}: ${outcome.error}`
+          : t('mediaImageShareFailed'),
+      );
+    }
+  };
+
+  const handleSaveImage = async () => {
+    if (!current || actionBusy) return;
+    setActionBusy('save');
+    const outcome = await saveNotebookImageCopy(
+      {
+        src: current.src,
+        vaultPath: current.vaultPath,
+        alt: current.alt,
+        imgElement: imgRef.current,
+      },
+      { dialogTitle: t('mediaImageSaveCopy'), platform },
+    );
+    setActionBusy(null);
+    if (outcome.ok) {
+      showStatus('ok', t('mediaImageSavedCopy'));
+    } else if (!outcome.cancelled) {
+      showStatus(
+        'error',
+        outcome.error ? `${t('mediaImageSaveFailed')}: ${outcome.error}` : t('mediaImageSaveFailed'),
+      );
+    }
+  };
+
+  const handleRevealImage = async () => {
+    if (!current) return;
+    const ok = await revealNotebookImage(
+      { src: current.src, vaultPath: current.vaultPath, alt: current.alt },
+      platform,
+    );
+    if (!ok) {
+      showStatus('error', t('mediaImageRevealFailed'));
+    }
   };
 
   // The wheel and a resize are heard on the elements themselves: React's wheel listener is
@@ -879,6 +1032,17 @@ export function ImageLightbox({ images, initialIndex, onClose }: ImageLightboxPr
       }
       return;
     }
+    if (
+      (event.ctrlKey || event.metaKey) &&
+      !event.altKey &&
+      !event.shiftKey &&
+      event.key.toLowerCase() === 'c'
+    ) {
+      event.preventDefault();
+      event.stopPropagation();
+      void handleCopyImage();
+      return;
+    }
     if (event.ctrlKey || event.metaKey || event.altKey) return;
     if (event.key === 'Escape') onClose();
     else if (event.key === 'ArrowLeft' && many) go(-1);
@@ -895,13 +1059,15 @@ export function ImageLightbox({ images, initialIndex, onClose }: ImageLightboxPr
   const percent = Math.round(view.zoom * 100);
   const canZoomOut = view.zoom > LIGHTBOX_MIN_ZOOM;
   const canZoomIn = view.zoom < LIGHTBOX_MAX_ZOOM;
+  const copyShortcutHint = platform === 'macos' ? '⌘C' : 'Ctrl+C';
+  const showFooter = isPhone && showActionButtons;
 
   // On the body: `position: fixed` covers the window only when no ancestor is transformed or
   // contained, which a view cannot promise.
   return createPortal(
     <div
       ref={rootRef}
-      className="ofm-lightbox ofm-lightbox--viewer"
+      className={`ofm-lightbox ofm-lightbox--viewer${showFooter ? ' ofm-lightbox--has-footer' : ''}`}
       data-testid="ofm-image-lightbox"
       role="dialog"
       aria-modal="true"
@@ -921,6 +1087,65 @@ export function ImageLightbox({ images, initialIndex, onClose }: ImageLightboxPr
           {many ? ` (${index + 1}/${images.length})` : ''}
         </span>
         <div className="ofm-lightbox__actions">
+          {!isPhone && showActionButtons ? (
+            <>
+              {caps.canCopy ? (
+                <button
+                  type="button"
+                  className={`ofm-lightbox__btn ofm-lightbox__btn--label${copied ? ' ofm-lightbox__btn--copied' : ''}`}
+                  data-testid="ofm-lightbox-copy"
+                  aria-label={t('mediaImageCopy')}
+                  title={`${t('mediaImageCopy')} (${copyShortcutHint})`}
+                  aria-busy={actionBusy === 'copy' ? true : undefined}
+                  onClick={() => void handleCopyImage()}
+                >
+                  {copied ? <Check size={15} /> : <Copy size={15} />}
+                  <span>{copied ? t('mediaImageCopiedShort') : t('mediaImageCopyShort')}</span>
+                </button>
+              ) : null}
+              {caps.canShare ? (
+                <button
+                  type="button"
+                  className="ofm-lightbox__btn ofm-lightbox__btn--label"
+                  data-testid="ofm-lightbox-share"
+                  aria-label={t('mediaImageShare')}
+                  title={t('mediaImageShare')}
+                  aria-busy={actionBusy === 'share' ? true : undefined}
+                  onClick={() => void handleShareImage()}
+                >
+                  <Share2 size={15} />
+                  <span>{t('mediaImageShare')}</span>
+                </button>
+              ) : null}
+              {caps.canSaveCopy ? (
+                <button
+                  type="button"
+                  className="ofm-lightbox__btn ofm-lightbox__btn--label"
+                  data-testid="ofm-lightbox-save"
+                  aria-label={t('mediaImageSaveCopy')}
+                  title={t('mediaImageSaveCopy')}
+                  aria-busy={actionBusy === 'save' ? true : undefined}
+                  onClick={() => void handleSaveImage()}
+                >
+                  <Download size={15} />
+                  <span>{t('mediaImageSaveShort')}</span>
+                </button>
+              ) : null}
+              {caps.canReveal ? (
+                <button
+                  type="button"
+                  className="ofm-lightbox__btn"
+                  data-testid="ofm-lightbox-reveal"
+                  aria-label={t('mediaImageReveal')}
+                  title={t('mediaImageReveal')}
+                  onClick={() => void handleRevealImage()}
+                >
+                  <FolderOpen size={15} />
+                </button>
+              ) : null}
+              <span className="ofm-lightbox__sep" aria-hidden="true" />
+            </>
+          ) : null}
           <button
             type="button"
             className="ofm-lightbox__btn"
@@ -1016,7 +1241,78 @@ export function ImageLightbox({ images, initialIndex, onClose }: ImageLightboxPr
             <ChevronRight size={22} />
           </button>
         ) : null}
+        {statusBanner ? (
+          <div
+            className={`ofm-lightbox__status${statusBanner.kind === 'error' ? ' ofm-lightbox__status--error' : ''}`}
+            data-testid="ofm-lightbox-status"
+            role={statusBanner.kind === 'error' ? 'alert' : 'status'}
+            aria-live="polite"
+          >
+            {statusBanner.message}
+          </div>
+        ) : null}
       </div>
+
+      {showFooter ? (
+        <div
+          className="ofm-lightbox__footer"
+          data-testid="ofm-lightbox-footer"
+          role="toolbar"
+          aria-label={current.alt || t('a11yImageViewer')}
+        >
+          {caps.canCopy ? (
+            <button
+              type="button"
+              className={`ofm-lightbox__footer-btn${copied ? ' ofm-lightbox__footer-btn--copied' : ''}`}
+              data-testid="ofm-lightbox-copy"
+              aria-label={t('mediaImageCopy')}
+              aria-busy={actionBusy === 'copy' ? true : undefined}
+              onClick={() => void handleCopyImage()}
+            >
+              {copied ? <Check size={16} /> : <Copy size={16} />}
+              <span>{copied ? t('mediaImageCopiedShort') : t('mediaImageCopy')}</span>
+            </button>
+          ) : null}
+          {caps.canShare ? (
+            <button
+              type="button"
+              className="ofm-lightbox__footer-btn ofm-lightbox__footer-btn--accent"
+              data-testid="ofm-lightbox-share"
+              aria-label={t('mediaImageShare')}
+              aria-busy={actionBusy === 'share' ? true : undefined}
+              onClick={() => void handleShareImage()}
+            >
+              <Share2 size={16} />
+              <span>{t('mediaImageShare')}</span>
+            </button>
+          ) : null}
+          {caps.canSaveCopy ? (
+            <button
+              type="button"
+              className="ofm-lightbox__footer-btn ofm-lightbox__footer-btn--accent"
+              data-testid="ofm-lightbox-save"
+              aria-label={t('mediaImageSaveCopy')}
+              aria-busy={actionBusy === 'save' ? true : undefined}
+              onClick={() => void handleSaveImage()}
+            >
+              <Download size={16} />
+              <span>{t('mediaImageSaveCopy')}</span>
+            </button>
+          ) : null}
+          {caps.canReveal ? (
+            <button
+              type="button"
+              className="ofm-lightbox__footer-btn ofm-lightbox__footer-btn--icon"
+              data-testid="ofm-lightbox-reveal"
+              aria-label={t('mediaImageReveal')}
+              title={t('mediaImageReveal')}
+              onClick={() => void handleRevealImage()}
+            >
+              <FolderOpen size={16} />
+            </button>
+          ) : null}
+        </div>
+      ) : null}
     </div>,
     document.body,
   );

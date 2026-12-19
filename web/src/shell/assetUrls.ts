@@ -43,6 +43,39 @@ export function findVaultAttachment(
 }
 
 /**
+ * Resolves a Markdown/wiki embed target (`photo.png`, `./assets/zdjęcie.jpg`,
+ * `Za%C5%82%C4%85czniki/a.png`) to its normalized vault-relative path (`assets/photo.png`),
+ * or `null` for external/scheme URLs (`https:`, `data:`, `blob:`, `asset:`).
+ */
+export function resolveNoteAssetPath(
+  target: string,
+  attachments: AttachmentItem[],
+): string | null {
+  const trimmed = target.trim();
+  if (!trimmed || /^(?:https?:|data:|blob:|asset:|mailto:|javascript:)/i.test(trimmed)) {
+    return null;
+  }
+  const hit = findVaultAttachment(trimmed, attachments);
+  if (hit) {
+    return normalizeAssetTarget(hit.path) || null;
+  }
+  const normalized = normalizeAssetTarget(trimmed);
+  if (!normalized) return null;
+  if (normalized.includes('%')) {
+    try {
+      const decoded = normalizeAssetTarget(decodeURIComponent(normalized));
+      if (decoded && decoded !== normalized) {
+        const decodedHit = findVaultAttachment(decoded, attachments);
+        return decodedHit ? normalizeAssetTarget(decodedHit.path) || decoded : decoded;
+      }
+    } catch {
+      // Keep original normalized path if percent sequence is malformed.
+    }
+  }
+  return normalized;
+}
+
+/**
  * Resolves a note's image/media target (`![[photo.png]]`, `![[assets/a.jpg]]`, `![](assets/b.png)`)
  * into a displayable URL across Tauri desktop/Android (`asset://localhost/...` via `convertFileSrc`),
  * browser WASM (`previewUrl` blob/data URLs, or one made from the file's bytes for a path the list
