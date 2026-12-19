@@ -209,9 +209,21 @@ impl ControlClient {
     }
 }
 
+#[cfg(windows)]
+impl std::fmt::Debug for ControlClient {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ControlClient")
+            .field("key", &self.key)
+            .field("connected", &self.file.is_some())
+            .field("error", &self.error)
+            .finish()
+    }
+}
+
 /// Windows named-pipe single-instance probe & message sender, matching Unix
 /// [`crate::transport::SingleInstance`].
 #[cfg(windows)]
+#[derive(Debug)]
 pub struct SingleInstance {
     pipe: String,
     error: String,

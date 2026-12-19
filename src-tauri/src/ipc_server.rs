@@ -10580,21 +10580,13 @@ mod windows_pipe_tests {
                 );
 
                 let hello = client.call("hello", &QtObject::new(), Duration::from_secs(5));
-                assert!(
-                    hello.ok,
-                    "hello failed: {} {}",
-                    hello.error_code, hello.error_message
-                );
+                assert!(hello.ok, "hello failed: {} {}", hello.code, hello.message);
 
                 let mut cmd_params = QtObject::new();
                 cmd_params.insert("id", "toggle-inspector");
                 cmd_params.insert("arg", "zażółć gęślą jaźń");
                 let cmd = client.call("command", &cmd_params, Duration::from_secs(5));
-                assert!(
-                    cmd.ok,
-                    "command failed: {} {}",
-                    cmd.error_code, cmd.error_message
-                );
+                assert!(cmd.ok, "command failed: {} {}", cmd.code, cmd.message);
                 let QtValue::Object(obj) = &cmd.result else {
                     panic!("expected object result");
                 };

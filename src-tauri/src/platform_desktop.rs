@@ -2362,7 +2362,7 @@ mod tests {
     #[test]
     fn disabled_update_check_makes_no_network_call() {
         let fetched = std::cell::Cell::new(0u32);
-        let status = futures_lite::future::block_on(check_update_status(
+        let status = tauri::async_runtime::block_on(check_update_status(
             false,
             "0.48.0".to_owned(),
             "0.49.0".to_owned(),
@@ -2385,7 +2385,7 @@ mod tests {
     #[test]
     fn enabled_update_check_fetches_once() {
         let fetched = std::cell::Cell::new(0u32);
-        let status = futures_lite::future::block_on(check_update_status(
+        let status = tauri::async_runtime::block_on(check_update_status(
             true,
             "0.48.0".to_owned(),
             String::new(),
@@ -2401,7 +2401,7 @@ mod tests {
         assert!(status.error.is_none());
         assert!(!status.checked_at.is_empty());
 
-        let failed = futures_lite::future::block_on(check_update_status(
+        let failed = tauri::async_runtime::block_on(check_update_status(
             true,
             "0.48.0".to_owned(),
             String::new(),
@@ -2411,7 +2411,7 @@ mod tests {
         assert!(!failed.update_available);
         assert_eq!(failed.error.as_deref(), Some("Network error: żółć"));
 
-        let busy = futures_lite::future::block_on(check_update_status(
+        let busy = tauri::async_runtime::block_on(check_update_status(
             true,
             "0.48.0".to_owned(),
             String::new(),
