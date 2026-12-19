@@ -272,7 +272,7 @@ proptest! {
         let moved = retarget_links(&content, &edits, None);
         prop_assert_eq!(&moved, &retarget_links(&content, &edits, Some(&note.links)));
         prop_assert_eq!(eols(&moved), eols(&content));
-        let names = std::collections::HashMap::from([("dom".to_string(), new.to_string())]);
+        let names = std::collections::BTreeMap::from([("dom".to_string(), new.to_string())]);
         let _ = retarget_tags(&content, &names);
     }
 }

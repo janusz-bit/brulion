@@ -11,7 +11,7 @@
 
 mod common;
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet};
 
 use brulion_index::*;
 use brulion_markdown::LinkKind;
@@ -124,7 +124,7 @@ fn is_note(p: &str) -> bool {
 }
 
 /// A fresh index of `files` (in path order).
-fn fresh_of(files: &HashMap<String, String>, config: Option<VaultConfig>) -> VaultIndex {
+fn fresh_of(files: &BTreeMap<String, String>, config: Option<VaultConfig>) -> VaultIndex {
     let mut fresh = VaultIndex::new(config.unwrap_or_default());
     let sorted: BTreeMap<&String, &String> = files.iter().collect();
     for (p, c) in sorted {
@@ -138,7 +138,7 @@ fn random_edits_match_fresh_index() {
     for seed in [1u64, 7, 42, 2026] {
         let mut rng = Rng::new(seed);
         let mut index = VaultIndex::default();
-        let mut files: HashMap<String, String> = HashMap::new();
+        let mut files: BTreeMap<String, String> = BTreeMap::new();
         for step in 0..150 {
             let path = PATHS[rng.bounded(PATHS.len())];
             let op = rng.bounded(100);
@@ -196,7 +196,7 @@ fn tricky_names_match_fresh_index() {
     for seed in [3u64, 11, 123, 4242, 77777] {
         let mut rng = Rng::new(seed);
         let mut index = VaultIndex::default();
-        let mut files: HashMap<String, String> = HashMap::new();
+        let mut files: BTreeMap<String, String> = BTreeMap::new();
         for step in 0..200 {
             let path = TRICKY_PATHS[rng.bounded(TRICKY_PATHS.len())];
             let op = rng.bounded(100);
@@ -245,7 +245,7 @@ fn prepared_updates_match_fresh_index() {
     for seed in [5u64, 99, 31337] {
         let mut rng = Rng::new(seed);
         let mut index = VaultIndex::default();
-        let mut files: HashMap<String, String> = HashMap::new();
+        let mut files: BTreeMap<String, String> = BTreeMap::new();
         for step in 0..160 {
             let path = TRICKY_PATHS[rng.bounded(TRICKY_PATHS.len())];
             let op = rng.bounded(100);
@@ -299,7 +299,7 @@ fn links_at_batch_end_match_fresh_index() {
     for seed in [3u64, 77, 4242, 90001] {
         let mut rng = Rng::new(seed);
         let mut index = VaultIndex::default();
-        let mut files: HashMap<String, String> = HashMap::new();
+        let mut files: BTreeMap<String, String> = BTreeMap::new();
         for round in 0..40 {
             let nesting = rng.bounded(3); // 0: alone, 1: inside a Now batch, 2: around one
             // (The lists built before the batch must follow what its end resolves.)
@@ -509,7 +509,7 @@ fn reserved_sequences_keep_path_order() {
 #[test]
 fn adopt_search_validates() {
     use brulion_index::search::SearchIndex;
-    let mut files: HashMap<String, String> = [
+    let mut files: BTreeMap<String, String> = [
         ("Żółw.md", "- spotkanie z żółwiem"),
         ("Zmieniona.md", "- stara treść spotkanie"),
         ("Usunięta.md", "- spotkanie usunięte"),
@@ -597,7 +597,7 @@ fn fingerprint(index: &VaultIndex, path: &str) -> Option<String> {
     Some(parts.join("\n"))
 }
 
-fn fingerprints(index: &VaultIndex) -> HashMap<String, String> {
+fn fingerprints(index: &VaultIndex) -> BTreeMap<String, String> {
     index
         .paths()
         .iter()
@@ -610,7 +610,7 @@ fn change_log_names_every_dependent() {
     for seed in [1u64, 7, 42, 2026] {
         let mut rng = Rng::new(seed);
         let mut index = VaultIndex::default();
-        let mut files: HashMap<String, String> = HashMap::new();
+        let mut files: BTreeMap<String, String> = BTreeMap::new();
         for step in 0..200 {
             let before = fingerprints(&index);
             let mut files0 = common::strs(&index.paths());
@@ -663,7 +663,7 @@ fn change_log_names_every_dependent() {
             sorted.sort_by(|a, b| brulion_util::strings::utf16_cmp(a, b));
             assert_eq!(notes, sorted, "{ctx}");
             let after = fingerprints(&index);
-            let all: HashSet<&String> = before.keys().chain(after.keys()).collect();
+            let all: BTreeSet<&String> = before.keys().chain(after.keys()).collect();
             for p in all {
                 if before.get(p) != after.get(p) {
                     assert!(notes.contains(p), "{ctx} — not logged: {p}");
@@ -761,7 +761,7 @@ fn query_cache_equals_run_query() {
             (0..queries.len()).map(|_| QueryCache::default()).collect();
         let mut rng = Rng::new(seed);
         let mut index = VaultIndex::default();
-        let mut files: HashMap<String, String> = HashMap::new();
+        let mut files: BTreeMap<String, String> = BTreeMap::new();
         let mut partial = 0;
         for step in 0..120 {
             let path = PATHS[rng.bounded(PATHS.len())];
@@ -846,7 +846,7 @@ fn query_cache_equals_run_query() {
 #[test]
 fn property_lists_follow_edits() {
     let mut index = VaultIndex::default();
-    let mut files: HashMap<String, String> = [
+    let mut files: BTreeMap<String, String> = [
         (
             "Projekt.md",
             "---\nstatus: aktywny\ntags: [praca]\n---\n- treść\n",
@@ -857,7 +857,7 @@ fn property_lists_follow_edits() {
     .into_iter()
     .map(|(a, b)| (a.to_owned(), b.to_owned()))
     .collect();
-    let check = |index: &VaultIndex, files: &HashMap<String, String>, step: &str| {
+    let check = |index: &VaultIndex, files: &BTreeMap<String, String>, step: &str| {
         let fresh = fresh_of(files, None);
         compare_indexes(index, &fresh, step);
     };
@@ -900,7 +900,7 @@ fn property_lists_follow_edits() {
 fn config_change_matches_fresh_index() {
     let mut rng = Rng::new(99);
     let mut index = VaultIndex::default();
-    let mut files: HashMap<String, String> = HashMap::new();
+    let mut files: BTreeMap<String, String> = BTreeMap::new();
     for p in PATHS {
         let content = if p.ends_with(".md") {
             random_content(&mut rng)

@@ -3,7 +3,7 @@
 //! search, suggestions, the graph.
 
 use std::cmp::Ordering;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use brulion_markdown::{
@@ -157,7 +157,7 @@ fn sort_suggestions(scored: &mut [ScoredPage], count: usize) {
     {
         end += 1;
     }
-    let mut places: HashMap<(bool, String), Vec<usize>> = HashMap::new();
+    let mut places: BTreeMap<(bool, String), Vec<usize>> = BTreeMap::new();
     for s in scored.iter().take(count) {
         places.entry((s.alias, s.name.clone())).or_default();
     }
@@ -762,7 +762,12 @@ impl VaultIndex {
         // the notes are put in order once, then each note's places by block (stably: the first
         // key found for a block is the one listed) — what the C++'s stable sort of all of them by
         // (note, block) gives, with fewer comparisons of paths.
-        let mut groups: HashMap<*const Entry, NotePlaces<'_>> = HashMap::new();
+        #[expect(
+            clippy::disallowed_types,
+            reason = "pointer-keyed per-note grouping map whose values are immediately sorted by relevance_cmp before returning"
+        )]
+        let mut groups: std::collections::HashMap<*const Entry, NotePlaces<'_>> =
+            std::collections::HashMap::new();
         for (k, key) in keys.iter().enumerate() {
             let Some(notes) = self.tag_index.get(key) else {
                 continue;
@@ -808,7 +813,7 @@ impl VaultIndex {
 
     /// Notes with a tag that names `path`, sorted.
     pub fn tags_to(&self, path: &str) -> Vec<SharedPath> {
-        let mut files: HashSet<PathRc> = HashSet::new();
+        let mut files: BTreeSet<PathRc> = BTreeSet::new();
         for key in self.tag_keys_for(path) {
             if let Some(notes) = self.tag_index.get(&key) {
                 notes.for_each(|p, _| {
@@ -1019,9 +1024,9 @@ impl VaultIndex {
         let typed = prefix.strip_prefix('#').unwrap_or(prefix);
         let key = fold_key(typed);
         let tag_key = |name: &str| lower(&nfc(name));
-        let mut seen: HashSet<String> = HashSet::new();
+        let mut seen: BTreeSet<String> = BTreeSet::new();
         let all = self.tags();
-        let tag_item = |t: &TagCount, seen: &mut HashSet<String>| {
+        let tag_item = |t: &TagCount, seen: &mut BTreeSet<String>| {
             seen.insert(t.tag.clone());
             TagSuggestion {
                 tag: if t.display.is_empty() {
@@ -1034,7 +1039,7 @@ impl VaultIndex {
                 path: self.resolve_tag(&t.tag),
             }
         };
-        let mut contains: HashMap<&str, &TagCount> = HashMap::new();
+        let mut contains: BTreeMap<&str, &TagCount> = BTreeMap::new();
         let mut contains_order: Vec<&TagCount> = Vec::new();
         for t in all.iter() {
             let folded = fold_key(&t.tag);
@@ -1190,17 +1195,17 @@ impl VaultIndex {
     /// The note graph (see `vaultindex.h`).
     pub fn graph(&self, include_tags: bool, include_missing: bool) -> GraphData {
         let mut out = GraphData::default();
-        let mut node_index: HashMap<String, usize> = HashMap::new();
-        let mut edge_set: HashSet<(String, String)> = HashSet::new();
-        let mut missing_ids: HashMap<String, String> = HashMap::new();
+        let mut node_index: BTreeMap<String, usize> = BTreeMap::new();
+        let mut edge_set: BTreeSet<(String, String)> = BTreeSet::new();
+        let mut missing_ids: BTreeMap<String, String> = BTreeMap::new();
         let add_node =
-            |out: &mut GraphData, node_index: &mut HashMap<String, usize>, n: GraphNode| {
+            |out: &mut GraphData, node_index: &mut BTreeMap<String, usize>, n: GraphNode| {
                 node_index.insert(n.id.clone(), out.nodes.len());
                 out.nodes.push(n);
             };
         let add_edge = |out: &mut GraphData,
-                        node_index: &HashMap<String, usize>,
-                        edge_set: &mut HashSet<(String, String)>,
+                        node_index: &BTreeMap<String, usize>,
+                        edge_set: &mut BTreeSet<(String, String)>,
                         source: &str,
                         target: &str| {
             if source == target {

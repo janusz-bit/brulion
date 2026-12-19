@@ -3,7 +3,7 @@
 //! target since the last publish, or there without having been published from here). Pure
 //! (`plan.h`, `plan.cpp`).
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet};
 
 use brulion_util::strings::utf16_cmp;
 
@@ -63,7 +63,7 @@ impl Default for RemoteFile {
     }
 }
 
-pub type RemoteState = HashMap<String, RemoteFile>;
+pub type RemoteState = BTreeMap<String, RemoteFile>;
 
 /// How a target's versions compare with a site file's content.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -157,7 +157,7 @@ pub fn plan_publish(
         remote_checked: remote.is_some(),
         ..PublishPlan::default()
     };
-    let mut in_site: HashSet<&str> = HashSet::new();
+    let mut in_site: BTreeSet<&str> = BTreeSet::new();
     for f in &site.files {
         in_site.insert(&f.path);
         let mut p = PlannedFile {

@@ -12,8 +12,6 @@
 //! );
 //! ```
 
-use std::collections::HashMap;
-
 use brulion_util::unicode::to_lower;
 
 use crate::inlines::find_tags;
@@ -46,7 +44,11 @@ impl Default for TagStyle {
 }
 
 /// The styles by tag: the tag in lower case (NFC, without '#').
-pub type TagStyles = HashMap<String, TagStyle>;
+#[expect(
+    clippy::disallowed_types,
+    reason = "public hash-only lookup table passed by brulion-app-editor and brulion-app-workspace; tag_style_of only performs key lookups and never iterates it"
+)]
+pub type TagStyles = std::collections::HashMap<String, TagStyle>;
 
 /// The style of a block of `kind` with the text `text`: that of its first tag that has one — the
 /// tag itself, else its nearest parent that has one (`#projekt/dom` by `projekt`), in any case;

@@ -5,7 +5,7 @@
 
 mod common;
 
-use std::collections::HashSet;
+use std::collections::BTreeSet;
 
 use brulion_crypto::{Base64Mode, Hash, aesgcm, decode_base64, hmac, pbkdf2, sha256_hex};
 use brulion_github::blob_sha;
@@ -444,7 +444,7 @@ proptest! {
         );
 
         // Every site file appears exactly once.
-        let planned_paths: HashSet<&str> = plan.files.iter().map(|f| f.path.as_str()).collect();
+        let planned_paths: BTreeSet<&str> = plan.files.iter().map(|f| f.path.as_str()).collect();
         for path in site_entries.keys() {
             prop_assert!(planned_paths.contains(path.as_str()));
         }

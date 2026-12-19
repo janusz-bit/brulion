@@ -6,7 +6,7 @@
 //! conflict, never lose text. Iterative (no recursion), so very long notes cannot overflow the
 //! stack.
 
-use std::collections::HashMap;
+use std::collections::BTreeMap;
 
 /// A run of differing lines: `a[a_start, a_start + a_length)` became `b[b_start, b_start + b_length)`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -46,7 +46,7 @@ pub struct Diff3Region {
 type Ids = Vec<u32>;
 
 /// Lines to integer ids; one shared map so equal lines get equal ids in every sequence.
-fn intern<'a>(lines: &'a [String], ids: &mut HashMap<&'a str, u32>) -> Ids {
+fn intern<'a>(lines: &'a [String], ids: &mut BTreeMap<&'a str, u32>) -> Ids {
     lines
         .iter()
         .map(|line| {
@@ -301,7 +301,7 @@ fn mid(list: &[String], pos: isize, len: isize) -> Vec<String> {
 
 /// Differences between two line lists as hunks in order; lines between hunks are equal.
 pub fn diff_lines(a: &[String], b: &[String], budget: i64) -> Vec<DiffHunk> {
-    let mut ids = HashMap::new();
+    let mut ids = BTreeMap::new();
     let ia = intern(a, &mut ids);
     let ib = intern(b, &mut ids);
     hunks_from_matches(&match_ids(&ia, &ib, budget), a.len(), b.len())
@@ -348,7 +348,7 @@ struct SideHunk {
 /// change of one side is taken; overlapping or adjacent changes of both sides form a conflict
 /// region unless both made the same change. Adjacent stable lines are joined.
 pub fn diff3_regions(a: &[String], o: &[String], b: &[String], budget: i64) -> Vec<Diff3Region> {
-    let mut ids = HashMap::new();
+    let mut ids = BTreeMap::new();
     let io = intern(o, &mut ids);
     let ia = intern(a, &mut ids);
     let ib = intern(b, &mut ids);

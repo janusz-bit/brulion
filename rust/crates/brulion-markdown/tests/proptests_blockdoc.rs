@@ -5,7 +5,7 @@
 //! changes replay, and every step's delta turns the document back into its version before the
 //! step exactly (and forward again); the clipboard functions and the Locator never panic.
 
-use std::collections::HashSet;
+use std::collections::BTreeSet;
 
 use brulion_markdown::*;
 use jiff::tz::TimeZone;
@@ -293,7 +293,7 @@ proptest! {
     #[test]
     fn operations_keep_the_document_whole(text in note(), steps in ops()) {
         let mut doc = BlockDocument::new(&text);
-        let mut seen: HashSet<u64> = uids(&doc).into_iter().collect();
+        let mut seen: BTreeSet<u64> = uids(&doc).into_iter().collect();
         for op in steps {
             let before_doc = doc.clone();
             let before = uids(&doc);
@@ -301,7 +301,7 @@ proptest! {
             let r = apply(&mut doc, op);
             let after = uids(&doc);
             // Uids stay unique, and new blocks never take one seen before (re-reads give new ones).
-            let unique: HashSet<u64> = after.iter().copied().collect();
+            let unique: BTreeSet<u64> = after.iter().copied().collect();
             prop_assert_eq!(unique.len(), after.len());
             if op.0 % 20 < 17 {
                 prop_assert!(replays(&before, &after, &r.changes), "{:?}: {:?}", op, r.changes);

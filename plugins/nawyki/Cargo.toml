@@ -11,3 +11,6 @@ crate-type = ["cdylib"]
 
 [dependencies]
 brulion-plugin-sdk.workspace = true
+
+[lints]
+workspace = true

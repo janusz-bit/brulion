@@ -105,7 +105,7 @@ fn search_index_warms_up_in_the_background() {
         );
     }
     assert_eq!(index.pending_search_documents(), notes);
-    let mut seen = std::collections::HashSet::new();
+    let mut seen = std::collections::BTreeSet::new();
     // Each event-loop turn: about the slice's time — here 37 documents.
     while index.pending_search_documents() > 0 {
         let mut n = 0;

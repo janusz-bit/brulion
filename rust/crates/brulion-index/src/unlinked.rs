@@ -8,7 +8,7 @@
 //! by the vault oracle). The patterns are `regex`'s (Unicode `\s`, simple case folding: what
 //! PCRE2 does with `UCP` and `CASELESS`).
 
-use std::collections::HashSet;
+use std::collections::BTreeSet;
 
 use brulion_markdown::{BlockKind, ParsedNote};
 use brulion_text::split_lines;
@@ -35,7 +35,7 @@ pub struct MentionMatcher {
 /// first; names shorter than two characters dropped.
 pub fn mention_matchers(names: &[String]) -> Vec<MentionMatcher> {
     let mut out: Vec<MentionMatcher> = Vec::new();
-    let mut seen: HashSet<String> = HashSet::new();
+    let mut seen: BTreeSet<String> = BTreeSet::new();
     for raw in names {
         let name = nfc(raw).trim().to_owned();
         if name.chars().count() < MIN_NAME_LENGTH {
@@ -149,8 +149,8 @@ fn unit_masked(line: &str, masked: &[u8]) -> String {
 }
 
 /// Lines of code, HTML and frontmatter blocks, which never hold mentions.
-fn skipped_lines(note: &ParsedNote) -> HashSet<usize> {
-    let mut out = HashSet::new();
+fn skipped_lines(note: &ParsedNote) -> BTreeSet<usize> {
+    let mut out = BTreeSet::new();
     for b in &note.blocks {
         if !matches!(
             b.kind,

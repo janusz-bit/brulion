@@ -6,7 +6,7 @@
 //! (the C++'s `trustEntries`).
 
 use std::cmp::Ordering;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use brulion_dates::{
@@ -442,25 +442,33 @@ struct RawProperty {
     logseq: bool,
 }
 
+#[expect(
+    clippy::disallowed_types,
+    reason = "per-run O(1) memoization caches keyed by entry/AST pointers and folded strings; lookup-only and never iterated for output order"
+)]
 struct Runner<'q> {
     query: &'q Query,
     index: &'q VaultIndex,
     today: Date,
     week_start: Weekday,
     options: &'q QueryOptions,
-    effective_tags: HashMap<*const Entry, Vec<Option<Vec<String>>>>,
-    exprs: HashMap<*const QueryDateCondition, Option<DateExpr>>,
-    resolved: HashMap<String, Option<SharedPath>>,
-    ref_lines: HashMap<String, HashSet<usize>>,
-    ref_tags: HashMap<String, HashSet<String>>,
-    folded: HashMap<String, String>,
-    page_props: HashMap<*const Entry, Vec<RawProperty>>,
-    folded_keys: HashMap<String, String>,
-    conditions: HashMap<*const QueryPropertyCondition, ConditionValue>,
+    effective_tags: std::collections::HashMap<*const Entry, Vec<Option<Vec<String>>>>,
+    exprs: std::collections::HashMap<*const QueryDateCondition, Option<DateExpr>>,
+    resolved: std::collections::HashMap<String, Option<SharedPath>>,
+    ref_lines: std::collections::HashMap<String, std::collections::HashSet<usize>>,
+    ref_tags: std::collections::HashMap<String, std::collections::HashSet<String>>,
+    folded: std::collections::HashMap<String, String>,
+    page_props: std::collections::HashMap<*const Entry, Vec<RawProperty>>,
+    folded_keys: std::collections::HashMap<String, String>,
+    conditions: std::collections::HashMap<*const QueryPropertyCondition, ConditionValue>,
     trust_entries: bool,
 }
 
 impl<'q> Runner<'q> {
+    #[expect(
+        clippy::disallowed_types,
+        reason = "initializes per-run O(1) memoization caches on Runner; lookup-only"
+    )]
     fn new(
         query: &'q Query,
         index: &'q VaultIndex,
@@ -474,15 +482,15 @@ impl<'q> Runner<'q> {
             today,
             week_start,
             options,
-            effective_tags: HashMap::new(),
-            exprs: HashMap::new(),
-            resolved: HashMap::new(),
-            ref_lines: HashMap::new(),
-            ref_tags: HashMap::new(),
-            folded: HashMap::new(),
-            page_props: HashMap::new(),
-            folded_keys: HashMap::new(),
-            conditions: HashMap::new(),
+            effective_tags: std::collections::HashMap::new(),
+            exprs: std::collections::HashMap::new(),
+            resolved: std::collections::HashMap::new(),
+            ref_lines: std::collections::HashMap::new(),
+            ref_tags: std::collections::HashMap::new(),
+            folded: std::collections::HashMap::new(),
+            page_props: std::collections::HashMap::new(),
+            folded_keys: std::collections::HashMap::new(),
+            conditions: std::collections::HashMap::new(),
             trust_entries: true,
         }
     }
@@ -738,7 +746,11 @@ impl<'q> Runner<'q> {
         false
     }
 
-    fn ref_tags_of(&mut self, value: &str) -> HashSet<String> {
+    #[expect(
+        clippy::disallowed_types,
+        reason = "O(1) membership-lookup cache of tag keys naming a target page; never iterated"
+    )]
+    fn ref_tags_of(&mut self, value: &str) -> std::collections::HashSet<String> {
         if let Some(t) = self.ref_tags.get(value) {
             return t.clone();
         }
@@ -756,12 +768,16 @@ impl<'q> Runner<'q> {
                 keys.push(lower(&name));
             }
         }
-        let set: HashSet<String> = keys.into_iter().collect();
+        let set: std::collections::HashSet<String> = keys.into_iter().collect();
         self.ref_tags.insert(value.to_owned(), set.clone());
         set
     }
 
-    fn ref_lines_of(&mut self, path: &str, value: &str) -> HashSet<usize> {
+    #[expect(
+        clippy::disallowed_types,
+        reason = "O(1) membership-lookup cache of matching line numbers per (path, value); never iterated"
+    )]
+    fn ref_lines_of(&mut self, path: &str, value: &str) -> std::collections::HashSet<usize> {
         let cache_key = format!("{path}\u{0}{value}");
         if let Some(l) = self.ref_lines.get(&cache_key) {
             return l.clone();
@@ -769,14 +785,15 @@ impl<'q> Runner<'q> {
         let fv = self.folded(value.trim());
         let target: Option<SharedPath> = if is_this_page_value(&fv) {
             if self.options.current_path.is_empty() {
-                self.ref_lines.insert(cache_key, HashSet::new());
-                return HashSet::new();
+                self.ref_lines
+                    .insert(cache_key, std::collections::HashSet::new());
+                return std::collections::HashSet::new();
             }
             Some(SharedPath::from(self.options.current_path.as_str()))
         } else {
             self.resolve_cached(value)
         };
-        let mut lines = HashSet::new();
+        let mut lines = std::collections::HashSet::new();
         let key = link_key(value, TargetForm::Raw);
         for l in self.index.outgoing_links(path) {
             let by_id = l.link.kind == LinkKind::BlockRef || l.link.kind == LinkKind::BlockEmbed;
@@ -1425,7 +1442,7 @@ impl<'q> Runner<'q> {
                 let property = self.query.group_property.clone();
                 let items = self.property_items(view, &property).0;
                 let mut out: Vec<GroupInfo> = Vec::new();
-                let mut keys: HashSet<String> = HashSet::new();
+                let mut keys: BTreeSet<String> = BTreeSet::new();
                 for item in &items {
                     let mut g = GroupInfo {
                         value: item.text.clone(),
@@ -1479,7 +1496,7 @@ impl<'q> Runner<'q> {
     fn build_groups(&mut self, items: &[QueryItem], matches: &[QueryMatch]) -> Vec<QueryGroup> {
         let mut groups: Vec<QueryGroup> = Vec::new();
         let mut infos: Vec<GroupInfo> = Vec::new();
-        let mut by_key: HashMap<String, usize> = HashMap::new();
+        let mut by_key: BTreeMap<String, usize> = BTreeMap::new();
         for (i, item) in items.iter().enumerate() {
             let mut holder = None;
             let view = self.view_of(&matches[i], &mut holder);
@@ -1558,7 +1575,7 @@ impl<'q> Runner<'q> {
 
 /// Drops the candidates (of one note) inside the block of another one (type:blocks).
 fn collapse_nested(cands: &mut Vec<Candidate<'_>>) {
-    let matched: HashSet<usize> = cands.iter().filter_map(|c| c.view.block).collect();
+    let matched: BTreeSet<usize> = cands.iter().filter_map(|c| c.view.block).collect();
     cands.retain(|c| {
         let blocks = &c.view.note().blocks;
         let Some(b) = c.view.block else {
@@ -1695,7 +1712,7 @@ impl QueryCache {
             runner.sort(&mut sorted);
             self.sorted = sorted;
         } else if !sync.changed.is_empty() {
-            let changed: HashSet<&str> = sync.changed.iter().map(|p| &**p).collect();
+            let changed: BTreeSet<&str> = sync.changed.iter().map(|p| &**p).collect();
             self.sorted.retain(|m| !changed.contains(&*m.path));
             let mut fresh = Vec::new();
             for p in &sync.changed {
@@ -1757,7 +1774,15 @@ impl QueryCache {
     }
 
     /// The matches of the notes `paths` in result order (all of them: no limit).
-    pub fn items_of(&self, paths: &HashSet<&str>, index: &VaultIndex) -> Vec<QueryItem> {
+    #[expect(
+        clippy::disallowed_types,
+        reason = "public membership-filter parameter used by brulion-app-planning; items are filtered in pre-sorted self.sorted order"
+    )]
+    pub fn items_of(
+        &self,
+        paths: &std::collections::HashSet<&str>,
+        index: &VaultIndex,
+    ) -> Vec<QueryItem> {
         let (Some(today), Some(week_start)) = (self.today, self.week_start) else {
             return Vec::new();
         };
@@ -1774,8 +1799,12 @@ impl QueryCache {
     }
 
     /// The matches of note `path` in result order.
+    #[expect(
+        clippy::disallowed_types,
+        reason = "forwards single path to public items_of(&HashSet<&str>) membership-filter API"
+    )]
     pub fn items_of_path(&self, path: &str, index: &VaultIndex) -> Vec<QueryItem> {
-        self.items_of(&HashSet::from([path]), index)
+        self.items_of(&std::collections::HashSet::from([path]), index)
     }
 
     /// Matches in all.

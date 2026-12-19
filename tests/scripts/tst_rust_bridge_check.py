@@ -2,9 +2,10 @@
 # SPDX-License-Identifier: MIT
 """Tests scripts/rust-bridge-check.py on synthetic repositories and the real repository.
 
-Verifies R11 (core crate `#![forbid(unsafe_code)]` and workspace lints) and R13 (`cargo-deny`
+Verifies R11 (core crate `#![forbid(unsafe_code)]` and workspace lints), R13 (`cargo-deny`
 coverage including `advisories`, `licenses`, `bans`, `sources` across all four Cargo workspaces
-`rust/`, `src-tauri/`, `src-wasm/`, `plugins/` and their CI workflows).
+`rust/`, `src-tauri/`, `src-wasm/`, `plugins/` and their CI workflows), and workspace dependency
+allowlist enforcement (all external deps in `rust/crates/brulion-*/Cargo.toml` use `.workspace = true`).
 
 Usage: tests/scripts/tst_rust_bridge_check.py [repository root]
 """
@@ -277,7 +278,116 @@ with tempfile.TemporaryDirectory() as tmpdir:
     probs = checker.check_repo(repo)
     expect("root-relative --manifest-path invocation passes", probs == [], str(probs))
 
-# 13. Real repository check via CLI subprocess.
+    # 13. Workspace dependency allowlist: `.workspace = true` and internal sibling `path` pass.
+    repo = make_good_repo(tmp / "deps-ok")
+    write_file(
+        repo / "rust/Cargo.toml",
+        '[workspace]\nmembers = ["crates/brulion-*"]\n\n'
+        '[workspace.dependencies]\nserde = "1"\nproptest = "1"\nrustix = "1"\n',
+    )
+    write_file(
+        repo / "rust/crates/brulion-util/Cargo.toml",
+        '[package]\nname = "brulion-util"\n\n[lints]\nworkspace = true\n',
+    )
+    write_file(repo / "rust/crates/brulion-util/src/lib.rs", "#![forbid(unsafe_code)]\n")
+    write_file(
+        repo / "rust/crates/brulion-core/Cargo.toml",
+        '[package]\nname = "brulion-core"\n\n'
+        '[dependencies]\nserde = { workspace = true, features = ["derive"] }\n'
+        'brulion-util = { path = "../brulion-util" }\n\n'
+        '[dev-dependencies]\nproptest.workspace = true\n'
+        'brulion-core = { path = ".", features = [] }\n\n'
+        "[target.'cfg(unix)'.dependencies]\nrustix.workspace = true\n\n"
+        "[lints]\nworkspace = true\n",
+    )
+    probs = checker.check_repo(repo)
+    expect("valid .workspace = true and internal sibling path deps pass", probs == [], str(probs))
+
+    # 14. External dependency with direct version string in [dependencies] fails.
+    repo = make_good_repo(tmp / "deps-direct-version")
+    write_file(
+        repo / "rust/crates/brulion-core/Cargo.toml",
+        '[package]\nname = "brulion-core"\n\n'
+        '[dependencies]\nserde = "1"\n\n'
+        "[lints]\nworkspace = true\n",
+    )
+    probs = checker.check_repo(repo)
+    expect(
+        "direct version dependency in [dependencies] fails",
+        any("[dependencies].serde" in p and "workspace = true" in p for p in probs),
+        str(probs),
+    )
+
+    # 15. External dependency in [dev-dependencies], [build-dependencies], and [target.*.dependencies] fails.
+    repo = make_good_repo(tmp / "deps-all-sections")
+    write_file(
+        repo / "rust/crates/brulion-core/Cargo.toml",
+        '[package]\nname = "brulion-core"\n\n'
+        '[dev-dependencies]\ntempfile = { version = "3" }\n\n'
+        '[build-dependencies]\ncc = "1"\n\n'
+        "[target.'cfg(unix)'.dependencies]\nlibc = { workspace = false, version = \"0.2\" }\n\n"
+        "[lints]\nworkspace = true\n",
+    )
+    probs = checker.check_repo(repo)
+    expect(
+        "direct dep in [dev-dependencies] fails",
+        any("[dev-dependencies].tempfile" in p for p in probs),
+        str(probs),
+    )
+    expect(
+        "direct dep in [build-dependencies] fails",
+        any("[build-dependencies].cc" in p for p in probs),
+        str(probs),
+    )
+    expect(
+        "direct dep in [target.*.dependencies] with workspace = false fails",
+        any("target.cfg(unix).dependencies" in p and "libc" in p for p in probs),
+        str(probs),
+    )
+
+    # 16. Git dependency and path escaping rust/crates/brulion-* fail.
+    repo = make_good_repo(tmp / "deps-git-and-escape-path")
+    write_file(
+        repo / "rust/crates/brulion-core/Cargo.toml",
+        '[package]\nname = "brulion-core"\n\n'
+        '[dependencies]\nfoo = { git = "https://example.com/foo.git" }\n'
+        'vendor = { path = "../../../outside" }\n'
+        'hybrid = { path = "../brulion-core", version = "0.1" }\n\n'
+        "[lints]\nworkspace = true\n",
+    )
+    probs = checker.check_repo(repo)
+    expect("git dependency fails", any("[dependencies].foo" in p for p in probs), str(probs))
+    expect(
+        "path dependency escaping rust/crates/brulion-* fails",
+        any("[dependencies].vendor" in p and "escapes" in p for p in probs),
+        str(probs),
+    )
+    expect(
+        "path dependency combined with version fails",
+        any("[dependencies].hybrid" in p and "version" in p for p in probs),
+        str(probs),
+    )
+
+    # 17. workspace = true referencing an undeclared workspace dependency fails.
+    repo = make_good_repo(tmp / "deps-undeclared-ws")
+    write_file(
+        repo / "rust/Cargo.toml",
+        '[workspace]\nmembers = ["crates/brulion-*"]\n\n[workspace.dependencies]\nserde = "1"\n',
+    )
+    write_file(
+        repo / "rust/crates/brulion-core/Cargo.toml",
+        '[package]\nname = "brulion-core"\n\n'
+        "[dependencies]\nmissing-dep.workspace = true\n\n"
+        "[lints]\nworkspace = true\n",
+    )
+    probs = checker.check_repo(repo)
+    expect(
+        "workspace = true missing from [workspace.dependencies] fails",
+        any("missing-dep" in p and "[workspace.dependencies]" in p for p in probs),
+        str(probs),
+    )
+
+# 18. Real repository check via CLI subprocess.
 proc = subprocess.run([sys.executable, str(SCRIPT), str(ROOT)], capture_output=True, text=True)
 expect("real repository passes scripts/rust-bridge-check.py", proc.returncode == 0, proc.stdout.strip() or proc.stderr.strip())
 

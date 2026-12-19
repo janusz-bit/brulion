@@ -13,7 +13,7 @@
 //! test, a folder's creation, a file's earlier versions — are methods of its own.
 
 use std::cell::{Cell, RefCell};
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet};
 use std::io::Read;
 use std::rc::{Rc, Weak};
 use std::sync::LazyLock;
@@ -153,7 +153,7 @@ struct ListRun {
     done: RefCell<Option<Callback<ListResult>>>,
     pool: JobPool,
     entries: RefCell<Vec<RemoteEntry>>,
-    seen: RefCell<HashSet<String>>,
+    seen: RefCell<BTreeSet<String>>,
     error: RefCell<WebDavError>,
     folders_done: Cell<i32>,
     /// Including the base folder.
@@ -229,9 +229,9 @@ struct State {
     list_concurrency: i32,
     list_limits: ListLimits,
     /// Folders known to exist on the server ("" = base).
-    known_dirs: HashSet<String>,
+    known_dirs: BTreeSet<String>,
     /// Normalised path → path as spelled on the server, when they differ (NFD names).
-    remote_names: HashMap<String, String>,
+    remote_names: BTreeMap<String, String>,
 }
 
 /// One request to send ([`Inner::request`]).
@@ -334,8 +334,8 @@ impl WebDavClient {
                 min_bytes_per_second: 16 * 1024,
                 list_concurrency: 4,
                 list_limits: ListLimits::default(),
-                known_dirs: HashSet::new(),
-                remote_names: HashMap::new(),
+                known_dirs: BTreeSet::new(),
+                remote_names: BTreeMap::new(),
             }),
             exchange_listeners: RefCell::new(Vec::new()),
             net_log: RefCell::new(None),
@@ -1112,7 +1112,7 @@ impl Inner {
             done: RefCell::new(Some(done)),
             pool: pool.clone(),
             entries: RefCell::new(Vec::new()),
-            seen: RefCell::new(HashSet::from([String::new()])),
+            seen: RefCell::new(BTreeSet::from([String::new()])),
             error: RefCell::new(WebDavError::default()),
             folders_done: Cell::new(0),
             folders_known: Cell::new(1),
@@ -1846,7 +1846,7 @@ impl Inner {
         let prefix = format!("{from}/");
         let within = |path: &str| path == from || path.starts_with(&prefix);
         let mut st = self.st.borrow_mut();
-        let dirs: HashSet<String> = st
+        let dirs: BTreeSet<String> = st
             .known_dirs
             .iter()
             .map(|dir| {
@@ -1858,7 +1858,7 @@ impl Inner {
             })
             .collect();
         st.known_dirs = dirs;
-        let mut names = HashMap::new();
+        let mut names = BTreeMap::new();
         for (path, spelled_path) in &st.remote_names {
             if !within(path) {
                 names.insert(path.clone(), spelled_path.clone());

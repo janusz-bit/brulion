@@ -28,7 +28,7 @@
 //! * Positions are moved to character boundaries where the C++ could end inside a masked astral
 //!   character (see [`crate::structure`]); the comment is removed from the text either way.
 
-use std::collections::HashSet;
+use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use brulion_dates::{DateSpec, Time, TimeZone, UiLocale, format_recurrence, repeater_to_rule};
@@ -1117,7 +1117,7 @@ fn block_text(
 /// Lower-cased NFC tag keys of `names`, empty ones and duplicates left out.
 fn unique_tag_keys(names: &[String]) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
-    let mut seen: HashSet<String> = HashSet::new();
+    let mut seen: BTreeSet<String> = BTreeSet::new();
     for n in names {
         let k = tag_key(n);
         if k.is_empty() || seen.contains(&k) {
@@ -1183,7 +1183,7 @@ fn collect_tags(hits: &[TagHit], lines: &LineScan, ctx: &mut Ctx<'_, '_>) {
     let Some(tags) = ctx.tags.as_deref_mut() else {
         return;
     };
-    let mut hashes: HashSet<usize> = HashSet::with_capacity(hits.len());
+    let mut hashes: BTreeSet<usize> = BTreeSet::new();
     for t in hits {
         hashes.insert(t.from);
         let bracketed = content.get(t.from + 1) == Some(&b'[');

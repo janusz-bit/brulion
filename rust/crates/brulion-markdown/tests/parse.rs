@@ -5,7 +5,7 @@
 //! Left out: the second half of `defaultReminderTime` (an invalid `QTime` as the default reminder
 //! time: a `jiff::civil::Time` is always valid).
 
-use std::collections::HashSet;
+use std::collections::BTreeSet;
 use std::time::Instant;
 
 use brulion_dates::{Date, DateSpec};
@@ -1815,13 +1815,13 @@ fn find_note_tags_rows() {
     for (name, content, tags) in rows {
         assert_eq!(note_tags(content), strings(tags), "{name}");
         // The same tags as the parser's (keys), page and blocks.
-        let keys: HashSet<String> = find_note_tags(content)
+        let keys: BTreeSet<String> = find_note_tags(content)
             .iter()
             .map(|t| brulion_util::unicode::to_lower(&t.name))
             .collect();
         let note = parse("a.md", content);
         // `[[…]]` in a tag list is a link, not reported
-        let from_links: HashSet<String> = note
+        let from_links: BTreeSet<String> = note
             .links
             .iter()
             .map(|l| brulion_util::unicode::to_lower(&l.target))

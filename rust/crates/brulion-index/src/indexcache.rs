@@ -69,7 +69,7 @@
 //! * The stepped [`Writer`] asks `out_of_time` instead of reading a clock (R7); the search
 //!   section comes through the [`SearchSection`] trait (the full-text index's codec).
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use brulion_dates::{Date, DateSpec, Time};
@@ -881,7 +881,11 @@ pub fn encode_note(note: &ParsedNote, content: &str) -> Option<Vec<u8>> {
     let units = Units::new(content);
     // Buffers other than the content (texts of their own never need positions; a raw slice of
     // another buffer is converted in that buffer, as the C++ writes its positions).
-    let mut others: HashMap<*const u8, Units> = HashMap::new();
+    #[expect(
+        clippy::disallowed_types,
+        reason = "pointer-keyed UTF-16 offset cache per raw slice buffer; lookup-only and never iterated"
+    )]
+    let mut others: std::collections::HashMap<*const u8, Units> = std::collections::HashMap::new();
     o.varint(note.blocks.len() as u64);
     for b in &note.blocks {
         o.str_null(&b.id);
@@ -1319,9 +1323,13 @@ pub struct Record {
 
 /// An opened cache file (immutable: any thread may decode from it).
 #[derive(Debug)]
+#[expect(
+    clippy::disallowed_types,
+    reason = "O(1) path lookup table in immutable binary cache reader; only queried via .get(path) and .len(), never iterated"
+)]
 pub struct Reader {
     file: Vec<u8>,
-    records: HashMap<String, Record>,
+    records: std::collections::HashMap<String, Record>,
     search_offset: usize,
     search_length: usize,
 }
@@ -1420,7 +1428,12 @@ impl Reader {
         if dir.failed || count as u64 != u64::from(note_count) {
             return Err("directory".into());
         }
-        let mut records: HashMap<String, Record> = HashMap::with_capacity(count);
+        #[expect(
+            clippy::disallowed_types,
+            reason = "O(1) path lookup table in immutable binary cache reader; only queried via .get(path) and .len(), never iterated"
+        )]
+        let mut records: std::collections::HashMap<String, Record> =
+            std::collections::HashMap::with_capacity(count);
         let mut spans: Vec<(u64, u64)> = Vec::with_capacity(count);
         for _ in 0..count {
             let path = dir.str();

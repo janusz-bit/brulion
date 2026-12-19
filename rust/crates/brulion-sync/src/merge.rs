@@ -4,7 +4,7 @@
 //! key-level three-way merge for JSON objects (the vault config) and the set merge of the
 //! personal dictionary.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet};
 
 use brulion_qtjson::{JsonFormat, Object, Value, parse, to_json, value_eq};
 use brulion_vault::config::{parse_dictionary, serialize_dictionary};
@@ -240,7 +240,7 @@ pub fn join_lines<S: AsRef<str>>(lines: &[S], eol: &str, final_newline: bool) ->
 pub fn union_lines(local: &[String], remote: &[String]) -> Vec<String> {
     let parts = diff_comm(local, remote, DIFF_BUDGET);
     // Local lines outside the common subsequence: a remote line equal to one of them is a duplicate.
-    let mut local_only: HashMap<&str, usize> = HashMap::new();
+    let mut local_only: BTreeMap<&str, usize> = BTreeMap::new();
     for part in parts.iter().filter(|p| !p.common) {
         for line in &part.a {
             *local_only.entry(line.as_str()).or_default() += 1;

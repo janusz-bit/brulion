@@ -6,7 +6,7 @@
 #![allow(dead_code)]
 
 use std::cell::{Cell, RefCell};
-use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::collections::{BTreeMap, VecDeque};
 use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicI64, Ordering};
@@ -193,11 +193,11 @@ pub struct MemServer {
     pub clock: TestClock,
     pub log: RefCell<Vec<Logged>>,
     pub hooks: RefCell<Vec<Hook>>,
-    in_flight: RefCell<HashMap<String, i32>>,
-    peak: RefCell<HashMap<String, i32>>,
+    in_flight: RefCell<BTreeMap<String, i32>>,
+    peak: RefCell<BTreeMap<String, i32>>,
     pub event_loop: Rc<EventLoop>,
     /// Requests of these methods are answered only after this many more turns of the loop.
-    pub latency: RefCell<HashMap<String, u32>>,
+    pub latency: RefCell<BTreeMap<String, u32>>,
     /// The largest piece of a file that crossed the transport at once (a GET's body or one
     /// piece of a streamed one, a PUT's body or one piece read from its source).
     pub largest_payload: Cell<usize>,
@@ -227,10 +227,10 @@ impl MemServer {
             clock: clock.clone(),
             log: RefCell::new(Vec::new()),
             hooks: RefCell::new(Vec::new()),
-            in_flight: RefCell::new(HashMap::new()),
-            peak: RefCell::new(HashMap::new()),
+            in_flight: RefCell::new(BTreeMap::new()),
+            peak: RefCell::new(BTreeMap::new()),
             event_loop: event_loop.clone(),
-            latency: RefCell::new(HashMap::new()),
+            latency: RefCell::new(BTreeMap::new()),
             largest_payload: Cell::new(0),
             drop_streamed: RefCell::new(None),
         });

@@ -7,7 +7,7 @@
 
 #![forbid(unsafe_code)]
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use brulion_app_editor::tableio::table_to_csv;
 use brulion_calc::{
@@ -857,7 +857,7 @@ fn remap_hierarchical_tag(written: &str, old_tag: &str, new_tag: &str) -> Option
 }
 
 fn replace_tag_in_markdown(content: &str, old_tag: &str, new_tag: &str) -> (String, usize) {
-    let mut names: HashMap<String, String> = HashMap::new();
+    let mut names: BTreeMap<String, String> = BTreeMap::new();
     let mut replacements = 0usize;
 
     let note_tags = find_note_tags(content);

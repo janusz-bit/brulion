@@ -175,6 +175,21 @@ tauri = { version = "2.12", features = ["test"] }
 url = "2"
 urlpattern = "0.6"
 
+[workspace.lints.rust]
+static_mut_refs = "warn"
+unsafe_op_in_unsafe_fn = "warn"
+unused_lifetimes = "warn"
+unused_import_braces = "warn"
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
+dbg_macro = "warn"
+invalid_upcast_comparisons = "warn"
+default_union_representation = "warn"
+
+[lints]
+workspace = true
+
 [profile.release]
 # ThinLTO with `codegen-units = 1`, `opt-level = "s"`, `strip = true`, and `--icf=safe` matches
 # `rust/Cargo.toml` and `src-wasm/Cargo.toml` while keeping Android APK sizes at/below fat LTO.

@@ -263,13 +263,10 @@ fn today_view(plugin: &mut SilowniaPlugin, env: &Env) -> Result<Value, String> {
                 continue;
             }
             let rest = workout_rest(&workout)?;
-            let children = workout.get("children").and_then(Value::as_array);
-            let has_children = children.is_some_and(|c| !c.is_empty());
             let mut rows: Vec<Value> = Vec::new();
-            let line_refs: Vec<&Value> = if has_children {
-                children.unwrap().iter().collect()
-            } else {
-                vec![&workout]
+            let line_refs: Vec<&Value> = match workout.get("children").and_then(Value::as_array) {
+                Some(children) if !children.is_empty() => children.iter().collect(),
+                _ => vec![&workout],
             };
 
             for line in line_refs {
@@ -401,8 +398,7 @@ fn media_target(
     name: &str,
     attachments: &mut Option<Vec<String>>,
 ) -> Result<Option<Value>, String> {
-    plugin.ensure_catalog()?;
-    let cat = plugin.catalog.as_ref().unwrap();
+    let cat = plugin.catalog()?;
     let catalog_id = cat
         .item_named(name)
         .filter(|item| !cat.picture_urls(item).is_empty())
@@ -520,12 +516,9 @@ fn volume_view(plugin: &mut SilowniaPlugin, env: &Env, params: &Value) -> Result
         .unwrap_or(plugin.volume_weeks)
         .clamp(2, 104);
 
-    plugin.ensure_catalog()?;
-    let _ = plugin.sessions.get(env.w)?;
-    let _ = plugin.weights.get(&env.unit)?;
     let sessions = plugin.sessions.get(env.w)?;
     let (_, weight_days) = plugin.weights.get(&env.unit)?;
-    let cat = plugin.catalog.as_ref().unwrap();
+    let cat = crate::loaded_catalog(&mut plugin.catalog)?;
     let r = volume_report(weeks, sessions, weight_days, cat, &env.unit)?;
 
     let options: Vec<Value> = WEEK_CHOICES
@@ -610,7 +603,7 @@ fn volume_view(plugin: &mut SilowniaPlugin, env: &Env, params: &Value) -> Result
     ));
 
     if !r.muscles.is_empty() {
-        let cat = plugin.catalog.as_ref().unwrap();
+        let cat = plugin.catalog()?;
         let mut heat_rows: Vec<Value> = Vec::with_capacity(r.muscles.len());
         let mut table_rows: Vec<Vec<Value>> = Vec::with_capacity(r.muscles.len());
 
@@ -747,7 +740,14 @@ fn weight_view(plugin: &mut SilowniaPlugin, env: &Env, params: &Value) -> Result
     }
 
     let s = weight_summary(&days)?;
-    let last = s.last.as_ref().unwrap();
+    let Some(last) = s.last.as_ref() else {
+        items.push(ui::empty(
+            env.t.no_weights,
+            env.t.no_weights_text,
+            Some("weight"),
+        ));
+        return Ok(ui::column(items));
+    };
     let mut stats: Vec<Value> = vec![
         json!({
             "label": format!("{} · {}", env.t.latest, plugin.short_date(&last.date, &env.ui_lang)),
@@ -929,7 +929,6 @@ fn weight_remove(env: &Env, args: &Value) -> Result<Value, String> {
 // ---- Catalog & Exercise views & actions -------------------------------------------------------
 
 fn catalog_view(plugin: &mut SilowniaPlugin, env: &Env, params: &Value) -> Result<Value, String> {
-    plugin.ensure_catalog()?;
     let query = plugin.catalog_state.query.clone();
     let pick_filter = |state_val: &str, key: &str| -> Option<String> {
         if !state_val.is_empty() {
@@ -946,7 +945,7 @@ fn catalog_view(plugin: &mut SilowniaPlugin, env: &Env, params: &Value) -> Resul
     let f_category = pick_filter(&plugin.catalog_state.category, "category");
     let limit = plugin.catalog_state.limit;
 
-    let cat = plugin.catalog.as_ref().unwrap();
+    let cat = plugin.catalog()?;
     let filters = Filters {
         muscle: f_muscle.as_deref(),
         equipment: f_equipment.as_deref(),
@@ -1156,7 +1155,6 @@ fn note_exercise_view(env: &Env, name: &str) -> Result<Value, String> {
 }
 
 fn exercise_view(plugin: &mut SilowniaPlugin, env: &Env, params: &Value) -> Result<Value, String> {
-    plugin.ensure_catalog()?;
     let id = params.get("id").and_then(Value::as_str).unwrap_or("");
     let note_name = params
         .get("name")
@@ -1164,7 +1162,8 @@ fn exercise_view(plugin: &mut SilowniaPlugin, env: &Env, params: &Value) -> Resu
         .map(trim_ascii)
         .filter(|s| !s.is_empty())
         .map(str::to_string);
-    let item_opt = plugin.catalog.as_ref().unwrap().by_id.get(id).copied();
+    let cat = plugin.catalog()?;
+    let item_opt = cat.by_id.get(id).copied();
     let Some(idx) = item_opt else {
         if let Some(name) = note_name {
             return note_exercise_view(env, &name);
@@ -1176,7 +1175,6 @@ fn exercise_view(plugin: &mut SilowniaPlugin, env: &Env, params: &Value) -> Resu
     };
 
     let (name, other, primary_str, secondary_str, facts_str, pictures, item_id, note_media) = {
-        let cat = plugin.catalog.as_ref().unwrap();
         let item = &cat.exercises[idx];
         let name = Catalog::exercise_name(item, &env.lang).to_string();
         let other = if env.lang == "pl" {

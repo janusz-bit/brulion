@@ -5,7 +5,7 @@
 //! vault call waits for the writes in flight first, so nothing ever sees a write half-way or lands
 //! before or after it.
 
-use std::sync::{Arc, Condvar, Mutex};
+use std::sync::{Arc, Condvar, Mutex, PoisonError};
 
 use brulion_util::paths;
 
@@ -127,9 +127,14 @@ pub(crate) struct WriteJob {
 impl WriteJob {
     /// The work, on the writer: no vault state, only these fields.
     pub fn run(&self) {
-        let after_write = self.state.lock().unwrap().after_write.take();
+        let after_write = self
+            .state
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .after_write
+            .take();
         let output = self.work(after_write);
-        let mut state = self.state.lock().unwrap();
+        let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
         state.output = Some(output);
         state.finished = true;
         self.finished.notify_all();
@@ -236,14 +241,20 @@ impl WriteJob {
     }
 
     fn is_finished(&self) -> bool {
-        self.state.lock().unwrap().finished
+        self.state
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .finished
     }
 
     /// Waits for run() to end and takes its output.
     fn take_output(&self) -> JobOutput {
-        let mut state = self.state.lock().unwrap();
+        let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
         while !state.finished {
-            state = self.finished.wait(state).unwrap();
+            state = self
+                .finished
+                .wait(state)
+                .unwrap_or_else(PoisonError::into_inner);
         }
         state.output.take().expect("a finished job's output")
     }

@@ -11,7 +11,7 @@
 //!   one on white space; here the lone half is already gone (see [`crate::frontmatter`]) and the
 //!   string is split.
 
-use std::collections::HashSet;
+use std::collections::BTreeSet;
 
 use brulion_util::unicode::{is_letter_or_number, is_mark, nfc, to_lower};
 
@@ -343,7 +343,7 @@ pub fn frontmatter_get<'a>(data: &'a VariantMap, keys: &[&str]) -> Option<&'a Va
 
 /// Deduplicate case-insensitively (NFC), keeping the first spelling.
 pub fn unique_case_insensitive<S: AsRef<str>>(items: &[S]) -> Vec<String> {
-    let mut seen = HashSet::new();
+    let mut seen = BTreeSet::new();
     let mut out = Vec::new();
     for s in items {
         let s = s.as_ref();

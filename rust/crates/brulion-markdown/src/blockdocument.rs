@@ -54,7 +54,7 @@
 //! * `adopt_uids` does not assert that uids stay unique (the C++ does in debug builds).
 
 use std::borrow::Cow;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, LazyLock};
@@ -261,7 +261,7 @@ struct BlockDeltaSide {
     /// The run's uids in order (from [`BlockDeltaData::first`]).
     run: Vec<u64>,
     /// Blocks of the run that the other version does not have.
-    only: HashMap<u64, BlockSource>,
+    only: BTreeMap<u64, BlockSource>,
 }
 
 #[derive(Debug)]
@@ -269,7 +269,7 @@ struct BlockDeltaData {
     /// The run's first block (the same index in both versions).
     first: usize,
     side: [BlockDeltaSide; 2],
-    both: HashMap<u64, BlockOwnEdit>,
+    both: BTreeMap<u64, BlockOwnEdit>,
 }
 
 /// The document's blocks at one moment — their uids and exact text, and the document's edges —
@@ -410,16 +410,16 @@ fn diff_runs(
         count: counts[0],
         edges: older_edges,
         run: Vec::new(),
-        only: HashMap::new(),
+        only: BTreeMap::new(),
     };
     let mut side1 = BlockDeltaSide {
         count: counts[1],
         edges: newer_edges,
         run: Vec::new(),
-        only: HashMap::new(),
+        only: BTreeMap::new(),
     };
-    let mut both: HashMap<u64, BlockOwnEdit> = HashMap::new();
-    let in_newer: HashMap<u64, usize> = (p..newer.len() - s).map(|k| (newer[k].uid, k)).collect();
+    let mut both: BTreeMap<u64, BlockOwnEdit> = BTreeMap::new();
+    let in_newer: BTreeMap<u64, usize> = (p..newer.len() - s).map(|k| (newer[k].uid, k)).collect();
     for o in &older[p..older.len() - s] {
         side0.run.push(o.uid);
         let Some(&found) = in_newer.get(&o.uid) else {
@@ -470,7 +470,7 @@ fn convert_run(
         return None;
     }
     // Blocks in both versions: their index in `run`.
-    let mut kept: HashMap<u64, usize> = HashMap::new();
+    let mut kept: BTreeMap<u64, usize> = BTreeMap::new();
     for (k, b) in run.iter().enumerate() {
         if b.uid != have.run[k] {
             return None;
@@ -829,7 +829,7 @@ impl BlockDocument {
 
     fn set_content_from(&mut self, content: &str, previous: &[Item]) {
         // The parsed blocks of `previous` by text and options.
-        let mut parsed: HashMap<(&str, bool, bool), usize> = HashMap::with_capacity(previous.len());
+        let mut parsed: BTreeMap<(&str, bool, bool), usize> = BTreeMap::new();
         for (k, it) in previous.iter().enumerate() {
             parsed.insert((&it.own, it.frontmatter_allowed, it.properties_allowed), k);
         }
@@ -1196,7 +1196,7 @@ impl BlockDocument {
         let target = convert_run(d, from, to, &self.sources_of(d.first, d.first + n))?;
 
         let before = self.snapshot();
-        let current: HashMap<u64, usize> = (d.first..d.first + n)
+        let current: BTreeMap<u64, usize> = (d.first..d.first + n)
             .map(|k| (self.items[k].entry.uid, k))
             .collect();
         // The version's run: a block that is here keeps its parse unless its own text changes (its
@@ -1746,13 +1746,13 @@ impl BlockDocument {
             }
             return r;
         }
-        let old_version: HashMap<u64, u64> = before
+        let old_version: BTreeMap<u64, u64> = before
             .uids
             .iter()
             .copied()
             .zip(before.versions.iter().copied())
             .collect();
-        let now: HashSet<u64> = self.items.iter().map(|it| it.entry.uid).collect();
+        let now: BTreeSet<u64> = self.items.iter().map(|it| it.entry.uid).collect();
 
         // 1. Removed rows (runs from the end so earlier indices stay valid).
         let mut work = before.uids.clone();
@@ -2919,7 +2919,7 @@ impl BlockDocument {
     }
 
     /// Internal: the block ids of this document (what `ensureBlockId` avoids besides the vault's).
-    pub fn block_ids(&self) -> HashSet<&str> {
+    pub fn block_ids(&self) -> BTreeSet<&str> {
         self.items
             .iter()
             .filter(|it| !it.entry.block_id.is_empty())

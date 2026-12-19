@@ -15,7 +15,7 @@
 //! * Rows are `usize` (an invalid row, the C++'s `-1`, is any row past the end).
 
 use std::borrow::Cow;
-use std::collections::HashSet;
+use std::collections::BTreeSet;
 
 use crate::blockdocument::{BlockDocument, RowRange, needs_blank_line};
 use crate::encrypted::{may_contain_encrypted, replace_encrypted_fragments};
@@ -470,7 +470,7 @@ pub fn top_rows(doc: &BlockDocument, rows: &[usize]) -> Vec<usize> {
         .collect();
     out.sort_unstable();
     out.dedup();
-    let rows_in: HashSet<usize> = out.iter().copied().collect();
+    let rows_in: BTreeSet<usize> = out.iter().copied().collect();
     out.retain(|&r| {
         let mut p = doc.parent(r);
         while let Some(q) = p {

@@ -12,7 +12,7 @@
 //!   `from = to = `[`NO_RANGE`] (the C++'s -1).
 
 use jiff::tz::TimeZone;
-use std::collections::HashMap;
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use brulion_util::paths::{basename, dirname, join, normalize, strip_markdown_extension};
@@ -604,7 +604,7 @@ pub fn rename_tags(
 /// [`crate::find_note_tags`] whose key (lower-case NFC, without '#'; trailing '/' ignored) `names`
 /// maps is written as the mapped name (trimmed), in its own form as [`rename_tags`] writes a new
 /// name. Names no tag can hold leave their tags as they are.
-pub fn retarget_tags(content: &str, names: &HashMap<String, String>) -> String {
+pub fn retarget_tags(content: &str, names: &BTreeMap<String, String>) -> String {
     if names.is_empty() {
         return content.to_string();
     }
@@ -705,7 +705,7 @@ pub fn retarget_links(content: &str, edits: &[LinkEdit], links: Option<&[Link]>)
         return content.to_string();
     }
     // The edits by range; only ranges of links the parser reports are rewritten.
-    let mut by_start: HashMap<usize, &LinkEdit> = HashMap::new();
+    let mut by_start: BTreeMap<usize, &LinkEdit> = BTreeMap::new();
     for e in edits {
         if e.to > e.from && e.to <= content.len() {
             by_start.insert(e.from, e);

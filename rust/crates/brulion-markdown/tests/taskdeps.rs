@@ -3,7 +3,7 @@
 //! `taskdeps_parse.rs`.
 
 use jiff::tz::TimeZone;
-use std::collections::HashSet;
+use std::collections::BTreeSet;
 
 use brulion_markdown::{
     SubtaskProgress, VaultConfig, add_task_dependency, generate_task_id, is_valid_task_id,
@@ -28,7 +28,7 @@ fn valid_ids() {
 
 #[test]
 fn generate() {
-    let mut seen: HashSet<String> = HashSet::new();
+    let mut seen: BTreeSet<String> = BTreeSet::new();
     for _ in 0..50 {
         let id = generate_task_id(|c| seen.contains(c));
         assert_eq!(id.len(), 6);

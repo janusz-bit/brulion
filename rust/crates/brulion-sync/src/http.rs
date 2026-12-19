@@ -13,7 +13,6 @@
 //! checks the size limit for the ones that do not.
 
 use std::cell::{Cell, RefCell};
-use std::collections::HashMap;
 use std::io::Read;
 use std::rc::Rc;
 
@@ -164,13 +163,20 @@ pub fn body_limit(max_body_bytes: i64) -> i64 {
     }
 }
 
+/// HTTP response headers indexed by lower-cased header name.
+#[expect(
+    clippy::disallowed_types,
+    reason = "public HTTP header lookup map constructed by brulion-cli and src-tauri; looked up by lower-cased name and never serialized in iteration order"
+)]
+pub type TransportHeaders = std::collections::HashMap<String, String>;
+
 /// `HttpResponse`.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct TransportResponse {
     /// HTTP status; 0 = no HTTP answer (see `network_error`).
     pub status: i32,
     /// Names in lower case.
-    pub headers: HashMap<String, String>,
+    pub headers: TransportHeaders,
     pub body: Vec<u8>,
     /// Transport failure (DNS, refused, TLS, timeout).
     pub network_error: String,

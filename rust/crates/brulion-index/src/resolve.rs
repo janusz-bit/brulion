@@ -14,7 +14,6 @@
 
 use std::cell::OnceCell;
 use std::cmp::Ordering;
-use std::collections::HashMap;
 use std::sync::Arc;
 
 use brulion_util::paths;
@@ -403,7 +402,11 @@ impl NoteNames {
     }
 }
 
-type Map = HashMap<String, PathSet>;
+#[expect(
+    clippy::disallowed_types,
+    reason = "O(1) inverted link-resolution lookup tables queried by key; callers sort results deterministically"
+)]
+type Map = std::collections::HashMap<String, PathSet>;
 
 #[derive(Debug, Clone, Copy)]
 enum Field {

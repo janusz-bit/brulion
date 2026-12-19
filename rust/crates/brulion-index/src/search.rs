@@ -33,7 +33,7 @@
 //!   shared `QList`s are.
 
 use std::cmp::Ordering;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering as AtomicOrdering};
 
@@ -154,6 +154,10 @@ static REVISIONS: AtomicU64 = AtomicU64::new(0);
 
 /// The full-text index (see the module documentation). Not thread-safe; incremental.
 #[derive(Debug, Default)]
+#[expect(
+    clippy::disallowed_types,
+    reason = "by_id is an O(1) document-id lookup table; ids() explicitly sorts keys before returning"
+)]
 pub struct SearchIndex {
     postings: BTreeMap<TermKey, Term>,
     /// By term id: the term's key (`None`: a free id).
@@ -163,7 +167,7 @@ pub struct SearchIndex {
     free_overflow: Vec<u32>,
     docs: Vec<Doc>,
     free: Vec<u32>,
-    by_id: HashMap<String, u32>,
+    by_id: std::collections::HashMap<String, u32>,
     total_length: [u64; FIELD_COUNT],
     revision: u64,
 }
@@ -201,7 +205,12 @@ impl SearchIndex {
     /// Tokenise a document (pure: any thread).
     pub fn prepare<S: AsRef<str>>(title: &str, aliases: &[S], content: &str) -> Document {
         let mut out = Document::default();
-        let mut counts: HashMap<String, FieldCounts> = HashMap::new();
+        #[expect(
+            clippy::disallowed_types,
+            reason = "O(1) per-token frequency counter whose entries are sorted lexicographically into out.terms before returning"
+        )]
+        let mut counts: std::collections::HashMap<String, FieldCounts> =
+            std::collections::HashMap::new();
         let mut add = |text: &str, field: usize, out: &mut Document| {
             let folded = fold_key(text);
             for_each_token(&folded, |token| {
@@ -411,7 +420,12 @@ impl SearchIndex {
 
     fn expand(&self, term: &str, prefix: bool) -> Vec<Expansion<'_>> {
         let mut out: Vec<Expansion<'_>> = Vec::new();
-        let mut seen: HashMap<*const str, usize> = HashMap::new();
+        #[expect(
+            clippy::disallowed_types,
+            reason = "pointer-keyed deduplication lookup during query expansion; results stay in insertion order in out"
+        )]
+        let mut seen: std::collections::HashMap<*const str, usize> =
+            std::collections::HashMap::new();
         let term_units: Vec<u16> = term.encode_utf16().collect();
         let len = term_units.len() as f64;
         let key = TermKey(Arc::from(term));

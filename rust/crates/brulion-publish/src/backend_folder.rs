@@ -3,7 +3,7 @@
 //! server's own files) are never looked at (`backend_folder.cpp`).
 
 use std::cell::Cell;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::Path;
 use std::rc::{Rc, Weak};
@@ -203,13 +203,13 @@ fn work(job: &Job) {
         return;
     }
     let mut report = report_for(job, &plan);
-    let mut written: HashMap<String, String> = HashMap::new();
-    let mut deleted: HashSet<String> = HashSet::new();
+    let mut written: BTreeMap<String, String> = BTreeMap::new();
+    let mut deleted: BTreeSet<String> = BTreeSet::new();
     let total = plan.count(FileAction::Upload)
         + plan.count(FileAction::Update)
         + plan.count(FileAction::Delete);
     let mut done = 0;
-    let mut emptied: HashSet<String> = HashSet::new();
+    let mut emptied: BTreeSet<String> = BTreeSet::new();
     for p in &plan.files {
         let file = format!("{root}/{}", p.path);
         if !is_safe_relative(&p.path) {

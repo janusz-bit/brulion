@@ -9,7 +9,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::{Read, Write};
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use crate::fs::{CreateError, FsWriter, Kind, Meta, Replaced, Target, VaultFs, VaultWatcher};
 
@@ -283,7 +283,7 @@ impl State {
     fn event(&self, path: &str, is_dir: bool) {
         for w in &self.watchers {
             if let Some(w) = w.upgrade() {
-                let mut w = w.lock().unwrap();
+                let mut w = w.lock().unwrap_or_else(PoisonError::into_inner);
                 let watched = if is_dir {
                     w.dirs.contains(path)
                 } else {
@@ -346,7 +346,7 @@ impl MemFs {
     }
 
     fn lock(&self) -> MutexGuard<'_, State> {
-        self.state.lock().unwrap()
+        self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     /// How the file system stamps changes from now on.
@@ -1116,11 +1116,17 @@ impl std::fmt::Debug for MemWatchHandle {
 impl MemWatchHandle {
     /// The events since the last call: (absolute path, is a folder), in order, duplicates kept.
     pub fn take_events(&self) -> Vec<(String, bool)> {
-        std::mem::take(&mut self.state.lock().unwrap().events)
+        std::mem::take(
+            &mut self
+                .state
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .events,
+        )
     }
     /// The watched folders, then the watched files (each sorted).
     pub fn watched(&self) -> Vec<String> {
-        let s = self.state.lock().unwrap();
+        let s = self.state.lock().unwrap_or_else(PoisonError::into_inner);
         s.dirs.iter().chain(s.files.iter()).cloned().collect()
     }
 }
@@ -1131,10 +1137,18 @@ impl VaultWatcher for MemWatcher {
         for p in paths {
             match self.fs.metadata(p) {
                 Some(meta) if meta.is_dir() => {
-                    self.state.lock().unwrap().dirs.insert(p.clone());
+                    self.state
+                        .lock()
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .dirs
+                        .insert(p.clone());
                 }
                 Some(meta) if meta.exists() => {
-                    self.state.lock().unwrap().files.insert(p.clone());
+                    self.state
+                        .lock()
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .files
+                        .insert(p.clone());
                 }
                 _ => failed.push(p.clone()),
             }
@@ -1142,17 +1156,29 @@ impl VaultWatcher for MemWatcher {
         failed
     }
     fn remove_paths(&mut self, paths: &[String]) {
-        let mut s = self.state.lock().unwrap();
+        let mut s = self.state.lock().unwrap_or_else(PoisonError::into_inner);
         for p in paths {
             s.dirs.remove(p);
             s.files.remove(p);
         }
     }
     fn directories(&self) -> Vec<String> {
-        self.state.lock().unwrap().dirs.iter().cloned().collect()
+        self.state
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .dirs
+            .iter()
+            .cloned()
+            .collect()
     }
     fn files(&self) -> Vec<String> {
-        self.state.lock().unwrap().files.iter().cloned().collect()
+        self.state
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .files
+            .iter()
+            .cloned()
+            .collect()
     }
 }
 

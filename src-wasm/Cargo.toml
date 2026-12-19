@@ -47,12 +47,22 @@ brulion-tr = { path = "../rust/crates/brulion-tr" }
 # a host without /usr/share/zoneinfo); on wasm32 `tzdb-bundle-platform` bundles it already.
 jiff = { version = "1.1", default-features = false, features = ["std", "alloc", "tzdb-bundle-always"] }
 
-[lints.rust]
+[workspace.lints.rust]
 unsafe_code = "forbid"
 missing_debug_implementations = "warn"
+static_mut_refs = "warn"
+unsafe_op_in_unsafe_fn = "warn"
+unused_lifetimes = "warn"
+unused_import_braces = "warn"
 
-[lints.clippy]
+[workspace.lints.clippy]
 all = { level = "warn", priority = -1 }
+dbg_macro = "warn"
+invalid_upcast_comparisons = "warn"
+default_union_representation = "warn"
+
+[lints]
+workspace = true
 
 [profile.release]
 lto = "thin"

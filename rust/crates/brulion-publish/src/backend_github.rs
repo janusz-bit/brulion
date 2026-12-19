@@ -5,7 +5,7 @@
 //! (`backend_github.cpp`).
 
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::BTreeMap;
 use std::rc::{Rc, Weak};
 
 use brulion_github::{
@@ -69,7 +69,7 @@ struct State {
     blob_index: usize,
     blob_total: usize,
     /// Git blob id → the blob made (the same id).
-    blobs: HashMap<String, String>,
+    blobs: BTreeMap<String, String>,
     commit: String,
     pages_url: String,
     pages_folder: String,
@@ -655,8 +655,8 @@ impl GitHubBackend {
         let job = self.job();
         let st = self.st.borrow();
         let mut r = report_for(&job, &st.plan);
-        let mut written: HashMap<String, String> = HashMap::new();
-        let mut deleted = std::collections::HashSet::new();
+        let mut written: BTreeMap<String, String> = BTreeMap::new();
+        let mut deleted = std::collections::BTreeSet::new();
         for p in &st.plan.files {
             if matches!(p.action, FileAction::Upload | FileAction::Update) && st.committed {
                 if let Some(f) = job.site.file(&p.path) {
