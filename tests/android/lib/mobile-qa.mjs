@@ -21,6 +21,12 @@ export const BUCKETS = [
   { key: 'settingsSections', label: 'Settings sections', snapshotKey: 'settingsSections', platforms: null },
   { key: 'overlays', label: 'Shell overlays & modals', snapshotKey: 'overlays', platforms: null },
   { key: 'surfaces', label: 'Shell chrome surfaces', snapshotKey: 'surfaces', platforms: null },
+  {
+    key: 'menus',
+    label: 'Hover controls, dropdowns, popovers & context menus',
+    snapshotKey: 'menus',
+    platforms: null,
+  },
   { key: 'nativeAndroid', label: 'Native Android surfaces', snapshotKey: null, platforms: ['android'] },
   { key: 'nativeDesktop', label: 'Native Desktop surfaces', snapshotKey: null, platforms: ['desktop'] },
 ];
@@ -260,6 +266,138 @@ export function verifyPairwiseCoverage(dimensions, rows) {
     totalPairs: required.size,
     coveredPairs: seen.size,
     missingPairs,
+  };
+}
+
+// --- Popup / dropdown / popover geometry & reachability health --------------------------------
+
+function normalizeRect(rect) {
+  if (!rect || typeof rect !== 'object') return null;
+  const left = Number.isFinite(rect.left) ? rect.left : Number(rect.x);
+  const top = Number.isFinite(rect.top) ? rect.top : Number(rect.y);
+  const width = Number.isFinite(rect.width)
+    ? rect.width
+    : Number.isFinite(rect.right) && Number.isFinite(left)
+      ? rect.right - left
+      : Number.NaN;
+  const height = Number.isFinite(rect.height)
+    ? rect.height
+    : Number.isFinite(rect.bottom) && Number.isFinite(top)
+      ? rect.bottom - top
+      : Number.NaN;
+  if (![left, top, width, height].every(Number.isFinite)) return null;
+  return {
+    left,
+    top,
+    right: left + width,
+    bottom: top + height,
+    width,
+    height,
+  };
+}
+
+/**
+ * Evaluates whether an open menu, dropdown, popover, tooltip, or hover-revealed toolbar fits
+ * cleanly inside the viewport without clipping, flips properly near bottom/right edges, and
+ * exposes non-obscured interactive options.
+ */
+export function evaluatePopupHealth({
+  objectName = 'popup',
+  rect,
+  viewport,
+  anchorRect = null,
+  placement = null,
+  items = [],
+  tolerancePx = 2,
+  requireActionableItems = true,
+  checkVerticalBounds = true,
+} = {}) {
+  const box = normalizeRect(rect);
+  const vw = Number(viewport?.width ?? 0);
+  const vh = Number(viewport?.height ?? 0);
+  const issues = [];
+  const clippedEdges = [];
+
+  if (!box || box.width <= 0 || box.height <= 0) {
+    issues.push(`${objectName}: popup box is collapsed or missing (${JSON.stringify(rect)})`);
+    return {
+      ok: false,
+      objectName,
+      placement,
+      clippedEdges,
+      obscuredItems: [],
+      actionableCount: 0,
+      flippedVertical: false,
+      shiftedHorizontal: false,
+      issues,
+    };
+  }
+
+  if (vw > 0) {
+    if (box.left < -tolerancePx) clippedEdges.push('left');
+    if (box.right > vw + tolerancePx) clippedEdges.push('right');
+  }
+  if (checkVerticalBounds && vh > 0) {
+    if (box.top < -tolerancePx) clippedEdges.push('top');
+    if (box.bottom > vh + tolerancePx) clippedEdges.push('bottom');
+  }
+  if (clippedEdges.length > 0) {
+    issues.push(
+      `${objectName}: clipped past viewport ${clippedEdges.join('/')} edge(s) ` +
+        `(rect ${Math.round(box.left)},${Math.round(box.top)}..${Math.round(box.right)},${Math.round(box.bottom)} ` +
+        `in ${Math.round(vw)}x${Math.round(vh)})`,
+    );
+  }
+
+  const anchor = normalizeRect(anchorRect);
+  let flippedVertical = placement === 'above';
+  let shiftedHorizontal = false;
+  if (anchor && vh > 0 && checkVerticalBounds) {
+    const wouldOverflowBottom = anchor.bottom + box.height > vh + tolerancePx;
+    if (wouldOverflowBottom) {
+      if (box.bottom <= anchor.top + tolerancePx || placement === 'above' || placement === 'sheet') {
+        flippedVertical = true;
+      } else if (clippedEdges.includes('bottom')) {
+        issues.push(`${objectName}: failed to flip above anchor near bottom viewport edge`);
+      }
+    }
+  }
+  if (anchor && vw > 0) {
+    const wouldOverflowRight = anchor.left + box.width > vw + tolerancePx;
+    if (wouldOverflowRight && box.right <= vw + tolerancePx) {
+      shiftedHorizontal = true;
+    }
+  }
+
+  const obscuredItems = [];
+  let actionableCount = 0;
+  for (const item of items ?? []) {
+    if (!item || item.visible === false) continue;
+    if (item.onScreen !== false && item.obscured === true) {
+      obscuredItems.push(item.objectName || item.text || item.type || 'item');
+      continue;
+    }
+    if (item.enabled !== false) {
+      actionableCount += 1;
+    }
+  }
+  if (obscuredItems.length > 0) {
+    issues.push(`${objectName}: obscured interactive option(s): ${obscuredItems.join(', ')}`);
+  }
+  if (requireActionableItems && actionableCount === 0) {
+    issues.push(`${objectName}: no reachable actionable options inside open popup`);
+  }
+
+  return {
+    ok: issues.length === 0,
+    objectName,
+    placement,
+    clippedEdges,
+    obscuredItems,
+    actionableCount,
+    flippedVertical,
+    shiftedHorizontal,
+    issues,
   };
 }
 

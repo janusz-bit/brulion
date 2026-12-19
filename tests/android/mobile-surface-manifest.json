@@ -36,6 +36,11 @@
       "id": "desktop-native",
       "title": "Desktop chrome, shortcuts, window & OS integration",
       "summary": "Desktop Rail, PageTree, TabStrip, StatusBar, Inspector, Focus Mode, split panes, keyboard shortcuts, window sizes, tray, file dialogs, and spellcheck dictionaries."
+    },
+    {
+      "id": "menus",
+      "title": "Hover toolbars, dropdowns, popovers & context menus",
+      "summary": "Hover/focus-revealed toolbars (.met-img__bar, Rail expansion & tooltips), dropdown More/sort/filter menus, SlashMenu, BlockMenu, PageTree & table popovers, and mobile action sheets."
     }
   ],
   "seedArtifacts": [
@@ -781,6 +786,354 @@
       "testid": "inspector",
       "howToReach": "Right panel on desktop (`Ctrl+\\` toggles)",
       "optionsToCheck": ["outline, links, comments, day, graph, and stack tabs render cleanly"]
+    }
+  ],
+  "menus": [
+    {
+      "id": "image-embed-toolbar",
+      "domain": "menus",
+      "kind": "hover-toolbar",
+      "automated": "agent",
+      "automatedByPlatform": { "desktop": "auto" },
+      "platforms": ["desktop", "android"],
+      "requiresSeed": ["pages", "attachments"],
+      "triggerTestid": "image-toolbar-toggle-0",
+      "testid": "image-toolbar-0",
+      "dismissible": ["escape", "outside-click", "pointer-leave"],
+      "howToReach": "Desktop: hover, focus, or click image-toolbar-toggle-0 on embedded image; Mobile: focus figure or set data-bar-open=true (renders statically below image without covering it)",
+      "optionsToCheck": [
+        "reveals frame, backing, copy, save/share, and reveal actions without opening lightbox",
+        "stays inside viewport with zero obscured buttons",
+        "Escape and outside click close toolbar and drop focus-within cleanly"
+      ]
+    },
+    {
+      "id": "rail-hover-tooltips",
+      "domain": "menus",
+      "kind": "hover-toolbar",
+      "automated": "auto",
+      "platforms": ["desktop"],
+      "triggerTestid": "desktop-rail-nav",
+      "testid": "shell-rail-focus-tip",
+      "dismissible": ["escape", "pointer-leave"],
+      "howToReach": "Desktop: hover desktop-rail to expand labels (data-expanded=true); collapse rail and Tab-focus a rail button to reveal shell-rail-focus-tip tooltip",
+      "optionsToCheck": [
+        "hover widens rail smoothly without vertical metric shift or horizontal page overflow",
+        "keyboard Tab focus tooltip renders unclipped inside viewport",
+        "Escape and pointer clicks dismiss tooltip cleanly"
+      ]
+    },
+    {
+      "id": "block-context-menu",
+      "domain": "menus",
+      "kind": "context-menu",
+      "automated": "auto",
+      "platforms": ["desktop", "android"],
+      "requiresSeed": ["pages"],
+      "triggerTestid": "block-actions-*",
+      "testid": "block-menu",
+      "dismissible": ["escape", "outside-click", "back"],
+      "howToReach": "Desktop: focus block and click block-actions-* (or right-click block handle); Mobile: tap block-actions-* or long-press block row",
+      "optionsToCheck": [
+        "flips above anchor near bottom viewport edge (data-placement=above|below on desktop, sheet on mobile)",
+        "copy/tools/structure groups and menu items are reachable with obscured !== true",
+        "Escape, outside click, and Android Back dismiss menu cleanly"
+      ]
+    },
+    {
+      "id": "slash-command-menu",
+      "domain": "menus",
+      "kind": "popover",
+      "automated": "auto",
+      "platforms": ["desktop", "android"],
+      "requiresSeed": ["pages"],
+      "triggerTestid": "mkb-slash",
+      "testid": "editor-autocomplete",
+      "dismissible": ["escape", "outside-click"],
+      "howToReach": "Desktop: focus editable block and type '/'; Mobile: tap mkb-slash on MobileKeyboardBar or type '/'",
+      "optionsToCheck": [
+        "opens listbox with data-kind=slash and slash-menu-open-date-picker shortcut",
+        "flips above caret near bottom edge without clipping",
+        "Escape closes listbox cleanly without corrupting block text"
+      ]
+    },
+    {
+      "id": "page-more-menu",
+      "domain": "menus",
+      "kind": "dropdown",
+      "automated": "auto",
+      "platforms": ["desktop"],
+      "requiresSeed": ["pages"],
+      "triggerTestid": "page-desktop-more-btn",
+      "testid": "page-desktop-more-menu",
+      "dismissible": ["escape", "outside-click"],
+      "howToReach": "PageView desktop header -> click page-desktop-more-btn (...)",
+      "optionsToCheck": [
+        "grouped Insert, AI, and Page menu actions stay inside right/bottom viewport edges",
+        "no menu item is obscured",
+        "Escape and outside click close dropdown cleanly"
+      ]
+    },
+    {
+      "id": "page-mobile-actions-sheet",
+      "domain": "menus",
+      "kind": "sheet-menu",
+      "automated": "auto",
+      "platforms": ["android"],
+      "requiresSeed": ["pages"],
+      "triggerTestid": "page-mobile-actions-btn",
+      "testid": "page-mobile-menu",
+      "dismissible": ["escape", "outside-click", "back"],
+      "howToReach": "PageView mobile top bar -> tap page-mobile-actions-btn (...)",
+      "optionsToCheck": [
+        "sheet fits phone viewport width without clipping or obscured actions",
+        "export, drawing, icon/cover, history, QR, and encrypt actions reachable",
+        "page-mobile-menu-close, Escape, and Android Back dismiss cleanly"
+      ]
+    },
+    {
+      "id": "page-icon-cover-popover",
+      "domain": "menus",
+      "kind": "popover",
+      "automated": "auto",
+      "platforms": ["desktop"],
+      "requiresSeed": ["pages"],
+      "triggerTestid": "page-icon-cover-btn",
+      "testid": "page-icon-cover-popover",
+      "dismissible": ["escape", "outside-click"],
+      "howToReach": "PageView -> page-desktop-more-btn -> page-icon-cover-btn",
+      "optionsToCheck": [
+        "icon presets and gradient/vault cover tabs fit inside viewport without clipping",
+        "buttons inside popover have obscured !== true",
+        "Escape and outside click dismiss popover"
+      ]
+    },
+    {
+      "id": "journal-jump-popover",
+      "domain": "menus",
+      "kind": "popover",
+      "automated": "auto",
+      "platforms": ["desktop", "android"],
+      "requiresSeed": ["journal"],
+      "triggerTestid": "journal-jump-btn",
+      "testid": "journal-jump-dialog",
+      "dismissible": ["escape", "outside-click", "back"],
+      "howToReach": "JournalView -> click/tap journal-jump-btn (or Ctrl+G; mobile also exposes Go to day in mobile-overflow-menu)",
+      "optionsToCheck": [
+        "date input, natural-language Polish date presets, and Go/Cancel buttons fit viewport",
+        "no control is obscured",
+        "Escape and Cancel dismiss cleanly"
+      ]
+    },
+    {
+      "id": "tasks-filter-sort-panel",
+      "domain": "menus",
+      "kind": "dropdown",
+      "automated": "auto",
+      "platforms": ["desktop", "android"],
+      "requiresSeed": ["tasks"],
+      "triggerTestid": "tasks-filter-toggle",
+      "testid": "tasks-filter-panel",
+      "dismissible": ["toggle"],
+      "howToReach": "TasksView -> click/tap tasks-filter-toggle",
+      "optionsToCheck": [
+        "priority/status chips and tag/page/group/sort selects fit viewport without horizontal overflow",
+        "filter and sort controls have obscured !== true",
+        "clicking tasks-filter-toggle again collapses panel cleanly"
+      ]
+    },
+    {
+      "id": "task-status-menu",
+      "domain": "menus",
+      "kind": "context-menu",
+      "automated": "agent",
+      "automatedByPlatform": { "desktop": "auto" },
+      "platforms": ["desktop", "android"],
+      "requiresSeed": ["tasks"],
+      "testid": "task-status-menu",
+      "dismissible": ["escape", "outside-click", "back"],
+      "howToReach": "TasksView -> right-click (desktop) or long-press (mobile) a task checkbox",
+      "optionsToCheck": [
+        "clamps inside viewport edges (flips above anchor near bottom; bottom sheet on mobile)",
+        "all 7 task states, priority buttons, and dependencies entry are not obscured",
+        "Escape, outside click, and Back dismiss menu cleanly"
+      ]
+    },
+    {
+      "id": "calendar-add-event-popover",
+      "domain": "menus",
+      "kind": "popover",
+      "automated": "auto",
+      "platforms": ["desktop", "android"],
+      "requiresSeed": ["tasks", "reminders"],
+      "triggerTestid": "calendar-add-btn",
+      "testid": "calendar-add-dialog",
+      "dismissible": ["escape", "outside-click", "back"],
+      "howToReach": "CalendarView header -> click/tap calendar-add-btn (alongside month/week/day/agenda switcher)",
+      "optionsToCheck": [
+        "event/task/reminder form fits viewport with zero horizontal overflow",
+        "title input, target picker, and submit button are not obscured",
+        "Escape and Back dismiss dialog cleanly"
+      ]
+    },
+    {
+      "id": "bases-columns-popover",
+      "domain": "menus",
+      "kind": "popover",
+      "automated": "auto",
+      "platforms": ["desktop", "android"],
+      "requiresSeed": ["bases"],
+      "triggerTestid": "base-columns-btn",
+      "testid": "base-columns-popover",
+      "dismissible": ["escape", "outside-click", "back"],
+      "howToReach": "BasesView (QA-Tablica.base) -> click/tap base-columns-btn (alongside base-sort-select, base-group-select, base-view-tab-*, base-query-toggle)",
+      "optionsToCheck": [
+        "column search, checkboxes, and Show all / Hide all fit inside right/bottom viewport edges",
+        "no checkbox or action button is obscured",
+        "Escape, outside click, and Android Back dismiss popover cleanly"
+      ]
+    },
+    {
+      "id": "allpages-sort-filter-controls",
+      "domain": "menus",
+      "kind": "dropdown",
+      "automated": "auto",
+      "platforms": ["desktop", "android"],
+      "requiresSeed": ["pages"],
+      "triggerTestid": "allpages-bulk-tag",
+      "testid": "allpages-bulk-tag-popover",
+      "dismissible": ["escape", "toggle"],
+      "howToReach": "AllPagesView -> sort/direction selects (allpages-sort-select, allpages-sort-direction), filter chips, and row select -> allpages-bulk-tag popover",
+      "optionsToCheck": [
+        "sort dropdown, direction toggle, and filter chips fit viewport without overflow",
+        "selecting a page opens allpages-bulk-bar and allpages-bulk-tag-popover inside viewport",
+        "Escape closes bulk tag popover and allpages-bulk-clear dismisses bulk bar"
+      ]
+    },
+    {
+      "id": "pagetree-context-menu",
+      "domain": "menus",
+      "kind": "context-menu",
+      "automated": "auto",
+      "platforms": ["desktop"],
+      "requiresSeed": ["pages"],
+      "triggerTestid": "page-tree",
+      "testid": "pagetree-context-menu",
+      "dismissible": ["escape", "outside-click"],
+      "howToReach": "Desktop PageTree -> right-click a folder or page row (e.g. Brulion QA Przegląd)",
+      "optionsToCheck": [
+        "menu clamps inside viewport edges even for rows near bottom of sidebar",
+        "rename, move, favorite, duplicate/link, and delete items are reachable and not obscured",
+        "Escape and outside click dismiss context menu cleanly"
+      ]
+    },
+    {
+      "id": "table-column-popover",
+      "domain": "menus",
+      "kind": "popover",
+      "automated": "agent",
+      "automatedByPlatform": { "desktop": "auto" },
+      "platforms": ["desktop", "android"],
+      "requiresSeed": ["pages"],
+      "triggerTestid": "itable-col-menu-0",
+      "testid": "itable-sort-filter-popover",
+      "dismissible": ["escape", "outside-click"],
+      "howToReach": "PageView with Markdown table -> activate table cell (itable-cell-0-0) and click/tap itable-col-menu-0",
+      "optionsToCheck": [
+        "sort ascending/descending, apply to source, column move/add/delete, and filter input stay inside viewport",
+        "no popover option is obscured",
+        "Escape and outside click dismiss popover cleanly"
+      ]
+    },
+    {
+      "id": "date-chip-menu",
+      "domain": "menus",
+      "kind": "popover",
+      "automated": "agent",
+      "platforms": ["desktop", "android"],
+      "requiresSeed": ["pages", "reminders"],
+      "triggerTestid": "date-chip-due-*",
+      "testid": "date-chip-menu",
+      "dismissible": ["escape", "outside-click", "back"],
+      "howToReach": "Click/tap a due, scheduled, or reminder date chip on a block in JournalView or PageView",
+      "optionsToCheck": [
+        "quick date shortcuts, time input, alarm toggle, and recurrence chips flip cleanly near bottom edge (sheet on mobile)",
+        "Escape, outside click, and Back save/dismiss without clipping"
+      ]
+    },
+    {
+      "id": "spell-popover",
+      "domain": "menus",
+      "kind": "context-menu",
+      "automated": "agent",
+      "platforms": ["desktop"],
+      "requiresSeed": ["pages"],
+      "testid": "spell-popover",
+      "dismissible": ["escape", "outside-click"],
+      "howToReach": "Enable Hunspell spellcheck and right-click a misspelled word in PageView or JournalView",
+      "optionsToCheck": [
+        "suggestions, add-to-dictionary, ignore, and more block actions stay inside viewport",
+        "Escape and outside click dismiss popover"
+      ]
+    },
+    {
+      "id": "link-hover-preview",
+      "domain": "menus",
+      "kind": "hover-toolbar",
+      "automated": "agent",
+      "platforms": ["desktop"],
+      "requiresSeed": ["pages"],
+      "dismissible": ["escape", "pointer-leave"],
+      "howToReach": "Hover a [[wiki-link]] in PageView or JournalView on desktop",
+      "optionsToCheck": [
+        "preview tooltip flips cleanly inside viewport edges and renders Polish diacritics intact",
+        "pointer leave and Escape dismiss preview"
+      ]
+    },
+    {
+      "id": "typed-property-type-menu",
+      "domain": "menus",
+      "kind": "dropdown",
+      "automated": "agent",
+      "platforms": ["desktop", "android"],
+      "requiresSeed": ["pages"],
+      "testid": "typed-prop-type-menu",
+      "dismissible": ["escape", "outside-click"],
+      "howToReach": "PageView -> expand page-properties-toggle -> click a property type icon",
+      "optionsToCheck": [
+        "all property type options (text, number, date, checkbox, tags, list) fit viewport without clipping",
+        "Escape and outside click dismiss menu"
+      ]
+    },
+    {
+      "id": "agents-destination-menu",
+      "domain": "menus",
+      "kind": "dropdown",
+      "automated": "agent",
+      "platforms": ["desktop"],
+      "testid": "agents-destination-menu",
+      "dismissible": ["escape", "outside-click"],
+      "howToReach": "AgentsView on desktop (outer rail folded) -> click Agents destination switcher dropdown",
+      "optionsToCheck": [
+        "all rail destinations render inside viewport without clipping or obscured items",
+        "Escape and outside click close menu cleanly"
+      ]
+    },
+    {
+      "id": "pdf-zoom-menu",
+      "domain": "menus",
+      "kind": "dropdown",
+      "automated": "agent",
+      "platforms": ["desktop", "android"],
+      "requiresSeed": ["pdf"],
+      "triggerTestid": "pdf-zoom-menu-btn",
+      "testid": "pdf-zoom-menu",
+      "dismissible": ["escape", "outside-click"],
+      "howToReach": "PdfTabView (qa-sample.pdf) -> click/tap pdf-zoom-menu-btn",
+      "optionsToCheck": [
+        "zoom presets and fit modes stay inside viewport and are not obscured",
+        "Escape and outside click close dropdown cleanly"
+      ]
     }
   ],
   "nativeAndroid": [

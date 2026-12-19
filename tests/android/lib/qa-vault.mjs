@@ -177,6 +177,7 @@ export function buildQaVaultSpec(now = new Date()) {
         '---',
         '# Brulion QA Przegląd — zażółć gęślą jaźń',
         '',
+        '- Zwykły blok QA do menu kontekstowego i slash (ąćęłńóśźż)',
         '- Powiązana notatka: [[Długa strona z polskimi znakami]] oraz [[Fiszki QA]]',
         '- Załączniki: ![[assets/qa-diagram.svg]] oraz [[assets/qa-sample.pdf|qa-sample.pdf]]',
         '- Obliczenie inline: `= 12 * 3 + 6`',

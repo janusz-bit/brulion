@@ -443,6 +443,10 @@
   transition: opacity var(--brulion-duration-fast) var(--brulion-ease-enter);
 }
 
+.itb[data-active='true'] .itb__th-menu {
+  opacity: 0.72;
+}
+
 .itb__th:hover .itb__th-menu,
 .itb__th:focus-within .itb__th-menu,
 .itb__th-menu[data-filtered='true'],
@@ -1228,10 +1232,41 @@
   user-select: none;
 }
 
+.met-img:focus-visible {
+  outline: 2px solid var(--brulion-focus);
+  outline-offset: 2px;
+}
+
+.met-img__bar-toggle {
+  position: absolute;
+  top: var(--brulion-space-2);
+  right: var(--brulion-space-2);
+  z-index: 1;
+  background: var(--brulion-bg-elevated2);
+  border: 1px solid var(--brulion-border-subtle);
+  border-radius: var(--brulion-radius-sm);
+  box-shadow: var(--brulion-shadow-float);
+  opacity: 0.72;
+  transition: opacity var(--brulion-duration-fast) var(--brulion-ease-enter);
+}
+
+.met-img__bar-toggle:hover,
+.met-img__bar-toggle:focus-visible {
+  opacity: 1;
+}
+
+.met-img:hover .met-img__bar-toggle,
+.met-img:focus-within .met-img__bar-toggle,
+.met-img[data-bar-open='true'] .met-img__bar-toggle {
+  opacity: 0;
+  pointer-events: none;
+}
+
 .met-img__bar {
   position: absolute;
   top: var(--brulion-space-2);
   right: var(--brulion-space-2);
+  z-index: 2;
   background: var(--brulion-bg-elevated2);
   border: 1px solid var(--brulion-border-subtle);
   border-radius: var(--brulion-radius-sm);
@@ -2241,6 +2276,10 @@
   top: auto;
 }
 
+:root[data-mobile-shell='true'] .met-img__bar-toggle {
+  display: none;
+}
+
 :root[data-mobile-shell='true'] .met-img__bar {
   position: static;
   display: none;
@@ -2251,6 +2290,7 @@
 :root[data-mobile-shell='true'] .met-img[data-bar-open='true'] .met-img__bar {
   display: flex;
   opacity: 1;
+  pointer-events: auto;
 }
 
 /* On a phone the resize handles sit inside the picture's box: one that stuck out past the right

@@ -10,6 +10,7 @@ import {
 } from 'react';
 import { useI18n } from '@/i18n/useI18n';
 import { BACK_PRIORITY, useAndroidBackHandler } from './androidBack';
+import { recordQaMenu } from './qaCoverage';
 import { useViewport } from './useViewport';
 
 const POPOVER_MARGIN = 8;
@@ -184,6 +185,7 @@ export function TaskStatusMenu({
 
   useEffect(() => {
     if (!open) return;
+    recordQaMenu('task-status-menu');
     const activeStateIdx = Math.max(
       0,
       STATE_ITEMS.findIndex((s) => s.value === currentStatus),

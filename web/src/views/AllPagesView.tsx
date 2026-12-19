@@ -474,6 +474,16 @@ export function AllPagesView() {
             {bulkTagOpen ? (
               <form
                 className="rbv-popover ap-bulk__tag-popover"
+                role="dialog"
+                aria-label={t('allPagesBulkAddTag')}
+                data-testid="allpages-bulk-tag-popover"
+                onKeyDown={(e) => {
+                  if (e.key === 'Escape') {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    setBulkTagOpen(false);
+                  }
+                }}
                 onSubmit={(e) => {
                   e.preventDefault();
                   void handleBulkAddTag();

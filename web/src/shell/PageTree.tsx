@@ -27,6 +27,7 @@ import { useI18n } from '@/i18n/useI18n';
 import type { BookmarkItemDto, TreeFolder, TreePageRef } from '@/rpc';
 import { useAppStore } from '@/store/appStore';
 import { requestPageTitleFocus } from '@/views/PageView';
+import { recordQaMenu } from './qaCoverage';
 
 type TreeSortMode = 'name-asc' | 'name-desc' | 'modified-desc';
 
@@ -77,6 +78,7 @@ function TreeContextMenu({
   }, [x, y]);
 
   useEffect(() => {
+    recordQaMenu('pagetree-context-menu');
     const onPointerDown = (event: MouseEvent | TouchEvent) => {
       if (menuRef.current && event.target instanceof Node && menuRef.current.contains(event.target)) {
         return;

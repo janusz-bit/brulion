@@ -6,21 +6,25 @@ description: Partially-automated, full-coverage desktop QA for Brulion (Linux, m
 # Brulion Desktop QA (Partially Automated, Zero-Skip Coverage)
 
 Brulion desktop has **21 destinations**, **19 desktop Settings sections**, **28 shell overlays**,
-desktop chrome surfaces (`desktop-rail`, `page-tree`, `tab-strip`, `status-bar`,
-`desktop-inspector`), Focus Mode (`F8`), split panes, and multi-language / Vim / theme / density
-combinations. Always run the two-stage workflow below so **no surface is silently skipped**.
+**20 desktop hover toolbars / dropdowns / popovers / context menus** (`domain: menus`), desktop
+chrome surfaces (`desktop-rail`, `page-tree`, `tab-strip`, `status-bar`, `desktop-inspector`),
+Focus Mode (`F8`), split panes, and multi-language / Vim / theme / density combinations. Always run
+the two-stage workflow below so **no surface, hover toolbar, dropdown, popover, or context menu is
+silently skipped**.
 
 Single source of truth: `tests/android/mobile-surface-manifest.json` (kept in 1:1 sync with
-`DestinationKind`, `SettingsSectionId`, and `AppShell.tsx` overlays by
-`tests/scripts/tst_mobile_qa_manifest.py`).
+`DestinationKind`, `SettingsSectionId`, `AppShell.tsx` overlays, and frontend menu `data-testid`s
+by `tests/scripts/tst_mobile_qa_manifest.py`).
 
 ## Stage 1: Plan & Automated Desktop Sweep
 
 1. **Inspect the desktop surface plan and pairwise matrix** (full app or one domain at a time —
-   valid domains: `editor`, `planning`, `knowledge`, `settings`, `ai-extensions`, `desktop-native`):
+   valid domains: `editor`, `planning`, `knowledge`, `settings`, `ai-extensions`, `menus`,
+   `desktop-native`):
 
    ```bash
    node scripts/desktop-qa-sweep.mjs --plan
+   node scripts/desktop-qa-sweep.mjs --plan --domain menus
    node scripts/desktop-qa-sweep.mjs --plan --domain settings
    ```
 
@@ -28,15 +32,24 @@ Single source of truth: `tests/android/mobile-surface-manifest.json` (kept in 1:
 
 2. **Start an isolated desktop instance and run the automated sweep** (seeds the kitchen-sink
    Polish/EN/DE QA vault, walks all 20 automated desktop destinations, all 19 desktop Settings
-   sections, desktop chrome surfaces, automated shell overlays, Focus Mode `F8`, keyboard shortcuts,
-   and the 8-profile 2-way pairwise matrix across
+   sections, desktop chrome surfaces, automated shell overlays, **14 automated hover toolbars,
+   dropdowns, popovers, and context menus** — including `.met-img__bar` via `image-toolbar-toggle-0`,
+   `Rail` hover expansion & Tab-focus tooltip `shell-rail-focus-tip`, `BlockMenu`, `SlashMenu`,
+   `PageView` `...` More & Icon/Cover menus, `JournalView` date-jump popover, `TasksView`
+   filter/sort panel & `TaskStatusMenu`, `CalendarView` add-event popover, `BasesView` columns
+   popover, `AllPagesView` sort/filter & bulk-tag popover, `PageTree` right-click context menu, and
+   `InteractiveTableBlock` column sort/filter popover — Focus Mode `F8`, keyboard shortcuts, and the
+   8-profile 2-way pairwise matrix across
    `theme × language × density × borderlessSheet × editorMode × vimMode`, checking `layoutHealth`
-   for `render-error` and horizontal overflow, capturing PNG screenshots on Linux, and querying
-   `state.qaCoverage`):
+   for `render-error`, horizontal overflow, `clippedPopups`, obscured options (`obscured: true`),
+   and clean `Escape` / outside-click dismissal, capturing PNG screenshots on Linux, and querying
+   `state.qaCoverage.menus`):
 
    ```bash
    scripts/app-control.sh up --name qa --size 1200x800
    node scripts/desktop-qa-sweep.mjs --run --name qa --out /tmp/brulion-desktop-qa
+   # Targeted hover/dropdown/context-menu pass only:
+   node scripts/desktop-qa-sweep.mjs --run --name qa --domain menus --no-matrix --out /tmp/brulion-desktop-qa-menus
    node scripts/desktop-qa-sweep.mjs --check-coverage /tmp/brulion-desktop-qa/qa-report.json --strict-auto --require-pairwise
    ```
 
@@ -50,16 +63,31 @@ Single source of truth: `tests/android/mobile-surface-manifest.json` (kept in 1:
    ```
 
 3. **Read `/tmp/brulion-desktop-qa/qa-report.md`** — it summarizes automated `PASS`/`BUG`/`BLOCKED`
-   results, any `layoutHealth` overflow/render-error anomalies, screenshot filenames, and the exact
+   results (including the `Hover controls, dropdowns, popovers & context menus` table), any
+   `layoutHealth` overflow/render-error/clipped-popup anomalies, screenshot filenames, and the exact
    **Remaining checklist for AI agent**.
 
 ## Stage 2: Visual Review & Interactive Agent QA
 
-1. **Inspect captured screenshots** from `/tmp/brulion-desktop-qa/*.png` (Read them directly) to
-   catch visual defects automated checks miss: clipped labels, colliding toolbar controls, broken
-   icons/images, poor contrast in light vs dark mode, or cramped compact density layouts.
+1. **Inspect captured screenshots** from `/tmp/brulion-desktop-qa/*.png` (Read them directly) —
+   including open-menu frames (`qa-desktop-menu-*.png`) — to catch visual defects automated checks
+   miss: clipped labels, colliding toolbar controls, broken icons/images, poor contrast in light vs
+   dark mode, cramped compact density layouts, or menus overlapping their own anchor.
 
-2. **Work through the remaining `agent`-tagged items** listed under `## Remaining checklist for AI agent`
+2. **Mandatory hover-toolbar, dropdown, popover, and context-menu review:**
+   Work through the remaining `agent`-tagged `menus/*` items in `qa-report.md` (using
+   `scripts/app-control.sh cli --name qa app …`):
+   - Hover-revealed controls: `.met-img__bar` (verify hover, keyboard focus on `<figure>`,
+     `image-toolbar-toggle-0`, and Escape/outside-click close), `Rail` hover expansion and Tab-focus
+     tooltip, `LinkHoverPreview` tooltip on `[[wiki-link]]`.
+   - Edge-flip & dismissal checks near bottom/right edges: `BlockMenu`, `SlashMenu`,
+     `DateChipMenu`, `SpellPopover` (with Hunspell active), `TypedPropertyRow` type menu,
+     `AgentsView` destination switcher (`agents-destination-menu`), and `PdfViewer` zoom menu
+     (`pdf-zoom-menu`).
+   - Verify zero viewport clipping (`layoutHealth.clippedPopups === []`), zero `obscured: true`
+     action items, and clean `Escape` + outside-click dismissal on every popup.
+
+3. **Work through the remaining `agent`-tagged items** listed under `## Remaining checklist for AI agent`
    in `qa-report.md` using `scripts/app-control.sh cli --name qa app …`:
    - Split pane (vertical/horizontal, promote, close) and multi-tab switching/stacking.
    - Deep editor interactions with Polish diacritics (`ąćęłńóśźż`), slash menu, block menu,
@@ -69,16 +97,17 @@ Single source of truth: `tests/android/mobile-surface-manifest.json` (kept in 1:
      `scripts/app-control.sh up --no-setup`).
    - Window resize breakpoints (`1200x800`, `820x1024`, `412x915`).
 
-3. **Verify live coverage before stopping:**
+4. **Verify live coverage before stopping:**
 
    ```bash
-   scripts/app-control.sh cli --name qa app state   # inspect `qaCoverage` and `layoutHealth`
+   scripts/app-control.sh cli --name qa app state   # inspect `qaCoverage` (incl. `menus`) and `layoutHealth`
    scripts/app-control.sh down --name qa
    ```
 
 ## Reporting Rules
 
-- Never silently omit a view, Settings section, overlay, or pairwise combination.
+- Never silently omit a view, Settings section, overlay, hover toolbar, dropdown, popover, context
+  menu, or pairwise combination.
 - Present a complete **Coverage Matrix** covering every manifest entry in scope with one of:
   - `PASS` — verified live (with screenshot or `state.qaCoverage` proof),
   - `BUG` — reproduced live with exact repro steps, screenshot/log evidence, and `file:line` root cause,

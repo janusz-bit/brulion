@@ -11,6 +11,7 @@ import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
 import { Button, Chip } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
 import { BACK_PRIORITY, useAndroidBackHandler } from './androidBack';
+import { recordQaMenu } from './qaCoverage';
 import { useViewportClampedPopover } from './TaskStatusMenu';
 import { useViewport } from './useViewport';
 
@@ -128,6 +129,7 @@ export function DateChipMenu({
 
   useEffect(() => {
     if (!open) return;
+    recordQaMenu('date-chip-menu');
     setDate(value.date || todayIso);
     setTime(value.time || '');
     setAlarm(value.alarm || kind === 'alarm');

@@ -188,6 +188,10 @@ test('desktop platform manifest exposes 19 settings sections, 20 auto destinatio
   assert.equal(desktop.surfaces.length, 5);
   assert.ok(desktop.surfaces.some((s) => s.id === 'desktop-rail'));
   assert.ok(desktop.surfaces.some((s) => s.id === 'status-bar'));
+  assert.ok(desktop.menus.length >= 18, `expected >= 18 desktop menus/popovers, got ${desktop.menus.length}`);
+  assert.ok(desktop.menus.some((m) => m.id === 'image-embed-toolbar' && m.automated === 'auto'));
+  assert.ok(desktop.menus.some((m) => m.id === 'rail-hover-tooltips' && m.automated === 'auto'));
+  assert.ok(desktop.menus.some((m) => m.id === 'pagetree-context-menu' && m.automated === 'auto'));
   assert.equal(desktop.nativeAndroid.length, 0);
   assert.ok(desktop.nativeDesktop.length >= 5);
 
@@ -197,12 +201,14 @@ test('desktop platform manifest exposes 19 settings sections, 20 auto destinatio
   assert.ok(matrix.length <= 10 && matrix.length < fullCartesian / 8, `got ${matrix.length} vs ${fullCartesian}`);
   assert.equal(verifyPairwiseCoverage(dims, matrix).ok, true);
 
+  const autoMenus = desktop.menus.filter((m) => m.automated === 'auto').map((m) => m.id);
   const report = evaluateCoverage(
     manifest,
     {
       destinations: autoDests,
       settingsSections: desktop.settingsSections.map((s) => s.id),
       surfaces: desktop.surfaces.map((s) => s.id),
+      menus: autoMenus,
       appearances: matrix,
     },
     { platform: 'desktop' },
@@ -210,10 +216,12 @@ test('desktop platform manifest exposes 19 settings sections, 20 auto destinatio
   assert.equal(report.pairwise.ok, true);
   assert.equal(report.buckets.settingsSections.passed, 19);
   assert.equal(report.buckets.surfaces.passed, 5);
+  assert.equal(report.buckets.menus.passed, autoMenus.length);
 
   const planMd = renderQaPlanMarkdown(manifest, { platform: 'desktop' });
   assert.match(planMd, /# Brulion Desktop QA Plan/);
   assert.match(planMd, /`desktop-native`/);
+  assert.match(planMd, /`menus`/);
   assert.match(planMd, /\| vimMode \|/);
 });
 

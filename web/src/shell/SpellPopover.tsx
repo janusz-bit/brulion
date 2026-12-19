@@ -2,6 +2,7 @@ import { BookPlus, EyeOff, MoreHorizontal } from 'lucide-react';
 import { useEffect, useRef, useState, type CSSProperties, type KeyboardEvent } from 'react';
 import { useI18n } from '@/i18n/useI18n';
 import { BACK_PRIORITY, useAndroidBackHandler } from './androidBack';
+import { recordQaMenu } from './qaCoverage';
 import { useViewport } from './useViewport';
 
 export interface SpellPopoverProps {
@@ -41,6 +42,7 @@ export function SpellPopover({
 
   useEffect(() => {
     if (!open) return;
+    recordQaMenu('spell-popover');
     setActiveIndex(0);
     window.requestAnimationFrame(() => {
       itemRefs.current[0]?.focus();

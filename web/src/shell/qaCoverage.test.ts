@@ -94,9 +94,39 @@ describe('qaCoverage', () => {
     expect(window.__BRULION_QA_COVERAGE__).toBeDefined();
     window.__BRULION_QA_COVERAGE__?.recordDestination('bases');
     window.__BRULION_QA_COVERAGE__?.recordSettingsSection('sync');
+    window.__BRULION_QA_COVERAGE__?.recordMenu('page-more-menu');
+    window.__BRULION_QA_COVERAGE__?.recordMenu('block-context-menu');
+    window.__BRULION_QA_COVERAGE__?.recordMenu('page-more-menu');
     expect(window.__BRULION_QA_COVERAGE__?.snapshot().destinations).toEqual(['bases']);
     expect(window.__BRULION_QA_COVERAGE__?.snapshot().settingsSections).toEqual(['sync']);
+    expect(window.__BRULION_QA_COVERAGE__?.snapshot().menus).toEqual([
+      'block-context-menu',
+      'page-more-menu',
+    ]);
     window.__BRULION_QA_COVERAGE__?.reset();
     expect(window.__BRULION_QA_COVERAGE__?.snapshot().destinations).toEqual([]);
+    expect(window.__BRULION_QA_COVERAGE__?.snapshot().menus).toEqual([]);
+  });
+
+  it('observes open hover toolbars, tooltips, and menus present in the DOM', async () => {
+    const { observeRenderedQaMenus } = await import('./qaCoverage');
+    const wrap = document.createElement('div');
+    wrap.innerHTML = `
+      <span id="shell-rail-focus-tip" role="tooltip">Dziennik</span>
+      <div data-testid="page-desktop-more-menu" role="menu"></div>
+      <figure class="met-img" data-bar-open="true">
+        <div class="met-img__bar" data-testid="image-toolbar-0" role="toolbar"></div>
+      </figure>
+    `;
+    document.body.appendChild(wrap);
+    try {
+      observeRenderedQaMenus(wrap);
+      const snap = getQaCoverageSnapshot();
+      expect(snap.menus).toContain('rail-hover-tooltips');
+      expect(snap.menus).toContain('page-more-menu');
+      expect(snap.menus).toContain('image-embed-toolbar');
+    } finally {
+      wrap.remove();
+    }
   });
 });
