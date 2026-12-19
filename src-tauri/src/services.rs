@@ -1,30 +1,35 @@
-//! Built-in Remote MCP Server Supervisor (`brulion_app_services::mcpserver`) and Chat Hooks
+//! Remote MCP Server Supervisor (`brulion_app_services::mcpserver`) and Chat Hooks
 //! Server (`brulion_app_services::hookserver`) for the native Tauri shell (desktop + Android).
 //!
 //! Security and cross-platform invariants:
-//! * Zero unsafe code (`#![forbid(unsafe_code)]`) and zero desktop-only APIs — builds cleanly on
-//!   Linux, Windows, macOS, and `aarch64-linux-android`.
+//! * Zero unsafe code (`#![forbid(unsafe_code)]`) — builds cleanly on Linux, Windows, macOS, and
+//!   `aarch64-linux-android`.
 //! * Uses `brulion_app_services::mcpserver::{DEFAULT_MCP_PORT, MAX_LOG_LINES, McpConfig,
 //!   mcp_arguments, restart_delay_ms}` and `brulion_app_services::hookserver::{DEFAULT_HOOK_PORT,
 //!   HOOK_TOKEN_VARIABLE, HookConfig, HookLaunch, hook_arguments}` directly.
-//! * Passwords and hook grant tokens are never echoed in logs or `Debug` output; hook tokens are
-//!   compared in constant time via `brulion_webhook::same_token`.
-//! * When `brulion-cli` is present alongside the app or on `PATH` (desktop), the supervisor can
-//!   spawn `brulion-cli mcp serve` with exponential backoff (`1s, 2s, 4s ... 60s`, max 5 failures);
-//!   otherwise an integrated pure-Rust loopback HTTP MCP JSON-RPC / Chat Hooks server provides
-//!   immediate zero-setup operation on `127.0.0.1:<port>`.
+//! * Passwords and hook grant tokens are never echoed in logs, CLI arguments, or `Debug` output;
+//!   when a password is configured in the app, it is written to an owner-only (`0o600` on Unix)
+//!   file passed via `--password-file` and securely wiped/removed when the supervisor stops.
+//! * Supervises the real `brulion-cli mcp serve` process (full 86/97 `brulion_*` MCP tools,
+//!   OAuth 2.1, Streamable HTTP protocol versions `2024-11-05`..`2026-07-28`) with startup JSON
+//!   parsing, stderr log streaming, and exponential backoff (`1s, 2s, 4s ... 60s`, max 5 failures).
+//! * Fails closed with an explicit `error` state when `brulion-cli` is unavailable, no notebook is
+//!   open, the application is locked, or `brulion-cli mcp serve` refuses to start — never falls
+//!   back to a partial stub pretending to serve full MCP.
 
 #![forbid(unsafe_code)]
 
 use std::collections::VecDeque;
 use std::fmt;
-use std::io::{Read, Write};
+use std::fs::OpenOptions;
+use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{IpAddr, SocketAddr, TcpListener, TcpStream};
-use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, mpsc};
 use std::thread::{self, JoinHandle};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use brulion_app_services::hookserver::{
     HOOK_TOKEN_VARIABLE, HookConfig, HookLaunch, hook_arguments,
@@ -53,6 +58,10 @@ const HTTP_IO_TIMEOUT: Duration = Duration::from_secs(5);
 const ACCEPT_POLL_INTERVAL: Duration = Duration::from_millis(45);
 const MAX_HTTP_BYTES: usize = 256 * 1024;
 const MAX_CONSECUTIVE_FAILURES: i32 = 5;
+const MCP_STABLE_DURATION: Duration = Duration::from_secs(60);
+const MCP_STARTUP_WAIT: Duration = Duration::from_millis(1200);
+const MCP_POLL_INTERVAL: Duration = Duration::from_millis(25);
+static NEXT_MCP_SECRET_SEQ: AtomicU64 = AtomicU64::new(1);
 
 fn now_iso_stamp() -> String {
     let ts = Timestamp::now().to_string();
@@ -387,6 +396,7 @@ struct ServicesInner {
     state_path: Option<PathBuf>,
     mcp_config: PersistedMcpServerConfig,
     mcp_state: String,
+    mcp_live_endpoint: String,
     mcp_error: String,
     mcp_failures: i32,
     mcp_log: VecDeque<String>,
@@ -419,6 +429,7 @@ impl ServicesInner {
             state_path,
             mcp_config,
             mcp_state: "off".to_owned(),
+            mcp_live_endpoint: String::new(),
             mcp_error: String::new(),
             mcp_failures: 0,
             mcp_log: VecDeque::with_capacity(MAX_LOG_LINES),
@@ -458,13 +469,18 @@ impl ServicesInner {
         };
         let args = mcp_arguments(&svc_cfg);
         let cli_preview = format!("brulion-cli {}", args.join(" "));
+        let endpoint = if !self.mcp_live_endpoint.is_empty() {
+            self.mcp_live_endpoint.clone()
+        } else {
+            default_mcp_endpoint(cfg)
+        };
         McpSupervisorStatusDto {
-            available: true,
+            available: is_desktop_mcp_platform() && find_brulion_cli().is_some(),
             enabled: cfg.enabled,
             state: self.mcp_state.clone(),
             port: cfg.port,
             public_url: cfg.public_url.clone(),
-            endpoint: default_mcp_endpoint(cfg),
+            endpoint,
             read_only: cfg.read_only,
             has_password: !cfg.password.is_empty(),
             vault_path: vault_path.to_owned(),
@@ -532,7 +548,7 @@ impl ServicesInner {
 #[derive(Debug)]
 pub struct ServicesRuntime {
     inner: Arc<Mutex<ServicesInner>>,
-    mcp_handle: Mutex<Option<LoopbackServerHandle>>,
+    mcp_handle: Mutex<Option<McpSupervisorHandle>>,
     hook_handle: Mutex<Option<LoopbackServerHandle>>,
 }
 
@@ -588,13 +604,23 @@ impl ServicesRuntime {
         }
         let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         guard.mcp_state = "off".to_owned();
+        guard.mcp_live_endpoint.clear();
         guard.hook_state = "off".to_owned();
         guard.hook_bound_addr = None;
     }
 
     pub fn apply_mcp<R: Runtime>(&self, app: &AppHandle<R>) -> McpSupervisorStatusDto {
-        let vault_path = active_vault_path(app);
-        // Stop existing listener first.
+        self.apply_mcp_with_cli(app, find_brulion_cli(), None)
+    }
+
+    fn apply_mcp_with_cli<R: Runtime>(
+        &self,
+        app: &AppHandle<R>,
+        cli_path: Option<PathBuf>,
+        test_restart_delay_ms: Option<i32>,
+    ) -> McpSupervisorStatusDto {
+        let (vault_path, device_state_dir, is_locked) = active_vault_context(app);
+        // Stop existing supervised process first.
         if let Some(mut old) = self
             .mcp_handle
             .lock()
@@ -604,30 +630,30 @@ impl ServicesRuntime {
             old.stop();
         }
 
-        let (enabled, port, read_only, password, allowed_hosts) = {
+        let (enabled, cfg_snapshot, state_dir_for_secret) = {
             let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
             if !guard.mcp_config.enabled {
                 guard.mcp_state = "off".to_owned();
+                guard.mcp_live_endpoint.clear();
                 guard.mcp_error.clear();
                 guard.mcp_failures = 0;
-                push_bounded_log(&mut guard.mcp_log, "MCP server stopped.");
+                push_bounded_log(&mut guard.mcp_log, "Remote MCP server stopped.");
                 let dto = guard.mcp_dto(&vault_path);
                 drop(guard);
                 let _ = app.emit(MCP_STATUS_EVENT, &dto);
                 return dto;
             }
-            guard.mcp_state = "starting".to_owned();
+            guard.mcp_live_endpoint.clear();
             guard.mcp_error.clear();
-            let mut allowed_hosts = Vec::new();
-            if let Some(h) = extract_host_from_url(&guard.mcp_config.public_url) {
-                allowed_hosts.push(h);
-            }
+            let secret_dir = guard
+                .state_path
+                .as_deref()
+                .and_then(Path::parent)
+                .map(Path::to_path_buf);
             (
                 guard.mcp_config.enabled,
-                guard.mcp_config.port,
-                guard.mcp_config.read_only,
-                guard.mcp_config.password.clone(),
-                allowed_hosts,
+                guard.mcp_config.clone(),
+                secret_dir,
             )
         };
 
@@ -636,48 +662,92 @@ impl ServicesRuntime {
             return guard.mcp_dto(&vault_path);
         }
 
-        match spawn_mcp_http_server(
+        let fail_mcp = |msg: String| -> McpSupervisorStatusDto {
+            let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+            guard.mcp_state = "error".to_owned();
+            guard.mcp_live_endpoint.clear();
+            guard.mcp_error = msg.clone();
+            push_bounded_log(&mut guard.mcp_log, format!("Remote MCP unavailable: {msg}"));
+            let dto = guard.mcp_dto(&vault_path);
+            drop(guard);
+            let _ = app.emit(MCP_STATUS_EVENT, &dto);
+            dto
+        };
+
+        if !is_desktop_mcp_platform() {
+            return fail_mcp(
+                "Remote MCP server requires desktop brulion-cli and is not available on mobile."
+                    .to_owned(),
+            );
+        }
+        if vault_path.trim().is_empty() {
+            return fail_mcp("Open a notebook before starting the Remote MCP server.".to_owned());
+        }
+        if is_locked {
+            return fail_mcp(
+                "Application is locked. Unlock Brulion before starting the Remote MCP server."
+                    .to_owned(),
+            );
+        }
+        let Some(cli_bin) = cli_path else {
+            return fail_mcp(
+                "brulion-cli binary was not found on PATH or next to the application. Install or bundle brulion-cli to run the Remote MCP server."
+                    .to_owned(),
+            );
+        };
+
+        {
+            let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+            guard.mcp_state = "starting".to_owned();
+            guard.mcp_error.clear();
+            push_bounded_log(
+                &mut guard.mcp_log,
+                format!(
+                    "Starting brulion-cli mcp serve on port {} ({}).",
+                    cfg_snapshot.port,
+                    if cfg_snapshot.read_only {
+                        "read-only"
+                    } else {
+                        "read-write"
+                    }
+                ),
+            );
+            let dto = guard.mcp_dto(&vault_path);
+            drop(guard);
+            let _ = app.emit(MCP_STATUS_EVENT, &dto);
+        }
+
+        match spawn_mcp_cli_supervisor(
             app.clone(),
             Arc::clone(&self.inner),
-            port,
-            read_only,
-            password,
-            allowed_hosts,
+            cli_bin,
+            cfg_snapshot,
+            vault_path.clone(),
+            device_state_dir,
+            state_dir_for_secret,
+            test_restart_delay_ms,
         ) {
             Ok(handle) => {
                 *self.mcp_handle.lock().unwrap_or_else(|e| e.into_inner()) = Some(handle);
-                let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-                guard.mcp_state = "running".to_owned();
-                guard.mcp_error.clear();
-                guard.mcp_failures = 0;
-                let endpoint = default_mcp_endpoint(&guard.mcp_config);
-                push_bounded_log(
-                    &mut guard.mcp_log,
-                    format!(
-                        "MCP server listening at {endpoint} ({}).",
-                        if read_only { "read-only" } else { "read-write" }
-                    ),
-                );
-                let dto = guard.mcp_dto(&vault_path);
-                drop(guard);
-                let _ = app.emit(MCP_STATUS_EVENT, &dto);
-                dto
+                // Give the child a short window to print its startup JSON line (or fail fast) so
+                // synchronous callers see the immediate transition to `running` or `error`.
+                let wait_until = Instant::now() + MCP_STARTUP_WAIT;
+                while Instant::now() < wait_until {
+                    let state = self
+                        .inner
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .mcp_state
+                        .clone();
+                    if state != "starting" {
+                        break;
+                    }
+                    thread::sleep(MCP_POLL_INTERVAL);
+                }
+                let guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+                guard.mcp_dto(&vault_path)
             }
-            Err(err) => {
-                let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-                guard.mcp_failures = (guard.mcp_failures + 1).min(MAX_CONSECUTIVE_FAILURES);
-                guard.mcp_state = if guard.mcp_failures < MAX_CONSECUTIVE_FAILURES {
-                    "restarting".to_owned()
-                } else {
-                    "error".to_owned()
-                };
-                guard.mcp_error = err.clone();
-                push_bounded_log(&mut guard.mcp_log, format!("MCP start failed: {err}"));
-                let dto = guard.mcp_dto(&vault_path);
-                drop(guard);
-                let _ = app.emit(MCP_STATUS_EVENT, &dto);
-                dto
-            }
+            Err(err) => fail_mcp(err),
         }
     }
 
@@ -801,6 +871,20 @@ fn active_vault_path<R: Runtime>(app: &AppHandle<R>) -> String {
     backend.active_vault_path().unwrap_or("").to_owned()
 }
 
+/// Returns `(active_vault_path, device_state_dir, app_is_locked)` from `AppBackend`.
+fn active_vault_context<R: Runtime>(app: &AppHandle<R>) -> (String, Option<String>, bool) {
+    let Some(state) = app.try_state::<Mutex<AppBackend>>() else {
+        return (String::new(), None, false);
+    };
+    let mut backend = state.lock().unwrap_or_else(|e| e.into_inner());
+    let vault = backend.active_vault_path().unwrap_or("").to_owned();
+    let device_state_dir = backend.device_state_dir().map(str::to_owned);
+    let locked = backend
+        .dispatch("lock.status", json!({}))
+        .is_ok_and(|status| status.get("locked").and_then(JsonValue::as_bool) == Some(true));
+    (vault, device_state_dir, locked)
+}
+
 // ---------------------------------------------------------------------------
 // Minimal Loopback HTTP Helpers (MCP JSON-RPC & Chat Hooks)
 // ---------------------------------------------------------------------------
@@ -910,506 +994,534 @@ fn read_http_request(stream: &mut TcpStream) -> Result<ParsedHttp, HttpReadError
 }
 
 fn write_http_json(stream: &mut TcpStream, status: u16, reason: &str, payload: &JsonValue) {
-    write_http_json_with_headers(stream, status, reason, "", payload);
-}
-
-/// [`write_http_json`] with extra header lines (each ending in `\r\n`).
-fn write_http_json_with_headers(
-    stream: &mut TcpStream,
-    status: u16,
-    reason: &str,
-    extra_headers: &str,
-    payload: &JsonValue,
-) {
     let body = payload.to_string();
     let resp = format!(
-        "HTTP/1.1 {status} {reason}\r\nContent-Type: application/json; charset=utf-8\r\n{extra_headers}Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        "HTTP/1.1 {status} {reason}\r\nContent-Type: application/json; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
         body.len()
     );
     let _ = stream.write_all(resp.as_bytes());
     let _ = stream.flush();
 }
 
-/// Pure JSON-RPC dispatcher for the integrated MCP server endpoint (`/mcp`).
-pub fn handle_mcp_jsonrpc_request(
-    req_json: &JsonValue,
-    read_only: bool,
-    vault_path: &str,
-) -> JsonValue {
-    handle_mcp_jsonrpc_request_with_backend(req_json, read_only, vault_path, None)
+// ---------------------------------------------------------------------------
+// Remote MCP Server Process Supervisor (`brulion-cli mcp serve`)
+// ---------------------------------------------------------------------------
+
+fn is_desktop_mcp_platform() -> bool {
+    !cfg!(any(target_os = "android", target_os = "ios"))
 }
 
-/// JSON-RPC dispatcher for the integrated MCP server endpoint (`/mcp`) wired to `AppBackend`
-/// for real `search_notes` and `list_pages` execution.
-pub fn handle_mcp_jsonrpc_request_with_backend(
-    req_json: &JsonValue,
-    read_only: bool,
-    vault_path: &str,
-    backend: Option<&mut AppBackend>,
-) -> JsonValue {
-    let id = req_json.get("id").cloned().unwrap_or(JsonValue::Null);
-    let method = req_json
-        .get("method")
-        .and_then(JsonValue::as_str)
-        .unwrap_or("");
-    match method {
-        "initialize" => json!({
-            "jsonrpc": "2.0",
-            "id": id,
-            "result": {
-                "protocolVersion": "2024-11-05",
-                "capabilities": { "tools": {} },
-                "serverInfo": {
-                    "name": "brulion-mcp",
-                    "version": env!("CARGO_PKG_VERSION"),
-                }
-            }
-        }),
-        "notifications/initialized" | "ping" => json!({
-            "jsonrpc": "2.0",
-            "id": id,
-            "result": {}
-        }),
-        "tools/list" => {
-            let mut tools = vec![
-                json!({
-                    "name": "search_notes",
-                    "description": "Search pages in the active Brulion notebook",
-                    "inputSchema": {
-                        "type": "object",
-                        "properties": {
-                            "query": { "type": "string" },
-                            "limit": { "type": "integer" }
-                        },
-                        "required": ["query"]
-                    }
-                }),
-                json!({
-                    "name": "list_pages",
-                    "description": "List notebook pages",
-                    "inputSchema": {
-                        "type": "object",
-                        "properties": {
-                            "query": { "type": "string" }
-                        }
-                    }
-                }),
-            ];
-            if !read_only {
-                tools.push(json!({
-                    "name": "append_daily",
-                    "description": "Append a Markdown note into today's journal",
-                    "inputSchema": {
-                        "type": "object",
-                        "properties": { "text": { "type": "string" } },
-                        "required": ["text"]
-                    }
-                }));
-            }
-            json!({
-                "jsonrpc": "2.0",
-                "id": id,
-                "result": { "tools": tools }
-            })
-        }
-        "tools/call" => {
-            let name = req_json
-                .pointer("/params/name")
-                .and_then(JsonValue::as_str)
-                .unwrap_or("");
-            if name == "append_daily" && read_only {
-                return json!({
-                    "jsonrpc": "2.0",
-                    "id": id,
-                    "error": { "code": -32001, "message": "MCP server is in read-only mode" }
-                });
-            }
-            if vault_path.is_empty() {
-                return json!({
-                    "jsonrpc": "2.0",
-                    "id": id,
-                    "error": { "code": -32002, "message": "No active notebook open" }
-                });
-            }
-            // Every tool reads or writes the notebook: refuse them all while the app is locked.
-            // `append_daily` writes through its own `Vault`, so the shell's lock does not cover
-            // it; with no backend to ask, fail closed.
-            let Some(backend) = backend else {
-                return json!({
-                    "jsonrpc": "2.0",
-                    "id": id,
-                    "error": { "code": -32002, "message": "Notebook backend is unavailable" }
-                });
-            };
-            let locked = backend
-                .dispatch("lock.status", json!({}))
-                .map_or(true, |status| {
-                    status.get("locked").and_then(JsonValue::as_bool) != Some(false)
-                });
-            if locked {
-                return json!({
-                    "jsonrpc": "2.0",
-                    "id": id,
-                    "error": { "code": -32004, "message": "Application is locked. Unlock Brulion before using MCP tools." }
-                });
-            }
-            match name {
-                "append_daily" => {
-                    let text = req_json
-                        .pointer("/params/arguments/text")
-                        .and_then(JsonValue::as_str)
-                        .unwrap_or("")
-                        .trim();
-                    let now = current_now();
-                    match write_automation_output_to_vault(
-                        vault_path,
-                        AutomationTargetMode::Journal,
-                        "",
-                        "MCP Note",
-                        text,
-                        &now,
-                    ) {
-                        Ok(path) => json!({
-                            "jsonrpc": "2.0",
-                            "id": id,
-                            "result": {
-                                "content": [{ "type": "text", "text": format!("Appended to {path}") }]
-                            }
-                        }),
-                        Err(e) => json!({
-                            "jsonrpc": "2.0",
-                            "id": id,
-                            "error": { "code": -32003, "message": e }
-                        }),
-                    }
-                }
-                "search_notes" => {
-                    let query = req_json
-                        .pointer("/params/arguments/query")
-                        .and_then(JsonValue::as_str)
-                        .unwrap_or("")
-                        .trim();
-                    if query.is_empty() {
-                        return json!({
-                            "jsonrpc": "2.0",
-                            "id": id,
-                            "error": { "code": -32602, "message": "Missing required argument 'query'" }
-                        });
-                    }
-                    let limit = req_json
-                        .pointer("/params/arguments/limit")
-                        .and_then(JsonValue::as_u64)
-                        .map(|n| usize::try_from(n.clamp(1, 100)).unwrap_or(20))
-                        .unwrap_or(20);
-                    match backend
-                        .dispatch("search.query", json!({ "query": query, "limit": limit }))
-                    {
-                        Ok(val) => {
-                            let results = val
-                                .get("results")
-                                .and_then(JsonValue::as_array)
-                                .cloned()
-                                .unwrap_or_default();
-                            let formatted = serde_json::to_string_pretty(&json!({
-                                "query": query,
-                                "total": val.get("total").and_then(JsonValue::as_u64).unwrap_or(results.len() as u64),
-                                "results": results,
-                            }))
-                            .unwrap_or_else(|_| val.to_string());
-                            json!({
-                                "jsonrpc": "2.0",
-                                "id": id,
-                                "result": {
-                                    "content": [{ "type": "text", "text": formatted }]
-                                }
-                            })
-                        }
-                        Err(e) => json!({
-                            "jsonrpc": "2.0",
-                            "id": id,
-                            "error": { "code": -32003, "message": format!("{e:?}") }
-                        }),
-                    }
-                }
-                "list_pages" => {
-                    let query = req_json
-                        .pointer("/params/arguments/query")
-                        .and_then(JsonValue::as_str)
-                        .map(str::trim)
-                        .filter(|s| !s.is_empty());
-                    let params = match query {
-                        Some(q) => json!({ "query": q }),
-                        None => json!({}),
-                    };
-                    match backend.dispatch("pages.listMeta", params) {
-                        Ok(val) => {
-                            let pages = val
-                                .get("pages")
-                                .and_then(JsonValue::as_array)
-                                .cloned()
-                                .unwrap_or_default();
-                            let formatted = serde_json::to_string_pretty(&json!({
-                                "total": pages.len(),
-                                "pages": pages,
-                            }))
-                            .unwrap_or_else(|_| val.to_string());
-                            json!({
-                                "jsonrpc": "2.0",
-                                "id": id,
-                                "result": {
-                                    "content": [{ "type": "text", "text": formatted }]
-                                }
-                            })
-                        }
-                        Err(e) => json!({
-                            "jsonrpc": "2.0",
-                            "id": id,
-                            "error": { "code": -32003, "message": format!("{e:?}") }
-                        }),
-                    }
-                }
-                other => json!({
-                    "jsonrpc": "2.0",
-                    "id": id,
-                    "error": { "code": -32602, "message": format!("Unknown MCP tool: {other}") }
-                }),
-            }
-        }
-        _ => json!({
-            "jsonrpc": "2.0",
-            "id": id,
-            "error": { "code": -32601, "message": format!("Method not found: {method}") }
-        }),
-    }
-}
-
-/// Whether a browser `Origin` may call the MCP server: the desktop app's own webview, or an
-/// `http(s)` origin whose host is one of the explicitly configured public hosts. Loopback web
-/// origins are not allowed: any local web page could otherwise write into the notebook.
-fn is_allowed_mcp_origin(origin: &str, allowed_hosts: &[String]) -> bool {
-    let origin = origin.trim();
-    if matches!(
-        origin.to_ascii_lowercase().as_str(),
-        "tauri://localhost" | "http://tauri.localhost" | "https://tauri.localhost"
-    ) {
-        return true;
-    }
-    let Some(rest) = origin
-        .strip_prefix("https://")
-        .or_else(|| origin.strip_prefix("http://"))
-    else {
-        return false;
-    };
-    if rest.is_empty() || rest.contains(['/', '@', '?', '#']) {
-        return false;
-    }
-    let host = if let Some(bracketed) = rest.strip_prefix('[') {
-        bracketed.split(']').next().unwrap_or("")
+/// Searches `dirs` in order for the `brulion-cli` executable.
+fn find_brulion_cli_in_dirs(dirs: &[PathBuf]) -> Option<PathBuf> {
+    let names: &[&str] = if cfg!(windows) {
+        &["brulion-cli.exe", "brulion-cli"]
     } else {
-        rest.rsplit_once(':').map_or(rest, |(h, _)| h)
+        &["brulion-cli"]
     };
-    !host.is_empty()
-        && allowed_hosts
-            .iter()
-            .any(|allowed| allowed.eq_ignore_ascii_case(host))
-}
-
-/// Whether `Content-Type` is `application/json`, parameters (`; charset=utf-8`) allowed.
-fn is_json_content_type(value: Option<&str>) -> bool {
-    value
-        .and_then(|v| v.split(';').next())
-        .is_some_and(|media| media.trim().eq_ignore_ascii_case("application/json"))
-}
-
-fn handle_mcp_http_stream<F>(
-    stream: &mut TcpStream,
-    read_only: bool,
-    password: &str,
-    allowed_hosts: &[String],
-    dispatch_jsonrpc: F,
-) -> Option<String>
-where
-    F: FnOnce(&JsonValue) -> JsonValue,
-{
-    let req = match read_http_request(stream) {
-        Ok(r) => r,
-        Err(HttpReadError::PayloadTooLarge) => {
-            write_http_json(
-                stream,
-                413,
-                "Payload Too Large",
-                &json!({ "error": "Payload Too Large" }),
-            );
-            return None;
+    for dir in dirs {
+        for name in names {
+            let candidate = dir.join(name);
+            if candidate.is_file() {
+                return Some(candidate);
+            }
         }
-        Err(HttpReadError::Invalid) => return None,
-    };
+    }
+    None
+}
 
-    if !is_allowed_http_host(req.header("host"), allowed_hosts) {
-        write_http_json(
-            stream,
-            403,
-            "Forbidden",
-            &json!({ "error": "Forbidden Host header" }),
-        );
+/// Locates `brulion-cli` via `BRULION_CLI_BIN`, alongside the current executable, in the workspace
+/// `rust/target` directories (dev runs), or on `PATH`.
+pub fn find_brulion_cli() -> Option<PathBuf> {
+    if !is_desktop_mcp_platform() {
         return None;
     }
-
-    // CSRF: a browser always sends `Origin` on a cross-site POST (even a no-cors "simple"
-    // request), while non-browser MCP clients send none. Only the app's own webview and
-    // explicitly configured public origins may call the server from a browser.
-    if let Some(origin) = req.header("origin")
-        && !is_allowed_mcp_origin(origin, allowed_hosts)
+    if let Some(raw) = std::env::var_os("BRULION_CLI_BIN") {
+        let p = PathBuf::from(raw);
+        if p.is_file() {
+            return Some(p);
+        }
+    }
+    let mut dirs = Vec::new();
+    if let Ok(exe) = std::env::current_exe()
+        && let Some(dir) = exe.parent()
     {
-        write_http_json(
-            stream,
-            403,
-            "Forbidden",
-            &json!({ "error": "Forbidden Origin header" }),
-        );
-        return None;
+        dirs.push(dir.to_path_buf());
+        // Dev layout: `src-tauri/target/{debug,release}/brulion` -> `rust/target/{debug,release}/`.
+        if let Some(profile) = dir.file_name().and_then(|n| n.to_str())
+            && let Some(repo_root) = dir.parent().and_then(Path::parent).and_then(Path::parent)
+        {
+            dirs.push(repo_root.join("rust").join("target").join(profile));
+            dirs.push(repo_root.join("rust").join("target").join("release"));
+            dirs.push(repo_root.join("rust").join("target").join("debug"));
+        }
+    }
+    if let Some(path_var) = std::env::var_os("PATH") {
+        dirs.extend(std::env::split_paths(&path_var));
+    }
+    find_brulion_cli_in_dirs(&dirs)
+}
+
+/// Owner-only (`0o600` on Unix) temporary password file passed to `brulion-cli mcp serve
+/// --password-file` so the password never appears in process argv or logs; wiped on `Drop`.
+struct McpPasswordFile {
+    path: PathBuf,
+}
+
+impl McpPasswordFile {
+    fn create(base_dir: Option<&Path>, password: &str) -> Result<Self, String> {
+        let dir = match base_dir {
+            Some(d) => {
+                std::fs::create_dir_all(d)
+                    .map_err(|e| format!("Cannot create MCP secret dir: {e}"))?;
+                d.to_path_buf()
+            }
+            None => std::env::temp_dir(),
+        };
+        let seq = NEXT_MCP_SECRET_SEQ.fetch_add(1, Ordering::Relaxed);
+        let path = dir.join(format!(
+            "brulion-mcp-pw-{}-{seq}.secret",
+            std::process::id()
+        ));
+
+        let mut opts = OpenOptions::new();
+        opts.write(true).create(true).truncate(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            opts.mode(0o600);
+        }
+        let mut file = opts
+            .open(&path)
+            .map_err(|e| format!("Cannot create MCP password file: {e}"))?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600));
+        }
+        file.write_all(password.as_bytes())
+            .and_then(|()| file.write_all(b"\n"))
+            .and_then(|()| file.flush())
+            .map_err(|e| {
+                let _ = std::fs::remove_file(&path);
+                format!("Cannot write MCP password file: {e}")
+            })?;
+        Ok(Self { path })
     }
 
-    let path = req.path.split(['?', '#']).next().unwrap_or("");
-    let path = match path.trim_end_matches('/') {
-        "" => "/",
-        p => p,
+    fn path_str(&self) -> String {
+        self.path.to_string_lossy().into_owned()
+    }
+}
+
+impl Drop for McpPasswordFile {
+    fn drop(&mut self) {
+        // Best-effort overwrite before unlinking so the secret does not linger on disk.
+        if let Ok(meta) = std::fs::metadata(&self.path) {
+            let zeros = vec![0u8; usize::try_from(meta.len().min(4096)).unwrap_or(64)];
+            if let Ok(mut f) = OpenOptions::new().write(true).open(&self.path) {
+                let _ = f.write_all(&zeros);
+                let _ = f.flush();
+            }
+        }
+        let _ = std::fs::remove_file(&self.path);
+    }
+}
+
+impl fmt::Debug for McpPasswordFile {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("McpPasswordFile")
+            .field("path", &"<redacted>")
+            .finish()
+    }
+}
+
+/// Parsed first stdout JSON line emitted by `brulion-cli --compact ... mcp serve`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum McpStartupLine {
+    Ok {
+        endpoint: String,
+        port: Option<u16>,
+        tls: bool,
+    },
+    Refused(String),
+    Invalid(String),
+}
+
+fn parse_mcp_startup_line(line: &str) -> McpStartupLine {
+    let trimmed = line.trim();
+    let Ok(val) = serde_json::from_str::<JsonValue>(trimmed) else {
+        return McpStartupLine::Invalid(trimmed.chars().take(200).collect());
     };
-
-    if req.method == "GET" && path == "/health" {
-        write_http_json(
-            stream,
-            200,
-            "OK",
-            &json!({ "ok": true, "service": "brulion-mcp", "readOnly": read_only }),
-        );
-        return None;
+    if val.get("ok").and_then(JsonValue::as_bool) == Some(true) {
+        let endpoint = val
+            .pointer("/result/endpoint")
+            .and_then(JsonValue::as_str)
+            .unwrap_or("")
+            .trim()
+            .to_owned();
+        let port = val
+            .pointer("/result/port")
+            .and_then(JsonValue::as_u64)
+            .and_then(|p| u16::try_from(p).ok());
+        let tls = val
+            .pointer("/result/tls")
+            .and_then(JsonValue::as_bool)
+            .unwrap_or(false);
+        return McpStartupLine::Ok {
+            endpoint,
+            port,
+            tls,
+        };
     }
-
-    if path != "/mcp" {
-        write_http_json(stream, 404, "Not Found", &json!({ "error": "Not Found" }));
-        return None;
+    if val.get("ok").and_then(JsonValue::as_bool) == Some(false) {
+        let msg = val
+            .pointer("/error/message")
+            .and_then(JsonValue::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or("Remote MCP server refused to start.")
+            .to_owned();
+        return McpStartupLine::Refused(msg);
     }
+    McpStartupLine::Invalid(trimmed.chars().take(200).collect())
+}
 
-    if !password.is_empty() {
-        let auth = req.header("authorization").unwrap_or("");
-        let given = auth.strip_prefix("Bearer ").unwrap_or("");
-        if !same_token(given, password) {
-            write_http_json(
-                stream,
-                401,
-                "Unauthorized",
-                &json!({ "error": "Unauthorized" }),
-            );
-            return None;
-        }
+/// Builds the full `brulion-cli` argument vector via `brulion_app_services::mcpserver::mcp_arguments`,
+/// prepending `--state-dir` when the app has an explicit device state folder.
+fn build_mcp_cli_args(
+    cfg: &PersistedMcpServerConfig,
+    vault_path: &str,
+    device_state_dir: Option<&str>,
+    password_file: &str,
+) -> Vec<String> {
+    let svc_cfg = McpConfig {
+        enabled: cfg.enabled,
+        vault: vault_path.to_owned(),
+        port: i32::from(cfg.port),
+        public_url: cfg.public_url.clone(),
+        read_only: cfg.read_only,
+        password_file: password_file.to_owned(),
+    };
+    let mut args = Vec::new();
+    if let Some(dir) = device_state_dir
+        && !dir.trim().is_empty()
+    {
+        args.push("--state-dir".to_owned());
+        args.push(dir.trim().to_owned());
     }
+    args.extend(mcp_arguments(&svc_cfg));
+    args
+}
 
-    if req.method != "POST" {
-        write_http_json_with_headers(
-            stream,
-            405,
-            "Method Not Allowed",
-            "Allow: POST\r\n",
-            &json!({ "error": "Method Not Allowed", "readOnly": read_only }),
-        );
-        return None;
-    }
+struct McpSupervisorHandle {
+    stop: Arc<AtomicBool>,
+    join: Option<JoinHandle<()>>,
+}
 
-    // A JSON content type is not CORS-"simple": a browser must preflight it, and nothing here
-    // answers a preflight, so a web page can never send one.
-    if !is_json_content_type(req.header("content-type")) {
-        write_http_json(
-            stream,
-            415,
-            "Unsupported Media Type",
-            &json!({ "error": "Content-Type must be application/json" }),
-        );
-        return None;
-    }
-
-    let parsed = serde_json::from_str::<JsonValue>(&req.body);
-    match parsed {
-        Ok(val) => {
-            let method_name = val
-                .get("method")
-                .and_then(JsonValue::as_str)
-                .unwrap_or("unknown")
-                .to_owned();
-            let resp = dispatch_jsonrpc(&val);
-            write_http_json(stream, 200, "OK", &resp);
-            Some(method_name)
-        }
-        Err(_) => {
-            write_http_json(
-                stream,
-                400,
-                "Bad Request",
-                &json!({ "error": "Invalid JSON-RPC body" }),
-            );
-            None
+impl McpSupervisorHandle {
+    fn stop(&mut self) {
+        self.stop.store(true, Ordering::SeqCst);
+        if let Some(join) = self.join.take() {
+            let _ = join.join();
         }
     }
 }
 
-fn spawn_mcp_http_server<R: Runtime>(
+impl Drop for McpSupervisorHandle {
+    fn drop(&mut self) {
+        self.stop();
+    }
+}
+
+impl fmt::Debug for McpSupervisorHandle {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("McpSupervisorHandle")
+            .field("stopped", &self.stop.load(Ordering::SeqCst))
+            .finish()
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn spawn_mcp_cli_supervisor<R: Runtime>(
     app: AppHandle<R>,
     inner: Arc<Mutex<ServicesInner>>,
-    port: u16,
-    read_only: bool,
-    password: String,
-    allowed_hosts: Vec<String>,
-) -> Result<LoopbackServerHandle, String> {
-    let addr = SocketAddr::from(([127, 0, 0, 1], port));
-    let listener =
-        TcpListener::bind(addr).map_err(|e| format!("Cannot bind 127.0.0.1:{port}: {e}"))?;
-    listener
-        .set_nonblocking(true)
-        .map_err(|e| format!("Cannot configure non-blocking MCP socket: {e}"))?;
+    cli_path: PathBuf,
+    cfg: PersistedMcpServerConfig,
+    vault_path: String,
+    device_state_dir: Option<String>,
+    secret_dir: Option<PathBuf>,
+    test_restart_delay_ms: Option<i32>,
+) -> Result<McpSupervisorHandle, String> {
+    let password_file = if cfg.password.trim().is_empty() {
+        None
+    } else {
+        Some(McpPasswordFile::create(
+            secret_dir.as_deref(),
+            &cfg.password,
+        )?)
+    };
+    let pw_path_str = password_file
+        .as_ref()
+        .map(McpPasswordFile::path_str)
+        .unwrap_or_default();
+    let args = build_mcp_cli_args(&cfg, &vault_path, device_state_dir.as_deref(), &pw_path_str);
 
     let stop = Arc::new(AtomicBool::new(false));
     let stop_flag = Arc::clone(&stop);
+
     let join = thread::Builder::new()
-        .name(format!("brulion-mcp-{port}"))
+        .name(format!("brulion-mcp-sup-{}", cfg.port))
         .spawn(move || {
+            // Keep password file alive for the supervisor's lifetime; wiped & unlinked on drop.
+            let _password_guard = password_file;
+            let mut consecutive_failures = 0i32;
+
+            let emit_status = |inner: &Arc<Mutex<ServicesInner>>,
+                               app: &AppHandle<R>,
+                               vault_path: &str| {
+                let dto = inner
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .mcp_dto(vault_path);
+                let _ = app.emit(MCP_STATUS_EVENT, &dto);
+            };
+
             while !stop_flag.load(Ordering::SeqCst) {
-                match listener.accept() {
-                    Ok((mut stream, _peer)) => {
-                        let method_logged = handle_mcp_http_stream(
-                            &mut stream,
-                            read_only,
-                            &password,
-                            &allowed_hosts,
-                            |val| {
-                                let state = app.state::<Mutex<AppBackend>>();
-                                let mut backend = state.lock().unwrap_or_else(|e| e.into_inner());
-                                let vault = backend.active_vault_path().unwrap_or("").to_owned();
-                                handle_mcp_jsonrpc_request_with_backend(
-                                    val,
-                                    read_only,
-                                    &vault,
-                                    Some(&mut backend),
-                                )
-                            },
-                        );
-                        if let Some(method_name) = method_logged {
+                let mut child = match Command::new(&cli_path)
+                    .args(&args)
+                    .stdin(Stdio::null())
+                    .stdout(Stdio::piped())
+                    .stderr(Stdio::piped())
+                    .spawn()
+                {
+                    Ok(c) => c,
+                    Err(err) => {
+                        let msg = format!("Cannot start {}: {err}", cli_path.display());
+                        {
                             let mut guard = inner.lock().unwrap_or_else(|e| e.into_inner());
-                            push_bounded_log(
-                                &mut guard.mcp_log,
-                                format!("MCP request: {method_name}"),
+                            guard.mcp_state = "error".to_owned();
+                            guard.mcp_live_endpoint.clear();
+                            guard.mcp_error = msg.clone();
+                            push_bounded_log(&mut guard.mcp_log, msg);
+                        }
+                        emit_status(&inner, &app, &vault_path);
+                        break;
+                    }
+                };
+
+                let last_stderr = Arc::new(Mutex::new(String::new()));
+                let stderr_join = child.stderr.take().map(|stderr| {
+                    let inner_err = Arc::clone(&inner);
+                    let app_err = app.clone();
+                    let vault_err = vault_path.clone();
+                    let last_err = Arc::clone(&last_stderr);
+                    thread::spawn(move || {
+                        let reader = BufReader::new(stderr);
+                        for line in reader.lines().map_while(Result::ok) {
+                            let trimmed = line.trim();
+                            if trimmed.is_empty() {
+                                continue;
+                            }
+                            *last_err.lock().unwrap_or_else(|e| e.into_inner()) =
+                                trimmed.to_owned();
+                            {
+                                let mut guard =
+                                    inner_err.lock().unwrap_or_else(|e| e.into_inner());
+                                push_bounded_log(&mut guard.mcp_log, trimmed);
+                            }
+                            let dto = inner_err
+                                .lock()
+                                .unwrap_or_else(|e| e.into_inner())
+                                .mcp_dto(&vault_err);
+                            let _ = app_err.emit(MCP_STATUS_EVENT, &dto);
+                        }
+                    })
+                });
+
+                let (startup_tx, startup_rx) = mpsc::channel::<McpStartupLine>();
+                let stdout_join = child.stdout.take().map(|stdout| {
+                    thread::spawn(move || {
+                        let mut reader = BufReader::new(stdout);
+                        let mut first_line = String::new();
+                        if let Ok(n) = reader.read_line(&mut first_line)
+                            && n > 0
+                        {
+                            let _ = startup_tx.send(parse_mcp_startup_line(&first_line));
+                        }
+                        // Drain remaining stdout so the child never blocks on a full pipe.
+                        let mut sink = Vec::new();
+                        let _ = reader.read_to_end(&mut sink);
+                    })
+                });
+
+                let mut running_since: Option<Instant> = None;
+                let mut refused = false;
+                let mut handle_startup = |parsed: McpStartupLine| {
+                    match parsed {
+                        McpStartupLine::Ok { endpoint, tls, .. } => {
+                            let effective = if endpoint.is_empty() {
+                                default_mcp_endpoint(&cfg)
+                            } else {
+                                endpoint
+                            };
+                            running_since = Some(Instant::now());
+                            {
+                                let mut guard = inner.lock().unwrap_or_else(|e| e.into_inner());
+                                guard.mcp_state = "running".to_owned();
+                                guard.mcp_live_endpoint = effective.clone();
+                                guard.mcp_error.clear();
+                                guard.mcp_failures = 0;
+                                let mode = if cfg.read_only {
+                                    "read-only"
+                                } else {
+                                    "read-write"
+                                };
+                                let proto = if tls { "HTTPS" } else { "HTTP" };
+                                push_bounded_log(
+                                    &mut guard.mcp_log,
+                                    format!(
+                                        "Remote MCP server running at {effective} ({proto}, {mode})."
+                                    ),
+                                );
+                            }
+                            emit_status(&inner, &app, &vault_path);
+                        }
+                        McpStartupLine::Refused(msg) => {
+                            refused = true;
+                            {
+                                let mut guard = inner.lock().unwrap_or_else(|e| e.into_inner());
+                                guard.mcp_state = "error".to_owned();
+                                guard.mcp_live_endpoint.clear();
+                                guard.mcp_error = msg.clone();
+                                push_bounded_log(
+                                    &mut guard.mcp_log,
+                                    format!("Remote MCP refused to start: {msg}"),
+                                );
+                            }
+                            emit_status(&inner, &app, &vault_path);
+                        }
+                        McpStartupLine::Invalid(raw) => {
+                            refused = true;
+                            let msg = format!(
+                                "Remote MCP server returned unexpected startup output: {raw}"
                             );
+                            {
+                                let mut guard = inner.lock().unwrap_or_else(|e| e.into_inner());
+                                guard.mcp_state = "error".to_owned();
+                                guard.mcp_live_endpoint.clear();
+                                guard.mcp_error = msg.clone();
+                                push_bounded_log(&mut guard.mcp_log, msg);
+                            }
+                            emit_status(&inner, &app, &vault_path);
                         }
                     }
-                    Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
-                        thread::sleep(ACCEPT_POLL_INTERVAL);
+                };
+
+                let exit_status = loop {
+                    if let Ok(parsed) = startup_rx.try_recv() {
+                        handle_startup(parsed);
+                        if refused {
+                            let _ = child.kill();
+                            let _ = child.wait();
+                            break None;
+                        }
                     }
-                    Err(_) => break,
+                    if stop_flag.load(Ordering::SeqCst) {
+                        let _ = child.kill();
+                        let _ = child.wait();
+                        break None;
+                    }
+                    match child.try_wait() {
+                        Ok(Some(status)) => break Some(status),
+                        Ok(None) => thread::sleep(MCP_POLL_INTERVAL),
+                        Err(_) => break None,
+                    }
+                };
+
+                if let Some(j) = stdout_join {
+                    let _ = j.join();
+                }
+                if let Some(j) = stderr_join {
+                    let _ = j.join();
+                }
+                if !refused
+                    && let Ok(parsed) = startup_rx.try_recv()
+                {
+                    handle_startup(parsed);
+                }
+
+                if stop_flag.load(Ordering::SeqCst) || refused {
+                    break;
+                }
+
+                // Child exited unexpectedly while still enabled: apply exponential backoff.
+                let ran_stably =
+                    running_since.is_some_and(|started| started.elapsed() >= MCP_STABLE_DURATION);
+                if ran_stably {
+                    consecutive_failures = 0;
+                }
+                consecutive_failures += 1;
+
+                let last_words = last_stderr
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .clone();
+                let why = if !last_words.is_empty() {
+                    last_words
+                } else if let Some(status) = exit_status {
+                    match status.code() {
+                        Some(code) => format!("Remote MCP server exited (code {code})."),
+                        None => "Remote MCP server terminated unexpectedly.".to_owned(),
+                    }
+                } else {
+                    "Remote MCP server stopped unexpectedly.".to_owned()
+                };
+
+                if consecutive_failures >= MAX_CONSECUTIVE_FAILURES {
+                    {
+                        let mut guard = inner.lock().unwrap_or_else(|e| e.into_inner());
+                        guard.mcp_failures = consecutive_failures;
+                        guard.mcp_state = "error".to_owned();
+                        guard.mcp_live_endpoint.clear();
+                        guard.mcp_error = why.clone();
+                        push_bounded_log(
+                            &mut guard.mcp_log,
+                            format!(
+                                "Remote MCP stopped after {consecutive_failures} failures: {why}"
+                            ),
+                        );
+                    }
+                    emit_status(&inner, &app, &vault_path);
+                    break;
+                }
+
+                let delay_ms = test_restart_delay_ms
+                    .unwrap_or_else(|| restart_delay_ms(consecutive_failures - 1))
+                    .max(1);
+                {
+                    let mut guard = inner.lock().unwrap_or_else(|e| e.into_inner());
+                    guard.mcp_failures = consecutive_failures;
+                    guard.mcp_state = "restarting".to_owned();
+                    guard.mcp_live_endpoint.clear();
+                    guard.mcp_error = why.clone();
+                    push_bounded_log(
+                        &mut guard.mcp_log,
+                        format!(
+                            "Remote MCP exited ({why}); restarting in {delay_ms} ms (attempt {consecutive_failures}/{MAX_CONSECUTIVE_FAILURES})."
+                        ),
+                    );
+                }
+                emit_status(&inner, &app, &vault_path);
+
+                let sleep_until = Instant::now() + Duration::from_millis(delay_ms as u64);
+                while Instant::now() < sleep_until && !stop_flag.load(Ordering::SeqCst) {
+                    thread::sleep(MCP_POLL_INTERVAL);
                 }
             }
         })
-        .map_err(|e| format!("Failed to spawn MCP server thread: {e}"))?;
+        .map_err(|e| format!("Failed to spawn Remote MCP supervisor thread: {e}"))?;
 
-    Ok(LoopbackServerHandle {
+    Ok(McpSupervisorHandle {
         stop,
         join: Some(join),
     })
@@ -1777,44 +1889,6 @@ mod tests {
     use brulion_app_services::mcpserver::DEFAULT_MCP_PORT;
 
     #[test]
-    fn mcp_jsonrpc_handles_initialize_tools_and_readonly_guard() {
-        let init = handle_mcp_jsonrpc_request(
-            &json!({"jsonrpc": "2.0", "id": 1, "method": "initialize"}),
-            true,
-            "/tmp/vault",
-        );
-        assert_eq!(init["result"]["serverInfo"]["name"], "brulion-mcp");
-
-        let tools_ro = handle_mcp_jsonrpc_request(
-            &json!({"jsonrpc": "2.0", "id": 2, "method": "tools/list"}),
-            true,
-            "/tmp/vault",
-        );
-        let arr_ro = tools_ro["result"]["tools"].as_array().unwrap();
-        assert!(!arr_ro.iter().any(|t| t["name"] == "append_daily"));
-
-        let tools_rw = handle_mcp_jsonrpc_request(
-            &json!({"jsonrpc": "2.0", "id": 3, "method": "tools/list"}),
-            false,
-            "/tmp/vault",
-        );
-        let arr_rw = tools_rw["result"]["tools"].as_array().unwrap();
-        assert!(arr_rw.iter().any(|t| t["name"] == "append_daily"));
-
-        let denied = handle_mcp_jsonrpc_request(
-            &json!({
-                "jsonrpc": "2.0",
-                "id": 4,
-                "method": "tools/call",
-                "params": { "name": "append_daily", "arguments": { "text": "test" } }
-            }),
-            true,
-            "/tmp/vault",
-        );
-        assert!(denied.get("error").is_some());
-    }
-
-    #[test]
     fn default_ports_match_brulion_app_services() {
         assert_eq!(DEFAULT_MCP_PORT, 8780);
         assert_eq!(DEFAULT_HOOK_PORT, 8791);
@@ -1825,10 +1899,16 @@ mod tests {
 
     #[test]
     fn services_inner_builds_cli_previews_and_masks_tokens() {
-        let inner = ServicesInner::with_state_path(None);
+        let mut inner = ServicesInner::with_state_path(None);
+        inner.mcp_config.password = "tajne-hasło-żółć-9876".to_owned();
         let mcp = inner.mcp_dto("/vault/demo");
         assert_eq!(mcp.port, 8780);
         assert!(mcp.cli_command_preview.contains("mcp serve"));
+        assert!(
+            !mcp.cli_command_preview.contains("tajne-hasło-żółć-9876"),
+            "CLI preview must never leak the raw password"
+        );
+        assert!(mcp.has_password);
         assert_eq!(mcp.endpoint, "http://127.0.0.1:8780/mcp");
 
         let hook = inner.hook_dto(None);
@@ -1839,466 +1919,346 @@ mod tests {
     }
 
     #[test]
-    fn mcp_http_enforces_get_auth_host_rebinding_413_and_real_vault_tools() {
-        // 1. Host header validation (DNS rebinding protection).
-        assert!(is_allowed_http_host(Some("127.0.0.1:8780"), &[]));
-        assert!(is_allowed_http_host(Some("localhost:8780"), &[]));
-        assert!(is_allowed_http_host(Some("[::1]:8780"), &[]));
+    fn host_header_validation_blocks_dns_rebinding() {
+        assert!(is_allowed_http_host(Some("127.0.0.1:8791"), &[]));
+        assert!(is_allowed_http_host(Some("localhost:8791"), &[]));
+        assert!(is_allowed_http_host(Some("[::1]:8791"), &[]));
         assert!(is_allowed_http_host(
-            Some("box.tail1234.ts.net:8780"),
+            Some("box.tail1234.ts.net:8791"),
             &["box.tail1234.ts.net".to_owned()]
         ));
-        assert!(!is_allowed_http_host(Some("evil.attacker.com:8780"), &[]));
+        assert!(!is_allowed_http_host(Some("evil.attacker.com:8791"), &[]));
         assert!(!is_allowed_http_host(None, &[]));
+    }
 
-        // 2. Real HTTP checks over loopback socket: GET /mcp auth, 403 Host, 413 Payload Too Large.
-        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        let addr = listener.local_addr().unwrap();
-        let server = thread::spawn(move || {
-            for _ in 0..4 {
-                let (mut stream, _) = listener.accept().unwrap();
-                let _ = handle_mcp_http_stream(&mut stream, true, "s3cr3t", &[], |val| {
-                    handle_mcp_jsonrpc_request(val, true, "")
-                });
-            }
-        });
-
-        let send_raw = |raw: &[u8]| -> String {
-            let mut client = TcpStream::connect(addr).unwrap();
-            client.write_all(raw).unwrap();
-            let _ = client.shutdown(std::net::Shutdown::Write);
-            let mut resp = String::new();
-            let _ = client.read_to_string(&mut resp);
-            resp
+    #[test]
+    fn mcp_cli_discovery_and_args_include_state_dir_and_never_leak_password() {
+        let tmp = tempfile::tempdir().unwrap();
+        let empty_dir = tmp.path().join("empty");
+        let bin_dir = tmp.path().join("bin");
+        std::fs::create_dir_all(&empty_dir).unwrap();
+        std::fs::create_dir_all(&bin_dir).unwrap();
+        let bin_name = if cfg!(windows) {
+            "brulion-cli.exe"
+        } else {
+            "brulion-cli"
         };
+        let cli_file = bin_dir.join(bin_name);
+        std::fs::write(&cli_file, b"fake").unwrap();
 
-        // Unauthenticated GET /mcp must return 401 (no auth bypass!).
-        let unauth_get = send_raw(b"GET /mcp HTTP/1.1\r\nHost: 127.0.0.1:8780\r\n\r\n");
+        assert_eq!(find_brulion_cli_in_dirs(&[empty_dir.clone()]), None);
+        assert_eq!(
+            find_brulion_cli_in_dirs(&[empty_dir, bin_dir]),
+            Some(cli_file)
+        );
+
+        let cfg = PersistedMcpServerConfig {
+            enabled: true,
+            port: 9123,
+            public_url: "https://notes.example.com".to_owned(),
+            read_only: true,
+            password: "sekret-zażółć-12345".to_owned(),
+        };
+        let args = build_mcp_cli_args(
+            &cfg,
+            "/tmp/Notatnik Żółć",
+            Some("/tmp/state-dir"),
+            "/tmp/pw.secret",
+        );
+        assert_eq!(&args[0..2], &["--state-dir", "/tmp/state-dir"]);
+        assert!(args.contains(&"--compact".to_owned()));
+        assert!(args.contains(&"--vault".to_owned()));
+        assert!(args.contains(&"/tmp/Notatnik Żółć".to_owned()));
+        assert!(args.contains(&"mcp".to_owned()));
+        assert!(args.contains(&"serve".to_owned()));
+        assert!(args.contains(&"--port".to_owned()));
+        assert!(args.contains(&"9123".to_owned()));
+        assert!(args.contains(&"--public-url".to_owned()));
+        assert!(args.contains(&"https://notes.example.com".to_owned()));
+        assert!(args.contains(&"--read-only".to_owned()));
+        assert!(args.contains(&"--password-file".to_owned()));
+        assert!(args.contains(&"/tmp/pw.secret".to_owned()));
         assert!(
-            unauth_get.starts_with("HTTP/1.1 401 "),
-            "expected 401 on unauthenticated GET /mcp, got: {unauth_get}"
-        );
-
-        // Authenticated GET /mcp is not a JSON-RPC call: 405, only POST is dispatched.
-        let auth_get = send_raw(
-            b"GET /mcp HTTP/1.1\r\nHost: localhost:8780\r\nAuthorization: Bearer s3cr3t\r\n\r\n",
-        );
-        assert!(
-            auth_get.starts_with("HTTP/1.1 405 ") && auth_get.contains("Allow: POST\r\n"),
-            "expected 405 on authenticated GET /mcp, got: {auth_get}"
-        );
-
-        // DNS rebinding Host header must return 403.
-        let bad_host = send_raw(b"GET /health HTTP/1.1\r\nHost: rebind.evil.test:8780\r\n\r\n");
-        assert!(
-            bad_host.starts_with("HTTP/1.1 403 "),
-            "expected 403 on evil Host header, got: {bad_host}"
-        );
-
-        // Oversized payload (> MAX_HTTP_BYTES) must return 413 Payload Too Large.
-        let big_cl = format!(
-            "POST /mcp HTTP/1.1\r\nHost: 127.0.0.1:8780\r\nAuthorization: Bearer s3cr3t\r\nContent-Length: {}\r\n\r\n",
-            MAX_HTTP_BYTES + 1024
-        );
-        let too_large = send_raw(big_cl.as_bytes());
-        assert!(
-            too_large.starts_with("HTTP/1.1 413 "),
-            "expected 413 on oversized request, got: {too_large}"
-        );
-        server.join().unwrap();
-
-        // 3. Real `search_notes` and `list_pages` return actual vault notes from AppBackend.
-        let tmp = tempfile::tempdir().unwrap();
-        let vault = tmp.path().join("vault");
-        std::fs::create_dir_all(&vault).unwrap();
-        std::fs::write(
-            vault.join("AlphaPlan.md"),
-            "# AlphaPlan\n\nQuantum telemetry roadmap details.\n",
-        )
-        .unwrap();
-        let mut backend = AppBackend::with_paths(None, Some(vault.clone()), None);
-        let vault_str = vault.to_string_lossy().into_owned();
-
-        let search_resp = handle_mcp_jsonrpc_request_with_backend(
-            &json!({
-                "jsonrpc": "2.0",
-                "id": 10,
-                "method": "tools/call",
-                "params": {
-                    "name": "search_notes",
-                    "arguments": { "query": "telemetry" }
-                }
-            }),
-            true,
-            &vault_str,
-            Some(&mut backend),
-        );
-        let search_text = search_resp["result"]["content"][0]["text"]
-            .as_str()
-            .unwrap_or("");
-        assert!(
-            search_text.contains("AlphaPlan"),
-            "search_notes must return real matching note, got: {search_resp}"
-        );
-
-        let list_resp = handle_mcp_jsonrpc_request_with_backend(
-            &json!({
-                "jsonrpc": "2.0",
-                "id": 11,
-                "method": "tools/call",
-                "params": { "name": "list_pages", "arguments": {} }
-            }),
-            true,
-            &vault_str,
-            Some(&mut backend),
-        );
-        let list_text = list_resp["result"]["content"][0]["text"]
-            .as_str()
-            .unwrap_or("");
-        assert!(
-            list_text.contains("AlphaPlan"),
-            "list_pages must return real vault pages, got: {list_resp}"
+            !args.iter().any(|a| a.contains("sekret-zażółć")),
+            "raw password must never appear in argv: {args:?}"
         );
     }
 
-    /// Every Markdown file under `root` (relative path → content), to prove a refused request
-    /// changed nothing in the notebook.
-    fn markdown_snapshot(root: &std::path::Path) -> std::collections::BTreeMap<String, String> {
-        fn walk(
-            root: &std::path::Path,
-            dir: &std::path::Path,
-            out: &mut std::collections::BTreeMap<String, String>,
-        ) {
-            let Ok(entries) = std::fs::read_dir(dir) else {
-                return;
-            };
-            for entry in entries.flatten() {
-                let path = entry.path();
-                if path.is_dir() {
-                    walk(root, &path, out);
-                } else if path.extension().is_some_and(|e| e == "md") {
-                    let rel = path
-                        .strip_prefix(root)
-                        .unwrap()
-                        .to_string_lossy()
-                        .into_owned();
-                    out.insert(rel, std::fs::read_to_string(&path).unwrap_or_default());
-                }
+    #[test]
+    fn mcp_password_file_writes_owner_only_utf8_and_removes_on_drop() {
+        let tmp = tempfile::tempdir().unwrap();
+        let secret = "hasło-zażółć-gęślą-jaźń-2026";
+        let path_copy = {
+            let pf = McpPasswordFile::create(Some(tmp.path()), secret).unwrap();
+            let p = pf.path.clone();
+            assert!(p.is_file());
+            let contents = std::fs::read_to_string(&p).unwrap();
+            assert_eq!(contents.trim_end(), secret);
+            assert!(format!("{pf:?}").contains("<redacted>"));
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                let mode = std::fs::metadata(&p).unwrap().permissions().mode() & 0o777;
+                assert_eq!(mode, 0o600, "password file must be 0600, got {:o}", mode);
             }
-        }
-        let mut out = std::collections::BTreeMap::new();
-        walk(root, root, &mut out);
-        out
-    }
-
-    /// Serves one raw HTTP request through `handle_mcp_http_stream` over a loopback socket wired
-    /// to the real `AppBackend` dispatcher (read-write, no password: the defaults), returning the
-    /// raw response and whether the JSON-RPC dispatcher ran.
-    fn serve_mcp_once(backend: &mut AppBackend, raw: &[u8]) -> (String, bool) {
-        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        let addr = listener.local_addr().unwrap();
-        let mut dispatched = false;
-        let resp = thread::scope(|scope| {
-            let server = scope.spawn(|| {
-                let (mut stream, _) = listener.accept().unwrap();
-                handle_mcp_http_stream(&mut stream, false, "", &[], |val| {
-                    dispatched = true;
-                    let vault = backend.active_vault_path().unwrap_or("").to_owned();
-                    handle_mcp_jsonrpc_request_with_backend(val, false, &vault, Some(backend))
-                });
-            });
-            let mut client = TcpStream::connect(addr).unwrap();
-            client.write_all(raw).unwrap();
-            let _ = client.shutdown(std::net::Shutdown::Write);
-            let mut resp = String::new();
-            let _ = client.read_to_string(&mut resp);
-            server.join().unwrap();
-            resp
-        });
-        (resp, dispatched)
-    }
-
-    fn mcp_request(method: &str, path: &str, extra_headers: &str, body: &str) -> Vec<u8> {
-        format!(
-            "{method} {path} HTTP/1.1\r\nHost: 127.0.0.1:8780\r\n{extra_headers}Content-Length: {}\r\n\r\n{body}",
-            body.len()
-        )
-        .into_bytes()
-    }
-
-    const CSRF_TEXT: &str = "Zażółć gęślą jaźń <img src=x onerror=alert(1)>";
-
-    fn append_daily_body() -> String {
-        json!({
-            "jsonrpc": "2.0",
-            "id": 1,
-            "method": "tools/call",
-            "params": { "name": "append_daily", "arguments": { "text": CSRF_TEXT } }
-        })
-        .to_string()
-    }
-
-    fn mcp_test_vault() -> (tempfile::TempDir, PathBuf, AppBackend) {
-        let tmp = tempfile::tempdir().unwrap();
-        let vault = tmp.path().join("vault");
-        std::fs::create_dir_all(&vault).unwrap();
-        std::fs::write(vault.join("Start.md"), "# Start\n\nŁódź.\n").unwrap();
-        let backend = AppBackend::with_paths(None, Some(vault.clone()), None);
-        (tmp, vault, backend)
-    }
-
-    #[test]
-    fn mcp_origin_and_content_type_checks() {
-        let public = ["mcp.example.com".to_owned()];
-        assert!(is_allowed_mcp_origin("tauri://localhost", &[]));
-        assert!(is_allowed_mcp_origin("http://tauri.localhost", &[]));
-        assert!(is_allowed_mcp_origin("https://mcp.example.com", &public));
-        assert!(is_allowed_mcp_origin(
-            "https://MCP.example.com:8443",
-            &public
-        ));
-        assert!(!is_allowed_mcp_origin("https://evil.example", &public));
-        assert!(!is_allowed_mcp_origin("http://127.0.0.1:3000", &public));
-        assert!(!is_allowed_mcp_origin("http://localhost:8780", &[]));
-        assert!(!is_allowed_mcp_origin("null", &public));
-        assert!(!is_allowed_mcp_origin("", &public));
-        assert!(!is_allowed_mcp_origin(
-            "https://mcp.example.com.evil.test",
-            &public
-        ));
-        assert!(!is_allowed_mcp_origin(
-            "https://user@mcp.example.com",
-            &public
-        ));
-        assert!(!is_allowed_mcp_origin("file://", &public));
-
-        assert!(is_json_content_type(Some("application/json")));
-        assert!(is_json_content_type(Some(
-            "application/json; charset=utf-8"
-        )));
-        assert!(is_json_content_type(Some(
-            " Application/JSON ;charset=UTF-8"
-        )));
-        assert!(!is_json_content_type(Some("text/plain")));
-        assert!(!is_json_content_type(Some(
-            "application/x-www-form-urlencoded"
-        )));
-        assert!(!is_json_content_type(Some(
-            "multipart/form-data; boundary=x"
-        )));
-        assert!(!is_json_content_type(Some("application/jsonp")));
-        assert!(!is_json_content_type(None));
-    }
-
-    #[test]
-    fn mcp_http_refuses_cross_site_csrf_writes() {
-        let (_tmp, vault, mut backend) = mcp_test_vault();
-        let before = markdown_snapshot(&vault);
-        let body = append_daily_body();
-
-        // A web page's `fetch(…, {mode: "no-cors"})`: foreign Origin + a "simple" content type.
-        let (resp, dispatched) = serve_mcp_once(
-            &mut backend,
-            &mcp_request(
-                "POST",
-                "/mcp",
-                "Origin: https://evil.example\r\nContent-Type: text/plain;charset=UTF-8\r\n",
-                &body,
-            ),
-        );
-        assert!(resp.starts_with("HTTP/1.1 403 "), "got: {resp}");
-        assert!(!dispatched);
-        assert_eq!(
-            markdown_snapshot(&vault),
-            before,
-            "journal must be unchanged"
-        );
-
-        // A foreign Origin is refused even with the right content type.
-        let (resp, dispatched) = serve_mcp_once(
-            &mut backend,
-            &mcp_request(
-                "POST",
-                "/mcp",
-                "Origin: https://evil.example\r\nContent-Type: application/json\r\n",
-                &body,
-            ),
-        );
-        assert!(resp.starts_with("HTTP/1.1 403 "), "got: {resp}");
-        assert!(!dispatched);
-
-        // `Origin: null` (sandboxed iframe, file://) is not an allowed origin either.
-        let (resp, dispatched) = serve_mcp_once(
-            &mut backend,
-            &mcp_request(
-                "POST",
-                "/mcp",
-                "Origin: null\r\nContent-Type: application/json\r\n",
-                &body,
-            ),
-        );
-        assert!(resp.starts_with("HTTP/1.1 403 "), "got: {resp}");
-        assert!(!dispatched);
-
-        // No Origin, but a non-JSON content type → 415.
-        let (resp, dispatched) = serve_mcp_once(
-            &mut backend,
-            &mcp_request("POST", "/mcp", "Content-Type: text/plain\r\n", &body),
-        );
-        assert!(resp.starts_with("HTTP/1.1 415 "), "got: {resp}");
-        assert!(!dispatched);
-
-        // No Content-Type at all → 415.
-        let (resp, dispatched) =
-            serve_mcp_once(&mut backend, &mcp_request("POST", "/mcp", "", &body));
-        assert!(resp.starts_with("HTTP/1.1 415 "), "got: {resp}");
-        assert!(!dispatched);
-
-        // Wrong path → 404, never dispatched.
-        let (resp, dispatched) = serve_mcp_once(
-            &mut backend,
-            &mcp_request(
-                "POST",
-                "/other",
-                "Content-Type: application/json\r\n",
-                &body,
-            ),
-        );
-        assert!(resp.starts_with("HTTP/1.1 404 "), "got: {resp}");
-        assert!(!dispatched);
-
-        // Wrong method with a JSON-RPC write body → 405, never dispatched.
-        for method in ["GET", "PUT", "DELETE"] {
-            let (resp, dispatched) = serve_mcp_once(
-                &mut backend,
-                &mcp_request(method, "/mcp", "Content-Type: application/json\r\n", &body),
-            );
-            assert!(resp.starts_with("HTTP/1.1 405 "), "{method}: {resp}");
-            assert!(!dispatched, "{method} must not dispatch");
-        }
-        assert_eq!(
-            markdown_snapshot(&vault),
-            before,
-            "journal must be unchanged"
-        );
-    }
-
-    #[test]
-    fn mcp_http_accepts_json_posts_from_non_browser_clients() {
-        let (_tmp, vault, mut backend) = mcp_test_vault();
-        let before = markdown_snapshot(&vault);
-
-        let (resp, dispatched) = serve_mcp_once(
-            &mut backend,
-            &mcp_request(
-                "POST",
-                "/mcp",
-                "Content-Type: application/json\r\n",
-                &append_daily_body(),
-            ),
-        );
-        assert!(resp.starts_with("HTTP/1.1 200 "), "got: {resp}");
-        assert!(dispatched);
-        assert!(resp.contains("Appended to"), "got: {resp}");
-        let after = markdown_snapshot(&vault);
-        assert_ne!(after, before);
+            p
+        };
         assert!(
-            after.values().any(|c| c.contains(CSRF_TEXT)),
-            "text must be appended: {after:?}"
+            !path_copy.exists(),
+            "password file must be removed when guard drops"
         );
-
-        // Parameters on the media type and a trailing slash/query are fine.
-        let second = json!({
-            "jsonrpc": "2.0",
-            "id": 2,
-            "method": "tools/call",
-            "params": { "name": "append_daily", "arguments": { "text": "Drugi wpis — źdźbło" } }
-        })
-        .to_string();
-        let (resp, dispatched) = serve_mcp_once(
-            &mut backend,
-            &mcp_request(
-                "POST",
-                "/mcp/?session=1",
-                "Content-Type: Application/JSON; charset=utf-8\r\n",
-                &second,
-            ),
-        );
-        assert!(resp.starts_with("HTTP/1.1 200 "), "got: {resp}");
-        assert!(dispatched);
-        assert!(
-            markdown_snapshot(&vault)
-                .values()
-                .any(|c| c.contains("Drugi wpis — źdźbło"))
-        );
-
-        // The desktop app's own webview origin is allowed.
-        let (resp, dispatched) = serve_mcp_once(
-            &mut backend,
-            &mcp_request(
-                "POST",
-                "/mcp",
-                "Origin: tauri://localhost\r\nContent-Type: application/json\r\n",
-                &json!({"jsonrpc": "2.0", "id": 3, "method": "ping"}).to_string(),
-            ),
-        );
-        assert!(resp.starts_with("HTTP/1.1 200 "), "got: {resp}");
-        assert!(dispatched);
     }
 
     #[test]
-    fn mcp_http_refuses_tool_calls_while_the_app_is_locked() {
-        let (_tmp, vault, mut backend) = mcp_test_vault();
-        backend
-            .dispatch(
-                "lock.configure",
-                json!({ "newPassphrase": "hasło-ąćę-4829" }),
+    fn mcp_startup_line_parses_ok_refused_and_invalid_json() {
+        let ok_line = r#"{"ok":true,"command":"mcp.serve","vault":"/v","result":{"endpoint":"https://notes.example.com/mcp","port":8780,"tls":true,"readOnly":false},"warnings":[]}"#;
+        assert_eq!(
+            parse_mcp_startup_line(ok_line),
+            McpStartupLine::Ok {
+                endpoint: "https://notes.example.com/mcp".to_owned(),
+                port: Some(8780),
+                tls: true,
+            }
+        );
+
+        let refused_line = r#"{"ok":false,"command":"mcp.serve","error":{"code":"cannot_serve","message":"No password is set: run brulion-cli mcp password first"}}"#;
+        assert_eq!(
+            parse_mcp_startup_line(refused_line),
+            McpStartupLine::Refused(
+                "No password is set: run brulion-cli mcp password first".to_owned()
             )
-            .unwrap();
-        backend.dispatch("lock.lock", json!({})).unwrap();
-        assert_eq!(
-            backend.dispatch("lock.status", json!({})).unwrap()["locked"],
-            true
-        );
-        let before = markdown_snapshot(&vault);
-
-        let (resp, dispatched) = serve_mcp_once(
-            &mut backend,
-            &mcp_request(
-                "POST",
-                "/mcp",
-                "Content-Type: application/json\r\n",
-                &append_daily_body(),
-            ),
-        );
-        assert!(resp.starts_with("HTTP/1.1 200 "), "got: {resp}");
-        assert!(dispatched);
-        let body = resp.split("\r\n\r\n").nth(1).unwrap_or("");
-        let val: JsonValue = serde_json::from_str(body).unwrap();
-        assert!(val.get("error").is_some(), "locked write must fail: {val}");
-        assert!(val.get("result").is_none());
-        assert_eq!(
-            markdown_snapshot(&vault),
-            before,
-            "journal must be unchanged"
         );
 
-        // Reads are refused as well while locked.
-        let (resp, _) = serve_mcp_once(
-            &mut backend,
-            &mcp_request(
-                "POST",
-                "/mcp",
-                "Content-Type: application/json\r\n",
-                &json!({
-                    "jsonrpc": "2.0", "id": 2, "method": "tools/call",
-                    "params": { "name": "list_pages", "arguments": {} }
-                })
-                .to_string(),
+        assert!(matches!(
+            parse_mcp_startup_line("not valid json"),
+            McpStartupLine::Invalid(_)
+        ));
+    }
+
+    #[test]
+    fn mcp_supervisor_fails_closed_when_vault_closed_app_locked_or_cli_missing() {
+        // 1. No vault open -> explicit `error`.
+        let app_no_vault = tauri::test::mock_app();
+        app_no_vault.manage(Mutex::new(AppBackend::new()));
+        let rt_no_vault = ServicesRuntime::with_state_path(None);
+        rt_no_vault.inner.lock().unwrap().mcp_config.enabled = true;
+        let dto_no_vault = rt_no_vault.apply_mcp_with_cli(
+            app_no_vault.handle(),
+            Some(PathBuf::from("/bin/true")),
+            None,
+        );
+        assert_eq!(dto_no_vault.state, "error");
+        assert!(
+            dto_no_vault.error.contains("notebook"),
+            "{}",
+            dto_no_vault.error
+        );
+
+        // 2. Open vault, missing `brulion-cli` -> explicit `error` (never falls back to a stub!).
+        let tmp = tempfile::tempdir().unwrap();
+        let vault_dir = tmp.path().join("vault");
+        std::fs::create_dir_all(&vault_dir).unwrap();
+        let app = tauri::test::mock_app();
+        app.manage(Mutex::new(AppBackend::with_paths(
+            None,
+            Some(vault_dir),
+            None,
+        )));
+        let rt = ServicesRuntime::with_state_path(None);
+        rt.inner.lock().unwrap().mcp_config.enabled = true;
+        let dto_no_cli = rt.apply_mcp_with_cli(app.handle(), None, None);
+        assert_eq!(dto_no_cli.state, "error");
+        assert!(
+            dto_no_cli.error.contains("brulion-cli"),
+            "{}",
+            dto_no_cli.error
+        );
+
+        // 3. Open vault, app locked -> explicit `error` (fail closed!).
+        {
+            let state = app.state::<Mutex<AppBackend>>();
+            let mut backend = state.lock().unwrap();
+            backend
+                .dispatch(
+                    "lock.configure",
+                    json!({ "newPassphrase": "hasło-ąćę-4829" }),
+                )
+                .unwrap();
+            backend.dispatch("lock.lock", json!({})).unwrap();
+        }
+        let dto_locked =
+            rt.apply_mcp_with_cli(app.handle(), Some(PathBuf::from("/bin/true")), None);
+        assert_eq!(dto_locked.state, "error");
+        assert!(dto_locked.error.contains("locked"), "{}", dto_locked.error);
+    }
+
+    #[cfg(unix)]
+    fn write_exec_script(dir: &Path, name: &str, body: &str) -> PathBuf {
+        use std::os::unix::fs::PermissionsExt;
+        let path = dir.join(name);
+        std::fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        path
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn mcp_supervisor_spawns_parses_startup_streams_stderr_and_stops_cleanly() {
+        let tmp = tempfile::tempdir().unwrap();
+        let vault_dir = tmp.path().join("Notatnik Żółć");
+        std::fs::create_dir_all(&vault_dir).unwrap();
+        let args_dump = tmp.path().join("received-args.txt");
+        let pw_dump = tmp.path().join("received-pw.txt");
+
+        let script = write_exec_script(
+            tmp.path(),
+            "fake-brulion-cli",
+            &format!(
+                r#"printf '%s\n' "$@" > "{}"
+prev=""
+for a in "$@"; do
+  if [ "$prev" = "--password-file" ]; then
+    cat "$a" > "{}"
+  fi
+  prev="$a"
+done
+printf '%s\n' '{{"ok":true,"command":"mcp.serve","vault":"v","result":{{"endpoint":"https://mcp.example.test/mcp","port":9876,"tls":true,"readOnly":true}},"warnings":[]}}'
+printf '%s\n' 'serving notebook (zażółć gęślą jaźń)' >&2
+sleep 30"#,
+                args_dump.display(),
+                pw_dump.display()
             ),
         );
-        assert!(resp.contains("\"error\""), "got: {resp}");
-        assert!(!resp.contains("Start.md"), "got: {resp}");
+
+        let app = tauri::test::mock_app();
+        app.manage(Mutex::new(AppBackend::with_paths(
+            None,
+            Some(vault_dir),
+            None,
+        )));
+        let rt = ServicesRuntime::with_state_path(Some(tmp.path().join("shell-state.json")));
+        {
+            let mut guard = rt.inner.lock().unwrap();
+            guard.mcp_config.enabled = true;
+            guard.mcp_config.port = 9876;
+            guard.mcp_config.read_only = true;
+            guard.mcp_config.password = "sekret-żółć-9999".to_owned();
+        }
+
+        let dto = rt.apply_mcp_with_cli(app.handle(), Some(script), None);
+        assert_eq!(dto.state, "running", "error: {}", dto.error);
+        assert_eq!(dto.endpoint, "https://mcp.example.test/mcp");
+        assert_eq!(dto.failures, 0);
+
+        // Wait briefly for stderr drainer thread to flush the log line.
+        let deadline = Instant::now() + Duration::from_secs(2);
+        let mut saw_stderr = false;
+        while Instant::now() < deadline {
+            if rt
+                .inner
+                .lock()
+                .unwrap()
+                .mcp_log
+                .iter()
+                .any(|l| l.contains("zażółć gęślą jaźń"))
+            {
+                saw_stderr = true;
+                break;
+            }
+            thread::sleep(Duration::from_millis(20));
+        }
+        assert!(saw_stderr, "expected stderr line in mcp_log");
+
+        // Verify password reached `--password-file` cleanly and never leaked into argv.
+        let recorded_args = std::fs::read_to_string(&args_dump).unwrap();
+        assert!(recorded_args.contains("--password-file"));
+        assert!(!recorded_args.contains("sekret-żółć-9999"));
+        let recorded_pw = std::fs::read_to_string(&pw_dump).unwrap();
+        assert_eq!(recorded_pw.trim(), "sekret-żółć-9999");
+
+        // Stop cleanly kills child and clears live endpoint.
+        rt.stop_all();
+        let after = rt.inner.lock().unwrap().mcp_dto("");
+        assert_eq!(after.state, "off");
+        assert_eq!(after.endpoint, "http://127.0.0.1:9876/mcp");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn mcp_supervisor_stops_without_looping_on_refusal_and_caps_crash_backoff() {
+        let tmp = tempfile::tempdir().unwrap();
+        let vault_dir = tmp.path().join("vault");
+        std::fs::create_dir_all(&vault_dir).unwrap();
+        let app = tauri::test::mock_app();
+        app.manage(Mutex::new(AppBackend::with_paths(
+            None,
+            Some(vault_dir),
+            None,
+        )));
+
+        // 1. Startup JSON refusal (`ok: false`) transitions immediately to `error` with 0 restarts.
+        let count_refuse = tmp.path().join("refuse-count.txt");
+        let refuse_script = write_exec_script(
+            tmp.path(),
+            "refuse-cli",
+            &format!(
+                r#"printf 'x\n' >> "{}"
+printf '%s\n' '{{"ok":false,"command":"mcp.serve","error":{{"code":"cannot_serve","message":"No password is set"}}}}'
+exit 5"#,
+                count_refuse.display()
+            ),
+        );
+        let rt = ServicesRuntime::with_state_path(None);
+        rt.inner.lock().unwrap().mcp_config.enabled = true;
+        let dto = rt.apply_mcp_with_cli(app.handle(), Some(refuse_script), Some(15));
+        assert_eq!(dto.state, "error");
+        assert!(dto.error.contains("No password is set"), "{}", dto.error);
+        thread::sleep(Duration::from_millis(80));
+        let launches = std::fs::read_to_string(&count_refuse)
+            .unwrap()
+            .lines()
+            .count();
+        assert_eq!(launches, 1, "refused server must not spin-restart");
+        rt.stop_all();
+
+        // 2. Repeated crashes back off and stop after MAX_CONSECUTIVE_FAILURES (5).
+        let count_crash = tmp.path().join("crash-count.txt");
+        let crash_script = write_exec_script(
+            tmp.path(),
+            "crash-cli",
+            &format!(
+                r#"printf 'x\n' >> "{}"
+printf '%s\n' 'fatal crash żółć' >&2
+exit 1"#,
+                count_crash.display()
+            ),
+        );
+        rt.inner.lock().unwrap().mcp_config.enabled = true;
+        let _ = rt.apply_mcp_with_cli(app.handle(), Some(crash_script), Some(15));
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while Instant::now() < deadline {
+            let guard = rt.inner.lock().unwrap();
+            if guard.mcp_state == "error" && guard.mcp_failures >= MAX_CONSECUTIVE_FAILURES {
+                break;
+            }
+            drop(guard);
+            thread::sleep(Duration::from_millis(20));
+        }
+        let final_guard = rt.inner.lock().unwrap();
+        assert_eq!(final_guard.mcp_state, "error");
+        assert_eq!(final_guard.mcp_failures, MAX_CONSECUTIVE_FAILURES);
+        assert!(
+            final_guard.mcp_error.contains("fatal crash żółć"),
+            "{}",
+            final_guard.mcp_error
+        );
+        drop(final_guard);
+        let crash_runs = std::fs::read_to_string(&count_crash)
+            .unwrap()
+            .lines()
+            .count();
+        assert_eq!(crash_runs, MAX_CONSECUTIVE_FAILURES as usize);
+        rt.stop_all();
     }
 
     #[test]

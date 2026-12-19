@@ -1243,7 +1243,13 @@ export interface AppState {
   refreshCoreData: () => Promise<void>;
   openPage: (
     pageId: string,
-    options?: { title?: string; target?: NavigateTarget; fromLink?: boolean; line?: number },
+    options?: {
+      title?: string;
+      target?: NavigateTarget;
+      fromLink?: boolean;
+      line?: number;
+      heading?: string;
+    },
   ) => Promise<void>;
   clearPendingJumpLine: () => void;
   /**
@@ -3630,21 +3636,44 @@ export const useAppStore = create<AppState>((set, get) => ({
             break;
           }
           case 'settings.changed': {
+            const next = event.settings;
+            const prevLang = get().language;
+            const languageChanged = Boolean(next.language && next.language !== prevLang);
+            if (typeof document !== 'undefined' && next.language) {
+              document.documentElement.lang = next.language;
+            }
+            applyEditorSettingsToDom(next);
             set((state) => {
               const prev = state.settings;
-              const next = event.settings;
               const nextVimEnabled =
                 typeof next.vimMode === 'boolean' ? next.vimMode : state.vimModeEnabled;
               const vimChanged = state.vimModeEnabled !== nextVimEnabled;
               const widgetRelevantChanged =
                 !state.isDocsVault &&
                 Boolean(
-                  prev &&
-                    (prev.language !== next.language ||
-                      prev.remindersEnabled !== next.remindersEnabled),
+                  languageChanged ||
+                    (prev &&
+                      (prev.language !== next.language ||
+                        prev.remindersEnabled !== next.remindersEnabled)),
                 );
               return {
                 settings: next,
+                language: next.language ?? state.language,
+                dark: typeof next.dark === 'boolean' ? next.dark : state.dark,
+                themeMode: next.themeMode ?? state.themeMode,
+                newLook: typeof next.newLook === 'boolean' ? next.newLook : state.newLook,
+                accent: next.accent ?? state.accent,
+                customAccent: next.customAccent ?? state.customAccent,
+                lightSurface: next.lightSurface ?? state.lightSurface,
+                darkSurface: next.darkSurface ?? state.darkSurface,
+                interfaceScale: next.interfaceScale ?? state.interfaceScale,
+                density: next.density ?? state.density,
+                uiFont: next.uiFont ?? state.uiFont,
+                readingFont: next.readingFont ?? state.readingFont,
+                monoFont: next.monoFont ?? state.monoFont,
+                outlineStyle: next.outlineStyle ?? state.outlineStyle,
+                reduceMotion:
+                  typeof next.reduceMotion === 'boolean' ? next.reduceMotion : state.reduceMotion,
                 vimModeEnabled: nextVimEnabled,
                 ...(vimChanged
                   ? {
@@ -3657,6 +3686,21 @@ export const useAppStore = create<AppState>((set, get) => ({
                 ...(widgetRelevantChanged ? { widgetRevision: state.widgetRevision + 1 } : {}),
               };
             });
+            if (languageChanged) {
+              void client
+                .call('commands.list', {})
+                .then((cmdList) => {
+                  if (get().client !== client) return;
+                  set({
+                    commands: cmdList.commands,
+                    recentCommandIds: cmdList.recentIds,
+                  });
+                })
+                .catch(() => {});
+              if (!get().isDocsVault) {
+                void refreshLocalizedData(client, get, set);
+              }
+            }
             break;
           }
           case 'navigate': {
@@ -4653,18 +4697,20 @@ export const useAppStore = create<AppState>((set, get) => ({
     // `navigate` takes its sequence number before its first await: this is our navigation's.
     const myNavSeq = navSeq;
     await navigation;
+    const after = get();
+    if (
+      navSeq !== myNavSeq ||
+      after.activeDestination !== 'page' ||
+      after.activePageId !== pageId
+    ) {
+      return;
+    }
     if (typeof options?.line === 'number' && Number.isFinite(options.line) && options.line >= 0) {
-      // A newer navigation won while this page was loading: its view must not jump to our line.
-      const after = get();
-      if (
-        navSeq !== myNavSeq ||
-        after.activeDestination !== 'page' ||
-        after.activePageId !== pageId
-      ) {
-        return;
-      }
       const resolvedPageId = after.activePage?.id || pageId;
       set({ pendingJumpLine: { pageId: resolvedPageId, line: Math.floor(options.line) } });
+    }
+    if (options?.heading?.trim()) {
+      scheduleScrollToFragment(options.heading.trim());
     }
   },
 

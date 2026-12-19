@@ -34,8 +34,14 @@ use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Duration, Instant};
 
-use brulion_app_shell::{AppSettingsPatch, RpcError};
-use brulion_extensions::appapi::{ThemeLayer, ThemeTokenKind, theme_layer_from, theme_tokens};
+use brulion_app_shell::{
+    AppSettingsPatch, NotificationKind, RpcError, ShellEvent, ToastTone, UiLanguage,
+};
+use brulion_dates::{Freq, UiLocale};
+use brulion_extensions::appapi::{
+    ThemeLayer, ThemeTokenKind, contribution_slots, is_contribution_slot, theme_layer_from,
+    theme_tokens,
+};
 use brulion_extensions::host::{Variant, VariantMap};
 use brulion_ipc::Platform;
 use brulion_ipc::protocol::{
@@ -44,12 +50,20 @@ use brulion_ipc::protocol::{
 use brulion_ipc::server::{ControlReply, GrantScope};
 use brulion_ipc::{AppMessage, parse_message};
 use brulion_qtjson::{Object as QtObject, Value as QtValue, parse as parse_qt_json};
+use brulion_schedule::{When, WhenError, describe_when, parse_when};
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, Manager, Runtime, State};
 
+use crate::automation::{
+    AutomationRuntime, ScheduleRuleDto, ScheduleRuleInput, WebhookTriggerContext, current_now,
+    current_now_ms, run_webhook_trigger_pipeline, to_brulion_schedule,
+};
 use crate::backend::AppBackend;
-use crate::extensions_vm::ExtensionsVmRuntime;
-use crate::paths::{load_desktop_config, save_desktop_config, vault_state_path};
+use crate::extensions_vm::{ExtensionsVmRuntime, LiveExtensionSnapshot, parse_luau_error_line};
+use crate::paths::{
+    AutomationTargetMode, ScheduleCadenceKind, load_desktop_config, save_desktop_config,
+    vault_state_path,
+};
 use crate::platform_desktop::{DEEP_LINK_EVENT, DeepLinkAction, handle_incoming_urls};
 use crate::rpc::SHELL_EVENT;
 use crate::tray::reveal_main_window;
@@ -88,8 +102,11 @@ pub const IPC_ACTION_EVENT: &str = "brulion://ipc-action";
 /// CLI flag that enables remote control for this launch without flipping the saved preference.
 pub const REMOTE_CONTROL_FLAG: &str = "--remote-control";
 
-const MAX_EVENT_LOG: usize = 200;
+const MAX_EVENT_LOG: usize = 500;
 const MAX_CHANGE_LOG: usize = 100;
+/// At most 10 notifications per conversation (or client) within a rolling 1-hour window.
+const CHAT_NOTIFY_MAX_PER_HOUR: usize = 10;
+const CHAT_NOTIFY_WINDOW: Duration = Duration::from_secs(3600);
 /// At most this many of the shell's `open` and `navigate` are kept for the page
 /// ([`IpcRuntime::take_pending_actions`]): only where they lead matters, and the last ones say it.
 const MAX_PENDING_ACTIONS: usize = 32;
@@ -172,10 +189,34 @@ pub struct IpcStatusDto {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct ChangeRecord {
     id: u64,
+    at: String,
     method: String,
+    kind: String,
     client: String,
+    who: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    key: Option<String>,
     before: serde_json::Value,
     after: serde_json::Value,
+}
+
+fn change_kind_for(method: &str) -> &'static str {
+    match method {
+        "set" => "setting",
+        "theme" => "theme",
+        "load" => "extension",
+        "setProperty" => "property",
+        _ => "other",
+    }
+}
+
+fn effective_who(client: &str) -> String {
+    let trimmed = client.trim();
+    if trimmed.is_empty() {
+        "agent".to_owned()
+    } else {
+        trimmed.to_owned()
+    }
 }
 
 enum GrantCommand {
@@ -197,6 +238,8 @@ pub(crate) struct IpcShared {
     active_grants: AtomicUsize,
     next_ui_req_id: AtomicU64,
     next_change_id: AtomicU64,
+    next_event_id: AtomicU64,
+    last_event_id: AtomicU64,
     instance_key: Mutex<String>,
     socket_path: Mutex<String>,
     last_error: Mutex<Option<String>>,
@@ -210,6 +253,8 @@ pub(crate) struct IpcShared {
     live_theme_tokens: Mutex<Option<(String, serde_json::Value)>>,
     /// The shell's `open` and `navigate` the page has not taken yet (`ipc_take_pending_actions`).
     pending_actions: Mutex<PendingActions>,
+    /// Sliding 1-hour notification timestamps per conversation/client bucket (`chatNotify`).
+    chat_notify_history: Mutex<HashMap<String, VecDeque<Instant>>>,
 }
 
 /// The shell's `open` and `navigate` as they were emitted, kept for a page that was not
@@ -231,6 +276,8 @@ impl IpcShared {
             active_grants: AtomicUsize::new(0),
             next_ui_req_id: AtomicU64::new(1),
             next_change_id: AtomicU64::new(1),
+            next_event_id: AtomicU64::new(1),
+            last_event_id: AtomicU64::new(0),
             instance_key: Mutex::new(instance_key),
             socket_path: Mutex::new(socket_path),
             last_error: Mutex::new(None),
@@ -244,6 +291,7 @@ impl IpcShared {
             changes: Mutex::new(VecDeque::with_capacity(MAX_CHANGE_LOG)),
             live_theme_tokens: Mutex::new(None),
             pending_actions: Mutex::new(PendingActions::default()),
+            chat_notify_history: Mutex::new(HashMap::new()),
         }
     }
 
@@ -275,38 +323,139 @@ impl IpcShared {
         kept.actions.drain(..).collect()
     }
 
-    fn record_event(&self, kind: &str, detail: serde_json::Value) {
+    fn record_event(&self, kind: &str, detail: serde_json::Value) -> u64 {
         let mut q = self.events.lock().unwrap_or_else(|e| e.into_inner());
+        let id = self.next_event_id.fetch_add(1, Ordering::SeqCst);
+        let ts = jiff::Timestamp::now().to_string();
         if q.len() >= MAX_EVENT_LOG {
             q.pop_front();
         }
         q.push_back(serde_json::json!({
+            "id": id,
+            "type": kind,
             "event": kind,
-            "timestamp": jiff::Timestamp::now().to_string(),
+            "at": ts,
+            "timestamp": ts,
             "detail": detail,
         }));
+        self.last_event_id.store(id, Ordering::SeqCst);
+        id
+    }
+
+    fn last_event_id(&self) -> u64 {
+        self.last_event_id.load(Ordering::SeqCst)
+    }
+
+    fn events_since(&self, since: Option<u64>) -> serde_json::Value {
+        let q = self.events.lock().unwrap_or_else(|e| e.into_inner());
+        let first = q
+            .front()
+            .and_then(|ev| ev.get("id").and_then(serde_json::Value::as_u64))
+            .unwrap_or(0);
+        let last = self.last_event_id.load(Ordering::SeqCst);
+        let list: Vec<serde_json::Value> = match since {
+            Some(s) => q
+                .iter()
+                .filter(|ev| {
+                    ev.get("id")
+                        .and_then(serde_json::Value::as_u64)
+                        .unwrap_or(0)
+                        > s
+                })
+                .cloned()
+                .collect(),
+            None => q.iter().cloned().collect(),
+        };
+        let next = list
+            .last()
+            .and_then(|ev| ev.get("id").and_then(serde_json::Value::as_u64))
+            .unwrap_or(last);
+        serde_json::json!({
+            "events": list,
+            "next": next,
+            "first": first,
+        })
     }
 
     fn record_change(
         &self,
         method: &str,
         client: &str,
+        key: Option<String>,
         before: serde_json::Value,
         after: serde_json::Value,
     ) -> u64 {
         let id = self.next_change_id.fetch_add(1, Ordering::Relaxed);
+        let who = effective_who(client);
         let mut q = self.changes.lock().unwrap_or_else(|e| e.into_inner());
         if q.len() >= MAX_CHANGE_LOG {
             q.pop_front();
         }
         q.push_back(ChangeRecord {
             id,
+            at: jiff::Timestamp::now().to_string(),
             method: method.to_owned(),
+            kind: change_kind_for(method).to_owned(),
             client: client.to_owned(),
+            who,
+            key,
             before,
             after,
         });
         id
+    }
+
+    fn changes_snapshot(&self) -> serde_json::Value {
+        let q = self.changes.lock().unwrap_or_else(|e| e.into_inner());
+        let list: Vec<ChangeRecord> = q.iter().cloned().collect();
+        let mut counts: std::collections::BTreeMap<String, usize> =
+            std::collections::BTreeMap::new();
+        for rec in &list {
+            *counts.entry(rec.who.clone()).or_insert(0) += 1;
+        }
+        let clients: Vec<serde_json::Value> = counts
+            .into_iter()
+            .map(
+                |(who, changes)| serde_json::json!({ "who": who, "name": who, "changes": changes }),
+            )
+            .collect();
+        let revision = self
+            .next_change_id
+            .load(Ordering::Relaxed)
+            .saturating_sub(1);
+        serde_json::json!({
+            "changes": list,
+            "clients": clients,
+            "revision": revision,
+        })
+    }
+
+    /// Checks and records one `chatNotify` send for `bucket` (`Ok(())` when allowed, or
+    /// `Err(retry_after_ms)` when the 10/hour limit is reached).
+    fn check_chat_notify_rate_limit(&self, bucket: &str, now: Instant) -> Result<(), u64> {
+        let mut map = self
+            .chat_notify_history
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let entry = map.entry(bucket.to_owned()).or_default();
+        while let Some(&oldest) = entry.front() {
+            if now.saturating_duration_since(oldest) >= CHAT_NOTIFY_WINDOW {
+                entry.pop_front();
+            } else {
+                break;
+            }
+        }
+        if entry.len() >= CHAT_NOTIFY_MAX_PER_HOUR {
+            let oldest = *entry.front().unwrap_or(&now);
+            let elapsed = now.saturating_duration_since(oldest);
+            let remaining = CHAT_NOTIFY_WINDOW.saturating_sub(elapsed);
+            let ms = u64::try_from(remaining.as_millis())
+                .unwrap_or(u64::MAX)
+                .max(1);
+            return Err(ms);
+        }
+        entry.push_back(now);
+        Ok(())
     }
 }
 
@@ -1309,6 +1458,55 @@ struct PendingChatWait {
     deadline: Instant,
 }
 
+/// An `events` long-poll request held until `shared.last_event_id() > since` or its deadline.
+#[cfg(any(
+    all(unix, not(any(target_os = "android", target_os = "ios"))),
+    windows,
+    test,
+    feature = "e2e"
+))]
+struct PendingEvents {
+    line: usize,
+    reply: ControlReply,
+    since: u64,
+    deadline: Instant,
+}
+
+/// Multi-step `revert` waiting on window `setProperty` replies without blocking other IPC clients.
+#[cfg(any(
+    all(unix, not(any(target_os = "android", target_os = "ios"))),
+    windows,
+    test,
+    feature = "e2e"
+))]
+struct PendingRevert {
+    line: usize,
+    reply: ControlReply,
+    deadline: Instant,
+    current_record: ChangeRecord,
+    remaining_ui: VecDeque<ChangeRecord>,
+    undone: usize,
+    reverted_ids: Vec<u64>,
+    warnings: Vec<String>,
+    timed_out_steps: usize,
+}
+
+/// A `revert` plan carrying backend-reverted totals plus queued `setProperty` records to restore
+/// in the window and verify via `ipc_ui_reply`.
+#[cfg(any(
+    all(unix, not(any(target_os = "android", target_os = "ios"))),
+    windows,
+    test,
+    feature = "e2e"
+))]
+#[derive(Debug)]
+struct RevertPlan {
+    undone: usize,
+    reverted_ids: Vec<u64>,
+    warnings: Vec<String>,
+    ui_queue: VecDeque<ChangeRecord>,
+}
+
 /// The control protocol's transports and the requests the window has not answered yet. One turn
 /// ([`ControlPump::tick`]) never waits for the window: a request for it is passed on and
 /// answered in a later turn, so a `waitFor` of two minutes does not hold up a `state`.
@@ -1323,6 +1521,8 @@ pub(crate) struct ControlPump {
     pending: HashMap<u64, PendingUi>,
     pending_chat_live: Vec<PendingChatLive>,
     pending_chat_wait: Vec<PendingChatWait>,
+    pending_events: Vec<PendingEvents>,
+    pending_reverts: HashMap<u64, PendingRevert>,
     /// Tests: the longest the window is waited for, whatever the method allows.
     max_wait: Option<Duration>,
 }
@@ -1340,6 +1540,8 @@ impl ControlPump {
             pending: HashMap::new(),
             pending_chat_live: Vec::new(),
             pending_chat_wait: Vec::new(),
+            pending_events: Vec::new(),
+            pending_reverts: HashMap::new(),
             max_wait: None,
         }
     }
@@ -1386,6 +1588,30 @@ impl ControlPump {
                             .answer_ok(&reply, &serde_to_qt(&value));
                     }
                     Dispatched::Ready(Err(failure)) => self.answer_fail(index, &reply, &failure),
+                    Dispatched::Events { since, wait } => {
+                        let current_last = shared.last_event_id();
+                        let wait_since = since.unwrap_or(current_last);
+                        if wait.is_zero() || since.is_some_and(|s| current_last > s) {
+                            let val = shared.events_since(since);
+                            let _ = self.lines[index]
+                                .transport
+                                .answer_ok(&reply, &serde_to_qt(&val));
+                        } else {
+                            let capped = self
+                                .max_wait
+                                .map_or(wait, |most| wait.min(most))
+                                .min(Duration::from_secs(30));
+                            self.pending_events.push(PendingEvents {
+                                line: index,
+                                reply,
+                                since: wait_since,
+                                deadline: Instant::now() + capped,
+                            });
+                        }
+                    }
+                    Dispatched::RevertUi(plan) => {
+                        self.start_or_finish_revert(app, shared, index, reply, plan);
+                    }
                     Dispatched::ChatLive {
                         since,
                         timeout,
@@ -1461,10 +1687,32 @@ impl ControlPump {
         for answer in replies {
             if let Some(waiting) = self.pending.remove(&answer.req_id) {
                 self.finish(app, shared, waiting, Some(answer));
+            } else if let Some(pending_revert) = self.pending_reverts.remove(&answer.req_id) {
+                self.advance_revert(app, shared, pending_revert, Some(answer));
             }
         }
 
         let now = Instant::now();
+        let current_event_id = shared.last_event_id();
+        let waiting_events = std::mem::take(&mut self.pending_events);
+        for item in waiting_events {
+            let connected = self
+                .lines
+                .get(item.line)
+                .is_some_and(|l| l.listening && l.transport.is_connected(&item.reply));
+            if !connected {
+                continue;
+            }
+            if current_event_id > item.since || now >= item.deadline {
+                let val = shared.events_since(Some(item.since));
+                if let Some(line) = self.lines.get_mut(item.line) {
+                    let _ = line.transport.answer_ok(&item.reply, &serde_to_qt(&val));
+                }
+            } else {
+                self.pending_events.push(item);
+            }
+        }
+
         let current_rev = crate::acp_agents::chat_live_revision() as i64;
         let waiting_live = std::mem::take(&mut self.pending_chat_live);
         for item in waiting_live {
@@ -1548,6 +1796,199 @@ impl ControlPump {
                     &serde_json::json!({ "reqId": req_id }),
                 );
             }
+        }
+
+        let over_reverts: Vec<u64> = self
+            .pending_reverts
+            .iter()
+            .filter(|(_, p)| {
+                now >= p.deadline
+                    || !self
+                        .lines
+                        .get(p.line)
+                        .is_some_and(|l| l.listening && l.transport.is_connected(&p.reply))
+            })
+            .map(|(id, _)| *id)
+            .collect();
+        for req_id in over_reverts {
+            let Some(pending_revert) = self.pending_reverts.remove(&req_id) else {
+                continue;
+            };
+            let connected = self
+                .lines
+                .get(pending_revert.line)
+                .is_some_and(|l| l.listening && l.transport.is_connected(&pending_revert.reply));
+            if connected {
+                self.advance_revert(app, shared, pending_revert, None);
+            } else {
+                let _ = emit_ui_request(
+                    app,
+                    shared,
+                    UI_CANCEL_METHOD,
+                    &serde_json::json!({ "reqId": req_id }),
+                );
+            }
+        }
+    }
+
+    fn start_or_finish_revert<R: Runtime>(
+        &mut self,
+        app: &AppHandle<R>,
+        shared: &IpcShared,
+        line_index: usize,
+        reply: ControlReply,
+        mut plan: RevertPlan,
+    ) {
+        if let Some(first) = plan.ui_queue.pop_front() {
+            match emit_ui_request(app, shared, "setProperty", &first.before) {
+                Ok(req_id) => {
+                    let patience = self.max_wait.map_or(Duration::from_secs(5), |most| {
+                        Duration::from_secs(5).min(most)
+                    });
+                    self.pending_reverts.insert(
+                        req_id,
+                        PendingRevert {
+                            line: line_index,
+                            reply,
+                            deadline: Instant::now() + patience,
+                            current_record: first,
+                            remaining_ui: plan.ui_queue,
+                            undone: plan.undone,
+                            reverted_ids: plan.reverted_ids,
+                            warnings: plan.warnings,
+                            timed_out_steps: 0,
+                        },
+                    );
+                }
+                Err(failure) => {
+                    self.answer_fail(line_index, &reply, &failure);
+                }
+            }
+        } else {
+            self.finish_revert_response(
+                shared,
+                line_index,
+                &reply,
+                plan.undone,
+                &plan.reverted_ids,
+                &plan.warnings,
+                0,
+            );
+        }
+    }
+
+    fn advance_revert<R: Runtime>(
+        &mut self,
+        app: &AppHandle<R>,
+        shared: &IpcShared,
+        mut state: PendingRevert,
+        answer: Option<IpcUiReplyPayload>,
+    ) {
+        match answer {
+            Some(a) if a.ok => {
+                state.undone += 1;
+                state.reverted_ids.push(state.current_record.id);
+            }
+            Some(a) => {
+                let code = a.error_code.as_deref().unwrap_or(control_error::FAILED);
+                let msg = a
+                    .error_message
+                    .as_deref()
+                    .unwrap_or("The window could not revert setProperty");
+                if code == control_error::NOT_FOUND || code == control_error::STALE_HANDLE {
+                    state.warnings.push(format!(
+                        "Property change #{} skipped (element no longer present): {msg}",
+                        state.current_record.id
+                    ));
+                } else {
+                    state.warnings.push(format!(
+                        "Property change #{} failed ({code}): {msg}",
+                        state.current_record.id
+                    ));
+                }
+            }
+            None => {
+                state.timed_out_steps += 1;
+                state.warnings.push(format!(
+                    "Property change #{} timed out waiting for the window",
+                    state.current_record.id
+                ));
+            }
+        }
+
+        if let Some(next_rec) = state.remaining_ui.pop_front() {
+            match emit_ui_request(app, shared, "setProperty", &next_rec.before) {
+                Ok(req_id) => {
+                    let patience = self.max_wait.map_or(Duration::from_secs(5), |most| {
+                        Duration::from_secs(5).min(most)
+                    });
+                    state.current_record = next_rec;
+                    state.deadline = Instant::now() + patience;
+                    self.pending_reverts.insert(req_id, state);
+                    return;
+                }
+                Err(failure) => {
+                    state.warnings.push(failure.message);
+                }
+            }
+        }
+
+        self.finish_revert_response(
+            shared,
+            state.line,
+            &state.reply,
+            state.undone,
+            &state.reverted_ids,
+            &state.warnings,
+            state.timed_out_steps,
+        );
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn finish_revert_response(
+        &mut self,
+        shared: &IpcShared,
+        line_index: usize,
+        reply: &ControlReply,
+        undone: usize,
+        reverted_ids: &[u64],
+        warnings: &[String],
+        timed_out_steps: usize,
+    ) {
+        if undone == 0 && timed_out_steps > 0 {
+            let failure = MethodFailure::new(
+                control_error::TIMEOUT,
+                "The window did not confirm reverting setProperty in time",
+            )
+            .with_details(serde_json::json!({ "warnings": warnings }));
+            self.answer_fail(line_index, reply, &failure);
+            return;
+        }
+        shared.record_event(
+            "live",
+            serde_json::json!({ "action": "revert", "undone": undone }),
+        );
+        let remaining = shared
+            .changes
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .iter()
+            .cloned()
+            .collect::<Vec<_>>();
+        let mut out = serde_json::json!({
+            "ok": true,
+            "undone": undone,
+            "revertedIds": reverted_ids,
+            "changes": remaining,
+        });
+        if let Some(&first_id) = reverted_ids.first() {
+            out["revertedId"] = serde_json::Value::from(first_id);
+        }
+        if !warnings.is_empty() {
+            out["warnings"] = serde_json::json!(warnings);
+        }
+        if let Some(line) = self.lines.get_mut(line_index) {
+            let _ = line.transport.answer_ok(reply, &serde_to_qt(&out));
         }
     }
 
@@ -1653,6 +2094,9 @@ impl ControlPump {
             .retain(|waiting| waiting.line != index);
         self.pending_chat_wait
             .retain(|waiting| waiting.line != index);
+        self.pending_events.retain(|waiting| waiting.line != index);
+        self.pending_reverts
+            .retain(|_, waiting| waiting.line != index);
     }
 
     /// Stops every transport.
@@ -1840,6 +2284,7 @@ pub fn map_view_to_destination(raw: &str) -> Option<&'static str> {
         "agents" | "chat" | "chats" | "code" => Some("agents"),
         "projects" => Some("projects"),
         "extensions" => Some("extensions"),
+        "extension" | "ext" => Some("extension"),
         "settings" => Some("settings"),
         "page" => Some("page"),
         "pdf" => Some("pdf"),
@@ -1866,6 +2311,8 @@ pub struct ParsedNavigate {
     pub file_path: Option<String>,
     pub url: Option<String>,
     pub query: Option<String>,
+    pub extension_id: Option<String>,
+    pub view_id: Option<String>,
 }
 
 impl ParsedNavigate {
@@ -1881,6 +2328,12 @@ impl ParsedNavigate {
         }
         if let Some(v) = &self.block_id {
             obj.insert("blockId".to_owned(), serde_json::Value::String(v.clone()));
+        }
+        if let Some(v) = self.line {
+            obj.insert("line".to_owned(), serde_json::Value::from(v));
+        }
+        if let Some(v) = &self.heading {
+            obj.insert("heading".to_owned(), serde_json::Value::String(v.clone()));
         }
         if let Some(v) = &self.thread_id {
             obj.insert("threadId".to_owned(), serde_json::Value::String(v.clone()));
@@ -1905,6 +2358,18 @@ impl ParsedNavigate {
         }
         if let Some(v) = &self.url {
             obj.insert("url".to_owned(), serde_json::Value::String(v.clone()));
+        }
+        if let Some(v) = &self.query {
+            obj.insert("query".to_owned(), serde_json::Value::String(v.clone()));
+        }
+        if let Some(v) = &self.extension_id {
+            obj.insert(
+                "extensionId".to_owned(),
+                serde_json::Value::String(v.clone()),
+            );
+        }
+        if let Some(v) = &self.view_id {
+            obj.insert("viewId".to_owned(), serde_json::Value::String(v.clone()));
         }
         serde_json::Value::Object(obj)
     }
@@ -1942,6 +2407,15 @@ impl ParsedNavigate {
         }
         if let Some(v) = &self.thread_id {
             obj.insert("threadId".to_owned(), serde_json::Value::String(v.clone()));
+        }
+        if let Some(v) = &self.extension_id {
+            obj.insert(
+                "extensionId".to_owned(),
+                serde_json::Value::String(v.clone()),
+            );
+        }
+        if let Some(v) = &self.view_id {
+            obj.insert("viewId".to_owned(), serde_json::Value::String(v.clone()));
         }
         serde_json::Value::Object(obj)
     }
@@ -1998,6 +2472,8 @@ pub fn parse_navigate_params(
                     file_path: None,
                     url: None,
                     query: None,
+                    extension_id: None,
+                    view_id: None,
                 });
             }
             serde_json::Value::Object(obj) => {
@@ -2029,6 +2505,8 @@ pub fn parse_navigate_params(
                 let file_path = opt_trimmed_str(obj, &["filePath"]);
                 let url = opt_trimmed_str(obj, &["url"]);
                 let query = opt_trimmed_str(obj, &["query"]);
+                let extension_id = opt_trimmed_str(obj, &["extensionId", "extension", "ext"]);
+                let view_id = opt_trimmed_str(obj, &["viewId", "extensionView", "viewName"]);
                 return Ok(ParsedNavigate {
                     destination: dest,
                     side,
@@ -2045,6 +2523,8 @@ pub fn parse_navigate_params(
                     file_path,
                     url,
                     query,
+                    extension_id,
+                    view_id,
                 });
             }
             _ => {
@@ -2092,6 +2572,8 @@ pub fn parse_navigate_params(
         file_path: None,
         url: None,
         query: None,
+        extension_id: None,
+        view_id: None,
     })
 }
 
@@ -2254,6 +2736,8 @@ pub fn canonical_setting_key(raw: &str) -> Option<&'static str> {
         "alarmRingMinutes" | "alarm_ring_minutes" => Some("alarmRingMinutes"),
         "notifyMissed" | "notify_missed" => Some("notifyMissed"),
         "backgroundCheckMinutes" | "background_check_minutes" => Some("backgroundCheckMinutes"),
+        "reminderSound" | "reminder_sound" => Some("reminderSound"),
+        "alarmSound" | "alarm_sound" => Some("alarmSound"),
         "editorSourceMode" | "editor_source_mode" | "sourceMode" => Some("editorSourceMode"),
         "editorFont" | "editor_font" => Some("editorFont"),
         "editorFontSize" | "editor_font_size" => Some("editorFontSize"),
@@ -2269,6 +2753,7 @@ pub fn canonical_setting_key(raw: &str) -> Option<&'static str> {
         "propertiesExpanded" | "properties_expanded" => Some("propertiesExpanded"),
         "vimMode" | "vim_mode" | "vim" => Some("vimMode"),
         "ocrEnabled" | "ocr_enabled" => Some("ocrEnabled"),
+        "ocrFormats" | "ocr_formats" => Some("ocrFormats"),
         "ocrLanguages" | "ocr_languages" => Some("ocrLanguages"),
         "semanticModel" | "semantic_model" => Some("semanticModel"),
         "semanticAutoIndex" | "semantic_auto_index" => Some("semanticAutoIndex"),
@@ -2487,6 +2972,13 @@ pub fn format_settings_response(snapshot: &serde_json::Value) -> serde_json::Val
             options: &[],
         },
         EntryMeta {
+            key: "taskStatusHistory",
+            group: "editor",
+            kind: "bool",
+            label: "Task status history",
+            options: &[],
+        },
+        EntryMeta {
             key: "vimMode",
             group: "editor",
             kind: "bool",
@@ -2508,10 +3000,38 @@ pub fn format_settings_response(snapshot: &serde_json::Value) -> serde_json::Val
             options: &[],
         },
         EntryMeta {
+            key: "pictureFrames",
+            group: "editor",
+            kind: "bool",
+            label: "Picture frames",
+            options: &[],
+        },
+        EntryMeta {
+            key: "lightPictureBacking",
+            group: "editor",
+            kind: "bool",
+            label: "Light picture backing",
+            options: &[],
+        },
+        EntryMeta {
             key: "codeLineNumbers",
             group: "editor",
             kind: "bool",
             label: "Code line numbers",
+            options: &[],
+        },
+        EntryMeta {
+            key: "webPicturesShown",
+            group: "editor",
+            kind: "bool",
+            label: "Show remote web pictures",
+            options: &[],
+        },
+        EntryMeta {
+            key: "propertiesExpanded",
+            group: "editor",
+            kind: "bool",
+            label: "Expand note properties",
             options: &[],
         },
         EntryMeta {
@@ -2543,10 +3063,122 @@ pub fn format_settings_response(snapshot: &serde_json::Value) -> serde_json::Val
             options: &[],
         },
         EntryMeta {
+            key: "backgroundCheckMinutes",
+            group: "reminders",
+            kind: "integer",
+            label: "Background reminder check minutes",
+            options: &[],
+        },
+        EntryMeta {
+            key: "reminderSound",
+            group: "reminders",
+            kind: "object",
+            label: "Reminder sound",
+            options: &[],
+        },
+        EntryMeta {
+            key: "alarmSound",
+            group: "reminders",
+            kind: "object",
+            label: "Alarm sound",
+            options: &[],
+        },
+        EntryMeta {
+            key: "ocrEnabled",
+            group: "search",
+            kind: "bool",
+            label: "Attachment OCR enabled",
+            options: &[],
+        },
+        EntryMeta {
+            key: "ocrFormats",
+            group: "search",
+            kind: "array",
+            label: "Attachment OCR formats",
+            options: &[],
+        },
+        EntryMeta {
+            key: "ocrLanguages",
+            group: "search",
+            kind: "string",
+            label: "Attachment OCR languages",
+            options: &[],
+        },
+        EntryMeta {
+            key: "semanticModel",
+            group: "search",
+            kind: "string",
+            label: "Semantic search model",
+            options: &[],
+        },
+        EntryMeta {
+            key: "semanticAutoIndex",
+            group: "search",
+            kind: "bool",
+            label: "Semantic search auto-index",
+            options: &[],
+        },
+        EntryMeta {
+            key: "whisperModel",
+            group: "speech",
+            kind: "string",
+            label: "Whisper speech model",
+            options: &[],
+        },
+        EntryMeta {
+            key: "whisperLanguage",
+            group: "speech",
+            kind: "string",
+            label: "Whisper speech language",
+            options: &[],
+        },
+        EntryMeta {
+            key: "whisperAutoTranscribe",
+            group: "speech",
+            kind: "bool",
+            label: "Auto-transcribe audio recordings",
+            options: &[],
+        },
+        EntryMeta {
+            key: "whisperLiveDictation",
+            group: "speech",
+            kind: "bool",
+            label: "Whisper live dictation",
+            options: &[],
+        },
+        EntryMeta {
             key: "extensionNotifications",
             group: "extensions",
             kind: "bool",
             label: "Extension notifications",
+            options: &[],
+        },
+        EntryMeta {
+            key: "biometricUnlock",
+            group: "security",
+            kind: "bool",
+            label: "Biometric unlock",
+            options: &[],
+        },
+        EntryMeta {
+            key: "screenSecurity",
+            group: "security",
+            kind: "enum",
+            label: "Screen security",
+            options: &["off", "whileLocked", "always"],
+        },
+        EntryMeta {
+            key: "backgroundLockMinutes",
+            group: "security",
+            kind: "integer",
+            label: "Background lock timeout minutes",
+            options: &[],
+        },
+        EntryMeta {
+            key: "encryptionKeyTimeoutMinutes",
+            group: "security",
+            kind: "integer",
+            label: "Encryption key timeout minutes",
             options: &[],
         },
     ];
@@ -2762,11 +3394,17 @@ struct UiCall {
     then: UiThen,
 }
 
-/// What a control request leads to: its answer at once, a long-poll `chatLive`, a `chatWait`
-/// for the end of a conversation's turn, or a request for the window.
+/// What a control request leads to: its answer at once, an `events` long-poll, a multi-step UI
+/// `revert`, a long-poll `chatLive`, a `chatWait` for the end of a conversation's turn, or a
+/// request for the window.
 #[derive(Debug)]
 enum Dispatched {
     Ready(Result<serde_json::Value, MethodFailure>),
+    Events {
+        since: Option<u64>,
+        wait: Duration,
+    },
+    RevertUi(RevertPlan),
     ChatLive {
         since: i64,
         timeout: Duration,
@@ -3061,7 +3699,21 @@ fn finish_ui_call<R: Runtime>(
                     "value": result.get(key),
                 })
             };
-            shared.record_change("setProperty", &client, side("before"), side("after"));
+            let prop_key = result
+                .get("name")
+                .and_then(serde_json::Value::as_str)
+                .map(str::to_owned);
+            shared.record_change(
+                "setProperty",
+                &client,
+                prop_key,
+                side("before"),
+                side("after"),
+            );
+            shared.record_event(
+                "live",
+                serde_json::json!({ "action": "setProperty", "client": client }),
+            );
             Ok(result)
         }
     }
@@ -3152,15 +3804,34 @@ fn dispatch_control_method<R: Runtime>(
     client: &str,
     params: &serde_json::Value,
 ) -> Dispatched {
-    shared.record_event(
-        "ipc.call",
-        serde_json::json!({ "method": method, "client": client }),
-    );
+    // Do not record an `ipc.call` event for `events` itself so long-polling (`events --since N --wait`)
+    // waits for genuine app/IPC activity instead of immediately waking up on its own poll.
+    if method != "events" {
+        shared.record_event(
+            "ipc.call",
+            serde_json::json!({ "method": method, "client": client }),
+        );
+    }
     if !method_allowed_when_locked(method) && backend_is_locked(app) {
         return Dispatched::Ready(Err(MethodFailure::new(
             "locked",
             "Brulion is locked; unlock the app before invoking IPC commands",
         )));
+    }
+    if method == "events" {
+        let since = params.get("since").and_then(serde_json::Value::as_u64);
+        let wait_ms = params
+            .get("wait")
+            .and_then(serde_json::Value::as_u64)
+            .unwrap_or(0)
+            .min(30_000);
+        return Dispatched::Events {
+            since,
+            wait: Duration::from_millis(wait_ms),
+        };
+    }
+    if method == "revert" {
+        return execute_revert(app, shared, params);
     }
     if method == "chatLive" {
         let since = params
@@ -3255,9 +3926,471 @@ fn dispatch_control_method<R: Runtime>(
             Err(failure) => Dispatched::Ready(Err(failure)),
         };
     }
-    Dispatched::Ready(
-        dispatch_sync_method(app, shared, method, client, params).map_err(MethodFailure::from),
-    )
+    Dispatched::Ready(dispatch_sync_method(app, shared, method, client, params))
+}
+
+/// Pushes an updated host extension overlay into `AppBackend` and emits resulting `ShellEvent`s.
+#[cfg(any(
+    all(unix, not(any(target_os = "android", target_os = "ios"))),
+    windows,
+    test,
+    feature = "e2e"
+))]
+fn push_overlay_to_backend<R: Runtime>(
+    app: &AppHandle<R>,
+    overlay: brulion_app_shell::ExtensionAppOverlayDto,
+) {
+    let Some(state) = app.try_state::<Mutex<AppBackend>>() else {
+        return;
+    };
+    let events = {
+        let mut backend = state.lock().unwrap_or_else(|e| e.into_inner());
+        backend.set_host_extension_overlay(Some(overlay))
+    };
+    for ev in events {
+        let _ = app.emit(SHELL_EVENT, ev);
+    }
+}
+
+/// Parses optional `permissions` parameter (`"write, ai"` or `["write", "ai"]`) for `app load`.
+#[cfg(any(
+    all(unix, not(any(target_os = "android", target_os = "ios"))),
+    windows,
+    test,
+    feature = "e2e"
+))]
+fn parse_permissions_param(params: &serde_json::Value) -> Result<Vec<String>, MethodFailure> {
+    let Some(raw) = params.get("permissions") else {
+        return Ok(Vec::new());
+    };
+    if raw.is_null() {
+        return Ok(Vec::new());
+    }
+    let mut tokens: Vec<String> = Vec::new();
+    match raw {
+        serde_json::Value::String(s) => {
+            for part in s.split(|c: char| c == ',' || c == ';' || c.is_whitespace()) {
+                let t = part.trim().to_ascii_lowercase();
+                if !t.is_empty() {
+                    tokens.push(t);
+                }
+            }
+        }
+        serde_json::Value::Array(arr) => {
+            for item in arr {
+                let Some(s) = item.as_str() else {
+                    return Err(MethodFailure::new(
+                        control_error::BAD_PARAMS,
+                        "permissions array entries must be strings",
+                    )
+                    .with_details(serde_json::json!({ "param": "permissions" })));
+                };
+                let t = s.trim().to_ascii_lowercase();
+                if !t.is_empty() {
+                    tokens.push(t);
+                }
+            }
+        }
+        _ => {
+            return Err(MethodFailure::new(
+                control_error::BAD_PARAMS,
+                "permissions must be a string or an array of strings",
+            )
+            .with_details(serde_json::json!({ "param": "permissions" })));
+        }
+    }
+    let mut out = Vec::new();
+    for tok in tokens {
+        if !matches!(tok.as_str(), "write" | "ai" | "app") {
+            return Err(MethodFailure::new(
+                control_error::BAD_PARAMS,
+                format!("Unknown extension permission `{tok}` (expected write, ai, or app)"),
+            )
+            .with_details(serde_json::json!({ "param": "permissions", "value": tok })));
+        }
+        if !out.iter().any(|existing| existing == &tok) {
+            out.push(tok);
+        }
+    }
+    out.sort();
+    Ok(out)
+}
+
+#[cfg(any(
+    all(unix, not(any(target_os = "android", target_os = "ios"))),
+    windows,
+    test,
+    feature = "e2e"
+))]
+fn ui_locale_from_language(lang: UiLanguage) -> UiLocale {
+    match lang {
+        UiLanguage::Pl => UiLocale::Polish,
+        UiLanguage::En => UiLocale::English,
+        UiLanguage::De => UiLocale::German,
+    }
+}
+
+#[cfg(any(
+    all(unix, not(any(target_os = "android", target_os = "ios"))),
+    windows,
+    test,
+    feature = "e2e"
+))]
+fn parse_when_multi_locale(
+    text: &str,
+    now: &brulion_dates::Now,
+    primary: UiLocale,
+) -> Result<When, WhenError> {
+    let locales = match primary {
+        UiLocale::Polish => [UiLocale::Polish, UiLocale::English, UiLocale::German],
+        UiLocale::English => [UiLocale::English, UiLocale::Polish, UiLocale::German],
+        UiLocale::German => [UiLocale::German, UiLocale::English, UiLocale::Polish],
+    };
+    let mut first_err = WhenError::NotUnderstood;
+    for (idx, loc) in locales.into_iter().enumerate() {
+        match parse_when(text, now, loc) {
+            Ok(when) => return Ok(when),
+            Err(err) => {
+                if idx == 0 {
+                    first_err = err;
+                }
+                // Deterministic rejections (empty, too often, past, when-done) do not depend on locale.
+                if !matches!(err, WhenError::NotUnderstood) {
+                    return Err(err);
+                }
+            }
+        }
+    }
+    Err(first_err)
+}
+
+#[cfg(any(
+    all(unix, not(any(target_os = "android", target_os = "ios"))),
+    windows,
+    test,
+    feature = "e2e"
+))]
+fn apply_when_to_schedule_input(
+    input: &mut ScheduleRuleInput,
+    when_text: &str,
+    now: &brulion_dates::Now,
+    locale: UiLocale,
+) -> Result<(), MethodFailure> {
+    let parsed = parse_when_multi_locale(when_text, now, locale).map_err(|err| {
+        let msg = match err {
+            WhenError::Empty => "Schedule `when` must not be empty".to_owned(),
+            WhenError::TooOften => {
+                "Schedule interval must be between 15 minutes and 31 days".to_owned()
+            }
+            WhenError::Past => "Schedule time is in the past".to_owned(),
+            WhenError::WhenDone => {
+                "A scheduled conversation cannot use a 'when done' rule".to_owned()
+            }
+            WhenError::NotUnderstood => format!("Could not understand schedule rule `{when_text}`"),
+        };
+        MethodFailure::new(control_error::BAD_PARAMS, msg)
+            .with_details(serde_json::json!({ "param": "when" }))
+    })?;
+    match parsed {
+        When::Interval { minutes } => {
+            input.kind = ScheduleCadenceKind::Interval;
+            input.interval_minutes = u32::try_from(minutes).unwrap_or(60);
+        }
+        When::Repeat { rule, time } => {
+            input.hour = u8::try_from(time.hour()).unwrap_or(9);
+            input.minute = u8::try_from(time.minute()).unwrap_or(0);
+            match rule.freq {
+                Freq::Day => {
+                    input.kind = ScheduleCadenceKind::Daily;
+                }
+                Freq::Week => {
+                    input.kind = ScheduleCadenceKind::Weekly;
+                    let wd = rule
+                        .weekdays
+                        .first()
+                        .copied()
+                        .unwrap_or_else(|| i64::from(brulion_dates::day_of_week(now.date())));
+                    input.weekday = u8::try_from(wd.clamp(1, 7)).unwrap_or(1);
+                }
+                Freq::Month => {
+                    input.kind = ScheduleCadenceKind::Monthly;
+                    let dom = rule
+                        .month_day
+                        .unwrap_or_else(|| i64::from(now.date().day()));
+                    input.day_of_month = u8::try_from(dom.clamp(1, 31)).unwrap_or(1);
+                }
+                Freq::Year => {
+                    return Err(MethodFailure::new(
+                        control_error::BAD_PARAMS,
+                        "Yearly schedules are not yet supported; use daily, weekly, monthly, or interval rules",
+                    )
+                    .with_details(serde_json::json!({ "param": "when" })));
+                }
+            }
+        }
+        When::Once { .. } | When::None => {
+            return Err(MethodFailure::new(
+                control_error::BAD_PARAMS,
+                "One-shot schedules are not persisted by the desktop scheduler yet; use a recurring or interval rule (for example \"every day at 8:00\" or \"every 2 hours\")",
+            )
+            .with_details(serde_json::json!({ "param": "when" })));
+        }
+    }
+    Ok(())
+}
+
+#[cfg(any(
+    all(unix, not(any(target_os = "android", target_os = "ios"))),
+    windows,
+    test,
+    feature = "e2e"
+))]
+fn format_schedule_entry(
+    dto: &ScheduleRuleDto,
+    now: &brulion_dates::Now,
+    locale: UiLocale,
+) -> serde_json::Value {
+    let persisted = crate::paths::PersistedScheduleRule {
+        id: dto.id.clone(),
+        name: dto.name.clone(),
+        enabled: dto.enabled,
+        prompt: dto.prompt.clone(),
+        kind: dto.kind,
+        hour: dto.hour,
+        minute: dto.minute,
+        weekday: dto.weekday,
+        day_of_month: dto.day_of_month,
+        interval_minutes: dto.interval_minutes,
+        target_mode: dto.target_mode,
+        target_page_title: dto.target_page_title.clone(),
+        created_at: String::new(),
+        last_run_at: dto.last_run_at.clone(),
+        last_status: dto.last_status.clone(),
+        last_error: dto.last_error.clone(),
+    };
+    let when_label = to_brulion_schedule(&persisted, brulion_schedule::wall_clock(now))
+        .map(|s| describe_when(&s.when, locale, Some(now.date())))
+        .unwrap_or_default();
+    let destination = match dto.target_mode {
+        AutomationTargetMode::Page => "continue",
+        AutomationTargetMode::Journal => "new",
+    };
+    serde_json::json!({
+        "id": dto.id,
+        "title": dto.name,
+        "name": dto.name,
+        "prompt": dto.prompt,
+        "partner": "",
+        "when": when_label,
+        "rule": when_label,
+        "next": dto.next_run_at,
+        "nextRunAt": dto.next_run_at,
+        "isDue": dto.is_due,
+        "destination": destination,
+        "targetMode": dto.target_mode,
+        "targetPageTitle": dto.target_page_title,
+        "enabled": dto.enabled,
+        "lastRunAt": dto.last_run_at,
+        "lastStatus": dto.last_status,
+        "lastError": dto.last_error,
+    })
+}
+
+/// Executes `revert` (`who?`), undoing matching live changes in newest-first order and queueing
+/// any `setProperty` undo steps for verified window execution in `ControlPump`.
+#[cfg(any(
+    all(unix, not(any(target_os = "android", target_os = "ios"))),
+    windows,
+    test,
+    feature = "e2e"
+))]
+fn execute_revert<R: Runtime>(
+    app: &AppHandle<R>,
+    shared: &IpcShared,
+    params: &serde_json::Value,
+) -> Dispatched {
+    let target_who = params
+        .get("who")
+        .and_then(serde_json::Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+
+    // Pop matching changes in newest-first order (leaving other clients' changes untouched).
+    let popped: Vec<ChangeRecord> = {
+        let mut q = shared.changes.lock().unwrap_or_else(|e| e.into_inner());
+        let mut removed = Vec::new();
+        let mut kept = VecDeque::with_capacity(q.len());
+        while let Some(rec) = q.pop_back() {
+            let matches = match target_who {
+                Some(w) => rec.who == w || rec.client == w,
+                None => true,
+            };
+            if matches {
+                removed.push(rec);
+            } else {
+                kept.push_front(rec);
+            }
+        }
+        *q = kept;
+        removed
+    };
+
+    let mut undone = 0usize;
+    let mut reverted_ids: Vec<u64> = Vec::new();
+    let mut warnings: Vec<String> = Vec::new();
+    let mut ui_queue: VecDeque<ChangeRecord> = VecDeque::new();
+
+    for rec in popped {
+        match rec.method.as_str() {
+            "set" => {
+                match dispatch_backend_rpc(
+                    app,
+                    "settings.set",
+                    serde_json::json!({ "patch": rec.before }),
+                ) {
+                    Ok(_) => {
+                        undone += 1;
+                        reverted_ids.push(rec.id);
+                    }
+                    Err((_, msg)) => {
+                        warnings.push(format!(
+                            "Failed reverting setting change #{}: {msg}",
+                            rec.id
+                        ));
+                    }
+                }
+            }
+            "theme" => {
+                let restored_layer = if rec.before.is_object() {
+                    parse_theme_tokens(&rec.before).ok()
+                } else {
+                    None
+                };
+                if let Some(state) = app.try_state::<Mutex<AppBackend>>() {
+                    let events = {
+                        let mut backend = state.lock().unwrap_or_else(|e| e.into_inner());
+                        backend.set_live_theme_layer(restored_layer).1
+                    };
+                    for ev in events {
+                        let _ = app.emit(SHELL_EVENT, ev);
+                    }
+                }
+                *shared
+                    .live_theme_tokens
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner()) = if rec.before.is_object() {
+                    Some((rec.who.clone(), rec.before.clone()))
+                } else {
+                    None
+                };
+                undone += 1;
+                reverted_ids.push(rec.id);
+            }
+            "load" => {
+                let (vault_root, dark) = app
+                    .try_state::<Mutex<AppBackend>>()
+                    .map(|state| {
+                        let backend = state.lock().unwrap_or_else(|e| e.into_inner());
+                        (
+                            backend.active_vault_path().map(str::to_owned),
+                            backend.settings_snapshot().dark,
+                        )
+                    })
+                    .unwrap_or((None, true));
+                match (app.try_state::<ExtensionsVmRuntime>(), vault_root) {
+                    (Some(vm), Some(root)) => {
+                        if let Ok(prev_spec) =
+                            serde_json::from_value::<LiveExtensionSnapshot>(rec.before.clone())
+                        {
+                            match vm.load_live_blocking(&root, dark, prev_spec) {
+                                Ok(outcome) if outcome.result.ok => {
+                                    push_overlay_to_backend(app, outcome.overlay);
+                                    undone += 1;
+                                    reverted_ids.push(rec.id);
+                                }
+                                Ok(outcome) => {
+                                    warnings.push(format!(
+                                        "Failed restoring previous live extension #{}: {}",
+                                        rec.id,
+                                        outcome.result.error.unwrap_or_default()
+                                    ));
+                                }
+                                Err(msg) => {
+                                    warnings.push(format!(
+                                        "Failed restoring live extension #{}: {msg}",
+                                        rec.id
+                                    ));
+                                }
+                            }
+                        } else if let Some(ext_id) =
+                            rec.after.get("id").and_then(serde_json::Value::as_str)
+                        {
+                            match vm.unload_live_blocking(&root, dark, ext_id) {
+                                Ok((_, overlay)) => {
+                                    push_overlay_to_backend(app, overlay);
+                                    undone += 1;
+                                    reverted_ids.push(rec.id);
+                                }
+                                Err(msg) => {
+                                    warnings.push(format!(
+                                        "Failed unloading live extension `{ext_id}`: {msg}"
+                                    ));
+                                }
+                            }
+                        }
+                    }
+                    _ => {
+                        warnings.push(format!(
+                            "Skipped reverting live extension #{}: VM or vault unavailable",
+                            rec.id
+                        ));
+                    }
+                }
+            }
+            "setProperty" => {
+                ui_queue.push_back(rec);
+            }
+            other => {
+                warnings.push(format!("Change #{} ({other}) cannot be reverted", rec.id));
+            }
+        }
+    }
+
+    if !ui_queue.is_empty() {
+        return Dispatched::RevertUi(RevertPlan {
+            undone,
+            reverted_ids,
+            warnings,
+            ui_queue,
+        });
+    }
+
+    if undone > 0 {
+        shared.record_event(
+            "live",
+            serde_json::json!({ "action": "revert", "undone": undone }),
+        );
+    }
+    let remaining = shared
+        .changes
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .iter()
+        .cloned()
+        .collect::<Vec<_>>();
+    let mut out = serde_json::json!({
+        "ok": true,
+        "undone": undone,
+        "revertedIds": reverted_ids,
+        "changes": remaining,
+    });
+    if let Some(&first_id) = reverted_ids.first() {
+        out["revertedId"] = serde_json::Value::from(first_id);
+    }
+    if !warnings.is_empty() {
+        out["warnings"] = serde_json::json!(warnings);
+    }
+    Dispatched::Ready(Ok(out))
 }
 
 /// The control methods the shell answers itself, at once.
@@ -3273,11 +4406,11 @@ fn dispatch_sync_method<R: Runtime>(
     method: &str,
     client: &str,
     params: &serde_json::Value,
-) -> Result<serde_json::Value, (String, String)> {
+) -> Result<serde_json::Value, MethodFailure> {
     if !method_allowed_when_locked(method) && backend_is_locked(app) {
-        return Err((
-            "locked".to_owned(),
-            "Brulion is locked; unlock the app before invoking IPC commands".to_owned(),
+        return Err(MethodFailure::new(
+            "locked",
+            "Brulion is locked; unlock the app before invoking IPC commands",
         ));
     }
     match method {
@@ -3291,12 +4424,12 @@ fn dispatch_sync_method<R: Runtime>(
         })),
 
         "navigate" => {
-            let mut parsed = parse_navigate_params(params)?;
+            let mut parsed = parse_navigate_params(params).map_err(MethodFailure::from)?;
             // If navigating directly to a `page` with a title/ref, resolve it against the vault.
             if parsed.destination == "page"
                 && let Some(raw_page) = parsed.page_id.clone()
+                && let Some(state) = app.try_state::<Mutex<AppBackend>>()
             {
-                let state = app.state::<Mutex<AppBackend>>();
                 let mut backend = state.lock().unwrap_or_else(|e| e.into_inner());
                 if let Ok(resolved) = backend.resolve_open_ref(
                     &raw_page,
@@ -3313,6 +4446,9 @@ fn dispatch_sync_method<R: Runtime>(
                     }
                     if parsed.line.is_none() {
                         parsed.line = resolved.line;
+                    }
+                    if parsed.heading.is_none() {
+                        parsed.heading = resolved.heading;
                     }
                 }
             }
@@ -3338,6 +4474,7 @@ fn dispatch_sync_method<R: Runtime>(
                     "params": params,
                 }),
             );
+            shared.record_event("route", route_json.clone());
             Ok(serde_json::json!({
                 "ok": true,
                 "destination": parsed.destination,
@@ -3359,7 +4496,8 @@ fn dispatch_sync_method<R: Runtime>(
                         parsed.block_id.as_deref(),
                         parsed.heading.as_deref(),
                     )
-                    .map_err(map_rpc_error)?
+                    .map_err(map_rpc_error)
+                    .map_err(MethodFailure::from)?
             };
 
             let mut route_obj = serde_json::Map::new();
@@ -3428,6 +4566,12 @@ fn dispatch_sync_method<R: Runtime>(
                 if let Some(block_id) = &resolved.block_id {
                     target["blockId"] = serde_json::Value::String(block_id.clone());
                 }
+                if let Some(line) = resolved.line {
+                    target["line"] = serde_json::Value::from(line);
+                }
+                if let Some(heading) = &resolved.heading {
+                    target["heading"] = serde_json::Value::String(heading.clone());
+                }
                 emit_kept_action(
                     app,
                     shared,
@@ -3441,6 +4585,7 @@ fn dispatch_sync_method<R: Runtime>(
                     }),
                 );
             }
+            shared.record_event("route", route_json.clone());
 
             Ok(serde_json::json!({
                 "ok": true,
@@ -3451,7 +4596,8 @@ fn dispatch_sync_method<R: Runtime>(
         }
 
         "commands" => {
-            let raw = dispatch_backend_rpc(app, "commands.list", serde_json::json!({}))?;
+            let raw = dispatch_backend_rpc(app, "commands.list", serde_json::json!({}))
+                .map_err(MethodFailure::from)?;
             Ok(format_commands_response(&raw))
         }
 
@@ -3463,9 +4609,9 @@ fn dispatch_sync_method<R: Runtime>(
                 .map(str::trim)
                 .unwrap_or("");
             if raw_id.is_empty() {
-                return Err((
-                    control_error::BAD_PARAMS.to_owned(),
-                    "command requires id".to_owned(),
+                return Err(MethodFailure::new(
+                    control_error::BAD_PARAMS,
+                    "command requires id",
                 ));
             }
             let canonical_id = resolve_command_id(raw_id);
@@ -3473,7 +4619,8 @@ fn dispatch_sync_method<R: Runtime>(
                 app,
                 "commands.run",
                 serde_json::json!({ "commandId": canonical_id }),
-            )?;
+            )
+            .map_err(MethodFailure::from)?;
             // Only forward pure UI-only palette commands to the WebView; commands executed by
             // `commands.run` already emit `ShellEvent`s (`navigate`, `theme.changed`, etc.).
             if matches!(canonical_id, "toggle-focus" | "switch-vault" | "move-page") {
@@ -3528,14 +4675,17 @@ fn dispatch_sync_method<R: Runtime>(
             let (captured, events) = {
                 let state = app.state::<Mutex<AppBackend>>();
                 let mut backend = state.lock().unwrap_or_else(|e| e.into_inner());
-                backend.quick_capture(text).map_err(map_rpc_error)?
+                backend
+                    .quick_capture(text)
+                    .map_err(map_rpc_error)
+                    .map_err(MethodFailure::from)?
             };
             for ev in events {
                 let _ = app.emit(SHELL_EVENT, ev);
             }
             let val = serde_json::to_value(&captured)
-                .map_err(|e| (control_error::FAILED.to_owned(), e.to_string()))?;
-            shared.record_change("capture", client, serde_json::json!({}), val.clone());
+                .map_err(|e| MethodFailure::new(control_error::FAILED, e.to_string()))?;
+            shared.record_event("notes", serde_json::json!({ "paths": [captured.path] }));
             Ok(val)
         }
 
@@ -3546,12 +4696,14 @@ fn dispatch_sync_method<R: Runtime>(
         }
 
         "settings" => {
-            let snapshot = dispatch_backend_rpc(app, "settings.get", serde_json::json!({}))?;
+            let snapshot = dispatch_backend_rpc(app, "settings.get", serde_json::json!({}))
+                .map_err(MethodFailure::from)?;
             Ok(format_settings_response(&snapshot))
         }
 
         "set" => {
-            let (canonical_key, patch_obj) = parse_set_params(params)?;
+            let (canonical_key, patch_obj) =
+                parse_set_params(params).map_err(MethodFailure::from)?;
             let before_snapshot = dispatch_backend_rpc(app, "settings.get", serde_json::json!({}))
                 .unwrap_or_else(|_| serde_json::json!({}));
             let prev_value = before_snapshot
@@ -3562,7 +4714,8 @@ fn dispatch_sync_method<R: Runtime>(
                 app,
                 "settings.set",
                 serde_json::json!({ "patch": patch_obj }),
-            )?;
+            )
+            .map_err(MethodFailure::from)?;
             let new_value = after_snapshot
                 .get(canonical_key)
                 .cloned()
@@ -3570,8 +4723,13 @@ fn dispatch_sync_method<R: Runtime>(
             shared.record_change(
                 "set",
                 client,
+                Some(canonical_key.to_owned()),
                 serde_json::json!({ canonical_key: prev_value }),
                 serde_json::json!({ canonical_key: new_value }),
+            );
+            shared.record_event(
+                "live",
+                serde_json::json!({ "action": "set", "key": canonical_key, "client": client }),
             );
             Ok(serde_json::json!({
                 "ok": true,
@@ -3591,9 +4749,9 @@ fn dispatch_sync_method<R: Runtime>(
                 .unwrap_or(false);
             let tokens_param = params.get("tokens");
             if clear && tokens_param.is_some() {
-                return Err((
-                    control_error::BAD_PARAMS.to_owned(),
-                    "theme takes tokens or clear, not both".to_owned(),
+                return Err(MethodFailure::new(
+                    control_error::BAD_PARAMS,
+                    "theme takes tokens or clear, not both",
                 ));
             }
 
@@ -3606,7 +4764,7 @@ fn dispatch_sync_method<R: Runtime>(
                 .unwrap_or(serde_json::Value::Null);
 
             if let Some(tokens_val) = tokens_param {
-                let layer = parse_theme_tokens(tokens_val)?;
+                let layer = parse_theme_tokens(tokens_val).map_err(MethodFailure::from)?;
                 let events = {
                     let state = app.state::<Mutex<AppBackend>>();
                     let mut backend = state.lock().unwrap_or_else(|e| e.into_inner());
@@ -3615,13 +4773,16 @@ fn dispatch_sync_method<R: Runtime>(
                 for ev in events {
                     let _ = app.emit(SHELL_EVENT, ev);
                 }
-                let who = if client.is_empty() { "agent" } else { client };
+                let who = effective_who(client);
                 *shared
                     .live_theme_tokens
                     .lock()
-                    .unwrap_or_else(|e| e.into_inner()) =
-                    Some((who.to_owned(), tokens_val.clone()));
-                shared.record_change("theme", client, prev_tokens, tokens_val.clone());
+                    .unwrap_or_else(|e| e.into_inner()) = Some((who, tokens_val.clone()));
+                shared.record_change("theme", client, None, prev_tokens, tokens_val.clone());
+                shared.record_event(
+                    "live",
+                    serde_json::json!({ "action": "theme", "client": client }),
+                );
             } else if clear {
                 let events = {
                     let state = app.state::<Mutex<AppBackend>>();
@@ -3635,7 +4796,11 @@ fn dispatch_sync_method<R: Runtime>(
                     .live_theme_tokens
                     .lock()
                     .unwrap_or_else(|e| e.into_inner()) = None;
-                shared.record_change("theme", client, prev_tokens, serde_json::Value::Null);
+                shared.record_change("theme", client, None, prev_tokens, serde_json::Value::Null);
+                shared.record_event(
+                    "live",
+                    serde_json::json!({ "action": "theme_clear", "client": client }),
+                );
             }
 
             let (light_map, dark_map, dark_flag, accent_val) = {
@@ -3682,29 +4847,291 @@ fn dispatch_sync_method<R: Runtime>(
             Ok(out)
         }
 
-        "extensions" | "load" | "unload" | "reload" | "contributions" => {
-            if let Some(vm) = app.try_state::<ExtensionsVmRuntime>() {
-                let state = app.state::<Mutex<AppBackend>>();
-                let vault_root = state
-                    .lock()
-                    .unwrap_or_else(|e| e.into_inner())
-                    .active_vault_path()
-                    .map(str::to_owned);
-                let _ = (vm, vault_root);
+        "extensions" => {
+            let mut out = dispatch_backend_rpc(app, "extensions.list", serde_json::json!({}))
+                .map_err(MethodFailure::from)?;
+            let live = app
+                .try_state::<ExtensionsVmRuntime>()
+                .map(|vm| vm.list_live_blocking())
+                .unwrap_or_default();
+            if let Some(obj) = out.as_object_mut() {
+                obj.insert(
+                    "live".to_owned(),
+                    serde_json::to_value(live).unwrap_or_else(|_| serde_json::json!([])),
+                );
             }
-            dispatch_backend_rpc(app, "extensions.list", serde_json::json!({}))
+            Ok(out)
         }
 
-        "eval" | "console" => {
+        "contributions" => {
+            let slot = params
+                .get("slot")
+                .and_then(serde_json::Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty());
+            if let Some(s) = slot
+                && !is_contribution_slot(s)
+            {
+                return Err(MethodFailure::new(
+                    control_error::BAD_PARAMS,
+                    format!("Unknown contribution slot `{s}`"),
+                )
+                .with_details(serde_json::json!({
+                    "param": "slot",
+                    "slots": contribution_slots(),
+                })));
+            }
+            let rpc_params = match slot {
+                Some(s) => serde_json::json!({ "slot": s }),
+                None => serde_json::json!({}),
+            };
+            let raw = dispatch_backend_rpc(app, "extensions.contributions", rpc_params)
+                .map_err(MethodFailure::from)?;
+            let items = raw
+                .get("items")
+                .cloned()
+                .unwrap_or_else(|| serde_json::json!([]));
+            let revision = raw
+                .get("revision")
+                .and_then(serde_json::Value::as_u64)
+                .unwrap_or(0);
+            Ok(serde_json::json!({
+                "contributions": items.clone(),
+                "items": items,
+                "revision": revision,
+            }))
+        }
+
+        "load" => {
+            let id = params
+                .get("id")
+                .and_then(serde_json::Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .ok_or_else(|| {
+                    MethodFailure::new(control_error::BAD_PARAMS, "load requires non-empty `id`")
+                        .with_details(serde_json::json!({ "param": "id" }))
+                })?;
+            if id == "*console*" {
+                return Err(MethodFailure::new(
+                    control_error::BAD_PARAMS,
+                    "Extension id `*console*` is reserved",
+                )
+                .with_details(serde_json::json!({ "param": "id" })));
+            }
+            let source = params
+                .get("source")
+                .or_else(|| params.get("code"))
+                .and_then(serde_json::Value::as_str)
+                .filter(|s| !s.trim().is_empty())
+                .ok_or_else(|| {
+                    MethodFailure::new(
+                        control_error::BAD_PARAMS,
+                        "load requires non-empty `source`",
+                    )
+                    .with_details(serde_json::json!({ "param": "source" }))
+                })?;
+            let title = params
+                .get("title")
+                .and_then(serde_json::Value::as_str)
+                .map(str::trim)
+                .unwrap_or("")
+                .to_owned();
+            let permissions = parse_permissions_param(params)?;
+
+            let Some(vm) = app.try_state::<ExtensionsVmRuntime>() else {
+                return Err(MethodFailure::new(
+                    control_error::NOT_READY,
+                    "Extensions VM runtime is not ready",
+                ));
+            };
+            let (vault_root, dark) = {
+                let state = app.state::<Mutex<AppBackend>>();
+                let backend = state.lock().unwrap_or_else(|e| e.into_inner());
+                (
+                    backend.active_vault_path().map(str::to_owned),
+                    backend.settings_snapshot().dark,
+                )
+            };
+            let Some(root) = vault_root else {
+                return Err(MethodFailure::new(
+                    control_error::NOT_READY,
+                    "Open a notebook before loading a live extension",
+                ));
+            };
+
+            let spec = LiveExtensionSnapshot {
+                id: id.to_owned(),
+                title,
+                source: source.to_owned(),
+                permissions,
+                who: effective_who(client),
+            };
+            let outcome = vm
+                .load_live_blocking(&root, dark, spec)
+                .map_err(|e| MethodFailure::new(control_error::FAILED, e))?;
+            push_overlay_to_backend(app, outcome.overlay);
+
+            if outcome.result.ok {
+                let before_val = outcome
+                    .previous
+                    .as_ref()
+                    .and_then(|p| serde_json::to_value(p).ok())
+                    .unwrap_or(serde_json::Value::Null);
+                let after_val = serde_json::json!({
+                    "id": outcome.result.id,
+                    "title": outcome.result.title,
+                    "permissions": outcome.result.permissions,
+                });
+                shared.record_change(
+                    "load",
+                    client,
+                    Some(outcome.result.id.clone()),
+                    before_val,
+                    after_val,
+                );
+                shared.record_event(
+                    "extensions",
+                    serde_json::json!({ "action": "load", "id": outcome.result.id }),
+                );
+                shared.record_event(
+                    "live",
+                    serde_json::json!({ "action": "load", "id": outcome.result.id, "client": client }),
+                );
+            } else {
+                shared.record_event(
+                    "console",
+                    serde_json::json!({
+                        "kind": "error",
+                        "source": outcome.result.id,
+                        "error": outcome.result.error,
+                    }),
+                );
+            }
+            serde_json::to_value(&outcome.result)
+                .map_err(|e| MethodFailure::new(control_error::FAILED, e.to_string()))
+        }
+
+        "unload" => {
+            let id = params
+                .get("id")
+                .and_then(serde_json::Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .ok_or_else(|| {
+                    MethodFailure::new(control_error::BAD_PARAMS, "unload requires non-empty `id`")
+                        .with_details(serde_json::json!({ "param": "id" }))
+                })?;
+            let Some(vm) = app.try_state::<ExtensionsVmRuntime>() else {
+                return Err(MethodFailure::new(
+                    control_error::NOT_READY,
+                    "Extensions VM runtime is not ready",
+                ));
+            };
+            let (vault_root, dark) = {
+                let state = app.state::<Mutex<AppBackend>>();
+                let backend = state.lock().unwrap_or_else(|e| e.into_inner());
+                (
+                    backend.active_vault_path().map(str::to_owned),
+                    backend.settings_snapshot().dark,
+                )
+            };
+            let Some(root) = vault_root else {
+                return Err(MethodFailure::new(
+                    control_error::NOT_READY,
+                    "Open a notebook before unloading a live extension",
+                ));
+            };
+            let (res, overlay) = vm
+                .unload_live_blocking(&root, dark, id)
+                .map_err(|e| MethodFailure::new(control_error::FAILED, e))?;
+            if !res.unloaded {
+                return Err(MethodFailure::new(
+                    control_error::NOT_FOUND,
+                    format!("No live extension `{id}`"),
+                )
+                .with_details(serde_json::json!({ "live": res.live })));
+            }
+            push_overlay_to_backend(app, overlay);
+            shared.record_event(
+                "extensions",
+                serde_json::json!({ "action": "unload", "id": res.id }),
+            );
+            Ok(serde_json::json!({
+                "ok": true,
+                "id": res.id,
+                "unloaded": true,
+                "live": res.live,
+            }))
+        }
+
+        "reload" => {
+            let Some(vm) = app.try_state::<ExtensionsVmRuntime>() else {
+                return Err(MethodFailure::new(
+                    control_error::NOT_READY,
+                    "Extensions VM runtime is not ready",
+                ));
+            };
+            let (vault_root, dark) = {
+                let state = app.state::<Mutex<AppBackend>>();
+                let backend = state.lock().unwrap_or_else(|e| e.into_inner());
+                (
+                    backend.active_vault_path().map(str::to_owned),
+                    backend.settings_snapshot().dark,
+                )
+            };
+            let Some(root) = vault_root else {
+                return Err(MethodFailure::new(
+                    control_error::NOT_READY,
+                    "Open a notebook before reloading extensions",
+                ));
+            };
+            let (res, overlay) = vm
+                .reload_blocking(&root, dark)
+                .map_err(|e| MethodFailure::new(control_error::FAILED, e))?;
+            push_overlay_to_backend(app, overlay);
+            shared.record_event(
+                "extensions",
+                serde_json::json!({ "action": "reload", "reloaded": res.reloaded }),
+            );
+            Ok(serde_json::json!({
+                "ok": true,
+                "reloaded": res.reloaded,
+                "live": res.live,
+            }))
+        }
+
+        "console" => {
+            let since = params.get("since").and_then(serde_json::Value::as_u64);
+            let limit = params
+                .get("limit")
+                .and_then(serde_json::Value::as_u64)
+                .map(|v| usize::try_from(v).unwrap_or(1000))
+                .unwrap_or(200)
+                .clamp(1, 1000);
+            let history = match app.try_state::<ExtensionsVmRuntime>() {
+                Some(vm) => vm.console_lines(since, limit),
+                None => crate::extensions_vm::ExtConsoleHistoryDto {
+                    lines: Vec::new(),
+                    next: 0,
+                    first: 0,
+                    last: 0,
+                },
+            };
+            serde_json::to_value(history)
+                .map_err(|e| MethodFailure::new(control_error::FAILED, e.to_string()))
+        }
+
+        "eval" => {
             let code = params
                 .get("code")
                 .or_else(|| params.get("source"))
                 .and_then(serde_json::Value::as_str)
                 .unwrap_or("");
             if code.trim().is_empty() {
-                return Err((
-                    control_error::BAD_PARAMS.to_owned(),
-                    "eval requires code".to_owned(),
+                return Err(MethodFailure::new(
+                    control_error::BAD_PARAMS,
+                    "eval requires code",
                 ));
             }
             let extension_id = params
@@ -3712,103 +5139,99 @@ fn dispatch_sync_method<R: Runtime>(
                 .or_else(|| params.get("extensionId"))
                 .and_then(serde_json::Value::as_str)
                 .map(str::to_owned);
-            let vm = app.state::<ExtensionsVmRuntime>();
-            let backend = app.state::<Mutex<AppBackend>>();
-            let vault_root = backend
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .active_vault_path()
-                .map(str::to_owned);
-            let res =
-                vm.eval_console_blocking(vault_root.as_deref(), code, extension_id.as_deref());
-            serde_json::to_value(res).map_err(|e| (control_error::FAILED.to_owned(), e.to_string()))
-        }
-
-        "events" => {
-            let list: Vec<serde_json::Value> = shared
-                .events
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .iter()
-                .cloned()
-                .collect();
-            Ok(serde_json::json!({ "events": list }))
-        }
-
-        "changes" => {
-            let list: Vec<ChangeRecord> = shared
-                .changes
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .iter()
-                .cloned()
-                .collect();
-            Ok(serde_json::json!({ "changes": list }))
-        }
-
-        "revert" => {
-            let target_id = params.get("id").and_then(serde_json::Value::as_u64);
-            let popped = {
-                let mut q = shared.changes.lock().unwrap_or_else(|e| e.into_inner());
-                match target_id {
-                    Some(id) => q
-                        .iter()
-                        .position(|c| c.id == id)
-                        .and_then(|idx| q.remove(idx)),
-                    None => q.pop_back(),
-                }
-            };
-            let Some(rec) = popped else {
-                return Err((
-                    control_error::NOT_FOUND.to_owned(),
-                    "No recorded live change to revert".to_owned(),
+            let Some(vm) = app.try_state::<ExtensionsVmRuntime>() else {
+                return Err(MethodFailure::new(
+                    control_error::NOT_READY,
+                    "Extensions VM runtime is not ready",
                 ));
             };
-            if rec.method == "set" {
-                let _ = dispatch_backend_rpc(
-                    app,
-                    "settings.set",
-                    serde_json::json!({ "patch": rec.before }),
-                );
-            } else if rec.method == "theme" {
-                let restored_layer = if rec.before.is_object() {
-                    parse_theme_tokens(&rec.before).ok()
-                } else {
-                    None
-                };
+            let vault_root = {
+                let backend = app.state::<Mutex<AppBackend>>();
+                backend
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .active_vault_path()
+                    .map(str::to_owned)
+            };
+            let res =
+                vm.eval_console_blocking(vault_root.as_deref(), code, extension_id.as_deref());
+            if !res.mutated_paths.is_empty()
+                && let Some(root) = vault_root.as_deref()
+            {
                 let events = {
                     let state = app.state::<Mutex<AppBackend>>();
                     let mut backend = state.lock().unwrap_or_else(|e| e.into_inner());
-                    backend.set_live_theme_layer(restored_layer).1
+                    backend.on_external_change(root);
+                    backend.drain_events()
                 };
                 for ev in events {
                     let _ = app.emit(SHELL_EVENT, ev);
                 }
-                *shared
-                    .live_theme_tokens
-                    .lock()
-                    .unwrap_or_else(|e| e.into_inner()) = if rec.before.is_object() {
-                    Some((rec.client.clone(), rec.before.clone()))
-                } else {
-                    None
-                };
-            } else if rec.method == "setProperty" {
-                // The value before is written back (the item may be gone: then nothing is).
-                let _ = emit_ui_request(app, shared, "setProperty", &rec.before);
+                shared.record_event("notes", serde_json::json!({ "paths": res.mutated_paths }));
             }
-            Ok(serde_json::json!({ "ok": true, "revertedId": rec.id, "method": rec.method }))
+            if !res.logs.is_empty() || res.error.is_some() {
+                shared.record_event(
+                    "console",
+                    serde_json::json!({
+                        "ok": res.ok,
+                        "printed": res.logs.len(),
+                        "error": res.error,
+                    }),
+                );
+            }
+            let err_line = res.error.as_deref().and_then(parse_luau_error_line);
+            let mut out = serde_json::json!({
+                "ok": res.ok,
+                "status": res.status,
+                "value": res.value,
+                "output": res.output,
+                "printed": res.logs,
+                "logs": res.logs,
+                "elapsedMs": res.elapsed_ms,
+                "mutatedPaths": res.mutated_paths,
+            });
+            if let Some(err) = res.error {
+                out["error"] = serde_json::Value::String(err);
+            }
+            if let Some(line) = err_line {
+                out["line"] = serde_json::Value::from(line);
+            }
+            Ok(out)
         }
 
+        "events" => {
+            let since = params.get("since").and_then(serde_json::Value::as_u64);
+            Ok(shared.events_since(since))
+        }
+
+        "changes" => Ok(shared.changes_snapshot()),
+
         // Chat / Agent methods backed by `brulion-app-shell` + live ACP / AI runtime (`remote_threads`).
-        "chats" => crate::remote_threads::host_chat_list(app, params),
-        "chatRead" => crate::remote_threads::host_chat_read(app, params),
-        "chatStart" => crate::remote_threads::host_chat_start(app, params),
-        "chatSend" => crate::remote_threads::host_chat_send(app, params),
-        "chatStop" => crate::remote_threads::host_chat_stop(app, params),
-        "chatAnswer" => crate::remote_threads::host_chat_answer(app, params),
-        "chatOption" => crate::remote_threads::host_chat_option(app, params),
-        "chatResume" => crate::remote_threads::host_chat_resume(app, params),
-        "chatPartners" => crate::remote_threads::host_chat_partners(app),
+        "chats" => crate::remote_threads::host_chat_list(app, params).map_err(MethodFailure::from),
+        "chatRead" => {
+            crate::remote_threads::host_chat_read(app, params).map_err(MethodFailure::from)
+        }
+        "chatStart" => {
+            crate::remote_threads::host_chat_start(app, params).map_err(MethodFailure::from)
+        }
+        "chatSend" => {
+            crate::remote_threads::host_chat_send(app, params).map_err(MethodFailure::from)
+        }
+        "chatStop" => {
+            crate::remote_threads::host_chat_stop(app, params).map_err(MethodFailure::from)
+        }
+        "chatAnswer" => {
+            crate::remote_threads::host_chat_answer(app, params).map_err(MethodFailure::from)
+        }
+        "chatOption" => {
+            crate::remote_threads::host_chat_option(app, params).map_err(MethodFailure::from)
+        }
+        "chatResume" => {
+            crate::remote_threads::host_chat_resume(app, params).map_err(MethodFailure::from)
+        }
+        "chatPartners" => {
+            crate::remote_threads::host_chat_partners(app).map_err(MethodFailure::from)
+        }
         "chatLive" => {
             let path = params
                 .get("path")
@@ -3817,24 +5240,671 @@ fn dispatch_sync_method<R: Runtime>(
                 .filter(|s| !s.is_empty());
             Ok(crate::remote_threads::host_chat_live(app, path))
         }
-        "chatRequestSecret" | "chatNotify" | "chatHook" => {
-            let _ = app.emit(
-                IPC_ACTION_EVENT,
-                serde_json::json!({ "action": method, "params": params }),
-            );
-            Ok(serde_json::json!({ "ok": true, "method": method }))
-        }
-        "chatSchedules" | "chatScheduleAdd" | "chatScheduleSet" | "chatScheduleRemove"
-        | "chatScheduleRun" => {
-            let _ = app.emit(
-                IPC_ACTION_EVENT,
-                serde_json::json!({ "action": method, "params": params }),
-            );
-            Ok(serde_json::json!({ "ok": true, "method": method }))
+
+        "chatSchedules" => {
+            let Some(automation) = app.try_state::<AutomationRuntime>() else {
+                return Err(MethodFailure::new(
+                    control_error::NOT_READY,
+                    "Automation runtime is not ready",
+                ));
+            };
+            let locale = app
+                .try_state::<Mutex<AppBackend>>()
+                .map(|s| {
+                    ui_locale_from_language(
+                        s.lock()
+                            .unwrap_or_else(|e| e.into_inner())
+                            .settings_snapshot()
+                            .language,
+                    )
+                })
+                .unwrap_or(UiLocale::Polish);
+            let now = current_now();
+            let state_arc = automation.state_arc();
+            let list = state_arc
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .schedule_list_dto(&now);
+            let schedules: Vec<serde_json::Value> = list
+                .rules
+                .iter()
+                .map(|r| format_schedule_entry(r, &now, locale))
+                .collect();
+            Ok(serde_json::json!({
+                "schedules": schedules,
+                "dueCount": list.due_count,
+                "available": true,
+            }))
         }
 
-        other => Err((
-            control_error::UNKNOWN_METHOD.to_owned(),
+        "chatScheduleAdd" => {
+            let Some(automation) = app.try_state::<AutomationRuntime>() else {
+                return Err(MethodFailure::new(
+                    control_error::NOT_READY,
+                    "Automation runtime is not ready",
+                ));
+            };
+            let prompt = params
+                .get("prompt")
+                .and_then(serde_json::Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .ok_or_else(|| {
+                    MethodFailure::new(
+                        control_error::BAD_PARAMS,
+                        "chatScheduleAdd requires non-empty `prompt`",
+                    )
+                    .with_details(serde_json::json!({ "param": "prompt" }))
+                })?;
+            let when_text = params
+                .get("when")
+                .and_then(serde_json::Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .ok_or_else(|| {
+                    MethodFailure::new(
+                        control_error::BAD_PARAMS,
+                        "chatScheduleAdd requires non-empty `when`",
+                    )
+                    .with_details(serde_json::json!({ "param": "when" }))
+                })?;
+            let title = params
+                .get("title")
+                .and_then(serde_json::Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_owned)
+                .unwrap_or_else(|| {
+                    let first_line = prompt.lines().next().unwrap_or(prompt).trim();
+                    first_line.chars().take(48).collect()
+                });
+            let destination = params
+                .get("destination")
+                .and_then(serde_json::Value::as_str)
+                .map(str::trim)
+                .unwrap_or("new");
+            let target_mode = match destination {
+                "new" | "" => AutomationTargetMode::Journal,
+                "continue" => AutomationTargetMode::Page,
+                other => {
+                    return Err(MethodFailure::new(
+                        control_error::BAD_PARAMS,
+                        format!("Unknown destination `{other}` (expected `new` or `continue`)"),
+                    )
+                    .with_details(serde_json::json!({ "param": "destination" })));
+                }
+            };
+            let enabled = params
+                .get("enabled")
+                .and_then(serde_json::Value::as_bool)
+                .unwrap_or(true);
+            let locale = app
+                .try_state::<Mutex<AppBackend>>()
+                .map(|s| {
+                    ui_locale_from_language(
+                        s.lock()
+                            .unwrap_or_else(|e| e.into_inner())
+                            .settings_snapshot()
+                            .language,
+                    )
+                })
+                .unwrap_or(UiLocale::Polish);
+            let now = current_now();
+            let mut input = ScheduleRuleInput {
+                id: None,
+                name: title.clone(),
+                enabled,
+                prompt: prompt.to_owned(),
+                kind: ScheduleCadenceKind::Daily,
+                hour: 9,
+                minute: 0,
+                weekday: 1,
+                day_of_month: 1,
+                interval_minutes: 60,
+                target_mode,
+                target_page_title: if target_mode == AutomationTargetMode::Page {
+                    title
+                } else {
+                    String::new()
+                },
+            };
+            apply_when_to_schedule_input(&mut input, when_text, &now, locale)?;
+            let state_arc = automation.state_arc();
+            let saved = state_arc
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .save_schedule(input, &now)
+                .map_err(|e| MethodFailure::new(control_error::BAD_PARAMS, e))?;
+            Ok(format_schedule_entry(&saved, &now, locale))
+        }
+
+        "chatScheduleSet" => {
+            let Some(automation) = app.try_state::<AutomationRuntime>() else {
+                return Err(MethodFailure::new(
+                    control_error::NOT_READY,
+                    "Automation runtime is not ready",
+                ));
+            };
+            let id = params
+                .get("id")
+                .and_then(serde_json::Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .ok_or_else(|| {
+                    MethodFailure::new(
+                        control_error::BAD_PARAMS,
+                        "chatScheduleSet requires non-empty `id`",
+                    )
+                    .with_details(serde_json::json!({ "param": "id" }))
+                })?;
+            let locale = app
+                .try_state::<Mutex<AppBackend>>()
+                .map(|s| {
+                    ui_locale_from_language(
+                        s.lock()
+                            .unwrap_or_else(|e| e.into_inner())
+                            .settings_snapshot()
+                            .language,
+                    )
+                })
+                .unwrap_or(UiLocale::Polish);
+            let now = current_now();
+            let state_arc = automation.state_arc();
+            let mut guard = state_arc.lock().unwrap_or_else(|e| e.into_inner());
+            let Some(existing) = guard.find_schedule(id) else {
+                return Err(MethodFailure::new(
+                    control_error::NOT_FOUND,
+                    format!("Schedule `{id}` not found"),
+                ));
+            };
+            let mut input = ScheduleRuleInput {
+                id: Some(existing.id),
+                name: existing.name,
+                enabled: existing.enabled,
+                prompt: existing.prompt,
+                kind: existing.kind,
+                hour: existing.hour,
+                minute: existing.minute,
+                weekday: existing.weekday,
+                day_of_month: existing.day_of_month,
+                interval_minutes: existing.interval_minutes,
+                target_mode: existing.target_mode,
+                target_page_title: existing.target_page_title,
+            };
+            if let Some(prompt) = params.get("prompt").and_then(serde_json::Value::as_str) {
+                let p = prompt.trim();
+                if p.is_empty() {
+                    return Err(MethodFailure::new(
+                        control_error::BAD_PARAMS,
+                        "prompt must not be empty",
+                    )
+                    .with_details(serde_json::json!({ "param": "prompt" })));
+                }
+                input.prompt = p.to_owned();
+            }
+            if let Some(title) = params.get("title").and_then(serde_json::Value::as_str) {
+                let t = title.trim();
+                if !t.is_empty() {
+                    input.name = t.to_owned();
+                }
+            }
+            if let Some(enabled) = params.get("enabled").and_then(serde_json::Value::as_bool) {
+                input.enabled = enabled;
+            }
+            if let Some(dest) = params
+                .get("destination")
+                .and_then(serde_json::Value::as_str)
+            {
+                match dest.trim() {
+                    "new" => {
+                        input.target_mode = AutomationTargetMode::Journal;
+                        input.target_page_title.clear();
+                    }
+                    "continue" => {
+                        input.target_mode = AutomationTargetMode::Page;
+                        if input.target_page_title.is_empty() {
+                            input.target_page_title = input.name.clone();
+                        }
+                    }
+                    other => {
+                        return Err(MethodFailure::new(
+                            control_error::BAD_PARAMS,
+                            format!("Unknown destination `{other}` (expected `new` or `continue`)"),
+                        )
+                        .with_details(serde_json::json!({ "param": "destination" })));
+                    }
+                }
+            }
+            if let Some(when_text) = params.get("when").and_then(serde_json::Value::as_str) {
+                apply_when_to_schedule_input(&mut input, when_text, &now, locale)?;
+            }
+            let saved = guard
+                .save_schedule(input, &now)
+                .map_err(|e| MethodFailure::new(control_error::BAD_PARAMS, e))?;
+            Ok(format_schedule_entry(&saved, &now, locale))
+        }
+
+        "chatScheduleRemove" => {
+            let Some(automation) = app.try_state::<AutomationRuntime>() else {
+                return Err(MethodFailure::new(
+                    control_error::NOT_READY,
+                    "Automation runtime is not ready",
+                ));
+            };
+            let id = params
+                .get("id")
+                .and_then(serde_json::Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .ok_or_else(|| {
+                    MethodFailure::new(
+                        control_error::BAD_PARAMS,
+                        "chatScheduleRemove requires non-empty `id`",
+                    )
+                    .with_details(serde_json::json!({ "param": "id" }))
+                })?;
+            let state_arc = automation.state_arc();
+            let removed = state_arc
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .delete_schedule(id)
+                .map_err(|e| MethodFailure::new(control_error::FAILED, e))?;
+            if !removed {
+                return Err(MethodFailure::new(
+                    control_error::NOT_FOUND,
+                    format!("Schedule `{id}` not found"),
+                ));
+            }
+            Ok(serde_json::json!({ "id": id, "removed": true }))
+        }
+
+        "chatScheduleRun" => {
+            let Some(automation) = app.try_state::<AutomationRuntime>() else {
+                return Err(MethodFailure::new(
+                    control_error::NOT_READY,
+                    "Automation runtime is not ready",
+                ));
+            };
+            let id = params
+                .get("id")
+                .and_then(serde_json::Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .ok_or_else(|| {
+                    MethodFailure::new(
+                        control_error::BAD_PARAMS,
+                        "chatScheduleRun requires non-empty `id`",
+                    )
+                    .with_details(serde_json::json!({ "param": "id" }))
+                })?;
+            let exists = automation
+                .state_arc()
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .find_schedule(id)
+                .is_some();
+            if !exists {
+                return Err(MethodFailure::new(
+                    control_error::NOT_FOUND,
+                    format!("Schedule `{id}` not found"),
+                ));
+            }
+            let has_vault = app.try_state::<Mutex<AppBackend>>().is_some_and(|s| {
+                s.lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .active_vault_path()
+                    .is_some()
+            });
+            if !has_vault {
+                return Err(MethodFailure::new(
+                    control_error::NOT_READY,
+                    "Open a notebook before running a scheduled conversation",
+                ));
+            }
+            let run_res = tauri::async_runtime::block_on(crate::automation::schedule_run_now(
+                app.clone(),
+                id.to_owned(),
+            ))
+            .map_err(|e| MethodFailure::new(control_error::FAILED, e))?;
+            if !run_res.ok {
+                return Err(MethodFailure::new(control_error::FAILED, run_res.message));
+            }
+            let locale = app
+                .try_state::<Mutex<AppBackend>>()
+                .map(|s| {
+                    ui_locale_from_language(
+                        s.lock()
+                            .unwrap_or_else(|e| e.into_inner())
+                            .settings_snapshot()
+                            .language,
+                    )
+                })
+                .unwrap_or(UiLocale::Polish);
+            let now = current_now();
+            let updated_schedule = automation
+                .state_arc()
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .schedule_list_dto(&now)
+                .rules
+                .into_iter()
+                .find(|r| r.id == id)
+                .map(|r| format_schedule_entry(&r, &now, locale));
+            let mut out = serde_json::json!({
+                "ok": true,
+                "id": id,
+                "path": run_res.output_page_path,
+                "replyPreview": run_res.reply_preview,
+                "message": run_res.message,
+            });
+            if let Some(sched) = updated_schedule {
+                out["schedule"] = sched;
+            }
+            Ok(out)
+        }
+
+        "chatNotify" => {
+            let text = params
+                .get("text")
+                .and_then(serde_json::Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .ok_or_else(|| {
+                    MethodFailure::new(
+                        control_error::BAD_PARAMS,
+                        "chatNotify requires non-empty `text`",
+                    )
+                    .with_details(serde_json::json!({ "param": "text" }))
+                })?;
+            let title = params
+                .get("title")
+                .and_then(serde_json::Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .unwrap_or("Brulion");
+            let conversation = params
+                .get("path")
+                .and_then(serde_json::Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty());
+            let page_ref = params
+                .get("page")
+                .and_then(serde_json::Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty());
+
+            // Check user setting before rate-limiting or dispatching.
+            let notifications_enabled = app.try_state::<Mutex<AppBackend>>().is_none_or(|s| {
+                s.lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .settings_snapshot()
+                    .extension_notifications
+            });
+            if !notifications_enabled {
+                return Err(MethodFailure::new(
+                    control_error::REFUSED,
+                    "Notifications are disabled in settings",
+                )
+                .with_details(serde_json::json!({ "reason": "off" })));
+            }
+
+            // Resolve optional target page first so an invalid page does not burn rate-limit quota.
+            let resolved_page = if let Some(raw_page) = page_ref {
+                let state = app.state::<Mutex<AppBackend>>();
+                let mut backend = state.lock().unwrap_or_else(|e| e.into_inner());
+                let resolved = backend
+                    .resolve_open_ref(raw_page, None, None, None)
+                    .map_err(map_rpc_error)
+                    .map_err(MethodFailure::from)?;
+                Some(resolved.path)
+            } else {
+                None
+            };
+
+            let bucket = conversation
+                .map(str::to_owned)
+                .unwrap_or_else(|| format!("client:{}", effective_who(client)));
+            if let Err(retry_after_ms) =
+                shared.check_chat_notify_rate_limit(&bucket, Instant::now())
+            {
+                return Err(MethodFailure::new(
+                    control_error::REFUSED,
+                    "Notification rate limit reached (at most 10 per hour)",
+                )
+                .with_details(serde_json::json!({
+                    "reason": "limit",
+                    "retryAfterMs": retry_after_ms,
+                })));
+            }
+
+            let notif_id = format!("chat-notify-{}", jiff::Timestamp::now().as_millisecond());
+            let toast_message = if title == "Brulion" {
+                text.to_owned()
+            } else {
+                format!("{title}: {text}")
+            };
+            let _ = app.emit(
+                SHELL_EVENT,
+                ShellEvent::Toast {
+                    id: notif_id.clone(),
+                    message: toast_message,
+                    tone: Some(ToastTone::Neutral),
+                    action_label: None,
+                    action_command_id: None,
+                },
+            );
+
+            if let Some(state) = app.try_state::<Mutex<AppBackend>>() {
+                let events = {
+                    let mut backend = state.lock().unwrap_or_else(|e| e.into_inner());
+                    backend.record_runtime_notification(
+                        notif_id,
+                        NotificationKind::Agent,
+                        title.to_owned(),
+                        text.to_owned(),
+                        resolved_page.clone(),
+                    );
+                    backend.drain_events()
+                };
+                for ev in events {
+                    let _ = app.emit(SHELL_EVENT, ev);
+                }
+            }
+
+            shared.record_event(
+                "toast",
+                serde_json::json!({
+                    "title": title,
+                    "text": text,
+                    "conversation": conversation,
+                    "opens": resolved_page,
+                }),
+            );
+
+            let mut out = serde_json::json!({
+                "sent": true,
+                "title": title,
+                "text": text,
+            });
+            if let Some(conv) = conversation {
+                out["conversation"] = serde_json::Value::String(conv.to_owned());
+            }
+            if let Some(opens) = resolved_page {
+                out["opens"] = serde_json::Value::String(opens);
+            }
+            Ok(out)
+        }
+
+        "chatHook" => {
+            let token = params
+                .get("token")
+                .and_then(serde_json::Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .ok_or_else(|| {
+                    MethodFailure::new(
+                        control_error::BAD_PARAMS,
+                        "chatHook requires non-empty `token`",
+                    )
+                    .with_details(serde_json::json!({ "param": "token" }))
+                })?;
+            let Some(automation) = app.try_state::<AutomationRuntime>() else {
+                return Err(MethodFailure::new(
+                    control_error::NOT_READY,
+                    "Automation runtime is not ready",
+                ));
+            };
+            let state_arc = automation.state_arc();
+            let matched = state_arc
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .find_enabled_webhook_by_token(token);
+            let Some(hook) = matched else {
+                return Ok(serde_json::json!({ "status": "unknown" }));
+            };
+
+            let vault_root = app.try_state::<Mutex<AppBackend>>().and_then(|s| {
+                s.lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .active_vault_path()
+                    .map(str::to_owned)
+            });
+            let Some(vault_root) = vault_root else {
+                return Ok(serde_json::json!({ "status": "unavailable" }));
+            };
+
+            let text = params
+                .get("text")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or("");
+            let kind = params
+                .get("kind")
+                .and_then(serde_json::Value::as_str)
+                .map(str::trim)
+                .unwrap_or("text");
+            let content_type = match kind {
+                "json" => "application/json; charset=utf-8",
+                "form" => "application/x-www-form-urlencoded; charset=utf-8",
+                "empty" | "text" | "" => "text/plain; charset=utf-8",
+                other => {
+                    return Err(MethodFailure::new(
+                        control_error::BAD_PARAMS,
+                        format!("Unknown chatHook payload kind `{other}` (expected empty, text, json, or form)"),
+                    )
+                    .with_details(serde_json::json!({ "param": "kind" })));
+                }
+            };
+
+            let now = current_now();
+            let now_ms = current_now_ms();
+            let ctx = WebhookTriggerContext {
+                payload: text.as_bytes(),
+                content_type,
+                vault_root: &vault_root,
+                now: &now,
+                now_ms,
+                ai_reply: None,
+            };
+            let res = run_webhook_trigger_pipeline(&state_arc, &hook, &ctx);
+            if res.status_code == 429 {
+                let wait_ms = state_arc
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .webhook_wait_ms(&hook.id, hook.min_interval_seconds, now_ms)
+                    .max(1000);
+                return Ok(serde_json::json!({
+                    "status": "busy",
+                    "retryAfterMs": wait_ms,
+                    "message": res.message,
+                }));
+            }
+            if !res.ok {
+                return Err(MethodFailure::new(control_error::FAILED, res.message));
+            }
+            if let Some(state) = app.try_state::<Mutex<AppBackend>>() {
+                let events = {
+                    let mut backend = state.lock().unwrap_or_else(|e| e.into_inner());
+                    backend.on_external_change(&vault_root);
+                    backend.drain_events()
+                };
+                for ev in events {
+                    let _ = app.emit(SHELL_EVENT, ev);
+                }
+            }
+            shared.record_event(
+                "notes",
+                serde_json::json!({ "paths": [res.output_page_path] }),
+            );
+            Ok(serde_json::json!({
+                "status": "started",
+                "conversation": res.output_page_path,
+                "outputPagePath": res.output_page_path,
+                "bodyKind": res.body_kind,
+            }))
+        }
+
+        "chatRequestSecret" => {
+            let label = params
+                .get("label")
+                .and_then(serde_json::Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .ok_or_else(|| {
+                    MethodFailure::new(
+                        control_error::BAD_PARAMS,
+                        "chatRequestSecret requires non-empty `label`",
+                    )
+                    .with_details(serde_json::json!({ "param": "label" }))
+                })?;
+            if let Some(url) = params
+                .get("url")
+                .and_then(serde_json::Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                && !(url.starts_with("http://") || url.starts_with("https://"))
+            {
+                return Err(MethodFailure::new(
+                    control_error::BAD_PARAMS,
+                    "chatRequestSecret `url` must use http:// or https://",
+                )
+                .with_details(serde_json::json!({ "param": "url" })));
+            }
+            let delivery = params
+                .get("delivery")
+                .and_then(serde_json::Value::as_str)
+                .map(str::trim)
+                .unwrap_or("file");
+            if !matches!(delivery, "file" | "value") {
+                return Err(MethodFailure::new(
+                    control_error::BAD_PARAMS,
+                    format!("Unknown delivery `{delivery}` (expected `file` or `value`)"),
+                )
+                .with_details(serde_json::json!({ "param": "delivery" })));
+            }
+            if let Some(ms) = params.get("ms").and_then(serde_json::Value::as_i64)
+                && !(0..=900_000).contains(&ms)
+            {
+                return Err(MethodFailure::new(
+                    control_error::BAD_PARAMS,
+                    "chatRequestSecret `ms` must be between 0 and 900000",
+                )
+                .with_details(serde_json::json!({ "param": "ms" })));
+            }
+            // The Tauri desktop shell does not yet render an interactive conversation secret card
+            // awaiting user input: fail explicitly instead of faking success.
+            Err(MethodFailure::new(
+                control_error::REFUSED,
+                "Interactive chatRequestSecret cards are not yet supported in this Tauri desktop shell; create an ephemeral Secret Drop from Agents -> Security instead",
+            )
+            .with_details(serde_json::json!({
+                "reason": "unavailable",
+                "label": label,
+                "delivery": delivery,
+            })))
+        }
+
+        other => Err(MethodFailure::new(
+            control_error::UNKNOWN_METHOD,
             format!("Unknown IPC control method `{other}`"),
         )),
     }
@@ -5643,6 +7713,735 @@ done
         assert_eq!(merged["qaCoverage"]["destinations"], expected);
         assert_eq!(merged["layoutHealth"]["overflow"], false);
         assert!(merged.get("ignoredExtra").is_none());
+    }
+
+    fn ask_as(
+        socket: &str,
+        client_name: &str,
+        method: &str,
+        params: &serde_json::Value,
+        wait: Duration,
+    ) -> Answer {
+        let name = client_name.to_owned();
+        let mut client = ControlClient::with_environment(socket, move |var| {
+            (var == brulion_ipc::client::CLIENT_VARIABLE).then(|| name.clone())
+        });
+        assert!(
+            client.connect(Duration::from_secs(5)),
+            "{}",
+            client.error_string()
+        );
+        let QtValue::Object(object) = serde_to_qt(params) else {
+            panic!("params are an object");
+        };
+        let response = client.call(method, &object, wait);
+        let result = match &response.result {
+            QtValue::Object(o) => qt_object_to_serde(o),
+            _ => serde_json::Value::Null,
+        };
+        Answer {
+            ok: response.ok,
+            result,
+            code: response.code,
+            message: response.message,
+            details: qt_object_to_serde(&response.details),
+        }
+    }
+
+    impl Stage {
+        fn with_full_runtimes(script: Box<WindowScript>) -> (Stage, tempfile::TempDir) {
+            let mut stage = Stage::new(script);
+            let vault_dir = tempfile::tempdir().unwrap();
+            let vault_str = vault_dir.path().to_string_lossy().into_owned();
+            {
+                let backend_state = stage.handle.state::<Mutex<AppBackend>>();
+                let mut backend = backend_state.lock().unwrap();
+                backend
+                    .dispatch("vault.open", serde_json::json!({ "path": vault_str }))
+                    .unwrap();
+            }
+            stage._app.manage(ExtensionsVmRuntime::new());
+            stage._app.manage(AutomationRuntime::with_state_path(None));
+            (stage, vault_dir)
+        }
+
+        fn call_as(
+            &mut self,
+            client_name: &'static str,
+            method: &'static str,
+            params: serde_json::Value,
+        ) -> Answer {
+            self.serve(move |socket| {
+                ask_as(
+                    &socket,
+                    client_name,
+                    method,
+                    &params,
+                    Duration::from_secs(10),
+                )
+            })
+        }
+    }
+
+    #[test]
+    fn navigate_supports_extension_and_preserves_line_heading_query_in_target_json() {
+        assert_eq!(map_view_to_destination("extension"), Some("extension"));
+        assert_eq!(map_view_to_destination("ext"), Some("extension"));
+
+        let ext_nav = parse_navigate_params(&serde_json::json!({
+            "route": { "view": "extension", "extensionId": "silownia", "viewId": "progress" }
+        }))
+        .unwrap();
+        assert_eq!(ext_nav.destination, "extension");
+        assert_eq!(ext_nav.extension_id.as_deref(), Some("silownia"));
+        assert_eq!(ext_nav.view_id.as_deref(), Some("progress"));
+        assert_eq!(
+            ext_nav.to_target_json(),
+            serde_json::json!({
+                "destination": "extension",
+                "extensionId": "silownia",
+                "viewId": "progress",
+            })
+        );
+        assert_eq!(
+            ext_nav.to_route_json(),
+            serde_json::json!({
+                "view": "extension",
+                "extensionId": "silownia",
+                "viewId": "progress",
+            })
+        );
+
+        let page_nav = parse_navigate_params(&serde_json::json!({
+            "route": {
+                "view": "page",
+                "path": "Zażółć.md",
+                "line": 42,
+                "heading": "Żółty nagłówek"
+            }
+        }))
+        .unwrap();
+        let target = page_nav.to_target_json();
+        assert_eq!(target["pageId"], "Zażółć.md");
+        assert_eq!(target["line"], 42);
+        assert_eq!(target["heading"], "Żółty nagłówek");
+
+        let search_nav = parse_navigate_params(&serde_json::json!({
+            "route": { "view": "search", "query": "zażółć gęślą" }
+        }))
+        .unwrap();
+        assert_eq!(search_nav.to_target_json()["query"], "zażółć gęślą");
+    }
+
+    #[test]
+    fn settings_and_set_cover_all_desktop_app_settings_fields() {
+        let mut backend = AppBackend::new();
+        let snapshot = backend
+            .dispatch("settings.get", serde_json::json!({}))
+            .unwrap();
+        let formatted = format_settings_response(&snapshot);
+        let listed_keys: std::collections::BTreeSet<String> = formatted["settings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|e| e["key"].as_str().map(str::to_owned))
+            .collect();
+
+        let desktop_snapshot_keys: std::collections::BTreeSet<String> = snapshot
+            .as_object()
+            .unwrap()
+            .keys()
+            .filter(|k| !k.starts_with("android"))
+            .cloned()
+            .collect();
+
+        // Every single non-Android key from AppSettingsSnapshot must be listed AND settable.
+        assert_eq!(listed_keys, desktop_snapshot_keys);
+        assert!(listed_keys.len() >= 51, "got {} keys", listed_keys.len());
+        for key in &desktop_snapshot_keys {
+            assert_eq!(
+                canonical_setting_key(key),
+                Some(key.as_str()),
+                "missing canonical_setting_key for `{key}`"
+            );
+        }
+
+        // Verify newly added structured keys validate against AppSettingsPatch.
+        let (k1, _) = parse_set_params(&serde_json::json!({
+            "key": "ocrFormats",
+            "value": ["png", "pdf"]
+        }))
+        .unwrap();
+        assert_eq!(k1, "ocrFormats");
+        let (k2, _) = parse_set_params(&serde_json::json!({
+            "key": "reminder_sound",
+            "value": { "mode": "default", "uri": "", "title": "" }
+        }))
+        .unwrap();
+        assert_eq!(k2, "reminderSound");
+        let (k3, _) = parse_set_params(&serde_json::json!({
+            "key": "alarmSound",
+            "value": { "mode": "silent", "uri": "", "title": "" }
+        }))
+        .unwrap();
+        assert_eq!(k3, "alarmSound");
+    }
+
+    #[test]
+    fn eval_console_load_unload_reload_and_contributions_work_end_to_end() {
+        let (mut stage, _vault) = Stage::with_full_runtimes(silent());
+
+        // 1. `eval` prints Polish text and returns a computed value.
+        let eval_res = stage.call(
+            "eval",
+            serde_json::json!({ "code": "print('Zażółć gęślą jaźń'); return 40 + 2" }),
+        );
+        assert!(eval_res.ok, "{} {}", eval_res.code, eval_res.message);
+        assert_eq!(eval_res.result["ok"], true);
+        assert_eq!(eval_res.result["value"], 42);
+        assert_eq!(
+            eval_res.result["printed"],
+            serde_json::json!(["Zażółć gęślą jaźń"])
+        );
+
+        // 2. `console` returns the numbered console ring buffer and paginates with `since`.
+        let console1 = stage.call("console", serde_json::json!({}));
+        assert!(console1.ok, "{} {}", console1.code, console1.message);
+        let lines = console1.result["lines"].as_array().unwrap();
+        assert!(
+            lines
+                .iter()
+                .any(|l| l["text"].as_str() == Some("Zażółć gęślą jaźń")),
+            "console lines: {lines:?}"
+        );
+        let cursor = console1.result["next"].as_u64().unwrap();
+        assert!(cursor >= 1);
+        let console2 = stage.call("console", serde_json::json!({ "since": cursor }));
+        assert!(console2.ok);
+        assert_eq!(console2.result["lines"].as_array().unwrap().len(), 0);
+
+        // 3. `load` loads a live Luau extension registering a command, view, and toolbar contribution.
+        let luau_src = r#"
+            brulion.command("policz", function() return 7 end)
+            brulion.view("panel", function()
+                return brulion.ui.column({ brulion.ui.heading("Zażółć") })
+            end)
+            brulion.app.contribute("toolbar", {
+                id = "btn-zolc",
+                label = "Żółć",
+                command = "policz",
+            })
+        "#;
+        let loaded = stage.call(
+            "load",
+            serde_json::json!({
+                "id": "licznik-live",
+                "title": "Licznik Żółć",
+                "source": luau_src,
+                "permissions": "write, app"
+            }),
+        );
+        assert!(loaded.ok, "{} {}", loaded.code, loaded.message);
+        assert_eq!(loaded.result["ok"], true);
+        assert_eq!(loaded.result["id"], "licznik-live");
+        assert_eq!(loaded.result["commands"], serde_json::json!(["policz"]));
+        assert_eq!(loaded.result["views"], serde_json::json!(["panel"]));
+        assert_eq!(loaded.result["contributions"], 1);
+
+        // 4. `extensions` reports the live extension, and `contributions` exposes its toolbar button.
+        let exts = stage.call("extensions", serde_json::json!({}));
+        assert!(exts.ok);
+        assert!(
+            exts.result["live"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|e| e["id"] == "licznik-live")
+        );
+
+        let contribs = stage.call("contributions", serde_json::json!({ "slot": "toolbar" }));
+        assert!(contribs.ok, "{} {}", contribs.code, contribs.message);
+        assert!(
+            contribs.result["contributions"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|c| c["extension"] == "licznik-live" && c["id"] == "btn-zolc"),
+            "contributions: {}",
+            contribs.result
+        );
+
+        let bad_slot = stage.call(
+            "contributions",
+            serde_json::json!({ "slot": "nieistniejacy" }),
+        );
+        assert!(!bad_slot.ok);
+        assert_eq!(bad_slot.code, control_error::BAD_PARAMS);
+
+        // 5. Loading invalid Luau returns `ok: false` with `error` & `line`, keeping previous version intact.
+        let broken = stage.call(
+            "load",
+            serde_json::json!({
+                "id": "licznik-live",
+                "source": "local x = 1\nfunction broken("
+            }),
+        );
+        assert!(broken.ok);
+        assert_eq!(broken.result["ok"], false);
+        assert!(
+            broken.result["error"]
+                .as_str()
+                .is_some_and(|s| !s.is_empty())
+        );
+        let still_live = stage.call("extensions", serde_json::json!({}));
+        assert!(
+            still_live.result["live"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|e| e["id"] == "licznik-live")
+        );
+
+        // 6. `reload` reloads vault extensions while preserving live extensions.
+        let reloaded = stage.call("reload", serde_json::json!({}));
+        assert!(reloaded.ok, "{} {}", reloaded.code, reloaded.message);
+        assert_eq!(reloaded.result["live"], serde_json::json!(["licznik-live"]));
+
+        // 7. `unload` removes the live extension; a second unload returns `not_found`.
+        let unloaded = stage.call("unload", serde_json::json!({ "id": "licznik-live" }));
+        assert!(unloaded.ok, "{} {}", unloaded.code, unloaded.message);
+        assert_eq!(unloaded.result["unloaded"], true);
+
+        let missing = stage.call("unload", serde_json::json!({ "id": "licznik-live" }));
+        assert!(!missing.ok);
+        assert_eq!(missing.code, control_error::NOT_FOUND);
+        assert_eq!(missing.details["live"], serde_json::json!([]));
+    }
+
+    #[test]
+    fn events_since_and_wait_wakes_on_new_event_without_self_triggering() {
+        let (mut stage, _vault) = Stage::with_full_runtimes(silent());
+
+        let initial = stage.call("events", serde_json::json!({}));
+        assert!(initial.ok, "{} {}", initial.code, initial.message);
+        let since = initial.result["next"].as_u64().unwrap();
+
+        // Calling `events` with `since == next` and a short `wait` must NOT self-trigger on its own poll.
+        let empty = stage.call("events", serde_json::json!({ "since": since, "wait": 40 }));
+        assert!(empty.ok);
+        assert_eq!(empty.result["events"].as_array().unwrap().len(), 0);
+        assert_eq!(empty.result["next"].as_u64().unwrap(), since);
+
+        // Long-poll wakes up as soon as another client triggers a change.
+        let (waited, set_ans) = stage.serve(move |socket| {
+            let sock_wait = socket.clone();
+            let waiter = std::thread::spawn(move || {
+                ask(
+                    &sock_wait,
+                    "events",
+                    &serde_json::json!({ "since": since, "wait": 5000 }),
+                    Duration::from_secs(5),
+                )
+            });
+            std::thread::sleep(Duration::from_millis(50));
+            let setter = ask(
+                &socket,
+                "set",
+                &serde_json::json!({ "key": "density", "value": "compact" }),
+                Duration::from_secs(5),
+            );
+            (waiter.join().unwrap(), setter)
+        });
+        assert!(set_ans.ok, "{} {}", set_ans.code, set_ans.message);
+        assert!(waited.ok, "{} {}", waited.code, waited.message);
+        let new_events = waited.result["events"].as_array().unwrap();
+        assert!(!new_events.is_empty());
+        assert!(
+            new_events
+                .iter()
+                .all(|ev| ev["id"].as_u64().unwrap_or(0) > since)
+        );
+    }
+
+    #[test]
+    fn revert_filters_by_who_undoes_lifo_and_reports_timeout_when_window_is_silent() {
+        let (mut stage, _vault) = Stage::with_full_runtimes(Box::new(|request| {
+            Some(Ok(serde_json::json!({
+                "handle": request.params["handle"],
+                "name": request.params["name"],
+                "before": "1",
+                "after": request.params["value"],
+            })))
+        }));
+
+        assert!(
+            stage
+                .call_as(
+                    "agent-a",
+                    "set",
+                    serde_json::json!({ "key": "density", "value": "compact" })
+                )
+                .ok
+        );
+        assert!(
+            stage
+                .call_as(
+                    "agent-b",
+                    "set",
+                    serde_json::json!({ "key": "vimMode", "value": true })
+                )
+                .ok
+        );
+        assert!(
+            stage
+                .call_as(
+                    "agent-a",
+                    "setProperty",
+                    serde_json::json!({ "handle": "h9", "name": "opacity", "value": "0.3" })
+                )
+                .ok
+        );
+
+        let changes = stage.call("changes", serde_json::json!({}));
+        assert!(changes.ok);
+        assert_eq!(changes.result["changes"].as_array().unwrap().len(), 3);
+        assert!(changes.result["revision"].as_u64().unwrap() >= 3);
+
+        // Revert only `agent-a`: restores density + writes back opacity, leaves `agent-b` untouched.
+        let rev_a = stage.call("revert", serde_json::json!({ "who": "agent-a" }));
+        assert!(rev_a.ok, "{} {}", rev_a.code, rev_a.message);
+        assert_eq!(rev_a.result["undone"], 2);
+        assert_eq!(rev_a.result["changes"].as_array().unwrap().len(), 1);
+        assert_eq!(rev_a.result["changes"][0]["who"], "agent-b");
+
+        let snap = {
+            let state = stage.handle.state::<Mutex<AppBackend>>();
+            let backend = state.lock().unwrap();
+            backend.settings_snapshot()
+        };
+        assert_eq!(
+            serde_json::to_value(snap.density).unwrap(),
+            serde_json::json!("comfortable")
+        );
+        assert!(snap.vim_mode, "agent-b's change must still be active");
+
+        // Now revert remaining changes (agent-b).
+        let rev_all = stage.call("revert", serde_json::json!({}));
+        assert!(rev_all.ok);
+        assert_eq!(rev_all.result["undone"], 1);
+        assert_eq!(rev_all.result["changes"].as_array().unwrap().len(), 0);
+        let snap_after = {
+            let state = stage.handle.state::<Mutex<AppBackend>>();
+            let backend = state.lock().unwrap();
+            backend.settings_snapshot()
+        };
+        assert!(!snap_after.vim_mode);
+
+        // If the window does not answer setProperty during revert, return TIMEOUT instead of fake ok.
+        let mut silent_stage = Stage::new(silent());
+        silent_stage.pump.max_wait = Some(Duration::from_millis(40));
+        silent_stage.runtime.shared.record_change(
+            "setProperty",
+            "agent-x",
+            Some("opacity".to_owned()),
+            serde_json::json!({ "handle": "h1", "name": "opacity", "value": "1" }),
+            serde_json::json!({ "handle": "h1", "name": "opacity", "value": "0.2" }),
+        );
+        let timed_out = silent_stage.call("revert", serde_json::json!({}));
+        assert!(!timed_out.ok);
+        assert_eq!(timed_out.code, control_error::TIMEOUT);
+    }
+
+    #[test]
+    fn chat_schedules_crud_and_run_use_real_automation_runtime() {
+        let (mut stage, _vault) = Stage::with_full_runtimes(silent());
+
+        let initial = stage.call("chatSchedules", serde_json::json!({}));
+        assert!(initial.ok, "{} {}", initial.code, initial.message);
+        assert_eq!(initial.result["available"], true);
+        assert_eq!(initial.result["schedules"].as_array().unwrap().len(), 0);
+
+        // Add with Polish natural-language cadence.
+        let added = stage.call(
+            "chatScheduleAdd",
+            serde_json::json!({
+                "title": "Poranny przegląd żółć",
+                "prompt": "Podsumuj moje zadania ąćęłńóśźż",
+                "when": "codziennie o 7:30",
+                "destination": "continue"
+            }),
+        );
+        assert!(added.ok, "{} {}", added.code, added.message);
+        let sched_id = added.result["id"].as_str().unwrap().to_owned();
+        assert_eq!(added.result["title"], "Poranny przegląd żółć");
+        assert_eq!(added.result["destination"], "continue");
+        assert_eq!(added.result["enabled"], true);
+        assert!(added.result["next"].as_str().is_some_and(|s| !s.is_empty()));
+
+        // Reject intervals under 15 min and unparseable rules with `bad_params`.
+        let too_often = stage.call(
+            "chatScheduleAdd",
+            serde_json::json!({ "prompt": "Ping", "when": "co 5 minut" }),
+        );
+        assert!(!too_often.ok);
+        assert_eq!(too_often.code, control_error::BAD_PARAMS);
+
+        let bad_when = stage.call(
+            "chatScheduleAdd",
+            serde_json::json!({ "prompt": "Ping", "when": "całkowita bzdura" }),
+        );
+        assert!(!bad_when.ok);
+        assert_eq!(bad_when.code, control_error::BAD_PARAMS);
+
+        // Update via `chatScheduleSet`.
+        let updated = stage.call(
+            "chatScheduleSet",
+            serde_json::json!({
+                "id": sched_id,
+                "enabled": false,
+                "when": "every 2 hours"
+            }),
+        );
+        assert!(updated.ok, "{} {}", updated.code, updated.message);
+        assert_eq!(updated.result["enabled"], false);
+
+        // Missing schedule returns `not_found`.
+        let missing_set = stage.call(
+            "chatScheduleSet",
+            serde_json::json!({ "id": "nonexistent", "enabled": true }),
+        );
+        assert!(!missing_set.ok);
+        assert_eq!(missing_set.code, control_error::NOT_FOUND);
+
+        // `chatScheduleRun` with no AI provider returns explicit `failed` (never fakes ok).
+        let run_err = stage.call("chatScheduleRun", serde_json::json!({ "id": sched_id }));
+        assert!(!run_err.ok);
+        assert_eq!(run_err.code, control_error::FAILED);
+
+        // Remove via `chatScheduleRemove`.
+        let removed = stage.call("chatScheduleRemove", serde_json::json!({ "id": sched_id }));
+        assert!(removed.ok, "{} {}", removed.code, removed.message);
+        assert_eq!(removed.result["removed"], true);
+
+        let missing_rm = stage.call("chatScheduleRemove", serde_json::json!({ "id": sched_id }));
+        assert!(!missing_rm.ok);
+        assert_eq!(missing_rm.code, control_error::NOT_FOUND);
+    }
+
+    #[test]
+    fn chat_notify_emits_toast_records_notification_and_enforces_settings_and_rate_limit() {
+        use tauri::Listener;
+
+        let (mut stage, vault_dir) = Stage::with_full_runtimes(silent());
+        std::fs::write(vault_dir.path().join("Żółta strona.md"), "# Żółta strona\n").unwrap();
+        {
+            let state = stage.handle.state::<Mutex<AppBackend>>();
+            let mut backend = state.lock().unwrap();
+            backend.on_external_change(&vault_dir.path().to_string_lossy());
+        }
+
+        let toasts = Arc::new(Mutex::new(Vec::<String>::new()));
+        let toasts_capture = Arc::clone(&toasts);
+        stage._app.listen_any(SHELL_EVENT, move |ev| {
+            if let Ok(parsed) = serde_json::from_str::<serde_json::Value>(ev.payload())
+                && parsed.get("type").and_then(serde_json::Value::as_str) == Some("toast")
+                && let Some(msg) = parsed.get("message").and_then(serde_json::Value::as_str)
+            {
+                toasts_capture.lock().unwrap().push(msg.to_owned());
+            }
+        });
+
+        let sent = stage.call(
+            "chatNotify",
+            serde_json::json!({
+                "title": "Agent",
+                "text": "Gotowe zażółć gęślą jaźń",
+                "page": "Żółta strona",
+                "path": "Czaty/demo.md"
+            }),
+        );
+        assert!(sent.ok, "{} {}", sent.code, sent.message);
+        assert_eq!(sent.result["sent"], true);
+        assert_eq!(sent.result["opens"], "Żółta strona.md");
+        assert!(
+            toasts
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|m| m.contains("Gotowe zażółć gęślą jaźń"))
+        );
+
+        // Missing page returns `not_found`.
+        let missing_page = stage.call(
+            "chatNotify",
+            serde_json::json!({
+                "text": "Test",
+                "page": "NieIstniejacaStrona",
+                "path": "Czaty/demo.md"
+            }),
+        );
+        assert!(!missing_page.ok);
+        assert_eq!(missing_page.code, control_error::NOT_FOUND);
+
+        // Disabling `extensionNotifications` refuses with `reason: "off"`.
+        assert!(
+            stage
+                .call(
+                    "set",
+                    serde_json::json!({ "key": "extensionNotifications", "value": false })
+                )
+                .ok
+        );
+        let off = stage.call(
+            "chatNotify",
+            serde_json::json!({ "text": "Cicho", "path": "Czaty/demo.md" }),
+        );
+        assert!(!off.ok);
+        assert_eq!(off.code, control_error::REFUSED);
+        assert_eq!(off.details["reason"], "off");
+
+        // Re-enable and hit the 10/hour rate limit on the 11th call for the same conversation.
+        assert!(
+            stage
+                .call(
+                    "set",
+                    serde_json::json!({ "key": "extensionNotifications", "value": true })
+                )
+                .ok
+        );
+        for i in 2..=10 {
+            let ok = stage.call(
+                "chatNotify",
+                serde_json::json!({ "text": format!("Ping {i}"), "path": "Czaty/demo.md" }),
+            );
+            assert!(ok.ok, "call #{i} failed: {} {}", ok.code, ok.message);
+        }
+        let limited = stage.call(
+            "chatNotify",
+            serde_json::json!({ "text": "Ping 11", "path": "Czaty/demo.md" }),
+        );
+        assert!(!limited.ok);
+        assert_eq!(limited.code, control_error::REFUSED);
+        assert_eq!(limited.details["reason"], "limit");
+        assert!(limited.details["retryAfterMs"].as_u64().unwrap_or(0) > 0);
+    }
+
+    #[test]
+    fn chat_hook_executes_real_webhook_pipeline_and_enforces_token_and_rate_limit() {
+        let (mut stage, vault_dir) = Stage::with_full_runtimes(silent());
+
+        // Over the regular control socket without a Hook grant, `chatHook` is refused as unauthorized.
+        let unauth = stage.call(
+            "chatHook",
+            serde_json::json!({ "token": "abc", "text": "hi" }),
+        );
+        assert!(!unauth.ok);
+        assert_eq!(unauth.code, control_error::UNAUTHORIZED);
+
+        // Register a real webhook rule in `AutomationRuntime` and obtain its secret token.
+        let token = {
+            let auto = stage.handle.state::<AutomationRuntime>();
+            let state_arc = auto.state_arc();
+            let mut guard = state_arc.lock().unwrap();
+            let saved = guard
+                .save_webhook(crate::automation::WebhookRuleInput {
+                    id: None,
+                    name: "Hook Żółć".to_owned(),
+                    enabled: true,
+                    prompt: "Zapisz wiadomość".to_owned(),
+                    target_mode: AutomationTargetMode::Page,
+                    target_page_title: "Webhooki Żółć".to_owned(),
+                    min_interval_seconds: 60,
+                    rotate_token: false,
+                })
+                .unwrap();
+            saved.created_token.expect("fresh webhook token")
+        };
+
+        // Unknown token returns `{ status: "unknown" }`.
+        let Dispatched::Ready(Ok(unknown)) = dispatch_control_method(
+            &stage.handle,
+            &stage.runtime.shared,
+            "chatHook",
+            "hooks",
+            &serde_json::json!({ "token": "wrong-token", "text": "x" }),
+        ) else {
+            panic!("expected Ready(Ok) for unknown token");
+        };
+        assert_eq!(unknown["status"], "unknown");
+
+        // Valid token writes the payload to the vault note and returns `status: "started"`.
+        let Dispatched::Ready(Ok(started)) = dispatch_control_method(
+            &stage.handle,
+            &stage.runtime.shared,
+            "chatHook",
+            "hooks",
+            &serde_json::json!({
+                "token": token,
+                "text": "Zażółć gęślą jaźń z webhooka",
+                "kind": "text"
+            }),
+        ) else {
+            panic!("expected Ready(Ok) for valid hook trigger");
+        };
+        assert_eq!(started["status"], "started");
+        let output_path = started["outputPagePath"].as_str().unwrap();
+        let written = std::fs::read_to_string(vault_dir.path().join(output_path)).unwrap();
+        assert!(
+            written.contains("Zażółć gęślą jaźń z webhooka"),
+            "{written}"
+        );
+
+        // Immediate repeat trigger hits rate limit and returns `status: "busy"`.
+        let Dispatched::Ready(Ok(busy)) = dispatch_control_method(
+            &stage.handle,
+            &stage.runtime.shared,
+            "chatHook",
+            "hooks",
+            &serde_json::json!({ "token": token, "text": "again", "kind": "text" }),
+        ) else {
+            panic!("expected Ready(Ok) busy response");
+        };
+        assert_eq!(busy["status"], "busy");
+        assert!(busy["retryAfterMs"].as_u64().unwrap_or(0) > 0);
+    }
+
+    #[test]
+    fn chat_request_secret_validates_params_and_refuses_explicitly_without_faking_ok() {
+        let (mut stage, _vault) = Stage::with_full_runtimes(silent());
+
+        let bad_url = stage.call(
+            "chatRequestSecret",
+            serde_json::json!({
+                "label": "API Token",
+                "url": "javascript:alert(1)"
+            }),
+        );
+        assert!(!bad_url.ok);
+        assert_eq!(bad_url.code, control_error::BAD_PARAMS);
+        assert_eq!(bad_url.details["param"], "url");
+
+        let bad_delivery = stage.call(
+            "chatRequestSecret",
+            serde_json::json!({
+                "label": "API Token",
+                "delivery": "clipboard"
+            }),
+        );
+        assert!(!bad_delivery.ok);
+        assert_eq!(bad_delivery.code, control_error::BAD_PARAMS);
+
+        let refused = stage.call(
+            "chatRequestSecret",
+            serde_json::json!({
+                "label": "Klucz API żółć",
+                "url": "https://example.com/tokens",
+                "delivery": "file"
+            }),
+        );
+        assert!(!refused.ok);
+        assert_eq!(refused.code, control_error::REFUSED);
+        assert_eq!(refused.details["reason"], "unavailable");
     }
 }
 
