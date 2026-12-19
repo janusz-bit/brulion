@@ -8724,7 +8724,7 @@ done
         // Capture every emitted `IPC_ACTION_EVENT` payload.
         let emitted = Arc::new(Mutex::new(Vec::<serde_json::Value>::new()));
         let emitted_clone = Arc::clone(&emitted);
-        stage._app.listen_any(IPC_ACTION_EVENT, move |ev| {
+        tauri::Listener::listen_any(&stage._app, IPC_ACTION_EVENT, move |ev| {
             if let Ok(v) = serde_json::from_str::<serde_json::Value>(ev.payload()) {
                 emitted_clone.lock().unwrap().push(v);
             }
