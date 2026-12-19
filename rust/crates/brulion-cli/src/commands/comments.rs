@@ -1,8 +1,10 @@
-//! A shared notebook's comments (docs/SYNTAX.md "Comments"): `comment list`, `comment add` —
-//! over `brulion_comments::CommentStore`, one file each under `.brulion/comments`; `add` takes the
-//! device's write lock and keeps `--dry-run` (nothing written then) (`commands_comments.cpp`).
+//! A shared notebook's comments (docs/SYNTAX.md "Comments"): `comment list`, `comment add`,
+//! `comment resolve`, `comment delete` — over `brulion_comments::CommentStore`, one file each
+//! under `.brulion/comments`; mutating commands take the device's write lock and honor `--dry-run`.
 
-use brulion_comments::{Comment, CommentStore};
+use brulion_comments::{
+    Comment, CommentStore, comment_file, is_conflict_copy_id, parse_comment, serialize_comment,
+};
 use brulion_qtjson::{Object, Value};
 use brulion_tr::tr;
 use jiff::civil::DateTime;
@@ -10,7 +12,8 @@ use jiff::tz::TimeZone;
 
 use crate::context::Call;
 use crate::notes::trimmed;
-use crate::types::{CommandResult, EXIT_INTERNAL, EXIT_USAGE};
+use crate::output::unified_diff;
+use crate::types::{CommandResult, EXIT_INTERNAL, EXIT_NOT_FOUND, EXIT_USAGE};
 
 /// `QDateTime::toString("yyyy-MM-ddTHH:mm:ss")`; "" for a comment without a time.
 fn stamp(time: Option<DateTime>) -> String {
@@ -39,6 +42,28 @@ fn minute_stamp(time: Option<DateTime>) -> String {
             t.minute()
         )
     })
+}
+
+/// Validates a comment id (single file stem inside `.brulion/comments/`, no traversal or dotfile).
+fn validate_comment_id(raw: &str) -> Result<String, (&'static str, String)> {
+    let id = trimmed(raw);
+    let id = id.strip_suffix(".md").unwrap_or(id);
+    if id.is_empty() {
+        return Err(("id_required", tr!("brulion::cli", "Specify a comment id")));
+    }
+    if id.starts_with('.')
+        || id.contains('/')
+        || id.contains('\\')
+        || id.contains('\0')
+        || id.contains("..")
+        || id.chars().any(char::is_control)
+    {
+        return Err((
+            "invalid_id",
+            tr!("brulion::cli", "Invalid comment id: %1", raw),
+        ));
+    }
+    Ok(id.to_owned())
 }
 
 /// The comment as the command line prints it.
@@ -170,6 +195,181 @@ pub(super) fn comment_add(call: &mut Call<'_>) -> CommandResult {
     call.ok(o, &format!("{}\n", comment_line(&made, false)))
 }
 
+/// `comment resolve <id> [--reopen]`: marks a comment resolved (or reopens it with `--reopen`).
+pub(super) fn comment_resolve(call: &mut Call<'_>) -> CommandResult {
+    let raw_id = call.str("id");
+    let id = match validate_comment_id(&raw_id) {
+        Ok(id) => id,
+        Err((code, msg)) => return call.fail(EXIT_USAGE, code, &msg, Object::new()),
+    };
+    if is_conflict_copy_id(&id) {
+        let mut details = Object::new();
+        details.insert("id", id.as_str());
+        return call.fail(
+            EXIT_NOT_FOUND,
+            "comment_not_found",
+            &tr!("brulion::cli", "No comment %1", id),
+            details,
+        );
+    }
+    let target_resolved = !call.flag("reopen");
+    let dry = call.dry_run();
+    let want_diff = call.ctx.globals.diff;
+    let file = comment_file(&id);
+
+    let (existing, raw_before) = {
+        let Some(nb) = call.nb() else {
+            return call.failed();
+        };
+        let Some(raw) = nb.vault().read_text(&file) else {
+            let mut details = Object::new();
+            details.insert("id", id.as_str());
+            return call.fail(
+                EXIT_NOT_FOUND,
+                "comment_not_found",
+                &tr!("brulion::cli", "No comment %1", id),
+                details,
+            );
+        };
+        let Some(parsed) = parse_comment(&id, &raw) else {
+            let mut details = Object::new();
+            details.insert("id", id.as_str());
+            return call.fail(
+                EXIT_NOT_FOUND,
+                "comment_not_found",
+                &tr!("brulion::cli", "No comment %1", id),
+                details,
+            );
+        };
+        (parsed, raw)
+    };
+
+    let changed = existing.resolved != target_resolved;
+    let mut updated = existing;
+    updated.resolved = target_resolved;
+    let after = if changed {
+        serialize_comment(&updated, &raw_before)
+    } else {
+        raw_before.clone()
+    };
+    let diff = unified_diff(&raw_before, &after, &file, "");
+    let label = if target_resolved {
+        tr!("brulion::cli", "Resolved %1\n", id)
+    } else {
+        tr!("brulion::cli", "Reopened %1\n", id)
+    };
+
+    if dry {
+        let mut o = Object::new();
+        o.insert("comment", comment_json(&updated));
+        o.insert("path", file.as_str());
+        o.insert("changed", changed);
+        o.insert("dryRun", true);
+        o.insert("diff", diff.as_str());
+        return call.ok(o, &label);
+    }
+
+    if !call.lock() {
+        return call.failed();
+    }
+    let Some(nb) = call.nb() else {
+        return call.failed();
+    };
+    let mut store = CommentStore::new(nb.vault(), TimeZone::system());
+    if !store.set_resolved(&id, target_resolved) {
+        return call.fail(
+            EXIT_INTERNAL,
+            "write_failed",
+            &tr!("brulion::cli", "The comment could not be updated."),
+            Object::new(),
+        );
+    }
+
+    let mut o = Object::new();
+    o.insert("comment", comment_json(&updated));
+    o.insert("path", file.as_str());
+    o.insert("changed", changed);
+    if want_diff {
+        o.insert("diff", diff.as_str());
+    }
+    call.ok(o, &label)
+}
+
+/// `comment delete <id>` (`destructive: true`): moves `.brulion/comments/<id>.md` to `.trash/`.
+pub(super) fn comment_delete(call: &mut Call<'_>) -> CommandResult {
+    let raw_id = call.str("id");
+    let id = match validate_comment_id(&raw_id) {
+        Ok(id) => id,
+        Err((code, msg)) => return call.fail(EXIT_USAGE, code, &msg, Object::new()),
+    };
+    let dry = call.dry_run();
+    let want_diff = call.ctx.globals.diff;
+    let file = comment_file(&id);
+
+    let (raw_before, parsed) = {
+        let Some(nb) = call.nb() else {
+            return call.failed();
+        };
+        let vault = nb.vault();
+        if !vault.exists(&file) {
+            let mut details = Object::new();
+            details.insert("id", id.as_str());
+            return call.fail(
+                EXIT_NOT_FOUND,
+                "comment_not_found",
+                &tr!("brulion::cli", "No comment %1", id),
+                details,
+            );
+        }
+        let raw = vault.read_text(&file).unwrap_or_default();
+        let parsed = parse_comment(&id, &raw);
+        (raw, parsed)
+    };
+
+    let diff = unified_diff(&raw_before, "", &file, "/dev/null");
+
+    if dry {
+        let mut o = Object::new();
+        o.insert("id", id.as_str());
+        o.insert("path", file.as_str());
+        o.insert("deleted", true);
+        o.insert("dryRun", true);
+        o.insert("diff", diff.as_str());
+        if let Some(c) = &parsed {
+            o.insert("comment", comment_json(c));
+        }
+        return call.ok(o, &tr!("brulion::cli", "Would delete comment %1\n", id));
+    }
+
+    if !call.lock() {
+        return call.failed();
+    }
+    let Some(nb) = call.nb() else {
+        return call.failed();
+    };
+    let mut store = CommentStore::new(nb.vault(), TimeZone::system());
+    if !store.remove(&id) {
+        return call.fail(
+            EXIT_INTERNAL,
+            "delete_failed",
+            &tr!("brulion::cli", "The comment could not be deleted."),
+            Object::new(),
+        );
+    }
+
+    let mut o = Object::new();
+    o.insert("id", id.as_str());
+    o.insert("path", file.as_str());
+    o.insert("deleted", true);
+    if let Some(c) = &parsed {
+        o.insert("comment", comment_json(c));
+    }
+    if want_diff {
+        o.insert("diff", diff.as_str());
+    }
+    call.ok(o, &tr!("brulion::cli", "Deleted comment %1\n", id))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -244,5 +444,24 @@ mod tests {
             comment_line(&c, true),
             "    Ania Żółwińska (2026-11-29 10:12): Czy **parter** zostaje?"
         );
+    }
+
+    #[test]
+    fn validates_comment_ids_safely() {
+        assert_eq!(
+            validate_comment_id("20261129-101200-ania-k3f9").unwrap(),
+            "20261129-101200-ania-k3f9"
+        );
+        assert_eq!(
+            validate_comment_id("20261129-101200-ania-k3f9.md").unwrap(),
+            "20261129-101200-ania-k3f9"
+        );
+        assert_eq!(validate_comment_id("").unwrap_err().0, "id_required");
+        assert_eq!(
+            validate_comment_id("../secret").unwrap_err().0,
+            "invalid_id"
+        );
+        assert_eq!(validate_comment_id(".hidden").unwrap_err().0, "invalid_id");
+        assert_eq!(validate_comment_id("a/b").unwrap_err().0, "invalid_id");
     }
 }

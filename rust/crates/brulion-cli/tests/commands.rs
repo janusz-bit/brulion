@@ -3856,7 +3856,7 @@ fn search_attachments() {
 
 #[test]
 fn search_semantic() {
-    // search --semantic without a model plugin: word hits stay as they are, with semantic_unavailable.
+    // search --semantic runs real local hybrid vector search over brulion-semantic.
     let mut sandbox = Sandbox::new("search-semantic");
     let dir = sandbox.vault(&[
         ("Szarlotka babci.md", "- jabłka i kruszonka\n"),
@@ -3866,15 +3866,20 @@ fn search_semantic() {
     assert_eq!(plain.code, 0, "{}", plain.describe());
     let r = sandbox.run(&dir, &["search", "--semantic", "zolw"]);
     assert_eq!(r.code, 0, "{}", r.describe());
-    assert_eq!(r.array("hits").len(), plain.array("hits").len());
+    assert!(
+        !r.array("hits").is_empty(),
+        "expected semantic hits: {}",
+        r.describe()
+    );
     assert_eq!(
         r.array("hits")[0].get("path").to_qstring(),
         plain.array("hits")[0].get("path").to_qstring()
     );
     let semantic = r.result("semantic");
-    assert!(!semantic.get("used").to_bool_or(true));
-    assert_eq!(semantic.get("reason").to_qstring(), "semantic_unavailable");
-    assert!(r.warned("semantic_unavailable"));
+    assert!(semantic.get("used").to_bool_or(false));
+    assert_eq!(semantic.get("engine").to_qstring(), "local-ngram-tfidf-v1");
+    assert_eq!(semantic.get("indexedNotes").to_integer(), 2);
+    assert!(!r.warned("semantic_unavailable"));
 }
 
 #[test]

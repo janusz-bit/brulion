@@ -234,7 +234,7 @@ Never compute a hash yourself.
 |---|---|---|---|
 | `info` | | the notebook: folder, settings (`configFromObsidian`: those taken from `.obsidian/`), counts, scan state, `gui.running`, how the index was loaded (`index`: `notes`, `attachments`, `fromCache`, `parsed`, `workers`, `ms`, `cache` — `absent`, `used`, `disabled`, `invalid: …`, `none` without a state folder) | |
 | `page list` | `[--folder F] [--sort title\|path\|modified] [--limit N]` | the pages | |
-| `page read <ref>` | `[--blocks] [--backlinks]` | text, `hash`, frontmatter, tags, aliases, mode; blocks with refs | |
+| `page read <ref>` | `[--blocks] [--backlinks] [--rich-blocks]` | text, `hash`, frontmatter, tags, aliases, mode; blocks with refs; with `--rich-blocks` also extracted rich blocks (`xEmbeds`, `calcBlocks`, `inlineCalcs`, `tables`, `transclusions`, `footnotes`) | |
 | `page create <title>` | `[--folder F] [--mode outline\|document] [--content T \| --stdin]` | a new page; a name differing only in letter case is that page (`existing`), a name that is taken as it is gets ` 2` (warning `name_taken`; `--dry-run` names that page too) | yes |
 | `page append <ref> <text>` | `[--under "## Heading" \| ^id] [--stdin]` | a block at the end, of a section, or as a block's last child | yes |
 | `page write <ref>` | `--expect-hash H (--content T \| --stdin)` | replace the whole text (H from `page read`) | destructive |
@@ -247,6 +247,15 @@ Never compute a hash yourself.
 | `folder move <path> <target>` | | move; links, tags, query filters (`path:` too) and the notebook's special folders follow | destructive |
 | `folder rename <path> <name>` | | rename; the same | destructive |
 | `folder delete <path>` | | to `.trash/` | destructive |
+| `trash list` | `[--limit N]` | files in `.trash/` with their original paths, sizes, and deletion times | |
+| `trash restore <name>` | | restore a trashed file or folder back to its original path (accepts `.trash/…`, relative trash name, or unambiguous original path); honors `--dry-run` | yes |
+| `trash empty` | | permanently delete every item in `.trash/`; honors `--dry-run` | destructive |
+| `conflict list` | `[--content]` | sync conflict sibling files (notes, shared comments, `.brulion/config.json`, chats) with original paths, kinds, previews, and 3-way/2-way hunks (`--content` includes full local/remote/base text) | |
+| `conflict resolve <id>` | `--choice local\|remote\|both\|merged [--content T \| --stdin]` | resolve a conflict copy (`both` performs 3-way merge when a History base exists, or combines both versions), move the conflict copy to `.trash/`, and snapshot any overwritten original in History; honors `--dry-run` | yes |
+| `template list` | | templates in `templatesFolder` (default `templates/`) with relative paths, previews, and periodic template roles (docs/TEMPLATES.md) | |
+| `template apply <template>` | `--title T [--folder F] [--mode outline\|document]` | create a new page from a template, expanding `{{title}}`, `{{date}}`, `{{date:FORMAT}}`, `{{time}}`, `{{weekday}}`, `{{month}}`, `{{week}}`, `{{end}}`, and `{{cursor}}` using `--now` and `--lang`; honors `--dry-run` | yes |
+| `config get [<key>]` | | read notebook settings from `.brulion/config.json` (all settings or a single key, including dotted `flashcards.<key>` and `enabledExtensions` / `disabledExtensions`) | |
+| `config set <key> <value>` | | validate and update a notebook setting in `.brulion/config.json` (preserving unknown keys and formatting, updating the settings note when present); honors `--dry-run` | yes |
 | `journal read [<date>]` | `[--blocks]`; also `journal [<date>]` | a daily note (today by default) | |
 | `journal path [<date>]` | | where a daily note is (also under another accepted name) | |
 | `journal append <text>` | `[--date D] [--stdin]` | a block in a daily note, created from the journal template | yes |
@@ -271,6 +280,8 @@ Never compute a hash yourself.
 | `task defer <ref>` | | deferred (waiting) | yes |
 | `comment list <page>` | | a page's comments (docs/SYNTAX.md §4 "Comments") as threads: `{page, threads: [{id, page, author, created, text, resolved, block?, replies: [{id, author, created, text, replyTo}]}]}` | |
 | `comment add <page> <text>` | `--author NAME` (required) `[--block ID] [--reply-to ID]`, `--stdin` | a new comment, a file of its own under `.brulion/comments/`: `{comment: {id, …}}`; with `--dry-run` nothing is written | yes |
+| `comment resolve <id>` | `[--reopen]` | mark a comment resolved (or reopen it with `--reopen`), updating `.brulion/comments/<id>.md` through the vault; honors `--dry-run` | yes |
+| `comment delete <id>` | | move `.brulion/comments/<id>.md` to `.trash/`; honors `--dry-run` | destructive |
 | `habit list` | `[--date D] [--days N]` | the habits (docs/SYNTAX.md §5 "Habits"): `{name, key, schedule, scheduleText, valid, problem?, path, line, ref, start, today: {date, mark, due}, streak: {current, longest, unit}, done, met, expected, rate, period?: {done, target}, lastDone?, days: [{date, state}]}` (the last N days, 7 by default), `undefined`: names ticked that no habit has | |
 | `habit set <name> <state>` | done, skipped, open (zrobione, pominięte, brak); `[--date D]` | the day's check in its daily note: ticks the existing one, else writes `- [x] Name #habit ✅ today` (`#nawyk` with `--lang pl`) next to the day's other checks (the note created from the journal template); open sets them back to `[ ]` | yes |
 | `habit tick <name>` | `[--date D]` | `habit set <name> done` | yes |
@@ -300,7 +311,7 @@ Never compute a hash yourself.
 | `remind snooze <ref>` | `--minutes N \| --to D` | move a reminder (a recurring one gets a one-off child; one of a paragraph, heading or callout a one-off bullet with its text after it) | yes |
 | `query <query>` | `[--page P] [--month D]` | a query (docs/SYNTAX.md §10), results as a ```` ```query ```` block shows them; a query with `view:` gives its view (`rust/crates/brulion-views/`: `{kind, columns, rows [{path, cells [{markdown, text, value}]…}], groups, total, …}`; the text form is a table — groups as headings, summaries under it; `--month`: a calendar's month) | |
 | `base <ref>` | `[--view NAME\|N] [--month D]` | an Obsidian base (docs/SYNTAX.md §10 "Obsidian Bases"): a `.base` file, or the first ```` ```base ```` block of a page; its view (default the first; `--view` takes a view's name, any letter case, or its number from 1 — one the base does not have is exit 3 `view_not_found` with the `views` there are) as `query` gives a view, plus `views [{name, type, kind}]` and `problems` (each also a `base_problem` warning) | |
-| `search <text>` | `[--limit N] [--attachments] [--semantic]` | full text, diacritic-insensitive (`zolw` finds `żółw`); the search field's filters (`in:notes`, `in:pages`, `in:journals`, `in:pdf`, `in:documents`, `in:pictures`, `in:attachments`, Polish `w:…`) narrow it; `--attachments` (or a filter naming only attachments) adds `attachments [{path, kind: pdf \| picture \| document \| presentation, page, pageCount, matchedPages, ocr, excerpt, find}]` — the text of PDFs, documents (DOCX, ODT, EPUB: `document`; PPTX: `presentation`, `page` a slide) and pictures the app has read on this device (docs/UI.md "Searching attachments": its cache, read-only; a file changed since is left out; the command line reads no PDF and recognizes no text itself); `--semantic` requests semantic search fusion (`semantic {used, …}`): in the current standalone CLI build (`rust/crates/brulion-cli/src/commands/index.rs`), semantic embedding is not yet wired to `brulion-semantic` and returns full-text hits with `semantic: {used: false}` and warning `semantic_unavailable` (tracked in `TODO.md`) | |
+| `search <text>` | `[--limit N] [--attachments] [--semantic]` | full text, diacritic-insensitive (`zolw` finds `żółw`); the search field's filters (`in:notes`, `in:pages`, `in:journals`, `in:pdf`, `in:documents`, `in:pictures`, `in:attachments`, Polish `w:…`) narrow it; `--attachments` (or a filter naming only attachments) adds `attachments [{path, kind: pdf \| picture \| document \| presentation, page, pageCount, matchedPages, ocr, excerpt, find}]` — the text of PDFs, documents (DOCX, ODT, EPUB: `document`; PPTX: `presentation`, `page` a slide) and pictures the app has read on this device (docs/UI.md "Searching attachments": its cache, read-only; a file changed since is left out; the command line reads no PDF and recognizes no text itself); `--semantic` fuses full-text hits with local `brulion-semantic` hybrid vector search (`local-ngram-tfidf-v1`, reusing or building `.brulion/state/semantic-index.bin` and `.brulion/state/semantic-meta.json`, or in-memory under `--read-only`, never indexing encrypted notes/fragments), returning `semantic {used: true, engine, model, indexedNotes, indexedChunks, vectorDim, calibrated, builtOnDemand}` and per-hit `byMeaning`, `score`, `semanticScore`, `lexicalScore` | |
 | `tags` | `[--prefix P]` | every tag with its count and the page it names | |
 | `tag <name>` | | a tag: its page, sub-tags, the blocks carrying it | |
 | `backlinks <ref>` | | links to the page and tags naming it (`kind: link \| tag`) | |
@@ -315,7 +326,7 @@ Never compute a hash yourself.
 | `history show <id>` | | a version's text | |
 | `history restore <ref> <id>` | | write a version back (the current text is kept as one); a version that is not UTF-8 — or any version over a page that is not UTF-8 now — comes back as the bytes it recorded (warning `invalid_utf8`) | destructive |
 | `extension docs [<section>]` | | the reference for writing extensions (docs/EXTENSIONS.md as built in): `{sections, text}`; a section's words give only the sections whose heading has them (`extension docs views`) | |
-| `extension list` | | the extension pages `{id, title, path, hash, codeHash, permissions, description, overrides?, problems, state}` — state on this device: `approved`, `approval` (waits for the user), `off`, `problem`, `duplicate` — and the built-ins | |
+| `extension list` | | the extension pages `{id, title, path, hash, codeHash, permissions, description, overrides?, problems, state}` — state on this device: `approved`, `approval` (waits for the user), `off`, `problem`, `duplicate` — and the built-ins (with `enabled`) | |
 | `extension show <name>` | | an extension's page and code (a built-in's source, and `overridePage`: the page that replaces it) | |
 | `extension check <name>` | `[--content T \| --stdin]` | load it in a sandbox: `{loaded, commands, views, hooks, macros, variables, contributions?, theme?, inputRules?, tagStyles?, replacedViews?, printed}` or the error with the page's `line` (exit 6); `--content` checks a text before it is written | |
 | `extension run <name> [<command>]` | `[--view V [--action A]] [--hook E] [--macro M] [--variable V] [--text T] [--args JSON] [--page P] [--block REF] [--answers JSON]` | try a command, a view (its node tree), an action, the hooks of an event, a macro or a template variable in a sandbox: `{status, value, writes (diffs, never made), printed, questions}`; `--args` is a view's params, an action's args or a command's `ctx.args`; `--text` a macro's or a variable's arguments as written (`"Przysiad, 30"`), `--page` the note it is in (its `ctx.page`, `ctx.path`, `ctx.date`); a macro also gives `shows`, what the note shows as text (docs/EXTENSIONS.md "Macros") | |
@@ -324,10 +335,12 @@ Never compute a hash yourself.
 | `extension diff <name>` | | an extension page's code against the version approved on this device (what the app's "Read and run" shows): `{lines [{kind, text, line, count}], added, removed, approvedBefore, approved}`; approves nothing | |
 | `extension settings <name>` | `[--set key=value] [--reset]` | the settings it declares (`brulion.settings`) with their values on this device; `--set` changes one (checked against its kind), `--reset` puts all back — kept as the app keeps them, never synced | yes |
 | `extension copy <name>` | `--to DIR [--replace]` | copy an extension page, with the extension pages its code requires (`brulion.require`), into another notebook at the same paths; a page there with other text is a conflict (exit 4) unless `--replace` (its text stays in that notebook's history). Approves nothing there | yes |
-| `wasm list` | | list the compiled built-in WebAssembly plugins (`nawyki`, `silownia`, `fiszki`, `asystent`) and special-folder WASM plugin notes (`Plugins/`, `Wtyczki/`, `Erweiterungen/`) with size, permissions, and SHA-256 digest (`docs/WASM-PLUGINS.md`) | |
+| `extension toggle <id>` | `--enable \| --disable` | enable or disable a built-in extension, Luau extension page, or WASM plugin note in `.brulion/config.json` (`enabledExtensions` / `disabledExtensions`, preserving `VaultConfig` and unknown keys); honors `--dry-run` | yes |
+| `wasm list` | | list the compiled built-in WebAssembly plugins (`nawyki`, `silownia`, `fiszki`, `asystent`) and special-folder WASM plugin notes (`Plugins/`, `Wtyczki/`, `Erweiterungen/`) with size, `enabled`, permissions, and SHA-256 digest (`docs/WASM-PLUGINS.md`) | |
 | `wasm pack <file>` | `[--title T] [--description D] [--permissions P] [--overrides ID] [--out PATH] [--raw] [--link]` | pack a compiled `.wasm` binary into a Markdown plugin note inside `Plugins/` / `Wtyczki/` as a ```` ```wasm+gzip ```` (default) or ```` ```wasm ```` (`--raw`) base64 block, or copy it beside a companion note (`--link`) | yes |
 | `wasm check <name>` | | load a WASM plugin note or built-in WASM plugin in `wasmi` over a dry-run sandbox: `{ok, commands, views, hooks, macros, variables, printed}` or the error (exit 6) | |
 | `wasm run <name> [<command>]` | `[--view V [--action A]] [--args JSON]` | run a WASM plugin command, view, or view action in `wasmi` over a dry-run sandbox: `{status, value, writes (diffs, never made), printed}` | |
+| `wasm toggle <id>` | `--enable \| --disable` | enable or disable a built-in WASM plugin or special-folder WASM plugin note in `.brulion/config.json` (`enabledExtensions` / `disabledExtensions`, preserving `VaultConfig` and unknown keys); honors `--dry-run` | yes |
 | `uri build <action>` | `[--page P] [--title T] [--heading H] [--date D] [--text T \| --stdin] [--due D] [--remind D] [--query Q] [--partner P] [--params JSON] [--named] [--with-key] [--web]` | a brulion:// address (docs/UI.md "Automation"): `{uri, action}`; `--with-key` adds the notebook's automation key from this device (exit 3 `no_key` without one) and its name. `chat` — a prompt link — takes the text as its `prompt` (what nobody sees taken out, at most 8 000 characters: `{hidden, capped}` say so) and `--partner` (`acp:claude`) | |
 | `uri parse <uri>` | `[--stdin]` | what an address asks: `{action, access (open, write, run), scheme, params, vault?, source?, id?, xSuccess?, xError?, hasKey}` — never the key itself | |
 | `uri run <uri>` | `[--stdin]` | carry an address out in the notebook (below "brulion:// addresses"): a write's `{ok, action, path, line, block, kind, reminder?, created, changed, hashBefore, hashAfter, diff?}`, an opening's `route` | yes |
@@ -751,7 +764,7 @@ line on standard input and output (the stdio transport), tools only. Both eras o
   tunnel instead of an app of this desktop (the instructions name the device, `BRULION_APP_DEVICE`;
   `app today` and `app open` go there too, `app capture` needs its text, a notebook named here is
   not checked against the device's copy).
-* **Excluded from MCP (`mcp: false`, 39 of 187 registered commands in
+* **Excluded from MCP (`mcp: false`, 39 of 200 registered commands in
   `rust/crates/brulion-cli/src/registry/defs.rs`):**
   * 8 convenience aliases (`task done`, `task doing`, `task todo`, `task cancel`, `task defer`,
     `habit tick`, `habit skip`, `card grade`);
@@ -2205,7 +2218,7 @@ latest read, and check dates with `date parse` before writing them.
 `rust/crates/brulion-cli/` (library `brulion_cli` + executable `brulion-cli-rs`, installed as
 `brulion-cli` in Nix and releases): `rust/crates/brulion-cli/src/registry/mod.rs`,
 `rust/crates/brulion-cli/src/registry/defs.rs`, `rust/crates/brulion-cli/src/registry/help.rs`, and
-`rust/crates/brulion-cli/src/registry/schema.rs` (the 187-command registry, help, JSON Schema, and
+`rust/crates/brulion-cli/src/registry/schema.rs` (the 200-command registry, help, JSON Schema, and
 shell completions), `rust/crates/brulion-cli/src/args.rs` (argv and JSON argument parsing),
 `rust/crates/brulion-cli/src/context.rs` (notebook discovery, refs, dates, safe writes),
 `rust/crates/brulion-cli/src/commands/` (`rust/crates/brulion-cli/src/commands/app.rs`: the running
@@ -2224,7 +2237,7 @@ sign-in/consent pages), `rust/crates/brulion-cli-serve/src/mcpremote.rs` (Stream
 `trust.rs`, `usage.rs`).
 
 Tests: `rust/crates/brulion-cli/tests/` (`args.rs` verifies the `<!-- commands -->` table in this
-document 1:1 against the registry, `commands.rs`, `commands_calendar_app.rs`,
+document 1:1 against the registry, `ai_control_domains.rs`, `commands.rs`, `commands_calendar_app.rs`,
 `commands_import_publish.rs`, `commands_serve.rs`, `clip.rs`, `run.rs`, `translation.rs`,
 `wasm.rs`), `rust/crates/brulion-cli-serve/tests/` (`http_and_oauth.rs`, `remote_mcp.rs`,
 `acp_host.rs`, `acp_agent.rs`, `acp_devices.rs`, `acp_terminals.rs`, `acp_trust.rs`, `acp_usage.rs`,

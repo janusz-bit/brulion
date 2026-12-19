@@ -449,6 +449,7 @@ fn registry() {
         destructive,
         [
             "calendar.delete",
+            "comment.delete",
             "file.delete",
             "folder.delete",
             "folder.move",
@@ -459,7 +460,8 @@ fn registry() {
             "page.rename",
             "page.write",
             "publish.remove",
-            "publish.unpublish"
+            "publish.unpublish",
+            "trash.empty",
         ]
     );
     // Publishing: setting targets up is the user's (no MCP tool); a dry run and a publish are
