@@ -2275,6 +2275,10 @@ pub(crate) fn host_chat_start<R: Runtime>(
                 .find(|t| t.id == child_tid)
                 .and_then(|t| serde_json::to_value(t).ok())
                 .unwrap_or(Value::Null);
+            let child_notes_access = child_thread_val
+                .get("notesAccess")
+                .and_then(Value::as_bool)
+                .or(delegated.notes_access);
             let mut out = json!({
                 "path": delegated.path.unwrap_or_default(),
                 "sessionId": delegated.session_id,
@@ -2282,7 +2286,7 @@ pub(crate) fn host_chat_start<R: Runtime>(
                 "threadPath": saved_thread_path(&child_tid),
                 "parent": saved_thread_path(&parent.id),
                 "parentThreadId": parent.id,
-                "notesAccess": delegated.notes_access,
+                "notesAccess": child_notes_access,
                 "envMode": delegated.env_mode,
                 "workingDir": delegated.working_dir,
             });
