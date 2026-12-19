@@ -183,11 +183,11 @@ jobs:
         working-directory: src-tauri
         run: cargo build --locked --bin brulion --features "${{ matrix.features }}"
 
-      - name: Run Windows named-pipe IPC unit tests
+      - name: Run Windows named-pipe IPC integration tests
         if: runner.os == 'Windows'
         shell: bash
         working-directory: src-tauri
-        run: cargo test --locked --lib ipc_server::windows_pipe_tests
+        run: cargo test --locked --test windows_pipe_ipc
 
       - name: Build brulion-cli
         if: matrix.cli
