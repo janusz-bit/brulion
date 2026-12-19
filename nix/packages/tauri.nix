@@ -21,6 +21,7 @@
   pkg-config,
   wrapGAppsHook3,
   desktop-file-utils,
+  git,
   glib,
   glib-networking,
   gsettings-desktop-schemas,
@@ -30,6 +31,7 @@
   librsvg,
   libsoup_3,
   openssl,
+  python3,
   tzdata,
   webkitgtk_4_1,
   xdg-utils,
@@ -161,6 +163,11 @@ rustPlatform.buildRustPackage (finalAttrs: {
   # Debug profile avoids linking every test binary with release LTO.
   checkType = "debug";
   cargoTestFlags = [ "--workspace" ];
+  # Worktree and mock ACP unit tests invoke git and python3 during checkPhase only.
+  nativeCheckInputs = [
+    git
+    python3
+  ];
   # A writable home and IANA time-zone database for the Rust tests (the sandbox's
   # /homeless-shelter is not writable and /usr/share/zoneinfo is absent, which jiff needs on Linux).
   preCheck = ''

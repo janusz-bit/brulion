@@ -378,9 +378,12 @@ describe('Wave 12C: PDF Inspector, Media #t=, Web Picture, DocScan & Hybrid Sema
     render(<App client={client} />);
     const searchView = await openSearchView();
 
-    // Semantic index badge shows initial status
-    const badge = await within(searchView).findByTestId('search-semantic-status-badge');
-    expect(badge).toHaveTextContent('Indeks: 8 fragm. (3 not.)');
+    // Semantic index badge shows initial status once async semantic_status resolves
+    await waitFor(() => {
+      expect(within(searchView).getByTestId('search-semantic-status-badge')).toHaveTextContent(
+        'Indeks: 8 fragm. (3 not.)',
+      );
+    });
 
     // Trigger reindex and verify badge updates
     fireEvent.click(within(searchView).getByTestId('search-semantic-reindex-btn'));

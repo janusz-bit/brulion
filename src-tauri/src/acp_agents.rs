@@ -9773,8 +9773,7 @@ mod tests {
         let release_path = dir.path().join("release");
         let script_path = dir.path().join("mock-acp.py");
 
-        let script = r#"#!/usr/bin/env python3
-import json, os, sys, threading, time
+        let script = r#"import json, os, sys, threading, time
 
 log_path = sys.argv[1]
 release_path = sys.argv[2]
@@ -9885,7 +9884,6 @@ for raw in sys.stdin:
         state["cancelled"] = True
 "#;
         fs::write(&script_path, script).unwrap();
-        fs::set_permissions(&script_path, fs::Permissions::from_mode(0o755)).unwrap();
 
         let state_path = dir.path().join("shell-state.json");
         let runtime = AcpAgentsRuntime::with_paths(Some(state_path), None, None);
@@ -9912,8 +9910,9 @@ for raw in sys.stdin:
                 LocalAcpSessionStartSpec {
                     agent_id: "mock-fresh".to_owned(),
                     working_dir: cwd.to_string_lossy().into_owned(),
-                    custom_command: Some(script_path.to_string_lossy().into_owned()),
+                    custom_command: Some("python3".to_owned()),
                     custom_args: Some(vec![
+                        script_path.to_string_lossy().into_owned(),
                         log_path.to_string_lossy().into_owned(),
                         release_path.to_string_lossy().into_owned(),
                     ]),
@@ -10086,8 +10085,9 @@ for raw in sys.stdin:
                 LocalAcpSessionStartSpec {
                     agent_id: "mock-resume".to_owned(),
                     working_dir: cwd.to_string_lossy().into_owned(),
-                    custom_command: Some(script_path.to_string_lossy().into_owned()),
+                    custom_command: Some("python3".to_owned()),
                     custom_args: Some(vec![
+                        script_path.to_string_lossy().into_owned(),
                         log_resume.to_string_lossy().into_owned(),
                         release_path.to_string_lossy().into_owned(),
                     ]),
