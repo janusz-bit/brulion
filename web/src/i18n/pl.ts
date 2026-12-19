@@ -384,6 +384,10 @@ export const pl = {
   agentsNeedsApproval: 'Wymaga zgody',
   agentsApprovedLabel: 'Zatwierdzono',
   agentsRejectedLabel: 'Odrzucono',
+  agentsApprovalInvisibleBidiWarning:
+    'Wykryto ukryte znaki dwukierunkowe Unicode (BiDi) ({count}): {codes}. Wygląd polecenia może być wizualnie przestawiony (Trojan Source) — sprawdź dokładnie przed zatwierdzeniem.',
+  agentsApprovalInvisibleZeroWidthWarning:
+    'Wykryto ukryte znaki Unicode o zerowej szerokości ({count}): {codes}. Sprawdź dokładnie polecenie przed zatwierdzeniem.',
   agentsPlanHeader: 'Plan: {done} z {total} ukończono',
   agentsWaitingChip: 'Czeka na Ciebie',
   agentsDeviceOnline: 'online',
@@ -1357,6 +1361,11 @@ export const pl = {
   codeModeDiscardSuccessToast: 'Odrzucono lokalne zmiany w {path}',
   codeModeDiffEmpty: 'Brak różnic do wyświetlenia dla tego pliku.',
   codeModeDiffTruncated: 'Różnice przycięto do 256 KB — wyświetlono początkowy fragment.',
+  codeModeDiffInvisibleBidiWarning:
+    'Wykryto ukryte znaki dwukierunkowe Unicode (BiDi) w różnicach ({count}): {codes}. Kod może być wizualnie przestawiony (Trojan Source).',
+  codeModeDiffInvisibleZeroWidthWarning:
+    'Wykryto ukryte znaki Unicode o zerowej szerokości w różnicach ({count}): {codes}.',
+  invisibleCharLineBadge: '{count} ukrytych',
   codeModeDiffBinary: 'Plik binarny — podgląd tekstowy diff niedostępny.',
   codeModeDiffSelectFile: 'Wybierz plik z listy po lewej, aby zobaczyć różnice (diff).',
   codeModeDiffStagedBadge: 'Przygotowane (staged)',

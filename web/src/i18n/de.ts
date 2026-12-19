@@ -371,6 +371,10 @@ export const de: TranslationDict = {
   agentsNeedsApproval: 'Genehmigung nötig',
   agentsApprovedLabel: 'Genehmigt',
   agentsRejectedLabel: 'Abgelehnt',
+  agentsApprovalInvisibleBidiWarning:
+    'Versteckte bidirektionale Unicode-Zeichen (BiDi) erkannt ({count}): {codes}. Die Befehlsanzeige kann visuell umgeordnet sein (Trojan Source) — vor der Genehmigung sorgfältig prüfen.',
+  agentsApprovalInvisibleZeroWidthWarning:
+    'Versteckte Unicode-Zeichen ohne Breite erkannt ({count}): {codes}. Befehl vor der Genehmigung sorgfältig prüfen.',
   agentsPlanHeader: 'Plan: {done} von {total} erledigt',
   agentsWaitingChip: 'Wartet auf dich',
   agentsDeviceOnline: 'online',
@@ -1331,6 +1335,11 @@ export const de: TranslationDict = {
   codeModeDiscardSuccessToast: 'Lokale Änderungen verworfen in {path}',
   codeModeDiffEmpty: 'Keine Diff-Abschnitte für diese Datei vorhanden.',
   codeModeDiffTruncated: 'Diff bei 256 KB gekürzt — erster Teil wird angezeigt.',
+  codeModeDiffInvisibleBidiWarning:
+    'Versteckte bidirektionale Unicode-Zeichen (BiDi) im Diff erkannt ({count}): {codes}. Code kann visuell umgeordnet sein (Trojan Source).',
+  codeModeDiffInvisibleZeroWidthWarning:
+    'Versteckte Unicode-Zeichen ohne Breite im Diff erkannt ({count}): {codes}.',
+  invisibleCharLineBadge: '{count} versteckt',
   codeModeDiffBinary: 'Binärdatei — Text-Diff-Vorschau nicht verfügbar.',
   codeModeDiffSelectFile: 'Wähle links eine Datei aus, um den Diff anzuzeigen.',
   codeModeDiffStagedBadge: 'Vorgemerkt',

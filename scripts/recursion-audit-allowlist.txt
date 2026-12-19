@@ -1,0 +1,34 @@
+# Audited recursion allowlist for `scripts/recursion-audit.py`.
+#
+# Format: <canonical_function_id> | <boundedness justification>
+#
+# Rules:
+# - Every recursive function without an explicit local depth/nesting/stack guard must be
+#   listed here with a concrete proof of why recursion depth is strictly bounded on hostile
+#   untrusted inputs.
+# - `scripts/recursion-audit.py --check` fails on both unguarded cycles AND stale/idle entries
+#   (functions that were removed, became non-recursive, or gained an explicit depth guard).
+
+# brulion-calc
+brulion-calc::numbers::format_number | Bounded depth <= 1: recurses only once when exponential rounding brings a value into 1e-6..1e15, where the guard branch is skipped.
+
+# brulion-dataview
+brulion-dataview::bases::b_arith | Bounded depth <= 1: swaps (Number, Duration) multiplication to (Duration, Number), which terminates in the preceding branch.
+brulion-dataview::bases::file_of | Bounded depth <= 1: resolves a Link/String to a RowObject via ctx.file_row and recurses once into the non-recursive Value::Object branch.
+brulion-dataview::eval::RowObject::field | Walks RowObject wrapper chain whose nesting is bounded by MAX_GROUPINGS (64) and MAX_VALUE_DEPTH enforced during query execution.
+brulion-dataview::eval::RowObject::keys | Walks RowObject wrapper chain whose nesting is bounded by MAX_GROUPINGS (64) and MAX_VALUE_DEPTH enforced during query execution.
+brulion-dataview::eval::chain_name | Walks Expr::Field chain whose AST depth is bounded to MAX_EXPRESSION_DEPTH (256) by parse_query / BParser.
+brulion-dataview::eval::compare | Walks Value::List/Object trees whose nesting depth is bounded to MAX_VALUE_DEPTH at construction (Value::list / from_yaml) plus ctx.step budget.
+brulion-dataview::eval::field_of | Walks Value::List trees whose nesting depth is bounded to MAX_VALUE_DEPTH at construction (Value::list) plus ctx.step budget.
+brulion-dataview::eval::is_name_chain | Walks Expr::Field chain whose AST depth is bounded to MAX_EXPRESSION_DEPTH (256) by parse_query / BParser.
+brulion-dataview::functions::contains_impl | Walks Value::List trees whose nesting depth is bounded to MAX_VALUE_DEPTH at construction plus ctx.step budget.
+brulion-dataview::functions::convert_strings | Walks Value::List trees whose nesting depth is bounded to MAX_VALUE_DEPTH at construction plus ctx.step budget.
+brulion-dataview::msg::Msg::text | Bounded depth <= 1: Msg::AtLine wraps a leaf diagnostic message and is never nested by the parser.
+brulion-dataview::run::select | Walks FROM Source AST whose depth is bounded to MAX_EXPRESSION_DEPTH (256) and MAX_EXPRESSION_NESTING (64) by parse_query.
+brulion-dataview::run::task_rows_of | Walks grouped RowData tree whose depth is bounded by MAX_GROUPINGS (64) enforced in parse_query / run_query.
+
+# brulion-markdown
+brulion-markdown::frontmatter::emit_entry | Serializes YAML VariantMap trees already depth-bounded to MAX_DEPTH (32) by parse_yaml / FlowParser.
+brulion-markdown::frontmatter::emit_seq | Serializes YAML sequence Value trees already depth-bounded to MAX_DEPTH (32) by parse_yaml / FlowParser.
+brulion-markdown::frontmatter::format_flow | Serializes inline YAML flow Value trees already depth-bounded to MAX_DEPTH (32) by parse_yaml / FlowParser.
+brulion-markdown::properties::frontmatter_value | Bounded depth <= 1: handles nested Value::List inline without recursing and only recurses on scalar elements.

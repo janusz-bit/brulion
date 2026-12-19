@@ -54,6 +54,11 @@ import { useAppStore } from '@/store/appStore';
 import { BACK_PRIORITY, useAndroidBackHandler } from '@/shell/androidBack';
 import { readCurrentViewport } from '@/shell/useViewport';
 import type { ModelProviderGroup } from './aiModels';
+import {
+  detectInvisibleCharsInMany,
+  formatInvisibleCodeList,
+  splitInvisibleChars,
+} from './invisibleChars';
 
 export type { ModelProviderGroup };
 
@@ -1388,24 +1393,79 @@ export interface AgentsApprovalCardProps {
   onDecision: (decision: ApprovalDecision) => void;
 }
 
+function renderApprovalTextWithInvisibleMarkers(text: string): ReactNode {
+  const segments = splitInvisibleChars(text);
+  if (segments.length === 0) return null;
+  if (segments.length === 1 && segments[0]!.kind === 'text') return text;
+  return segments.map((seg, idx) =>
+    seg.kind === 'text' ? (
+      <span key={`t-${idx}`}>{seg.text}</span>
+    ) : (
+      <span
+        key={`inv-${seg.match.index}-${idx}`}
+        className={`invisible-char-token invisible-char-token--${seg.match.category}`}
+        title={`${seg.match.code} ${seg.match.name}`}
+        data-testid="invisible-char-token"
+        data-code={seg.match.code}
+      >
+        {seg.match.code}
+      </span>
+    ),
+  );
+}
+
 export function AgentsApprovalCard({ approval, onDecision }: AgentsApprovalCardProps) {
   const { t } = useI18n();
+  const invisibleSummary = useMemo(
+    () => detectInvisibleCharsInMany([approval.summary, approval.reason, approval.command]),
+    [approval.summary, approval.reason, approval.command],
+  );
+  const invisibleCodes = useMemo(
+    () => formatInvisibleCodeList(invisibleSummary),
+    [invisibleSummary],
+  );
+
   return (
     <div
       className="agent-approval agents-unified-approval t3-approval-card"
       data-testid="agent-approval-card"
       data-resolved={approval.resolved ?? 'pending'}
+      data-has-invisible={invisibleSummary.total > 0 ? 'true' : undefined}
     >
       <div className="agents-unified-approval__title">
         <span className="t3-approval-card__badge" aria-hidden="true">
           <BrulionIcon name="shield-check" size={14} />
         </span>
-        <span className="t3-approval-card__heading">{approval.summary}</span>
+        <span className="t3-approval-card__heading">
+          {renderApprovalTextWithInvisibleMarkers(approval.summary)}
+        </span>
       </div>
       {approval.reason ? (
-        <div className="agents-unified-approval__reason">{approval.reason}</div>
+        <div className="agents-unified-approval__reason">
+          {renderApprovalTextWithInvisibleMarkers(approval.reason)}
+        </div>
       ) : null}
-      <code className="agent-approval__cmd">$ {approval.command}</code>
+      {invisibleSummary.total > 0 ? (
+        <div
+          className={`invisible-char-banner invisible-char-banner--${invisibleSummary.hasBidi ? 'bidi' : 'zero-width'}`}
+          role="alert"
+          data-testid="agent-approval-invisible-warning"
+          data-severity={invisibleSummary.hasBidi ? 'bidi' : 'zero-width'}
+        >
+          <BrulionIcon name="circle-alert" size={14} aria-hidden="true" />
+          <span>
+            {t(
+              invisibleSummary.hasBidi
+                ? 'agentsApprovalInvisibleBidiWarning'
+                : 'agentsApprovalInvisibleZeroWidthWarning',
+              { count: invisibleSummary.total, codes: invisibleCodes },
+            )}
+          </span>
+        </div>
+      ) : null}
+      <code className="agent-approval__cmd">
+        $ {renderApprovalTextWithInvisibleMarkers(approval.command)}
+      </code>
 
       {approval.resolved ? (
         <div className="t3-approval-card__resolved">

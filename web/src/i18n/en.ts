@@ -370,6 +370,10 @@ export const en: TranslationDict = {
   agentsNeedsApproval: 'Needs approval',
   agentsApprovedLabel: 'Approved',
   agentsRejectedLabel: 'Rejected',
+  agentsApprovalInvisibleBidiWarning:
+    'Hidden bidirectional (BiDi) Unicode characters detected ({count}): {codes}. Command display may be visually reordered (Trojan Source) — inspect carefully before approving.',
+  agentsApprovalInvisibleZeroWidthWarning:
+    'Hidden zero-width Unicode characters detected ({count}): {codes}. Inspect the command carefully before approving.',
   agentsPlanHeader: 'Plan: {done} of {total} done',
   agentsWaitingChip: 'Waiting for you',
   agentsDeviceOnline: 'online',
@@ -1329,6 +1333,11 @@ export const en: TranslationDict = {
   codeModeDiscardSuccessToast: 'Discarded local edits in {path}',
   codeModeDiffEmpty: 'No diff hunks to display for this file.',
   codeModeDiffTruncated: 'Diff truncated at 256 KB — showing first portion.',
+  codeModeDiffInvisibleBidiWarning:
+    'Hidden bidirectional (BiDi) Unicode characters detected in diff ({count}): {codes}. Code may be visually reordered (Trojan Source).',
+  codeModeDiffInvisibleZeroWidthWarning:
+    'Hidden zero-width Unicode characters detected in diff ({count}): {codes}.',
+  invisibleCharLineBadge: '{count} hidden',
   codeModeDiffBinary: 'Binary file — text diff preview is unavailable.',
   codeModeDiffSelectFile: 'Select a file on the left to inspect its unified diff.',
   codeModeDiffStagedBadge: 'Staged',

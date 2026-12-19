@@ -2894,6 +2894,70 @@
   color: var(--brulion-warning-text);
   font: 500 var(--brulion-text-label) / 1.4 var(--brulion-font-ui);
 }
+.invisible-char-banner {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--brulion-space-2);
+  padding: var(--brulion-space-2) var(--brulion-space-3);
+  margin: var(--brulion-space-1) 0;
+  border-radius: var(--brulion-radius-sm);
+  font: 500 var(--brulion-text-label) / 1.4 var(--brulion-font-ui);
+}
+.invisible-char-banner > svg {
+  flex-shrink: 0;
+  margin-top: 2px;
+}
+.invisible-char-banner--bidi {
+  background: var(--brulion-danger-bg);
+  color: var(--brulion-danger-text);
+  border: 1px solid var(--brulion-danger);
+}
+.invisible-char-banner--zero-width {
+  background: var(--brulion-warning-bg);
+  color: var(--brulion-warning-text);
+  border: 1px solid var(--brulion-warning-text);
+}
+.invisible-char-token {
+  display: inline-block;
+  padding: 0 var(--brulion-space-1);
+  margin: 0 2px;
+  border-radius: var(--brulion-radius-xs);
+  font-family: var(--brulion-font-mono);
+  font-size: var(--brulion-text-meta);
+  font-weight: 600;
+  line-height: 1.35;
+  vertical-align: baseline;
+  unicode-bidi: isolate;
+}
+.invisible-char-token--bidi {
+  background: var(--brulion-danger-bg);
+  color: var(--brulion-danger-text);
+  border: 1px solid var(--brulion-danger);
+}
+.invisible-char-token--zero-width {
+  background: var(--brulion-warning-bg);
+  color: var(--brulion-warning-text);
+  border: 1px solid var(--brulion-warning-text);
+}
+.code-diff-line__invisible-badge {
+  display: inline-flex;
+  align-items: center;
+  margin-left: var(--brulion-space-2);
+  padding: 0 var(--brulion-space-1);
+  border-radius: var(--brulion-radius-xs);
+  font-family: var(--brulion-font-ui);
+  font-size: var(--brulion-text-meta);
+  font-weight: 600;
+  vertical-align: middle;
+}
+.code-diff-line__invisible-badge--bidi {
+  background: var(--brulion-danger-bg);
+  color: var(--brulion-danger-text);
+}
+.code-diff-line__invisible-badge--zero-width {
+  background: var(--brulion-warning-bg);
+  color: var(--brulion-warning-text);
+}
 .cide-hunk__actions { display: inline-flex; align-items: center; gap: 2px; margin-left: auto; }
 .code-diff-hunk__header:has(.cide-hunk__actions) { display: flex; align-items: center; gap: var(--brulion-space-2); }
 .cide-line {
