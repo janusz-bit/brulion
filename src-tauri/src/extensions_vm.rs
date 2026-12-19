@@ -24,7 +24,7 @@
 
 use std::cell::RefCell;
 use std::collections::hash_map::Entry;
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::fmt;
 use std::fs;
 use std::path::Path;
@@ -90,6 +90,9 @@ const CONSOLE_VM_LIMITS: Limits = Limits {
 
 /// Maximum captured log lines per VM call.
 const MAX_CAPTURE_LOGS: usize = 200;
+
+/// Maximum persisted lines kept in the monotonic Luau console ring buffer (`app console`).
+const MAX_CONSOLE_RING: usize = 2000;
 
 /// Maximum formatted output bytes returned from console or command execution.
 const MAX_OUTPUT_BYTES: usize = 64 * 1024;
@@ -635,6 +638,129 @@ pub struct ExtMacroEvalResultDto {
     pub state: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
+}
+
+/// One numbered line captured in the Luau console ring buffer (`app console`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ExtConsoleLineDto {
+    pub n: u64,
+    pub kind: String,
+    pub text: String,
+    pub source: String,
+}
+
+/// Paginated slice of the Luau console ring buffer (`app console --since N --limit M`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ExtConsoleHistoryDto {
+    pub lines: Vec<ExtConsoleLineDto>,
+    pub next: u64,
+    pub first: u64,
+    pub last: u64,
+}
+
+/// Summary of one live-loaded IPC extension (`app extensions` -> `live`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LiveExtensionInfoDto {
+    pub id: String,
+    pub title: String,
+    pub who: String,
+    pub permissions: Vec<String>,
+    pub state: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+}
+
+/// Snapshot of a live extension specification kept for `revert` restoration.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LiveExtensionSnapshot {
+    pub id: String,
+    pub title: String,
+    pub source: String,
+    pub permissions: Vec<String>,
+    pub who: String,
+}
+
+/// Result of loading a live Luau extension via `app load`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LiveLoadResultDto {
+    pub ok: bool,
+    pub id: String,
+    pub title: String,
+    pub replaced: bool,
+    pub commands: Vec<String>,
+    pub views: Vec<String>,
+    pub hooks: Vec<String>,
+    pub contributions: usize,
+    pub permissions: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub theme: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub input_rules: Option<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tag_styles: Option<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub replaced_views: Option<Vec<String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub line: Option<i64>,
+}
+
+/// Combined outcome of loading a live Luau extension (result, previous live snapshot for revert,
+/// and updated host overlay).
+#[derive(Debug, Clone)]
+pub struct LiveLoadOutcome {
+    pub result: LiveLoadResultDto,
+    pub previous: Option<LiveExtensionSnapshot>,
+    pub overlay: ExtensionAppOverlayDto,
+}
+
+/// Result of unloading a live Luau extension via `app unload`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LiveUnloadResultDto {
+    pub id: String,
+    pub unloaded: bool,
+    pub live: Vec<String>,
+}
+
+/// Result of reloading all vault/built-in extensions while keeping live extensions via `app reload`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LiveReloadResultDto {
+    pub reloaded: usize,
+    pub live: Vec<String>,
+}
+
+/// Extracts a 1-based source line number from a Luau compiler/runtime error string
+/// (e.g. `[string "licznik"]:12: ...` or `console:3: ...`).
+pub fn parse_luau_error_line(error: &str) -> Option<i64> {
+    let bytes = error.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b':' {
+            let start = i + 1;
+            let mut end = start;
+            while end < bytes.len() && bytes[end].is_ascii_digit() {
+                end += 1;
+            }
+            if end > start
+                && end < bytes.len()
+                && bytes[end] == b':'
+                && let Ok(line) = error[start..end].parse::<i64>()
+                && line > 0
+            {
+                return Some(line);
+            }
+        }
+        i += 1;
+    }
+    None
 }
 
 // ---------------------------------------------------------------------------
@@ -1504,6 +1630,96 @@ struct LoadInputs {
     code_files: Vec<(String, i64, i64)>,
 }
 
+/// Bounded monotonic ring buffer of Luau console & extension output lines (`app console`).
+#[derive(Debug, Default)]
+struct ConsoleLogBuffer {
+    last_n: u64,
+    lines: VecDeque<ExtConsoleLineDto>,
+}
+
+impl ConsoleLogBuffer {
+    fn push(&mut self, kind: &str, text: &str, source: &str) -> u64 {
+        self.last_n = self.last_n.saturating_add(1);
+        let n = self.last_n;
+        if self.lines.len() >= MAX_CONSOLE_RING {
+            self.lines.pop_front();
+        }
+        self.lines.push_back(ExtConsoleLineDto {
+            n,
+            kind: kind.to_owned(),
+            text: text.to_owned(),
+            source: source.to_owned(),
+        });
+        n
+    }
+
+    fn query(&self, since: Option<u64>, limit: usize) -> ExtConsoleHistoryDto {
+        let cap = limit.clamp(1, 1000);
+        let first = self.lines.front().map_or(0, |l| l.n);
+        let last = self.last_n;
+        let lines: Vec<ExtConsoleLineDto> = match since {
+            Some(s) => self
+                .lines
+                .iter()
+                .filter(|l| l.n > s)
+                .take(cap)
+                .cloned()
+                .collect(),
+            None => {
+                let skip = self.lines.len().saturating_sub(cap);
+                self.lines.iter().skip(skip).cloned().collect()
+            }
+        };
+        let next = lines.last().map_or(last, |l| l.n);
+        ExtConsoleHistoryDto {
+            lines,
+            next,
+            first,
+            last,
+        }
+    }
+}
+
+/// Live-loaded IPC Luau extension active for the current run (`app load`).
+#[derive(Debug, Clone)]
+struct LiveOverride {
+    id: String,
+    title: String,
+    source: String,
+    permissions: Vec<String>,
+    who: String,
+}
+
+impl LiveOverride {
+    fn to_info(&self) -> LiveExtensionInfoDto {
+        LiveExtensionInfoDto {
+            id: self.id.clone(),
+            title: self.title.clone(),
+            who: self.who.clone(),
+            permissions: self.permissions.clone(),
+            state: "running".to_owned(),
+            error: None,
+        }
+    }
+
+    fn to_snapshot(&self) -> LiveExtensionSnapshot {
+        LiveExtensionSnapshot {
+            id: self.id.clone(),
+            title: self.title.clone(),
+            source: self.source.clone(),
+            permissions: self.permissions.clone(),
+            who: self.who.clone(),
+        }
+    }
+}
+
+/// Shared snapshot of active live IPC extensions and their UI contributions.
+#[derive(Debug, Default)]
+struct LiveRegistryState {
+    extensions: BTreeMap<String, LiveExtensionInfoDto>,
+    contributions: Vec<ExtensionContributionDto>,
+}
+
 struct VmSession {
     vault_root: String,
     locale: String,
@@ -1512,6 +1728,9 @@ struct VmSession {
     engine: Engine,
     wasm_engine: WasmEngine,
     capture: Rc<RefCell<CallCapture>>,
+    console_log: Arc<Mutex<ConsoleLogBuffer>>,
+    live_overrides: BTreeMap<String, LiveOverride>,
+    live_registry: Arc<Mutex<LiveRegistryState>>,
     meta: Vec<LoadedExtensionMeta>,
     last_view_params: ViewParamsCache,
     /// Last successful rendered view per `(ext_id, view_id)` so a suspended WASM call can keep
@@ -1816,7 +2035,26 @@ impl VmSession {
         Self::open_with(vault_root, locale, EnabledMap::new())
     }
 
+    #[cfg(test)]
     fn open_with(vault_root: &str, locale: &str, enabled_map: EnabledMap) -> Result<Self, String> {
+        Self::open_with_shared(
+            vault_root,
+            locale,
+            enabled_map,
+            Arc::new(Mutex::new(ConsoleLogBuffer::default())),
+            Arc::new(Mutex::new(LiveRegistryState::default())),
+            BTreeMap::new(),
+        )
+    }
+
+    fn open_with_shared(
+        vault_root: &str,
+        locale: &str,
+        enabled_map: EnabledMap,
+        console_log: Arc<Mutex<ConsoleLogBuffer>>,
+        live_registry: Arc<Mutex<LiveRegistryState>>,
+        live_overrides: BTreeMap<String, LiveOverride>,
+    ) -> Result<Self, String> {
         let root_path = validate_root(vault_root)?;
         let root_norm = normalize_root_str(&root_path.to_string_lossy());
         let lang = normalize_locale(Some(locale));
@@ -1856,8 +2094,17 @@ impl VmSession {
         );
         {
             let cap = Rc::clone(&capture);
+            let ring = Arc::clone(&console_log);
             host_raw.on_log = Some(Box::new(move |ext, msg| {
                 cap.borrow_mut().push_log(ext, msg);
+                let src = if ext.is_empty() || ext == CONSOLE_EXT_ID {
+                    "console"
+                } else {
+                    ext
+                };
+                ring.lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .push("print", msg, src);
             }));
         }
         {
@@ -2009,6 +2256,9 @@ impl VmSession {
             engine,
             wasm_engine,
             capture,
+            console_log,
+            live_overrides,
+            live_registry,
             meta: Vec::new(),
             last_view_params: HashMap::new(),
             last_rendered_views: HashMap::new(),
@@ -2020,10 +2270,11 @@ impl VmSession {
         };
         // Hidden sandboxed environment for the Interactive Luau Console.
         let console_ext = Extension::new(CONSOLE_EXT_ID, "")
-            .permissions(["write"])
+            .permissions(["write", "app"])
             .named("console");
         let _ = session.engine.load(&console_ext);
         session.refresh_extensions(true);
+        session.sync_live_registry();
         Ok(session)
     }
 
@@ -2538,6 +2789,39 @@ impl VmSession {
             out.push(Candidate { meta, code, key });
         }
         out.extend(user);
+        for spec in self.live_overrides.values() {
+            let ext = Extension::new(spec.id.clone(), spec.source.clone())
+                .permissions(spec.permissions.clone())
+                .named(spec.title.clone());
+            let key = format!("live:{}", source_fingerprint(&spec.source));
+            if let Some(existing) = out.iter_mut().find(|c| {
+                c.meta.id == spec.id || (!c.meta.alias.is_empty() && c.meta.alias == spec.id)
+            }) {
+                existing.meta.name = spec.title.clone();
+                existing.meta.permissions = spec.permissions.clone();
+                existing.meta.state = RunState::Running;
+                existing.meta.errors.clear();
+                existing.code = Some(ExtCode::Luau(Box::new(ext)));
+                existing.key = key;
+            } else {
+                out.push(Candidate {
+                    meta: LoadedExtensionMeta {
+                        id: spec.id.clone(),
+                        name: spec.title.clone(),
+                        description: "Live extension (IPC)".to_owned(),
+                        builtin: false,
+                        permissions: spec.permissions.clone(),
+                        path: None,
+                        errors: Vec::new(),
+                        alias: String::new(),
+                        state: RunState::Running,
+                        runs_as: None,
+                    },
+                    code: Some(ExtCode::Luau(Box::new(ext))),
+                    key,
+                });
+            }
+        }
         out
     }
 
@@ -3307,6 +3591,17 @@ impl VmSession {
         } else {
             Some(result.error)
         };
+        if let Some(err_msg) = &error {
+            let src = if target == CONSOLE_EXT_ID {
+                "console"
+            } else {
+                target
+            };
+            self.console_log
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .push("error", err_msg, src);
+        }
 
         ExtConsoleResultDto {
             ok,
@@ -3318,6 +3613,241 @@ impl VmSession {
             mutated_paths,
             error,
         }
+    }
+
+    fn sync_live_registry(&self) {
+        let mut reg = self.live_registry.lock().unwrap_or_else(|e| e.into_inner());
+        reg.extensions.clear();
+        for (id, spec) in &self.live_overrides {
+            reg.extensions.insert(id.clone(), spec.to_info());
+        }
+        reg.contributions.clear();
+        for c in self.engine.contributions("") {
+            if let Some(spec) = self.live_overrides.get(&c.extension) {
+                reg.contributions
+                    .push(luau_contribution_to_dto(&c.extension, &spec.title, &c));
+            }
+        }
+    }
+
+    fn load_live_extension(&mut self, spec: LiveExtensionSnapshot, dark: bool) -> LiveLoadOutcome {
+        let clean_id = spec.id.trim().to_owned();
+        let effective_title = if spec.title.trim().is_empty() {
+            clean_id.clone()
+        } else {
+            spec.title.trim().to_owned()
+        };
+        let replaced = self.live_overrides.contains_key(&clean_id)
+            || self
+                .meta
+                .iter()
+                .any(|m| m.id == clean_id || (!m.alias.is_empty() && m.alias == clean_id));
+        let prev_live = self.live_overrides.get(&clean_id).cloned();
+
+        let ext = Extension::new(clean_id.clone(), spec.source.clone())
+            .permissions(spec.permissions.clone())
+            .named(effective_title.clone());
+        self.capture.borrow_mut().reset_call();
+        let res = self.engine.load(&ext);
+
+        if !res.ok() {
+            let err_msg = if res.error.is_empty() {
+                format!("{effective_title}: load failed ({})", res.status.name())
+            } else {
+                res.error
+            };
+            self.console_log
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .push("error", &err_msg, &clean_id);
+            // Restore any previous working version so failed code is never kept.
+            if let Some(prev) = &prev_live {
+                let prev_ext = Extension::new(prev.id.clone(), prev.source.clone())
+                    .permissions(prev.permissions.clone())
+                    .named(prev.title.clone());
+                let _ = self.engine.load(&prev_ext);
+            } else {
+                self.loaded.remove(&clean_id);
+                self.failed.remove(&clean_id);
+                self.inputs = None;
+                self.refresh_extensions(true);
+            }
+            let dto = LiveLoadResultDto {
+                ok: false,
+                id: clean_id,
+                title: effective_title,
+                replaced: false,
+                commands: Vec::new(),
+                views: Vec::new(),
+                hooks: Vec::new(),
+                contributions: 0,
+                permissions: spec.permissions,
+                theme: None,
+                input_rules: None,
+                tag_styles: None,
+                replaced_views: None,
+                line: parse_luau_error_line(&err_msg),
+                error: Some(err_msg),
+            };
+            return LiveLoadOutcome {
+                result: dto,
+                previous: None,
+                overlay: self.collect_host_overlay(dark),
+            };
+        }
+
+        // Shadow any built-in WASM plugin of the same id while this live extension is loaded.
+        self.wasm_engine.unload(&clean_id);
+        let key = format!("live:{}", source_fingerprint(&spec.source));
+        let who = if spec.who.trim().is_empty() {
+            "agent".to_owned()
+        } else {
+            spec.who.trim().to_owned()
+        };
+        self.live_overrides.insert(
+            clean_id.clone(),
+            LiveOverride {
+                id: clean_id.clone(),
+                title: effective_title.clone(),
+                source: spec.source,
+                permissions: spec.permissions.clone(),
+                who,
+            },
+        );
+        self.failed.remove(&clean_id);
+        self.loaded.insert(
+            clean_id.clone(),
+            LoadedRecord {
+                key,
+                permissions: spec.permissions.clone(),
+                error: None,
+            },
+        );
+        self.inputs = None;
+        self.refresh_extensions(true);
+        self.sync_live_registry();
+
+        let commands: Vec<String> = self
+            .engine
+            .commands()
+            .into_iter()
+            .filter(|c| c.extension == clean_id)
+            .map(|c| c.name)
+            .collect();
+        let views: Vec<String> = self
+            .engine
+            .views()
+            .into_iter()
+            .filter(|v| v.extension == clean_id)
+            .map(|v| v.name)
+            .collect();
+        let hooks: Vec<String> = self
+            .engine
+            .hooks("")
+            .into_iter()
+            .filter(|h| h.extension == clean_id)
+            .map(|h| h.event)
+            .collect();
+        let contributions = self
+            .engine
+            .contributions("")
+            .into_iter()
+            .filter(|c| c.extension == clean_id)
+            .count();
+        let has_theme = self.engine.themes().iter().any(|t| t.extension == clean_id);
+        let input_rules = self
+            .engine
+            .input_rules()
+            .into_iter()
+            .filter(|r| r.extension == clean_id)
+            .count();
+        let tag_styles = self
+            .engine
+            .tag_styles()
+            .into_iter()
+            .filter(|s| s.extension == clean_id)
+            .count();
+        let replaced_views: Vec<String> = self
+            .engine
+            .view_replacements()
+            .into_iter()
+            .filter(|r| r.extension == clean_id)
+            .map(|r| r.builtin)
+            .collect();
+
+        let dto = LiveLoadResultDto {
+            ok: true,
+            id: clean_id,
+            title: effective_title,
+            replaced,
+            commands,
+            views,
+            hooks,
+            contributions,
+            permissions: spec.permissions,
+            theme: has_theme.then_some(true),
+            input_rules: (input_rules > 0).then_some(input_rules),
+            tag_styles: (tag_styles > 0).then_some(tag_styles),
+            replaced_views: (!replaced_views.is_empty()).then_some(replaced_views),
+            error: None,
+            line: None,
+        };
+        LiveLoadOutcome {
+            result: dto,
+            previous: prev_live.map(|p| p.to_snapshot()),
+            overlay: self.collect_host_overlay(dark),
+        }
+    }
+
+    fn unload_live_extension(
+        &mut self,
+        id: &str,
+        dark: bool,
+    ) -> (LiveUnloadResultDto, ExtensionAppOverlayDto) {
+        let clean_id = id.trim();
+        let unloaded = self.live_overrides.remove(clean_id).is_some();
+        if unloaded {
+            self.unload_extension(clean_id);
+            self.inputs = None;
+            self.refresh_extensions(true);
+            self.sync_live_registry();
+        }
+        let live: Vec<String> = self.live_overrides.keys().cloned().collect();
+        (
+            LiveUnloadResultDto {
+                id: clean_id.to_owned(),
+                unloaded,
+                live,
+            },
+            self.collect_host_overlay(dark),
+        )
+    }
+
+    fn reload_all(
+        &mut self,
+        enabled_map: Option<&EnabledMap>,
+        dark: bool,
+    ) -> (LiveReloadResultDto, ExtensionAppOverlayDto) {
+        let non_live: Vec<String> = self
+            .loaded
+            .keys()
+            .filter(|id| !self.live_overrides.contains_key(*id))
+            .cloned()
+            .collect();
+        for id in non_live {
+            self.unload_extension(&id);
+        }
+        self.failed
+            .retain(|id, _| self.live_overrides.contains_key(id));
+        self.inputs = None;
+        self.follow(enabled_map);
+        self.sync_live_registry();
+        let reloaded = self.loaded.len();
+        let live: Vec<String> = self.live_overrides.keys().cloned().collect();
+        (
+            LiveReloadResultDto { reloaded, live },
+            self.collect_host_overlay(dark),
+        )
     }
 
     fn extension_display_title(&self, ext_id: &str) -> String {
@@ -3875,6 +4405,8 @@ fn luau_contribution_to_dto(
     }
 }
 
+type LiveLoadReply = Result<LiveLoadOutcome, String>;
+
 enum WorkerCommand {
     List {
         vault_root: Option<String>,
@@ -3943,6 +4475,29 @@ enum WorkerCommand {
         answer: Option<JsonValue>,
         reply: mpsc::Sender<Result<ExtCommandResultDto, String>>,
     },
+    LoadLive {
+        vault_root: String,
+        locale: Option<String>,
+        enabled_map: Option<EnabledMap>,
+        dark: bool,
+        spec: LiveExtensionSnapshot,
+        reply: mpsc::Sender<LiveLoadReply>,
+    },
+    UnloadLive {
+        vault_root: String,
+        locale: Option<String>,
+        enabled_map: Option<EnabledMap>,
+        dark: bool,
+        id: String,
+        reply: mpsc::Sender<Result<(LiveUnloadResultDto, ExtensionAppOverlayDto), String>>,
+    },
+    ReloadAll {
+        vault_root: String,
+        locale: Option<String>,
+        enabled_map: Option<EnabledMap>,
+        dark: bool,
+        reply: mpsc::Sender<Result<(LiveReloadResultDto, ExtensionAppOverlayDto), String>>,
+    },
 }
 
 /// The session of `vault_root`, following the files on disk and the switches of this request:
@@ -3953,6 +4508,8 @@ fn ensure_session<'a>(
     vault_root: &str,
     locale: Option<&str>,
     enabled_map: Option<&EnabledMap>,
+    console_log: &Arc<Mutex<ConsoleLogBuffer>>,
+    live_registry: &Arc<Mutex<LiveRegistryState>>,
 ) -> Result<&'a mut VmSession, String> {
     let norm_root = normalize_root_str(vault_root);
     let norm_locale = match (locale, slot.as_ref()) {
@@ -3968,17 +4525,33 @@ fn ensure_session<'a>(
             existing.follow(enabled_map);
         }
     } else {
-        // The switches outlive a change of language; another notebook starts from its own.
+        // The switches and live overrides outlive a change of language on the same notebook;
+        // another notebook starts fresh from its own.
+        let same_vault = slot.as_ref().is_some_and(|s| s.vault_root == norm_root);
         let map = enabled_map
             .cloned()
             .or_else(|| {
                 slot.as_ref()
-                    .filter(|s| s.vault_root == norm_root)
+                    .filter(|_| same_vault)
                     .map(|s| s.enabled_map.clone())
             })
             .unwrap_or_default();
+        let carried_live = if same_vault {
+            slot.as_ref()
+                .map(|s| s.live_overrides.clone())
+                .unwrap_or_default()
+        } else {
+            BTreeMap::new()
+        };
         *slot = None;
-        *slot = Some(VmSession::open_with(&norm_root, &norm_locale, map)?);
+        *slot = Some(VmSession::open_with_shared(
+            &norm_root,
+            &norm_locale,
+            map,
+            Arc::clone(console_log),
+            Arc::clone(live_registry),
+            carried_live,
+        )?);
     }
     slot.as_mut()
         .ok_or_else(|| "Luau VM session unavailable".to_owned())
@@ -4014,7 +4587,11 @@ fn list_without_vault(locale: &str, enabled_map: &EnabledMap) -> ExtVmListDto {
     }
 }
 
-fn vm_worker_loop(rx: mpsc::Receiver<WorkerCommand>) {
+fn vm_worker_loop(
+    rx: mpsc::Receiver<WorkerCommand>,
+    console_log: Arc<Mutex<ConsoleLogBuffer>>,
+    live_registry: Arc<Mutex<LiveRegistryState>>,
+) {
     let mut session: Option<VmSession> = None;
 
     while let Ok(cmd) = rx.recv() {
@@ -4027,12 +4604,20 @@ fn vm_worker_loop(rx: mpsc::Receiver<WorkerCommand>) {
                 reply,
             } => {
                 let res = match vault_root {
-                    Some(root) => {
-                        ensure_session(&mut session, &root, Some(&locale), Some(&enabled_map))
-                            .map(|s| (s.list_dto(), Some(s.collect_host_overlay(dark))))
-                    }
+                    Some(root) => ensure_session(
+                        &mut session,
+                        &root,
+                        Some(&locale),
+                        Some(&enabled_map),
+                        &console_log,
+                        &live_registry,
+                    )
+                    .map(|s| (s.list_dto(), Some(s.collect_host_overlay(dark)))),
                     None => {
                         session = None;
+                        let mut reg = live_registry.lock().unwrap_or_else(|e| e.into_inner());
+                        reg.extensions.clear();
+                        reg.contributions.clear();
                         Ok((list_without_vault(&locale, &enabled_map), None))
                     }
                 };
@@ -4047,9 +4632,15 @@ fn vm_worker_loop(rx: mpsc::Receiver<WorkerCommand>) {
                 params,
                 reply,
             } => {
-                let res =
-                    ensure_session(&mut session, &vault_root, Some(&locale), Some(&enabled_map))
-                        .map(|s| s.render_view(&extension_id, view_id.as_deref(), params.as_ref()));
+                let res = ensure_session(
+                    &mut session,
+                    &vault_root,
+                    Some(&locale),
+                    Some(&enabled_map),
+                    &console_log,
+                    &live_registry,
+                )
+                .map(|s| s.render_view(&extension_id, view_id.as_deref(), params.as_ref()));
                 let _ = reply.send(res);
             }
             WorkerCommand::DispatchAction {
@@ -4063,17 +4654,23 @@ fn vm_worker_loop(rx: mpsc::Receiver<WorkerCommand>) {
                 form_state,
                 reply,
             } => {
-                let res =
-                    ensure_session(&mut session, &vault_root, Some(&locale), Some(&enabled_map))
-                        .map(|s| {
-                            s.dispatch_action(
-                                &extension_id,
-                                view_id.as_deref(),
-                                &action_id,
-                                payload.as_ref(),
-                                form_state.as_ref(),
-                            )
-                        });
+                let res = ensure_session(
+                    &mut session,
+                    &vault_root,
+                    Some(&locale),
+                    Some(&enabled_map),
+                    &console_log,
+                    &live_registry,
+                )
+                .map(|s| {
+                    s.dispatch_action(
+                        &extension_id,
+                        view_id.as_deref(),
+                        &action_id,
+                        payload.as_ref(),
+                        form_state.as_ref(),
+                    )
+                });
                 let _ = reply.send(res);
             }
             WorkerCommand::RunCommand {
@@ -4085,9 +4682,15 @@ fn vm_worker_loop(rx: mpsc::Receiver<WorkerCommand>) {
                 args,
                 reply,
             } => {
-                let res =
-                    ensure_session(&mut session, &vault_root, Some(&locale), Some(&enabled_map))
-                        .map(|s| s.run_command(&extension_id, &command_id, args.as_ref()));
+                let res = ensure_session(
+                    &mut session,
+                    &vault_root,
+                    Some(&locale),
+                    Some(&enabled_map),
+                    &console_log,
+                    &live_registry,
+                )
+                .map(|s| s.run_command(&extension_id, &command_id, args.as_ref()));
                 let _ = reply.send(res);
             }
             WorkerCommand::EvalConsole {
@@ -4103,6 +4706,8 @@ fn vm_worker_loop(rx: mpsc::Receiver<WorkerCommand>) {
                     &vault_root,
                     locale.as_deref(),
                     enabled_map.as_ref(),
+                    &console_log,
+                    &live_registry,
                 )
                 .map(|s| s.eval_console(&code, extension_id.as_deref()));
                 let _ = reply.send(res);
@@ -4117,16 +4722,17 @@ fn vm_worker_loop(rx: mpsc::Receiver<WorkerCommand>) {
                 page_path,
                 reply,
             } => {
-                let res =
-                    ensure_session(&mut session, &vault_root, Some(&locale), Some(&enabled_map))
-                        .map(|s| {
-                            s.eval_macro(
-                                &extension_id,
-                                &macro_name,
-                                &arguments,
-                                page_path.as_deref(),
-                            )
-                        });
+                let res = ensure_session(
+                    &mut session,
+                    &vault_root,
+                    Some(&locale),
+                    Some(&enabled_map),
+                    &console_log,
+                    &live_registry,
+                )
+                .map(|s| {
+                    s.eval_macro(&extension_id, &macro_name, &arguments, page_path.as_deref())
+                });
                 let _ = reply.send(res);
             }
             WorkerCommand::AnswerQuestion {
@@ -4139,16 +4745,71 @@ fn vm_worker_loop(rx: mpsc::Receiver<WorkerCommand>) {
                 answer,
                 reply,
             } => {
-                let res =
-                    ensure_session(&mut session, &vault_root, Some(&locale), Some(&enabled_map))
-                        .map(|s| {
-                            s.answer_suspended_question(
-                                call_id,
-                                is_wasm,
-                                cancelled,
-                                answer.as_ref(),
-                            )
-                        });
+                let res = ensure_session(
+                    &mut session,
+                    &vault_root,
+                    Some(&locale),
+                    Some(&enabled_map),
+                    &console_log,
+                    &live_registry,
+                )
+                .map(|s| s.answer_suspended_question(call_id, is_wasm, cancelled, answer.as_ref()));
+                let _ = reply.send(res);
+            }
+            WorkerCommand::LoadLive {
+                vault_root,
+                locale,
+                enabled_map,
+                dark,
+                spec,
+                reply,
+            } => {
+                let res = ensure_session(
+                    &mut session,
+                    &vault_root,
+                    locale.as_deref(),
+                    enabled_map.as_ref(),
+                    &console_log,
+                    &live_registry,
+                )
+                .map(|s| s.load_live_extension(spec, dark));
+                let _ = reply.send(res);
+            }
+            WorkerCommand::UnloadLive {
+                vault_root,
+                locale,
+                enabled_map,
+                dark,
+                id,
+                reply,
+            } => {
+                let res = ensure_session(
+                    &mut session,
+                    &vault_root,
+                    locale.as_deref(),
+                    enabled_map.as_ref(),
+                    &console_log,
+                    &live_registry,
+                )
+                .map(|s| s.unload_live_extension(&id, dark));
+                let _ = reply.send(res);
+            }
+            WorkerCommand::ReloadAll {
+                vault_root,
+                locale,
+                enabled_map,
+                dark,
+                reply,
+            } => {
+                let res = ensure_session(
+                    &mut session,
+                    &vault_root,
+                    locale.as_deref(),
+                    enabled_map.as_ref(),
+                    &console_log,
+                    &live_registry,
+                )
+                .map(|s| s.reload_all(enabled_map.as_ref(), dark));
                 let _ = reply.send(res);
             }
         }
@@ -4158,6 +4819,8 @@ fn vm_worker_loop(rx: mpsc::Receiver<WorkerCommand>) {
 /// Thread-safe handle to the lazily spawned sandboxed Luau VM worker thread.
 pub struct ExtensionsVmRuntime {
     sender: Mutex<Option<mpsc::Sender<WorkerCommand>>>,
+    console_log: Arc<Mutex<ConsoleLogBuffer>>,
+    live_registry: Arc<Mutex<LiveRegistryState>>,
 }
 
 impl fmt::Debug for ExtensionsVmRuntime {
@@ -4177,6 +4840,8 @@ impl ExtensionsVmRuntime {
     pub fn new() -> Self {
         Self {
             sender: Mutex::new(None),
+            console_log: Arc::new(Mutex::new(ConsoleLogBuffer::default())),
+            live_registry: Arc::new(Mutex::new(LiveRegistryState::default())),
         }
     }
 
@@ -4187,7 +4852,10 @@ impl ExtensionsVmRuntime {
                 Ok(()) => return Ok(()),
                 Err(mpsc::SendError(returned)) => {
                     *guard = None;
-                    let tx = spawn_vm_worker()?;
+                    let tx = spawn_vm_worker(
+                        Arc::clone(&self.console_log),
+                        Arc::clone(&self.live_registry),
+                    )?;
                     tx.send(returned)
                         .map_err(|_| "Luau VM worker failed to accept request".to_owned())?;
                     *guard = Some(tx);
@@ -4195,7 +4863,10 @@ impl ExtensionsVmRuntime {
                 }
             }
         }
-        let tx = spawn_vm_worker()?;
+        let tx = spawn_vm_worker(
+            Arc::clone(&self.console_log),
+            Arc::clone(&self.live_registry),
+        )?;
         tx.send(cmd)
             .map_err(|_| "Luau VM worker failed to accept request".to_owned())?;
         *guard = Some(tx);
@@ -4203,11 +4874,14 @@ impl ExtensionsVmRuntime {
     }
 }
 
-fn spawn_vm_worker() -> Result<mpsc::Sender<WorkerCommand>, String> {
+fn spawn_vm_worker(
+    console_log: Arc<Mutex<ConsoleLogBuffer>>,
+    live_registry: Arc<Mutex<LiveRegistryState>>,
+) -> Result<mpsc::Sender<WorkerCommand>, String> {
     let (tx, rx) = mpsc::channel();
     thread::Builder::new()
         .name("brulion-luau-vm".to_owned())
-        .spawn(move || vm_worker_loop(rx))
+        .spawn(move || vm_worker_loop(rx, console_log, live_registry))
         .map_err(|e| format!("Cannot spawn Luau VM worker thread: {e}"))?;
     Ok(tx)
 }
@@ -4566,6 +5240,102 @@ impl ExtensionsVmRuntime {
                 error: Some("Luau VM worker disconnected".to_owned()),
             },
         }
+    }
+
+    /// Returns numbered Luau console lines from the bounded ring buffer (`app console`).
+    pub fn console_lines(&self, since: Option<u64>, limit: usize) -> ExtConsoleHistoryDto {
+        self.console_log
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .query(since, limit)
+    }
+
+    /// Appends a line directly to the bounded Luau console ring buffer.
+    pub fn record_console_line(&self, kind: &str, text: &str, source: &str) -> u64 {
+        self.console_log
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .push(kind, text, source)
+    }
+
+    /// Returns all currently active live IPC extensions (`app extensions` -> `live`).
+    pub fn list_live_blocking(&self) -> Vec<LiveExtensionInfoDto> {
+        self.live_registry
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .extensions
+            .values()
+            .cloned()
+            .collect()
+    }
+
+    /// Returns all UI contributions declared by currently active live IPC extensions
+    /// (optionally filtered to `slot`).
+    pub fn live_contributions(&self, slot: Option<&str>) -> Vec<ExtensionContributionDto> {
+        let reg = self.live_registry.lock().unwrap_or_else(|e| e.into_inner());
+        reg.contributions
+            .iter()
+            .filter(|c| slot.is_none_or(|wanted| c.slot == wanted))
+            .cloned()
+            .collect()
+    }
+
+    /// Loads or replaces a live Luau extension in the active VM session (`app load`).
+    pub fn load_live_blocking(
+        &self,
+        vault_root: &str,
+        dark: bool,
+        spec: LiveExtensionSnapshot,
+    ) -> Result<LiveLoadOutcome, String> {
+        let (tx, rx) = mpsc::channel();
+        self.send(WorkerCommand::LoadLive {
+            vault_root: vault_root.to_owned(),
+            locale: None,
+            enabled_map: None,
+            dark,
+            spec,
+            reply: tx,
+        })?;
+        rx.recv()
+            .map_err(|_| "Luau VM worker disconnected".to_owned())?
+    }
+
+    /// Unloads a live Luau extension and restores any shadowed page/built-in (`app unload`).
+    pub fn unload_live_blocking(
+        &self,
+        vault_root: &str,
+        dark: bool,
+        id: &str,
+    ) -> Result<(LiveUnloadResultDto, ExtensionAppOverlayDto), String> {
+        let (tx, rx) = mpsc::channel();
+        self.send(WorkerCommand::UnloadLive {
+            vault_root: vault_root.to_owned(),
+            locale: None,
+            enabled_map: None,
+            dark,
+            id: id.to_owned(),
+            reply: tx,
+        })?;
+        rx.recv()
+            .map_err(|_| "Luau VM worker disconnected".to_owned())?
+    }
+
+    /// Reloads all vault and built-in extensions from disk while keeping live extensions (`app reload`).
+    pub fn reload_blocking(
+        &self,
+        vault_root: &str,
+        dark: bool,
+    ) -> Result<(LiveReloadResultDto, ExtensionAppOverlayDto), String> {
+        let (tx, rx) = mpsc::channel();
+        self.send(WorkerCommand::ReloadAll {
+            vault_root: vault_root.to_owned(),
+            locale: None,
+            enabled_map: None,
+            dark,
+            reply: tx,
+        })?;
+        rx.recv()
+            .map_err(|_| "Luau VM worker disconnected".to_owned())?
     }
 }
 
@@ -5568,12 +6338,16 @@ mod tests {
         let on = switches(&[(PAGE_ID, true)]);
 
         let mut slot: Option<VmSession> = None;
-        let title =
-            |slot: &mut Option<VmSession>, locale: Option<&str>, map: Option<&EnabledMap>| {
-                let session = ensure_session(slot, &root, locale, map).expect("session");
-                let _ = session.list_dto();
-                session.render_view(PAGE_ID, Some("main"), None).title
-            };
+        let console_log = Arc::new(Mutex::new(ConsoleLogBuffer::default()));
+        let live_registry = Arc::new(Mutex::new(LiveRegistryState::default()));
+        let title = |slot: &mut Option<VmSession>,
+                     locale: Option<&str>,
+                     map: Option<&EnabledMap>| {
+            let session = ensure_session(slot, &root, locale, map, &console_log, &live_registry)
+                .expect("session");
+            let _ = session.list_dto();
+            session.render_view(PAGE_ID, Some("main"), None).title
+        };
 
         // Each request — a list, a render — finds the session as the last one left it: the
         // page's own counter goes on instead of starting over with freshly loaded code.
@@ -5593,10 +6367,26 @@ mod tests {
 
         // Switched off: unloaded with the very request that says so.
         let off = switches(&[(PAGE_ID, false)]);
-        let session = ensure_session(&mut slot, &root, Some("pl"), Some(&off)).expect("session");
+        let session = ensure_session(
+            &mut slot,
+            &root,
+            Some("pl"),
+            Some(&off),
+            &console_log,
+            &live_registry,
+        )
+        .expect("session");
         assert!(!is_loaded(session, PAGE_ID));
         // A new language makes a new session; the switches go with it.
-        let session = ensure_session(&mut slot, &root, Some("en"), None).expect("session");
+        let session = ensure_session(
+            &mut slot,
+            &root,
+            Some("en"),
+            None,
+            &console_log,
+            &live_registry,
+        )
+        .expect("session");
         assert_eq!(session.locale, "en");
         assert!(!is_loaded(session, PAGE_ID));
         assert_eq!(listed(&session.list_dto(), PAGE_ID).state, "off");

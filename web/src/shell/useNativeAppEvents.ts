@@ -36,6 +36,7 @@ const DESTINATIONS = new Set<DestinationKind>([
   'agents',
   'projects',
   'extensions',
+  'extension',
   'settings',
   'page',
 ]);
@@ -193,10 +194,29 @@ function handleIpcAction(payload: IpcActionPayload): void {
     const dest = (payload.target?.destination ?? payload.destination) as DestinationKind | undefined;
     if (dest && DESTINATIONS.has(dest)) {
       const t = payload.target;
+      const line =
+        typeof t?.line === 'number' && Number.isFinite(t.line)
+          ? t.line
+          : typeof payload.params?.line === 'number' && Number.isFinite(payload.params.line)
+            ? payload.params.line
+            : undefined;
+      const heading =
+        (typeof t?.heading === 'string' && t.heading.trim()) ||
+        (typeof payload.params?.heading === 'string' && payload.params.heading.trim()) ||
+        undefined;
+      const query =
+        (typeof t?.query === 'string' && t.query.trim()) ||
+        (typeof payload.params?.query === 'string' && payload.params.query.trim()) ||
+        undefined;
       if (payload.side && t?.pageId) {
         void store.openInSplitPane(t.pageId);
+      } else if (dest === 'page' && t?.pageId && !t.blockId && (line !== undefined || heading)) {
+        void store.openPage(t.pageId, {
+          ...(line !== undefined ? { line } : {}),
+          ...(heading ? { heading } : {}),
+        });
       } else {
-        void store.navigate({
+        const navPromise = store.navigate({
           destination: dest,
           ...(t?.pageId ? { pageId: t.pageId } : {}),
           ...(t?.blockId ? { blockId: t.blockId } : {}),
@@ -208,12 +228,29 @@ function handleIpcAction(payload: IpcActionPayload): void {
           ...(t?.baseId ? { baseId: t.baseId } : {}),
           ...(t?.filePath ? { filePath: t.filePath } : {}),
           ...(t?.url ? { url: t.url } : {}),
+          ...(t?.extensionId ? { extensionId: t.extensionId } : {}),
+          ...(t?.viewId ? { viewId: t.viewId } : {}),
         });
+        if (dest === 'search' && query) {
+          void navPromise.then(() => useAppStore.getState().runSearch(query));
+        } else {
+          void navPromise;
+        }
       }
     }
   } else if (payload.action === 'open') {
     const pageId = payload.id || payload.path || payload.target?.pageId;
     if (pageId) {
+      const line =
+        typeof payload.target?.line === 'number' && Number.isFinite(payload.target.line)
+          ? payload.target.line
+          : typeof payload.params?.line === 'number' && Number.isFinite(payload.params.line)
+            ? payload.params.line
+            : undefined;
+      const heading =
+        (typeof payload.target?.heading === 'string' && payload.target.heading.trim()) ||
+        (typeof payload.params?.heading === 'string' && payload.params.heading.trim()) ||
+        undefined;
       if (payload.side) {
         void store.openInSplitPane(pageId);
       } else if (payload.target?.blockId) {
@@ -221,6 +258,11 @@ function handleIpcAction(payload: IpcActionPayload): void {
           destination: 'page',
           pageId,
           blockId: payload.target.blockId,
+        });
+      } else if (line !== undefined || heading) {
+        void store.openPage(pageId, {
+          ...(line !== undefined ? { line } : {}),
+          ...(heading ? { heading } : {}),
         });
       } else {
         void store.openPage(pageId);

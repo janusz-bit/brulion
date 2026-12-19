@@ -6962,6 +6962,11 @@ export interface IpcActionTarget {
   baseId?: string;
   filePath?: string;
   url?: string;
+  extensionId?: string;
+  viewId?: string;
+  line?: number;
+  heading?: string;
+  query?: string;
 }
 
 export interface IpcActionPayload {
