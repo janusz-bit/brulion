@@ -10423,8 +10423,7 @@ mod windows_pipe_tests {
         };
         assert_eq!(*conn_id, 1);
         assert!(bytes.ends_with(b"\n"));
-        let parsed = parse_qt_json(bytes).expect("valid JSON response");
-        let resp = qt_to_serde(&parsed);
+        let resp: serde_json::Value = serde_json::from_slice(bytes).expect("valid JSON response");
         assert_eq!(resp["id"], 7);
         assert_eq!(resp["ok"], true);
         assert_eq!(resp["result"]["saved"], "Zażółć gęślą jaźń");
@@ -10455,7 +10454,8 @@ mod windows_pipe_tests {
         let PipeWorkerCmd::Write { bytes, .. } = cmds.last().expect("error write") else {
             panic!("expected Write for answer_fail");
         };
-        let err_json = qt_to_serde(&parse_qt_json(bytes).unwrap());
+        let err_json: serde_json::Value =
+            serde_json::from_slice(bytes).expect("valid JSON error response");
         assert_eq!(err_json["id"], 8);
         assert_eq!(err_json["ok"], false);
         assert_eq!(err_json["error"]["code"], control_error::BAD_PARAMS);
