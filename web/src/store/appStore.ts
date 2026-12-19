@@ -419,18 +419,42 @@ function mapAcpToolsToStreamSteps(
   });
 }
 
+export function isLocalSyncProvider(provider: string | undefined | null): boolean {
+  const trimmed = (provider ?? '').trim();
+  return (
+    !trimmed ||
+    /^(local|none|brak|lokalny|lokal|this device|to urządzenie|dieses gerät)$/i.test(trimmed)
+  );
+}
+
+export function normalizeSyncStatus(
+  status: SyncStatus,
+  conflictCountOverride?: number,
+): SyncStatus {
+  const conflictCount =
+    conflictCountOverride !== undefined
+      ? Math.max(0, conflictCountOverride)
+      : Math.max(0, status.conflictCount);
+  if (conflictCount === 0 && status.state === 'conflict') {
+    return {
+      ...status,
+      conflictCount: 0,
+      state: isLocalSyncProvider(status.provider) ? 'local' : 'synced',
+    };
+  }
+  return conflictCount === status.conflictCount ? status : { ...status, conflictCount };
+}
+
 function defaultAcpSetupMessage(language: UiLanguage, setupReason?: string): string {
   const trimmed = setupReason?.trim();
   if (trimmed) return trimmed;
-  return language === 'pl'
-    ? 'Brak skonfigurowanego agenta ACP. Zainstaluj lub dodaj agenta w zakładce Agenty ACP.'
-    : 'No ACP coding agent is configured. Install or add an ACP agent to start a thread.';
+  return translate(language, 'agentsAcpNoInstalledHint');
 }
 
-function defaultAcpQueuedToast(language: UiLanguage): string {
-  return language === 'pl'
-    ? 'Dodano wiadomość do kolejki aktywnej sesji ACP.'
-    : 'Queued message for the active ACP session.';
+function defaultAcpQueuedToast(language: UiLanguage, agentName?: string): string {
+  return translate(language, 'agentsQueuedToast', {
+    agent: agentName?.trim() || 'ACP',
+  });
 }
 
 interface StartAcpTurnStreamParams {
@@ -2770,7 +2794,9 @@ async function hydrateBootstrapData(args: {
       if (tasksSeq !== tasksLoadSeq) return;
       set({ taskSections: res.sections, taskCounts: res.counts });
     }),
-    settle(client.call('sync.status', {}), (res) => set({ syncStatus: res })),
+    settle(client.call('sync.status', {}), (res) =>
+      set({ syncStatus: normalizeSyncStatus(res) }),
+    ),
     settle(client.call('agents.list', {}), (res) => {
       set((state) => ({
         agentThreads: res.threads,
@@ -2918,7 +2944,14 @@ async function reloadVaultSecondaryData(
           activeThreadId: agentsRes.threads[0]?.id ?? null,
         }
       : {}),
-    ...(syncRes ? { syncStatus: syncRes } : {}),
+    ...(syncRes
+      ? {
+          syncStatus: normalizeSyncStatus(
+            syncRes,
+            conflictsRes && conflictsRes.conflicts.length === 0 ? 0 : undefined,
+          ),
+        }
+      : {}),
     ...(conflictsRes ? { conflicts: conflictsRes.conflicts } : {}),
     ...(extensionsRes
       ? {
@@ -3045,7 +3078,7 @@ async function refreshLocalizedData(
 
   set((state) => ({
     ...(tabsRes ? { tabs: tabsRes.tabs, activeTabId: tabsRes.activeTabId } : {}),
-    ...(syncRes ? { syncStatus: syncRes } : {}),
+    ...(syncRes ? { syncStatus: normalizeSyncStatus(syncRes) } : {}),
     ...(notificationsRes
       ? {
           notifications: notificationsRes.items,
@@ -3516,7 +3549,22 @@ export const useAppStore = create<AppState>((set, get) => ({
             break;
           }
           case 'sync.status': {
-            set({ syncStatus: event.status });
+            const normalized = normalizeSyncStatus(event.status);
+            set({ syncStatus: normalized });
+            if (normalized.conflictCount === 0 && get().conflicts.length > 0) {
+              void client
+                .call('conflicts.list', {})
+                .then((res) => {
+                  if (get().client !== client) return;
+                  set((state) => ({
+                    conflicts: res.conflicts,
+                    ...(res.conflicts.length === 0
+                      ? { syncStatus: normalizeSyncStatus(state.syncStatus, 0) }
+                      : {}),
+                  }));
+                })
+                .catch(() => {});
+            }
             break;
           }
           case 'reminder.upcoming': {
@@ -5699,12 +5747,12 @@ export const useAppStore = create<AppState>((set, get) => ({
       try {
         const res = await runNativeSync();
         set((state) => ({
-          syncStatus: {
+          syncStatus: normalizeSyncStatus({
             state: res.state,
             provider: res.provider,
             lastSyncedAt: res.lastSyncedAt,
             conflictCount: res.conflicts,
-          },
+          }),
           syncRecoveryKey: res.recoveryKey ?? state.syncRecoveryKey,
           syncProgress: null,
           syncPendingDeletions: res.needsConfirmation ? (res.pendingDeletions ?? []) : [],
@@ -5779,7 +5827,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     }
 
     const status = await client.call('sync.trigger', {});
-    set({ syncStatus: status });
+    set({ syncStatus: normalizeSyncStatus(status) });
   },
 
   cancelSync: async () => {
@@ -5831,12 +5879,12 @@ export const useAppStore = create<AppState>((set, get) => ({
         decision === 'allow' ? syncPendingDeletions : undefined,
       );
       set((state) => ({
-        syncStatus: {
+        syncStatus: normalizeSyncStatus({
           state: res.state,
           provider: res.provider,
           lastSyncedAt: res.lastSyncedAt,
           conflictCount: res.conflicts,
-        },
+        }),
         syncProgress: null,
         syncPendingDeletions: res.needsConfirmation ? (res.pendingDeletions ?? []) : [],
         syncDeletionGuardOpen: Boolean(res.needsConfirmation),
@@ -6045,7 +6093,10 @@ export const useAppStore = create<AppState>((set, get) => ({
             .catch(() => {});
           get().pushToast({
             id: `acp-queued-${Date.now()}`,
-            message: defaultAcpQueuedToast(get().language),
+            message: defaultAcpQueuedToast(
+              get().language,
+              acpRouted.agentName || acpRouted.agentId,
+            ),
             tone: 'neutral',
           });
           return;
@@ -7642,22 +7693,75 @@ export const useAppStore = create<AppState>((set, get) => ({
     const { client } = get();
     if (!client) return;
     const res = await client.call('conflicts.list', {});
-    set({ conflicts: res.conflicts });
+    set((state) => ({
+      conflicts: res.conflicts,
+      ...(res.conflicts.length === 0
+        ? { syncStatus: normalizeSyncStatus(state.syncStatus, 0) }
+        : {}),
+    }));
   },
 
   resolveConflict: async (conflictId, choice, mergedContent) => {
-    const { client } = get();
+    const { client, conflicts: prevConflicts, activePageId, tabs } = get();
     if (!client) return;
+    const targetConflict = prevConflicts.find((c) => c.id === conflictId) ?? null;
     await client.call('conflicts.resolve', {
       conflictId,
       choice,
       ...(mergedContent !== undefined ? { mergedContent } : {}),
     });
-    const [list, status] = await Promise.all([
+    const [list, rawStatus] = await Promise.all([
       client.call('conflicts.list', {}),
       client.call('sync.status', {}),
     ]);
-    set({ conflicts: list.conflicts, syncStatus: status });
+    const normalizedStatus = normalizeSyncStatus(rawStatus, list.conflicts.length);
+    set((state) => ({
+      conflicts: list.conflicts,
+      syncStatus: normalizedStatus,
+      ...(state.splitPageId === conflictId ? { splitPageId: null, splitPage: null } : {}),
+      stackedPages: state.stackedPages.filter((card) => card.id !== conflictId),
+      historyBack: state.historyBack.filter(
+        (entry) => !(entry.destination === 'page' && entry.pageId === conflictId),
+      ),
+      historyForward: state.historyForward.filter(
+        (entry) => !(entry.destination === 'page' && entry.pageId === conflictId),
+      ),
+    }));
+
+    const staleTabs = tabs.filter(
+      (tab) => tab.target.destination === 'page' && tab.target.pageId === conflictId,
+    );
+    for (const staleTab of staleTabs) {
+      try {
+        const closed = await client.call('tabs.close', { tabId: staleTab.id });
+        set({ tabs: closed.tabs, activeTabId: closed.activeTabId });
+      } catch {
+        // Tab may already have been closed by the backend.
+      }
+    }
+
+    if (activePageId === conflictId) {
+      const resolvedPath = targetConflict?.path?.trim() ?? '';
+      const isNavigableNote =
+        resolvedPath.length > 0 &&
+        resolvedPath !== conflictId &&
+        !resolvedPath.startsWith('.brulion/');
+      if (isNavigableNote) {
+        try {
+          await get().openPage(resolvedPath);
+        } catch {
+          await get().navigate({ destination: 'journal' }, { openTab: false, recordHistory: false });
+        }
+      } else {
+        const currentTabs = get().tabs;
+        const nextTab =
+          currentTabs.find((tab) => tab.id === get().activeTabId) ?? currentTabs[0];
+        const nextTarget = nextTab?.target ?? { destination: 'journal' as const };
+        await get().navigate(nextTarget, { openTab: false, recordHistory: false });
+      }
+    }
+
+    await get().refreshCoreData();
   },
 
   setAppearance: async (params) => {

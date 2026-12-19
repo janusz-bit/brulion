@@ -50,6 +50,7 @@ export function ConflictResolverModal() {
         });
       });
     } else {
+      setSelectedId(null);
       setSelections({});
       setPendingAction(null);
       setFocusConflictIdx(null);
@@ -148,6 +149,7 @@ export function ConflictResolverModal() {
     try {
       const resolvedPath = activeConflict.path;
       await resolveConflict(activeConflict.id, choice, mergedContent);
+      setSelectedId(null);
       setSelections({});
       setPendingAction(null);
       setFocusConflictIdx(null);

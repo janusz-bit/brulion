@@ -10,7 +10,7 @@ import {
   isExtensionEnabled,
 } from '@/shell/destinations';
 import { useOverlay } from '@/shell/overlayStack';
-import { useAppStore, type SettingsSectionId } from '@/store/appStore';
+import { isLocalSyncProvider, useAppStore, type SettingsSectionId } from '@/store/appStore';
 import { BACK_PRIORITY, useAndroidBackHandler } from './androidBack';
 import { ViewErrorBoundary } from './ErrorBoundary';
 import { Inspector } from './Inspector';
@@ -72,6 +72,8 @@ export function MobileChrome({ title }: { title: string }) {
   const extensionOverlay = useAppStore((s) => s.extensionOverlay);
   const restrictedMode = useAppStore((s) => s.restrictedMode);
   const syncStatus = useAppStore((s) => s.syncStatus);
+  const conflicts = useAppStore((s) => s.conflicts);
+  const setConflictModalOpen = useAppStore((s) => s.setConflictModalOpen);
   const unreadNotifications = useAppStore((s) => s.notificationsUnreadCount);
   const notificationsOpen = useAppStore((s) => s.notificationsOpen);
   const mobileDrawerOpen = useAppStore((s) => s.mobileDrawerOpen);
@@ -338,16 +340,18 @@ export function MobileChrome({ title }: { title: string }) {
       ? [removedDefaultPillPlaces, ...baseDrawerPlaceGroups]
       : baseDrawerPlaceGroups;
 
+  const totalConflicts = Math.max(0, syncStatus.conflictCount, conflicts.length);
+  const hasConflicts = totalConflicts > 0;
+  const isLocalProvider = isLocalSyncProvider(syncStatus.provider);
+
   const drawerSyncLabel =
     syncStatus.state === 'syncing'
       ? t('syncSyncing')
-      : syncStatus.state === 'conflict'
-        ? tp('syncConflict', syncStatus.conflictCount)
-        : syncStatus.state === 'offline'
-          ? t('syncOffline')
-          : syncStatus.state === 'local'
-            ? t('syncLocal')
-            : t('syncSynced');
+      : syncStatus.state === 'offline'
+        ? t('syncOffline')
+        : syncStatus.state === 'local' || (syncStatus.state === 'conflict' && isLocalProvider)
+          ? t('syncLocal')
+          : t('syncSynced');
 
   const totalPagesCount =
     tree?.totalPages ?? tree?.folders.reduce((sum, f) => sum + f.pages.length, 0) ?? 0;
@@ -964,7 +968,30 @@ export function MobileChrome({ title }: { title: string }) {
               </div>
             </div>
 
-            <div className="mobile-drawer__footer">
+            <div
+              className={`mobile-drawer__footer ${hasConflicts ? 'mobile-drawer__footer--has-conflicts' : ''}`.trim()}
+            >
+              {hasConflicts ? (
+                <button
+                  type="button"
+                  className="mobile-drawer__conflicts-btn"
+                  data-testid="mobile-conflicts-btn"
+                  aria-label={t('conflictsOpenResolver')}
+                  onClick={() => {
+                    setMobileDrawerOpen(false);
+                    setConflictModalOpen(true);
+                  }}
+                >
+                  <BrulionIcon name="file-diff" size={17} />
+                  <span className="mobile-drawer__conflicts-label">
+                    {tp('syncConflict', totalConflicts)}
+                  </span>
+                  <span className="mobile-drawer__conflicts-action">
+                    {t('conflictsOpenResolver')}
+                  </span>
+                  <BrulionIcon name="chevron-right" size={14} />
+                </button>
+              ) : null}
               <button
                 type="button"
                 className="mobile-drawer__foot-btn"

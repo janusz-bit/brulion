@@ -17,12 +17,12 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use brulion_app_shell::{
-    AppSettingsSnapshot, AppShell, DeviceStateConfig, ExtensionAppOverlayDto, ExternalChange,
-    ExternalChangeKind, ExternalChangesApplied, IndexCacheStep, IndexLoadStats, JournalListResult,
-    NotificationKind, PlatformKind, QuickCaptureResult, RecentVault, ResolvedOpenRef, RpcError,
-    ShellConfig, ShellEvent, SyncStateKind, SyncStatus, ThemeResponse, UiLanguage,
-    UpcomingReminder, VaultChangeReason, VaultDeleteResult, VaultDocsResult, VaultStatus,
-    WorkerJob, WorkerPool, is_docs_vault_path,
+    AppSettingsSnapshot, AppShell, ConflictsResolveResult, DeviceStateConfig,
+    ExtensionAppOverlayDto, ExternalChange, ExternalChangeKind, ExternalChangesApplied,
+    IndexCacheStep, IndexLoadStats, JournalListResult, NotificationKind, PlatformKind,
+    QuickCaptureResult, RecentVault, ResolvedOpenRef, RpcError, ShellConfig, ShellEvent,
+    SyncStateKind, SyncStatus, ThemeResponse, UiLanguage, UpcomingReminder, VaultChangeReason,
+    VaultDeleteResult, VaultDocsResult, VaultStatus, WorkerJob, WorkerPool, is_docs_vault_path,
 };
 use brulion_extensions::appapi::ThemeLayer;
 use brulion_host::Clock;
@@ -902,12 +902,34 @@ impl AppBackend {
                 conflict_count: 0,
                 provider: "Local".to_owned(),
             });
+        self.reconcile_native_sync_status_for_conflicts(base.conflict_count);
         self.overlay_native_sync_status(base)
+    }
+
+    fn reconcile_native_sync_status_for_conflicts(&mut self, conflict_count: usize) {
+        let provider = self
+            .persisted
+            .sync
+            .as_ref()
+            .map_or(SyncProviderKind::Local, |cfg| cfg.provider);
+        if let Some(native) = self.native_sync_status.as_mut() {
+            native.conflict_count = conflict_count;
+            if conflict_count == 0 && native.state == SyncStateKind::Conflict {
+                native.state = if provider == SyncProviderKind::Local {
+                    SyncStateKind::Local
+                } else {
+                    SyncStateKind::Synced
+                };
+            }
+        }
     }
 
     fn overlay_native_sync_status(&self, mut status: SyncStatus) -> SyncStatus {
         let cfg = self.sync_config();
         if cfg.provider == SyncProviderKind::Local {
+            if status.conflict_count == 0 && status.state == SyncStateKind::Conflict {
+                status.state = SyncStateKind::Local;
+            }
             return status;
         }
         status.provider = cfg.provider.display_name().to_owned();
@@ -915,13 +937,26 @@ impl AppBackend {
             status.last_synced_at = native.last_synced_at.clone();
             status.state = if status.conflict_count > 0 {
                 SyncStateKind::Conflict
+            } else if native.state == SyncStateKind::Conflict {
+                SyncStateKind::Synced
             } else {
                 native.state
             };
         } else if status.conflict_count > 0 {
             status.state = SyncStateKind::Conflict;
+        } else if status.state == SyncStateKind::Conflict {
+            status.state = SyncStateKind::Synced;
         }
         status
+    }
+
+    fn overlay_sync_status_events(&mut self, events: &mut [ShellEvent]) {
+        for ev in events {
+            if let ShellEvent::SyncStatus { status } = ev {
+                self.reconcile_native_sync_status_for_conflicts(status.conflict_count);
+                *status = self.overlay_native_sync_status(status.clone());
+            }
+        }
     }
 
     /// Drains all queued [`ShellEvent`]s emitted since the previous call.
@@ -1000,6 +1035,7 @@ impl AppBackend {
             // What the follow-up wrote (e.g. the welcome journal in a newly chosen language)
             // reaches the views with this request's events.
             events.extend(self.shell.drain_events());
+            self.overlay_sync_status_events(&mut events);
             let curr_root = self.active_vault_path.clone();
             let root_changed = curr_root != prev_root;
             if root_changed {
@@ -1104,6 +1140,12 @@ impl AppBackend {
                     vault_path,
                     reason: VaultChangeReason::Pages,
                 },
+                ShellEvent::SyncStatus { status } => {
+                    self.reconcile_native_sync_status_for_conflicts(status.conflict_count);
+                    ShellEvent::SyncStatus {
+                        status: self.overlay_native_sync_status(status),
+                    }
+                }
                 other => other,
             };
             self.pending_events.push(ev);
@@ -1183,14 +1225,20 @@ impl AppBackend {
                     }
                 }
             }
-            "sync.status" => {
-                if self.sync_config().provider != SyncProviderKind::Local
-                    && let Ok(status) = serde_json::from_value::<SyncStatus>(value.clone())
-                {
+            "sync.status" | "sync.trigger" => {
+                if let Ok(status) = serde_json::from_value::<SyncStatus>(value.clone()) {
+                    self.reconcile_native_sync_status_for_conflicts(status.conflict_count);
                     let overlaid = self.overlay_native_sync_status(status);
                     if let Ok(encoded) = serde_json::to_value(overlaid) {
                         *value = encoded;
                     }
+                }
+            }
+            "conflicts.resolve" => {
+                if let Ok(res) = serde_json::from_value::<ConflictsResolveResult>(value.clone())
+                    && res.resolved
+                {
+                    self.reconcile_native_sync_status_for_conflicts(res.remaining);
                 }
             }
             "app.bootstrap" | "vault.status" => {
@@ -5854,6 +5902,223 @@ mod tests {
             },
             "an echo is neither followed nor loaded again"
         );
+    }
+
+    #[test]
+    fn resolving_last_conflict_clears_native_remote_sync_conflict_status() {
+        let dir = tempfile::tempdir().unwrap();
+        let vault_dir = dir.path().join("vault");
+        fs::create_dir_all(&vault_dir).unwrap();
+        fs::write(
+            vault_dir.join("Notatka-żółć.md"),
+            "# Notatka-żółć\n- Wersja lokalna\n",
+        )
+        .unwrap();
+        let conflict_id = "Notatka-żółć.conflict-20261219-140000.md";
+        fs::write(
+            vault_dir.join(conflict_id),
+            "# Notatka-żółć\n- Wersja zdalna ąćęłńóśźż\n",
+        )
+        .unwrap();
+
+        let mut backend = AppBackend::with_paths(
+            Some(dir.path().join("shell-state.json")),
+            Some(vault_dir.clone()),
+            None,
+        );
+        backend.set_sync_config_persisted(PersistedSyncConfig {
+            provider: SyncProviderKind::Nextcloud,
+            server_url: "https://cloud.example.com".to_owned(),
+            remote_folder: "Brulion".to_owned(),
+            ..PersistedSyncConfig::default()
+        });
+        backend.record_native_sync_status(SyncStatus {
+            state: SyncStateKind::Conflict,
+            last_synced_at: "14:20".to_owned(),
+            conflict_count: 1,
+            provider: "Nextcloud".to_owned(),
+        });
+        let _ = backend.drain_events();
+
+        let before_snapshot = backend.current_sync_status_snapshot();
+        assert_eq!(before_snapshot.state, SyncStateKind::Conflict);
+        assert_eq!(before_snapshot.conflict_count, 1);
+        assert_eq!(before_snapshot.provider, "Nextcloud");
+
+        let outcome = backend.dispatch_with_effects(
+            "conflicts.resolve",
+            json!({ "conflictId": conflict_id, "choice": "remote" }),
+        );
+        let resolved: ConflictsResolveResult =
+            serde_json::from_value(outcome.result.unwrap()).unwrap();
+        assert!(resolved.resolved);
+        assert_eq!(resolved.remaining, 0);
+
+        let emitted_sync_status = outcome.events.iter().find_map(|ev| match ev {
+            ShellEvent::SyncStatus { status } => Some(status),
+            _ => None,
+        });
+        let emitted = emitted_sync_status.expect("conflicts.resolve emits ShellEvent::SyncStatus");
+        assert_eq!(emitted.state, SyncStateKind::Synced);
+        assert_eq!(emitted.conflict_count, 0);
+        assert_eq!(emitted.provider, "Nextcloud");
+        assert_eq!(emitted.last_synced_at, "14:20");
+
+        let after_snapshot = backend.current_sync_status_snapshot();
+        assert_eq!(after_snapshot.state, SyncStateKind::Synced);
+        assert_eq!(after_snapshot.conflict_count, 0);
+        assert_eq!(after_snapshot.provider, "Nextcloud");
+        assert_eq!(after_snapshot.last_synced_at, "14:20");
+
+        let rpc_status: SyncStatus = serde_json::from_value(
+            backend
+                .dispatch("sync.status", json!({}))
+                .expect("sync.status rpc"),
+        )
+        .unwrap();
+        assert_eq!(rpc_status.state, SyncStateKind::Synced);
+        assert_eq!(rpc_status.conflict_count, 0);
+        assert_eq!(rpc_status.provider, "Nextcloud");
+        assert_eq!(rpc_status.last_synced_at, "14:20");
+
+        let listed = backend.dispatch("conflicts.list", json!({})).unwrap();
+        assert!(listed["conflicts"].as_array().unwrap().is_empty());
+
+        let final_content = fs::read_to_string(vault_dir.join("Notatka-żółć.md")).unwrap();
+        assert!(final_content.contains("Wersja zdalna ąćęłńóśźż"));
+    }
+
+    #[test]
+    fn resolving_multiple_conflicts_transitions_from_conflict_to_synced_only_when_empty() {
+        let dir = tempfile::tempdir().unwrap();
+        let vault_dir = dir.path().join("vault");
+        fs::create_dir_all(&vault_dir).unwrap();
+        fs::write(vault_dir.join("Notatka-żółć.md"), "# Lokalna 1\n").unwrap();
+        fs::write(vault_dir.join("Projekty-łódź.md"), "# Lokalna 2\n").unwrap();
+        let conflict_a = "Notatka-żółć.conflict-20261219-140000.md";
+        let conflict_b = "Projekty-łódź.sync-conflict-20261219-140100-ABCDEF.md";
+        fs::write(vault_dir.join(conflict_a), "# Zdalna 1\n").unwrap();
+        fs::write(vault_dir.join(conflict_b), "# Zdalna 2\n").unwrap();
+
+        let mut backend = AppBackend::with_paths(
+            Some(dir.path().join("shell-state.json")),
+            Some(vault_dir),
+            None,
+        );
+        backend.set_sync_config_persisted(PersistedSyncConfig {
+            provider: SyncProviderKind::Webdav,
+            server_url: "https://dav.example.com/notes".to_owned(),
+            ..PersistedSyncConfig::default()
+        });
+        backend.record_native_sync_status(SyncStatus {
+            state: SyncStateKind::Conflict,
+            last_synced_at: "14:25".to_owned(),
+            conflict_count: 2,
+            provider: "WebDAV".to_owned(),
+        });
+        let _ = backend.drain_events();
+
+        // Resolving the first conflict keeps state in Conflict with conflict_count == 1.
+        let first_outcome = backend.dispatch_with_effects(
+            "conflicts.resolve",
+            json!({ "conflictId": conflict_a, "choice": "local" }),
+        );
+        let first_res: ConflictsResolveResult =
+            serde_json::from_value(first_outcome.result.unwrap()).unwrap();
+        assert!(first_res.resolved);
+        assert_eq!(first_res.remaining, 1);
+        let first_event = first_outcome
+            .events
+            .iter()
+            .find_map(|ev| match ev {
+                ShellEvent::SyncStatus { status } => Some(status),
+                _ => None,
+            })
+            .expect("first resolve emits SyncStatus");
+        assert_eq!(first_event.state, SyncStateKind::Conflict);
+        assert_eq!(first_event.conflict_count, 1);
+        assert_eq!(first_event.provider, "WebDAV");
+
+        // Resolving the last conflict transitions immediately to Synced with conflict_count == 0.
+        let second_outcome = backend.dispatch_with_effects(
+            "conflicts.resolve",
+            json!({ "conflictId": conflict_b, "choice": "local" }),
+        );
+        let second_res: ConflictsResolveResult =
+            serde_json::from_value(second_outcome.result.unwrap()).unwrap();
+        assert!(second_res.resolved);
+        assert_eq!(second_res.remaining, 0);
+        let second_event = second_outcome
+            .events
+            .iter()
+            .find_map(|ev| match ev {
+                ShellEvent::SyncStatus { status } => Some(status),
+                _ => None,
+            })
+            .expect("second resolve emits SyncStatus");
+        assert_eq!(second_event.state, SyncStateKind::Synced);
+        assert_eq!(second_event.conflict_count, 0);
+        assert_eq!(second_event.provider, "WebDAV");
+        assert_eq!(second_event.last_synced_at, "14:25");
+
+        let final_snapshot = backend.current_sync_status_snapshot();
+        assert_eq!(final_snapshot.state, SyncStateKind::Synced);
+        assert_eq!(final_snapshot.conflict_count, 0);
+    }
+
+    #[test]
+    fn overlay_native_sync_status_normalizes_stale_conflict_and_preserves_offline() {
+        let (_dir, _vault_dir, mut backend) = backend_with_notes(1);
+
+        // Local provider: stale Conflict with 0 conflicts normalizes to Local.
+        let local_overlaid = backend.overlay_native_sync_status(SyncStatus {
+            state: SyncStateKind::Conflict,
+            last_synced_at: "—".to_owned(),
+            conflict_count: 0,
+            provider: "Local".to_owned(),
+        });
+        assert_eq!(local_overlaid.state, SyncStateKind::Local);
+        assert_eq!(local_overlaid.conflict_count, 0);
+
+        // Remote provider: stale native Conflict with 0 live conflicts normalizes to Synced.
+        backend.set_sync_config_persisted(PersistedSyncConfig {
+            provider: SyncProviderKind::Webdav,
+            server_url: "https://dav.example.com/notes".to_owned(),
+            ..PersistedSyncConfig::default()
+        });
+        backend.record_native_sync_status(SyncStatus {
+            state: SyncStateKind::Conflict,
+            last_synced_at: "15:00".to_owned(),
+            conflict_count: 1,
+            provider: "WebDAV".to_owned(),
+        });
+        let remote_cleared = backend.overlay_native_sync_status(SyncStatus {
+            state: SyncStateKind::Local,
+            last_synced_at: "—".to_owned(),
+            conflict_count: 0,
+            provider: "Local".to_owned(),
+        });
+        assert_eq!(remote_cleared.state, SyncStateKind::Synced);
+        assert_eq!(remote_cleared.conflict_count, 0);
+        assert_eq!(remote_cleared.provider, "WebDAV");
+        assert_eq!(remote_cleared.last_synced_at, "15:00");
+
+        // Remote provider: genuine Offline state is preserved when 0 conflicts exist.
+        backend.record_native_sync_status(SyncStatus {
+            state: SyncStateKind::Offline,
+            last_synced_at: "15:05".to_owned(),
+            conflict_count: 0,
+            provider: "WebDAV".to_owned(),
+        });
+        let remote_offline = backend.overlay_native_sync_status(SyncStatus {
+            state: SyncStateKind::Local,
+            last_synced_at: "—".to_owned(),
+            conflict_count: 0,
+            provider: "Local".to_owned(),
+        });
+        assert_eq!(remote_offline.state, SyncStateKind::Offline);
+        assert_eq!(remote_offline.conflict_count, 0);
+        assert_eq!(remote_offline.provider, "WebDAV");
     }
 
     /// How long the backend is held when another program changes one note (docs/PERFORMANCE.md

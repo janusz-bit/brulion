@@ -950,6 +950,47 @@ input[type='radio'] {
   background: var(--brulion-agent);
 }
 
+.shell-rail__sync-cluster {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.shell-rail__item--conflict {
+  color: var(--brulion-danger-text);
+  background: var(--brulion-danger-bg);
+}
+
+.shell-rail__item--conflict:hover {
+  background: var(--brulion-danger-bg);
+  color: var(--brulion-danger);
+}
+
+.shell-rail__item--conflict .shell-rail__label {
+  color: var(--brulion-danger-text);
+}
+
+.shell-rail__conflict-badge {
+  position: absolute;
+  top: -4px;
+  right: -5px;
+  min-width: 14px;
+  height: 14px;
+  padding: 0 3px;
+  border-radius: var(--brulion-radius-full);
+  background: var(--brulion-danger);
+  color: var(--brulion-danger-fg);
+  font-size: 9px;
+  font-weight: 700;
+  line-height: 14px;
+  text-align: center;
+  pointer-events: none;
+}
+
+.shell-rail--hovered .shell-rail__conflict-badge {
+  opacity: 0;
+}
+
 .shell-rail__label {
   font-size: var(--brulion-text-body);
   font-weight: 500;
@@ -1596,6 +1637,20 @@ input[type='radio'] {
   gap: 8px;
   min-width: 0;
   overflow: hidden;
+}
+
+.shell-statusbar__sync-cluster {
+  display: inline-flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 2px;
+  flex-shrink: 0;
+}
+
+.shell-statusbar__sync-cluster--conflict {
+  padding: 0 2px;
+  border-radius: var(--brulion-radius-sm);
+  background: var(--brulion-bg-sunken);
 }
 
 .shell-statusbar__item {
@@ -4585,6 +4640,13 @@ input[type='checkbox'].b-switch:focus-visible {
 
 .shell-statusbar__item--conflict {
   color: var(--brulion-danger-text);
+  background: var(--brulion-danger-bg);
+  font-weight: 500;
+}
+
+.shell-statusbar__item--conflict:hover {
+  background: var(--brulion-danger-bg);
+  color: var(--brulion-danger);
 }
 
 .settings-perm-actions {

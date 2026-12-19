@@ -54,6 +54,8 @@ describe('ConflictResolverModal & ShortcutsModal (?)', () => {
     expect(
       within(empty).getByText('Wszystkie konflikty synchronizacji zostały rozwiązane'),
     ).toBeInTheDocument();
+    expect(screen.queryByTestId('statusbar-conflicts-btn')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('rail-conflicts-btn')).not.toBeInTheDocument();
   });
 
   it('opens ConflictResolverModal from SettingsView Sync section and resolves with Keep Both', async () => {

@@ -4,7 +4,7 @@ import { BrulionIcon, Kbd, Spinner } from '@/components';
 import { normalizePolishCountdown } from '@/i18n';
 import { useI18n } from '@/i18n/useI18n';
 import { isTauriRuntime, isWasmRuntime } from '@/rpc';
-import { useAppStore } from '@/store/appStore';
+import { isLocalSyncProvider, useAppStore } from '@/store/appStore';
 import { ExtensionSlot } from './ShellContributionItems';
 import { usePwaState } from './usePwaState';
 
@@ -330,13 +330,9 @@ export function StatusBar() {
   }, [activeDestination, activePage, activePageStats]);
 
   const isSyncing = syncStatus.state === 'syncing' || Boolean(syncProgress?.running);
-  const totalConflicts = Math.max(syncStatus.conflictCount, conflicts.length);
-  const hasConflicts = syncStatus.state === 'conflict' || totalConflicts > 0;
-  const isLocalProvider =
-    !syncStatus.provider ||
-    /^(local|none|brak|lokalny|lokal|this device|to urządzenie|dieses gerät)$/i.test(
-      syncStatus.provider.trim(),
-    );
+  const totalConflicts = Math.max(0, syncStatus.conflictCount, conflicts.length);
+  const hasConflicts = totalConflicts > 0;
+  const isLocalProvider = isLocalSyncProvider(syncStatus.provider);
   const syncProgressPct =
     syncProgress && syncProgress.total > 0
       ? Math.min(100, Math.round((syncProgress.done / syncProgress.total) * 100))
@@ -353,58 +349,83 @@ export function StatusBar() {
   return (
     <footer className="shell-statusbar" data-testid="status-bar">
       <div className="shell-statusbar__group">
-        <button
-          type="button"
-          className={`shell-statusbar__item ${isSyncing ? 'shell-statusbar__item--syncing' : ''}`.trim()}
-          data-testid="statusbar-sync-btn"
-          aria-label={
-            isSyncing && syncProgress && syncProgress.total > 0
-              ? t('statusbarSyncProgressAria', {
-                  done: syncProgress.done,
-                  total: syncProgress.total,
-                })
-              : undefined
-          }
-          onClick={() => {
-            if (isSyncing) {
-              void openSettingsSection('sync');
-            } else {
-              void triggerSync();
-            }
-          }}
-          title={
-            isSyncing && syncProgress
-              ? `${syncProgress.phase}${syncProgress.path ? ` · ${syncProgress.path}` : ''}`
-              : syncStatus.provider
-          }
+        <div
+          className={`shell-statusbar__sync-cluster ${hasConflicts ? 'shell-statusbar__sync-cluster--conflict' : ''}`.trim()}
+          data-testid="statusbar-sync-cluster"
         >
-          {isSyncing ? (
-            <Spinner size={11} />
-          ) : (
-            <span
-              className={`status-dot ${syncStatus.state === 'offline' ? 'status-dot--offline' : ''}`.trim()}
-              aria-hidden="true"
-            />
-          )}
-          <span>{syncLabel}</span>
-          {isSyncing && syncProgress && syncProgress.total > 0 ? (
-            <span
-              className="voice-meta shell-statusbar__sync-count"
-              data-testid="statusbar-sync-progress"
+          <button
+            type="button"
+            className={`shell-statusbar__item ${isSyncing ? 'shell-statusbar__item--syncing' : ''}`.trim()}
+            data-testid="statusbar-sync-btn"
+            aria-label={
+              isSyncing && syncProgress && syncProgress.total > 0
+                ? t('statusbarSyncProgressAria', {
+                    done: syncProgress.done,
+                    total: syncProgress.total,
+                  })
+                : undefined
+            }
+            onClick={() => {
+              if (isSyncing) {
+                void openSettingsSection('sync');
+              } else {
+                void triggerSync();
+              }
+            }}
+            title={
+              isSyncing && syncProgress
+                ? `${syncProgress.phase}${syncProgress.path ? ` · ${syncProgress.path}` : ''}`
+                : syncStatus.provider
+            }
+          >
+            {isSyncing ? (
+              <Spinner size={11} />
+            ) : (
+              <span
+                className={`status-dot ${
+                  syncStatus.state === 'offline'
+                    ? 'status-dot--offline'
+                    : hasConflicts
+                      ? 'status-dot--conflict'
+                      : ''
+                }`.trim()}
+                aria-hidden="true"
+              />
+            )}
+            <span>{syncLabel}</span>
+            {isSyncing && syncProgress && syncProgress.total > 0 ? (
+              <span
+                className="voice-meta shell-statusbar__sync-count"
+                data-testid="statusbar-sync-progress"
+              >
+                {syncProgress.done}/{syncProgress.total}
+              </span>
+            ) : (
+              <span className="voice-meta">{syncStatus.lastSyncedAt}</span>
+            )}
+            {isSyncing ? (
+              <span
+                className="shell-statusbar__sync-line"
+                aria-hidden="true"
+                style={{ width: `${syncProgressPct ?? 35}%` }}
+              />
+            ) : null}
+          </button>
+
+          {hasConflicts ? (
+            <button
+              type="button"
+              className="shell-statusbar__item shell-statusbar__item--conflict"
+              data-testid="statusbar-conflicts-btn"
+              onClick={() => setConflictModalOpen(true)}
+              aria-label={t('conflictsOpenResolver')}
+              title={`${t('conflictsOpenResolver')} · ${tp('syncConflict', totalConflicts)}`}
             >
-              {syncProgress.done}/{syncProgress.total}
-            </span>
-          ) : (
-            <span className="voice-meta">{syncStatus.lastSyncedAt}</span>
-          )}
-          {isSyncing ? (
-            <span
-              className="shell-statusbar__sync-line"
-              aria-hidden="true"
-              style={{ width: `${syncProgressPct ?? 35}%` }}
-            />
+              <BrulionIcon name="file-diff" size={13} />
+              <span>{tp('syncConflict', totalConflicts)}</span>
+            </button>
           ) : null}
-        </button>
+        </div>
 
         {syncPendingDeletions.length > 0 ? (
           <button
@@ -454,19 +475,6 @@ export function StatusBar() {
             ) : (
               <CloudDownload size={13} aria-hidden="true" />
             )}
-          </button>
-        ) : null}
-
-        {hasConflicts ? (
-          <button
-            type="button"
-            className="shell-statusbar__item shell-statusbar__item--conflict"
-            data-testid="statusbar-conflicts-btn"
-            onClick={() => setConflictModalOpen(true)}
-            aria-label={t('conflictsOpenResolver')}
-          >
-            <BrulionIcon name="file-diff" size={13} />
-            <span>{tp('syncConflict', Math.max(1, totalConflicts))}</span>
           </button>
         ) : null}
 
