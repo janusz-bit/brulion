@@ -3798,9 +3798,10 @@ fn dispatch_control_method<R: Runtime>(
     client: &str,
     params: &serde_json::Value,
 ) -> Dispatched {
-    // Do not record an `ipc.call` event for `events` itself so long-polling (`events --since N --wait`)
-    // waits for genuine app/IPC activity instead of immediately waking up on its own poll.
-    if method != "events" {
+    // Do not record an `ipc.call` event for `events` or the connection handshake `hello` so
+    // long-polling (`events --since N --wait`) waits for genuine app/IPC activity instead of
+    // waking immediately on its own poll or connection setup.
+    if !matches!(method, "events" | "hello") {
         shared.record_event(
             "ipc.call",
             serde_json::json!({ "method": method, "client": client }),
@@ -4881,17 +4882,34 @@ fn dispatch_sync_method<R: Runtime>(
             };
             let raw = dispatch_backend_rpc(app, "extensions.contributions", rpc_params)
                 .map_err(MethodFailure::from)?;
-            let items = raw
+            let mut items = raw
                 .get("items")
+                .and_then(serde_json::Value::as_array)
                 .cloned()
-                .unwrap_or_else(|| serde_json::json!([]));
+                .unwrap_or_default();
+            if let Some(vm) = app.try_state::<ExtensionsVmRuntime>() {
+                for live_item in vm.live_contributions(slot) {
+                    let already_present = items.iter().any(|existing| {
+                        existing
+                            .get("extension")
+                            .and_then(serde_json::Value::as_str)
+                            == Some(live_item.extension.as_str())
+                            && existing.get("id").and_then(serde_json::Value::as_str)
+                                == Some(live_item.id.as_str())
+                    });
+                    if !already_present && let Ok(val) = serde_json::to_value(&live_item) {
+                        items.push(val);
+                    }
+                }
+            }
+            let items_val = serde_json::Value::Array(items);
             let revision = raw
                 .get("revision")
                 .and_then(serde_json::Value::as_u64)
                 .unwrap_or(0);
             Ok(serde_json::json!({
-                "contributions": items.clone(),
-                "items": items,
+                "contributions": items_val.clone(),
+                "items": items_val,
                 "revision": revision,
             }))
         }

@@ -1713,6 +1713,13 @@ impl LiveOverride {
     }
 }
 
+/// Shared snapshot of active live IPC extensions and their UI contributions.
+#[derive(Debug, Default)]
+struct LiveRegistryState {
+    extensions: BTreeMap<String, LiveExtensionInfoDto>,
+    contributions: Vec<ExtensionContributionDto>,
+}
+
 struct VmSession {
     vault_root: String,
     locale: String,
@@ -1723,7 +1730,7 @@ struct VmSession {
     capture: Rc<RefCell<CallCapture>>,
     console_log: Arc<Mutex<ConsoleLogBuffer>>,
     live_overrides: BTreeMap<String, LiveOverride>,
-    live_registry: Arc<Mutex<BTreeMap<String, LiveExtensionInfoDto>>>,
+    live_registry: Arc<Mutex<LiveRegistryState>>,
     meta: Vec<LoadedExtensionMeta>,
     last_view_params: ViewParamsCache,
     /// Last successful rendered view per `(ext_id, view_id)` so a suspended WASM call can keep
@@ -2035,7 +2042,7 @@ impl VmSession {
             locale,
             enabled_map,
             Arc::new(Mutex::new(ConsoleLogBuffer::default())),
-            Arc::new(Mutex::new(BTreeMap::new())),
+            Arc::new(Mutex::new(LiveRegistryState::default())),
             BTreeMap::new(),
         )
     }
@@ -2045,7 +2052,7 @@ impl VmSession {
         locale: &str,
         enabled_map: EnabledMap,
         console_log: Arc<Mutex<ConsoleLogBuffer>>,
-        live_registry: Arc<Mutex<BTreeMap<String, LiveExtensionInfoDto>>>,
+        live_registry: Arc<Mutex<LiveRegistryState>>,
         live_overrides: BTreeMap<String, LiveOverride>,
     ) -> Result<Self, String> {
         let root_path = validate_root(vault_root)?;
@@ -3610,9 +3617,16 @@ impl VmSession {
 
     fn sync_live_registry(&self) {
         let mut reg = self.live_registry.lock().unwrap_or_else(|e| e.into_inner());
-        reg.clear();
+        reg.extensions.clear();
         for (id, spec) in &self.live_overrides {
-            reg.insert(id.clone(), spec.to_info());
+            reg.extensions.insert(id.clone(), spec.to_info());
+        }
+        reg.contributions.clear();
+        for c in self.engine.contributions("") {
+            if let Some(spec) = self.live_overrides.get(&c.extension) {
+                reg.contributions
+                    .push(luau_contribution_to_dto(&c.extension, &spec.title, &c));
+            }
         }
     }
 
@@ -4495,7 +4509,7 @@ fn ensure_session<'a>(
     locale: Option<&str>,
     enabled_map: Option<&EnabledMap>,
     console_log: &Arc<Mutex<ConsoleLogBuffer>>,
-    live_registry: &Arc<Mutex<BTreeMap<String, LiveExtensionInfoDto>>>,
+    live_registry: &Arc<Mutex<LiveRegistryState>>,
 ) -> Result<&'a mut VmSession, String> {
     let norm_root = normalize_root_str(vault_root);
     let norm_locale = match (locale, slot.as_ref()) {
@@ -4576,7 +4590,7 @@ fn list_without_vault(locale: &str, enabled_map: &EnabledMap) -> ExtVmListDto {
 fn vm_worker_loop(
     rx: mpsc::Receiver<WorkerCommand>,
     console_log: Arc<Mutex<ConsoleLogBuffer>>,
-    live_registry: Arc<Mutex<BTreeMap<String, LiveExtensionInfoDto>>>,
+    live_registry: Arc<Mutex<LiveRegistryState>>,
 ) {
     let mut session: Option<VmSession> = None;
 
@@ -4601,10 +4615,9 @@ fn vm_worker_loop(
                     .map(|s| (s.list_dto(), Some(s.collect_host_overlay(dark)))),
                     None => {
                         session = None;
-                        live_registry
-                            .lock()
-                            .unwrap_or_else(|e| e.into_inner())
-                            .clear();
+                        let mut reg = live_registry.lock().unwrap_or_else(|e| e.into_inner());
+                        reg.extensions.clear();
+                        reg.contributions.clear();
                         Ok((list_without_vault(&locale, &enabled_map), None))
                     }
                 };
@@ -4807,7 +4820,7 @@ fn vm_worker_loop(
 pub struct ExtensionsVmRuntime {
     sender: Mutex<Option<mpsc::Sender<WorkerCommand>>>,
     console_log: Arc<Mutex<ConsoleLogBuffer>>,
-    live_registry: Arc<Mutex<BTreeMap<String, LiveExtensionInfoDto>>>,
+    live_registry: Arc<Mutex<LiveRegistryState>>,
 }
 
 impl fmt::Debug for ExtensionsVmRuntime {
@@ -4828,7 +4841,7 @@ impl ExtensionsVmRuntime {
         Self {
             sender: Mutex::new(None),
             console_log: Arc::new(Mutex::new(ConsoleLogBuffer::default())),
-            live_registry: Arc::new(Mutex::new(BTreeMap::new())),
+            live_registry: Arc::new(Mutex::new(LiveRegistryState::default())),
         }
     }
 
@@ -4863,7 +4876,7 @@ impl ExtensionsVmRuntime {
 
 fn spawn_vm_worker(
     console_log: Arc<Mutex<ConsoleLogBuffer>>,
-    live_registry: Arc<Mutex<BTreeMap<String, LiveExtensionInfoDto>>>,
+    live_registry: Arc<Mutex<LiveRegistryState>>,
 ) -> Result<mpsc::Sender<WorkerCommand>, String> {
     let (tx, rx) = mpsc::channel();
     thread::Builder::new()
@@ -5250,7 +5263,19 @@ impl ExtensionsVmRuntime {
         self.live_registry
             .lock()
             .unwrap_or_else(|e| e.into_inner())
+            .extensions
             .values()
+            .cloned()
+            .collect()
+    }
+
+    /// Returns all UI contributions declared by currently active live IPC extensions
+    /// (optionally filtered to `slot`).
+    pub fn live_contributions(&self, slot: Option<&str>) -> Vec<ExtensionContributionDto> {
+        let reg = self.live_registry.lock().unwrap_or_else(|e| e.into_inner());
+        reg.contributions
+            .iter()
+            .filter(|c| slot.is_none_or(|wanted| c.slot == wanted))
             .cloned()
             .collect()
     }
@@ -6314,7 +6339,7 @@ mod tests {
 
         let mut slot: Option<VmSession> = None;
         let console_log = Arc::new(Mutex::new(ConsoleLogBuffer::default()));
-        let live_registry = Arc::new(Mutex::new(BTreeMap::new()));
+        let live_registry = Arc::new(Mutex::new(LiveRegistryState::default()));
         let title = |slot: &mut Option<VmSession>,
                      locale: Option<&str>,
                      map: Option<&EnabledMap>| {
