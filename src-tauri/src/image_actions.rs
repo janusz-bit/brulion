@@ -1067,4 +1067,288 @@ mod tests {
         assert_eq!(same, canonical_src);
         assert_eq!(fs::read(&src).expect("src untouched"), rgba_png);
     }
+
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    fn png_crc32(bytes: &[u8]) -> u32 {
+        let mut crc = 0xFFFF_FFFFu32;
+        for &b in bytes {
+            crc ^= u32::from(b);
+            for _ in 0..8 {
+                if crc & 1 != 0 {
+                    crc = (crc >> 1) ^ 0xEDB8_8320;
+                } else {
+                    crc >>= 1;
+                }
+            }
+        }
+        !crc
+    }
+
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    fn append_png_chunk(out: &mut Vec<u8>, chunk_type: &[u8; 4], data: &[u8]) {
+        out.extend_from_slice(&(data.len() as u32).to_be_bytes());
+        let start = out.len();
+        out.extend_from_slice(chunk_type);
+        out.extend_from_slice(data);
+        let crc = png_crc32(&out[start..]);
+        out.extend_from_slice(&crc.to_be_bytes());
+    }
+
+    /// Builds a minimal valid-CRC PNG header claiming arbitrary dimensions + a stub IDAT chunk
+    /// so `png::Decoder::read_info()` returns the header without allocating full pixel data.
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    fn build_png_header_bomb(width: u32, height: u32, color_type: u8) -> Vec<u8> {
+        let mut out = Vec::from(PNG_MAGIC.as_slice());
+        let mut ihdr = Vec::with_capacity(13);
+        ihdr.extend_from_slice(&width.to_be_bytes());
+        ihdr.extend_from_slice(&height.to_be_bytes());
+        ihdr.push(8); // bit depth
+        ihdr.push(color_type);
+        ihdr.push(0); // compression
+        ihdr.push(0); // filter
+        ihdr.push(0); // interlace
+        append_png_chunk(&mut out, b"IHDR", &ihdr);
+        append_png_chunk(&mut out, b"IDAT", &[0x78]);
+        append_png_chunk(&mut out, b"IEND", &[]);
+        out
+    }
+
+    #[test]
+    fn enforces_oom_and_size_caps_with_efbig() {
+        let dir = tempdir().expect("tempdir");
+        let vault = dir.path().join("vault");
+        let assets = vault.join("assets");
+        fs::create_dir_all(&assets).expect("mkdir assets");
+
+        // Exact small size cap boundary on Polish filename.
+        let small = assets.join("zdjęcie-żółć.png");
+        fs::write(&small, SAMPLE_1X1_PNG).expect("write small png");
+        let exact_len = SAMPLE_1X1_PNG.len() as u64;
+        let root_str = vault.to_string_lossy();
+        assert!(resolve_vault_image(&root_str, "assets/zdjęcie-żółć.png", None, exact_len).is_ok());
+        let too_big_small =
+            resolve_vault_image(&root_str, "assets/zdjęcie-żółć.png", None, exact_len - 1)
+                .expect_err("must reject image larger than cap");
+        assert!(
+            too_big_small.starts_with("EFBIG:"),
+            "expected EFBIG for capped file, got: {too_big_small}"
+        );
+
+        // Real MAX_CLIPBOARD_IMAGE_BYTES cap verified via a zero-block sparse file.
+        let oversized = assets.join("ogromne-zdjęcie-żółć.png");
+        let sparse = fs::File::create(&oversized).expect("create sparse file");
+        sparse
+            .set_len(MAX_CLIPBOARD_IMAGE_BYTES + 1)
+            .expect("set sparse length");
+        drop(sparse);
+        let over_clip = resolve_vault_image(
+            &root_str,
+            "assets/ogromne-zdjęcie-żółć.png",
+            None,
+            MAX_CLIPBOARD_IMAGE_BYTES,
+        )
+        .expect_err("must reject image exceeding MAX_CLIPBOARD_IMAGE_BYTES");
+        assert!(
+            over_clip.starts_with("EFBIG:"),
+            "expected EFBIG for > MAX_CLIPBOARD_IMAGE_BYTES, got: {over_clip}"
+        );
+
+        // Fallback PNG pre-decode base64 upper-bound rejection (MAX_FALLBACK_PNG_BYTES).
+        let pre_decode_over = "A".repeat((MAX_FALLBACK_PNG_BYTES / 3 + 2) * 4 + 4);
+        let err_pre =
+            decode_fallback_png(&pre_decode_over).expect_err("must reject huge base64 pre-decode");
+        assert!(
+            err_pre.starts_with("EFBIG:"),
+            "expected EFBIG pre-decode, got: {err_pre}"
+        );
+
+        // Fallback PNG decoded-byte-length rejection right above MAX_FALLBACK_PNG_BYTES
+        // (passes the rough base64 character check, then caught by exact decoded byte cap).
+        let exact_post_decode_over = "A".repeat((MAX_FALLBACK_PNG_BYTES / 3 + 2) * 4);
+        let err_post = decode_fallback_png(&exact_post_decode_over)
+            .expect_err("must reject decoded fallback PNG > MAX_FALLBACK_PNG_BYTES");
+        assert!(
+            err_post.starts_with("EFBIG:"),
+            "expected EFBIG post-decode, got: {err_post}"
+        );
+
+        // Uppercase data URL prefix also works cleanly.
+        let b64 = base64::encode(SAMPLE_1X1_PNG);
+        assert_eq!(
+            decode_fallback_png(&format!("data:IMAGE/PNG;base64,{b64}")).expect("uppercase url"),
+            SAMPLE_1X1_PNG
+        );
+    }
+
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    #[test]
+    fn rejects_png_dimension_bombs_before_decoding_pixels() {
+        // 10_000 x 10_000 RGBA = 400 MiB > MAX_DECODED_RGBA_BYTES (128 MiB).
+        let rgba_bomb = build_png_header_bomb(10_000, 10_000, 6);
+        let err_rgba = decode_png_to_rgba(&rgba_bomb).expect_err("must reject 10k x 10k RGBA bomb");
+        assert!(
+            err_rgba.starts_with("EFBIG:"),
+            "expected EFBIG for RGBA bomb, got: {err_rgba}"
+        );
+
+        // 6_000 x 6_000 Grayscale = 36 MiB raw gray (<= 128 MiB), but 144 MiB expanded RGBA (> 128 MiB).
+        // Must be rejected with EFBIG before allocating or decompressing the frame.
+        let gray_bomb = build_png_header_bomb(6_000, 6_000, 0);
+        let err_gray =
+            decode_png_to_rgba(&gray_bomb).expect_err("must reject 6k x 6k Grayscale RGBA bomb");
+        assert!(
+            err_gray.starts_with("EFBIG:"),
+            "expected EFBIG for Grayscale RGBA bomb before frame decode, got: {err_gray}"
+        );
+
+        // Maximum spec dimensions (2^31 - 1 x 2^31 - 1) must reject with EFBIG, never overflow.
+        let overflow_bomb = build_png_header_bomb(0x7FFF_FFFF, 0x7FFF_FFFF, 6);
+        let err_overflow =
+            decode_png_to_rgba(&overflow_bomb).expect_err("must reject dimension overflow bomb");
+        assert!(
+            err_overflow.starts_with("EFBIG:"),
+            "expected EFBIG for dimension overflow bomb, got: {err_overflow}"
+        );
+    }
+
+    #[test]
+    fn percent_decode_path_rejects_malformed_sequences_and_bad_utf8() {
+        assert_eq!(percent_decode_path("plain.png"), None);
+        assert_eq!(percent_decode_path("%ZZ"), None);
+        assert_eq!(percent_decode_path("assets/%ZZ.png"), None);
+        assert_eq!(percent_decode_path("%2"), None);
+        assert_eq!(percent_decode_path("foo%20bar%2"), None);
+        assert_eq!(percent_decode_path("%FF%FE"), None);
+        assert_eq!(
+            percent_decode_path("zdj%C4%99cie-%C5%BC%C3%B3%C5%82%C4%87.png").as_deref(),
+            Some("zdjęcie-żółć.png")
+        );
+        assert_eq!(
+            percent_decode_path("%2e%2e/secret.png").as_deref(),
+            Some("../secret.png")
+        );
+    }
+
+    #[test]
+    fn rejects_percent_encoded_backslash_traversal_directories_and_git_hidden_paths() {
+        let dir = tempdir().expect("tempdir");
+        let vault = dir.path().join("vault");
+        let outside = dir.path().join("outside");
+        fs::create_dir_all(vault.join("assets/katalog.png")).expect("mkdir dir named .png");
+        fs::create_dir_all(vault.join("assets/podkatalog")).expect("mkdir subdir");
+        fs::create_dir_all(vault.join(".brulion")).expect("mkdir .brulion");
+        fs::create_dir_all(vault.join(".git")).expect("mkdir .git");
+        fs::create_dir_all(&outside).expect("mkdir outside");
+
+        fs::write(vault.join(".brulion/cache.png"), SAMPLE_1X1_PNG).expect("write .brulion png");
+        fs::write(vault.join(".git/logo.png"), SAMPLE_1X1_PNG).expect("write .git png");
+        fs::write(outside.join("secret.png"), SAMPLE_1X1_PNG).expect("write outside png");
+        fs::write(vault.join("assets/zdjęcie-żółć.png"), SAMPLE_1X1_PNG)
+            .expect("write valid polish png");
+
+        let root_str = vault.to_string_lossy();
+
+        // Legitimate Polish path succeeds.
+        let ok = resolve_vault_image(
+            &root_str,
+            "assets/zdjęcie-żółć.png",
+            None,
+            MAX_CLIPBOARD_IMAGE_BYTES,
+        )
+        .expect("polish filename resolves");
+        assert_eq!(ok.file_name, "zdjęcie-żółć.png");
+
+        // Percent-encoded traversal & escapes must fail with EINVAL (not ENOENT).
+        for bad in [
+            "%2e%2e/outside/secret.png",
+            "%2e%2e%2foutside%2fsecret.png",
+            "%2e%2e%5coutside%5csecret.png",
+            "%2fetc/passwd.png",
+            "assets/%00evil.png",
+            ".brulion%2fcache.png",
+            ".git/logo.png",
+            "..\\outside\\secret.png",
+            "assets\\..\\..\\outside\\secret.png",
+            "\\outside\\secret.png",
+            "assets/katalog.png",
+            "assets/podkatalog",
+        ] {
+            let err = resolve_vault_image(&root_str, bad, None, MAX_CLIPBOARD_IMAGE_BYTES)
+                .expect_err(&format!("must reject {bad}"));
+            assert!(
+                err.starts_with("EINVAL:"),
+                "expected EINVAL for {bad:?}, got: {err}"
+            );
+        }
+    }
+
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    #[test]
+    fn decodes_16bit_png_and_streams_multi_chunk_copy_with_polish_names() {
+        // 16-bit RGBA PNG (2x1): using XX*257 samples (`[b, b]` BE) yields exact `b` under STRIP_16.
+        let rgba16_png = tiny_png(
+            png::ColorType::Rgba,
+            png::BitDepth::Sixteen,
+            &[
+                0x10, 0x10, 0x40, 0x40, 0x80, 0x80, 0xFF, 0xFF, 0xC0, 0xC0, 0x20, 0x20, 0x00, 0x00,
+                0x80, 0x80,
+            ],
+        );
+        assert_eq!(
+            decode_png_to_rgba(&rgba16_png).expect("16-bit rgba"),
+            DecodedRgba {
+                width: 2,
+                height: 1,
+                rgba: vec![0x10, 0x40, 0x80, 0xFF, 0xC0, 0x20, 0x00, 0x80],
+            }
+        );
+
+        // 16-bit Grayscale PNG (2x1) expands to RGBA8 with opaque alpha.
+        let gray16_png = tiny_png(
+            png::ColorType::Grayscale,
+            png::BitDepth::Sixteen,
+            &[0x20, 0x20, 0xE0, 0xE0],
+        );
+        assert_eq!(
+            decode_png_to_rgba(&gray16_png).expect("16-bit gray"),
+            DecodedRgba {
+                width: 2,
+                height: 1,
+                rgba: vec![0x20, 0x20, 0x20, 0xFF, 0xE0, 0xE0, 0xE0, 0xFF],
+            }
+        );
+
+        // Multi-chunk streaming copy (> 64 KiB) with Polish diacritics, overwrite, and zero temp leftovers.
+        let dir = tempdir().expect("tempdir");
+        let src = dir.path().join("zdjęcie-żółć-ąćęłńóśźż.png");
+        let payload: Vec<u8> = (0..(256 * 1024usize)).map(|i| (i % 251) as u8).collect();
+        fs::write(&src, &payload).expect("write multi-chunk src");
+        let canonical_src = fs::canonicalize(&src).expect("canonical src");
+
+        let dest_dir = dir.path().join("eksport-zażółć");
+        let dest = dest_dir.join("kopia-zdjęcie-żółć-ąćęłńóśźż.png");
+        let copied = copy_file_safely(&canonical_src, &dest).expect("streaming copy");
+        assert_eq!(copied, dest);
+        assert_eq!(fs::read(&dest).expect("read copied"), payload);
+
+        // Overwrite existing file cleanly and leave no `.brulion-save-*` temp files behind.
+        let updated: Vec<u8> = (0..(192 * 1024usize))
+            .map(|i| ((i * 7 + 3) % 251) as u8)
+            .collect();
+        fs::write(&src, &updated).expect("rewrite src");
+        let overwritten = copy_file_safely(&canonical_src, &dest).expect("streaming overwrite");
+        assert_eq!(overwritten, dest);
+        assert_eq!(fs::read(&dest).expect("read overwritten"), updated);
+
+        let leftovers: Vec<String> = fs::read_dir(&dest_dir)
+            .expect("read dest_dir")
+            .flatten()
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .filter(|name| name.starts_with(".brulion-save-"))
+            .collect();
+        assert!(
+            leftovers.is_empty(),
+            "expected no temp files left behind, found: {leftovers:?}"
+        );
+    }
 }
