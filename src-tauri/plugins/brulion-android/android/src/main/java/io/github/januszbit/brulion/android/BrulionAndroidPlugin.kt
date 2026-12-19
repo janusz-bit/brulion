@@ -1092,10 +1092,25 @@ class BrulionAndroidPlugin(private val activity: Activity) : Plugin(activity) {
     }
   }
 
+  /**
+   * Rust-only command invoked from `src-tauri/src/image_actions.rs` (`vault_copy_image`) after
+   * active-vault jail validation; intentionally omitted from `permissions/default.toml` so WebView
+   * cannot pass arbitrary paths. `MediaShare` enforces defense-in-depth path and MIME checks too.
+   */
   @Command
   fun copyImageClipboard(invoke: Invoke) {
     try {
       val args = invoke.parseArgs(CopyImageClipboardArgs::class.java)
+      if (args.path.isBlank() || args.path.contains('\u0000')) {
+        invoke.resolve(
+          JSObject().apply {
+            put("ok", false)
+            put("status", MediaShare.STATUS_FAILED)
+            put("error", "Invalid image path")
+          },
+        )
+        return
+      }
       worker.execute {
         try {
           val prepared = MediaShare.prepareForClipboard(activity, args.path, args.mime)
@@ -1110,13 +1125,17 @@ class BrulionAndroidPlugin(private val activity: Activity) : Plugin(activity) {
             return@execute
           }
           activity.runOnUiThread {
-            val copied = MediaShare.setClipboardUri(activity, prepared, args.label)
-            val answer = JSObject().apply {
-              put("ok", copied)
-              put("status", if (copied) MediaShare.STATUS_COPIED else MediaShare.STATUS_FAILED)
-              if (!copied) put("error", "Clipboard manager rejected the image")
+            try {
+              val copied = MediaShare.setClipboardUri(activity, prepared, args.label)
+              val answer = JSObject().apply {
+                put("ok", copied)
+                put("status", if (copied) MediaShare.STATUS_COPIED else MediaShare.STATUS_FAILED)
+                if (!copied) put("error", "Clipboard manager rejected the image")
+              }
+              invoke.resolve(answer)
+            } catch (e: Exception) {
+              invoke.reject("copyImageClipboard failed: ${e.message}", e)
             }
-            invoke.resolve(answer)
           }
         } catch (e: Exception) {
           invoke.reject("copyImageClipboard failed: ${e.message}", e)
@@ -1127,10 +1146,18 @@ class BrulionAndroidPlugin(private val activity: Activity) : Plugin(activity) {
     }
   }
 
+  /**
+   * Rust-only command invoked from `src-tauri/src/image_actions.rs` (`vault_share_image`) after
+   * active-vault jail validation; intentionally omitted from `permissions/default.toml`.
+   */
   @Command
   fun shareFile(invoke: Invoke) {
     try {
       val args = invoke.parseArgs(ShareFileArgs::class.java)
+      if (args.path.isBlank() || args.path.contains('\u0000')) {
+        invoke.resolve(JSObject().apply { put("status", MediaShare.STATUS_FAILED) })
+        return
+      }
       worker.execute {
         try {
           val prepared = MediaShare.prepareForShare(activity, args.path, args.mime)
@@ -1139,8 +1166,12 @@ class BrulionAndroidPlugin(private val activity: Activity) : Plugin(activity) {
             return@execute
           }
           activity.runOnUiThread {
-            val status = MediaShare.launchShareSheet(activity, prepared, args.title, args.chooserTitle)
-            invoke.resolve(JSObject().apply { put("status", status) })
+            try {
+              val status = MediaShare.launchShareSheet(activity, prepared, args.title, args.chooserTitle)
+              invoke.resolve(JSObject().apply { put("status", status) })
+            } catch (e: Exception) {
+              invoke.reject("shareFile failed: ${e.message}", e)
+            }
           }
         } catch (e: Exception) {
           invoke.reject("shareFile failed: ${e.message}", e)

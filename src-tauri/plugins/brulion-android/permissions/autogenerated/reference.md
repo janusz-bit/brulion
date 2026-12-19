@@ -41,8 +41,6 @@ return neutral values.
 - `allow-saf-sync-folder`
 - `allow-pick-ringtone`
 - `allow-open-with-file`
-- `allow-copy-image-clipboard`
-- `allow-share-file`
 - `allow-print-pdf`
 - `allow-capture-camera-photo`
 - `allow-encode-wav-to-m4a`

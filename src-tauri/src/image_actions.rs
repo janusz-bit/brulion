@@ -119,7 +119,10 @@ fn percent_decode_path(raw: &str) -> Option<String> {
     let mut out = Vec::with_capacity(bytes.len());
     let mut i = 0;
     while i < bytes.len() {
-        if bytes[i] == b'%' && i + 2 < bytes.len() {
+        if bytes[i] == b'%' {
+            if i + 2 >= bytes.len() {
+                return None;
+            }
             let hi = (bytes[i + 1] as char).to_digit(16)?;
             let lo = (bytes[i + 2] as char).to_digit(16)?;
             out.push(((hi << 4) | lo) as u8);
@@ -258,6 +261,18 @@ fn resolve_vault_image(
         candidates.push(cleaned.clone());
     }
     if let Some(decoded) = percent_decode_path(raw) {
+        if decoded.contains('\0') {
+            return Err("EINVAL: path must not contain NUL bytes".to_owned());
+        }
+        let decoded_trimmed = decoded.trim();
+        if Path::new(decoded_trimmed).is_absolute()
+            || decoded_trimmed.starts_with('/')
+            || decoded_trimmed.starts_with('\\')
+        {
+            return Err(format!(
+                "EINVAL: absolute paths are not allowed (expected vault-relative path): {raw}"
+            ));
+        }
         let cleaned_decoded = clean_rel_candidate(&decoded);
         if !cleaned_decoded.is_empty() && !candidates.contains(&cleaned_decoded) {
             candidates.push(cleaned_decoded);
@@ -294,8 +309,9 @@ fn resolve_vault_image(
                 if first_err.is_none() {
                     first_err = Some(err.clone());
                 }
-                // Security/format violations on the primary candidate stop immediately.
-                if !is_not_found && candidate == candidates.first().unwrap_or(candidate) {
+                // Any security, format, or size violation (traversal, hidden path, symlink escape,
+                // directory, non-image, EFBIG) stops immediately rather than being masked by ENOENT.
+                if !is_not_found {
                     return Err(err);
                 }
             }
@@ -359,6 +375,17 @@ fn decode_png_to_rgba(png_bytes: &[u8]) -> Result<DecodedRgba, String> {
     let mut reader = decoder
         .read_info()
         .map_err(|e| format!("EINVAL: could not decode PNG header: {e}"))?;
+    let header_width = reader.info().width as usize;
+    let header_height = reader.info().height as usize;
+    let header_pixels = header_width
+        .checked_mul(header_height)
+        .ok_or_else(|| "EFBIG: PNG pixel count overflow".to_owned())?;
+    let header_rgba_len = header_pixels
+        .checked_mul(4)
+        .ok_or_else(|| "EFBIG: PNG RGBA size overflow".to_owned())?;
+    if header_rgba_len > MAX_DECODED_RGBA_BYTES {
+        return Err("EFBIG: decoded PNG RGBA buffer exceeds limit".to_owned());
+    }
     let buf_size = reader
         .output_buffer_size()
         .ok_or_else(|| "EFBIG: PNG dimensions overflow buffer size".to_owned())?;
@@ -418,11 +445,15 @@ fn decode_png_to_rgba(png_bytes: &[u8]) -> Result<DecodedRgba, String> {
     })
 }
 
-/// Copies a source image file to `dest` losslessly without truncating the source when both paths
-/// refer to the same file.
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+static SAVE_TMP_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// Streams a source image file to `dest` losslessly via a unique atomic temp file without loading
+/// the entire image into RAM and without truncating the source when both paths refer to the same file.
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 fn copy_file_safely(canonical_src: &Path, dest: &Path) -> Result<PathBuf, String> {
-    use std::io::Write;
+    use std::io::{self, Write};
+    use std::sync::atomic::Ordering;
 
     if let Ok(canonical_dest) = fs::canonicalize(dest)
         && canonical_dest == canonical_src
@@ -435,21 +466,43 @@ fn copy_file_safely(canonical_src: &Path, dest: &Path) -> Result<PathBuf, String
         .ok_or_else(|| format!("EINVAL: invalid destination path: {}", dest.display()))?;
     fs::create_dir_all(parent).map_err(|e| io_err(&e, &parent.to_string_lossy()))?;
 
-    let bytes =
-        fs::read(canonical_src).map_err(|e| io_err(&e, &canonical_src.to_string_lossy()))?;
-    let file_name = dest.file_name().and_then(|n| n.to_str()).unwrap_or("image");
+    let mut src_file =
+        fs::File::open(canonical_src).map_err(|e| io_err(&e, &canonical_src.to_string_lossy()))?;
+
     let pid = std::process::id();
-    let nanos = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_nanos())
-        .unwrap_or(0);
-    let tmp = parent.join(format!(".brulion-save-{pid}-{nanos}-{file_name}"));
-    let write_res = (|| -> std::io::Result<()> {
-        let mut f = fs::File::create(&tmp)?;
-        f.write_all(&bytes)?;
-        f.sync_all()?;
+    let (tmp, mut tmp_file) = (|| -> io::Result<(PathBuf, fs::File)> {
+        for _ in 0..32 {
+            let seq = SAVE_TMP_SEQ.fetch_add(1, Ordering::Relaxed);
+            let nanos = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0);
+            let candidate = parent.join(format!(".brulion-save-{pid}-{seq}-{nanos}.tmp"));
+            match fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&candidate)
+            {
+                Ok(file) => return Ok((candidate, file)),
+                Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
+                Err(e) => return Err(e),
+            }
+        }
+        Err(io::Error::new(
+            io::ErrorKind::AlreadyExists,
+            "could not allocate a temporary file name",
+        ))
+    })()
+    .map_err(|e| io_err(&e, &dest.to_string_lossy()))?;
+
+    let write_res = (|| -> io::Result<()> {
+        io::copy(&mut src_file, &mut tmp_file)?;
+        tmp_file.flush()?;
+        tmp_file.sync_all()?;
         Ok(())
     })();
+    drop(tmp_file);
+    drop(src_file);
     if let Err(e) = write_res {
         let _ = fs::remove_file(&tmp);
         return Err(io_err(&e, &dest.to_string_lossy()));
