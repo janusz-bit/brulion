@@ -977,8 +977,12 @@ export function MobileChrome({ title }: { title: string }) {
                 {pagesExpanded && tree ? (
                   <div className="mobile-drawer__tree" data-testid="mobile-drawer-tree">
                     {(() => {
+                      const drawerHasJournalPlace = leadingDrawerPlaces.some(
+                        (place) => place.id === 'journal',
+                      );
                       const renderMobileFolderNode = (node: FolderTreeNode): ReactNode => {
                         if (node.folder.systemKind === 'journals') {
+                          if (drawerHasJournalPlace) return null;
                           return (
                             <button
                               key={node.id}
