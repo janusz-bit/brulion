@@ -1145,7 +1145,7 @@ pub struct Embed {
 /// A Markdown picture `![x](target)` the editor shows as an embed: a path (no URL scheme) or a
 /// picture from the internet; other URLs (ftp:, data:) stay text.
 fn shown_picture_target(target: &str) -> bool {
-    if brulion_markdown::is_x_post_url(target) {
+    if brulion_markdown::is_x_post_url(target) || brulion_markdown::is_youtube_url(target) {
         return false;
     }
     if brulion_webpicture::is_web_url(target) {
@@ -1196,6 +1196,7 @@ pub fn embeds_of(body: &str) -> Vec<Embed> {
         if link.kind == LinkKind::Embed
             && brulion_webpicture::is_web_url(&link.target)
             && !brulion_markdown::is_x_post_url(&link.target)
+            && !brulion_markdown::is_youtube_url(&link.target)
         {
             out.push(Embed {
                 target: link.target,

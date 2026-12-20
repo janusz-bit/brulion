@@ -58,9 +58,11 @@ import { BlockMenu, type BlockMenuAction } from './BlockMenu';
 import { DateChipMenu, type DateChipKind, type DateChipMenuValue } from './DateChipMenu';
 import {
   buildAutocompleteOptions,
+  computeAutocompleteSelection,
   detectAutocompleteTrigger,
   EditorAutocomplete,
   type AutocompleteOption,
+  type SlashSubPicker,
 } from './EditorAutocomplete';
 import { SlashMenu } from './SlashMenu';
 import { resolvePageByWikilink } from './fuzzy';
@@ -461,7 +463,7 @@ export function BlockOutliner({
   const [appendCaret, setAppendCaret] = useState(0);
   const [appendAcIndex, setAppendAcIndex] = useState(0);
   const [appendDismissedTriggerKey, setAppendDismissedTriggerKey] = useState<string | null>(null);
-  const [appendDatePickerOpen, setAppendDatePickerOpen] = useState(false);
+  const [appendSlashSubPicker, setAppendSlashSubPicker] = useState<SlashSubPicker>(null);
   const [appendSelectionSyncSeq, setAppendSelectionSyncSeq] = useState(0);
   const [appendRemoteBlockRefs, setAppendRemoteBlockRefs] = useState<EditorBlockRefDto[]>([]);
   const [appendRemoteHeadings, setAppendRemoteHeadings] = useState<EditorHeadingRefDto[]>([]);
@@ -543,8 +545,8 @@ export function BlockOutliner({
   const suppressNextBulletClickRef = useRef<string | null>(null);
   const prevVimModeRef = useRef(vimMode);
 
-  useAndroidBackHandler(appendDatePickerOpen, BACK_PRIORITY.EDITOR_MENU, () => {
-    setAppendDatePickerOpen(false);
+  useAndroidBackHandler(appendSlashSubPicker !== null, BACK_PRIORITY.EDITOR_MENU, () => {
+    setAppendSlashSubPicker(null);
   });
   useAndroidBackHandler(mobileSelectionMode, BACK_PRIORITY.EDITOR_MENU, () => {
     setMobileSelectionMode(false);
@@ -587,7 +589,7 @@ export function BlockOutliner({
     setAppendIsTask(false);
     setAppendCaret(0);
     setAppendDismissedTriggerKey(null);
-    setAppendDatePickerOpen(false);
+    setAppendSlashSubPicker(null);
     setSelectionRange(null);
     setMobileSelectionMode(false);
     setDragState(null);
@@ -798,7 +800,7 @@ export function BlockOutliner({
   useEffect(() => {
     if (!appendActive) {
       setAppendDismissedTriggerKey(null);
-      setAppendDatePickerOpen(false);
+      setAppendSlashSubPicker(null);
       return;
     }
     const el = appendTextareaRef.current;
@@ -2905,7 +2907,35 @@ export function BlockOutliner({
     }
 
     if (option.action === 'date-picker') {
-      setAppendDatePickerOpen(true);
+      setAppendSlashSubPicker('date');
+      return;
+    }
+
+    if (option.action === 'x-embed') {
+      setAppendSlashSubPicker('x-embed');
+      return;
+    }
+
+    if (option.action === 'youtube-embed') {
+      setAppendSlashSubPicker('youtube-embed');
+      return;
+    }
+
+    if (option.action === 'encrypt-inline') {
+      const cleaned = `${before}${after}`.trimEnd();
+      commitAppendProgrammaticDraft(cleaned, Math.min(before.length, cleaned.length));
+      setAppendDismissedTriggerKey(null);
+      setAppendSlashSubPicker(null);
+      handleEncryptSelection(cleaned);
+      return;
+    }
+
+    if (option.action === 'template') {
+      const cleaned = `${before}${after}`.trimEnd();
+      commitAppendProgrammaticDraft(cleaned, Math.min(before.length, cleaned.length));
+      setAppendDismissedTriggerKey(null);
+      setAppendSlashSubPicker(null);
+      useAppStore.getState().setTemplatePickerOpen(true);
       return;
     }
 
@@ -2918,7 +2948,7 @@ export function BlockOutliner({
       const nextCaret = trimmedBefore.length;
       commitAppendProgrammaticDraft(cleaned, nextCaret, nextCaret);
       setAppendDismissedTriggerKey(null);
-      setAppendDatePickerOpen(false);
+      setAppendSlashSubPicker(null);
       openImagePickerForTargetRef.current({
         kind: 'append',
         start: nextCaret,
@@ -2933,12 +2963,21 @@ export function BlockOutliner({
       const cleaned = `${before}${after}`.trimEnd();
       commitAppendProgrammaticDraft(cleaned, Math.min(before.length, cleaned.length));
       setAppendDismissedTriggerKey(null);
-      setAppendDatePickerOpen(false);
+      setAppendSlashSubPicker(null);
       openDrawingBoard({ insertIntoPageId: pageId });
       return;
     }
 
     let insert = option.insertText ?? '';
+    let customSelection: { start: number; end: number } | null = null;
+    if (option.action === 'flashcard') {
+      if (before.trim().length === 0) {
+        insert = ' :: ';
+        customSelection = { start: before.length, end: before.length };
+      } else {
+        insert = before.endsWith(' ') ? ':: ' : ' :: ';
+      }
+    }
     if (
       option.kind === 'blockref' &&
       !option.blockRefExplicitId &&
@@ -2953,16 +2992,11 @@ export function BlockOutliner({
     }
 
     const nextText = `${before}${insert}${after}`;
-    const nextCaret =
-      option.action === 'code'
-        ? before.length + 4
-        : option.action === 'calc'
-          ? before.length + 8
-          : before.length + insert.length;
+    const sel = customSelection ?? computeAutocompleteSelection(option, before.length, insert.length);
 
-    commitAppendProgrammaticDraft(nextText, nextCaret, nextCaret, { focus: true });
+    commitAppendProgrammaticDraft(nextText, sel.start, sel.end, { focus: true });
     setAppendDismissedTriggerKey(null);
-    setAppendDatePickerOpen(false);
+    setAppendSlashSubPicker(null);
   };
 
   const insertAppendDateToken = (token: string) => {
@@ -2973,7 +3007,18 @@ export function BlockOutliner({
     const nextText = `${before}${token}${spacer}${after}`;
     const nextCaret = before.length + token.length + spacer.length;
     commitAppendProgrammaticDraft(nextText, nextCaret, nextCaret, { focus: true });
-    setAppendDatePickerOpen(false);
+    setAppendSlashSubPicker(null);
+    setAppendDismissedTriggerKey(null);
+  };
+
+  const insertAppendEmbedMarkdown = (markdown: string) => {
+    if (!appendActiveTrigger) return;
+    const before = appendDraft.slice(0, appendActiveTrigger.start);
+    const after = appendDraft.slice(appendActiveTrigger.end);
+    const nextText = `${before}${markdown}${after}`;
+    const nextCaret = before.length + markdown.length;
+    commitAppendProgrammaticDraft(nextText, nextCaret, nextCaret, { focus: true });
+    setAppendSlashSubPicker(null);
     setAppendDismissedTriggerKey(null);
   };
 
@@ -2982,7 +3027,14 @@ export function BlockOutliner({
     if (event.nativeEvent.isComposing) return;
     const mod = event.ctrlKey || event.metaKey;
 
-    if (appendActiveTrigger && !appendDatePickerOpen) {
+    if (appendSlashSubPicker !== null && event.key === 'Escape') {
+      event.preventDefault();
+      event.stopPropagation();
+      setAppendSlashSubPicker(null);
+      return;
+    }
+
+    if (appendActiveTrigger && appendSlashSubPicker === null) {
       if (event.key === 'ArrowDown' && appendAutocompleteOptions.length > 0) {
         event.preventDefault();
         event.stopPropagation();
@@ -3046,7 +3098,7 @@ export function BlockOutliner({
           setAppendIsTask(false);
           setAppendCaret(0);
           setAppendDismissedTriggerKey(null);
-          setAppendDatePickerOpen(false);
+          setAppendSlashSubPicker(null);
           void commitAppendDraft(text, indent, isTask).then(openTarget, (err: unknown) => {
             reportCommandError(err);
             // Keep the words when saving failed: give the row its draft back, stay on the page.
@@ -3089,7 +3141,7 @@ export function BlockOutliner({
         setAppendDraft('');
         setAppendCaret(0);
         setAppendDismissedTriggerKey(null);
-        setAppendDatePickerOpen(false);
+        setAppendSlashSubPicker(null);
         runSafely(
           commitAppendDraft(text, indent, isTask).then(() => {
             requestAnimationFrame(() => {
@@ -4136,15 +4188,21 @@ export function BlockOutliner({
                           trigger={appendActiveTrigger}
                           options={appendAutocompleteOptions}
                           selectedIndex={appendAcIndex}
-                          datePickerOpen={appendDatePickerOpen}
+                          datePickerOpen={appendSlashSubPicker === 'date'}
+                          subPicker={appendSlashSubPicker}
                           onHighlight={setAppendAcIndex}
                           onSelect={(option) => runSafely(applyAppendAutocompleteOption(option))}
-                          onOpenDatePicker={() => setAppendDatePickerOpen(true)}
+                          onOpenDatePicker={() => setAppendSlashSubPicker('date')}
                           onCloseDatePicker={() => {
-                            setAppendDatePickerOpen(false);
+                            setAppendSlashSubPicker(null);
+                            requestAnimationFrame(() => appendTextareaRef.current?.focus());
+                          }}
+                          onCloseSubPicker={() => {
+                            setAppendSlashSubPicker(null);
                             requestAnimationFrame(() => appendTextareaRef.current?.focus());
                           }}
                           onInsertDateToken={insertAppendDateToken}
+                          onInsertEmbedMarkdown={insertAppendEmbedMarkdown}
                         />
                       ) : (
                         <EditorAutocomplete

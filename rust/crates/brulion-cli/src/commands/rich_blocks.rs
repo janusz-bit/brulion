@@ -19,9 +19,10 @@ use brulion_dataview::{
 use brulion_dates::weekday_of;
 use brulion_index::VaultIndex;
 use brulion_markdown::{
-    BlockKind, LinkKind, ParsedNote, XEmbedRun, XEmbedSourceKind, block_id_at_end, find_heading,
-    find_inline_expressions, heading_matches, is_x_post_url, match_property_line, parse_footnotes,
-    parse_x_embed, standalone_block_id,
+    BlockKind, LinkKind, ParsedNote, XEmbedRun, XEmbedSourceKind, YouTubeEmbedSourceKind,
+    block_id_at_end, find_heading, find_inline_expressions, heading_matches, is_x_post_url,
+    is_youtube_url, match_property_line, parse_footnotes, parse_x_embed, parse_youtube_embed,
+    standalone_block_id,
 };
 use brulion_qtjson::{Object, Value};
 use brulion_text::split_lines;
@@ -92,6 +93,7 @@ pub(crate) fn compute_rich_blocks_json(
     );
     o.insert("footnotes", extract_footnotes(req.content));
     o.insert("xEmbeds", evaluate_x_embeds(req.note));
+    o.insert("youtubeEmbeds", evaluate_youtube_embeds(req.note));
     o
 }
 
@@ -765,7 +767,7 @@ fn resolve_transclusions(
                 }
             }
             LinkKind::Embed => {
-                if is_x_post_url(&link.target) {
+                if is_x_post_url(&link.target) || is_youtube_url(&link.target) {
                     continue;
                 }
                 let target_ext = paths::extension(&link.target);
@@ -982,6 +984,52 @@ pub(crate) fn evaluate_x_embeds(note: &ParsedNote) -> Vec<Value> {
         }
         if !paragraphs.is_empty() {
             eo.insert("paragraphs", paragraphs);
+        }
+        out.push(Value::Object(eo));
+    }
+    out
+}
+
+// ---- YouTube Video Embeds -----------------------------------------------------------------------
+
+/// Extracts YouTube video embeds from `note` using `brulion_markdown::parse_youtube_embed`,
+/// matching `brulion-app-shell/src/rich_blocks.rs::evaluate_external_embeds`.
+pub(crate) fn evaluate_youtube_embeds(note: &ParsedNote) -> Vec<Value> {
+    let mut out = Vec::new();
+    for block in &note.blocks {
+        if !matches!(
+            block.kind,
+            BlockKind::Html | BlockKind::Paragraph | BlockKind::ListItem
+        ) {
+            continue;
+        }
+        let Some(embed) = parse_youtube_embed(&block.text) else {
+            continue;
+        };
+        let source_kind = match embed.source_kind {
+            YouTubeEmbedSourceKind::Html => "html",
+            YouTubeEmbedSourceKind::MarkdownImage => "markdownImage",
+            YouTubeEmbedSourceKind::Macro => "macro",
+        };
+        let mut eo = Object::new();
+        eo.insert("index", int(out.len()));
+        eo.insert("startLine", int(block.line));
+        eo.insert("source", block.text.trim());
+        eo.insert("sourceKind", source_kind);
+        eo.insert("videoId", embed.video_id.as_str());
+        eo.insert("url", embed.url.as_str());
+        eo.insert("embedUrl", embed.embed_url.as_str());
+        if let Some(v) = &embed.caption {
+            eo.insert("caption", v.as_str());
+        }
+        if let Some(secs) = embed.start_seconds {
+            eo.insert("startSeconds", i64::from(secs));
+        }
+        if let Some(v) = &embed.playlist_id {
+            eo.insert("playlistId", v.as_str());
+        }
+        if embed.is_shorts {
+            eo.insert("isShorts", true);
         }
         out.push(Value::Object(eo));
     }

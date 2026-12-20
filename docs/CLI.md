@@ -234,7 +234,7 @@ Never compute a hash yourself.
 |---|---|---|---|
 | `info` | | the notebook: folder, settings (`configFromObsidian`: those taken from `.obsidian/`), counts, scan state, `gui.running`, how the index was loaded (`index`: `notes`, `attachments`, `fromCache`, `parsed`, `workers`, `ms`, `cache` — `absent`, `used`, `disabled`, `invalid: …`, `none` without a state folder) | |
 | `page list` | `[--folder F] [--sort title\|path\|modified] [--limit N]` | the pages | |
-| `page read <ref>` | `[--blocks] [--backlinks] [--rich-blocks]` | text, `hash`, frontmatter, tags, aliases, mode; blocks with refs; with `--rich-blocks` also extracted rich blocks (`xEmbeds`, `calcBlocks`, `inlineCalcs`, `tables`, `transclusions`, `footnotes`) | |
+| `page read <ref>` | `[--blocks] [--backlinks] [--rich-blocks]` | text, `hash`, frontmatter, tags, aliases, mode; blocks with refs; with `--rich-blocks` also extracted rich blocks (`xEmbeds`, `youtubeEmbeds`, `calcBlocks`, `inlineCalcs`, `tables`, `transclusions`, `footnotes`) | |
 | `page create <title>` | `[--folder F] [--mode outline\|document] [--content T \| --stdin]` | a new page; a name differing only in letter case is that page (`existing`), a name that is taken as it is gets ` 2` (warning `name_taken`; `--dry-run` names that page too) | yes |
 | `page append <ref> <text>` | `[--under "## Heading" \| ^id] [--stdin]` | a block at the end, of a section, or as a block's last child | yes |
 | `page write <ref>` | `--expect-hash H (--content T \| --stdin)` | replace the whole text (H from `page read`) | destructive |

@@ -73,6 +73,7 @@ import type {
   RichTableCell,
   RichTransclusion,
   RichXEmbedBlock,
+  RichYouTubeEmbedBlock,
   RpcMethodName,
   RpcParams,
   RpcResult,
@@ -107,6 +108,7 @@ import {
   isXWidgetsScriptLine,
   parseXEmbedFallback,
 } from '@/shell/xEmbedFallback';
+import { isYouTubeUrl, parseYouTubeEmbedFallback } from '@/shell/youtubeEmbedFallback';
 
 /**
  * Exact Nocny 2 (dark) CSS custom properties matching
@@ -999,7 +1001,8 @@ function computeMockRichBlocks(
       const targetRaw = match[1].split('|')[0]?.split('#')[0]?.trim() ?? '';
       if (
         /\.(?:png|jpe?g|gif|webp|svg|pdf|mp3|wav|mp4)$/i.test(targetRaw) ||
-        isXPostStatusUrl(targetRaw)
+        isXPostStatusUrl(targetRaw) ||
+        isYouTubeUrl(targetRaw)
       ) {
         continue;
       }
@@ -1054,10 +1057,16 @@ function computeMockRichBlocks(
   }
 
   const xEmbeds: RichXEmbedBlock[] = [];
+  const youtubeEmbeds: RichYouTubeEmbedBlock[] = [];
   for (const blk of page.blocks) {
-    const parsed = parseXEmbedFallback(blk.text, xEmbeds.length);
-    if (parsed) {
-      xEmbeds.push(parsed);
+    const parsedX = parseXEmbedFallback(blk.text, xEmbeds.length);
+    if (parsedX) {
+      xEmbeds.push(parsedX);
+      continue;
+    }
+    const parsedYt = parseYouTubeEmbedFallback(blk.text, youtubeEmbeds.length);
+    if (parsedYt) {
+      youtubeEmbeds.push(parsedYt);
     }
   }
 
@@ -1071,6 +1080,7 @@ function computeMockRichBlocks(
     charts,
     transclusions,
     ...(xEmbeds.length > 0 ? { xEmbeds } : {}),
+    ...(youtubeEmbeds.length > 0 ? { youtubeEmbeds } : {}),
   };
 }
 

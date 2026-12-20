@@ -1009,3 +1009,52 @@ export function extractAuthorMonogram(authorName?: string, authorHandle?: string
   }
   return 'X';
 }
+
+function escapeXMarkdownAlt(text: string): string {
+  return text.replace(/[\r\n]+/g, ' ').replace(/([[\]])/g, '\\$1').trim();
+}
+
+/**
+ * Converts user input from the `/x` slash picker (an X/Twitter status URL, an Obsidian
+ * `![](https://x.com/...)` embed, or a pasted official `<blockquote class="twitter-tweet">` HTML
+ * snippet) + optional caption into clean, validated Markdown/HTML to insert into the note.
+ */
+export function buildXEmbedMarkdownSnippet(
+  rawInput: string,
+  customCaption?: string,
+): { markdown: string; embed: RichXEmbedBlock } | null {
+  const trimmed = rawInput.replace(/\r\n?/g, '\n').trim();
+  if (!trimmed) return null;
+
+  // 1. Official HTML embed snippet (`<blockquote class="twitter-tweet">...`) — preserve the
+  //    verified blockquote verbatim (stripping any companion widgets.js `<script>` tag) so
+  //    offline post text, author attribution, and links stay in the note without script clutter.
+  if (trimmed.startsWith('<')) {
+    const htmlEmbed = parseXEmbedFallback(trimmed, 0);
+    if (!htmlEmbed || htmlEmbed.sourceKind !== 'html') return null;
+    const bqOpen = parseOpeningTagAtStart(trimmed, 'blockquote');
+    const closeBq = bqOpen ? findClosingTag(trimmed, bqOpen.end, 'blockquote') : null;
+    const cleanHtml = closeBq ? trimmed.slice(0, closeBq.end) : htmlEmbed.source;
+    const cleanEmbed = parseXEmbedFallback(cleanHtml, 0) ?? htmlEmbed;
+    return { markdown: cleanHtml, embed: cleanEmbed };
+  }
+
+  // 2. Direct URL or existing Obsidian embed syntax
+  let parsed = parseXPostUrl(trimmed);
+  let fallbackCaption: string | undefined;
+  if (!parsed) {
+    const mdEmbed = parseXEmbedFallback(trimmed, 0);
+    if (!mdEmbed) return null;
+    parsed = parseXPostUrl(mdEmbed.url);
+    if (!parsed) return null;
+    fallbackCaption = mdEmbed.caption;
+  }
+
+  const cleanedCustom = (customCaption ?? '').replace(/[\r\n]+/g, ' ').trim();
+  const finalCaption = cleanedCustom || fallbackCaption;
+  const alt = finalCaption ? escapeXMarkdownAlt(finalCaption) : '';
+  const markdown = `![${alt}](${parsed.canonicalUrl})`;
+  const embed = parseXEmbedFallback(markdown, 0);
+  if (!embed) return null;
+  return { markdown, embed };
+}

@@ -154,4 +154,170 @@ describe('EditorAutocomplete ([[ wikilinks, # tags, / slash commands)', () => {
 
     await screen.findByText(/Siłownia: wykonano/);
   });
+
+  it('lists all categorized Brulion note capabilities under / without 14-item truncation', async () => {
+    const { input } = await openEditableBlock();
+
+    fireEvent.change(input, { target: { value: '/', selectionStart: 1 } });
+    const popup = await screen.findByTestId('editor-autocomplete');
+
+    // Previously truncated commands (`today`, `separator`, extensions) and new capabilities are all present
+    const expectedIds = [
+      'slash-todo',
+      'slash-callout-tip',
+      'slash-callout-warning',
+      'slash-callout-fold',
+      'slash-quote',
+      'slash-x-embed',
+      'slash-youtube-embed',
+      'slash-embed-note',
+      'slash-block-ref',
+      'slash-table',
+      'slash-inline-calc',
+      'slash-query',
+      'slash-board',
+      'slash-base',
+      'slash-math',
+      'slash-due-date',
+      'slash-reminder',
+      'slash-alarm',
+      'slash-habit',
+      'slash-workout',
+      'slash-flashcard',
+      'slash-cloze',
+      'slash-highlight',
+      'slash-footnote',
+      'slash-comment',
+      'slash-property',
+      'slash-macro',
+      'slash-encrypt',
+      'slash-template',
+      'slash-today',
+      'slash-separator',
+    ];
+    for (const id of expectedIds) {
+      expect(within(popup).getByTestId(`slash-option-${id}`), id).toBeInTheDocument();
+    }
+    expect(within(popup).getByTestId('slash-group-basics')).toBeInTheDocument();
+    expect(within(popup).getByTestId('slash-group-media')).toBeInTheDocument();
+    expect(within(popup).getByTestId('slash-group-blocks')).toBeInTheDocument();
+    expect(within(popup).getByTestId('slash-group-dates')).toBeInTheDocument();
+    expect(within(popup).getByTestId('slash-group-notes')).toBeInTheDocument();
+    expect(within(popup).getByTestId('slash-group-extensions')).toBeInTheDocument();
+  });
+
+  it('inserts X post and YouTube video embeds through /x and /youtube inline pickers', async () => {
+    const { input } = await openEditableBlock();
+
+    // 1. /x → open inline X picker → insert X post Markdown
+    fireEvent.change(input, { target: { value: '/x', selectionStart: 2 } });
+    await screen.findByTestId('editor-autocomplete');
+    fireEvent.keyDown(input, { key: 'Enter' });
+
+    const xPicker = await screen.findByTestId('slash-x-picker');
+    fireEvent.change(within(xPicker).getByTestId('slash-x-input'), {
+      target: { value: 'https://x.com/januszbit/status/1842180754984915022' },
+    });
+    fireEvent.change(within(xPicker).getByTestId('slash-x-caption'), {
+      target: { value: 'Post o Brulionie' },
+    });
+    fireEvent.click(within(xPicker).getByTestId('slash-x-insert'));
+
+    await waitFor(() => {
+      expect(input.value).toBe('![Post o Brulionie](https://x.com/januszbit/status/1842180754984915022)');
+    });
+
+    // 2. /youtube → open inline YouTube picker → insert canonical YouTube embed with timestamp
+    fireEvent.change(input, { target: { value: '/yt', selectionStart: 3 } });
+    await screen.findByTestId('editor-autocomplete');
+    fireEvent.keyDown(input, { key: 'Enter' });
+
+    const ytPicker = await screen.findByTestId('slash-youtube-picker');
+    fireEvent.change(within(ytPicker).getByTestId('slash-youtube-input'), {
+      target: { value: 'https://youtu.be/dQw4w9WgXcQ?t=1m23s' },
+    });
+    fireEvent.click(within(ytPicker).getByTestId('slash-youtube-insert'));
+
+    await waitFor(() => {
+      expect(input.value).toBe('![](https://www.youtube.com/watch?v=dQw4w9WgXcQ&t=83s)');
+    });
+  });
+
+  it('inserts special note syntax (/tabela, /kanban, /luka, /zakreslenie, /nawyk, /trening) with proper caret placement', async () => {
+    const { input } = await openEditableBlock();
+
+    // Formula table
+    fireEvent.change(input, { target: { value: '/tabela', selectionStart: 7 } });
+    await screen.findByTestId('editor-autocomplete');
+    fireEvent.keyDown(input, { key: 'Enter' });
+    await waitFor(() => {
+      expect(input.value).toContain('=sum(above)');
+    });
+
+    // Kanban board query
+    fireEvent.change(input, { target: { value: '/kanban', selectionStart: 7 } });
+    await screen.findByTestId('editor-autocomplete');
+    fireEvent.keyDown(input, { key: 'Enter' });
+    await waitFor(() => {
+      expect(input.value).toBe('```query\ntype:tasks view:board\n```');
+    });
+
+    // Cloze deletion places caret inside {{c1::|}}
+    fireEvent.change(input, { target: { value: '/cloze', selectionStart: 6 } });
+    await screen.findByTestId('editor-autocomplete');
+    fireEvent.keyDown(input, { key: 'Enter' });
+    await waitFor(() => {
+      expect(input.value).toBe('{{c1::}}');
+      expect(input.selectionStart).toBe(6);
+      expect(input.selectionEnd).toBe(6);
+    });
+
+    // Highlight places caret inside ==|==
+    fireEvent.change(input, { target: { value: '/zakreslenie', selectionStart: 12 } });
+    await screen.findByTestId('editor-autocomplete');
+    fireEvent.keyDown(input, { key: 'Enter' });
+    await waitFor(() => {
+      expect(input.value).toBe('====');
+      expect(input.selectionStart).toBe(2);
+    });
+
+    // Habit inserts Polish schedule with schedule selected
+    fireEvent.change(input, { target: { value: '/nawyk', selectionStart: 6 } });
+    await screen.findByTestId('editor-autocomplete');
+    fireEvent.keyDown(input, { key: 'Enter' });
+    await waitFor(() => {
+      expect(input.value).toBe('habit:: codziennie');
+      expect(input.selectionStart).toBe(8);
+      expect(input.selectionEnd).toBe('habit:: codziennie'.length);
+    });
+
+    // Workout inserts #trening tag
+    fireEvent.change(input, { target: { value: '/trening', selectionStart: 8 } });
+    await screen.findByTestId('editor-autocomplete');
+    fireEvent.keyDown(input, { key: 'Enter' });
+    await waitFor(() => {
+      expect(input.value).toBe('#trening ');
+    });
+  });
+
+  it('supports /youtube picker in the BlockOutliner append composer row as well', async () => {
+    const { pageView } = await openEditableBlock();
+
+    fireEvent.click(within(pageView).getByTestId('outliner-append-trigger'));
+    const appendInput = within(pageView).getByTestId('outliner-append-input') as HTMLTextAreaElement;
+
+    fireEvent.change(appendInput, { target: { value: '/youtube', selectionStart: 8 } });
+    await screen.findByTestId('editor-autocomplete');
+    fireEvent.keyDown(appendInput, { key: 'Enter' });
+
+    const ytPicker = await screen.findByTestId('slash-youtube-picker');
+    fireEvent.change(within(ytPicker).getByTestId('slash-youtube-input'), {
+      target: { value: 'https://www.youtube.com/shorts/9bZkp7q19f0' },
+    });
+    fireEvent.click(within(ytPicker).getByTestId('slash-youtube-insert'));
+
+    await waitFor(() => {
+      expect(appendInput.value).toBe('![](https://www.youtube.com/shorts/9bZkp7q19f0)');
+    });
+  });
 });

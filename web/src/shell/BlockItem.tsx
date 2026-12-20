@@ -54,9 +54,11 @@ import { BACK_PRIORITY, useAndroidBackHandler } from './androidBack';
 import type { DateChipKind } from './DateChipMenu';
 import {
   buildAutocompleteOptions,
+  computeAutocompleteSelection,
   detectAutocompleteTrigger,
   EditorAutocomplete,
   type AutocompleteOption,
+  type SlashSubPicker,
 } from './EditorAutocomplete';
 import { sourceOffsetAtPoint, type RenderedSource } from './clickCaretOffset';
 import { resolvePageByWikilink } from './fuzzy';
@@ -809,7 +811,7 @@ export function BlockItem({
   const [selectionSyncSeq, setSelectionSyncSeq] = useState(0);
   const [acIndex, setAcIndex] = useState(0);
   const [dismissedTriggerKey, setDismissedTriggerKey] = useState<string | null>(null);
-  const [datePickerOpen, setDatePickerOpen] = useState(false);
+  const [slashSubPicker, setSlashSubPicker] = useState<SlashSubPicker>(null);
   const [remoteBlockRefs, setRemoteBlockRefs] = useState<EditorBlockRefDto[]>([]);
   const [remoteHeadings, setRemoteHeadings] = useState<EditorHeadingRefDto[]>([]);
   // The last `dates.parse` answer, with the query it answered: a later query never shows an
@@ -821,7 +823,9 @@ export function BlockItem({
   } | null>(null);
   const parseSeqRef = useRef(0);
 
-  useAndroidBackHandler(datePickerOpen, BACK_PRIORITY.POPOVER, () => setDatePickerOpen(false));
+  useAndroidBackHandler(slashSubPicker !== null, BACK_PRIORITY.POPOVER, () =>
+    setSlashSubPicker(null),
+  );
 
   const editorWrapRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
@@ -1018,7 +1022,7 @@ export function BlockItem({
       for (const held of heldInputRulesRef.current) editLog.close(held.mark);
       heldInputRulesRef.current = [];
       setDismissedTriggerKey(null);
-      setDatePickerOpen(false);
+      setSlashSubPicker(null);
       setSelectionRange(null);
       return;
     }
@@ -1253,7 +1257,45 @@ export function BlockItem({
     }
 
     if (option.action === 'date-picker') {
-      setDatePickerOpen(true);
+      setSlashSubPicker('date');
+      return;
+    }
+
+    if (option.action === 'x-embed') {
+      setSlashSubPicker('x-embed');
+      return;
+    }
+
+    if (option.action === 'youtube-embed') {
+      setSlashSubPicker('youtube-embed');
+      return;
+    }
+
+    if (option.action === 'encrypt-inline') {
+      const cleaned = `${before}${after}`.trimEnd();
+      const nextCaret = Math.min(before.length, cleaned.length);
+      commitProgrammaticDraft(cleaned, nextCaret, nextCaret);
+      setDismissedTriggerKey(null);
+      setSlashSubPicker(null);
+      if (cleaned !== block.text) {
+        lastCommittedRef.current = cleaned;
+        void onCommitText?.(block.id, cleaned);
+      }
+      onEncryptSelection?.(cleaned);
+      return;
+    }
+
+    if (option.action === 'template') {
+      const cleaned = `${before}${after}`.trimEnd();
+      const nextCaret = Math.min(before.length, cleaned.length);
+      commitProgrammaticDraft(cleaned, nextCaret, nextCaret);
+      setDismissedTriggerKey(null);
+      setSlashSubPicker(null);
+      if (cleaned !== block.text) {
+        lastCommittedRef.current = cleaned;
+        void onCommitText?.(block.id, cleaned);
+      }
+      useAppStore.getState().setTemplatePickerOpen(true);
       return;
     }
 
@@ -1266,7 +1308,7 @@ export function BlockItem({
       const nextCaret = trimmedBefore.length;
       commitProgrammaticDraft(cleaned, nextCaret, nextCaret);
       setDismissedTriggerKey(null);
-      setDatePickerOpen(false);
+      setSlashSubPicker(null);
       if (cleaned !== block.text) {
         lastCommittedRef.current = cleaned;
         void onCommitText?.(block.id, cleaned);
@@ -1280,7 +1322,7 @@ export function BlockItem({
       const nextCaret = Math.min(before.length, cleaned.length);
       commitProgrammaticDraft(cleaned, nextCaret, nextCaret);
       setDismissedTriggerKey(null);
-      setDatePickerOpen(false);
+      setSlashSubPicker(null);
       if (cleaned !== block.text) {
         lastCommittedRef.current = cleaned;
         void onCommitText?.(block.id, cleaned);
@@ -1290,6 +1332,15 @@ export function BlockItem({
     }
 
     let insert = option.insertText ?? '';
+    let customSelection: { start: number; end: number } | null = null;
+    if (option.action === 'flashcard') {
+      if (before.trim().length === 0) {
+        insert = ' :: ';
+        customSelection = { start: before.length, end: before.length };
+      } else {
+        insert = before.endsWith(' ') ? ':: ' : ' :: ';
+      }
+    }
     if (
       option.kind === 'blockref' &&
       !option.blockRefExplicitId &&
@@ -1305,17 +1356,12 @@ export function BlockItem({
     }
 
     const nextText = `${before}${insert}${after}`;
-    const nextCaret =
-      option.action === 'code'
-        ? before.length + 4
-        : option.action === 'calc'
-          ? before.length + 8
-          : before.length + insert.length;
+    const sel = customSelection ?? computeAutocompleteSelection(option, before.length, insert.length);
 
     lastCommittedRef.current = nextText;
-    commitProgrammaticDraft(nextText, nextCaret, nextCaret, { focus: true });
+    commitProgrammaticDraft(nextText, sel.start, sel.end, { focus: true });
     setDismissedTriggerKey(null);
-    setDatePickerOpen(false);
+    setSlashSubPicker(null);
     void onCommitText?.(block.id, nextText);
   };
 
@@ -1328,7 +1374,20 @@ export function BlockItem({
     const nextCaret = before.length + token.length + spacer.length;
     lastCommittedRef.current = nextText;
     commitProgrammaticDraft(nextText, nextCaret, nextCaret, { focus: true });
-    setDatePickerOpen(false);
+    setSlashSubPicker(null);
+    setDismissedTriggerKey(null);
+    void onCommitText?.(block.id, nextText);
+  };
+
+  const insertEmbedMarkdownFromSlash = (markdown: string) => {
+    if (!activeTrigger) return;
+    const before = draft.slice(0, activeTrigger.start);
+    const after = draft.slice(activeTrigger.end);
+    const nextText = `${before}${markdown}${after}`;
+    const nextCaret = before.length + markdown.length;
+    lastCommittedRef.current = nextText;
+    commitProgrammaticDraft(nextText, nextCaret, nextCaret, { focus: true });
+    setSlashSubPicker(null);
     setDismissedTriggerKey(null);
     void onCommitText?.(block.id, nextText);
   };
@@ -1567,15 +1626,15 @@ export function BlockItem({
       }
     }
 
-    if (datePickerOpen && event.key === 'Escape') {
+    if (slashSubPicker !== null && event.key === 'Escape') {
       event.preventDefault();
       event.stopPropagation();
-      setDatePickerOpen(false);
+      setSlashSubPicker(null);
       return;
     }
 
     // Autocomplete navigation takes priority while popover is open
-    if (activeTrigger && !datePickerOpen) {
+    if (activeTrigger && slashSubPicker === null) {
       if (event.key === 'ArrowDown' && autocompleteOptions.length > 0) {
         event.preventDefault();
         event.stopPropagation();
@@ -2480,15 +2539,21 @@ export function BlockItem({
                     trigger={activeTrigger}
                     options={autocompleteOptions}
                     selectedIndex={acIndex}
-                    datePickerOpen={datePickerOpen}
+                    datePickerOpen={slashSubPicker === 'date'}
+                    subPicker={slashSubPicker}
                     onHighlight={setAcIndex}
                     onSelect={(opt) => void applyAutocompleteOption(opt)}
-                    onOpenDatePicker={() => setDatePickerOpen(true)}
+                    onOpenDatePicker={() => setSlashSubPicker('date')}
                     onCloseDatePicker={() => {
-                      setDatePickerOpen(false);
+                      setSlashSubPicker(null);
+                      requestAnimationFrame(() => textareaRef.current?.focus());
+                    }}
+                    onCloseSubPicker={() => {
+                      setSlashSubPicker(null);
                       requestAnimationFrame(() => textareaRef.current?.focus());
                     }}
                     onInsertDateToken={insertDateTokenFromSlash}
+                    onInsertEmbedMarkdown={insertEmbedMarkdownFromSlash}
                   />
                 ) : (
                   <EditorAutocomplete

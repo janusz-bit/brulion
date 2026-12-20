@@ -340,7 +340,7 @@ pub fn parse_x_embed_markdown_image(input: &str) -> Option<XPostEmbed> {
     })
 }
 
-fn clean_embed_caption(raw: &str) -> Option<String> {
+pub(crate) fn clean_embed_caption(raw: &str) -> Option<String> {
     let trimmed = raw.trim();
     if trimmed.is_empty() {
         return None;
@@ -358,7 +358,7 @@ fn clean_embed_caption(raw: &str) -> Option<String> {
     }
 }
 
-fn find_unescaped_close_bracket(s: &str, start: usize) -> Option<usize> {
+pub(crate) fn find_unescaped_close_bracket(s: &str, start: usize) -> Option<usize> {
     let bytes = s.as_bytes();
     let mut i = start;
     while i < bytes.len() {
@@ -372,7 +372,7 @@ fn find_unescaped_close_bracket(s: &str, start: usize) -> Option<usize> {
     None
 }
 
-fn extract_md_image_url(dest: &str) -> Option<&str> {
+pub(crate) fn extract_md_image_url(dest: &str) -> Option<&str> {
     if let Some(rest) = dest.strip_prefix('<') {
         let end = rest.find('>')?;
         let url = rest[..end].trim();
@@ -859,14 +859,17 @@ fn strip_tags_and_decode(html: &str) -> String {
     decode_html_entities(&raw)
 }
 
-fn attr_value(attrs: &[(String, String)], name: &str) -> Option<String> {
+pub(crate) fn attr_value(attrs: &[(String, String)], name: &str) -> Option<String> {
     attrs
         .iter()
         .find(|(k, _)| k.eq_ignore_ascii_case(name))
         .map(|(_, v)| v.clone())
 }
 
-fn parse_opening_tag<'a>(s: &'a str, tag_name: &str) -> Option<(Vec<(String, String)>, &'a str)> {
+pub(crate) fn parse_opening_tag<'a>(
+    s: &'a str,
+    tag_name: &str,
+) -> Option<(Vec<(String, String)>, &'a str)> {
     let after_lt = s.strip_prefix('<')?;
     let after_name = strip_ascii_prefix_ignore_case(after_lt, tag_name)?;
     let next_byte = after_name.as_bytes().first().copied()?;
@@ -963,7 +966,7 @@ fn find_next_opening_tag(html: &str, from: usize, tag_name: &str) -> Option<Open
     None
 }
 
-fn find_closing_tag(html: &str, tag_name: &str) -> Option<(usize, usize)> {
+pub(crate) fn find_closing_tag(html: &str, tag_name: &str) -> Option<(usize, usize)> {
     let mut cursor = 0usize;
     while let Some(rel) = html[cursor..].find("</") {
         let pos = cursor + rel;
@@ -1093,7 +1096,7 @@ fn trim_up_to_3_spaces(s: &str) -> &str {
     &s[i..]
 }
 
-fn strip_ascii_prefix_ignore_case<'a>(s: &'a str, prefix: &str) -> Option<&'a str> {
+pub(crate) fn strip_ascii_prefix_ignore_case<'a>(s: &'a str, prefix: &str) -> Option<&'a str> {
     if s.len() < prefix.len() {
         return None;
     }

@@ -1167,6 +1167,36 @@ pub struct RichXEmbedBlock {
     pub paragraphs: Vec<Vec<RichXEmbedRun>>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub enum RichYouTubeEmbedSourceKind {
+    Html,
+    MarkdownImage,
+    Macro,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct RichYouTubeEmbedBlock {
+    pub index: usize,
+    pub start_line: usize,
+    pub source: String,
+    pub source_kind: RichYouTubeEmbedSourceKind,
+    pub video_id: String,
+    pub url: String,
+    pub embed_url: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub caption: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub start_seconds: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub playlist_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub is_shorts: Option<bool>,
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
@@ -1185,6 +1215,8 @@ pub struct PageRichBlocksResult {
     pub footnotes: Vec<PageFootnoteDto>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub x_embeds: Vec<RichXEmbedBlock>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub youtube_embeds: Vec<RichYouTubeEmbedBlock>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

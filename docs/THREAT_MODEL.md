@@ -42,7 +42,7 @@ Outside third-party dependencies, `unsafe` exists in only **two** places in the 
 
 ### Boundary 1: Untrusted Note, Embed, and Import Content
 
-**Inputs:** Synced Markdown files (Syncthing, Nextcloud/WebDAV, Git), imported archives and cloud exports (19 formats in `rust/crates/brulion-io/`), Web Clipper HTML (`rust/crates/brulion-clipper/src/lib.rs`), embedded X (Twitter) posts, CSV tables, PDF documents, external image URLs, and theme pages.
+**Inputs:** Synced Markdown files (Syncthing, Nextcloud/WebDAV, Git), imported archives and cloud exports (19 formats in `rust/crates/brulion-io/`), Web Clipper HTML (`rust/crates/brulion-clipper/src/lib.rs`), embedded X (Twitter) posts and YouTube videos, CSV tables, PDF documents, external image URLs, and theme pages.
 
 **Security invariants:**
 
@@ -51,6 +51,7 @@ Outside third-party dependencies, `unsafe` exists in only **two** places in the 
   * **Calculations** (`rust/crates/brulion-calc/src/parser.rs`, `rust/crates/brulion-calc/src/evaluator.rs`): Pure-Rust Pratt parser and evaluator bounded by `MAX_EXPRESSION_LENGTH` (4 000), `MAX_PARSE_DEPTH` (200), `MAX_AST_DEPTH` (500), `MAX_EVAL_DEPTH` (1 000), `MAX_CALL_DEPTH` (100), `MAX_STRING_LENGTH` (100 000), and `MAX_LIST_LENGTH` (20 000).
   * **Dataview & Bases** (`rust/crates/brulion-dataview/src/lib.rs`, `rust/crates/brulion-dataview/src/parse.rs`, `rust/crates/brulion-dataview/src/run.rs`, `rust/crates/brulion-dataview/src/value.rs`): Bounded by `MAX_ROWS` (100 000), `MAX_EXPRESSION_DEPTH` (256), `MAX_EXPRESSION_NESTING` (64), `MAX_GROUPINGS` (64), and `MAX_TEXT_LENGTH` (10 000 000).
   * **X (Twitter) embeds** (`rust/crates/brulion-markdown/src/xembed.rs`, `web/src/shell/XPostEmbedCard.tsx`): Pure linear-time HTML/Markdown tokenizer (`MAX_EMBED_BYTES` = 65 536, `MAX_OPEN_TAG_BYTES` = 4 096) that never executes `<script src="...widgets.js">` and allowlists only `http://` and `https://` link schemes. Loading the live X widget `<iframe>` requires explicit per-card user opt-in, and resize `postMessage` handlers accept only `https://platform.twitter.com` and `https://platform.x.com`.
+  * **YouTube video embeds** (`rust/crates/brulion-markdown/src/youtubeembed.rs`, `web/src/shell/YouTubeEmbedCard.tsx`): Pure linear-time URL/Markdown/macro/`<iframe>` parser (`MAX_EMBED_BYTES` = 16 384, `MAX_OPEN_TAG_BYTES` = 4 096) strictly allowlisting YouTube hosts and 11-character video IDs, rejecting userinfo, non-standard ports, nested HTML, and trailing markup. Renders offline by default with zero network requests and zero `<iframe>`; loading the privacy-enhanced `https://www.youtube-nocookie.com/embed/<id>` player inside a sandboxed `<iframe>` requires explicit per-card user opt-in.
   * **CSV & third-party imports** (`rust/crates/brulion-io/src/tablecsv.rs`, `rust/crates/brulion-io/src/import_csv.rs`, `rust/crates/brulion-io/src/trilium.rs`, `rust/crates/brulion-io/src/import_todoist.rs`, `rust/crates/brulion-io/src/import_mstodo.rs`): Bounded CSV input/cell lengths (`MAX_CSV_TEXT_LENGTH` = 16 MiB, `MAX_CSV_CELL_LENGTH` = 10 000), bounded hierarchy depth (`MAX_DEPTH`), and bounded attachment sizes.
   * **PDF outline & annotation parsing** (`rust/crates/brulion-pdfoutline/src/parser.rs`): Bounds-checked byte offsets and nested array/dictionary depth cap (`MAX_NESTING` = 64).
 * **SSRF & remote media fetch guards:**

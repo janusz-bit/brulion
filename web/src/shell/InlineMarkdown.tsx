@@ -34,6 +34,8 @@ import {
 import { findMatchesInText, type FindMatchOptions } from './sourceHighlight';
 import { XPostEmbedCard } from './XPostEmbedCard';
 import { parseXEmbedFallback } from './xEmbedFallback';
+import { YouTubeEmbedCard } from './YouTubeEmbedCard';
+import { parseYouTubeEmbedFallback } from './youtubeEmbedFallback';
 
 export type { ClozeKinds } from './clozeText';
 
@@ -668,6 +670,15 @@ function renderEmbedElement(
     );
   }
 
+  const ytEmbed = parseYouTubeEmbedFallback(rawToken, embedIdx);
+  if (ytEmbed) {
+    return (
+      <span key={key} className="ofm-embed ofm-embed--youtube" data-testid="ofm-embed-youtube">
+        <YouTubeEmbedCard embed={ytEmbed} compact />
+      </span>
+    );
+  }
+
   if (IMAGE_EXT_RE.test(filePart)) {
     if (resolvedUrl) {
       const isWeb = isSafeExternalUrl(filePart);
@@ -964,18 +975,34 @@ function parseInlineNodes(
       );
     } else if (token.startsWith('{{') && token.endsWith('}}') && token.length > 4) {
       const cloze = ctx.clozes ? curlyCloze(token.slice(2, -2), ctx.clozes.curly) : null;
+      const ytMacro = !cloze ? parseYouTubeEmbedFallback(token, ctx.embedCounter.count) : null;
       if (cloze) {
         nodes.push(renderCloze(cloze, cloze.anki ? 'anki' : 'curly', key, ctx, depth));
+      } else if (ytMacro) {
+        ctx.embedCounter.count += 1;
+        nodes.push(
+          <span key={key} className="ofm-embed ofm-embed--youtube" data-testid="ofm-macro-youtube">
+            <YouTubeEmbedCard embed={ytMacro} compact />
+          </span>,
+        );
       } else {
         nodes.push(<InlineMacroChip key={key} token={token} />);
       }
     } else if (token.startsWith('![')) {
       const xEmbed = parseXEmbedFallback(token, ctx.embedCounter.count);
+      const ytEmbed = !xEmbed ? parseYouTubeEmbedFallback(token, ctx.embedCounter.count) : null;
       if (xEmbed) {
         ctx.embedCounter.count += 1;
         nodes.push(
           <span key={key} className="ofm-embed ofm-embed--x" data-testid="ofm-md-x-embed">
             <XPostEmbedCard embed={xEmbed} compact />
+          </span>,
+        );
+      } else if (ytEmbed) {
+        ctx.embedCounter.count += 1;
+        nodes.push(
+          <span key={key} className="ofm-embed ofm-embed--youtube" data-testid="ofm-md-youtube">
+            <YouTubeEmbedCard embed={ytEmbed} compact />
           </span>,
         );
       } else {

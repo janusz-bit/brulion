@@ -3263,6 +3263,7 @@ export interface PageRichBlocksResult {
   tables: RichTableBlock[];
   transclusions: RichTransclusion[];
   xEmbeds?: RichXEmbedBlock[];
+  youtubeEmbeds?: RichYouTubeEmbedBlock[];
 }
 
 export interface PageSaveAttachmentParams {
@@ -3681,6 +3682,22 @@ export type RichXEmbedRun =
     };
 
 export type RichXEmbedSourceKind = 'html' | 'markdownImage';
+
+export interface RichYouTubeEmbedBlock {
+  caption?: string;
+  embedUrl: string;
+  index: number;
+  isShorts?: boolean;
+  playlistId?: string;
+  source: string;
+  sourceKind: RichYouTubeEmbedSourceKind;
+  startLine: number;
+  startSeconds?: number;
+  url: string;
+  videoId: string;
+}
+
+export type RichYouTubeEmbedSourceKind = 'html' | 'markdownImage' | 'macro';
 
 export interface SavedSearchDto {
   createdAt: string;

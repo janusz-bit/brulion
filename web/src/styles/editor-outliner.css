@@ -1998,6 +1998,12 @@
 /* The mobile shell docks the menu as a sheet (android-mobile.css) and wins by specificity. */
 .editor-autocomplete.slash-menu {
   width: min(400px, calc(100vw - 24px));
+  max-height: min(400px, 60vh);
+}
+
+.slash-menu .editor-autocomplete__group {
+  padding-top: 6px;
+  padding-bottom: 3px;
 }
 
 .slash-menu .editor-autocomplete__item {

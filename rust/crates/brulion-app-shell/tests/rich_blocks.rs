@@ -11,7 +11,7 @@ use std::sync::Arc;
 
 use brulion_app_shell::{
     AppShell, PageRichBlocksResult, PlatformKind, RichDataviewKind, RichTransclusionKind,
-    RichXEmbedRun, RichXEmbedSourceKind, ShellConfig, UiLanguage,
+    RichXEmbedRun, RichXEmbedSourceKind, RichYouTubeEmbedSourceKind, ShellConfig, UiLanguage,
 };
 use brulion_host::testing::FixedClock;
 use brulion_vault::MemFs;
@@ -819,4 +819,80 @@ fn x_embeds_parsed_for_html_and_obsidian_syntax() {
         wiki_embed.url,
         "https://x.com/janusz/status/1234567890123456789"
     );
+}
+
+#[test]
+fn youtube_embeds_parsed_for_all_syntaxes_and_excluded_from_transclusions() {
+    let fs = MemFs::new();
+    fs.mkdir_p("/vault");
+    fs.write_file(
+        "/vault/YouTubeEmbeds.md",
+        concat!(
+            "# Filmy YouTube\n\n",
+            "![Wykład z Rust](https://youtu.be/dQw4w9WgXcQ?t=1m23s)\n\n",
+            "- ![[https://www.youtube.com/shorts/9bZkp7q19f0|Krótki filmik]]\n\n",
+            "{{video https://www.youtube.com/watch?v=AbCdEf_12-9&list=PL999}}\n\n",
+            "<iframe width=\"560\" height=\"315\" src=\"https://www.youtube.com/embed/ZyXwVu_98-1?start=42\" title=\"Demo wideo\" allowfullscreen></iframe>\n",
+        )
+        .as_bytes(),
+        None,
+    );
+
+    let mut shell = AppShell::new(
+        Arc::new(fs),
+        make_clock(),
+        ShellConfig {
+            platform: PlatformKind::Linux,
+            language: UiLanguage::Pl,
+            vault_path: Some("/vault".to_owned()),
+            ..ShellConfig::default()
+        },
+    );
+
+    let rich: PageRichBlocksResult = serde_json::from_value(
+        shell
+            .handle_rpc("page.richBlocks", json!({ "pageId": "YouTubeEmbeds.md" }))
+            .unwrap(),
+    )
+    .unwrap();
+
+    assert!(
+        rich.transclusions.is_empty(),
+        "YouTube wiki embeds must not become broken transclusions: {:?}",
+        rich.transclusions
+    );
+    assert!(rich.x_embeds.is_empty());
+    assert_eq!(rich.youtube_embeds.len(), 4);
+
+    let md = &rich.youtube_embeds[0];
+    assert_eq!(md.index, 0);
+    assert_eq!(md.source_kind, RichYouTubeEmbedSourceKind::MarkdownImage);
+    assert_eq!(md.video_id, "dQw4w9WgXcQ");
+    assert_eq!(md.start_seconds, Some(83));
+    assert_eq!(md.caption.as_deref(), Some("Wykład z Rust"));
+    assert_eq!(md.url, "https://www.youtube.com/watch?v=dQw4w9WgXcQ&t=83s");
+    assert_eq!(
+        md.embed_url,
+        "https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ?rel=0&start=83"
+    );
+
+    let wiki = &rich.youtube_embeds[1];
+    assert_eq!(wiki.index, 1);
+    assert_eq!(wiki.source_kind, RichYouTubeEmbedSourceKind::MarkdownImage);
+    assert_eq!(wiki.video_id, "9bZkp7q19f0");
+    assert_eq!(wiki.is_shorts, Some(true));
+    assert_eq!(wiki.caption.as_deref(), Some("Krótki filmik"));
+
+    let mac = &rich.youtube_embeds[2];
+    assert_eq!(mac.index, 2);
+    assert_eq!(mac.source_kind, RichYouTubeEmbedSourceKind::Macro);
+    assert_eq!(mac.video_id, "AbCdEf_12-9");
+    assert_eq!(mac.playlist_id.as_deref(), Some("PL999"));
+
+    let html = &rich.youtube_embeds[3];
+    assert_eq!(html.index, 3);
+    assert_eq!(html.source_kind, RichYouTubeEmbedSourceKind::Html);
+    assert_eq!(html.video_id, "ZyXwVu_98-1");
+    assert_eq!(html.start_seconds, Some(42));
+    assert_eq!(html.caption.as_deref(), Some("Demo wideo"));
 }
