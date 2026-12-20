@@ -1047,16 +1047,21 @@ profile, starting and stopping the app, `find` / `click` / `type` / `key` / `wai
 - **Linux, macOS** — the binary as shipped, started with `--remote-control`: the tests connect to
   its socket. The profile is a temporary folder the app is pointed at through its environment
   (`HOME`, `XDG_*`; `BRULION_APP_INSTANCE` names the socket).
-- **Windows** — the app has no general remote-control socket there yet (its `LoopbackShareControl`
-  on `tcp://127.0.0.1:<port>` listens only while a scoped agent-sharing grant is active and never
-  serves general remote control). A build with the Cargo feature `e2e`
-  serves the same protocol on a loopback port (`src-tauri/src/e2e_control.rs`): started with
-  `BRULION_E2E_CONTROL=<file>`, it listens on `127.0.0.1:<a free port>`, writes
-  `{"port", "token", "pid"}` into the file and answers nothing before `hello {token}` shows the
-  token (256 random bits; other users of a machine can reach a loopback port). The feature is
-  never part of a release build. Windows also resolves its folders without the environment, so
-  the tests use the account's real profile and empty it first — they refuse to run there unless
-  `CI` or `BRULION_E2E_REAL_PROFILE=1` says that this is wanted.
+- **Windows** — general remote control is served by `WindowsPipeControl`
+  (`src-tauri/src/ipc_server.rs`) on the Windows named pipe `\\.\pipe\brulion-<hash>-control`
+  whenever remote control is enabled (`Settings` or `--remote-control`), using
+  `first_pipe_instance(true)`, `reject_remote_clients(true)`, and `PipeMode::Byte` over safe Tokio
+  (zero `unsafe`); `tests/desktop/cli.test.mjs` drives `brulion-cli app …` directly over that pipe.
+  Scoped agent-sharing grants continue to be served by `LoopbackShareControl` on
+  `tcp://127.0.0.1:<port>` (listening only while a share grant is active). A build with the Cargo
+  feature `e2e` also serves the protocol on a loopback port (`src-tauri/src/e2e_control.rs`) for
+  the Node test driver (`tests/desktop/lib/app.mjs`): started with `BRULION_E2E_CONTROL=<file>`,
+  it listens on `127.0.0.1:<a free port>`, writes `{"port", "token", "pid"}` into the file and
+  answers nothing before `hello {token}` shows the token (256 random bits; other users of a machine
+  can reach a loopback port). The `e2e` feature is never part of a release build. Windows also
+  resolves its folders without the environment, so the tests use the account's real profile and
+  empty it first — they refuse to run there unless `CI` or `BRULION_E2E_REAL_PROFILE=1` says that
+  this is wanted.
 
 ### Running them locally
 
