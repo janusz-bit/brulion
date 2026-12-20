@@ -559,25 +559,56 @@
   background: var(--brulion-bg-elevated);
 }
 
+.mobile-drawer__folder {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+
+.mobile-drawer__folder-children {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  margin-left: 16px;
+  padding-left: 10px;
+  border-left: 1px solid var(--brulion-tree-guide);
+  min-width: 0;
+}
+
+/* Gently compact horizontal indent at deeper levels so nested names remain legible on phones. */
+.mobile-drawer__folder-children--deep {
+  margin-left: 11px;
+  padding-left: 8px;
+}
+
 .mobile-drawer__tree-row {
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: 10px;
   width: 100%;
+  min-width: 0;
   min-height: 44px;
-  padding: 6px 12px;
+  padding: 6px 10px;
   border-radius: var(--brulion-radius-lg);
   color: var(--brulion-fg);
   font-size: var(--brulion-text-transcript);
   text-align: left;
+  touch-action: manipulation;
 }
 
-.mobile-drawer__tree-row:hover {
-  background: var(--brulion-bg-hover);
+@media (hover: hover) {
+  .mobile-drawer__tree-row:hover {
+    background: var(--brulion-bg-hover);
+  }
+}
+
+.mobile-drawer__tree-row:active {
+  background: var(--brulion-bg-pressed);
 }
 
 .mobile-drawer__tree-row--page {
-  padding-left: 34px;
+  padding-left: 10px;
   min-height: 42px;
   font-size: 0.90625rem;
 }
@@ -588,16 +619,23 @@
 }
 
 .mobile-drawer__tree-chevron,
+.mobile-drawer__folder-icon,
 .mobile-drawer__page-icon {
   color: var(--brulion-fg-muted);
   flex-shrink: 0;
 }
 
+.mobile-drawer__page-icon--encrypted {
+  color: var(--brulion-accent);
+}
+
 .mobile-drawer__folder-count {
   margin-left: auto;
+  padding-left: 6px;
   font-size: var(--brulion-text-margin);
   color: var(--brulion-fg-muted);
   font-variant-numeric: tabular-nums;
+  flex-shrink: 0;
 }
 
 .mobile-drawer__footer {

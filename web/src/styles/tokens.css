@@ -34,6 +34,7 @@
   --brulion-border-subtle: #1c1c20;
   --brulion-border-strong: #3a3a42;
   --brulion-border-control: #7a7a84;
+  --brulion-tree-guide: #32323b;
 
   /* Ink */
   --brulion-fg: #ededf0;
@@ -224,6 +225,7 @@
   --brulion-border-subtle: #e3e7ec;
   --brulion-border-strong: #c3c9d2;
   --brulion-border-control: #7b828d;
+  --brulion-tree-guide: #d5dae2;
 
   --brulion-fg: #1f2430;
   --brulion-fg-muted: #4c5361;

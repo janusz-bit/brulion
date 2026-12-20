@@ -1184,22 +1184,68 @@ input[type='radio'] {
   color: var(--brulion-fg-muted);
 }
 
+.shell-tree__folder {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
 .shell-tree__folder-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 6px;
   width: 100%;
+  min-width: 0;
   height: 30px;
   padding: 0 8px;
   border-radius: var(--brulion-radius-sm);
   color: var(--brulion-fg-muted);
   font-size: var(--brulion-text-label);
   font-weight: 500;
+  text-align: left;
 }
 
 .shell-tree__folder-head:hover {
   background: var(--brulion-bg-hover);
   color: var(--brulion-fg);
+}
+
+.shell-tree__folder-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  flex: 1;
+}
+
+.shell-tree__folder-chevron,
+.shell-tree__folder-icon {
+  flex-shrink: 0;
+}
+
+.shell-tree__folder-icon--journal {
+  color: var(--brulion-accent);
+}
+
+.shell-tree__folder-count {
+  flex-shrink: 0;
+  padding-left: 4px;
+}
+
+.shell-tree__folder-children {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  margin-left: 14px;
+  padding-left: 8px;
+  border-left: 1px solid var(--brulion-tree-guide);
+  min-width: 0;
+}
+
+.shell-tree__folder-children--deep {
+  margin-left: 10px;
+  padding-left: 6px;
 }
 
 .shell-tree__row {
