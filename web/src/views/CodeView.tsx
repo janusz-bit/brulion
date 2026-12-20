@@ -1101,18 +1101,23 @@ export function useCodeWorkspace() {
     }, 180);
   };
 
-  const handleOpenFile = async (relativePath: string, line?: number) => {
-    if (!activeProjectId) return;
+  const handleOpenFile = async (
+    relativePath: string,
+    line?: number,
+    projectIdOverride?: string,
+  ) => {
+    const targetProjectId = projectIdOverride ?? activeProjectId;
+    if (!targetProjectId) return;
     const seq = ++fileOpenSeqRef.current;
     setFileReadLoading(true);
     setTargetLine(line ?? null);
     setRecentFiles((prev) => [relativePath, ...prev.filter((p) => p !== relativePath)].slice(0, 12));
     try {
-      const content = await codeFileRead(activeProjectId, relativePath);
+      const content = await codeFileRead(targetProjectId, relativePath);
       if (fileOpenSeqRef.current !== seq) return;
       setOpenedFile(content);
       setHighlightedFile(null);
-      void codeFileHighlight(activeProjectId, relativePath)
+      void codeFileHighlight(targetProjectId, relativePath)
         .then((hl) => {
           if (fileOpenSeqRef.current === seq) {
             setHighlightedFile(hl);

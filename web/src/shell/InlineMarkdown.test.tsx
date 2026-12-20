@@ -229,4 +229,61 @@ describe('InlineMarkdown', () => {
       expect(screen.getByTestId('ofm-embed-video').querySelector('video')).toBe(video);
     });
   });
+
+  describe('formatted link labels and file:// links', () => {
+    it('renders inline formatting inside Markdown link labels and handles balanced parens & angle brackets', () => {
+      const { container } = render(
+        <InlineMarkdown text="See [`brulion-cli`](https://github.com/janusz-bit/brulion), [**Rust**](https://en.wikipedia.org/wiki/Rust_(programming_language)), and [Docs](<https://example.org/my docs>)." />,
+      );
+
+      const cliLink = screen.getByRole('link', { name: 'brulion-cli' });
+      expect(cliLink).toHaveAttribute('href', 'https://github.com/janusz-bit/brulion');
+      expect(cliLink.querySelector('code.inline-code')?.textContent).toBe('brulion-cli');
+      expect(container.textContent).not.toContain('`');
+
+      const rustLink = screen.getByRole('link', { name: 'Rust' });
+      expect(rustLink).toHaveAttribute(
+        'href',
+        'https://en.wikipedia.org/wiki/Rust_(programming_language)',
+      );
+      expect(rustLink.querySelector('strong.inline-bold')?.textContent).toBe('Rust');
+
+      const docsLink = screen.getByRole('link', { name: 'Docs' });
+      expect(docsLink).toHaveAttribute('href', 'https://example.org/my docs');
+    });
+
+    it('invokes onOpenFileLink for accepted project file:// links and renders out-of-vault file:// paths inertly without href="file://"', () => {
+      const onOpenFileLink = vi.fn();
+      const { container } = render(
+        <InlineMarkdown
+          text="Code: [`AcpMarkdownBody`](file:///repo/web/src/views/AgentsView.tsx#L399). System: [passwd](file:///etc/passwd). Remote host: [bad](file://evil.example/a.md)."
+          canOpenFileLink={(link) => link.path.startsWith('/repo/')}
+          onOpenFileLink={onOpenFileLink}
+        />,
+      );
+
+      const codeBtn = screen.getByTestId('inline-file-link');
+      expect(codeBtn.querySelector('code.inline-code')?.textContent).toBe('AcpMarkdownBody');
+      fireEvent.click(codeBtn);
+      expect(onOpenFileLink).toHaveBeenCalledWith(
+        expect.objectContaining({
+          path: '/repo/web/src/views/AgentsView.tsx',
+          line: 399,
+        }),
+      );
+
+      // Out-of-vault local file:// renders inertly with zero interactive roles and zero file:// anchors
+      const inert = screen.getByTestId('inline-file-ref');
+      expect(inert.textContent).toBe('passwd');
+      expect(inert.closest('a, button')).toBeNull();
+      expect(screen.queryByRole('link', { name: 'passwd' })).toBeNull();
+      expect(screen.queryByRole('button', { name: 'passwd' })).toBeNull();
+      expect(container.querySelector('a[href^="file:"]')).toBeNull();
+
+      // Non-local file:// host is refused altogether
+      expect(screen.queryByRole('link', { name: 'bad' })).toBeNull();
+      expect(screen.queryByRole('button', { name: 'bad' })).toBeNull();
+    });
+  });
 });
+

@@ -26,6 +26,7 @@ import {
   type AgentMessage,
 } from '@/rpc';
 import { BACK_PRIORITY, useAndroidBackHandler } from '@/shell/androidBack';
+import { ChatMarkdownBody } from '@/shell/ChatMarkdownBody';
 import { isAiConfigConfigured, useAppStore } from '@/store/appStore';
 import {
   ChatChanges,
@@ -362,7 +363,9 @@ export function ChatSidePane({ compact = false }: { compact?: boolean }) {
                 data-last={isLast ? 'true' : 'false'}
               >
                 <ChatThinking thinking={msg.thinking} streaming={false} />
-                <div className="chat-msg__body">{msg.text}</div>
+                <div className="chat-msg__body">
+                  <ChatMarkdownBody text={msg.text} testId="chat-pane-msg-markdown" />
+                </div>
 
                 {msg.proposedChanges && msg.proposedChanges.length > 0 && currentThread ? (
                   <ChatChanges
@@ -472,7 +475,9 @@ export function ChatSidePane({ compact = false }: { compact?: boolean }) {
               />
               <ChatThinking thinking={activeAiStream.thinking} streaming={true} />
               <div className="chat-msg__body">
-                {activeAiStream.text}
+                {activeAiStream.text ? (
+                  <ChatMarkdownBody text={activeAiStream.text} testId="chat-pane-stream-markdown" />
+                ) : null}
                 <span className="chat-caret" data-testid="chat-caret" aria-hidden="true" />
               </div>
               {activeAiStream.proposedChanges.length > 0 && currentThread ? (

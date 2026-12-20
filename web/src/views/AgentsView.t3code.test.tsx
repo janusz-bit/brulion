@@ -350,6 +350,48 @@ describe('T3 Code v0.1.14 AgentsView redesign', () => {
     expect(screen.getByTestId('chat-worklog-summary')).toBeInTheDocument();
   });
 
+  it('renders file:// vault links cleanly in AgentsView without raw URLs and formats code labels', () => {
+    const baseState = useAppStore.getState();
+    const activeId = baseState.activeThreadId ?? baseState.agentThreads[0]?.id;
+    expect(activeId).toBeTruthy();
+
+    act(() => {
+      useAppStore.setState({
+        vaultPath: '/home/dinosaur/Brulion/notatnik',
+        agentThreads: baseState.agentThreads.map((th) =>
+          th.id === activeId
+            ? {
+                ...th,
+                messages: [
+                  {
+                    id: 'a-file-1',
+                    role: 'assistant',
+                    text: [
+                      'Notatnik w [`/home/dinosaur/Brulion/notatnik`](file:///home/dinosaur/Brulion/notatnik).',
+                      '',
+                      '- [2026-12-19.md](file:///home/dinosaur/Brulion/notatnik/journals/2026-12-19.md)',
+                    ].join('\n'),
+                    timestamp: '11:37',
+                  },
+                ],
+              }
+            : th,
+        ),
+      });
+    });
+
+    render(<AgentsView />);
+
+    const md = screen.getByTestId('chat-msg-markdown');
+    expect(md.textContent).not.toContain('file:///');
+    expect(md.textContent).not.toContain('[`');
+    expect(within(md).getByTestId('inline-file-ref').querySelector('code')?.textContent).toBe(
+      '/home/dinosaur/Brulion/notatnik',
+    );
+    const noteLink = within(md).getByTestId('inline-file-link');
+    expect(noteLink).toHaveTextContent('2026-12-19.md');
+  });
+
   it('enforces T3 Code visual CSS contracts (neutral active thread, flush-right scrollbar, zero coral stripe)', () => {
     const css = readStylesheet('agents-unified.css');
     // Neutral active thread surface (no coral accent background on active thread row)

@@ -22,6 +22,7 @@
  */
 
 import { createInlineTokenRegex, INLINE_MAX_DEPTH } from './InlineMarkdown';
+import { parseMarkdownLinkToken } from './markdownLinks';
 
 /** The text a piece of Markdown is expected to draw, with each drawn character's source offsets. */
 export interface InlineProjection {
@@ -159,10 +160,9 @@ function projectInto(out: ProjectionBuilder, text: string, base: number, depth: 
       plain(1, len - 1);
       closeToken(out, mark, start, end);
     } else if (token.startsWith('[')) {
-      const link =
-        /^\[([^\]\n]+)\]\(([^\s)]+)\)$/.exec(token) ?? /^\[([^\]\n]+)\]\[([^\]\n]+)\]$/.exec(token);
-      if (link) {
-        plain(1, 1 + link[1]!.length);
+      const parsedLink = parseMarkdownLinkToken(token);
+      if (parsedLink) {
+        nested(1, 1 + parsedLink.label.length);
         closeToken(out, mark, start, end);
       } else {
         plain(0, len);
