@@ -533,10 +533,11 @@ APK under that APK's `versionCode` when it is built (below); a store that reads
 would need that file added.
 
 The `changelogs/` files are written by `scripts/release.sh` at every release
-([docs/RELEASE_TAURI.md](RELEASE_TAURI.md)) from `.github/release-notes.md`: the English one
-(`en-US`) lists the bullets of its "What's new in …" section, the Polish one (`pl`) those of
-"Nowości w …", each with a link to the full release notes. Refresh the 512 × 512 icon after a logo
-change with:
+([docs/RELEASE_TAURI.md](RELEASE_TAURI.md)) from the English-only `.github/release-notes.md`:
+every locale (`en-US`, `pl`, `de`) receives the bullets of its "What's new in …" section under
+that locale's localized heading and link to the full release notes (if a Polish "Nowości w …" or
+German "Neu in …" section is present, that locale uses it instead). Refresh the 512 × 512 icon
+after a logo change with:
 
 ```sh
 nix shell nixpkgs#librsvg nixpkgs#optipng -c sh -c '

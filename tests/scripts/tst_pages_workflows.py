@@ -158,6 +158,7 @@ for command in (*SCRIPT_TESTS, FRESH_PLUGINS):
             any(condition(step) in ("", "github.event_name == 'pull_request'") for step in found),
         )
 for path in (
+    ".github/release-notes.md",
     ".github/workflows/tauri-release.yml",
     "scripts/release.sh",
     "scripts/sync-versions.py",
