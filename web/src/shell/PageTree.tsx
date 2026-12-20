@@ -27,9 +27,23 @@ import { useI18n } from '@/i18n/useI18n';
 import type { BookmarkItemDto, TreeFolder, TreePageRef } from '@/rpc';
 import { useAppStore } from '@/store/appStore';
 import { requestPageTitleFocus } from '@/views/PageView';
+import {
+  buildFolderTree,
+  collectFolderIds,
+  findAncestorFolderIds,
+  isFolderNodeExpanded,
+  toggleFolderExpanded,
+  type FolderExpansionDefaults,
+  type FolderTreeNode,
+  type TreeSortMode,
+} from './folderTree';
 import { recordQaMenu } from './qaCoverage';
 
-type TreeSortMode = 'name-asc' | 'name-desc' | 'modified-desc';
+const DESKTOP_EXPANSION_DEFAULTS: FolderExpansionDefaults = {
+  defaultExpandSystemPages: true,
+  defaultExpandTopLevelUserFolders: true,
+  defaultExpandTemplates: false,
+};
 
 type TreeMenuTarget =
   | { kind: 'page'; page: TreePageRef; x: number; y: number }
@@ -159,6 +173,7 @@ function TreeContextMenu({
 
 export function PageTree() {
   const { t } = useI18n();
+  const language = useAppStore((s) => s.language);
   const client = useAppStore((s) => s.client);
   const vaultPath = useAppStore((s) => s.vaultPath);
   const vaultName = useAppStore((s) => s.vaultName);
@@ -186,9 +201,7 @@ export function PageTree() {
     return found ? found.visible : true;
   };
 
-  const [collapsedFolders, setCollapsedFolders] = useState<Record<string, boolean>>({
-    'folder-journals': true,
-  });
+  const [folderExpanded, setFolderExpanded] = useState<Record<string, boolean>>({});
   const [sortMode, setSortMode] = useState<TreeSortMode>('name-asc');
   const [bookmarksOpen, setBookmarksOpen] = useState(true);
   const [bookmarks, setBookmarks] = useState<BookmarkItemDto[]>([]);
@@ -296,7 +309,9 @@ export function PageTree() {
             label: t('treeCtxNewPageInFolder'),
             icon: <FilePlus2 size={15} />,
             run: () => {
-              void createPage(undefined, menuTarget.folder.id).catch((err: unknown) =>
+              const targetFolderId = menuTarget.folder.id;
+              setFolderExpanded((prev) => ({ ...prev, [targetFolderId]: true }));
+              void createPage(undefined, targetFolderId).catch((err: unknown) =>
                 pushToast({ id: `tree-new-err-${Date.now()}`, message: String(err), tone: 'danger' }),
               );
             },
@@ -305,8 +320,11 @@ export function PageTree() {
             id: 'new-subfolder',
             label: t('treeCtxNewSubfolder'),
             icon: <FolderPlus size={15} />,
-            run: () =>
-              setFolderModal({ mode: 'create-folder', parentFolderId: menuTarget.folder.id }),
+            run: () => {
+              const targetFolderId = menuTarget.folder.id;
+              setFolderExpanded((prev) => ({ ...prev, [targetFolderId]: true }));
+              setFolderModal({ mode: 'create-folder', parentFolderId: targetFolderId });
+            },
           },
         ];
 
@@ -390,49 +408,86 @@ export function PageTree() {
     }
   };
 
-  const toggleFolder = (folderId: string) => {
-    setCollapsedFolders((prev) => ({ ...prev, [folderId]: !prev[folderId] }));
+  const localizeFolder = useMemo(
+    () => (folder: TreeFolder) => {
+      if (folder.systemKind === 'journals') return t('folderJournals');
+      if (folder.systemKind === 'templates') return t('folderTemplates');
+      return folder.name;
+    },
+    [t],
+  );
+
+  const folderTree = useMemo(
+    () =>
+      tree
+        ? buildFolderTree(tree.folders, {
+            localizeFolder,
+            sortMode,
+            sortLocale: language,
+          })
+        : [],
+    [tree, localizeFolder, sortMode, language],
+  );
+
+  const activeTreePageId = activeDestination === 'page' ? activePageId : null;
+  const activePageAncestors = useMemo(
+    () => findAncestorFolderIds(folderTree, activeTreePageId),
+    [folderTree, activeTreePageId],
+  );
+
+  const prevActivePageIdRef = useRef<string | null>(activeTreePageId);
+  useEffect(() => {
+    if (activeTreePageId && activeTreePageId !== prevActivePageIdRef.current) {
+      prevActivePageIdRef.current = activeTreePageId;
+      const ancestors = findAncestorFolderIds(folderTree, activeTreePageId);
+      if (ancestors.size > 0) {
+        setFolderExpanded((prev) => {
+          let changed = false;
+          const next = { ...prev };
+          for (const id of ancestors) {
+            if (next[id] === false) {
+              delete next[id];
+              changed = true;
+            }
+          }
+          return changed ? next : prev;
+        });
+      }
+    } else if (!activeTreePageId) {
+      prevActivePageIdRef.current = null;
+    }
+  }, [activeTreePageId, folderTree]);
+
+  const toggleFolder = (folderId: string, currentlyExpanded: boolean) => {
+    setFolderExpanded((prev) => toggleFolderExpanded(prev, folderId, currentlyExpanded));
   };
+
+  const allFolderIds = useMemo(() => collectFolderIds(folderTree), [folderTree]);
 
   const allCollapsed = useMemo(() => {
-    if (!tree || tree.folders.length === 0) return false;
-    return tree.folders.every((f) => Boolean(collapsedFolders[f.id]));
-  }, [tree, collapsedFolders]);
+    if (allFolderIds.length === 0) return false;
+    const isNodeTreeCollapsed = (nodes: readonly FolderTreeNode[]): boolean =>
+      nodes.every(
+        (node) =>
+          !isFolderNodeExpanded(
+            node,
+            folderExpanded,
+            activePageAncestors,
+            DESKTOP_EXPANSION_DEFAULTS,
+          ) && isNodeTreeCollapsed(node.children),
+      );
+    return isNodeTreeCollapsed(folderTree);
+  }, [allFolderIds.length, folderTree, folderExpanded, activePageAncestors]);
 
   const toggleAllFolders = () => {
-    if (!tree) return;
-    const nextState = !allCollapsed;
+    if (allFolderIds.length === 0) return;
+    const nextExpanded = allCollapsed;
     const map: Record<string, boolean> = {};
-    for (const folder of tree.folders) {
-      map[folder.id] = nextState;
+    for (const id of allFolderIds) {
+      map[id] = nextExpanded;
     }
-    setCollapsedFolders(map);
+    setFolderExpanded(map);
   };
-
-  const localizeFolder = (folder: TreeFolder) => {
-    if (folder.systemKind === 'journals') return t('folderJournals');
-    if (folder.systemKind === 'templates') return t('folderTemplates');
-    return folder.name;
-  };
-
-  const sortedFolders = useMemo(() => {
-    if (!tree) return [];
-    const sortPages = (pages: TreePageRef[]) => {
-      const copy = [...pages];
-      if (sortMode === 'name-asc') {
-        copy.sort((a, b) => a.title.localeCompare(b.title));
-      } else if (sortMode === 'name-desc') {
-        copy.sort((a, b) => b.title.localeCompare(a.title));
-      } else {
-        copy.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
-      }
-      return copy;
-    };
-    return tree.folders.map((folder) => ({
-      ...folder,
-      pages: sortPages(folder.pages),
-    }));
-  }, [tree, sortMode]);
 
   const handlePageRowClick = (event: ReactMouseEvent, pageId: string) => {
     if (event.shiftKey) {
@@ -694,57 +749,85 @@ export function PageTree() {
               </div>
             </div>
             {(() => {
-              const collapsedPaths = new Set<string>();
-              for (const f of sortedFolders) {
-                if (collapsedFolders[f.id]) {
-                  const normalized = f.name.replace(/\\/g, '/').replace(/^\/+|\/+$/g, '');
-                  if (normalized) collapsedPaths.add(normalized);
-                }
-              }
-              return sortedFolders.map((folder) => {
-                const normalizedPath = folder.name.replace(/\\/g, '/').replace(/^\/+|\/+$/g, '');
-                const rawSegments = normalizedPath.split('/').filter(Boolean);
-                for (let i = 1; i < rawSegments.length; i += 1) {
-                  if (collapsedPaths.has(rawSegments.slice(0, i).join('/'))) {
-                    return null;
-                  }
-                }
-                const isCollapsed = Boolean(collapsedFolders[folder.id]);
-                const displayName = localizeFolder(folder);
-                const segments = displayName.split('/').filter(Boolean);
-                const nestDepth = Math.max(0, segments.length - 1);
-                const leafLabel = segments.length > 1 ? segments[segments.length - 1] : displayName;
+              const renderFolderNode = (node: FolderTreeNode): ReactNode => {
+                const isExpanded = isFolderNodeExpanded(
+                  node,
+                  folderExpanded,
+                  activePageAncestors,
+                  DESKTOP_EXPANSION_DEFAULTS,
+                );
+                const hasContent = node.children.length > 0 || node.pages.length > 0;
                 return (
-                  <div key={folder.id} style={{ paddingLeft: nestDepth * 10 }}>
+                  <div
+                    key={node.id}
+                    className="shell-tree__folder"
+                    data-folder-id={node.id}
+                    data-depth={node.depth}
+                  >
                     <button
                       type="button"
                       className="shell-tree__folder-head"
-                      aria-expanded={!isCollapsed}
-                      title={displayName}
-                      onClick={() => toggleFolder(folder.id)}
-                      onContextMenu={(event) => openFolderMenu(event, folder)}
+                      aria-expanded={isExpanded}
+                      title={node.fullPath}
+                      onClick={() => toggleFolder(node.id, isExpanded)}
+                      onContextMenu={(event) => openFolderMenu(event, node.folder)}
                     >
-                      <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-                        {isCollapsed ? (
-                          <BrulionIcon name="chevron-right-bold" size={13} />
+                      <span className="shell-tree__folder-label">
+                        {isExpanded ? (
+                          <BrulionIcon
+                            name="chevron-down"
+                            size={14}
+                            className="shell-tree__folder-chevron"
+                          />
                         ) : (
-                          <BrulionIcon name="chevron-down" size={14} />
+                          <BrulionIcon
+                            name="chevron-right-bold"
+                            size={13}
+                            className="shell-tree__folder-chevron"
+                          />
                         )}
-                        {isCollapsed ? (
-                          <BrulionIcon name="folder" size={14} strokeWidth={1.85} />
+                        {node.folder.systemKind === 'journals' ? (
+                          <BrulionIcon
+                            name="calendar-days"
+                            size={14}
+                            strokeWidth={1.85}
+                            className="shell-tree__folder-icon shell-tree__folder-icon--journal"
+                          />
+                        ) : isExpanded ? (
+                          <BrulionIcon
+                            name="folder-open"
+                            size={14}
+                            strokeWidth={1.85}
+                            className="shell-tree__folder-icon"
+                          />
                         ) : (
-                          <BrulionIcon name="folder-open" size={14} strokeWidth={1.85} />
+                          <BrulionIcon
+                            name="folder"
+                            size={14}
+                            strokeWidth={1.85}
+                            className="shell-tree__folder-icon"
+                          />
                         )}
-                        <span>{leafLabel}</span>
+                        <span className="shell-tree__row-title">{node.leafName}</span>
                       </span>
-                      <span className="voice-meta">{folder.pageCount}</span>
+                      <span className="voice-meta shell-tree__folder-count">
+                        {node.totalPageCount}
+                      </span>
                     </button>
-                    {!isCollapsed ? (
-                      <div style={{ paddingLeft: 10 }}>{folder.pages.map(renderPageRow)}</div>
+                    {isExpanded && hasContent ? (
+                      <div
+                        className={`shell-tree__folder-children ${node.depth >= 2 ? 'shell-tree__folder-children--deep' : ''}`.trim()}
+                        role="group"
+                        aria-label={node.leafName}
+                      >
+                        {node.children.map((child) => renderFolderNode(child))}
+                        {node.pages.map(renderPageRow)}
+                      </div>
                     ) : null}
                   </div>
                 );
-              });
+              };
+              return folderTree.map((node) => renderFolderNode(node));
             })()}
           </div>
         ) : null}

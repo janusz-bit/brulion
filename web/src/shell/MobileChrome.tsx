@@ -1,9 +1,9 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Database } from 'lucide-react';
 import { BRULION_ICONS, BrulionIcon, Button, type BrulionIconName } from '@/components';
 import type { TranslationKey } from '@/i18n';
 import { useI18n } from '@/i18n/useI18n';
-import type { DestinationKind } from '@/rpc';
+import type { DestinationKind, TreeFolder } from '@/rpc';
 import {
   getPluginDestinations,
   isDestinationEnabled,
@@ -13,8 +13,22 @@ import { useOverlay } from '@/shell/overlayStack';
 import { isLocalSyncProvider, useAppStore, type SettingsSectionId } from '@/store/appStore';
 import { BACK_PRIORITY, useAndroidBackHandler } from './androidBack';
 import { ViewErrorBoundary } from './ErrorBoundary';
+import {
+  buildFolderTree,
+  findAncestorFolderIds,
+  isFolderNodeExpanded,
+  toggleFolderExpanded,
+  type FolderExpansionDefaults,
+  type FolderTreeNode,
+} from './folderTree';
 import { Inspector } from './Inspector';
 import { recordQaSurface } from './qaCoverage';
+
+const MOBILE_EXPANSION_DEFAULTS: FolderExpansionDefaults = {
+  defaultExpandSystemPages: true,
+  defaultExpandTopLevelUserFolders: false,
+  defaultExpandTemplates: false,
+};
 
 const DRAWER_FOCUSABLE = [
   'a[href]',
@@ -56,6 +70,7 @@ function getVaultInitial(name: string): string {
 
 export function MobileChrome({ title }: { title: string }) {
   const { t, tp } = useI18n();
+  const language = useAppStore((s) => s.language);
   const activeDestination = useAppStore((s) => s.activeDestination);
   const activeExtensionId = useAppStore((s) => s.activeExtensionId);
   const activeExtensionViewId = useAppStore((s) => s.activeExtensionViewId);
@@ -263,8 +278,58 @@ export function MobileChrome({ title }: { title: string }) {
     setOverflowOpen(false);
   }, [activeDestination, activePageId]);
 
-  const toggleFolder = (folderId: string) => {
-    setExpandedFolders((prev) => ({ ...prev, [folderId]: !prev[folderId] }));
+  const localizeFolder = useMemo(
+    () => (folder: TreeFolder) => {
+      if (folder.systemKind === 'journals') return t('folderJournals');
+      if (folder.systemKind === 'templates') return t('folderTemplates');
+      return folder.name;
+    },
+    [t],
+  );
+
+  const mobileFolderTree = useMemo(
+    () =>
+      tree
+        ? buildFolderTree(tree.folders, {
+            localizeFolder,
+            sortMode: 'name-asc',
+            sortLocale: language,
+          })
+        : [],
+    [tree, localizeFolder, language],
+  );
+
+  const activeTreePageId = activeDestination === 'page' ? activePageId : null;
+  const activePageAncestors = useMemo(
+    () => findAncestorFolderIds(mobileFolderTree, activeTreePageId),
+    [mobileFolderTree, activeTreePageId],
+  );
+
+  const prevActivePageIdRef = useRef<string | null>(activeTreePageId);
+  useEffect(() => {
+    if (activeTreePageId && activeTreePageId !== prevActivePageIdRef.current) {
+      prevActivePageIdRef.current = activeTreePageId;
+      const ancestors = findAncestorFolderIds(mobileFolderTree, activeTreePageId);
+      if (ancestors.size > 0) {
+        setExpandedFolders((prev) => {
+          let changed = false;
+          const next = { ...prev };
+          for (const id of ancestors) {
+            if (next[id] === false) {
+              delete next[id];
+              changed = true;
+            }
+          }
+          return changed ? next : prev;
+        });
+      }
+    } else if (!activeTreePageId) {
+      prevActivePageIdRef.current = null;
+    }
+  }, [activeTreePageId, mobileFolderTree]);
+
+  const toggleFolder = (folderId: string, currentlyExpanded: boolean) => {
+    setExpandedFolders((prev) => toggleFolderExpanded(prev, folderId, currentlyExpanded));
   };
 
   const removedDefaultPillPlaces: Array<{
@@ -911,79 +976,116 @@ export function MobileChrome({ title }: { title: string }) {
 
                 {pagesExpanded && tree ? (
                   <div className="mobile-drawer__tree" data-testid="mobile-drawer-tree">
-                  {tree.folders.map((folder) => {
-                    const isJournalsFolder = folder.systemKind === 'journals';
-                    const containsActivePage =
-                      activeDestination === 'page' &&
-                      folder.pages.some((p) => p.id === activePageId);
-                    const isFolderExpanded =
-                      expandedFolders[folder.id] ?? (containsActivePage || !isJournalsFolder);
-
-                    if (isJournalsFolder) {
-                      return (
-                        <button
-                          key={folder.id}
-                          type="button"
-                          className={`mobile-drawer__tree-row ${activeDestination === 'journal' ? 'mobile-drawer__place--active' : ''}`.trim()}
-                          onClick={() => void navigate({ destination: 'journal' })}
-                        >
-                          <BrulionIcon
-                            name="calendar-days"
-                            size={18}
-                            className="mobile-drawer__journal-icon"
-                          />
-                          <span className="shell-tree__row-title">{folder.name}</span>
-                        </button>
+                    {(() => {
+                      const drawerHasJournalPlace = leadingDrawerPlaces.some(
+                        (place) => place.id === 'journal',
                       );
-                    }
+                      const renderMobileFolderNode = (node: FolderTreeNode): ReactNode => {
+                        if (node.folder.systemKind === 'journals') {
+                          if (drawerHasJournalPlace) return null;
+                          return (
+                            <button
+                              key={node.id}
+                              type="button"
+                              className={`mobile-drawer__tree-row ${activeDestination === 'journal' ? 'mobile-drawer__place--active' : ''}`.trim()}
+                              onClick={() => void navigate({ destination: 'journal' })}
+                            >
+                              <BrulionIcon
+                                name="calendar-days"
+                                size={18}
+                                className="mobile-drawer__journal-icon"
+                              />
+                              <span className="shell-tree__row-title">{node.leafName}</span>
+                            </button>
+                          );
+                        }
 
-                    return (
-                      <div key={folder.id} className="mobile-drawer__folder">
-                        <button
-                          type="button"
-                          className="mobile-drawer__tree-row mobile-drawer__tree-row--folder"
-                          aria-expanded={isFolderExpanded}
-                          onClick={() => toggleFolder(folder.id)}
-                        >
-                          <BrulionIcon
-                            name={isFolderExpanded ? 'chevron-down' : 'chevron-right'}
-                            size={15}
-                            className="mobile-drawer__tree-chevron"
-                          />
-                          <span className="shell-tree__row-title">{folder.name}</span>
-                          <span className="mobile-drawer__folder-count voice-meta">
-                            {folder.pages.length}
-                          </span>
-                        </button>
+                        const isFolderExpanded = isFolderNodeExpanded(
+                          node,
+                          expandedFolders,
+                          activePageAncestors,
+                          MOBILE_EXPANSION_DEFAULTS,
+                        );
+                        const hasContent = node.children.length > 0 || node.pages.length > 0;
 
-                        {isFolderExpanded ? (
-                          <div className="mobile-drawer__folder-pages">
-                            {folder.pages.map((page) => {
-                              const active =
-                                activeDestination === 'page' && activePageId === page.id;
-                              return (
-                                <button
-                                  key={page.id}
-                                  type="button"
-                                  className={`mobile-drawer__tree-row mobile-drawer__tree-row--page ${active ? 'mobile-drawer__place--active' : ''}`.trim()}
-                                  onClick={() => void openPage(page.id)}
-                                >
-                                  <BrulionIcon
-                                    name="file-text"
-                                    size={17}
-                                    className="mobile-drawer__page-icon"
-                                  />
-                                  <span className="shell-tree__row-title">{page.title}</span>
-                                </button>
-                              );
-                            })}
+                        return (
+                          <div
+                            key={node.id}
+                            className="mobile-drawer__folder"
+                            data-folder-id={node.id}
+                            data-depth={node.depth}
+                          >
+                            <button
+                              type="button"
+                              className="mobile-drawer__tree-row mobile-drawer__tree-row--folder"
+                              aria-expanded={isFolderExpanded}
+                              title={node.fullPath}
+                              onClick={() => toggleFolder(node.id, isFolderExpanded)}
+                            >
+                              <BrulionIcon
+                                name={isFolderExpanded ? 'chevron-down' : 'chevron-right'}
+                                size={15}
+                                className="mobile-drawer__tree-chevron"
+                              />
+                              <BrulionIcon
+                                name={isFolderExpanded ? 'folder-open' : 'folder'}
+                                size={16}
+                                strokeWidth={1.85}
+                                className="mobile-drawer__folder-icon"
+                              />
+                              <span className="shell-tree__row-title">{node.leafName}</span>
+                              <span className="mobile-drawer__folder-count voice-meta">
+                                {node.totalPageCount}
+                              </span>
+                            </button>
+
+                            {isFolderExpanded && hasContent ? (
+                              <div
+                                className={`mobile-drawer__folder-children ${node.depth >= 2 ? 'mobile-drawer__folder-children--deep' : ''}`.trim()}
+                                role="group"
+                                aria-label={node.leafName}
+                              >
+                                {node.children.map((child) => renderMobileFolderNode(child))}
+                                {node.pages.map((page) => {
+                                  const active =
+                                    activeDestination === 'page' && activePageId === page.id;
+                                  return (
+                                    <button
+                                      key={page.id}
+                                      type="button"
+                                      className={`mobile-drawer__tree-row mobile-drawer__tree-row--page ${active ? 'mobile-drawer__place--active' : ''}`.trim()}
+                                      onClick={() => void openPage(page.id)}
+                                    >
+                                      {page.encrypted ? (
+                                        <BrulionIcon
+                                          name="lock"
+                                          size={15}
+                                          strokeWidth={1.85}
+                                          className="mobile-drawer__page-icon mobile-drawer__page-icon--encrypted"
+                                          aria-label={t('encTreeEncryptedAria')}
+                                        />
+                                      ) : (
+                                        <BrulionIcon
+                                          name="file-text"
+                                          size={16}
+                                          strokeWidth={1.85}
+                                          className="mobile-drawer__page-icon"
+                                        />
+                                      )}
+                                      <span className="shell-tree__row-title">{page.title}</span>
+                                    </button>
+                                  );
+                                })}
+                              </div>
+                            ) : null}
                           </div>
-                        ) : null}
-                      </div>
-                    );
-                  })}
-                </div>
-              ) : null}
+                        );
+                      };
+
+                      return mobileFolderTree.map((node) => renderMobileFolderNode(node));
+                    })()}
+                  </div>
+                ) : null}
               </div>
             </div>
 
