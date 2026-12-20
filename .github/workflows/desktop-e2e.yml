@@ -178,16 +178,16 @@ jobs:
           npm --prefix web run build
           test -f web/dist/index.html
 
-      - name: Build the desktop app (${{ matrix.features }})
-        shell: bash
-        working-directory: src-tauri
-        run: cargo build --locked --bin brulion --features "${{ matrix.features }}"
-
       - name: Run Windows named-pipe IPC integration tests
         if: runner.os == 'Windows'
         shell: bash
         working-directory: src-tauri
-        run: cargo test --locked --test windows_pipe_ipc
+        run: cargo test --locked --features "${{ matrix.features }}" --test windows_pipe_ipc
+
+      - name: Build the desktop app (${{ matrix.features }})
+        shell: bash
+        working-directory: src-tauri
+        run: cargo build --locked --bin brulion --features "${{ matrix.features }}"
 
       - name: Build brulion-cli
         if: matrix.cli
