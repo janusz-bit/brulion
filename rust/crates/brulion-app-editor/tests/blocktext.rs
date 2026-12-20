@@ -159,6 +159,27 @@ fn x_post_embeds_are_not_web_pictures() {
     );
 }
 
+#[test]
+fn youtube_embeds_are_not_web_pictures() {
+    let yt_watch = "https://www.youtube.com/watch?v=dQw4w9WgXcQ";
+    let yt_short = "https://youtu.be/9bZkp7q19f0?t=1m23s";
+    let yt_shorts = "https://www.youtube.com/shorts/AbCdEf_12-9";
+    let yt_nocookie = "https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ";
+    assert!(embeds_of(&format!("![Wykład]({yt_watch})")).is_empty());
+    assert!(embeds_of(&format!("![[{yt_short}|opis żółć]]")).is_empty());
+    assert!(embeds_of(&format!("![]({yt_shorts})")).is_empty());
+    assert!(embeds_of(&format!("![[{yt_nocookie}|640]]")).is_empty());
+    let empty: &[&str] = &[];
+    assert_eq!(
+        brulion_app_editor::blocktext::pasted_web_pictures(
+            &format!("![]({yt_watch})\n![[{yt_short}]]\n![]({yt_shorts})\n![[{yt_nocookie}]]"),
+            empty,
+            empty,
+        ),
+        Vec::<String>::new()
+    );
+}
+
 /// (name, body, is fence, lang, inner, closed)
 const FENCES: &[(&str, &str, bool, &str, &str, bool)] = &[
     (

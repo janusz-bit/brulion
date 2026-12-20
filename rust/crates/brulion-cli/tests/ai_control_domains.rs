@@ -274,6 +274,73 @@ fn page_read_rich_blocks_extracts_x_embeds_and_stays_backward_compatible() {
     assert_eq!(mcp_x.len(), 2);
 }
 
+#[test]
+fn page_read_rich_blocks_extracts_youtube_embeds_via_cli_and_mcp() {
+    let sb = Sandbox::new("rich-blocks-youtube");
+    sb.write(
+        "Filmy.md",
+        concat!(
+            "# Filmy do obejrzenia\n\n",
+            "![Wykład o Rust](https://youtu.be/dQw4w9WgXcQ?t=1m23s)\n\n",
+            "- ![[https://www.youtube.com/shorts/9bZkp7q19f0|Krótki pokaz żółwia]]\n\n",
+            "{{video https://www.youtube.com/watch?v=AbCdEf_12-9&list=PL12345}}\n\n",
+            "<iframe width=\"560\" height=\"315\" src=\"https://www.youtube-nocookie.com/embed/ZyXwVu_98-1?start=30\" title=\"Prezentacja\"></iframe>\n",
+        ),
+    );
+
+    let (code, rich) = sb.run(&["page", "read", "Filmy", "--rich-blocks"]);
+    assert_eq!(code, 0, "{rich:?}");
+    let rb = rich
+        .value("result")
+        .to_object()
+        .value("richBlocks")
+        .to_object();
+
+    // YouTube wiki embeds must NOT produce broken page transclusions.
+    assert!(rb.value("transclusions").to_array().is_empty());
+
+    let yt = rb.value("youtubeEmbeds").to_array();
+    assert_eq!(yt.len(), 4, "expected 4 YouTube embeds: {yt:?}");
+    assert_eq!(yt[0].get("sourceKind").to_qstring(), "markdownImage");
+    assert_eq!(yt[0].get("videoId").to_qstring(), "dQw4w9WgXcQ");
+    assert_eq!(yt[0].get("startSeconds").to_int(), 83);
+    assert_eq!(yt[0].get("caption").to_qstring(), "Wykład o Rust");
+    assert_eq!(
+        yt[0].get("embedUrl").to_qstring(),
+        "https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ?rel=0&start=83"
+    );
+
+    assert_eq!(yt[1].get("sourceKind").to_qstring(), "markdownImage");
+    assert_eq!(yt[1].get("videoId").to_qstring(), "9bZkp7q19f0");
+    assert!(yt[1].get("isShorts").to_bool());
+    assert_eq!(yt[1].get("caption").to_qstring(), "Krótki pokaz żółwia");
+
+    assert_eq!(yt[2].get("sourceKind").to_qstring(), "macro");
+    assert_eq!(yt[2].get("videoId").to_qstring(), "AbCdEf_12-9");
+    assert_eq!(yt[2].get("playlistId").to_qstring(), "PL12345");
+
+    assert_eq!(yt[3].get("sourceKind").to_qstring(), "html");
+    assert_eq!(yt[3].get("videoId").to_qstring(), "ZyXwVu_98-1");
+    assert_eq!(yt[3].get("startSeconds").to_int(), 30);
+    assert_eq!(yt[3].get("caption").to_qstring(), "Prezentacja");
+
+    // MCP brulion_page_read with richBlocks: true
+    let mut ctx = sb.mcp_ctx();
+    let mut disp = McpDispatcher::new(&mut ctx);
+    let policy = McpPolicy::default();
+    let mut args = Object::new();
+    args.insert("ref", "Filmy");
+    args.insert("richBlocks", true);
+    let (is_err, env) = mcp_call(&mut disp, &policy, "brulion_page_read", args);
+    assert!(!is_err, "{env:?}");
+    let mcp_yt = env
+        .value("result")
+        .get("richBlocks")
+        .get("youtubeEmbeds")
+        .to_array();
+    assert_eq!(mcp_yt.len(), 4);
+}
+
 // ---- 2. search --semantic (real brulion-semantic hybrid search) ---------------------------------
 
 #[test]

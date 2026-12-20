@@ -8,7 +8,7 @@ import type { JournalDay, PageRichBlocksResult } from '@/rpc';
  * no extra call.
  */
 const RICH_HINT =
-  /```|~~~|!\[\[|`\s*=|^\s*\|.*\|\s*$|\$\$|<blockquote\b|!\[[^\]\n]*\]\(\s*<?https?:\/\/(?:[\w-]+\.)?(?:x|twitter|fxtwitter|vxtwitter|fixupx)\.com\//im;
+  /```|~~~|!\[\[|`\s*=|^\s*\|.*\|\s*$|\$\$|<blockquote\b|<iframe\b|\{\{\s*video\s+|!\[[^\]\n]*\]\(\s*<?https?:\/\/(?:[\w-]+\.)?(?:(?:x|twitter|fxtwitter|vxtwitter|fixupx|youtube|youtube-nocookie)\.com|youtu\.be)\//im;
 
 function hashText(text: string): string {
   let h = 0x811c9dc5;

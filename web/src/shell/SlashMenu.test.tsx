@@ -129,3 +129,167 @@ describe('SlashMenu date-picker shortcut activation', () => {
     expect(onSelect).toHaveBeenCalledTimes(1);
   });
 });
+
+describe('SlashMenu categorized sections and inline X / YouTube pickers', () => {
+  it('renders category group headers when query is empty and hides them while filtering', () => {
+    const groupedOptions: AutocompleteOption[] = [
+      {
+        id: 'slash-todo',
+        label: 'Zadanie TODO',
+        kind: 'slash',
+        action: 'todo',
+        group: 'basics',
+        groupLabel: 'Podstawy i struktura',
+      },
+      {
+        id: 'slash-x-embed',
+        label: 'Post z X',
+        kind: 'slash',
+        action: 'x-embed',
+        group: 'media',
+        groupLabel: 'Media i osadzenia',
+      },
+      {
+        id: 'slash-youtube-embed',
+        label: 'Film z YouTube',
+        kind: 'slash',
+        action: 'youtube-embed',
+        group: 'media',
+        groupLabel: 'Media i osadzenia',
+      },
+    ];
+
+    const { rerender } = render(
+      <SlashMenu
+        trigger={{ kind: 'slash', query: '', start: 0, end: 1 }}
+        options={groupedOptions}
+        selectedIndex={1}
+        datePickerOpen={false}
+        onHighlight={vi.fn()}
+        onSelect={vi.fn()}
+        onOpenDatePicker={vi.fn()}
+        onCloseDatePicker={vi.fn()}
+        onInsertDateToken={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByTestId('slash-group-basics')).toHaveTextContent('Podstawy i struktura');
+    expect(screen.getByTestId('slash-group-media')).toHaveTextContent('Media i osadzenia');
+    expect(screen.getByTestId('slash-option-slash-x-embed')).toHaveAttribute(
+      'aria-selected',
+      'true',
+    );
+
+    // Filtered query hides group headers so ranked search results stay uncluttered
+    rerender(
+      <SlashMenu
+        trigger={{ kind: 'slash', query: 'x', start: 0, end: 2 }}
+        options={[groupedOptions[1]!]}
+        selectedIndex={0}
+        datePickerOpen={false}
+        onHighlight={vi.fn()}
+        onSelect={vi.fn()}
+        onOpenDatePicker={vi.fn()}
+        onCloseDatePicker={vi.fn()}
+        onInsertDateToken={vi.fn()}
+      />,
+    );
+    expect(screen.queryByTestId('slash-group-media')).toBeNull();
+  });
+
+  it('validates and inserts X post URLs (with optional caption) and official HTML snippets in slash-x-picker', () => {
+    const onInsertEmbedMarkdown = vi.fn();
+    const onCloseSubPicker = vi.fn();
+    renderMenu({
+      subPicker: 'x-embed',
+      onInsertEmbedMarkdown,
+      onCloseSubPicker,
+    });
+
+    const picker = screen.getByTestId('slash-x-picker');
+    expect(picker).toBeInTheDocument();
+
+    const input = screen.getByTestId('slash-x-input');
+    fireEvent.change(input, { target: { value: 'https://example.com/not-x' } });
+    expect(screen.getByTestId('slash-x-invalid')).toBeInTheDocument();
+    expect(screen.queryByTestId('slash-x-insert')).toBeNull();
+
+    // Paste valid X URL + caption
+    fireEvent.change(input, {
+      target: { value: 'https://twitter.com/januszbit/status/1842180754984915022' },
+    });
+    fireEvent.change(screen.getByTestId('slash-x-caption'), {
+      target: { value: 'Ciekawy wątek' },
+    });
+    expect(screen.getByTestId('slash-x-preview')).toHaveTextContent('@januszbit');
+    fireEvent.click(screen.getByTestId('slash-x-insert'));
+    expect(onInsertEmbedMarkdown).toHaveBeenLastCalledWith(
+      '![Ciekawy wątek](https://x.com/januszbit/status/1842180754984915022)',
+    );
+
+    // Paste official HTML embed with trailing widgets.js — caption input hides and script is stripped
+    fireEvent.change(input, {
+      target: {
+        value:
+          '<blockquote class="twitter-tweet"><p>Zażółć gęślą jaźń</p>&mdash; Jan (@jan) <a href="https://x.com/jan/status/999">Dec 20</a></blockquote><script async src="https://platform.twitter.com/widgets.js"></script>',
+      },
+    });
+    expect(screen.queryByTestId('slash-x-caption')).toBeNull();
+    expect(screen.getByTestId('slash-x-preview')).toHaveTextContent('Zażółć gęślą jaźń');
+    fireEvent.click(screen.getByTestId('slash-x-insert'));
+    const insertedHtml = onInsertEmbedMarkdown.mock.calls.at(-1)?.[0] as string;
+    expect(insertedHtml).toContain('<blockquote class="twitter-tweet">');
+    expect(insertedHtml).not.toContain('<script');
+
+    // Escape closes sub-picker
+    fireEvent.keyDown(input, { key: 'Escape' });
+    expect(onCloseSubPicker).toHaveBeenCalledTimes(1);
+  });
+
+  it('validates and inserts YouTube URLs (with timestamp & caption) and official iframes in slash-youtube-picker', () => {
+    const onInsertEmbedMarkdown = vi.fn();
+    const onCloseSubPicker = vi.fn();
+    renderMenu({
+      subPicker: 'youtube-embed',
+      onInsertEmbedMarkdown,
+      onCloseSubPicker,
+    });
+
+    expect(screen.getByTestId('slash-youtube-picker')).toBeInTheDocument();
+
+    const input = screen.getByTestId('slash-youtube-input');
+    fireEvent.change(input, { target: { value: 'https://vimeo.com/12345' } });
+    expect(screen.getByTestId('slash-youtube-invalid')).toBeInTheDocument();
+
+    fireEvent.change(input, { target: { value: 'https://youtu.be/dQw4w9WgXcQ?t=1m23s' } });
+    fireEvent.change(screen.getByTestId('slash-youtube-caption'), {
+      target: { value: 'Wykład o Rust' },
+    });
+    const preview = screen.getByTestId('slash-youtube-preview');
+    expect(preview).toHaveTextContent('dQw4w9WgXcQ');
+    expect(preview).toHaveTextContent('1:23');
+
+    fireEvent.click(screen.getByTestId('slash-youtube-insert'));
+    expect(onInsertEmbedMarkdown).toHaveBeenLastCalledWith(
+      '![Wykład o Rust](https://www.youtube.com/watch?v=dQw4w9WgXcQ&t=83s)',
+    );
+
+    // Official iframe snippet
+    fireEvent.change(screen.getByTestId('slash-youtube-caption'), { target: { value: '' } });
+    fireEvent.change(input, {
+      target: {
+        value:
+          '<iframe width="560" height="315" src="https://www.youtube.com/embed/9bZkp7q19f0?start=45" title="Demo"></iframe>',
+      },
+    });
+    expect(screen.getByTestId('slash-youtube-preview')).toHaveTextContent('0:45');
+    fireEvent.keyDown(input, { key: 'Enter' });
+    expect(onInsertEmbedMarkdown).toHaveBeenLastCalledWith(
+      '![Demo](https://www.youtube.com/watch?v=9bZkp7q19f0&t=45s)',
+    );
+
+    fireEvent.keyDown(input, { key: 'Escape' });
+    expect(onCloseSubPicker).toHaveBeenCalledTimes(1);
+  });
+});
+

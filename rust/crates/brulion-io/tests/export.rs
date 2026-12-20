@@ -1819,3 +1819,52 @@ fn html_x_post_embeds_video_mirrors_entities_and_polish_diacritics() {
     assert!(!html.contains("<img src=\"https://fxtwitter.com/"));
     assert!(!html.contains("<img src=\"https://fixupx.com/"));
 }
+
+#[test]
+fn html_youtube_embeds_render_static_cards_without_iframe_or_script() {
+    let note = concat!(
+        "# Filmy z YouTube\n\n",
+        "![Wykład <Rust> & żółw](https://youtu.be/dQw4w9WgXcQ?t=1m23s)\n\n",
+        "{{video https://www.youtube.com/shorts/9bZkp7q19f0}}\n\n",
+        "<iframe width=\"560\" height=\"315\" src=\"https://www.youtube.com/embed/AbCdEf_12-9?start=42\" title=\"Demo &amp; testy\" allowfullscreen></iframe>\n\n",
+        "Inline wideo: ![](https://www.youtube.com/watch?v=dQw4w9WgXcQ) oraz obrazek ![](https://example.com/okladka.png)\n",
+    );
+    let input = ExportInput {
+        files: vec![text("YouTube.md", note)],
+        vault_name: "Skarbiec".to_owned(),
+        ..ExportInput::default()
+    };
+
+    // YouTube URLs must never be collected as downloadable web pictures.
+    let pics = web_picture_targets(&input);
+    assert_eq!(pics, vec!["https://example.com/okladka.png".to_owned()]);
+
+    // Single HTML export renders static escaped cards with zero <iframe> and zero <script>.
+    let html = html_of("html-single", &input, "");
+    assert!(html.contains("class=\"youtube-embed\""), "{html}");
+    assert!(html.contains("Wykład &lt;Rust&gt; &amp; żółw"), "{html}");
+    assert!(html.contains("Demo &amp; testy"), "{html}");
+    assert!(html.contains("1:23"), "{html}");
+    assert!(html.contains("0:42"), "{html}");
+    assert!(html.contains("YouTube Shorts"), "{html}");
+    assert!(
+        html.contains("href=\"https://www.youtube.com/watch?v=dQw4w9WgXcQ&amp;t=83s\""),
+        "{html}"
+    );
+    assert!(
+        html.contains("href=\"https://www.youtube.com/shorts/9bZkp7q19f0\""),
+        "{html}"
+    );
+    assert!(
+        html.contains("href=\"https://www.youtube.com/watch?v=AbCdEf_12-9&amp;t=42s\""),
+        "{html}"
+    );
+    assert!(!html.contains("<iframe"), "{html}");
+    assert!(!html.contains("<script"), "{html}");
+    assert!(!html.contains("<img src=\"https://youtu.be/"));
+    assert!(!html.contains("<img src=\"https://www.youtube.com/"));
+
+    // Markdown export preserves the source byte-for-byte.
+    let md = zip_of(&export_with("markdown-zip", &input));
+    assert_eq!(text_of(&md, "Skarbiec/YouTube.md"), note);
+}

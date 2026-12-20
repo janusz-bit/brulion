@@ -108,6 +108,7 @@ pub mod tokens;
 pub mod types;
 pub mod value;
 pub mod xembed;
+pub mod youtubeembed;
 
 pub use blockclipboard::{
     PlainTextOptions, block_ids_of, blocks_markdown, blocks_plain_text, strip_inline_markup,
@@ -234,4 +235,9 @@ pub use xembed::{
     XEmbedRun, XEmbedSourceKind, XPostEmbed, XPostUrl, is_x_embed_blockquote_open, is_x_post_url,
     is_x_widgets_script_line, parse_x_embed, parse_x_embed_html, parse_x_embed_markdown_image,
     parse_x_post_url,
+};
+pub use youtubeembed::{
+    YouTubeEmbed, YouTubeEmbedSourceKind, YouTubeUrl, format_youtube_timestamp, is_youtube_url,
+    parse_youtube_embed, parse_youtube_embed_html, parse_youtube_embed_macro,
+    parse_youtube_embed_markdown_image, parse_youtube_timestamp, parse_youtube_url,
 };

@@ -57,23 +57,53 @@ export interface AutocompleteTrigger {
   dateGlyph?: string;
 }
 
+export type SlashSubPicker = 'date' | 'x-embed' | 'youtube-embed' | null;
+
 export type SlashActionKind =
   | 'todo'
   | 'heading1'
   | 'heading'
   | 'heading3'
-  | 'code'
-  | 'calc'
-  | 'dataview'
-  | 'mermaid'
-  | 'chart'
   | 'callout'
-  | 'today'
-  | 'date-picker'
+  | 'callout-tip'
+  | 'callout-warning'
+  | 'callout-fold'
+  | 'quote'
+  | 'separator'
+  | 'x-embed'
+  | 'youtube-embed'
   | 'image'
   | 'drawing'
+  | 'embed-note'
+  | 'block-ref'
+  | 'table'
+  | 'calc'
+  | 'inline-calc'
+  | 'query'
+  | 'board'
+  | 'dataview'
+  | 'base'
+  | 'mermaid'
+  | 'chart'
+  | 'math'
+  | 'code'
+  | 'date-picker'
+  | 'today'
+  | 'due-date'
+  | 'reminder'
+  | 'alarm'
+  | 'habit'
+  | 'workout'
   | 'ai-writing'
-  | 'separator'
+  | 'flashcard'
+  | 'cloze'
+  | 'highlight'
+  | 'footnote'
+  | 'comment'
+  | 'property'
+  | 'macro'
+  | 'encrypt-inline'
+  | 'template'
   | 'extension';
 
 export interface AutocompleteOption {
@@ -86,6 +116,10 @@ export interface AutocompleteOption {
   action?: SlashActionKind;
   extensionId?: string;
   commandId?: string;
+  /** Optional caret offset relative to start of `insertText` after insertion. */
+  caretOffset?: number;
+  /** Optional selection range `[start, end]` relative to start of `insertText` after insertion. */
+  selectRange?: [number, number];
   /** Additive Milestone 6A fields */
   group?: string;
   groupLabel?: string;
@@ -98,6 +132,34 @@ export interface AutocompleteOption {
   blockRefPageId?: string;
   blockRefBlockId?: string;
   blockRefExplicitId?: string;
+}
+
+/**
+ * Computes the caret / selection range inside the block after applying an autocomplete option.
+ */
+export function computeAutocompleteSelection(
+  option: AutocompleteOption,
+  beforeLen: number,
+  insertLen: number,
+): { start: number; end: number } {
+  if (option.selectRange) {
+    const rawStart = Math.max(0, Math.min(insertLen, option.selectRange[0]));
+    const rawEnd = Math.max(rawStart, Math.min(insertLen, option.selectRange[1]));
+    return { start: beforeLen + rawStart, end: beforeLen + rawEnd };
+  }
+  if (option.caretOffset !== undefined) {
+    const offset = Math.max(0, Math.min(insertLen, option.caretOffset));
+    return { start: beforeLen + offset, end: beforeLen + offset };
+  }
+  if (option.action === 'code') {
+    const offset = Math.min(insertLen, 4);
+    return { start: beforeLen + offset, end: beforeLen + offset };
+  }
+  if (option.action === 'calc' || option.action === 'math') {
+    const offset = Math.min(insertLen, 8);
+    return { start: beforeLen + offset, end: beforeLen + offset };
+  }
+  return { start: beforeLen + insertLen, end: beforeLen + insertLen };
 }
 
 function addLocalDays(iso: string, days: number): string {
@@ -671,8 +733,22 @@ export function buildAutocompleteOptions({
     }));
   }
 
-  // Slash commands
+  // Slash commands — organized by category so browsing `/` reveals every Brulion capability.
+  const grpBasics = t('slashGroupBasics');
+  const grpMedia = t('slashGroupMedia');
+  const grpBlocks = t('slashGroupBlocks');
+  const grpDates = t('slashGroupDates');
+  const grpNotes = t('slashGroupNotes');
+  const grpExtensions = t('slashGroupExtensions');
+
+  const habitInsert = t('slashHabitInsert');
+  const workoutInsert = t('slashWorkoutInsert');
+  const habitValueStart = habitInsert.indexOf(':: ');
+  const habitSelectRange: [number, number] | undefined =
+    habitValueStart >= 0 ? [habitValueStart + 3, habitInsert.length] : undefined;
+
   const builtIn: Array<AutocompleteOption & { keywords: string[] }> = [
+    // ── Basics & structure ──
     {
       id: 'slash-todo',
       label: t('slashTodoTitle'),
@@ -680,16 +756,9 @@ export function buildAutocompleteOptions({
       badge: 'TODO',
       kind: 'slash',
       action: 'todo',
+      group: 'basics',
+      groupLabel: grpBasics,
       keywords: ['todo', 'task', 'zadanie', 'aufgabe', 'checkbox'],
-    },
-    {
-      id: 'slash-ai',
-      label: t('blockMenuAiWriting'),
-      description: t('writingTitle'),
-      badge: 'AI',
-      kind: 'slash',
-      action: 'ai-writing',
-      keywords: ['ai', 'writing', 'rewrite', 'summarize', 'asystent', 'pisanie', 'ki'],
     },
     {
       id: 'slash-heading',
@@ -699,6 +768,8 @@ export function buildAutocompleteOptions({
       kind: 'slash',
       action: 'heading',
       insertText: '## ',
+      group: 'basics',
+      groupLabel: grpBasics,
       keywords: ['heading', 'h2', 'naglowek', 'uberschrift', 'title'],
     },
     {
@@ -709,6 +780,8 @@ export function buildAutocompleteOptions({
       kind: 'slash',
       action: 'heading1',
       insertText: '# ',
+      group: 'basics',
+      groupLabel: grpBasics,
       keywords: ['h1', 'heading1', 'tytul', 'naglowek 1', 'uberschrift 1'],
     },
     {
@@ -719,25 +792,124 @@ export function buildAutocompleteOptions({
       kind: 'slash',
       action: 'heading3',
       insertText: '### ',
+      group: 'basics',
+      groupLabel: grpBasics,
       keywords: ['h3', 'heading3', 'podtytul', 'naglowek 3', 'uberschrift 3'],
     },
     {
-      id: 'slash-date-picker',
-      label: t('slashDatePickerTitle'),
-      description: t('slashDatePickerDesc'),
+      id: 'slash-callout',
+      label: t('slashCalloutTitle'),
+      description: t('slashCalloutDesc'),
+      badge: 'NOTE',
       kind: 'slash',
-      action: 'date-picker',
+      action: 'callout',
+      insertText: '> [!NOTE] ',
+      group: 'basics',
+      groupLabel: grpBasics,
+      keywords: ['callout', 'note', 'ramka', 'uwaga', 'hinweis', 'admonition'],
+    },
+    {
+      id: 'slash-callout-tip',
+      label: t('slashCalloutTipTitle'),
+      description: t('slashCalloutTipDesc'),
+      badge: 'TIP',
+      kind: 'slash',
+      action: 'callout-tip',
+      insertText: '> [!TIP] ',
+      group: 'basics',
+      groupLabel: grpBasics,
+      keywords: ['tip', 'wskazowka', 'tipp', 'callout tip', 'ramka wskazowka'],
+    },
+    {
+      id: 'slash-callout-warning',
+      label: t('slashCalloutWarningTitle'),
+      description: t('slashCalloutWarningDesc'),
+      badge: 'WARN',
+      kind: 'slash',
+      action: 'callout-warning',
+      insertText: '> [!WARNING] ',
+      group: 'basics',
+      groupLabel: grpBasics,
+      keywords: ['warning', 'ostrzezenie', 'warnung', 'alert', 'callout warning'],
+    },
+    {
+      id: 'slash-callout-fold',
+      label: t('slashCalloutFoldTitle'),
+      description: t('slashCalloutFoldDesc'),
+      badge: 'FOLD',
+      kind: 'slash',
+      action: 'callout-fold',
+      insertText: '> [!NOTE]- ',
+      group: 'basics',
+      groupLabel: grpBasics,
+      keywords: ['fold', 'collapsible', 'toggle', 'zwijana', 'ukryj', 'klappbar', 'spoiler'],
+    },
+    {
+      id: 'slash-quote',
+      label: t('slashQuoteTitle'),
+      description: t('slashQuoteDesc'),
+      badge: '>',
+      kind: 'slash',
+      action: 'quote',
+      insertText: '> ',
+      group: 'basics',
+      groupLabel: grpBasics,
+      keywords: ['quote', 'blockquote', 'cytat', 'zitat'],
+    },
+    {
+      id: 'slash-separator',
+      label: t('slashSeparatorTitle'),
+      description: t('slashSeparatorDesc'),
+      badge: '---',
+      kind: 'slash',
+      action: 'separator',
+      insertText: '---',
+      group: 'basics',
+      groupLabel: grpBasics,
+      keywords: ['separator', 'divider', 'hr', 'linia', 'trennlinie'],
+    },
+
+    // ── Media & embeds ──
+    {
+      id: 'slash-x-embed',
+      label: t('slashXEmbedTitle'),
+      description: t('slashXEmbedDesc'),
+      badge: 'X',
+      kind: 'slash',
+      action: 'x-embed',
+      group: 'media',
+      groupLabel: grpMedia,
       keywords: [
-        'date',
-        'data',
-        'termin',
-        'reminder',
-        'przypomnienie',
-        'alarm',
-        'jutro',
-        'tomorrow',
-        'morgen',
-        'schedule',
+        'x',
+        'twitter',
+        'tweet',
+        'post',
+        'x.com',
+        'embed x',
+        'post z x',
+        'osadz post',
+        'wpis',
+      ],
+    },
+    {
+      id: 'slash-youtube-embed',
+      label: t('slashYouTubeTitle'),
+      description: t('slashYouTubeDesc'),
+      badge: 'YT',
+      kind: 'slash',
+      action: 'youtube-embed',
+      group: 'media',
+      groupLabel: grpMedia,
+      keywords: [
+        'yt',
+        'youtube',
+        'video',
+        'film',
+        'filmik',
+        'wideo',
+        'youtu.be',
+        'shorts',
+        'embed video',
       ],
     },
     {
@@ -747,6 +919,8 @@ export function buildAutocompleteOptions({
       badge: 'IMG',
       kind: 'slash',
       action: 'image',
+      group: 'media',
+      groupLabel: grpMedia,
       keywords: [
         'image',
         'img',
@@ -768,17 +942,49 @@ export function buildAutocompleteOptions({
       badge: 'SVG',
       kind: 'slash',
       action: 'drawing',
+      group: 'media',
+      groupLabel: grpMedia,
       keywords: ['draw', 'drawing', 'svg', 'sketch', 'rysunek', 'szkic', 'zeichnung', 'excalidraw'],
     },
     {
-      id: 'slash-code',
-      label: t('slashCodeTitle'),
-      description: t('slashCodeDesc'),
-      badge: '```',
+      id: 'slash-embed-note',
+      label: t('slashEmbedNoteTitle'),
+      description: t('slashEmbedNoteDesc'),
+      badge: '![[]]',
       kind: 'slash',
-      action: 'code',
-      insertText: '```\n\n```',
-      keywords: ['code', 'kod', 'fence', 'snippet', 'blok'],
+      action: 'embed-note',
+      insertText: '![[]]',
+      caretOffset: 3,
+      group: 'media',
+      groupLabel: grpMedia,
+      keywords: ['embed', 'transclusion', 'osadz notatke', 'osadz strone', 'einbetten', 'wiki'],
+    },
+    {
+      id: 'slash-block-ref',
+      label: t('slashBlockRefTitle'),
+      description: t('slashBlockRefDesc'),
+      badge: '(())',
+      kind: 'slash',
+      action: 'block-ref',
+      insertText: '(())',
+      caretOffset: 2,
+      group: 'media',
+      groupLabel: grpMedia,
+      keywords: ['blockref', 'block', 'odnosnik', 'referencja', 'blockverweis', 'link bloku'],
+    },
+
+    // ── Data, formulas & dynamic blocks ──
+    {
+      id: 'slash-table',
+      label: t('slashTableTitle'),
+      description: t('slashTableDesc'),
+      badge: 'TABLE',
+      kind: 'slash',
+      action: 'table',
+      insertText: '| Item | Value |\n| --- | --: |\n| A | 10 |\n| B | 20 |\n| Total | =sum(above) |',
+      group: 'blocks',
+      groupLabel: grpBlocks,
+      keywords: ['table', 'tabela', 'tabelle', 'spreadsheet', 'arkusz', 'sum'],
     },
     {
       id: 'slash-calc',
@@ -788,17 +994,72 @@ export function buildAutocompleteOptions({
       kind: 'slash',
       action: 'calc',
       insertText: '```calc\n\n```',
-      keywords: ['calc', 'kalkulator', 'math', 'rechner', 'formula'],
+      caretOffset: 8,
+      group: 'blocks',
+      groupLabel: grpBlocks,
+      keywords: ['calc', 'calculator', 'kalkulator', 'rechner', 'obliczenia', 'formula'],
+    },
+    {
+      id: 'slash-inline-calc',
+      label: t('slashInlineCalcTitle'),
+      description: t('slashInlineCalcDesc'),
+      badge: '`=`',
+      kind: 'slash',
+      action: 'inline-calc',
+      insertText: '`= `',
+      caretOffset: 3,
+      group: 'blocks',
+      groupLabel: grpBlocks,
+      keywords: ['inline calc', 'wynik', 'obliczenie', 'wyrazenie', 'expr', 'ergebnis'],
+    },
+    {
+      id: 'slash-query',
+      label: t('slashQueryTitle'),
+      description: t('slashQueryDesc'),
+      badge: 'query',
+      kind: 'slash',
+      action: 'query',
+      insertText: '```query\ntype:tasks status:open sort:due\n```',
+      group: 'blocks',
+      groupLabel: grpBlocks,
+      keywords: ['query', 'zapytanie', 'abfrage', 'filter', 'filtr', 'live tasks'],
+    },
+    {
+      id: 'slash-board',
+      label: t('slashBoardTitle'),
+      description: t('slashBoardDesc'),
+      badge: 'board',
+      kind: 'slash',
+      action: 'board',
+      insertText: '```query\ntype:tasks view:board\n```',
+      group: 'blocks',
+      groupLabel: grpBlocks,
+      keywords: ['board', 'kanban', 'tablica', 'kolumny', 'spalten'],
     },
     {
       id: 'slash-dataview',
       label: t('slashDataviewTitle'),
       description: t('slashDataviewDesc'),
-      badge: 'TABLE',
+      badge: 'DQL',
       kind: 'slash',
       action: 'dataview',
       insertText: '```dataview\nTABLE status\nFROM #brulion\n```',
-      keywords: ['dataview', 'table', 'tabela', 'tabelle', 'query'],
+      group: 'blocks',
+      groupLabel: grpBlocks,
+      keywords: ['dataview', 'dql', 'live query', 'tabela dataview'],
+    },
+    {
+      id: 'slash-base',
+      label: t('slashBaseTitle'),
+      description: t('slashBaseDesc'),
+      badge: 'base',
+      kind: 'slash',
+      action: 'base',
+      insertText:
+        '```base\nfilters:\n  and:\n    - file.ext == "md"\nviews:\n  - type: table\n    name: Table\n    order: [file.name, tags]\n```',
+      group: 'blocks',
+      groupLabel: grpBlocks,
+      keywords: ['base', 'bases', 'database', 'baza', 'baza danych', 'datenbank', 'cards'],
     },
     {
       id: 'slash-mermaid',
@@ -808,7 +1069,9 @@ export function buildAutocompleteOptions({
       kind: 'slash',
       action: 'mermaid',
       insertText: '```mermaid\nflowchart TD\n  A --> B\n```',
-      keywords: ['mermaid', 'diagram', 'flowchart', 'schemat'],
+      group: 'blocks',
+      groupLabel: grpBlocks,
+      keywords: ['mermaid', 'diagram', 'flowchart', 'schemat', 'sequence'],
     },
     {
       id: 'slash-chart',
@@ -819,17 +1082,58 @@ export function buildAutocompleteOptions({
       action: 'chart',
       insertText:
         '| Label | Value |\n| --- | --: |\n| A | 10 |\n| B | 20 |\n| C | 15 |\n\n```chart\ntype: bar\nx: Label\ny: Value\n```',
-      keywords: ['chart', 'wykres', 'diagramm', 'bar', 'line'],
+      group: 'blocks',
+      groupLabel: grpBlocks,
+      keywords: ['chart', 'wykres', 'diagramm', 'bar', 'line', 'pie'],
     },
     {
-      id: 'slash-callout',
-      label: t('slashCalloutTitle'),
-      description: t('slashCalloutDesc'),
-      badge: 'NOTE',
+      id: 'slash-math',
+      label: t('slashMathTitle'),
+      description: t('slashMathDesc'),
+      badge: 'LaTeX',
       kind: 'slash',
-      action: 'callout',
-      insertText: '> [!NOTE] ',
-      keywords: ['callout', 'note', 'ramka', 'uwaga', 'hinweis'],
+      action: 'math',
+      insertText: '```math\n\n```',
+      caretOffset: 8,
+      group: 'blocks',
+      groupLabel: grpBlocks,
+      keywords: ['math', 'latex', 'katex', 'wzor', 'rownanie', 'matematyka', 'formel'],
+    },
+    {
+      id: 'slash-code',
+      label: t('slashCodeTitle'),
+      description: t('slashCodeDesc'),
+      badge: '```',
+      kind: 'slash',
+      action: 'code',
+      insertText: '```\n\n```',
+      caretOffset: 4,
+      group: 'blocks',
+      groupLabel: grpBlocks,
+      keywords: ['code', 'kod', 'fence', 'snippet', 'blok kodu'],
+    },
+
+    // ── Dates, reminders & tracking ──
+    {
+      id: 'slash-date-picker',
+      label: t('slashDatePickerTitle'),
+      description: t('slashDatePickerDesc'),
+      kind: 'slash',
+      action: 'date-picker',
+      group: 'dates',
+      groupLabel: grpDates,
+      keywords: [
+        'date',
+        'data',
+        'termin',
+        'reminder',
+        'przypomnienie',
+        'alarm',
+        'jutro',
+        'tomorrow',
+        'morgen',
+        'schedule',
+      ],
     },
     {
       id: 'slash-today',
@@ -839,17 +1143,195 @@ export function buildAutocompleteOptions({
       kind: 'slash',
       action: 'today',
       insertText: todayDate,
-      keywords: ['today', 'dzis', 'date', 'data', 'heute', 'datum'],
+      group: 'dates',
+      groupLabel: grpDates,
+      keywords: ['today', 'dzis', 'dzisiaj', 'heute', 'datum'],
     },
     {
-      id: 'slash-separator',
-      label: t('slashSeparatorTitle'),
-      description: t('slashSeparatorDesc'),
-      badge: '---',
+      id: 'slash-due-date',
+      label: t('slashDueDateTitle'),
+      description: t('slashDueDateDesc'),
+      badge: '📅',
       kind: 'slash',
-      action: 'separator',
-      insertText: '---',
-      keywords: ['separator', 'divider', 'hr', 'linia', 'trennlinie'],
+      action: 'due-date',
+      insertText: '📅 ',
+      group: 'dates',
+      groupLabel: grpDates,
+      keywords: ['due', 'deadline', 'termin zadania', 'fallig', 'do kiedy'],
+    },
+    {
+      id: 'slash-reminder',
+      label: t('slashReminderTitle'),
+      description: t('slashReminderDesc'),
+      badge: '⏰',
+      kind: 'slash',
+      action: 'reminder',
+      insertText: '⏰ ',
+      group: 'dates',
+      groupLabel: grpDates,
+      keywords: ['remind', 'przypomnij', 'erinnerung', 'notification', 'powiadomienie'],
+    },
+    {
+      id: 'slash-alarm',
+      label: t('slashAlarmTitle'),
+      description: t('slashAlarmDesc'),
+      badge: '⏰!',
+      kind: 'slash',
+      action: 'alarm',
+      insertText: '⏰! ',
+      group: 'dates',
+      groupLabel: grpDates,
+      keywords: ['alarm', 'budzik', 'wecker', 'dzwonek', 'glosny'],
+    },
+    {
+      id: 'slash-habit',
+      label: t('slashHabitTitle'),
+      description: t('slashHabitDesc'),
+      badge: 'habit::',
+      kind: 'slash',
+      action: 'habit',
+      insertText: habitInsert,
+      selectRange: habitSelectRange,
+      group: 'dates',
+      groupLabel: grpDates,
+      keywords: ['habit', 'nawyk', 'nawyki', 'gewohnheit', 'rutyna', 'tracker'],
+    },
+    {
+      id: 'slash-workout',
+      label: t('slashWorkoutTitle'),
+      description: t('slashWorkoutDesc'),
+      badge: workoutInsert.trim(),
+      kind: 'slash',
+      action: 'workout',
+      insertText: workoutInsert,
+      group: 'dates',
+      groupLabel: grpDates,
+      keywords: ['workout', 'trening', 'gym', 'training', 'cwiczenia', 'exercise'],
+    },
+
+    // ── Note tools, learning & privacy ──
+    {
+      id: 'slash-ai',
+      label: t('blockMenuAiWriting'),
+      description: t('writingTitle'),
+      badge: 'AI',
+      kind: 'slash',
+      action: 'ai-writing',
+      group: 'notes',
+      groupLabel: grpNotes,
+      keywords: ['ai', 'writing', 'rewrite', 'summarize', 'asystent', 'pisanie', 'ki'],
+    },
+    {
+      id: 'slash-flashcard',
+      label: t('slashFlashcardTitle'),
+      description: t('slashFlashcardDesc'),
+      badge: '::',
+      kind: 'slash',
+      action: 'flashcard',
+      insertText: ' :: ',
+      group: 'notes',
+      groupLabel: grpNotes,
+      keywords: ['flashcard', 'card', 'fiszka', 'fiszki', 'srs', 'anki', 'lernkarte', 'lernkarten'],
+    },
+    {
+      id: 'slash-cloze',
+      label: t('slashClozeTitle'),
+      description: t('slashClozeDesc'),
+      badge: 'c1::',
+      kind: 'slash',
+      action: 'cloze',
+      insertText: '{{c1::}}',
+      caretOffset: 6,
+      group: 'notes',
+      groupLabel: grpNotes,
+      keywords: ['cloze', 'luka', 'luki', 'luckentext', 'anki cloze', 'uzupelnianka'],
+    },
+    {
+      id: 'slash-highlight',
+      label: t('slashHighlightTitle'),
+      description: t('slashHighlightDesc'),
+      badge: '==',
+      kind: 'slash',
+      action: 'highlight',
+      insertText: '====',
+      caretOffset: 2,
+      group: 'notes',
+      groupLabel: grpNotes,
+      keywords: ['highlight', 'mark', 'zakreslenie', 'podswietlenie', 'markierung'],
+    },
+    {
+      id: 'slash-footnote',
+      label: t('slashFootnoteTitle'),
+      description: t('slashFootnoteDesc'),
+      badge: '^[]',
+      kind: 'slash',
+      action: 'footnote',
+      insertText: '^[]',
+      caretOffset: 2,
+      group: 'notes',
+      groupLabel: grpNotes,
+      keywords: ['footnote', 'przypis', 'fussnote', 'odnosnik dolny'],
+    },
+    {
+      id: 'slash-comment',
+      label: t('slashCommentTitle'),
+      description: t('slashCommentDesc'),
+      badge: '%%',
+      kind: 'slash',
+      action: 'comment',
+      insertText: '%%%%',
+      caretOffset: 2,
+      group: 'notes',
+      groupLabel: grpNotes,
+      keywords: ['comment', 'hidden', 'komentarz', 'ukryty', 'kommentar'],
+    },
+    {
+      id: 'slash-property',
+      label: t('slashPropertyTitle'),
+      description: t('slashPropertyDesc'),
+      badge: 'key::',
+      kind: 'slash',
+      action: 'property',
+      insertText: 'key:: ',
+      selectRange: [0, 3],
+      group: 'notes',
+      groupLabel: grpNotes,
+      keywords: ['property', 'meta', 'field', 'wlasciwosc', 'pole', 'eigenschaft'],
+    },
+    {
+      id: 'slash-macro',
+      label: t('slashMacroTitle'),
+      description: t('slashMacroDesc'),
+      badge: '{{}}',
+      kind: 'slash',
+      action: 'macro',
+      insertText: '{{}}',
+      caretOffset: 2,
+      group: 'notes',
+      groupLabel: grpNotes,
+      keywords: ['macro', 'makro', 'snippet', 'expand', 'skrot'],
+    },
+    {
+      id: 'slash-encrypt',
+      label: t('slashEncryptTitle'),
+      description: t('slashEncryptDesc'),
+      badge: 'AES',
+      kind: 'slash',
+      action: 'encrypt-inline',
+      group: 'notes',
+      groupLabel: grpNotes,
+      keywords: ['encrypt', 'secret', 'szyfruj', 'szyfrowanie', 'haslo', 'verschlusseln', 'geheim'],
+    },
+    {
+      id: 'slash-template',
+      label: t('slashTemplateTitle'),
+      description: t('slashTemplateDesc'),
+      badge: 'TPL',
+      kind: 'slash',
+      action: 'template',
+      group: 'notes',
+      groupLabel: grpNotes,
+      keywords: ['template', 'szablon', 'vorlage', 'wzorzec'],
     },
   ];
 
@@ -864,6 +1346,8 @@ export function buildAutocompleteOptions({
         action: 'extension' as const,
         extensionId: ext.id,
         commandId: cmd.id,
+        group: 'extensions',
+        groupLabel: grpExtensions,
         keywords: [ext.name, cmd.title, 'extension', 'rozszerzenie', 'erweiterung'],
       })),
     );
@@ -884,7 +1368,7 @@ export function buildAutocompleteOptions({
         .map((entry) => entry.item)
     : all;
 
-  return filtered.slice(0, 14);
+  return filtered;
 }
 
 export interface EditorAutocompleteProps {

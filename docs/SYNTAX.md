@@ -2662,6 +2662,37 @@ The HTML exports render embedded X posts as static, HTML-escaped `<figure class=
 with zero `<script>` tags (inline X embeds inside a paragraph become plain external links).
 Markdown, Obsidian, and Logseq exports preserve the source verbatim.
 
+### Embedded YouTube videos
+
+A YouTube video can be embedded in three formats, all kept untouched in the Markdown file and
+parsed offline in pure Rust (`brulion-markdown::youtubeembed`):
+
+1. **Obsidian-compatible URL embeds** — `![](https://www.youtube.com/watch?v=<id>)`,
+   `![Caption](https://youtu.be/<id>?t=1m23s)`, `![](<https://www.youtube.com/…>)`,
+   `![[https://www.youtube.com/watch?v=<id>]]`, or `![[https://youtu.be/<id>|Caption]]`.
+2. **Logseq-compatible video macro** — `{{video https://www.youtube.com/watch?v=<id>}}`.
+3. **Official YouTube `<iframe>` snippet** — pasted verbatim from YouTube's "Share → Embed" dialog
+   (`<iframe … src="https://www.youtube.com/embed/<id>" …></iframe>` or `youtube-nocookie.com`).
+   Unclosed `<iframe>` tags, nested tags inside `<iframe>`, or trailing content are rejected.
+
+Supported hosts are `youtube.com`, `www.youtube.com`, `m.youtube.com`, `music.youtube.com`,
+`youtu.be`, `www.youtu.be`, `youtube-nocookie.com`, and `www.youtube-nocookie.com`; supported paths
+are `/watch?v=<id>`, `/<id>` (on `youtu.be`), `/embed/<id>`, `/shorts/<id>`, `/live/<id>`, and
+`/v/<id>`, with strict 11-character YouTube video IDs (`[A-Za-z0-9_-]{11}`), optional start
+timestamps (`t`, `start`, `time_continue`, or `#t=`, up to 86 400 s), and optional `list=`
+playlists. YouTube URLs are excluded from web-picture downloading and page transclusions.
+
+**Offline-first rendering and privacy:** by default, Brulion renders a native offline card (title
+or caption, video ID, optional start-time and Shorts badges, **Play video**, and **Open on
+YouTube**) making zero network requests and mounting zero `<iframe>` elements. Clicking **Play
+video** loads YouTube's privacy-enhanced player (`https://www.youtube-nocookie.com/embed/<id>?rel=0`)
+inside a sandboxed `<iframe>` with `referrerPolicy="strict-origin-when-cross-origin"` (required by
+YouTube's embed player to avoid Error 153), and switches back to the offline card on click.
+
+The HTML exports render embedded YouTube videos as static, HTML-escaped `<figure class="youtube-embed">`
+cards with zero `<script>` or `<iframe>` tags (inline YouTube embeds inside a paragraph become plain
+external links). Markdown, Obsidian, and Logseq exports preserve the source verbatim.
+
 ### Encrypted text
 
 Text under a password, in the format of Obsidian's **Meld Encrypt** plugin, so one notebook opens

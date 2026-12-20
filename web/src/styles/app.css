@@ -9794,12 +9794,16 @@ input[type='checkbox'].b-switch:focus-visible {
   outline-offset: 1px;
 }
 
-/* Slash Menu & Natural-Language Date Picker */
+/* Slash Menu, Natural-Language Date Picker & Embed Pickers */
 .slash-menu__head {
+  position: sticky;
+  top: -4px;
+  z-index: 2;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: var(--brulion-space-2);
+  background: var(--brulion-bg-elevated);
 }
 
 .slash-menu__date-shortcut {
@@ -9817,6 +9821,47 @@ input[type='checkbox'].b-switch:focus-visible {
 .slash-date-picker {
   min-width: 310px;
   max-width: 400px;
+}
+
+.slash-embed-picker {
+  width: min(400px, calc(100vw - 24px));
+  max-width: 420px;
+}
+
+.slash-embed-picker__textarea {
+  width: 100%;
+  min-height: 58px;
+  max-height: 140px;
+  resize: vertical;
+  font-family: var(--brulion-font-mono);
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+.slash-embed-picker__caption {
+  width: 100%;
+  font-size: var(--brulion-text-label);
+}
+
+.slash-embed-picker__quote {
+  margin: 0;
+  font-size: var(--brulion-text-label);
+  line-height: 1.4;
+  color: var(--brulion-fg);
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
+
+.slash-embed-picker__url {
+  margin: 0;
+  font-size: 11px;
+  color: var(--brulion-fg-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .slash-date-picker__head {

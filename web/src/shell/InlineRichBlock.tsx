@@ -28,6 +28,7 @@ import type {
   RichTableBlock,
   RichTransclusion,
   RichXEmbedBlock,
+  RichYouTubeEmbedBlock,
 } from '@/rpc';
 import { useAppStore } from '@/store/appStore';
 import { BaseBlockRenderer, type BaseCellChange } from '@/views/BasesView';
@@ -44,6 +45,8 @@ import {
 } from './RichPageBlocks';
 import { XPostEmbedCard } from './XPostEmbedCard';
 import { parseXEmbedFallback } from './xEmbedFallback';
+import { YouTubeEmbedCard } from './YouTubeEmbedCard';
+import { parseYouTubeEmbedFallback } from './youtubeEmbedFallback';
 
 export type InlineRichKind =
   | 'code'
@@ -56,7 +59,8 @@ export type InlineRichKind =
   | 'chart'
   | 'base'
   | 'transclusion'
-  | 'xEmbed';
+  | 'xEmbed'
+  | 'youtubeEmbed';
 
 export interface DetectedInlineRichBlock {
   kind: InlineRichKind;
@@ -78,6 +82,7 @@ export interface DetectedInlineRichBlock {
   baseBlock?: RichBaseBlock;
   transclusion?: { item: RichTransclusion; index: number };
   xEmbedBlock?: RichXEmbedBlock;
+  youtubeEmbedBlock?: RichYouTubeEmbedBlock;
 }
 
 const IMAGE_AUDIO_VIDEO_PDF_RE =
@@ -338,6 +343,43 @@ export function detectInlineRichBlock(
     };
   }
 
+  // 4c. Embedded YouTube video (`![](https://youtube.com/...)`, `![[https://youtu.be/...]]`,
+  //     `{{video https://...}}`, or `<iframe src="https://www.youtube.com/embed/..."></iframe>`).
+  //     Check backend-parsed `richBlocks.youtubeEmbeds` first by source, falling back to the TS
+  //     parser while `richBlocks` is loading or before save.
+  const matchedBackendYouTube = matchRichBySourceStrict(
+    richBlocks?.youtubeEmbeds,
+    trimmed,
+    occurrenceIndex,
+  );
+  if (matchedBackendYouTube) {
+    return {
+      kind: 'youtubeEmbed',
+      body: trimmed,
+      youtubeEmbedBlock: matchedBackendYouTube,
+      richBlocksLoaded,
+      richKey: `youtubeEmbed:${matchedBackendYouTube.index}`,
+    };
+  }
+  const ytFallback = parseYouTubeEmbedFallback(trimmed, occurrenceIndex);
+  if (ytFallback) {
+    const candidateAtIndex = richBlocks?.youtubeEmbeds?.[occurrenceIndex];
+    const matchedByIdentity =
+      candidateAtIndex &&
+      candidateAtIndex.videoId === ytFallback.videoId &&
+      candidateAtIndex.sourceKind === ytFallback.sourceKind
+        ? candidateAtIndex
+        : undefined;
+    const youtubeEmbedBlock = matchedByIdentity ?? ytFallback;
+    return {
+      kind: 'youtubeEmbed',
+      body: trimmed,
+      youtubeEmbedBlock,
+      richBlocksLoaded,
+      richKey: matchedByIdentity ? `youtubeEmbed:${matchedByIdentity.index}` : undefined,
+    };
+  }
+
   // 5. Standalone note/block transclusion (`![[Note]]`, `!((block-id))`, or `{{embed [[Note]]}}`)
   const transMatch =
     /^!\[\[([^\]\n]+)\]\]$/.exec(trimmed) ??
@@ -533,6 +575,8 @@ export function InlineRichBlock({
         return t('richInlineKindTransclusion');
       case 'xEmbed':
         return t('richInlineKindXEmbed');
+      case 'youtubeEmbed':
+        return t('richInlineKindYouTubeEmbed');
     }
   };
 
@@ -562,6 +606,7 @@ export function InlineRichBlock({
           <FileText size={13} aria-hidden="true" />
         );
       case 'xEmbed':
+      case 'youtubeEmbed':
         return <Link2 size={13} aria-hidden="true" />;
     }
   };
@@ -721,6 +766,28 @@ export function InlineRichBlock({
         onKeyDown={handleCardKeyDown}
       >
         <XPostEmbedCard embed={detected.xEmbedBlock} onEditSource={onEditSource} />
+      </div>
+    );
+  }
+
+  if (detected.kind === 'youtubeEmbed' && detected.youtubeEmbedBlock) {
+    return (
+      <div
+        className={cardClasses}
+        role="group"
+        tabIndex={0}
+        aria-label={t('richInlineAria', { kind: kindLabel() })}
+        data-kind="youtubeEmbed"
+        data-testid={`inline-rich-block-${block.id}`}
+        onClick={(e) => e.stopPropagation()}
+        onDoubleClick={(e) => {
+          if ((e.target as HTMLElement).closest('button, input, textarea, a, iframe')) return;
+          e.stopPropagation();
+          onEditSource();
+        }}
+        onKeyDown={handleCardKeyDown}
+      >
+        <YouTubeEmbedCard embed={detected.youtubeEmbedBlock} onEditSource={onEditSource} />
       </div>
     );
   }
