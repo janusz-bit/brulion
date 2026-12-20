@@ -13,7 +13,7 @@ use std::collections::HashMap;
 use std::io::{Read, Write};
 use std::path::PathBuf;
 use std::process::{Child, ChildStdin, Command, ExitStatus, Stdio};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, TryLockError, mpsc};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -719,6 +719,15 @@ struct PtySessionHandle {
     shell: String,
     uses_pty: bool,
     running: Arc<AtomicBool>,
+    /// True once the OS child has exited (or its wait status can no longer be retrieved).
+    child_exited: AtomicBool,
+    /// True once `terminate()` explicitly ended the session.
+    terminated: AtomicBool,
+    /// Number of active output reader threads (`stdout`, and `stderr` in pipe mode) that have not
+    /// yet drained their pipe to EOF into `terminal`. `running` stays `true` until this reaches 0
+    /// (unless `terminated` is set), preventing callers from observing `running == false` before
+    /// trailing output bytes are visible.
+    pending_readers: AtomicUsize,
     exit_code: Arc<Mutex<Option<i32>>>,
     terminal: Arc<Mutex<Terminal>>,
     stdin: Arc<Mutex<Option<ChildStdin>>>,
@@ -761,13 +770,47 @@ fn spawn_input_writer(stdin: Arc<Mutex<Option<ChildStdin>>>) -> mpsc::Sender<Vec
 }
 
 impl PtySessionHandle {
+    /// Transitions `running` to `false` once the session is either explicitly terminated or both
+    /// the OS child has exited and every output reader thread has drained its pipe to EOF.
+    ///
+    /// Both `child_exited` and `pending_readers` use `Ordering::SeqCst` so whichever side finishes
+    /// second is guaranteed to observe the other's update and clear `running`.
+    fn sync_running(&self) {
+        if self.terminated.load(Ordering::SeqCst)
+            || (self.child_exited.load(Ordering::SeqCst)
+                && self.pending_readers.load(Ordering::SeqCst) == 0)
+        {
+            self.running.store(false, Ordering::SeqCst);
+        }
+    }
+
+    /// Marks one output reader thread (`stdout` or `stderr`) as drained to EOF and updates
+    /// `running` if the child has already exited.
+    fn finish_reader(&self) {
+        let prev = self
+            .pending_readers
+            .try_update(Ordering::SeqCst, Ordering::SeqCst, |n| {
+                Some(n.saturating_sub(1))
+            })
+            .unwrap_or(0);
+        debug_assert!(
+            prev > 0,
+            "finish_reader called more times than active output readers"
+        );
+        if prev <= 1 {
+            self.sync_running();
+        }
+    }
+
     /// Records that the child ended with `status` (the first record wins).
     fn record_exit(&self, status: ExitStatus) {
         let mut ec = self.exit_code.lock().unwrap_or_else(|e| e.into_inner());
         if ec.is_none() {
             *ec = exit_status_to_code(status);
         }
-        self.running.store(false, Ordering::SeqCst);
+        drop(ec);
+        self.child_exited.store(true, Ordering::SeqCst);
+        self.sync_running();
     }
 
     /// Reaps the child if it has exited, without blocking. Returns `true` once there is no child
@@ -779,8 +822,11 @@ impl PtySessionHandle {
         };
         match child.try_wait() {
             Ok(Some(status)) => {
+                // Record exit_code and child_exited BEFORE releasing `self.child` so a concurrent
+                // `poll_exit()` observing `None` (e.g. the stdout reader thread right before
+                // dropping `flush_tx`) is guaranteed to see the recorded exit status. Lock order
+                // is strictly `self.child` -> `self.exit_code`.
                 *guard = None;
-                drop(guard);
                 self.record_exit(status);
                 true
             }
@@ -788,8 +834,8 @@ impl PtySessionHandle {
             Err(_) => {
                 // The status can no longer be had (nothing to report); stop waiting for it.
                 *guard = None;
-                drop(guard);
-                self.running.store(false, Ordering::SeqCst);
+                self.child_exited.store(true, Ordering::SeqCst);
+                self.sync_running();
                 true
             }
         }
@@ -797,6 +843,7 @@ impl PtySessionHandle {
 
     fn info(&self) -> PtySessionInfoDto {
         self.poll_exit();
+        let running = self.running.load(Ordering::SeqCst);
         let term = self.terminal.lock().unwrap_or_else(|e| e.into_inner());
         let screen = term.screen();
         let title = if term.title().is_empty() {
@@ -809,6 +856,11 @@ impl PtySessionHandle {
         } else {
             term.working_directory().to_owned()
         };
+        let exit_code = if running {
+            None
+        } else {
+            *self.exit_code.lock().unwrap_or_else(|e| e.into_inner())
+        };
         PtySessionInfoDto {
             session_id: self.session_id.clone(),
             project_id: self.project_id.clone(),
@@ -817,8 +869,8 @@ impl PtySessionHandle {
             shell: self.shell.clone(),
             cols: screen.columns() as u16,
             rows: screen.rows() as u16,
-            running: self.running.load(Ordering::SeqCst),
-            exit_code: *self.exit_code.lock().unwrap_or_else(|e| e.into_inner()),
+            running,
+            exit_code,
             uses_pty: self.uses_pty,
             alt_screen: screen.alternate_screen(),
         }
@@ -826,15 +878,20 @@ impl PtySessionHandle {
 
     fn snapshot(&self) -> PtyScreenSnapshotDto {
         self.poll_exit();
+        let running = self.running.load(Ordering::SeqCst);
         let term = self.terminal.lock().unwrap_or_else(|e| e.into_inner());
-        let exit = *self.exit_code.lock().unwrap_or_else(|e| e.into_inner());
+        let exit = if running {
+            None
+        } else {
+            *self.exit_code.lock().unwrap_or_else(|e| e.into_inner())
+        };
         snapshot_screen(
             &self.session_id,
             &self.project_id,
             &self.title,
             &self.cwd,
             self.uses_pty,
-            self.running.load(Ordering::SeqCst),
+            running,
             exit,
             &term,
         )
@@ -857,6 +914,7 @@ impl PtySessionHandle {
     }
 
     fn terminate(&self) {
+        self.terminated.store(true, Ordering::SeqCst);
         self.running.store(false, Ordering::SeqCst);
         // The input writer ends with its sender (after the write it may be in).
         self.input.lock().unwrap_or_else(|e| e.into_inner()).take();
@@ -1100,6 +1158,7 @@ impl PtyTerminalRuntime {
 
         let stdin = Arc::new(Mutex::new(stdin));
         let input = spawn_input_writer(Arc::clone(&stdin));
+        let pending_readers = usize::from(stdout.is_some()) + usize::from(stderr.is_some());
         let handle = Arc::new(PtySessionHandle {
             session_id: session_id.clone(),
             project_id: project_id.to_owned(),
@@ -1108,6 +1167,9 @@ impl PtyTerminalRuntime {
             shell,
             uses_pty,
             running: Arc::new(AtomicBool::new(true)),
+            child_exited: AtomicBool::new(false),
+            terminated: AtomicBool::new(false),
+            pending_readers: AtomicUsize::new(pending_readers),
             exit_code: Arc::new(Mutex::new(None)),
             terminal: Arc::new(Mutex::new(term)),
             stdin,
@@ -1121,10 +1183,12 @@ impl PtyTerminalRuntime {
             guard.insert(session_id.clone(), Arc::clone(&handle));
         }
 
-        // Spawn reader threads for stdout and stderr (in PTY mode stderr is merged into PTY master)
-        if let Some(mut out_stream) = stdout {
-            let h = Arc::clone(&handle);
-            let flush_tx = on_update.clone().map(|emit| {
+        // Share one coalescing flush sender across stdout and stderr so the final snapshot fires
+        // only after BOTH pipes have drained to EOF AND the child has been reaped.
+        let shared_flush_tx = (pending_readers > 0)
+            .then_some(on_update)
+            .flatten()
+            .map(|emit| {
                 let (tx, rx) = mpsc::sync_channel::<()>(1);
                 let h_flush = Arc::clone(&handle);
                 thread::spawn(move || {
@@ -1163,12 +1227,17 @@ impl PtyTerminalRuntime {
                             }
                         }
                     }
-                    // Always emit a final snapshot when the reader finishes so exit state and
-                    // trailing bytes are never stranded.
+                    // Always emit a final snapshot when all readers and child exit finish so exit
+                    // state and trailing stdout/stderr bytes are never stranded.
                     emit(h_flush.snapshot());
                 });
                 tx
             });
+
+        // Spawn reader threads for stdout and stderr (in PTY mode stderr is merged into PTY master)
+        if let Some(mut out_stream) = stdout {
+            let h = Arc::clone(&handle);
+            let flush_tx = shared_flush_tx.clone();
             thread::spawn(move || {
                 let mut buf = [0u8; 4096];
                 while let Ok(n) = out_stream.read(&mut buf) {
@@ -1193,6 +1262,7 @@ impl PtyTerminalRuntime {
                         let _ = tx.try_send(());
                     }
                 }
+                h.finish_reader();
                 // stdout's EOF is not the child's exit (it may have closed stdout and go on):
                 // reap it without holding `h.child` across a sleep (so `terminate()` can always
                 // take it at once), quickly at first, then less often, until it really exits or
@@ -1208,7 +1278,7 @@ impl PtyTerminalRuntime {
 
         if let Some(mut err_stream) = stderr {
             let h = Arc::clone(&handle);
-            let cb = on_update;
+            let flush_tx = shared_flush_tx.clone();
             thread::spawn(move || {
                 let mut buf = [0u8; 4096];
                 while let Ok(n) = err_stream.read(&mut buf) {
@@ -1219,13 +1289,16 @@ impl PtyTerminalRuntime {
                         let mut term = h.terminal.lock().unwrap_or_else(|e| e.into_inner());
                         term.feed(&buf[..n]);
                     }
-                    if let Some(ref emit) = cb {
-                        emit(h.snapshot());
+                    if let Some(ref tx) = flush_tx {
+                        let _ = tx.try_send(());
                     }
                 }
+                h.finish_reader();
+                drop(flush_tx);
             });
         }
 
+        drop(shared_flush_tx);
         Ok(info)
     }
 
@@ -2130,5 +2203,250 @@ mod tests {
             normalize_pipe_input_newlines("ą\rć\r\nę\n".as_bytes().to_vec()),
             ["ą".as_bytes(), nl, "ć".as_bytes(), nl, "ę\n".as_bytes(),].concat()
         );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn exit_is_not_reported_before_stdout_and_stderr_readers_drain() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let stdout_msg = "Zażółć gęślą jaźń — stdout";
+        let stderr_msg = "Ćma źrebię łąka — stderr";
+
+        let mut child = Command::new("/bin/sh")
+            .args([
+                "-c",
+                &format!(
+                    "printf '%s\\n' '{stdout_msg}'; printf '%s\\n' '{stderr_msg}' >&2; exit 7"
+                ),
+            ])
+            .current_dir(dir.path())
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("spawn shell");
+
+        let stdin = Arc::new(Mutex::new(child.stdin.take()));
+        let mut out_stream = child.stdout.take().expect("stdout pipe");
+        let mut err_stream = child.stderr.take().expect("stderr pipe");
+
+        let mut term = Terminal::new(80, 24, PTY_SCROLLBACK_LIMIT);
+        term.screen_mut().set_new_line_mode(true);
+        let handle = PtySessionHandle {
+            session_id: "pty-drain-order".to_owned(),
+            project_id: "proj-drain".to_owned(),
+            title: "Drain Order".to_owned(),
+            cwd: dir.path().to_string_lossy().to_string(),
+            shell: "/bin/sh".to_owned(),
+            uses_pty: false,
+            running: Arc::new(AtomicBool::new(true)),
+            child_exited: AtomicBool::new(false),
+            terminated: AtomicBool::new(false),
+            pending_readers: AtomicUsize::new(2),
+            exit_code: Arc::new(Mutex::new(None)),
+            terminal: Arc::new(Mutex::new(term)),
+            stdin,
+            input: Mutex::new(None),
+            child: Arc::new(Mutex::new(Some(child))),
+        };
+
+        // Wait until the OS child process has definitively exited and been reaped BEFORE either
+        // reader drains its pipe (reproducing the release-mode / Nix sandbox race deterministically).
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !handle.poll_exit() {
+            assert!(
+                Instant::now() < deadline,
+                "timed out waiting for shell child to exit"
+            );
+            thread::sleep(Duration::from_millis(5));
+        }
+
+        // Neither `info()` nor `snapshot()` may report `running == false` or leak `exit_code`
+        // while stdout/stderr bytes are still unread.
+        let mid_info = handle.info();
+        assert!(
+            mid_info.running,
+            "info() reported running == false before stdout/stderr readers drained"
+        );
+        assert_eq!(mid_info.exit_code, None);
+        let mid_snap = handle.snapshot();
+        assert!(
+            mid_snap.running,
+            "snapshot() reported running == false before stdout/stderr readers drained"
+        );
+        assert_eq!(mid_snap.exit_code, None);
+
+        // Drain stdout alone: stderr is still pending, so the session must still report running.
+        let mut out_bytes = Vec::new();
+        out_stream.read_to_end(&mut out_bytes).expect("read stdout");
+        handle
+            .terminal
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .feed(&out_bytes);
+        handle.finish_reader();
+
+        let after_stdout = handle.info();
+        assert!(
+            after_stdout.running,
+            "info() reported running == false while stderr reader was still pending"
+        );
+        assert_eq!(after_stdout.exit_code, None);
+
+        // Drain stderr: now all readers reached EOF and the child exited, so exit status and both
+        // Polish output lines must immediately be visible.
+        let mut err_bytes = Vec::new();
+        err_stream.read_to_end(&mut err_bytes).expect("read stderr");
+        handle
+            .terminal
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .feed(&err_bytes);
+        handle.finish_reader();
+
+        let done_info = handle.info();
+        assert!(!done_info.running);
+        assert_eq!(done_info.exit_code, Some(7));
+
+        let done_snap = handle.snapshot();
+        assert!(!done_snap.running);
+        assert_eq!(done_snap.exit_code, Some(7));
+        let all_lines: Vec<String> = done_snap
+            .screen_rows
+            .iter()
+            .chain(done_snap.history_rows.iter())
+            .map(|r| r.text.clone())
+            .collect();
+        assert!(
+            all_lines.iter().any(|line| line.contains(stdout_msg)),
+            "stdout Polish output missing after drain: {all_lines:?}"
+        );
+        assert!(
+            all_lines.iter().any(|line| line.contains(stderr_msg)),
+            "stderr Polish output missing after drain: {all_lines:?}"
+        );
+
+        // Explicit `terminate()` must still mark `running == false` immediately even if readers
+        // are still pending (e.g. a grandchild holding stdout/stderr open).
+        let mut live_child = Command::new("/bin/sh")
+            .args(["-c", "sleep 30"])
+            .current_dir(dir.path())
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("spawn sleeping shell");
+        let live_stdin = Arc::new(Mutex::new(live_child.stdin.take()));
+        let _held_stdout = live_child.stdout.take();
+        let _held_stderr = live_child.stderr.take();
+        let live_handle = PtySessionHandle {
+            session_id: "pty-terminate-pending".to_owned(),
+            project_id: "proj-drain".to_owned(),
+            title: "Terminate Pending".to_owned(),
+            cwd: dir.path().to_string_lossy().to_string(),
+            shell: "/bin/sh".to_owned(),
+            uses_pty: false,
+            running: Arc::new(AtomicBool::new(true)),
+            child_exited: AtomicBool::new(false),
+            terminated: AtomicBool::new(false),
+            pending_readers: AtomicUsize::new(2),
+            exit_code: Arc::new(Mutex::new(None)),
+            terminal: Arc::new(Mutex::new(Terminal::new(80, 24, PTY_SCROLLBACK_LIMIT))),
+            stdin: live_stdin,
+            input: Mutex::new(None),
+            child: Arc::new(Mutex::new(Some(live_child))),
+        };
+        let started = Instant::now();
+        live_handle.terminate();
+        assert!(
+            started.elapsed() < Duration::from_secs(2),
+            "terminate stalled with pending readers"
+        );
+        assert!(!live_handle.info().running);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn rapid_pipe_exits_preserve_stdout_stderr_and_final_callback_snapshot() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let rt = PtyTerminalRuntime::new();
+
+        for iter in 0..15 {
+            let stdout_msg = format!("Zażółć gęślą jaźń — stdout #{iter}");
+            let stderr_msg = format!("Ćma źrebię łąka — stderr #{iter}");
+            let final_snap: Arc<Mutex<Option<PtyScreenSnapshotDto>>> = Arc::new(Mutex::new(None));
+            let final_snap_cb = Arc::clone(&final_snap);
+            let cb: Arc<dyn Fn(PtyScreenSnapshotDto) + Send + Sync> = Arc::new(move |snap| {
+                if !snap.running {
+                    *final_snap_cb.lock().unwrap_or_else(|e| e.into_inner()) = Some(snap);
+                }
+            });
+
+            let info = rt
+                .spawn_session_inner(
+                    "proj-rapid-drain",
+                    &dir.path().to_path_buf(),
+                    Some("/bin/sh"),
+                    Some(&format!(
+                        "printf '%s\\n' '{stdout_msg}'; printf '%s\\n' '{stderr_msg}' >&2; exit 7"
+                    )),
+                    Some(80),
+                    Some(24),
+                    Some("Rapid Drain"),
+                    Some(cb),
+                    false,
+                )
+                .expect("spawn pipe session");
+            assert!(!info.uses_pty);
+
+            let done = wait_until_exited(&rt, &info.session_id, Duration::from_secs(10));
+            assert!(!done.running, "iter {iter}: still running");
+            assert_eq!(done.exit_code, Some(7), "iter {iter}: wrong exit code");
+
+            // Immediately upon observing `running == false`, both stdout and stderr must already
+            // be present in `snapshot()` with zero extra sleep.
+            let snap = rt.snapshot(&info.session_id).expect("snapshot");
+            let has_both = |s: &PtyScreenSnapshotDto| {
+                let mut saw_out = false;
+                let mut saw_err = false;
+                for row in s.screen_rows.iter().chain(s.history_rows.iter()) {
+                    if row.text.contains(&stdout_msg) {
+                        saw_out = true;
+                    }
+                    if row.text.contains(&stderr_msg) {
+                        saw_err = true;
+                    }
+                }
+                (saw_out, saw_err)
+            };
+            assert_eq!(
+                has_both(&snap),
+                (true, true),
+                "iter {iter}: snapshot missing stdout/stderr immediately after exit"
+            );
+
+            // The coalescer thread must also emit a final `running == false` snapshot carrying
+            // the exit code and both stdout and stderr lines.
+            let cb_deadline = Instant::now() + Duration::from_secs(5);
+            let delivered = loop {
+                if let Some(s) = final_snap.lock().unwrap_or_else(|e| e.into_inner()).clone() {
+                    break s;
+                }
+                assert!(
+                    Instant::now() < cb_deadline,
+                    "iter {iter}: final on_update exit snapshot never arrived"
+                );
+                thread::sleep(Duration::from_millis(10));
+            };
+            assert!(!delivered.running);
+            assert_eq!(delivered.exit_code, Some(7));
+            assert_eq!(
+                has_both(&delivered),
+                (true, true),
+                "iter {iter}: final callback snapshot missing stdout/stderr"
+            );
+
+            assert!(rt.close_session(&info.session_id));
+        }
     }
 }
