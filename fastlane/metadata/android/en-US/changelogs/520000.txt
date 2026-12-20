@@ -1,0 +1,7 @@
+What's new in 0.52.0:
+• Images & offline-first X post embeds
+• Sync conflicts UX & reliability fixes
+• Full AI-agent control: 200-command CLI, live IPC & Windows pipes
+• Security hardening, BiDi warnings & QA coverage
+
+Full release notes: https://github.com/janusz-bit/brulion/releases/tag/v0.52.0

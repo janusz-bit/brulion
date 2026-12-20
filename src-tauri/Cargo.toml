@@ -1,6 +1,6 @@
 [package]
 name = "brulion"
-version = "0.51.0"
+version = "0.52.0"
 description = "Brulion — offline-first Markdown notebook (Tauri v2 shell: desktop + Android)"
 authors = ["janusz-bit"]
 license = "MIT"
