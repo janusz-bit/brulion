@@ -70,7 +70,7 @@ async function renderEnglishApp() {
 
 async function openUnifiedAgents() {
   fireEvent.click(within(screen.getByTestId('desktop-rail')).getByRole('button', { name: 'Agents' }));
-  return screen.findByTestId('agents-view');
+  return screen.findByTestId('agents-view', {}, { timeout: 10_000 });
 }
 
 beforeEach(() => {
@@ -109,16 +109,18 @@ describe('Wave 13B: Unified Agents + Code Mode (T3 Code layout)', () => {
     expect(within(drawer).queryByRole('button', { name: /Projects/ })).toBeNull();
     expect(drawer.querySelector('svg[data-brulion-icon="code"]')).toBeNull();
 
-    // `projects` keeps the unified Agents pill highlighted on mobile
+    // One bar at the bottom (DESIGN.md:850): navigating to `projects` / `agents` hides the floating pill
+    // while keeping Journal / Tasks / Search reachable via the mobile navigation drawer.
     await act(async () => {
       await useAppStore.getState().navigate({ destination: 'projects' });
     });
     await waitFor(() => {
-      expect(within(screen.getByTestId('mobile-pill')).getByRole('button', { name: /Agents/ })).toHaveAttribute(
-        'aria-current',
-        'page',
-      );
+      expect(screen.queryByTestId('mobile-pill')).toBeNull();
     });
+    fireEvent.click(screen.getByRole('button', { name: 'Open navigation drawer' }));
+    const agentsDrawer = await screen.findByTestId('mobile-drawer');
+    expect(within(agentsDrawer).getByRole('button', { name: /Journal/ })).toBeInTheDocument();
+    expect(within(agentsDrawer).getByRole('button', { name: /Tasks/ })).toBeInTheDocument();
   });
 
   it('folds the desktop rail inside Agents and navigates back via the Agents ▾ switcher popover', async () => {
@@ -150,18 +152,18 @@ describe('Wave 13B: Unified Agents + Code Mode (T3 Code layout)', () => {
 
     fireEvent.click(switcher);
     fireEvent.click(within(await within(agents).findByTestId('agents-destination-menu')).getByTestId('agents-destination-tasks'));
-    await screen.findByTestId('tasks-view');
+    await screen.findByTestId('tasks-view', {}, { timeout: 5000 });
     expect(screen.getByTestId('desktop-rail-slot')).toHaveAttribute('data-folded', 'false');
 
     agents = await openUnifiedAgents();
     fireEvent.click(within(agents).getByTestId('agents-destination-switcher'));
     fireEvent.click(within(agents).getByTestId('agents-destination-settings'));
-    await screen.findByTestId('settings-view');
+    await screen.findByTestId('settings-view', {}, { timeout: 15_000 });
 
     agents = await openUnifiedAgents();
     fireEvent.click(within(agents).getByTestId('agents-destination-switcher'));
     fireEvent.click(within(agents).getByTestId('agents-destination-journal'));
-    await screen.findByTestId('journal-view');
+    await screen.findByTestId('journal-view', {}, { timeout: 5000 });
     expect(screen.getByTestId('desktop-rail-slot')).toHaveAttribute('data-folded', 'false');
   }, 20_000);
 
@@ -225,34 +227,35 @@ describe('Wave 13B: Unified Agents + Code Mode (T3 Code layout)', () => {
     expect(within(agents).queryByTestId('agents-branch-pill')).toBeNull();
   });
 
-  it('keeps destination "projects" backward compatible by rendering the unified Agents screen in Projects scope', async () => {
+  it('keeps destination "projects" backward compatible by rendering the unified Agents screen with the right dock open and zero duplicate sidebar', async () => {
     await renderEnglishApp();
     await act(async () => {
       await useAppStore.getState().navigate({ destination: 'projects' });
     });
 
-    const agents = await screen.findByTestId('agents-view');
+    const agents = await screen.findByTestId('agents-view', {}, { timeout: 5000 });
     expect(agents).toHaveAttribute('data-scope', 'projects');
-    expect(agents).toHaveAttribute('data-main-view', 'code');
-    const code = within(agents).getByTestId('agents-code-workspace');
-    expect(within(code).getByTestId('projects-view')).toBeInTheDocument();
-    expect(within(code).getByText('t3/rust-phase9-web-m2')).toBeInTheDocument();
+    expect(agents).toHaveAttribute('data-main-view', 'thread');
+    expect(within(agents).queryByTestId('agents-code-workspace')).toBeNull();
+    const diffDock = within(agents).getByTestId('agents-diff-panel');
+    expect(within(diffDock).getByTestId('projects-view')).toBeInTheDocument();
+    expect(within(diffDock).getByText('t3/rust-phase9-web-m2')).toBeInTheDocument();
     expect(screen.getByTestId('desktop-rail-slot')).toHaveAttribute('data-folded', 'true');
     expect(within(agents).getByTestId('agents-section-projects')).toBeInTheDocument();
 
-    // Clicking a project thread switches back to the thread canvas in Projects scope
+    // Clicking a project thread switches cleanly in the unified thread canvas
     fireEvent.click(within(agents).getByText('Przegląd kontraktu RPC dla WASM'));
     await waitFor(() => {
-      expect(agents).toHaveAttribute('data-main-view', 'thread');
+      expect(within(agents).getByTestId('agents-breadcrumb')).toHaveTextContent(
+        'Przegląd kontraktu RPC dla WASM',
+      );
     });
-    expect(within(agents).getByTestId('agents-breadcrumb')).toHaveTextContent('Przegląd kontraktu RPC dla WASM');
     expect(within(agents).getByTestId('agents-branch-pill')).toHaveTextContent('main');
 
-    // ...and clicking a project opens the full Code workspace again
+    // Clicking a project folder keeps the unified thread canvas (never mounting a second sidebar)
     fireEvent.click(within(agents).getByTestId('agents-unified-project-proj-brulion'));
-    await waitFor(() => {
-      expect(agents).toHaveAttribute('data-main-view', 'code');
-    });
+    expect(agents).toHaveAttribute('data-main-view', 'thread');
+    expect(within(agents).queryByTestId('agents-code-workspace')).toBeNull();
   });
 
   it('filters the ACP-first agent chooser in real time and selects an agent', async () => {

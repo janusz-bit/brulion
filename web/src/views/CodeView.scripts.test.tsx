@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createAutoClient, type CodeScriptEntryDto } from '@/rpc';
 import { useAppStore } from '@/store/appStore';
@@ -232,6 +232,8 @@ describe('CodeView project scripts vs project switches', () => {
 
     projects = [];
     fireEvent.click(await screen.findByTestId(`code-project-remove-${PROJECT_A.id}`));
+    const confirmBar = await screen.findByTestId(`code-project-remove-confirm-${PROJECT_A.id}`);
+    fireEvent.click(within(confirmBar).getByRole('button', { name: /usuń|delete/i }));
     await waitFor(() => expect(screen.getByTestId('code-projects-empty')).toBeTruthy());
 
     queue.take(PROJECT_A.id).resolve({ scripts: [SCRIPT_A] });

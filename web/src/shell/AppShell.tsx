@@ -239,6 +239,7 @@ export function AppShell() {
   const setSwitcherOpen = useAppStore((s) => s.setSwitcherOpen);
   const setShortcutsOpen = useAppStore((s) => s.setShortcutsOpen);
   const setGlobalReplaceOpen = useAppStore((s) => s.setGlobalReplaceOpen);
+  const toggleSidebar = useAppStore((s) => s.toggleSidebar);
   const toggleInspector = useAppStore((s) => s.toggleInspector);
   const toggleChatSidePane = useAppStore((s) => s.toggleChatSidePane);
   const chatSidePaneOpen = useAppStore((s) => s.chatSidePaneOpen);
@@ -589,6 +590,18 @@ export function AppShell() {
       }
       if (
         mod &&
+        !event.shiftKey &&
+        !event.altKey &&
+        lower === 'b' &&
+        (activeDestination === 'agents' || activeDestination === 'projects') &&
+        !isDefaultOverridden('toggle-sidebar', 'shell.toggleSidebar')
+      ) {
+        event.preventDefault();
+        toggleSidebar();
+        return;
+      }
+      if (
+        mod &&
         event.key === '\\' &&
         !isDefaultOverridden('toggle-inspector', 'shell.toggleInspector')
       ) {
@@ -814,6 +827,7 @@ export function AppShell() {
     setSwitcherOpen,
     setShortcutsOpen,
     setGlobalReplaceOpen,
+    toggleSidebar,
     toggleInspector,
     toggleChatSidePane,
     dictationOpen,
@@ -889,30 +903,30 @@ export function AppShell() {
   const isMobileChrome = viewport.usesPill;
   const isDesktop = viewport.mode === 'desktop';
   const isTablet = viewport.mode === 'tablet' && !isMobileChrome;
+  const isAgentsDestination =
+    activeDestination === 'agents' || activeDestination === 'projects';
   const hideTabletRail =
-    isTablet &&
-    (activeDestination === 'settings' ||
-      activeDestination === 'agents' ||
-      activeDestination === 'projects');
+    isTablet && (activeDestination === 'settings' || isAgentsDestination);
   const showDesktopTree =
     isDesktop &&
     !focusMode &&
     sidebarOpen &&
     activeDestination !== 'settings' &&
-    activeDestination !== 'agents';
+    !isAgentsDestination;
   const showDesktopInspector =
     isDesktop &&
     !focusMode &&
     inspectorOpen &&
     activeDestination !== 'settings' &&
-    activeDestination !== 'agents';
+    !isAgentsDestination;
   const showTabletInspectorToggle =
     ready &&
     !error &&
     isTablet &&
     !focusMode &&
     activeDestination !== 'settings' &&
-    activeDestination !== 'agents';
+    !isAgentsDestination;
+  const agentsSidebarFolded = isDesktop && !focusMode && isAgentsDestination && !sidebarOpen;
   const showTabletInspectorSheet = showTabletInspectorToggle && tabletInspectorOpen;
 
   useOverlay(showTabletInspectorSheet, {
@@ -1151,6 +1165,7 @@ export function AppShell() {
       data-viewport={viewport.mode}
       data-focus-mode={focusMode ? 'true' : 'false'}
       data-dictating={dictationOpen ? 'true' : 'false'}
+      data-agents-sidebar-folded={agentsSidebarFolded ? 'true' : undefined}
     >
       <div
         className="app-shell__stage"

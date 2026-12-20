@@ -226,43 +226,9 @@ test('follow-up typed in a chatStart project thread composer routes to its linke
 test('project thread composer routes to a live ACP session while Notes threads auto-start their own isolated ACP session', async () => {
   const runningApp = await ensureApp();
 
-  // Start a fresh Bench Agent session in the ACP Agents tab (from the sidebar utility footer)
-  // pointed at the pantry project repo.
-  await runningApp.waitFor({ objectName: 'agents-utility-tab-acp' }, 15_000);
-  await runningApp.click({ objectName: 'agents-utility-tab-acp' });
-  await runningApp.waitFor({ objectName: 'acp-agents-panel' }, 15_000);
-  // Wait for initial ACP discovery to settle into either the active-session bar or the agent tiles.
-  await until(
-    async () =>
-      (await runningApp.exists({ objectName: 'acp-stop-session-btn' })) ||
-      (await runningApp.exists({ objectName: 'acp-agent-tile-bench' })),
-    'ACP panel finishes initial discovery',
-    15_000,
-  );
-  // Stop any previously discovered active session first so this session is unlinked in AcpThreadLinks.
-  if (await runningApp.exists({ objectName: 'acp-stop-session-btn' })) {
-    await runningApp.click({ objectName: 'acp-stop-session-btn' });
-    await runningApp.waitFor({ objectName: 'acp-start-session-btn' }, 15_000);
-  }
-  await runningApp.waitFor({ objectName: 'acp-agent-tile-bench' }, 15_000);
-  await waitForUnobscured(runningApp, 'acp-agent-tile-bench');
-  await runningApp.click({ objectName: 'acp-agent-tile-bench' });
-  await waitForUnobscured(runningApp, 'acp-working-dir-input');
-  await runningApp.click({ objectName: 'acp-working-dir-input' });
-  await runningApp.key('Ctrl+A');
-  await runningApp.key('Backspace');
-  await runningApp.type(repoDir);
-  const [workingDirAfter] = await runningApp.find({ objectName: 'acp-working-dir-input' });
-  assert.equal(workingDirAfter?.text, repoDir, 'working dir input should hold repoDir');
-  // Wait for the "Stopped ACP session..." bottom-right toast to clear before clicking Start so it
-  // cannot intercept the click on shorter desktop viewports (e.g. Windows CI 1028x749), even when
-  // scrolling brings the Start button into the bottom-right corner.
-  await runningApp.waitFor({ text: 'Zatrzymano sesję ACP', gone: true }, 15_000);
-  await waitForUnobscured(runningApp, 'acp-start-session-btn', { enabled: true });
-  await runningApp.click({ objectName: 'acp-start-session-btn' });
-  await runningApp.waitFor({ objectName: 'acp-prompt-input' }, 30_000);
-
-  // Create a fresh project thread in Chat tab and type a prompt in its composer.
+  // Create a fresh project thread directly in the unified Agents view and send a prompt in its composer
+  // (Variant A retires the separate manual ACP Agents tab: project threads auto-start their ACP session).
+  await runningApp.waitFor({ objectName: 'agents-new-project-thread-btn' }, 15_000);
   await runningApp.click({ objectName: 'agents-new-project-thread-btn' });
   await clickComposerAndSend(runningApp, 'Proszę wyjaśnić — explain the converter');
   await runningApp.waitFor({ text: 'keeps every unit as its size in millilitres' }, 30_000);

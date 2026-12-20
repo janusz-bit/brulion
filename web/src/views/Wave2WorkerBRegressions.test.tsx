@@ -354,6 +354,50 @@ describe('Wave 2 Worker B regressions', () => {
               },
             ],
           };
+        case 'acp_thread_session':
+          return {
+            linked: true,
+            sessionId: 'acp-sess-1',
+            agentId: 'claude',
+            agentName: 'Claude Code',
+            workingDir: '/repo',
+            status: 'waiting_approval',
+            pendingApprovals: [
+              {
+                requestId: 'req-json-1',
+                title: 'Run shell command',
+                kind: 'execute',
+                details: JSON.stringify({
+                  description: 'Check git working tree status',
+                  command: 'git status --short',
+                  path: '/repo',
+                }),
+                plan: '',
+                options: [],
+                diffs: [],
+              },
+            ],
+            activity: {
+              status: 'working',
+              plan: [],
+              tools: [
+                {
+                  id: 'tool-edit-1',
+                  title: 'Edit README.md',
+                  kind: 'edit',
+                  status: 'completed',
+                  diff: { path: 'README.md', oldText: 'old line', newText: 'new line' },
+                },
+                {
+                  id: 'tool-run-2',
+                  title: 'Run tests',
+                  kind: 'execute',
+                  status: 'in_progress',
+                  output: 'running vitest...',
+                },
+              ],
+            },
+          };
         case 'acp_session_start':
           return {
             sessionId: 'acp-sess-1',
@@ -451,12 +495,7 @@ describe('Wave 2 Worker B regressions', () => {
       expect(sendCall?.params).toMatchObject({ model: 'Claude Code' });
     });
 
-    // Switch to ACP tab and start session
-    fireEvent.click(screen.getByRole('tab', { name: /ACP/i }));
-    const startBtn = await screen.findByTestId('acp-start-session-btn');
-    fireEvent.click(startBtn);
-
-    // Pretty-printed approval details + collapsible Raw JSON
+    // Pretty-printed approval details + collapsible Raw JSON render inline in the unified thread canvas
     const approvalCard = await screen.findByTestId('acp-approval-card');
     expect(within(approvalCard).getByTestId('acp-approval-description')).toHaveTextContent(
       'Check git working tree status',
@@ -469,12 +508,15 @@ describe('Wave 2 Worker B regressions', () => {
     expect(rawDetails.tagName.toLowerCase()).toBe('details');
     expect(rawDetails).not.toHaveAttribute('open');
 
-    // Completed tool call is collapsed by default; in_progress tool call is auto-open
-    const completedTool = screen.getByTestId('acp-tool-call-0');
+    // In-progress tool call is auto-open; completed tools are collapsed behind the 1-line summary
     const runningTool = screen.getByTestId('acp-tool-call-1');
+    expect(runningTool).toHaveAttribute('open');
+    expect(screen.queryByTestId('acp-tool-call-0')).toBeNull();
+    fireEvent.click(screen.getByTestId('agents-live-acp-tools-done-summary'));
+
+    const completedTool = screen.getByTestId('acp-tool-call-0');
     expect(completedTool.tagName.toLowerCase()).toBe('details');
     expect(completedTool).not.toHaveAttribute('open');
-    expect(runningTool).toHaveAttribute('open');
 
     // Expanding completed Edit tool call reveals styled diff (oldText -> newText)
     fireEvent.click(screen.getByTestId('acp-tool-call-summary-0'));
@@ -483,7 +525,7 @@ describe('Wave 2 Worker B regressions', () => {
     expect(toolDiff.querySelector('.chat-diff__line[data-kind="del"]')).toHaveTextContent('old line');
     expect(toolDiff.querySelector('.chat-diff__line[data-kind="add"]')).toHaveTextContent('new line');
 
-    expect(harness.invoke).toHaveBeenCalledWith('acp_session_start', expect.anything(), undefined);
+    expect(harness.invoke).toHaveBeenCalledWith('acp_thread_session', expect.anything(), undefined);
     expect(ACP_EVENT).toBeTruthy();
   });
 

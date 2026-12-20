@@ -23,6 +23,8 @@ const pty = vi.hoisted(() => ({
   inFlight: 0,
   maxInFlight: 0,
   spawned: 0,
+  initialSnapshot: null as PtyScreenSnapshotDto | null,
+  listeners: new Set<(snap: PtyScreenSnapshotDto) => void>(),
 }));
 
 function describeInput(input: PtyInput): string {
@@ -51,11 +53,21 @@ vi.mock('@/rpc', async (importOriginal) => {
         altScreen: false,
       } as PtySessionInfoDto;
     }),
-    codePtySnapshot: vi.fn(async () => null as unknown as PtyScreenSnapshotDto),
+    codePtySnapshot: vi.fn(
+      async (sessionId: string) =>
+        (pty.initialSnapshot
+          ? { ...pty.initialSnapshot, sessionId }
+          : null) as unknown as PtyScreenSnapshotDto,
+    ),
     codePtyResize: vi.fn(async () => null as unknown as PtyScreenSnapshotDto),
     codePtyClose: vi.fn(async () => ({ ok: true })),
     codePtySearch: vi.fn(async () => ({ hits: [] })),
-    subscribeTerminalOutput: vi.fn(() => () => {}),
+    subscribeTerminalOutput: vi.fn((cb: (snap: PtyScreenSnapshotDto) => void) => {
+      pty.listeners.add(cb);
+      return () => {
+        pty.listeners.delete(cb);
+      };
+    }),
     codePtyInput: vi.fn((input: PtyInput) => {
       const call = pty.calls++;
       pty.inFlight += 1;
@@ -114,6 +126,8 @@ beforeEach(() => {
   pty.inFlight = 0;
   pty.maxInFlight = 0;
   pty.spawned = 0;
+  pty.initialSnapshot = null;
+  pty.listeners.clear();
 });
 
 afterEach(() => {
@@ -232,5 +246,182 @@ describe('EnhancedCodeTerminalPanel keystroke order', () => {
       '<4>',
       ...'ąćęłńóśźż',
     ]);
+  });
+});
+
+function makeSnapshot(overrides: Partial<PtyScreenSnapshotDto> = {}): PtyScreenSnapshotDto {
+  return {
+    sessionId: 'pty-1',
+    projectId: 'proj',
+    title: 'Terminal',
+    cwd: '/tmp/proj',
+    cols: 100,
+    rows: 28,
+    running: true,
+    exitCode: null,
+    usesPty: true,
+    altScreen: false,
+    cursorRow: 0,
+    cursorCol: 2,
+    cursorVisible: true,
+    cursorShape: 'block',
+    historySize: 0,
+    historyRows: [],
+    screenRows: [{ index: 0, text: '$ hello', spans: [{ text: '$ hello' }], links: [] }],
+    ...overrides,
+  };
+}
+
+describe('EnhancedCodeTerminalPanel cursor, focus, auto-scroll, and strip labels', () => {
+  it('renders the PTY cursor at cursorRow/cursorCol when visible and hides it when cursorVisible is false', async () => {
+    pty.initialSnapshot = makeSnapshot({
+      cursorRow: 1,
+      cursorCol: 4,
+      cursorVisible: true,
+      historyRows: [{ index: -1, text: 'old line', spans: [{ text: 'old line' }], links: [] }],
+      screenRows: [
+        { index: 0, text: '$ ls', spans: [{ text: '$ ls' }], links: [] },
+        { index: 1, text: '$ zażółć', spans: [{ text: '$ zażółć' }], links: [] },
+      ],
+    });
+
+    const { screenEl } = await renderRunningTerminal();
+    const cursor = screenEl.querySelector('.cide-term__cursor');
+    expect(cursor).not.toBeNull();
+    // Character at column 4 of "$ zażółć" is 'ż'
+    expect(cursor?.textContent).toBe('ż');
+
+    // Emitting a snapshot with cursorVisible: false hides the cursor cleanly
+    act(() => {
+      for (const listener of pty.listeners) {
+        listener(
+          makeSnapshot({
+            cursorRow: 1,
+            cursorCol: 4,
+            cursorVisible: false,
+            screenRows: [
+              { index: 0, text: '$ ls', spans: [{ text: '$ ls' }], links: [] },
+              { index: 1, text: '$ zażółć', spans: [{ text: '$ zażółć' }], links: [] },
+            ],
+          }),
+        );
+      }
+    });
+    expect(screenEl.querySelector('.cide-term__cursor')).toBeNull();
+  });
+
+  it('auto-focuses the terminal screen on open and tab switch without stealing focus from Find', async () => {
+    const { screenEl } = await renderRunningTerminal();
+    await waitFor(() => {
+      expect(document.activeElement).toBe(screenEl);
+    });
+
+    // Open a second terminal tab -> new active tab's screen gets focus
+    fireEvent.click(screen.getByTestId('code-terminal-new-btn'));
+    await waitFor(() => {
+      expect(screen.getAllByRole('tab')).toHaveLength(2);
+    });
+    await waitFor(() => {
+      expect(document.activeElement).toBe(screen.getByTestId('code-terminal-output'));
+    });
+
+    // Open Find bar and focus its search input -> focus stays on the Find input
+    fireEvent.click(screen.getByTestId('code-terminal-find-btn'));
+    const findInput = await screen.findByTestId('code-terminal-search-input');
+    findInput.focus();
+    expect(document.activeElement).toBe(findInput);
+
+    // Switching tabs while Find input is focused must NOT steal focus from Find
+    fireEvent.click(screen.getAllByRole('tab')[0]!);
+    expect(document.activeElement).toBe(findInput);
+
+    // Closing Find and switching tabs focuses the terminal screen again
+    fireEvent.click(screen.getByTestId('code-terminal-find-btn'));
+    fireEvent.click(screen.getAllByRole('tab')[1]!);
+    await waitFor(() => {
+      expect(document.activeElement).toBe(screen.getByTestId('code-terminal-output'));
+    });
+  });
+
+  it('auto-scrolls output to bottom when pinned and stops auto-scrolling when the user scrolls up', async () => {
+    pty.initialSnapshot = makeSnapshot({
+      screenRows: [{ index: 0, text: 'line 1', spans: [{ text: 'line 1' }], links: [] }],
+    });
+    const { screenEl } = await renderRunningTerminal();
+
+    let scrollHeightVal = 800;
+    let scrollTopVal = 400;
+    Object.defineProperty(screenEl, 'scrollHeight', {
+      configurable: true,
+      get: () => scrollHeightVal,
+    });
+    Object.defineProperty(screenEl, 'clientHeight', {
+      configurable: true,
+      value: 400,
+    });
+    Object.defineProperty(screenEl, 'scrollTop', {
+      configurable: true,
+      get: () => scrollTopVal,
+      set: (v: number) => {
+        scrollTopVal = v;
+      },
+    });
+
+    // New output arrives while pinned at bottom -> auto-scrolls to new scrollHeight
+    scrollHeightVal = 1200;
+    act(() => {
+      for (const listener of pty.listeners) {
+        listener(
+          makeSnapshot({
+            screenRows: [
+              { index: 0, text: 'line 1', spans: [{ text: 'line 1' }], links: [] },
+              { index: 1, text: 'line 2', spans: [{ text: 'line 2' }], links: [] },
+            ],
+          }),
+        );
+      }
+    });
+    expect(scrollTopVal).toBe(1200);
+
+    // User scrolls up away from bottom -> unpinned, new output must not jump scrollTop
+    scrollTopVal = 100;
+    fireEvent.scroll(screenEl);
+    scrollHeightVal = 1600;
+    act(() => {
+      for (const listener of pty.listeners) {
+        listener(
+          makeSnapshot({
+            screenRows: [
+              { index: 0, text: 'line 1', spans: [{ text: 'line 1' }], links: [] },
+              { index: 1, text: 'line 2', spans: [{ text: 'line 2' }], links: [] },
+              { index: 2, text: 'line 3', spans: [{ text: 'line 3' }], links: [] },
+            ],
+          }),
+        );
+      }
+    });
+    expect(scrollTopVal).toBe(100);
+  });
+
+  it('shows icon + label on wide panels (>= 720px) and toggles active aria-pressed state', async () => {
+    Object.defineProperty(window, 'innerWidth', { configurable: true, value: 800 });
+    await renderRunningTerminal();
+
+    expect(screen.getByTestId('code-terminal-new-btn').querySelector('.cide-term__tool-label')).not.toBeNull();
+    expect(
+      screen.getByTestId('code-terminal-split-right-btn').querySelector('.cide-term__tool-label'),
+    ).not.toBeNull();
+    expect(
+      screen.getByTestId('code-terminal-split-down-btn').querySelector('.cide-term__tool-label'),
+    ).not.toBeNull();
+    expect(screen.getByTestId('code-terminal-find-btn').querySelector('.cide-term__tool-label')).not.toBeNull();
+    expect(
+      screen.getByTestId('code-terminal-maximize-btn').querySelector('.cide-term__tool-label'),
+    ).not.toBeNull();
+
+    const maxBtn = screen.getByTestId('code-terminal-maximize-btn');
+    expect(maxBtn).toHaveAttribute('aria-pressed', 'false');
+    fireEvent.click(maxBtn);
+    expect(maxBtn).toHaveAttribute('aria-pressed', 'true');
   });
 });

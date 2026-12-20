@@ -14,17 +14,13 @@
   min-width: 0;
   min-height: 0;
   overflow: hidden;
-  background: color-mix(in srgb, var(--brulion-bg-pane) 78%, var(--brulion-bg));
+  background: var(--brulion-bg);
   color: var(--brulion-fg);
   font-family: var(--brulion-font-ui);
 }
 
-:root[data-theme='light'] .rtc-canvas {
-  background: var(--brulion-bg);
-}
-
 /* ---------------------------------------------------------------------------------------- */
-/* 1. T3 Code Top Bar (48px desktop, 44px compact/mobile)                                   */
+/* 1. T3 Code Top Bar (48px desktop, 48px compact/mobile for >=44px touch targets)          */
 /* ---------------------------------------------------------------------------------------- */
 
 .rtc-header {
@@ -36,16 +32,20 @@
   min-height: 48px;
   max-height: 48px;
   padding: 0 var(--brulion-space-4);
-  border-bottom: 1px solid var(--brulion-border-subtle);
+  border-bottom: none;
   background: transparent;
   flex-shrink: 0;
 }
 
+:root[data-theme='light'] .rtc-header {
+  border-bottom: 1px solid var(--brulion-border-subtle);
+}
+
 .rtc-canvas--compact .rtc-header {
-  height: 44px;
-  min-height: 44px;
-  max-height: 44px;
-  padding: 0 var(--brulion-space-3);
+  height: 48px;
+  min-height: 48px;
+  max-height: 48px;
+  padding: 0 var(--brulion-space-2);
 }
 
 .rtc-header__left {
@@ -84,7 +84,7 @@
   outline-offset: -2px;
 }
 
-/* Quiet live connection status dot */
+/* Quiet live connection status dot (Nocny 2 One Job Rule: agent running/asking = Violet) */
 .rtc-conn-dot {
   position: relative;
   display: inline-block;
@@ -95,15 +95,10 @@
   background: var(--brulion-success);
 }
 
-.rtc-conn-dot[data-state='running'] {
-  background: var(--brulion-info);
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--brulion-info) 22%, transparent);
-  animation: rtc-pulse 1.8s ease-in-out infinite;
-}
-
+.rtc-conn-dot[data-state='running'],
 .rtc-conn-dot[data-state='asking'] {
-  background: var(--brulion-warning-text);
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--brulion-warning-text) 22%, transparent);
+  background: var(--brulion-agent);
+  box-shadow: 0 0 0 3px var(--brulion-agent-bg);
   animation: rtc-pulse 1.8s ease-in-out infinite;
 }
 
@@ -178,7 +173,7 @@
   color: var(--brulion-fg);
 }
 
-/* PanelLayoutControls-style right toggles (30x30 ghost icons, neutral active fill) */
+/* Thread bar panel toggles (DESIGN.md:720-724: active = accentBg + coral icon + fg 600) */
 .rtc-header__controls {
   display: inline-flex;
   align-items: center;
@@ -199,7 +194,7 @@
   background: transparent;
   color: var(--brulion-fg-muted);
   font-family: var(--brulion-font-ui);
-  font-size: 12.5px;
+  font-size: var(--brulion-text-label);
   font-weight: 500;
   cursor: pointer;
   white-space: nowrap;
@@ -219,8 +214,13 @@
 }
 
 .rtc-panel-btn[aria-pressed='true'] {
-  background: var(--brulion-bg-selected);
+  background: var(--brulion-accent-bg);
   color: var(--brulion-fg);
+  font-weight: 600;
+}
+
+.rtc-panel-btn[aria-pressed='true'] > svg {
+  color: var(--brulion-accent);
 }
 
 .rtc-panel-btn:focus-visible {
@@ -236,9 +236,9 @@
   height: 17px;
   padding: 0 5px;
   border-radius: var(--brulion-radius-full);
-  background: var(--brulion-bg-elevated2);
+  background: var(--brulion-chip-neutral-bg);
   color: var(--brulion-fg-muted);
-  font-size: 11px;
+  font-size: var(--brulion-text-meta);
   font-weight: 600;
   font-variant-numeric: tabular-nums;
   line-height: 1;
@@ -293,6 +293,50 @@
   overflow: hidden;
 }
 
+/* Calm non-blocking offline cache notice */
+.rtc-offline-notice {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--brulion-space-2);
+  margin: var(--brulion-space-2) auto 0;
+  max-width: 736px;
+  width: calc(100% - 32px);
+  padding: 8px 12px;
+  border-radius: var(--brulion-radius-md);
+  background: var(--brulion-bg-pane);
+  color: var(--brulion-fg-muted);
+  font-size: var(--brulion-text-margin);
+  line-height: 1.45;
+  flex-shrink: 0;
+}
+
+:root[data-theme='light'] .rtc-offline-notice {
+  border: 1px solid var(--brulion-border-subtle);
+}
+
+.rtc-offline-notice > svg {
+  flex-shrink: 0;
+  margin-top: 2px;
+  color: var(--brulion-fg-faint);
+}
+
+.rtc-offline-notice__body {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.rtc-offline-notice__title {
+  color: var(--brulion-fg);
+  font-weight: 500;
+}
+
+.rtc-offline-notice__desc {
+  color: var(--brulion-fg-muted);
+  font-size: var(--brulion-text-label);
+}
+
 .rtc-error-strip {
   margin: var(--brulion-space-2) auto 0;
   max-width: 736px;
@@ -308,7 +352,7 @@
 }
 
 /* ---------------------------------------------------------------------------------------- */
-/* 2. Centered Thread Timeline (Scrollbar flush to viewport right edge!)                    */
+/* 2. Centered Thread Timeline (Scrollbar flush to viewport right edge + 32px top fade)     */
 /* ---------------------------------------------------------------------------------------- */
 
 .rtc-timeline-wrap {
@@ -319,6 +363,19 @@
   display: flex;
   flex-direction: column;
   overflow: hidden;
+}
+
+/* DESIGN.md:772 — 32px top fade from Ground to transparent so scrolled text never hard-clips */
+.rtc-timeline-wrap::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 32px;
+  pointer-events: none;
+  z-index: 4;
+  background: linear-gradient(to bottom, var(--brulion-bg), transparent);
 }
 
 /* Full-width scroll container so the scrollbar sits cleanly at the right edge */
@@ -442,7 +499,7 @@
   background: var(--brulion-bg-sunken);
   color: var(--brulion-fg);
   font-family: var(--brulion-font-ui);
-  font-size: 14.5px;
+  font-size: var(--brulion-text-transcript);
   line-height: 1.55;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
@@ -466,7 +523,7 @@
   box-shadow: 0 0 0 1px var(--brulion-border-subtle);
 }
 
-/* Assistant Message Row: full-width clean unboxed prose */
+/* Assistant Message Row: full-width clean unboxed prose (15px Transcript size) */
 .rtc-assistant-row {
   display: flex;
   flex-direction: column;
@@ -475,7 +532,7 @@
   min-width: 0;
   padding: 2px 4px;
   font-family: var(--brulion-font-ui);
-  font-size: 14.5px;
+  font-size: var(--brulion-text-transcript);
   line-height: 1.6;
   color: var(--brulion-fg);
 }
@@ -486,47 +543,6 @@
   gap: 8px;
   min-width: 0;
   overflow-wrap: anywhere;
-}
-
-.rtc-prose__lines {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-}
-
-.rtc-prose__spacer {
-  height: 6px;
-}
-
-.rtc-prose__heading {
-  margin: 8px 0 2px;
-  font-weight: 600;
-  line-height: 1.35;
-  color: var(--brulion-fg);
-}
-
-.rtc-prose__heading--lg {
-  font-size: 16px;
-}
-
-.rtc-prose__heading--sm {
-  font-size: 14.5px;
-}
-
-.rtc-prose__list {
-  margin: 2px 0;
-  padding-inline-start: 1.35em;
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
-}
-
-.rtc-prose__list li {
-  line-height: 1.6;
-}
-
-.rtc-prose__p {
-  margin: 0;
 }
 
 /* Hover-revealed message meta bar (timestamp + copy) */
@@ -695,7 +711,7 @@ button.rtc-worklog-row:focus-visible {
 }
 
 .rtc-worklog-row__icon[data-tone='active'] {
-  color: var(--brulion-info-text);
+  color: var(--brulion-agent);
 }
 
 .rtc-worklog-row__icon[data-tone='failed'] {
@@ -758,7 +774,7 @@ button.rtc-worklog-row:focus-visible {
   color: var(--brulion-fg-faint);
 }
 
-/* Quiet T3 Code-style working indicator row */
+/* Quiet T3 Code-style working indicator row (Nocny 2 agent = Violet) */
 .rtc-working-row {
   display: inline-flex;
   align-items: center;
@@ -772,23 +788,27 @@ button.rtc-worklog-row:focus-visible {
   width: 7px;
   height: 7px;
   border-radius: var(--brulion-radius-full);
-  background: var(--brulion-fg-muted);
+  background: var(--brulion-agent);
   flex-shrink: 0;
   animation: rtc-pulse 1.5s ease-in-out infinite;
 }
 
 /* ---------------------------------------------------------------------------------------- */
-/* Calm Inline Approval Card (T3 Code TimelinePendingApprovalRow aesthetic)                 */
+/* Approval Card (DESIGN.md:786-794: Layer 2, radius 14, 1px coral border, inline key caps) */
 /* ---------------------------------------------------------------------------------------- */
 
 .rtc-approval {
   display: flex;
   flex-direction: column;
   gap: 10px;
-  padding: 12px 14px;
-  border-radius: 14px;
-  border: 1px solid var(--brulion-border);
+  padding: 14px 16px;
+  border-radius: var(--brulion-radius-lg);
+  border: 1px solid var(--brulion-accent);
   background: var(--brulion-bg-elevated);
+}
+
+.rtc-approval:focus-within {
+  box-shadow: 0 0 0 2px var(--brulion-focus-ring);
 }
 
 .rtc-approval__head {
@@ -805,7 +825,7 @@ button.rtc-worklog-row:focus-visible {
   width: 20px;
   height: 20px;
   flex-shrink: 0;
-  color: var(--brulion-warning-text);
+  color: var(--brulion-agent);
   margin-top: 1px;
 }
 
@@ -818,16 +838,116 @@ button.rtc-worklog-row:focus-visible {
 }
 
 .rtc-approval__eyebrow {
-  font-size: 11.5px;
+  font-size: var(--brulion-text-label);
   font-weight: 500;
-  color: var(--brulion-warning-text);
+  color: var(--brulion-agent);
 }
 
 .rtc-approval__question {
-  font-size: 14px;
+  font-size: var(--brulion-text-body);
   font-weight: 600;
   line-height: 1.4;
   color: var(--brulion-fg);
+}
+
+.rtc-approval__structured {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+
+.rtc-approval__reason {
+  margin: 0;
+  font-size: var(--brulion-text-margin);
+  line-height: 1.45;
+  color: var(--brulion-fg-muted);
+}
+
+/* Layer 1 command line after "$ " */
+.rtc-approval__cmd {
+  display: block;
+  width: 100%;
+  padding: 8px 10px;
+  border-radius: var(--brulion-radius-sm);
+  background: var(--brulion-bg-pane);
+  color: var(--brulion-fg);
+  font-family: var(--brulion-font-mono);
+  font-size: var(--brulion-text-margin);
+  line-height: 1.45;
+  white-space: pre-wrap;
+  overflow-x: auto;
+  overflow-wrap: anywhere;
+}
+
+:root[data-theme='light'] .rtc-approval__cmd {
+  border: 1px solid var(--brulion-border-subtle);
+}
+
+.rtc-approval__kv {
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.rtc-approval__kv-row {
+  display: grid;
+  grid-template-columns: minmax(64px, auto) minmax(0, 1fr);
+  align-items: baseline;
+  gap: 10px;
+  font-size: var(--brulion-text-label);
+}
+
+.rtc-approval__kv-key {
+  color: var(--brulion-fg-muted);
+  font-family: var(--brulion-font-ui);
+  font-weight: 500;
+}
+
+.rtc-approval__kv-val {
+  margin: 0;
+  color: var(--brulion-fg);
+  font-family: var(--brulion-font-mono);
+  overflow-wrap: anywhere;
+}
+
+.rtc-approval__raw {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.rtc-approval__raw-summary {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  width: fit-content;
+  padding: 2px 4px;
+  border-radius: var(--brulion-radius-xs);
+  color: var(--brulion-fg-muted);
+  font-size: var(--brulion-text-label);
+  font-weight: 500;
+  cursor: pointer;
+  list-style: none;
+  user-select: none;
+}
+
+.rtc-approval__raw-summary::-webkit-details-marker {
+  display: none;
+}
+
+.rtc-approval__raw-summary:hover {
+  color: var(--brulion-fg);
+  background: var(--brulion-bg-hover);
+}
+
+.rtc-approval__raw-chev {
+  transition: transform var(--brulion-duration-fast) var(--brulion-ease-enter);
+}
+
+.rtc-approval__raw[open] .rtc-approval__raw-chev {
+  transform: rotate(90deg);
 }
 
 .rtc-approval__details,
@@ -836,7 +956,7 @@ button.rtc-worklog-row:focus-visible {
   padding: 8px 10px;
   border-radius: var(--brulion-radius-sm);
   border: 1px solid var(--brulion-border-subtle);
-  background: var(--brulion-bg-sunken);
+  background: var(--brulion-bg-pane);
   color: var(--brulion-fg-muted);
   font-family: var(--brulion-font-mono);
   font-size: 12px;
@@ -854,16 +974,19 @@ button.rtc-worklog-row:focus-visible {
 }
 
 .rtc-approval__diff-line {
-  padding: 0 4px;
+  padding: 0 6px;
+  border-left: 2px solid transparent;
 }
 
 .rtc-approval__diff-line[data-diff-kind='add'] {
   background: var(--brulion-diff-add-bg);
+  border-left-color: var(--brulion-success);
   color: var(--brulion-success-text);
 }
 
 .rtc-approval__diff-line[data-diff-kind='del'] {
   background: var(--brulion-diff-del-bg);
+  border-left-color: var(--brulion-danger);
   color: var(--brulion-danger-text);
 }
 
@@ -871,7 +994,47 @@ button.rtc-worklog-row:focus-visible {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
+  gap: 8px;
+}
+
+.rtc-approval__btn {
+  display: inline-flex;
+  align-items: center;
   gap: 6px;
+}
+
+.rtc-approval__btn--primary {
+  background: var(--brulion-accent);
+  color: var(--brulion-accent-on);
+  border-color: transparent;
+}
+
+.rtc-approval__btn--primary:hover:not(:disabled) {
+  background: var(--brulion-accent-hover);
+}
+
+.rtc-approval__btn--secondary,
+.rtc-approval__btn--danger {
+  background: transparent;
+  color: var(--brulion-fg);
+  border: 1px solid var(--brulion-border-strong);
+}
+
+.rtc-approval__btn--secondary:hover:not(:disabled) {
+  background: var(--brulion-bg-hover);
+}
+
+.rtc-approval__btn--danger:hover:not(:disabled),
+.rtc-approval__btn--danger:focus-visible:not(:disabled) {
+  background: var(--brulion-danger-bg);
+  color: var(--brulion-danger-text);
+  border-color: var(--brulion-danger);
+}
+
+.rtc-approval__btn .b-kbd {
+  color: currentColor;
+  background: color-mix(in srgb, currentColor 10%, transparent);
+  border-color: color-mix(in srgb, currentColor 32%, transparent);
 }
 
 /* ---------------------------------------------------------------------------------------- */
@@ -888,22 +1051,24 @@ button.rtc-worklog-row:focus-visible {
   padding: 4px 10px calc(10px + max(env(safe-area-inset-bottom, 0px), var(--brulion-safe-bottom)));
 }
 
-/* What the lowest element leaves free for the mobile shell's floating navigation pill; the
-   keyboard puts the pill away, and then only the system's own inset is left */
+/* On phone the composer replaces the floating navigation pill (DESIGN.md:850), so clearance is 0px */
 :root[data-mobile-shell='true'] .rtc-canvas {
-  --rtc-pill-clearance: calc(82px + max(env(safe-area-inset-bottom, 0px), var(--brulion-safe-bottom)));
+  --rtc-pill-clearance: 0px;
 }
 
 :root[data-mobile-shell='true'].mobile-keyboard-open .rtc-canvas {
-  --rtc-pill-clearance: max(10px, env(safe-area-inset-bottom, 0px), var(--brulion-safe-bottom));
+  --rtc-pill-clearance: 0px;
 }
 
 :root[data-mobile-shell='true'][data-android-ime='open'] .rtc-canvas {
-  --rtc-pill-clearance: 8px;
+  --rtc-pill-clearance: 0px;
 }
 
 :root[data-mobile-shell='true'] .rtc-canvas .rtc-composer-dock {
-  padding-bottom: var(--rtc-pill-clearance);
+  padding-bottom: calc(
+    10px + max(env(safe-area-inset-bottom, 0px), var(--brulion-safe-bottom)) +
+      var(--rtc-pill-clearance)
+  );
 }
 
 :root[data-mobile-shell='true'] .rtc-canvas .rtc-changes-panel__body {
@@ -988,7 +1153,7 @@ button.rtc-worklog-row:focus-visible {
   flex-direction: column;
   gap: 6px;
   padding: 10px 12px 8px;
-  border-radius: 16px;
+  border-radius: var(--brulion-radius-lg);
   border: 1px solid var(--brulion-border);
   background: var(--brulion-bg-elevated);
   box-shadow: 0 4px 16px color-mix(in srgb, var(--brulion-shadow) 38%, transparent);
@@ -997,8 +1162,12 @@ button.rtc-worklog-row:focus-visible {
     box-shadow var(--brulion-duration-fast) var(--brulion-ease-enter);
 }
 
+.rtc-composer-card[data-offline='true'] {
+  opacity: 0.72;
+}
+
 .rtc-composer-card:focus-within {
-  border-color: color-mix(in srgb, var(--brulion-border-control) 70%, var(--brulion-border));
+  border-color: var(--brulion-border-strong);
   box-shadow:
     0 0 0 2px color-mix(in srgb, var(--brulion-focus-ring) 22%, transparent),
     0 6px 20px color-mix(in srgb, var(--brulion-shadow) 45%, transparent);
@@ -1031,7 +1200,7 @@ button.rtc-worklog-row:focus-visible {
   background: transparent;
   color: var(--brulion-fg);
   font-family: var(--brulion-font-ui);
-  font-size: 14.5px;
+  font-size: var(--brulion-text-transcript);
   line-height: 1.5;
   resize: none;
 }
@@ -1234,7 +1403,7 @@ button.rtc-worklog-row:focus-visible {
   outline-offset: 1px;
 }
 
-/* Iconic T3 Code 32x32 circular Send (↑) / Stop (■) button */
+/* Iconic T3 Code 32x32 circular Send (↑) / Stop (■) button — Nocny 2 Night Coral */
 .rtc-circle-btn {
   display: inline-flex;
   align-items: center;
@@ -1243,42 +1412,46 @@ button.rtc-worklog-row:focus-visible {
   height: 32px;
   flex-shrink: 0;
   padding: 0;
-  border: none;
+  border: 1px solid transparent;
   border-radius: var(--brulion-radius-full);
   cursor: pointer;
   transition:
     background var(--brulion-duration-fast) var(--brulion-ease-enter),
+    border-color var(--brulion-duration-fast) var(--brulion-ease-enter),
+    color var(--brulion-duration-fast) var(--brulion-ease-enter),
     transform var(--brulion-duration-fast) var(--brulion-ease-enter),
     opacity var(--brulion-duration-fast) var(--brulion-ease-enter);
 }
 
 .rtc-circle-btn--send {
-  background: var(--brulion-bg-inverse);
-  color: var(--brulion-fg-inverse);
+  background: var(--brulion-accent);
+  color: var(--brulion-accent-on);
 }
 
 .rtc-circle-btn--send:hover:not(:disabled) {
+  background: var(--brulion-accent-hover);
   transform: scale(1.04);
-  opacity: 0.92;
 }
 
 .rtc-circle-btn--send:disabled {
-  background: color-mix(in srgb, var(--brulion-fg) 12%, transparent);
+  background: var(--brulion-bg-elevated);
+  border-color: var(--brulion-border);
   color: var(--brulion-fg-faint);
   cursor: default;
 }
 
 .rtc-circle-btn--stop {
-  background: var(--brulion-danger);
-  color: var(--brulion-danger-fg);
+  background: var(--brulion-accent);
+  color: var(--brulion-accent-on);
 }
 
 .rtc-circle-btn--stop:hover:not(:disabled) {
-  background: var(--brulion-danger-hover);
+  background: var(--brulion-accent-hover);
+  transform: scale(1.04);
 }
 
 .rtc-circle-btn--stop:disabled {
-  opacity: 0.5;
+  opacity: 0.45;
   cursor: default;
 }
 
@@ -1361,7 +1534,7 @@ button.rtc-worklog-row:focus-visible {
 }
 
 /* ---------------------------------------------------------------------------------------- */
-/* 4. Refined Changes Panel (T3 Code DiffPanel aesthetic)                                   */
+/* 4. Refined Changes Panel (T3 Code DiffPanel aesthetic — Layer 1 shade separation)        */
 /* ---------------------------------------------------------------------------------------- */
 
 .rtc-changes-panel {
@@ -1369,9 +1542,13 @@ button.rtc-worklog-row:focus-visible {
   flex-direction: column;
   min-width: 0;
   min-height: 0;
-  border-left: 1px solid var(--brulion-border-subtle);
+  border-left: none;
   background: var(--brulion-bg-pane);
   overflow: hidden;
+}
+
+:root[data-theme='light'] .rtc-changes-panel {
+  border-left: 1px solid var(--brulion-border-subtle);
 }
 
 .rtc-changes-panel__head {
@@ -1382,8 +1559,12 @@ button.rtc-worklog-row:focus-visible {
   height: 40px;
   min-height: 40px;
   padding: 0 10px 0 14px;
-  border-bottom: 1px solid var(--brulion-border-subtle);
+  border-bottom: none;
   flex-shrink: 0;
+}
+
+:root[data-theme='light'] .rtc-changes-panel__head {
+  border-bottom: 1px solid var(--brulion-border-subtle);
 }
 
 .rtc-changes-panel__title {
@@ -1565,18 +1746,227 @@ button.rtc-worklog-row:focus-visible {
 }
 
 .rtc-change-detail {
-  margin: 2px 8px 6px 32px;
-  padding: 6px 8px;
+  margin: 2px 8px 8px 26px;
+  padding: 8px 10px;
   border-radius: var(--brulion-radius-sm);
   border: 1px solid var(--brulion-border-subtle);
   background: var(--brulion-bg-sunken);
   display: flex;
   flex-direction: column;
-  gap: 4px;
-  font-family: var(--brulion-font-mono);
+  gap: 6px;
+  font-family: var(--brulion-font-ui);
   font-size: 11.5px;
   color: var(--brulion-fg-muted);
   overflow-wrap: anywhere;
+}
+
+.rtc-change-detail__path {
+  font-family: var(--brulion-font-mono);
+  font-size: 11.5px;
+  color: var(--brulion-fg);
+  word-break: break-all;
+}
+
+.rtc-change-detail__meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.rtc-change-detail__status {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: var(--brulion-radius-xs);
+  background: var(--brulion-bg-elevated);
+  color: var(--brulion-fg-muted);
+  font-family: var(--brulion-font-mono);
+  font-size: 10.5px;
+  font-weight: 600;
+  text-transform: lowercase;
+}
+
+.rtc-change-detail__status[data-change='added'] {
+  color: var(--brulion-success-text);
+  background: var(--brulion-success-bg);
+}
+
+.rtc-change-detail__status[data-change='deleted'] {
+  color: var(--brulion-danger-text);
+  background: var(--brulion-danger-bg);
+}
+
+.rtc-change-detail__status[data-change='modified'] {
+  color: var(--brulion-info-text);
+  background: var(--brulion-info-bg);
+}
+
+.rtc-change-detail__status[data-change='renamed'] {
+  color: var(--brulion-warning-text);
+  background: var(--brulion-warning-bg);
+}
+
+.rtc-change-detail__binary {
+  font-family: var(--brulion-font-mono);
+  font-size: 11px;
+  color: var(--brulion-fg-faint);
+}
+
+.rtc-change-detail__counts {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-family: var(--brulion-font-mono);
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+}
+
+.rtc-change-bar {
+  display: inline-flex;
+  width: 56px;
+  height: 5px;
+  border-radius: var(--brulion-radius-full);
+  overflow: hidden;
+  background: var(--brulion-bg-elevated);
+}
+
+.rtc-change-bar__add {
+  display: block;
+  height: 100%;
+  background: var(--brulion-success);
+}
+
+.rtc-change-bar__del {
+  display: block;
+  height: 100%;
+  background: var(--brulion-danger);
+}
+
+.rtc-change-detail__context {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.rtc-change-detail__chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 100%;
+  padding: 2px 6px;
+  border-radius: var(--brulion-radius-xs);
+  background: var(--brulion-bg-elevated);
+  color: var(--brulion-fg-muted);
+  font-family: var(--brulion-font-mono);
+  font-size: 10.5px;
+}
+
+.rtc-change-detail__chip > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.rtc-change-diff {
+  margin: 2px 0 0;
+  padding: 4px 0;
+  border-radius: var(--brulion-radius-xs);
+  background: var(--brulion-bg);
+  font-family: var(--brulion-font-mono);
+  font-size: 11.5px;
+  line-height: 1.48;
+  overflow-x: auto;
+  max-height: 260px;
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+
+.rtc-change-diff__line {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  padding: 0 8px 0 6px;
+  border-left: 2px solid transparent;
+  white-space: pre;
+  color: var(--brulion-fg-muted);
+}
+
+.rtc-change-diff__line[data-diff-kind='add'] {
+  background: var(--brulion-diff-add-bg);
+  border-left-color: var(--brulion-success);
+  color: var(--brulion-fg);
+}
+
+.rtc-change-diff__line[data-diff-kind='del'] {
+  background: var(--brulion-diff-del-bg);
+  border-left-color: var(--brulion-danger);
+  color: var(--brulion-fg);
+}
+
+.rtc-change-diff__line[data-diff-kind='hunk'] {
+  background: var(--brulion-info-bg);
+  border-left-color: var(--brulion-info);
+  color: var(--brulion-info-text);
+  font-weight: 500;
+}
+
+.rtc-change-diff__sign {
+  flex-shrink: 0;
+  width: 1ch;
+  user-select: none;
+  color: var(--brulion-fg-faint);
+}
+
+.rtc-change-diff__line[data-diff-kind='add'] .rtc-change-diff__sign {
+  color: var(--brulion-success-text);
+}
+
+.rtc-change-diff__line[data-diff-kind='del'] .rtc-change-diff__sign {
+  color: var(--brulion-danger-text);
+}
+
+.rtc-change-diff__text {
+  min-width: 0;
+}
+
+.rtc-change-detail__note {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  font-size: 11.5px;
+  color: var(--brulion-fg-faint);
+}
+
+.rtc-change-detail__term-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 24px;
+  padding: 0 8px;
+  border: 1px solid var(--brulion-border);
+  border-radius: var(--brulion-radius-sm);
+  background: var(--brulion-bg-elevated);
+  color: var(--brulion-fg-muted);
+  font-family: var(--brulion-font-ui);
+  font-size: 11.5px;
+  cursor: pointer;
+  transition:
+    background var(--brulion-duration-fast) var(--brulion-ease-enter),
+    color var(--brulion-duration-fast) var(--brulion-ease-enter);
+}
+
+.rtc-change-detail__term-btn:hover {
+  background: var(--brulion-bg-hover);
+  color: var(--brulion-fg);
+}
+
+.rtc-change-detail__term-btn:focus-visible {
+  outline: 2px solid var(--brulion-focus-ring);
+  outline-offset: 1px;
 }
 
 /* ---------------------------------------------------------------------------------------- */
@@ -1584,6 +1974,22 @@ button.rtc-worklog-row:focus-visible {
 /* ---------------------------------------------------------------------------------------- */
 
 .rtc-canvas .rtc-terminal-dock {
+  --m10a-ansi-0: var(--brulion-fg-faint);
+  --m10a-ansi-1: var(--brulion-danger-text);
+  --m10a-ansi-2: var(--brulion-success-text);
+  --m10a-ansi-3: var(--brulion-warning-text);
+  --m10a-ansi-4: var(--brulion-link);
+  --m10a-ansi-5: var(--brulion-agent);
+  --m10a-ansi-6: var(--brulion-syntax-type);
+  --m10a-ansi-7: var(--brulion-fg-muted);
+  --m10a-ansi-8: var(--brulion-fg-muted);
+  --m10a-ansi-9: var(--brulion-syntax-meta);
+  --m10a-ansi-10: var(--brulion-syntax-string);
+  --m10a-ansi-11: var(--brulion-syntax-number);
+  --m10a-ansi-12: var(--brulion-syntax-function);
+  --m10a-ansi-13: var(--brulion-syntax-keyword);
+  --m10a-ansi-14: var(--brulion-syntax-type);
+  --m10a-ansi-15: var(--brulion-fg);
   display: flex;
   flex-direction: column;
   flex: 0 0 auto;
@@ -1592,10 +1998,13 @@ button.rtc-worklog-row:focus-visible {
   max-height: 52vh;
   margin: 0;
   border: none;
-  border-top: 1px solid var(--brulion-border-subtle);
   border-radius: 0;
   background: var(--brulion-bg-sunken);
   overflow: hidden;
+}
+
+:root[data-theme='light'] .rtc-canvas .rtc-terminal-dock {
+  border-top: 1px solid var(--brulion-border-subtle);
 }
 
 .rtc-canvas .rtc-terminal-dock[data-maximized='true'] {
@@ -1617,9 +2026,13 @@ button.rtc-worklog-row:focus-visible {
   height: 36px;
   min-height: 36px;
   padding: 0 8px 0 12px;
-  border-bottom: 1px solid var(--brulion-border-subtle);
+  border-bottom: none;
   background: var(--brulion-bg-pane);
   flex-shrink: 0;
+}
+
+:root[data-theme='light'] .rtc-terminal__head {
+  border-bottom: 1px solid var(--brulion-border-subtle);
 }
 
 .rtc-terminal__title {
@@ -1714,11 +2127,15 @@ button.rtc-worklog-row:focus-visible {
   justify-content: space-between;
   gap: 8px;
   padding: 6px 12px;
-  border-top: 1px solid var(--brulion-border-subtle);
+  border-top: none;
   background: var(--brulion-bg-pane);
   color: var(--brulion-fg-muted);
   font-size: 12px;
   flex-shrink: 0;
+}
+
+:root[data-theme='light'] .rtc-terminal__exit {
+  border-top: 1px solid var(--brulion-border-subtle);
 }
 
 .rtc-terminal__exit[data-failed='true'] {
@@ -1730,9 +2147,13 @@ button.rtc-worklog-row:focus-visible {
   align-items: center;
   gap: 8px;
   padding: 6px 10px;
-  border-top: 1px solid var(--brulion-border-subtle);
+  border-top: none;
   background: var(--brulion-bg-pane);
   flex-shrink: 0;
+}
+
+:root[data-theme='light'] .rtc-terminal__controls {
+  border-top: 1px solid var(--brulion-border-subtle);
 }
 
 .rtc-terminal__keys {
@@ -1812,13 +2233,9 @@ button.rtc-worklog-row:focus-visible {
   min-width: 0;
   min-height: 0;
   overflow: hidden;
-  background: color-mix(in srgb, var(--brulion-bg-pane) 78%, var(--brulion-bg));
+  background: var(--brulion-bg);
   color: var(--brulion-fg);
   font-family: var(--brulion-font-ui);
-}
-
-:root[data-theme='light'] .rtc-new-canvas {
-  background: var(--brulion-bg);
 }
 
 .rtc-new-stage {
@@ -1940,21 +2357,35 @@ button.rtc-worklog-row:focus-visible {
 
   .rtc-changes-panel {
     border-left: none;
+    border-top: none;
+  }
+
+  :root[data-theme='light'] .rtc-changes-panel {
     border-top: 1px solid var(--brulion-border-subtle);
   }
 
-  /* Here the Changes panel lies below the composer and the terminal */
+  /* On mobile the composer replaces the floating pill so no extra pill gap is needed */
   :root[data-mobile-shell='true'] .rtc-workspace--with-changes .rtc-center {
-    --rtc-pill-clearance: 8px;
+    --rtc-pill-clearance: 0px;
   }
 }
 
 @media (max-width: 640px) {
   .rtc-header {
+    height: 48px;
+    min-height: 48px;
+    max-height: 48px;
+    padding: 0 8px;
+  }
+
+  .rtc-header__back {
+    width: 44px;
     height: 44px;
+  }
+
+  .rtc-panel-btn {
+    min-width: 44px;
     min-height: 44px;
-    max-height: 44px;
-    padding: 0 10px;
   }
 
   .rtc-panel-btn__label {
@@ -2002,12 +2433,27 @@ button.rtc-worklog-row:focus-visible {
     padding: 8px 10px 7px;
   }
 
+  .rtc-attach-icon,
+  .rtc-circle-btn,
+  .rtc-scroll-bottom {
+    width: 44px;
+    height: 44px;
+  }
+
   .rtc-action-pill__label {
     display: none;
   }
 
   .rtc-action-pill {
-    padding: 0 8px;
+    min-width: 44px;
+    min-height: 44px;
+    padding: 0 10px;
+  }
+
+  .rtc-worklog-row,
+  .rtc-change-row,
+  .rtc-approval__actions .b-btn {
+    min-height: 44px;
   }
 
   .rtc-context-strip__path {
@@ -2021,7 +2467,7 @@ button.rtc-worklog-row:focus-visible {
   }
 
   .rtc-canvas .rtc-terminal-dock[data-maximized='true'] {
-    inset: 8px 8px calc(76px + max(env(safe-area-inset-bottom, 0px), var(--brulion-safe-bottom)));
+    inset: 8px 8px calc(8px + max(env(safe-area-inset-bottom, 0px), var(--brulion-safe-bottom)));
   }
 
   .rtc-terminal__meta {
@@ -2040,13 +2486,36 @@ button.rtc-worklog-row:focus-visible {
   }
 
   .rtc-term-key {
-    height: 28px;
-    padding: 0 9px;
+    min-width: 44px;
+    min-height: 44px;
+    padding: 0 10px;
+  }
+
+  .rtc-terminal__input {
+    min-height: 44px;
   }
 
   .rtc-new-stage {
     justify-content: flex-start;
-    padding: 20px 12px calc(104px + max(env(safe-area-inset-bottom, 0px), var(--brulion-safe-bottom)));
+    padding: 20px 12px calc(24px + max(env(safe-area-inset-bottom, 0px), var(--brulion-safe-bottom)));
+  }
+}
+
+@media (pointer: coarse) {
+  .rtc-header__back,
+  .rtc-panel-btn,
+  .rtc-attach-icon,
+  .rtc-circle-btn,
+  .rtc-scroll-bottom {
+    min-width: 44px;
+    min-height: 44px;
+  }
+
+  .rtc-worklog-row,
+  .rtc-change-row,
+  .rtc-term-key,
+  .rtc-approval__actions .b-btn {
+    min-height: 44px;
   }
 }
 
@@ -2067,7 +2536,8 @@ button.rtc-worklog-row:focus-visible {
   .rtc-composer-card,
   .rtc-circle-btn,
   .rtc-change-row,
-  .rtc-change-row__chev {
+  .rtc-change-row__chev,
+  .rtc-change-detail__term-btn {
     transition: none;
   }
 }

@@ -174,6 +174,8 @@ export function MobileChrome({ title }: { title: string }) {
 
   const isRootPillTab = activePillDestinationSet.has(activeDestination);
   const isSettingsScreen = activeDestination === 'settings';
+  const isAgentsScreen = activeDestination === 'agents' || activeDestination === 'projects';
+  const hideMobilePill = isAgentsScreen;
   const isSettingsDetail = isSettingsScreen && settingsMobileSection !== null;
   const settingsDetailTitle = isSettingsDetail
     ? t(SETTINGS_SECTION_LABEL_KEY[settingsMobileSection])
@@ -335,9 +337,26 @@ export function MobileChrome({ title }: { title: string }) {
     restrictedMode,
   });
 
+  const hiddenPillPlaces: Array<{
+    id: DestinationKind;
+    label: string;
+    icon: React.ReactNode;
+    trailingCount?: number;
+  }> = hideMobilePill
+    ? pillItems
+        .filter((entry) => entry.id !== 'agents')
+        .map((entry) => ({
+          id: entry.id,
+          label: entry.label,
+          icon: entry.icon,
+        }))
+    : [];
+
+  const leadingDrawerPlaces = [...hiddenPillPlaces, ...removedDefaultPillPlaces];
+
   const drawerPlaceGroups =
-    removedDefaultPillPlaces.length > 0
-      ? [removedDefaultPillPlaces, ...baseDrawerPlaceGroups]
+    leadingDrawerPlaces.length > 0
+      ? [leadingDrawerPlaces, ...baseDrawerPlaceGroups]
       : baseDrawerPlaceGroups;
 
   const totalConflicts = Math.max(0, syncStatus.conflictCount, conflicts.length);
@@ -459,7 +478,7 @@ export function MobileChrome({ title }: { title: string }) {
             </button>
           ) : null}
 
-          {!isSettingsScreen ? (
+          {!isSettingsScreen && !isAgentsScreen ? (
             <button
               type="button"
               className="b-btn b-btn--icon mobile-appbar__inspector-btn"
@@ -511,23 +530,25 @@ export function MobileChrome({ title }: { title: string }) {
                   </button>
                 ) : null}
 
-                <button
-                  type="button"
-                  role="menuitem"
-                  className="mobile-overflow-menu__item"
-                  onClick={() => {
-                    setOverflowOpen(false);
-                    setMobileInspectorOpen(true);
-                  }}
-                >
-                  <BrulionIcon name="panel-right" size={18} />
-                  <span className="mobile-overflow-menu__label">{t('openInspector')}</span>
-                  <BrulionIcon
-                    name="chevron-right"
-                    size={15}
-                    className="mobile-overflow-menu__chevron"
-                  />
-                </button>
+                {!isAgentsScreen ? (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="mobile-overflow-menu__item"
+                    onClick={() => {
+                      setOverflowOpen(false);
+                      setMobileInspectorOpen(true);
+                    }}
+                  >
+                    <BrulionIcon name="panel-right" size={18} />
+                    <span className="mobile-overflow-menu__label">{t('openInspector')}</span>
+                    <BrulionIcon
+                      name="chevron-right"
+                      size={15}
+                      className="mobile-overflow-menu__chevron"
+                    />
+                  </button>
+                ) : null}
 
                 <button
                   type="button"
@@ -680,35 +701,33 @@ export function MobileChrome({ title }: { title: string }) {
         </div>
       </header>
 
-      <div className="mobile-pill-wrap">
-        <nav className="mobile-pill" aria-label={t('appName')} data-testid="mobile-pill">
-          {pillItems.map((item) => {
-            // Wave 13B: Agents and Code/Projects share one unified AI destination.
-            const active =
-              item.id === 'agents'
-                ? activeDestination === 'agents' || activeDestination === 'projects'
-                : activeDestination === item.id;
-            return (
-              <button
-                key={item.id}
-                type="button"
-                className={`mobile-pill__item ${active ? 'mobile-pill__item--active' : ''}`.trim()}
-                data-destination={item.id}
-                aria-current={active ? 'page' : undefined}
-                onClick={() => void navigate({ destination: item.id }, { recordHistory: false })}
-              >
-                <span className="mobile-pill__icon-wrap">
-                  {item.icon}
-                  {item.dot ? (
-                    <span className="shell-rail__dot shell-rail__dot--agent" aria-hidden="true" />
-                  ) : null}
-                </span>
-                <span className="mobile-pill__label">{item.label}</span>
-              </button>
-            );
-          })}
-        </nav>
-      </div>
+      {!hideMobilePill ? (
+        <div className="mobile-pill-wrap">
+          <nav className="mobile-pill" aria-label={t('appName')} data-testid="mobile-pill">
+            {pillItems.map((item) => {
+              const active = activeDestination === item.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  className={`mobile-pill__item ${active ? 'mobile-pill__item--active' : ''}`.trim()}
+                  data-destination={item.id}
+                  aria-current={active ? 'page' : undefined}
+                  onClick={() => void navigate({ destination: item.id }, { recordHistory: false })}
+                >
+                  <span className="mobile-pill__icon-wrap">
+                    {item.icon}
+                    {item.dot ? (
+                      <span className="shell-rail__dot shell-rail__dot--agent" aria-hidden="true" />
+                    ) : null}
+                  </span>
+                  <span className="mobile-pill__label">{item.label}</span>
+                </button>
+              );
+            })}
+          </nav>
+        </div>
+      ) : null}
 
       {mobileDrawerOpen ? (
         <div

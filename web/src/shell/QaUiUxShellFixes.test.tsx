@@ -443,9 +443,15 @@ describe('QA UI/UX Shell & Modal Regression Fixes', () => {
 
     act(() => useAppStore.setState({ activeDestination: 'agents' }));
     rerender(<TabStrip />);
-    expect(sidebarBtn()).toHaveAttribute('aria-pressed', 'false');
+    expect(sidebarBtn()).toHaveAttribute('aria-pressed', 'true');
+    expect(sidebarBtn()).not.toBeDisabled();
     expect(inspectorBtn()).toHaveAttribute('aria-pressed', 'false');
-    expect(sidebarBtn()).toBeDisabled();
+    expect(inspectorBtn()).toBeDisabled();
+
+    act(() => useAppStore.setState({ activeDestination: 'projects' }));
+    rerender(<TabStrip />);
+    expect(sidebarBtn()).not.toBeDisabled();
+    expect(inspectorBtn()).toBeDisabled();
   });
 
   it('P2: CommandPalette merges duplicate section headers and exposes Side Chat Pane command', () => {

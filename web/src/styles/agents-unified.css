@@ -22,6 +22,17 @@
   pointer-events: none;
 }
 
+/* DESIGN.md:458-459 — Folding the Agents sidebar brings the desktop rail back. */
+.app-shell[data-agents-sidebar-folded='true'] .shell-rail-slot--agents-folded {
+  width: var(--brulion-rail-width);
+  overflow: visible;
+}
+
+.app-shell[data-agents-sidebar-folded='true'] .shell-rail-slot--agents-folded .shell-rail {
+  visibility: visible;
+  pointer-events: auto;
+}
+
 /* `destination: 'projects'` renders the unified Agents screen: keep it to one sidebar. */
 .app-shell:has(.agents-unified) .shell-tree,
 .app-shell:has(.agents-unified) .shell-inspector {
@@ -796,8 +807,12 @@
   flex-direction: column;
   min-width: 0;
   min-height: 0;
-  border-left: 1px solid var(--brulion-border-subtle);
+  border-left: none;
   background: var(--brulion-bg-pane);
+}
+
+:root[data-theme='light'] .agents-unified-diff {
+  border-left: 1px solid var(--brulion-border-subtle);
 }
 
 .agents-unified-terminal {
@@ -805,8 +820,12 @@
   flex-direction: column;
   height: clamp(180px, 34%, 360px);
   min-height: 0;
-  border-top: 1px solid var(--brulion-border-subtle);
+  border-top: none;
   background: var(--brulion-bg-pane);
+}
+
+:root[data-theme='light'] .agents-unified-terminal {
+  border-top: 1px solid var(--brulion-border-subtle);
 }
 
 .agents-unified-dock__head {
@@ -838,9 +857,13 @@
 }
 
 .agents-unified-dock__body {
-  flex: 1;
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 0;
+  min-width: 0;
   min-height: 0;
-  overflow: auto;
+  overflow-x: hidden;
+  overflow-y: auto;
   padding: var(--brulion-space-3);
 }
 
@@ -1191,8 +1214,8 @@
 
   .agents-layout.agents-unified .agents-mobile-bar__new-btn,
   :root[data-mobile-shell='true'] .agents-layout.agents-unified.agents-layout--mobile .agents-mobile-bar__new-btn {
-    width: 36px;
-    height: 36px;
+    min-width: 44px;
+    min-height: 44px;
     flex-shrink: 0;
   }
 
@@ -1229,7 +1252,7 @@
     .b-segmented__item {
     width: 100%;
     min-width: 0;
-    min-height: 34px;
+    min-height: 44px;
     justify-content: center;
     padding: 6px 8px;
     gap: 5px;
@@ -1240,29 +1263,13 @@
   }
 
   .agents-unified-main .agents-acp-panel,
-  .agents-unified-main .acp-panel-scroll,
-  .agents-unified-main .agents-unified-code {
-    padding: 14px 12px calc(104px + env(safe-area-inset-bottom, 0px));
-    padding-bottom: calc(104px + max(env(safe-area-inset-bottom, 0px), var(--brulion-safe-bottom)));
-  }
-
-  .remote-thread-banner {
-    flex-direction: column;
-    align-items: stretch;
-    padding: 10px 12px;
-  }
-
-  .remote-new-thread {
-    padding: 14px 12px calc(104px + env(safe-area-inset-bottom, 0px));
-  }
-
-  .remote-new-thread__grid {
-    grid-template-columns: minmax(0, 1fr);
+  .agents-unified-main .acp-panel-scroll {
+    padding: 14px 12px max(18px, env(safe-area-inset-bottom, 0px), var(--brulion-safe-bottom));
   }
 }
 
 /* ---------------------------------------------------------------------------------------- */
-/* Cross-device remote threads & remote projects                                             */
+/* Cross-device remote threads & remote pictures                                             */
 /* ---------------------------------------------------------------------------------------- */
 
 .agents-remote-thread-row {
@@ -1272,202 +1279,6 @@
   text-align: left;
   font: inherit;
   color: inherit;
-}
-
-.remote-thread-canvas {
-  display: flex;
-  flex-direction: column;
-  flex: 1 1 auto;
-  min-height: 0;
-  overflow: hidden;
-}
-
-.remote-thread-banner {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 10px;
-  padding: 10px 16px;
-  border-bottom: 1px solid var(--brulion-border-subtle);
-  background: var(--brulion-bg-elevated);
-}
-
-.remote-thread-banner__main {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  min-width: 0;
-  flex: 1;
-}
-
-.remote-thread-banner__top {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 6px;
-}
-
-.remote-thread-banner__actions {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  flex-shrink: 0;
-  flex-wrap: wrap;
-}
-
-.remote-changes-panel {
-  padding: 10px 16px;
-  border-bottom: 1px solid var(--brulion-border-subtle);
-  background: var(--brulion-bg-pane);
-  max-height: 220px;
-  overflow-y: auto;
-}
-
-.remote-changes-panel__head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  margin-bottom: 6px;
-  font-size: 13px;
-}
-
-.remote-changes-list {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-}
-
-.remote-changes-item {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  font-size: 12.5px;
-  font-family: var(--brulion-font-mono);
-}
-
-.remote-plan-list,
-.remote-tools-list {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  margin-bottom: 8px;
-  padding: 8px 10px;
-  border-radius: var(--brulion-radius-md);
-  background: var(--brulion-bg-elevated);
-  border: 1px solid var(--brulion-border-subtle);
-}
-
-.remote-plan-step,
-.remote-tool-row {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  font-size: 12.5px;
-}
-
-.remote-tool-row__status {
-  margin-left: auto;
-  color: var(--brulion-fg-faint);
-}
-
-.remote-approval-card {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  padding: 12px 14px;
-  border-radius: var(--brulion-radius-lg);
-  border: 1px solid var(--brulion-accent);
-  background: var(--brulion-bg-elevated);
-}
-
-.remote-approval-card__head {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
-}
-
-.remote-approval-card__details,
-.remote-diff-pre {
-  margin: 0;
-  padding: 8px 10px;
-  border-radius: var(--brulion-radius-sm);
-  background: var(--brulion-bg-pane);
-  font-family: var(--brulion-font-mono);
-  font-size: 12px;
-  white-space: pre-wrap;
-  overflow-x: auto;
-  max-height: 220px;
-}
-
-.remote-approval-card__actions {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
-}
-
-.remote-queued-strip {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  padding: 8px 16px;
-  border-top: 1px solid var(--brulion-border-subtle);
-  background: var(--brulion-bg-elevated);
-}
-
-.remote-queued-strip__head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-}
-
-.remote-queued-list {
-  margin: 0;
-  padding-left: 16px;
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-
-.remote-options-bar {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 10px;
-  padding: 6px 16px;
-  border-top: 1px solid var(--brulion-border-subtle);
-  background: var(--brulion-bg-pane);
-}
-
-.remote-option-item {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-}
-
-.remote-option-select {
-  min-height: 28px;
-  padding: 2px 8px;
-  font-size: 12px;
-}
-
-.remote-composer-foot .agents-composer__chips {
-  flex-wrap: wrap;
-  min-width: 0;
-}
-
-.remote-composer-actions {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  flex-wrap: wrap;
-  margin-left: auto;
 }
 
 /* Pictures of a remote thread: attached in the composer, shown in the transcript */
@@ -1587,274 +1398,6 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-
-@media (max-width: 640px) {
-
-  .remote-composer-actions {
-    margin-left: 0;
-    justify-content: flex-end;
-  }
-
-  .remote-new-thread__grid {
-    grid-template-columns: 1fr;
-  }
-}
-
-.remote-new-thread {
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
-  padding: 18px 20px;
-  max-width: 720px;
-  width: 100%;
-  margin: 0 auto;
-  overflow-y: auto;
-}
-
-.remote-new-thread__head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-}
-
-.remote-new-thread__grid {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 12px;
-}
-
-.remote-new-thread__textarea {
-  border: 1px solid var(--brulion-border);
-  border-radius: var(--brulion-radius-md);
-  padding: 10px 12px;
-  min-height: 110px;
-}
-
-.remote-new-thread__actions {
-  display: flex;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 8px;
-}
-
-/* ---------------------------------------------------------------------------------------- */
-/* Live remote PTY terminal dock in RemoteThreadCanvas                                       */
-/* ---------------------------------------------------------------------------------------- */
-
-.remote-terminal-dock {
-  display: flex;
-  flex-direction: column;
-  flex: 0 0 auto;
-  height: 280px;
-  min-height: 190px;
-  max-height: 55vh;
-  margin: 0 12px 8px;
-  border: 1px solid var(--brulion-border-control);
-  border-radius: var(--brulion-radius-md);
-  background: var(--brulion-bg-sunken);
-  overflow: hidden;
-}
-
-.remote-terminal-dock[data-maximized='true'] {
-  position: fixed;
-  inset: var(--brulion-space-3, 12px);
-  z-index: 65;
-  height: auto;
-  max-height: none;
-  margin: 0;
-  box-shadow: var(--brulion-shadow-sheet);
-}
-
-.remote-terminal-dock__head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  padding: 6px 10px;
-  border-bottom: 1px solid var(--brulion-border-subtle);
-  background: var(--brulion-bg-elevated);
-  flex-shrink: 0;
-}
-
-.remote-terminal-dock__title {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  min-width: 0;
-  font-size: 12.5px;
-  font-weight: 500;
-  color: var(--brulion-fg);
-}
-
-.remote-terminal-dock__title-text {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.remote-terminal-dock__host {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.remote-terminal-dock__actions {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  flex-shrink: 0;
-}
-
-.remote-terminal-dock__status {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 5px 10px;
-  border-bottom: 1px solid var(--brulion-border-subtle);
-  background: color-mix(in srgb, var(--brulion-warning-text) 14%, var(--brulion-bg-elevated));
-  color: var(--brulion-warning-text);
-  font-size: 12px;
-  flex-shrink: 0;
-}
-
-.remote-terminal-dock__status > :last-child {
-  margin-left: auto;
-}
-
-.remote-terminal-dock__body {
-  display: flex;
-  flex-direction: column;
-  flex: 1 1 auto;
-  min-height: 0;
-  overflow: hidden;
-}
-
-.remote-terminal-dock__connecting {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 8px;
-  flex: 1 1 auto;
-  padding: 16px;
-}
-
-.remote-terminal-dock__screen {
-  flex: 1 1 auto;
-  min-height: 0;
-  padding: 8px 10px;
-  overflow-y: auto;
-  overflow-x: auto;
-  font-family: var(--brulion-font-mono);
-  font-size: var(--m10a-term-font, 13px);
-  line-height: 1.4;
-  white-space: pre;
-  color: var(--brulion-fg);
-  outline: none;
-}
-
-.remote-terminal-dock__exit {
-  justify-content: space-between;
-  border-top: 1px solid var(--brulion-border-subtle);
-  flex-shrink: 0;
-}
-
-.remote-terminal-dock__controls {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 6px 8px;
-  border-top: 1px solid var(--brulion-border-subtle);
-  background: var(--brulion-bg-elevated);
-  flex-shrink: 0;
-}
-
-.remote-terminal-dock__keys {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  flex-shrink: 0;
-  overflow-x: auto;
-  scrollbar-width: none;
-}
-
-.remote-terminal-dock__keys::-webkit-scrollbar {
-  display: none;
-}
-
-.remote-term-key {
-  height: 26px;
-  padding: 0 7px;
-  border: 1px solid var(--brulion-border-control);
-  border-radius: var(--brulion-radius-sm);
-  background: var(--brulion-bg-pane);
-  color: var(--brulion-fg);
-  font-family: var(--brulion-font-mono);
-  font-size: 11px;
-  line-height: 1;
-  cursor: pointer;
-  white-space: nowrap;
-}
-
-.remote-term-key:hover:not(:disabled) {
-  background: var(--brulion-bg-hover);
-}
-
-.remote-term-key:disabled {
-  opacity: 0.45;
-  cursor: default;
-}
-
-.remote-terminal-dock__form {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  flex: 1 1 auto;
-  min-width: 0;
-}
-
-.remote-terminal-dock__input {
-  flex: 1 1 auto;
-  min-width: 0;
-  height: 28px;
-  padding: 0 8px;
-  font-family: var(--brulion-font-mono);
-  font-size: 12.5px;
-}
-
-@media (max-width: 760px) {
-  .remote-terminal-dock {
-    height: 230px;
-    min-height: 175px;
-    max-height: 46vh;
-    margin: 0 8px 6px;
-  }
-
-  .remote-terminal-dock[data-maximized='true'] {
-    inset: 8px 8px calc(76px + env(safe-area-inset-bottom, 0px));
-  }
-
-  .remote-terminal-dock__host {
-    display: none;
-  }
-
-  .remote-terminal-dock__controls {
-    flex-direction: column;
-    align-items: stretch;
-    gap: 5px;
-    padding: 6px 8px;
-  }
-
-  .remote-terminal-dock__keys {
-    width: 100%;
-  }
-
-  .remote-term-key {
-    height: 28px;
-    padding: 0 9px;
-  }
-}
-
 /* ---------------------------------------------------------------------------------------- */
 /* Shared chat / agent Markdown prose (AgentsView, RemoteThreadCanvas, ChatSidePane)         */
 /* ---------------------------------------------------------------------------------------- */

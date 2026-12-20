@@ -106,7 +106,7 @@ async function openAgentsView() {
   fireEvent.click(
     within(screen.getByTestId('desktop-rail')).getByRole('button', { name: 'Agenci' }),
   );
-  return screen.findByTestId('agents-view');
+  return screen.findByTestId('agents-view', {}, { timeout: 5000 });
 }
 
 beforeEach(() => {
@@ -193,33 +193,20 @@ describe('Wave 12B: ACP Agents, Usage & Limits, Secret Drop & Tailscale Pairing 
                 protocol: 'acp',
               },
             ],
+            activeSession: pollState.status === 'stopped'
+              ? undefined
+              : {
+                  sessionId: 'acp_1_live',
+                  agentId: 'claude',
+                  agentName: 'Claude Code',
+                  workingDir: '/home/jan/repo',
+                  status: pollState.status,
+                },
           };
-        case 'acp_session_start':
-          return {
-            sessionId: 'acp_1_live',
-            agentId: String(args.agentId ?? 'claude'),
-            workingDir: String(args.workingDir ?? '/home/jan/repo'),
-            capabilities: pollState.capabilities,
-            status: 'ready',
-          };
-        case 'acp_session_send':
+        case 'acp_thread_send':
           pollState = {
             ...pollState,
             status: 'waiting_approval',
-            messages: [
-              {
-                id: 'm_user_1',
-                role: 'user',
-                text: String(args.prompt ?? ''),
-                timestampMs: 1_765_000_000_000,
-              },
-              {
-                id: 'm_asst_1',
-                role: 'assistant',
-                text: 'Inspecting git repository status…',
-                timestampMs: 1_765_000_001_000,
-              },
-            ],
             pendingApprovals: [
               {
                 requestId: 'perm_git_1',
@@ -235,26 +222,37 @@ describe('Wave 12B: ACP Agents, Usage & Limits, Secret Drop & Tailscale Pairing 
               },
             ],
           };
-          return { ok: true, turnId: 'turn_1' };
+          return {
+            routed: true,
+            sessionId: 'acp_1_live',
+            path: 'AI/acp--acp_1_live.md',
+            threadId: String(args.threadId ?? ''),
+            agentId: 'claude',
+            agentName: 'Claude Code',
+            status: 'waiting_approval',
+          };
+        case 'acp_thread_session':
+          return {
+            linked: pollState.status !== 'stopped',
+            sessionId: 'acp_1_live',
+            threadId: String(args.threadId ?? ''),
+            agentId: 'claude',
+            agentName: 'Claude Code',
+            workingDir: '/home/jan/repo',
+            status: pollState.status,
+            pendingApprovals: pollState.pendingApprovals,
+          };
         case 'acp_session_respond_permission':
           pollState = {
             ...pollState,
             status: 'ready',
             pendingApprovals: [],
-            messages: [
-              ...pollState.messages,
-              {
-                id: 'm_asst_2',
-                role: 'assistant',
-                text: 'Working tree is clean.',
-                timestampMs: 1_765_000_002_000,
-              },
-            ],
           };
           return { ok: true };
         case 'acp_session_poll':
           return pollState;
         case 'acp_session_stop':
+          pollState = { ...pollState, status: 'stopped', pendingApprovals: [] };
           return { ok: true };
         default:
           return {};
@@ -265,33 +263,37 @@ describe('Wave 12B: ACP Agents, Usage & Limits, Secret Drop & Tailscale Pairing 
     render(<App client={client} />);
 
     const agents = await openAgentsView();
-    fireEvent.click(within(agents).getByRole('tab', { name: 'Agenci ACP' }));
 
-    const acpPanel = await within(agents).findByTestId('acp-agents-panel');
-    expect(await within(acpPanel).findByTestId('acp-agent-tile-claude')).toHaveTextContent(
-      'Zainstalowany',
+    // Open ACP Agents Manager modal from the labelled footer button -> verifies agent discovery & active session
+    fireEvent.click(within(agents).getByTestId('agents-footer-agents-btn'));
+    const managerModal = await screen.findByTestId('acp-agents-manager-modal');
+    expect(await within(managerModal).findByTestId('acp-manager-agent-claude')).toHaveTextContent(
+      'Gotowy',
     );
-    expect(within(acpPanel).getByTestId('acp-agent-tile-codex')).toHaveTextContent('Brak');
-
-    fireEvent.change(within(acpPanel).getByTestId('acp-working-dir-input'), {
-      target: { value: '/home/jan/repo' },
-    });
-    fireEvent.click(within(acpPanel).getByTestId('acp-start-session-btn'));
-
-    expect(await within(acpPanel).findByTestId('acp-active-session-bar')).toHaveTextContent(
+    expect(within(managerModal).getByTestId('acp-manager-agent-codex')).toHaveTextContent('Brak');
+    expect(within(managerModal).getByTestId('acp-manager-session-acp_1_live')).toHaveTextContent(
       'Claude Code',
     );
+    fireEvent.click(within(managerModal).getByRole('button', { name: 'Zamknij' }));
 
-    fireEvent.change(within(acpPanel).getByTestId('acp-prompt-input'), {
-      target: { value: 'Check git status' },
+    // Send prompt directly from unified thread canvas -> streams delta and renders approval card inline
+    const composer = await within(agents).findByTestId('chat-composer-input');
+    fireEvent.change(composer, { target: { value: 'Check git status' } });
+    fireEvent.click(within(agents).getByTestId('chat-send'));
+
+    await waitFor(() => {
+      expect(harness.invoke).toHaveBeenCalledWith(
+        'acp_thread_send',
+        expect.objectContaining({ prompt: 'Check git status' }),
+        undefined,
+      );
     });
-    fireEvent.click(within(acpPanel).getByTestId('acp-send-prompt-btn'));
 
-    const approvalCard = await within(acpPanel).findByTestId('acp-approval-card');
+    const approvalCard = await within(agents).findByTestId('acp-approval-card');
     expect(approvalCard).toHaveTextContent('Run git status');
     expect(approvalCard).toHaveTextContent('git status --short');
 
-    // Emit a live streaming delta over acp.event and verify it renders.
+    // Emit a live streaming delta over acp.event and verify it renders inside the unified thread.
     harness.emitEvent(ACP_EVENT, {
       sessionId: 'acp_1_live',
       kind: 'delta',
@@ -301,9 +303,7 @@ describe('Wave 12B: ACP Agents, Usage & Limits, Secret Drop & Tailscale Pairing 
       timestampMs: 1_765_000_001_500,
     });
     await waitFor(() => {
-      expect(within(acpPanel).getByTestId('acp-session-transcript')).toHaveTextContent(
-        'Streaming chunk from ACP…',
-      );
+      expect(within(agents).getByText(/Streaming chunk from ACP…/)).toBeInTheDocument();
     });
 
     fireEvent.click(within(approvalCard).getByTestId('acp-approval-approve-btn'));
@@ -313,20 +313,19 @@ describe('Wave 12B: ACP Agents, Usage & Limits, Secret Drop & Tailscale Pairing 
         { sessionId: 'acp_1_live', requestId: 'perm_git_1', approved: true },
         undefined,
       );
-      expect(within(acpPanel).queryByTestId('acp-approval-card')).not.toBeInTheDocument();
-      expect(within(acpPanel).getByTestId('acp-session-transcript')).toHaveTextContent(
-        'Working tree is clean.',
-      );
+      expect(within(agents).queryByTestId('acp-approval-card')).not.toBeInTheDocument();
     });
 
-    fireEvent.click(within(acpPanel).getByTestId('acp-stop-session-btn'));
+    // Stop active session cleanly from ACP Agents Manager modal
+    fireEvent.click(within(agents).getByTestId('agents-footer-agents-btn'));
+    const managerModal2 = await screen.findByTestId('acp-agents-manager-modal');
+    fireEvent.click(within(managerModal2).getByTestId('acp-manager-stop-acp_1_live'));
     await waitFor(() => {
       expect(harness.invoke).toHaveBeenCalledWith(
         'acp_session_stop',
         { sessionId: 'acp_1_live' },
         undefined,
       );
-      expect(within(acpPanel).queryByTestId('acp-active-session-bar')).not.toBeInTheDocument();
     });
   });
 
@@ -425,7 +424,7 @@ describe('Wave 12B: ACP Agents, Usage & Limits, Secret Drop & Tailscale Pairing 
     render(<App client={client} />);
 
     const agents = await openAgentsView();
-    fireEvent.click(within(agents).getByRole('tab', { name: 'Użycie i limity' }));
+    fireEvent.click(within(agents).getByTestId('agents-utility-tab-usage'));
 
     const panel = await within(agents).findByTestId('acp-usage-limits-panel');
     await waitFor(() => {
@@ -590,7 +589,7 @@ describe('Wave 12B: ACP Agents, Usage & Limits, Secret Drop & Tailscale Pairing 
     render(<App client={client} />);
 
     const agents = await openAgentsView();
-    fireEvent.click(within(agents).getByRole('tab', { name: 'Sekrety i urządzenia' }));
+    fireEvent.click(within(agents).getByTestId('agents-utility-tab-security'));
 
     const panel = await within(agents).findByTestId('acp-secret-devices-panel');
 

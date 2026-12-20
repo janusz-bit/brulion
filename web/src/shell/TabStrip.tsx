@@ -252,24 +252,32 @@ export function TabStrip() {
           icon={<Layers size={15} />}
         />
         {(() => {
-          const panelsSuppressed =
-            activeDestination === 'settings' || activeDestination === 'agents';
+          const isAgentsRoute =
+            activeDestination === 'agents' || activeDestination === 'projects';
+          const sidebarSuppressed = activeDestination === 'settings';
+          const inspectorSuppressed = activeDestination === 'settings' || isAgentsRoute;
           return (
             <>
               <Button
                 variant="icon"
                 aria-label={t('toggleSidebar')}
-                aria-pressed={!panelsSuppressed && sidebarOpen}
-                disabled={panelsSuppressed}
-                title={t('toggleSidebar')}
+                aria-pressed={!sidebarSuppressed && sidebarOpen}
+                disabled={sidebarSuppressed}
+                title={
+                  isAgentsRoute
+                    ? sidebarOpen
+                      ? t('agentsFoldSidebar')
+                      : t('agentsUnfoldSidebar')
+                    : t('toggleSidebar')
+                }
                 onClick={toggleSidebar}
                 icon={<BrulionIcon name="panel-left" size={16} />}
               />
               <Button
                 variant="icon"
                 aria-label={t('toggleInspector')}
-                aria-pressed={!panelsSuppressed && inspectorOpen}
-                disabled={panelsSuppressed}
+                aria-pressed={!inspectorSuppressed && inspectorOpen}
+                disabled={inspectorSuppressed}
                 title={`${t('toggleInspector')} (Ctrl+\\)`}
                 onClick={toggleInspector}
                 icon={<BrulionIcon name="panel-right" size={16} />}

@@ -437,7 +437,7 @@ describe('AgentsView & CodeView Changes panel git status reloads', () => {
 
     // Now test poll-only ACP session completion (e.g., permission approved -> status 'waiting_approval' -> 'ready').
     let pollStatus = 'ready';
-    const pollHarness = installMockTauriHarness((cmd) => {
+    const pollHarness = installMockTauriHarness((cmd, args) => {
       if (cmd === 'code_projects_list') return [PANTRY_PROJECT];
       if (cmd === 'code_git_status') return currentStatus;
       if (cmd === 'acp_discover_agents') {
@@ -461,22 +461,15 @@ describe('AgentsView & CodeView Changes panel git status reloads', () => {
           },
         };
       }
-      if (cmd === 'acp_session_poll') {
+      if (cmd === 'acp_thread_session') {
         return {
+          linked: true,
           sessionId: 'acp_poll_1',
+          threadId: String(args.threadId ?? ''),
           agentId: 'bench',
           agentName: 'Bench Agent',
-          workingDir: '/tmp/pantry',
+          workingDir: PANTRY_PROJECT.rootPath,
           status: pollStatus,
-          capabilities: {
-            agentName: 'Bench Agent',
-            agentVersion: '1.0.0',
-            images: false,
-            embeddedContext: true,
-            resumes: false,
-            protocolVersion: 1,
-          },
-          messages: [],
           pendingApprovals:
             pollStatus === 'waiting_approval'
               ? [
@@ -491,7 +484,6 @@ describe('AgentsView & CodeView Changes panel git status reloads', () => {
                   },
                 ]
               : [],
-          events: [],
         };
       }
       if (cmd === 'acp_session_respond_permission') {
@@ -530,8 +522,7 @@ describe('AgentsView & CodeView Changes panel git status reloads', () => {
       expect(pollHarness.count('code_git_status')).toBe(1);
     });
 
-    // Switch to ACP Agents tab -> discovers waiting_approval session, approve permission -> poll returns 'ready'.
-    fireEvent.click(screen.getByRole('tab', { name: 'ACP Agents' }));
+    // Unified thread canvas surfaces linked waiting_approval session; approving reloads git status.
     const approveBtn = await screen.findByTestId('acp-approval-approve-btn');
     fireEvent.click(approveBtn);
 

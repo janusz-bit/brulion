@@ -181,34 +181,29 @@ test('opening Changes panel reloads git status when files change while the proje
 test('completing a scripted ACP agent turn reloads git status, header badge, and Changes diff', async () => {
   const runningApp = await ensureApp();
 
-  // Switch to the ACP Agents tab and explicitly select Bench Agent (never a host-installed CLI).
-  await runningApp.click({ text: 'Agenci ACP', exact: true });
-  await runningApp.waitFor({ objectName: 'acp-agents-panel' }, 15_000);
-  await runningApp.waitFor({ objectName: 'acp-agent-tile-bench' }, 15_000);
-  await runningApp.click({ objectName: 'acp-agent-tile-bench' });
+  // Start a new project thread under `pantry` directly in the unified Agents view (Variant A).
+  await runningApp.waitFor({ objectName: 'agents-new-project-thread-btn' }, 15_000);
+  await runningApp.click({ objectName: 'agents-new-project-thread-btn' });
 
-  // Point the ACP session working directory at the pantry git repository.
-  await runningApp.click({ objectName: 'acp-working-dir-input' });
-  await runningApp.key('Ctrl+A');
-  await runningApp.key('Backspace');
-  await runningApp.type(repoDir);
-
-  // Start the scripted ACP session and verify it started Bench Agent in `repoDir`.
-  await runningApp.click({ objectName: 'acp-start-session-btn' });
-  await runningApp.waitFor({ objectName: 'acp-prompt-input' }, 30_000);
-  const sessionBar = await runningApp.handleOf('acp-active-session-bar');
+  // Wait for Bench Agent to be selected in the model picker (the only agent registered in this profile).
   await until(
-    async () => (await runningApp.find({ text: 'Bench Agent', within: sessionBar })).length > 0,
-    'active ACP session bar shows Bench Agent',
-    10_000,
+    async () => {
+      const [picker] = await runningApp.find({ objectName: 'agents-model-picker-btn' });
+      return picker?.text?.includes('Bench Agent') ? picker : null;
+    },
+    'model picker selects Bench Agent',
+    15_000,
   );
 
   // Send the scripted coding prompt that edits `pantry/units.py` to add tablespoons.
-  await runningApp.click({ objectName: 'acp-prompt-input' });
+  await runningApp.waitFor({ objectName: 'chat-composer-input' }, 15_000);
+  await runningApp.click({ objectName: 'chat-composer-input' });
+  await runningApp.key('Ctrl+A');
+  await runningApp.key('Backspace');
   await runningApp.type('Add tablespoons to the unit converter and run the tests');
-  await runningApp.click({ objectName: 'acp-send-prompt-btn' });
+  await runningApp.click({ objectName: 'chat-send' });
 
-  // Approve the scripted agent's test command permission request.
+  // Approve the scripted agent's test command permission request inline in the thread canvas.
   await runningApp.waitFor({ objectName: 'acp-approval-card' }, 30_000);
   await runningApp.click({ objectName: 'acp-approval-approve-btn' });
 
@@ -223,8 +218,10 @@ test('completing a scripted ACP agent turn reloads git status, header badge, and
     15_000,
   );
 
-  // Open the Changes panel -> must show `pantry/units.py` instead of "Working tree is clean".
-  await runningApp.click({ objectName: 'agents-toggle-diff' });
+  // Per DESIGN.md, completing a turn with file edits auto-opens Changes on desktop (or opens on click).
+  if (!(await runningApp.exists({ objectName: 'agents-diff-panel' }))) {
+    await runningApp.click({ objectName: 'agents-toggle-diff' });
+  }
   await runningApp.waitFor({ objectName: 'agents-diff-panel' }, 15_000);
   await runningApp.waitFor({ objectName: 'code-change-row-unstaged-pantry/units.py' }, 15_000);
   assert.equal(

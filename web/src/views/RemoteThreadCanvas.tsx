@@ -6,6 +6,7 @@ import {
   ChevronLeft,
   ChevronRight,
   CircleAlert,
+  CloudOff,
   Copy,
   CornerUpRight,
   Eye,
@@ -32,6 +33,7 @@ import {
 import {
   useCallback,
   useEffect,
+  useMemo,
   useRef,
   useState,
   type ClipboardEvent as ReactClipboardEvent,
@@ -41,7 +43,7 @@ import {
   type KeyboardEvent as ReactKeyboardEvent,
   type ReactNode,
 } from 'react';
-import { Button, SegmentedControl, Spinner } from '@/components';
+import { Button, Kbd, SegmentedControl, Spinner } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
 import {
   acpRemoteProjectBranches,
@@ -66,10 +68,10 @@ import {
   type RemoteTerminalState,
   type RemoteThreadDetailDto,
   type RemoteThreadMessageDto,
+  type RemoteThreadSnapshotDto,
   type RemoteThreadSummaryDto,
   type RemoteThreadToolDto,
 } from '@/rpc';
-import { ChatMarkdownBody } from '@/shell/ChatMarkdownBody';
 import '@/styles/views/RemoteThreadCanvas.css';
 import {
   computeTerminalGrid,
@@ -79,7 +81,13 @@ import {
   useTerminalInputQueue,
   type TerminalInputPayload,
 } from '@/views/m10a/code/terminalShared';
+import { AgentMarkdown } from './AgentMarkdown';
 import { ChatThinking, computeSimpleDiff } from './ChatRichCards';
+import {
+  detectInvisibleCharsInMany,
+  formatInvisibleCodeList,
+  splitInvisibleChars,
+} from './invisibleChars';
 import {
   ComposerPictureStrip,
   RemoteMessagePictures,
@@ -95,14 +103,239 @@ import {
   type ComposerPicture,
 } from './remotePictures';
 
-function RemoteMarkdownBody({ text }: { text: string }) {
-  return (
-    <ChatMarkdownBody
-      text={text}
-      testId="remote-msg-markdown"
-      className="rtc-prose t3-prose"
-    />
+type RemoteHostWithCache = RemoteHostStateDto & {
+  cached?: boolean;
+  lastSyncedAt?: string;
+};
+
+type RemoteSnapshotWithCache = RemoteThreadSnapshotDto & {
+  cached?: boolean;
+  lastSyncedAt?: string;
+};
+
+type RemoteFileChangeWithDiff = RemoteFileChangeDto & {
+  diff?: string;
+  patch?: string;
+  oldText?: string;
+  newText?: string;
+};
+
+interface ParsedRemoteApprovalDetails {
+  kind: 'structured' | 'command' | 'raw-json' | 'plain';
+  description?: string;
+  command?: string;
+  path?: string;
+  entries: Array<{ key: string; value: string }>;
+  prettyJson?: string;
+  raw: string;
+}
+
+const DESTRUCTIVE_OPTION_RE =
+  /^(?:reject|deny|cancel|decline|refuse|abort|block|no|odrzuć|odmów|anuluj|nie|ablehnen|verweigern|abbrechen|nein)\b/i;
+
+function isDestructiveApprovalOption(label: string): boolean {
+  return DESTRUCTIVE_OPTION_RE.test(label.trim());
+}
+
+function isEditableKeyboardTarget(target: EventTarget | null): boolean {
+  if (!target || typeof (target as HTMLElement).tagName !== 'string') return false;
+  const el = target as HTMLElement;
+  const tag = el.tagName.toLowerCase();
+  if (tag === 'input' || tag === 'textarea' || tag === 'select') return true;
+  if (el.isContentEditable || el.getAttribute('contenteditable') === 'true') return true;
+  return Boolean(el.closest('[data-keys-owner="terminal"]'));
+}
+
+function renderInvisibleText(text: string, keyPrefix: string): ReactNode {
+  const segments = splitInvisibleChars(text);
+  if (segments.length === 0) return null;
+  if (segments.length === 1 && segments[0]!.kind === 'text') return text;
+  return segments.map((seg, idx) =>
+    seg.kind === 'text' ? (
+      <span key={`${keyPrefix}-t-${idx}`}>{seg.text}</span>
+    ) : (
+      <span
+        key={`${keyPrefix}-inv-${seg.match.index}-${idx}`}
+        className={`invisible-char-token invisible-char-token--${seg.match.category}`}
+        title={`${seg.match.code} ${seg.match.name}`}
+        data-testid="invisible-char-token"
+        data-code={seg.match.code}
+      >
+        {seg.match.code}
+      </span>
+    ),
   );
+}
+
+function formatApprovalValue(value: unknown): string | undefined {
+  if (typeof value === 'string') {
+    return value.trim() || undefined;
+  }
+  if (typeof value === 'number' || typeof value === 'boolean') {
+    return String(value);
+  }
+  if (Array.isArray(value)) {
+    const parts = value
+      .map((item) => (typeof item === 'string' ? item : JSON.stringify(item)))
+      .filter((s) => s.length > 0);
+    return parts.length > 0 ? parts.join(' ') : undefined;
+  }
+  if (value && typeof value === 'object') {
+    const entries = Object.entries(value as Record<string, unknown>);
+    if (entries.length === 0) return undefined;
+    try {
+      return JSON.stringify(value, null, 2);
+    } catch {
+      return undefined;
+    }
+  }
+  return undefined;
+}
+
+function parseRemoteApprovalDetails(details: string): ParsedRemoteApprovalDetails {
+  const trimmed = details.trim();
+  if (!trimmed.startsWith('{')) {
+    if (!trimmed.includes('\n') && trimmed.length > 0 && trimmed.length <= 240) {
+      return { kind: 'command', command: trimmed, entries: [], raw: details };
+    }
+    return { kind: 'plain', entries: [], raw: details };
+  }
+  try {
+    const parsed: unknown = JSON.parse(trimmed);
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      return { kind: 'plain', entries: [], raw: details };
+    }
+    const obj = parsed as Record<string, unknown>;
+    const prettyJson = JSON.stringify(obj, null, 2);
+    const consumedKeys = new Set<string>();
+
+    const readStr = (...keys: string[]): string | undefined => {
+      for (const key of keys) {
+        const val = obj[key];
+        if (typeof val === 'string' && val.trim().length > 0) {
+          consumedKeys.add(key);
+          return val.trim();
+        }
+      }
+      return undefined;
+    };
+
+    const description = readStr('description', 'reason', 'summary', 'message');
+    let command: string | undefined;
+    for (const cmdKey of ['command', 'cmd']) {
+      const rawCmd = obj[cmdKey];
+      if (typeof rawCmd === 'string' && rawCmd.trim()) {
+        command = rawCmd.trim();
+        consumedKeys.add(cmdKey);
+        break;
+      }
+      if (Array.isArray(rawCmd)) {
+        const joined = rawCmd.map((x) => String(x)).filter(Boolean).join(' ');
+        if (joined) {
+          command = joined;
+          consumedKeys.add(cmdKey);
+          break;
+        }
+      }
+    }
+    const path = readStr('path', 'filePath', 'file_path', 'targetPath', 'target_path', 'file', 'cwd');
+
+    const entries: Array<{ key: string; value: string }> = [];
+    for (const argKey of ['args', 'arguments', 'params']) {
+      if (argKey in obj) {
+        const formatted = formatApprovalValue(obj[argKey]);
+        consumedKeys.add(argKey);
+        if (formatted) {
+          entries.push({ key: argKey, value: formatted });
+        }
+      }
+    }
+    for (const [key, val] of Object.entries(obj)) {
+      if (consumedKeys.has(key)) continue;
+      if (typeof val === 'string' || typeof val === 'number' || typeof val === 'boolean') {
+        const formatted = String(val).trim();
+        if (formatted && formatted.length <= 200) {
+          entries.push({ key, value: formatted });
+        }
+      }
+    }
+
+    if (description || command || path || entries.length > 0) {
+      return {
+        kind: 'structured',
+        description,
+        command,
+        path,
+        entries,
+        prettyJson,
+        raw: details,
+      };
+    }
+    return { kind: 'raw-json', entries: [], prettyJson, raw: details };
+  } catch {
+    return { kind: 'plain', entries: [], raw: details };
+  }
+}
+
+interface RemoteDiffLine {
+  kind: 'add' | 'del' | 'ctx' | 'hunk';
+  sign: string;
+  text: string;
+}
+
+function parseUnifiedDiffLines(patch: string): RemoteDiffLine[] {
+  const result: RemoteDiffLine[] = [];
+  for (const rawLine of patch.replace(/\r\n?/g, '\n').split('\n')) {
+    if (
+      rawLine.startsWith('diff --git ') ||
+      rawLine.startsWith('index ') ||
+      rawLine.startsWith('--- ') ||
+      rawLine.startsWith('+++ ')
+    ) {
+      continue;
+    }
+    if (rawLine.startsWith('@@')) {
+      result.push({ kind: 'hunk', sign: '@@', text: rawLine });
+    } else if (rawLine.startsWith('+')) {
+      result.push({ kind: 'add', sign: '+', text: rawLine.slice(1) });
+    } else if (rawLine.startsWith('-')) {
+      result.push({ kind: 'del', sign: '-', text: rawLine.slice(1) });
+    } else if (rawLine.startsWith(' ')) {
+      result.push({ kind: 'ctx', sign: ' ', text: rawLine.slice(1) });
+    } else if (rawLine.length > 0) {
+      result.push({ kind: 'ctx', sign: ' ', text: rawLine });
+    }
+  }
+  return result;
+}
+
+function extractRemoteChangeDiffLines(item: RemoteFileChangeWithDiff): RemoteDiffLine[] {
+  if (typeof item.oldText === 'string' || typeof item.newText === 'string') {
+    return computeSimpleDiff(item.oldText ?? '', item.newText ?? '');
+  }
+  const rawPatch = item.diff || item.patch;
+  if (rawPatch && rawPatch.trim().length > 0) {
+    return parseUnifiedDiffLines(rawPatch);
+  }
+  return [];
+}
+
+function formatSyncTimestamp(isoOrText: string | undefined): string | null {
+  if (!isoOrText) return null;
+  const trimmed = isoOrText.trim();
+  if (!trimmed) return null;
+  const parsed = Date.parse(trimmed);
+  if (Number.isNaN(parsed)) return trimmed;
+  try {
+    return new Intl.DateTimeFormat(undefined, {
+      month: 'short',
+      day: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit',
+    }).format(new Date(parsed));
+  } catch {
+    return trimmed;
+  }
 }
 
 function RemoteCopyButton({ text, label }: { text: string; label: string }) {
@@ -199,6 +432,7 @@ export interface RemoteThreadCanvasProps {
   initialSummary?: RemoteThreadSummaryDto | null;
   compact?: boolean;
   onBack: () => void;
+  onOpenMobileThreads?: () => void;
   onRefreshOverview: () => void;
   onNotify: (message: string, tone: 'success' | 'danger' | 'neutral') => void;
 }
@@ -524,7 +758,7 @@ function RemoteTerminalDock({
 
   return (
     <section
-      className="rtc-terminal-dock remote-terminal-dock"
+      className="rtc-terminal-dock"
       data-maximized={maximized ? 'true' : undefined}
       data-testid="remote-terminal-dock"
       aria-label={t('agentsRemoteTerminalScreenAria', { device: host.name, project })}
@@ -808,13 +1042,18 @@ export function RemoteThreadCanvas({
   initialSummary = null,
   compact = false,
   onBack,
+  onOpenMobileThreads,
   onRefreshOverview,
   onNotify,
 }: RemoteThreadCanvasProps) {
   const { t } = useI18n();
+  const hostWithCache = host as RemoteHostWithCache;
+  const isOffline = !host.online;
   const [summary, setSummary] = useState<RemoteThreadSummaryDto | null>(initialSummary);
   const [detail, setDetail] = useState<RemoteThreadDetailDto | null>(null);
   const [messages, setMessages] = useState<RemoteThreadMessageDto[]>([]);
+  const [snapshotCached, setSnapshotCached] = useState(false);
+  const [snapshotLastSyncedAt, setSnapshotLastSyncedAt] = useState<string | undefined>(undefined);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [draft, setDraft] = useState('');
@@ -824,7 +1063,7 @@ export function RemoteThreadCanvas({
   const [busy, setBusy] = useState(false);
   const [changesOpen, setChangesOpen] = useState(false);
   const [changesLoading, setChangesLoading] = useState(false);
-  const [changes, setChanges] = useState<RemoteFileChangeDto[]>([]);
+  const [changes, setChanges] = useState<RemoteFileChangeWithDiff[]>([]);
   const [changesError, setChangesError] = useState<string | null>(null);
   const [expandedChanges, setExpandedChanges] = useState<Record<string, boolean>>({});
   const [expandedTools, setExpandedTools] = useState<Record<string, boolean>>({});
@@ -888,19 +1127,23 @@ export function RemoteThreadCanvas({
       const last = lastRevisionRef.current;
       const since = waitSecs > 0 && last.key === key ? last.revision : -1;
       try {
-        const snap = await acpRemoteThreadRead({
+        const snap = (await acpRemoteThreadRead({
           deviceId: host.deviceId,
           path,
           since,
           waitSecs,
           includePage,
-        });
+        })) as RemoteSnapshotWithCache;
         if (stale()) return;
         if (snap.error) {
           setError(snap.error);
           return;
         }
         setError(null);
+        setSnapshotCached(Boolean(snap.cached));
+        if (snap.lastSyncedAt) {
+          setSnapshotLastSyncedAt(snap.lastSyncedAt);
+        }
         lastRevisionRef.current = { key, revision: snap.revision };
         if (snap.chat) {
           setSummary(snap.chat);
@@ -923,14 +1166,18 @@ export function RemoteThreadCanvas({
             (reportedCount >= 0 && reportedCount !== lastMsgCountRef.current) ||
             transitionedToDone
           ) {
-            const withPage = await acpRemoteThreadRead({
+            const withPage = (await acpRemoteThreadRead({
               deviceId: host.deviceId,
               path,
               since: -1,
               waitSecs: 0,
               includePage: true,
-            });
+            })) as RemoteSnapshotWithCache;
             if (stale()) return;
+            setSnapshotCached(Boolean(withPage.cached));
+            if (withPage.lastSyncedAt) {
+              setSnapshotLastSyncedAt(withPage.lastSyncedAt);
+            }
             if (withPage.pageLoaded) {
               setMessages(withPage.messages);
               lastMsgCountRef.current = withPage.messages.length;
@@ -965,6 +1212,8 @@ export function RemoteThreadCanvas({
     setSummary(initialSummaryRef.current);
     setDetail(null);
     setMessages([]);
+    setSnapshotCached(false);
+    setSnapshotLastSyncedAt(undefined);
     setError(null);
     setChangesOpen(false);
     setChangesLoading(false);
@@ -1015,11 +1264,17 @@ export function RemoteThreadCanvas({
   const canUseTerminal = Boolean(project) && !host.viaDeviceId;
   // (A device that publishes through a host takes what is asked of it from an inbox of a few
   // kilobytes a request: no pictures.)
-  const canAttachPictures = !host.viaDeviceId;
-  // (A message does not leave while a file attached to it is still being read.)
-  const canSend = (draft.trim().length > 0 || pictures.length > 0) && !busy && attaching === 0;
+  const canAttachPictures = !host.viaDeviceId && !isOffline;
+  // (A message does not leave while offline or while a file attached to it is still being read.)
+  const canSend =
+    !isOffline && (draft.trim().length > 0 || pictures.length > 0) && !busy && attaching === 0;
   const title = summary?.name || path.split('/').pop()?.replace(/\.md$/i, '') || path;
   const changedCount = changes.length > 0 ? changes.length : (summary?.changed ?? 0);
+  const isCached = Boolean(hostWithCache.cached || snapshotCached);
+  const lastSyncedLabel = formatSyncTimestamp(
+    snapshotLastSyncedAt ?? hostWithCache.lastSyncedAt ?? host.lastSeen,
+  );
+  const offlineActionHint = `${host.name} (${t('agentsDeviceOffline')})`;
 
   const connectionDotState = (() => {
     if (!host.online || host.connection === 'asleep') return 'offline';
@@ -1063,7 +1318,7 @@ export function RemoteThreadCanvas({
       );
       if (!isCurrent(ticket)) return;
       if (res.ok) {
-        setChanges(res.changes);
+        setChanges(res.changes as RemoteFileChangeWithDiff[]);
       } else {
         setChangesError(res.error ?? 'Failed to load remote changes');
       }
@@ -1127,6 +1382,7 @@ export function RemoteThreadCanvas({
 
   const handleSend = async (mode: '' | 'queue' | 'steer', event?: FormEvent) => {
     event?.preventDefault();
+    if (isOffline) return;
     const text = draft.trim();
     if ((!text && pictures.length === 0) || busy || attaching > 0) return;
     // What leaves now; the composer stays editable while it does.
@@ -1190,7 +1446,7 @@ export function RemoteThreadCanvas({
   }, [pictures.length, pictureError, keepTranscriptAtEnd]);
 
   const handleStop = async () => {
-    if (busy) return;
+    if (busy || isOffline) return;
     const ticket = currentTicket();
     setBusy(true);
     try {
@@ -1204,23 +1460,26 @@ export function RemoteThreadCanvas({
     }
   };
 
-  const handleAnswer = async (option: string) => {
-    if (busy) return;
-    const ticket = currentTicket();
-    setBusy(true);
-    try {
-      await acpRemoteThreadAnswer(host.deviceId, path, option);
-      await loadSnapshot({ includePage: true, waitSecs: 0 });
-      onRefreshOverview();
-    } catch (err) {
-      onNotify(err instanceof Error ? err.message : String(err), 'danger');
-    } finally {
-      if (isCurrent(ticket)) setBusy(false);
-    }
-  };
+  const handleAnswer = useCallback(
+    async (option: string) => {
+      if (busy || isOffline) return;
+      const ticket = currentTicket();
+      setBusy(true);
+      try {
+        await acpRemoteThreadAnswer(host.deviceId, path, option);
+        await loadSnapshot({ includePage: true, waitSecs: 0 });
+        onRefreshOverview();
+      } catch (err) {
+        onNotify(err instanceof Error ? err.message : String(err), 'danger');
+      } finally {
+        if (isCurrent(ticket)) setBusy(false);
+      }
+    },
+    [busy, isOffline, currentTicket, host.deviceId, path, loadSnapshot, onRefreshOverview, isCurrent, onNotify],
+  );
 
   const handleResumeQueue = async () => {
-    if (busy) return;
+    if (busy || isOffline) return;
     const ticket = currentTicket();
     setBusy(true);
     try {
@@ -1235,7 +1494,7 @@ export function RemoteThreadCanvas({
   };
 
   const handleOptionChange = async (optionId: string, optionName: string, value: string) => {
-    if (busy) return;
+    if (busy || isOffline) return;
     const ticket = currentTicket();
     setBusy(true);
     try {
@@ -1253,6 +1512,46 @@ export function RemoteThreadCanvas({
   };
 
   const pendingQuestion = detail?.question ?? null;
+
+  // Wire 1 / 2 / 3 keyboard shortcuts for pending remote approvals (respecting editable targets).
+  useEffect(() => {
+    if (!pendingQuestion || pendingQuestion.options.length === 0 || busy || isOffline) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey) return;
+      if (isEditableKeyboardTarget(event.target)) return;
+      if (event.key !== '1' && event.key !== '2' && event.key !== '3') return;
+      const idx = Number.parseInt(event.key, 10) - 1;
+      const chosen = pendingQuestion.options[idx];
+      if (!chosen) return;
+      event.preventDefault();
+      void handleAnswer(chosen);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [pendingQuestion, busy, isOffline, handleAnswer]);
+
+  const parsedQuestionDetails = useMemo(
+    () => (pendingQuestion?.details ? parseRemoteApprovalDetails(pendingQuestion.details) : null),
+    [pendingQuestion?.details],
+  );
+
+  const approvalInvisibleSummary = useMemo(() => {
+    if (!pendingQuestion) return null;
+    const summaryResult = detectInvisibleCharsInMany([
+      pendingQuestion.text,
+      pendingQuestion.details,
+      pendingQuestion.plan,
+      pendingQuestion.file,
+      pendingQuestion.oldText,
+      pendingQuestion.newText,
+    ]);
+    return summaryResult.total > 0 ? summaryResult : null;
+  }, [pendingQuestion]);
+
+  const approvalInvisibleCodes = useMemo(
+    () => (approvalInvisibleSummary ? formatInvisibleCodeList(approvalInvisibleSummary) : ''),
+    [approvalInvisibleSummary],
+  );
 
   useEffect(() => {
     const el = transcriptRef.current;
@@ -1294,11 +1593,16 @@ export function RemoteThreadCanvas({
   const isEmptyThread =
     !loading && messages.length === 0 && !detail?.partial && !isActive && !hasLiveTurn;
   const workingStatusText = detail?.status || summary?.status || t('agentsAiWorkingLabel');
+  const handleHeaderBack = onOpenMobileThreads ?? onBack;
+  const headerBackLabel = onOpenMobileThreads
+    ? t('agentsMobileThreadsTitle')
+    : t('agentsRemoteBackLocal');
 
   return (
     <div
       className={`rtc-canvas remote-thread-canvas${compact ? ' rtc-canvas--compact' : ''}`}
       data-testid="remote-thread-canvas"
+      data-offline={isOffline ? 'true' : undefined}
     >
       {/* 1. T3 Code Crisp 48px Top Bar */}
       <header className="rtc-header" data-testid="remote-thread-banner">
@@ -1306,10 +1610,10 @@ export function RemoteThreadCanvas({
           <button
             type="button"
             className="rtc-header__back"
-            aria-label={t('agentsRemoteBackLocal')}
-            title={t('agentsRemoteBackLocal')}
+            aria-label={headerBackLabel}
+            title={headerBackLabel}
             data-testid="remote-thread-back-btn"
-            onClick={onBack}
+            onClick={handleHeaderBack}
           >
             {compact ? (
               <ChevronLeft size={16} aria-hidden="true" />
@@ -1404,7 +1708,29 @@ export function RemoteThreadCanvas({
           className="rtc-center"
           data-terminal-open={terminalOpen && canUseTerminal ? 'true' : undefined}
         >
-          {error ? (
+          {isOffline ? (
+            <div
+              className="rtc-offline-notice"
+              role="status"
+              data-testid="remote-offline-notice"
+              data-cached={isCached ? 'true' : undefined}
+            >
+              <CloudOff size={14} aria-hidden="true" />
+              <div className="rtc-offline-notice__body">
+                <span className="rtc-offline-notice__title">
+                  {host.name} · {t('agentsDeviceOffline')}
+                  {lastSyncedLabel
+                    ? ` · ${t('agentsPublishedLastSeen', { time: lastSyncedLabel })}`
+                    : ''}
+                </span>
+                <span className="rtc-offline-notice__desc">
+                  {t('acpPublishStateOffline')}
+                </span>
+              </div>
+            </div>
+          ) : null}
+
+          {error && !(isOffline && messages.length > 0) ? (
             <div className="rtc-error-strip" role="alert" data-testid="remote-thread-error">
               {error}
             </div>
@@ -1466,7 +1792,7 @@ export function RemoteThreadCanvas({
                       className="rtc-assistant-row"
                       data-testid="remote-msg-assistant"
                     >
-                      <RemoteMarkdownBody text={msg.text} />
+                      <AgentMarkdown text={msg.text} testId="remote-msg-markdown" />
                       <div className="rtc-msg-meta rtc-msg-meta--assistant">
                         {msg.text ? (
                           <RemoteCopyButton text={msg.text} label={t('aiChatCopy')} />
@@ -1590,7 +1916,11 @@ export function RemoteThreadCanvas({
 
                     {detail.partial ? (
                       <div className="rtc-prose">
-                        <RemoteMarkdownBody text={detail.partial} />
+                        <AgentMarkdown
+                          text={detail.partial}
+                          streaming={isActive}
+                          testId="remote-msg-markdown"
+                        />
                         {isActive ? <span className="chat-caret" aria-hidden="true" /> : null}
                       </div>
                     ) : null}
@@ -1615,27 +1945,144 @@ export function RemoteThreadCanvas({
                 ) : null}
 
                 {pendingQuestion ? (
-                  <section className="rtc-approval" data-testid="remote-approval-card">
+                  <section
+                    className="rtc-approval"
+                    data-testid="remote-approval-card"
+                    data-has-invisible={approvalInvisibleSummary ? 'true' : undefined}
+                  >
                     <div className="rtc-approval__head">
                       <span className="rtc-approval__icon" aria-hidden="true">
                         <ShieldAlert size={15} />
                       </span>
                       <div className="rtc-approval__title-wrap">
                         <span className="rtc-approval__eyebrow">{t('agentsRemoteStateAsking')}</span>
-                        <strong className="rtc-approval__question">{pendingQuestion.text}</strong>
+                        <strong className="rtc-approval__question">
+                          {renderInvisibleText(pendingQuestion.text, 'rq-text')}
+                        </strong>
                       </div>
                     </div>
-                    {pendingQuestion.details ? (
-                      <pre className="rtc-approval__details">{pendingQuestion.details}</pre>
-                    ) : null}
-                    {pendingQuestion.plan ? (
-                      <div className="rtc-prose">
-                        <RemoteMarkdownBody text={pendingQuestion.plan} />
+
+                    {approvalInvisibleSummary ? (
+                      <div
+                        className={`invisible-char-banner invisible-char-banner--${approvalInvisibleSummary.hasBidi ? 'bidi' : 'zero-width'}`}
+                        role="alert"
+                        data-testid="remote-approval-invisible-warning"
+                        data-severity={approvalInvisibleSummary.hasBidi ? 'bidi' : 'zero-width'}
+                      >
+                        <CircleAlert size={14} aria-hidden="true" />
+                        <span>
+                          {t(
+                            approvalInvisibleSummary.hasBidi
+                              ? 'agentsApprovalInvisibleBidiWarning'
+                              : 'agentsApprovalInvisibleZeroWidthWarning',
+                            {
+                              count: approvalInvisibleSummary.total,
+                              codes: approvalInvisibleCodes,
+                            },
+                          )}
+                        </span>
                       </div>
                     ) : null}
+
+                    {parsedQuestionDetails ? (
+                      parsedQuestionDetails.kind === 'command' && parsedQuestionDetails.command ? (
+                        <code className="rtc-approval__cmd" data-testid="remote-approval-command">
+                          $ {renderInvisibleText(parsedQuestionDetails.command, 'rq-cmd')}
+                        </code>
+                      ) : parsedQuestionDetails.kind === 'structured' ? (
+                        <div className="rtc-approval__structured" data-testid="remote-approval-details">
+                          {parsedQuestionDetails.description ? (
+                            <p
+                              className="rtc-approval__reason"
+                              data-testid="remote-approval-reason"
+                            >
+                              {renderInvisibleText(parsedQuestionDetails.description, 'rq-desc')}
+                            </p>
+                          ) : null}
+                          {parsedQuestionDetails.command ? (
+                            <code
+                              className="rtc-approval__cmd"
+                              data-testid="remote-approval-command"
+                            >
+                              $ {renderInvisibleText(parsedQuestionDetails.command, 'rq-cmd')}
+                            </code>
+                          ) : null}
+                          {parsedQuestionDetails.path || parsedQuestionDetails.entries.length > 0 ? (
+                            <dl className="rtc-approval__kv" data-testid="remote-approval-args">
+                              {parsedQuestionDetails.path ? (
+                                <div className="rtc-approval__kv-row">
+                                  <dt className="rtc-approval__kv-key">path</dt>
+                                  <dd
+                                    className="rtc-approval__kv-val"
+                                    data-testid="remote-approval-path"
+                                  >
+                                    {renderInvisibleText(parsedQuestionDetails.path, 'rq-path')}
+                                  </dd>
+                                </div>
+                              ) : null}
+                              {parsedQuestionDetails.entries.map((entry) => (
+                                <div key={entry.key} className="rtc-approval__kv-row">
+                                  <dt className="rtc-approval__kv-key">{entry.key}</dt>
+                                  <dd className="rtc-approval__kv-val">
+                                    {renderInvisibleText(entry.value, `rq-arg-${entry.key}`)}
+                                  </dd>
+                                </div>
+                              ))}
+                            </dl>
+                          ) : null}
+                          {parsedQuestionDetails.prettyJson ? (
+                            <details
+                              className="rtc-approval__raw"
+                              data-testid="remote-approval-raw-details"
+                            >
+                              <summary className="rtc-approval__raw-summary">
+                                <ChevronRight
+                                  size={12}
+                                  className="rtc-approval__raw-chev"
+                                  aria-hidden="true"
+                                />
+                                <span>{t('extQuestionDetailsAria')}</span>
+                              </summary>
+                              <pre className="rtc-approval__details">
+                                {renderInvisibleText(parsedQuestionDetails.prettyJson, 'rq-json')}
+                              </pre>
+                            </details>
+                          ) : null}
+                        </div>
+                      ) : (
+                        <details
+                          className="rtc-approval__raw"
+                          data-testid="remote-approval-raw-details"
+                        >
+                          <summary className="rtc-approval__raw-summary">
+                            <ChevronRight
+                              size={12}
+                              className="rtc-approval__raw-chev"
+                              aria-hidden="true"
+                            />
+                            <span>{t('extQuestionDetailsAria')}</span>
+                          </summary>
+                          <pre className="rtc-approval__details">
+                            {renderInvisibleText(
+                              parsedQuestionDetails.prettyJson ?? parsedQuestionDetails.raw,
+                              'rq-raw',
+                            )}
+                          </pre>
+                        </details>
+                      )
+                    ) : null}
+
+                    {pendingQuestion.plan ? (
+                      <div className="rtc-prose">
+                        <AgentMarkdown text={pendingQuestion.plan} testId="remote-msg-markdown" />
+                      </div>
+                    ) : null}
+
                     {questionDiffLines.length > 0 ? (
                       <div>
-                        <div className="rtc-approval__diff-file">{pendingQuestion.file}</div>
+                        <div className="rtc-approval__diff-file">
+                          {renderInvisibleText(pendingQuestion.file, 'rq-diff-file')}
+                        </div>
                         <pre className="rtc-approval__diff-pre">
                           {questionDiffLines.slice(0, 40).map((line, i) => (
                             <div
@@ -1643,26 +2090,40 @@ export function RemoteThreadCanvas({
                               className="rtc-approval__diff-line"
                               data-diff-kind={line.kind}
                             >
-                              {line.sign} {line.text}
+                              {line.sign} {renderInvisibleText(line.text, `rq-diff-${i}`)}
                             </div>
                           ))}
                         </pre>
                       </div>
                     ) : null}
+
                     <div className="rtc-approval__actions">
-                      {pendingQuestion.options.map((opt, idx) => (
-                        <Button
-                          key={opt}
-                          type="button"
-                          variant={idx === 0 ? 'primary' : 'secondary'}
-                          size="sm"
-                          disabled={busy}
-                          data-testid={`remote-answer-btn-${idx}`}
-                          onClick={() => void handleAnswer(opt)}
-                        >
-                          {opt}
-                        </Button>
-                      ))}
+                      {pendingQuestion.options.map((opt, idx) => {
+                        const isPrimary = idx === 0;
+                        const isDestructive = !isPrimary && isDestructiveApprovalOption(opt);
+                        const btnClass = isPrimary
+                          ? 'rtc-approval__btn rtc-approval__btn--primary'
+                          : isDestructive
+                            ? 'rtc-approval__btn rtc-approval__btn--danger'
+                            : 'rtc-approval__btn rtc-approval__btn--secondary';
+                        return (
+                          <Button
+                            key={opt}
+                            type="button"
+                            variant={isPrimary ? 'primary' : 'secondary'}
+                            size="sm"
+                            className={btnClass}
+                            disabled={busy || isOffline}
+                            title={isOffline ? offlineActionHint : undefined}
+                            data-destructive={isDestructive ? 'true' : undefined}
+                            data-testid={`remote-answer-btn-${idx}`}
+                            onClick={() => void handleAnswer(opt)}
+                          >
+                            <span>{opt}</span>
+                            {idx < 3 ? <Kbd>{String(idx + 1)}</Kbd> : null}
+                          </Button>
+                        );
+                      })}
                     </div>
                   </section>
                 ) : null}
@@ -1673,8 +2134,8 @@ export function RemoteThreadCanvas({
               <button
                 type="button"
                 className="rtc-scroll-bottom"
-                aria-label={t('mobileKbMoveDown')}
-                title={t('mobileKbMoveDown')}
+                aria-label={t('agentsScrollToBottom')}
+                title={t('agentsScrollToBottom')}
                 data-testid="remote-scroll-bottom-btn"
                 onClick={scrollToBottom}
               >
@@ -1700,7 +2161,8 @@ export function RemoteThreadCanvas({
                         type="button"
                         variant="secondary"
                         size="sm"
-                        disabled={busy}
+                        disabled={busy || isOffline}
+                        title={isOffline ? offlineActionHint : undefined}
                         data-testid="remote-resume-queue-btn"
                         icon={<Play size={12} />}
                         onClick={() => void handleResumeQueue()}
@@ -1745,10 +2207,11 @@ export function RemoteThreadCanvas({
                 <div
                   className="rtc-composer-card"
                   data-drag-over={dragOver ? 'true' : undefined}
+                  data-offline={isOffline ? 'true' : undefined}
                 >
                   <ComposerPictureStrip
                     pictures={pictures}
-                    disabled={busy}
+                    disabled={busy || isOffline}
                     onRemove={removePicture}
                   />
                   {pictureError ? (
@@ -1765,8 +2228,17 @@ export function RemoteThreadCanvas({
                     ref={composerInputRef}
                     className="rtc-composer__input"
                     rows={1}
-                    placeholder={t('agentsRemoteComposerPlaceholder', { device: host.name })}
-                    aria-label={t('agentsRemoteComposerPlaceholder', { device: host.name })}
+                    disabled={isOffline}
+                    placeholder={
+                      isOffline
+                        ? `${host.name} · ${t('agentsDeviceOffline')}`
+                        : t('agentsRemoteComposerPlaceholder', { device: host.name })
+                    }
+                    aria-label={
+                      isOffline
+                        ? `${host.name} · ${t('agentsDeviceOffline')}`
+                        : t('agentsRemoteComposerPlaceholder', { device: host.name })
+                    }
                     data-testid="remote-composer-input"
                     value={draft}
                     onChange={(e) => setDraft(e.target.value)}
@@ -1785,7 +2257,7 @@ export function RemoteThreadCanvas({
 
                   <div className="rtc-composer__footer">
                     <div className="rtc-composer__left">
-                      {canAttachPictures ? (
+                      {!host.viaDeviceId ? (
                         <>
                           <input
                             ref={pictureInputRef}
@@ -1805,11 +2277,15 @@ export function RemoteThreadCanvas({
                           <button
                             type="button"
                             className="rtc-attach-icon"
-                            disabled={busy}
+                            disabled={busy || isOffline}
                             aria-label={t('agentsRemoteAttachPictures')}
-                            title={t('agentsRemoteAttachPicturesHint', {
-                              limit: REMOTE_PICTURE_MAX_BYTES / (1024 * 1024),
-                            })}
+                            title={
+                              isOffline
+                                ? offlineActionHint
+                                : t('agentsRemoteAttachPicturesHint', {
+                                    limit: REMOTE_PICTURE_MAX_BYTES / (1024 * 1024),
+                                  })
+                            }
                             data-testid="remote-attach-btn"
                             onClick={() => pictureInputRef.current?.click()}
                           >
@@ -1832,7 +2308,7 @@ export function RemoteThreadCanvas({
                                   <input
                                     type="checkbox"
                                     checked={opt.current === 'true'}
-                                    disabled={busy}
+                                    disabled={busy || isOffline}
                                     data-testid={`remote-option-${opt.id}`}
                                     onChange={(e) =>
                                       void handleOptionChange(
@@ -1849,7 +2325,7 @@ export function RemoteThreadCanvas({
                                   className="rtc-option-select"
                                   aria-label={opt.name}
                                   value={opt.current}
-                                  disabled={busy}
+                                  disabled={busy || isOffline}
                                   data-testid={`remote-option-${opt.id}`}
                                   onChange={(e) =>
                                     void handleOptionChange(opt.id, opt.name, e.target.value)
@@ -1876,7 +2352,7 @@ export function RemoteThreadCanvas({
                             className="rtc-action-pill"
                             disabled={!canSend}
                             data-testid="remote-queue-btn"
-                            title={t('agentsRemoteQueueBtn')}
+                            title={isOffline ? offlineActionHint : t('agentsRemoteQueueBtn')}
                             aria-label={t('agentsRemoteQueueBtn')}
                             onClick={() => void handleSend('queue')}
                           >
@@ -1890,7 +2366,7 @@ export function RemoteThreadCanvas({
                             className="rtc-action-pill rtc-action-pill--steer"
                             disabled={!canSend}
                             data-testid="remote-steer-btn"
-                            title={t('agentsRemoteSteerBtn')}
+                            title={isOffline ? offlineActionHint : t('agentsRemoteSteerBtn')}
                             aria-label={t('agentsRemoteSteerBtn')}
                             onClick={() => void handleSend('steer')}
                           >
@@ -1902,10 +2378,10 @@ export function RemoteThreadCanvas({
                           <button
                             type="button"
                             className="rtc-circle-btn rtc-circle-btn--stop"
-                            disabled={busy}
+                            disabled={busy || isOffline}
                             data-testid="remote-stop-btn"
                             aria-label={t('agentsRemoteStopBtn')}
-                            title={t('agentsRemoteStopBtn')}
+                            title={isOffline ? offlineActionHint : t('agentsRemoteStopBtn')}
                             onClick={() => void handleStop()}
                           >
                             <svg
@@ -1926,7 +2402,7 @@ export function RemoteThreadCanvas({
                           disabled={!canSend}
                           data-testid="remote-send-btn"
                           aria-label={t('agentsSend')}
-                          title={t('agentsSend')}
+                          title={isOffline ? offlineActionHint : t('agentsSend')}
                         >
                           {busy ? (
                             <Spinner size={13} />
@@ -2095,20 +2571,114 @@ export function RemoteThreadCanvas({
                           </span>
                         </button>
                         {expanded ? (
-                          <div
-                            className="rtc-change-detail"
-                            data-testid={`remote-change-detail-${idx}`}
-                          >
-                            <span>
-                              {item.oldPath ? `${item.oldPath} → ${item.path}` : item.path}
-                            </span>
-                            <span>
-                              {item.change}
-                              {item.binary
-                                ? ' · binary'
-                                : ` · +${item.additions} -${item.deletions}`}
-                            </span>
-                          </div>
+                          (() => {
+                            const diffLines = extractRemoteChangeDiffLines(item);
+                            const totalDelta = item.additions + item.deletions;
+                            const addPct =
+                              totalDelta > 0 ? Math.round((item.additions / totalDelta) * 100) : 0;
+                            const delPct = totalDelta > 0 ? 100 - addPct : 0;
+                            return (
+                              <div
+                                className="rtc-change-detail"
+                                data-testid={`remote-change-detail-${idx}`}
+                              >
+                                <div className="rtc-change-detail__path">
+                                  {item.oldPath ? `${item.oldPath} → ${item.path}` : item.path}
+                                </div>
+                                <div className="rtc-change-detail__meta">
+                                  <span className="rtc-change-detail__status" data-change={kind}>
+                                    {item.change}
+                                  </span>
+                                  {item.binary ? (
+                                    <span className="rtc-change-detail__binary">binary</span>
+                                  ) : (
+                                    <span className="rtc-change-detail__counts">
+                                      <span className="rtc-stat-add">+{item.additions}</span>
+                                      <span className="rtc-stat-del">-{item.deletions}</span>
+                                      {totalDelta > 0 ? (
+                                        <span
+                                          className="rtc-change-bar"
+                                          aria-hidden="true"
+                                          title={`+${item.additions} / -${item.deletions}`}
+                                        >
+                                          {addPct > 0 ? (
+                                            <span
+                                              className="rtc-change-bar__add"
+                                              style={{ width: `${addPct}%` }}
+                                            />
+                                          ) : null}
+                                          {delPct > 0 ? (
+                                            <span
+                                              className="rtc-change-bar__del"
+                                              style={{ width: `${delPct}%` }}
+                                            />
+                                          ) : null}
+                                        </span>
+                                      ) : null}
+                                    </span>
+                                  )}
+                                </div>
+                                {(branch || worktree) ? (
+                                  <div className="rtc-change-detail__context">
+                                    {branch ? (
+                                      <span className="rtc-change-detail__chip">
+                                        <GitBranch size={11} aria-hidden="true" />
+                                        <span>{branch}</span>
+                                      </span>
+                                    ) : null}
+                                    {worktree ? (
+                                      <span className="rtc-change-detail__chip" title={worktree}>
+                                        <FolderGit2 size={11} aria-hidden="true" />
+                                        <span>{worktree}</span>
+                                      </span>
+                                    ) : null}
+                                  </div>
+                                ) : null}
+                                {diffLines.length > 0 ? (
+                                  <pre
+                                    className="rtc-change-diff"
+                                    data-testid={`remote-change-diff-${idx}`}
+                                  >
+                                    {diffLines.slice(0, 120).map((line, lineIdx) => (
+                                      <div
+                                        key={lineIdx}
+                                        className="rtc-change-diff__line"
+                                        data-diff-kind={line.kind}
+                                      >
+                                        <span className="rtc-change-diff__sign" aria-hidden="true">
+                                          {line.sign}
+                                        </span>
+                                        <span className="rtc-change-diff__text">
+                                          {renderInvisibleText(line.text, `rcd-${idx}-${lineIdx}`)}
+                                        </span>
+                                      </div>
+                                    ))}
+                                  </pre>
+                                ) : (
+                                  <div
+                                    className="rtc-change-detail__note"
+                                    data-testid={`remote-change-summary-only-${idx}`}
+                                  >
+                                    <span>
+                                      {item.binary
+                                        ? `${host.name} · binary`
+                                        : `${host.name} · ${project}`}
+                                    </span>
+                                    {canUseTerminal && !isOffline && !terminalOpen ? (
+                                      <button
+                                        type="button"
+                                        className="rtc-change-detail__term-btn"
+                                        onClick={() => setTerminalOpen(true)}
+                                      >
+                                        <Terminal size={11} aria-hidden="true" />
+                                        <span>{t('agentsUnifiedToggleTerminal')}</span>
+                                      </button>
+                                    ) : null}
+                                  </div>
+                                )}
+                              </div>
+                            );
+                          })()
                         ) : null}
                       </li>
                     );
@@ -2127,6 +2697,7 @@ export interface RemoteNewThreadComposerProps {
   host: RemoteHostStateDto;
   initialProject?: string;
   onCancel: () => void;
+  onOpenMobileThreads?: () => void;
   onStarted: (deviceId: string, path: string, project?: string, branch?: string) => void;
   onNotify: (message: string, tone: 'success' | 'danger' | 'neutral') => void;
 }
@@ -2135,10 +2706,14 @@ export function RemoteNewThreadComposer({
   host,
   initialProject = '',
   onCancel,
+  onOpenMobileThreads,
   onStarted,
   onNotify,
 }: RemoteNewThreadComposerProps) {
   const { t } = useI18n();
+  const hostWithCache = host as RemoteHostWithCache;
+  const isOffline = !host.online;
+  const lastSyncedLabel = formatSyncTimestamp(hostWithCache.lastSyncedAt ?? host.lastSeen);
   const [project, setProject] = useState(initialProject);
   const [partner, setPartner] = useState(() => {
     if (initialProject) {
@@ -2159,7 +2734,7 @@ export function RemoteNewThreadComposer({
   }, [initialProject]);
 
   useEffect(() => {
-    if (!project || envMode !== 'worktree') {
+    if (!project || envMode !== 'worktree' || isOffline) {
       setBranches([]);
       setBaseBranch('');
       return;
@@ -2178,12 +2753,12 @@ export function RemoteNewThreadComposer({
     return () => {
       active = false;
     };
-  }, [host.deviceId, project, envMode]);
+  }, [host.deviceId, project, envMode, isOffline]);
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
     const trimmed = prompt.trim();
-    if (!trimmed || starting) return;
+    if (!trimmed || starting || isOffline) return;
     setStarting(true);
     setError(null);
     try {
@@ -2209,11 +2784,16 @@ export function RemoteNewThreadComposer({
   };
 
   const selectedProjectObj = host.projects.find((p) => p.id === project);
+  const handleNewHeaderBack = onOpenMobileThreads ?? onCancel;
+  const newHeaderBackLabel = onOpenMobileThreads
+    ? t('agentsMobileThreadsTitle')
+    : t('agentsRemoteCancelBtn');
 
   return (
     <form
       className="rtc-new-canvas"
       data-testid="remote-new-thread-composer"
+      data-offline={isOffline ? 'true' : undefined}
       onSubmit={(e) => void handleSubmit(e)}
     >
       <header className="rtc-header">
@@ -2221,11 +2801,16 @@ export function RemoteNewThreadComposer({
           <button
             type="button"
             className="rtc-header__back"
-            aria-label={t('agentsRemoteCancelBtn')}
-            title={t('agentsRemoteCancelBtn')}
-            onClick={onCancel}
+            aria-label={newHeaderBackLabel}
+            title={newHeaderBackLabel}
+            data-testid="remote-new-back-btn"
+            onClick={handleNewHeaderBack}
           >
-            <ArrowLeft size={14} aria-hidden="true" />
+            {onOpenMobileThreads ? (
+              <ChevronLeft size={16} aria-hidden="true" />
+            ) : (
+              <ArrowLeft size={14} aria-hidden="true" />
+            )}
           </button>
           <span
             className="rtc-conn-dot"
@@ -2265,6 +2850,25 @@ export function RemoteNewThreadComposer({
             </div>
           </div>
 
+          {isOffline ? (
+            <div
+              className="rtc-offline-notice"
+              role="status"
+              data-testid="remote-offline-notice"
+            >
+              <CloudOff size={14} aria-hidden="true" />
+              <div className="rtc-offline-notice__body">
+                <span className="rtc-offline-notice__title">
+                  {host.name} · {t('agentsDeviceOffline')}
+                  {lastSyncedLabel
+                    ? ` · ${t('agentsPublishedLastSeen', { time: lastSyncedLabel })}`
+                    : ''}
+                </span>
+                <span className="rtc-offline-notice__desc">{t('acpPublishStateOffline')}</span>
+              </div>
+            </div>
+          ) : null}
+
           {error ? (
             <div className="rtc-error-strip" role="alert">
               {error}
@@ -2272,20 +2876,29 @@ export function RemoteNewThreadComposer({
           ) : null}
 
           <div className="rtc-composer-shell">
-            <div className="rtc-composer-card">
+            <div className="rtc-composer-card" data-offline={isOffline ? 'true' : undefined}>
               <textarea
                 className="rtc-composer__input"
-                placeholder={t('agentsRemotePromptPlaceholder', { device: host.name })}
-                aria-label={t('agentsRemotePromptPlaceholder', { device: host.name })}
+                disabled={isOffline}
+                placeholder={
+                  isOffline
+                    ? `${host.name} · ${t('agentsDeviceOffline')}`
+                    : t('agentsRemotePromptPlaceholder', { device: host.name })
+                }
+                aria-label={
+                  isOffline
+                    ? `${host.name} · ${t('agentsDeviceOffline')}`
+                    : t('agentsRemotePromptPlaceholder', { device: host.name })
+                }
                 data-testid="remote-new-prompt-input"
                 rows={4}
                 value={prompt}
                 onChange={(e) => setPrompt(e.target.value)}
                 onKeyDown={(e) => {
                   if (e.nativeEvent.isComposing || e.keyCode === 229) return;
-                  if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
+                  if (e.key === 'Enter' && !e.shiftKey) {
                     e.preventDefault();
-                    if (prompt.trim() && !starting) {
+                    if (prompt.trim() && !starting && !isOffline) {
                       void handleSubmit(e as unknown as FormEvent);
                     }
                   }
@@ -2300,6 +2913,7 @@ export function RemoteNewThreadComposer({
                       className="rtc-new-select"
                       aria-label={t('agentsRemoteScopeLabel')}
                       data-testid="remote-new-project-select"
+                      disabled={isOffline}
                       value={project}
                       onChange={(e) => {
                         const nextProj = e.target.value;
@@ -2325,6 +2939,7 @@ export function RemoteNewThreadComposer({
                         className="rtc-new-select"
                         aria-label={t('agentsRemotePartnerLabel')}
                         data-testid="remote-new-partner-select"
+                        disabled={isOffline}
                         value={partner}
                         onChange={(e) => setPartner(e.target.value)}
                       >
@@ -2344,7 +2959,7 @@ export function RemoteNewThreadComposer({
                     variant="primary"
                     size="sm"
                     loading={starting}
-                    disabled={!prompt.trim()}
+                    disabled={!prompt.trim() || isOffline}
                     data-testid="remote-new-start-btn"
                     icon={<ArrowUp size={13} />}
                   >

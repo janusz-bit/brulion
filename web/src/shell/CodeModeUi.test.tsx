@@ -1,6 +1,5 @@
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { App } from '@/App';
 import {
   BrulionClient,
   createMockTransport,
@@ -14,6 +13,7 @@ import {
   type RpcTransport,
 } from '@/rpc';
 import { useAppStore } from '@/store/appStore';
+import { CodeView } from '@/views/CodeView';
 
 function setViewportWidth(width: number) {
   Object.defineProperty(window, 'innerWidth', {
@@ -66,14 +66,11 @@ function installMockTauriInvoke(
   return invoke;
 }
 
-async function openCodeModeView() {
-  await screen.findByTestId('journal-view');
-  // Wave 13B: Code / Projects lives inside the unified Agents destination.
-  fireEvent.click(
-    within(screen.getByTestId('desktop-rail')).getByRole('button', { name: 'Agenci' }),
-  );
-  const agents = await screen.findByTestId('agents-view');
-  fireEvent.click(within(agents).getByTestId('agents-open-code-btn'));
+async function openCodeModeView(client: BrulionClient) {
+  await act(async () => {
+    await useAppStore.getState().bootstrap(client);
+  });
+  render(<CodeView />);
   return screen.findByTestId('code-view');
 }
 
@@ -300,8 +297,7 @@ describe('Wave 12A: Real Code Mode, Git & Terminal UI', () => {
     });
 
     const client = new BrulionClient(createSpyPlatformTransport('linux'));
-    render(<App client={client} />);
-    const view = await openCodeModeView();
+    const view = await openCodeModeView(client);
 
     expect(await within(view).findByTestId('code-projects-empty')).toBeInTheDocument();
 
@@ -372,8 +368,10 @@ describe('Wave 12A: Real Code Mode, Git & Terminal UI', () => {
       );
     });
 
-    // Remove project from registry
+    // Remove project from registry (requires inline confirmation)
     fireEvent.click(within(view).getByTestId('code-project-remove-proj_1'));
+    const confirmBar = await within(view).findByTestId('code-project-remove-confirm-proj_1');
+    fireEvent.click(within(confirmBar).getByRole('button', { name: /usuń|delete/i }));
     await within(view).findByTestId('code-projects-empty');
   });
 
@@ -452,8 +450,7 @@ describe('Wave 12A: Real Code Mode, Git & Terminal UI', () => {
     });
 
     const client = new BrulionClient(createSpyPlatformTransport('linux'));
-    render(<App client={client} />);
-    const view = await openCodeModeView();
+    const view = await openCodeModeView(client);
     await within(view).findByTestId('code-project-proj_term');
 
     // Open Files & @file tab
@@ -633,8 +630,7 @@ describe('Wave 12A: Real Code Mode, Git & Terminal UI', () => {
     });
 
     const client = new BrulionClient(createSpyPlatformTransport('linux'));
-    render(<App client={client} />);
-    const view = await openCodeModeView();
+    const view = await openCodeModeView(client);
     await within(view).findByTestId('code-project-proj_pty');
 
     // Switch to Terminal tab and wait for live PTY screen (.cide-term__screen)
@@ -841,8 +837,7 @@ describe('Wave 12A: Real Code Mode, Git & Terminal UI', () => {
     });
 
     const client = new BrulionClient(createSpyPlatformTransport('linux'));
-    render(<App client={client} />);
-    const view = await openCodeModeView();
+    const view = await openCodeModeView(client);
     await within(view).findByTestId('code-project-proj_exited');
 
     // A key event whose default was already prevented by a child control must not trigger File Picker

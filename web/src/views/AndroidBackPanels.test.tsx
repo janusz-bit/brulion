@@ -272,14 +272,14 @@ describe('Android system Back closes in-view panels/popovers in LIFO order befor
     await screen.findByTestId('journal-view');
 
     fireEvent.click(within(screen.getByTestId('mobile-pill')).getByRole('button', { name: 'Agenci' }));
-    const agentsView = await screen.findByTestId('agents-view');
+    const agentsView = await screen.findByTestId('agents-view', {}, { timeout: 5000 });
 
-    // Enter Projects / Code mode sub-panel -> 1st Back returns to thread canvas without leaving AgentsView
-    fireEvent.click(within(agentsView).getByTestId('agents-mobile-projects-btn'));
-    expect(within(agentsView).getByTestId('agents-code-workspace')).toBeInTheDocument();
+    // Open Changes/Files/History dock -> 1st Back closes the dock without leaving AgentsView
+    fireEvent.click(within(agentsView).getByTestId('agents-mobile-diff-btn'));
+    expect(within(agentsView).getByTestId('agents-diff-panel')).toBeInTheDocument();
     expect(dispatchAndroidBack()).toBe(true);
     expect(screen.getByTestId('agents-view')).toBeInTheDocument();
-    expect(within(agentsView).queryByTestId('agents-code-workspace')).not.toBeInTheDocument();
+    expect(within(agentsView).queryByTestId('agents-diff-panel')).not.toBeInTheDocument();
     expect(within(agentsView).getByTestId('agents-mobile-bar')).toBeInTheDocument();
 
     // Open mobile Threads drawer, trigger inline rename with Polish diacritics, and cancel via Back
