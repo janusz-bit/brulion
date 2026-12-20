@@ -2349,8 +2349,24 @@ input[type='radio'] {
   text-underline-offset: 3px;
 }
 
+button.inline-link,
+:root[data-native-app='true'] button.inline-link {
+  display: inline;
+  text-align: start;
+  cursor: pointer;
+}
+
 .inline-link:hover {
   color: var(--brulion-link-hover);
+}
+
+.inline-link .inline-code {
+  color: inherit;
+  text-decoration: none;
+}
+
+.inline-file-ref {
+  overflow-wrap: anywhere;
 }
 
 .inline-code {

@@ -32,17 +32,31 @@ import {
   type ClozeParts,
 } from './clozeText';
 import { findMatchesInText, type FindMatchOptions } from './sourceHighlight';
+import {
+  MD_LINK_DEST_SRC,
+  MD_LINK_LABEL_SRC,
+  parseFileLinkHref,
+  parseMarkdownLinkToken,
+  resolveVaultFileLink,
+  type ParsedFileLink,
+  type VaultPageRefLike,
+} from './markdownLinks';
 import { XPostEmbedCard } from './XPostEmbedCard';
 import { parseXEmbedFallback } from './xEmbedFallback';
 import { YouTubeEmbedCard } from './YouTubeEmbedCard';
 import { parseYouTubeEmbedFallback } from './youtubeEmbedFallback';
 
 export type { ClozeKinds } from './clozeText';
+export type { ParsedFileLink } from './markdownLinks';
 
 export interface InlineMarkdownProps {
   text: string;
   onOpenLink?: (title: string) => void;
   onClickTag?: (tag: string) => void;
+  /** Optional predicate telling InlineMarkdown whether a local `file://` link can be opened directly (e.g. a Code project file). */
+  canOpenFileLink?: (link: ParsedFileLink) => boolean;
+  /** Optional handler invoked when a local `file://` link accepted by `canOpenFileLink` is clicked. */
+  onOpenFileLink?: (link: ParsedFileLink) => void;
   onOpenImage?: (src: string, alt: string, vaultPath?: string) => void;
   onResizeImage?: (rawToken: string, width: number | null) => void;
   onClickFootnote?: (id: string) => void;
@@ -533,6 +547,12 @@ function localIsoDate(date: Date): string {
 interface InlineRenderCtx {
   onOpenLink?: (title: string) => void;
   onClickTag?: (tag: string) => void;
+  canOpenFileLink?: (link: ParsedFileLink) => boolean;
+  onOpenFileLink?: (link: ParsedFileLink) => void;
+  vaultPath?: string;
+  vaultPages?: readonly VaultPageRefLike[];
+  /** True while rendering inline formatting inside an anchor/button link label (prevents nested interactive elements). */
+  insideLink?: boolean;
   onOpenImage?: (src: string, alt: string, vaultPath?: string) => void;
   onResizeImage?: (rawToken: string, width: number | null) => void;
   onClickFootnote?: (id: string) => void;
@@ -839,8 +859,42 @@ export const INLINE_MAX_DEPTH = 5;
  * - 1–2: an allowlisted inline HTML tag name and its inner content
  * - 3–4: the leading boundary character before a `#tag` and the `#tag` token itself
  */
+const INLINE_TOKEN_PATTERN = [
+  '\\\\[\\\\`*_{}[\\]()#+\\-.!~=$<>|]',
+  '`[^`\\n]+`',
+  String.raw`\{=[^}\n]+\}`,
+  String.raw`\$\$[^$\n]+?\$\$`,
+  String.raw`\$(?!\s)(?:[^$\n\\]|\\.)+?(?<!\s)\$`,
+  String.raw`!\[\[[^\]\n]+\]\]`,
+  String.raw`\[\[[^\]\n]+\]\]`,
+  String.raw`!\(\([^)\n]+\)\)`,
+  String.raw`\(\([^)\n]+\)\)`,
+  String.raw`\{\{[^}\n]+\}\}`,
+  String.raw`!\[[^\]\n]*\]\([^\s)]+\)`,
+  String.raw`\[(?:\d{1,2}:)?\d{2}:\d{2}\]`,
+  `\\[${MD_LINK_LABEL_SRC}\\]\\(${MD_LINK_DEST_SRC}\\)`,
+  `\\[${MD_LINK_LABEL_SRC}\\]\\[[^\\]\\n]+\\]`,
+  String.raw`\[\^[^\s\]^:]+\](?!:)`,
+  String.raw`\^\[[^\]\n]+\]`,
+  String.raw`<mark(?:\s+[^>\n]*)?>[\s\S]*?<\/mark>`,
+  String.raw`<br\s*\/?>`,
+  String.raw`<(u|sub|sup|kbd|s|del|ins|small)>([^<\n]*?)<\/\1>`,
+  String.raw`https?:\/\/[^\s<>]+`,
+  String.raw`\bwww\.[^\s<>]+`,
+  String.raw`\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b`,
+  String.raw`\*\*\*[^\n]+?\*\*\*`,
+  String.raw`___[^\n]+?___`,
+  String.raw`\*\*[^\n]+?\*\*`,
+  String.raw`__[^\n]+?__`,
+  String.raw`==[^=\n]+?==`,
+  String.raw`~~[^\n]+?~~`,
+  String.raw`\*[^*\s](?:[^*\n]*?[^*\s])?\*`,
+  String.raw`(?<![\p{L}\p{N}])_[^_\s](?:[^_\n]*?[^_\s])?_(?![\p{L}\p{N}])`,
+  String.raw`(^|[\s([,])(#\[\[[^\]\n]+\]\]|#[\p{L}\p{N}_/-]+)`,
+].join('|');
+
 export function createInlineTokenRegex(): RegExp {
-  return /(?:\\[\\`*_{}[\]()#+\-.!~=$<>|]|`[^`\n]+`|\{=[^}\n]+\}|\$\$[^$\n]+?\$\$|\$(?!\s)(?:[^$\n\\]|\\.)+?(?<!\s)\$|!\[\[[^\]\n]+\]\]|\[\[[^\]\n]+\]\]|!\(\([^)\n]+\)\)|\(\([^)\n]+\)\)|\{\{[^}\n]+\}\}|!\[[^\]\n]*\]\([^\s)]+\)|\[(?:\d{1,2}:)?\d{2}:\d{2}\]|\[[^\]\n]+\]\([^\s)]+\)|\[[^\]\n]+\]\[[^\]\n]+\]|\[\^[^\s\]^:]+\](?!:)|\^\[[^\]\n]+\]|<mark(?:\s+[^>\n]*)?>[\s\S]*?<\/mark>|<br\s*\/?>|<(u|sub|sup|kbd|s|del|ins|small)>([^<\n]*?)<\/\1>|https?:\/\/[^\s<>]+|\bwww\.[^\s<>]+|\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b|\*\*\*[^\n]+?\*\*\*|___[^\n]+?___|\*\*[^\n]+?\*\*|__[^\n]+?__|==[^=\n]+?==|~~[^\n]+?~~|\*[^*\s](?:[^*\n]*?[^*\s])?\*|(?<![\p{L}\p{N}])_[^_\s](?:[^_\n]*?[^_\s])?_(?![\p{L}\p{N}])|(^|[\s([,])(#\[\[[^\]\n]+\]\]|#[\p{L}\p{N}_/-]+))/gu;
+  return new RegExp(`(?:${INLINE_TOKEN_PATTERN})`, 'gu');
 }
 
 /**
@@ -910,74 +964,91 @@ function parseInlineNodes(
     } else if (token.startsWith('$') && token.endsWith('$') && token.length > 2) {
       nodes.push(<MathRenderer key={key} tex={token.slice(1, -1)} />);
     } else if (token.startsWith('![[') && token.endsWith(']]')) {
-      nodes.push(renderEmbedElement(token.slice(3, -2), key, ctx));
+      nodes.push(ctx.insideLink ? token : renderEmbedElement(token.slice(3, -2), key, ctx));
     } else if (token.startsWith('[[') && token.endsWith(']]')) {
-      const raw = token.slice(2, -2);
-      const pipe = raw.indexOf('|');
-      const target = (pipe >= 0 ? raw.slice(0, pipe) : raw).replace(/\\$/, '').trim();
-      const label = (pipe >= 0 ? raw.slice(pipe + 1) : raw).trim();
-      nodes.push(
-        <span
-          key={key}
-          className="inline-wiki-link-wrap"
-          onClickCapture={(e) => {
-            if (!(e.target instanceof Element) || !e.target.closest('.wiki-link')) {
-              return;
-            }
-            handleModifierWikiClick(e, target);
-          }}
-        >
-          <LinkHoverPreview
-            target={target}
-            label={label || target}
-            onOpenLink={ctx.onOpenLink}
-          />
-        </span>,
-      );
+      if (ctx.insideLink) {
+        nodes.push(token);
+      } else {
+        const raw = token.slice(2, -2);
+        const pipe = raw.indexOf('|');
+        const target = (pipe >= 0 ? raw.slice(0, pipe) : raw).replace(/\\$/, '').trim();
+        const label = (pipe >= 0 ? raw.slice(pipe + 1) : raw).trim();
+        nodes.push(
+          <span
+            key={key}
+            className="inline-wiki-link-wrap"
+            onClickCapture={(e) => {
+              if (!(e.target instanceof Element) || !e.target.closest('.wiki-link')) {
+                return;
+              }
+              handleModifierWikiClick(e, target);
+            }}
+          >
+            <LinkHoverPreview
+              target={target}
+              label={label || target}
+              onOpenLink={ctx.onOpenLink}
+            />
+          </span>,
+        );
+      }
     } else if (token.startsWith('!((') && token.endsWith('))')) {
-      const blockRefId = token.slice(3, -2).trim();
-      nodes.push(
-        <button
-          key={key}
-          type="button"
-          className="ofm-embed ofm-embed--note ofm-embed--block"
-          data-testid="ofm-embed-block"
-          data-block-ref={blockRefId}
-          onClick={(e) => {
-            e.stopPropagation();
-            ctx.onOpenLink?.(`#^${blockRefId}`);
-          }}
-        >
-          <BrulionIcon name="layers" size={13} />
-          <span>{blockRefId}</span>
-        </button>,
-      );
+      if (ctx.insideLink) {
+        nodes.push(token);
+      } else {
+        const blockRefId = token.slice(3, -2).trim();
+        nodes.push(
+          <button
+            key={key}
+            type="button"
+            className="ofm-embed ofm-embed--note ofm-embed--block"
+            data-testid="ofm-embed-block"
+            data-block-ref={blockRefId}
+            onClick={(e) => {
+              e.stopPropagation();
+              ctx.onOpenLink?.(`#^${blockRefId}`);
+            }}
+          >
+            <BrulionIcon name="layers" size={13} />
+            <span>{blockRefId}</span>
+          </button>,
+        );
+      }
     } else if (token.startsWith('((') && token.endsWith('))')) {
-      const blockRefId = token.slice(2, -2).trim();
-      nodes.push(
-        <button
-          key={key}
-          type="button"
-          className="inline-link inline-block-ref"
-          data-testid="inline-block-ref"
-          data-block-ref={blockRefId}
-          title={`((${blockRefId}))`}
-          onClick={(e) => {
-            e.stopPropagation();
-            ctx.onOpenLink?.(`#^${blockRefId}`);
-          }}
-        >
-          <span className="inline-block-ref__hash" aria-hidden="true">
-            #
-          </span>
-          <span>{blockRefId}</span>
-        </button>,
-      );
+      if (ctx.insideLink) {
+        nodes.push(token);
+      } else {
+        const blockRefId = token.slice(2, -2).trim();
+        nodes.push(
+          <button
+            key={key}
+            type="button"
+            className="inline-link inline-block-ref"
+            data-testid="inline-block-ref"
+            data-block-ref={blockRefId}
+            title={`((${blockRefId}))`}
+            onClick={(e) => {
+              e.stopPropagation();
+              ctx.onOpenLink?.(`#^${blockRefId}`);
+            }}
+          >
+            <span className="inline-block-ref__hash" aria-hidden="true">
+              #
+            </span>
+            <span>{blockRefId}</span>
+          </button>,
+        );
+      }
     } else if (token.startsWith('{{') && token.endsWith('}}') && token.length > 4) {
       const cloze = ctx.clozes ? curlyCloze(token.slice(2, -2), ctx.clozes.curly) : null;
-      const ytMacro = !cloze ? parseYouTubeEmbedFallback(token, ctx.embedCounter.count) : null;
+      const ytMacro =
+        !cloze && !ctx.insideLink
+          ? parseYouTubeEmbedFallback(token, ctx.embedCounter.count)
+          : null;
       if (cloze) {
         nodes.push(renderCloze(cloze, cloze.anki ? 'anki' : 'curly', key, ctx, depth));
+      } else if (ctx.insideLink) {
+        nodes.push(token);
       } else if (ytMacro) {
         ctx.embedCounter.count += 1;
         nodes.push(
@@ -1049,128 +1120,209 @@ function parseInlineNodes(
         }
       }
     } else if (token.startsWith('[^') && token.endsWith(']')) {
-      const fnId = token.slice(2, -1);
-      const entry = ctx.footnotes?.get(fnId);
-      const displayNum = entry ? String(entry.index) : fnId;
-      nodes.push(
-        <sup key={key} className="inline-footnote" id={`ofm-fnref-${fnId}`}>
-          <button
-            type="button"
-            className="inline-footnote-ref"
-            data-testid="inline-footnote-ref"
-            data-footnote-id={fnId}
-            title={entry?.text || `Footnote ${fnId}`}
-            onClick={(e) => {
-              e.stopPropagation();
-              ctx.onClickFootnote?.(fnId);
-            }}
-          >
-            [{displayNum}]
-          </button>
-        </sup>,
-      );
+      if (ctx.insideLink) {
+        nodes.push(token);
+      } else {
+        const fnId = token.slice(2, -1);
+        const entry = ctx.footnotes?.get(fnId);
+        const displayNum = entry ? String(entry.index) : fnId;
+        nodes.push(
+          <sup key={key} className="inline-footnote" id={`ofm-fnref-${fnId}`}>
+            <button
+              type="button"
+              className="inline-footnote-ref"
+              data-testid="inline-footnote-ref"
+              data-footnote-id={fnId}
+              title={entry?.text || `Footnote ${fnId}`}
+              onClick={(e) => {
+                e.stopPropagation();
+                ctx.onClickFootnote?.(fnId);
+              }}
+            >
+              [{displayNum}]
+            </button>
+          </sup>,
+        );
+      }
     } else if (token.startsWith('^[') && token.endsWith(']')) {
-      const inlineBody = token.slice(2, -1).trim();
-      ctx.inlineFootnoteCounter.count += 1;
-      const fallbackId = `inline-${ctx.inlineFootnoteCounter.count}`;
-      let entry = ctx.footnotes?.get(fallbackId);
-      if (!entry || entry.text !== inlineBody) {
-        if (ctx.footnotes) {
-          for (const candidate of ctx.footnotes.values()) {
-            if (candidate.inline && candidate.text === inlineBody) {
-              entry = candidate;
-              break;
+      if (ctx.insideLink) {
+        nodes.push(token);
+      } else {
+        const inlineBody = token.slice(2, -1).trim();
+        ctx.inlineFootnoteCounter.count += 1;
+        const fallbackId = `inline-${ctx.inlineFootnoteCounter.count}`;
+        let entry = ctx.footnotes?.get(fallbackId);
+        if (!entry || entry.text !== inlineBody) {
+          if (ctx.footnotes) {
+            for (const candidate of ctx.footnotes.values()) {
+              if (candidate.inline && candidate.text === inlineBody) {
+                entry = candidate;
+                break;
+              }
             }
           }
         }
-      }
-      const resolvedId = entry?.id ?? fallbackId;
-      const displayLabel = entry ? String(entry.index) : '*';
-      nodes.push(
-        <sup key={key} className="inline-footnote" id={`ofm-fnref-${resolvedId}`}>
-          <button
-            type="button"
-            className="inline-footnote-ref inline-footnote-ref--inline"
-            data-testid="inline-footnote-inline"
-            data-footnote-id={resolvedId}
-            title={inlineBody}
-            onClick={(e) => {
-              e.stopPropagation();
-              ctx.onClickFootnote?.(resolvedId);
-            }}
-          >
-            [{displayLabel}]
-          </button>
-        </sup>,
-      );
-    } else if (/^\[(?:\d{1,2}:)?\d{2}:\d{2}\]$/.test(token)) {
-      nodes.push(<InlineTimestampPill key={key} label={token.slice(1, -1)} />);
-    } else if (token.startsWith('[')) {
-      const mdLink = /^\[([^\]\n]+)\]\(([^\s)]+)\)$/.exec(token);
-      const refLink = !mdLink ? /^\[([^\]\n]+)\]\[([^\]\n]+)\]$/.exec(token) : null;
-      const renderHrefLink = (label: string, href: string): ReactNode | null => {
-        if (isSafeExternalUrl(href)) {
-          return (
-            <a
-              key={key}
-              href={href}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="inline-link inline-link--external"
-              onClick={(e) => handleExternalLinkClick(e, href)}
-            >
-              {label}
-            </a>
-          );
-        }
-        if (isBrulionDeepLink(href)) {
-          return (
-            <a
-              key={key}
-              href={href}
-              className="inline-link inline-link--internal"
-              data-testid="inline-deep-link"
-              onClick={(e) => {
-                e.preventDefault();
-                e.stopPropagation();
-                dispatchBrulionDeepLinkUrl(href);
-              }}
-            >
-              {label}
-            </a>
-          );
-        }
-        const relTarget = parseRelativeMdLink(href);
-        if (relTarget) {
-          return (
+        const resolvedId = entry?.id ?? fallbackId;
+        const displayLabel = entry ? String(entry.index) : '*';
+        nodes.push(
+          <sup key={key} className="inline-footnote" id={`ofm-fnref-${resolvedId}`}>
             <button
-              key={key}
               type="button"
-              className="inline-link inline-link--internal"
-              data-testid="inline-md-link"
+              className="inline-footnote-ref inline-footnote-ref--inline"
+              data-testid="inline-footnote-inline"
+              data-footnote-id={resolvedId}
+              title={inlineBody}
               onClick={(e) => {
-                if (handleModifierWikiClick(e, relTarget)) return;
                 e.stopPropagation();
-                ctx.onOpenLink?.(relTarget);
+                ctx.onClickFootnote?.(resolvedId);
               }}
             >
-              {label}
+              [{displayLabel}]
             </button>
-          );
-        }
-        return null;
-      };
-      if (mdLink) {
-        const rendered = renderHrefLink(mdLink[1] ?? '', mdLink[2] ?? '');
-        nodes.push(rendered ?? token);
-      } else if (refLink) {
-        const label = refLink[1] ?? '';
-        const refId = (refLink[2] ?? '').trim().toLowerCase();
-        const href = ctx.refLinks?.get(refId);
-        const rendered = href ? renderHrefLink(label, href) : null;
-        nodes.push(rendered ?? token);
-      } else {
+          </sup>,
+        );
+      }
+    } else if (/^\[(?:\d{1,2}:)?\d{2}:\d{2}\]$/.test(token)) {
+      nodes.push(ctx.insideLink ? token : <InlineTimestampPill key={key} label={token.slice(1, -1)} />);
+    } else if (token.startsWith('[')) {
+      if (ctx.insideLink) {
         nodes.push(token);
+      } else {
+        const parsedLink = parseMarkdownLinkToken(token);
+        const renderLabel = (label: string): ReactNode =>
+          parseInlineNodes(label, { ...ctx, insideLink: true }, depth + 1, `${key}-lbl`);
+        const renderHrefLink = (
+          label: string,
+          href: string,
+          linkTitle?: string,
+        ): ReactNode | null => {
+          if (isSafeExternalUrl(href)) {
+            return (
+              <a
+                key={key}
+                href={href}
+                target="_blank"
+                rel="noopener noreferrer"
+                title={linkTitle}
+                className="inline-link inline-link--external"
+                onClick={(e) => handleExternalLinkClick(e, href)}
+              >
+                {renderLabel(label)}
+              </a>
+            );
+          }
+          if (isBrulionDeepLink(href)) {
+            return (
+              <a
+                key={key}
+                href={href}
+                title={linkTitle}
+                className="inline-link inline-link--internal"
+                data-testid="inline-deep-link"
+                onClick={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  dispatchBrulionDeepLinkUrl(href);
+                }}
+              >
+                {renderLabel(label)}
+              </a>
+            );
+          }
+          const relTarget = parseRelativeMdLink(href);
+          if (relTarget) {
+            return (
+              <button
+                key={key}
+                type="button"
+                title={linkTitle}
+                className="inline-link inline-link--internal"
+                data-testid="inline-md-link"
+                onClick={(e) => {
+                  if (handleModifierWikiClick(e, relTarget)) return;
+                  e.stopPropagation();
+                  ctx.onOpenLink?.(relTarget);
+                }}
+              >
+                {renderLabel(label)}
+              </button>
+            );
+          }
+          const fileLink = parseFileLinkHref(href);
+          if (fileLink) {
+            if (ctx.canOpenFileLink?.(fileLink) && ctx.onOpenFileLink) {
+              return (
+                <button
+                  key={key}
+                  type="button"
+                  title={linkTitle || fileLink.displayPath}
+                  className="inline-link inline-link--internal inline-link--file"
+                  data-testid="inline-file-link"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    ctx.onOpenFileLink?.(fileLink);
+                  }}
+                >
+                  {renderLabel(label)}
+                </button>
+              );
+            }
+            const vaultHit = resolveVaultFileLink(
+              fileLink,
+              ctx.vaultPath ?? '',
+              ctx.vaultPages ?? [],
+            );
+            if (vaultHit) {
+              const tooltip =
+                linkTitle ||
+                (vaultHit.line !== undefined ? `${vaultHit.relPath}:${vaultHit.line}` : vaultHit.relPath);
+              return (
+                <button
+                  key={key}
+                  type="button"
+                  title={tooltip}
+                  className="inline-link inline-link--internal inline-link--file"
+                  data-testid="inline-file-link"
+                  onClick={(e) => {
+                    if (handleModifierWikiClick(e, vaultHit.target)) return;
+                    e.stopPropagation();
+                    if (ctx.onOpenLink) {
+                      ctx.onOpenLink(vaultHit.target);
+                    } else if (vaultHit.pageId && vaultHit.line !== undefined) {
+                      void useAppStore.getState().openPage(vaultHit.pageId, { line: vaultHit.line });
+                    } else {
+                      void useAppStore.getState().followLink(vaultHit.target);
+                    }
+                  }}
+                >
+                  {renderLabel(label)}
+                </button>
+              );
+            }
+            return (
+              <span
+                key={key}
+                className="inline-file-ref"
+                data-testid="inline-file-ref"
+                title={linkTitle || fileLink.displayPath}
+              >
+                {renderLabel(label)}
+              </span>
+            );
+          }
+          return null;
+        };
+        if (parsedLink?.kind === 'inline') {
+          const rendered = renderHrefLink(parsedLink.label, parsedLink.target, parsedLink.title);
+          nodes.push(rendered ?? token);
+        } else if (parsedLink?.kind === 'reference') {
+          const refId = parsedLink.target.trim().toLowerCase();
+          const href = ctx.refLinks?.get(refId);
+          const rendered = href ? renderHrefLink(parsedLink.label, href) : null;
+          nodes.push(rendered ?? token);
+        } else {
+          nodes.push(token);
+        }
       }
     } else if (/^<mark(?:\s+[^>\n]*)?>[\s\S]*<\/mark>$/i.test(token)) {
       const openEnd = token.indexOf('>');
@@ -1201,52 +1353,64 @@ function parseInlineNodes(
       else if (tag === 'small') nodes.push(<small key={key}>{inner}</small>);
       else nodes.push(token);
     } else if (token.startsWith('http://') || token.startsWith('https://')) {
-      const { cleanUrl, trailing } = stripTrailingPunctuation(token);
-      if (isSafeExternalUrl(cleanUrl)) {
+      if (ctx.insideLink) {
+        nodes.push(token);
+      } else {
+        const { cleanUrl, trailing } = stripTrailingPunctuation(token);
+        if (isSafeExternalUrl(cleanUrl)) {
+          nodes.push(
+            <a
+              key={key}
+              href={cleanUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-link inline-link--external"
+              onClick={(e) => handleExternalLinkClick(e, cleanUrl)}
+            >
+              {cleanUrl}
+            </a>,
+          );
+          if (trailing) nodes.push(trailing);
+        } else {
+          nodes.push(token);
+        }
+      }
+    } else if (token.startsWith('www.')) {
+      if (ctx.insideLink) {
+        nodes.push(token);
+      } else {
+        const { cleanUrl, trailing } = stripTrailingPunctuation(token);
+        const href = `https://${cleanUrl}`;
         nodes.push(
           <a
             key={key}
-            href={cleanUrl}
+            href={href}
             target="_blank"
             rel="noopener noreferrer"
             className="inline-link inline-link--external"
-            onClick={(e) => handleExternalLinkClick(e, cleanUrl)}
+            onClick={(e) => handleExternalLinkClick(e, href)}
           >
             {cleanUrl}
           </a>,
         );
         if (trailing) nodes.push(trailing);
-      } else {
-        nodes.push(token);
       }
-    } else if (token.startsWith('www.')) {
-      const { cleanUrl, trailing } = stripTrailingPunctuation(token);
-      const href = `https://${cleanUrl}`;
-      nodes.push(
-        <a
-          key={key}
-          href={href}
-          target="_blank"
-          rel="noopener noreferrer"
-          className="inline-link inline-link--external"
-          onClick={(e) => handleExternalLinkClick(e, href)}
-        >
-          {cleanUrl}
-        </a>,
-      );
-      if (trailing) nodes.push(trailing);
     } else if (/^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$/.test(token)) {
-      const href = `mailto:${token}`;
-      nodes.push(
-        <a
-          key={key}
-          href={href}
-          className="inline-link inline-link--external"
-          onClick={(e) => handleExternalLinkClick(e, href)}
-        >
-          {token}
-        </a>,
-      );
+      if (ctx.insideLink) {
+        nodes.push(token);
+      } else {
+        const href = `mailto:${token}`;
+        nodes.push(
+          <a
+            key={key}
+            href={href}
+            className="inline-link inline-link--external"
+            onClick={(e) => handleExternalLinkClick(e, href)}
+          >
+            {token}
+          </a>,
+        );
+      }
     } else if (
       (token.startsWith('***') && token.endsWith('***') && token.length > 6) ||
       (token.startsWith('___') && token.endsWith('___') && token.length > 6)
@@ -1317,19 +1481,23 @@ function parseInlineNodes(
       if (leading) {
         nodes.push(leading);
       }
-      nodes.push(
-        <button
-          key={key}
-          type="button"
-          className="inline-tag"
-          onClick={(e) => {
-            e.stopPropagation();
-            ctx.onClickTag?.(tag);
-          }}
-        >
-          {rawTag}
-        </button>,
-      );
+      if (ctx.insideLink) {
+        nodes.push(rawTag);
+      } else {
+        nodes.push(
+          <button
+            key={key}
+            type="button"
+            className="inline-tag"
+            onClick={(e) => {
+              e.stopPropagation();
+              ctx.onClickTag?.(tag);
+            }}
+          >
+            {rawTag}
+          </button>,
+        );
+      }
     } else {
       nodes.push(token);
     }
@@ -1376,6 +1544,8 @@ export function InlineMarkdown({
   text,
   onOpenLink,
   onClickTag,
+  canOpenFileLink,
+  onOpenFileLink,
   onOpenImage,
   onResizeImage,
   onClickFootnote,
@@ -1395,6 +1565,8 @@ export function InlineMarkdown({
   clozes,
 }: InlineMarkdownProps) {
   const clozeKinds = useClozeKinds(flashcardDeck, clozes);
+  const vaultPath = useAppStore((s) => s.vaultPath);
+  const tree = useAppStore((s) => s.tree);
   const cleaned = stripCommentsOutsideCode(text);
   const { body, blockId } = extractTrailingBlockId(cleaned);
   const flashcard = flashcardDeck ? parseFlashcardLine(body) : null;
@@ -1409,9 +1581,18 @@ export function InlineMarkdown({
     calcMap ??= new Map();
     if (!calcMap.has(calc.token)) calcMap.set(calc.token, calc);
   }
+  const hasFileScheme =
+    /file:\/\//i.test(body) ||
+    Boolean(refLinks && Array.from(refLinks.values()).some((href) => /file:\/\//i.test(href)));
+  const vaultPages =
+    hasFileScheme && tree ? tree.folders.flatMap((folder) => folder.pages) : undefined;
   const ctx: InlineRenderCtx = {
     onOpenLink,
     onClickTag,
+    canOpenFileLink,
+    onOpenFileLink,
+    vaultPath,
+    vaultPages,
     onOpenImage,
     onResizeImage,
     onClickFootnote,

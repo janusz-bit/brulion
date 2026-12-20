@@ -1854,3 +1854,194 @@
     padding: 0 9px;
   }
 }
+
+/* ---------------------------------------------------------------------------------------- */
+/* Shared chat / agent Markdown prose (AgentsView, RemoteThreadCanvas, ChatSidePane)         */
+/* ---------------------------------------------------------------------------------------- */
+
+.acp-msg-body.t3-prose {
+  white-space: normal;
+}
+
+.t3-prose {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+  font-family: var(--brulion-font-ui);
+  font-size: 14.5px;
+  line-height: 1.62;
+  color: var(--brulion-fg);
+}
+
+.t3-prose__gap {
+  height: 6px;
+}
+
+.t3-prose__line,
+.t3-prose__p {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.t3-prose__heading {
+  margin: 6px 0 0;
+  font-weight: 600;
+  line-height: 1.35;
+  letter-spacing: -0.01em;
+  color: var(--brulion-fg);
+  overflow-wrap: anywhere;
+}
+
+.t3-prose__heading:first-child {
+  margin-top: 0;
+}
+
+.t3-prose__heading--h1 {
+  font-size: 17px;
+}
+
+.t3-prose__heading--h2 {
+  font-size: 15.5px;
+}
+
+.t3-prose__heading--h3,
+.t3-prose__heading--h4 {
+  font-size: 14.5px;
+}
+
+.t3-prose__list {
+  margin: 0;
+  padding-inline-start: 1.4em;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.t3-prose__list > li {
+  overflow-wrap: anywhere;
+}
+
+.t3-prose__list--ul {
+  list-style: disc;
+}
+
+.t3-prose__list--ol {
+  list-style: decimal;
+}
+
+.t3-prose__list--nested {
+  margin-top: 5px;
+}
+
+.t3-prose__list--ul .t3-prose__list--ul {
+  list-style: circle;
+}
+
+.t3-prose__list--ul .t3-prose__list--ul .t3-prose__list--ul {
+  list-style: square;
+}
+
+.t3-prose__list--task {
+  list-style: none;
+  padding-inline-start: 0;
+}
+
+.t3-prose__task {
+  list-style: none;
+}
+
+.t3-prose__task-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.t3-prose__task-box {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: 16px;
+  height: 16px;
+  margin-top: 3px;
+  border-radius: var(--brulion-radius-xs);
+  border: 1.5px solid var(--brulion-border-control);
+  background: transparent;
+  color: var(--brulion-fg-inverse);
+}
+
+.t3-prose__task-box--checked {
+  border-color: var(--brulion-success);
+  background: var(--brulion-success);
+}
+
+.t3-prose__task-text {
+  min-width: 0;
+  flex: 1;
+}
+
+.t3-prose__task-text--done {
+  color: var(--brulion-fg-muted);
+}
+
+.t3-prose__quote {
+  margin: 2px 0;
+  padding: 2px 0 2px 12px;
+  border-inline-start: 2px solid color-mix(in srgb, var(--brulion-fg-muted) 42%, transparent);
+  color: var(--brulion-fg-muted);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.t3-prose__hr {
+  border: 0;
+  border-top: 1px solid var(--brulion-border-subtle);
+  margin: 4px 0;
+}
+
+.t3-prose__table-wrap {
+  width: 100%;
+  max-width: 100%;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+}
+
+.t3-prose__table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 14px;
+  line-height: 1.5;
+  background: transparent;
+}
+
+.t3-prose__table th,
+.t3-prose__table td {
+  padding: 10px 12px;
+  min-height: 44px;
+  height: 44px;
+  vertical-align: middle;
+  border-bottom: 1px solid color-mix(in srgb, var(--brulion-fg-muted) 28%, transparent);
+  overflow-wrap: break-word;
+}
+
+.t3-prose__table th:first-child,
+.t3-prose__table td:first-child {
+  padding-inline-start: 0;
+}
+
+.t3-prose__table th:last-child,
+.t3-prose__table td:last-child {
+  padding-inline-end: 0;
+}
+
+.t3-prose__table th {
+  font-weight: 600;
+  color: var(--brulion-fg);
+}
+
+.t3-prose__table tbody tr:last-child td {
+  border-bottom-color: color-mix(in srgb, var(--brulion-fg-muted) 18%, transparent);
+}
+

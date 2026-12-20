@@ -557,4 +557,21 @@ describe('click caret offset: the caret under a point', () => {
       Range.prototype.getClientRects = origGetClientRects;
     }
   });
+
+  it('projects formatted Markdown link labels (inline code, bold) and file:// links identically to InlineMarkdown', () => {
+    const samples = [
+      'Notatnik w [`/home/dinosaur/Brulion/notatnik`](file:///home/dinosaur/Brulion/notatnik).',
+      'Zobacz [**Rust**](https://en.wikipedia.org/wiki/Rust_(programming_language)) i [Plik](file:///tmp/Note%20(1).md).',
+    ];
+    for (const source of samples) {
+      const { container, unmount } = render(
+        <span>
+          <InlineMarkdown text={source} />
+        </span>,
+      );
+      expect(projectInline(source).text, source).toBe(container.textContent);
+      unmount();
+    }
+  });
 });
+

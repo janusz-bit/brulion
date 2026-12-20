@@ -75,8 +75,9 @@ import {
 } from '@/rpc';
 import { reportRemoteHosts, watchRemoteRuns } from '@/shell/agentActivity';
 import { BACK_PRIORITY, useAndroidBackHandler } from '@/shell/androidBack';
-import { InlineMarkdown } from '@/shell/InlineMarkdown';
-import { CodeBlockView } from '@/shell/OfmBlocks';
+import { ChatMarkdownBody } from '@/shell/ChatMarkdownBody';
+import { InlineMarkdown, type ParsedFileLink } from '@/shell/InlineMarkdown';
+import { resolveProjectFileLink } from '@/shell/markdownLinks';
 import { useAppStore } from '@/store/appStore';
 import {
   AgentsAcpOptionsBar,
@@ -399,145 +400,56 @@ function pickPreferredInstalledAgent(agents: AcpAgentInfoDto[]): AcpAgentInfoDto
 function AcpMarkdownBody({
   text,
   testId = 'acp-msg-markdown',
+  canOpenFileLink,
+  onOpenFileLink,
 }: {
   text: string;
   testId?: string;
+  canOpenFileLink?: (link: ParsedFileLink) => boolean;
+  onOpenFileLink?: (link: ParsedFileLink) => void;
 }) {
-  const parts: Array<{ kind: 'text' | 'code'; content: string; lang?: string }> = [];
-  const fenceRe = /```([^\n`]*)\n([\s\S]*?)```/g;
-  let last = 0;
-  let m: RegExpExecArray | null;
-  while ((m = fenceRe.exec(text)) !== null) {
-    if (m.index > last) {
-      parts.push({ kind: 'text', content: text.slice(last, m.index) });
-    }
-    parts.push({ kind: 'code', lang: (m[1] ?? '').trim() || 'text', content: m[2] ?? '' });
-    last = fenceRe.lastIndex;
-  }
-  if (last < text.length) {
-    parts.push({ kind: 'text', content: text.slice(last) });
-  }
-  if (parts.length === 0) return <div className="acp-msg-body">{text}</div>;
-
-  type TextBlock =
-    | { kind: 'blank' }
-    | { kind: 'heading'; level: number; text: string }
-    | { kind: 'ul'; items: string[] }
-    | { kind: 'ol'; items: string[] }
-    | { kind: 'line'; text: string };
-
-  const parseBlocks = (content: string): TextBlock[] => {
-    const out: TextBlock[] = [];
-    for (const rawLine of content.split('\n')) {
-      const trimmed = rawLine.trim();
-      if (!trimmed) {
-        if (out.length > 0 && out[out.length - 1]!.kind !== 'blank') {
-          out.push({ kind: 'blank' });
-        }
-        continue;
-      }
-      const headingMatch = /^(#{1,4})\s+(.+)$/.exec(trimmed);
-      if (headingMatch) {
-        out.push({ kind: 'heading', level: headingMatch[1]!.length, text: headingMatch[2]! });
-        continue;
-      }
-      const ulMatch = /^[-*+]\s+(.+)$/.exec(trimmed);
-      if (ulMatch) {
-        const prev = out[out.length - 1];
-        if (prev && prev.kind === 'ul') {
-          prev.items.push(ulMatch[1]!);
-        } else {
-          out.push({ kind: 'ul', items: [ulMatch[1]!] });
-        }
-        continue;
-      }
-      const olMatch = /^\d+[.)]\s+(.+)$/.exec(trimmed);
-      if (olMatch) {
-        const prev = out[out.length - 1];
-        if (prev && prev.kind === 'ol') {
-          prev.items.push(olMatch[1]!);
-        } else {
-          out.push({ kind: 'ol', items: [olMatch[1]!] });
-        }
-        continue;
-      }
-      out.push({ kind: 'line', text: rawLine });
-    }
-    return out;
-  };
-
   return (
-    <div className="acp-msg-body t3-prose" data-testid={testId}>
-      {parts.map((part, pIdx) => {
-        if (part.kind === 'code') {
-          return (
-            <CodeBlockView
-              key={`code-${pIdx}`}
-              language={part.lang || 'text'}
-              code={part.content.replace(/\n$/, '')}
-            />
-          );
-        }
-        const blocks = parseBlocks(part.content);
-        return (
-          <div key={`txt-${pIdx}`} className="acp-msg-md-lines">
-            {blocks.map((block, bIdx) => {
-              if (block.kind === 'blank') {
-                return <div key={bIdx} className="t3-prose__gap" />;
-              }
-              if (block.kind === 'heading') {
-                return (
-                  <div
-                    key={bIdx}
-                    className={`t3-prose__heading t3-prose__heading--h${Math.min(4, block.level)}`}
-                  >
-                    <InlineMarkdown text={block.text} />
-                  </div>
-                );
-              }
-              if (block.kind === 'ul') {
-                return (
-                  <ul key={bIdx} className="t3-prose__list t3-prose__list--ul">
-                    {block.items.map((item, iIdx) => (
-                      <li key={iIdx}>
-                        <InlineMarkdown text={item} />
-                      </li>
-                    ))}
-                  </ul>
-                );
-              }
-              if (block.kind === 'ol') {
-                return (
-                  <ol key={bIdx} className="t3-prose__list t3-prose__list--ol">
-                    {block.items.map((item, iIdx) => (
-                      <li key={iIdx}>
-                        <InlineMarkdown text={item} />
-                      </li>
-                    ))}
-                  </ol>
-                );
-              }
-              return (
-                <div key={bIdx} className="t3-prose__line">
-                  <InlineMarkdown text={block.text} />
-                </div>
-              );
-            })}
-          </div>
-        );
-      })}
-    </div>
+    <ChatMarkdownBody
+      text={text}
+      testId={testId}
+      canOpenFileLink={canOpenFileLink}
+      onOpenFileLink={onOpenFileLink}
+    />
   );
 }
 
 /** Renders user prompt text with inline markdown (backtick code, bold, links) while preserving newlines. */
-function UserPromptText({ text }: { text: string }) {
+function UserPromptText({
+  text,
+  canOpenFileLink,
+  onOpenFileLink,
+}: {
+  text: string;
+  canOpenFileLink?: (link: ParsedFileLink) => boolean;
+  onOpenFileLink?: (link: ParsedFileLink) => void;
+}) {
   const lines = text.split('\n');
+  const handleOpenLink = (target: string) => {
+    void useAppStore.getState().followLink(target);
+  };
+  const handleClickTag = (tag: string) => {
+    void useAppStore.getState().navigate({ destination: 'tags', tag });
+  };
   return (
     <div className="t3-user-bubble__text">
       {lines.map((line, idx) => (
         <div key={idx} className="t3-user-bubble__line">
-          {line.length > 0 ? <InlineMarkdown text={line} /> : '\u00A0'}
+          {line.length > 0 ? (
+            <InlineMarkdown
+              text={line}
+              onOpenLink={handleOpenLink}
+              onClickTag={handleClickTag}
+              canOpenFileLink={canOpenFileLink}
+              onOpenFileLink={onOpenFileLink}
+            />
+          ) : (
+            '\u00A0'
+          )}
         </div>
       ))}
     </div>
@@ -806,6 +718,26 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
     activeTab: codeActiveTab,
     refreshGitStatus: refreshCodeGitStatus,
   } = codeWs;
+  const canOpenProjectFileLink = useCallback(
+    (link: ParsedFileLink) =>
+      nativeTauri &&
+      resolveProjectFileLink(link, codeWs.projects, codeActiveProjectId) !== null,
+    [nativeTauri, codeWs.projects, codeActiveProjectId],
+  );
+  const handleOpenProjectFileLink = useCallback(
+    (link: ParsedFileLink) => {
+      if (!nativeTauri) return;
+      const resolved = resolveProjectFileLink(link, codeWs.projects, codeActiveProjectId);
+      if (!resolved) return;
+      if (resolved.projectId !== codeActiveProjectId) {
+        codeWs.setActiveProjectId(resolved.projectId);
+      }
+      setMainView('code');
+      codeWs.setActiveTab('files');
+      void codeWs.handleOpenFile(resolved.relPath, resolved.line, resolved.projectId);
+    },
+    [nativeTauri, codeWs, codeActiveProjectId],
+  );
   const acpTurnEndedByEventRef = useRef(false);
 
   useAndroidBackHandler(renamingThreadId !== null, BACK_PRIORITY.POPOVER, () => {
@@ -4653,7 +4585,11 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
                           {own && own.pictures.length > 0 ? (
                             <OwnMessagePictures pictures={own.pictures} />
                           ) : null}
-                          <UserPromptText text={userCopyText} />
+                          <UserPromptText
+                            text={userCopyText}
+                            canOpenFileLink={canOpenProjectFileLink}
+                            onOpenFileLink={handleOpenProjectFileLink}
+                          />
                         </div>
                         <div className="t3-user-row__meta">
                           {msg.timestamp ? (
@@ -4717,7 +4653,12 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
                                 />
                               ) : null}
                               <div className="chat-msg__body">
-                                <AcpMarkdownBody text={msg.text} testId="chat-msg-markdown" />
+                                <AcpMarkdownBody
+                                  text={msg.text}
+                                  testId="chat-msg-markdown"
+                                  canOpenFileLink={canOpenProjectFileLink}
+                                  onOpenFileLink={handleOpenProjectFileLink}
+                                />
                               </div>
                               {anchorStepId ? null : approvalCard}
                             </>
@@ -4865,7 +4806,11 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
                       <ChatThinking thinking={activeAiStream.thinking} streaming={true} />
                       <div className="chat-msg__body">
                         {activeAiStream.text ? (
-                          <AcpMarkdownBody text={activeAiStream.text} />
+                          <AcpMarkdownBody
+                            text={activeAiStream.text}
+                            canOpenFileLink={canOpenProjectFileLink}
+                            onOpenFileLink={handleOpenProjectFileLink}
+                          />
                         ) : null}
                         <span className="chat-caret" data-testid="chat-caret" aria-hidden="true" />
                       </div>
@@ -4912,7 +4857,11 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
                       ) : null}
                       {linkedThreadAcpSession.streamingText ? (
                         <div className="chat-msg__body">
-                          <AcpMarkdownBody text={linkedThreadAcpSession.streamingText} />
+                          <AcpMarkdownBody
+                            text={linkedThreadAcpSession.streamingText}
+                            canOpenFileLink={canOpenProjectFileLink}
+                            onOpenFileLink={handleOpenProjectFileLink}
+                          />
                           <span className="chat-caret" data-testid="chat-caret" aria-hidden="true" />
                         </div>
                       ) : (
@@ -5334,7 +5283,11 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
                             {own && own.pictures.length > 0 ? (
                               <OwnMessagePictures pictures={own.pictures} />
                             ) : null}
-                            <AcpMarkdownBody text={own ? own.text : msg.text} />
+                            <AcpMarkdownBody
+                              text={own ? own.text : msg.text}
+                              canOpenFileLink={canOpenProjectFileLink}
+                              onOpenFileLink={handleOpenProjectFileLink}
+                            />
                           </div>
                         );
                       })

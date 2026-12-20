@@ -69,8 +69,7 @@ import {
   type RemoteThreadSummaryDto,
   type RemoteThreadToolDto,
 } from '@/rpc';
-import { InlineMarkdown } from '@/shell/InlineMarkdown';
-import { CodeBlockView } from '@/shell/OfmBlocks';
+import { ChatMarkdownBody } from '@/shell/ChatMarkdownBody';
 import '@/styles/views/RemoteThreadCanvas.css';
 import {
   computeTerminalGrid,
@@ -96,137 +95,13 @@ import {
   type ComposerPicture,
 } from './remotePictures';
 
-type TextBlock =
-  | { kind: 'spacer' }
-  | { kind: 'heading'; level: number; text: string }
-  | { kind: 'ul'; items: string[] }
-  | { kind: 'ol'; items: string[] }
-  | { kind: 'line'; text: string };
-
-function parseTextBlocks(content: string): TextBlock[] {
-  const blocks: TextBlock[] = [];
-  for (const line of content.split('\n')) {
-    const trimmed = line.trim();
-    if (!trimmed) {
-      blocks.push({ kind: 'spacer' });
-      continue;
-    }
-    const headingMatch = /^(#{1,4})\s+(.+)$/.exec(trimmed);
-    if (headingMatch) {
-      blocks.push({
-        kind: 'heading',
-        level: headingMatch[1]!.length,
-        text: headingMatch[2]!,
-      });
-      continue;
-    }
-    const ulMatch = /^[-*+]\s+(.+)$/.exec(trimmed);
-    if (ulMatch) {
-      const prev = blocks[blocks.length - 1];
-      if (prev && prev.kind === 'ul') {
-        prev.items.push(ulMatch[1]!);
-      } else {
-        blocks.push({ kind: 'ul', items: [ulMatch[1]!] });
-      }
-      continue;
-    }
-    const olMatch = /^\d+\.\s+(.+)$/.exec(trimmed);
-    if (olMatch) {
-      const prev = blocks[blocks.length - 1];
-      if (prev && prev.kind === 'ol') {
-        prev.items.push(olMatch[1]!);
-      } else {
-        blocks.push({ kind: 'ol', items: [olMatch[1]!] });
-      }
-      continue;
-    }
-    blocks.push({ kind: 'line', text: line });
-  }
-  return blocks;
-}
-
 function RemoteMarkdownBody({ text }: { text: string }) {
-  const parts: Array<{ kind: 'text' | 'code'; content: string; lang?: string }> = [];
-  const fenceRe = /```([^\n`]*)\n([\s\S]*?)```/g;
-  let last = 0;
-  let m: RegExpExecArray | null;
-  while ((m = fenceRe.exec(text)) !== null) {
-    if (m.index > last) {
-      parts.push({ kind: 'text', content: text.slice(last, m.index) });
-    }
-    parts.push({ kind: 'code', lang: (m[1] ?? '').trim() || 'text', content: m[2] ?? '' });
-    last = fenceRe.lastIndex;
-  }
-  if (last < text.length) {
-    parts.push({ kind: 'text', content: text.slice(last) });
-  }
-  if (parts.length === 0) {
-    return <div className="rtc-prose">{text}</div>;
-  }
-
   return (
-    <div className="rtc-prose" data-testid="remote-msg-markdown">
-      {parts.map((part, pIdx) => {
-        if (part.kind === 'code') {
-          return (
-            <CodeBlockView
-              key={`code-${pIdx}`}
-              language={part.lang || 'text'}
-              code={part.content.replace(/\n$/, '')}
-            />
-          );
-        }
-        const blocks = parseTextBlocks(part.content);
-        return (
-          <div key={`txt-${pIdx}`} className="rtc-prose__lines">
-            {blocks.map((block, bIdx) => {
-              if (block.kind === 'spacer') {
-                return <div key={bIdx} className="rtc-prose__spacer" />;
-              }
-              if (block.kind === 'heading') {
-                return (
-                  <div
-                    key={bIdx}
-                    className={`rtc-prose__heading ${
-                      block.level <= 2 ? 'rtc-prose__heading--lg' : 'rtc-prose__heading--sm'
-                    }`}
-                  >
-                    <InlineMarkdown text={block.text} />
-                  </div>
-                );
-              }
-              if (block.kind === 'ul') {
-                return (
-                  <ul key={bIdx} className="rtc-prose__list">
-                    {block.items.map((item, iIdx) => (
-                      <li key={iIdx}>
-                        <InlineMarkdown text={item} />
-                      </li>
-                    ))}
-                  </ul>
-                );
-              }
-              if (block.kind === 'ol') {
-                return (
-                  <ol key={bIdx} className="rtc-prose__list">
-                    {block.items.map((item, iIdx) => (
-                      <li key={iIdx}>
-                        <InlineMarkdown text={item} />
-                      </li>
-                    ))}
-                  </ol>
-                );
-              }
-              return (
-                <p key={bIdx} className="rtc-prose__p">
-                  <InlineMarkdown text={block.text} />
-                </p>
-              );
-            })}
-          </div>
-        );
-      })}
-    </div>
+    <ChatMarkdownBody
+      text={text}
+      testId="remote-msg-markdown"
+      className="rtc-prose t3-prose"
+    />
   );
 }
 
