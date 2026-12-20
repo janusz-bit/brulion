@@ -1037,9 +1037,12 @@ fn comments_sync_with_a_device_folder() {
 }
 
 #[test]
-fn chat_threads_sync_with_a_device_folder() {
+fn chat_threads_stay_local_and_do_not_sync_with_a_device_folder() {
     const FIRST: &str = ".brulion/chats/watek-1.json";
     const SECOND: &str = ".brulion/chats/watek-2.json";
+    const CONFIG: &str = ".brulion/config.json";
+    const DICT: &str = ".brulion/dictionary.txt";
+    const COMMENT: &str = ".brulion/comments/20261129-101200-ania-k3f9.md";
     let first_v1 = "{\n  \"id\": \"watek-1\",\n  \"title\": \"Zażółć gęślą jaźń\"\n}";
     let first_v2 = "{\n  \"id\": \"watek-1\",\n  \"title\": \"Źdźbło poprawione\"\n}";
     let second = "{\n  \"id\": \"watek-2\",\n  \"title\": \"Z folderu: ąćęłńóśźż\"\n}";
@@ -1047,6 +1050,9 @@ fn chat_threads_sync_with_a_device_folder() {
     let d = FolderDevice::new(
         &[
             ("Żółw.md", "- notatka\n".as_bytes()),
+            (CONFIG, b"{\"language\":\"pl\"}\n"),
+            (DICT, b"brulion\n"),
+            (COMMENT, b"Komentarz\n"),
             (FIRST, first_v1.as_bytes()),
             (".brulion/chats/.watek-1.json.tmp", b"{}"),
             (".brulion/chats/notatka.txt", b"tekst"),
@@ -1056,37 +1062,24 @@ fn chat_threads_sync_with_a_device_folder() {
     );
     let first_sync = d.sync();
     assert!(!first_sync.failed(), "{}", first_sync.failure_message());
-    assert_eq!(common::engine::counts(&first_sync), c(2, 0, 0, 0, 0, 0, 0));
-    assert_eq!(d.folder_text(FIRST), first_v1);
-    assert_eq!(d.folder_files(), strings(&[FIRST, "Żółw.md"]));
+    assert_eq!(common::engine::counts(&first_sync), c(4, 0, 0, 0, 0, 0, 0));
+    assert_eq!(
+        d.folder_files(),
+        strings(&[COMMENT, CONFIG, DICT, "Żółw.md"])
+    );
 
-    // The app's edit (behind the vault) reaches the folder, and a thread another device wrote
-    // into the folder reaches the vault.
+    // Local edits to chats and pre-existing chats in the folder are ignored in both directions.
     d.clock.advance(60_000);
     d.dev.write_behind(FIRST, first_v2.as_bytes());
     d.write_in_folder(SECOND, second);
     let second_sync = d.sync();
     assert!(!second_sync.failed(), "{}", second_sync.failure_message());
-    assert_eq!(common::engine::counts(&second_sync), c(1, 1, 0, 0, 0, 0, 0));
-    assert_eq!(d.folder_text(FIRST), first_v2);
-    assert_eq!(d.dev.read(SECOND), second);
-
-    // Deletions propagate in both directions: the app deletes a thread behind the vault, another
-    // device deletes the other one in the folder.
-    assert!(brulion_vault::VaultFs::remove_file(
-        &d.dev.fs,
-        &format!("{}/{FIRST}", common::engine::ROOT)
-    ));
-    std::fs::remove_file(format!("{}/{SECOND}", d.folder_root)).expect("deleted");
-    let third_sync = d.sync();
-    assert!(!third_sync.failed(), "{}", third_sync.failure_message());
-    assert_eq!(common::engine::counts(&third_sync), c(0, 0, 1, 1, 0, 0, 0));
-    assert_eq!(d.folder_files(), strings(&["Żółw.md"]));
-    assert!(!d.dev.vault.borrow_mut().exists(FIRST));
-    assert!(!d.dev.vault.borrow_mut().exists(SECOND));
+    assert_eq!(common::engine::counts(&second_sync), Counts::default());
+    assert!(!d.folder_files().contains(&FIRST.to_owned()));
+    assert!(d.folder_files().contains(&SECOND.to_owned()));
     assert!(!d.dev.files().contains_key(SECOND));
+    assert_eq!(d.dev.read(FIRST), first_v2);
     assert!(d.dev.files().contains_key(".brulion/chats/notatka.txt"));
-    assert_eq!(common::engine::counts(&d.sync()), Counts::default());
 }
 
 #[test]

@@ -279,3 +279,166 @@ fn another_threads_file_at_the_same_name_is_never_overwritten() {
     ids.sort();
     assert_eq!(ids, vec!["wtek-1".to_string(), "wątek-1".to_string()]);
 }
+
+#[test]
+fn new_threads_and_messages_after_restart_never_collide() {
+    use std::collections::HashSet;
+
+    let fs = MemFs::new();
+    fs.mkdir_p(VAULT);
+
+    // Session 1 creates a thread and records messages (including Polish diacritics).
+    let first_thread_id = {
+        let mut shell = open_shell(&fs);
+        let res = rpc(
+            &mut shell,
+            "agents.send",
+            json!({ "message": "Pierwszy wątek: zażółć gęślą jaźń ąćęłńóśźż" }),
+        );
+        let thread: AgentThread = serde_json::from_value(res["thread"].clone()).unwrap();
+        assert_eq!(thread.messages.len(), 2);
+        thread.id
+    };
+
+    // Session 2 (fresh AppShell::new() with identical FixedClock!) creates a brand-new thread
+    // AND appends messages to the existing thread — no ID may ever collide.
+    let (second_thread_id, forked_thread_id) = {
+        let mut shell = open_shell(&fs);
+        let before = list(&mut shell).threads;
+        assert_eq!(before.len(), 1);
+        assert_eq!(before[0].id, first_thread_id);
+        let initial_msg_ids: HashSet<String> =
+            before[0].messages.iter().map(|m| m.id.clone()).collect();
+        assert_eq!(initial_msg_ids.len(), 2);
+
+        // Creating a new thread after restart must never collide with or merge into the first.
+        let created = rpc(
+            &mut shell,
+            "agents.send",
+            json!({ "message": "Drugi wątek po restarcie: Źdźbło i Łódź" }),
+        );
+        let second: AgentThread = serde_json::from_value(created["thread"].clone()).unwrap();
+        assert_ne!(second.id, first_thread_id);
+        assert_eq!(second.messages.len(), 2);
+
+        // Appending a turn to the first thread after restart must produce distinct message IDs.
+        let appended = rpc(
+            &mut shell,
+            "agents.recordTurn",
+            json!({
+                "threadId": first_thread_id,
+                "userMessage": "Dopisek po restarcie: ąćęłńóśźż",
+                "assistantMessage": "Odpowiedź po restarcie: ZAŻÓŁĆ GĘŚLĄ JAŹŃ",
+            }),
+        );
+        let updated: AgentThread = serde_json::from_value(appended["thread"].clone()).unwrap();
+        assert_eq!(updated.messages.len(), 4);
+        let all_msg_ids: HashSet<String> = updated.messages.iter().map(|m| m.id.clone()).collect();
+        assert_eq!(
+            all_msg_ids.len(),
+            4,
+            "message IDs collided after restart: {:?}",
+            updated.messages
+        );
+
+        // Forking after restart must also get a distinct thread ID.
+        let forked_val = rpc(
+            &mut shell,
+            "agents.fork",
+            json!({ "threadId": first_thread_id }),
+        );
+        let forked: AgentThread = serde_json::from_value(forked_val["thread"].clone()).unwrap();
+        assert_ne!(forked.id, first_thread_id);
+        assert_ne!(forked.id, second.id);
+        (second.id, forked.id)
+    };
+
+    // Session 3 reloads from disk and sees all 3 distinct threads with intact messages.
+    let mut shell = open_shell(&fs);
+    let threads = list(&mut shell).threads;
+    assert_eq!(threads.len(), 3);
+    let ids: HashSet<String> = threads.iter().map(|t| t.id.clone()).collect();
+    assert!(ids.contains(&first_thread_id));
+    assert!(ids.contains(&second_thread_id));
+    assert!(ids.contains(&forked_thread_id));
+    let first = threads.iter().find(|t| t.id == first_thread_id).unwrap();
+    assert_eq!(first.messages.len(), 4);
+    assert_eq!(first.messages[2].text, "Dopisek po restarcie: ąćęłńóśźż");
+    assert_eq!(
+        first.messages[3].text,
+        "Odpowiedź po restarcie: ZAŻÓŁĆ GĘŚLĄ JAŹŃ"
+    );
+
+    // An independent device with its own vault and identical FixedClock must also produce
+    // completely disjoint thread and message IDs (CSPRNG entropy, never sequential `thread-1`).
+    let fs_other = MemFs::new();
+    fs_other.mkdir_p(VAULT);
+    let mut other_shell = open_shell(&fs_other);
+    let other_val = rpc(
+        &mut other_shell,
+        "agents.send",
+        json!({ "message": "Wątek na drugim urządzeniu: żółć" }),
+    );
+    let other_thread: AgentThread = serde_json::from_value(other_val["thread"].clone()).unwrap();
+    assert!(
+        !ids.contains(&other_thread.id),
+        "independent device generated colliding thread ID: {}",
+        other_thread.id
+    );
+    let local_msg_ids: HashSet<String> = threads
+        .iter()
+        .flat_map(|t| t.messages.iter().map(|m| m.id.clone()))
+        .collect();
+    for m in &other_thread.messages {
+        assert!(
+            !local_msg_ids.contains(&m.id),
+            "independent device generated colliding message ID: {}",
+            m.id
+        );
+    }
+}
+
+#[test]
+fn deleting_legacy_ai_markdown_thread_does_not_resurrect_on_reload() {
+    let fs = MemFs::new();
+    fs.mkdir_p(&format!("{VAULT}/AI"));
+    let legacy_path = "AI/2026-12-01 Zażółć gęślą jaźń.md";
+    let legacy_md = "---\ntasks: ignore\n---\n- 🧑 Cześć, żółwiu!\n- 🤖 Gotowe.\n";
+    assert!(fs.write_file(
+        &format!("{VAULT}/{legacy_path}"),
+        legacy_md.as_bytes(),
+        None
+    ));
+
+    let mut shell = open_shell(&fs);
+    let threads = list(&mut shell).threads;
+    assert_eq!(threads.len(), 1);
+    let legacy_id = threads[0].id.clone();
+    assert!(legacy_id.starts_with("ai-note-"), "{legacy_id}");
+
+    // Even if the user interacted with it (creating a .brulion/chats/ai-note-*.json file too),
+    // deleting it must remove BOTH the persisted JSON and trash the underlying AI/*.md file.
+    rpc(
+        &mut shell,
+        "agents.rename",
+        json!({ "threadId": legacy_id, "title": "Zmieniony tytuł" }),
+    );
+    let del = rpc(
+        &mut shell,
+        "agents.delete",
+        json!({ "threadId": legacy_id }),
+    );
+    assert_eq!(del["deleted"], true);
+    assert!(list(&mut shell).threads.is_empty());
+    assert!(
+        fs.metadata(&format!("{VAULT}/{legacy_path}")).is_none(),
+        "legacy AI/*.md should be moved to .trash/"
+    );
+
+    // Reloading a brand-new AppShell must NOT resurrect the deleted legacy thread.
+    let mut reloaded = open_shell(&fs);
+    assert!(
+        list(&mut reloaded).threads.is_empty(),
+        "legacy AI/*.md thread resurrected after reload!"
+    );
+}

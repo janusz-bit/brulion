@@ -464,6 +464,7 @@ fn the_stignore_template() {
         "/.brulion/state",
         "/.brulion/ext-approvals.json",
         "/.brulion/extensions",
+        "/.brulion/chats",
         "(?d).DS_Store",
         "(?d)Thumbs.db",
         "/.obsidian/workspace*.json",
@@ -481,6 +482,7 @@ fn the_stignore_template() {
     }
     assert!(polish_comment);
     assert!(template.contains("każde urządzenie"));
+    assert!(template.contains("Tailscale/ACP"));
 }
 
 mod properties {

@@ -1630,6 +1630,50 @@ fn devices_relay_own_app_token_and_companion_commands() {
     assert_eq!(relay_resp.status, 200);
     assert!(relay_resp.json().value("stopped").to_bool());
 
+    // GET /acp/v1/chats/page?device=<id>&path=<p> relays through Device A's inbox and delivers
+    // transcripts > 16 KiB back to Device B!
+    let page_relay_conn = h.open_request(
+        "GET",
+        &format!("/acp/v1/chats/page?device={id_a}&path=AI/Test.md"),
+        &[("Authorization", &auth_b)],
+        b"",
+    );
+    let page_inbox = h.json_req("GET", "/acp/v1/devices/inbox?wait=0", Some(&tok_a), None);
+    assert_eq!(page_inbox.status, 200);
+    let page_items = page_inbox.json().value("requests").to_array();
+    assert_eq!(page_items.len(), 1);
+    assert_eq!(
+        page_items[0].to_object().value("endpoint").to_qstring(),
+        "chats/page"
+    );
+    let page_cmd_id = page_items[0].to_object().value("id").to_qstring();
+    let long_transcript = format!("### User\n{}\n", "Zażółć gęślą jaźń ".repeat(1500));
+    let mut page_done_res = Object::new();
+    page_done_res.insert("path", "AI/Test.md");
+    page_done_res.insert("text", long_transcript.as_str());
+    let mut page_done_body = Object::new();
+    page_done_body.insert("id", page_cmd_id.as_str());
+    page_done_body.insert("ok", true);
+    page_done_body.insert("result", page_done_res);
+    assert_eq!(
+        h.json_req(
+            "POST",
+            "/acp/v1/devices/done",
+            Some(&tok_a),
+            Some(&page_done_body)
+        )
+        .status,
+        200
+    );
+    let page_relay_resp = h
+        .take_response(page_relay_conn)
+        .expect("page relay answered");
+    assert_eq!(page_relay_resp.status, 200);
+    assert_eq!(
+        page_relay_resp.json().value("text").to_qstring(),
+        long_transcript
+    );
+
     // Revoke single scope `steer`.
     assert!(
         acp_revoke(
@@ -1764,6 +1808,67 @@ fn app_chats_relay_to_desktop_app() {
             .to_qstring()
             .contains("Zażółć gęślą")
     );
+
+    // POST /acp/v1/chats/rename forwards to IPC `chatRename` and returns { path, title }.
+    let ren_conn = h.open_request(
+        "POST",
+        "/acp/v1/chats/rename",
+        &[
+            ("Authorization", &auth),
+            ("Content-Type", "application/json"),
+        ],
+        r#"{"path":"AI/thread_42.md","title":"Nowa nazwa żółwia"}"#.as_bytes(),
+    );
+    let ren_acts = h.host.take_app_actions();
+    let ren_line = ren_acts
+        .iter()
+        .find_map(|a| match a {
+            ClientAction::Write(b) => Some(from_utf8(b)),
+            _ => None,
+        })
+        .expect("app IPC chatRename write");
+    let ren_req = parse(ren_line.as_bytes()).expect("valid json").to_object();
+    assert_eq!(ren_req.value("method").to_qstring(), "chatRename");
+    let ren_ipc_id = ren_req.value("id").to_int();
+    let ren_reply = format!(
+        "{{\"id\":{ren_ipc_id},\"ok\":true,\"result\":{{\"path\":\"AI/thread_42.md\",\"title\":\"Nowa nazwa żółwia\"}}}}\n"
+    );
+    h.host.app_received(ren_reply.as_bytes());
+    let ren_resp = h.take_response(ren_conn).expect("rename answered via IPC");
+    assert_eq!(ren_resp.status, 200);
+    assert_eq!(
+        ren_resp.json().value("title").to_qstring(),
+        "Nowa nazwa żółwia"
+    );
+
+    // POST /acp/v1/chats/delete forwards to IPC `chatDelete` and returns { path, deleted }.
+    let del_conn = h.open_request(
+        "POST",
+        "/acp/v1/chats/delete",
+        &[
+            ("Authorization", &auth),
+            ("Content-Type", "application/json"),
+        ],
+        br#"{"path":"AI/thread_42.md"}"#,
+    );
+    let del_acts = h.host.take_app_actions();
+    let del_line = del_acts
+        .iter()
+        .find_map(|a| match a {
+            ClientAction::Write(b) => Some(from_utf8(b)),
+            _ => None,
+        })
+        .expect("app IPC chatDelete write");
+    let del_req = parse(del_line.as_bytes()).expect("valid json").to_object();
+    assert_eq!(del_req.value("method").to_qstring(), "chatDelete");
+    let del_ipc_id = del_req.value("id").to_int();
+    let del_reply = format!(
+        "{{\"id\":{del_ipc_id},\"ok\":true,\"result\":{{\"path\":\"AI/thread_42.md\",\"deleted\":true}}}}\n"
+    );
+    h.host.app_received(del_reply.as_bytes());
+    let del_resp = h.take_response(del_conn).expect("delete answered via IPC");
+    assert_eq!(del_resp.status, 200);
+    assert!(del_resp.json().value("deleted").to_bool());
 
     // POST /acp/v1/chats/start works without `project` (Notes conversation on desktop).
     let start_conn = h.open_request(

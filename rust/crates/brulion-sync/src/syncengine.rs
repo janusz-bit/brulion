@@ -13,7 +13,7 @@ use brulion_qtjson::{Object, Value};
 use brulion_util::paths;
 use brulion_util::unicode::to_lower;
 use brulion_vault::Vault;
-use brulion_vault::config::{COMMENTS_FOLDER, is_chat_thread_path, is_notebook_data_file};
+use brulion_vault::config::{COMMENTS_FOLDER, is_notebook_data_file};
 use brulion_vault::localstore::LocalStore;
 use brulion_vault::types::{ChangeSource, ChangeType, VaultChange, VaultPath};
 
@@ -54,13 +54,14 @@ fn is_ignored_any_case(path: &str) -> bool {
 }
 
 /// Paths the engine syncs: everything the vault tracks except ignored folders (hidden ones in any
-/// letter case) and temp files, plus the notebook's settings files, comments, and persisted chats.
+/// letter case) and temp files, plus the notebook's settings files and comments (never
+/// `.brulion/chats/`, which stays device-local and syncs exclusively via live Tailscale/ACP).
 pub fn is_syncable_path(path: &str) -> bool {
     let p = paths::normalize(path);
     if p.is_empty() {
         return false;
     }
-    if is_notebook_data_file(&p) || p == COMMENTS_FOLDER || is_chat_thread_path(&p) {
+    if is_notebook_data_file(&p) || p == COMMENTS_FOLDER {
         return true;
     }
     !is_ignored_any_case(&p)

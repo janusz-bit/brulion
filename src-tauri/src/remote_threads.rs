@@ -32,9 +32,11 @@
 )]
 
 use std::collections::{BTreeMap, HashMap, HashSet};
-use std::path::Path;
+use std::fs;
+use std::io::Write as _;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Condvar, Mutex};
+use std::sync::{Arc, Condvar, LazyLock, Mutex};
 use std::time::{Duration, Instant};
 
 use brulion_acp::appchats::{
@@ -47,10 +49,11 @@ use brulion_acp::appchats::{
 };
 use brulion_acp::isotime::iso_ms;
 use brulion_acp::{
-    DEVICES_FEATURE, DeviceKind, DevicePublication, INBOX_WAIT_SECONDS, MAX_INBOX_REQUESTS,
-    MAX_INBOX_RESULT_BYTES, MAX_TERMINAL_INPUT_BYTES, MAX_WATCHED, RemoteDevices, Scope, Scopes,
+    DEVICES_FEATURE, DeviceKind, DevicePublication, INBOX_WAIT_SECONDS,
+    MAX_INBOX_PAGE_RESULT_BYTES, MAX_INBOX_REQUESTS, MAX_INBOX_RESULT_BYTES,
+    MAX_TERMINAL_INPUT_BYTES, MAX_WATCHED, RemoteDevices, SCRATCH_PROJECT, Scope, Scopes,
     connection_name, connection_of, default_scratch_root, default_worktrees_root, device_kind_name,
-    project_slug, watched_from,
+    is_project_id, project_slug, watched_from,
 };
 use brulion_app_shell::{
     AgentMessageRole, AgentMode, AgentThread, AgentThreadState, AgentsListResult, ShellEvent,
@@ -98,6 +101,11 @@ const MAX_LONG_POLL_SECS: u32 = 20;
 const ACP_THREAD_MIRROR_POLL: Duration = Duration::from_millis(200);
 /// The conversations with AI agents whose threads are remembered (the oldest forgotten first).
 const MAX_ACP_THREAD_LINKS: usize = 256;
+/// Persistent offline remote-threads cache bounds.
+const REMOTE_CACHE_VERSION: u32 = 1;
+const REMOTE_CACHE_MAX_HOSTS: usize = 50;
+const REMOTE_CACHE_MAX_CHATS_PER_HOST: usize = 50;
+const REMOTE_CACHE_MAX_TRANSCRIPT_BYTES: usize = 256 * 1024;
 
 // ---------------------------------------------------------------------------
 // Path encoding & Qt JSON bridge
@@ -160,6 +168,42 @@ fn parse_chat_target(raw: &str) -> Option<ChatTarget> {
         return Some(ChatTarget::AcpSession(trimmed.to_owned()));
     }
     Some(ChatTarget::SavedThread(trimmed.to_owned()))
+}
+
+/// Returns `true` when `raw_ref` refers to saved thread `thread_id`, matching both raw IDs and
+/// sanitized `AI/thread--<token>.md` paths (case-insensitive, diacritic-safe).
+fn thread_id_matches_ref(thread_id: &str, raw_ref: &str) -> bool {
+    let trimmed = raw_ref.trim();
+    if trimmed.is_empty() {
+        return false;
+    }
+    if thread_id == trimmed || saved_thread_path(thread_id).eq_ignore_ascii_case(trimmed) {
+        return true;
+    }
+    if let Some(ChatTarget::SavedThread(target_id)) = parse_chat_target(trimmed) {
+        return thread_id == target_id
+            || sanitize_path_token(thread_id).eq_ignore_ascii_case(&target_id);
+    }
+    false
+}
+
+/// Returns `true` when `raw_ref` refers to live ACP session `session_id` OR its linked saved
+/// thread `linked_tid` (accepting `AI/acp--<sid>.md`, `AI/thread--<tid>.md`, raw IDs, and
+/// Polish diacritic thread IDs).
+fn acp_session_matches_ref(session_id: &str, linked_tid: Option<&str>, raw_ref: &str) -> bool {
+    let trimmed = raw_ref.trim();
+    if trimmed.is_empty() {
+        return false;
+    }
+    if session_id == trimmed || acp_session_path(session_id).eq_ignore_ascii_case(trimmed) {
+        return true;
+    }
+    if let Some(ChatTarget::AcpSession(sid)) = parse_chat_target(trimmed)
+        && (session_id == sid || sanitize_path_token(session_id).eq_ignore_ascii_case(&sid))
+    {
+        return true;
+    }
+    linked_tid.is_some_and(|tid| thread_id_matches_ref(tid, trimmed))
 }
 
 fn qt_to_serde(value: &QtValue) -> Value {
@@ -412,6 +456,63 @@ fn unregister_acp_thread_link<R: Runtime>(app: &AppHandle<R>, session_id: &str) 
     }
 }
 
+/// Canonical stable remote chat path for a live ACP session: returns `AI/thread--<tid>.md` when
+/// linked to a saved `AgentThread` so remote path identity never flip-flops across session stops
+/// or restarts, falling back to `AI/acp--<sid>.md` for standalone unlinked sessions.
+fn canonical_acp_path<R: Runtime>(app: &AppHandle<R>, session_id: &str) -> String {
+    linked_thread_id(app, session_id)
+        .map(|tid| saved_thread_path(&tid))
+        .unwrap_or_else(|| acp_session_path(session_id))
+}
+
+/// Returns the set of live ACP message IDs already mirrored into the linked saved thread for
+/// `session_id`.
+fn linked_mirrored_ids<R: Runtime>(app: &AppHandle<R>, session_id: &str) -> HashSet<String> {
+    let Some(links) = app.try_state::<AcpThreadLinks>() else {
+        return HashSet::new();
+    };
+    let guard = links.links.lock().unwrap_or_else(|e| e.into_inner());
+    guard
+        .iter()
+        .rev()
+        .find(|l| l.session_id == session_id)
+        .map(|l| l.mirrored.clone())
+        .unwrap_or_default()
+}
+
+/// Stops any live ACP session(s) linked to a deleted thread, removes their `AcpThreadLink`
+/// entries, cancels any built-in AI turn for that thread, and bumps the live revision.
+pub(crate) fn stop_acp_sessions_for_deleted_thread<R: Runtime>(
+    app: &AppHandle<R>,
+    thread_id: &str,
+) {
+    let trimmed = thread_id.trim();
+    if trimmed.is_empty() {
+        return;
+    }
+    let session_ids: Vec<String> = if let Some(links) = app.try_state::<AcpThreadLinks>() {
+        let mut guard = links.links.lock().unwrap_or_else(|e| e.into_inner());
+        let matched: Vec<String> = guard
+            .iter()
+            .filter(|l| l.thread_id == trimmed || thread_id_matches_ref(&l.thread_id, trimmed))
+            .map(|l| l.session_id.clone())
+            .collect();
+        guard.retain(|l| !(l.thread_id == trimmed || thread_id_matches_ref(&l.thread_id, trimmed)));
+        matched
+    } else {
+        Vec::new()
+    };
+    if let Some(acp) = app.try_state::<AcpAgentsRuntime>() {
+        for sid in session_ids {
+            let _ = acp.stop_session_sync(&sid);
+        }
+    }
+    if let Some(ai_rt) = app.try_state::<AiStreamRuntime>() {
+        let _ = ai_rt.cancel_by_thread(trimmed);
+    }
+    bump_chat_live_revision();
+}
+
 fn reset_acp_link_failure<R: Runtime>(app: &AppHandle<R>, session_id: &str) {
     if let Some(links) = app.try_state::<AcpThreadLinks>() {
         let mut guard = links.links.lock().unwrap_or_else(|e| e.into_inner());
@@ -424,7 +525,7 @@ fn reset_acp_link_failure<R: Runtime>(app: &AppHandle<R>, session_id: &str) {
 }
 
 /// Resolves any chat reference (`AI/thread--<id>.md`, `AI/acp--<sid>.md`, `<id>`, or `<sid>`)
-/// to its persisted [`AgentThread`], if present.
+/// to its persisted [`AgentThread`], if present (diacritic-safe).
 fn resolve_saved_thread_for_chat_ref<R: Runtime>(
     app: &AppHandle<R>,
     raw_ref: &str,
@@ -433,14 +534,18 @@ fn resolve_saved_thread_for_chat_ref<R: Runtime>(
     if trimmed.is_empty() {
         return None;
     }
-    let target_id = match parse_chat_target(trimmed) {
-        Some(ChatTarget::SavedThread(tid)) => tid,
-        Some(ChatTarget::AcpSession(sid)) => linked_thread_id(app, &sid).unwrap_or(sid),
-        None => trimmed.to_owned(),
+    let linked_from_acp = match parse_chat_target(trimmed) {
+        Some(ChatTarget::AcpSession(sid)) => linked_thread_id(app, &sid),
+        _ => None,
     };
-    load_saved_threads(app)
-        .into_iter()
-        .find(|t| t.id == target_id || saved_thread_path(&t.id).eq_ignore_ascii_case(trimmed))
+    load_saved_threads(app).into_iter().find(|t| {
+        if let Some(ref tid) = linked_from_acp
+            && &t.id == tid
+        {
+            return true;
+        }
+        thread_id_matches_ref(&t.id, trimmed)
+    })
 }
 
 /// Resolves an optional `page` reference supplied to `chatStart` into `(path, context_block)`.
@@ -726,17 +831,31 @@ fn resolve_live_acp_session_for_chat_ref<R: Runtime>(
     app: &AppHandle<R>,
     raw_ref: &str,
 ) -> Option<AcpLiveSessionSnapshot> {
+    let trimmed = raw_ref.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
     let acp = app.try_state::<AcpAgentsRuntime>()?;
     let sessions = acp.all_sessions_live();
-    match parse_chat_target(raw_ref)? {
-        ChatTarget::AcpSession(sid) => sessions.into_iter().find(|s| s.session_id == sid),
-        ChatTarget::SavedThread(tid) => {
-            let sid = linked_session_id_for_thread(app, &tid)?;
-            sessions
-                .into_iter()
+    if let Some(ChatTarget::AcpSession(sid)) = parse_chat_target(trimmed) {
+        return sessions.into_iter().find(|s| {
+            s.session_id == sid || sanitize_path_token(&s.session_id).eq_ignore_ascii_case(&sid)
+        });
+    }
+    // Saved thread path or raw thread id (including Polish diacritics): find latest linked active
+    // session whose linked thread matches `trimmed`.
+    let links = snapshot_thread_links(app);
+    for (tid, sid) in links.into_iter().rev() {
+        if thread_id_matches_ref(&tid, trimmed)
+            && let Some(found) = sessions
+                .iter()
                 .find(|s| s.session_id == sid && s.status != "stopped")
+                .cloned()
+        {
+            return Some(found);
         }
     }
+    None
 }
 
 /// Tells the window that `thread` changed: `agents.recordTurn` emits nothing, so without this
@@ -912,7 +1031,7 @@ fn mirror_acp_session<R: Runtime>(app: &AppHandle<R>, session_id: &str) -> bool 
     // the parent's own ACP session and re-acquire `mirror_lock`.
     drop(_mirror_guard);
     if let Some(parent_tid) = wake_target {
-        let child_path = acp_session_path(session_id);
+        let child_path = canonical_acp_path(app, session_id);
         let summary = if session.status == "error" {
             let err = session
                 .error
@@ -1038,7 +1157,43 @@ fn acp_session_status_line(session: &AcpLiveSessionSnapshot) -> String {
     }
 }
 
-fn build_acp_remote_chat(session: &AcpLiveSessionSnapshot) -> RemoteChat {
+fn unmirrored_completed_acp_messages<'a>(
+    session: &'a AcpLiveSessionSnapshot,
+    mirrored_ids: &HashSet<String>,
+) -> Vec<&'a AcpMessageDto> {
+    session
+        .messages
+        .iter()
+        .filter(|m| {
+            m.status.as_deref() != Some("streaming")
+                && !m.text.trim().is_empty()
+                && !mirrored_ids.contains(&m.id)
+        })
+        .collect()
+}
+
+fn count_merged_completed_messages(
+    session: &AcpLiveSessionSnapshot,
+    linked_thread: Option<&AgentThread>,
+    mirrored_ids: &HashSet<String>,
+) -> usize {
+    if let Some(thread) = linked_thread {
+        thread.messages.len() + unmirrored_completed_acp_messages(session, mirrored_ids).len()
+    } else {
+        session
+            .messages
+            .iter()
+            .filter(|m| m.status.as_deref() != Some("streaming"))
+            .count()
+    }
+}
+
+fn build_acp_remote_chat(
+    session: &AcpLiveSessionSnapshot,
+    canonical_path: String,
+    linked_thread: Option<&AgentThread>,
+    mirrored_ids: &HashSet<String>,
+) -> RemoteChat {
     let state = acp_session_state(session);
     let question = session
         .pending_approvals
@@ -1049,16 +1204,13 @@ fn build_acp_remote_chat(session: &AcpLiveSessionSnapshot) -> RemoteChat {
         session
             .ended_at_ms
             .or_else(|| session.messages.last().map(|m| m.timestamp_ms))
+            .or_else(|| linked_thread.map(|t| t.updated_at_ms).filter(|&ms| ms > 0))
             .map(iso_ms)
             .unwrap_or_default()
     } else {
         String::new()
     };
-    let completed_msgs = session
-        .messages
-        .iter()
-        .filter(|m| m.status.as_deref() != Some("streaming"))
-        .count();
+    let completed_msgs = count_merged_completed_messages(session, linked_thread, mirrored_ids);
     let changed = session
         .activity
         .as_ref()
@@ -1079,10 +1231,29 @@ fn build_acp_remote_chat(session: &AcpLiveSessionSnapshot) -> RemoteChat {
             paths.len() as i32
         })
         .unwrap_or(0);
+    let name = linked_thread
+        .map(|t| t.title.trim())
+        .filter(|t| !t.is_empty() && !t.eq_ignore_ascii_case("conversation"))
+        .map(str::to_owned)
+        .unwrap_or_else(|| acp_session_title(session));
+    let worktree = if !session.project.is_empty() && !session.working_dir.is_empty() {
+        session.working_dir.clone()
+    } else {
+        linked_thread
+            .and_then(|t| t.worktree_path.clone())
+            .unwrap_or_default()
+    };
+    let branch = if !session.branch.is_empty() {
+        session.branch.clone()
+    } else {
+        linked_thread
+            .and_then(|t| t.branch.clone())
+            .unwrap_or_default()
+    };
 
     RemoteChat {
-        path: acp_session_path(&session.session_id),
-        name: acp_session_title(session),
+        path: canonical_path,
+        name,
         partner: format!("acp:{}", session.agent_id),
         partner_name: session.agent_name.clone(),
         state: state.to_owned(),
@@ -1090,12 +1261,8 @@ fn build_acp_remote_chat(session: &AcpLiveSessionSnapshot) -> RemoteChat {
         question,
         failure: session.error.clone().unwrap_or_default(),
         project: session.project.clone(),
-        worktree: if session.project.is_empty() {
-            String::new()
-        } else {
-            session.working_dir.clone()
-        },
-        branch: session.branch.clone(),
+        worktree,
+        branch,
         messages: completed_msgs as i32,
         waiting: session.queued_prompts.len() as i32,
         held: session.queue_held && !session.queued_prompts.is_empty(),
@@ -1104,7 +1271,12 @@ fn build_acp_remote_chat(session: &AcpLiveSessionSnapshot) -> RemoteChat {
     }
 }
 
-fn build_acp_remote_detail(session: &AcpLiveSessionSnapshot) -> RemoteChatDetail {
+fn build_acp_remote_detail(
+    session: &AcpLiveSessionSnapshot,
+    canonical_path: String,
+    linked_thread: Option<&AgentThread>,
+    mirrored_ids: &HashSet<String>,
+) -> RemoteChatDetail {
     let state = acp_session_state(session);
     let streaming_msg = session
         .messages
@@ -1207,14 +1379,10 @@ fn build_acp_remote_detail(session: &AcpLiveSessionSnapshot) -> RemoteChatDetail
         })
         .unwrap_or_default();
 
-    let completed_msgs = session
-        .messages
-        .iter()
-        .filter(|m| m.status.as_deref() != Some("streaming"))
-        .count();
+    let completed_msgs = count_merged_completed_messages(session, linked_thread, mirrored_ids);
 
     RemoteChatDetail {
-        path: acp_session_path(&session.session_id),
+        path: canonical_path,
         state: state.to_owned(),
         status: acp_session_status_line(session),
         partial,
@@ -1282,6 +1450,22 @@ fn build_saved_thread_question(thread: &AgentThread) -> RemoteChatQuestion {
     RemoteChatQuestion::default()
 }
 
+fn saved_thread_partner(thread: &AgentThread) -> String {
+    thread
+        .acp_agent_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|aid| {
+            if aid.starts_with("acp:") {
+                aid.to_owned()
+            } else {
+                format!("acp:{aid}")
+            }
+        })
+        .unwrap_or_default()
+}
+
 fn build_saved_thread_remote_chat<R: Runtime>(
     app: &AppHandle<R>,
     thread: &AgentThread,
@@ -1314,6 +1498,7 @@ fn build_saved_thread_remote_chat<R: Runtime>(
         String::new()
     };
     let project = resolve_project_slug_for_thread(app, thread);
+    let partner = saved_thread_partner(thread);
     RemoteChat {
         path: saved_thread_path(&thread.id),
         name: if thread.title.trim().is_empty() {
@@ -1321,7 +1506,7 @@ fn build_saved_thread_remote_chat<R: Runtime>(
         } else {
             thread.title.clone()
         },
-        partner: String::new(),
+        partner,
         partner_name: if thread.model.trim().is_empty() {
             "Assistant".to_owned()
         } else {
@@ -1332,7 +1517,7 @@ fn build_saved_thread_remote_chat<R: Runtime>(
         question: question.text,
         failure: String::new(),
         project,
-        worktree: String::new(),
+        worktree: thread.worktree_path.clone().unwrap_or_default(),
         branch: thread.branch.clone().unwrap_or_default(),
         messages: thread.messages.len() as i32,
         waiting: queued.len() as i32,
@@ -1451,9 +1636,21 @@ fn format_acp_session_markdown(session: &AcpLiveSessionSnapshot) -> String {
 
 fn format_saved_thread_markdown<R: Runtime>(app: &AppHandle<R>, thread: &AgentThread) -> String {
     let mut out = String::from("---\ntasks: ignore\n");
+    let partner = saved_thread_partner(thread);
+    if !partner.is_empty() {
+        out.push_str(&format!("partner: {partner}\n"));
+    }
     let proj = resolve_project_slug_for_thread(app, thread);
     if !proj.is_empty() {
         out.push_str(&format!("project: {proj}\n"));
+    }
+    if let Some(wt) = thread
+        .worktree_path
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        out.push_str(&format!("worktree: \"{}\"\n", wt.replace('"', "")));
     }
     if let Some(branch) = thread
         .branch
@@ -1468,6 +1665,77 @@ fn format_saved_thread_markdown<R: Runtime>(app: &AppHandle<R>, thread: &AgentTh
         let role = match msg.role {
             AgentMessageRole::User => ChatRole::User,
             AgentMessageRole::Assistant => ChatRole::Assistant,
+        };
+        out.push_str(&format_message(role, &msg.text, "\n", None, "en"));
+    }
+    out
+}
+
+/// Formats a live ACP session linked to a persisted `AgentThread`, combining all persisted turns
+/// from previous sessions with any un-mirrored completed turns from the live session snapshot
+/// so prior history never vanishes after a session resume or desktop restart.
+fn format_merged_acp_and_saved_markdown<R: Runtime>(
+    app: &AppHandle<R>,
+    session: &AcpLiveSessionSnapshot,
+    thread: &AgentThread,
+    mirrored_ids: &HashSet<String>,
+) -> String {
+    let mut out = String::from("---\ntasks: ignore\n");
+    let partner = if !session.agent_id.trim().is_empty() {
+        format!("acp:{}", session.agent_id.trim())
+    } else {
+        saved_thread_partner(thread)
+    };
+    if !partner.is_empty() {
+        out.push_str(&format!("partner: {partner}\n"));
+    }
+    let proj = if !session.project.trim().is_empty() {
+        session.project.trim().to_owned()
+    } else {
+        resolve_project_slug_for_thread(app, thread)
+    };
+    if !proj.is_empty() {
+        out.push_str(&format!("project: {proj}\n"));
+    }
+    let wt = if !session.project.trim().is_empty() && !session.working_dir.trim().is_empty() {
+        session.working_dir.trim().to_owned()
+    } else {
+        thread
+            .worktree_path
+            .as_deref()
+            .map(str::trim)
+            .unwrap_or_default()
+            .to_owned()
+    };
+    if !wt.is_empty() {
+        out.push_str(&format!("worktree: \"{}\"\n", wt.replace('"', "")));
+    }
+    let branch = if !session.branch.trim().is_empty() {
+        session.branch.trim().to_owned()
+    } else {
+        thread
+            .branch
+            .as_deref()
+            .map(str::trim)
+            .unwrap_or_default()
+            .to_owned()
+    };
+    if !branch.is_empty() {
+        out.push_str(&format!("branch: {branch}\n"));
+    }
+    out.push_str("---\n");
+    for msg in &thread.messages {
+        let role = match msg.role {
+            AgentMessageRole::User => ChatRole::User,
+            AgentMessageRole::Assistant => ChatRole::Assistant,
+        };
+        out.push_str(&format_message(role, &msg.text, "\n", None, "en"));
+    }
+    for msg in unmirrored_completed_acp_messages(session, mirrored_ids) {
+        let role = if msg.role == "user" {
+            ChatRole::User
+        } else {
+            ChatRole::Assistant
         };
         out.push_str(&format_message(role, &msg.text, "\n", None, "en"));
     }
@@ -1501,12 +1769,14 @@ pub(crate) fn host_chat_live<R: Runtime>(app: &AppHandle<R>, watch_path: Option<
         .map(AiStreamRuntime::live_snapshots)
         .unwrap_or_default();
     let saved_threads = load_saved_threads(app);
+    let saved_by_id: HashMap<&str, &AgentThread> =
+        saved_threads.iter().map(|t| (t.id.as_str(), t)).collect();
 
     let mut chats: Vec<RemoteChat> = Vec::new();
     let mut detail: Option<RemoteChatDetail> = None;
-    let watch_target = watch_path.and_then(parse_chat_target);
+    let watch_raw = watch_path.map(str::trim).filter(|s| !s.is_empty());
     // A conversation with an AI agent that has a thread of its own ([`AcpThreadLink`]) is listed
-    // once: as its session while that is listed, as its thread after.
+    // once under its stable canonical path (`AI/thread--<tid>.md`) while live and after stopping.
     let linked = linked_sessions_by_thread(app);
     let mut listed_sessions: HashSet<&str> = HashSet::new();
 
@@ -1519,9 +1789,33 @@ pub(crate) fn host_chat_live<R: Runtime>(app: &AppHandle<R>, watch_path: Option<
             continue;
         }
         listed_sessions.insert(session.session_id.as_str());
-        chats.push(build_acp_remote_chat(session));
-        if matches!(&watch_target, Some(ChatTarget::AcpSession(id)) if id == &session.session_id) {
-            detail = Some(build_acp_remote_detail(session));
+        let linked_tid = linked_thread_id(app, &session.session_id);
+        let linked_thread = linked_tid
+            .as_deref()
+            .and_then(|tid| saved_by_id.get(tid).copied());
+        let canonical_path = linked_thread
+            .map(|t| saved_thread_path(&t.id))
+            .or_else(|| linked_tid.as_deref().map(saved_thread_path))
+            .unwrap_or_else(|| acp_session_path(&session.session_id));
+        let mirrored_ids = linked_mirrored_ids(app, &session.session_id);
+        chats.push(build_acp_remote_chat(
+            session,
+            canonical_path.clone(),
+            linked_thread,
+            &mirrored_ids,
+        ));
+        if let Some(raw_watch) = watch_raw {
+            let matches_watch =
+                acp_session_matches_ref(&session.session_id, linked_tid.as_deref(), raw_watch)
+                    || canonical_path.eq_ignore_ascii_case(raw_watch);
+            if matches_watch {
+                detail = Some(build_acp_remote_detail(
+                    session,
+                    canonical_path,
+                    linked_thread,
+                    &mirrored_ids,
+                ));
+            }
         }
     }
 
@@ -1531,18 +1825,20 @@ pub(crate) fn host_chat_live<R: Runtime>(app: &AppHandle<R>, watch_path: Option<
             .as_deref()
             .map(|rt| rt.thread_queue_snapshot(&thread.id))
             .unwrap_or_default();
-        if !linked
+        let has_live_acp = linked
             .get(&thread.id)
-            .is_some_and(|sid| listed_sessions.contains(sid.as_str()))
-        {
+            .is_some_and(|sid| listed_sessions.contains(sid.as_str()));
+        if !has_live_acp {
             chats.push(build_saved_thread_remote_chat(
                 app, thread, stream, &queued, held,
             ));
-        }
-        if matches!(&watch_target, Some(ChatTarget::SavedThread(id)) if id == &thread.id) {
-            detail = Some(build_saved_thread_remote_detail(
-                thread, stream, &queued, held,
-            ));
+            if detail.is_none()
+                && watch_raw.is_some_and(|raw_watch| thread_id_matches_ref(&thread.id, raw_watch))
+            {
+                detail = Some(build_saved_thread_remote_detail(
+                    thread, stream, &queued, held,
+                ));
+            }
         }
     }
 
@@ -1614,8 +1910,6 @@ pub(crate) fn host_chat_list<R: Runtime>(
 ) -> Result<Value, (String, String)> {
     let mut listed = dispatch_backend_json(app, "agents.list", json!({}))?;
     let saved_threads = load_saved_threads(app);
-    let saved_by_id: HashMap<&str, &AgentThread> =
-        saved_threads.iter().map(|t| (t.id.as_str(), t)).collect();
 
     let parent_filter_tid = params
         .get("parent")
@@ -1644,14 +1938,18 @@ pub(crate) fn host_chat_list<R: Runtime>(
                 .and_then(Value::as_str)
                 .unwrap_or_default()
                 .to_owned();
-            let linked_tid = match parse_chat_target(&conv_path) {
-                Some(ChatTarget::SavedThread(tid)) => Some(tid),
-                Some(ChatTarget::AcpSession(sid)) => linked_thread_id(app, &sid),
-                None => None,
-            };
-            let thread = linked_tid
-                .as_deref()
-                .and_then(|tid| saved_by_id.get(tid).copied());
+            let thread = saved_threads
+                .iter()
+                .find(|t| thread_id_matches_ref(&t.id, &conv_path))
+                .or_else(|| {
+                    if let Some(ChatTarget::AcpSession(sid)) = parse_chat_target(&conv_path)
+                        && let Some(tid) = linked_thread_id(app, &sid)
+                    {
+                        saved_threads.iter().find(|t| t.id == tid)
+                    } else {
+                        None
+                    }
+                });
 
             if let Some(ref want_parent) = parent_filter_tid {
                 let matches_parent = thread
@@ -1721,30 +2019,24 @@ pub(crate) fn host_chat_wait_outcome<R: Runtime>(
             .find(|m| m.role == "assistant")
             .map(|m| m.text.clone())
             .unwrap_or_default();
+        let canonical = canonical_acp_path(app, &session.session_id);
+        let mirrored_ids = linked_mirrored_ids(app, &session.session_id);
         let mut outcome = json!({
-            "path": acp_session_path(&session.session_id),
+            "path": canonical,
             "state": state,
             "answer": answer,
         });
         if state == "failed" {
             outcome["failure"] = json!(session.error.clone().unwrap_or_default());
         }
-        let question = build_acp_remote_detail(&session).question;
+        let question = build_acp_remote_detail(&session, canonical, None, &mirrored_ids).question;
         if !question.is_empty() {
             outcome["question"] = json!({ "text": question.text, "options": question.options });
         }
         return Ok(Some(outcome));
     }
 
-    let target_id = match parse_chat_target(raw) {
-        Some(ChatTarget::SavedThread(id)) => id,
-        Some(ChatTarget::AcpSession(id)) => linked_thread_id(app, &id).unwrap_or(id),
-        None => raw.to_owned(),
-    };
-    let Some(thread) = load_saved_threads(app)
-        .into_iter()
-        .find(|t| t.id == target_id || saved_thread_path(&t.id).eq_ignore_ascii_case(raw))
-    else {
+    let Some(thread) = resolve_saved_thread_for_chat_ref(app, raw) else {
         return Err((
             control_error::NOT_FOUND.to_owned(),
             format!("Chat thread '{raw}' not found"),
@@ -1789,7 +2081,7 @@ pub(crate) fn host_chat_wait_outcome<R: Runtime>(
 }
 
 /// Handles IPC `chatRead`: returns `{ path, text, thread, messages }` for both live ACP sessions
-/// and saved `AgentThread`s.
+/// and saved `AgentThread`s, merging persisted turns with live un-mirrored ACP turns on resume.
 pub(crate) fn host_chat_read<R: Runtime>(
     app: &AppHandle<R>,
     params: &Value,
@@ -1822,13 +2114,44 @@ pub(crate) fn host_chat_read<R: Runtime>(
         }));
     };
 
-    if let Some(ChatTarget::AcpSession(sid)) = parse_chat_target(raw)
-        && let Some(acp) = app.try_state::<AcpAgentsRuntime>()
-        && let Some(session) = acp
-            .all_sessions_live()
-            .into_iter()
-            .find(|s| s.session_id == sid)
-    {
+    if let Some(live_session) = resolve_live_acp_session_for_chat_ref(app, raw) {
+        let _ = mirror_acp_session(app, &live_session.session_id);
+        let session = app
+            .try_state::<AcpAgentsRuntime>()
+            .and_then(|acp| acp.session_live_by_id(&live_session.session_id))
+            .unwrap_or(live_session);
+        let linked_tid = linked_thread_id(app, &session.session_id);
+        let linked_thread = linked_tid
+            .as_deref()
+            .and_then(|tid| load_saved_threads(app).into_iter().find(|t| t.id == tid));
+        let mirrored_ids = linked_mirrored_ids(app, &session.session_id);
+
+        if let Some(thread) = linked_thread {
+            let text = format_merged_acp_and_saved_markdown(app, &session, &thread, &mirrored_ids);
+            let path = saved_thread_path(&thread.id);
+            let mut messages_json: Vec<Value> = thread
+                .messages
+                .iter()
+                .filter_map(|m| serde_json::to_value(m).ok())
+                .collect();
+            for m in unmirrored_completed_acp_messages(&session, &mirrored_ids) {
+                messages_json.push(json!({
+                    "id": m.id,
+                    "role": m.role,
+                    "text": m.text,
+                    "thoughts": m.thoughts,
+                    "status": m.status,
+                    "timestampMs": m.timestamp_ms,
+                }));
+            }
+            return Ok(json!({
+                "path": path,
+                "text": text,
+                "thread": thread,
+                "messages": messages_json,
+            }));
+        }
+
         let text = format_acp_session_markdown(&session);
         let path = acp_session_path(&session.session_id);
         let messages_json: Vec<Value> = session
@@ -1860,20 +2183,22 @@ pub(crate) fn host_chat_read<R: Runtime>(
         }));
     }
 
-    let target_id = match parse_chat_target(raw) {
-        Some(ChatTarget::SavedThread(id)) => id,
-        // A conversation with an AI agent whose session is gone: the thread that kept it.
-        Some(ChatTarget::AcpSession(id)) => linked_thread_id(app, &id).unwrap_or(id),
-        None => raw.to_owned(),
-    };
-    if let Some(sid) = linked_session_id_for_thread(app, &target_id) {
-        let _ = mirror_acp_session(app, &sid);
-    }
-    let threads = load_saved_threads(app);
-    if let Some(thread) = threads
-        .into_iter()
-        .find(|t| t.id == target_id || saved_thread_path(&t.id).eq_ignore_ascii_case(raw))
-    {
+    if let Some(thread) = resolve_saved_thread_for_chat_ref(app, raw) {
+        if let Some(sid) = linked_session_id_for_thread(app, &thread.id) {
+            let _ = mirror_acp_session(app, &sid);
+            if let Some(refreshed) = load_saved_threads(app)
+                .into_iter()
+                .find(|t| t.id == thread.id)
+            {
+                let text = format_saved_thread_markdown(app, &refreshed);
+                return Ok(json!({
+                    "path": saved_thread_path(&refreshed.id),
+                    "text": text,
+                    "thread": refreshed,
+                    "messages": refreshed.messages,
+                }));
+            }
+        }
         let text = format_saved_thread_markdown(app, &thread);
         return Ok(json!({
             "path": saved_thread_path(&thread.id),
@@ -2279,8 +2604,13 @@ pub(crate) fn host_chat_start<R: Runtime>(
                 .get("notesAccess")
                 .and_then(Value::as_bool)
                 .or(delegated.notes_access);
+            let child_path = if !child_tid.is_empty() {
+                saved_thread_path(&child_tid)
+            } else {
+                delegated.path.unwrap_or_default()
+            };
             let mut out = json!({
-                "path": delegated.path.unwrap_or_default(),
+                "path": child_path,
                 "sessionId": delegated.session_id,
                 "thread": child_thread_val,
                 "threadPath": saved_thread_path(&child_tid),
@@ -2547,8 +2877,13 @@ pub(crate) fn host_chat_start<R: Runtime>(
             .and_then(Value::as_str)
             .map(saved_thread_path)
             .unwrap_or_default();
+        let canonical_path = if !thread_path.is_empty() {
+            thread_path.clone()
+        } else {
+            acp_session_path(&session_id)
+        };
         let mut out = json!({
-            "path": acp_session_path(&session_id),
+            "path": canonical_path,
             "sessionId": session_id,
             "thread": thread,
             "threadPath": thread_path,
@@ -2861,9 +3196,39 @@ fn message_with_pictures(text: &str, kept: Vec<KeptPicture>) -> (String, Vec<Acp
     (text, kept.into_iter().map(|k| k.prompt).collect())
 }
 
+fn is_explicit_acp_thread(thread: &AgentThread) -> bool {
+    thread
+        .acp_agent_id
+        .as_deref()
+        .is_some_and(|s| !s.trim().is_empty())
+        || thread
+            .acp_session_id
+            .as_deref()
+            .is_some_and(|s| !s.trim().is_empty())
+        || thread
+            .target_device_id
+            .as_deref()
+            .is_some_and(|s| !s.trim().is_empty())
+}
+
+fn is_acp_or_code_thread(thread: &AgentThread) -> bool {
+    is_explicit_acp_thread(thread)
+        || thread.mode != AgentMode::Notes
+        || thread
+            .worktree_path
+            .as_deref()
+            .is_some_and(|s| !s.trim().is_empty())
+        || thread
+            .env_mode
+            .as_deref()
+            .is_some_and(|e| !e.trim().is_empty() && !e.eq_ignore_ascii_case("notes"))
+}
+
 /// Handles IPC `chatSend`: sends, queues, or steers a message in a live ACP session or saved
-/// conversation. Its `pictures` (`[{name, data}]`, base64 — PNG, JPEG, WebP or GIF) are kept among
-/// the notebook's attachments and named in the message, one line each; an AI agent gets them with
+/// conversation. When a saved ACP/Code thread has no live session (e.g. after desktop restart),
+/// resumes or hands off its ACP session rather than falling through to built-in Notes AI.
+/// Its `pictures` (`[{name, data}]`, base64 — PNG, JPEG, WebP or GIF) are kept among the
+/// notebook's attachments and named in the message, one line each; an AI agent gets them with
 /// the prompt.
 pub(crate) fn host_chat_send<R: Runtime>(
     app: &AppHandle<R>,
@@ -2949,7 +3314,7 @@ pub(crate) fn host_chat_send<R: Runtime>(
         // Mirror the just-recorded user prompt immediately and ensure the watcher follows the reply.
         let _ = mirror_acp_session(app, &sid);
         ensure_acp_thread_mirror(app, &sid);
-        return Ok(json!({ "path": acp_session_path(&sid) }));
+        return Ok(json!({ "path": canonical_acp_path(app, &sid) }));
     }
 
     let Some(thread) = resolve_saved_thread_for_chat_ref(app, raw_path) else {
@@ -2958,6 +3323,64 @@ pub(crate) fn host_chat_send<R: Runtime>(
             format!("Chat thread '{raw_path}' not found"),
         ));
     };
+
+    let wake_parent = wake.then(|| thread.parent_thread_id.clone()).flatten();
+
+    // A saved ACP or Code thread whose live session has stopped (e.g. after desktop restart)
+    // must resume/handoff through the ACP orchestrator — never fall through to built-in Notes AI
+    // or the offline shell stub. Threads without ACP metadata that were created via the built-in
+    // assistant when no ACP agents are installed continue on the built-in path (matching
+    // `host_chat_start`).
+    let should_route_acp = is_explicit_acp_thread(&thread)
+        || (is_acp_or_code_thread(&thread)
+            && app
+                .try_state::<AcpAgentsRuntime>()
+                .is_some_and(|acp| !acp.discover_installed_agents().is_empty()));
+    if should_route_acp {
+        let (msg_text, acp_pictures) =
+            message_with_pictures(&text, keep_chat_pictures(app, pictures)?);
+        let delivery = match mode {
+            "queue" | "steer" => Some(mode),
+            _ => None,
+        };
+        let routed = acp_thread_send_blocking(
+            app,
+            Some(&thread.id),
+            &msg_text,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            delivery,
+            Some(true),
+            None,
+            acp_pictures,
+            wake_parent.as_deref(),
+        )
+        .map_err(|msg| {
+            let code = if msg.contains("turn is already running") {
+                "busy"
+            } else {
+                control_error::FAILED
+            };
+            (code.to_owned(), msg)
+        })?;
+        if routed.routed {
+            return Ok(json!({
+                "path": saved_thread_path(&thread.id),
+                "sessionId": routed.session_id,
+                "queued": routed.queued,
+            }));
+        }
+        let reason = routed
+            .setup_reason
+            .unwrap_or_else(|| "ACP agent runtime is unavailable for this conversation".to_owned());
+        return Err((control_error::FAILED.to_owned(), reason));
+    }
 
     let ai_rt = app.try_state::<AiStreamRuntime>();
     let is_running = ai_rt
@@ -2995,7 +3418,6 @@ pub(crate) fn host_chat_send<R: Runtime>(
         }
     }
 
-    let wake_parent = wake.then(|| thread.parent_thread_id.clone()).flatten();
     if desktop_has_ai_provider(app) {
         return start_builtin_ai_followup(app, &thread.id, &text, None, None, wake_parent);
     }
@@ -3061,15 +3483,17 @@ pub(crate) fn host_chat_stop<R: Runtime>(
             .session_cancel(&sid)
             .map_err(|e| (control_error::FAILED.to_owned(), e))?;
         return Ok(json!({
-            "path": acp_session_path(&sid),
+            "path": canonical_acp_path(app, &sid),
             "stopped": stopped,
         }));
     }
 
-    let target_id = match parse_chat_target(raw_path) {
-        Some(ChatTarget::SavedThread(id)) | Some(ChatTarget::AcpSession(id)) => id,
-        None => raw_path.to_owned(),
-    };
+    let target_id = resolve_saved_thread_for_chat_ref(app, raw_path)
+        .map(|t| t.id)
+        .unwrap_or_else(|| match parse_chat_target(raw_path) {
+            Some(ChatTarget::SavedThread(id)) | Some(ChatTarget::AcpSession(id)) => id,
+            None => raw_path.to_owned(),
+        });
     let stopped = app
         .try_state::<AiStreamRuntime>()
         .is_some_and(|rt| rt.cancel_by_thread(&target_id));
@@ -3122,19 +3546,12 @@ pub(crate) fn host_chat_answer<R: Runtime>(
             ));
         }
         return Ok(json!({
-            "path": acp_session_path(&sid),
+            "path": canonical_acp_path(app, &sid),
             "answered": true,
         }));
     }
 
-    let target_id = match parse_chat_target(raw_path) {
-        Some(ChatTarget::SavedThread(id)) | Some(ChatTarget::AcpSession(id)) => id,
-        None => raw_path.to_owned(),
-    };
-    let Some(thread) = load_saved_threads(app)
-        .into_iter()
-        .find(|t| t.id == target_id || saved_thread_path(&t.id).eq_ignore_ascii_case(raw_path))
-    else {
+    let Some(thread) = resolve_saved_thread_for_chat_ref(app, raw_path) else {
         return Err((
             control_error::NOT_FOUND.to_owned(),
             format!("Chat thread '{raw_path}' not found"),
@@ -3267,15 +3684,11 @@ pub(crate) fn host_chat_option<R: Runtime>(
                 };
                 (code.to_owned(), msg)
             })?;
-        let active_path = dto
-            .session_id
-            .as_deref()
-            .map(acp_session_path)
-            .unwrap_or_else(|| saved_thread_path(&dto.thread_id));
+        let canonical = saved_thread_path(&dto.thread_id);
         return Ok(json!({
             "ok": dto.ok,
-            "path": active_path,
-            "threadPath": saved_thread_path(&dto.thread_id),
+            "path": canonical,
+            "threadPath": canonical,
             "threadId": dto.thread_id,
             "option": "notesAccess",
             "value": if dto.notes_access { "true" } else { "false" },
@@ -3292,7 +3705,7 @@ pub(crate) fn host_chat_option<R: Runtime>(
         acp.session_set_option(&sid, option, value.to_owned())
             .map_err(|e| ("bad_option".to_owned(), e))?;
         return Ok(json!({
-            "path": acp_session_path(&sid),
+            "path": canonical_acp_path(app, &sid),
             "option": option,
             "value": value,
         }));
@@ -3335,15 +3748,17 @@ pub(crate) fn host_chat_resume<R: Runtime>(
             ));
         }
         return Ok(json!({
-            "path": acp_session_path(&sid),
+            "path": canonical_acp_path(app, &sid),
             "resumed": true,
         }));
     }
 
-    let target_id = match parse_chat_target(raw_path) {
-        Some(ChatTarget::SavedThread(id)) | Some(ChatTarget::AcpSession(id)) => id,
-        None => raw_path.to_owned(),
-    };
+    let target_id = resolve_saved_thread_for_chat_ref(app, raw_path)
+        .map(|t| t.id)
+        .unwrap_or_else(|| match parse_chat_target(raw_path) {
+            Some(ChatTarget::SavedThread(id)) | Some(ChatTarget::AcpSession(id)) => id,
+            None => raw_path.to_owned(),
+        });
     let next_prompt = app
         .try_state::<AiStreamRuntime>()
         .and_then(|rt| rt.pop_next_queued(&target_id, true));
@@ -3359,6 +3774,116 @@ pub(crate) fn host_chat_resume<R: Runtime>(
         "not_held".to_owned(),
         "No held messages waiting in this thread".to_owned(),
     ))
+}
+
+/// Handles IPC `chatDelete`: deletes a saved thread (stopping any linked live ACP session or
+/// built-in AI stream first) or stops a standalone unlinked live ACP session.
+pub(crate) fn host_chat_delete<R: Runtime>(
+    app: &AppHandle<R>,
+    params: &Value,
+) -> Result<Value, (String, String)> {
+    let raw_path = params
+        .get("path")
+        .or_else(|| params.get("threadId"))
+        .or_else(|| params.get("id"))
+        .or_else(|| params.get("chat"))
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| {
+            (
+                control_error::BAD_PARAMS.to_owned(),
+                "path is required".to_owned(),
+            )
+        })?;
+
+    if let Some(thread) = resolve_saved_thread_for_chat_ref(app, raw_path) {
+        stop_acp_sessions_for_deleted_thread(app, &thread.id);
+        if let Some(ai_rt) = app.try_state::<AiStreamRuntime>() {
+            ai_rt.cancel_by_thread(&thread.id);
+        }
+        let deleted =
+            dispatch_backend_json(app, "agents.delete", json!({ "threadId": thread.id }))?;
+        let did_delete = deleted
+            .get("deleted")
+            .and_then(Value::as_bool)
+            .unwrap_or(true);
+        bump_chat_live_revision();
+        return Ok(json!({
+            "path": saved_thread_path(&thread.id),
+            "deleted": did_delete,
+        }));
+    }
+
+    if let Some(session) = resolve_live_acp_session_for_chat_ref(app, raw_path)
+        && let Some(acp) = app.try_state::<AcpAgentsRuntime>()
+    {
+        let sid = session.session_id;
+        let _ = acp.stop_session_sync(&sid);
+        unregister_acp_thread_link(app, &sid);
+        bump_chat_live_revision();
+        return Ok(json!({
+            "path": acp_session_path(&sid),
+            "deleted": true,
+        }));
+    }
+
+    Err((
+        control_error::NOT_FOUND.to_owned(),
+        format!("Chat thread '{raw_path}' not found"),
+    ))
+}
+
+/// Handles IPC `chatRename`: renames a saved thread (preserving its canonical path and live ACP
+/// session link).
+pub(crate) fn host_chat_rename<R: Runtime>(
+    app: &AppHandle<R>,
+    params: &Value,
+) -> Result<Value, (String, String)> {
+    let raw_path = params
+        .get("path")
+        .or_else(|| params.get("threadId"))
+        .or_else(|| params.get("id"))
+        .or_else(|| params.get("chat"))
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| {
+            (
+                control_error::BAD_PARAMS.to_owned(),
+                "path is required".to_owned(),
+            )
+        })?;
+    let title = params
+        .get("title")
+        .or_else(|| params.get("name"))
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| {
+            (
+                control_error::BAD_PARAMS.to_owned(),
+                "title is required".to_owned(),
+            )
+        })?;
+    let Some(thread) = resolve_saved_thread_for_chat_ref(app, raw_path) else {
+        return Err((
+            control_error::NOT_FOUND.to_owned(),
+            format!("Chat thread '{raw_path}' not found"),
+        ));
+    };
+    let clean_title = first_line_trimmed(title, 160);
+    record_turn(
+        app,
+        json!({
+            "threadId": thread.id,
+            "title": clean_title,
+        }),
+    )?;
+    Ok(json!({
+        "path": saved_thread_path(&thread.id),
+        "title": clean_title,
+    }))
 }
 
 /// Handles IPC `chatPartners`: lists available AI partners (built-in assistant + installed ACP
@@ -3642,6 +4167,13 @@ pub struct RemoteHostStateDto {
     pub can_steer: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub can_start: Option<bool>,
+    /// `true` when hydrated from the device-local offline cache because the host was unreachable
+    /// or its desktop app was closed.
+    #[serde(default)]
+    pub cached: bool,
+    /// When this device's remote overview was last synced live (ISO 8601, UTC).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_synced_at: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -3748,6 +4280,12 @@ pub struct RemoteThreadSnapshotDto {
     pub page_loaded: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
+    /// `true` when returned from the device-local offline cache because the host was unreachable.
+    #[serde(default)]
+    pub cached: bool,
+    /// When this transcript was last synced live (ISO 8601, UTC).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_synced_at: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -3945,31 +4483,538 @@ fn find_remote_target<R: Runtime>(
     })
 }
 
-/// The messages of this device's own copy of a conversation (`.brulion/chats/<id>.json`, which
-/// the notebook's sync brings from the device that runs it).
-fn local_thread_messages<R: Runtime>(
-    app: &AppHandle<R>,
-    path: &str,
-) -> Option<Vec<RemoteThreadMessageDto>> {
-    let Some(ChatTarget::SavedThread(id)) = parse_chat_target(path) else {
-        return None;
+// ---------------------------------------------------------------------------
+// Persistent Device-Local Offline Cache (`<app_data>/remote-threads-cache.json`)
+// ---------------------------------------------------------------------------
+
+static REMOTE_CACHE_LOCK: LazyLock<Mutex<()>> = LazyLock::new(|| Mutex::new(()));
+static REMOTE_CACHE_TMP_SEQ: AtomicU64 = AtomicU64::new(1);
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RemoteThreadsCacheFile {
+    version: u32,
+    #[serde(default)]
+    hosts: BTreeMap<String, CachedRemoteHostEntry>,
+}
+
+impl Default for RemoteThreadsCacheFile {
+    fn default() -> Self {
+        Self {
+            version: REMOTE_CACHE_VERSION,
+            hosts: BTreeMap::new(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct CachedRemoteHostEntry {
+    device_id: String,
+    name: String,
+    #[serde(default)]
+    host: String,
+    #[serde(default)]
+    url: String,
+    #[serde(default)]
+    features: Vec<String>,
+    #[serde(default)]
+    revision: i64,
+    #[serde(default)]
+    chats: Vec<RemoteThreadSummaryDto>,
+    #[serde(default)]
+    agents: Vec<RemoteChatPartnerDto>,
+    #[serde(default)]
+    projects: Vec<RemoteProjectDto>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    via_device_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    via_name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    kind: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    last_seen: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    can_steer: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    can_start: Option<bool>,
+    last_synced_at: String,
+    #[serde(default)]
+    last_synced_ms: i64,
+    #[serde(default)]
+    transcripts: BTreeMap<String, CachedRemoteTranscript>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct CachedRemoteTranscript {
+    path: String,
+    revision: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    chat: Option<RemoteThreadSummaryDto>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    detail: Option<RemoteThreadDetailDto>,
+    #[serde(default)]
+    messages: Vec<RemoteThreadMessageDto>,
+    last_synced_at: String,
+    #[serde(default)]
+    last_synced_ms: i64,
+}
+
+fn load_remote_cache_locked(path: &Path) -> RemoteThreadsCacheFile {
+    let Ok(bytes) = fs::read(path) else {
+        return RemoteThreadsCacheFile::default();
     };
-    let thread = load_saved_threads(app)
-        .into_iter()
-        .find(|t| t.id == id || saved_thread_path(&t.id).eq_ignore_ascii_case(path))?;
-    Some(
-        thread
-            .messages
+    let Ok(mut parsed) = serde_json::from_slice::<RemoteThreadsCacheFile>(&bytes) else {
+        return RemoteThreadsCacheFile::default();
+    };
+    if parsed.version != REMOTE_CACHE_VERSION {
+        parsed.version = REMOTE_CACHE_VERSION;
+    }
+    parsed
+}
+
+fn truncate_utf8_bytes(s: &str, max_bytes: usize) -> String {
+    if s.len() <= max_bytes {
+        return s.to_owned();
+    }
+    let mut end = max_bytes;
+    while end > 0 && !s.is_char_boundary(end) {
+        end -= 1;
+    }
+    s[..end].to_owned()
+}
+
+fn enforce_transcript_budget(t: &mut CachedRemoteTranscript) {
+    // Fast bulk trim if total raw message bytes clearly exceed the serialized budget.
+    let mut approx_bytes: usize = t
+        .messages
+        .iter()
+        .map(|m| m.text.len() + m.id.len() + m.timestamp.len() + 64)
+        .sum();
+    if approx_bytes > REMOTE_CACHE_MAX_TRANSCRIPT_BYTES && t.messages.len() > 1 {
+        let mut drop_count = 0usize;
+        while drop_count + 1 < t.messages.len() && approx_bytes > REMOTE_CACHE_MAX_TRANSCRIPT_BYTES
+        {
+            let m = &t.messages[drop_count];
+            approx_bytes =
+                approx_bytes.saturating_sub(m.text.len() + m.id.len() + m.timestamp.len() + 64);
+            drop_count += 1;
+        }
+        if drop_count > 0 {
+            t.messages.drain(0..drop_count);
+        }
+    }
+
+    // Exact serialized JSON size enforcement (<= REMOTE_CACHE_MAX_TRANSCRIPT_BYTES).
+    loop {
+        let cur_len = serde_json::to_vec(t).map(|b| b.len()).unwrap_or(0);
+        if cur_len <= REMOTE_CACHE_MAX_TRANSCRIPT_BYTES {
+            break;
+        }
+        if t.messages.len() > 1 {
+            t.messages.remove(0);
+            continue;
+        }
+        if let Some(last) = t.messages.first_mut()
+            && !last.text.is_empty()
+        {
+            let excess = cur_len.saturating_sub(REMOTE_CACHE_MAX_TRANSCRIPT_BYTES);
+            let target = last.text.len().saturating_sub(excess.max(128) + 64);
+            last.text = truncate_utf8_bytes(&last.text, target);
+            if target == 0 && !last.pictures.is_empty() {
+                last.pictures.clear();
+            }
+            continue;
+        }
+        if t.detail.is_some() {
+            t.detail = None;
+            continue;
+        }
+        if t.chat.is_some() {
+            t.chat = None;
+            continue;
+        }
+        t.messages.clear();
+        break;
+    }
+}
+
+fn enforce_remote_cache_bounds(cache: &mut RemoteThreadsCacheFile) {
+    cache.version = REMOTE_CACHE_VERSION;
+    for host in cache.hosts.values_mut() {
+        host.chats.truncate(REMOTE_CACHE_MAX_CHATS_PER_HOST);
+        for tr in host.transcripts.values_mut() {
+            enforce_transcript_budget(tr);
+        }
+        while host.transcripts.len() > REMOTE_CACHE_MAX_CHATS_PER_HOST {
+            let oldest_key = host
+                .transcripts
+                .iter()
+                .min_by_key(|(k, v)| (v.last_synced_ms, (*k).clone()))
+                .map(|(k, _)| k.clone());
+            let Some(key) = oldest_key else {
+                break;
+            };
+            host.transcripts.remove(&key);
+        }
+    }
+    while cache.hosts.len() > REMOTE_CACHE_MAX_HOSTS {
+        let oldest_host = cache
+            .hosts
             .iter()
-            .map(|m| {
-                let role = match m.role {
-                    AgentMessageRole::User => "user",
-                    AgentMessageRole::Assistant => "assistant",
-                };
-                remote_thread_message(m.id.clone(), role, &m.text, m.timestamp.clone())
-            })
-            .collect(),
-    )
+            .min_by_key(|(k, v)| (v.last_synced_ms, (*k).clone()))
+            .map(|(k, _)| k.clone());
+        let Some(key) = oldest_host else {
+            break;
+        };
+        cache.hosts.remove(&key);
+    }
+}
+
+fn save_remote_cache_locked(path: &Path, cache: &mut RemoteThreadsCacheFile) -> Result<(), String> {
+    enforce_remote_cache_bounds(cache);
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)
+            .map_err(|e| format!("Failed to create remote cache directory: {e}"))?;
+    }
+    let payload = serde_json::to_vec(cache)
+        .map_err(|e| format!("Failed to serialize remote threads cache: {e}"))?;
+    let parent = path.parent().unwrap_or_else(|| Path::new("."));
+    let pid = std::process::id();
+    let seq = REMOTE_CACHE_TMP_SEQ.fetch_add(1, Ordering::Relaxed);
+    let tmp_path = parent.join(format!(".remote-threads-cache.tmp-{pid}-{seq}"));
+    let mut opts = fs::OpenOptions::new();
+    opts.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt as _;
+        opts.mode(0o600);
+    }
+    let mut file = opts
+        .open(&tmp_path)
+        .map_err(|e| format!("Failed to create remote cache temp file: {e}"))?;
+    if let Err(err) = file
+        .write_all(&payload)
+        .and_then(|()| file.sync_all())
+        .map_err(|e| format!("Failed to write remote cache temp file: {e}"))
+    {
+        let _ = fs::remove_file(&tmp_path);
+        return Err(err);
+    }
+    drop(file);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        let _ = fs::set_permissions(&tmp_path, fs::Permissions::from_mode(0o600));
+    }
+    if let Err(e) = fs::rename(&tmp_path, path) {
+        let _ = fs::remove_file(&tmp_path);
+        return Err(format!("Failed to persist remote threads cache: {e}"));
+    }
+    Ok(())
+}
+
+fn app_remote_threads_cache_path<R: Runtime>(app: &AppHandle<R>) -> Option<PathBuf> {
+    app.try_state::<AcpAgentsRuntime>()
+        .and_then(|rt| rt.remote_threads_cache_path())
+}
+
+fn cache_apply_overview(
+    cache_path: Option<&Path>,
+    states: &mut Vec<RemoteHostStateDto>,
+    paired_host_ids: &[String],
+) {
+    let Some(path) = cache_path else {
+        return;
+    };
+    let _guard = REMOTE_CACHE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let mut cache = load_remote_cache_locked(path);
+    let now_ms = current_utc_ms();
+    let now_iso = iso_ms(now_ms);
+    let mut dirty = false;
+    let mut seen_ids: HashSet<String> = HashSet::with_capacity(states.len());
+
+    for state in states.iter_mut() {
+        seen_ids.insert(state.device_id.clone());
+        if state.online && state.app_available {
+            state.cached = false;
+            state.last_synced_at = Some(now_iso.clone());
+            let existing_transcripts = cache
+                .hosts
+                .get(&state.device_id)
+                .map(|e| e.transcripts.clone())
+                .unwrap_or_default();
+            let mut chats = state.chats.clone();
+            chats.truncate(REMOTE_CACHE_MAX_CHATS_PER_HOST);
+            cache.hosts.insert(
+                state.device_id.clone(),
+                CachedRemoteHostEntry {
+                    device_id: state.device_id.clone(),
+                    name: state.name.clone(),
+                    host: state.host.clone(),
+                    url: state.url.clone(),
+                    features: state.features.clone(),
+                    revision: state.revision,
+                    chats,
+                    agents: state.agents.clone(),
+                    projects: state.projects.clone(),
+                    via_device_id: state.via_device_id.clone(),
+                    via_name: state.via_name.clone(),
+                    kind: state.kind.clone(),
+                    last_seen: state.last_seen.clone(),
+                    can_steer: state.can_steer,
+                    can_start: state.can_start,
+                    last_synced_at: now_iso.clone(),
+                    last_synced_ms: now_ms,
+                    transcripts: existing_transcripts,
+                },
+            );
+            dirty = true;
+        } else if let Some(cached) = cache.hosts.get(&state.device_id) {
+            let should_hydrate =
+                !state.online || (!state.app_available && !cached.chats.is_empty());
+            if should_hydrate {
+                state.online = false;
+                state.cached = true;
+                state.last_synced_at = Some(cached.last_synced_at.clone());
+                state.revision = cached.revision;
+                state.chats = cached.chats.clone();
+                if state.projects.is_empty() {
+                    state.projects = cached.projects.clone();
+                }
+                if state.agents.is_empty() {
+                    state.agents = cached.agents.clone();
+                }
+                if state.features.is_empty() {
+                    state.features = cached.features.clone();
+                }
+                if state.kind.is_none() {
+                    state.kind = cached.kind.clone();
+                }
+                if state.can_steer.is_none() {
+                    state.can_steer = cached.can_steer;
+                }
+                if state.can_start.is_none() {
+                    state.can_start = cached.can_start;
+                }
+            }
+        }
+    }
+
+    // Hydrate cached published devices (e.g. a phone published through an offline paired host)
+    // so their previously synced chats remain browsable offline.
+    let paired_set: HashSet<&str> = paired_host_ids.iter().map(String::as_str).collect();
+    for entry in cache.hosts.values() {
+        if seen_ids.contains(&entry.device_id) {
+            continue;
+        }
+        let Some(ref via_id) = entry.via_device_id else {
+            continue;
+        };
+        if !paired_set.contains(via_id.as_str()) {
+            continue;
+        }
+        if entry.chats.is_empty() {
+            continue;
+        }
+        states.push(RemoteHostStateDto {
+            device_id: entry.device_id.clone(),
+            name: entry.name.clone(),
+            host: entry.host.clone(),
+            url: entry.url.clone(),
+            online: false,
+            app_available: false,
+            features: entry.features.clone(),
+            revision: entry.revision,
+            chats: entry.chats.clone(),
+            detail: None,
+            agents: entry.agents.clone(),
+            projects: entry.projects.clone(),
+            error: None,
+            via_device_id: entry.via_device_id.clone(),
+            via_name: entry.via_name.clone(),
+            kind: entry.kind.clone(),
+            connection: Some("offline".to_owned()),
+            last_seen: entry.last_seen.clone(),
+            can_steer: entry.can_steer,
+            can_start: entry.can_start,
+            cached: true,
+            last_synced_at: Some(entry.last_synced_at.clone()),
+        });
+    }
+
+    if dirty {
+        let _ = save_remote_cache_locked(path, &mut cache);
+    }
+}
+
+fn cache_record_transcript(cache_path: Option<&Path>, snap: &mut RemoteThreadSnapshotDto) {
+    let now_ms = current_utc_ms();
+    let now_iso = iso_ms(now_ms);
+    snap.cached = false;
+    snap.last_synced_at = Some(now_iso.clone());
+    if !snap.page_loaded {
+        return;
+    }
+    let Some(path) = cache_path else {
+        return;
+    };
+    let _guard = REMOTE_CACHE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let mut cache = load_remote_cache_locked(path);
+    let host_entry = cache
+        .hosts
+        .entry(snap.device_id.clone())
+        .or_insert_with(|| CachedRemoteHostEntry {
+            device_id: snap.device_id.clone(),
+            name: snap.device_id.clone(),
+            host: String::new(),
+            url: String::new(),
+            features: Vec::new(),
+            revision: snap.revision,
+            chats: Vec::new(),
+            agents: Vec::new(),
+            projects: Vec::new(),
+            via_device_id: None,
+            via_name: None,
+            kind: None,
+            last_seen: None,
+            can_steer: None,
+            can_start: None,
+            last_synced_at: now_iso.clone(),
+            last_synced_ms: now_ms,
+            transcripts: BTreeMap::new(),
+        });
+    host_entry.last_synced_at = now_iso.clone();
+    host_entry.last_synced_ms = now_ms;
+    if let Some(ref chat) = snap.chat {
+        if let Some(existing) = host_entry
+            .chats
+            .iter_mut()
+            .find(|c| c.path.eq_ignore_ascii_case(&chat.path))
+        {
+            *existing = chat.clone();
+        } else {
+            host_entry.chats.insert(0, chat.clone());
+        }
+    }
+    let key = snap.path.to_ascii_lowercase();
+    host_entry.transcripts.insert(
+        key,
+        CachedRemoteTranscript {
+            path: snap.path.clone(),
+            revision: snap.revision,
+            chat: snap.chat.clone(),
+            detail: snap.detail.clone(),
+            messages: snap.messages.clone(),
+            last_synced_at: now_iso,
+            last_synced_ms: now_ms,
+        },
+    );
+    let _ = save_remote_cache_locked(path, &mut cache);
+}
+
+fn cache_load_transcript(
+    cache_path: Option<&Path>,
+    device_id: &str,
+    chat_path: &str,
+) -> Option<RemoteThreadSnapshotDto> {
+    let path = cache_path?;
+    let _guard = REMOTE_CACHE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let cache = load_remote_cache_locked(path);
+    let host = cache.hosts.get(device_id)?;
+    let key = chat_path.to_ascii_lowercase();
+    let tr = host.transcripts.get(&key).or_else(|| {
+        host.transcripts
+            .values()
+            .find(|v| v.path.eq_ignore_ascii_case(chat_path))
+    })?;
+    Some(RemoteThreadSnapshotDto {
+        device_id: device_id.to_owned(),
+        path: tr.path.clone(),
+        revision: tr.revision,
+        chat: tr.chat.clone(),
+        detail: tr.detail.clone(),
+        messages: tr.messages.clone(),
+        page_loaded: true,
+        error: None,
+        cached: true,
+        last_synced_at: Some(tr.last_synced_at.clone()),
+    })
+}
+
+fn cache_remove_thread(cache_path: Option<&Path>, device_id: &str, chat_path: &str) {
+    let Some(path) = cache_path else {
+        return;
+    };
+    let _guard = REMOTE_CACHE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let mut cache = load_remote_cache_locked(path);
+    let Some(host) = cache.hosts.get_mut(device_id) else {
+        return;
+    };
+    let before_chats = host.chats.len();
+    host.chats
+        .retain(|c| !c.path.eq_ignore_ascii_case(chat_path));
+    let before_tr = host.transcripts.len();
+    host.transcripts
+        .retain(|_, v| !v.path.eq_ignore_ascii_case(chat_path));
+    if host.chats.len() != before_chats || host.transcripts.len() != before_tr {
+        let _ = save_remote_cache_locked(path, &mut cache);
+    }
+}
+
+fn cache_rename_thread(cache_path: Option<&Path>, device_id: &str, chat_path: &str, title: &str) {
+    let Some(path) = cache_path else {
+        return;
+    };
+    let _guard = REMOTE_CACHE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let mut cache = load_remote_cache_locked(path);
+    let Some(host) = cache.hosts.get_mut(device_id) else {
+        return;
+    };
+    let mut changed = false;
+    for chat in &mut host.chats {
+        if chat.path.eq_ignore_ascii_case(chat_path) {
+            chat.name = title.to_owned();
+            changed = true;
+        }
+    }
+    for tr in host.transcripts.values_mut() {
+        if tr.path.eq_ignore_ascii_case(chat_path)
+            && let Some(ref mut chat) = tr.chat
+        {
+            chat.name = title.to_owned();
+            changed = true;
+        }
+    }
+    if changed {
+        let _ = save_remote_cache_locked(path, &mut cache);
+    }
+}
+
+/// Purges all cached remote-thread overview and transcript entries for `device_id` (and any
+/// published devices relayed through it) when the device is unpaired/removed.
+pub(crate) fn purge_remote_threads_cache_for_device(cache_path: Option<&Path>, device_id: &str) {
+    let trimmed = device_id.trim();
+    if trimmed.is_empty() {
+        return;
+    }
+    let Some(path) = cache_path else {
+        return;
+    };
+    if !path.exists() {
+        return;
+    }
+    let _guard = REMOTE_CACHE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let mut cache = load_remote_cache_locked(path);
+    let prefix = format!("{trimmed}{RELAYED_ID_SEPARATOR}");
+    let before = cache.hosts.len();
+    cache.hosts.retain(|k, entry| {
+        k != trimmed && !k.starts_with(&prefix) && entry.via_device_id.as_deref() != Some(trimmed)
+    });
+    if cache.hosts.len() != before {
+        let _ = save_remote_cache_locked(path, &mut cache);
+    }
 }
 
 fn endpoint_url(base: &str, endpoint: &str) -> String {
@@ -4156,6 +5201,8 @@ async fn fetch_single_host_overview(
         last_seen: None,
         can_steer: None,
         can_start: None,
+        cached: false,
+        last_synced_at: None,
     };
 
     let client = match build_no_redirect_http_client(4, DEFAULT_OVERVIEW_TIMEOUT_SECS) {
@@ -4430,6 +5477,8 @@ async fn fetch_published_devices(
             last_seen: device.last_seen.map(iso_ms),
             can_steer: Some(device.scopes.contains(Scope::Steer)),
             can_start: Some(device.scopes.contains(Scope::Start)),
+            cached: false,
+            last_synced_at: None,
         };
 
         let mut chats_ep = "chats?since=-1&wait=0".to_owned();
@@ -5128,25 +6177,45 @@ fn resolve_thread_workspace_in_roots(
 
     if is_remote {
         let env_mode = req_env.map(str::to_ascii_lowercase).unwrap_or_else(|| {
-            if effective_mode == "notes" {
+            if is_scratch {
+                "scratch".to_owned()
+            } else if effective_mode == "notes" {
                 "notes".to_owned()
             } else {
                 "local".to_owned()
             }
         });
-        let proj_label = if !project_input.trim().is_empty() {
-            Some(project_input.trim().to_owned())
+        let proj_trimmed = project_input.trim();
+        let (remote_project_slug, proj_label) = if is_scratch {
+            (SCRATCH_PROJECT.to_owned(), Some("scratch".to_owned()))
+        } else if is_notes_project_label(proj_trimmed) {
+            (String::new(), None)
+        } else if let Some((slug, name, _)) = resolved_code_proj {
+            (slug.to_owned(), Some(name.to_owned()))
         } else {
-            None
+            let slug = if is_project_id(proj_trimmed) {
+                proj_trimmed.to_owned()
+            } else {
+                project_slug(proj_trimmed)
+            };
+            (slug, Some(proj_trimmed.to_owned()))
         };
+        let remote_worktree = saved
+            .and_then(|t| t.worktree_path.as_deref())
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned);
+        let remote_branch = base_branch
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned)
+            .or_else(|| saved.and_then(|t| t.branch.clone()));
         return Ok(ResolvedThreadWorkspace {
-            working_dir: String::new(),
-            worktree_path: saved.and_then(|t| t.worktree_path.clone()),
-            branch: saved.and_then(|t| t.branch.clone()),
+            working_dir: remote_worktree.clone().unwrap_or_default(),
+            worktree_path: remote_worktree,
+            branch: remote_branch,
             env_mode,
-            project_slug: resolved_code_proj
-                .map(|(slug, _, _)| slug.to_owned())
-                .unwrap_or_else(|| project_input.trim().to_owned()),
+            project_slug: remote_project_slug,
             project_label: proj_label,
             created_worktree: None,
             created_scratch_dir: None,
@@ -5565,6 +6634,594 @@ pub async fn acp_thread_session<R: Runtime>(
     .map_err(|e| format!("ACP thread session lookup failed: {e}"))?
 }
 
+#[allow(clippy::too_many_arguments)]
+fn acp_thread_send_blocking<R: Runtime>(
+    app: &AppHandle<R>,
+    thread_id: Option<&str>,
+    prompt: &str,
+    project: Option<&str>,
+    mode: Option<&str>,
+    model: Option<&str>,
+    agent_id: Option<&str>,
+    notes_access: Option<bool>,
+    env_mode: Option<&str>,
+    base_branch: Option<&str>,
+    target_device_id: Option<&str>,
+    delivery_mode: Option<&str>,
+    auto_start: Option<bool>,
+    session_options: Option<BTreeMap<String, String>>,
+    pictures: Vec<AcpPromptPicture>,
+    wake_parent: Option<&str>,
+) -> Result<AcpThreadSendResultDto, String> {
+    let trimmed_prompt = prompt.trim();
+    if trimmed_prompt.is_empty() && pictures.is_empty() {
+        return Ok(AcpThreadSendResultDto::unrouted());
+    }
+    let Some(acp) = app.try_state::<AcpAgentsRuntime>() else {
+        return Ok(AcpThreadSendResultDto::unrouted());
+    };
+
+    let trimmed_tid = thread_id
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned);
+    let saved_threads = load_saved_threads(app);
+    let saved = trimmed_tid
+        .as_deref()
+        .and_then(|tid| saved_threads.iter().find(|t| t.id == tid));
+
+    let (effective_mode, effective_notes_access) =
+        resolve_effective_mode_and_notes_access(mode, notes_access, project, saved);
+    let effective_target_device = target_device_id
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned)
+        .or_else(|| {
+            saved
+                .and_then(|t| t.target_device_id.as_deref())
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_owned)
+        });
+
+    let allow_auto_start = auto_start.unwrap_or(true);
+    let discovered = acp.discover_local_agents_live();
+    let agent_outcome = resolve_target_acp_agent(
+        &discovered,
+        agent_id,
+        model,
+        saved.and_then(|t| t.acp_agent_id.as_deref()),
+        effective_target_device.as_deref(),
+        allow_auto_start,
+    );
+    let desired_choice = match &agent_outcome {
+        AgentResolutionOutcome::Selected(choice) => Some(choice.clone()),
+        AgentResolutionOutcome::NeedsSetup(_) | AgentResolutionOutcome::NoneAvailable => None,
+    };
+
+    let mut force_handoff = false;
+    let mut restarted_for_handoff = false;
+
+    // 1. Check for an existing reusable live ACP session.
+    if let Some(resolved) = resolve_live_acp_session_for_thread(
+        app,
+        trimmed_tid.as_deref(),
+        project,
+        Some(effective_mode),
+        model,
+    ) && let Some(session) = acp
+        .session_live_by_id(&resolved.session_id)
+        .filter(|s| s.status != "stopped")
+    {
+        let actual_notes = acp
+            .session_notes_access(&session.session_id)
+            .unwrap_or(false);
+        let link_req_notes = linked_requested_notes_access(app, &session.session_id);
+
+        // For unlinked sessions, only reuse when working_dir, notes_access, and any explicit
+        // agent_id all match strictly; otherwise fall through and spawn a clean session.
+        let unlinked_compatible = if resolved.already_linked {
+            true
+        } else {
+            let notes_ok = actual_notes == effective_notes_access;
+            let wt_ok = saved
+                .and_then(|t| t.worktree_path.as_deref())
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .is_none_or(|wt| working_dir_matches_project(&session.working_dir, wt));
+            let agent_ok = agent_id
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(|id| id.strip_prefix("acp:").unwrap_or(id))
+                .is_none_or(|id| session.agent_id.eq_ignore_ascii_case(id));
+            notes_ok && wt_ok && agent_ok
+        };
+
+        if unlinked_compatible {
+            let is_busy = matches!(
+                session.status.as_str(),
+                "working" | "starting" | "waiting_approval"
+            );
+            let explicit_agent_mismatch = desired_choice.as_ref().is_some_and(|c| {
+                c.explicit
+                    && !c.agent_id.is_empty()
+                    && !c.agent_id.eq_ignore_ascii_case(&session.agent_id)
+            });
+            let notes_mismatch =
+                session_notes_mismatch(actual_notes, link_req_notes, effective_notes_access);
+
+            if explicit_agent_mismatch || notes_mismatch {
+                if is_busy {
+                    return Err(
+                        "Cannot switch ACP agent or notes access while a turn is running; stop or wait for the current turn first"
+                            .to_owned(),
+                    );
+                }
+                if resolved.already_linked {
+                    let _ = mirror_acp_session(app, &session.session_id);
+                }
+                let _ = acp.stop_session_sync(&session.session_id);
+                force_handoff = true;
+                restarted_for_handoff = true;
+            } else if is_busy {
+                let delivery = delivery_mode
+                    .map(str::trim)
+                    .unwrap_or("")
+                    .to_ascii_lowercase();
+                if delivery == "queue" || delivery == "steer" {
+                    let steer = delivery == "steer";
+                    if let Some(parent_to_wake) = wake_parent {
+                        set_acp_link_wake_parent(app, &session.session_id, parent_to_wake);
+                    }
+                    let (status_out, queued_prompts_out) = if pictures.is_empty() {
+                        let qres = acp.session_queue_sync(
+                            &session.session_id,
+                            trimmed_prompt.to_owned(),
+                            steer,
+                        )?;
+                        (qres.status, qres.queued_prompts)
+                    } else {
+                        acp.session_send_with_pictures(
+                            &session.session_id,
+                            trimmed_prompt.to_owned(),
+                            &delivery,
+                            pictures,
+                        )?;
+                        let poll = acp.session_poll_by_id(&session.session_id);
+                        (
+                            poll.as_ref()
+                                .map(|p| p.status.clone())
+                                .unwrap_or_else(|| session.status.clone()),
+                            poll.as_ref()
+                                .map(|p| p.queued_prompts.clone())
+                                .unwrap_or_default(),
+                        )
+                    };
+                    let poll = acp.session_poll_by_id(&session.session_id);
+                    let tid = trimmed_tid
+                        .clone()
+                        .or_else(|| linked_thread_id(app, &session.session_id));
+                    let path = tid
+                        .as_deref()
+                        .map(saved_thread_path)
+                        .unwrap_or_else(|| canonical_acp_path(app, &session.session_id));
+                    return Ok(AcpThreadSendResultDto {
+                        routed: true,
+                        path: Some(path),
+                        session_id: Some(session.session_id.clone()),
+                        thread_id: tid,
+                        agent_id: Some(session.agent_id),
+                        agent_name: Some(session.agent_name),
+                        status: Some(status_out),
+                        notes_access: Some(
+                            poll.as_ref()
+                                .map(|p| p.notes_access)
+                                .unwrap_or(actual_notes),
+                        ),
+                        working_dir: Some(session.working_dir),
+                        worktree_path: saved.and_then(|t| t.worktree_path.clone()),
+                        branch: saved
+                            .and_then(|t| t.branch.clone())
+                            .or_else(|| (!session.branch.is_empty()).then_some(session.branch)),
+                        env_mode: saved.and_then(|t| t.env_mode.clone()),
+                        acp_session_id: poll
+                            .as_ref()
+                            .and_then(|p| p.acp_session_id.clone())
+                            .or_else(|| saved.and_then(|t| t.acp_session_id.clone())),
+                        queued: !steer,
+                        queued_prompts: queued_prompts_out,
+                        session_info: poll.and_then(|p| p.session_info),
+                        needs_acp_setup: false,
+                        setup_reason: None,
+                    });
+                }
+                return Err("A turn is already running in this ACP session".to_owned());
+            } else {
+                // Reuse idle live session directly.
+                if let Some(ref opts) = session_options {
+                    for (opt_id, val) in opts {
+                        let clean_id = opt_id.trim();
+                        if !clean_id.is_empty() {
+                            let _ = acp.session_set_option_sync(
+                                &session.session_id,
+                                clean_id.to_owned(),
+                                val.clone(),
+                            );
+                        }
+                    }
+                }
+
+                let target_thread_id = if let Some(existing) = saved {
+                    existing.id.clone()
+                } else {
+                    let mut create_params = serde_json::Map::new();
+                    if let Some(ref req_tid) = trimmed_tid {
+                        create_params.insert("threadId".to_owned(), Value::String(req_tid.clone()));
+                    }
+                    create_params.insert(
+                        "title".to_owned(),
+                        Value::String(first_line_trimmed(trimmed_prompt, 64)),
+                    );
+                    create_params.insert(
+                        "model".to_owned(),
+                        Value::String(session.agent_name.clone()),
+                    );
+                    create_params.insert(
+                        "acpAgentId".to_owned(),
+                        Value::String(session.agent_id.clone()),
+                    );
+                    create_params.insert(
+                        "notesAccess".to_owned(),
+                        Value::Bool(effective_notes_access),
+                    );
+                    let proj_label =
+                        project
+                            .map(str::trim)
+                            .filter(|s| !s.is_empty())
+                            .or_else(|| {
+                                (!session.project.trim().is_empty())
+                                    .then_some(session.project.as_str())
+                            });
+                    if let Some(p) = proj_label {
+                        create_params.insert("project".to_owned(), Value::String(p.to_owned()));
+                    }
+                    if !session.branch.trim().is_empty() {
+                        create_params
+                            .insert("branch".to_owned(), Value::String(session.branch.clone()));
+                    }
+                    if let Some(ref real_acp_sid) = acp.session_acp_session_id(&session.session_id)
+                    {
+                        create_params.insert(
+                            "acpSessionId".to_owned(),
+                            Value::String(real_acp_sid.clone()),
+                        );
+                    }
+                    create_params
+                        .insert("mode".to_owned(), Value::String(effective_mode.to_owned()));
+                    let created =
+                        record_turn(app, Value::Object(create_params)).map_err(|(_, msg)| msg)?;
+                    let created_id = created
+                        .get("thread")
+                        .and_then(|t| t.get("id"))
+                        .and_then(Value::as_str)
+                        .unwrap_or_default()
+                        .to_owned();
+                    if created_id.is_empty() {
+                        return Err("Failed to allocate conversation thread".to_owned());
+                    }
+                    created_id
+                };
+
+                if !resolved.already_linked {
+                    let existing_ids: HashSet<String> =
+                        session.messages.iter().map(|m| m.id.clone()).collect();
+                    register_acp_thread_link_with_notes(
+                        app,
+                        &session.session_id,
+                        &target_thread_id,
+                        existing_ids,
+                        Some(effective_notes_access),
+                    );
+                } else {
+                    reset_acp_link_failure(app, &session.session_id);
+                }
+                if let Some(parent_to_wake) = wake_parent {
+                    set_acp_link_wake_parent(app, &session.session_id, parent_to_wake);
+                }
+
+                acp.session_send_with_pictures(
+                    &session.session_id,
+                    trimmed_prompt.to_owned(),
+                    "",
+                    pictures,
+                )?;
+                let _ = mirror_acp_session(app, &session.session_id);
+                ensure_acp_thread_mirror(app, &session.session_id);
+
+                let poll = acp.session_poll_by_id(&session.session_id);
+                let canonical_path = saved_thread_path(&target_thread_id);
+                return Ok(AcpThreadSendResultDto {
+                    routed: true,
+                    path: Some(canonical_path),
+                    session_id: Some(session.session_id),
+                    thread_id: Some(target_thread_id),
+                    agent_id: Some(session.agent_id),
+                    agent_name: Some(session.agent_name),
+                    status: Some("working".to_owned()),
+                    notes_access: Some(
+                        poll.as_ref()
+                            .map(|p| p.notes_access)
+                            .unwrap_or(effective_notes_access),
+                    ),
+                    working_dir: Some(session.working_dir),
+                    worktree_path: saved.and_then(|t| t.worktree_path.clone()),
+                    branch: saved
+                        .and_then(|t| t.branch.clone())
+                        .or_else(|| (!session.branch.is_empty()).then_some(session.branch)),
+                    env_mode: saved.and_then(|t| t.env_mode.clone()),
+                    acp_session_id: poll
+                        .as_ref()
+                        .and_then(|p| p.acp_session_id.clone())
+                        .or_else(|| saved.and_then(|t| t.acp_session_id.clone())),
+                    queued: false,
+                    queued_prompts: poll
+                        .as_ref()
+                        .map(|p| p.queued_prompts.clone())
+                        .unwrap_or_default(),
+                    session_info: poll.and_then(|p| p.session_info),
+                    needs_acp_setup: false,
+                    setup_reason: None,
+                });
+            }
+        }
+    }
+
+    // 2. Auto-start / Resume / Handoff when no reusable live session exists.
+    if !allow_auto_start && !restarted_for_handoff {
+        return Ok(AcpThreadSendResultDto::unrouted());
+    }
+
+    let choice = match agent_outcome {
+        AgentResolutionOutcome::Selected(choice) => choice,
+        AgentResolutionOutcome::NeedsSetup(reason) => {
+            return Ok(AcpThreadSendResultDto::needs_setup(reason));
+        }
+        AgentResolutionOutcome::NoneAvailable => {
+            return Ok(AcpThreadSendResultDto::needs_setup(
+                NO_INSTALLED_ACP_SETUP_REASON.to_owned(),
+            ));
+        }
+    };
+
+    // Reload saved thread if we just flushed messages before handoff.
+    let refreshed_threads;
+    let saved_latest = if restarted_for_handoff {
+        refreshed_threads = load_saved_threads(app);
+        trimmed_tid
+            .as_deref()
+            .and_then(|tid| refreshed_threads.iter().find(|t| t.id == tid))
+    } else {
+        saved
+    };
+
+    let project_input = project
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .or_else(|| {
+            saved_latest
+                .map(|t| t.project.as_str())
+                .filter(|s| !s.trim().is_empty())
+        })
+        .unwrap_or("");
+    let resolved_code_proj =
+        if !is_notes_project_label(project_input) && !is_scratch_project_label(project_input) {
+            resolve_code_project(app, project_input)
+        } else {
+            None
+        };
+    let resolved_code_proj_ref = resolved_code_proj
+        .as_ref()
+        .map(|(slug, name, path)| (slug.as_str(), name.as_str(), path.as_str()));
+    let active_vault = read_active_vault_path_from_backend(app);
+    let workspace = resolve_thread_workspace_in_roots(
+        saved_latest,
+        project_input,
+        resolved_code_proj_ref,
+        env_mode,
+        base_branch,
+        trimmed_prompt,
+        effective_target_device.as_deref(),
+        effective_mode,
+        active_vault.as_deref(),
+        Path::new(&default_worktrees_root()),
+        Path::new(&default_scratch_root()),
+        &today_iso_date(),
+    )?;
+
+    let final_notes_access = if workspace.env_mode == "notes" {
+        notes_access
+            .or_else(|| saved_latest.and_then(|t| t.notes_access))
+            .unwrap_or(true)
+    } else {
+        effective_notes_access
+    };
+
+    let same_agent = saved_latest
+        .and_then(|t| t.acp_agent_id.as_deref())
+        .is_some_and(|id| !choice.agent_id.is_empty() && id.eq_ignore_ascii_case(&choice.agent_id));
+    let notes_changed = saved_latest
+        .and_then(|t| t.notes_access)
+        .is_some_and(|n| n != final_notes_access);
+    let can_resume = !force_handoff
+        && same_agent
+        && !notes_changed
+        && saved_latest
+            .and_then(|t| t.acp_session_id.as_deref())
+            .is_some_and(|s| !s.trim().is_empty());
+
+    let resume_acp_session_id = if can_resume {
+        saved_latest.and_then(|t| t.acp_session_id.clone())
+    } else {
+        None
+    };
+    // Pass handoff context even when attempting resume: `acp_agents::build_prompt_turn_input`
+    // skips it automatically when `session/resume` succeeds and uses it as a graceful fallback
+    // if the agent does not support resuming or the old session expired.
+    let first_prompt_context = saved_latest.and_then(build_handoff_context);
+
+    let started = match acp.start_session_for_thread(
+        app,
+        LocalAcpSessionStartSpec {
+            agent_id: choice.agent_id.clone(),
+            working_dir: workspace.working_dir.clone(),
+            custom_command: None,
+            custom_args: None,
+            target_device_id: effective_target_device.clone(),
+            project: workspace.project_slug.clone(),
+            branch: workspace.branch.clone().unwrap_or_default(),
+            notes_access: final_notes_access,
+            resume_acp_session_id,
+            first_prompt_context,
+            initial_config: session_options.unwrap_or_default(),
+            initial_bool_config: BTreeMap::new(),
+        },
+    ) {
+        Ok(started) => started,
+        Err(err) => {
+            cleanup_created_workspace(&workspace);
+            return Err(err);
+        }
+    };
+
+    let live_acp_sid = acp.session_acp_session_id(&started.session_id);
+    let effective_agent_name = if !started.capabilities.agent_name.trim().is_empty() {
+        started.capabilities.agent_name.clone()
+    } else {
+        choice.agent_name.clone()
+    };
+
+    // Create or update the saved thread with full ACP orchestration metadata.
+    let mut meta_params = serde_json::Map::new();
+    if let Some(existing) = saved_latest {
+        meta_params.insert("threadId".to_owned(), Value::String(existing.id.clone()));
+    } else {
+        if let Some(ref req_tid) = trimmed_tid {
+            meta_params.insert("threadId".to_owned(), Value::String(req_tid.clone()));
+        }
+        meta_params.insert(
+            "title".to_owned(),
+            Value::String(first_line_trimmed(trimmed_prompt, 64)),
+        );
+    }
+    meta_params.insert("mode".to_owned(), Value::String(effective_mode.to_owned()));
+    meta_params.insert(
+        "model".to_owned(),
+        Value::String(effective_agent_name.clone()),
+    );
+    meta_params.insert(
+        "acpAgentId".to_owned(),
+        Value::String(started.agent_id.clone()),
+    );
+    meta_params.insert("notesAccess".to_owned(), Value::Bool(final_notes_access));
+    meta_params.insert(
+        "envMode".to_owned(),
+        Value::String(workspace.env_mode.clone()),
+    );
+    if let Some(ref proj_label) = workspace.project_label {
+        meta_params.insert("project".to_owned(), Value::String(proj_label.clone()));
+    }
+    if let Some(ref wt) = workspace.worktree_path {
+        meta_params.insert("worktreePath".to_owned(), Value::String(wt.clone()));
+    }
+    if let Some(ref br) = workspace.branch {
+        meta_params.insert("branch".to_owned(), Value::String(br.clone()));
+    }
+    if let Some(ref dev) = effective_target_device {
+        meta_params.insert("targetDeviceId".to_owned(), Value::String(dev.clone()));
+    }
+    if let Some(ref real_acp_sid) = live_acp_sid {
+        meta_params.insert(
+            "acpSessionId".to_owned(),
+            Value::String(real_acp_sid.clone()),
+        );
+    }
+    let bind_and_send = (|| -> Result<String, String> {
+        let recorded = record_turn(app, Value::Object(meta_params)).map_err(|(_, msg)| msg)?;
+        let target_thread_id = recorded
+            .get("thread")
+            .and_then(|t| t.get("id"))
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_owned();
+        if target_thread_id.is_empty() {
+            return Err("Failed to allocate conversation thread".to_owned());
+        }
+
+        register_acp_thread_link_with_notes(
+            app,
+            &started.session_id,
+            &target_thread_id,
+            HashSet::new(),
+            Some(final_notes_access),
+        );
+        if let Some(parent_to_wake) = wake_parent {
+            set_acp_link_wake_parent(app, &started.session_id, parent_to_wake);
+        }
+
+        acp.session_send_with_pictures(
+            &started.session_id,
+            trimmed_prompt.to_owned(),
+            "",
+            pictures,
+        )?;
+        Ok(target_thread_id)
+    })();
+    let target_thread_id = match bind_and_send {
+        Ok(tid) => tid,
+        Err(err) => {
+            unregister_acp_thread_link(app, &started.session_id);
+            let _ = acp.stop_session_sync(&started.session_id);
+            cleanup_created_workspace(&workspace);
+            return Err(err);
+        }
+    };
+    let _ = mirror_acp_session(app, &started.session_id);
+    ensure_acp_thread_mirror(app, &started.session_id);
+
+    let poll = acp.session_poll_by_id(&started.session_id);
+    let canonical_path = saved_thread_path(&target_thread_id);
+    Ok(AcpThreadSendResultDto {
+        routed: true,
+        path: Some(canonical_path),
+        session_id: Some(started.session_id),
+        thread_id: Some(target_thread_id),
+        agent_id: Some(started.agent_id),
+        agent_name: Some(effective_agent_name),
+        status: Some("working".to_owned()),
+        notes_access: Some(
+            poll.as_ref()
+                .map(|p| p.notes_access)
+                .unwrap_or(started.notes_access),
+        ),
+        working_dir: Some(started.working_dir),
+        worktree_path: workspace.worktree_path,
+        branch: workspace.branch,
+        env_mode: Some(workspace.env_mode),
+        acp_session_id: poll
+            .as_ref()
+            .and_then(|p| p.acp_session_id.clone())
+            .or(live_acp_sid),
+        queued: false,
+        queued_prompts: poll
+            .as_ref()
+            .map(|p| p.queued_prompts.clone())
+            .unwrap_or_default(),
+        session_info: poll.and_then(|p| p.session_info),
+        needs_acp_setup: false,
+        setup_reason: None,
+    })
+}
+
 /// ACP-first thread auto-orchestrator: routes a thread message to an existing live ACP session
 /// (with live queue/steer support and mid-thread agent/Notes-access handoff), or automatically
 /// provisions a worktree/scratch/vault workspace and spawns/resumes an ACP session with strict
@@ -5589,542 +7246,24 @@ pub async fn acp_thread_send<R: Runtime>(
 ) -> Result<AcpThreadSendResultDto, String> {
     let app_for_work = app.clone();
     tauri::async_runtime::spawn_blocking(move || {
-        let trimmed_prompt = prompt.trim();
-        if trimmed_prompt.is_empty() {
-            return Ok(AcpThreadSendResultDto::unrouted());
-        }
-        let Some(acp) = app_for_work.try_state::<AcpAgentsRuntime>() else {
-            return Ok(AcpThreadSendResultDto::unrouted());
-        };
-
-        let trimmed_tid = thread_id
-            .as_deref()
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .map(str::to_owned);
-        let saved_threads = load_saved_threads(&app_for_work);
-        let saved = trimmed_tid
-            .as_deref()
-            .and_then(|tid| saved_threads.iter().find(|t| t.id == tid));
-
-        let (effective_mode, effective_notes_access) = resolve_effective_mode_and_notes_access(
-            mode.as_deref(),
-            notes_access,
-            project.as_deref(),
-            saved,
-        );
-        let effective_target_device = target_device_id
-            .as_deref()
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .map(str::to_owned)
-            .or_else(|| {
-                saved
-                    .and_then(|t| t.target_device_id.as_deref())
-                    .map(str::trim)
-                    .filter(|s| !s.is_empty())
-                    .map(str::to_owned)
-            });
-
-        let allow_auto_start = auto_start.unwrap_or(true);
-        let discovered = acp.discover_local_agents_live();
-        let agent_outcome = resolve_target_acp_agent(
-            &discovered,
-            agent_id.as_deref(),
-            model.as_deref(),
-            saved.and_then(|t| t.acp_agent_id.as_deref()),
-            effective_target_device.as_deref(),
-            allow_auto_start,
-        );
-        let desired_choice = match &agent_outcome {
-            AgentResolutionOutcome::Selected(choice) => Some(choice.clone()),
-            AgentResolutionOutcome::NeedsSetup(_) | AgentResolutionOutcome::NoneAvailable => None,
-        };
-
-        let mut force_handoff = false;
-        let mut restarted_for_handoff = false;
-
-        // 1. Check for an existing reusable live ACP session.
-        if let Some(resolved) = resolve_live_acp_session_for_thread(
+        acp_thread_send_blocking(
             &app_for_work,
-            trimmed_tid.as_deref(),
+            thread_id.as_deref(),
+            &prompt,
             project.as_deref(),
-            Some(effective_mode),
+            mode.as_deref(),
             model.as_deref(),
-        ) && let Some(session) = acp
-            .session_live_by_id(&resolved.session_id)
-            .filter(|s| s.status != "stopped")
-        {
-            let actual_notes = acp.session_notes_access(&session.session_id).unwrap_or(false);
-            let link_req_notes = linked_requested_notes_access(&app_for_work, &session.session_id);
-
-            // For unlinked sessions, only reuse when working_dir, notes_access, and any explicit
-            // agent_id all match strictly; otherwise fall through and spawn a clean session.
-            let unlinked_compatible = if resolved.already_linked {
-                true
-            } else {
-                let notes_ok = actual_notes == effective_notes_access;
-                let wt_ok = saved
-                    .and_then(|t| t.worktree_path.as_deref())
-                    .map(str::trim)
-                    .filter(|s| !s.is_empty())
-                    .is_none_or(|wt| working_dir_matches_project(&session.working_dir, wt));
-                let agent_ok = agent_id
-                    .as_deref()
-                    .map(str::trim)
-                    .filter(|s| !s.is_empty())
-                    .map(|id| id.strip_prefix("acp:").unwrap_or(id))
-                    .is_none_or(|id| session.agent_id.eq_ignore_ascii_case(id));
-                notes_ok && wt_ok && agent_ok
-            };
-
-            if unlinked_compatible {
-                let is_busy = matches!(
-                    session.status.as_str(),
-                    "working" | "starting" | "waiting_approval"
-                );
-                let explicit_agent_mismatch = desired_choice.as_ref().is_some_and(|c| {
-                    c.explicit
-                        && !c.agent_id.is_empty()
-                        && !c.agent_id.eq_ignore_ascii_case(&session.agent_id)
-                });
-                let notes_mismatch =
-                    session_notes_mismatch(actual_notes, link_req_notes, effective_notes_access);
-
-                if explicit_agent_mismatch || notes_mismatch {
-                    if is_busy {
-                        return Err(
-                            "Cannot switch ACP agent or notes access while a turn is running; stop or wait for the current turn first"
-                                .to_owned(),
-                        );
-                    }
-                    if resolved.already_linked {
-                        let _ = mirror_acp_session(&app_for_work, &session.session_id);
-                    }
-                    let _ = acp.stop_session_sync(&session.session_id);
-                    force_handoff = true;
-                    restarted_for_handoff = true;
-                } else if is_busy {
-                    let delivery = delivery_mode
-                        .as_deref()
-                        .map(str::trim)
-                        .unwrap_or("")
-                        .to_ascii_lowercase();
-                    if delivery == "queue" || delivery == "steer" {
-                        let steer = delivery == "steer";
-                        let qres = acp.session_queue_sync(
-                            &session.session_id,
-                            trimmed_prompt.to_owned(),
-                            steer,
-                        )?;
-                        let poll = acp.session_poll_by_id(&session.session_id);
-                        return Ok(AcpThreadSendResultDto {
-                            routed: true,
-                            path: Some(acp_session_path(&session.session_id)),
-                            session_id: Some(session.session_id.clone()),
-                            thread_id: trimmed_tid
-                                .clone()
-                                .or_else(|| linked_thread_id(&app_for_work, &session.session_id)),
-                            agent_id: Some(session.agent_id),
-                            agent_name: Some(session.agent_name),
-                            status: Some(qres.status),
-                            notes_access: Some(
-                                poll.as_ref().map(|p| p.notes_access).unwrap_or(actual_notes),
-                            ),
-                            working_dir: Some(session.working_dir),
-                            worktree_path: saved.and_then(|t| t.worktree_path.clone()),
-                            branch: saved
-                                .and_then(|t| t.branch.clone())
-                                .or_else(|| (!session.branch.is_empty()).then_some(session.branch)),
-                            env_mode: saved.and_then(|t| t.env_mode.clone()),
-                            acp_session_id: poll
-                                .as_ref()
-                                .and_then(|p| p.acp_session_id.clone())
-                                .or_else(|| saved.and_then(|t| t.acp_session_id.clone())),
-                            queued: !steer,
-                            queued_prompts: qres.queued_prompts,
-                            session_info: poll.and_then(|p| p.session_info),
-                            needs_acp_setup: false,
-                            setup_reason: None,
-                        });
-                    }
-                    return Err("A turn is already running in this ACP session".to_owned());
-                } else {
-                    // Reuse idle live session directly.
-                    if let Some(ref opts) = session_options {
-                        for (opt_id, val) in opts {
-                            let clean_id = opt_id.trim();
-                            if !clean_id.is_empty() {
-                                let _ = acp.session_set_option_sync(
-                                    &session.session_id,
-                                    clean_id.to_owned(),
-                                    val.clone(),
-                                );
-                            }
-                        }
-                    }
-
-                    let target_thread_id = if let Some(existing) = saved {
-                        existing.id.clone()
-                    } else {
-                        let mut create_params = serde_json::Map::new();
-                        if let Some(ref req_tid) = trimmed_tid {
-                            create_params
-                                .insert("threadId".to_owned(), Value::String(req_tid.clone()));
-                        }
-                        create_params.insert(
-                            "title".to_owned(),
-                            Value::String(first_line_trimmed(trimmed_prompt, 64)),
-                        );
-                        create_params.insert(
-                            "model".to_owned(),
-                            Value::String(session.agent_name.clone()),
-                        );
-                        create_params.insert(
-                            "acpAgentId".to_owned(),
-                            Value::String(session.agent_id.clone()),
-                        );
-                        create_params.insert(
-                            "notesAccess".to_owned(),
-                            Value::Bool(effective_notes_access),
-                        );
-                        let proj_label = project
-                            .as_deref()
-                            .map(str::trim)
-                            .filter(|s| !s.is_empty())
-                            .or_else(|| {
-                                (!session.project.trim().is_empty())
-                                    .then_some(session.project.as_str())
-                            });
-                        if let Some(p) = proj_label {
-                            create_params.insert("project".to_owned(), Value::String(p.to_owned()));
-                        }
-                        if !session.branch.trim().is_empty() {
-                            create_params.insert(
-                                "branch".to_owned(),
-                                Value::String(session.branch.clone()),
-                            );
-                        }
-                        if let Some(ref real_acp_sid) = acp.session_acp_session_id(&session.session_id)
-                        {
-                            create_params.insert(
-                                "acpSessionId".to_owned(),
-                                Value::String(real_acp_sid.clone()),
-                            );
-                        }
-                        create_params
-                            .insert("mode".to_owned(), Value::String(effective_mode.to_owned()));
-                        let created = record_turn(&app_for_work, Value::Object(create_params))
-                            .map_err(|(_, msg)| msg)?;
-                        let created_id = created
-                            .get("thread")
-                            .and_then(|t| t.get("id"))
-                            .and_then(Value::as_str)
-                            .unwrap_or_default()
-                            .to_owned();
-                        if created_id.is_empty() {
-                            return Err("Failed to allocate conversation thread".to_owned());
-                        }
-                        created_id
-                    };
-
-                    if !resolved.already_linked {
-                        let existing_ids: HashSet<String> =
-                            session.messages.iter().map(|m| m.id.clone()).collect();
-                        register_acp_thread_link_with_notes(
-                            &app_for_work,
-                            &session.session_id,
-                            &target_thread_id,
-                            existing_ids,
-                            Some(effective_notes_access),
-                        );
-                    } else {
-                        reset_acp_link_failure(&app_for_work, &session.session_id);
-                    }
-
-                    acp.session_send_with_mode(
-                        &session.session_id,
-                        trimmed_prompt.to_owned(),
-                        "",
-                    )?;
-                    let _ = mirror_acp_session(&app_for_work, &session.session_id);
-                    ensure_acp_thread_mirror(&app_for_work, &session.session_id);
-
-                    let poll = acp.session_poll_by_id(&session.session_id);
-                    return Ok(AcpThreadSendResultDto {
-                        routed: true,
-                        path: Some(acp_session_path(&session.session_id)),
-                        session_id: Some(session.session_id),
-                        thread_id: Some(target_thread_id),
-                        agent_id: Some(session.agent_id),
-                        agent_name: Some(session.agent_name),
-                        status: Some("working".to_owned()),
-                        notes_access: Some(
-                            poll.as_ref()
-                                .map(|p| p.notes_access)
-                                .unwrap_or(effective_notes_access),
-                        ),
-                        working_dir: Some(session.working_dir),
-                        worktree_path: saved.and_then(|t| t.worktree_path.clone()),
-                        branch: saved
-                            .and_then(|t| t.branch.clone())
-                            .or_else(|| (!session.branch.is_empty()).then_some(session.branch)),
-                        env_mode: saved.and_then(|t| t.env_mode.clone()),
-                        acp_session_id: poll
-                            .as_ref()
-                            .and_then(|p| p.acp_session_id.clone())
-                            .or_else(|| saved.and_then(|t| t.acp_session_id.clone())),
-                        queued: false,
-                        queued_prompts: poll
-                            .as_ref()
-                            .map(|p| p.queued_prompts.clone())
-                            .unwrap_or_default(),
-                        session_info: poll.and_then(|p| p.session_info),
-                        needs_acp_setup: false,
-                        setup_reason: None,
-                    });
-                }
-            }
-        }
-
-        // 2. Auto-start / Resume / Handoff when no reusable live session exists.
-        if !allow_auto_start && !restarted_for_handoff {
-            return Ok(AcpThreadSendResultDto::unrouted());
-        }
-
-        let choice = match agent_outcome {
-            AgentResolutionOutcome::Selected(choice) => choice,
-            AgentResolutionOutcome::NeedsSetup(reason) => {
-                return Ok(AcpThreadSendResultDto::needs_setup(reason));
-            }
-            AgentResolutionOutcome::NoneAvailable => {
-                return Ok(AcpThreadSendResultDto::needs_setup(
-                    NO_INSTALLED_ACP_SETUP_REASON.to_owned(),
-                ));
-            }
-        };
-
-        // Reload saved thread if we just flushed messages before handoff.
-        let refreshed_threads;
-        let saved_latest = if restarted_for_handoff {
-            refreshed_threads = load_saved_threads(&app_for_work);
-            trimmed_tid
-                .as_deref()
-                .and_then(|tid| refreshed_threads.iter().find(|t| t.id == tid))
-        } else {
-            saved
-        };
-
-        let project_input = project
-            .as_deref()
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .or_else(|| {
-                saved_latest
-                    .map(|t| t.project.as_str())
-                    .filter(|s| !s.trim().is_empty())
-            })
-            .unwrap_or("");
-        let resolved_code_proj = if !is_notes_project_label(project_input)
-            && !is_scratch_project_label(project_input)
-        {
-            resolve_code_project(&app_for_work, project_input)
-        } else {
-            None
-        };
-        let resolved_code_proj_ref = resolved_code_proj
-            .as_ref()
-            .map(|(slug, name, path)| (slug.as_str(), name.as_str(), path.as_str()));
-        let active_vault = read_active_vault_path_from_backend(&app_for_work);
-        let workspace = resolve_thread_workspace_in_roots(
-            saved_latest,
-            project_input,
-            resolved_code_proj_ref,
+            agent_id.as_deref(),
+            notes_access,
             env_mode.as_deref(),
             base_branch.as_deref(),
-            trimmed_prompt,
-            effective_target_device.as_deref(),
-            effective_mode,
-            active_vault.as_deref(),
-            Path::new(&default_worktrees_root()),
-            Path::new(&default_scratch_root()),
-            &today_iso_date(),
-        )?;
-
-        let final_notes_access = if workspace.env_mode == "notes" {
-            notes_access
-                .or_else(|| saved_latest.and_then(|t| t.notes_access))
-                .unwrap_or(true)
-        } else {
-            effective_notes_access
-        };
-
-        let same_agent = saved_latest
-            .and_then(|t| t.acp_agent_id.as_deref())
-            .is_some_and(|id| !choice.agent_id.is_empty() && id.eq_ignore_ascii_case(&choice.agent_id));
-        let notes_changed = saved_latest
-            .and_then(|t| t.notes_access)
-            .is_some_and(|n| n != final_notes_access);
-        let can_resume = !force_handoff
-            && same_agent
-            && !notes_changed
-            && saved_latest
-                .and_then(|t| t.acp_session_id.as_deref())
-                .is_some_and(|s| !s.trim().is_empty());
-
-        let resume_acp_session_id = if can_resume {
-            saved_latest.and_then(|t| t.acp_session_id.clone())
-        } else {
-            None
-        };
-        // Pass handoff context even when attempting resume: `acp_agents::build_prompt_turn_input`
-        // skips it automatically when `session/resume` succeeds and uses it as a graceful fallback
-        // if the agent does not support resuming or the old session expired.
-        let first_prompt_context = saved_latest.and_then(build_handoff_context);
-
-        let started = match acp.start_session_for_thread(
-            &app_for_work,
-            LocalAcpSessionStartSpec {
-                agent_id: choice.agent_id.clone(),
-                working_dir: workspace.working_dir.clone(),
-                custom_command: None,
-                custom_args: None,
-                target_device_id: effective_target_device.clone(),
-                project: workspace.project_slug.clone(),
-                branch: workspace.branch.clone().unwrap_or_default(),
-                notes_access: final_notes_access,
-                resume_acp_session_id,
-                first_prompt_context,
-                initial_config: session_options.unwrap_or_default(),
-                initial_bool_config: BTreeMap::new(),
-            },
-        ) {
-            Ok(started) => started,
-            Err(err) => {
-                cleanup_created_workspace(&workspace);
-                return Err(err);
-            }
-        };
-
-        let live_acp_sid = acp.session_acp_session_id(&started.session_id);
-        let effective_agent_name = if !started.capabilities.agent_name.trim().is_empty() {
-            started.capabilities.agent_name.clone()
-        } else {
-            choice.agent_name.clone()
-        };
-
-        // Create or update the saved thread with full ACP orchestration metadata.
-        let mut meta_params = serde_json::Map::new();
-        if let Some(existing) = saved_latest {
-            meta_params.insert("threadId".to_owned(), Value::String(existing.id.clone()));
-        } else {
-            if let Some(ref req_tid) = trimmed_tid {
-                meta_params.insert("threadId".to_owned(), Value::String(req_tid.clone()));
-            }
-            meta_params.insert(
-                "title".to_owned(),
-                Value::String(first_line_trimmed(trimmed_prompt, 64)),
-            );
-        }
-        meta_params.insert("mode".to_owned(), Value::String(effective_mode.to_owned()));
-        meta_params.insert(
-            "model".to_owned(),
-            Value::String(effective_agent_name.clone()),
-        );
-        meta_params.insert(
-            "acpAgentId".to_owned(),
-            Value::String(started.agent_id.clone()),
-        );
-        meta_params.insert("notesAccess".to_owned(), Value::Bool(final_notes_access));
-        meta_params.insert(
-            "envMode".to_owned(),
-            Value::String(workspace.env_mode.clone()),
-        );
-        if let Some(ref proj_label) = workspace.project_label {
-            meta_params.insert("project".to_owned(), Value::String(proj_label.clone()));
-        }
-        if let Some(ref wt) = workspace.worktree_path {
-            meta_params.insert("worktreePath".to_owned(), Value::String(wt.clone()));
-        }
-        if let Some(ref br) = workspace.branch {
-            meta_params.insert("branch".to_owned(), Value::String(br.clone()));
-        }
-        if let Some(ref dev) = effective_target_device {
-            meta_params.insert("targetDeviceId".to_owned(), Value::String(dev.clone()));
-        }
-        if let Some(ref real_acp_sid) = live_acp_sid {
-            meta_params.insert(
-                "acpSessionId".to_owned(),
-                Value::String(real_acp_sid.clone()),
-            );
-        }
-        let bind_and_send = (|| -> Result<String, String> {
-            let recorded = record_turn(&app_for_work, Value::Object(meta_params))
-                .map_err(|(_, msg)| msg)?;
-            let target_thread_id = recorded
-                .get("thread")
-                .and_then(|t| t.get("id"))
-                .and_then(Value::as_str)
-                .unwrap_or_default()
-                .to_owned();
-            if target_thread_id.is_empty() {
-                return Err("Failed to allocate conversation thread".to_owned());
-            }
-
-            register_acp_thread_link_with_notes(
-                &app_for_work,
-                &started.session_id,
-                &target_thread_id,
-                HashSet::new(),
-                Some(final_notes_access),
-            );
-
-            acp.session_send_with_mode(&started.session_id, trimmed_prompt.to_owned(), "")?;
-            Ok(target_thread_id)
-        })();
-        let target_thread_id = match bind_and_send {
-            Ok(tid) => tid,
-            Err(err) => {
-                unregister_acp_thread_link(&app_for_work, &started.session_id);
-                let _ = acp.stop_session_sync(&started.session_id);
-                cleanup_created_workspace(&workspace);
-                return Err(err);
-            }
-        };
-        let _ = mirror_acp_session(&app_for_work, &started.session_id);
-        ensure_acp_thread_mirror(&app_for_work, &started.session_id);
-
-        let poll = acp.session_poll_by_id(&started.session_id);
-        Ok(AcpThreadSendResultDto {
-            routed: true,
-            path: Some(acp_session_path(&started.session_id)),
-            session_id: Some(started.session_id),
-            thread_id: Some(target_thread_id),
-            agent_id: Some(started.agent_id),
-            agent_name: Some(effective_agent_name),
-            status: Some("working".to_owned()),
-            notes_access: Some(
-                poll.as_ref()
-                    .map(|p| p.notes_access)
-                    .unwrap_or(started.notes_access),
-            ),
-            working_dir: Some(started.working_dir),
-            worktree_path: workspace.worktree_path,
-            branch: workspace.branch,
-            env_mode: Some(workspace.env_mode),
-            acp_session_id: poll
-                .as_ref()
-                .and_then(|p| p.acp_session_id.clone())
-                .or(live_acp_sid),
-            queued: false,
-            queued_prompts: poll
-                .as_ref()
-                .map(|p| p.queued_prompts.clone())
-                .unwrap_or_default(),
-            session_info: poll.and_then(|p| p.session_info),
-            needs_acp_setup: false,
-            setup_reason: None,
-        })
+            target_device_id.as_deref(),
+            delivery_mode.as_deref(),
+            auto_start,
+            session_options,
+            Vec::new(),
+            None,
+        )
     })
     .await
     .map_err(|e| format!("ACP thread send task failed: {e}"))?
@@ -6546,9 +7685,10 @@ fn acp_thread_delegate_blocking<R: Runtime>(
     ensure_acp_thread_mirror(app, &started.session_id);
 
     let poll = acp.session_poll_by_id(&started.session_id);
+    let canonical_path = saved_thread_path(&child_thread_id);
     Ok(AcpThreadSendResultDto {
         routed: true,
-        path: Some(acp_session_path(&started.session_id)),
+        path: Some(canonical_path),
         session_id: Some(started.session_id),
         thread_id: Some(child_thread_id),
         agent_id: Some(started.agent_id),
@@ -6619,21 +7759,27 @@ pub async fn acp_thread_delegate<R: Runtime>(
 // ---------------------------------------------------------------------------
 
 /// Queries every paired remote computer in parallel for its online status, live & recent threads,
-/// available partners, and Code mode projects.
+/// available partners, and Code mode projects. Hydrates offline/unreachable hosts (and hosts whose
+/// desktop app is closed) from the persistent device-local cache so threads stay browsable offline.
 #[tauri::command]
 pub async fn acp_remote_overview<R: Runtime>(
     app: AppHandle<R>,
     watch_device_id: Option<String>,
     watch_path: Option<String>,
 ) -> Result<RemoteOverviewDto, String> {
-    let (devices, own_host) = {
+    let (devices, own_host, cache_path) = {
         let acp = app.state::<AcpAgentsRuntime>();
         (
             acp.paired_devices_raw(),
             acp.own_share_host()
                 .map(|(url, token)| own_host_device(url, token)),
+            acp.remote_threads_cache_path(),
         )
     };
+    let mut paired_host_ids: Vec<String> = devices.iter().map(|d| d.id.clone()).collect();
+    if own_host.is_some() {
+        paired_host_ids.push(OWN_HOST_ID.to_owned());
+    }
     let watch = RemoteWatch::new(watch_device_id.as_deref(), watch_path.as_deref());
     let mut handles = Vec::with_capacity(devices.len() + 1);
     for dev in devices {
@@ -6655,11 +7801,13 @@ pub async fn acp_remote_overview<R: Runtime>(
             out.extend(items);
         }
     }
+    cache_apply_overview(cache_path.as_deref(), &mut out, &paired_host_ids);
     Ok(RemoteOverviewDto { devices: out })
 }
 
 /// Reads a remote thread's live status/detail (optionally long-polling for `since`/`wait_secs`)
 /// and optionally fetches its full conversation transcript (`GET /acp/v1/chats/page`).
+/// Falls back to the persistent device-local offline cache when the remote host is unreachable.
 #[tauri::command]
 pub async fn acp_remote_thread_read<R: Runtime>(
     app: AppHandle<R>,
@@ -6674,32 +7822,42 @@ pub async fn acp_remote_thread_read<R: Runtime>(
     if !is_remote_chat_path(trimmed_path) {
         return Err("Invalid remote thread path".to_owned());
     }
-    // A published device's page comes with the notebook's sync: this device's own copy of it.
-    let local_page = if target.relay.is_some() && include_page.unwrap_or(true) {
-        local_thread_messages(&app, trimmed_path)
-    } else {
-        None
-    };
-    read_remote_thread(
-        &target,
-        trimmed_path,
-        since,
-        wait_secs,
-        include_page,
-        local_page,
-    )
-    .await
+    let cache_path = app_remote_threads_cache_path(&app);
+    match read_remote_thread(&target, trimmed_path, since, wait_secs, include_page).await {
+        Ok(mut snap) => {
+            if snap.page_loaded {
+                cache_record_transcript(cache_path.as_deref(), &mut snap);
+            } else if include_page.unwrap_or(true)
+                && let Some(cached) =
+                    cache_load_transcript(cache_path.as_deref(), &snap.device_id, trimmed_path)
+            {
+                snap.messages = cached.messages;
+                snap.page_loaded = true;
+                snap.cached = true;
+                snap.last_synced_at = cached.last_synced_at;
+            }
+            Ok(snap)
+        }
+        Err(err) => {
+            if let Some(cached) =
+                cache_load_transcript(cache_path.as_deref(), &target.device_id(), trimmed_path)
+            {
+                Ok(cached)
+            } else {
+                Err(err)
+            }
+        }
+    }
 }
 
 /// What `acp_remote_thread_read` answers, for a host's own thread or for one of a device that
-/// publishes through it (`local_page`: this device's synced copy of such a thread's messages).
+/// publishes through it (both fetch transcripts over Tailscale/ACP `GET /acp/v1/chats/page`).
 async fn read_remote_thread(
     target: &RemoteTarget,
     trimmed_path: &str,
     since: Option<i64>,
     wait_secs: Option<u32>,
     include_page: Option<bool>,
-    local_page: Option<Vec<RemoteThreadMessageDto>>,
 ) -> Result<RemoteThreadSnapshotDto, String> {
     let dev = &target.host;
     let wait = wait_secs.unwrap_or(0).min(MAX_LONG_POLL_SECS);
@@ -6727,13 +7885,9 @@ async fn read_remote_thread(
 
     let mut messages = Vec::new();
     let mut page_loaded = false;
-    if target.relay.is_some() {
-        if let Some(local) = local_page {
-            messages = local;
-            page_loaded = true;
-        }
-    } else if include_page.unwrap_or(true) {
-        let page_ep = format!("chats/page?path={}", percent_encoded(trimmed_path));
+    if include_page.unwrap_or(true) {
+        let page_ep =
+            target.chats_endpoint(format!("chats/page?path={}", percent_encoded(trimmed_path)));
         let page_url = endpoint_url(&dev.url, &page_ep);
         if let Ok((200, page_body)) =
             http_get_bounded(&client, &page_url, &dev.token, DEFAULT_ACTION_TIMEOUT_SECS).await
@@ -6754,6 +7908,8 @@ async fn read_remote_thread(
         messages,
         page_loaded,
         error: None,
+        cached: false,
+        last_synced_at: None,
     })
 }
 
@@ -7164,6 +8320,112 @@ pub async fn acp_remote_thread_resume<R: Runtime>(
         flag: resumed,
         message: None,
     })
+}
+
+async fn delete_remote_thread(
+    target: &RemoteTarget,
+    path: &str,
+    cache_path: Option<&Path>,
+) -> Result<RemoteActionResultDto, String> {
+    let dev = &target.host;
+    let trimmed_path = path.trim();
+    if !is_remote_chat_path(trimmed_path) {
+        return Err("Invalid remote thread path".to_owned());
+    }
+    let client = build_no_redirect_http_client(5, DEFAULT_ACTION_TIMEOUT_SECS)?;
+    let url = endpoint_url(&dev.url, "chats/delete");
+    let (status, resp_body) = http_post_json_bounded(
+        &client,
+        &url,
+        &dev.token,
+        &target.named(json!({ "path": trimmed_path })),
+        DEFAULT_ACTION_TIMEOUT_SECS,
+    )
+    .await?;
+    if status != 200 {
+        let (_code, msg) = extract_api_error_message(status, &resp_body);
+        return Err(msg);
+    }
+    let deleted = serde_json::from_slice::<Value>(&resp_body)
+        .ok()
+        .and_then(|v| v.get("deleted").and_then(Value::as_bool))
+        .unwrap_or(true);
+    cache_remove_thread(cache_path, &target.device_id(), trimmed_path);
+    Ok(RemoteActionResultDto {
+        ok: true,
+        path: trimmed_path.to_owned(),
+        flag: Some(deleted),
+        message: None,
+    })
+}
+
+/// Deletes a conversation on a paired remote computer or published device
+/// (`POST /acp/v1/chats/delete`) and removes it from the device-local offline cache.
+#[tauri::command]
+pub async fn acp_remote_thread_delete<R: Runtime>(
+    app: AppHandle<R>,
+    device_id: String,
+    path: String,
+) -> Result<RemoteActionResultDto, String> {
+    let target = find_remote_target(&app, &device_id)?;
+    let cache_path = app_remote_threads_cache_path(&app);
+    delete_remote_thread(&target, &path, cache_path.as_deref()).await
+}
+
+async fn rename_remote_thread(
+    target: &RemoteTarget,
+    path: &str,
+    title: &str,
+    cache_path: Option<&Path>,
+) -> Result<RemoteActionResultDto, String> {
+    let dev = &target.host;
+    let trimmed_path = path.trim();
+    if !is_remote_chat_path(trimmed_path) {
+        return Err("Invalid remote thread path".to_owned());
+    }
+    let trimmed_title = title.trim();
+    if trimmed_title.is_empty() {
+        return Err("Thread title cannot be empty".to_owned());
+    }
+    let client = build_no_redirect_http_client(5, DEFAULT_ACTION_TIMEOUT_SECS)?;
+    let url = endpoint_url(&dev.url, "chats/rename");
+    let (status, resp_body) = http_post_json_bounded(
+        &client,
+        &url,
+        &dev.token,
+        &target.named(json!({ "path": trimmed_path, "title": trimmed_title })),
+        DEFAULT_ACTION_TIMEOUT_SECS,
+    )
+    .await?;
+    if status != 200 {
+        let (_code, msg) = extract_api_error_message(status, &resp_body);
+        return Err(msg);
+    }
+    let final_title = serde_json::from_slice::<Value>(&resp_body)
+        .ok()
+        .and_then(|v| v.get("title").and_then(Value::as_str).map(str::to_owned))
+        .unwrap_or_else(|| trimmed_title.to_owned());
+    cache_rename_thread(cache_path, &target.device_id(), trimmed_path, &final_title);
+    Ok(RemoteActionResultDto {
+        ok: true,
+        path: trimmed_path.to_owned(),
+        flag: None,
+        message: Some(final_title),
+    })
+}
+
+/// Renames a conversation on a paired remote computer or published device
+/// (`POST /acp/v1/chats/rename`) and updates the device-local offline cache.
+#[tauri::command]
+pub async fn acp_remote_thread_rename<R: Runtime>(
+    app: AppHandle<R>,
+    device_id: String,
+    path: String,
+    title: String,
+) -> Result<RemoteActionResultDto, String> {
+    let target = find_remote_target(&app, &device_id)?;
+    let cache_path = app_remote_threads_cache_path(&app);
+    rename_remote_thread(&target, &path, &title, cache_path.as_deref()).await
 }
 
 /// Lists git branches of a project on a paired remote computer (`GET /acp/v1/projects/<id>/branches`).
@@ -8460,12 +9722,15 @@ impl<R: Runtime> PublisherApp for TauriPublisherApp<R> {
 
     fn call(&self, method: &str, params: &Value) -> Result<Value, (String, String)> {
         match method {
+            "chatRead" => host_chat_read(&self.app, params),
             "chatSend" => host_chat_send(&self.app, params),
             "chatStart" => host_chat_start(&self.app, params),
             "chatStop" => host_chat_stop(&self.app, params),
             "chatAnswer" => host_chat_answer(&self.app, params),
             "chatOption" => host_chat_option(&self.app, params),
             "chatResume" => host_chat_resume(&self.app, params),
+            "chatDelete" => host_chat_delete(&self.app, params),
+            "chatRename" => host_chat_rename(&self.app, params),
             _ => Err((
                 control_error::NOT_FOUND.to_owned(),
                 "No such request here".to_owned(),
@@ -8608,12 +9873,15 @@ fn inbox_items(answer: &QtObject) -> Vec<InboxItem> {
 /// The app's handler of a `chats/…` request another device sends through the host.
 fn inbox_method(endpoint: &str) -> Option<&'static str> {
     match endpoint {
+        "chats/page" => Some("chatRead"),
         "chats/send" => Some("chatSend"),
         "chats/start" => Some("chatStart"),
         "chats/stop" => Some("chatStop"),
         "chats/answer" => Some("chatAnswer"),
         "chats/option" => Some("chatOption"),
         "chats/resume" => Some("chatResume"),
+        "chats/delete" => Some("chatDelete"),
+        "chats/rename" => Some("chatRename"),
         _ => None,
     }
 }
@@ -8640,7 +9908,8 @@ impl InboxAnswer {
 
 /// Runs what another device asked as if this device's own user had (the same handlers the
 /// desktop app's `acp serve` reaches over its socket), and words the answer as a host words its
-/// own app's: the conversation's `path` and the request's flag — never the whole thread.
+/// own app's: `{path, text}` for `chats/page`, otherwise the conversation's `path` and the
+/// request's flag/title — never the full internal thread object.
 fn answer_inbox_request(app: &dyn PublisherApp, item: &InboxItem) -> InboxAnswer {
     let Some(method) = inbox_method(&item.endpoint) else {
         return InboxAnswer::refused("not_found", "No such request here");
@@ -8656,11 +9925,41 @@ fn answer_inbox_request(app: &dyn PublisherApp, item: &InboxItem) -> InboxAnswer
     match app.call(method, &params) {
         Ok(answered) => {
             let mut result = serde_json::Map::new();
-            for key in ["path", "stopped", "answered", "resumed"] {
-                if let Some(value) = answered.get(key)
-                    && (value.is_string() || value.is_boolean())
+            if item.endpoint == "chats/page" {
+                if let Some(path) = answered.get("path").and_then(Value::as_str) {
+                    result.insert("path".to_owned(), Value::String(path.to_owned()));
+                }
+                if let Some(text) = answered.get("text").and_then(Value::as_str) {
+                    if text.len() > MAX_REMOTE_PAGE_BYTES {
+                        return InboxAnswer::refused(
+                            "too_large",
+                            "Conversation transcript exceeds the relay page limit",
+                        );
+                    }
+                    result.insert("text".to_owned(), Value::String(text.to_owned()));
+                }
+                let result_val = Value::Object(result);
+                if serde_json::to_vec(&result_val)
+                    .is_ok_and(|bytes| bytes.len() > MAX_INBOX_PAGE_RESULT_BYTES)
                 {
-                    result.insert(key.to_owned(), value.clone());
+                    return InboxAnswer::refused(
+                        "too_large",
+                        "Conversation transcript exceeds the relay page limit",
+                    );
+                }
+                return InboxAnswer {
+                    ok: true,
+                    code: String::new(),
+                    message: String::new(),
+                    result: result_val,
+                };
+            } else {
+                for key in ["path", "stopped", "answered", "resumed", "deleted", "title"] {
+                    if let Some(value) = answered.get(key)
+                        && (value.is_string() || value.is_boolean())
+                    {
+                        result.insert(key.to_owned(), value.clone());
+                    }
                 }
             }
             InboxAnswer {
@@ -8679,16 +9978,22 @@ async fn report_inbox_done(
     client: &tauri_plugin_http::reqwest::Client,
     host: &PersistedAcpDevice,
     id: &str,
+    endpoint: &str,
     answer: &InboxAnswer,
 ) -> HostAnswer {
     let mut body = serde_json::Map::new();
     body.insert("id".to_owned(), Value::String(id.to_owned()));
     body.insert("ok".to_owned(), Value::Bool(answer.ok));
+    let max_result_bytes = if endpoint == "chats/page" {
+        MAX_INBOX_PAGE_RESULT_BYTES
+    } else {
+        MAX_INBOX_RESULT_BYTES
+    };
     if !answer.ok {
         body.insert("code".to_owned(), Value::String(answer.code.clone()));
         body.insert("message".to_owned(), Value::String(answer.message.clone()));
     } else if answer.result.as_object().is_some_and(|o| !o.is_empty())
-        && serde_json::to_vec(&answer.result).is_ok_and(|b| b.len() <= MAX_INBOX_RESULT_BYTES)
+        && serde_json::to_vec(&answer.result).is_ok_and(|b| b.len() <= max_result_bytes)
     {
         body.insert("result".to_owned(), answer.result.clone());
     }
@@ -8959,10 +10264,16 @@ fn run_inbox_loop(app: Arc<dyn PublisherApp>, link: Arc<PublishLink>, timings: P
                 for item in items {
                     let done = answer_inbox_request(app.as_ref(), &item);
                     let _ = tauri::async_runtime::block_on(report_inbox_done(
-                        &client, &link.host, &item.id, &done,
+                        &client,
+                        &link.host,
+                        &item.id,
+                        &item.endpoint,
+                        &done,
                     ));
                     // What it did shows in this device's conversations: published at once.
-                    link.mark_dirty();
+                    if item.endpoint != "chats/page" {
+                        link.mark_dirty();
+                    }
                 }
                 // A host that answers an empty poll at once is not asked in a tight loop.
                 if idle && asked_at.elapsed() < Duration::from_millis(250) {
@@ -9484,12 +10795,23 @@ mod tests {
             queue_held: false,
         };
 
-        let summary = build_acp_remote_chat(&session);
+        let empty_mirrored = HashSet::new();
+        let summary = build_acp_remote_chat(
+            &session,
+            acp_session_path(&session.session_id),
+            None,
+            &empty_mirrored,
+        );
         assert_eq!(summary.state, "asking");
         assert_eq!(summary.project, "brulion");
         assert_eq!(summary.waiting, 1);
 
-        let detail = build_acp_remote_detail(&session);
+        let detail = build_acp_remote_detail(
+            &session,
+            acp_session_path(&session.session_id),
+            None,
+            &empty_mirrored,
+        );
         assert_eq!(detail.partial, "Sprawdzam testy i kod...");
         assert_eq!(detail.thoughts, "Analizuję ścieżki");
         assert_eq!(detail.question.options, vec!["Allow once", "Reject"]);
@@ -10267,11 +11589,11 @@ mod tests {
             }
             if target.starts_with("chats/page") {
                 return (
-                    404,
-                    api_error_body(
-                        "not_found",
-                        "A device's page comes with the notebook's sync",
-                    ),
+                    200,
+                    json!({
+                        "path": THREAD_PATH,
+                        "text": "---\ntasks: ignore\n---\n- 🧑 Zrób listę zakupów na święta\n- 🤖 Masło, mąka i żurawina.\n"
+                    }),
                 );
             }
             if target == "chats/stop" {
@@ -10293,22 +11615,14 @@ mod tests {
         };
         assert_eq!(target.device_id(), "dev_nixos~dev_phone");
 
-        // Following: the host's long poll for that device; the page is this device's own copy
-        // (the notebook's sync), never asked of the host.
-        let local = vec![RemoteThreadMessageDto {
-            id: "m1".to_owned(),
-            role: "user".to_owned(),
-            text: "Zrób listę zakupów na święta".to_owned(),
-            timestamp: "10:15".to_owned(),
-            pictures: Vec::new(),
-        }];
+        // Following: the host's long poll for that device AND its transcript relayed via
+        // `GET chats/page?path=...&device=dev_phone` (no vault-sync dependency).
         let snapshot = tauri::async_runtime::block_on(read_remote_thread(
             &target,
             THREAD_PATH,
             Some(12),
             Some(5),
             Some(true),
-            Some(local.clone()),
         ))
         .unwrap();
         assert_eq!(snapshot.device_id, "dev_nixos~dev_phone");
@@ -10319,25 +11633,29 @@ mod tests {
         );
         assert_eq!(snapshot.chat.as_ref().map(|c| c.messages), Some(5));
         assert!(snapshot.page_loaded);
-        assert_eq!(snapshot.messages, local);
+        assert_eq!(snapshot.messages.len(), 2);
+        assert_eq!(snapshot.messages[0].text, "Zrób listę zakupów na święta");
+        assert_eq!(snapshot.messages[1].text, "Masło, mąka i żurawina.");
         assert_eq!(
             host.asked("GET", "chats")[0].target,
             "chats?since=12&wait=5&path=AI%2Fthread--zakupy.md&device=dev_phone"
         );
-        assert!(host.asked("GET", "chats/page").is_empty());
+        assert_eq!(
+            host.asked("GET", "chats/page")[0].target,
+            "chats/page?path=AI%2Fthread--zakupy.md&device=dev_phone"
+        );
 
-        // Without a copy here the thread is followed all the same, its page not loaded.
+        // When `include_page` is false, `chats/page` is skipped while live detail still updates.
         let bare = tauri::async_runtime::block_on(read_remote_thread(
             &target,
             THREAD_PATH,
             None,
             None,
-            Some(true),
-            None,
+            Some(false),
         ))
         .unwrap();
         assert!(!bare.page_loaded && bare.messages.is_empty());
-        assert!(host.asked("GET", "chats/page").is_empty());
+        assert_eq!(host.asked("GET", "chats/page").len(), 1);
 
         // Steering names the device: the host hands the request to its inbox.
         let client = build_no_redirect_http_client(5, 10).unwrap();
@@ -12689,7 +14007,7 @@ for raw in sys.stdin:
             }),
         )
         .expect("chatOption on AI/thread--*.md");
-        assert_eq!(opt_res["path"], acp_session_path(&first_sid));
+        assert_eq!(opt_res["path"], thread_path);
         assert_eq!(opt_res["option"], "mode");
         assert_eq!(opt_res["value"], "plan");
 
@@ -12795,5 +14113,860 @@ for raw in sys.stdin:
             .args(["branch", "-D", &wt_branch])
             .current_dir(&repo_dir)
             .output();
+    }
+
+    #[test]
+    fn host_chat_send_resumes_stopped_acp_thread_with_merged_history_and_stable_path() {
+        let dir = tempfile::tempdir().unwrap();
+        let vault_dir = dir.path().join("vault");
+        let docs_dir = dir.path().join("docs");
+        let repo_dir = dir.path().join("repo-resume");
+        let state_path = dir.path().join("state.json");
+        std::fs::create_dir_all(&vault_dir).unwrap();
+        std::fs::create_dir_all(&docs_dir).unwrap();
+        std::fs::create_dir_all(&repo_dir).unwrap();
+
+        let script_path = dir.path().join("mock_resume_acp.py");
+        let log_path = dir.path().join("mock_resume_wire.jsonl");
+        let script = r#"import json, sys
+log_path = sys.argv[1]
+def log(ev):
+    with open(log_path, "a", encoding="utf-8") as f:
+        f.write(json.dumps(ev, ensure_ascii=False) + "\n")
+def send(msg):
+    sys.stdout.write(json.dumps(msg, ensure_ascii=False) + "\n")
+    sys.stdout.flush()
+for line in sys.stdin:
+    line = line.strip()
+    if not line:
+        continue
+    req = json.loads(line)
+    log(req)
+    req_id = req.get("id")
+    method = req.get("method", "")
+    params = req.get("params") or {}
+    if method == "initialize":
+        send({
+            "jsonrpc": "2.0",
+            "id": req_id,
+            "result": {
+                "protocolVersion": 1,
+                "agentInfo": {"name": "MockResume", "version": "1.0"},
+                "agentCapabilities": {"loadSession": True},
+            },
+        })
+    elif method in ("session/new", "session/load", "session/resume"):
+        sid = params.get("sessionId") or "acp-resume-sid-1"
+        send({"jsonrpc": "2.0", "id": req_id, "result": {"sessionId": sid}})
+    elif method == "session/prompt":
+        text = " ".join(b.get("text", "") for b in params.get("prompt", []))
+        send({
+            "jsonrpc": "2.0",
+            "method": "session/update",
+            "params": {
+                "sessionId": params.get("sessionId", "acp-resume-sid-1"),
+                "update": {
+                    "sessionUpdate": "agent_message_chunk",
+                    "content": {"type": "text", "text": f"[MockResume] Odpowiedź: {text}"},
+                },
+            },
+        })
+        send({"jsonrpc": "2.0", "id": req_id, "result": {"stopReason": "end_turn"}})
+"#;
+        std::fs::write(&script_path, script).unwrap();
+
+        let app = tauri::test::mock_app();
+        let backend = AppBackend::with_paths(
+            Some(state_path.clone()),
+            Some(vault_dir.clone()),
+            Some(docs_dir),
+        );
+        let code_mode = CodeModeRuntime::from_persisted(
+            Some(state_path.clone()),
+            crate::paths::PersistedCodeModeState {
+                code_projects: vec![crate::paths::PersistedCodeProject {
+                    id: "projekt-zolw".to_owned(),
+                    name: "Projekt Żółw".to_owned(),
+                    root_path: repo_dir.to_string_lossy().into_owned(),
+                    added_at: "2026-12-20T00:00:00Z".to_owned(),
+                }],
+            },
+        );
+        let acp_rt = AcpAgentsRuntime::with_paths(Some(state_path), None, None);
+        acp_rt
+            .manage_custom_agents(
+                "add",
+                Some("mock-resume".to_owned()),
+                Some("MockResume".to_owned()),
+                Some("python3".to_owned()),
+                Some(vec![
+                    script_path.to_string_lossy().into_owned(),
+                    log_path.to_string_lossy().into_owned(),
+                ]),
+            )
+            .expect("register mock-resume");
+        app.manage(Mutex::new(backend));
+        app.manage(code_mode);
+        app.manage(acp_rt);
+        let handle = app.handle().clone();
+
+        // 1. Start ACP conversation; verify canonical AI/thread-- path (not AI/acp--).
+        let started = host_chat_start(
+            &handle,
+            &json!({
+                "text": "Pierwsza tura: sprawdź żółwia",
+                "partner": "acp:mock-resume",
+                "project": "Projekt Żółw",
+                "notesAccess": false
+            }),
+        )
+        .expect("host_chat_start");
+        let first_sid = started["sessionId"].as_str().unwrap().to_owned();
+        let thread_id = started["thread"]["id"].as_str().unwrap().to_owned();
+        let canonical = saved_thread_path(&thread_id);
+        assert_eq!(started["path"], canonical);
+        assert_eq!(started["threadPath"], canonical);
+
+        wait_for("turn 1 mirrored into saved thread", || {
+            let acp = handle.state::<AcpAgentsRuntime>();
+            let poll = acp.session_poll_by_id(&first_sid)?;
+            if poll.status != "ready" {
+                return None;
+            }
+            let _ = mirror_acp_session(&handle, &first_sid);
+            let saved = load_saved_threads(&handle)
+                .into_iter()
+                .find(|t| t.id == thread_id)?;
+            (saved.messages.len() >= 2).then_some(())
+        });
+
+        // Watching canonical path while ACP session is live returns live detail with canonical path.
+        let live_while_running = host_chat_live(&handle, Some(&canonical));
+        assert_eq!(live_while_running["chats"][0]["path"], canonical);
+        assert_eq!(live_while_running["detail"]["path"], canonical);
+
+        // 2. Stop live ACP session and clear its link (simulating desktop restart).
+        {
+            let acp = handle.state::<AcpAgentsRuntime>();
+            let _ = acp.stop_session_sync(&first_sid);
+        }
+        unregister_acp_thread_link(&handle, &first_sid);
+
+        // Saved thread keeps the EXACT same canonical path and preserves partner metadata!
+        let live_after_stop = host_chat_live(&handle, Some(&canonical));
+        let stopped_entry = live_after_stop["chats"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|c| c["path"] == canonical)
+            .expect("saved thread listed under canonical path after stop");
+        assert_eq!(stopped_entry["partner"], "acp:mock-resume");
+
+        // 3. `host_chat_send` on the stopped ACP thread MUST resume/restart via ACP (NOT built-in AI/stub)!
+        let resumed = host_chat_send(
+            &handle,
+            &json!({
+                "path": canonical,
+                "text": "Druga tura: zażółć gęślą jaźń"
+            }),
+        )
+        .expect("host_chat_send resumes stopped ACP thread");
+        assert_eq!(resumed["path"], canonical);
+        let second_sid = resumed["sessionId"]
+            .as_str()
+            .expect("host_chat_send must spawn/resume ACP session")
+            .to_owned();
+        assert_ne!(second_sid, first_sid);
+
+        wait_for("turn 2 completes on resumed ACP session", || {
+            let acp = handle.state::<AcpAgentsRuntime>();
+            let poll = acp.session_poll_by_id(&second_sid)?;
+            if poll.status != "ready" {
+                return None;
+            }
+            let _ = mirror_acp_session(&handle, &second_sid);
+            let saved = load_saved_threads(&handle)
+                .into_iter()
+                .find(|t| t.id == thread_id)?;
+            (saved.messages.len() >= 4).then_some(())
+        });
+
+        // 4. `host_chat_read` via BOTH canonical `AI/thread--` AND live `AI/acp--` returns
+        //    FULL merged history (turn 1 + turn 2, 4 messages, no lost turns, canonical path).
+        for query_path in [canonical.as_str(), acp_session_path(&second_sid).as_str()] {
+            let read = host_chat_read(&handle, &json!({ "path": query_path }))
+                .expect("host_chat_read merged history");
+            assert_eq!(read["path"], canonical);
+            let text = read["text"].as_str().unwrap();
+            assert!(
+                text.contains("Pierwsza tura: sprawdź żółwia")
+                    && text.contains("Druga tura: zażółć gęślą jaźń")
+                    && text.contains("[MockResume] Odpowiedź:"),
+                "expected full merged history for {query_path}, got:\n{text}"
+            );
+            let msgs = read["messages"].as_array().unwrap();
+            assert_eq!(msgs.len(), 4, "expected 4 merged messages: {msgs:?}");
+        }
+
+        // 5. `host_chat_rename` updates the title shown in `host_chat_live` without changing path.
+        let renamed = host_chat_rename(
+            &handle,
+            &json!({ "path": canonical, "title": "Żółty tytuł wątku" }),
+        )
+        .expect("host_chat_rename");
+        assert_eq!(renamed["path"], canonical);
+        assert_eq!(renamed["title"], "Żółty tytuł wątku");
+        let live_renamed = host_chat_live(&handle, None);
+        let entry = live_renamed["chats"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|c| c["path"] == canonical)
+            .expect("renamed thread present");
+        assert_eq!(entry["name"], "Żółty tytuł wątku");
+
+        // 6. `host_chat_delete` stops the live ACP session AND removes the thread.
+        let deleted =
+            host_chat_delete(&handle, &json!({ "path": canonical })).expect("host_chat_delete");
+        assert_eq!(deleted["deleted"], true);
+        assert_eq!(deleted["path"], canonical);
+        {
+            let acp = handle.state::<AcpAgentsRuntime>();
+            let snap = acp.session_live_by_id(&second_sid);
+            assert!(
+                snap.is_none() || snap.as_ref().is_some_and(|s| s.status == "stopped"),
+                "live ACP session must be stopped when thread is deleted: {snap:?}"
+            );
+        }
+        assert!(
+            load_saved_threads(&handle)
+                .iter()
+                .all(|t| t.id != thread_id),
+            "deleted thread must be gone from saved threads"
+        );
+    }
+
+    #[test]
+    fn diacritic_thread_id_watch_lookup_and_delete_round_trip() {
+        let dir = tempfile::tempdir().unwrap();
+        let vault_dir = dir.path().join("vault");
+        let docs_dir = dir.path().join("docs");
+        let state_path = dir.path().join("state.json");
+        std::fs::create_dir_all(&vault_dir).unwrap();
+        std::fs::create_dir_all(&docs_dir).unwrap();
+
+        let app = tauri::test::mock_app();
+        let backend =
+            AppBackend::with_paths(Some(state_path.clone()), Some(vault_dir), Some(docs_dir));
+        app.manage(Mutex::new(backend));
+        let handle = app.handle().clone();
+
+        let raw_id = "wątek-żółw-ąćęłńóśźż";
+        let _ = record_turn(
+            &handle,
+            json!({
+                "threadId": raw_id,
+                "title": "Plan żółwia",
+                "userMessage": "Cześć żółwiu!",
+                "assistantMessage": "Gotowe ąćęłńóśźż.",
+                "acpAgentId": "claude",
+                "worktreePath": "/tmp/wt-żółw",
+                "branch": "brulion/zolw"
+            }),
+        )
+        .expect("record diacritic thread");
+
+        let path = saved_thread_path(raw_id);
+        let live = host_chat_live(&handle, Some(&path));
+        let chat = live["chats"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|c| c["path"] == path)
+            .expect("diacritic thread listed");
+        assert_eq!(chat["partner"], "acp:claude");
+        assert_eq!(chat["worktree"], "/tmp/wt-żółw");
+        assert_eq!(
+            live["detail"]["path"], path,
+            "watch_target must match diacritic thread id via sanitized path"
+        );
+
+        let read = host_chat_read(&handle, &json!({ "path": path })).expect("host_chat_read");
+        assert_eq!(read["path"], path);
+        let md = read["text"].as_str().unwrap();
+        assert!(md.contains("partner: acp:claude"));
+        assert!(md.contains("worktree: \"/tmp/wt-żółw\""));
+        assert!(md.contains("Cześć żółwiu!"));
+
+        let renamed = host_chat_rename(
+            &handle,
+            &json!({ "path": path, "title": "Nowa nazwa żółwia" }),
+        )
+        .expect("rename diacritic thread");
+        assert_eq!(renamed["title"], "Nowa nazwa żółwia");
+
+        let deleted =
+            host_chat_delete(&handle, &json!({ "path": path })).expect("delete diacritic thread");
+        assert_eq!(deleted["deleted"], true);
+        assert!(load_saved_threads(&handle).is_empty());
+    }
+
+    #[test]
+    fn remote_workspace_resolution_sets_code_project_slug_scratch_notes_and_worktree() {
+        let tmp = tempfile::tempdir().unwrap();
+        let saved = AgentThread {
+            id: "t-remote".to_owned(),
+            title: "Remote work".to_owned(),
+            project: "Żółty Sklep".to_owned(),
+            mode: AgentMode::Build,
+            model: "Claude Code".to_owned(),
+            state: AgentThreadState::Idle,
+            updated_ago: String::new(),
+            updated_at_ms: 0,
+            unread: Some(false),
+            changed_files_count: 0,
+            messages: Vec::new(),
+            parent_thread_id: None,
+            fork_from_message_id: None,
+            branch_label: None,
+            acp_agent_id: Some("claude".to_owned()),
+            notes_access: Some(false),
+            env_mode: Some("worktree".to_owned()),
+            worktree_path: Some("/srv/worktrees/zolty-sklep/feat-1".to_owned()),
+            branch: Some("brulion/feat-1".to_owned()),
+            acp_session_id: None,
+            target_device_id: Some("dev_desktop".to_owned()),
+        };
+
+        let code_ws = resolve_thread_workspace_in_roots(
+            Some(&saved),
+            "Żółty Sklep",
+            None,
+            None,
+            None,
+            "Fix bug",
+            Some("dev_desktop"),
+            "build",
+            None,
+            tmp.path(),
+            tmp.path(),
+            "2026-12-20",
+        )
+        .unwrap();
+        assert_eq!(code_ws.project_slug, "zolty-sklep");
+        assert_eq!(code_ws.working_dir, "/srv/worktrees/zolty-sklep/feat-1");
+        assert_eq!(code_ws.branch.as_deref(), Some("brulion/feat-1"));
+
+        let notes_ws = resolve_thread_workspace_in_roots(
+            None,
+            "Notatki",
+            None,
+            None,
+            None,
+            "Podsumuj",
+            Some("dev_desktop"),
+            "notes",
+            None,
+            tmp.path(),
+            tmp.path(),
+            "2026-12-20",
+        )
+        .unwrap();
+        assert_eq!(notes_ws.project_slug, "");
+        assert_eq!(notes_ws.env_mode, "notes");
+
+        let scratch_ws = resolve_thread_workspace_in_roots(
+            None,
+            "Bez projektu (scratch)",
+            None,
+            Some("scratch"),
+            None,
+            "Eksperyment",
+            Some("dev_desktop"),
+            "build",
+            None,
+            tmp.path(),
+            tmp.path(),
+            "2026-12-20",
+        )
+        .unwrap();
+        assert_eq!(scratch_ws.project_slug, SCRATCH_PROJECT);
+        assert_eq!(scratch_ws.env_mode, "scratch");
+    }
+
+    #[test]
+    fn phone_publisher_answers_chats_page_delete_and_rename_with_page_size_limit() {
+        struct PagePhoneApp {
+            page_text: String,
+        }
+        impl PublisherApp for PagePhoneApp {
+            fn hosts(&self) -> Vec<PersistedAcpDevice> {
+                Vec::new()
+            }
+            fn revision(&self) -> u64 {
+                1
+            }
+            fn live(&self, _watch_path: Option<&str>) -> Value {
+                json!({ "revision": 1, "chats": [], "agents": [] })
+            }
+            fn call(&self, method: &str, params: &Value) -> Result<Value, (String, String)> {
+                match method {
+                    "chatRead" => Ok(json!({
+                        "path": params["path"],
+                        "text": self.page_text,
+                        "thread": { "id": "secret-internal" },
+                        "messages": [],
+                    })),
+                    "chatDelete" => Ok(json!({
+                        "path": params["path"],
+                        "deleted": true,
+                    })),
+                    "chatRename" => Ok(json!({
+                        "path": params["path"],
+                        "title": params["title"],
+                    })),
+                    other => Err(("not_found".to_owned(), format!("unexpected {other}"))),
+                }
+            }
+        }
+
+        // Large transcript (> MAX_INBOX_RESULT_BYTES = 8 KiB, <= MAX_REMOTE_PAGE_BYTES = 512 KiB).
+        let big_transcript = format!(
+            "---\ntasks: ignore\n---\n- 🧑 Zażółć gęślą jaźń\n- 🤖 {}\n",
+            "żółw ".repeat(3_000)
+        );
+        assert!(big_transcript.len() > MAX_INBOX_RESULT_BYTES);
+        assert!(big_transcript.len() < MAX_REMOTE_PAGE_BYTES);
+        let app = PagePhoneApp {
+            page_text: big_transcript.clone(),
+        };
+
+        let page_ans = answer_inbox_request(
+            &app,
+            &InboxItem {
+                id: "req_page".to_owned(),
+                endpoint: "chats/page".to_owned(),
+                body: json!({ "path": THREAD_PATH, "from": "dev_laptop" }),
+            },
+        );
+        assert!(page_ans.ok);
+        assert_eq!(page_ans.result["path"], THREAD_PATH);
+        assert_eq!(page_ans.result["text"], big_transcript);
+        assert!(
+            page_ans.result.get("thread").is_none(),
+            "internal thread object must not leak through inbox result"
+        );
+
+        // `report_inbox_done` for `chats/page` accepts results up to MAX_INBOX_PAGE_RESULT_BYTES!
+        let host = FakeHost::start(|_| (200, json!({ "ok": true })));
+        let dev = host.device("dev_host", "nixos");
+        let client = build_no_redirect_http_client(5, 10).unwrap();
+        let reported = tauri::async_runtime::block_on(report_inbox_done(
+            &client,
+            &dev,
+            "req_page",
+            "chats/page",
+            &page_ans,
+        ));
+        assert!(matches!(reported, HostAnswer::Ok(_)));
+        let posted = host.asked("POST", "devices/done");
+        assert_eq!(posted.len(), 1);
+        assert_eq!(posted[0].body["result"]["text"], big_transcript);
+
+        // Oversized transcript (> MAX_REMOTE_PAGE_BYTES) is refused explicitly with `too_large`.
+        let oversized_app = PagePhoneApp {
+            page_text: "a".repeat(MAX_REMOTE_PAGE_BYTES + 16),
+        };
+        let too_large = answer_inbox_request(
+            &oversized_app,
+            &InboxItem {
+                id: "req_big".to_owned(),
+                endpoint: "chats/page".to_owned(),
+                body: json!({ "path": THREAD_PATH }),
+            },
+        );
+        assert!(!too_large.ok);
+        assert_eq!(too_large.code, "too_large");
+
+        // Transcript under raw MAX_REMOTE_PAGE_BYTES whose JSON-escaped payload exceeds
+        // MAX_INBOX_PAGE_RESULT_BYTES (e.g. heavy newline escaping) must also return `too_large`
+        // rather than silently dropping `result` in `report_inbox_done`.
+        let escaped_oversized_app = PagePhoneApp {
+            page_text: "\n".repeat(MAX_REMOTE_PAGE_BYTES - 1024),
+        };
+        let escaped_too_large = answer_inbox_request(
+            &escaped_oversized_app,
+            &InboxItem {
+                id: "req_big_escaped".to_owned(),
+                endpoint: "chats/page".to_owned(),
+                body: json!({ "path": THREAD_PATH }),
+            },
+        );
+        assert!(!escaped_too_large.ok);
+        assert_eq!(escaped_too_large.code, "too_large");
+
+        // `chats/delete` and `chats/rename` return `{path, deleted}` and `{path, title}`.
+        let del_ans = answer_inbox_request(
+            &app,
+            &InboxItem {
+                id: "req_del".to_owned(),
+                endpoint: "chats/delete".to_owned(),
+                body: json!({ "path": THREAD_PATH }),
+            },
+        );
+        assert!(del_ans.ok);
+        assert_eq!(del_ans.result["deleted"], true);
+
+        let ren_ans = answer_inbox_request(
+            &app,
+            &InboxItem {
+                id: "req_ren".to_owned(),
+                endpoint: "chats/rename".to_owned(),
+                body: json!({ "path": THREAD_PATH, "title": "Nowa nazwa żółwia" }),
+            },
+        );
+        assert!(ren_ans.ok);
+        assert_eq!(ren_ans.result["title"], "Nowa nazwa żółwia");
+    }
+
+    #[test]
+    fn remote_threads_offline_cache_persists_hydrates_bounds_diacritics_and_purges_on_unpair() {
+        let dir = tempfile::tempdir().unwrap();
+        let cache_path = dir.path().join("remote-threads-cache.json");
+
+        let make_chat = |path: &str, name: &str| RemoteThreadSummaryDto {
+            path: path.to_owned(),
+            name: name.to_owned(),
+            partner: "acp:claude".to_owned(),
+            partner_name: "Claude Code".to_owned(),
+            state: "idle".to_owned(),
+            status: String::new(),
+            question: String::new(),
+            failure: String::new(),
+            project: "brulion".to_owned(),
+            worktree: "/home/user/brulion".to_owned(),
+            branch: "main".to_owned(),
+            messages: 2,
+            waiting: 0,
+            held: false,
+            ended: "2026-12-20T12:00:00Z".to_owned(),
+            changed: 1,
+        };
+
+        // 1. Online overview persists both host and published phone, setting `cached = false`.
+        let mut online_states = vec![
+            RemoteHostStateDto {
+                device_id: "dev_desk".to_owned(),
+                name: "NixOS".to_owned(),
+                host: "100.64.0.2".to_owned(),
+                url: "http://100.64.0.2:9000".to_owned(),
+                online: true,
+                app_available: true,
+                features: vec!["app".to_owned(), "devices".to_owned()],
+                revision: 7,
+                chats: vec![make_chat("AI/thread--zolw.md", "Zażółć gęślą jaźń")],
+                detail: None,
+                agents: vec![RemoteChatPartnerDto {
+                    id: "acp:claude".to_owned(),
+                    name: "Claude Code".to_owned(),
+                    running: 0,
+                }],
+                projects: vec![RemoteProjectDto {
+                    id: "brulion".to_owned(),
+                    name: "Brulion".to_owned(),
+                    path: "/home/user/brulion".to_owned(),
+                }],
+                error: None,
+                via_device_id: None,
+                via_name: None,
+                kind: Some("computer".to_owned()),
+                connection: None,
+                last_seen: None,
+                can_steer: None,
+                can_start: None,
+                cached: false,
+                last_synced_at: None,
+            },
+            RemoteHostStateDto {
+                device_id: "dev_desk~dev_phone".to_owned(),
+                name: "Pixel".to_owned(),
+                host: "100.64.0.2".to_owned(),
+                url: String::new(),
+                online: true,
+                app_available: true,
+                features: Vec::new(),
+                revision: 3,
+                chats: vec![make_chat("AI/thread--zakupy.md", "Zakupy żółwia")],
+                detail: None,
+                agents: Vec::new(),
+                projects: Vec::new(),
+                error: None,
+                via_device_id: Some("dev_desk".to_owned()),
+                via_name: Some("NixOS".to_owned()),
+                kind: Some("phone".to_owned()),
+                connection: Some("online".to_owned()),
+                last_seen: None,
+                can_steer: Some(true),
+                can_start: Some(false),
+                cached: false,
+                last_synced_at: None,
+            },
+        ];
+        cache_apply_overview(
+            Some(&cache_path),
+            &mut online_states,
+            &["dev_desk".to_owned()],
+        );
+        assert!(!online_states[0].cached);
+        assert!(online_states[0].last_synced_at.is_some());
+        assert!(cache_path.is_file());
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            let mode = fs::metadata(&cache_path).unwrap().permissions().mode() & 0o777;
+            assert_eq!(mode, 0o600, "cache file must have 0600 permissions");
+        }
+
+        // 2. Offline host hydrates chats/projects/agents AND restores cached published phone!
+        let mut offline_states = vec![RemoteHostStateDto {
+            device_id: "dev_desk".to_owned(),
+            name: "NixOS".to_owned(),
+            host: "100.64.0.2".to_owned(),
+            url: "http://100.64.0.2:9000".to_owned(),
+            online: false,
+            app_available: false,
+            features: Vec::new(),
+            revision: 0,
+            chats: Vec::new(),
+            detail: None,
+            agents: Vec::new(),
+            projects: Vec::new(),
+            error: Some("connection refused".to_owned()),
+            via_device_id: None,
+            via_name: None,
+            kind: None,
+            connection: None,
+            last_seen: None,
+            can_steer: None,
+            can_start: None,
+            cached: false,
+            last_synced_at: None,
+        }];
+        cache_apply_overview(
+            Some(&cache_path),
+            &mut offline_states,
+            &["dev_desk".to_owned()],
+        );
+        assert_eq!(offline_states.len(), 2, "desktop + cached published phone");
+        assert!(!offline_states[0].online);
+        assert!(offline_states[0].cached);
+        assert!(offline_states[0].last_synced_at.is_some());
+        assert_eq!(offline_states[0].chats.len(), 1);
+        assert_eq!(offline_states[0].chats[0].name, "Zażółć gęślą jaźń");
+        assert_eq!(offline_states[0].projects.len(), 1);
+        assert_eq!(offline_states[0].agents.len(), 1);
+        assert_eq!(offline_states[1].device_id, "dev_desk~dev_phone");
+        assert!(offline_states[1].cached && !offline_states[1].online);
+        assert_eq!(offline_states[1].chats[0].name, "Zakupy żółwia");
+
+        // 3. Host reachable but `appAvailable: false` hydrates cached chats with `online: false, cached: true`.
+        let mut app_closed = vec![RemoteHostStateDto {
+            online: true,
+            app_available: false,
+            chats: Vec::new(),
+            projects: Vec::new(),
+            agents: Vec::new(),
+            cached: false,
+            last_synced_at: None,
+            ..offline_states[0].clone()
+        }];
+        cache_apply_overview(Some(&cache_path), &mut app_closed, &["dev_desk".to_owned()]);
+        assert!(!app_closed[0].online);
+        assert!(app_closed[0].cached);
+        assert_eq!(app_closed[0].chats.len(), 1);
+
+        // 4. Transcript persistence + offline load + remote rename/delete cache updates.
+        let mut snap = RemoteThreadSnapshotDto {
+            device_id: "dev_desk".to_owned(),
+            path: "AI/thread--zolw.md".to_owned(),
+            revision: 7,
+            chat: Some(make_chat("AI/thread--zolw.md", "Zażółć gęślą jaźń")),
+            detail: None,
+            messages: vec![
+                remote_thread_message(
+                    "m1".to_owned(),
+                    "user",
+                    "Sprawdź ąćęłńóśźż",
+                    "12:00".to_owned(),
+                ),
+                remote_thread_message("m2".to_owned(), "assistant", "Gotowe!", "12:01".to_owned()),
+            ],
+            page_loaded: true,
+            error: None,
+            cached: false,
+            last_synced_at: None,
+        };
+        cache_record_transcript(Some(&cache_path), &mut snap);
+        assert!(!snap.cached && snap.last_synced_at.is_some());
+
+        let loaded = cache_load_transcript(Some(&cache_path), "dev_desk", "AI/thread--zolw.md")
+            .expect("cached transcript present");
+        assert!(loaded.cached && loaded.page_loaded);
+        assert_eq!(loaded.messages.len(), 2);
+        assert_eq!(loaded.messages[0].text, "Sprawdź ąćęłńóśźż");
+
+        let host = FakeHost::start(|req| match req.target.as_str() {
+            "chats/rename" => (
+                200,
+                json!({ "path": req.body["path"], "title": req.body["title"] }),
+            ),
+            "chats/delete" => (200, json!({ "path": req.body["path"], "deleted": true })),
+            _ => (200, json!({})),
+        });
+        let target = RemoteTarget {
+            host: host.device("dev_desk", "NixOS"),
+            relay: None,
+        };
+        let ren = tauri::async_runtime::block_on(rename_remote_thread(
+            &target,
+            "AI/thread--zolw.md",
+            "Przemianowany żółw",
+            Some(&cache_path),
+        ))
+        .expect("rename_remote_thread");
+        assert_eq!(ren.message.as_deref(), Some("Przemianowany żółw"));
+        let after_ren =
+            cache_load_transcript(Some(&cache_path), "dev_desk", "AI/thread--zolw.md").unwrap();
+        assert_eq!(
+            after_ren.chat.as_ref().map(|c| c.name.as_str()),
+            Some("Przemianowany żółw")
+        );
+
+        let del = tauri::async_runtime::block_on(delete_remote_thread(
+            &target,
+            "AI/thread--zolw.md",
+            Some(&cache_path),
+        ))
+        .expect("delete_remote_thread");
+        assert_eq!(del.flag, Some(true));
+        assert!(
+            cache_load_transcript(Some(&cache_path), "dev_desk", "AI/thread--zolw.md").is_none()
+        );
+
+        // 5. Strict size and count bounds: 60 hosts -> <= 50, 60 chats -> <= 50, 400 KiB transcript -> <= 256 KiB.
+        {
+            let _guard = REMOTE_CACHE_LOCK.lock().unwrap();
+            let mut big_cache = load_remote_cache_locked(&cache_path);
+            for i in 0..60 {
+                let id = format!("dev_extra_{i:02}");
+                let mut chats = Vec::new();
+                let mut transcripts = BTreeMap::new();
+                for c in 0..60 {
+                    let p = format!("AI/thread--c{c:02}.md");
+                    chats.push(make_chat(&p, &format!("Wątek {c}")));
+                    let mut msgs = Vec::new();
+                    if i == 59 && c == 59 {
+                        for m in 0..20 {
+                            msgs.push(remote_thread_message(
+                                format!("m{m}"),
+                                "assistant",
+                                &"żółw_12345".repeat(2_000),
+                                "12:00".to_owned(),
+                            ));
+                        }
+                    }
+                    transcripts.insert(
+                        p.to_ascii_lowercase(),
+                        CachedRemoteTranscript {
+                            path: p,
+                            revision: 1,
+                            chat: None,
+                            detail: None,
+                            messages: msgs,
+                            last_synced_at: iso_ms(1_700_000_000_000 + c as i64),
+                            last_synced_ms: 1_700_000_000_000 + c as i64,
+                        },
+                    );
+                }
+                big_cache.hosts.insert(
+                    id.clone(),
+                    CachedRemoteHostEntry {
+                        device_id: id,
+                        name: format!("Host {i}"),
+                        host: "100.64.0.9".to_owned(),
+                        url: "http://100.64.0.9:9000".to_owned(),
+                        features: Vec::new(),
+                        revision: 1,
+                        chats,
+                        agents: Vec::new(),
+                        projects: Vec::new(),
+                        via_device_id: None,
+                        via_name: None,
+                        kind: None,
+                        last_seen: None,
+                        can_steer: None,
+                        can_start: None,
+                        last_synced_at: iso_ms(1_700_000_100_000 + i as i64),
+                        last_synced_ms: 1_700_000_100_000 + i as i64,
+                        transcripts,
+                    },
+                );
+            }
+            save_remote_cache_locked(&cache_path, &mut big_cache).unwrap();
+            let reloaded = load_remote_cache_locked(&cache_path);
+            assert!(reloaded.hosts.len() <= REMOTE_CACHE_MAX_HOSTS);
+            let h59 = reloaded.hosts.get("dev_extra_59").unwrap();
+            assert!(h59.chats.len() <= REMOTE_CACHE_MAX_CHATS_PER_HOST);
+            assert!(h59.transcripts.len() <= REMOTE_CACHE_MAX_CHATS_PER_HOST);
+            let t59 = h59.transcripts.get("ai/thread--c59.md").unwrap();
+            let tr_bytes = serde_json::to_vec(t59).unwrap().len();
+            assert!(
+                tr_bytes <= REMOTE_CACHE_MAX_TRANSCRIPT_BYTES,
+                "transcript must stay <= 256 KiB (got {tr_bytes})"
+            );
+        }
+
+        // 6. Unpair purge removes the device AND its relayed published devices while keeping others.
+        let mut re_seed = vec![
+            RemoteHostStateDto {
+                device_id: "dev_keep".to_owned(),
+                name: "Keep".to_owned(),
+                host: "100.64.0.3".to_owned(),
+                url: "http://100.64.0.3:9000".to_owned(),
+                online: true,
+                app_available: true,
+                features: Vec::new(),
+                revision: 1,
+                chats: vec![make_chat("AI/thread--keep.md", "Keep")],
+                detail: None,
+                agents: Vec::new(),
+                projects: Vec::new(),
+                error: None,
+                via_device_id: None,
+                via_name: None,
+                kind: None,
+                connection: None,
+                last_seen: None,
+                can_steer: None,
+                can_start: None,
+                cached: false,
+                last_synced_at: None,
+            },
+            online_states[0].clone(),
+            online_states[1].clone(),
+        ];
+        cache_apply_overview(
+            Some(&cache_path),
+            &mut re_seed,
+            &["dev_keep".to_owned(), "dev_desk".to_owned()],
+        );
+        purge_remote_threads_cache_for_device(Some(&cache_path), "dev_desk");
+        let after_purge = {
+            let _guard = REMOTE_CACHE_LOCK.lock().unwrap();
+            load_remote_cache_locked(&cache_path)
+        };
+        assert!(!after_purge.hosts.contains_key("dev_desk"));
+        assert!(!after_purge.hosts.contains_key("dev_desk~dev_phone"));
+        assert!(after_purge.hosts.contains_key("dev_keep"));
     }
 }

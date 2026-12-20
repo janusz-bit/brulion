@@ -33,6 +33,16 @@ project, add a line here in the same commit.
 
 ## Chosen
 
+* **2026-12-20 — AI chats and Code/Agent threads sync exclusively via live Tailscale/ACP (never via regular vault sync).**
+  All AI conversations and Code/Agent threads (both Code and Notes chats) remain device-local on disk
+  (`.brulion/chats/*.json`) and synchronize across devices exclusively over live Tailscale/ACP
+  (`brulion-cli acp serve` + paired-device relay, including `GET /acp/v1/chats/page?device=<id>`
+  transcript relay and `POST /acp/v1/chats/{delete,rename}`), backed by a bounded device-local
+  offline cache (`remote-threads-cache.json`) when a paired host is unreachable. Regular vault sync
+  (Nextcloud/WebDAV, Folder sync, Syncthing `.stignore`, GitHub) synchronizes only notes,
+  attachments, `.brulion/config.json`, `.brulion/dictionary.txt`, and `.brulion/comments/` — never
+  `.brulion/chats/`. Legacy pre-existing `.brulion/chats/*.conflict-*.json` files remain resolvable
+  locally via `ConflictResolver`. See `docs/CODE.md` and `docs/CLI.md`.
 * **2026-12-19 — Concise English-only GitHub Release notes.** `.github/release-notes.md` stays
   English-only with five parts in order: the one-line intro (`**Brulion {{VERSION}}**`),
   `**What's new in {{VERSION}}**` (current release only — no cumulative `From version …` history
