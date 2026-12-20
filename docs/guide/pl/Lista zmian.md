@@ -7,6 +7,24 @@ brulion: document
 
 Tu znajdziesz zmiany w każdej wersji Brulionu, od najnowszej. Pełne opisy wydań z plikami do pobrania są na GitHubie: https://github.com/janusz-bit/brulion/releases
 
+## 0.52.0 — 20 grudnia 2026
+
+**Obrazy i osadzanie postów z X offline-first**
+- **Kopiowanie, udostępnianie i wstawianie obrazów na desktopie (`web`, `src-tauri`, `brulion-android`)** — dodano kopiowanie do schowka i natywne udostępnianie obrazów z notatnika na desktopie, Androidzie i w przeglądarce (wraz z zamknięciem obejścia izolacji notatnika w `brulion-android` i ograniczeniem pamięci dekodera PNG); przywrócono pełne wstawianie obrazów na desktopie przez natywne okno wyboru plików, menu `/image`, wklejanie ze schowka oraz przeciąganie (drag-and-drop).
+- **Osadzanie postów X offline-first (`brulion-markdown`, `web`, `src-tauri`)** — samodzielne linki do postów X/Twitter wyświetlają się jako lokalnie zapisywane karty działające offline z opcjonalnym (opt-in) widżetem na żywo, ścisłą walidacją domeny/piaskownicy i spójnym zachowaniem między trybem czytania a edytorem.
+
+**Konflikty synchronizacji i niezawodność**
+- **Pozycja ikony konfliktów i natychmiastowe znikanie po rozwiązaniu (`web`, `brulion-app-shell`, `src-tauri`)** — przeniesiono wskaźnik konfliktów synchronizacji bezpośrednio obok kontrolki synchronizacji oraz zapewniono natychmiastowe usuwanie rozwiązanych konfliktów z głównego okna i paska bocznego bez konieczności przeładowania.
+- **Poprawka wyścigu opróżniania wyjścia PTY i poprawki ACP (`src-tauri`, `web`)** — naprawiono `PtySessionHandle` w `src-tauri/src/code_pty.rs`, aby `info()` i `snapshot()` czekały na opróżnienie obu potoków `stdout` i `stderr` do EOF przed zaraportowaniem `running = false` i `exit_code` (koniec z gubieniem końcówki wyjścia szybkich poleceń w terminalu); naprawiono także izolację cofania wątków ACP i regresje osadzania postów X.
+
+**Sterowanie dla agentów AI: 200 komend CLI, IPC na żywo i nazwane potoki Windows**
+- **`brulion-cli` 200 komend, wyszukiwanie semantyczne i TLS (`brulion-cli`, `brulion-semantic`)** — rozbudowano `brulion-cli` i serwer MCP do 200 komend, dodając `page read --rich-blocks` (w tym karty X), lokalne hybrydowe `search --semantic` (`local-ngram-tfidf-v1`) oraz pełny CRUD dla komentarzy, kosza, konfliktów, szablonów, konfiguracji i przełączników rozszerzeń; podpięto prawdziwy TLS (`rustls`) do `mcp serve` i `acp serve`, dodano `app hooks serve`, automatyczne odświeżanie notatnika MCP oraz fallback AI ze stanu powłoki.
+- **Pełne IPC na żywo, Paleta komend i nazwane potoki Windows (`src-tauri`, `web`)** — zaimplementowano 13 wcześniej zaślepionych metod zdalnego IPC, parytet nawigacji/ustawień oraz prawdziwego nadzorcę Remote MCP; wystawiono przez IPC 55 komend Palety komend, orkiestrację wątków ACP i akcje na obrazach notatnika; dodano bezpieczny serwer zdalnego sterowania po nazwanych potokach Windows (`WindowsPipeControl`) zweryfikowany testami integracyjnymi na Windows CI.
+
+**Utwardzanie bezpieczeństwa, QA i proces wydawniczy**
+- **Model zagrożeń, ostrzeżenia BiDi i twarde limity parserów (`docs`, `rust`, `web`)** — dodano `docs/THREAT_MODEL.md` oraz standard zakazu zaślepek (no-stub), ostrzeżenia o znakach dwukierunkowych (BiDi) i niewidocznych w interfejsie wątków ACP, statyczny audyt rekurencji, testy drabiny limitów parserów, `scripts/devloop.sh`, ostrzejsze linty workspace (`clippy.toml`), listy dozwolonych zależności i eliminację ryzykownych `unwrap`.
+- **QA menu kontekstowych/hover i standard opisu wydań (`tests`, `scripts`, `.github`)** — rozszerzono automatyczne sweepy QA desktop i mobile o kontrolki pod myszką (hover), listy rozwijane, popovery i menu kontekstowe; domknięto luki pokrycia testami jednostkowymi i ustabilizowano testy zależne od zegara ściennego we wtyczkach, frontendzie i Tauri; ujednolicono zwięzły angielski format opisu wydań GitHub.
+
 ## 0.51.0 — 19 grudnia 2026
 
 **Panel Agentów ACP-first (tryby T3Code i Notatki)**

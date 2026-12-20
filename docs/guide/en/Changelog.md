@@ -7,6 +7,24 @@ brulion: document
 
 Here you'll find what changed in every version of Brulion, newest first. Full release notes with downloads are on GitHub: https://github.com/janusz-bit/brulion/releases
 
+## 0.52.0 — December 20, 2026
+
+**Images & Offline-First X Post Embeds**
+- **Copy, share & desktop image insertion (`web`, `src-tauri`, `brulion-android`)** — added clipboard copy and native sharing for notebook images across desktop, Android, and web (closing a `brulion-android` vault-jail bypass in image clipboard/share permissions and bounding PNG decode memory); restored desktop image insertion via the native file picker, `/image` slash menu, clipboard paste, and drag-and-drop.
+- **Offline-first X post embeds (`brulion-markdown`, `web`, `src-tauri`)** — renders standalone X/Twitter post URLs as offline-first cached embed cards with an opt-in live widget, strict domain/sandbox gating, and consistent embed parity across reading and editor modes.
+
+**Sync Conflicts UX & Reliability**
+- **Conflicts placement & immediate clearing (`web`, `brulion-app-shell`, `src-tauri`)** — placed the sync conflicts indicator directly beside the sync control and cleared resolved sync conflicts immediately from the main window and sidebar without requiring a reload.
+- **PTY reader drain race & ACP fixes (`src-tauri`, `web`)** — fixed `PtySessionHandle` in `src-tauri/src/code_pty.rs` so `info()` and `snapshot()` wait for both `stdout` and `stderr` pipe reader threads to drain to EOF before reporting `running = false` and `exit_code` (preserving trailing output on rapid command exits), and fixed ACP thread rollback isolation and X-embed gating regressions.
+
+**AI-Agent Control: 200-Command CLI, Live IPC & Windows Named Pipes**
+- **`brulion-cli` 200 commands, semantic search & TLS (`brulion-cli`, `brulion-semantic`)** — expanded `brulion-cli` and MCP to 200 commands with `page read --rich-blocks` (including X embeds), local hybrid `search --semantic` (`local-ngram-tfidf-v1`), and full CRUD for comments, trash, conflicts, templates, config, and extension toggles; wired real `rustls` TLS into `mcp serve` and `acp serve`, added `app hooks serve`, automatic MCP vault refresh, and shell-state AI fallback.
+- **Live IPC parity, Command Palette & Windows named pipes (`src-tauri`, `web`)** — implemented 13 previously stubbed IPC control methods, navigate/settings parity, and a real Remote MCP supervisor; exposed 55 Command Palette actions, ACP thread orchestration, and vault image actions via live IPC; and added a safe Windows named-pipe remote-control server (`WindowsPipeControl`) verified by Windows CI integration tests.
+
+**Security Hardening, QA & Release Engineering**
+- **Threat model, BiDi warnings & parser hardening (`docs`, `rust`, `web`)** — added `docs/THREAT_MODEL.md` and explicit no-stub engineering standards, surfaced bidirectional and invisible-character safety warnings in ACP UI, added a static recursion audit, parser limit-ladder tests, `scripts/devloop.sh`, stricter workspace lints (`clippy.toml`), dependency allowlists, and unwrap hardening.
+- **Hover/popover QA & release notes (`tests`, `scripts`, `.github`)** — expanded Desktop and Mobile QA sweeps to cover hover controls, dropdowns, popovers, and context menus; closed unit-test coverage gaps and de-flaked wall-clock tests across plugins, web, and Tauri; and standardized concise English-only GitHub Release notes.
+
 ## 0.51.0 — December 19, 2026
 
 **ACP-First T3Code & Notes Control Plane**
