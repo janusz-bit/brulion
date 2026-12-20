@@ -3,5 +3,6 @@ What's new in 0.53.0:
 • Tailscale/ACP-only live AI chat & agent thread sync
 • Rich Markdown & safe file:// links in agent chat
 • Offline-first YouTube embeds & expanded categorized / slash menu
+• Nested folder tree & mobile single-tap toggle
 
 Full release notes: https://github.com/janusz-bit/brulion/releases/tag/v0.53.0
