@@ -1720,6 +1720,7 @@ enum ChatCallKind {
     Path { path: String },
     Flag { path: String, flag: String },
     Answer { path: String },
+    Rename { path: String, title: String },
 }
 
 struct PendingChatCall {
@@ -1744,6 +1745,7 @@ enum PlaceContinuation {
         ticket: u64,
         message: Object,
         app_asked: Option<AppSession>,
+        notes_asked: Option<bool>,
     },
     OpenTerminal {
         device_id: String,
@@ -3344,7 +3346,7 @@ impl AcpHost {
             } else if get {
                 0
             } else {
-                brulion_acp::MAX_INBOX_RESULT_BYTES as i64 + 4096
+                brulion_acp::MAX_INBOX_PAGE_RESULT_BYTES as i64 + 4096
             };
             return None;
         }
@@ -4725,13 +4727,32 @@ impl AcpHost {
                 .chats(&asker, target, since, wait, &path, reply);
             return;
         }
-        if parts.len() == 2 && (parts[1] == "page" || parts[1] == "picture") {
+        if parts.len() == 2 && parts[1] == "page" {
+            let path = query_value(request, "path").unwrap_or_default();
+            if !is_remote_chat_path(&path) || is_encrypted_note_path(&path) {
+                self.send_reply(
+                    reply,
+                    api_error(
+                        400,
+                        "bad_path",
+                        "A conversation's page in the notebook's AI folder is needed",
+                    ),
+                );
+                return;
+            }
+            let mut body = Object::new();
+            body.insert("path", path.as_str());
+            self.devices
+                .relay(&asker, target, "chats/page", &body, reply);
+            return;
+        }
+        if parts.len() == 2 && parts[1] == "picture" {
             self.send_reply(
                 reply,
                 api_error(
                     404,
                     "not_found",
-                    "A device's page and its pictures come with the notebook's sync",
+                    "A published device's pictures are not relayed",
                 ),
             );
             return;
@@ -4971,6 +4992,17 @@ impl AcpHost {
             ChatCallKind::Answer { path } => {
                 let mut more = Object::new();
                 more.insert("answered", true);
+                path_answer(&path, &result, more)
+            }
+            ChatCallKind::Rename { path, title } => {
+                let mut more = Object::new();
+                let resolved_title = result
+                    .value("title")
+                    .as_str()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or(&title);
+                more.insert("title", resolved_title);
                 path_answer(&path, &result, more)
             }
         };
@@ -5276,7 +5308,7 @@ impl AcpHost {
                     ChatCallKind::Path { path },
                 );
             }
-            _ => {
+            "resume" => {
                 self.say(&format!(
                     "{} ({}) resumes the messages held in {path}",
                     device.name, device.id
@@ -5293,6 +5325,52 @@ impl AcpHost {
                         flag: "resumed".to_owned(),
                     },
                 );
+            }
+            "delete" => {
+                self.say(&format!("{} ({}) deletes {path}", device.name, device.id));
+                let mut params = Object::new();
+                params.insert("path", path.as_str());
+                self.relay_app(
+                    "chatDelete",
+                    &params,
+                    timeout,
+                    reply,
+                    ChatCallKind::Flag {
+                        path,
+                        flag: "deleted".to_owned(),
+                    },
+                );
+            }
+            "rename" => {
+                let Some(title) = body
+                    .value("title")
+                    .as_str()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                else {
+                    self.send_reply(
+                        reply,
+                        api_error(400, "bad_params", "A new title (title) is needed"),
+                    );
+                    return;
+                };
+                self.say(&format!("{} ({}) renames {path}", device.name, device.id));
+                let mut params = Object::new();
+                params.insert("path", path.as_str());
+                params.insert("title", title);
+                self.relay_app(
+                    "chatRename",
+                    &params,
+                    timeout,
+                    reply,
+                    ChatCallKind::Rename {
+                        path,
+                        title: title.to_owned(),
+                    },
+                );
+            }
+            _ => {
+                self.send_reply(reply, api_error(404, "not_found", "Not found"));
             }
         }
     }
@@ -5317,15 +5395,17 @@ impl AcpHost {
         stream_id: &str,
         asked: Option<&AppSession>,
         code: bool,
+        notes_asked: Option<bool>,
     ) -> Vec<Value> {
+        let want_notes = notes_asked.unwrap_or(!code);
         let can_app = !self.mcp_servers.is_empty()
             && self.tunnel.is_some()
             && self.streams.get(stream_id).is_some_and(|s| s.app);
         let Some(asked) = asked.filter(|a| can_app && !a.is_empty()) else {
-            return if code {
-                Vec::new()
-            } else {
+            return if want_notes {
                 self.mcp_servers.clone()
+            } else {
+                Vec::new()
             };
         };
         let (agent_name, device_id) = match self.streams.get(stream_id) {
@@ -5360,7 +5440,7 @@ impl AcpHost {
 
         let mut server = tools_server(
             &self.options.tools_program,
-            if code { "" } else { &self.root },
+            if want_notes { &self.root } else { "" },
         );
         let mut args = server.value("args").to_array();
         args.push(Value::from(if asked.control {
@@ -5878,10 +5958,11 @@ impl AcpHost {
         }
         let mut own = message.clone();
         let app_asked = take_app_session(&mut own);
+        let notes_asked = take_notes_access_meta(&mut own);
         let mut malformed = false;
         let code = take_code_session(&mut own, &mut malformed);
         if code.is_some() || malformed {
-            self.code_session_request(stream_id, own, code, app_asked);
+            self.code_session_request(stream_id, own, code, app_asked, notes_asked);
             return;
         }
         let method = own.value("method").to_qstring();
@@ -5895,7 +5976,7 @@ impl AcpHost {
                 s.code_sessions.remove(&session);
             }
         }
-        let servers = self.session_servers(stream_id, app_asked.as_ref(), false);
+        let servers = self.session_servers(stream_id, app_asked.as_ref(), false, notes_asked);
         let Some(rewritten) = rewrite_for_agent(&own, &self.root, &servers) else {
             self.say(&format!(
                 "{stream_id}: a message of the device that is no JSON-RPC message dropped"
@@ -6174,6 +6255,7 @@ impl AcpHost {
                 ticket,
                 message,
                 app_asked,
+                notes_asked,
             } => {
                 let Some(idx) = self
                     .streams
@@ -6199,7 +6281,8 @@ impl AcpHost {
                         return;
                     }
                 };
-                let servers = self.session_servers(&stream_id, app_asked.as_ref(), true);
+                let servers =
+                    self.session_servers(&stream_id, app_asked.as_ref(), true, notes_asked);
                 let rewritten =
                     rewrite_for_agent(&message, &place.folder, &servers).unwrap_or_default();
                 let method = message.value("method").to_qstring();
@@ -6393,6 +6476,7 @@ impl AcpHost {
         message: Object,
         code: Option<CodeSession>,
         app_asked: Option<AppSession>,
+        notes_asked: Option<bool>,
     ) {
         let id = message.value("id").clone();
         let method = message.value("method").to_qstring();
@@ -6429,6 +6513,7 @@ impl AcpHost {
                 ticket,
                 message,
                 app_asked,
+                notes_asked,
             },
         );
     }
@@ -7918,7 +8003,9 @@ fn projects_headers(parts: &[&str], method: &str, max_body: &mut i64) -> Option<
 }
 
 fn chats_headers(parts: &[&str], method: &str, max_body: &mut i64) -> Option<Response> {
-    const ACTIONS: &[&str] = &["send", "start", "stop", "answer", "option", "resume"];
+    const ACTIONS: &[&str] = &[
+        "send", "start", "stop", "answer", "option", "resume", "delete", "rename",
+    ];
     let what = if parts.len() == 2 { parts[1] } else { "" };
     let action = ACTIONS.contains(&what);
     if parts.len() > 2 || (parts.len() == 2 && what != "page" && what != "picture" && !action) {
@@ -7935,6 +8022,35 @@ fn chats_headers(parts: &[&str], method: &str, max_body: &mut i64) -> Option<Res
         MAX_CHAT_SMALL_BODY
     };
     None
+}
+
+/// Optional explicit `_meta["brulion/notes"]: bool` policy on `session/new`, `session/load`, or
+/// `session/resume`, stripped before forwarding to the agent subprocess.
+fn take_notes_access_meta(message: &mut Object) -> Option<bool> {
+    const NOTES_META_KEY: &str = "brulion/notes";
+    let method = message.value("method").to_qstring();
+    if method != "session/new" && method != "session/load" && method != "session/resume" {
+        return None;
+    }
+    let mut params = message.value("params").to_object();
+    if !params.value("_meta").is_object() {
+        return None;
+    }
+    let mut meta = params.value("_meta").to_object();
+    if !meta.contains_key(NOTES_META_KEY) {
+        return None;
+    }
+    let val = meta.remove(NOTES_META_KEY).unwrap_or_default();
+    if meta.is_empty() {
+        params.remove("_meta");
+    } else {
+        params.insert("_meta", meta);
+    }
+    message.insert("params", params);
+    match val {
+        Value::Bool(b) => Some(b),
+        _ => None,
+    }
 }
 
 fn app_error(r: &IpcResponse) -> Response {

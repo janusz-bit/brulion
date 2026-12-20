@@ -1131,9 +1131,9 @@ written, its plan and steps, the diffs of files, its questions, its model and mo
     has at work. What the app answers is passed on bounded as the device takes it (unknown states, paths outside
     `AI/`, a conversation twice left out). A long poll whose device left is dropped; 4 of a device
     and 32 in all wait at once at most (then 429 `too_many_requests`).
-  * `GET chats/page?path=P` → `{path, text}`: the conversation's page as this computer has it (the
-    phone's copy may lag behind the notebook's sync) — a page of the notebook's `AI/` folder only,
-    never an encrypted one (400 `bad_path`), 4 MiB at most (413), 404 when it is not there.
+  * `GET chats/page?path=P` → `{path, text}`: the conversation's transcript as this computer (or,
+    with `device=<id>`, that published device via inbox relay) has it — a conversation path in `AI/`
+    only, never an encrypted note (400 `bad_path`), 4 MiB at most (413), 404 when it is not there.
   * `POST chats/send {path, text, mode: "" | "queue" | "steer", pictures?}` → `{path}`; `POST
     chats/start {project, text, partner?, worktree?, branch?, pictures?}` → `{path}` — a new thread of
     Code mode in the app, in the project's folder or a worktree of it; `POST chats/stop {path}` →
@@ -1141,7 +1141,9 @@ written, its plan and steps, the diffs of files, its questions, its model and mo
     {path, option, value}` → `{path}` — one of its agent's options (`detail.options`: `{id, name,
     description?, boolean?, current, currentName?, choices?: [{value, name, group?}]}`); `POST
     chats/resume {path}` → `{path, resumed}` — its messages held after its turn stopped or failed
-    (`detail.held`) go on.
+    (`detail.held`) go on; `POST chats/delete {path, device?}` → `{path, deleted}` — stops any live
+    ACP session linked to the thread and deletes it; `POST chats/rename {path, title, device?}` →
+    `{path, title}` — renames the thread.
   * `pictures`: `[{name, data}]` — a picture's file name (its folders are dropped) and its bytes in
     base64: a **PNG, JPEG, WebP or GIF** file, by the name's extension and by the bytes' own
     signature (an SVG drawing, a page or anything else called `a.png` is none; a name that says
@@ -1394,10 +1396,11 @@ user with its threads and agents, and acts on them. On the server (GET info's fe
   its app does not run) and every device that publishes through it, each `{id, name, kind, online,
   lastSeen, lastActive, features, scopes}` — `scopes` what the asking device may do there; `you` the
   asking device's own id (one that publishes here finds itself among them).
-* `GET chats?device=<id>` and `POST chats/answer|send|start|stop|option|resume` with `"device"`: a
-  publishing device's conversations (its last publication) and requests for it; without `device`,
-  this host's app as before. Both name the app's partners (`agents: [{id, name, running?}]`, 16 at
-  most: who `chats/start` may name there, each with its conversations at work).
+* `GET chats?device=<id>`, `GET chats/page?device=<id>&path=<p>`, and
+  `POST chats/answer|send|start|stop|option|resume|delete|rename` with `"device"`: a publishing
+  device's conversations (its last publication), transcript relay, and actions for it; without
+  `device`, this host's app as before. Both name the app's partners (`agents: [{id, name, running?}]`,
+  16 at most: who `chats/start` may name there, each with its conversations at work).
 * `POST devices/publish {revision, chats, details?, active, lastActive, allow}` → `{watch}` — a
   device that cannot serve (a phone, the browser) sends its conversations, at most twice a second
   and every 60 s while its app runs; `allow` names which devices may see, steer or start there;
@@ -1409,9 +1412,10 @@ user with its threads and agents, and acts on them. On the server (GET info's fe
 * `GET devices/inbox?wait=25` → `{requests: [{id, method, body}], watch}` (the publishing device's
   reverse channel: what others ask of it, answered at once when someone starts following one of
   its conversations) and `POST devices/done {id, ok, error?, result?}`; a request waits for its
-  `done` 25 s, then 504 `device_asleep`. `result` (16 KiB of JSON at most, else left out) is what
-  the device's app answered — `chats/start`'s new conversation with its `path` — and the asking
-  device gets it with `done: true`.
+  `done` 25 s, then 504 `device_asleep`. `result` (16 KiB of JSON at most for normal actions, or
+  `MAX_REMOTE_PAGE_BYTES + 4096` for `chats/page`, else left out) is what the device's app answered
+  — `chats/start`'s new conversation with its `path`, `chats/page`'s `{path, text}`, etc. — and the
+  asking device gets it with `done: true`.
 * **Scopes** per paired device (`acp-remote.json`): `see`, `steer`, `start`; a device paired before
   them has all three. `brulion-cli acp clients` lists them, `acp grant <device> see,steer` sets them
   (all at once; "" none), `acp revoke <device> --scope steer` takes one back (the device stays
@@ -1421,8 +1425,8 @@ user with its threads and agents, and acts on them. On the server (GET info's fe
 
   | Scope | Endpoints |
   |---|---|
-  | `see` | `GET chats`, `chats/page`, `chats/picture`; `GET streams/<s>/receive`; `GET sessions/<s>/turn`; `GET projects`, `projects/<id>/changes`, `/diff`, `/branches`; `GET terminals/<t>/output` |
-  | `steer` | `POST chats/send`, `stop`, `answer`, `option`, `resume`; `POST streams/<s>/send` (any JSON-RPC to the agent: prompts, permission answers); `POST` / `DELETE sessions/<s>/turn` (answer its question, stop the turn); `POST projects/<id>/commit`, `/push`, `/pr`, `/revert`; `POST terminals/<t>/input`, `/resize` |
+  | `see` | `GET chats`, `chats/page` (local or `?device=`), `chats/picture`; `GET streams/<s>/receive`; `GET sessions/<s>/turn`; `GET projects`, `projects/<id>/changes`, `/diff`, `/branches`; `GET terminals/<t>/output` |
+  | `steer` | `POST chats/send`, `stop`, `answer`, `option`, `resume`, `delete`, `rename`; `POST streams/<s>/send` (any JSON-RPC to the agent: prompts, permission answers); `POST` / `DELETE sessions/<s>/turn` (answer its question, stop the turn); `POST projects/<id>/commit`, `/push`, `/pr`, `/revert`; `POST terminals/<t>/input`, `/resize` |
   | `start` | `POST chats/start`; `POST streams` (a new agent process); `POST projects/<id>/worktrees`, `/terminals` |
   | none | `GET info`, `devices`, `devices/inbox`, `POST devices/publish`, `done` (relayed requests go by the target device's scopes); `DELETE streams/<s>` and `DELETE terminals/<t>` (a device always stops its own) |
 * A client of an older host (no feature `devices`) asks only `GET chats` as today; an older client

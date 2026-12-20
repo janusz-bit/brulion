@@ -6881,16 +6881,56 @@ impl AppShell {
     }
 
     /// Removes the thread's file: the one it was read from or written to, or the one named
-    /// after its id when that holds this thread — never another thread's file.
+    /// after its id when that holds this thread — never another thread's file. For legacy
+    /// `ai-note-*` threads imported from `AI/*.md`, also moves the matching Markdown note to
+    /// `.trash/` so it does not resurrect on reload.
     fn delete_persisted_agent_thread(&mut self, thread_id: &str) {
-        let Some(open) = &self.open else {
+        let Some(root) = self.open.as_ref().map(|o| o.vault.root_path().to_string()) else {
             return;
         };
-        let dir = Self::chats_dir_for_root(open.vault.root_path());
+        let dir = Self::chats_dir_for_root(&root);
         if let Some((name, Some(_))) = self.agent_thread_file(&dir, thread_id) {
             let _ = self.fs.remove_file(&format!("{dir}/{name}"));
         }
         self.agent_thread_files.remove(thread_id);
+
+        if thread_id.starts_with("ai-note-")
+            && let Some(open) = self.open.as_mut()
+        {
+            let matching_paths: Vec<String> = open
+                .vault
+                .files()
+                .into_iter()
+                .filter(|stat| {
+                    stat.path.ends_with(".md")
+                        && !stat.path.starts_with(".trash/")
+                        && brulion_chat::in_folder(&stat.path)
+                        && format!("ai-note-{}", brulion_text::content_hash(&stat.path))
+                            == thread_id
+                })
+                .map(|stat| stat.path)
+                .collect();
+            let mut trashed_any = false;
+            for ai_path in matching_paths {
+                let deleted = delete_path(&mut open.vault, &ai_path, ChangeSource::User);
+                if !deleted.trash_path.is_empty() {
+                    trashed_any = true;
+                    if open.favorites.remove(&ai_path) {
+                        save_favorite(&mut open.vault, &ai_path, false);
+                    }
+                    self.sessions.remove(&ai_path);
+                    self.security.lock_page(&ai_path);
+                }
+            }
+            if trashed_any {
+                open.sync_events();
+                let vault_path = open.vault.root_path().to_string();
+                self.emit(ShellEvent::VaultChanged {
+                    vault_path,
+                    reason: VaultChangeReason::Pages,
+                });
+            }
+        }
     }
 
     fn agents_list(&self) -> AgentsListResult {
@@ -6966,7 +7006,7 @@ impl AppShell {
                 idx
             }
             None => {
-                let id = self.next_id("thread");
+                let id = self.next_thread_id();
                 let raw_title = params
                     .message
                     .as_deref()
@@ -7016,7 +7056,7 @@ impl AppShell {
         };
 
         if let Some(decision) = params.approval_decision {
-            let reply_id = self.next_id("msg");
+            let reply_id = self.next_message_id();
             let lang = self.settings.language;
             let thread = &mut self.agent_threads[pos];
             for msg in &mut thread.messages {
@@ -7074,8 +7114,8 @@ impl AppShell {
             && !raw_text.trim().is_empty()
         {
             let text = raw_text.trim().to_string();
-            let user_msg_id = self.next_id("msg");
-            let assistant_msg_id = self.next_id("msg");
+            let user_msg_id = self.next_message_id();
+            let assistant_msg_id = self.next_message_id();
             let lang = self.settings.language;
             let page_count = self
                 .open
@@ -7173,7 +7213,7 @@ impl AppShell {
 
         let now_ms = self.clock.now_utc_ms();
         let now_label = clock_time(self.clock.now_local().time());
-        let id = self.next_id("thread");
+        let id = self.next_thread_id();
         let title = params
             .title
             .as_deref()
@@ -7287,7 +7327,7 @@ impl AppShell {
             }
             None => {
                 let id = Self::non_empty_trimmed(params.thread_id)
-                    .unwrap_or_else(|| self.next_id("thread"));
+                    .unwrap_or_else(|| self.next_thread_id());
                 let explicit_title = Self::non_empty_trimmed(params.title);
                 let title: String = if let Some(explicit) = explicit_title {
                     explicit.chars().take(80).collect()
@@ -7348,8 +7388,8 @@ impl AppShell {
             || params.question.is_some()
             || params.drawings.is_some();
 
-        let user_msg_id = user_text.is_some().then(|| self.next_id("msg"));
-        let assistant_msg_id = has_assistant_payload.then(|| self.next_id("msg"));
+        let user_msg_id = user_text.is_some().then(|| self.next_message_id());
+        let assistant_msg_id = has_assistant_payload.then(|| self.next_message_id());
         let thread = &mut self.agent_threads[pos];
         if let (Some(user_msg_id), Some(user_text)) = (user_msg_id, user_text) {
             thread.messages.push(AgentMessage {
@@ -9595,6 +9635,45 @@ impl AppShell {
     fn next_id(&mut self, prefix: &str) -> String {
         self.id_counter += 1;
         format!("{prefix}-{}", self.id_counter)
+    }
+
+    /// Generates a restart-safe, cross-device collision-free identifier combining UTC
+    /// milliseconds, the monotonic session counter, and 8 CSPRNG bytes.
+    fn next_unique_id(&mut self, prefix: &str) -> String {
+        self.id_counter = self.id_counter.wrapping_add(1);
+        let ts = u64::try_from(self.clock.now_utc_ms()).unwrap_or(0);
+        let mut rand = [0u8; 8];
+        brulion_crypto::system_random(&mut rand);
+        let mut hex = String::with_capacity(16);
+        for b in rand {
+            use std::fmt::Write as _;
+            let _ = write!(&mut hex, "{b:02x}");
+        }
+        format!("{prefix}-{ts:x}-{}-{hex}", self.id_counter)
+    }
+
+    fn next_thread_id(&mut self) -> String {
+        loop {
+            let candidate = self.next_unique_id("thread");
+            if !self.agent_threads.iter().any(|t| t.id == candidate)
+                && !self.agent_thread_files.contains_key(&candidate)
+            {
+                return candidate;
+            }
+        }
+    }
+
+    fn next_message_id(&mut self) -> String {
+        loop {
+            let candidate = self.next_unique_id("msg");
+            let collides = self
+                .agent_threads
+                .iter()
+                .any(|t| t.messages.iter().any(|m| m.id == candidate));
+            if !collides {
+                return candidate;
+            }
+        }
     }
 }
 

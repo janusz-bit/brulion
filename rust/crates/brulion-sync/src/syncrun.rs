@@ -744,10 +744,10 @@ fn list_local(rc: &RunRc) {
         vault.rescan();
     }
     let mut files = vault.files();
-    // files() omits .brulion/**; notebook_data_files() adds config, dictionary, and comments,
-    // chat_data_files() the persisted AI chat threads (.brulion/chats/*.json).
+    // files() omits .brulion/**; notebook_data_files() adds config, dictionary, and comments.
+    // Persisted AI chats (.brulion/chats/*.json) stay device-local and sync exclusively via
+    // live Tailscale/ACP.
     files.extend(vault.notebook_data_files());
-    files.extend(vault.chat_data_files());
     let mut r = rc.borrow_mut();
     for stat in files {
         if !stat.is_dir && is_syncable_path(&stat.path) {

@@ -359,6 +359,8 @@ pub fn run() {
                 remote_threads::acp_remote_thread_answer,
                 remote_threads::acp_remote_thread_option,
                 remote_threads::acp_remote_thread_resume,
+                remote_threads::acp_remote_thread_delete,
+                remote_threads::acp_remote_thread_rename,
                 remote_threads::acp_remote_project_branches,
                 remote_threads::acp_remote_project_changes,
                 remote_threads::acp_remote_terminal_open,

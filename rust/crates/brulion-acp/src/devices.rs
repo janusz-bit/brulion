@@ -53,21 +53,33 @@ pub const OWN_APP_TOKEN_VARIABLE: &str = "BRULION_ACP_OWN_TOKEN";
 /// What a device's answer to a request may carry back to the device that asked, in bytes of JSON at
 /// most.
 pub const MAX_INBOX_RESULT_BYTES: usize = 16 * 1024;
+/// What a device's answer to a relayed `chats/page` transcript request may carry back, in bytes of
+/// JSON at most.
+pub const MAX_INBOX_PAGE_RESULT_BYTES: usize = crate::appchats::MAX_REMOTE_PAGE_BYTES + 4096;
 
 const MAX_ID_LENGTH: usize = 64;
 const MAX_NAME_LENGTH: usize = 64;
 const MAX_FEATURES: usize = 16;
 
-/// The chats/… requests a publishing device is asked through its inbox (GET chats and chats/page
-/// are answered by the host from the device's last publication).
-const INBOX_ENDPOINTS: [&str; 6] = [
+/// The chats/… action requests a publishing device is asked through its inbox (GET chats is
+/// answered by the host from the device's last publication; GET chats/page is relayed via the
+/// inbox under `Scope::See` as well).
+const INBOX_ENDPOINTS: [&str; 8] = [
     "chats/send",
     "chats/start",
     "chats/stop",
     "chats/answer",
     "chats/option",
     "chats/resume",
+    "chats/delete",
+    "chats/rename",
 ];
+
+/// Whether `endpoint` may be relayed through a publishing device's inbox (`chats/page` under
+/// `Scope::See`, `chats/start` under `Scope::Start`, and steering actions under `Scope::Steer`).
+pub fn is_inbox_endpoint(endpoint: &str) -> bool {
+    endpoint == "chats/page" || INBOX_ENDPOINTS.contains(&endpoint)
+}
 
 fn valid_id(id: &str) -> bool {
     !id.is_empty()
@@ -504,7 +516,7 @@ impl InboxRequest {
             endpoint: string(o, "endpoint"),
             body: object(o, "body"),
         };
-        if !valid_id(&r.id) || scope_for(&r.endpoint).unwrap_or(Scope::See) == Scope::See {
+        if !valid_id(&r.id) || !is_inbox_endpoint(&r.endpoint) {
             return None;
         }
         Some(r)

@@ -838,17 +838,23 @@ phone                         host (acp serve of a paired computer)        deskt
   the list is read again every 8 s while the view is open, also when no computer is paired here.
 * **Followed live and steered**: a thread's row opens `RemoteThreadCanvas` as a computer's does.
   Every `acp_remote_thread_*` command takes the `<host>~<device>` id and names the device to the
-  host (`device=` in the query of `GET chats`, `device` in the body of `chats/…`), so the canvas
-  long-polls `GET chats?device=…&since=&wait=&path=` (which also makes the phone publish that
-  thread's details) and its composer, Stop, answers and options go to the phone's inbox (text
-  only: a published device takes no pictures, "Pictures in a remote thread"). A phone
-  asleep answers nothing: the host's "The device did not answer: it may be asleep" is shown.
+  host (`device=` in the query of `GET chats` and `GET chats/page`, `device` in the body of
+  `chats/…`), so the canvas long-polls `GET chats?device=…&since=&wait=&path=` (which also makes
+  the phone publish that thread's details), fetches its transcript via
+  `GET chats/page?device=<id>&path=<p>` (relayed through the device's inbox under scope `see`,
+  with a dedicated payload limit of `MAX_REMOTE_PAGE_BYTES + 4096`), and sends composer messages,
+  Stop, answers, options, delete, and rename (`chats/delete`, `chats/rename` under scope `steer`)
+  to the phone's inbox (text only: a published device takes no pictures, "Pictures in a remote
+  thread"). A phone asleep answers nothing: the host's "The device did not answer: it may be
+  asleep" is shown.
   The open canvas starts from the thread's row as it was when opened and keeps itself current
   from then on: the list's own look every 8 s does not restart it (its transcript was cleared and
   read again with each look before).
-  The thread's messages are this computer's own copy of it (`.brulion/chats/<id>.json`, which the
-  notebook's sync brings: a host has no page of a device, `GET chats/page?device=` is 404); without
-  a copy yet the canvas shows the live state alone.
+  Regular vault sync (WebDAV/Nextcloud, Folder, Syncthing `.stignore`) never synchronizes
+  `.brulion/chats/`: all AI chats and Code/Agent threads sync exclusively via live Tailscale/ACP,
+  backed by a bounded device-local offline cache (`<app_data>/remote-threads-cache.json`) so
+  previously synced host overviews and transcripts remain readable when a paired host is offline
+  (`cached: true`, `lastSyncedAt`).
 * **Not there**: `active: false` when the phone's app goes to the background and `lastActive` (the
   host tells asleep from `lastSeen`); a switch per device for what others may do (`allow` is every
   paired device, the host's scopes the limit); publishing from the browser build; Android keeping

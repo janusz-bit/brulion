@@ -108,6 +108,8 @@ fn the_scope_a_request_needs() {
         ("Stop", "chats/stop", Some(Scope::Steer)),
         ("an option", "chats/option", Some(Scope::Steer)),
         ("held messages", "chats/resume", Some(Scope::Steer)),
+        ("delete a thread", "chats/delete", Some(Scope::Steer)),
+        ("rename a thread", "chats/rename", Some(Scope::Steer)),
         ("not a chats request", "projects", None),
         ("a near miss", "chats/answers", None),
     ];
@@ -386,6 +388,9 @@ fn inbox_requests() {
     let rows = [
         ("an answer", request("req_1", "chats/answer"), true),
         ("a new thread", request("req_2", "chats/start"), true),
+        ("a page transcript", request("req_2b", "chats/page"), true),
+        ("delete a thread", request("req_2c", "chats/delete"), true),
+        ("rename a thread", request("req_2d", "chats/rename"), true),
         (
             "its list (the host answers it)",
             request("req_3", "chats"),

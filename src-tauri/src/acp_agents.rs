@@ -35,8 +35,10 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use brulion_acp::{
-    Block, Client, ClientEvent, Failure as AcpFailure, LineSink, McpServer, PROTOCOL_VERSION,
-    Permission, SessionInfo, TurnInput, TurnState, Via, devices, hostoffer, remote,
+    APP_FEATURE, Block, CODE_FEATURE, CODE_META_KEY, Client, ClientEvent, CodeSession,
+    Failure as AcpFailure, LineSink, McpServer, PROTOCOL_VERSION, Permission, SCRATCH_FEATURE,
+    SCRATCH_PROJECT, SessionInfo, TurnInput, TurnState, Via, devices, hostoffer, is_project_id,
+    project_slug, remote,
 };
 use brulion_agentlimits::{
     Failure as LimitsFailure, Kind as LimitWindowKind, Level as LimitLevel, Limits, MAX_BODY_BYTES,
@@ -1462,7 +1464,7 @@ impl RemoteAcpStreamTransport {
         let open_url = remote::remote_url(&base_url, "streams").to_encoded();
         let body = serde_json::json!({
             "agent": agent_id,
-            "features": ["app"],
+            "features": [APP_FEATURE, CODE_FEATURE, SCRATCH_FEATURE],
         });
 
         let (stream_id, remote_root) = tauri::async_runtime::block_on(async {
@@ -1705,6 +1707,7 @@ struct SessionThreadCtx<R: Runtime> {
     agent_id: String,
     working_dir: String,
     mcp_servers: Vec<McpServer>,
+    session_meta: QtObject,
     resume_acp_session_id: Option<String>,
     /// Prepended once on the very first prompt turn of a fresh session (handoff history); cleared
     /// once dispatched.
@@ -2488,6 +2491,7 @@ fn dispatch_prompt_turn<R: Runtime>(
         mode.as_deref(),
     );
     apply_bool_config(&mut input.config, &ctx.initial_bool_config);
+    input.session_meta = ctx.session_meta.clone();
     if client.prompt(&ctx.session_id, input) {
         // Consume one-shot handoff context and initial config only once accepted.
         ctx.first_prompt_context = None;
@@ -2551,6 +2555,7 @@ fn run_session_thread<R: Runtime>(mut ctx: SessionThreadCtx<R>) {
         &ctx.initial_config,
     );
     apply_bool_config(&mut open_input.config, &ctx.initial_bool_config);
+    open_input.session_meta = ctx.session_meta.clone();
     client.open(&ctx.session_id, open_input);
     let mut tracker = TurnTracker::new();
 
@@ -3170,6 +3175,15 @@ impl AcpAgentsRuntime {
             .unwrap_or_else(|| env::temp_dir().join("brulion-acp-projects.json"))
     }
 
+    /// Location of the persistent device-local offline cache for Tailscale/ACP remote threads
+    /// (`<app_data>/remote-threads-cache.json`).
+    pub(crate) fn remote_threads_cache_path(&self) -> Option<PathBuf> {
+        self.state_path
+            .as_deref()
+            .and_then(Path::parent)
+            .map(|p| p.join("remote-threads-cache.json"))
+    }
+
     pub(crate) fn paired_devices_raw(&self) -> Vec<PersistedAcpDevice> {
         self.load_persisted_state().acp_devices
     }
@@ -3675,6 +3689,7 @@ impl AcpAgentsRuntime {
             resolved_cwd,
             agent_name,
             mcp_servers,
+            session_meta,
             effective_notes_access,
             child_arc,
             stdin_writer,
@@ -3709,6 +3724,12 @@ impl AcpAgentsRuntime {
             } else {
                 ".".to_owned()
             };
+            let remote_meta = build_remote_session_meta(
+                &spec.project,
+                &spec.working_dir,
+                &spec.branch,
+                spec.notes_access,
+            );
             let (tx, rx) = mpsc::channel::<SessionMsg>();
             let recv_transport = Arc::clone(&transport);
             let tx_recv = tx.clone();
@@ -3717,7 +3738,8 @@ impl AcpAgentsRuntime {
                 cwd,
                 label,
                 Vec::new(),
-                false,
+                remote_meta,
+                spec.notes_access,
                 Arc::new(Mutex::new(None)),
                 Arc::new(Mutex::new(None)),
                 Some(transport),
@@ -3864,6 +3886,7 @@ impl AcpAgentsRuntime {
                 resolved_cwd,
                 agent_name,
                 local_mcp_servers,
+                QtObject::new(),
                 notes_attached,
                 Arc::new(Mutex::new(Some(child))),
                 Arc::new(Mutex::new(child_stdin)),
@@ -3947,6 +3970,7 @@ impl AcpAgentsRuntime {
             agent_id: resolved_agent_id,
             working_dir: resolved_cwd,
             mcp_servers,
+            session_meta,
             resume_acp_session_id: spec
                 .resume_acp_session_id
                 .map(|s| s.trim().to_owned())
@@ -5878,6 +5902,10 @@ where
             let removed = persisted.acp_devices.len() < before;
             if removed {
                 runtime.save_persisted_state(&persisted)?;
+                crate::remote_threads::purge_remote_threads_cache_for_device(
+                    runtime.remote_threads_cache_path().as_deref(),
+                    target_id,
+                );
             }
             if persisted.acp_devices.is_empty() && notebook_offers.is_empty() && !has_share_activity
             {
@@ -6660,6 +6688,108 @@ where
     }
 }
 
+/// Builds `_meta` sent on `session/new` / `session/resume` / `session/load` for a paired remote
+/// ACP host stream (`target_device_id`): attaches `CODE_META_KEY` (`"brulion/code"`) whenever a
+/// Code or scratch project is set so the host runs in that project/worktree rather than its vault
+/// root, and explicitly records `"brulion/notes"` so `notes_access` is respected on the host.
+fn build_remote_session_meta(
+    project: &str,
+    working_dir: &str,
+    branch: &str,
+    notes_access: bool,
+) -> QtObject {
+    const NOTES_META_KEY: &str = "brulion/notes";
+    let mut meta = QtObject::new();
+    meta.insert(NOTES_META_KEY, QtValue::Bool(notes_access));
+
+    let trimmed_proj = project.trim();
+    let is_notes_label = trimmed_proj.is_empty()
+        || trimmed_proj.eq_ignore_ascii_case("notes")
+        || trimmed_proj.eq_ignore_ascii_case("notatki")
+        || trimmed_proj.eq_ignore_ascii_case("notizen");
+    if !is_notes_label {
+        let code_session = if trimmed_proj.eq_ignore_ascii_case(SCRATCH_PROJECT) {
+            let thread_name = Path::new(working_dir.trim())
+                .file_name()
+                .and_then(|n| n.to_str())
+                .map(str::trim)
+                .filter(|s| is_project_id(s))
+                .unwrap_or("scratch")
+                .to_owned();
+            CodeSession {
+                project: SCRATCH_PROJECT.to_owned(),
+                worktree: String::new(),
+                branch: String::new(),
+                thread: thread_name,
+            }
+        } else {
+            let proj_id = if is_project_id(trimmed_proj) {
+                trimmed_proj.to_owned()
+            } else {
+                project_slug(trimmed_proj)
+            };
+            let wt = working_dir.trim();
+            let is_abs = wt.starts_with('/')
+                || (wt.len() >= 3
+                    && wt.as_bytes()[0].is_ascii_alphabetic()
+                    && wt.as_bytes()[1] == b':');
+            CodeSession {
+                project: proj_id,
+                worktree: if is_abs { wt.to_owned() } else { String::new() },
+                branch: branch.trim().to_owned(),
+                thread: String::new(),
+            }
+        };
+        if !code_session.project.is_empty() {
+            meta.insert(CODE_META_KEY, code_session.to_json());
+        }
+    }
+    meta
+}
+
+/// Writes `.brulion/config.json` atomically via a `.brulion-tmp-*` sibling file, skipping the
+/// write completely when the parsed JSON object or serialized bytes did not change (preventing
+/// spurious filesystem-watcher full reloads).
+fn write_vault_config_atomic_if_changed(
+    cfg_path: &Path,
+    original_obj: &QtObject,
+    existing_raw: &[u8],
+    updated_obj: &QtObject,
+) {
+    if updated_obj == original_obj {
+        return;
+    }
+    let out = brulion_qtjson::to_json(
+        &QtValue::Object(updated_obj.clone()),
+        brulion_qtjson::JsonFormat::Indented,
+    );
+    if out.as_bytes() == existing_raw {
+        return;
+    }
+    let Some(parent) = cfg_path.parent() else {
+        return;
+    };
+    let tmp_name = format!(
+        ".brulion-tmp-config-{}-{}.json",
+        std::process::id(),
+        next_id("cfg")
+    );
+    let tmp_path = parent.join(tmp_name);
+    let write_ok = fs::File::create(&tmp_path)
+        .and_then(|mut file| {
+            file.write_all(out.as_bytes())?;
+            file.sync_all()
+        })
+        .is_ok();
+    if write_ok {
+        if fs::rename(&tmp_path, cfg_path).is_err() {
+            let _ = fs::remove_file(&tmp_path);
+        }
+    } else {
+        let _ = fs::remove_file(&tmp_path);
+    }
+}
+
 fn remove_share_host_offer_from_vault(vault_root: &str, prev_status: &AcpShareStatusDto) {
     let cfg_path = Path::new(vault_root).join(".brulion").join("config.json");
     if let Ok(raw) = fs::read(&cfg_path)
@@ -6669,11 +6799,7 @@ fn remove_share_host_offer_from_vault(vault_root: &str, prev_status: &AcpShareSt
         if let Some(ref ts_url) = prev_status.tailscale_url {
             updated = hostoffer::without_host_offer(&updated, ts_url);
         }
-        let out = brulion_qtjson::to_json(
-            &QtValue::Object(updated),
-            brulion_qtjson::JsonFormat::Indented,
-        );
-        let _ = fs::write(&cfg_path, out);
+        write_vault_config_atomic_if_changed(&cfg_path, &obj, &raw, &updated);
     }
 }
 
@@ -6696,7 +6822,7 @@ fn publish_share_host_offer_to_vault(
     if let Ok(raw) = fs::read(&cfg_path)
         && let Ok(QtValue::Object(obj)) = parse_qtjson(&raw)
     {
-        let mut base = obj;
+        let mut base = obj.clone();
         if let Some(prev) = prev_status {
             base = hostoffer::without_host_offer(&base, &prev.lan_url);
             if let Some(ref ts_url) = prev.tailscale_url {
@@ -6726,11 +6852,7 @@ fn publish_share_host_offer_to_vault(
             agents: offered_agents,
         };
         let updated = hostoffer::with_host_offer(&base, &offer);
-        let out = brulion_qtjson::to_json(
-            &QtValue::Object(updated),
-            brulion_qtjson::JsonFormat::Indented,
-        );
-        let _ = fs::write(&cfg_path, out);
+        write_vault_config_atomic_if_changed(&cfg_path, &obj, &raw, &updated);
     }
 }
 
@@ -10143,5 +10265,77 @@ for raw in sys.stdin:
                 .stop_session_sync(&resumed.session_id)
                 .expect("stop resumed")
         );
+    }
+
+    #[test]
+    fn remote_session_meta_carries_code_project_worktree_branch_and_notes_access() {
+        // 1. Code project with worktree + branch and notes_access=false
+        let meta = build_remote_session_meta(
+            "Spiżarnia",
+            "/srv/worktrees/spizarnia/feat-zolw",
+            "brulion/feat-zolw",
+            false,
+        );
+        assert_eq!(meta.value("brulion/notes"), &QtValue::Bool(false));
+        let code = CodeSession::from_json(meta.value(CODE_META_KEY)).expect("brulion/code present");
+        assert_eq!(code.project, project_slug("Spiżarnia"));
+        assert_eq!(code.worktree, "/srv/worktrees/spizarnia/feat-zolw");
+        assert_eq!(code.branch, "brulion/feat-zolw");
+
+        // 2. Code project with notes_access=true keeps both brulion/code and brulion/notes=true
+        let meta_with_notes = build_remote_session_meta("brulion", "", "main", true);
+        assert_eq!(meta_with_notes.value("brulion/notes"), &QtValue::Bool(true));
+        let code2 = CodeSession::from_json(meta_with_notes.value(CODE_META_KEY)).expect("code");
+        assert_eq!(code2.project, "brulion");
+        assert!(code2.worktree.is_empty());
+        assert_eq!(code2.branch, "main");
+
+        // 3. Scratch project encodes SCRATCH_PROJECT with valid thread name
+        let scratch =
+            build_remote_session_meta("scratch", "/tmp/scratch/2026-12-20-test", "", false);
+        let code_scratch =
+            CodeSession::from_json(scratch.value(CODE_META_KEY)).expect("scratch code");
+        assert!(code_scratch.is_scratch());
+        assert_eq!(code_scratch.thread, "2026-12-20-test");
+
+        // 4. Notes labels omit brulion/code while preserving explicit notes_access
+        for label in ["", "Notes", "Notatki", "Notizen"] {
+            let notes_meta = build_remote_session_meta(label, "", "", true);
+            assert!(!notes_meta.contains_key(CODE_META_KEY), "label={label}");
+            assert_eq!(notes_meta.value("brulion/notes"), &QtValue::Bool(true));
+        }
+    }
+
+    #[test]
+    fn write_vault_config_atomic_skips_unchanged_and_replaces_when_changed() {
+        let dir = tempfile::tempdir().unwrap();
+        let cfg_dir = dir.path().join(".brulion");
+        fs::create_dir_all(&cfg_dir).unwrap();
+        let cfg_path = cfg_dir.join("config.json");
+        let initial = br#"{"language": "pl"}"#;
+        fs::write(&cfg_path, initial).unwrap();
+        let QtValue::Object(obj) = parse_qtjson(initial).unwrap() else {
+            panic!("expected object");
+        };
+
+        // Unchanged object must not rewrite the file (exact bytes remain intact, no temp files).
+        write_vault_config_atomic_if_changed(&cfg_path, &obj, initial, &obj);
+        assert_eq!(fs::read(&cfg_path).unwrap(), initial);
+
+        // Changed object atomically writes new content and leaves no .brulion-tmp-* leftovers.
+        let mut updated = obj.clone();
+        updated.insert("theme", QtValue::from("dark"));
+        write_vault_config_atomic_if_changed(&cfg_path, &obj, initial, &updated);
+        let written = fs::read(&cfg_path).unwrap();
+        let QtValue::Object(parsed) = parse_qtjson(&written).unwrap() else {
+            panic!("expected object");
+        };
+        assert_eq!(parsed.value("theme").to_qstring(), "dark");
+        let leftovers: Vec<_> = fs::read_dir(&cfg_dir)
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .filter(|e| e.file_name().to_string_lossy().contains(".brulion-tmp-"))
+            .collect();
+        assert!(leftovers.is_empty(), "temp file leaked: {leftovers:?}");
     }
 }

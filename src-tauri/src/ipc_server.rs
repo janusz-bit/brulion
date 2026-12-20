@@ -6077,6 +6077,12 @@ fn dispatch_sync_method<R: Runtime>(
         "chatResume" => {
             crate::remote_threads::host_chat_resume(app, params).map_err(MethodFailure::from)
         }
+        "chatDelete" => {
+            crate::remote_threads::host_chat_delete(app, params).map_err(MethodFailure::from)
+        }
+        "chatRename" => {
+            crate::remote_threads::host_chat_rename(app, params).map_err(MethodFailure::from)
+        }
         "chatPartners" => {
             crate::remote_threads::host_chat_partners(app).map_err(MethodFailure::from)
         }
@@ -7894,7 +7900,7 @@ done
         );
         assert!(started.ok, "chatStart failed: {}", started.message);
         let path = started.result["path"].as_str().expect("path").to_owned();
-        assert!(path.starts_with("AI/acp--"), "{path}");
+        assert!(path.starts_with("AI/thread--"), "{path}");
         assert!(brulion_acp::is_remote_chat_path(&path), "{path}");
         let thread_id = started.result["thread"]["id"]
             .as_str()
@@ -7907,7 +7913,7 @@ done
             .as_str()
             .expect("threadPath")
             .to_owned();
-        assert!(thread_path.starts_with("AI/thread--"), "{thread_path}");
+        assert_eq!(path, thread_path);
 
         // `agents.list` — what the Agents view's sidebar shows — has the thread, and the
         // conversation is listed once, by the path `chatStart` gave.
@@ -7985,6 +7991,23 @@ done
             );
             std::thread::sleep(Duration::from_millis(20));
         }
+
+        // `chatRename` and `chatDelete` work over desktop IPC using the canonical path.
+        let renamed = stage.call(
+            "chatRename",
+            serde_json::json!({ "path": path, "title": "Przemianowany wątek żółwia" }),
+        );
+        assert!(renamed.ok, "chatRename failed: {}", renamed.message);
+        assert_eq!(renamed.result["title"], "Przemianowany wątek żółwia");
+        assert_eq!(
+            conversations_named(&mut stage, "Przemianowany wątek żółwia").len(),
+            1
+        );
+
+        let deleted = stage.call("chatDelete", serde_json::json!({ "path": path }));
+        assert!(deleted.ok, "chatDelete failed: {}", deleted.message);
+        assert_eq!(deleted.result["deleted"], true);
+        assert!(conversations_named(&mut stage, "Przemianowany wątek żółwia").is_empty());
     }
 
     const PNG_BYTES: &[u8] = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR";

@@ -8802,6 +8802,10 @@ export interface RemoteHostStateDto {
   /** What this device may do on a published device's threads. */
   canSteer?: boolean;
   canStart?: boolean;
+  /** True when hydrated from the device-local offline cache. */
+  cached?: boolean;
+  /** When this device's remote overview was last synced live (ISO 8601, UTC). */
+  lastSyncedAt?: string;
 }
 
 export interface RemoteOverviewDto {
@@ -8848,6 +8852,10 @@ export interface RemoteThreadSnapshotDto {
   messages: RemoteThreadMessageDto[];
   pageLoaded: boolean;
   error?: string;
+  /** True when returned from the device-local offline cache. */
+  cached?: boolean;
+  /** When this transcript was last synced live (ISO 8601, UTC). */
+  lastSyncedAt?: string;
 }
 
 export interface RemoteActionResultDto {
@@ -9293,6 +9301,8 @@ export async function acpRemoteThreadRead(args: {
     messages: Array.isArray(res?.messages) ? res.messages : [],
     pageLoaded: Boolean(res?.pageLoaded),
     ...(typeof res?.error === 'string' ? { error: res.error } : {}),
+    ...(typeof res?.cached === 'boolean' ? { cached: res.cached } : {}),
+    ...(typeof res?.lastSyncedAt === 'string' ? { lastSyncedAt: res.lastSyncedAt } : {}),
   };
 }
 
@@ -9403,6 +9413,27 @@ export async function acpRemoteThreadResume(
     return { ok: false, path };
   }
   return invoke<RemoteActionResultDto>('acp_remote_thread_resume', { deviceId, path });
+}
+
+export async function acpRemoteThreadDelete(
+  deviceId: string,
+  path: string,
+): Promise<RemoteActionResultDto> {
+  if (!isTauriRuntime()) {
+    return { ok: false, path };
+  }
+  return invoke<RemoteActionResultDto>('acp_remote_thread_delete', { deviceId, path });
+}
+
+export async function acpRemoteThreadRename(
+  deviceId: string,
+  path: string,
+  title: string,
+): Promise<RemoteActionResultDto> {
+  if (!isTauriRuntime()) {
+    return { ok: false, path };
+  }
+  return invoke<RemoteActionResultDto>('acp_remote_thread_rename', { deviceId, path, title });
 }
 
 export async function acpRemoteProjectBranches(

@@ -115,6 +115,30 @@ pub async fn rpc<R: Runtime>(
         }
     }
 
+    // Stop any live ACP session or streaming built-in AI turn linked to a deleted thread so
+    // background agents do not keep running as orphans after deletion.
+    if outcome.result.is_ok() && method_for_reminders == "agents.delete" {
+        if let Some(tid) = params_for_automation
+            .get("threadId")
+            .and_then(serde_json::Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned)
+        {
+            if let Some(ai_rt) = app.try_state::<crate::ai::AiStreamRuntime>() {
+                ai_rt.cancel_by_thread(&tid);
+            }
+            let app_stop = app.clone();
+            let _ = tauri::async_runtime::spawn_blocking(move || {
+                crate::remote_threads::stop_acp_sessions_for_deleted_thread(&app_stop, &tid);
+                crate::acp_agents::bump_chat_live_revision();
+            })
+            .await;
+        } else {
+            crate::acp_agents::bump_chat_live_revision();
+        }
+    }
+
     // Dispatch reactive vault automation rules asynchronously without blocking the RPC response.
     if let Ok(ref res_val) = outcome.result {
         for ev in

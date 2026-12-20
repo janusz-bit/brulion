@@ -16,8 +16,9 @@ use std::fmt;
 use brulion_acp::isotime::{iso_ms, parse_iso_ms};
 use brulion_acp::{
     CHATS_FEATURE, DevicePublication, INBOX_WAIT_SECONDS, InboxRequest, MAX_DEVICES,
-    MAX_INBOX_REQUESTS, MAX_INBOX_RESULT_BYTES, MAX_WATCHED, RemoteDevice, RemoteDevices, Scope,
-    Scopes, is_remote_chat_path, scope_for, scope_names,
+    MAX_INBOX_PAGE_RESULT_BYTES, MAX_INBOX_REQUESTS, MAX_INBOX_RESULT_BYTES, MAX_WATCHED,
+    RemoteDevice, RemoteDevices, Scope, Scopes, is_inbox_endpoint, is_remote_chat_path, scope_for,
+    scope_names,
 };
 use brulion_qt::{dir_file_path, eq_ignoring_case, left};
 use brulion_qtjson::{JsonFormat, Object, Value, parse, to_json};
@@ -76,6 +77,8 @@ struct PendingRelay {
     device: String,
     /// The paired device that asked: its requests end when it is unpaired.
     asker: String,
+    /// Relayed endpoint (e.g. `"chats/page"`, `"chats/send"`), used to pick the result size cap.
+    endpoint: String,
     reply: Reply,
     deadline: u64,
 }
@@ -294,24 +297,30 @@ impl AcpDevices {
     /// `POST devices/done` from `id`: `{id, ok, code?, message?, result?}`.
     pub fn done(&mut self, id: &str, body: &Object) -> Response {
         let request_id = body.value("id").to_qstring();
-        let matches_device = self
+        let Some(endpoint) = self
             .pending
             .get(&request_id)
-            .is_some_and(|p| p.device == id);
-        if !matches_device {
+            .filter(|p| p.device == id)
+            .map(|p| p.endpoint.clone())
+        else {
             return api_error(404, "not_found", "No such request waits for this device");
-        }
+        };
         let now_utc = self.clock.now_utc_ms();
         self.devices
             .entry(id.to_owned())
             .or_default()
             .last_seen_utc_ms = Some(now_utc);
 
+        let max_result_bytes = if endpoint == "chats/page" {
+            MAX_INBOX_PAGE_RESULT_BYTES
+        } else {
+            MAX_INBOX_RESULT_BYTES
+        };
         let response = if body.value("ok").to_bool() {
             let mut answer = Object::new();
             if let Some(result_obj) = body.value("result").as_object() {
                 let compact = to_json(&Value::Object(result_obj.clone()), JsonFormat::Compact);
-                if compact.len() <= MAX_INBOX_RESULT_BYTES {
+                if compact.len() <= max_result_bytes {
                     answer = result_obj.clone();
                 }
             }
@@ -372,7 +381,8 @@ impl AcpDevices {
         }
     }
 
-    /// `POST chats/send|start|stop|answer|option|resume` for `id` from `asker`.
+    /// Relays `chats/page` (`Scope::See`), `chats/start` (`Scope::Start`), or steering actions
+    /// (`chats/send|stop|answer|option|resume|delete|rename`, `Scope::Steer`) for `id` from `asker`.
     pub fn relay(&mut self, asker: &Asker, id: &str, endpoint: &str, body: &Object, reply: Reply) {
         let Some(d) = self.devices.get(id).filter(|d| d.published) else {
             self.ready.push((
@@ -381,8 +391,10 @@ impl AcpDevices {
             ));
             return;
         };
-        let needed = scope_for(endpoint);
-        let Some(needed) = needed.filter(|&s| s != Scope::See) else {
+        let needed = is_inbox_endpoint(endpoint)
+            .then(|| scope_for(endpoint))
+            .flatten();
+        let Some(needed) = needed else {
             self.ready.push((
                 reply,
                 api_error(404, "not_found", "No such request for a device"),
@@ -420,6 +432,7 @@ impl AcpDevices {
             PendingRelay {
                 device: id.to_owned(),
                 asker: asker.id.clone(),
+                endpoint: endpoint.to_owned(),
                 reply,
                 deadline: now_mono.saturating_add(wait_ms),
             },

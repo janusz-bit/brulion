@@ -792,3 +792,84 @@ fn a_poll_let_go_for_a_newer_one_does_not_count_as_handing_the_watch_list_over()
     let told = find(&answers, again).expect("the newer poll hears the change at once");
     assert!(watch_of(told).is_empty());
 }
+
+#[test]
+fn chats_page_delete_and_rename_relay_enforce_scopes_and_page_size_limit() {
+    let mut relay = Relay::new();
+    relay.publish_with(5, &[(COMPUTER, &["see"]), ("*", &["see", "steer"])]);
+    relay.devices.set_relay_wait_seconds(60);
+    let viewer = asker(COMPUTER, Scopes::of(Scope::See));
+    let steerer = asker("dev_laptop", Scopes::ALL);
+    let blocked = asker("dev_blocked", Scopes::NONE);
+
+    // 1. chats/page requires Scope::See (not Steer) and allows results larger than 16 KiB.
+    let mut page_body = Object::new();
+    page_body.insert("path", THREAD);
+    let blocked_reply = relay.reply();
+    relay
+        .devices
+        .relay(&blocked, PHONE, "chats/page", &page_body, blocked_reply);
+    let blocked_ans = relay.answer_to(blocked_reply).expect("403 scope see");
+    assert_eq!(blocked_ans.status, 403);
+    assert_eq!(error_code(&blocked_ans), "scope");
+
+    let page_reply = relay.reply();
+    relay
+        .devices
+        .relay(&viewer, PHONE, "chats/page", &page_body, page_reply);
+    assert!(relay.answer_to(page_reply).is_none());
+
+    let reqs = relay.inbox_requests();
+    assert_eq!(reqs.len(), 1);
+    assert_eq!(reqs[0].value("endpoint").to_qstring(), "chats/page");
+    let req_id = reqs[0].value("id").to_qstring();
+
+    // Return a 40 KiB transcript with Polish diacritics (> MAX_INBOX_RESULT_BYTES = 16 KiB).
+    let transcript = format!("### User\n{}\n", "Zażółć gęślą jaźń! ".repeat(1800));
+    assert!(transcript.len() > MAX_INBOX_RESULT_BYTES);
+    let mut page_res = Object::new();
+    page_res.insert("path", THREAD);
+    page_res.insert("text", transcript.as_str());
+    let mut done = Object::new();
+    done.insert("id", req_id.as_str());
+    done.insert("ok", true);
+    done.insert("result", page_res);
+    assert_eq!(relay.devices.done(PHONE, &done).status, 200);
+
+    let answered = relay.answer_to(page_reply).expect("page delivered");
+    assert_eq!(answered.status, 200);
+    let answered_json = json(&answered);
+    assert_eq!(answered_json.value("path").to_qstring(), THREAD);
+    assert_eq!(answered_json.value("text").to_qstring(), transcript);
+
+    // 2. chats/delete and chats/rename require Scope::Steer.
+    let mut del_body = Object::new();
+    del_body.insert("path", THREAD);
+    let deny_del = relay.reply();
+    relay
+        .devices
+        .relay(&viewer, PHONE, "chats/delete", &del_body, deny_del);
+    assert_eq!(relay.answer_to(deny_del).unwrap().status, 403);
+
+    let mut ren_body = Object::new();
+    ren_body.insert("path", THREAD);
+    ren_body.insert("title", "Nowy żółty wątek");
+    let deny_ren = relay.reply();
+    relay
+        .devices
+        .relay(&viewer, PHONE, "chats/rename", &ren_body, deny_ren);
+    assert_eq!(relay.answer_to(deny_ren).unwrap().status, 403);
+
+    let ok_del = relay.reply();
+    relay
+        .devices
+        .relay(&steerer, PHONE, "chats/delete", &del_body, ok_del);
+    let ok_ren = relay.reply();
+    relay
+        .devices
+        .relay(&steerer, PHONE, "chats/rename", &ren_body, ok_ren);
+    let reqs = relay.inbox_requests();
+    assert_eq!(reqs.len(), 2);
+    assert_eq!(reqs[0].value("endpoint").to_qstring(), "chats/delete");
+    assert_eq!(reqs[1].value("endpoint").to_qstring(), "chats/rename");
+}

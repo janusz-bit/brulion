@@ -978,6 +978,27 @@ fn build_methods() -> Vec<MethodSpec> {
             ],
         )
     });
+    // Deleting or renaming a conversation: allowed for the user and paired remote devices (share),
+    // never for an AI agent's own chat grant.
+    out.push(MethodSpec {
+        share: true,
+        ..method(
+            "chatDelete",
+            "Stop any live agent session for a conversation and delete the thread",
+            vec![param("path", T::String, true)],
+        )
+    });
+    out.push(MethodSpec {
+        share: true,
+        ..method(
+            "chatRename",
+            "Rename a conversation thread",
+            vec![
+                param("path", T::String, true),
+                param("title", T::String, true),
+            ],
+        )
+    });
     // A webhook's request: only for the app's own hook server.
     out.push(MethodSpec {
         hook: true,

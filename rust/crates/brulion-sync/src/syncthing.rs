@@ -181,6 +181,9 @@ pub fn stignore_template() -> String {
 /.brulion/ext-approvals.json\n\
 /.brulion/extensions\n\
 \n\
+// Czaty AI i wątki agentów zostają lokalnie na każdym urządzeniu i synchronizują się na żywo przez Tailscale/ACP.\n\
+/.brulion/chats\n\
+\n\
 // Pliki systemowe macOS i Windows.\n\
 (?d).DS_Store\n\
 (?d)Thumbs.db\n\

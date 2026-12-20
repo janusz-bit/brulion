@@ -984,6 +984,8 @@ fn the_method_lists_of_the_grants_are_the_protocols() {
             "chatPartners",
             "chatLive",
             "chatAnswer",
+            "chatDelete",
+            "chatRename",
         ]
     );
     for m in control_methods() {
