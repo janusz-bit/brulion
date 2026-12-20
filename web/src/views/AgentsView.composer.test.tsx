@@ -245,126 +245,69 @@ describe('AgentsView thread composer and IME composition', () => {
   });
 });
 
-describe('AgentsView ACP prompt composer', () => {
-  function acpHarness() {
-    return installTauri((cmd) => {
-      if (cmd === 'acp_discover_agents') {
-        return {
-          agents: [
-            {
-              id: 'claude',
-              name: 'Claude Code',
-              command: 'claude',
-              args: [],
-              installed: true,
-              protocol: 'acp',
-            },
-          ],
-          activeSession: {
-            sessionId: 'acp_live',
-            agentId: 'claude',
-            agentName: 'Claude Code',
-            workingDir: '/home/jan/łąka',
-            status: 'ready',
-          },
-        };
-      }
-      if (cmd === 'acp_session_poll') {
-        return {
-          sessionId: 'acp_live',
-          agentId: 'claude',
-          agentName: 'Claude Code',
-          workingDir: '/home/jan/łąka',
-          status: 'ready',
-          messages: [],
-          pendingApprovals: [],
-          events: [],
-        };
-      }
-      return nativeStub(cmd);
-    });
-  }
-
-  async function openAcpComposer() {
-    await bootstrap([], null);
+describe('AgentsView unified composer draft preservation', () => {
+  async function openUnifiedComposer(sendImpl: ReturnType<typeof vi.fn>) {
+    installTauri(nativeStub);
+    const thread = makeThread();
+    await bootstrap([thread], thread.id);
+    useAppStore.setState({ sendAgentMessage: sendImpl } as never);
     render(<AgentsView />);
-    fireEvent.click(await screen.findByRole('tab', { name: 'ACP Agents' }));
-    return screen.findByTestId('acp-prompt-input');
+    return screen.findByTestId('chat-composer-input');
   }
-
-  it('does not send on an IME-confirming Enter, sends on a plain Enter', async () => {
-    acpHarness();
-    const send = vi.fn(async () => ({ ok: true }));
-    overrides.acpSessionSend = send;
-    const input = await openAcpComposer();
-    fireEvent.change(input, { target: { value: POLISH } });
-
-    for (const init of imeEnters()) {
-      fireEvent.keyDown(input, init);
-    }
-    fireEvent.keyDown(input, { key: 'Enter', shiftKey: true });
-    await act(async () => {
-      await Promise.resolve();
-    });
-    expect(send).not.toHaveBeenCalled();
-    expect(input).toHaveValue(POLISH);
-
-    fireEvent.keyDown(input, { key: 'Enter' });
-    await waitFor(() => expect(send).toHaveBeenCalledWith('acp_live', POLISH));
-  });
 
   it('keeps text typed while the prompt is in flight once the send resolves', async () => {
-    acpHarness();
-    const pending = deferred<{ ok: boolean }>();
+    const pending = deferred<void>();
     const send = vi.fn(() => pending.promise);
-    overrides.acpSessionSend = send;
-    const input = await openAcpComposer();
+    const input = await openUnifiedComposer(send);
 
     fireEvent.change(input, { target: { value: 'Pierwsza wiadomość — żółć' } });
     fireEvent.keyDown(input, { key: 'Enter' });
-    await waitFor(() => expect(send).toHaveBeenCalledWith('acp_live', 'Pierwsza wiadomość — żółć'));
+    await waitFor(() =>
+      expect(send).toHaveBeenCalledWith(
+        expect.objectContaining({ message: 'Pierwsza wiadomość — żółć' }),
+      ),
+    );
 
     fireEvent.change(input, { target: { value: 'Drugi szkic — łąka' } });
     await act(async () => {
-      pending.resolve({ ok: true });
+      pending.resolve();
       await pending.promise;
     });
     await act(async () => {
       await new Promise((r) => setTimeout(r, 0));
     });
-    expect(screen.getByTestId('acp-prompt-input')).toHaveValue('Drugi szkic — łąka');
+    expect(screen.getByTestId('chat-composer-input')).toHaveValue('Drugi szkic — łąka');
   });
 
   it('never overwrites text typed meanwhile when the send fails, and gives back an empty draft', async () => {
-    acpHarness();
-    let pending = deferred<{ ok: boolean }>();
-    overrides.acpSessionSend = vi.fn(() => pending.promise);
-    const input = await openAcpComposer();
+    let pending = deferred<void>();
+    const send = vi.fn(() => pending.promise);
+    const input = await openUnifiedComposer(send);
 
     // Typed meanwhile: kept.
     fireEvent.change(input, { target: { value: 'Pierwsza wiadomość — żółć' } });
     fireEvent.keyDown(input, { key: 'Enter' });
-    await waitFor(() => expect(overrides.acpSessionSend).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(send).toHaveBeenCalledTimes(1));
     fireEvent.change(input, { target: { value: 'Drugi szkic — łąka' } });
     await act(async () => {
       pending.reject(new Error('Agent przestał odpowiadać'));
       await pending.promise.catch(() => {});
     });
     await waitFor(() =>
-      expect(screen.getByTestId('acp-prompt-input')).toHaveValue('Drugi szkic — łąka'),
+      expect(screen.getByTestId('chat-composer-input')).toHaveValue('Drugi szkic — łąka'),
     );
 
     // Nothing typed meanwhile: the failed prompt comes back to be sent again.
-    pending = deferred<{ ok: boolean }>();
+    pending = deferred<void>();
     fireEvent.keyDown(input, { key: 'Enter' });
-    await waitFor(() => expect(overrides.acpSessionSend).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(send).toHaveBeenCalledTimes(2));
     expect(input).toHaveValue('');
     await act(async () => {
       pending.reject(new Error('Agent przestał odpowiadać'));
       await pending.promise.catch(() => {});
     });
     await waitFor(() =>
-      expect(screen.getByTestId('acp-prompt-input')).toHaveValue('Drugi szkic — łąka'),
+      expect(screen.getByTestId('chat-composer-input')).toHaveValue('Drugi szkic — łąka'),
     );
   });
 });
@@ -553,7 +496,7 @@ describe('AgentsView ACP status and session reads', () => {
 
     await bootstrap([], null);
     render(<AgentsView />);
-    fireEvent.click(await screen.findByRole('tab', { name: 'Secret Drop & Devices' }));
+    fireEvent.click(await screen.findByTestId('agents-utility-tab-security'));
     const card = await screen.findByTestId('acp-devices-card');
     await waitFor(() =>
       expect(within(card).getByTestId('acp-device-publish-dev_nixos')).toHaveAttribute(

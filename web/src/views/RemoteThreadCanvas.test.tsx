@@ -80,8 +80,10 @@ interface MockHandlers {
   summary?: RemoteThreadSummaryDto;
   detail?: RemoteThreadDetailDto;
   messages?: RemoteThreadMessageDto[];
-  changes?: RemoteFileChangeDto[];
+  changes?: Array<RemoteFileChangeDto & { diff?: string; patch?: string }>;
   branches?: Array<{ name: string; remote: boolean; current: boolean; isDefault: boolean }>;
+  cached?: boolean;
+  lastSyncedAt?: string;
 }
 
 function installTauriMock(handlers: MockHandlers = {}) {
@@ -101,6 +103,8 @@ function installTauriMock(handlers: MockHandlers = {}) {
           detail: handlers.detail ?? makeDetail(),
           messages: handlers.messages ?? [],
           pageLoaded: true,
+          ...(handlers.cached !== undefined ? { cached: handlers.cached } : {}),
+          ...(handlers.lastSyncedAt !== undefined ? { lastSyncedAt: handlers.lastSyncedAt } : {}),
         };
       case 'acp_remote_project_changes':
         return {
@@ -570,5 +574,349 @@ describe('RemoteThreadCanvas T3 Code header, timeline, WorkLog & composer', () =
           c.args.branch === 'main',
       ),
     ).toBe(true);
+  });
+
+  it('calls onOpenMobileThreads from the header button on both RemoteThreadCanvas and RemoteNewThreadComposer', async () => {
+    installTauriMock();
+    const onBack = vi.fn();
+    const onOpenMobileThreads = vi.fn();
+
+    const { unmount } = render(
+      <RemoteThreadCanvas
+        host={makeHost()}
+        path={THREAD_PATH}
+        initialSummary={makeSummary()}
+        compact
+        onBack={onBack}
+        onOpenMobileThreads={onOpenMobileThreads}
+        onRefreshOverview={vi.fn()}
+        onNotify={vi.fn()}
+      />,
+    );
+
+    const backBtn = await screen.findByTestId('remote-thread-back-btn');
+    expect(backBtn).toHaveAttribute('aria-label', 'Threads & devices');
+    fireEvent.click(backBtn);
+    expect(onOpenMobileThreads).toHaveBeenCalledTimes(1);
+    expect(onBack).not.toHaveBeenCalled();
+
+    unmount();
+
+    const onCancel = vi.fn();
+    const onOpenMobileThreadsNew = vi.fn();
+    render(
+      <RemoteNewThreadComposer
+        host={makeHost()}
+        initialProject="brulion"
+        onCancel={onCancel}
+        onOpenMobileThreads={onOpenMobileThreadsNew}
+        onStarted={vi.fn()}
+        onNotify={vi.fn()}
+      />,
+    );
+
+    const newBackBtn = screen.getByTestId('remote-new-back-btn');
+    expect(newBackBtn).toHaveAttribute('aria-label', 'Threads & devices');
+    fireEvent.click(newBackBtn);
+    expect(onOpenMobileThreadsNew).toHaveBeenCalledTimes(1);
+    expect(onCancel).not.toHaveBeenCalled();
+  });
+
+  it('renders GFM tables with Polish diacritics and streaming unclosed code fences via AgentMarkdown', async () => {
+    installTauriMock({
+      summary: makeSummary({ state: 'running' }),
+      detail: makeDetail({
+        state: 'running',
+        partial: '```rust\nfn żółć() -> usize { 42 }',
+      }),
+      messages: [
+        {
+          id: 'a1',
+          role: 'assistant',
+          text: '| Plik | Liczba |\n| --- | ---: |\n| `src/gęś.rs` | 12 |',
+          timestamp: '10:01',
+        },
+      ],
+    });
+
+    render(
+      <RemoteThreadCanvas
+        host={makeHost()}
+        path={THREAD_PATH}
+        initialSummary={makeSummary({ state: 'running' })}
+        onBack={vi.fn()}
+        onRefreshOverview={vi.fn()}
+        onNotify={vi.fn()}
+      />,
+    );
+
+    const table = await screen.findByRole('table');
+    expect(table).toHaveTextContent('Plik');
+    expect(table).toHaveTextContent('src/gęś.rs');
+    expect(table).toHaveTextContent('12');
+
+    const liveTurn = await screen.findByTestId('remote-live-turn');
+    expect(liveTurn.querySelector('pre, code')).toBeTruthy();
+    expect(liveTurn).toHaveTextContent('fn żółć() -> usize { 42 }');
+  });
+
+  it('renders Trojan Source invisible-char warning, structured command details, collapsible raw payload, Kbd caps, and 1/2/3 shortcuts in remote approval card', async () => {
+    const { calls } = installTauriMock({
+      summary: makeSummary({ state: 'asking', question: 'Run shell command' }),
+      detail: makeDetail({
+        state: 'asking',
+        question: {
+          text: 'Run shell command',
+          details: JSON.stringify({
+            command: 'rm -rf ./\u202Ebuild',
+            cwd: '/home/jan/brulion',
+            reason: 'Clean\u200B cache',
+          }),
+          options: ['Allow once', 'Always allow', 'Reject'],
+          plan: '',
+          file: '',
+          oldText: '',
+          newText: '',
+        },
+      }),
+    });
+
+    render(
+      <RemoteThreadCanvas
+        host={makeHost()}
+        path={THREAD_PATH}
+        initialSummary={makeSummary({ state: 'asking', question: 'Run shell command' })}
+        onBack={vi.fn()}
+        onRefreshOverview={vi.fn()}
+        onNotify={vi.fn()}
+      />,
+    );
+
+    const card = await screen.findByTestId('remote-approval-card');
+    expect(within(card).getByTestId('remote-approval-invisible-warning')).toBeInTheDocument();
+    expect(card.querySelectorAll('.invisible-char-token').length).toBeGreaterThanOrEqual(2);
+    expect(within(card).getByTestId('remote-approval-command')).toHaveTextContent('$');
+    expect(within(card).getByTestId('remote-approval-command')).toHaveTextContent('rm -rf');
+
+    const rawDetails = within(card).getByTestId('remote-approval-raw-details');
+    expect(rawDetails.tagName).toBe('DETAILS');
+    expect(rawDetails).not.toHaveAttribute('open');
+
+    const btn1 = within(card).getByTestId('remote-answer-btn-0');
+    const btn2 = within(card).getByTestId('remote-answer-btn-1');
+    const btn3 = within(card).getByTestId('remote-answer-btn-2');
+    expect(btn1.querySelector('kbd')).toHaveTextContent('1');
+    expect(btn2.querySelector('kbd')).toHaveTextContent('2');
+    expect(btn3.querySelector('kbd')).toHaveTextContent('3');
+    expect(btn3).toHaveAttribute('data-destructive', 'true');
+
+    // Pressing "2" while focused inside the composer textarea must NOT trigger approval.
+    const textarea = screen.getByTestId('remote-composer-input');
+    textarea.focus();
+    fireEvent.keyDown(textarea, { key: '2' });
+    expect(calls.filter((c) => c.cmd === 'acp_remote_thread_answer')).toHaveLength(0);
+
+    // Blurring the textarea and pressing "2" selects the 2nd option ("Always allow").
+    textarea.blur();
+    fireEvent.keyDown(window, { key: '2' });
+
+    await waitFor(() => {
+      expect(
+        calls.some(
+          (c) =>
+            c.cmd === 'acp_remote_thread_answer' &&
+            c.args.path === THREAD_PATH &&
+            c.args.option === 'Always allow',
+        ),
+      ).toBe(true);
+    });
+  });
+
+  it('uses agentsScrollToBottom aria-label on the scroll-to-bottom button', async () => {
+    installTauriMock({
+      messages: [
+        { id: 'u1', role: 'user', text: 'First', timestamp: '10:00' },
+        { id: 'a1', role: 'assistant', text: 'Second', timestamp: '10:01' },
+      ],
+    });
+
+    render(
+      <RemoteThreadCanvas
+        host={makeHost()}
+        path={THREAD_PATH}
+        initialSummary={makeSummary()}
+        onBack={vi.fn()}
+        onRefreshOverview={vi.fn()}
+        onNotify={vi.fn()}
+      />,
+    );
+
+    const timeline = await screen.findByTestId('remote-thread-transcript');
+    Object.defineProperty(timeline, 'scrollHeight', { value: 1200, configurable: true });
+    Object.defineProperty(timeline, 'clientHeight', { value: 400, configurable: true });
+    Object.defineProperty(timeline, 'scrollTop', { value: 100, writable: true, configurable: true });
+    fireEvent.scroll(timeline);
+
+    const scrollBtn = await screen.findByTestId('remote-scroll-bottom-btn');
+    expect(scrollBtn).toHaveAttribute('aria-label', 'Scroll to latest message');
+  });
+
+  it('submits RemoteNewThreadComposer on Enter and preserves newline on Shift+Enter', async () => {
+    const { calls } = installTauriMock();
+    const onStarted = vi.fn();
+
+    render(
+      <RemoteNewThreadComposer
+        host={makeHost()}
+        initialProject="brulion"
+        onCancel={vi.fn()}
+        onStarted={onStarted}
+        onNotify={vi.fn()}
+      />,
+    );
+
+    const input = screen.getByTestId('remote-new-prompt-input');
+    fireEvent.change(input, { target: { value: 'Check build' } });
+
+    fireEvent.keyDown(input, { key: 'Enter', shiftKey: true });
+    expect(calls.filter((c) => c.cmd === 'acp_remote_thread_start')).toHaveLength(0);
+
+    fireEvent.keyDown(input, { key: 'Enter', shiftKey: false });
+    await waitFor(() => {
+      expect(onStarted).toHaveBeenCalledTimes(1);
+    });
+    expect(
+      calls.some((c) => c.cmd === 'acp_remote_thread_start' && c.args.text === 'Check build'),
+    ).toBe(true);
+  });
+
+  it('shows calm offline cache notice with readable transcript and disabled mutations when host is offline', async () => {
+    installTauriMock({
+      summary: makeSummary({ state: 'running', question: 'Confirm push' }),
+      detail: makeDetail({
+        state: 'running',
+        question: {
+          text: 'Confirm push',
+          details: '',
+          options: ['Allow'],
+          plan: '',
+          file: '',
+          oldText: '',
+          newText: '',
+        },
+      }),
+      messages: [
+        { id: 'u1', role: 'user', text: 'Cached question', timestamp: '10:00' },
+        { id: 'a1', role: 'assistant', text: 'Cached assistant transcript', timestamp: '10:01' },
+      ],
+      cached: true,
+      lastSyncedAt: '2026-12-20T11:30:00Z',
+    });
+
+    const offlineHost = makeHost({ online: false }) as RemoteHostStateDto & {
+      cached?: boolean;
+      lastSyncedAt?: string;
+    };
+    offlineHost.cached = true;
+    offlineHost.lastSyncedAt = '2026-12-20T11:30:00Z';
+
+    render(
+      <RemoteThreadCanvas
+        host={offlineHost}
+        path={THREAD_PATH}
+        initialSummary={makeSummary({ state: 'running' })}
+        onBack={vi.fn()}
+        onRefreshOverview={vi.fn()}
+        onNotify={vi.fn()}
+      />,
+    );
+
+    const notice = await screen.findByTestId('remote-offline-notice');
+    expect(notice).toHaveTextContent('nixos-workstation');
+    expect(notice).toHaveTextContent(/offline/i);
+    expect(notice).toHaveTextContent(/last seen/i);
+
+    // Full cached transcript remains readable.
+    expect(screen.getByTestId('remote-thread-transcript')).toHaveTextContent(
+      'Cached assistant transcript',
+    );
+
+    // Sending, stopping, queuing, steering, and answering approvals are cleanly disabled.
+    expect(screen.getByTestId('remote-composer-input')).toBeDisabled();
+    expect(screen.getByTestId('remote-stop-btn')).toBeDisabled();
+    expect(screen.getByTestId('remote-queue-btn')).toBeDisabled();
+    expect(screen.getByTestId('remote-steer-btn')).toBeDisabled();
+    expect(screen.getByTestId('remote-answer-btn-0')).toBeDisabled();
+  });
+
+  it('renders real hunk diff lines when present and rich summary detail when absent in Remote Changes panel', async () => {
+    installTauriMock({
+      changes: [
+        {
+          path: 'web/src/views/AgentMarkdown.tsx',
+          change: 'modified',
+          additions: 2,
+          deletions: 1,
+          binary: false,
+          diff: '@@ -10,3 +10,4 @@\n context line\n-old line\n+new line\n+extra line',
+        },
+        {
+          path: 'rust/crates/brulion-sync/src/lib.rs',
+          oldPath: 'rust/crates/brulion-sync/src/old.rs',
+          change: 'renamed',
+          additions: 5,
+          deletions: 3,
+          binary: false,
+        },
+      ],
+    });
+
+    render(
+      <RemoteThreadCanvas
+        host={makeHost()}
+        path={THREAD_PATH}
+        initialSummary={makeSummary({ changed: 2 })}
+        onBack={vi.fn()}
+        onRefreshOverview={vi.fn()}
+        onNotify={vi.fn()}
+      />,
+    );
+
+    fireEvent.click(await screen.findByTestId('remote-toggle-changes-btn'));
+
+    // Expand file 0 with unified diff payload -> real hunk diff lines
+    fireEvent.click(await screen.findByTestId('remote-change-toggle-0'));
+    const diffPre = await screen.findByTestId('remote-change-diff-0');
+    expect(diffPre.querySelectorAll('[data-diff-kind="hunk"]')).toHaveLength(1);
+    expect(diffPre.querySelectorAll('[data-diff-kind="add"]')).toHaveLength(2);
+    expect(diffPre.querySelectorAll('[data-diff-kind="del"]')).toHaveLength(1);
+    expect(diffPre).toHaveTextContent('new line');
+
+    // Expand file 1 without hunk diff -> rich metadata, branch/worktree context, honest summary note
+    fireEvent.click(screen.getByTestId('remote-change-toggle-1'));
+    const detail1 = screen.getByTestId('remote-change-detail-1');
+    expect(detail1).toHaveTextContent('rust/crates/brulion-sync/src/old.rs → rust/crates/brulion-sync/src/lib.rs');
+    expect(detail1).toHaveTextContent('renamed');
+    expect(detail1).toHaveTextContent('feat/t3-parity');
+    expect(within(detail1).getByTestId('remote-change-summary-only-1')).toBeInTheDocument();
+  });
+
+  it('uses rtc-terminal-dock without the conflicting legacy remote-terminal-dock class', async () => {
+    installTauriMock();
+    render(
+      <RemoteThreadCanvas
+        host={makeHost()}
+        path={THREAD_PATH}
+        initialSummary={makeSummary()}
+        onBack={vi.fn()}
+        onRefreshOverview={vi.fn()}
+        onNotify={vi.fn()}
+      />,
+    );
+
+    fireEvent.click(await screen.findByTestId('remote-toggle-terminal-btn'));
+    const dock = await screen.findByTestId('remote-terminal-dock');
+    expect(dock).toHaveClass('rtc-terminal-dock');
+    expect(dock).not.toHaveClass('remote-terminal-dock');
   });
 });

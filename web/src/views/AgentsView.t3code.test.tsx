@@ -180,24 +180,21 @@ describe('T3 Code v0.1.14 AgentsView redesign', () => {
     expect(screen.queryByTestId('agents-tabs-bar')).toBeNull();
     expect(screen.queryByTestId('agents-automations-strip')).toBeNull();
 
-    // Header houses PanelLayoutControls (Code, Changes, Terminal) and NOT the ModelPicker
+    // Header houses labelled Changes and Terminal toggles (Variant A: no separate Code mode button) and NOT ModelPicker
     const head = screen.getByTestId('agents-unified-head');
-    expect(within(head).getByTestId('agents-header-code-btn')).toBeInTheDocument();
+    expect(within(head).queryByTestId('agents-header-code-btn')).toBeNull();
     expect(within(head).getByTestId('agents-toggle-diff')).toBeInTheDocument();
     expect(within(head).getByTestId('agents-toggle-terminal')).toBeInTheDocument();
     expect(within(head).queryByTestId('agents-model-picker-btn')).toBeNull();
 
-    // Utility tabs live in the slim sidebar footer with accessible role="tab" semantics
+    // Labelled utility footer exposes Agents (manager modal), Devices, and Usage — no obsolete manual ACP tab
     const utilityFooter = screen.getByTestId('agents-utility-footer');
-    expect(within(utilityFooter).getByRole('tab', { name: 'AI Chat' })).toHaveAttribute(
-      'aria-selected',
-      'true',
+    expect(within(utilityFooter).getByTestId('agents-footer-agents-btn')).toHaveTextContent(
+      'Agents',
     );
-    expect(within(utilityFooter).getByRole('tab', { name: 'ACP Agents' })).toBeInTheDocument();
-    expect(within(utilityFooter).getByRole('tab', { name: 'Usage & Limits' })).toBeInTheDocument();
-    expect(
-      within(utilityFooter).getByRole('tab', { name: 'Secret Drop & Devices' }),
-    ).toBeInTheDocument();
+    expect(within(utilityFooter).getByTestId('agents-utility-tab-security')).toHaveTextContent('Devices');
+    expect(within(utilityFooter).getByTestId('agents-utility-tab-usage')).toHaveTextContent('Usage');
+    expect(within(utilityFooter).queryByRole('tab', { name: 'ACP Agents' })).toBeNull();
 
     // Double-clicking the thread title in the header opens inline rename and commits on Enter
     const crumbs = within(head).getByTestId('agents-breadcrumb');
@@ -341,10 +338,10 @@ describe('T3 Code v0.1.14 AgentsView redesign', () => {
     expect(userCode).not.toBeNull();
     expect(userCode?.textContent).toBe('src/views/AgentsView.tsx');
 
-    // Assistant prose renders semantic <ol> and <ul> with .t3-prose__list
+    // Assistant prose renders semantic <ol> and <ul> via AgentMarkdown
     const md = screen.getByTestId('chat-msg-markdown');
-    expect(md.querySelectorAll('ol.t3-prose__list--ol li')).toHaveLength(2);
-    expect(md.querySelectorAll('ul.t3-prose__list--ul li')).toHaveLength(2);
+    expect(md.querySelectorAll('ol li')).toHaveLength(2);
+    expect(md.querySelectorAll('ul li')).toHaveLength(2);
 
     // Persisted workLog rendered via quiet ChatWorklogSummary
     expect(screen.getByTestId('chat-worklog-summary')).toBeInTheDocument();
@@ -392,10 +389,11 @@ describe('T3 Code v0.1.14 AgentsView redesign', () => {
     expect(noteLink).toHaveTextContent('2026-12-19.md');
   });
 
-  it('enforces T3 Code visual CSS contracts (neutral active thread, flush-right scrollbar, zero coral stripe)', () => {
+  it('enforces T3 Code visual CSS contracts (neutral active thread, flush-right scrollbar, 3px coral place bar)', () => {
     const css = readStylesheet('agents-unified.css');
-    // Neutral active thread surface (no coral accent background on active thread row)
+    // Neutral active thread surface with 3px coral inset place bar (DESIGN.md:613-616, 797-809)
     expect(css).toMatch(/\.agents-unified \.agents-thread-row--active\s*\{[\s\S]*?var\(--brulion-bg-selected\)/);
+    expect(css).toMatch(/\.agents-unified \.agents-thread-row--active::before\s*\{[\s\S]*?var\(--brulion-accent\)/);
     // Flush-right outer timeline scroller
     expect(css).toMatch(/\.agents-transcript-scroll\s*\{[\s\S]*?overflow-y:\s*auto/);
     expect(css).toMatch(/\.agents-unified \.agents-transcript\s*\{[\s\S]*?max-width:\s*736px/);
@@ -421,22 +419,24 @@ describe('T3 Code v0.1.14 AgentsView redesign', () => {
     const strip = await screen.findByTestId('agents-acp-setup-strip');
     const manageBtn = within(strip).getByTestId('agents-open-acp-manager-btn');
     expect(manageBtn).toHaveTextContent('Manage ACP agents');
-    expect(manageBtn.className).toContain('b-btn--primary');
+    // One Warm Light (DESIGN.md:710-712): setup strip uses secondary button, not competing coral fill
+    expect(manageBtn.className).toContain('b-btn--secondary');
     expect(within(strip).getByTestId('agents-connect-computer-btn')).toHaveTextContent(
       'Connect to computer',
     );
+    expect(within(strip).getByTestId('agents-acp-setup-dismiss-btn')).toBeInTheDocument();
     expect(screen.queryByTestId('agents-configure-ai-btn')).toBeNull();
 
     const footer = screen.getByTestId('agents-utility-footer');
-    for (const name of ['ACP Agents', 'Usage & Limits', 'Secret Drop & Devices']) {
-      fireEvent.click(within(footer).getByRole('tab', { name }));
+    for (const testId of ['agents-utility-tab-usage', 'agents-utility-tab-security']) {
+      fireEvent.click(within(footer).getByTestId(testId));
       expect(screen.getAllByTestId('agents-open-acp-manager-btn')).toHaveLength(1);
       expect(screen.getAllByTestId('agents-connect-computer-btn')).toHaveLength(1);
     }
 
-    // Code workspace keeps the same single setup strip above the workspace
-    fireEvent.click(screen.getByTestId('agents-header-code-btn'));
-    expect(screen.getByTestId('agents-code-workspace')).toBeInTheDocument();
+    // Opening the right Changes/Files/History dock keeps the same single setup strip
+    fireEvent.click(screen.getByTestId('agents-toggle-diff'));
+    expect(screen.getByTestId('agents-diff-panel')).toBeInTheDocument();
     expect(screen.getAllByTestId('agents-open-acp-manager-btn')).toHaveLength(1);
 
     // Clicking Manage ACP agents opens the ACP Agents Manager modal

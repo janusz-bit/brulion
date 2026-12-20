@@ -201,7 +201,7 @@ async function dismissSoftKeyboard(app, adb) {
         () => {
           if (document.documentElement.classList.contains('mobile-keyboard-open')) return false;
           const pill = document.querySelector('[data-testid="mobile-pill"]');
-          if (!pill) return false;
+          if (!pill) return true;
           const r = pill.getBoundingClientRect();
           return r.width > 0 && r.height > 0;
         },
@@ -229,10 +229,24 @@ async function settleToRootPill(app, adb, destination = 'journal') {
     await sleep(200);
   }
   await dismissSoftKeyboard(app, adb);
-  await app.waitForSelector(`${tid('mobile-pill')} [data-destination="${destination}"]`, {
-    timeoutMs: 15_000,
-  });
-  await app.tap(`${tid('mobile-pill')} [data-destination="${destination}"]`);
+  // Agents/Projects hide the bottom mobile-pill to avoid stacking two bottom bars (DESIGN.md);
+  // when absent, leave via the mobile navigation drawer where pill destinations are listed.
+  const hasPill = await app.evaluate(() =>
+    Boolean(document.querySelector('[data-testid="mobile-pill"]')),
+  );
+  if (hasPill) {
+    await app.waitForSelector(`${tid('mobile-pill')} [data-destination="${destination}"]`, {
+      timeoutMs: 15_000,
+    });
+    await app.tap(`${tid('mobile-pill')} [data-destination="${destination}"]`);
+  } else {
+    await app.waitForSelector(tid('mobile-avatar-btn'), { timeoutMs: 15_000 });
+    await app.tap(tid('mobile-avatar-btn'));
+    await app.waitForSelector(`${tid('mobile-drawer')} [data-destination="${destination}"]`, {
+      timeoutMs: 15_000,
+    });
+    await app.tap(`${tid('mobile-drawer')} [data-destination="${destination}"]`);
+  }
   await sleep(250);
 }
 

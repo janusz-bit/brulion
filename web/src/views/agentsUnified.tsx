@@ -8,16 +8,15 @@
  */
 import {
   BookOpen,
+  Bot,
   ChevronDown,
   Code2,
   Database,
   Gauge,
   KeyRound,
   Layers,
-  MessageSquare,
   Search,
   Sparkles,
-  Terminal,
   Wrench,
   X,
   Zap,
@@ -1279,7 +1278,7 @@ export function AgentsQueueBar({
           {t('agentsQueueCount', { count: queuedPrompts.length })}
         </span>
         {queueHeld ? (
-          <Badge kind="warning" data-testid="agents-queue-held-badge">
+          <Badge kind="agent" data-testid="agents-queue-held-badge">
             {t('agentsQueueHeldBadge')}
           </Badge>
         ) : null}
@@ -1367,7 +1366,7 @@ export function AgentsPlanChecklist({ steps, renderAfterStep }: AgentsPlanCheckl
               <span className="agents-unified-plan__label">{step.label}</span>
               {step.status === 'waiting' ? (
                 <span className="t3-plan-status t3-plan-status--waiting">
-                  <span className="t3-status-dot t3-status-dot--warning" aria-hidden="true" />
+                  <span className="t3-status-dot t3-status-dot--agent" aria-hidden="true" />
                   <span>{t('agentsWaitingChip')}</span>
                 </span>
               ) : step.status === 'active' ? (
@@ -1550,7 +1549,7 @@ function formatCompactTokens(n: number): string {
   return String(Math.round(n));
 }
 
-export type AgentsUtilityTabId = 'chat' | 'acp' | 'usage' | 'security';
+export type AgentsUtilityTabId = 'chat' | 'usage' | 'security';
 
 export interface AgentsUsageFooterProps {
   limits: AgentLimitsStatusDto;
@@ -1558,6 +1557,7 @@ export interface AgentsUsageFooterProps {
   onOpenDetails: () => void;
   activeTab?: AgentsUtilityTabId;
   onSelectTab?: (tab: AgentsUtilityTabId) => void;
+  onManageAcpAgents?: () => void;
   acpRunning?: boolean;
   automationsOpen?: boolean;
   automationsActiveCount?: number;
@@ -1570,6 +1570,7 @@ export function AgentsUsageFooter({
   onOpenDetails,
   activeTab = 'chat',
   onSelectTab,
+  onManageAcpAgents,
   acpRunning = false,
   automationsOpen = false,
   automationsActiveCount = 0,
@@ -1591,17 +1592,10 @@ export function AgentsUsageFooter({
         })
       : t('agentsUnifiedUsageIdle');
 
-  const utilityTabs: Array<{
-    id: AgentsUtilityTabId;
-    label: string;
-    Icon: typeof MessageSquare;
-    dot?: boolean;
-  }> = [
-    { id: 'chat', label: t('agentsTabChat'), Icon: MessageSquare },
-    { id: 'acp', label: t('agentsTabAcp'), Icon: Terminal, dot: acpRunning },
-    { id: 'usage', label: t('agentsTabUsageLimits'), Icon: Gauge },
-    { id: 'security', label: t('agentsTabSecretDevices'), Icon: KeyRound },
-  ];
+  const toggleTab = (tab: 'security' | 'usage') => {
+    if (!onSelectTab) return;
+    onSelectTab(activeTab === tab ? 'chat' : tab);
+  };
 
   return (
     <footer
@@ -1662,46 +1656,67 @@ export function AgentsUsageFooter({
         {idle ? <span className="sp-sr">{idleNote}</span> : null}
       </button>
 
-      {onSelectTab ? (
-        <div className="t3-sidebar-utility-bar" data-testid="agents-utility-footer">
-          <div
-            className="t3-sidebar-utility-tabs"
-            role="tablist"
-            aria-label={t('agentsTabsAria')}
-          >
-            {utilityTabs.map(({ id, label, Icon, dot }) => {
-              const selected = activeTab === id;
-              return (
+      {onSelectTab || onManageAcpAgents ? (
+        <div
+          className="t3-sidebar-utility-bar"
+          data-testid="agents-utility-footer"
+          role="toolbar"
+          aria-label={t('agentsTabsAria')}
+        >
+          <div className="t3-sidebar-utility-tabs">
+            {onManageAcpAgents ? (
+              <button
+                type="button"
+                className="t3-sidebar-utility-btn"
+                data-testid="agents-footer-agents-btn"
+                title={t('agentsManageAcpAgents')}
+                onClick={onManageAcpAgents}
+              >
+                <Bot size={12} aria-hidden="true" />
+                <span className="t3-sidebar-utility-btn__label">{t('agentsFooterAgents')}</span>
+                {acpRunning ? <span className="t3-utility-dot" aria-hidden="true" /> : null}
+              </button>
+            ) : null}
+            {onSelectTab ? (
+              <>
                 <button
-                  key={id}
                   type="button"
-                  role="tab"
-                  aria-selected={selected}
-                  aria-label={label}
-                  title={label}
-                  data-testid={`agents-utility-tab-${id}`}
-                  className={`t3-sidebar-utility-btn ${selected ? 't3-sidebar-utility-btn--active' : ''}`.trim()}
-                  onClick={() => onSelectTab(id)}
+                  aria-pressed={activeTab === 'security'}
+                  title={t('agentsTabSecretDevices')}
+                  data-testid="agents-utility-tab-security"
+                  className={`t3-sidebar-utility-btn ${activeTab === 'security' ? 't3-sidebar-utility-btn--active' : ''}`.trim()}
+                  onClick={() => toggleTab('security')}
                 >
-                  <Icon size={15} aria-hidden="true" />
-                  {dot ? <span className="t3-utility-dot" aria-hidden="true" /> : null}
+                  <KeyRound size={12} aria-hidden="true" />
+                  <span className="t3-sidebar-utility-btn__label">{t('agentsFooterDevices')}</span>
                 </button>
-              );
-            })}
+                <button
+                  type="button"
+                  aria-pressed={activeTab === 'usage'}
+                  title={t('agentsTabUsageLimits')}
+                  data-testid="agents-utility-tab-usage"
+                  className={`t3-sidebar-utility-btn ${activeTab === 'usage' ? 't3-sidebar-utility-btn--active' : ''}`.trim()}
+                  onClick={() => toggleTab('usage')}
+                >
+                  <Gauge size={12} aria-hidden="true" />
+                  <span className="t3-sidebar-utility-btn__label">{t('agentsFooterUsage')}</span>
+                </button>
+              </>
+            ) : null}
           </div>
           {onToggleAutomations ? (
             <button
               type="button"
-              className={`t3-sidebar-utility-btn ${automationsOpen ? 't3-sidebar-utility-btn--active' : ''}`.trim()}
+              className={`t3-sidebar-utility-btn t3-sidebar-utility-btn--icon ${automationsOpen ? 't3-sidebar-utility-btn--active' : ''}`.trim()}
               data-testid="agents-toggle-automations"
               aria-pressed={automationsOpen}
               aria-label={t('agentsUtilityAutomations')}
               title={t('agentsUtilityAutomations')}
               onClick={onToggleAutomations}
             >
-              <Zap size={15} aria-hidden="true" />
+              <Zap size={12} aria-hidden="true" />
               {automationsActiveCount > 0 ? (
-                <span className="t3-utility-dot t3-utility-dot--warning" aria-hidden="true" />
+                <span className="t3-utility-dot" aria-hidden="true" />
               ) : null}
             </button>
           ) : null}

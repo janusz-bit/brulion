@@ -77,7 +77,7 @@ const CORE_DESTINATIONS = [
   { id: 'graph', label: 'Graf', viewTestId: 'graph-view', mobileVia: 'drawer' },
   { id: 'attachments', label: 'Załączniki', viewTestId: 'attachments-view', mobileVia: 'drawer' },
   { id: 'agents', label: 'Agenci', viewTestId: 'agents-view', mobileVia: 'pill' },
-  { id: 'code', label: 'Projekty', viewTestId: 'projects-view', via: 'agentsCode' },
+  { id: 'code', label: 'Projekty', viewTestId: 'agents-diff-panel', via: 'agentsCode' },
   { id: 'extensions', label: 'Rozszerzenia', viewTestId: 'extensions-view', mobileVia: 'drawer' },
   { id: 'backups', label: 'Kopie zapasowe', viewTestId: 'backups-view', via: 'maintenanceModal' },
   { id: 'settings', label: 'Ustawienia', viewTestId: 'settings-view', mobileVia: 'drawerFooter' },
@@ -386,14 +386,13 @@ async function navigateViaChrome(page, isMobile, dest) {
       const agentsDest = CORE_DESTINATIONS.find((d) => d.id === 'agents');
       await navigateViaChrome(page, isMobile, agentsDest);
     }
-    if ((await page.getByTestId('agents-code-workspace').count()) === 0) {
+    if ((await page.getByTestId('agents-diff-panel').count()) === 0) {
       if (isMobile) {
-        await page.getByTestId('agents-mobile-projects-btn').click();
+        await page.getByTestId('agents-mobile-diff-btn').click();
       } else {
         await page.getByTestId('agents-open-code-btn').click();
       }
     }
-    await expect(page.getByTestId('agents-code-workspace')).toBeVisible();
     await expect(page.getByTestId(dest.viewTestId)).toBeVisible();
     return;
   }
@@ -424,9 +423,12 @@ async function navigateViaChrome(page, isMobile, dest) {
 
   if (dest.mobileVia === 'pill') {
     const pill = page.getByTestId('mobile-pill');
-    await pill.getByRole('button', { name: dest.label, exact: true }).click();
-    await expect(page.getByTestId(dest.viewTestId)).toBeVisible();
-    return;
+    if ((await pill.count()) > 0) {
+      await pill.getByRole('button', { name: dest.label, exact: true }).click();
+      await expect(page.getByTestId(dest.viewTestId)).toBeVisible();
+      return;
+    }
+    // Agents hides the bottom mobile-pill to avoid stacking two bottom bars; fall through to the drawer.
   }
 
   const appbar = page.getByTestId('mobile-appbar');

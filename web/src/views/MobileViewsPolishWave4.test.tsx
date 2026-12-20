@@ -52,27 +52,29 @@ describe('Wave 4 Mobile Views Polish (Agents, Search, Bases, Calendar, Canvas, G
     const mobileBar = screen.getByTestId('agents-mobile-bar');
     expect(screen.queryByTestId('agents-tabs-bar')).toBeNull();
 
-    // Projects button and new thread button live cleanly inside the single-row agents-mobile-bar beside Threads
-    const projectsBtn = within(mobileBar).getByTestId('agents-mobile-projects-btn');
-    expect(projectsBtn).toBeInTheDocument();
+    // Changes, Terminal, and new thread buttons live cleanly inside the single-row agents-mobile-bar beside Threads
+    const diffBtn = within(mobileBar).getByTestId('agents-mobile-diff-btn');
+    expect(diffBtn).toBeInTheDocument();
+    expect(within(mobileBar).getByTestId('agents-mobile-terminal-btn')).toBeInTheDocument();
     expect(within(mobileBar).getByTestId('agents-mobile-threads-btn')).toBeInTheDocument();
     expect(within(mobileBar).getByTestId('agents-mobile-new-thread-btn')).toBeInTheDocument();
+    expect(within(mobileBar).queryByTestId('agents-mobile-projects-btn')).toBeNull();
 
-    // Opening the threads drawer exposes the 2x2 utility tabs cleanly without crowding the chat canvas
+    // Opening the threads drawer exposes the utility tabs cleanly without crowding the chat canvas
     fireEvent.click(within(mobileBar).getByTestId('agents-mobile-threads-btn'));
     expect(screen.getByTestId('agents-mobile-utility-tabs')).toBeInTheDocument();
     fireEvent.click(screen.getByTestId('agents-mobile-threads-close'));
 
-    // Tapping Projects button enters code workspace
-    fireEvent.click(projectsBtn);
-    expect(screen.getByTestId('agents-code-workspace')).toBeInTheDocument();
+    // Tapping Changes button opens the unified right dock inline (no separate code detour screen)
+    fireEvent.click(diffBtn);
+    expect(screen.getByTestId('agents-diff-panel')).toBeInTheDocument();
 
-    // CSS defines mobile layout under @media (max-width: 640px), 2x2 drawer utility tabs, and 104px bottom clearance on ACP panels
+    // CSS defines mobile layout under @media (max-width: 640px), drawer utility tabs, and safe-area clearance (no dead 104px pill gap)
     const agentsCss = readStyle('agents-unified.css');
     expect(agentsCss).toMatch(/@media \(max-width: 640px\)/);
     expect(agentsCss).toMatch(/\.t3-mobile-utility-tabs[\s\S]*?display:\s*grid/);
     expect(agentsCss).toMatch(/grid-template-columns:\s*repeat\(2,\s*minmax\(0,\s*1fr\)\)/);
-    expect(agentsCss).toMatch(/\.agents-acp-panel[\s\S]*?calc\(104px \+ env\(safe-area-inset-bottom, 0px\)\)/);
+    expect(agentsCss).toMatch(/\.agents-acp-panel[\s\S]*?max\(18px,\s*env\(safe-area-inset-bottom,\s*0px\)/);
   });
 
   it('SearchView defaults secondary filter/operator chrome collapsed on <600px, toggles open with active count, and stays expanded on >=600px', () => {

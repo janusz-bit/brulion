@@ -720,7 +720,8 @@ describe('AgentsView ACP-first T3Code & Notes integration', () => {
         'scratch',
       );
     });
-    expect(screen.getByTestId('agents-scratch-label')).toBeInTheDocument();
+    expect(screen.getByTestId('agents-env-mode-toggle')).toHaveTextContent('No project (Scratch)');
+    expect(screen.queryByTestId('agents-scratch-label')).toBeNull();
 
     const scratchPrompt = 'Szybki skrypt bez repozytorium ąćęłńóśźż';
     const scratchComposer = screen.getByTestId('agents-floating-composer');

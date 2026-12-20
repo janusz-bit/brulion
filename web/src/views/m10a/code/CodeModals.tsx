@@ -29,7 +29,7 @@ import {
   WholeWord,
   X,
 } from 'lucide-react';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Button, Chip, Kbd, Modal, SegmentedControl, Spinner } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
 import {
@@ -149,12 +149,52 @@ export function CodeProjectHeader({
   onStashChanged,
 }: CodeProjectHeaderProps) {
   const { t } = useI18n();
-  const [projMenuOpen, setProjMenuOpen] = useState(false);
-  const [basePopoverOpen, setBasePopoverOpen] = useState(false);
-  const [stashOpen, setStashOpen] = useState(false);
-  const [previewMenuOpen, setPreviewMenuOpen] = useState(false);
-  const [ideOpen, setIdeOpen] = useState(false);
-  const [moreOpen, setMoreOpen] = useState(false);
+  type HeaderPopover = 'project' | 'base' | 'stash' | 'preview' | 'ide' | 'more';
+  const [openPopover, setOpenPopover] = useState<HeaderPopover | null>(null);
+  const headerRef = useRef<HTMLDivElement | null>(null);
+  const projMenuOpen = openPopover === 'project';
+  const basePopoverOpen = openPopover === 'base';
+  const stashOpen = openPopover === 'stash';
+  const previewMenuOpen = openPopover === 'preview';
+  const ideOpen = openPopover === 'ide';
+  const moreOpen = openPopover === 'more';
+
+  const togglePopover = (popover: HeaderPopover) =>
+    setOpenPopover((prev) => (prev === popover ? null : popover));
+
+  useAndroidBackHandler(openPopover !== null, BACK_PRIORITY.POPOVER, () => setOpenPopover(null));
+
+  useEffect(() => {
+    if (!openPopover) return;
+    const onPointerDown = (event: Event) => {
+      const header = headerRef.current;
+      const target = event.target;
+      if (!header || !(target instanceof Node)) {
+        setOpenPopover(null);
+        return;
+      }
+      const activeAnchor = header.querySelector(`[data-popover-id="${openPopover}"]`);
+      if (activeAnchor && activeAnchor.contains(target)) {
+        return;
+      }
+      setOpenPopover(null);
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        event.stopPropagation();
+        setOpenPopover(null);
+      }
+    };
+    document.addEventListener('pointerdown', onPointerDown, true);
+    document.addEventListener('mousedown', onPointerDown, true);
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('pointerdown', onPointerDown, true);
+      document.removeEventListener('mousedown', onPointerDown, true);
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [openPopover]);
 
   // Stash popover state
   const [stashes, setStashes] = useState<GitStashEntryDto[]>([]);
@@ -202,23 +242,23 @@ export function CodeProjectHeader({
   };
 
   return (
-    <div className="cide-header" data-testid="code-project-header">
+    <div ref={headerRef} className="cide-header" data-testid="code-project-header">
       <div className="cide-header__left">
         {/* Project switcher */}
-        <div className="cide-header__anchor">
+        <div className="cide-header__anchor" data-popover-id="project">
           <button
             type="button"
             className="cide-header__pill"
             aria-expanded={projMenuOpen}
             data-testid="code-project-switcher"
-            onClick={() => setProjMenuOpen((v) => !v)}
+            onClick={() => togglePopover('project')}
           >
             <FolderGit2 size={14} aria-hidden="true" />
             <span>{activeProject.name}</span>
             <ChevronsUpDown size={12} aria-hidden="true" />
           </button>
           {projMenuOpen ? (
-            <div className="m10a-popover m10a-menu" role="menu">
+            <div className="m10a-popover m10a-menu" role="menu" data-testid="code-project-menu">
               {projects.map((p) => (
                 <button
                   key={p.id}
@@ -227,7 +267,7 @@ export function CodeProjectHeader({
                   className="m10a-menu__item"
                   onClick={() => {
                     onSelectProject(p.id);
-                    setProjMenuOpen(false);
+                    setOpenPopover(null);
                   }}
                 >
                   <span>{p.name}</span>
@@ -238,7 +278,7 @@ export function CodeProjectHeader({
                 role="menuitem"
                 className="m10a-menu__item"
                 onClick={() => {
-                  setProjMenuOpen(false);
+                  setOpenPopover(null);
                   onAddProject();
                 }}
               >
@@ -250,13 +290,13 @@ export function CodeProjectHeader({
         </div>
 
         {/* Branch & base diff pill */}
-        <div className="cide-header__anchor">
+        <div className="cide-header__anchor" data-popover-id="base">
           <button
             type="button"
             className="cide-header__pill"
             aria-expanded={basePopoverOpen}
             data-testid="code-branch-pill"
-            onClick={() => setBasePopoverOpen((v) => !v)}
+            onClick={() => togglePopover('base')}
           >
             <GitBranch size={13} aria-hidden="true" />
             <span className="cide-mono">{branch || 'HEAD'}</span>
@@ -280,7 +320,7 @@ export function CodeProjectHeader({
                 data-testid="code-base-option-HEAD"
                 onClick={() => {
                   onBaseBranchChange(null);
-                  setBasePopoverOpen(false);
+                  setOpenPopover(null);
                 }}
               >
                 <GitCompare size={13} />
@@ -294,7 +334,7 @@ export function CodeProjectHeader({
                   data-testid={`code-base-option-${b}`}
                   onClick={() => {
                     onBaseBranchChange(b);
-                    setBasePopoverOpen(false);
+                    setOpenPopover(null);
                   }}
                 >
                   <GitBranch size={13} />
@@ -363,7 +403,7 @@ export function CodeProjectHeader({
 
       <div className="cide-header__right">
         {/* Stash popover */}
-        <div className="cide-header__anchor cide-header__secondary">
+        <div className="cide-header__anchor cide-header__secondary" data-popover-id="stash">
           <button
             type="button"
             className="m10a-iconbtn"
@@ -371,7 +411,7 @@ export function CodeProjectHeader({
             title={t('codeModeStashBtn')}
             aria-expanded={stashOpen}
             data-testid="code-stash-btn"
-            onClick={() => setStashOpen((v) => !v)}
+            onClick={() => togglePopover('stash')}
           >
             <Archive size={14} />
             <span className="cide-header__btn-label">{t('codeModeStashBtn')}</span>
@@ -512,7 +552,7 @@ export function CodeProjectHeader({
 
         {/* One-click script Preview window (single button or menu when multiple scripts define previewUrl) */}
         {previewScripts.length > 0 && onOpenPreview ? (
-          <div className="cide-header__anchor cide-header__secondary">
+          <div className="cide-header__anchor cide-header__secondary" data-popover-id="preview">
             {previewScripts.length === 1 ? (
               <button
                 type="button"
@@ -534,7 +574,7 @@ export function CodeProjectHeader({
                   title={t('codeModeScriptOpenPreview')}
                   aria-expanded={previewMenuOpen}
                   data-testid="code-preview-btn"
-                  onClick={() => setPreviewMenuOpen((v) => !v)}
+                  onClick={() => togglePopover('preview')}
                 >
                   <AppWindow size={14} />
                   <span className="cide-header__btn-label">{t('codeModeScriptOpenPreview')}</span>
@@ -554,7 +594,7 @@ export function CodeProjectHeader({
                         data-testid={`code-preview-menu-item-${idx}`}
                         onClick={() => {
                           onOpenPreview(sc);
-                          setPreviewMenuOpen(false);
+                          setOpenPopover(null);
                         }}
                       >
                         <AppWindow size={13} />
@@ -569,7 +609,7 @@ export function CodeProjectHeader({
         ) : null}
 
         {/* Open in IDE */}
-        <div className="cide-header__anchor cide-header__secondary">
+        <div className="cide-header__anchor cide-header__secondary" data-popover-id="ide">
           <button
             type="button"
             className="m10a-iconbtn"
@@ -577,12 +617,16 @@ export function CodeProjectHeader({
             title={t('codeModeOpenInBtn')}
             aria-expanded={ideOpen}
             data-testid="code-open-in-btn"
-            onClick={() => setIdeOpen((v) => !v)}
+            onClick={() => togglePopover('ide')}
           >
             <ExternalLink size={14} />
           </button>
           {ideOpen ? (
-            <div className="m10a-popover m10a-popover--end m10a-menu" role="menu">
+            <div
+              className="m10a-popover m10a-popover--end m10a-menu"
+              role="menu"
+              data-testid="code-open-in-menu"
+            >
               {IDE_OPTIONS.map((opt) => (
                 <button
                   key={opt.id}
@@ -592,7 +636,7 @@ export function CodeProjectHeader({
                   data-testid={`code-open-in-${opt.id}`}
                   onClick={() => {
                     onOpenInIde(opt.id);
-                    setIdeOpen(false);
+                    setOpenPopover(null);
                   }}
                 >
                   <ExternalLink size={13} />
@@ -634,29 +678,33 @@ export function CodeProjectHeader({
         </button>
 
         {/* Mobile overflow */}
-        <div className="cide-header__anchor cide-header__more">
+        <div className="cide-header__anchor cide-header__more" data-popover-id="more">
           <button
             type="button"
             className="m10a-iconbtn"
             aria-label={t('moreActions')}
             aria-expanded={moreOpen}
             data-testid="code-header-more-btn"
-            onClick={() => setMoreOpen((v) => !v)}
+            onClick={() => togglePopover('more')}
           >
             <Ellipsis size={15} />
           </button>
           {moreOpen ? (
-            <div className="m10a-popover m10a-popover--end m10a-menu" role="menu">
-              <button type="button" className="m10a-menu__item" onClick={() => { setMoreOpen(false); setStashOpen(true); }}>
+            <div
+              className="m10a-popover m10a-popover--end m10a-menu"
+              role="menu"
+              data-testid="code-header-more-menu"
+            >
+              <button type="button" className="m10a-menu__item" onClick={() => setOpenPopover('stash')}>
                 <Archive size={13} /> {t('codeModeStashBtn')}
               </button>
-              <button type="button" className="m10a-menu__item" onClick={() => { setMoreOpen(false); onOpenPr(); }}>
+              <button type="button" className="m10a-menu__item" onClick={() => { setOpenPopover(null); onOpenPr(); }}>
                 <GitPullRequest size={13} /> {t('codeModePrBtn')}
               </button>
-              <button type="button" className="m10a-menu__item" onClick={() => { setMoreOpen(false); onOpenClone(); }}>
+              <button type="button" className="m10a-menu__item" onClick={() => { setOpenPopover(null); onOpenClone(); }}>
                 <FolderGit2 size={13} /> {t('codeModeWorktreesBtn')}
               </button>
-              <button type="button" className="m10a-menu__item" onClick={() => { setMoreOpen(false); onOpenScripts(); }}>
+              <button type="button" className="m10a-menu__item" onClick={() => { setOpenPopover(null); onOpenScripts(); }}>
                 <Play size={13} /> {t('codeModeScriptsBtn')}
               </button>
               {onOpenPreview
@@ -666,7 +714,7 @@ export function CodeProjectHeader({
                       type="button"
                       className="m10a-menu__item"
                       onClick={() => {
-                        setMoreOpen(false);
+                        setOpenPopover(null);
                         onOpenPreview(sc);
                       }}
                     >
@@ -1166,9 +1214,16 @@ export function CodeCloneDialog({
               <span>{t('codeModeCloneAddProject')}</span>
             </label>
             {cloning ? (
-              <div className="cide-progress" data-testid="code-clone-progress">
+              <div
+                className="cide-row"
+                role="progressbar"
+                aria-busy="true"
+                aria-label={t('codeModeCloning', { percent: '' }).replace(/\s*%$/, '').trim()}
+                data-indeterminate="true"
+                data-testid="code-clone-progress"
+              >
                 <Spinner size={14} />
-                <span>{t('codeModeCloning', { percent: 50 })}</span>
+                <span>{t('codeModeCloning', { percent: '' }).replace(/\s*%$/, '').trim()}</span>
               </div>
             ) : null}
             {cloneMsg ? <div className="m10a-banner">{cloneMsg}</div> : null}

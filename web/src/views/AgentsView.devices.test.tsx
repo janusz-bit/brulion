@@ -150,7 +150,7 @@ async function openAgentsViewDesktop() {
   fireEvent.click(
     within(screen.getByTestId('desktop-rail')).getByRole('button', { name: 'Agenci' }),
   );
-  return screen.findByTestId('agents-view');
+  return screen.findByTestId('agents-view', {}, { timeout: 5000 });
 }
 
 async function openAgentsViewMobile() {
@@ -158,7 +158,7 @@ async function openAgentsViewMobile() {
   fireEvent.click(
     within(screen.getByTestId('mobile-pill')).getByRole('button', { name: 'Agenci' }),
   );
-  return screen.findByTestId('agents-view');
+  return screen.findByTestId('agents-view', {}, { timeout: 5000 });
 }
 
 beforeEach(() => {

@@ -3,11 +3,11 @@ import {
   ArrowUp,
   Check,
   ChevronDown,
-  Code2,
   Copy,
   Flag,
   Folder,
   FolderGit2,
+  FolderPlus,
   Gauge,
   GitBranch,
   GitFork,
@@ -16,6 +16,7 @@ import {
   MessageSquare,
   Mic,
   PanelBottom,
+  PanelLeft,
   PanelRight,
   Pencil,
   Plus,
@@ -26,8 +27,16 @@ import {
   X,
   Zap,
 } from 'lucide-react';
-import { useCallback, useEffect, useRef, useState, type CSSProperties, type FormEvent } from 'react';
-import { Badge, BrulionIcon, Button, Chip, Kbd, SegmentedControl, Spinner } from '@/components';
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type CSSProperties,
+  type FormEvent,
+  type ReactNode,
+} from 'react';
+import { Badge, BrulionIcon, Button, Chip, Kbd, Spinner } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
 import {
   acpDevicesManage,
@@ -35,12 +44,9 @@ import {
   acpDevicePublishStatus,
   acpRemoteOverview,
   acpSessionCancel,
-  acpSessionPoll,
   acpSessionRespondPermission,
   acpSessionResumeQueue,
-  acpSessionSend,
   acpSessionSetOption,
-  acpSessionStart,
   acpSessionStop,
   acpThreadSession,
   agentLimitsStatus,
@@ -49,7 +55,6 @@ import {
   DEFAULT_AGENT_LIMITS_STATUS,
   DEFAULT_AGENT_USAGE_SUMMARY,
   isTauriRuntime,
-  pickVaultDirectory,
   scheduleRunNow,
   secretDropCreate,
   secretDropListOrDiscard,
@@ -57,13 +62,12 @@ import {
   type AcpActivityDto,
   type AcpAgentInfoDto,
   type AcpApprovalRequestDto,
-  type AcpCapabilitiesDto,
   type AcpDevicesManageDto,
   type AcpEventDto,
-  type AcpMessageDto,
   type AcpSessionInfoDto,
   type AgentDrawingPreview,
   type AgentLimitsStatusDto,
+  type AgentPlanStep,
   type AgentThread,
   type AgentUsageSummaryDto,
   DEFAULT_DEVICE_PUBLISH_STATUS,
@@ -75,9 +79,9 @@ import {
 } from '@/rpc';
 import { reportRemoteHosts, watchRemoteRuns } from '@/shell/agentActivity';
 import { BACK_PRIORITY, useAndroidBackHandler } from '@/shell/androidBack';
-import { ChatMarkdownBody } from '@/shell/ChatMarkdownBody';
 import { InlineMarkdown, type ParsedFileLink } from '@/shell/InlineMarkdown';
 import { resolveProjectFileLink } from '@/shell/markdownLinks';
+import { hasBlockingOverlay } from '@/shell/overlayStack';
 import { useAppStore } from '@/store/appStore';
 import {
   AgentsAcpOptionsBar,
@@ -93,6 +97,7 @@ import {
   AgentsUsageFooter,
   buildModelOptions,
   decisionForShortcut,
+  isEditableTarget,
   threadHasVaultAccess,
   useApprovalKeyShortcuts,
   type AgentsScope,
@@ -106,15 +111,16 @@ import {
   type AcpAgentsManagerSessionItem,
 } from './AcpAgentsManagerModal';
 import { AcpDelegateModal, type AcpDelegateSubmitPayload } from './AcpDelegateModal';
+import { AgentMarkdown } from './AgentMarkdown';
 import {
-  CodeChangesPanel,
+  CodeRightPanel,
   CodeTerminalPanel,
-  CodeWorkspaceBody,
   LegacyProjectsFallback,
   useCodeWorkspace,
+  type CodeRightTabId,
 } from './CodeView';
 import { AcpDevicesPanel } from './AcpDevicesPanel';
-import { AcpSharePanel, AcpTargetPicker } from './AcpSharePanel';
+import { AcpSharePanel } from './AcpSharePanel';
 import { RemoteNewThreadComposer, RemoteThreadCanvas } from './RemoteThreadCanvas';
 import { OwnMessagePictures } from './RemoteThreadPictures';
 import { splitChatPictures } from './remotePictures';
@@ -128,10 +134,15 @@ import {
   computeSimpleDiff,
   sanitizeSvgMarkup,
 } from './ChatRichCards';
+import {
+  detectInvisibleCharsInMany,
+  formatInvisibleCodeList,
+  splitInvisibleChars,
+} from './invisibleChars';
 import { InlineConfirm } from './SettingsM7Primitives';
 import '@/styles/views/AgentsView.css';
 
-type AgentsPanelTab = 'chat' | 'acp' | 'usage' | 'security';
+type AgentsPanelTab = 'chat' | 'usage' | 'security';
 
 /** What the shell records as a thread's model when the thread was started with none. */
 const NO_MODEL_PLACEHOLDER = 'local-shell';
@@ -159,9 +170,6 @@ function placeComposerPopover(controls: HTMLElement): ComposerPopoverPlacement {
   const side = above >= MODEL_POPOVER_HEIGHT || above >= below ? 'up' : 'down';
   return { side, space: Math.max(160, Math.floor(side === 'up' ? above : below)) };
 }
-
-/** Main canvas of the unified Agents screen: a thread conversation or the full Code workspace. */
-type AgentsMainView = 'thread' | 'code';
 
 interface SidebarProject {
   id: string;
@@ -397,24 +405,24 @@ function pickPreferredInstalledAgent(agents: AcpAgentInfoDto[]): AcpAgentInfoDto
   return agents.find((a) => a.installed);
 }
 
-function AcpMarkdownBody({
-  text,
-  testId = 'acp-msg-markdown',
-  canOpenFileLink,
-  onOpenFileLink,
-}: {
-  text: string;
-  testId?: string;
-  canOpenFileLink?: (link: ParsedFileLink) => boolean;
-  onOpenFileLink?: (link: ParsedFileLink) => void;
-}) {
-  return (
-    <ChatMarkdownBody
-      text={text}
-      testId={testId}
-      canOpenFileLink={canOpenFileLink}
-      onOpenFileLink={onOpenFileLink}
-    />
+function renderApprovalTextWithInvisibleMarkers(text: string): ReactNode {
+  const segments = splitInvisibleChars(text);
+  if (segments.length === 0) return null;
+  if (segments.length === 1 && segments[0]!.kind === 'text') return text;
+  return segments.map((seg, idx) =>
+    seg.kind === 'text' ? (
+      <span key={`t-${idx}`}>{seg.text}</span>
+    ) : (
+      <span
+        key={`inv-${seg.match.index}-${idx}`}
+        className={`invisible-char-token invisible-char-token--${seg.match.category}`}
+        title={`${seg.match.code} ${seg.match.name}`}
+        data-testid="invisible-char-token"
+        data-code={seg.match.code}
+      >
+        {seg.match.code}
+      </span>
+    ),
   );
 }
 
@@ -456,8 +464,9 @@ function UserPromptText({
   );
 }
 
-/** Quiet T3 Code elapsed timer shown while an agent turn is working. */
+/** Quiet Nocny 2 elapsed timer shown while an agent turn is working. */
 function WorkingElapsedIndicator({ label }: { label: string }) {
+  const { t } = useI18n();
   const [elapsedSec, setElapsedSec] = useState(0);
   useEffect(() => {
     setElapsedSec(0);
@@ -468,11 +477,10 @@ function WorkingElapsedIndicator({ label }: { label: string }) {
   }, []);
   return (
     <div className="agent-msg-working t3-working-row" data-testid="agent-working-indicator" role="status">
-      <span className="t3-working-row__dot" aria-hidden="true" />
-      <span className="t3-working-row__label">{label}</span>
-      {elapsedSec > 0 ? (
-        <span className="t3-working-row__timer">{elapsedSec}s</span>
-      ) : null}
+      <Spinner size={12} />
+      <span className="t3-working-row__label">
+        {elapsedSec > 0 ? t('agentsWorkingForSec', { seconds: elapsedSec }) : label}
+      </span>
     </div>
   );
 }
@@ -535,6 +543,8 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
   const pendingPairOffer = useAppStore((s) => s.pendingPairOffer);
   const setPendingPairOffer = useAppStore((s) => s.setPendingPairOffer);
   const startDictation = useAppStore((s) => s.startDictation);
+  const sidebarOpen = useAppStore((s) => s.sidebarOpen);
+  const toggleSidebar = useAppStore((s) => s.toggleSidebar);
   // No microphone permission on Android (docs/PRIVACY.md): the keyboard's own dictation stays.
   const canDictate = useAppStore((s) => s.platform !== 'android');
 
@@ -585,29 +595,14 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
 
   // ACP-first Coding & Notes Agents state
   const [acpAgents, setAcpAgents] = useState<AcpAgentInfoDto[]>([]);
-  const [acpDiscovering, setAcpDiscovering] = useState(false);
   const [acpDiscoveredOnce, setAcpDiscoveredOnce] = useState(false);
   const [acpManagerOpen, setAcpManagerOpen] = useState(false);
   const [selectedAgentId, setSelectedAgentId] = useState('');
-  const [acpWorkingDir, setAcpWorkingDir] = useState('');
-  const acpWorkingDirInitRef = useRef<string | null>(null);
-  const [acpCustomCommand, setAcpCustomCommand] = useState('');
-  const [acpManualNotesAccess, setAcpManualNotesAccess] = useState(false);
-  const [acpSessionId, setAcpSessionId] = useState<string | null>(null);
-  const [acpSessionAgentName, setAcpSessionAgentName] = useState('');
-  const [acpSessionStatus, setAcpSessionStatus] = useState<string>('stopped');
-  const [acpSessionNotesAccess, setAcpSessionNotesAccess] = useState(false);
-  const [acpCapabilities, setAcpCapabilities] = useState<AcpCapabilitiesDto | null>(null);
-  const [acpMessages, setAcpMessages] = useState<AcpMessageDto[]>([]);
-  const [acpApprovals, setAcpApprovals] = useState<AcpApprovalRequestDto[]>([]);
-  const [acpActivity, setAcpActivity] = useState<AcpActivityDto | null>(null);
-  const [acpSessionError, setAcpSessionError] = useState<string | null>(null);
-  const [acpStarting, setAcpStarting] = useState(false);
-  const [acpPromptDraft, setAcpPromptDraft] = useState('');
-  const [acpSending, setAcpSending] = useState(false);
+  const [discoveredActiveSession, setDiscoveredActiveSession] =
+    useState<AcpAgentsManagerSessionItem | null>(null);
   const [acpResolvingPermId, setAcpResolvingPermId] = useState<string | null>(null);
-  const [acpSetupExpanded, setAcpSetupExpanded] = useState(false);
   const [acpToolOpenOverrides, setAcpToolOpenOverrides] = useState<Record<string, boolean>>({});
+  const [acpToolsDoneExpanded, setAcpToolsDoneExpanded] = useState(false);
   const [busyAcpOptionId, setBusyAcpOptionId] = useState<string | null>(null);
   const [threadAcpSession, setThreadAcpSession] = useState<{
     threadId: string;
@@ -679,13 +674,17 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
     project?: string;
   } | null>(null);
 
-  // Wave 13B / T3 Code + ACP-first state
+  // Variant A — Unified T3 Code + Normative Nocny 2 state
   const [scope, setScope] = useState<AgentsScope>(initialScope);
-  const [mainView, setMainView] = useState<AgentsMainView>(
-    initialScope === 'projects' ? 'code' : 'thread',
-  );
-  const [diffOpen, setDiffOpen] = useState(false);
+  const [rightDockTab, setRightDockTab] = useState<CodeRightTabId>('changes');
+  const [diffOpen, setDiffOpen] = useState(!compact && initialScope === 'projects');
   const [terminalOpen, setTerminalOpen] = useState(false);
+  const userToggledDiffRef = useRef(false);
+  const autoOpenDiffAfterTurnRef = useRef(false);
+  const skipNextDiffOpenRefreshRef = useRef(false);
+  const [branchPopoverOpen, setBranchPopoverOpen] = useState(false);
+  const [newBranchDraft, setNewBranchDraft] = useState('');
+  const branchPopoverRef = useRef<HTMLDivElement>(null);
   const [selectedModel, setSelectedModel] = useState<{
     label: string;
     modelId: string;
@@ -715,7 +714,6 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
   const codeWs = useCodeWorkspace();
   const {
     activeProjectId: codeActiveProjectId,
-    activeTab: codeActiveTab,
     refreshGitStatus: refreshCodeGitStatus,
   } = codeWs;
   const canOpenProjectFileLink = useCallback(
@@ -724,6 +722,7 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
       resolveProjectFileLink(link, codeWs.projects, codeActiveProjectId) !== null,
     [nativeTauri, codeWs.projects, codeActiveProjectId],
   );
+
   const handleOpenProjectFileLink = useCallback(
     (link: ParsedFileLink) => {
       if (!nativeTauri) return;
@@ -732,13 +731,41 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
       if (resolved.projectId !== codeActiveProjectId) {
         codeWs.setActiveProjectId(resolved.projectId);
       }
-      setMainView('code');
-      codeWs.setActiveTab('files');
+      userToggledDiffRef.current = true;
+      autoOpenDiffAfterTurnRef.current = false;
+      setRightDockTab('files');
+      setDiffOpen(true);
       void codeWs.handleOpenFile(resolved.relPath, resolved.line, resolved.projectId);
     },
     [nativeTauri, codeWs, codeActiveProjectId],
   );
-  const acpTurnEndedByEventRef = useRef(false);
+
+  const toggleDiffDock = useCallback(() => {
+    userToggledDiffRef.current = true;
+    autoOpenDiffAfterTurnRef.current = false;
+    setDiffOpen((prev) => !prev);
+  }, []);
+
+  const openDiffDock = useCallback((tab: CodeRightTabId = 'changes') => {
+    userToggledDiffRef.current = true;
+    autoOpenDiffAfterTurnRef.current = false;
+    setRightDockTab(tab);
+    setDiffOpen(true);
+  }, []);
+
+  const handleOpenAgentFile = useCallback(
+    (path: string, line?: number) => {
+      if (!path.trim()) return;
+      userToggledDiffRef.current = true;
+      autoOpenDiffAfterTurnRef.current = false;
+      setRightDockTab('files');
+      setDiffOpen(true);
+      if (nativeTauri && codeWs.activeProject) {
+        void codeWs.handleOpenFile(path, line);
+      }
+    },
+    [nativeTauri, codeWs.activeProject, codeWs.handleOpenFile],
+  );
 
   useAndroidBackHandler(renamingThreadId !== null, BACK_PRIORITY.POPOVER, () => {
     setRenamingThreadId(null);
@@ -749,69 +776,80 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
   useAndroidBackHandler(headerRenaming, BACK_PRIORITY.POPOVER, () => {
     setHeaderRenaming(false);
   });
-  useAndroidBackHandler(
-    mainView === 'thread' && activeTab === 'acp' && Boolean(acpSessionId) && acpSetupExpanded,
-    BACK_PRIORITY.POPOVER,
-    () => {
-      setAcpSetupExpanded(false);
-    },
-  );
-  useAndroidBackHandler(mainView === 'code' && codeWs.addFormOpen, BACK_PRIORITY.POPOVER, () => {
+  useAndroidBackHandler(branchPopoverOpen, BACK_PRIORITY.POPOVER, () => {
+    setBranchPopoverOpen(false);
+  });
+  useAndroidBackHandler(diffOpen && codeWs.addFormOpen, BACK_PRIORITY.POPOVER, () => {
     codeWs.setAddFormOpen(false);
   });
-  useAndroidBackHandler(
-    mainView === 'code' && codeWs.pendingScript !== null,
-    BACK_PRIORITY.POPOVER,
-    () => {
-      codeWs.setPendingScript(null);
-    },
-  );
-  useAndroidBackHandler(mainView === 'thread' && diffOpen, BACK_PRIORITY.MODAL - 5, () => {
+  useAndroidBackHandler(codeWs.pendingScript !== null, BACK_PRIORITY.POPOVER, () => {
+    codeWs.setPendingScript(null);
+  });
+  useAndroidBackHandler(diffOpen, BACK_PRIORITY.MODAL - 5, () => {
     setDiffOpen(false);
   });
-  useAndroidBackHandler(mainView === 'thread' && terminalOpen, BACK_PRIORITY.MODAL - 5, () => {
+  useAndroidBackHandler(terminalOpen, BACK_PRIORITY.MODAL - 5, () => {
     setTerminalOpen(false);
   });
   useAndroidBackHandler(
-    mainView === 'thread' && activeTab === 'chat' && automationsOpen,
+    activeTab === 'chat' && automationsOpen,
     BACK_PRIORITY.MODAL - 5,
     () => {
       setAutomationsOpen(false);
     },
   );
   useAndroidBackHandler(
-    mainView === 'thread' && activeTab === 'chat' && newRemoteDraft !== null,
+    activeTab === 'chat' && newRemoteDraft !== null,
     BACK_PRIORITY.EDITOR_MENU,
     () => {
       setNewRemoteDraft(null);
     },
   );
   useAndroidBackHandler(
-    mainView === 'thread' && activeTab === 'chat' && activeRemoteThread !== null,
+    activeTab === 'chat' && activeRemoteThread !== null,
     BACK_PRIORITY.EDITOR_MENU,
     () => {
       setActiveRemoteThread(null);
     },
   );
-  useAndroidBackHandler(
-    mainView === 'thread' && activeTab !== 'chat',
-    BACK_PRIORITY.BLOCK_ZOOM,
-    () => {
-      setActiveTab('chat');
-    },
-  );
-  useAndroidBackHandler(
-    initialScope !== 'projects' && mainView === 'code',
-    BACK_PRIORITY.BLOCK_ZOOM,
-    () => {
-      setScope('notes');
-      setMainView('thread');
-    },
-  );
+  useAndroidBackHandler(activeTab !== 'chat', BACK_PRIORITY.BLOCK_ZOOM, () => {
+    setActiveTab('chat');
+  });
+
+  useEffect(() => {
+    if (!branchPopoverOpen) return;
+    const onPointerDown = (event: MouseEvent) => {
+      const root = branchPopoverRef.current;
+      if (root && event.target instanceof Node && !root.contains(event.target)) {
+        setBranchPopoverOpen(false);
+      }
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        setBranchPopoverOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', onPointerDown);
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', onPointerDown);
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [branchPopoverOpen]);
+
+  // DESIGN.md:702-704 — Auto-fold the Changes right dock on short windows (<640px) when Terminal opens.
+  const prevTerminalOpenRef = useRef(terminalOpen);
+  useEffect(() => {
+    const wasOpen = prevTerminalOpenRef.current;
+    prevTerminalOpenRef.current = terminalOpen;
+    if (!wasOpen && terminalOpen && typeof window !== 'undefined' && window.innerHeight < 640) {
+      setDiffOpen(false);
+    }
+  }, [terminalOpen]);
 
   useEffect(() => {
     if (!pendingAgentPrompt) return;
-    setMainView('thread');
     setActiveTab('chat');
     setDraft(pendingAgentPrompt);
     setPendingAgentPrompt(null);
@@ -822,34 +860,8 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
     void loadAutomations();
   }, [nativeTauri, loadAutomations]);
 
-  useEffect(() => {
-    if (vaultPath && acpWorkingDirInitRef.current !== vaultPath) {
-      acpWorkingDirInitRef.current = vaultPath;
-      setAcpWorkingDir(vaultPath);
-    }
-  }, [vaultPath]);
-
-  const syncAcpSession = useCallback(async (sessionId: string) => {
-    try {
-      const polled = await acpSessionPoll(sessionId);
-      setAcpSessionStatus(polled.status);
-      setAcpSessionAgentName(polled.agentName || polled.agentId);
-      setAcpSessionNotesAccess(Boolean(polled.notesAccess));
-      setAcpCapabilities(polled.capabilities);
-      setAcpMessages(polled.messages);
-      setAcpApprovals(polled.pendingApprovals);
-      if (polled.activity) {
-        setAcpActivity(polled.activity);
-      }
-      setAcpSessionError(polled.error ?? null);
-    } catch {
-      // session may have been stopped
-    }
-  }, []);
-
   const refreshAcpDiscovery = useCallback(async () => {
     if (!nativeTauri) return;
-    setAcpDiscovering(true);
     try {
       const res = await acpDiscoverAgents();
       setAcpAgents(res.agents);
@@ -864,17 +876,20 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
         );
       }
       if (res.activeSession && res.activeSession.status !== 'stopped') {
-        setAcpSessionId(res.activeSession.sessionId);
-        setAcpSessionAgentName(res.activeSession.agentName);
-        setAcpSessionStatus(res.activeSession.status);
-        setAcpWorkingDir(res.activeSession.workingDir);
-        await syncAcpSession(res.activeSession.sessionId);
+        setDiscoveredActiveSession({
+          sessionId: res.activeSession.sessionId,
+          agentId: res.activeSession.agentId || preferredInstalled?.id || 'acp',
+          agentName: res.activeSession.agentName || res.activeSession.agentId || 'ACP',
+          workingDir: res.activeSession.workingDir || vaultPath || '.',
+          status: res.activeSession.status,
+        });
+      } else {
+        setDiscoveredActiveSession(null);
       }
     } finally {
-      setAcpDiscovering(false);
       setAcpDiscoveredOnce(true);
     }
-  }, [nativeTauri, syncAcpSession]);
+  }, [nativeTauri, vaultPath]);
 
   useEffect(() => {
     if (!nativeTauri) return;
@@ -973,7 +988,6 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
 
   useEffect(() => {
     if (!pendingPairOffer) return;
-    setMainView('thread');
     setActiveTab('security');
     const prefill = pendingPairOffer.raw || pendingPairOffer.code || pendingPairOffer.host || '';
     if (prefill) {
@@ -987,16 +1001,15 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
     void refreshRemoteDevices();
   }, [nativeTauri, refreshRemoteDevices]);
 
+  const activeSecretOwnerSessionId =
+    threadAcpSession?.sessionId ?? discoveredActiveSession?.sessionId ?? null;
   useEffect(() => {
     if (!nativeTauri) return;
-    if (activeTab === 'acp') {
-      void refreshAcpDiscovery();
-      void refreshRemoteDevices();
-    } else if (activeTab === 'usage') {
+    if (activeTab === 'usage') {
       void refreshUsageAndLimits();
     } else if (activeTab === 'security') {
-      if (acpSessionId) {
-        setSecretOwner(acpSessionId);
+      if (activeSecretOwnerSessionId) {
+        setSecretOwner(activeSecretOwnerSessionId);
       }
       void refreshSecretDrops();
       void refreshRemoteDevices();
@@ -1004,8 +1017,7 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
   }, [
     activeTab,
     nativeTauri,
-    acpSessionId,
-    refreshAcpDiscovery,
+    activeSecretOwnerSessionId,
     refreshUsageAndLimits,
     refreshSecretDrops,
     refreshRemoteDevices,
@@ -1053,151 +1065,32 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
     if (lastProjectFilterRef.current === activeProjectFilter) return;
     lastProjectFilterRef.current = activeProjectFilter;
     if (activeProjectFilter) {
-      setMainView('thread');
       setScope('projects');
     }
   }, [activeProjectFilter]);
 
-  // Live ACP event subscription for active session
-  useEffect(() => {
-    if (!nativeTauri || !acpSessionId) return;
-    let active = true;
-    let unsub: (() => void) | null = null;
-    void subscribeAcpEvents((ev: AcpEventDto) => {
-      if (!active || ev.sessionId !== acpSessionId) return;
-      if (ev.status) {
-        if (ev.status === 'working' || ev.status === 'waiting_approval') {
-          acpTurnEndedByEventRef.current = false;
-        }
-        setAcpSessionStatus(ev.status);
-      }
-      if (
-        ev.kind === 'done' ||
-        ev.kind === 'error' ||
-        (ev.kind === 'status' && (ev.status === 'ready' || ev.status === 'stopped'))
-      ) {
-        acpTurnEndedByEventRef.current = true;
-      }
-      if (ev.kind === 'error' && ev.error) {
-        setAcpSessionError(ev.error);
-      }
-      if (ev.kind === 'toolApproval' && ev.approval) {
-        const approval = ev.approval;
-        setAcpApprovals((prev) =>
-          prev.some((p) => p.requestId === approval.requestId) ? prev : [...prev, approval],
-        );
-      }
-      if (ev.kind === 'activity' && ev.activity) {
-        setAcpActivity(ev.activity);
-      }
-      if (ev.kind === 'delta' && typeof ev.text === 'string') {
-        const turnKey = ev.turnId ?? 'live';
-        const fullText = ev.text;
-        const thoughts = ev.thoughts;
-        setAcpMessages((prev) => {
-          const idx = prev.findIndex(
-            (m) => m.role === 'assistant' && m.turnId === turnKey && m.status === 'streaming',
-          );
-          if (idx >= 0) {
-            return prev.map((m, i) =>
-              i === idx ? { ...m, text: fullText, ...(thoughts ? { thoughts } : {}) } : m,
-            );
-          }
-          return [
-            ...prev,
-            {
-              id: `live_${turnKey}`,
-              role: 'assistant',
-              text: fullText,
-              ...(thoughts ? { thoughts } : {}),
-              status: 'streaming',
-              turnId: turnKey,
-              timestampMs: ev.timestampMs,
-            },
-          ];
-        });
-      }
-      if (ev.kind === 'done' || ev.kind === 'status' || ev.kind === 'error') {
-        void syncAcpSession(acpSessionId);
-      }
-    }).then((fn) => {
-      if (active) {
-        unsub = fn;
-      } else {
-        fn();
-      }
-    });
-    return () => {
-      active = false;
-      unsub?.();
-    };
-  }, [nativeTauri, acpSessionId, syncAcpSession]);
-
-  // Defensive fallback poll while an ACP turn is actively working or waiting approval.
-  useEffect(() => {
-    if (
-      !nativeTauri ||
-      !acpSessionId ||
-      (acpSessionStatus !== 'working' &&
-        acpSessionStatus !== 'starting' &&
-        acpSessionStatus !== 'waiting_approval')
-    ) {
-      return;
-    }
-    const timer = window.setInterval(() => {
-      void syncAcpSession(acpSessionId);
-    }, 1200);
-    return () => window.clearInterval(timer);
-  }, [nativeTauri, acpSessionId, acpSessionStatus, syncAcpSession]);
-
-  // Reload git status (and open diff) whenever the Changes panel is opened or returned to.
+  // Reload git status (and open diff) whenever the Changes right dock is opened or returned to.
   const prevDiffOpenRef = useRef(diffOpen);
-  const prevMainViewRef = useRef(mainView);
+  const prevRightDockTabRef = useRef(rightDockTab);
   useEffect(() => {
     const wasDiffOpen = prevDiffOpenRef.current;
-    const wasMainView = prevMainViewRef.current;
+    const wasTab = prevRightDockTabRef.current;
     prevDiffOpenRef.current = diffOpen;
-    prevMainViewRef.current = mainView;
+    prevRightDockTabRef.current = rightDockTab;
     if (!nativeTauri || !codeActiveProjectId) return;
     const openedChangesPanel =
-      mainView === 'thread' && diffOpen && (!wasDiffOpen || wasMainView !== 'thread');
-    const openedCodeChangesTab =
-      mainView === 'code' && wasMainView !== 'code' && codeActiveTab === 'changes';
-    if (openedChangesPanel || openedCodeChangesTab) {
-      void refreshCodeGitStatus({ silent: false });
-    }
-  }, [
-    nativeTauri,
-    diffOpen,
-    mainView,
-    codeActiveProjectId,
-    codeActiveTab,
-    refreshCodeGitStatus,
-  ]);
-
-  // Fallback git-status refresh when an ACP session settles via polling without an ACP event.
-  const prevAcpSessionStatusRef = useRef(acpSessionStatus);
-  useEffect(() => {
-    const prev = prevAcpSessionStatusRef.current;
-    prevAcpSessionStatusRef.current = acpSessionStatus;
-    if (!nativeTauri || !codeActiveProjectId) return;
-    const wasActive = prev === 'working' || prev === 'waiting_approval';
-    const isSettled =
-      acpSessionStatus === 'ready' ||
-      acpSessionStatus === 'error' ||
-      acpSessionStatus === 'stopped';
-    if (wasActive && isSettled) {
-      if (acpTurnEndedByEventRef.current) {
-        acpTurnEndedByEventRef.current = false;
+      diffOpen && rightDockTab === 'changes' && (!wasDiffOpen || wasTab !== 'changes');
+    if (openedChangesPanel) {
+      if (skipNextDiffOpenRefreshRef.current) {
+        skipNextDiffOpenRefreshRef.current = false;
         return;
       }
-      void refreshCodeGitStatus({ silent: true });
-    } else if (acpSessionStatus === 'working' || acpSessionStatus === 'waiting_approval') {
-      acpTurnEndedByEventRef.current = false;
+      void refreshCodeGitStatus({ silent: false });
     }
-  }, [nativeTauri, codeActiveProjectId, acpSessionStatus, refreshCodeGitStatus]);
+  }, [nativeTauri, diffOpen, rightDockTab, codeActiveProjectId, refreshCodeGitStatus]);
 
-  // Refresh git status when a built-in/store agent turn finishes on the active project.
+  // Refresh git status when a built-in/store agent turn finishes on the active project,
+  // and mark for DESIGN.md auto-open of the Changes right dock when files changed.
   const prevActiveAiStreamIdRef = useRef<string | null>(activeAiStream?.streamId ?? null);
   const prevThreadTurnMetaRef = useRef<
     Map<string, { state: AgentThread['state']; assistantCount: number }> | null
@@ -1221,8 +1114,6 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
     const prevMeta = prevThreadTurnMetaRef.current;
     prevThreadTurnMetaRef.current = nextMeta;
 
-    if (!nativeTauri || !codeActiveProjectId) return;
-
     let turnEnded = Boolean(prevStreamId && !nextStreamId);
     if (!turnEnded && prevMeta) {
       for (const th of threads) {
@@ -1241,9 +1132,21 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
       }
     }
     if (turnEnded) {
-      void refreshCodeGitStatus({ silent: true });
+      if (!compact && !userToggledDiffRef.current) {
+        autoOpenDiffAfterTurnRef.current = true;
+      }
+      if (nativeTauri && codeActiveProjectId) {
+        void refreshCodeGitStatus({ silent: true });
+      }
     }
-  }, [nativeTauri, codeActiveProjectId, activeAiStream?.streamId, threads, refreshCodeGitStatus]);
+  }, [
+    compact,
+    nativeTauri,
+    codeActiveProjectId,
+    activeAiStream?.streamId,
+    threads,
+    refreshCodeGitStatus,
+  ]);
 
   // Live 1s countdown ticker for active ephemeral Secret Drops
   useEffect(() => {
@@ -1343,12 +1246,13 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
       }
       if (res.linked && res.sessionId) {
         const sid = res.sessionId;
+        const nextStatus = res.status || 'ready';
         setThreadAcpSession({
           threadId,
           sessionId: sid,
           agentId: res.agentId,
           agentName: res.agentName || opts?.model || res.agentId || 'ACP',
-          status: res.status || 'ready',
+          status: nextStatus,
           notesAccess: res.notesAccess,
           workingDir: res.workingDir,
           worktreePath: res.worktreePath,
@@ -1363,8 +1267,10 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
           activity: res.activity ?? null,
           error: res.error ?? null,
         });
+        return nextStatus;
       } else {
         setThreadAcpSession((prev) => (prev?.threadId === threadId ? null : prev));
+        return null;
       }
     },
     [nativeTauri],
@@ -1529,6 +1435,9 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
         }
         return ev.sessionInfo ? { ...base, sessionInfo: ev.sessionInfo } : base;
       });
+      if (ev.kind === 'done' && !compact && !userToggledDiffRef.current) {
+        autoOpenDiffAfterTurnRef.current = true;
+      }
       if (
         (ev.kind === 'done' && activeStreamAcpSessionId !== linkedThreadAcpSessionId) ||
         (ev.kind === 'status' && ev.status === 'ready')
@@ -1552,6 +1461,7 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
       unsub?.();
     };
   }, [
+    compact,
     nativeTauri,
     activeThreadIdForAcp,
     activeThreadProjectForAcp,
@@ -1615,6 +1525,17 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
             project: activeThreadProjectForAcp,
             mode: activeThreadModeForAcp,
             model: activeThreadModelForAcp,
+          }).then((nextStatus) => {
+            if (
+              (nextStatus === 'ready' || nextStatus === 'error' || nextStatus === 'stopped') &&
+              nativeTauri &&
+              codeActiveProjectId
+            ) {
+              if (!compact && !userToggledDiffRef.current) {
+                autoOpenDiffAfterTurnRef.current = true;
+              }
+              void refreshCodeGitStatus({ silent: true });
+            }
           });
         }
       }
@@ -1728,6 +1649,11 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
     setHeaderRenaming(false);
     setComposerModeOverride(null);
     setBaseBranch('');
+    setBranchPopoverOpen(false);
+    setAcpToolOpenOverrides({});
+    setAcpToolsDoneExpanded(false);
+    userToggledDiffRef.current = false;
+    autoOpenDiffAfterTurnRef.current = false;
     if (activeThread) {
       setDraftNotesAccess(threadHasVaultAccess(activeThread));
       if (
@@ -1890,20 +1816,15 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
     if (res?.threadId) {
       selectAgentThread(res.threadId);
       setActiveTab('chat');
-      setMainView('thread');
     }
   };
 
   const handleStopManagerSession = async (sessionId: string) => {
     try {
       await acpSessionStop(sessionId);
-      if (acpSessionId === sessionId) {
-        setAcpSessionStatus('stopped');
-        setAcpApprovals([]);
-        setAcpToolOpenOverrides({});
-        setAcpSessionId(null);
-      }
+      setDiscoveredActiveSession((prev) => (prev?.sessionId === sessionId ? null : prev));
       setThreadAcpSession((prev) => (prev?.sessionId === sessionId ? null : prev));
+      setAcpToolOpenOverrides({});
       pushToast({
         id: `acp-stop-${Date.now()}`,
         message: t('acpSessionStoppedToast'),
@@ -2025,7 +1946,6 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
       envMode: 'notes',
     });
     setScope('notes');
-    setMainView('thread');
     setActiveTab('chat');
   };
 
@@ -2045,120 +1965,10 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
       envMode: 'scratch',
     });
     setScope('projects');
-    setMainView('thread');
     setActiveTab('chat');
   };
 
-  // Wave 12B handlers
-  const handlePickAcpDir = async () => {
-    const picked = await pickVaultDirectory({
-      defaultPath: acpWorkingDir || vaultPath || undefined,
-      title: t('acpWorkingDirLabel'),
-    });
-    if (picked) {
-      setAcpWorkingDir(picked);
-    }
-  };
-
-  const handleStartAcpSession = async () => {
-    if (!nativeTauri || acpStarting) return;
-    setAcpStarting(true);
-    setAcpSessionError(null);
-    try {
-      const started = await acpSessionStart({
-        agentId: selectedAgentId || 'claude',
-        workingDir: acpWorkingDir || vaultPath || '.',
-        notesAccess: acpManualNotesAccess,
-        ...(acpCustomCommand.trim() ? { customCommand: acpCustomCommand.trim() } : {}),
-        ...(targetDeviceId ? { targetDeviceId } : {}),
-      });
-      setAcpSessionId(started.sessionId);
-      setAcpSessionAgentName(started.capabilities.agentName || started.agentId);
-      setAcpSessionStatus(started.status);
-      setAcpSessionNotesAccess(Boolean(started.notesAccess ?? acpManualNotesAccess));
-      setAcpCapabilities(started.capabilities);
-      setAcpMessages([]);
-      setAcpApprovals([]);
-      setAcpToolOpenOverrides({});
-      setSecretOwner(started.sessionId);
-      pushToast({
-        id: `acp-start-${Date.now()}`,
-        message: t('acpSessionStartedToast', {
-          agent: started.capabilities.agentName || started.agentId,
-        }),
-        tone: 'success',
-      });
-      await syncAcpSession(started.sessionId);
-    } catch (err) {
-      setAcpSessionError(err instanceof Error ? err.message : String(err));
-    } finally {
-      setAcpStarting(false);
-    }
-  };
-
-  const handleStopAcpSession = async () => {
-    if (!acpSessionId) return;
-    try {
-      await acpSessionStop(acpSessionId);
-      setAcpSessionStatus('stopped');
-      setAcpApprovals([]);
-      setAcpToolOpenOverrides({});
-      setAcpSessionId(null);
-      pushToast({
-        id: `acp-stop-${Date.now()}`,
-        message: t('acpSessionStoppedToast'),
-        tone: 'neutral',
-      });
-    } catch (err) {
-      setAcpSessionError(err instanceof Error ? err.message : String(err));
-    }
-  };
-
-  const handleSendAcpPrompt = async (event: FormEvent) => {
-    event.preventDefault();
-    if (!acpSessionId || !acpPromptDraft.trim() || acpSending) return;
-    const text = acpPromptDraft.trim();
-    // Cleared before the send: what the user types while it is in flight is theirs to keep.
-    setAcpPromptDraft('');
-    setAcpSending(true);
-    setAcpSessionError(null);
-    // A failed prompt comes back only into an empty composer, never over newer text.
-    const giveBack = () => setAcpPromptDraft((current) => (current.trim() ? current : text));
-    try {
-      const res = await acpSessionSend(acpSessionId, text);
-      if (res.ok) {
-        setAcpSessionStatus('working');
-        await syncAcpSession(acpSessionId);
-      } else {
-        giveBack();
-      }
-    } catch (err) {
-      giveBack();
-      setAcpSessionError(err instanceof Error ? err.message : String(err));
-    } finally {
-      setAcpSending(false);
-    }
-  };
-
-  const handleRespondAcpPermission = async (
-    requestId: string,
-    approved: boolean,
-    optionId?: string,
-  ) => {
-    if (!acpSessionId || acpResolvingPermId) return;
-    setAcpResolvingPermId(requestId);
-    try {
-      const res = await acpSessionRespondPermission(acpSessionId, requestId, approved, optionId);
-      if (res.ok) {
-        setAcpApprovals((prev) => prev.filter((item) => item.requestId !== requestId));
-        await syncAcpSession(acpSessionId);
-      }
-    } catch (err) {
-      setAcpSessionError(err instanceof Error ? err.message : String(err));
-    } finally {
-      setAcpResolvingPermId(null);
-    }
-  };
+  // Wave 12B secret drop handlers
 
   const handleCreateSecretDrop = async (event: FormEvent) => {
     event.preventDefault();
@@ -2418,10 +2228,6 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
   const activeRemoteHost = activeRemoteThread
     ? (remoteHostMap.get(activeRemoteThread.deviceId) ?? null)
     : null;
-  const activeRemoteSummary =
-    activeRemoteThread && activeRemoteHost
-      ? (activeRemoteHost.chats.find((c) => c.path === activeRemoteThread.path) ?? null)
-      : null;
   const newRemoteHost = newRemoteDraft ? (remoteHostMap.get(newRemoteDraft.deviceId) ?? null) : null;
 
   const openRemoteThread = (deviceId: string, path: string) => {
@@ -2430,7 +2236,6 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
     );
     setActiveRemoteThread({ deviceId, path });
     setNewRemoteDraft(null);
-    setMainView('thread');
     setActiveTab('chat');
     setMobileThreadsOpen(false);
   };
@@ -2443,7 +2248,6 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
   const openNewRemoteThread = (deviceId: string, project?: string) => {
     setNewRemoteDraft({ deviceId, ...(project ? { project } : {}) });
     setActiveRemoteThread(null);
-    setMainView('thread');
     setActiveTab('chat');
     setMobileThreadsOpen(false);
   };
@@ -2481,6 +2285,24 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
     ? codeWs.totalDirty
     : (activeThread?.changedFilesCount ?? threadChangedFiles.length);
 
+  // DESIGN.md:733-757 — Auto-open the right Changes dock after a turn ends when files changed,
+  // unless the user manually toggled the panel for this thread or we are on compact phone width.
+  useEffect(() => {
+    if (!autoOpenDiffAfterTurnRef.current) return;
+    if (compact || userToggledDiffRef.current) {
+      autoOpenDiffAfterTurnRef.current = false;
+      return;
+    }
+    if (changedCount > 0) {
+      autoOpenDiffAfterTurnRef.current = false;
+      if (!diffOpen) {
+        skipNextDiffOpenRefreshRef.current = true;
+        setRightDockTab('changes');
+        setDiffOpen(true);
+      }
+    }
+  }, [changedCount, compact, diffOpen]);
+
   const syncCodeProjectForThread = (thread: AgentThread) => {
     if (nativeTauri) {
       const wtPath = thread.worktreePath?.trim();
@@ -2504,11 +2326,21 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
     setNewRemoteDraft(null);
     selectAgentThread(thread.id);
     setActiveTab('chat');
-    setMainView('thread');
     setSelectedModel(null);
     const nextScope: AgentsScope = isNotesThread(thread) ? 'notes' : 'projects';
     setScope(nextScope);
     if (nextScope === 'projects') syncCodeProjectForThread(thread);
+  };
+
+  const handleSelectThreadPath = (threadPath: string) => {
+    const normalized = threadPath.replace(/\\/g, '/').replace(/\.md$/i, '');
+    const stem = normalized.split('/').pop() ?? normalized;
+    const matched = threads.find(
+      (th) => th.id === threadPath || th.id === normalized || th.id === stem || th.title === stem,
+    );
+    if (matched) {
+      handleSelectThread(matched);
+    }
   };
 
   const handleSelectProject = (projectId: string) => {
@@ -2523,22 +2355,36 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
     setActiveRemoteThread(null);
     setNewRemoteDraft(null);
     handleSelectProject(projectId);
+    setCollapsedProjects((prev) => ({ ...prev, [projectId]: false }));
     setScope('projects');
-    setMainView('code');
-  };
-
-  const handleOpenCodeWorkspace = () => {
-    setActiveRemoteThread(null);
-    setNewRemoteDraft(null);
-    setScope('projects');
-    setMainView('code');
+    setActiveTab('chat');
+    const targetProject = sidebarProjects.find((project) => project.id === projectId);
+    if (targetProject) {
+      const latestProjectThread = allProjectThreads.find(
+        (th) => th.project === targetProject.name,
+      );
+      if (latestProjectThread && latestProjectThread.id !== activeThread?.id) {
+        selectAgentThread(latestProjectThread.id);
+      }
+    }
+    if (!compact) {
+      openDiffDock('changes');
+    }
   };
 
   const startNewProjectThread = async (projectNameOverride?: string) => {
     setActiveRemoteThread(null);
     setNewRemoteDraft(null);
+    const activeThreadProjectName =
+      activeThread && !isNotesThread(activeThread) && !isScratchThread(activeThread)
+        ? activeThread.project
+        : undefined;
     const chosenProject =
-      projectNameOverride ?? activeSidebarProject?.name ?? activeProjectFilter ?? t('agentsUnifiedSectionNotes');
+      projectNameOverride ??
+      activeThreadProjectName ??
+      activeSidebarProject?.name ??
+      activeProjectFilter ??
+      t('agentsUnifiedSectionNotes');
     const nextEnvMode = envMode === 'scratch' ? 'local' : envMode;
     setEnvMode(nextEnvMode);
     setDraftNotesAccess(false);
@@ -2553,7 +2399,6 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
       envMode: nextEnvMode,
     });
     setScope('projects');
-    setMainView('thread');
     setActiveTab('chat');
   };
 
@@ -2601,23 +2446,17 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
   };
 
   const openAgentsTab = (tab: AgentsPanelTab) => {
-    setMainView('thread');
     setActiveTab(tab);
   };
 
   const pendingThreadApproval =
-    mainView === 'thread' && activeTab === 'chat' && activeThread
+    activeTab === 'chat' && activeThread
       ? (activeThread.messages.find((msg) => msg.approval && !msg.approval.resolved)?.approval ?? null)
       : null;
   const pendingLinkedAcpApproval =
-    mainView === 'thread' &&
-    activeTab === 'chat' &&
-    !acpResolvingPermId &&
-    linkedThreadAcpSession
+    activeTab === 'chat' && !acpResolvingPermId && linkedThreadAcpSession
       ? (linkedThreadAcpSession.pendingApprovals[0] ?? null)
       : null;
-  const pendingAcpApproval =
-    mainView === 'thread' && activeTab === 'acp' && !acpResolvingPermId ? (acpApprovals[0] ?? null) : null;
 
   const decideThreadApproval = (approvalId: string, decision: ApprovalDecision) => {
     if (!activeThread) return;
@@ -2646,10 +2485,6 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
     void respond(approval.requestId, true);
   };
 
-  const decideAcpApproval = (approval: AcpApprovalRequestDto, decision: ApprovalDecision) => {
-    decideAcpApprovalWith(approval, decision, handleRespondAcpPermission);
-  };
-
   const decideLinkedAcpApproval = (
     sessionId: string,
     approval: AcpApprovalRequestDto,
@@ -2660,19 +2495,30 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
     );
   };
 
+  const pendingLinkedAcpHasAlways = Boolean(
+    pendingLinkedAcpApproval?.options.some(
+      (opt) => /always/i.test(opt.kind) || /always/i.test(opt.id),
+    ),
+  );
+
   useApprovalKeyShortcuts(
     pendingThreadApproval
       ? (key: ApprovalShortcutKey) => decideThreadApproval(pendingThreadApproval.id, decisionForShortcut(key))
       : pendingLinkedAcpApproval && linkedThreadAcpSession
-        ? (key: ApprovalShortcutKey) =>
+        ? (key: ApprovalShortcutKey) => {
+            if (!pendingLinkedAcpHasAlways && key === '3') return;
+            const decision: ApprovalDecision = pendingLinkedAcpHasAlways
+              ? decisionForShortcut(key)
+              : key === '1'
+                ? 'once'
+                : 'reject';
             decideLinkedAcpApproval(
               linkedThreadAcpSession.sessionId,
               pendingLinkedAcpApproval,
-              decisionForShortcut(key),
-            )
-        : pendingAcpApproval
-          ? (key: ApprovalShortcutKey) => decideAcpApproval(pendingAcpApproval, decisionForShortcut(key))
-          : null,
+              decision,
+            );
+          }
+        : null,
   );
 
   const renderAcpApprovalCard = (
@@ -2681,20 +2527,55 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
     onDecide: (approvalItem: AcpApprovalRequestDto, decision: ApprovalDecision) => void,
   ) => {
     const parsedDetails = approval.details ? parseAcpApprovalDetails(approval.details) : null;
+    const hasAlwaysOption = approval.options.some(
+      (opt) => /always/i.test(opt.kind) || /always/i.test(opt.id),
+    );
+    const invisibleSummary = detectInvisibleCharsInMany([
+      approval.title,
+      approval.details,
+      approval.plan,
+      ...approval.diffs.flatMap((diff) => [diff.path, diff.oldText, diff.newText]),
+    ]);
+    const invisibleCodes = formatInvisibleCodeList(invisibleSummary);
     return (
       <div
         key={approval.requestId}
-        className="agent-approval"
+        className="agent-approval agents-unified-approval t3-approval-card"
         data-testid="acp-approval-card"
+        data-has-invisible={invisibleSummary.total > 0 ? 'true' : undefined}
       >
-        <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontWeight: 600 }}>
-          <BrulionIcon name="shield-check" size={16} style={{ color: 'var(--brulion-accent)' }} />
-          <span>{t('acpApprovalCardTitle')}: {approval.title}</span>
+        <div className="agents-unified-approval__title">
+          <span className="t3-approval-card__badge" aria-hidden="true">
+            <BrulionIcon name="shield-check" size={14} />
+          </span>
+          <span className="t3-approval-card__heading">
+            {t('acpApprovalCardTitle')}: {renderApprovalTextWithInvisibleMarkers(approval.title)}
+          </span>
           {approval.kind ? <Chip kind="neutral">{approval.kind}</Chip> : null}
         </div>
+        {invisibleSummary.total > 0 ? (
+          <div
+            className={`invisible-char-banner invisible-char-banner--${invisibleSummary.hasBidi ? 'bidi' : 'zero-width'}`}
+            role="alert"
+            data-testid="acp-approval-invisible-warning"
+            data-severity={invisibleSummary.hasBidi ? 'bidi' : 'zero-width'}
+          >
+            <BrulionIcon name="circle-alert" size={14} aria-hidden="true" />
+            <span>
+              {t(
+                invisibleSummary.hasBidi
+                  ? 'agentsApprovalInvisibleBidiWarning'
+                  : 'agentsApprovalInvisibleZeroWidthWarning',
+                { count: invisibleSummary.total, codes: invisibleCodes },
+              )}
+            </span>
+          </div>
+        ) : null}
         {parsedDetails ? (
           parsedDetails.kind === 'plain' ? (
-            <code className="agent-approval__cmd">{parsedDetails.raw}</code>
+            <code className="agent-approval__cmd">
+              {renderApprovalTextWithInvisibleMarkers(parsedDetails.raw)}
+            </code>
           ) : (
             <div className="acp-approval-details" data-testid="acp-approval-details">
               {parsedDetails.description ? (
@@ -2702,7 +2583,7 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
                   className="acp-approval-details__desc"
                   data-testid="acp-approval-description"
                 >
-                  {parsedDetails.description}
+                  {renderApprovalTextWithInvisibleMarkers(parsedDetails.description)}
                 </p>
               ) : null}
               {parsedDetails.path ? (
@@ -2710,7 +2591,7 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
                   className="agent-approval__cmd"
                   data-testid="acp-approval-path"
                 >
-                  {parsedDetails.path}
+                  {renderApprovalTextWithInvisibleMarkers(parsedDetails.path)}
                 </code>
               ) : null}
               {parsedDetails.command ? (
@@ -2718,7 +2599,7 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
                   className="agent-approval__cmd"
                   data-testid="acp-approval-command"
                 >
-                  {parsedDetails.command}
+                  {renderApprovalTextWithInvisibleMarkers(parsedDetails.command)}
                 </code>
               ) : null}
               {parsedDetails.argsText ? (
@@ -2726,7 +2607,7 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
                   className="acp-approval-details__args"
                   data-testid="acp-approval-args"
                 >
-                  {parsedDetails.argsText}
+                  {renderApprovalTextWithInvisibleMarkers(parsedDetails.argsText)}
                 </pre>
               ) : null}
               {parsedDetails.prettyJson ? (
@@ -2738,7 +2619,7 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
                     {t('acpApprovalRawJson')}
                   </summary>
                   <pre className="acp-approval-raw__pre">
-                    {parsedDetails.prettyJson}
+                    {renderApprovalTextWithInvisibleMarkers(parsedDetails.prettyJson)}
                   </pre>
                 </details>
               ) : null}
@@ -2747,7 +2628,12 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
         ) : null}
         {approval.plan ? (
           <div className="acp-approval-plan" data-testid="acp-approval-plan">
-            <AcpMarkdownBody text={approval.plan} />
+            <AgentMarkdown
+              text={approval.plan}
+              onOpenFile={handleOpenAgentFile}
+              canOpenFileLink={canOpenProjectFileLink}
+              onOpenFileLink={handleOpenProjectFileLink}
+            />
           </div>
         ) : null}
         {approval.diffs.length > 0 ? (
@@ -2756,7 +2642,9 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
               const diffLines = computeSimpleDiff(diff.oldText, diff.newText);
               return (
                 <div key={diff.path} data-testid="acp-approval-diff">
-                  <code className="agent-approval__cmd">{diff.path}</code>
+                  <code className="agent-approval__cmd">
+                    {renderApprovalTextWithInvisibleMarkers(diff.path)}
+                  </code>
                   {diffLines.length > 0 ? (
                     <pre className="chat-diff" role="group" tabIndex={0}>
                       {diffLines.slice(0, 40).map((line, lIdx) => (
@@ -2766,7 +2654,7 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
                           data-kind={line.kind}
                           data-sign={line.sign}
                         >
-                          <span>{line.text}</span>
+                          <span>{renderApprovalTextWithInvisibleMarkers(line.text)}</span>
                         </div>
                       ))}
                     </pre>
@@ -2776,22 +2664,24 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
             })}
           </div>
         ) : null}
-        <div className="agent-approval__actions">
+        <div className="agent-approval__actions t3-approval-card__actions">
           <Button
             type="button"
             variant="primary"
             size="sm"
+            className="agents-unified-approval__btn t3-approval-btn t3-approval-btn--primary"
             loading={acpResolvingPermId === approval.requestId}
             data-testid="acp-approval-approve-btn"
             onClick={() => onRespond(approval.requestId, true)}
           >
             {t('acpApprovalApproveBtn')} <Kbd>1</Kbd>
           </Button>
-          {approval.options.some((opt) => /always/i.test(opt.kind) || /always/i.test(opt.id)) ? (
+          {hasAlwaysOption ? (
             <Button
               type="button"
               variant="secondary"
               size="sm"
+              className="agents-unified-approval__btn t3-approval-btn t3-approval-btn--secondary"
               loading={acpResolvingPermId === approval.requestId}
               data-testid="acp-approval-always-btn"
               onClick={() => onDecide(approval, 'always')}
@@ -2801,25 +2691,30 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
           ) : null}
           <Button
             type="button"
-            variant="danger"
+            variant="ghost"
             size="sm"
+            className="agents-unified-approval__btn t3-approval-btn t3-approval-btn--danger"
             loading={acpResolvingPermId === approval.requestId}
             data-testid="acp-approval-reject-btn"
             onClick={() => onRespond(approval.requestId, false)}
           >
-            {t('acpApprovalRejectBtn')} <Kbd>3</Kbd>
+            {t('acpApprovalRejectBtn')} <Kbd>{hasAlwaysOption ? '3' : '2'}</Kbd>
           </Button>
         </div>
         <div className="agents-unified-approval__hint voice-meta">
-          {t('agentsUnifiedApprovalKeysHint')}
+          {t(
+            hasAlwaysOption
+              ? 'agentsUnifiedApprovalKeysHint'
+              : 'agentsUnifiedApprovalKeysTwoHint',
+          )}
         </div>
       </div>
     );
   };
 
   const formatProjectLabel = (project: string) =>
-    // 'Notatki' is the legacy default project name stored on older note threads.
-    project === 'notes' || project === 'Notatki'
+    // 'Notatki' / 'Notizen' are legacy localized default project names stored on older note threads.
+    project === 'notes' || project === 'Notatki' || project === 'Notizen'
       ? t('agentsUnifiedSectionNotes')
       : project.toLowerCase() === 'scratch'
         ? t('agentsEnvScratch')
@@ -2933,11 +2828,14 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
         thread.parentThreadId
       : null;
     const showNotesMcpBadge = !isNotesThread(thread) && thread.notesAccess === true;
+    const showWaitingChip = thread.state === 'waiting';
     const threadAgentBadge =
       (thread.acpAgentId &&
         (acpAgents.find((a) => a.id === thread.acpAgentId)?.name || thread.acpAgentId)) ||
       (thread.model && thread.model !== NO_MODEL_PLACEHOLDER ? thread.model : '');
-    const showSubBadges = Boolean(parentTitle || showNotesMcpBadge || thread.branch || threadAgentBadge);
+    const showSubBadges = Boolean(
+      showWaitingChip || parentTitle || showNotesMcpBadge || thread.branch || threadAgentBadge,
+    );
 
     if (isConfirmingDelete) {
       return (
@@ -3036,11 +2934,13 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
                   <Spinner size={11} />
                 ) : thread.state === 'waiting' ? (
                   <span
-                    className="t3-status-dot t3-status-dot--warning"
+                    className="t3-status-dot t3-status-dot--agent"
                     title={t('agentsNeedsApproval')}
                   />
                 ) : thread.state === 'failed' ? (
                   <span className="t3-status-dot t3-status-dot--danger" />
+                ) : thread.unread && !active ? (
+                  <span className="t3-status-dot t3-status-dot--unread" />
                 ) : isChild ? (
                   <GitFork size={11} className="t3-thread-row__icon" />
                 ) : parentTitle ? (
@@ -3083,6 +2983,14 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
         </div>
         {showSubBadges ? (
           <div className="t3-thread-row__sub t3-thread-row__badges">
+            {showWaitingChip ? (
+              <span
+                className="t3-thread-status-chip"
+                data-testid={`thread-status-chip-${thread.id}`}
+              >
+                {t('agentsNeedsApproval')}
+              </span>
+            ) : null}
             {showNotesMcpBadge ? (
               <span
                 className="t3-thread-notes-badge"
@@ -3092,9 +3000,12 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
               </span>
             ) : null}
             {thread.branch ? (
-              <span className="t3-thread-branch-badge voice-meta">
+              <span
+                className="t3-thread-branch-badge voice-meta"
+                title={thread.branch}
+              >
                 <GitBranch size={10} aria-hidden="true" />
-                <span>{thread.branch}</span>
+                <span className="t3-thread-branch-badge__text">{thread.branch}</span>
               </span>
             ) : null}
             {threadAgentBadge ? (
@@ -3166,12 +3077,18 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
     scratchThreads.length +
     remoteHosts.reduce(
       (sum, host) =>
-        sum +
-        (host.online
-          ? host.chats.filter((chat) => matchesRemoteChatSearch(host, chat)).length
-          : 0),
+        sum + host.chats.filter((chat) => matchesRemoteChatSearch(host, chat)).length,
       0,
     );
+
+  const orderedVisibleThreads: AgentThread[] = [
+    ...sidebarProjects.flatMap((project) =>
+      projectThreads.filter((th) => th.project === project.name),
+    ),
+    ...orphanProjectThreads,
+    ...scratchThreads,
+    ...noteThreads,
+  ];
 
   const renderProjectFolders = (mobilePrefix = false) => {
     const projectMatchesSearch = (project: SidebarProject, children: AgentThread[]) => {
@@ -3188,11 +3105,12 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
           const folderThreads = projectThreads.filter((th) => th.project === project.name);
           if (!projectMatchesSearch(project, folderThreads)) return null;
           const collapsed = Boolean(collapsedProjects[project.id]) && !normalizedThreadSearch;
-          const activeCode = mainView === 'code' && project.id === activeSidebarProjectId;
+          const activeProjectSelected =
+            breadcrumbScope === 'projects' && project.id === activeSidebarProjectId;
           const folderDotState = folderThreads.some((th) => th.state === 'failed')
             ? 'danger'
             : folderThreads.some((th) => th.state === 'waiting')
-              ? 'warning'
+              ? 'agent'
               : folderThreads.some((th) => th.state === 'working')
                 ? 'working'
                 : null;
@@ -3208,7 +3126,7 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
               data-collapsed={collapsed ? 'true' : 'false'}
             >
               <div
-                className={`t3-project-folder__head ${activeCode ? 't3-project-folder__head--active' : ''}`.trim()}
+                className={`t3-project-folder__head ${activeProjectSelected ? 't3-project-folder__head--active' : ''}`.trim()}
               >
                 <button
                   type="button"
@@ -3230,7 +3148,7 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
                 </button>
                 <button
                   type="button"
-                  className={`agents-unified-project-row t3-project-folder__btn ${activeCode ? 'agents-unified-project-row--active' : ''}`.trim()}
+                  className={`agents-unified-project-row t3-project-folder__btn ${activeProjectSelected ? 'agents-unified-project-row--active' : ''}`.trim()}
                   data-testid={
                     mobilePrefix
                       ? `agents-mobile-project-${project.id}`
@@ -3292,7 +3210,10 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
 
   const renderFloatingComposer = () => {
     const showStreamingStop = Boolean(
-      activeThread && (activeAiStream?.threadId === activeThread.id || isLinkedAcpBusy),
+      activeThread &&
+        (activeAiStream?.threadId === activeThread.id ||
+          isLinkedAcpBusy ||
+          activeThread.state === 'working'),
     );
     const canQueueOrSteer = Boolean(showStreamingStop && linkedThreadAcpSessionId);
     const activeBranchLabel =
@@ -3304,6 +3225,9 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
     const isT3CodeComposer = activeComposerMode === 't3code';
     const showEnvToggle = isT3CodeComposer;
     const availableBaseBranches = (codeWs.gitStatus.branches ?? []).map((b) => b.name);
+    const canSwitchBranch = Boolean(
+      nativeTauri && codeWs.activeProject && codeWs.gitStatus.isGitRepo,
+    );
     const cycleEnvMode = () => {
       if (sidebarProjects.length === 0) {
         setEnvMode('scratch');
@@ -3341,11 +3265,7 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
               onKeyDown={(e) => {
                 // A key that confirms or cancels an IME candidate is neither a send nor a stop.
                 if (e.nativeEvent.isComposing || e.keyCode === 229) return;
-                if (
-                  e.key === 'Escape' &&
-                  activeThread &&
-                  (activeAiStream?.threadId === activeThread.id || isLinkedAcpBusy)
-                ) {
+                if (e.key === 'Escape' && showStreamingStop) {
                   e.preventDefault();
                   void handleCancelActiveThreadTurn();
                   return;
@@ -3457,7 +3377,7 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
                       type="button"
                       className="t3-composer-circle-btn t3-composer-circle-btn--stop chat-stop-btn"
                       aria-label={t('aiChatStop')}
-                      title={t('aiChatStop')}
+                      title={t('agentsStopShortcutTooltip')}
                       data-testid="chat-stop"
                       onClick={() => void handleCancelActiveThreadTurn()}
                     >
@@ -3469,7 +3389,7 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
                     type="button"
                     className="t3-composer-circle-btn t3-composer-circle-btn--stop chat-stop-btn"
                     aria-label={t('aiChatStop')}
-                    title={t('aiChatStop')}
+                    title={t('agentsStopShortcutTooltip')}
                     data-testid="chat-stop"
                     onClick={() => void handleCancelActiveThreadTurn()}
                   >
@@ -3484,11 +3404,7 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
                     title={t('agentsSend')}
                     data-testid="chat-send"
                   >
-                    {activeThread?.state === 'working' ? (
-                      <Spinner size={14} />
-                    ) : (
-                      <ArrowUp size={16} strokeWidth={2.2} aria-hidden="true" />
-                    )}
+                    <ArrowUp size={16} strokeWidth={2.2} aria-hidden="true" />
                   </button>
                 )}
               </div>
@@ -3527,12 +3443,7 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
                 </button>
               ) : null}
 
-              {isT3CodeComposer && envMode === 'scratch' ? (
-                <span className="t3-context-label" data-testid="agents-scratch-label">
-                  <Terminal size={12} aria-hidden="true" />
-                  <span>{t('agentsEnvScratch')}</span>
-                </span>
-              ) : sidebarProjects.length > 0 ? (
+              {isT3CodeComposer && envMode === 'scratch' ? null : sidebarProjects.length > 0 ? (
                 <label className="t3-context-select-wrap">
                   <Folder size={12} className="t3-context-select-wrap__icon" aria-hidden="true" />
                   <select
@@ -3581,13 +3492,6 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
                 </label>
               ) : null}
 
-              {activeBranchLabel && envMode !== 'scratch' ? (
-                <span className="t3-context-branch" data-testid="agents-project-branch">
-                  <GitBranch size={12} aria-hidden="true" />
-                  <span>{activeBranchLabel}</span>
-                </span>
-              ) : null}
-
               {worktrees.length > 1 && envMode !== 'scratch' ? (
                 <label className="t3-context-select-wrap">
                   <FolderGit2 size={12} className="t3-context-select-wrap__icon" aria-hidden="true" />
@@ -3611,7 +3515,101 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
               ) : null}
             </div>
 
-            <div className="t3-branch-toolbar__right" />
+            <div className="t3-branch-toolbar__right">
+              {activeBranchLabel && envMode !== 'scratch' ? (
+                canSwitchBranch ? (
+                  <div className="t3-branch-popover-anchor" ref={branchPopoverRef}>
+                    <button
+                      type="button"
+                      className="t3-context-branch t3-context-branch--interactive"
+                      data-testid="agents-project-branch"
+                      aria-haspopup="menu"
+                      aria-expanded={branchPopoverOpen}
+                      aria-label={t('agentsBranchSwitcherAria')}
+                      title={activeBranchLabel}
+                      onClick={() => setBranchPopoverOpen((prev) => !prev)}
+                    >
+                      <GitBranch size={12} aria-hidden="true" />
+                      <span>{activeBranchLabel}</span>
+                      <ChevronDown size={11} aria-hidden="true" />
+                    </button>
+                    {branchPopoverOpen ? (
+                      <div
+                        className="t3-branch-popover"
+                        role="menu"
+                        aria-label={t('agentsBranchSwitcherAria')}
+                        data-testid="agents-branch-popover"
+                      >
+                        <div className="t3-branch-popover__list">
+                          {(codeWs.gitStatus.branches ?? []).map((b) => (
+                            <button
+                              key={b.name}
+                              type="button"
+                              role="menuitemradio"
+                              aria-checked={b.current}
+                              className={`t3-branch-popover__item ${b.current ? 't3-branch-popover__item--active' : ''}`.trim()}
+                              data-testid={`agents-branch-option-${b.name}`}
+                              onClick={() => {
+                                setBranchPopoverOpen(false);
+                                if (!b.current) {
+                                  void codeWs.handleSwitchBranch(b.name, false);
+                                }
+                              }}
+                            >
+                              <GitBranch size={12} aria-hidden="true" />
+                              <span className="t3-branch-popover__name">{b.name}</span>
+                              {b.current ? <Check size={12} aria-hidden="true" /> : null}
+                            </button>
+                          ))}
+                        </div>
+                        <div className="t3-branch-popover__create">
+                          <input
+                            type="text"
+                            className="b-field t3-branch-popover__input"
+                            data-testid="agents-branch-create-input"
+                            placeholder={t('codeModeCreateBranchPlaceholder')}
+                            value={newBranchDraft}
+                            onChange={(e) => setNewBranchDraft(e.target.value)}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter') {
+                                e.preventDefault();
+                                const trimmed = newBranchDraft.trim();
+                                if (trimmed) {
+                                  setNewBranchDraft('');
+                                  setBranchPopoverOpen(false);
+                                  void codeWs.handleSwitchBranch(trimmed, true);
+                                }
+                              }
+                            }}
+                          />
+                          <Button
+                            type="button"
+                            variant="secondary"
+                            size="sm"
+                            data-testid="agents-branch-create-btn"
+                            disabled={!newBranchDraft.trim()}
+                            onClick={() => {
+                              const trimmed = newBranchDraft.trim();
+                              if (!trimmed) return;
+                              setNewBranchDraft('');
+                              setBranchPopoverOpen(false);
+                              void codeWs.handleSwitchBranch(trimmed, true);
+                            }}
+                          >
+                            {t('codeModeCreateBranchBtn')}
+                          </Button>
+                        </div>
+                      </div>
+                    ) : null}
+                  </div>
+                ) : (
+                  <span className="t3-context-branch" data-testid="agents-project-branch">
+                    <GitBranch size={12} aria-hidden="true" />
+                    <span>{activeBranchLabel}</span>
+                  </span>
+                )
+              ) : null}
+            </div>
           </div>
         </form>
       </div>
@@ -3715,22 +3713,7 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
     );
   };
 
-  const acpStatusLabel = (() => {
-    switch (acpSessionStatus) {
-      case 'ready':
-        return t('acpSessionStatusReady');
-      case 'starting':
-        return t('acpSessionStatusStarting');
-      case 'working':
-        return t('acpSessionStatusWorking');
-      case 'waiting_approval':
-        return t('acpSessionStatusWaitingApproval');
-      case 'error':
-        return t('acpSessionStatusError');
-      default:
-        return t('acpSessionStatusStopped');
-    }
-  })();
+  const [setupStripDismissed, setSetupStripDismissed] = useState(false);
 
   const automationsActiveCount =
     scheduledRules.length + (webhookState.listenerRunning ? 1 : 0) + webhookState.hooks.length;
@@ -3741,22 +3724,18 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
     Boolean((activeRemoteHost && activeRemoteThread) || (newRemoteHost && newRemoteDraft));
   const showAcpSetupStrip =
     nativeTauri &&
-    ((acpDiscoveredOnce && !hasInstalledAcpAgent && sidebarDevices.length === 0) ||
-      Boolean(acpSetupNotice));
+    (Boolean(acpSetupNotice) ||
+      (!setupStripDismissed &&
+        acpDiscoveredOnce &&
+        !hasInstalledAcpAgent &&
+        sidebarDevices.length === 0));
   const activeParentThread = activeThread?.parentThreadId
     ? (threads.find((th) => th.id === activeThread.parentThreadId) ?? null)
     : null;
   const activeManagerSessions: AcpAgentsManagerSessionItem[] = (() => {
     const map = new Map<string, AcpAgentsManagerSessionItem>();
-    if (acpSessionId && acpSessionStatus !== 'stopped') {
-      map.set(acpSessionId, {
-        sessionId: acpSessionId,
-        agentId: selectedAgentId || 'claude',
-        agentName: acpSessionAgentName || selectedAgentId || 'ACP',
-        workingDir: acpWorkingDir || vaultPath || '.',
-        status: acpSessionStatus,
-        notesAccess: acpSessionNotesAccess,
-      });
+    if (discoveredActiveSession && discoveredActiveSession.status !== 'stopped') {
+      map.set(discoveredActiveSession.sessionId, discoveredActiveSession);
     }
     if (linkedThreadAcpSession && linkedThreadAcpSession.status !== 'stopped') {
       map.set(linkedThreadAcpSession.sessionId, {
@@ -3776,13 +3755,11 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
     return [...map.values()];
   })();
   const activeTabLabel =
-    activeTab === 'acp'
-      ? t('agentsTabAcp')
-      : activeTab === 'usage'
-        ? t('agentsTabUsageLimits')
-        : activeTab === 'security'
-          ? t('agentsTabSecretDevices')
-          : t('agentsTabChat');
+    activeTab === 'usage'
+      ? t('agentsTabUsageLimits')
+      : activeTab === 'security'
+        ? t('agentsTabSecretDevices')
+        : t('agentsTabChat');
   const activeThreadIsEmptyDraft = Boolean(
     activeThread &&
       activeThread.messages.length === 0 &&
@@ -3792,15 +3769,141 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
       !(linkedThreadAcpSession && linkedThreadAcpSession.pendingApprovals.length > 0),
   );
 
+  // Code Mode keyboard shortcuts (docs/CODE.md:271-284)
+  const shortcutsRef = useRef({
+    toggleDiffDock,
+    startNewThread,
+    startNewProjectThread,
+    handleSelectThread,
+    handleCancelActiveThreadTurn,
+    orderedVisibleThreads,
+    activeThread,
+    breadcrumbScope,
+    activeTab,
+    showsRemoteCanvas,
+    isActiveThreadBusy,
+    blocked: false,
+  });
+  shortcutsRef.current = {
+    toggleDiffDock,
+    startNewThread,
+    startNewProjectThread,
+    handleSelectThread,
+    handleCancelActiveThreadTurn,
+    orderedVisibleThreads,
+    activeThread,
+    breadcrumbScope,
+    activeTab,
+    showsRemoteCanvas,
+    isActiveThreadBusy,
+    blocked:
+      acpManagerOpen ||
+      delegateModal.open ||
+      mobileThreadsOpen ||
+      branchPopoverOpen ||
+      headerRenaming ||
+      renamingThreadId !== null ||
+      confirmDeleteThreadId !== null,
+  };
+
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || hasBlockingOverlay()) return;
+      const cur = shortcutsRef.current;
+      if (cur.blocked) return;
+      const mod = event.metaKey || event.ctrlKey;
+      const lower = event.key.toLowerCase();
+
+      if (mod && !event.shiftKey && !event.altKey && lower === 'd') {
+        event.preventDefault();
+        cur.toggleDiffDock();
+        return;
+      }
+      if (mod && event.shiftKey && !event.altKey && lower === 'o') {
+        event.preventDefault();
+        if (cur.breadcrumbScope === 'projects') {
+          void cur.startNewProjectThread();
+        } else {
+          void cur.startNewThread();
+        }
+        return;
+      }
+      if (
+        mod &&
+        event.shiftKey &&
+        !event.altKey &&
+        (event.key === '[' || event.key === '{' || event.code === 'BracketLeft')
+      ) {
+        if (cur.orderedVisibleThreads.length < 2) return;
+        event.preventDefault();
+        const idx = cur.activeThread
+          ? cur.orderedVisibleThreads.findIndex((th) => th.id === cur.activeThread!.id)
+          : 0;
+        const prevIdx =
+          idx <= 0 ? cur.orderedVisibleThreads.length - 1 : idx - 1;
+        const target = cur.orderedVisibleThreads[prevIdx];
+        if (target) cur.handleSelectThread(target);
+        return;
+      }
+      if (
+        mod &&
+        event.shiftKey &&
+        !event.altKey &&
+        (event.key === ']' || event.key === '}' || event.code === 'BracketRight')
+      ) {
+        if (cur.orderedVisibleThreads.length < 2) return;
+        event.preventDefault();
+        const idx = cur.activeThread
+          ? cur.orderedVisibleThreads.findIndex((th) => th.id === cur.activeThread!.id)
+          : -1;
+        const nextIdx = (idx + 1) % cur.orderedVisibleThreads.length;
+        const target = cur.orderedVisibleThreads[nextIdx];
+        if (target) cur.handleSelectThread(target);
+        return;
+      }
+      if (
+        !mod &&
+        !event.altKey &&
+        !event.shiftKey &&
+        event.key === 'F2' &&
+        !isEditableTarget(event.target) &&
+        cur.activeThread &&
+        cur.activeTab === 'chat' &&
+        !cur.showsRemoteCanvas
+      ) {
+        event.preventDefault();
+        setHeaderRenameDraft(cur.activeThread.title);
+        setHeaderRenaming(true);
+        return;
+      }
+      if (
+        !mod &&
+        !event.altKey &&
+        !event.shiftKey &&
+        event.key === 'Escape' &&
+        !isEditableTarget(event.target) &&
+        cur.activeTab === 'chat' &&
+        !cur.showsRemoteCanvas &&
+        cur.isActiveThreadBusy
+      ) {
+        event.preventDefault();
+        void cur.handleCancelActiveThreadTurn();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
+
   return (
     <div
-      className={`agents-layout agents-unified ${compact ? 'agents-layout--mobile' : ''}`.trim()}
+      className={`agents-layout agents-unified ${compact ? 'agents-layout--mobile' : ''} ${!compact && !sidebarOpen ? 'agents-unified--sidebar-folded' : ''}`.trim()}
       data-testid="agents-view"
       data-agents-unified="true"
-      data-scope={mainView === 'code' ? 'projects' : breadcrumbScope}
-      data-main-view={mainView}
+      data-scope={breadcrumbScope}
+      data-main-view="thread"
+      data-sidebar-folded={!compact && !sidebarOpen ? 'true' : undefined}
     >
-      {!compact ? (
+      {!compact && sidebarOpen ? (
         <aside
           className="agents-sidebar agents-unified-sidebar"
           aria-label={t('navAgents')}
@@ -3808,7 +3911,17 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
         >
           <div className="agents-unified-sidebar__header t3-sidebar-header">
             <AgentsDestinationSwitcher />
-            <div style={{ display: 'flex', alignItems: 'center', gap: 2 }}>
+            <div className="t3-sidebar-header__actions">
+              <button
+                type="button"
+                className="t3-sidebar-new-btn"
+                data-testid="agents-fold-sidebar-btn"
+                aria-label={t('agentsFoldSidebar')}
+                title={t('agentsFoldSidebar')}
+                onClick={toggleSidebar}
+              >
+                <PanelLeft size={14} aria-hidden="true" />
+              </button>
               <button
                 type="button"
                 className="t3-sidebar-new-btn"
@@ -3863,17 +3976,30 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
               icon="code"
               count={projectThreads.length + scratchThreads.length + remoteProjectsList.length}
               action={
-                <button
-                  type="button"
-                  className={`agents-unified-icon-btn ${mainView === 'code' ? 'agents-unified-icon-btn--active' : ''}`.trim()}
-                  data-testid="agents-open-code-btn"
-                  aria-label={t('agentsUnifiedOpenCodeWorkspace')}
-                  aria-pressed={mainView === 'code'}
-                  title={t('agentsUnifiedOpenCodeWorkspace')}
-                  onClick={handleOpenCodeWorkspace}
-                >
-                  <BrulionIcon name="code" size={14} />
-                </button>
+                nativeTauri ? (
+                  <button
+                    type="button"
+                    className="agents-unified-icon-btn"
+                    data-testid="agents-add-project-btn"
+                    aria-label={t('agentsAddProjectBtn')}
+                    title={t('agentsAddProjectBtn')}
+                    onClick={() => void codeWs.handlePickFolder()}
+                  >
+                    <FolderPlus size={14} aria-hidden="true" />
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    className={`agents-unified-icon-btn ${diffOpen ? 'agents-unified-icon-btn--active' : ''}`.trim()}
+                    data-testid="agents-open-code-btn"
+                    aria-label={t('agentsUnifiedToggleDiffAria')}
+                    aria-pressed={diffOpen}
+                    title={t('agentsUnifiedToggleDiff')}
+                    onClick={toggleDiffDock}
+                  >
+                    <PanelRight size={14} aria-hidden="true" />
+                  </button>
+                )
               }
             >
               {renderProjectFolders(false)}
@@ -3993,18 +4119,25 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
               ) : (
                 sidebarDevices.map((dev) => {
                   const remoteHost = remoteHostMap.get(dev.id) ?? null;
-                  const filteredRemoteChats =
-                    remoteHost && remoteHost.online
-                      ? remoteHost.chats
-                          .map((chat, idx) => ({ chat, idx }))
-                          .filter(({ chat }) => matchesRemoteChatSearch(remoteHost, chat))
-                      : [];
+                  const filteredRemoteChats = remoteHost
+                    ? remoteHost.chats
+                        .map((chat, idx) => ({ chat, idx }))
+                        .filter(({ chat }) => matchesRemoteChatSearch(remoteHost, chat))
+                    : [];
+                  const showOnlineGroup = Boolean(remoteHost && remoteHost.online);
+                  const showOfflineCachedGroup = Boolean(
+                    remoteHost && !remoteHost.online && filteredRemoteChats.length > 0,
+                  );
+                  const offlineLastSeen =
+                    remoteHost && !remoteHost.online
+                      ? formatLastSeen(remoteHost.lastSeen, language)
+                      : '';
                   return (
                     <div key={dev.id} className="agents-device-group">
                       {renderDeviceRow(dev, 'agents', () =>
                         setTargetDeviceId((prev) => (prev === dev.id ? null : dev.id)),
                       )}
-                      {remoteHost && remoteHost.online ? (
+                      {showOnlineGroup && remoteHost ? (
                         <div
                           className="agents-remote-device-threads"
                           data-testid={`agents-remote-threads-${dev.id}`}
@@ -4041,6 +4174,25 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
                                 </button>
                               ) : null}
                             </>
+                          )}
+                        </div>
+                      ) : showOfflineCachedGroup && remoteHost ? (
+                        <div
+                          className="agents-remote-device-threads agents-remote-device-threads--offline"
+                          data-testid={`agents-remote-threads-${dev.id}`}
+                          data-offline="true"
+                        >
+                          <div
+                            className="agents-remote-offline-badge voice-meta"
+                            data-testid={`agents-remote-offline-badge-${dev.id}`}
+                          >
+                            <span>{t('agentsRemoteOfflineCached')}</span>
+                            {offlineLastSeen ? (
+                              <span> · {t('agentsPublishedLastSeen', { time: offlineLastSeen })}</span>
+                            ) : null}
+                          </div>
+                          {filteredRemoteChats.map(({ chat, idx }) =>
+                            renderRemoteThreadRow(remoteHost, chat, idx),
                           )}
                         </div>
                       ) : null}
@@ -4087,10 +4239,8 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
             onOpenDetails={() => openAgentsTab('usage')}
             activeTab={activeTab}
             onSelectTab={openAgentsTab}
-            acpRunning={Boolean(
-              (acpSessionId && acpSessionStatus !== 'stopped') ||
-                (linkedThreadAcpSession && linkedThreadAcpSession.status !== 'stopped'),
-            )}
+            onManageAcpAgents={() => setAcpManagerOpen(true)}
+            acpRunning={activeManagerSessions.length > 0}
             automationsOpen={automationsOpen}
             automationsActiveCount={automationsActiveCount}
             onToggleAutomations={
@@ -4107,8 +4257,8 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
 
       <div
         className="agents-main agents-unified-main"
-        data-main-view={mainView}
-        data-terminal-open={mainView === 'thread' && terminalOpen ? 'true' : undefined}
+        data-main-view="thread"
+        data-terminal-open={terminalOpen ? 'true' : undefined}
       >
         {showAcpSetupStrip ? (
           <div className="agents-acp-setup-strip" data-testid="agents-acp-setup-strip" role="status">
@@ -4118,7 +4268,7 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
             <div className="agents-acp-setup-strip__actions">
               <Button
                 type="button"
-                variant={mainView === 'thread' && activeTab === 'chat' && !showsRemoteCanvas ? 'primary' : 'secondary'}
+                variant="secondary"
                 size="sm"
                 icon={<Wrench size={13} aria-hidden="true" />}
                 data-testid="agents-open-acp-manager-btn"
@@ -4136,120 +4286,104 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
               >
                 {t('acpConnectComputerBtn')}
               </Button>
-              {acpSetupNotice ? (
+              <button
+                type="button"
+                className="agents-unified-icon-btn agents-acp-setup-strip__dismiss"
+                data-testid="agents-acp-setup-dismiss-btn"
+                aria-label={t('close')}
+                onClick={() => {
+                  if (acpSetupNotice) clearAcpSetupNotice();
+                  setSetupStripDismissed(true);
+                }}
+              >
+                <X size={13} aria-hidden="true" />
+              </button>
+            </div>
+          </div>
+        ) : null}
+
+        {compact ? (
+          showsRemoteCanvas ? null : (
+            <header className="agents-mobile-bar t3-mobile-bar" data-testid="agents-mobile-bar">
+              <button
+                type="button"
+                className="agents-mobile-bar__thread-btn t3-mobile-bar__thread-btn"
+                data-testid="agents-mobile-threads-btn"
+                aria-label={t('agentsMobileThreadsTitle')}
+                onClick={() => setMobileThreadsOpen(true)}
+              >
+                <BrulionIcon name="panel-left" size={16} />
+                <span className="agents-mobile-bar__thread-title">
+                  {activeTab !== 'chat'
+                    ? activeTabLabel
+                    : (activeThread?.title ?? t('agentsMobileThreadsBtn'))}
+                </span>
+                {remoteActiveCount > 0 ? <Badge kind="agent">{remoteActiveCount}</Badge> : null}
+                <BrulionIcon name="chevron-down" size={13} className="agents-mobile-bar__chev" />
+              </button>
+
+              <div className="t3-mobile-bar__right">
+                {activeTab === 'chat' ? (
+                  <>
+                    <button
+                      type="button"
+                      className={`t3-panel-btn t3-panel-btn--icon ${diffOpen ? 't3-panel-btn--active' : ''}`.trim()}
+                      data-testid="agents-mobile-diff-btn"
+                      aria-pressed={diffOpen}
+                      aria-label={t('agentsUnifiedToggleDiffAria')}
+                      title={
+                        changedCount > 0
+                          ? t('agentsUnifiedDiffTooltipCount', { count: changedCount })
+                          : t('agentsUnifiedToggleDiff')
+                      }
+                      onClick={toggleDiffDock}
+                    >
+                      <PanelRight size={15} aria-hidden="true" />
+                      {changedCount > 0 ? (
+                        <span className="t3-panel-btn__count">{changedCount}</span>
+                      ) : null}
+                    </button>
+                    <button
+                      type="button"
+                      className={`t3-panel-btn t3-panel-btn--icon ${terminalOpen ? 't3-panel-btn--active' : ''}`.trim()}
+                      data-testid="agents-mobile-terminal-btn"
+                      aria-pressed={terminalOpen}
+                      aria-label={t('agentsUnifiedToggleTerminalAria')}
+                      title={t('agentsUnifiedToggleTerminal')}
+                      onClick={() => setTerminalOpen((prev) => !prev)}
+                    >
+                      <PanelBottom size={15} aria-hidden="true" />
+                    </button>
+                  </>
+                ) : null}
                 <button
                   type="button"
-                  className="agents-unified-icon-btn"
-                  aria-label={t('close')}
-                  onClick={clearAcpSetupNotice}
+                  className="t3-panel-btn t3-panel-btn--icon agents-mobile-bar__new-btn"
+                  data-testid="agents-mobile-new-thread-btn"
+                  aria-label={
+                    breadcrumbScope === 'projects'
+                      ? t('agentsUnifiedNewProjectThread')
+                      : t('agentsUnifiedNewNoteThread')
+                  }
+                  title={
+                    breadcrumbScope === 'projects'
+                      ? t('agentsUnifiedNewProjectThread')
+                      : t('agentsUnifiedNewNoteThread')
+                  }
+                  onClick={() => {
+                    if (activeTab !== 'chat') setActiveTab('chat');
+                    if (breadcrumbScope === 'projects') {
+                      void startNewProjectThread();
+                    } else {
+                      void startNewThread();
+                    }
+                  }}
                 >
-                  <X size={13} aria-hidden="true" />
+                  <SquarePen size={15} aria-hidden="true" />
                 </button>
-              ) : null}
-            </div>
-          </div>
-        ) : null}
-        {compact && mainView === 'code' ? (
-          <div className="agents-unified-mobile-scope" data-testid="agents-unified-mobile-scope">
-            <SegmentedControl<AgentsScope>
-              ariaLabel={t('agentsUnifiedScopeAria')}
-              value="projects"
-              block
-              onChange={(next) => {
-                setScope(next);
-                setMainView(next === 'projects' ? 'code' : 'thread');
-              }}
-              options={[
-                {
-                  value: 'notes',
-                  label: t('agentsUnifiedSectionNotes'),
-                  icon: <BrulionIcon name="book-open" size={13} />,
-                },
-                {
-                  value: 'projects',
-                  label: t('agentsUnifiedSectionProjects'),
-                  icon: <BrulionIcon name="code" size={13} />,
-                },
-              ]}
-            />
-          </div>
-        ) : null}
-
-        {mainView === 'code' ? (
-          <div className="agents-unified-code" data-testid="agents-code-workspace">
-            {nativeTauri ? (
-              <CodeWorkspaceBody
-                ws={codeWs}
-                embedded
-                compact={compact}
-                onSwitchToNotes={
-                  compact
-                    ? () => {
-                        setScope('notes');
-                        setMainView('thread');
-                      }
-                    : undefined
-                }
-              />
-            ) : (
-              <LegacyProjectsFallback />
-            )}
-          </div>
-        ) : (
-          <>
-        {compact ? (
-          <header className="agents-mobile-bar t3-mobile-bar" data-testid="agents-mobile-bar">
-            <button
-              type="button"
-              className="agents-mobile-bar__thread-btn t3-mobile-bar__thread-btn"
-              data-testid="agents-mobile-threads-btn"
-              aria-label={t('agentsMobileThreadsTitle')}
-              onClick={() => setMobileThreadsOpen(true)}
-            >
-              <BrulionIcon name="panel-left" size={16} />
-              <span className="agents-mobile-bar__thread-title">
-                {activeTab !== 'chat'
-                  ? activeTabLabel
-                  : activeRemoteHost && activeRemoteThread
-                    ? `${activeRemoteHost.name} · ${activeRemoteSummary?.name || activeRemoteThread.path.split('/').pop()?.replace(/\.md$/i, '')}`
-                    : newRemoteHost
-                      ? t('agentsRemoteStartTitle', { device: newRemoteHost.name })
-                      : (activeThread?.title ?? t('agentsMobileThreadsBtn'))}
-              </span>
-              {remoteActiveCount > 0 ? <Badge kind="info">{remoteActiveCount}</Badge> : null}
-              <BrulionIcon name="chevron-down" size={13} className="agents-mobile-bar__chev" />
-            </button>
-
-            <div className="t3-mobile-bar__right">
-              <button
-                type="button"
-                className="t3-panel-btn t3-mobile-projects-btn"
-                data-testid="agents-mobile-projects-btn"
-                aria-label={t('agentsUnifiedSectionProjects')}
-                title={t('agentsUnifiedSectionProjects')}
-                onClick={() => {
-                  setScope('projects');
-                  setMainView('code');
-                }}
-              >
-                <Code2 size={15} aria-hidden="true" />
-                <span>{t('agentsUnifiedSectionProjects')}</span>
-              </button>
-              <button
-                type="button"
-                className="t3-panel-btn t3-panel-btn--icon agents-mobile-bar__new-btn"
-                data-testid="agents-mobile-new-thread-btn"
-                aria-label={t('agentsUnifiedNewNoteThread')}
-                title={t('agentsUnifiedNewNoteThread')}
-                onClick={() => {
-                  if (activeTab !== 'chat') setActiveTab('chat');
-                  void startNewThread();
-                }}
-              >
-                <SquarePen size={15} aria-hidden="true" />
-              </button>
-            </div>
-          </header>
+              </div>
+            </header>
+          )
         ) : showsRemoteCanvas ? null : (
         <header className="agents-unified-head t3-chat-header" data-testid="agents-unified-head">
           <nav
@@ -4257,108 +4391,94 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
             aria-label={t('agentsUnifiedBreadcrumbAria')}
             data-testid="agents-breadcrumb"
           >
-            {activeRemoteHost && activeRemoteThread ? (
+            {!sidebarOpen ? (
+              <button
+                type="button"
+                className="t3-panel-btn t3-panel-btn--icon t3-header-unfold-btn"
+                data-testid="agents-unfold-sidebar-btn"
+                aria-label={t('agentsUnfoldSidebar')}
+                title={t('agentsUnfoldSidebar')}
+                onClick={toggleSidebar}
+              >
+                <PanelLeft size={15} aria-hidden="true" />
+              </button>
+            ) : null}
+            <span className="agents-unified-crumbs__scope">
+              {breadcrumbScope === 'projects'
+                ? t('agentsUnifiedSectionProjects')
+                : t('agentsUnifiedSectionNotes')}
+            </span>
+            {breadcrumbProject ? (
               <>
-                <span className="agents-unified-crumbs__scope">{activeRemoteHost.name}</span>
-                {activeRemoteSummary?.project ? (
-                  <>
-                    <span className="agents-unified-crumbs__sep" aria-hidden="true">/</span>
-                    <span className="agents-unified-crumbs__project">{activeRemoteSummary.project}</span>
-                  </>
-                ) : null}
                 <span className="agents-unified-crumbs__sep" aria-hidden="true">/</span>
-                <strong className="agents-unified-crumbs__title">
-                  {activeRemoteSummary?.name ?? activeRemoteThread.path}
-                </strong>
-              </>
-            ) : newRemoteHost ? (
-              <>
-                <span className="agents-unified-crumbs__scope">{newRemoteHost.name}</span>
-                <span className="agents-unified-crumbs__sep" aria-hidden="true">/</span>
-                <strong className="agents-unified-crumbs__title">
-                  {t('agentsRemoteStartTitle', { device: newRemoteHost.name })}
-                </strong>
-              </>
-            ) : (
-              <>
-                <span className="agents-unified-crumbs__scope">
-                  {breadcrumbScope === 'projects'
-                    ? t('agentsUnifiedSectionProjects')
-                    : t('agentsUnifiedSectionNotes')}
+                <span className="agents-unified-crumbs__project">
+                  <Folder size={13} aria-hidden="true" />
+                  <span>{breadcrumbProject}</span>
                 </span>
-                {breadcrumbProject ? (
-                  <>
-                    <span className="agents-unified-crumbs__sep" aria-hidden="true">/</span>
-                    <span className="agents-unified-crumbs__project">
-                      <Folder size={13} aria-hidden="true" />
-                      <span>{breadcrumbProject}</span>
-                    </span>
-                  </>
-                ) : null}
-                <span className="agents-unified-crumbs__sep" aria-hidden="true">/</span>
-                {headerRenaming && activeThread ? (
-                  <input
-                    type="text"
-                    className="t3-header-rename-input"
-                    data-testid="agents-header-rename-input"
-                    aria-label={t('agentsHeaderRenameAria')}
-                    value={headerRenameDraft}
-                    autoFocus
-                    onChange={(e) => setHeaderRenameDraft(e.target.value)}
-                    onBlur={commitHeaderRename}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter') {
-                        e.preventDefault();
-                        commitHeaderRename();
-                      } else if (e.key === 'Escape') {
-                        e.preventDefault();
-                        setHeaderRenaming(false);
-                      }
-                    }}
-                  />
-                ) : (
-                  <strong
-                    className="agents-unified-crumbs__title"
-                    title={activeThread ? activeThread.title : undefined}
-                    onDoubleClick={() => {
-                      if (!activeThread) return;
-                      setHeaderRenameDraft(activeThread.title);
-                      setHeaderRenaming(true);
-                    }}
-                  >
-                    {activeThread?.title ?? t('agentsUnifiedNoThread')}
-                  </strong>
-                )}
-                {breadcrumbBranch ? (
-                  <span className="agents-unified-branch-badge" data-testid="agents-branch-pill">
-                    <GitBranch size={12} aria-hidden="true" />
-                    <span>{breadcrumbBranch}</span>
-                  </span>
-                ) : null}
-                {activeParentThread ? (
-                  <button
-                    type="button"
-                    className="t3-parent-thread-pill"
-                    data-testid="agents-parent-thread-link"
-                    onClick={() => handleSelectThread(activeParentThread)}
-                  >
-                    <GitFork size={11} aria-hidden="true" />
-                    <span>
-                      {t('agentsDelegatedFromBadge')}: {activeParentThread.title}
-                    </span>
-                  </button>
-                ) : null}
-                {activeThread && !isNotesThread(activeThread) && activeTab === 'chat' ? (
-                  <AgentsNotesAccessToggle
-                    enabled={effectiveNotesAccess}
-                    busy={notesAccessBusy}
-                    compact
-                    testId="agents-header-notes-access-toggle"
-                    onToggle={(next) => void handleToggleNotesAccess(next)}
-                  />
-                ) : null}
               </>
+            ) : null}
+            <span className="agents-unified-crumbs__sep" aria-hidden="true">/</span>
+            {headerRenaming && activeThread ? (
+              <input
+                type="text"
+                className="t3-header-rename-input"
+                data-testid="agents-header-rename-input"
+                aria-label={t('agentsHeaderRenameAria')}
+                value={headerRenameDraft}
+                autoFocus
+                onChange={(e) => setHeaderRenameDraft(e.target.value)}
+                onBlur={commitHeaderRename}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault();
+                    commitHeaderRename();
+                  } else if (e.key === 'Escape') {
+                    e.preventDefault();
+                    setHeaderRenaming(false);
+                  }
+                }}
+              />
+            ) : (
+              <strong
+                className="agents-unified-crumbs__title"
+                title={activeThread ? activeThread.title : undefined}
+                onDoubleClick={() => {
+                  if (!activeThread) return;
+                  setHeaderRenameDraft(activeThread.title);
+                  setHeaderRenaming(true);
+                }}
+              >
+                {activeThread?.title ?? t('agentsUnifiedNoThread')}
+              </strong>
             )}
+            {breadcrumbBranch ? (
+              <span className="agents-unified-branch-badge" data-testid="agents-branch-pill">
+                <GitBranch size={12} aria-hidden="true" />
+                <span>{breadcrumbBranch}</span>
+              </span>
+            ) : null}
+            {activeParentThread ? (
+              <button
+                type="button"
+                className="t3-parent-thread-pill"
+                data-testid="agents-parent-thread-link"
+                onClick={() => handleSelectThread(activeParentThread)}
+              >
+                <GitFork size={11} aria-hidden="true" />
+                <span>
+                  {t('agentsDelegatedFromBadge')}: {activeParentThread.title}
+                </span>
+              </button>
+            ) : null}
+            {activeThread && !isNotesThread(activeThread) && activeTab === 'chat' ? (
+              <AgentsNotesAccessToggle
+                enabled={effectiveNotesAccess}
+                busy={notesAccessBusy}
+                compact
+                testId="agents-header-notes-access-toggle"
+                onToggle={(next) => void handleToggleNotesAccess(next)}
+              />
+            ) : null}
             {activeTab !== 'chat' ? (
               <button
                 type="button"
@@ -4386,39 +4506,21 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
                 <span>{t('agentsDelegateBtn')}</span>
               </button>
             ) : null}
-            {acpSessionId && acpSessionStatus !== 'stopped' ? (
-              <button
-                type="button"
-                className="t3-head-status"
-                data-testid="agents-acp-status-pill"
-                onClick={() => openAgentsTab('acp')}
-              >
-                <span className="t3-status-dot t3-status-dot--working" aria-hidden="true" />
-                <span>
-                  {acpSessionAgentName || selectedAgentId} · {acpStatusLabel}
-                </span>
-              </button>
-            ) : null}
-            <button
-              type="button"
-              className="t3-panel-btn"
-              data-testid="agents-header-code-btn"
-              aria-label={t('agentsUnifiedOpenCodeWorkspace')}
-              title={t('agentsUnifiedOpenCodeWorkspace')}
-              onClick={handleOpenCodeWorkspace}
-            >
-              <Code2 size={15} aria-hidden="true" />
-            </button>
             <button
               type="button"
               className={`t3-panel-btn ${diffOpen ? 't3-panel-btn--active' : ''}`.trim()}
               data-testid="agents-toggle-diff"
               aria-pressed={diffOpen}
               aria-label={t('agentsUnifiedToggleDiffAria')}
-              title={t('agentsUnifiedToggleDiff')}
-              onClick={() => setDiffOpen((prev) => !prev)}
+              title={
+                changedCount > 0
+                  ? t('agentsUnifiedDiffTooltipCount', { count: changedCount })
+                  : t('agentsUnifiedToggleDiff')
+              }
+              onClick={toggleDiffDock}
             >
               <PanelRight size={15} aria-hidden="true" />
+              <span className="t3-panel-btn__label">{t('agentsUnifiedToggleDiff')}</span>
               {changedCount > 0 ? (
                 <span className="t3-panel-btn__count" data-testid="agents-diff-count">
                   {changedCount}
@@ -4435,6 +4537,7 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
               onClick={() => setTerminalOpen((prev) => !prev)}
             >
               <PanelBottom size={15} aria-hidden="true" />
+              <span className="t3-panel-btn__label">{t('agentsUnifiedToggleTerminal')}</span>
             </button>
           </div>
         </header>
@@ -4508,6 +4611,7 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
           <RemoteNewThreadComposer
             host={newRemoteHost}
             initialProject={newRemoteDraft.project}
+            onOpenMobileThreads={compact ? () => setMobileThreadsOpen(true) : undefined}
             onCancel={() => setNewRemoteDraft(null)}
             onStarted={(deviceId, path) => {
               setNewRemoteDraft(null);
@@ -4529,6 +4633,7 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
             path={activeRemoteThread.path}
             initialSummary={openedRemoteSummary}
             compact={compact}
+            onOpenMobileThreads={compact ? () => setMobileThreadsOpen(true) : undefined}
             onBack={() => setActiveRemoteThread(null)}
             onRefreshOverview={() => void refreshRemoteOverview()}
             onNotify={(message, tone) =>
@@ -4557,7 +4662,9 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
                   onKeyDown={(e) => {
                     if (
                       e.key === 'Escape' &&
-                      (activeAiStream?.threadId === activeThread.id || isLinkedAcpBusy)
+                      (activeAiStream?.threadId === activeThread.id ||
+                        isLinkedAcpBusy ||
+                        activeThread.state === 'working')
                     ) {
                       e.preventDefault();
                       void handleCancelActiveThreadTurn();
@@ -4653,9 +4760,10 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
                                 />
                               ) : null}
                               <div className="chat-msg__body">
-                                <AcpMarkdownBody
+                                <AgentMarkdown
                                   text={msg.text}
                                   testId="chat-msg-markdown"
+                                  onOpenFile={handleOpenAgentFile}
                                   canOpenFileLink={canOpenProjectFileLink}
                                   onOpenFileLink={handleOpenProjectFileLink}
                                 />
@@ -4788,110 +4896,376 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
                     );
                   })}
 
-                  {activeAiStream && activeAiStream.threadId === activeThread.id ? (
-                    <article
-                      className="agent-msg-assistant chat-msg"
-                      data-testid={`chat-msg-${activeAiStream.messageId}`}
-                      data-streaming="true"
-                      aria-busy="true"
-                    >
-                      <span className="sp-sr" role="status">
-                        {t('aiChatStreamingAria')}
-                      </span>
-                      <ChatWorklog
-                        steps={activeAiStream.toolSteps}
-                        streaming={true}
-                        startedAtMs={activeAiStream.startedAtMs}
-                      />
-                      <ChatThinking thinking={activeAiStream.thinking} streaming={true} />
-                      <div className="chat-msg__body">
-                        {activeAiStream.text ? (
-                          <AcpMarkdownBody
-                            text={activeAiStream.text}
-                            canOpenFileLink={canOpenProjectFileLink}
-                            onOpenFileLink={handleOpenProjectFileLink}
+                  {(() => {
+                    const isActiveStream = Boolean(
+                      activeAiStream && activeAiStream.threadId === activeThread.id,
+                    );
+                    const hasLiveAcp = Boolean(
+                      linkedThreadAcpSession &&
+                        (isLinkedAcpBusy ||
+                          linkedThreadAcpSession.pendingApprovals.length > 0 ||
+                          (isActiveStream &&
+                            ((linkedThreadAcpSession.activity?.plan?.length ?? 0) > 0 ||
+                              (linkedThreadAcpSession.activity?.tools?.length ?? 0) > 0))),
+                    );
+
+                    if (!isActiveStream && !hasLiveAcp) {
+                      return activeThread.state === 'working' ? (
+                        <WorkingElapsedIndicator label={t('agentsAiWorkingLabel')} />
+                      ) : null;
+                    }
+
+                    const rawPlan = linkedThreadAcpSession?.activity?.plan ?? [];
+                    const mappedPlan: AgentPlanStep[] = rawPlan.map((entry, idx) => ({
+                      id: `thread-acp-plan-${idx}`,
+                      label: entry.content,
+                      status:
+                        entry.status === 'completed' || entry.status === 'done'
+                          ? 'done'
+                          : entry.status === 'waiting' || entry.status === 'waiting_approval'
+                            ? 'waiting'
+                            : entry.status === 'in_progress' || entry.status === 'active'
+                              ? 'active'
+                              : entry.status === 'failed' || entry.status === 'error'
+                                ? 'failed'
+                                : 'pending',
+                    }));
+                    const hasPendingApprovals = Boolean(
+                      linkedThreadAcpSession && linkedThreadAcpSession.pendingApprovals.length > 0,
+                    );
+                    let livePlanSteps = mappedPlan;
+                    if (
+                      hasPendingApprovals &&
+                      livePlanSteps.length > 0 &&
+                      !livePlanSteps.some((step) => step.status === 'waiting')
+                    ) {
+                      const targetIdx = livePlanSteps.findIndex((step) => step.status === 'active');
+                      const fallbackIdx =
+                        targetIdx >= 0
+                          ? targetIdx
+                          : livePlanSteps.findIndex((step) => step.status !== 'done');
+                      if (fallbackIdx >= 0) {
+                        livePlanSteps = livePlanSteps.map((step, idx) =>
+                          idx === fallbackIdx ? { ...step, status: 'waiting' } : step,
+                        );
+                      }
+                    }
+                    const liveAnchorStepId = hasPendingApprovals
+                      ? livePlanSteps.find((step) => step.status === 'waiting')?.id
+                      : undefined;
+                    const liveApprovalNodes =
+                      hasPendingApprovals && linkedThreadAcpSession
+                        ? linkedThreadAcpSession.pendingApprovals.map((approval) =>
+                            renderAcpApprovalCard(
+                              approval,
+                              (reqId, approved, optionId) =>
+                                void handleRespondThreadAcpPermission(
+                                  linkedThreadAcpSession.sessionId,
+                                  reqId,
+                                  approved,
+                                  optionId,
+                                ),
+                              (approvalItem, decision) =>
+                                decideLinkedAcpApproval(
+                                  linkedThreadAcpSession.sessionId,
+                                  approvalItem,
+                                  decision,
+                                ),
+                            ),
+                          )
+                        : null;
+                    const liveTools = linkedThreadAcpSession?.activity?.tools ?? [];
+                    const indexedTools = liveTools.map((tool, idx) => ({ tool, idx }));
+                    const completedTools = indexedTools.filter(({ tool }) =>
+                      isAcpToolCompleted(tool.status || ''),
+                    );
+                    const activeTools = indexedTools.filter(
+                      ({ tool }) => !isAcpToolCompleted(tool.status || ''),
+                    );
+
+                    const renderLiveToolRow = (
+                      tool: AcpActivityDto['tools'][number],
+                      idx: number,
+                    ) => {
+                      const toolKey = tool.id ?? `${tool.title}-${idx}`;
+                      const completed = isAcpToolCompleted(tool.status || '');
+                      const failed = isAcpToolFailed(tool.status || '');
+                      const isOpen = acpToolOpenOverrides[toolKey] ?? !completed;
+                      const parsedDiff = parseAcpToolDiff(tool);
+                      const rawOutputLines = tool.output ? tool.output.split('\n') : [];
+                      const outputTail =
+                        rawOutputLines.length > 6 && !acpToolOpenOverrides[`${toolKey}:full`]
+                          ? rawOutputLines.slice(-6).join('\n')
+                          : tool.output ?? '';
+                      const hasBody = Boolean(
+                        parsedDiff || tool.output || (tool.paths && tool.paths.length > 0),
+                      );
+                      return (
+                        <details
+                          key={toolKey}
+                          className={`acp-tool-call ${completed ? 'acp-tool-call--done' : failed ? 'acp-tool-call--failed' : 'acp-tool-call--running'}`}
+                          data-testid={`acp-tool-call-${idx}`}
+                          data-status={tool.status || tool.kind || 'tool'}
+                          open={isOpen}
+                        >
+                          <summary
+                            className="acp-tool-call__summary"
+                            data-testid={`acp-tool-call-summary-${idx}`}
+                            onClick={(e) => {
+                              e.preventDefault();
+                              setAcpToolOpenOverrides((prev) => ({
+                                ...prev,
+                                [toolKey]: !isOpen,
+                              }));
+                            }}
+                          >
+                            <BrulionIcon
+                              name={isOpen ? 'chevron-down' : 'chevron-right'}
+                              size={13}
+                              className="acp-tool-call__chevron"
+                              aria-hidden="true"
+                            />
+                            <Chip kind={completed ? 'done' : failed ? 'overdue' : 'agent'}>
+                              {tool.status || tool.kind || 'tool'}
+                            </Chip>
+                            <span className="acp-tool-call__title">{tool.title}</span>
+                            {tool.paths && tool.paths.length > 0 && !isOpen ? (
+                              <code className="acp-tool-call__path-hint">{tool.paths[0]}</code>
+                            ) : null}
+                          </summary>
+                          {hasBody ? (
+                            <div className="acp-tool-call__body">
+                              {tool.paths && tool.paths.length > 0 && !parsedDiff?.path ? (
+                                <div className="acp-tool-call__paths">
+                                  {tool.paths.map((p) => (
+                                    <button
+                                      key={p}
+                                      type="button"
+                                      className="acp-tool-call__path-link"
+                                      onClick={() => handleOpenAgentFile(p)}
+                                    >
+                                      {p}
+                                    </button>
+                                  ))}
+                                </div>
+                              ) : null}
+                              {parsedDiff ? (
+                                <div
+                                  className="acp-tool-call__diff"
+                                  data-testid={`acp-tool-diff-${idx}`}
+                                >
+                                  {parsedDiff.path ? (
+                                    <button
+                                      type="button"
+                                      className="acp-tool-call__path-link"
+                                      onClick={() => handleOpenAgentFile(parsedDiff.path!)}
+                                    >
+                                      {parsedDiff.path}
+                                    </button>
+                                  ) : null}
+                                  <pre className="chat-diff" role="group" tabIndex={0}>
+                                    {parsedDiff.lines.slice(0, 60).map((line, lIdx) => (
+                                      <div
+                                        key={`${toolKey}-d-${lIdx}`}
+                                        className="chat-diff__line"
+                                        data-kind={line.kind}
+                                        data-sign={line.sign}
+                                      >
+                                        <span>{line.text}</span>
+                                      </div>
+                                    ))}
+                                  </pre>
+                                </div>
+                              ) : tool.output ? (
+                                <div className="acp-tool-call__output-wrap">
+                                  <pre className="chat-diff acp-tool-call__output">
+                                    {outputTail}
+                                  </pre>
+                                  {rawOutputLines.length > 6 ? (
+                                    <button
+                                      type="button"
+                                      className="acp-tool-call__expand-btn voice-meta"
+                                      onClick={() =>
+                                        setAcpToolOpenOverrides((prev) => ({
+                                          ...prev,
+                                          [`${toolKey}:full`]: !prev[`${toolKey}:full`],
+                                        }))
+                                      }
+                                    >
+                                      {acpToolOpenOverrides[`${toolKey}:full`]
+                                        ? t('close')
+                                        : `+${rawOutputLines.length - 6}`}
+                                    </button>
+                                  ) : null}
+                                </div>
+                              ) : null}
+                            </div>
+                          ) : null}
+                        </details>
+                      );
+                    };
+
+                    const livePlanAndTools = (
+                      <>
+                        {livePlanSteps.length > 0 ? (
+                          <AgentsPlanChecklist
+                            steps={livePlanSteps}
+                            renderAfterStep={(step) =>
+                              step.id === liveAnchorStepId && liveApprovalNodes ? (
+                                <div
+                                  className="agents-unified-approval-anchor"
+                                  data-testid="agents-acp-approval-anchor"
+                                >
+                                  {liveApprovalNodes}
+                                </div>
+                              ) : null
+                            }
                           />
                         ) : null}
-                        <span className="chat-caret" data-testid="chat-caret" aria-hidden="true" />
-                      </div>
-                      {activeAiStream.proposedChanges.length > 0 ? (
-                        <ChatChanges
-                          changes={activeAiStream.proposedChanges}
-                          streaming={true}
-                          onOpenPage={(pid) => void openPage(pid)}
-                          onApply={(c, o) =>
-                            applyAiProposedChange(activeThread.id, activeAiStream.messageId, c, o)
-                          }
-                          onReject={(cid) =>
-                            rejectAiProposedChange(activeThread.id, activeAiStream.messageId, cid)
-                          }
-                        />
-                      ) : null}
-                    </article>
-                  ) : isLinkedAcpBusy && linkedThreadAcpSession ? (
-                    <article
-                      className="agent-msg-assistant chat-msg"
-                      data-testid="chat-msg-acp-live"
-                      data-streaming="true"
-                      aria-busy="true"
-                    >
-                      <span className="sp-sr" role="status">
-                        {t('aiChatStreamingAria')}
-                      </span>
-                      <ChatThinking thinking={linkedThreadAcpSession.streamingThoughts} streaming={true} />
-                      {linkedThreadAcpSession.activity && linkedThreadAcpSession.activity.plan.length > 0 ? (
-                        <AgentsPlanChecklist
-                          steps={linkedThreadAcpSession.activity.plan.map((entry, idx) => ({
-                            id: `thread-acp-plan-${idx}`,
-                            label: entry.content,
-                            status:
-                              entry.status === 'completed' || entry.status === 'done'
-                                ? 'done'
-                                : entry.status === 'in_progress' || entry.status === 'active'
-                                  ? 'active'
-                                  : entry.status === 'failed' || entry.status === 'error'
-                                    ? 'failed'
-                                    : 'pending',
-                          }))}
-                        />
-                      ) : null}
-                      {linkedThreadAcpSession.streamingText ? (
-                        <div className="chat-msg__body">
-                          <AcpMarkdownBody
-                            text={linkedThreadAcpSession.streamingText}
-                            canOpenFileLink={canOpenProjectFileLink}
-                            onOpenFileLink={handleOpenProjectFileLink}
-                          />
-                          <span className="chat-caret" data-testid="chat-caret" aria-hidden="true" />
-                        </div>
-                      ) : (
-                        <WorkingElapsedIndicator label={t('agentsAiWorkingLabel')} />
-                      )}
-                    </article>
-                  ) : activeThread.state === 'working' ? (
-                    <WorkingElapsedIndicator label={t('agentsAiWorkingLabel')} />
-                  ) : null}
+                        {liveTools.length > 0 ? (
+                          <div
+                            className="acp-tool-calls agents-live-tools"
+                            data-testid="agents-live-acp-tools"
+                          >
+                            {completedTools.length > 0 ? (
+                              <div className="agents-live-tools__completed">
+                                <button
+                                  type="button"
+                                  className="agents-live-tools__summary-btn"
+                                  data-testid="agents-live-acp-tools-done-summary"
+                                  aria-expanded={acpToolsDoneExpanded}
+                                  onClick={() => setAcpToolsDoneExpanded((prev) => !prev)}
+                                >
+                                  <BrulionIcon
+                                    name={acpToolsDoneExpanded ? 'chevron-down' : 'chevron-right'}
+                                    size={13}
+                                    aria-hidden="true"
+                                  />
+                                  <span>
+                                    {t('agentsToolsWorklogSummary', {
+                                      count: completedTools.length,
+                                    })}
+                                  </span>
+                                </button>
+                                {acpToolsDoneExpanded ? (
+                                  <div className="agents-live-tools__completed-list">
+                                    {completedTools.map(({ tool, idx }) =>
+                                      renderLiveToolRow(tool, idx),
+                                    )}
+                                  </div>
+                                ) : null}
+                              </div>
+                            ) : null}
+                            {activeTools.map(({ tool, idx }) => renderLiveToolRow(tool, idx))}
+                          </div>
+                        ) : null}
+                      </>
+                    );
 
-                  {linkedThreadAcpSession && linkedThreadAcpSession.pendingApprovals.length > 0
-                    ? linkedThreadAcpSession.pendingApprovals.map((approval) =>
-                        renderAcpApprovalCard(
-                          approval,
-                          (reqId, approved, optionId) =>
-                            void handleRespondThreadAcpPermission(
-                              linkedThreadAcpSession.sessionId,
-                              reqId,
-                              approved,
-                              optionId,
-                            ),
-                          (approvalItem, decision) =>
-                            decideLinkedAcpApproval(
-                              linkedThreadAcpSession.sessionId,
-                              approvalItem,
-                              decision,
-                            ),
-                        ),
-                      )
-                    : null}
+                    if (isActiveStream && activeAiStream) {
+                      const streamText =
+                        activeAiStream.text || linkedThreadAcpSession?.streamingText || '';
+                      const streamThinking =
+                        activeAiStream.thinking || linkedThreadAcpSession?.streamingThoughts || '';
+                      return (
+                        <article
+                          className="agent-msg-assistant chat-msg"
+                          data-testid={`chat-msg-${activeAiStream.messageId}`}
+                          data-streaming="true"
+                          aria-busy="true"
+                        >
+                          <span className="sp-sr" role="status">
+                            {t('aiChatStreamingAria')}
+                          </span>
+                          <ChatWorklog
+                            steps={activeAiStream.toolSteps}
+                            streaming={true}
+                            startedAtMs={activeAiStream.startedAtMs}
+                          />
+                          <ChatThinking thinking={streamThinking} streaming={true} />
+                          {livePlanAndTools}
+                          <div className="chat-msg__body">
+                            {streamText ? (
+                              <AgentMarkdown
+                                text={streamText}
+                                streaming
+                                onOpenFile={handleOpenAgentFile}
+                                canOpenFileLink={canOpenProjectFileLink}
+                                onOpenFileLink={handleOpenProjectFileLink}
+                              />
+                            ) : null}
+                            <span
+                              className="chat-caret"
+                              data-testid="chat-caret"
+                              aria-hidden="true"
+                            />
+                          </div>
+                          {activeAiStream.proposedChanges.length > 0 ? (
+                            <ChatChanges
+                              changes={activeAiStream.proposedChanges}
+                              streaming={true}
+                              onOpenPage={(pid) => void openPage(pid)}
+                              onApply={(c, o) =>
+                                applyAiProposedChange(
+                                  activeThread.id,
+                                  activeAiStream.messageId,
+                                  c,
+                                  o,
+                                )
+                              }
+                              onReject={(cid) =>
+                                rejectAiProposedChange(
+                                  activeThread.id,
+                                  activeAiStream.messageId,
+                                  cid,
+                                )
+                              }
+                            />
+                          ) : null}
+                          {!liveAnchorStepId ? liveApprovalNodes : null}
+                        </article>
+                      );
+                    }
+
+                    return (
+                      <article
+                        className="agent-msg-assistant chat-msg agents-live-progress"
+                        data-testid="chat-msg-acp-live"
+                        data-streaming={isLinkedAcpBusy ? 'true' : 'false'}
+                        aria-busy={isLinkedAcpBusy}
+                      >
+                        <span className="sp-sr" role="status">
+                          {t('aiChatStreamingAria')}
+                        </span>
+                        <ChatThinking
+                          thinking={linkedThreadAcpSession?.streamingThoughts ?? ''}
+                          streaming={isLinkedAcpBusy}
+                        />
+                        {livePlanAndTools}
+                        {linkedThreadAcpSession?.streamingText ? (
+                          <div className="chat-msg__body">
+                            <AgentMarkdown
+                              text={linkedThreadAcpSession.streamingText}
+                              streaming={isLinkedAcpBusy}
+                              onOpenFile={handleOpenAgentFile}
+                              canOpenFileLink={canOpenProjectFileLink}
+                              onOpenFileLink={handleOpenProjectFileLink}
+                            />
+                            {isLinkedAcpBusy ? (
+                              <span
+                                className="chat-caret"
+                                data-testid="chat-caret"
+                                aria-hidden="true"
+                              />
+                            ) : null}
+                          </div>
+                        ) : isLinkedAcpBusy ? (
+                          <WorkingElapsedIndicator label={t('agentsAiWorkingLabel')} />
+                        ) : null}
+                        {!liveAnchorStepId ? liveApprovalNodes : null}
+                      </article>
+                    );
+                  })()}
                 </div>
               </div>
 
@@ -4913,429 +5287,6 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
           </>
         ) : activeTab === 'chat' ? (
           renderDraftHero(true)
-        ) : null}
-
-        {activeTab === 'acp' ? (
-          <div className="acp-panel-scroll agents-acp-panel" data-testid="acp-agents-panel">
-            {!nativeTauri ? (
-              <div className="acp-notice" data-testid="acp-desktop-only-notice">
-                {t('acpDesktopOnlyNotice')}
-              </div>
-            ) : null}
-
-            <section className="acp-card">
-              <div className="acp-card__head">
-                <div>
-                  <h2 className="acp-card__title">
-                    <BrulionIcon name="terminal" size={16} />
-                    <span>{t('acpLocalAgentsTitle')}</span>
-                  </h2>
-                  {!acpSessionId || acpSetupExpanded ? (
-                    <p className="acp-card__subtitle">{t('acpLocalAgentsSubtitle')}</p>
-                  ) : null}
-                </div>
-                <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
-                  {acpSessionId ? (
-                    <>
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        size="sm"
-                        icon={
-                          <BrulionIcon
-                            name={acpSetupExpanded ? 'chevron-up' : 'chevron-down'}
-                            size={13}
-                          />
-                        }
-                        data-testid="acp-toggle-setup-btn"
-                        onClick={() => setAcpSetupExpanded((prev) => !prev)}
-                      >
-                        {acpSessionAgentName || selectedAgentId}
-                      </Button>
-                      <Button
-                        type="button"
-                        variant="secondary"
-                        size="sm"
-                        icon={<BrulionIcon name="refresh-cw" size={13} />}
-                        data-testid="acp-poll-session-btn"
-                        onClick={() => void syncAcpSession(acpSessionId)}
-                      >
-                        {t('acpPollSessionBtn')}
-                      </Button>
-                      <Button
-                        type="button"
-                        variant="danger"
-                        size="sm"
-                        icon={<BrulionIcon name="square" size={13} />}
-                        data-testid="acp-stop-session-btn"
-                        onClick={() => void handleStopAcpSession()}
-                      >
-                        {t('acpStopSessionBtn')}
-                      </Button>
-                    </>
-                  ) : (
-                    <>
-                      <AcpTargetPicker
-                        devices={devicesState.devices}
-                        selectedDeviceId={targetDeviceId}
-                        onSelectDevice={(devId) => setTargetDeviceId(devId)}
-                        onPairNew={() => setActiveTab('security')}
-                      />
-                      <Button
-                        type="button"
-                        variant="secondary"
-                        size="sm"
-                        icon={<Wrench size={13} aria-hidden="true" />}
-                        data-testid="acp-open-manager-btn"
-                        onClick={() => setAcpManagerOpen(true)}
-                      >
-                        {t('agentsManageAcpAgents')}
-                      </Button>
-                      <Button
-                        type="button"
-                        variant="secondary"
-                        size="sm"
-                        icon={<BrulionIcon name="refresh-cw" size={13} />}
-                        loading={acpDiscovering}
-                        disabled={!nativeTauri}
-                        data-testid="acp-refresh-discovery-btn"
-                        onClick={() => void refreshAcpDiscovery()}
-                      >
-                        {t('acpRefreshDiscoveryBtn')}
-                      </Button>
-                    </>
-                  )}
-                </div>
-              </div>
-
-              {!acpSessionId || acpSetupExpanded ? (
-                <>
-                  <div className="acp-agents-grid" data-testid="acp-discovered-agents-list">
-                    {acpAgents.map((agent) => {
-                      const selected = agent.id === selectedAgentId;
-                      return (
-                        <button
-                          key={agent.id}
-                          type="button"
-                          className={`acp-agent-tile ${selected ? 'acp-agent-tile--selected' : ''}`.trim()}
-                          data-testid={`acp-agent-tile-${agent.id}`}
-                          onClick={() => setSelectedAgentId(agent.id)}
-                        >
-                          <div className="acp-agent-tile__top">
-                            <strong>{agent.name}</strong>
-                            <Chip kind={agent.installed ? 'done' : 'neutral'}>
-                              {agent.installed
-                                ? t('acpAgentInstalledBadge')
-                                : t('acpAgentMissingBadge')}
-                            </Chip>
-                          </div>
-                          <span className="acp-agent-tile__path">
-                            {agent.resolvedPath ?? agent.command}
-                          </span>
-                        </button>
-                      );
-                    })}
-                  </div>
-
-                  <div className="acp-form-row">
-                    <label className="acp-field">
-                      <span className="acp-field__label">{t('acpWorkingDirLabel')}</span>
-                      <input
-                        type="text"
-                        className="acp-input acp-input--mono"
-                        data-testid="acp-working-dir-input"
-                        placeholder={t('acpWorkingDirPlaceholder')}
-                        value={acpWorkingDir}
-                        onChange={(e) => setAcpWorkingDir(e.target.value)}
-                      />
-                    </label>
-                    <Button
-                      type="button"
-                      variant="secondary"
-                      size="sm"
-                      icon={<BrulionIcon name="folder-open" size={14} />}
-                      disabled={!nativeTauri}
-                      onClick={() => void handlePickAcpDir()}
-                    >
-                      {t('acpBrowseDirBtn')}
-                    </Button>
-                  </div>
-
-                  <div className="acp-form-row">
-                    <label className="acp-field">
-                      <span className="acp-field__label">{t('acpCustomCommandLabel')}</span>
-                      <input
-                        type="text"
-                        className="acp-input acp-input--mono"
-                        data-testid="acp-custom-command-input"
-                        placeholder={t('acpCustomCommandPlaceholder')}
-                        value={acpCustomCommand}
-                        onChange={(e) => setAcpCustomCommand(e.target.value)}
-                      />
-                    </label>
-                    <label className="acp-manual-notes-toggle">
-                      <input
-                        type="checkbox"
-                        data-testid="acp-manual-notes-access-toggle"
-                        checked={acpManualNotesAccess}
-                        onChange={(e) => setAcpManualNotesAccess(e.target.checked)}
-                      />
-                      <span>{t('agentsNotesAccessToggle')}</span>
-                    </label>
-                    {!acpSessionId ? (
-                      <Button
-                        type="button"
-                        variant="primary"
-                        size="sm"
-                        icon={<BrulionIcon name="play" size={14} />}
-                        loading={acpStarting}
-                        disabled={!nativeTauri}
-                        data-testid="acp-start-session-btn"
-                        onClick={() => void handleStartAcpSession()}
-                      >
-                        {t('acpStartSessionBtn')}
-                      </Button>
-                    ) : null}
-                  </div>
-                </>
-              ) : null}
-
-              {acpSessionError ? (
-                <div className="acp-error-banner" role="alert" data-testid="acp-session-error">
-                  {acpSessionError}
-                </div>
-              ) : null}
-            </section>
-
-            <section className="acp-card">
-              {acpSessionId ? (
-                <>
-                  <div className="acp-session-bar" data-testid="acp-active-session-bar">
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-                      <Chip
-                        kind={
-                          acpSessionStatus === 'waiting_approval'
-                            ? 'reminder'
-                            : acpSessionStatus === 'error'
-                              ? 'overdue'
-                              : acpSessionStatus === 'ready'
-                                ? 'done'
-                                : 'agent'
-                        }
-                      >
-                        {acpStatusLabel}
-                      </Chip>
-                      <strong>{acpSessionAgentName || selectedAgentId}</strong>
-                      <span className="voice-meta" style={{ color: 'var(--brulion-fg-muted)' }}>
-                        {acpWorkingDir}
-                      </span>
-                    </div>
-                    {acpCapabilities ? (
-                      <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-                        <Chip kind="neutral">ACP v{acpCapabilities.protocolVersion}</Chip>
-                        {acpCapabilities.agentVersion ? (
-                          <Chip kind="neutral">{acpCapabilities.agentVersion}</Chip>
-                        ) : null}
-                      </div>
-                    ) : null}
-                  </div>
-
-                  {acpApprovals.map((approval) =>
-                    renderAcpApprovalCard(
-                      approval,
-                      (reqId, approved, optionId) =>
-                        void handleRespondAcpPermission(reqId, approved, optionId),
-                      decideAcpApproval,
-                    ),
-                  )}
-
-                  {acpActivity && acpActivity.plan.length > 0 ? (
-                    <AgentsPlanChecklist
-                      steps={acpActivity.plan.map((entry, idx) => ({
-                        id: `acp-plan-${idx}`,
-                        label: entry.content,
-                        status:
-                          entry.status === 'completed' || entry.status === 'done'
-                            ? 'done'
-                            : entry.status === 'in_progress' || entry.status === 'active'
-                              ? 'active'
-                              : entry.status === 'failed' || entry.status === 'error'
-                                ? 'failed'
-                                : 'pending',
-                      }))}
-                    />
-                  ) : null}
-
-                  {acpActivity && acpActivity.tools.length > 0 ? (
-                    <div className="acp-tool-calls" data-testid="acp-tool-calls">
-                      {acpActivity.tools.map((tool, idx) => {
-                        const toolKey = tool.id ?? `${tool.title}-${idx}`;
-                        const completed = isAcpToolCompleted(tool.status || '');
-                        const failed = isAcpToolFailed(tool.status || '');
-                        const isOpen = acpToolOpenOverrides[toolKey] ?? !completed;
-                        const parsedDiff = parseAcpToolDiff(tool);
-                        const hasBody = Boolean(
-                          parsedDiff ||
-                            tool.output ||
-                            (tool.paths && tool.paths.length > 0),
-                        );
-                        return (
-                          <details
-                            key={toolKey}
-                            className={`acp-tool-call ${completed ? 'acp-tool-call--done' : failed ? 'acp-tool-call--failed' : 'acp-tool-call--running'}`}
-                            data-testid={`acp-tool-call-${idx}`}
-                            data-status={tool.status || tool.kind || 'tool'}
-                            open={isOpen}
-                          >
-                            <summary
-                              className="acp-tool-call__summary"
-                              data-testid={`acp-tool-call-summary-${idx}`}
-                              onClick={(e) => {
-                                e.preventDefault();
-                                setAcpToolOpenOverrides((prev) => ({
-                                  ...prev,
-                                  [toolKey]: !isOpen,
-                                }));
-                              }}
-                            >
-                              <BrulionIcon
-                                name={isOpen ? 'chevron-down' : 'chevron-right'}
-                                size={13}
-                                className="acp-tool-call__chevron"
-                                aria-hidden="true"
-                              />
-                              <Chip
-                                kind={
-                                  completed ? 'done' : failed ? 'overdue' : 'agent'
-                                }
-                              >
-                                {tool.status || tool.kind || 'tool'}
-                              </Chip>
-                              <span className="acp-tool-call__title">{tool.title}</span>
-                              {tool.paths && tool.paths.length > 0 && !isOpen ? (
-                                <code className="acp-tool-call__path-hint">
-                                  {tool.paths[0]}
-                                </code>
-                              ) : null}
-                            </summary>
-                            {hasBody ? (
-                              <div className="acp-tool-call__body">
-                                {tool.paths && tool.paths.length > 0 && !parsedDiff?.path ? (
-                                  <div className="acp-tool-call__paths">
-                                    {tool.paths.map((p) => (
-                                      <code key={p} className="agent-approval__cmd">
-                                        {p}
-                                      </code>
-                                    ))}
-                                  </div>
-                                ) : null}
-                                {parsedDiff ? (
-                                  <div
-                                    className="acp-tool-call__diff"
-                                    data-testid={`acp-tool-diff-${idx}`}
-                                  >
-                                    {parsedDiff.path ? (
-                                      <code className="agent-approval__cmd">
-                                        {parsedDiff.path}
-                                      </code>
-                                    ) : null}
-                                    <pre className="chat-diff" role="group" tabIndex={0}>
-                                      {parsedDiff.lines.slice(0, 60).map((line, lIdx) => (
-                                        <div
-                                          key={`${toolKey}-d-${lIdx}`}
-                                          className="chat-diff__line"
-                                          data-kind={line.kind}
-                                          data-sign={line.sign}
-                                        >
-                                          <span>{line.text}</span>
-                                        </div>
-                                      ))}
-                                    </pre>
-                                  </div>
-                                ) : tool.output ? (
-                                  <pre className="chat-diff acp-tool-call__output">
-                                    {tool.output}
-                                  </pre>
-                                ) : null}
-                              </div>
-                            ) : null}
-                          </details>
-                        );
-                      })}
-                    </div>
-                  ) : null}
-
-                  <div className="acp-session-transcript" data-testid="acp-session-transcript">
-                    {acpMessages.length === 0 ? (
-                      <div style={{ color: 'var(--brulion-fg-muted)', fontSize: 13 }}>
-                        {t('acpPromptPlaceholder')}
-                      </div>
-                    ) : (
-                      acpMessages.map((msg) => {
-                        // (Pictures another device sent with the message: shown, not named.)
-                        const own = msg.role === 'user' ? splitChatPictures(msg.text) : null;
-                        return (
-                          <div
-                            key={msg.id}
-                            className={msg.role === 'user' ? 'agent-msg-user' : 'agent-msg-assistant'}
-                          >
-                            {msg.thoughts ? <div className="acp-thoughts">{msg.thoughts}</div> : null}
-                            {own && own.pictures.length > 0 ? (
-                              <OwnMessagePictures pictures={own.pictures} />
-                            ) : null}
-                            <AcpMarkdownBody
-                              text={own ? own.text : msg.text}
-                              canOpenFileLink={canOpenProjectFileLink}
-                              onOpenFileLink={handleOpenProjectFileLink}
-                            />
-                          </div>
-                        );
-                      })
-                    )}
-                  </div>
-
-                  <form className="agents-composer" onSubmit={(e) => void handleSendAcpPrompt(e)}>
-                    <textarea
-                      className="agents-composer__input"
-                      data-testid="acp-prompt-input"
-                      placeholder={t('acpPromptPlaceholder')}
-                      aria-label={t('acpPromptPlaceholder')}
-                      value={acpPromptDraft}
-                      onChange={(e) => setAcpPromptDraft(e.target.value)}
-                      onKeyDown={(e) => {
-                        // Enter that confirms an IME candidate is not a send.
-                        if (e.nativeEvent.isComposing || e.keyCode === 229) return;
-                        if (e.key === 'Enter' && !e.shiftKey) {
-                          e.preventDefault();
-                          void handleSendAcpPrompt(e);
-                        }
-                      }}
-                    />
-                    <div className="agents-composer__foot">
-                      <span className="voice-meta" style={{ color: 'var(--brulion-fg-faint)' }}>
-                        {acpSessionId}
-                      </span>
-                      <Button
-                        type="submit"
-                        variant="primary"
-                        size="sm"
-                        icon={<BrulionIcon name="corner-down-left" size={14} />}
-                        loading={acpSending}
-                        disabled={!acpPromptDraft.trim() || acpSending}
-                        data-testid="acp-send-prompt-btn"
-                      >
-                        {t('acpSendPromptBtn')}
-                      </Button>
-                    </div>
-                  </form>
-                </>
-              ) : (
-                <div style={{ color: 'var(--brulion-fg-muted)', fontSize: 13 }}>
-                  {t('acpNoActiveSessionHint')}
-                </div>
-              )}
-            </section>
-          </div>
         ) : null}
 
         {activeTab === 'usage' ? (
@@ -5748,14 +5699,20 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
                   className="agents-unified-icon-btn"
                   aria-label={t('agentsUnifiedDiffClose')}
                   data-testid="agents-diff-close"
-                  onClick={() => setDiffOpen(false)}
+                  onClick={toggleDiffDock}
                 >
                   <BrulionIcon name="x" size={14} />
                 </button>
               </div>
               <div className="agents-unified-dock__body">
-                {nativeDiffReady ? (
-                  <CodeChangesPanel ws={codeWs} />
+                {nativeTauri ? (
+                  <CodeRightPanel
+                    ws={codeWs}
+                    activeTab={rightDockTab}
+                    onTabChange={setRightDockTab}
+                    onOpenTerminal={() => setTerminalOpen(true)}
+                    onSelectThreadPath={handleSelectThreadPath}
+                  />
                 ) : (
                   <>
                     {threadChangedFiles.length > 0 ? (
@@ -5770,9 +5727,13 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
                     ) : (
                       <p className="agents-unified-empty voice-meta">{t('agentsUnifiedDiffEmpty')}</p>
                     )}
-                    <p className="agents-unified-dock__hint voice-meta">
-                      {nativeTauri ? t('agentsUnifiedDiffNoProject') : t('agentsUnifiedDesktopOnlyHint')}
-                    </p>
+                    {legacyProjects.length > 0 ? (
+                      <LegacyProjectsFallback />
+                    ) : (
+                      <p className="agents-unified-dock__hint voice-meta">
+                        {t('agentsUnifiedDesktopOnlyHint')}
+                      </p>
+                    )}
                   </>
                 )}
               </div>
@@ -5806,7 +5767,7 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
             </div>
             <div className="agents-unified-dock__body">
               {nativeDiffReady ? (
-                <CodeTerminalPanel ws={codeWs} />
+                <CodeTerminalPanel ws={codeWs} onOpenFile={handleOpenAgentFile} />
               ) : (
                 <p className="agents-unified-dock__hint voice-meta">
                   {nativeTauri ? t('agentsUnifiedDiffNoProject') : t('agentsUnifiedDesktopOnlyHint')}
@@ -5815,8 +5776,6 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
             </div>
           </section>
         ) : null}
-          </>
-        )}
       </div>
 
       {compact && mobileThreadsOpen ? (
@@ -5946,21 +5905,28 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
                   ) : (
                     sidebarDevices.map((dev) => {
                       const remoteHost = remoteHostMap.get(dev.id) ?? null;
-                      const filteredRemoteChats =
-                        remoteHost && remoteHost.online
-                          ? remoteHost.chats
-                              .map((chat, idx) => ({ chat, idx }))
-                              .filter(({ chat }) => matchesRemoteChatSearch(remoteHost, chat))
-                          : [];
+                      const filteredRemoteChats = remoteHost
+                        ? remoteHost.chats
+                            .map((chat, idx) => ({ chat, idx }))
+                            .filter(({ chat }) => matchesRemoteChatSearch(remoteHost, chat))
+                        : [];
+                      const showOnlineGroup = Boolean(remoteHost && remoteHost.online);
+                      const showOfflineCachedGroup = Boolean(
+                        remoteHost && !remoteHost.online && filteredRemoteChats.length > 0,
+                      );
+                      const offlineLastSeen =
+                        remoteHost && !remoteHost.online
+                          ? formatLastSeen(remoteHost.lastSeen, language)
+                          : '';
                       return (
                         <div key={dev.id} className="agents-device-group">
                           {renderDeviceRow(dev, 'agents-mobile', () => {
                             setTargetDeviceId((prev) => (prev === dev.id ? null : dev.id));
-                            if (!remoteHost?.online) {
+                            if (!remoteHost?.online && filteredRemoteChats.length === 0) {
                               setMobileThreadsOpen(false);
                             }
                           })}
-                          {remoteHost && remoteHost.online ? (
+                          {showOnlineGroup && remoteHost ? (
                             <div
                               className="agents-remote-device-threads"
                               data-testid={`agents-mobile-remote-threads-${dev.id}`}
@@ -5988,6 +5954,25 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
                                     </button>
                                   ) : null}
                                 </>
+                              )}
+                            </div>
+                          ) : showOfflineCachedGroup && remoteHost ? (
+                            <div
+                              className="agents-remote-device-threads agents-remote-device-threads--offline"
+                              data-testid={`agents-mobile-remote-threads-${dev.id}`}
+                              data-offline="true"
+                            >
+                              <div className="agents-remote-offline-badge voice-meta">
+                                <span>{t('agentsRemoteOfflineCached')}</span>
+                                {offlineLastSeen ? (
+                                  <span>
+                                    {' '}
+                                    · {t('agentsPublishedLastSeen', { time: offlineLastSeen })}
+                                  </span>
+                                ) : null}
+                              </div>
+                              {filteredRemoteChats.map(({ chat, idx }) =>
+                                renderRemoteThreadRow(remoteHost, chat, idx),
                               )}
                             </div>
                           ) : null}
@@ -6045,7 +6030,6 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
                   {(
                     [
                       { id: 'chat' as const, label: t('agentsTabChat'), Icon: MessageSquare },
-                      { id: 'acp' as const, label: t('agentsTabAcp'), Icon: Terminal },
                       { id: 'usage' as const, label: t('agentsTabUsageLimits'), Icon: Gauge },
                       { id: 'security' as const, label: t('agentsTabSecretDevices'), Icon: KeyRound },
                     ] as const

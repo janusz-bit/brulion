@@ -1,0 +1,203 @@
+/*
+ * AgentMarkdown — Nocny 2 & Papier 2 transcript Markdown renderer styles.
+ * Uses --brulion-* design tokens exclusively (zero raw color literals).
+ */
+
+.agent-md {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+  font-family: var(--brulion-font-ui);
+  font-size: var(--brulion-text-transcript);
+  line-height: 1.6;
+  color: var(--brulion-fg);
+  overflow-wrap: anywhere;
+}
+
+.agent-md__p {
+  margin: 0;
+}
+
+.agent-md__heading {
+  margin: 6px 0 0;
+  font-family: var(--brulion-font-ui);
+  font-weight: 600;
+  line-height: 1.32;
+  letter-spacing: -0.01em;
+  color: var(--brulion-fg);
+}
+
+.agent-md__heading:first-child {
+  margin-top: 0;
+}
+
+.agent-md__heading--1 {
+  font-size: 1.18em;
+}
+
+.agent-md__heading--2 {
+  font-size: 1.08em;
+}
+
+.agent-md__heading--3 {
+  font-size: 1em;
+}
+
+.agent-md__heading--4 {
+  font-size: 0.94em;
+  color: var(--brulion-fg-muted);
+}
+
+.agent-md__list {
+  margin: 0;
+  padding-inline-start: 1.4em;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.agent-md__list--tasks {
+  list-style: none;
+  padding-inline-start: 0.25em;
+}
+
+.agent-md__list li {
+  line-height: 1.6;
+}
+
+.agent-md__task-item {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+
+.agent-md__task-check {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 15px;
+  height: 15px;
+  flex-shrink: 0;
+  border-radius: var(--brulion-radius-xs);
+  border: 1px solid var(--brulion-border-strong);
+  font-size: 11px;
+  line-height: 1;
+  color: transparent;
+}
+
+.agent-md__task-check[data-checked='true'] {
+  border-color: var(--brulion-success-text);
+  color: var(--brulion-success-text);
+}
+
+.agent-md__blockquote {
+  margin: 2px 0;
+  padding: 2px 0 2px 12px;
+  border-left: 2px solid var(--brulion-border-strong);
+  color: var(--brulion-fg-muted);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.agent-md__hr {
+  width: 100%;
+  border: none;
+  border-top: 1px solid var(--brulion-border-subtle);
+  margin: 6px 0;
+}
+
+/* GFM Tables — DESIGN.md:772: no outer box, no heavy cell tint, quiet horizontal rules, 44px rows */
+.agent-md__table-wrap {
+  width: 100%;
+  overflow-x: auto;
+  scrollbar-width: thin;
+  scrollbar-color: var(--brulion-scrollbar) transparent;
+}
+
+.agent-md__table {
+  width: 100%;
+  border-collapse: collapse;
+  border: none;
+  background: transparent;
+  font-size: var(--brulion-text-body);
+  line-height: 1.45;
+  color: var(--brulion-fg);
+}
+
+.agent-md__table th,
+.agent-md__table td {
+  min-height: 44px;
+  height: 44px;
+  padding: 10px 12px;
+  border: none;
+  background: transparent;
+  vertical-align: middle;
+  text-align: left;
+}
+
+.agent-md__table thead th {
+  font-weight: 600;
+  color: var(--brulion-fg);
+  border-bottom: 1px solid color-mix(in srgb, var(--brulion-fg-muted) 28%, transparent);
+  white-space: nowrap;
+}
+
+.agent-md__table tbody td {
+  border-bottom: 1px solid var(--brulion-border-subtle);
+}
+
+.agent-md__table tbody tr:last-child td {
+  border-bottom: none;
+}
+
+.agent-md__table th:first-child,
+.agent-md__table td:first-child {
+  padding-inline-start: 0;
+}
+
+.agent-md__table th:last-child,
+.agent-md__table td:last-child {
+  padding-inline-end: 0;
+}
+
+/* Clickable repo file links inside inline code spans */
+.agent-md__file-link {
+  display: inline;
+  padding: 1px 5px;
+  margin: 0;
+  border: none;
+  border-radius: var(--brulion-radius-xs);
+  background: var(--brulion-bg-sunken);
+  color: var(--brulion-link);
+  font-family: var(--brulion-font-mono);
+  font-size: 0.88em;
+  line-height: inherit;
+  cursor: pointer;
+  text-decoration: underline;
+  text-decoration-color: color-mix(in srgb, var(--brulion-link) 45%, transparent);
+  text-underline-offset: 2px;
+  transition:
+    background var(--brulion-duration-fast) var(--brulion-ease-enter),
+    color var(--brulion-duration-fast) var(--brulion-ease-enter);
+}
+
+.agent-md__file-link > code {
+  font-family: inherit;
+  font-size: inherit;
+  color: inherit;
+  background: transparent;
+  padding: 0;
+}
+
+.agent-md__file-link:hover {
+  background: var(--brulion-bg-hover);
+  color: var(--brulion-link-hover);
+  text-decoration-color: currentColor;
+}
+
+.agent-md__file-link:focus-visible {
+  outline: 2px solid var(--brulion-focus-ring);
+  outline-offset: 1px;
+}

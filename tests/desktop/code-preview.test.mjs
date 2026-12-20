@@ -218,9 +218,9 @@ test('Code mode opens script previewUrl in an IPC-isolated in-app desktop Webvie
   app = await App.start(profile);
   await app.finishSetup();
 
-  // Navigate to Code mode / Projects workspace and wait for scripts & header preview button.
+  // Navigate to Code mode / Projects workspace and wait for scripts & dock toolbar preview button.
   await app.control.call('navigate', { route: 'projects' });
-  await app.waitFor({ objectName: 'code-project-header' }, 20_000);
+  await app.waitFor({ objectName: 'agents-dock-project-toolbar' }, 20_000);
   await app.waitFor({ objectName: 'code-preview-btn' }, 15_000);
 
   // Open Scripts modal and confirm both `.brulion/scripts.json` and `t3.json` preview actions appear.

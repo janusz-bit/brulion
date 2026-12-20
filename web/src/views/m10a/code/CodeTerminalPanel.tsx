@@ -124,9 +124,47 @@ export function EnhancedCodeTerminalPanel({
   const spawnedProjectRef = useRef<string>('');
   const tabsRef = useRef<TermTab[]>([]);
   tabsRef.current = tabs;
+  const panelRef = useRef<HTMLDivElement | null>(null);
   const panesContainerRef = useRef<HTMLDivElement | null>(null);
+  const screenRefs = useRef<Map<string, HTMLDivElement>>(new Map());
+  const pinnedBottomRef = useRef<Map<string, boolean>>(new Map());
+  const lastFocusedTargetRef = useRef<string>('');
+  const fallbackLogRef = useRef<HTMLDivElement | null>(null);
+  const fallbackPinnedRef = useRef(true);
   const lastResizeSizeRef = useRef<Map<string, { cols: number; rows: number }>>(new Map());
   const { send: sendPtyInput, drop: dropPtyInput } = usePtyInputQueue();
+
+  const [wideStrip, setWideStrip] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return true;
+    const isTouch = window.matchMedia?.('(pointer: coarse)')?.matches ?? false;
+    return !isTouch && window.innerWidth >= 720;
+  });
+
+  useEffect(() => {
+    const el = panelRef.current;
+    if (!el) return;
+    const updateWide = (measuredWidth?: number) => {
+      const isTouch =
+        typeof window !== 'undefined' &&
+        (window.matchMedia?.('(pointer: coarse)')?.matches ?? false);
+      if (isTouch) {
+        setWideStrip(false);
+        return;
+      }
+      const rectW = measuredWidth ?? el.getBoundingClientRect().width;
+      const effectiveW =
+        rectW > 0 ? rectW : typeof window !== 'undefined' ? window.innerWidth : 1024;
+      setWideStrip(effectiveW >= 720);
+    };
+    updateWide();
+    if (typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver((entries) => {
+      const entry = entries[0];
+      updateWide(entry?.contentRect.width);
+    });
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [activeProject?.id]);
 
   const computePtyDimensions = useCallback(
     (container: HTMLElement | null, splitMode: TerminalSplit, fSize: number) => {
@@ -328,6 +366,55 @@ export function EnhancedCodeTerminalPanel({
   );
   const focusedTab = focusedPane === 'secondary' && secondaryTab ? secondaryTab : activeTab;
 
+  // Auto-focus the active terminal screen when opening or switching tabs (never stealing focus
+  // from the Find input, tab rename input, or shell settings controls).
+  const focusedTabId = focusedTab?.id ?? '';
+  const focusedTabReady = focusedTab != null && focusedTab.state !== 'starting';
+  useEffect(() => {
+    if (!ptyAvailable || !focusedTabId || !focusedTabReady || renamingTabId !== null) return;
+    const activeEl = typeof document !== 'undefined' ? document.activeElement : null;
+    if (
+      activeEl instanceof HTMLElement &&
+      activeEl.closest(
+        '.m10a-findbar, [data-testid^="code-terminal-search"], .cide-term__settings, .cide-term__tab-input',
+      )
+    ) {
+      lastFocusedTargetRef.current = '';
+      return;
+    }
+    if (searchOpen) {
+      lastFocusedTargetRef.current = '';
+      return;
+    }
+    const targetKey = `${focusedTabId}:${focusedPane}`;
+    if (lastFocusedTargetRef.current === targetKey) return;
+    const screenEl = screenRefs.current.get(focusedTabId);
+    if (!screenEl) return;
+    lastFocusedTargetRef.current = targetKey;
+    screenEl.focus({ preventScroll: true });
+  }, [ptyAvailable, focusedTabId, focusedTabReady, focusedPane, renamingTabId, searchOpen]);
+
+  // Auto-scroll visible PTY panes when new output arrives and the user is near the bottom.
+  useEffect(() => {
+    for (const tb of [activeTab, secondaryTab]) {
+      if (!tb || !tb.snapshot) continue;
+      if (!(pinnedBottomRef.current.get(tb.id) ?? true)) continue;
+      const el = screenRefs.current.get(tb.id);
+      if (el) {
+        el.scrollTop = el.scrollHeight;
+      }
+    }
+  }, [activeTab?.id, activeTab?.snapshot, secondaryTab?.id, secondaryTab?.snapshot]);
+
+  // Auto-scroll exec-fallback log when pinned to bottom.
+  useEffect(() => {
+    if (ptyAvailable) return;
+    const el = fallbackLogRef.current;
+    if (el && fallbackPinnedRef.current) {
+      el.scrollTop = el.scrollHeight;
+    }
+  }, [ptyAvailable, termEntries.length]);
+
   // Scrollback search
   useEffect(() => {
     const q = searchQuery.trim();
@@ -380,6 +467,8 @@ export function EnhancedCodeTerminalPanel({
       dropPtyInput(target.sessionId);
       void codePtyClose(target.sessionId).catch(() => {});
     }
+    pinnedBottomRef.current.delete(id);
+    screenRefs.current.delete(id);
     setTabs((prev) => {
       const next = prev.filter((tb) => tb.id !== id);
       if (activeTabId === id) setActiveTabId(next[0]?.id ?? '');
@@ -569,7 +658,13 @@ export function EnhancedCodeTerminalPanel({
         className="cide-term__pane"
         data-focused={isFocused ? 'true' : undefined}
         data-testid={`code-terminal-pane-${tb.id}`}
-        onClick={() => setFocusedPane(isPrimary ? 'primary' : 'secondary')}
+        onClick={(e) => {
+          setFocusedPane(isPrimary ? 'primary' : 'secondary');
+          const target = e.target as HTMLElement | null;
+          if (!target?.closest('button, a, input, [role="link"]')) {
+            screenRefs.current.get(tb.id)?.focus({ preventScroll: true });
+          }
+        }}
       >
         {tb.altScreen ? (
           <div className="cide-term__alt" data-testid="code-terminal-alt-badge">
@@ -584,6 +679,10 @@ export function EnhancedCodeTerminalPanel({
           </div>
         ) : (
           <div
+            ref={(el) => {
+              if (el) screenRefs.current.set(tb.id, el);
+              else screenRefs.current.delete(tb.id);
+            }}
             className="cide-term__screen"
             data-keys-owner="terminal"
             tabIndex={0}
@@ -594,17 +693,36 @@ export function EnhancedCodeTerminalPanel({
             data-testid={isPrimary ? 'code-terminal-output' : `code-terminal-screen-${tb.id}`}
             style={{ '--m10a-term-font': `${fontSize}px` } as CSSProperties}
             onKeyDown={(e) => handleScreenKeyDown(tb, e)}
+            onScroll={(e) => {
+              const el = e.currentTarget;
+              pinnedBottomRef.current.set(
+                tb.id,
+                el.scrollHeight - el.scrollTop - el.clientHeight < 28,
+              );
+            }}
           >
             {rows.length === 0 ? (
               <div className="cide-term__row voice-meta">
                 {activeProject.rootPath} $
               </div>
             ) : (
-              rows.map((row, idx) => (
-                <div key={`${row.index}-${idx}`} className="cide-term__row">
-                  {renderTerminalRowContent(row, handleOpenLink, t('codeModeTermOpenLinkHint'))}
-                </div>
-              ))
+              rows.map((row, idx) => {
+                const isCursorRow =
+                  tb.state === 'running' &&
+                  tb.snapshot != null &&
+                  tb.snapshot.cursorVisible &&
+                  row.index === tb.snapshot.cursorRow;
+                return (
+                  <div key={`${row.index}-${idx}`} className="cide-term__row">
+                    {renderTerminalRowContent(
+                      row,
+                      handleOpenLink,
+                      t('codeModeTermOpenLinkHint'),
+                      isCursorRow ? tb.snapshot!.cursorCol : null,
+                    )}
+                  </div>
+                );
+              })
             )}
           </div>
         )}
@@ -638,12 +756,13 @@ export function EnhancedCodeTerminalPanel({
 
   return (
     <div
+      ref={panelRef}
       className="code-terminal-layout cide-term"
       data-maximized={maximized ? 'true' : undefined}
       data-testid="code-terminal-panel"
     >
       {/* Multi-tab strip + split/find/maximize/settings tools */}
-      <div className="cide-term__strip">
+      <div className="cide-term__strip" data-wide-strip={wideStrip ? 'true' : 'false'}>
         <div className="cide-term__tabs" role="tablist" data-testid="code-terminal-tabs">
           {tabs.map((tb) => {
             const active = tb.id === activeTab?.id;
@@ -723,11 +842,14 @@ export function EnhancedCodeTerminalPanel({
             type="button"
             className="m10a-iconbtn"
             aria-label={t('codeModeTermNew')}
-            title={t('codeModeTermNew')}
+            title={`${t('codeModeTermNew')} (Ctrl+Shift+T)`}
             data-testid="code-terminal-new-btn"
             onClick={() => void spawnTab()}
           >
-            <Plus size={14} />
+            <Plus size={16} aria-hidden="true" />
+            {wideStrip ? (
+              <span className="cide-term__tool-label">{t('codeModeTermNewShort')}</span>
+            ) : null}
           </button>
 
           {ptyAvailable ? (
@@ -736,23 +858,29 @@ export function EnhancedCodeTerminalPanel({
                 type="button"
                 className="m10a-iconbtn"
                 aria-label={t('codeModeTermSplitRight')}
-                title={t('codeModeTermSplitRight')}
+                title={`${t('codeModeTermSplitRight')} (Ctrl+Shift+D)`}
                 aria-pressed={split === 'right'}
                 data-testid="code-terminal-split-right-btn"
                 onClick={() => void spawnTab({ openInSplit: 'right' })}
               >
-                <Columns2 size={14} />
+                <Columns2 size={16} aria-hidden="true" />
+                {wideStrip ? (
+                  <span className="cide-term__tool-label">{t('codeModeTermSplitRight')}</span>
+                ) : null}
               </button>
               <button
                 type="button"
                 className="m10a-iconbtn"
                 aria-label={t('codeModeTermSplitDown')}
-                title={t('codeModeTermSplitDown')}
+                title={`${t('codeModeTermSplitDown')} (Ctrl+Shift+E)`}
                 aria-pressed={split === 'down'}
                 data-testid="code-terminal-split-down-btn"
                 onClick={() => void spawnTab({ openInSplit: 'down' })}
               >
-                <Rows2 size={14} />
+                <Rows2 size={16} aria-hidden="true" />
+                {wideStrip ? (
+                  <span className="cide-term__tool-label">{t('codeModeTermSplitDown')}</span>
+                ) : null}
               </button>
               {split !== 'none' ? (
                 <button
@@ -767,7 +895,7 @@ export function EnhancedCodeTerminalPanel({
                     setFocusedPane('primary');
                   }}
                 >
-                  <X size={14} />
+                  <X size={16} aria-hidden="true" />
                 </button>
               ) : null}
             </>
@@ -777,24 +905,36 @@ export function EnhancedCodeTerminalPanel({
             type="button"
             className="m10a-iconbtn"
             aria-label={t('codeModeTermFind')}
-            title={t('codeModeTermFind')}
+            title={`${t('codeModeTermFind')} (Ctrl+Shift+F)`}
             aria-pressed={searchOpen}
             data-testid="code-terminal-find-btn"
             onClick={() => setSearchOpen((v) => !v)}
           >
-            <Search size={14} />
+            <Search size={16} aria-hidden="true" />
+            {wideStrip ? (
+              <span className="cide-term__tool-label">{t('codeModeTermFind')}</span>
+            ) : null}
           </button>
 
           <button
             type="button"
             className="m10a-iconbtn"
             aria-label={maximized ? t('codeModeTermRestore') : t('codeModeTermMaximize')}
-            title={maximized ? t('codeModeTermRestore') : t('codeModeTermMaximize')}
+            title={`${maximized ? t('codeModeTermRestore') : t('codeModeTermMaximize')} (Ctrl+Shift+M)`}
             aria-pressed={maximized}
             data-testid="code-terminal-maximize-btn"
             onClick={() => setMaximized((v) => !v)}
           >
-            {maximized ? <Minimize2 size={14} /> : <Maximize2 size={14} />}
+            {maximized ? (
+              <Minimize2 size={16} aria-hidden="true" />
+            ) : (
+              <Maximize2 size={16} aria-hidden="true" />
+            )}
+            {wideStrip ? (
+              <span className="cide-term__tool-label">
+                {maximized ? t('codeModeTermRestore') : t('codeModeTermMaximize')}
+              </span>
+            ) : null}
           </button>
 
           {ptyAvailable ? (
@@ -807,7 +947,7 @@ export function EnhancedCodeTerminalPanel({
               data-testid="code-terminal-settings-btn"
               onClick={() => setSettingsOpen((v) => !v)}
             >
-              <Settings2 size={14} />
+              <Settings2 size={16} aria-hidden="true" />
             </button>
           ) : null}
 
@@ -820,7 +960,7 @@ export function EnhancedCodeTerminalPanel({
             data-testid="code-terminal-command-bar-toggle"
             onClick={() => setCommandBarOpen((v) => !v)}
           >
-            <Terminal size={14} />
+            <Terminal size={16} aria-hidden="true" />
           </button>
 
           <Button
@@ -970,7 +1110,15 @@ export function EnhancedCodeTerminalPanel({
             </div>
           ) : null}
 
-          <div className="code-terminal-log" data-testid="code-terminal-output">
+          <div
+            ref={fallbackLogRef}
+            className="code-terminal-log"
+            data-testid="code-terminal-output"
+            onScroll={(e) => {
+              const el = e.currentTarget;
+              fallbackPinnedRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 28;
+            }}
+          >
             {termEntries.length === 0 ? (
               <p className="voice-meta code-terminal-empty">{t('codeModeTerminalEmpty')}</p>
             ) : (
