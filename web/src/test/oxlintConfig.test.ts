@@ -156,19 +156,27 @@ describe('the oxlint configuration', () => {
   });
 
   it('knows every jsx-a11y rule of the installed oxlint (an upgrade that adds one fails here)', () => {
-    const output = execFileSync(path.join(WEB, 'node_modules/.bin/oxlint'), ['--rules'], {
-      cwd: WEB,
-      encoding: 'utf8',
-    });
+    const output = execFileSync(
+      path.join(WEB, 'node_modules/.bin/oxlint'),
+      ['--rules', '--format', 'default'],
+      {
+        cwd: WEB,
+        encoding: 'utf8',
+      },
+    );
     const listed = parseOxlintJsxA11yRules(output).map((row) => row.name);
     expect(listed.slice().sort()).toEqual([...JSX_A11Y_RULES].sort());
   });
 
   it('has every jsx-a11y rule on except the ones decided off, which carry a reason', () => {
-    const output = execFileSync(path.join(WEB, 'node_modules/.bin/oxlint'), ['--rules'], {
-      cwd: WEB,
-      encoding: 'utf8',
-    });
+    const output = execFileSync(
+      path.join(WEB, 'node_modules/.bin/oxlint'),
+      ['--rules', '--format', 'default'],
+      {
+        cwd: WEB,
+        encoding: 'utf8',
+      },
+    );
     const off = parseOxlintJsxA11yRules(output)
       .filter((row) => !row.enabled)
       .map((row) => row.name);
