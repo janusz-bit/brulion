@@ -4700,235 +4700,227 @@ fn vm_worker_loop(
     let mut session: Option<VmSession> = None;
 
     while let Ok(cmd) = rx.recv() {
-        run_worker_command(&mut session, cmd, &console_log, &live_registry);
-        // (Each change is saved as it is made; this retries one that failed.)
-        if let Some(open) = session.as_mut() {
-            open.persist_device_state();
-        }
-    }
-}
-
-/// One request to the VM worker, answered on its `reply`.
-fn run_worker_command(
-    session: &mut Option<VmSession>,
-    cmd: WorkerCommand,
-    console_log: &Arc<Mutex<ConsoleLogBuffer>>,
-    live_registry: &Arc<Mutex<LiveRegistryState>>,
-) {
-    match cmd {
-        WorkerCommand::List {
-            notebook,
-            locale,
-            enabled_map,
-            dark,
-            reply,
-        } => {
-            let res = match notebook {
-                Some(notebook) => ensure_session(
-                    session,
+        match cmd {
+            WorkerCommand::List {
+                notebook,
+                locale,
+                enabled_map,
+                dark,
+                reply,
+            } => {
+                let res = match notebook {
+                    Some(notebook) => ensure_session(
+                        &mut session,
+                        &notebook,
+                        Some(&locale),
+                        Some(&enabled_map),
+                        &console_log,
+                        &live_registry,
+                    )
+                    .map(|s| (s.list_dto(), Some(s.collect_host_overlay(dark)))),
+                    None => {
+                        session = None;
+                        let mut reg = live_registry.lock().unwrap_or_else(|e| e.into_inner());
+                        reg.extensions.clear();
+                        reg.contributions.clear();
+                        Ok((list_without_vault(&locale, &enabled_map), None))
+                    }
+                };
+                let _ = reply.send(res);
+            }
+            WorkerCommand::RenderView {
+                notebook,
+                locale,
+                enabled_map,
+                extension_id,
+                view_id,
+                params,
+                reply,
+            } => {
+                let res = ensure_session(
+                    &mut session,
                     &notebook,
                     Some(&locale),
                     Some(&enabled_map),
-                    console_log,
-                    live_registry,
+                    &console_log,
+                    &live_registry,
                 )
-                .map(|s| (s.list_dto(), Some(s.collect_host_overlay(dark)))),
-                None => {
-                    *session = None;
-                    let mut reg = live_registry.lock().unwrap_or_else(|e| e.into_inner());
-                    reg.extensions.clear();
-                    reg.contributions.clear();
-                    Ok((list_without_vault(&locale, &enabled_map), None))
-                }
-            };
-            let _ = reply.send(res);
-        }
-        WorkerCommand::RenderView {
-            notebook,
-            locale,
-            enabled_map,
-            extension_id,
-            view_id,
-            params,
-            reply,
-        } => {
-            let res = ensure_session(
-                session,
-                &notebook,
-                Some(&locale),
-                Some(&enabled_map),
-                console_log,
-                live_registry,
-            )
-            .map(|s| s.render_view(&extension_id, view_id.as_deref(), params.as_ref()));
-            let _ = reply.send(res);
-        }
-        WorkerCommand::DispatchAction {
-            notebook,
-            locale,
-            enabled_map,
-            extension_id,
-            view_id,
-            action_id,
-            payload,
-            form_state,
-            reply,
-        } => {
-            let res = ensure_session(
-                session,
-                &notebook,
-                Some(&locale),
-                Some(&enabled_map),
-                console_log,
-                live_registry,
-            )
-            .map(|s| {
-                s.dispatch_action(
-                    &extension_id,
-                    view_id.as_deref(),
-                    &action_id,
-                    payload.as_ref(),
-                    form_state.as_ref(),
+                .map(|s| s.render_view(&extension_id, view_id.as_deref(), params.as_ref()));
+                let _ = reply.send(res);
+            }
+            WorkerCommand::DispatchAction {
+                notebook,
+                locale,
+                enabled_map,
+                extension_id,
+                view_id,
+                action_id,
+                payload,
+                form_state,
+                reply,
+            } => {
+                let res = ensure_session(
+                    &mut session,
+                    &notebook,
+                    Some(&locale),
+                    Some(&enabled_map),
+                    &console_log,
+                    &live_registry,
                 )
-            });
-            let _ = reply.send(res);
+                .map(|s| {
+                    s.dispatch_action(
+                        &extension_id,
+                        view_id.as_deref(),
+                        &action_id,
+                        payload.as_ref(),
+                        form_state.as_ref(),
+                    )
+                });
+                let _ = reply.send(res);
+            }
+            WorkerCommand::RunCommand {
+                notebook,
+                locale,
+                enabled_map,
+                extension_id,
+                command_id,
+                args,
+                reply,
+            } => {
+                let res = ensure_session(
+                    &mut session,
+                    &notebook,
+                    Some(&locale),
+                    Some(&enabled_map),
+                    &console_log,
+                    &live_registry,
+                )
+                .map(|s| s.run_command(&extension_id, &command_id, args.as_ref()));
+                let _ = reply.send(res);
+            }
+            WorkerCommand::EvalConsole {
+                notebook,
+                locale,
+                enabled_map,
+                code,
+                extension_id,
+                reply,
+            } => {
+                let res = ensure_session(
+                    &mut session,
+                    &notebook,
+                    locale.as_deref(),
+                    enabled_map.as_ref(),
+                    &console_log,
+                    &live_registry,
+                )
+                .map(|s| s.eval_console(&code, extension_id.as_deref()));
+                let _ = reply.send(res);
+            }
+            WorkerCommand::EvalMacro {
+                notebook,
+                locale,
+                enabled_map,
+                extension_id,
+                macro_name,
+                arguments,
+                page_path,
+                reply,
+            } => {
+                let res = ensure_session(
+                    &mut session,
+                    &notebook,
+                    Some(&locale),
+                    Some(&enabled_map),
+                    &console_log,
+                    &live_registry,
+                )
+                .map(|s| {
+                    s.eval_macro(&extension_id, &macro_name, &arguments, page_path.as_deref())
+                });
+                let _ = reply.send(res);
+            }
+            WorkerCommand::AnswerQuestion {
+                notebook,
+                locale,
+                enabled_map,
+                call_id,
+                is_wasm,
+                cancelled,
+                answer,
+                reply,
+            } => {
+                let res = ensure_session(
+                    &mut session,
+                    &notebook,
+                    Some(&locale),
+                    Some(&enabled_map),
+                    &console_log,
+                    &live_registry,
+                )
+                .map(|s| s.answer_suspended_question(call_id, is_wasm, cancelled, answer.as_ref()));
+                let _ = reply.send(res);
+            }
+            WorkerCommand::LoadLive {
+                notebook,
+                locale,
+                enabled_map,
+                dark,
+                spec,
+                reply,
+            } => {
+                let res = ensure_session(
+                    &mut session,
+                    &notebook,
+                    locale.as_deref(),
+                    enabled_map.as_ref(),
+                    &console_log,
+                    &live_registry,
+                )
+                .map(|s| s.load_live_extension(spec, dark));
+                let _ = reply.send(res);
+            }
+            WorkerCommand::UnloadLive {
+                notebook,
+                locale,
+                enabled_map,
+                dark,
+                id,
+                reply,
+            } => {
+                let res = ensure_session(
+                    &mut session,
+                    &notebook,
+                    locale.as_deref(),
+                    enabled_map.as_ref(),
+                    &console_log,
+                    &live_registry,
+                )
+                .map(|s| s.unload_live_extension(&id, dark));
+                let _ = reply.send(res);
+            }
+            WorkerCommand::ReloadAll {
+                notebook,
+                locale,
+                enabled_map,
+                dark,
+                reply,
+            } => {
+                let res = ensure_session(
+                    &mut session,
+                    &notebook,
+                    locale.as_deref(),
+                    enabled_map.as_ref(),
+                    &console_log,
+                    &live_registry,
+                )
+                .map(|s| s.reload_all(enabled_map.as_ref(), dark));
+                let _ = reply.send(res);
+            }
         }
-        WorkerCommand::RunCommand {
-            notebook,
-            locale,
-            enabled_map,
-            extension_id,
-            command_id,
-            args,
-            reply,
-        } => {
-            let res = ensure_session(
-                session,
-                &notebook,
-                Some(&locale),
-                Some(&enabled_map),
-                console_log,
-                live_registry,
-            )
-            .map(|s| s.run_command(&extension_id, &command_id, args.as_ref()));
-            let _ = reply.send(res);
-        }
-        WorkerCommand::EvalConsole {
-            notebook,
-            locale,
-            enabled_map,
-            code,
-            extension_id,
-            reply,
-        } => {
-            let res = ensure_session(
-                session,
-                &notebook,
-                locale.as_deref(),
-                enabled_map.as_ref(),
-                console_log,
-                live_registry,
-            )
-            .map(|s| s.eval_console(&code, extension_id.as_deref()));
-            let _ = reply.send(res);
-        }
-        WorkerCommand::EvalMacro {
-            notebook,
-            locale,
-            enabled_map,
-            extension_id,
-            macro_name,
-            arguments,
-            page_path,
-            reply,
-        } => {
-            let res = ensure_session(
-                session,
-                &notebook,
-                Some(&locale),
-                Some(&enabled_map),
-                console_log,
-                live_registry,
-            )
-            .map(|s| s.eval_macro(&extension_id, &macro_name, &arguments, page_path.as_deref()));
-            let _ = reply.send(res);
-        }
-        WorkerCommand::AnswerQuestion {
-            notebook,
-            locale,
-            enabled_map,
-            call_id,
-            is_wasm,
-            cancelled,
-            answer,
-            reply,
-        } => {
-            let res = ensure_session(
-                session,
-                &notebook,
-                Some(&locale),
-                Some(&enabled_map),
-                console_log,
-                live_registry,
-            )
-            .map(|s| s.answer_suspended_question(call_id, is_wasm, cancelled, answer.as_ref()));
-            let _ = reply.send(res);
-        }
-        WorkerCommand::LoadLive {
-            notebook,
-            locale,
-            enabled_map,
-            dark,
-            spec,
-            reply,
-        } => {
-            let res = ensure_session(
-                session,
-                &notebook,
-                locale.as_deref(),
-                enabled_map.as_ref(),
-                console_log,
-                live_registry,
-            )
-            .map(|s| s.load_live_extension(spec, dark));
-            let _ = reply.send(res);
-        }
-        WorkerCommand::UnloadLive {
-            notebook,
-            locale,
-            enabled_map,
-            dark,
-            id,
-            reply,
-        } => {
-            let res = ensure_session(
-                session,
-                &notebook,
-                locale.as_deref(),
-                enabled_map.as_ref(),
-                console_log,
-                live_registry,
-            )
-            .map(|s| s.unload_live_extension(&id, dark));
-            let _ = reply.send(res);
-        }
-        WorkerCommand::ReloadAll {
-            notebook,
-            locale,
-            enabled_map,
-            dark,
-            reply,
-        } => {
-            let res = ensure_session(
-                session,
-                &notebook,
-                locale.as_deref(),
-                enabled_map.as_ref(),
-                console_log,
-                live_registry,
-            )
-            .map(|s| s.reload_all(enabled_map.as_ref(), dark));
-            let _ = reply.send(res);
+        // (Each change is saved as it is made; this retries one that failed.)
+        if let Some(open) = session.as_mut() {
+            open.persist_device_state();
         }
     }
 }
