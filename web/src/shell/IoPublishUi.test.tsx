@@ -191,7 +191,7 @@ describe('Wave 7B: Real Native Import, Export & Static Site Publishing UI', () =
     fireEvent.click(within(importCard).getByTestId('io-import-run-btn'));
 
     const resultBanner = await within(importCard).findByTestId('io-import-result');
-    expect(resultBanner).toHaveTextContent('Zaimportowano 5 stron i 1 załączników');
+    expect(resultBanner).toHaveTextContent('Zaimportowano: 5 stron i 1 załącznik');
     expect(resultBanner).toHaveTextContent('Folder: Books');
     expect(within(importCard).getByTestId('io-import-warnings')).toHaveTextContent('Dune 2.md');
 
@@ -256,7 +256,7 @@ describe('Wave 7B: Real Native Import, Export & Static Site Publishing UI', () =
     fireEvent.click(within(exportCard).getByTestId('io-export-run-btn'));
 
     const exportResult = await within(exportCard).findByTestId('io-export-result');
-    expect(exportResult).toHaveTextContent('Zapisano 1 plików (18.0 KB)');
+    expect(exportResult).toHaveTextContent('Zapisano 1 plik (18.0 KB)');
     expect(exportResult).toHaveTextContent('/home/jan/Exports/Brulion-2026-12-07-paper.html');
 
     expect(invoke).toHaveBeenCalledWith(
@@ -330,7 +330,7 @@ describe('Wave 7B: Real Native Import, Export & Static Site Publishing UI', () =
     // Run Preview
     fireEvent.click(within(publishCard).getByTestId('io-publish-preview-btn'));
     const previewBox = await within(publishCard).findByTestId('io-publish-preview-result');
-    expect(previewBox).toHaveTextContent('6 stron · 2 załączników · 96.0 KB');
+    expect(previewBox).toHaveTextContent('6 stron · 2 załączniki · 96.0 KB');
     expect(previewBox).toHaveTextContent('Wykluczono prywatnych/zaszyfrowanych: 3');
     expect(previewBox).toHaveTextContent('index.html');
 

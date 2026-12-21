@@ -422,7 +422,7 @@ export function BaseBlockRenderer({
   onRunQuery,
   onOpenPage,
 }: BaseBlockRendererProps) {
-  const { t, language } = useI18n();
+  const { t, tp, language } = useI18n();
   const client = useAppStore((s) => s.client);
   const navigate = useAppStore((s) => s.navigate);
   const setPageProperty = useAppStore((s) => s.setPageProperty);
@@ -1922,7 +1922,7 @@ export function BaseBlockRenderer({
       }
       setQueryStatus({
         error: false,
-        text: t('baseViewQueryOk', { count: block.total, ms: Math.max(1, Date.now() - start) }),
+        text: tp('baseViewQueryOk', block.total, { ms: Math.max(1, Date.now() - start) }),
       });
     } catch (err) {
       setQueryStatus({
@@ -2045,7 +2045,7 @@ export function BaseBlockRenderer({
           <span className="rbv-quiet-pill" data-testid="base-row-count">
             {isQuickFilterActive
               ? `${sortedRows.length} / ${block.total}`
-              : t('baseViewRowCount', { count: block.total })}
+              : tp('baseViewRowCount', block.total)}
           </span>
 
           {columnsOpen ? (
@@ -2323,6 +2323,7 @@ export function BaseBlockRenderer({
           <input
             type="text"
             className="b-field bv-new-row-bar__input"
+            // oxlint-disable-next-line jsx-a11y/no-autofocus -- an inline editor the user has just opened: focus moves into it (WAI-ARIA APG)
             autoFocus
             data-testid="base-new-row-input"
             aria-label={t('baseNewRowPlaceholder')}
@@ -2369,6 +2370,7 @@ export function BaseBlockRenderer({
 
       {effectiveKind === 'board' ? (
         <div
+          role="presentation"
           ref={boardRef}
           className="base-board"
           data-testid="base-board-view"
@@ -2397,10 +2399,7 @@ export function BaseBlockRenderer({
                 key={grp.key || gIdx}
                 className="base-board__col"
                 role="list"
-                aria-label={t('baseViewBoardColumnAria', {
-                  column: grp.label,
-                  count: grp.rows.length,
-                })}
+                aria-label={tp('baseViewBoardColumnAria', grp.rows.length, { column: grp.label })}
                 data-dnd-board-col={grp.droppable ? grp.key : undefined}
                 data-drop-target={isDropTarget ? 'true' : 'false'}
                 data-testid={`base-board-col-${colTestId}`}
@@ -2421,9 +2420,11 @@ export function BaseBlockRenderer({
                     const isGrabbed = grabbedCard?.path === row.path;
                     const isDraggingCard = boardDnd.activeDrag?.item.rowPath === row.path;
                     return (
+                      // oxlint-disable-next-line jsx-a11y/no-noninteractive-element-interactions -- a composite widget: a card with one tab stop and its own keys for moving it (WAI-ARIA APG)
                       <div
                         key={`${row.path}-${rIdx}`}
                         role="listitem"
+                        // oxlint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- a composite widget: one tab stop with its own arrow-key handling inside (WAI-ARIA APG)
                         tabIndex={0}
                         aria-grabbed={isGrabbed || undefined}
                         data-dnd-draggable={canSaveBaseProp ? 'true' : 'false'}
@@ -2522,6 +2523,7 @@ export function BaseBlockRenderer({
                       <input
                         type="text"
                         className="b-field"
+                        // oxlint-disable-next-line jsx-a11y/no-autofocus -- an inline editor the user has just opened: focus moves into it (WAI-ARIA APG)
                         autoFocus
                         data-testid="base-board-add-input"
                         placeholder={t('baseViewBoardCardPlaceholder')}
@@ -2636,6 +2638,7 @@ export function BaseBlockRenderer({
         </ul>
       ) : effectiveKind === 'calendar' ? (
         <div
+          role="presentation"
           ref={calRef}
           className="base-calendar bv-cal-wrap"
           data-testid="base-calendar-view"
@@ -2730,6 +2733,7 @@ export function BaseBlockRenderer({
               return (
                 <div
                   key={cell.iso}
+                  // oxlint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- a scrollable region has to be reachable by keyboard so it can be scrolled (WCAG 2.1.1); WebKit does not focus scrollers by itself
                   tabIndex={0}
                   data-dnd-base-cal-day={canSaveCalDate ? cell.iso : undefined}
                   data-drop-target={isDropTarget ? 'true' : 'false'}
@@ -2825,6 +2829,7 @@ export function BaseBlockRenderer({
           {showGridBar && gridSelection
             ? createPortal(
                 <div
+                  tabIndex={-1}
                   ref={gridBarRef}
                   className="bv-grid-bar"
                   role="toolbar"
@@ -2886,6 +2891,7 @@ export function BaseBlockRenderer({
             <table
               ref={tableRef}
               className={`base-table${gridRangeDrag.isDragging ? ' base-table--ranging' : ''}`}
+              // oxlint-disable-next-line jsx-a11y/no-noninteractive-element-to-interactive-role -- A native table is an allowed host of the grid role (ARIA in HTML); oxlint has no such exception. The keys follow the APG data grid
               role="grid"
               aria-label={displayBlockTitle}
               aria-describedby={`base-grid-hint-${block.index}`}
@@ -2893,12 +2899,14 @@ export function BaseBlockRenderer({
               onKeyDown={handleGridKeyDown}
             >
               <thead>
+                {/* oxlint-disable-next-line jsx-a11y/no-interactive-element-to-noninteractive-role, jsx-a11y/no-redundant-roles -- a row of the grid: ARIA in HTML allows role=row on tr, oxlint does not know the grid context; the explicit grid roles are the DOM contract of the grid: tests and assistive technology select cells and headers by role */}
                 <tr role="row">
                   {visibleColumns.map(({ col, origIdx }) => {
                     const isNum = col.typeName === 'number';
                     return (
                       <th
                         key={col.id}
+                        // oxlint-disable-next-line jsx-a11y/no-redundant-roles -- the explicit grid roles are the DOM contract of the grid: tests and assistive technology select cells and headers by role
                         role="columnheader"
                         scope="col"
                         aria-sort={
@@ -2933,6 +2941,7 @@ export function BaseBlockRenderer({
                     return (
                     <tr
                       key={`${row.path}-${rIdx}`}
+                      // oxlint-disable-next-line jsx-a11y/no-interactive-element-to-noninteractive-role, jsx-a11y/no-redundant-roles -- a row of the grid: ARIA in HTML allows role=row on tr, oxlint does not know the grid context; the explicit grid roles are the DOM contract of the grid: tests and assistive technology select cells and headers by role
                       role="row"
                       data-testid={`base-table-row-${row.path}`}
                     >
@@ -2967,11 +2976,13 @@ export function BaseBlockRenderer({
                         return (
                           <td
                             key={col.id}
+                            // oxlint-disable-next-line jsx-a11y/no-redundant-roles -- the explicit grid roles are the DOM contract of the grid: tests and assistive technology select cells and headers by role
                             role="gridcell"
                             tabIndex={
                               gridTabStop.row === gridRow && gridTabStop.col === gridCol ? 0 : -1
                             }
                             aria-selected={isSelected}
+                            // oxlint-disable-next-line jsx-a11y/role-supports-aria-props -- aria-readonly is allowed on gridcell by WAI-ARIA 1.2; oxlint's role data lacks it
                             aria-readonly={canSave && !isLink ? undefined : true}
                             className={tdClass}
                             data-grid-row={gridRow}
@@ -3006,6 +3017,7 @@ export function BaseBlockRenderer({
                                 className="base-table__input"
                                 data-testid="base-cell-input"
                                 aria-label={t('baseViewCellEditAria', { property: colLabel })}
+                                // oxlint-disable-next-line jsx-a11y/no-autofocus -- an inline editor the user has just opened: focus moves into it (WAI-ARIA APG)
                                 autoFocus
                                 value={editingCell.draft}
                                 onChange={(e) => {
@@ -3105,11 +3117,13 @@ export function BaseBlockRenderer({
                     return (
                       <Fragment key={group.key}>
                         <tr
+                          // oxlint-disable-next-line jsx-a11y/no-interactive-element-to-noninteractive-role, jsx-a11y/no-redundant-roles -- a row of the grid: ARIA in HTML allows role=row on tr, oxlint does not know the grid context; the explicit grid roles are the DOM contract of the grid: tests and assistive technology select cells and headers by role
                           role="row"
                           className="base-table__group-row"
                           data-testid={`base-group-row-${group.key}`}
                           data-collapsed={isCollapsed ? 'true' : 'false'}
                         >
+                          {/* oxlint-disable-next-line jsx-a11y/no-redundant-roles -- the explicit grid roles are the DOM contract of the grid: tests and assistive technology select cells and headers by role */}
                           <td role="gridcell" colSpan={Math.max(1, visibleColumns.length)}>
                             <button
                               type="button"
@@ -3140,13 +3154,16 @@ export function BaseBlockRenderer({
               </tbody>
               {hasSummaries ? (
                 <tfoot>
+                  {/* oxlint-disable-next-line jsx-a11y/no-interactive-element-to-noninteractive-role, jsx-a11y/no-redundant-roles -- a row of the grid: ARIA in HTML allows role=row on tr, oxlint does not know the grid context; the explicit grid roles are the DOM contract of the grid: tests and assistive technology select cells and headers by role */}
                   <tr role="row">
                     {visibleColumns.map(({ col }) => {
                       const isNum = col.typeName === 'number';
                       return (
                         <td
                           key={col.id}
+                          // oxlint-disable-next-line jsx-a11y/no-redundant-roles -- the explicit grid roles are the DOM contract of the grid: tests and assistive technology select cells and headers by role
                           role="gridcell"
+                          // oxlint-disable-next-line jsx-a11y/role-supports-aria-props -- aria-readonly is allowed on gridcell by WAI-ARIA 1.2; oxlint's role data lacks it
                           aria-readonly="true"
                           data-testid={`base-summary-${col.id}`}
                           className={`base-table__summary${isNum ? ' base-table__col--num' : ''}`}
@@ -3499,7 +3516,7 @@ export function BasesView() {
         <div className="bases-yaml-pane">
           <textarea
             className="bases-yaml-editor"
-            aria-label="Base YAML"
+            aria-label={t('basesYamlAria')}
             value={yaml}
             onChange={(e) => setYaml(e.target.value)}
             rows={10}

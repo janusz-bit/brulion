@@ -1,6 +1,6 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { normalizePolishCountdown, translate } from '@/i18n';
+import { normalizePolishCountdown, translate, translatePlural } from '@/i18n';
 import {
   BrulionClient,
   createMockTransport,
@@ -62,16 +62,28 @@ describe('Worker 4 regressions — i18n, Antigravity, Views, Editor, Parity & Ho
     expect(translate('pl', 'acpLocalAgentsSubtitle')).toContain('Antigravity');
     expect(translate('de', 'acpLocalAgentsSubtitle')).toContain('Antigravity');
 
-    expect(translate('pl', 'searchNotesMatchesCount', { notes: 1, matches: 1 })).toBe(
+    expect(translate('pl', 'searchNotesMatchesCount', {
+        notes: translatePlural('pl', 'countNotes', 1),
+        matches: translatePlural('pl', 'countMatches', 1),
+      })).toBe(
       '1 notatka · 1 dopasowanie',
     );
-    expect(translate('pl', 'searchNotesMatchesCount', { notes: 3, matches: 3 })).toBe(
+    expect(translate('pl', 'searchNotesMatchesCount', {
+        notes: translatePlural('pl', 'countNotes', 3),
+        matches: translatePlural('pl', 'countMatches', 3),
+      })).toBe(
       '3 notatki · 3 dopasowania',
     );
-    expect(translate('pl', 'searchNotesMatchesCount', { notes: 5, matches: 12 })).toBe(
+    expect(translate('pl', 'searchNotesMatchesCount', {
+        notes: translatePlural('pl', 'countNotes', 5),
+        matches: translatePlural('pl', 'countMatches', 12),
+      })).toBe(
       '5 notatek · 12 dopasowań',
     );
-    expect(translate('pl', 'searchNotesMatchesCount', { notes: 22, matches: 24 })).toBe(
+    expect(translate('pl', 'searchNotesMatchesCount', {
+        notes: translatePlural('pl', 'countNotes', 22),
+        matches: translatePlural('pl', 'countMatches', 24),
+      })).toBe(
       '22 notatki · 24 dopasowania',
     );
 

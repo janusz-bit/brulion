@@ -940,7 +940,7 @@ function RemoteTerminalDock({
       ) : null}
 
       <div className="rtc-terminal__controls">
-        <div className="rtc-terminal__keys" role="toolbar" aria-label="Terminal keys">
+        <div className="rtc-terminal__keys" role="toolbar" aria-label={t('remoteTerminalKeysAria')}>
           <button
             type="button"
             className="rtc-term-key"
@@ -975,7 +975,7 @@ function RemoteTerminalDock({
             className="rtc-term-key"
             disabled={!isLive}
             data-testid="remote-terminal-key-up"
-            aria-label="Up"
+            aria-label={t('remoteTerminalKeyUp')}
             onClick={() => sendQuickKey('ArrowUp')}
           >
             ↑
@@ -985,7 +985,7 @@ function RemoteTerminalDock({
             className="rtc-term-key"
             disabled={!isLive}
             data-testid="remote-terminal-key-down"
-            aria-label="Down"
+            aria-label={t('remoteTerminalKeyDown')}
             onClick={() => sendQuickKey('ArrowDown')}
           >
             ↓
@@ -1046,7 +1046,7 @@ export function RemoteThreadCanvas({
   onRefreshOverview,
   onNotify,
 }: RemoteThreadCanvasProps) {
-  const { t } = useI18n();
+  const { t, tp } = useI18n();
   const hostWithCache = host as RemoteHostWithCache;
   const isOffline = !host.online;
   const [summary, setSummary] = useState<RemoteThreadSummaryDto | null>(initialSummary);
@@ -1352,7 +1352,7 @@ export function RemoteThreadCanvas({
         picturesRef.current = added.pictures;
         setPictures(added.pictures);
         const refusal = added.refusals[0];
-        setPictureError(refusal ? pictureRefusalText(refusal, t) : null);
+        setPictureError(refusal ? pictureRefusalText(refusal, t, tp) : null);
       })
       .catch(() => {})
       .finally(() => {
@@ -2011,7 +2011,7 @@ export function RemoteThreadCanvas({
                             <dl className="rtc-approval__kv" data-testid="remote-approval-args">
                               {parsedQuestionDetails.path ? (
                                 <div className="rtc-approval__kv-row">
-                                  <dt className="rtc-approval__kv-key">path</dt>
+                                  <dt className="rtc-approval__kv-key">{t('remoteApprovalPathKey')}</dt>
                                   <dd
                                     className="rtc-approval__kv-val"
                                     data-testid="remote-approval-path"
@@ -2182,6 +2182,7 @@ export function RemoteThreadCanvas({
                 </div>
               ) : null}
 
+              {/* oxlint-disable-next-line jsx-a11y/no-noninteractive-element-interactions -- the form is a drop target for files, a pointer gesture; the attach button is the keyboard path */}
               <form
                 className="rtc-composer-form"
                 data-testid="remote-thread-composer"
@@ -2557,7 +2558,7 @@ export function RemoteThreadCanvas({
                           </span>
                           <span className="rtc-change-row__stats">
                             {item.binary ? (
-                              <span>bin</span>
+                              <span>{t('remoteChangeBinaryShort')}</span>
                             ) : (
                               <>
                                 {item.additions > 0 ? (
@@ -2590,7 +2591,7 @@ export function RemoteThreadCanvas({
                                     {item.change}
                                   </span>
                                   {item.binary ? (
-                                    <span className="rtc-change-detail__binary">binary</span>
+                                    <span className="rtc-change-detail__binary">{t('remoteChangeBinary')}</span>
                                   ) : (
                                     <span className="rtc-change-detail__counts">
                                       <span className="rtc-stat-add">+{item.additions}</span>
@@ -2661,7 +2662,7 @@ export function RemoteThreadCanvas({
                                   >
                                     <span>
                                       {item.binary
-                                        ? `${host.name} · binary`
+                                        ? `${host.name} · ${t('remoteChangeBinary')}`
                                         : `${host.name} · ${project}`}
                                     </span>
                                     {canUseTerminal && !isOffline && !terminalOpen ? (

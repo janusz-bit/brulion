@@ -14,7 +14,7 @@ const SWATCH_KEYS = [
 ];
 
 export function ThemePagesModal() {
-  const { t } = useI18n();
+  const { t, tp: plural } = useI18n();
   const viewport = useViewport();
   const isPhone = viewport.mode === 'phone';
   const open = useAppStore((s) => s.themePagesModalOpen);
@@ -112,7 +112,7 @@ export function ThemePagesModal() {
                       <div className="theme-page-card__name-row">
                         <strong>{tp.name}</strong>
                         <Badge kind="neutral">
-                          {t('themePagesTokensCount', { count: tp.tokenCount })}
+                          {plural('countTokens', tp.tokenCount)}
                         </Badge>
                         {isActive ? (
                           <Badge kind="accent">

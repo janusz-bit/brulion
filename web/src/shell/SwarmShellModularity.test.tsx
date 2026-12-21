@@ -234,7 +234,7 @@ describe('Swarm Shell, Extension Modularity, Overlay Stack & Nocny 2 Regressions
     const { container } = render(
       <div>
         <AppShell />
-        <div className="cide-term__screen" role="textbox" tabIndex={0} data-testid="fake-term" />
+        <div className="cide-term__screen" role="textbox" aria-label="Terminal" tabIndex={0} data-testid="fake-term" />
       </div>,
     );
     const term = screen.getByTestId('fake-term');

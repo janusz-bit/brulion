@@ -368,6 +368,7 @@ export function TypedPropertyRow({
             className="tp-input"
             aria-label={t('typedPropRenameAria', { key: property.key })}
             value={keyDraft}
+            // oxlint-disable-next-line jsx-a11y/no-autofocus -- an inline editor the user has just opened: focus moves into it (WAI-ARIA APG)
             autoFocus
             onChange={(e) => setKeyDraft(e.target.value)}
             onBlur={commitRenameKey}
@@ -383,6 +384,7 @@ export function TypedPropertyRow({
             }}
           />
         ) : (
+          // oxlint-disable-next-line jsx-a11y/no-static-element-interactions -- a double-click renames the key, F2 is the keyboard path
           <span
             className="tp-row__key"
             data-testid={`typed-prop-key-${property.key}`}
@@ -475,6 +477,7 @@ export function TypedPropertyRow({
                   .join(' ');
                 return (
                   <span
+                    role="presentation"
                     key={`${item}-${idx}`}
                     className={chipClass}
                     data-testid={`typed-prop-chip-${property.key}-${idx}`}
@@ -606,6 +609,7 @@ export function TypedPropertyRow({
                 data-testid={`typed-prop-input-${property.key}`}
                 aria-label={t('propertyValuePlaceholder')}
                 aria-invalid={error ? 'true' : 'false'}
+                // oxlint-disable-next-line jsx-a11y/no-autofocus -- an inline editor the user has just opened: focus moves into it (WAI-ARIA APG)
                 autoFocus
                 value={draft}
                 onChange={(e) => {

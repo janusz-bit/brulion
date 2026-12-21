@@ -3930,6 +3930,7 @@ export function BlockOutliner({
         </nav>
       ) : null}
 
+      {/* oxlint-disable-next-line jsx-a11y/no-static-element-interactions -- the list receives the keys of the blocks inside it (selection, movement); it is a container, not a control */}
       <div
         ref={blockListRef}
         className="block-list"
@@ -4239,6 +4240,7 @@ export function BlockOutliner({
       {/* Floating Bulk Action Bar */}
       {showBulkBar ? (
         <div
+          tabIndex={-1}
           className="block-bulk-bar"
           role="toolbar"
           aria-label={t('bulkBarAria')}

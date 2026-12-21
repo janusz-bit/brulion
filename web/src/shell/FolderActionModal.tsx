@@ -352,6 +352,7 @@ export function FolderActionModal() {
             {t('moveModalTargetLabel')}
           </div>
           <div
+            tabIndex={-1}
             ref={listRef}
             className="folder-modal__list"
             role="listbox"

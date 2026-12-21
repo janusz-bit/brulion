@@ -283,6 +283,7 @@ export function TaskStatusMenu({
 
   const content = (
     <div
+      tabIndex={-1}
       ref={menuRef}
       className={isMobile ? 'eo-sheet task-status-menu' : 'eo-popover task-status-menu'}
       role="menu"
@@ -330,7 +331,7 @@ export function TaskStatusMenu({
         })}
       </div>
 
-      <div className="eo-menu__sep" role="separator" />
+      <div className="eo-menu__sep" aria-hidden="true" />
 
       <div className="eo-menu__label" aria-hidden="true">
         {t('taskStatusGroupPriority')}
@@ -370,7 +371,7 @@ export function TaskStatusMenu({
         })}
       </div>
 
-      <div className="eo-menu__sep" role="separator" />
+      <div className="eo-menu__sep" aria-hidden="true" />
 
       <button
         ref={(el) => {
@@ -401,6 +402,7 @@ export function TaskStatusMenu({
   if (isMobile) {
     return (
       <div
+        role="presentation"
         className="eo-sheet-backdrop"
         onClick={(e) => {
           if (e.target === e.currentTarget) onClose();

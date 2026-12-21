@@ -795,7 +795,7 @@ export function PageView({
   onPromoteSplitPane,
   onSwapSplitPane,
 }: PageViewProps) {
-  const { t } = useI18n();
+  const { t, tp } = useI18n();
   const platform = useAppStore((s) => s.platform);
   const client = useAppStore((s) => s.client);
   const activePageFromStore = useAppStore((s) => s.activePage);
@@ -1309,11 +1309,11 @@ export function PageView({
     const contentForCount = editorView === 'source' ? sourceDraft : (page.content ?? '');
     const total = Math.max(activePageStats.words, countFullDocumentWords(contentForCount));
     return t('statsBreakdownTooltip', {
-      prose: activePageStats.words,
-      total,
-      noSpaces: activePageStats.charactersNoSpaces,
+      prose: tp('countWords', activePageStats.words),
+      total: tp('countWords', total),
+      noSpaces: tp('countChars', activePageStats.charactersNoSpaces),
     });
-  }, [page, activePageStats, editorView, sourceDraft, t]);
+  }, [page, activePageStats, editorView, sourceDraft, t, tp]);
 
   useEffect(() => {
     const activePageId = page?.id ?? null;
@@ -3135,7 +3135,7 @@ export function PageView({
                           >
                             <BrulionIcon name="link" size={18} />
                             <span className="page-mobile-menu__label">
-                              {t('pageBacklinksCount', { count: backlinksCount })}
+                              {tp('pageBacklinksCount', backlinksCount)}
                             </span>
                             <BrulionIcon
                               name="chevron-right"
@@ -3368,8 +3368,8 @@ export function PageView({
                               <BarChart3 size={17} />
                               <span className="page-mobile-menu__label voice-meta">
                                 {t('lifecycleStatsPagePill', {
-                                  words: pageStats.words,
-                                  chars: pageStats.characters,
+                                  words: tp('countWords', pageStats.words),
+                                  chars: tp('countChars', pageStats.characters),
                                   minutes: pageStats.readingMinutes,
                                 })}
                               </span>
@@ -3511,7 +3511,7 @@ export function PageView({
 
                           {!isSplitPane ? (
                             <>
-                              <div className="eo-menu__sep" role="separator" />
+                              <div className="eo-menu__sep" aria-hidden="true" />
                               <div className="eo-menu__group" role="group" aria-label={moreAiLabel}>
                                 <div className="eo-menu__label">{moreAiLabel}</div>
                                 {moreItem(
@@ -3536,7 +3536,7 @@ export function PageView({
                             </>
                           ) : null}
 
-                          <div className="eo-menu__sep" role="separator" />
+                          <div className="eo-menu__sep" aria-hidden="true" />
                           <div className="eo-menu__group" role="group" aria-label={morePageLabel}>
                             <div className="eo-menu__label">{morePageLabel}</div>
                             {moreItem('page-icon-cover-btn', <Image size={15} />, t('pageIconCoverButton'), () => {
@@ -3601,7 +3601,7 @@ export function PageView({
                       {!isReading && !isUnwritten ? (
                         <>
                           {!isLockedEncryptedNote ? (
-                            <div className="eo-menu__sep" role="separator" />
+                            <div className="eo-menu__sep" aria-hidden="true" />
                           ) : null}
                           <div className="eo-menu__group">
                             {moreItem(
@@ -3803,8 +3803,8 @@ export function PageView({
                     <BarChart3 size={13} aria-hidden="true" />
                     <span>
                       {t('lifecycleStatsPagePill', {
-                        words: pageStats.words,
-                        chars: pageStats.characters,
+                        words: tp('countWords', pageStats.words),
+                        chars: tp('countChars', pageStats.characters),
                         minutes: pageStats.readingMinutes,
                       })}
                     </span>
@@ -3851,7 +3851,7 @@ export function PageView({
                 onClick={handleOpenBacklinks}
               >
                 <BrulionIcon name="link" size={13} />
-                <span>{t('pageBacklinksCount', { count: backlinksCount })}</span>
+                <span>{tp('pageBacklinksCount', backlinksCount)}</span>
               </button>
             ) : null}
           </div>
@@ -3937,6 +3937,7 @@ export function PageView({
                     placeholder={t('propertyKeyPlaceholder')}
                     aria-label={t('propertyKeyPlaceholder')}
                     value={propKeyDraft}
+                    // oxlint-disable-next-line jsx-a11y/no-autofocus -- an inline editor the user has just opened: focus moves into it (WAI-ARIA APG)
                     autoFocus
                     onChange={(e) => setPropKeyDraft(e.target.value)}
                   />
@@ -4609,6 +4610,7 @@ export function PageView({
         </>
       ) : (
         <div
+          role="presentation"
           ref={readingBodyRef}
           className="page-reading-body"
           data-testid="page-reading-view"

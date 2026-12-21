@@ -107,7 +107,7 @@ export interface TrayCalendarBodyProps {
 }
 
 export function TrayCalendarBody({ host, onClose }: TrayCalendarBodyProps) {
-  const { t, language } = useI18n();
+  const { t, tp, language } = useI18n();
   const ready = useAppStore((s) => s.ready);
   const lockStatus = useAppStore((s) => s.lockStatus);
   const calendarToday = useAppStore((s) => s.calendarToday);
@@ -433,8 +433,8 @@ export function TrayCalendarBody({ host, onClose }: TrayCalendarBodyProps) {
     const dayNum = Number.parseInt(iso.slice(8, 10), 10);
     const cellLabel = t('trayDayAria', {
       date: iso,
-      events: counts.events + counts.reminders,
-      tasks: counts.tasks,
+      events: tp('countEvents', counts.events + counts.reminders),
+      tasks: tp('tasksResultsCount', counts.tasks),
       overdue: counts.overdue,
     });
 
@@ -464,7 +464,7 @@ export function TrayCalendarBody({ host, onClose }: TrayCalendarBodyProps) {
   const syncConfigured = syncStatus.provider !== 'none';
 
   return (
-    <div className="tray" data-testid="tray-popup" onKeyDown={handleKeyDown}>
+    <div role="presentation" className="tray" data-testid="tray-popup" onKeyDown={handleKeyDown}>
       <span className="sr-only" role="status" aria-live="polite">
         {liveStatus}
       </span>

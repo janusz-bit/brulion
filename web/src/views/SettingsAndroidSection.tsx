@@ -363,6 +363,7 @@ export function SettingsAndroidSection({
         <div className="sp-note" data-testid="settings-android-notice">
           {t('settingsAndroidNonAndroidNotice')}
         </div>
+        {/* oxlint-disable-next-line jsx-a11y/no-redundant-roles -- role=list on a ul without list markers keeps the list semantics in WebKit and VoiceOver, which drop them otherwise */}
         <ul className="sa-preview" data-testid="settings-android-preview" role="list">
           {previewItems.map((item) => (
             <li
@@ -823,6 +824,7 @@ export function SettingsAndroidSection({
           }
         >
           <div className="sa-card">
+            {/* oxlint-disable-next-line jsx-a11y/no-redundant-roles -- role=list on a ul without list markers keeps the list semantics in WebKit and VoiceOver, which drop them otherwise */}
             <ul className="sa-widgets" role="list">
               <li className="sa-widget" data-testid="settings-android-widget-tasks">
                 <ListChecks size={18} aria-hidden="true" />
@@ -1045,6 +1047,7 @@ export function SettingsAndroidSection({
             <div className="sp-subgroup" data-testid="settings-android-automation">
               <span className="sp-subgroup__title">{t('androidSetAutomationTitle')}</span>
               <p className="settings-field-desc">{t('androidSetAutomationDesc')}</p>
+              {/* oxlint-disable-next-line jsx-a11y/no-redundant-roles -- role=list on a ul without list markers keeps the list semantics in WebKit and VoiceOver, which drop them otherwise */}
               <ul className="sa-examples" role="list">
                 {AUTOMATION_EXAMPLES.map((example) => {
                   const label = t(example.labelKey);
@@ -1293,6 +1296,7 @@ export function SettingsAndroidSection({
 
             <div className="sp-subgroup" data-testid="settings-android-capabilities">
               <span className="sp-subgroup__title">{t('androidSetCapsTitle')}</span>
+              {/* oxlint-disable-next-line jsx-a11y/no-redundant-roles -- role=list on a ul without list markers keeps the list semantics in WebKit and VoiceOver, which drop them otherwise */}
               <ul className="sa-caps" role="list">
                 <li className="sa-cap">
                   <ExternalLink size={18} aria-hidden="true" />

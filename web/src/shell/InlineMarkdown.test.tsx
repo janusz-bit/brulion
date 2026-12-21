@@ -26,7 +26,7 @@ describe('InlineMarkdown', () => {
     const onParentClick = vi.fn();
 
     render(
-      <div onClick={onParentClick}>
+      <div role="presentation" onClick={onParentClick}>
         <InlineMarkdown
           text="See [[Architektura Tauri]] and [[Nocny 2 — założenia|Nocny 2]]."
           onOpenLink={onOpenLink}
@@ -47,7 +47,7 @@ describe('InlineMarkdown', () => {
     const onParentClick = vi.fn();
 
     render(
-      <div onClick={onParentClick}>
+      <div role="presentation" onClick={onParentClick}>
         <InlineMarkdown
           text="Working on #design and #design/nocny2 today"
           onClickTag={onClickTag}
@@ -84,7 +84,7 @@ describe('InlineMarkdown', () => {
     const onParentClick = vi.fn();
 
     render(
-      <div onClick={onParentClick}>
+      <div role="presentation" onClick={onParentClick}>
         <InlineMarkdown text="See [Brulion](https://brulion.app) and https://example.org/help." />
       </div>,
     );

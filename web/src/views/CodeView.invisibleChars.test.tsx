@@ -129,8 +129,8 @@ describe('CodeChangesPanel — Unicode BiDi / zero-width Trojan-Source diff warn
 
     // Clean context line 0 has no warning badge; lines 1 and 2 have exact per-line badges.
     expect(screen.queryByTestId('code-diff-line-invisible-0-0')).toBeNull();
-    expect(screen.getByTestId('code-diff-line-invisible-0-1')).toHaveTextContent('4 ukrytych');
-    expect(screen.getByTestId('code-diff-line-invisible-0-2')).toHaveTextContent('1 ukrytych');
+    expect(screen.getByTestId('code-diff-line-invisible-0-1')).toHaveTextContent('4 ukryte');
+    expect(screen.getByTestId('code-diff-line-invisible-0-2')).toHaveTextContent('1 ukryty');
 
     const tokens = screen.getAllByTestId('invisible-char-token');
     expect(tokens.map((el) => el.getAttribute('data-code'))).toEqual([

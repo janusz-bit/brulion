@@ -77,7 +77,7 @@ function translateEl(el: DrawingElementDto, dx: number, dy: number): DrawingElem
 }
 
 export function DrawingBoard() {
-  const { t } = useI18n();
+  const { t, tp } = useI18n();
   const client = useAppStore((s) => s.client);
   const dark = useAppStore((s) => s.dark);
   const saveDrawing = useAppStore((s) => s.saveDrawing);
@@ -656,6 +656,7 @@ export function DrawingBoard() {
 
   return (
     <div
+      role="presentation"
       className="drawing-board drawing-board--m10a drawing-board--sketch"
       data-testid="drawing-board"
       onKeyDown={(event) => {
@@ -702,7 +703,7 @@ export function DrawingBoard() {
 
         <div className="canvas-toolbar__group ink-toolbar__history">
           <span className="voice-meta view-count-summary" data-testid="drawing-stroke-count">
-            {t('drawingStrokesCount', { count: elements.length })}
+            {tp('drawingStrokesCount', elements.length)}
           </span>
           <Button
             variant="secondary"

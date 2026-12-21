@@ -62,7 +62,7 @@ export function SettingsAiLocalSection({
   onSwitchProvider,
   onConnectComputer,
 }: SettingsAiLocalSectionProps) {
-  const { t } = useI18n();
+  const { t, tp } = useI18n();
   const isAndroid = useAppStore((s) => s.platform === 'android');
   const runtimeDescId = useId();
   const [status, setStatus] = useState<LocalLlmStatusDto>(DEFAULT_LOCAL_LLM_STATUS);
@@ -386,7 +386,7 @@ export function SettingsAiLocalSection({
           <div className="ai-runtime__meta" data-testid="settings-ai-local-runtime-meta">
             {t('aiLocalRuntimeDevice', {
               device: t('aiLocalRuntimeDeviceCpu'),
-              threads: status.recommendedThreads || 4,
+              threads: tp('countThreads', status.recommendedThreads || 4),
             })}
             {status.runtimePath ? ` · ${t('aiLocalRuntimePath', { path: status.runtimePath })}` : ''}
           </div>
@@ -501,6 +501,7 @@ export function SettingsAiLocalSection({
 
             return (
               <div
+                role="presentation"
                 key={m.id}
                 className="ai-model"
                 data-testid={`settings-ai-local-model-${m.id}`}
@@ -574,7 +575,7 @@ export function SettingsAiLocalSection({
                   ) : null}
                 </div>
 
-                <div className="ai-model__actions" onClick={(e) => e.stopPropagation()}>
+                <div role="presentation" className="ai-model__actions" onClick={(e) => e.stopPropagation()}>
                   {mState === 'missing' || mState === 'failed' ? (
                     <Button
                       type="button"

@@ -226,7 +226,7 @@ export function replaceContentLine(
 }
 
 export function GymView() {
-  const { t, language } = useI18n();
+  const { t, tp, language } = useI18n();
   const summary = useAppStore((s) => s.gymSummary);
   const unit = useAppStore((s) => s.gymUnit);
   const extensions = useAppStore((s) => s.extensions);
@@ -1163,10 +1163,7 @@ export function GymView() {
                               <div>
                                 <strong>{plan.title}</strong>
                                 <div className="settings-field-desc">
-                                  {t('gymPlanMeta', {
-                                    count: plan.exercises.length,
-                                    when: `${plan.restSeconds}s`,
-                                  })}
+                                  {tp('gymPlanMeta', plan.exercises.length, { when: `${plan.restSeconds}s` })}
                                 </div>
                               </div>
                               {expanded ? <ChevronDown size={16} /> : <ChevronRight size={16} />}
@@ -1324,7 +1321,7 @@ export function GymView() {
                     <div>
                       <strong>{workout.planName || workout.title}</strong>
                       <div className="settings-field-desc voice-meta">
-                        {t('gymVolumeSets', { count: workout.totalSets })} ·{' '}
+                        {tp('gymVolumeSets', workout.totalSets)} ·{' '}
                         {fmtNum(workout.totalVolume)} {activeUnit}
                       </div>
                     </div>
@@ -1687,7 +1684,9 @@ export function GymView() {
 
           <datalist id="gym-catalog-datalist">
             {catalogSource.map((item) => (
-              <option key={item.id} value={item.name} />
+              <option key={item.id} value={item.name}>
+                {item.name}
+              </option>
             ))}
           </datalist>
         </div>
@@ -1766,7 +1765,7 @@ export function GymView() {
                   <div className="gym-panel-card">
                     <h2 className="suite-section-title">{selectedProgress.name}</h2>
                     {selectedProgress.history.length < 2 ? (
-                      <p className="settings-field-desc">{t('gymChartTooFew')}</p>
+                      <p className="settings-field-desc">{t('gymChartNotEnoughData')}</p>
                     ) : (
                       <svg
                         className="gym-chart"
@@ -1809,7 +1808,7 @@ export function GymView() {
                                 return (
                                   <g key={p.date}>
                                     <title>
-                                      {`${p.date} · ${p.summary} · 1RM ≈ ${fmtNum(p.est1rm)} ${activeUnit}`}
+                                      {`${p.date} · ${p.summary} · ${t('gym1rmApprox', { value: fmtNum(p.est1rm), unit: activeUnit })}`}
                                     </title>
                                     <circle
                                       cx={x}
@@ -1939,7 +1938,7 @@ export function GymView() {
                       <strong>{row.muscle}</strong>
                       <div className="suite-inline-row">
                         <span className="voice-meta">
-                          {t('gymVolumeSets', { count: sets })} · {fmtNum(vol)} {activeUnit}
+                          {tp('gymVolumeSets', sets)} · {fmtNum(vol)} {activeUnit}
                         </span>
                         <span className="gym-volume__delta voice-meta">
                           {deltaPct > 0 ? (
@@ -1979,7 +1978,7 @@ export function GymView() {
                   <table className="gym-volume-grid__table">
                     <thead>
                       <tr>
-                        <th />
+                        <th aria-label={t('gymVolumeMuscleHeader')} />
                         {(volumeRows[0]?.weeks ?? []).map((w) => (
                           <th key={w.weekLabel} className="voice-meta">
                             {w.weekLabel}
@@ -2002,10 +2001,9 @@ export function GymView() {
                                     : w.sets <= 12
                                       ? 3
                                       : 4;
-                            const aria = t('gymVolumeCellAria', {
+                            const aria = tp('gymVolumeCellAria', w.sets, {
                               muscle: row.muscle,
                               week: w.weekLabel,
-                              sets: w.sets,
                               tonnage: fmtNum(w.volume),
                               unit: activeUnit,
                             });
@@ -2227,7 +2225,7 @@ export function GymView() {
                     })()}
                   </svg>
                 ) : (
-                  <p className="settings-field-desc">{t('gymChartTooFew')}</p>
+                  <p className="settings-field-desc">{t('gymChartNotEnoughData')}</p>
                 )}
               </section>
 

@@ -573,6 +573,8 @@ interface InlineRenderCtx {
   findCounter: { count: number };
   embedCounter: { count: number };
   inlineFootnoteCounter: { count: number };
+  /** The tooltip of a footnote reference that has no text of its own, in the UI language. */
+  footnoteTitle: (id: string) => string;
 }
 
 function decoratePlainSegment(segment: string, ctx: InlineRenderCtx, keyBase: string): ReactNode {
@@ -1133,7 +1135,7 @@ function parseInlineNodes(
               className="inline-footnote-ref"
               data-testid="inline-footnote-ref"
               data-footnote-id={fnId}
-              title={entry?.text || `Footnote ${fnId}`}
+              title={entry?.text || ctx.footnoteTitle(fnId)}
               onClick={(e) => {
                 e.stopPropagation();
                 ctx.onClickFootnote?.(fnId);
@@ -1565,6 +1567,7 @@ export function InlineMarkdown({
   clozes,
 }: InlineMarkdownProps) {
   const clozeKinds = useClozeKinds(flashcardDeck, clozes);
+  const { t } = useI18n();
   const vaultPath = useAppStore((s) => s.vaultPath);
   const tree = useAppStore((s) => s.tree);
   const cleaned = stripCommentsOutsideCode(text);
@@ -1612,6 +1615,7 @@ export function InlineMarkdown({
     findCounter: { count: 0 },
     embedCounter: { count: 0 },
     inlineFootnoteCounter: { count: 0 },
+    footnoteTitle: (id) => t('inlineFootnoteTitle', { id }),
   };
 
   return (

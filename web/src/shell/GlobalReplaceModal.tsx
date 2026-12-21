@@ -10,7 +10,7 @@ import { useViewport } from './useViewport';
 const EMPTY_PREVIEW: ReplacePreviewResult = { totalMatches: 0, files: [] };
 
 export function GlobalReplaceModal() {
-  const { t } = useI18n();
+  const { t, tp } = useI18n();
   const viewport = useViewport();
   const hideKeyboardHints = viewport.mode === 'phone' || viewport.usesPill;
   const open = useAppStore((s) => s.globalReplaceOpen);
@@ -133,8 +133,8 @@ export function GlobalReplaceModal() {
         pushToast({
           id: `replace-apply-${Date.now()}`,
           message: t('replaceAppliedToast', {
-            count: result.replacedCount,
-            pages: result.modifiedPages,
+            occurrences: tp('replaceOccurrencesCount', result.replacedCount),
+            pages: tp('replacePagesCount', result.modifiedPages),
           }),
           tone: 'success',
         });
@@ -235,15 +235,12 @@ export function GlobalReplaceModal() {
             <div className="replace-summary-bar__left">
               <Badge kind="accent">
                 {t('replaceSummary', {
-                  matches: preview.totalMatches,
-                  pages: preview.files.length,
+                  matches: tp('replaceMatchesCount', preview.totalMatches),
+                  pages: tp('replacePagesCount', preview.files.length),
                 })}
               </Badge>
               <span className="voice-meta replace-summary-bar__selected">
-                {t('replaceSelectedPages', {
-                  selected: selectedPageIds.length,
-                  total: preview.files.length,
-                })}
+                {tp('replaceSelectedPages', preview.files.length, { selected: selectedPageIds.length })}
               </span>
             </div>
             <Button variant="ghost" size="sm" onClick={toggleSelectAll}>

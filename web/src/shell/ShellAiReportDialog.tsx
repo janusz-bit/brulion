@@ -15,7 +15,7 @@ const REPORT_REASONS = [
 ];
 
 export function ShellAiReportDialog() {
-  const { t } = useI18n();
+  const { t, tp } = useI18n();
   const target = useAppStore((s) => s.aiReportTarget);
   const closeDialog = useAppStore((s) => s.closeAiReportDialog);
 
@@ -118,6 +118,7 @@ export function ShellAiReportDialog() {
       className="ai-report"
     >
       <div
+        role="presentation"
         data-testid="ai-report-dialog"
         onKeyDown={(e) => {
           if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
@@ -213,11 +214,12 @@ export function ShellAiReportDialog() {
                 </Badge>
               ) : null}
               <span className="ai-report__chars">
-                {t('aiReportChars', { count: charCount })}
+                {tp('aiReportChars', charCount)}
               </span>
             </summary>
             <pre
               className="ai-report__md"
+              // oxlint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- a scrollable region has to be reachable by keyboard so it can be scrolled (WCAG 2.1.1); WebKit does not focus scrollers by itself
               tabIndex={0}
               data-testid="ai-report-markdown"
             >

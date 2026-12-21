@@ -364,7 +364,7 @@ function renderDrawingElement(
 }
 
 export function DrawingBoardModal() {
-  const { t } = useI18n();
+  const { t, tp } = useI18n();
   const viewport = useViewport();
   const viewportModeRef = useRef(viewport.mode);
   viewportModeRef.current = viewport.mode;
@@ -1382,7 +1382,7 @@ export function DrawingBoardModal() {
           <div className="drawing-board__title-row">
             <h2 className="drawing-board__title">{t('drawingBoardTitle')}</h2>
             <Badge kind="neutral">
-              {t('drawingElementsCount', { count: elements.length })}
+              {tp('drawingElementsCount', elements.length)}
             </Badge>
             {dirty ? (
               <Chip kind="reminder">
@@ -1458,8 +1458,10 @@ export function DrawingBoardModal() {
             openMobile={stylePanelOpen}
           />
 
+          {/* oxlint-disable-next-line jsx-a11y/no-static-element-interactions -- the stage is the focus target of the drawing shortcuts (Space pans); drawing itself is a pointer gesture */}
           <div
             className="ink-stage"
+            // oxlint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- a composite widget: one tab stop with its own arrow-key handling inside (WAI-ARIA APG)
             tabIndex={0}
             data-tool={tool}
             data-panning={isPanning || spaceHeld ? 'true' : undefined}

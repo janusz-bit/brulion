@@ -172,6 +172,7 @@ export function PropertiesModal({ open, onClose }: PropertiesModalProps) {
                     <input
                       type="text"
                       className="bases-input"
+                      // oxlint-disable-next-line jsx-a11y/no-autofocus -- the first control of a dialog the user has just opened: focus moves into it (WAI-ARIA APG dialog)
                       autoFocus
                       value={renameDraft}
                       onChange={(e) => setRenameDraft(e.target.value)}

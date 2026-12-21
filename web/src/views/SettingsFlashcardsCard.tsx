@@ -25,7 +25,7 @@ export function SettingsFlashcardsCard({
 }: {
   highlighted?: boolean;
 }) {
-  const { t } = useI18n();
+  const { t, tp } = useI18n();
   const client = useAppStore((s) => s.client);
   const vaultPath = useAppStore((s) => s.vaultPath);
 
@@ -260,14 +260,11 @@ export function SettingsFlashcardsCard({
     : fitError
       ? t('fcSetFitFailed', { error: fitError })
       : fitResult?.fitted
-        ? t('fcSetFitDone', {
-            date: localTodayIso(),
-            count: fitResult.reviews,
-          })
+        ? tp('fcSetFitDone', fitResult.reviews, { date: localTodayIso() })
         : cfg.usingCustomWeights
-          ? t('fcSetFitDone', { date: '—', count: loggedReviews })
+          ? tp('fcSetFitDone', loggedReviews, { date: '—' })
           : tooFewReviews
-            ? t('fcSetFitTooFew', { min: minReviews, count: loggedReviews })
+            ? tp('fcSetFitTooFew', minReviews, { have: loggedReviews })
             : t('fcSetFitNever');
 
   return (

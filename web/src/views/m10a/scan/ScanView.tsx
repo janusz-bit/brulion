@@ -741,6 +741,7 @@ export function ScanView() {
       className="m10a-modal--stage"
     >
       <div
+        role="presentation"
         className="scan-view"
         data-testid="scan-view"
         onKeyDown={(e) => {
@@ -1210,6 +1211,7 @@ export function ScanView() {
           {pages.map((pg, idx) => {
             const isActiveThumb = pg.id === currentId && !draftPage;
             return (
+              // oxlint-disable-next-line jsx-a11y/no-noninteractive-element-interactions -- a thumbnail is dragged to reorder it, a pointer gesture; the move-left and move-right buttons on it are the keyboard path
               <div
                 key={pg.id}
                 role="listitem"

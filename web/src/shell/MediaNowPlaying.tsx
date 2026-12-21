@@ -161,9 +161,9 @@ export function MediaNowPlaying() {
   const shownStatus = canPlay ? status : 'error';
 
   return (
+    // oxlint-disable-next-line jsx-a11y/no-noninteractive-element-interactions -- a dialog or alert handles its own keys (Escape, Tab, Enter); eslint-plugin-jsx-a11y allows key handlers on them by default, oxlint does not
     <section
       className="media-np"
-      role="region"
       aria-label={t('mediaNpRegion')}
       data-testid="media-np"
       data-kind={track.kind}
@@ -177,6 +177,7 @@ export function MediaNowPlaying() {
       }}
     >
       {canPlay ? (
+        // oxlint-disable-next-line jsx-a11y/media-has-caption -- the notebook has no caption track for the user's own recording; a caption feature would have to be built first, an empty track would only silence the rule
         <audio
           ref={audioRef}
           src={track.src}

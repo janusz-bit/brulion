@@ -92,7 +92,7 @@ function formatRevealTimer(secs: number): string {
 }
 
 export function PageQrModal({ open, pageId, pageTitle, onClose }: PageQrModalProps) {
-  const { t } = useI18n();
+  const { t, tp } = useI18n();
   const qr = useAppStore((s) => s.pageQr);
   const activePage = useAppStore((s) => s.activePage);
   const editorBlocks = activePage?.blocks ?? [];
@@ -549,7 +549,7 @@ export function PageQrModal({ open, pageId, pageTitle, onClose }: PageQrModalPro
         />
       </div>
 
-      <div className="lifecycle-modal__body qr-modal-body" onKeyDown={handleNoteKeyDown}>
+      <div role="presentation" className="lifecycle-modal__body qr-modal-body" onKeyDown={handleNoteKeyDown}>
         <SegmentedControl<QrModeTab>
           role="tablist"
           block
@@ -994,6 +994,7 @@ export function PageQrModal({ open, pageId, pageTitle, onClose }: PageQrModalPro
                 <div className="io-panel__head">
                   <ul
                     className="qr-chunks"
+                    // oxlint-disable-next-line jsx-a11y/no-redundant-roles -- role=list on a ul without list markers keeps the list semantics in WebKit and VoiceOver, which drop them otherwise
                     role="list"
                     aria-label={t('lifecycleQrScanPartsLabel')}
                     data-testid="qr-scan-chunks"
@@ -1023,7 +1024,7 @@ export function PageQrModal({ open, pageId, pageTitle, onClose }: PageQrModalPro
                   <span className="voice-meta" role="status" data-testid="qr-scan-progress">
                     {isSequentialScan
                       ? `${t('lifecycleQrScanPartsLabel')}: ${receivedCount}`
-                      : t('lifecycleQrScanProgress', { received: receivedCount, total: scanTotal })}
+                      : tp('lifecycleQrScanProgress', scanTotal, { received: receivedCount })}
                   </span>
                 </div>
 

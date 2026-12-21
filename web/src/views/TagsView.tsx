@@ -153,7 +153,7 @@ function highlightTagInText(text: string, tag: string): ReactNode {
 }
 
 export function TagsView() {
-  const { t } = useI18n();
+  const { t, tp } = useI18n();
   const tags = useAppStore((s) => s.tags);
   const activeTag = useAppStore((s) => s.activeTag);
   const setActiveTag = useAppStore((s) => s.setActiveTag);
@@ -313,7 +313,7 @@ export function TagsView() {
         selectTag(cleanRenameTarget);
         pushToast({
           id: `tags-renamed-${Date.now()}`,
-          message: t('tagsRenameDone', { notes: res.updatedPages }),
+          message: tp('tagsRenameDone', res.updatedPages),
           tone: 'success',
         });
       }
@@ -355,8 +355,10 @@ export function TagsView() {
           aria-selected={selected}
           data-testid={`tags-node-${tid}`}
         >
+          {/* oxlint-disable-next-line jsx-a11y/no-static-element-interactions -- the row of a treeitem: the treeitem above owns the role, this element is its single tab stop and click area (WAI-ARIA APG tree) */}
           <div
             className="tg-node__row"
+            // oxlint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- a composite widget: one tab stop with its own arrow-key handling inside (WAI-ARIA APG)
             tabIndex={selected ? 0 : -1}
             style={{ ['--tg-depth' as string]: node.depth }}
             onClick={() => selectTag(node.fullPath)}
@@ -404,6 +406,7 @@ export function TagsView() {
               <input
                 type="text"
                 className="b-field tg-node__edit"
+                // oxlint-disable-next-line jsx-a11y/no-autofocus -- an inline editor the user has just opened: focus moves into it (WAI-ARIA APG)
                 autoFocus
                 data-testid="tags-rename-inline-input"
                 value={inlineRenameDraft}
@@ -427,7 +430,7 @@ export function TagsView() {
             <span
               className="tg-node__count rbv-quiet-pill"
               data-testid={`tags-node-count-${tid}`}
-              aria-label={t('tagsTreeCountAria', { count: node.totalCount })}
+              aria-label={tp('tagsTreeCountAria', node.totalCount)}
             >
               {node.totalCount}
             </span>
@@ -571,7 +574,7 @@ export function TagsView() {
                               setExpandedSnippetsByPage((prev) => ({ ...prev, [page.id]: true }))
                             }
                           >
-                            {t('tagsSnippetsMore', { count: moreCount })}
+                            {tp('tagsSnippetsMore', moreCount)}
                           </button>
                         ) : null}
                       </div>
@@ -614,6 +617,7 @@ export function TagsView() {
               type="text"
               className="b-field"
               style={{ fontFamily: 'var(--brulion-font-mono)' }}
+              // oxlint-disable-next-line jsx-a11y/no-autofocus -- an inline editor the user has just opened: focus moves into it (WAI-ARIA APG)
               autoFocus
               data-testid="tags-rename-input"
               placeholder={t('tagsRenamePlaceholder')}
@@ -634,8 +638,8 @@ export function TagsView() {
 
           <div className="tg-rename__impact" data-testid="tags-rename-impact">
             {t('tagsRenameImpact', {
-              notes: affectedForDialog.notes,
-              occurrences: affectedForDialog.occurrences,
+              notes: tp('countNotes', affectedForDialog.notes),
+              occurrences: tp('tagsRenameOccurrences', affectedForDialog.occurrences),
             })}
           </div>
 

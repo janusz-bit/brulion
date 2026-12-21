@@ -78,7 +78,7 @@ function highlightText(text: string, query: string): ReactNode {
 }
 
 export function LogsView({ compact = false }: { compact?: boolean }) {
-  const { t } = useI18n();
+  const { t, tp } = useI18n();
   const open = useAppStore((s) => s.logsOpen);
   const setOpen = useAppStore((s) => s.setLogsOpen);
   const platform = useAppStore((s) => s.platform);
@@ -233,7 +233,7 @@ export function LogsView({ compact = false }: { compact?: boolean }) {
 
   const handleCopyFiltered = async () => {
     const text = filteredEntries.map(formatEntryText).join('\n');
-    await copyToClipboard(text, t('logsCopiedToast', { count: filteredEntries.length }));
+    await copyToClipboard(text, tp('logsCopiedToast', filteredEntries.length));
   };
 
   const handleSaveAs = async () => {
@@ -369,7 +369,7 @@ export function LogsView({ compact = false }: { compact?: boolean }) {
             {problemCount > 0 ? (
               <Badge
                 kind={hasErrors ? 'danger' : 'warning'}
-                aria-label={t('logsProblemCountAria', { count: problemCount })}
+                aria-label={tp('logsProblemCountAria', problemCount)}
                 data-testid="logs-problem-badge"
               >
                 {problemCount}
@@ -447,7 +447,7 @@ export function LogsView({ compact = false }: { compact?: boolean }) {
                       data-testid="logs-clear-confirm-btn"
                       onClick={() => void handleClearConfirm()}
                     >
-                      {t('logsClearConfirm', { count: snapshot?.totalCount ?? allEntries.length })}
+                      {tp('logsClearConfirm', snapshot?.totalCount ?? allEntries.length)}
                     </Button>
                     <Button
                       type="button"
@@ -612,12 +612,14 @@ export function LogsView({ compact = false }: { compact?: boolean }) {
           </div>
         </div>
 
+        {/* oxlint-disable-next-line jsx-a11y/no-noninteractive-element-interactions -- a composite widget: one tab stop with its own arrow-key handling inside (WAI-ARIA APG) */}
         <div
           ref={listRef}
           className="logs-list"
           role="list"
           aria-label={t('logsListAria')}
           data-testid="logs-list"
+          // oxlint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- a composite widget: one tab stop with its own arrow-key handling inside (WAI-ARIA APG)
           tabIndex={0}
           onKeyDown={handleListKeyDown}
           onScroll={(e) => {
@@ -757,10 +759,7 @@ export function LogsView({ compact = false }: { compact?: boolean }) {
         <div className="logs-footer">
           <div role="status" aria-live="polite" data-testid="logs-count">
             <span className="voice-meta">
-              {t('logsCountLine', {
-                shown: filteredEntries.length,
-                total: snapshot?.totalCount ?? allEntries.length,
-              })}
+              {tp('logsCountLine', snapshot?.totalCount ?? allEntries.length, { shown: filteredEntries.length })}
             </span>
             {' · '}
             <span>{t('logsThisSession')}</span>

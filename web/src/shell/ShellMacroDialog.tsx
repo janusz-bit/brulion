@@ -456,6 +456,7 @@ export function ShellMacroDialog({
       className="m9b-macros"
     >
       <div
+        role="presentation"
         className="m9b-macros"
         data-pane={mobilePane}
         data-testid="macro-dialog"

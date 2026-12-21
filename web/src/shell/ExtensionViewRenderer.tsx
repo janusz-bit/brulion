@@ -393,6 +393,7 @@ function DeclarativeSvgChart({
   labels: string[];
   series: Array<{ name: string; values: Array<number | null> }>;
 }) {
+  const { t } = useI18n();
   const allNums = series.flatMap((s) =>
     s.values.filter((v): v is number => typeof v === 'number' && Number.isFinite(v)),
   );
@@ -414,7 +415,7 @@ function DeclarativeSvgChart({
         viewBox={`0 0 ${width} ${height}`}
         className="ext-chart__svg"
         role="img"
-        aria-label={title || 'Chart'}
+        aria-label={title || t('richChartTitle')}
       >
         <line
           x1={padX}
@@ -811,7 +812,7 @@ function ExtensionViewTree({
                   variant="ghost"
                   size="sm"
                   disabled={disabled}
-                  aria-label={current.previous.label || 'Previous'}
+                  aria-label={current.previous.label || t('extPagerPrevious')}
                   icon={<ChevronLeft size={14} />}
                   onClick={() =>
                     onOpenView(current.previous!.viewId || activeViewId, current.previous!.params)
@@ -826,7 +827,7 @@ function ExtensionViewTree({
                   variant="ghost"
                   size="sm"
                   disabled={disabled}
-                  aria-label={current.next.label || 'Next'}
+                  aria-label={current.next.label || t('extPagerNext')}
                   onClick={() =>
                     onOpenView(current.next!.viewId || activeViewId, current.next!.params)
                   }
@@ -1299,11 +1300,11 @@ function ExtensionViewTree({
             <table className="ext-heatmap">
               <thead>
                 <tr>
-                  <th />
+                  <th aria-label={t('extHeatmapRowHeader')} />
                   {current.columns.map((col, idx) => (
                     <th key={`${pathKey}-hc-${idx}`}>{col}</th>
                   ))}
-                  {current.notes ? <th /> : null}
+                  {current.notes ? <th aria-label={t('extHeatmapNotesHeader')} /> : null}
                 </tr>
               </thead>
               <tbody>

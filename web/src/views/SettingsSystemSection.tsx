@@ -64,7 +64,7 @@ export function SettingsSystemSection({
   shouldShowRow,
   isRowHighlighted,
 }: SettingsSystemSectionProps) {
-  const { t } = useI18n();
+  const { t, tp } = useI18n();
   const desktopSettings = useAppStore((s) => s.desktopSettings);
   const ipcStatus = useAppStore((s) => s.ipcStatus);
   const updateStatus = useAppStore((s) => s.updateStatus);
@@ -713,7 +713,7 @@ export function SettingsSystemSection({
                     <div className="settings-field-title">{t('settingsSystemLogsTitle')}</div>
                     <div className="settings-field-desc">
                       {logProblemCount > 0
-                        ? t('settingsSystemLogsProblems', { count: logProblemCount })
+                        ? tp('settingsSystemLogsProblems', logProblemCount)
                         : t('logsEmpty')}
                     </div>
                   </div>

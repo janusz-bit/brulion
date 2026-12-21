@@ -218,7 +218,7 @@ describe('EnhancedCodeTerminalPanel keystroke order', () => {
   it('marks .cide-term__screen with data-keys-owner="terminal" and stops propagation for consumed PTY and terminal shortcuts', async () => {
     const parentKeyDown = vi.fn();
     render(
-      <div onKeyDown={parentKeyDown}>
+      <div role="presentation" onKeyDown={parentKeyDown}>
         <EnhancedCodeTerminalPanel ws={workspace()} />
       </div>,
     );

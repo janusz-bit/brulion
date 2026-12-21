@@ -139,6 +139,7 @@ function TreeContextMenu({
 
   return createPortal(
     <div
+      tabIndex={-1}
       ref={menuRef}
       className="eo-popover tree-ctx-menu"
       role="menu"

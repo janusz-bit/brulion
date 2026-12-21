@@ -499,8 +499,8 @@ export function StatusBar() {
             {runningAgents > 0 ? <Spinner size={11} /> : <BrulionIcon name="sparkles" size={13} />}
             <span>
               {waitingAgents > 0
-                ? t('statusAgentWaiting', { count: waitingAgents })
-                : t('statusAgentRunning', { count: runningAgents })}
+                ? tp('statusAgentWaiting', waitingAgents)
+                : tp('statusAgentRunning', runningAgents)}
             </span>
           </button>
         ) : null}
@@ -539,19 +539,12 @@ export function StatusBar() {
             className="shell-statusbar__metric"
             data-testid="statusbar-word-count"
             title={t('statsBreakdownTooltip', {
-              prose: pageCounts.words,
-              total: pageCounts.totalWords,
-              noSpaces: pageCounts.noSpaces,
+              prose: tp('countWords', pageCounts.words),
+              total: tp('countWords', pageCounts.totalWords),
+              noSpaces: tp('countChars', pageCounts.noSpaces),
             })}
           >
-            {t('lifecycleStatsPagePill', {
-              words: pageCounts.words,
-              chars: pageCounts.chars,
-              minutes: 0,
-            })
-              .split(' · ')
-              .slice(0, 2)
-              .join(' · ')}
+            {tp('countWords', pageCounts.words)} · {tp('countChars', pageCounts.chars)}
           </span>
         ) : null}
         <button
@@ -561,9 +554,9 @@ export function StatusBar() {
           onClick={() => void openMaintenanceTab('stats')}
           aria-label={t('lifecycleMaintenanceTabStats')}
         >
-          <span className="shell-statusbar__metric">{t('statusPagesCount', { count: totalPages })}</span>
+          <span className="shell-statusbar__metric">{tp('statusPagesCount', totalPages)}</span>
         </button>
-        <span className="shell-statusbar__metric">{t('statusTasksCount', { count: openTasks })}</span>
+        <span className="shell-statusbar__metric">{tp('statusTasksCount', openTasks)}</span>
         <button
           type="button"
           className="shell-statusbar__item"

@@ -131,7 +131,7 @@ function joinVaultPath(vaultPath: string, relPath: string): string {
 }
 
 export function AttachmentsView() {
-  const { t } = useI18n();
+  const { t, tp } = useI18n();
   const vaultPath = useAppStore((s) => s.vaultPath);
   const activePageId = useAppStore((s) => s.activePageId);
   const tree = useAppStore((s) => s.tree);
@@ -830,10 +830,7 @@ export function AttachmentsView() {
         setScanOutputName('');
         setScanResult({
           ok: true,
-          message: t('attachmentsDocScanDone', {
-            pages: res.pageCount,
-            embed: res.markdownEmbed,
-          }),
+          message: tp('attachmentsDocScanDone', res.pageCount, { embed: res.markdownEmbed }),
           embed: res.markdownEmbed,
         });
         await loadAttachments(activeKind, query);
@@ -1223,7 +1220,7 @@ export function AttachmentsView() {
                       </span>
                       {item.kind === 'pdf' && item.pageCount ? (
                         <Badge kind="neutral">
-                          {t('attachmentsPagesCount', { count: item.pageCount })}
+                          {tp('attachmentsPagesCount', item.pageCount)}
                         </Badge>
                       ) : null}
                     </div>
@@ -1721,6 +1718,7 @@ export function AttachmentsView() {
                       {t('mediaNpError')}
                     </span>
                   ) : selectedIsVideo ? (
+                    // oxlint-disable-next-line jsx-a11y/media-has-caption -- the notebook has no caption track for the user's own recording; a caption feature would have to be built first, an empty track would only silence the rule
                     <video
                       ref={(el) => {
                         mediaRef.current = el;
@@ -1731,6 +1729,7 @@ export function AttachmentsView() {
                       data-testid="media-video-player"
                     />
                   ) : (
+                    // oxlint-disable-next-line jsx-a11y/media-has-caption -- the notebook has no caption track for the user's own recording; a caption feature would have to be built first, an empty track would only silence the rule
                     <audio
                       ref={(el) => {
                         mediaRef.current = el;
@@ -2060,7 +2059,7 @@ export function AttachmentsView() {
                     <div className="attachment-details-row">
                       <dt>{t('pages')}</dt>
                       <dd className="voice-meta">
-                        {t('attachmentsPagesCount', { count: selectedItem.pageCount })}
+                        {tp('attachmentsPagesCount', selectedItem.pageCount)}
                       </dd>
                     </div>
                   ) : null}

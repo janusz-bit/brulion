@@ -309,6 +309,7 @@ function PdfPageCard({
 
   return (
     <div
+      role="presentation"
       ref={pageWrapRef}
       className="pdfv-page"
       data-page={pageNumber}
@@ -971,6 +972,7 @@ export function PdfViewer({
 
   return (
     <div
+      role="presentation"
       className={`pdfv ${embedded ? 'pdfv--embedded' : ''}`.trim()}
       data-testid="pdf-viewer"
       data-renderer="canvas"
@@ -1298,6 +1300,7 @@ export function PdfViewer({
                       type="button"
                       className="pdfv-annrow"
                       aria-current={ann.page === safePage ? 'true' : undefined}
+                      aria-label={`${ann.text} — ${t('pdfPageAria', { page: ann.page })}`}
                       data-testid={`pdf-annotation-row-${ann.id}`}
                       onClick={() => handleJumpToAnnotation(ann)}
                     >
@@ -1322,6 +1325,7 @@ export function PdfViewer({
             className="pdfv-scroll"
             data-testid="pdf-scroll"
             data-spread={spread}
+            // oxlint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- a scrollable region has to be reachable by keyboard so it can be scrolled (WCAG 2.1.1); WebKit does not focus scrollers by itself
             tabIndex={0}
           >
             {visiblePageNumbers.map((p) => {

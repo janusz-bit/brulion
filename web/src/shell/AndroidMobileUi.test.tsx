@@ -2,7 +2,7 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import pkg from '../../package.json';
 import { App } from '@/App';
-import { translate } from '@/i18n';
+import { translate, translatePlural } from '@/i18n';
 import { BrulionClient, createMockTransport, type RpcTransport } from '@/rpc';
 import { buildInspectorWeekDays } from '@/shell/Inspector';
 import { classifyViewport } from '@/shell/useViewport';
@@ -776,16 +776,23 @@ describe('Android / Mobile UI polish inspired by Brulion v0.38.3', () => {
 
   it('supports Tasks quick reminder picker, Journal empty brief hiding, Calendar swipe, Graph/Canvas collapsible tools, and Polish plurals', async () => {
     // Polish grammatical pluralization checks
-    expect(translate('pl', 'pageBacklinksCount', { count: 0 })).toBe('0 linków zwrotnych');
-    expect(translate('pl', 'pageBacklinksCount', { count: 1 })).toBe('1 link zwrotny');
-    expect(translate('pl', 'pageBacklinksCount', { count: 2 })).toBe('2 linki zwrotne');
-    expect(translate('pl', 'pageBacklinksCount', { count: 5 })).toBe('5 linków zwrotnych');
-    expect(translate('pl', 'lifecycleStatsPagePill', { words: 43, chars: 222, minutes: 1 })).toBe(
-      '43 słowa · 222 znaki · ~1 min',
-    );
-    expect(translate('pl', 'graphNodesCount', { nodes: 1, edges: 1 })).toBe(
-      '1 węzeł · 1 połączenie',
-    );
+    expect(translatePlural('pl', 'pageBacklinksCount', 0)).toBe('0 linków zwrotnych');
+    expect(translatePlural('pl', 'pageBacklinksCount', 1)).toBe('1 link zwrotny');
+    expect(translatePlural('pl', 'pageBacklinksCount', 2)).toBe('2 linki zwrotne');
+    expect(translatePlural('pl', 'pageBacklinksCount', 5)).toBe('5 linków zwrotnych');
+    expect(
+      translate('pl', 'lifecycleStatsPagePill', {
+        words: translatePlural('pl', 'countWords', 43),
+        chars: translatePlural('pl', 'countChars', 222),
+        minutes: 1,
+      }),
+    ).toBe('43 słowa · 222 znaki · ~1 min');
+    expect(
+      translate('pl', 'graphNodesCount', {
+        nodes: translatePlural('pl', 'countNodes', 1),
+        edges: translatePlural('pl', 'graphConnections', 1),
+      }),
+    ).toBe('1 węzeł · 1 połączenie');
 
     const client = new BrulionClient(createMockTransport());
     render(<App client={client} />);

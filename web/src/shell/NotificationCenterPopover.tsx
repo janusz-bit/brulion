@@ -10,7 +10,6 @@ import {
 } from 'lucide-react';
 import { useEffect } from 'react';
 import { Badge, Button } from '@/components';
-import { pluralForm, type TranslationKey } from '@/i18n';
 import { useI18n } from '@/i18n/useI18n';
 import type { NotificationItem, NotificationKind } from '@/rpc';
 import { useAppStore } from '@/store/appStore';
@@ -32,7 +31,7 @@ function iconForNotification(kind: NotificationKind) {
 }
 
 export function NotificationCenterPopover({ mobile = false }: { mobile?: boolean }) {
-  const { language, t } = useI18n();
+  const { t, tp } = useI18n();
   const open = useAppStore((s) => s.notificationsOpen);
   const setOpen = useAppStore((s) => s.setNotificationsOpen);
   const notifications = useAppStore((s) => s.notifications);
@@ -73,15 +72,7 @@ export function NotificationCenterPopover({ mobile = false }: { mobile?: boolean
 
   const unreadLabel = (() => {
     if (unreadCount <= 0) return t('notificationsAllRead');
-    const form = pluralForm(language, unreadCount);
-    const key = (
-      form === 'One'
-        ? 'notificationsUnreadCountOne'
-        : form === 'Few'
-          ? 'notificationsUnreadCountFew'
-          : 'notificationsUnreadCount'
-    ) as TranslationKey;
-    return t(key, { count: unreadCount });
+    return tp('notificationsUnreadCount', unreadCount);
   })();
 
   return (
@@ -135,32 +126,32 @@ export function NotificationCenterPopover({ mobile = false }: { mobile?: boolean
             <div className="notif-empty">{t('notificationsEmpty')}</div>
           ) : (
             notifications.map((item) => (
-              <button
-                key={item.id}
-                type="button"
-                role="listitem"
-                data-testid={`notification-item-${item.id}`}
-                data-read={item.read ? 'true' : 'false'}
-                className={`notif-item ${!item.read ? 'notif-item--unread' : ''}`.trim()}
-                onClick={() => handleSelectItem(item)}
-              >
-                <span
-                  className={`notif-item__icon notif-item__icon--${item.kind}`}
-                  aria-hidden="true"
+              <div key={item.id} role="listitem">
+                <button
+                  type="button"
+                  data-testid={`notification-item-${item.id}`}
+                  data-read={item.read ? 'true' : 'false'}
+                  className={`notif-item ${!item.read ? 'notif-item--unread' : ''}`.trim()}
+                  onClick={() => handleSelectItem(item)}
                 >
-                  {iconForNotification(item.kind)}
-                </span>
-                <span className="notif-item__content">
-                  <span className="notif-item__top">
-                    <span className="notif-item__title">{item.title}</span>
-                    <span className="notif-item__time voice-meta">{item.timestamp}</span>
+                  <span
+                    className={`notif-item__icon notif-item__icon--${item.kind}`}
+                    aria-hidden="true"
+                  >
+                    {iconForNotification(item.kind)}
                   </span>
-                  <span className="notif-item__body">{item.body}</span>
-                </span>
-                {!item.read ? (
-                  <span className="notif-item__dot" aria-hidden="true" />
-                ) : null}
-              </button>
+                  <span className="notif-item__content">
+                    <span className="notif-item__top">
+                      <span className="notif-item__title">{item.title}</span>
+                      <span className="notif-item__time voice-meta">{item.timestamp}</span>
+                    </span>
+                    <span className="notif-item__body">{item.body}</span>
+                  </span>
+                  {!item.read ? (
+                    <span className="notif-item__dot" aria-hidden="true" />
+                  ) : null}
+                </button>
+              </div>
             ))
           )}
         </div>

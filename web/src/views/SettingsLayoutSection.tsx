@@ -399,6 +399,7 @@ export function SettingsLayoutSection({
             <div className="sp-details__body">
               <pre
                 className="sp-code"
+                // oxlint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- a scrollable region has to be reachable by keyboard so it can be scrolled (WCAG 2.1.1); WebKit does not focus scrollers by itself
                 tabIndex={0}
                 aria-label={t('layoutSetDslAria')}
                 data-testid="settings-layout-dsl-preview"

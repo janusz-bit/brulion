@@ -427,6 +427,7 @@ export function QuickCaptureBody({
   );
 
   return (
+    // oxlint-disable-next-line jsx-a11y/no-static-element-interactions -- a dialog or alert handles its own keys (Escape, Tab, Enter); eslint-plugin-jsx-a11y allows key handlers on them by default, oxlint does not
     <div
       className="capture"
       role={host === 'window' ? 'dialog' : undefined}
@@ -673,6 +674,7 @@ export function QuickCaptureWindow({ initialText = '' }: { initialText?: string 
             data-testid="capture-early-textarea"
             aria-label={t('captureTitle')}
             placeholder={t('loading')}
+            // oxlint-disable-next-line jsx-a11y/no-autofocus -- the first control of a dialog the user has just opened: focus moves into it (WAI-ARIA APG dialog)
             autoFocus
             value={earlyText}
             onChange={(e) => setEarlyText(e.target.value)}

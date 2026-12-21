@@ -242,9 +242,9 @@ export function TaskDependencyDialog({
             />
           </div>
 
-          <ul id="task-deps-results" role="listbox" className="task-deps__results">
+          <div id="task-deps-results" role="listbox" className="task-deps__results">
             {filteredCandidates.length === 0 ? (
-              <li className="task-deps__empty">{t('taskDepsNoResults')}</li>
+              <div className="task-deps__empty">{t('taskDepsNoResults')}</div>
             ) : (
               filteredCandidates.map((candidate, idx) => {
                 const disabled = isDisabledCandidate(candidate);
@@ -253,8 +253,8 @@ export function TaskDependencyDialog({
                 );
                 const keyId = candidate.taskId || candidate.blockId;
                 return (
-                  <li key={candidate.blockId} role="none">
                     <button
+                      key={candidate.blockId}
                       id={`task-deps-opt-${candidate.blockId}`}
                       type="button"
                       role="option"
@@ -286,11 +286,10 @@ export function TaskDependencyDialog({
                         </>
                       )}
                     </button>
-                  </li>
                 );
               })
             )}
-          </ul>
+          </div>
         </div>
 
         <div className="task-deps__footer">

@@ -227,7 +227,7 @@ export function ExtensionSlot({
   ) {
     return (
       <div data-testid={`ext-contrib-${slot}`}>
-        <div className="m9b-contrib-divider" role="separator" />
+        <div className="m9b-contrib-divider" aria-hidden="true" />
         {visible.map((item) => {
           const key = `${item.extension}:${item.id}`;
           const isBusy = busyKey === key;

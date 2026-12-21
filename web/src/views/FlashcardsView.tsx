@@ -141,7 +141,7 @@ function mergeDiffTokens(tokens: DiffToken[]): DiffToken[] {
 }
 
 export function FlashcardsView() {
-  const { t } = useI18n();
+  const { t, tp } = useI18n();
   const cards = useAppStore((s) => s.flashcards);
   const backendDecks = useAppStore((s) => s.flashcardsDecks);
   const dueCount = useAppStore((s) => s.flashcardsDueCount);
@@ -707,7 +707,7 @@ export function FlashcardsView() {
                 <div className="flashcard-card__meta">
                   <div className="flashcard-card__meta-left">
                     <Chip kind="tag">{activeCard.deck}</Chip>
-                    <Badge>{t('flashcardsReps', { count: activeCard.reps })}</Badge>
+                    <Badge>{tp('flashcardsReps', activeCard.reps)}</Badge>
                     <Badge>{t('flashcardsIntervalDays', { count: activeCard.intervalDays })}</Badge>
                     {activeCard.occlusion ? (
                       <EditMasksButton
@@ -1212,10 +1212,7 @@ export function FlashcardsView() {
                     const denom = Math.max(1, forecastMax);
                     const h = day.count > 0 ? Math.max(4, (day.count / denom) * maxH) : 2;
                     const y = 94 - h;
-                    const aria = t('flashcardsChartForecastBarAria', {
-                      date: day.date,
-                      count: day.count,
-                    });
+                    const aria = tp('flashcardsChartForecastBarAria', day.count, { date: day.date });
                     return (
                       <g
                         key={day.date}
@@ -1282,7 +1279,7 @@ export function FlashcardsView() {
               </Badge>
               <span className="voice-meta" data-testid="fsrs-card-progress">
                 {fsrsCanFit
-                  ? t('fsrsReady', { count: fsrsLogged })
+                  ? tp('fsrsReady', fsrsLogged)
                   : t('fsrsProgress', { count: fsrsLogged, needed: fsrsNeeded })}
               </span>
             </div>

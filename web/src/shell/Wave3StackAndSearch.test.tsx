@@ -219,7 +219,7 @@ describe('Wave 3: Logseq Stacked Sidebar, Shift/Alt Click & Search Breadcrumbs',
       const onParentClick = vi.fn();
 
       render(
-        <div onClick={onParentClick}>
+        <div role="presentation" onClick={onParentClick}>
           <InlineMarkdown
             text="Zobacz [[Architektura Tauri]] oraz [[Plan wydania 0.35|Plan 0.35]]."
             onOpenLink={onOpenLink}

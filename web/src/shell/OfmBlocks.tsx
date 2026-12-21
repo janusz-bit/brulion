@@ -1065,6 +1065,7 @@ export function ImageLightbox({ images, initialIndex, onClose }: ImageLightboxPr
   // On the body: `position: fixed` covers the window only when no ancestor is transformed or
   // contained, which a view cannot promise.
   return createPortal(
+    // oxlint-disable-next-line jsx-a11y/no-noninteractive-element-interactions -- a dialog or alert handles its own keys (Escape, Tab, Enter); eslint-plugin-jsx-a11y allows key handlers on them by default, oxlint does not
     <div
       ref={rootRef}
       className={`ofm-lightbox ofm-lightbox--viewer${showFooter ? ' ofm-lightbox--has-footer' : ''}`}
@@ -1186,6 +1187,7 @@ export function ImageLightbox({ images, initialIndex, onClose }: ImageLightboxPr
       </div>
 
       <div
+        role="presentation"
         ref={stageRef}
         className="ofm-lightbox__stage"
         data-testid="ofm-lightbox-stage"

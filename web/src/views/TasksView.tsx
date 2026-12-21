@@ -152,7 +152,7 @@ const PRIORITY_TO_MENU: Record<TaskPriority, TaskPriorityValue> = {
 };
 
 export function TasksView() {
-  const { t } = useI18n();
+  const { t, tp } = useI18n();
   const taskFilter = useAppStore((s) => s.taskFilter);
   const taskListParams = useAppStore((s) => s.taskListParams);
   const taskSections = useAppStore((s) => s.taskSections);
@@ -1066,7 +1066,6 @@ export function TasksView() {
         <section
           id="tasks-filter-panel-region"
           className="tasks-filter-panel"
-          role="region"
           aria-label={t('tasksFiltersToggle')}
           data-testid="tasks-filter-panel"
         >
@@ -1252,7 +1251,7 @@ export function TasksView() {
             aria-live="polite"
             data-testid="tasks-results-count"
           >
-            {t('tasksResultsCount', { count: allDisplayedTasks.length })}
+            {tp('tasksResultsCount', allDisplayedTasks.length)}
           </span>
         </div>
       ) : null}
@@ -1356,6 +1355,7 @@ export function TasksView() {
                             </div>
 
                             <div
+                              role="presentation"
                               className={`task-row task-row--swipeable ${isSelected ? 'task-row--selected' : ''}`.trim()}
                               data-testid={`task-row-${item.id}`}
                               data-selected={isSelected ? 'true' : 'false'}
@@ -1381,7 +1381,6 @@ export function TasksView() {
                                 className="task-check-btn"
                                 role="checkbox"
                                 aria-checked={item.done}
-                                aria-haspopup="menu"
                                 aria-label={markdownToPreviewText(item.text)}
                                 data-task-status={item.status ?? (item.done ? 'done' : 'todo')}
                                 onClick={(e) => {
@@ -1480,7 +1479,7 @@ export function TasksView() {
                                   {item.priority ? renderPriorityChip(item.priority) : null}
 
                                   {item.tags.map((tag) => (
-                                    <span key={tag} onClick={(e) => e.stopPropagation()}>
+                                    <span role="presentation" key={tag} onClick={(e) => e.stopPropagation()}>
                                       <Chip
                                         kind="tag"
                                         onClick={() => void navigate({ destination: 'tags', tag })}
@@ -1505,6 +1504,7 @@ export function TasksView() {
                               </div>
 
                               <div
+                                role="presentation"
                                 className="task-row__actions"
                                 onClick={(e) => e.stopPropagation()}
                               >

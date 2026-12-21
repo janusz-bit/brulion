@@ -268,6 +268,7 @@ export function MediaFullscreen() {
   };
 
   return (
+    // oxlint-disable-next-line jsx-a11y/no-noninteractive-element-interactions -- the handler only keeps the click from reaching the editor line or card under it; it is not an action
     <div
       ref={containerRef}
       className="media-fs"
@@ -330,6 +331,7 @@ export function MediaFullscreen() {
         </header>
 
         {canPlay ? (
+          // oxlint-disable-next-line jsx-a11y/media-has-caption -- the notebook has no caption track for the user's own recording; a caption feature would have to be built first, an empty track would only silence the rule
           <video
             ref={videoRef}
             src={track.src}

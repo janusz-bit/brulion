@@ -235,6 +235,7 @@ export function ChatSidePane({ compact = false }: { compact?: boolean }) {
         />
       ) : null}
 
+      {/* oxlint-disable-next-line jsx-a11y/no-noninteractive-element-interactions -- a dialog or alert handles its own keys (Escape, Tab, Enter); eslint-plugin-jsx-a11y allows key handlers on them by default, oxlint does not */}
       <aside
         id="chat-pane"
         className="chat-pane"

@@ -405,6 +405,7 @@ export function BlockMenu({
 
   const content = (
     <div
+      tabIndex={-1}
       ref={menuRef}
       className={isMobile ? 'eo-sheet block-menu' : 'eo-popover block-menu'}
       role="menu"
@@ -435,7 +436,7 @@ export function BlockMenu({
 
         return (
           <div key={grp.id}>
-            {gIdx > 0 ? <div className="eo-menu__sep" role="separator" /> : null}
+            {gIdx > 0 ? <div className="eo-menu__sep" aria-hidden="true" /> : null}
             <div className="eo-menu__group" role="group" aria-label={grp.label}>
               <div className="eo-menu__label" aria-hidden="true">
                 {grp.label}
@@ -495,6 +496,7 @@ export function BlockMenu({
   if (isMobile) {
     return (
       <div
+        role="presentation"
         className="eo-sheet-backdrop"
         onClick={(e) => {
           if (e.target === e.currentTarget) onClose();

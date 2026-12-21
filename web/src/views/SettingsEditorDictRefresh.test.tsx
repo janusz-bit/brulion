@@ -173,7 +173,7 @@ describe('Settings › Editor: the personal dictionary follows the notebook whil
     await vaultChanged();
 
     expect(shownWords()).toEqual(['gęś', 'kot', 'żółć']);
-    expect(screen.getByText(en.editorSetDictCount.replace('{count}', '3'))).toBeInTheDocument();
+    expect(screen.getByText(en.editorSetDictCountMany.replace('{count}', '3'))).toBeInTheDocument();
     expect(screen.getByTestId('settings-spell-dict-word-gęś')).toBe(gesBefore); // the same section
     expect(engine.sent('spell.setConfig')).toEqual([]); // reading is not saving
     expect(status()).toBe('idle');

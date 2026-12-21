@@ -32,7 +32,7 @@ export function FlashcardsSettingsModal({
   onSaveSettings,
   onFitFsrs,
 }: FlashcardsSettingsModalProps) {
-  const { t } = useI18n();
+  const { t, tp } = useI18n();
 
   const [sepSingle, setSepSingle] = useState(settings?.singleLineSeparator ?? '::');
   const [sepBidi, setSepBidi] = useState(settings?.singleLineReversedSeparator ?? ':::');
@@ -318,7 +318,7 @@ export function FlashcardsSettingsModal({
               </Badge>
               <span className="voice-meta" data-testid="fsrs-review-count">
                 {canFit
-                  ? t('fsrsReady', { count: loggedReviews })
+                  ? tp('fsrsReady', loggedReviews)
                   : t('fsrsProgress', { count: loggedReviews, needed: minReviewsForFit })}
               </span>
             </div>
@@ -332,7 +332,7 @@ export function FlashcardsSettingsModal({
 
             {fitting ? (
               <div className="settings-field-desc">
-                {t('fsrsFitting', { count: loggedReviews })}
+                {tp('fsrsFitting', loggedReviews)}
               </div>
             ) : null}
 
@@ -416,8 +416,8 @@ export function FlashcardsSettingsModal({
                   ? t('fsrsResultReset')
                   : fitResult.fitted && fitResult.saved
                     ? t('fsrsResultBetter', {
-                        reviews: fitResult.reviews,
-                        cards: fitResult.cards,
+                        reviews: tp('countReviews', fitResult.reviews),
+                        cards: tp('fsrsResultCards', fitResult.cards),
                         percent: Math.max(0, Math.round(fitResult.improvementPct)),
                       })
                     : fitResult.fitted

@@ -314,6 +314,7 @@ export function OcclusionEditor({ image, src, masks: initial, onSave, onClose }:
   };
 
   return (
+    // oxlint-disable-next-line jsx-a11y/no-noninteractive-element-interactions -- a dialog or alert handles its own keys (Escape, Tab, Enter); eslint-plugin-jsx-a11y allows key handlers on them by default, oxlint does not
     <section
       className="occlusion-editor"
       data-testid="occlusion-editor"
@@ -384,6 +385,7 @@ export function OcclusionEditor({ image, src, masks: initial, onSave, onClose }:
           ) : (
             <ol className="occlusion-list" data-testid="occlusion-list">
               {masks.map((m, i) => (
+                // oxlint-disable-next-line jsx-a11y/no-noninteractive-element-interactions -- the focus handler only selects the mask whose controls took focus; it is not an action
                 <li
                   key={i}
                   className={`occlusion-list__item${selected === i ? ' occlusion-list__item--selected' : ''}`}

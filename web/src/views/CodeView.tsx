@@ -253,7 +253,7 @@ export function LegacyProjectsFallback() {
           <p className="view-subtitle">{t('projectsSubtitle')}</p>
         </div>
         <span className="voice-meta view-count-summary">
-          {t('projectsCountSummary', { count: projects.length })}
+          {tp('projectsCountSummary', projects.length)}
         </span>
       </header>
 
@@ -280,13 +280,13 @@ export function LegacyProjectsFallback() {
                     <Chip kind={project.dirtyCount > 0 ? 'reminder' : 'done'}>
                       <span className="voice-meta">
                         {project.dirtyCount > 0
-                          ? t('projectsDirtyFiles', { count: project.dirtyCount })
+                          ? tp('projectsDirtyFiles', project.dirtyCount)
                           : t('projectsClean')}
                       </span>
                     </Chip>
                     <Chip kind="neutral" icon={<BrulionIcon name="layers" size={12} />}>
                       <span className="voice-meta">
-                        {t('projectsWorktrees', { count: project.worktreeCount })}
+                        {tp('projectsWorktrees', project.worktreeCount)}
                       </span>
                     </Chip>
                     <Chip kind={project.openThreads > 0 ? 'agent' : 'neutral'} icon={<BrulionIcon name="sparkles" size={12} />}>
@@ -1371,7 +1371,7 @@ export type CodeWorkspace = ReturnType<typeof useCodeWorkspace>;
 
 /** Changes list, commit box and unified diff viewer for the active Code project. */
 export function CodeChangesPanel({ ws }: { ws: CodeWorkspace }) {
-  const { t } = useI18n();
+  const { t, tp } = useI18n();
   const {
     gitStatus,
     gitLoading,
@@ -1826,7 +1826,7 @@ export function CodeChangesPanel({ ws }: { ws: CodeWorkspace }) {
                                         data-testid={`code-diff-line-invisible-${hunkIdx}-${lineIdx}`}
                                         title={formatInvisibleCodeList(lineInvisible)}
                                       >
-                                        {t('invisibleCharLineBadge', { count: lineInvisible.total })}
+                                        {tp('invisibleCharLineBadge', lineInvisible.total)}
                                       </span>
                                     ) : null}
                                   </span>
@@ -1959,7 +1959,7 @@ export function CodeFilesPanel({
   findOpen?: boolean;
   onFindOpenChange?: (open: boolean) => void;
 }) {
-  const { t } = useI18n();
+  const { t, tp } = useI18n();
   const {
     activeProject,
     fileQuery,
@@ -2061,10 +2061,7 @@ export function CodeFilesPanel({
               />
             </div>
             <div className="voice-meta code-files-count">
-              {t('codeModeFilesCount', {
-                shown: fileList.length,
-                total: fileTotalCount,
-              })}
+              {tp('codeModeFilesCount', fileTotalCount, { shown: fileList.length })}
             </div>
 
             {filesLoading ? (
@@ -2116,7 +2113,7 @@ export function CodeFilesPanel({
                   </Chip>
                 ) : null}
                 <span className="voice-meta">
-                  {t('codeModeFileLinesCount', { count: openedFile.lineCount })}
+                  {tp('codeModeFileLinesCount', openedFile.lineCount)}
                 </span>
               </div>
               <div className="cide-row">
@@ -2428,6 +2425,7 @@ export function CodeRightPanel({
 
   return (
     <div
+      role="presentation"
       className="agents-code-right-panel"
       data-testid="agents-code-right-panel"
       onKeyDown={handlePanelKeyDown}
@@ -2778,7 +2776,7 @@ export function CodeWorkspaceBody({
   onSwitchToNotes?: () => void;
   onSelectThreadPath?: (path: string) => void;
 }) {
-  const { t } = useI18n();
+  const { t, tp } = useI18n();
   const navigate = useAppStore((s) => s.navigate);
   const selectAgentThread = useAppStore((s) => s.selectAgentThread);
   const {
@@ -2897,6 +2895,7 @@ export function CodeWorkspaceBody({
 
   return (
     <div
+      role="presentation"
       className={`view-container code-mode-view ${embedded ? 'code-mode-view--embedded' : ''}`.trim()}
       data-testid="projects-view"
       data-code-mode="native"
@@ -3041,7 +3040,7 @@ export function CodeWorkspaceBody({
                                     <Chip kind={project.dirtyCount > 0 ? 'reminder' : 'done'}>
                                       <span className="voice-meta">
                                         {project.dirtyCount > 0
-                                          ? t('projectsDirtyFiles', { count: project.dirtyCount })
+                                          ? tp('projectsDirtyFiles', project.dirtyCount)
                                           : t('projectsClean')}
                                       </span>
                                     </Chip>
@@ -3142,7 +3141,7 @@ export function CodeWorkspaceBody({
                     <span>{t('codeModeWorktreesHeading')}</span>
                     <Chip kind="neutral" icon={<BrulionIcon name="layers" size={11} />}>
                       <span className="voice-meta">
-                        {t('codeModeWorktreeCount', { count: gitStatus.worktrees.length })}
+                        {tp('codeModeWorktreeCount', gitStatus.worktrees.length)}
                       </span>
                     </Chip>
                   </div>

@@ -654,6 +654,7 @@ export function EnhancedCodeTerminalPanel({
 
     return (
       <div
+        role="presentation"
         key={tb.id}
         className="cide-term__pane"
         data-focused={isFocused ? 'true' : undefined}
@@ -771,6 +772,14 @@ export function EnhancedCodeTerminalPanel({
                 key={tb.id}
                 role="tab"
                 aria-selected={active}
+                tabIndex={active ? 0 : -1}
+                onKeyDown={(e) => {
+                  if ((e.key === 'Enter' || e.key === ' ') && e.target === e.currentTarget) {
+                    e.preventDefault();
+                    setActiveTabId(tb.id);
+                    setFocusedPane('primary');
+                  }
+                }}
                 className={`cide-term__tab ${active ? 'cide-term__tab--active' : ''}`.trim()}
                 data-state={tb.bell ? 'bell' : tb.state}
                 data-testid={`code-terminal-tab-${tb.id}`}
@@ -788,6 +797,7 @@ export function EnhancedCodeTerminalPanel({
                   <input
                     type="text"
                     className="cide-term__tab-input"
+                    // oxlint-disable-next-line jsx-a11y/no-autofocus -- an inline editor the user has just opened: focus moves into it (WAI-ARIA APG)
                     autoFocus
                     value={renameDraft}
                     data-testid="code-terminal-tab-rename-input"

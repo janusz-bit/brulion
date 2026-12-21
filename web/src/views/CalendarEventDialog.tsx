@@ -882,7 +882,7 @@ export function CalendarEventDialog({ event, onClose }: CalendarEventDialogProps
                   />
                   {!allDay ? (
                     <input
-                      aria-label={`${t('calendarFieldStart')} time`}
+                      aria-label={t('calendarFieldStartTime')}
                       className="b-field voice-meta"
                       type="time"
                       value={startTime}
@@ -904,7 +904,7 @@ export function CalendarEventDialog({ event, onClose }: CalendarEventDialogProps
                   />
                   {!allDay ? (
                     <input
-                      aria-label={`${t('calendarFieldEnd')} time`}
+                      aria-label={t('calendarFieldEndTime')}
                       className="b-field voice-meta"
                       type="time"
                       value={endTime}
@@ -974,7 +974,7 @@ export function CalendarEventDialog({ event, onClose }: CalendarEventDialogProps
                   className="b-field"
                   type="text"
                   value={customRule}
-                  placeholder="every 2 weeks"
+                  placeholder={t('dateChipRecurPlaceholder')}
                   onChange={(e) => setCustomRule(e.target.value)}
                 />
               </label>

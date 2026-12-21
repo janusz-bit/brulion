@@ -304,6 +304,7 @@ export function CalendarAddDialog({ initial, onClose, onCreated }: CalendarAddDi
       className="b-modal--calendar-add"
     >
       <div
+        role="presentation"
         className="calendar-event-dialog"
         data-testid="calendar-add-dialog"
         onKeyDown={(e) => {
@@ -438,7 +439,7 @@ export function CalendarAddDialog({ initial, onClose, onCreated }: CalendarAddDi
                     />
                     {!allDay ? (
                       <input
-                        aria-label={`${t('calendarFieldStart')} time`}
+                        aria-label={t('calendarFieldStartTime')}
                         className="b-field voice-meta"
                         type="time"
                         value={startTime}
@@ -460,7 +461,7 @@ export function CalendarAddDialog({ initial, onClose, onCreated }: CalendarAddDi
                     />
                     {!allDay ? (
                       <input
-                        aria-label={`${t('calendarFieldEnd')} time`}
+                        aria-label={t('calendarFieldEndTime')}
                         className="b-field voice-meta"
                         type="time"
                         value={endTime}
@@ -513,7 +514,7 @@ export function CalendarAddDialog({ initial, onClose, onCreated }: CalendarAddDi
                     className="b-field"
                     type="text"
                     value={customRule}
-                    placeholder="every 2 weeks"
+                    placeholder={t('dateChipRecurPlaceholder')}
                     onChange={(e) => setCustomRule(e.target.value)}
                   />
                 </label>

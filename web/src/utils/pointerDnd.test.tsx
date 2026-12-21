@@ -79,6 +79,7 @@ function TestBoard({
   return (
     <div>
       <div
+        role="presentation"
         data-testid="source"
         data-dragging={dnd.activeDrag?.item === 'card-1' ? 'true' : 'false'}
         onPointerDown={(e) => dnd.startPointerDrag(e, 'card-1', { label: 'Karta źródłowa' })}

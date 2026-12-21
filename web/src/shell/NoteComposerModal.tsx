@@ -174,7 +174,7 @@ export function NoteComposerModal({
                 checked={embedLink}
                 onChange={(e) => setEmbedLink(e.target.checked)}
               />
-              <span>![[{extractTitle || 'Note'}]]</span>
+              <span>![[{extractTitle || t('noteComposerEmbedFallback')}]]</span>
             </label>
             <Button
               variant="primary"

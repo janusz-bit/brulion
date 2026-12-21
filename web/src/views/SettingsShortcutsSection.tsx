@@ -450,6 +450,7 @@ export function SettingsShortcutsSection() {
                     ) : null}
 
                     {rowConflict ? (
+                      // oxlint-disable-next-line jsx-a11y/no-noninteractive-element-interactions -- a dialog or alert handles its own keys (Escape, Tab, Enter); eslint-plugin-jsx-a11y allows key handlers on them by default, oxlint does not
                       <div
                         className="sp-conflict"
                         role="alert"

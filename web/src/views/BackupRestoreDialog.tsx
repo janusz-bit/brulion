@@ -26,7 +26,7 @@ export function BackupRestoreDialog({
   onClose,
   onRestored,
 }: BackupRestoreDialogProps) {
-  const { t } = useI18n();
+  const { t, tp } = useI18n();
   const client = useAppStore((s) => s.client);
   const vaultName = useAppStore((s) => s.vaultName);
   const refreshCoreData = useAppStore((s) => s.refreshCoreData);
@@ -159,6 +159,7 @@ export function BackupRestoreDialog({
       role="alertdialog"
     >
       <div
+        role="presentation"
         className="backup-restore"
         data-testid="backup-restore-dialog"
         onKeyDown={(e) => {
@@ -191,11 +192,10 @@ export function BackupRestoreDialog({
               </div>
               <div className="voice-meta settings-field-desc" data-testid="backup-restore-archive-meta">
                 {target.kind === 'entry'
-                  ? t('lifecycleRestoreArchiveMeta', {
-                      date: target.entry.createdAt,
-                      size: formatBytes(target.entry.sizeBytes),
-                      count: preview?.restoredFiles ?? 0,
-                    })
+                  ? tp('lifecycleRestoreArchiveMeta', preview?.restoredFiles ?? 0, {
+                    date: target.entry.createdAt,
+                    size: formatBytes(target.entry.sizeBytes),
+                  })
                   : target.filePath}
               </div>
             </div>

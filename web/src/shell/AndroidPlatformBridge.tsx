@@ -1400,7 +1400,7 @@ export function AndroidPlatformBridge() {
           <div className="m9b-plan__text">
             <div>
               <strong>{pendingUriConfirm.preview.action}</strong> →{' '}
-              <code>{pendingUriConfirm.preview.targetPath || 'notebook'}</code>
+              <code>{pendingUriConfirm.preview.targetPath || t('planTargetFallback')}</code>
             </div>
             {pendingUriConfirm.preview.previewText ? (
               <div className="m9b-plan__quote">{pendingUriConfirm.preview.previewText}</div>

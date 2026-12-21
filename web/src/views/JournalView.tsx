@@ -86,7 +86,7 @@ function resolveMissedReminderLine(item: { id: string; line?: number }): number 
 }
 
 export function JournalView({ compact = false, focusMode = false }: JournalViewProps) {
-  const { t } = useI18n();
+  const { t, tp } = useI18n();
   const vaultPath = useAppStore((s) => s.vaultPath);
   const language = useAppStore((s) => s.language);
   const days = useAppStore((s) => s.journalDays);
@@ -259,10 +259,7 @@ export function JournalView({ compact = false, focusMode = false }: JournalViewP
     (m) => !dismissedMissedIds.has(m.id),
   );
   const snoozeDurationLabel = formatMissedSnoozeDuration(snoozeMinutes, language);
-  const daysWithNotesLabel =
-    totalDaysWithNotes === 1
-      ? t('daysWithNotesOne')
-      : t('daysWithNotes', { count: totalDaysWithNotes });
+  const daysWithNotesLabel = tp('daysWithNotes', totalDaysWithNotes);
 
   const canvasClass = [
     'note-canvas',
@@ -302,9 +299,7 @@ export function JournalView({ compact = false, focusMode = false }: JournalViewP
               <Bell size={15} aria-hidden="true" />
             )}
             <span className="jv-missed__text">
-              {visibleMissed.length === 1
-                ? t('journalMissedOne')
-                : t('journalMissedMany', { count: visibleMissed.length })}
+              {tp('journalMissed', visibleMissed.length)}
             </span>
             <button
               type="button"
@@ -603,6 +598,7 @@ export function JournalView({ compact = false, focusMode = false }: JournalViewP
             <input
               type="date"
               className="b-field"
+              // oxlint-disable-next-line jsx-a11y/no-autofocus -- the first control of a dialog the user has just opened: focus moves into it (WAI-ARIA APG dialog)
               autoFocus
               data-testid="journal-jump-date-input"
               value={jumpDate}

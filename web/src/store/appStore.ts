@@ -1,7 +1,7 @@
 import { invoke } from '@tauri-apps/api/core';
 import { create } from 'zustand';
 import type { ToastItem } from '@/components';
-import { normalizePolishCountdown, translate } from '@/i18n';
+import { normalizePolishCountdown, translate, translatePlural } from '@/i18n';
 import { createNewPage as createNewPageRpc } from '@/rpc/createNewPage';
 import { findVaultAttachment } from '@/shell/assetUrls';
 import { flushActiveEdits, settleWithin } from '@/shell/draftFlush';
@@ -5808,9 +5808,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         if (res.needsConfirmation) {
           get().pushToast({
             id: `sync-guard-${Date.now()}`,
-            message: translate(language, 'settingsSyncGuardBanner', {
-              count: (res.pendingDeletions ?? []).length,
-            }),
+            message: translatePlural(language, 'settingsSyncGuardBanner', (res.pendingDeletions ?? []).length),
             tone: 'warning',
           });
         } else if (!res.ok) {
@@ -5824,8 +5822,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         } else if (res.conflicts > 0) {
           get().pushToast({
             id: `sync-${Date.now()}`,
-            message: translate(language, 'syncToastConflict', {
-              count: res.conflicts,
+            message: translatePlural(language, 'syncToastConflict', res.conflicts, {
               uploaded: res.uploaded,
               downloaded: res.downloaded,
               merged: res.merged,
@@ -5942,9 +5939,7 @@ export const useAppStore = create<AppState>((set, get) => ({
           message:
             decision === 'keep'
               ? translate(language, 'settingsSyncGuardKeptToast')
-              : translate(language, 'settingsSyncGuardAllowedToast', {
-                  count: res.deleted || prevCount,
-                }),
+              : translatePlural(language, 'settingsSyncGuardAllowedToast', res.deleted || prevCount),
           tone: 'success',
         });
       } else if (decision === 'allow' && res.needsConfirmation) {
@@ -8732,7 +8727,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     await Promise.all([get().loadCleanupScan(), get().loadTrash(), get().refreshCoreData()]);
     get().pushToast({
       id: `cleanup-trash-${Date.now()}`,
-      message: translate(language, 'lifecycleCleanupTrashedToast', { count: res.trashedCount }),
+      message: translatePlural(language, 'lifecycleCleanupTrashedToast', res.trashedCount),
       tone: 'success',
     });
   },
@@ -9280,7 +9275,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     get().pushToast({
       id: `theme-apply-${Date.now()}`,
       message: res.activeThemePath
-        ? translate(language, 'themePagesAppliedToast', { count: res.appliedTokens })
+        ? translatePlural(language, 'themePagesAppliedToast', res.appliedTokens)
         : translate(language, 'themePagesResetToast'),
       tone: 'success',
     });

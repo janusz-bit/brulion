@@ -29,7 +29,8 @@ describe('TasksView task status menu', () => {
     const checkbox = await within(tasksView).findByRole('checkbox', {
       name: /Zadzwonić do księgowej/,
     });
-    expect(checkbox).toHaveAttribute('aria-haspopup', 'menu');
+    // A checkbox has no popup: the menu belongs to the context-menu gesture, not to the role.
+    expect(checkbox).not.toHaveAttribute('aria-haspopup');
     expect(checkbox).toHaveAttribute('data-task-status', 'todo');
     expect(screen.queryByTestId('task-status-menu')).not.toBeInTheDocument();
 
