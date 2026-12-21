@@ -447,4 +447,54 @@ describe('Wave 7B: Real Native Import, Export & Static Site Publishing UI', () =
     expect(within(ioSection).getByTestId('io-import-dropzone')).toBeInTheDocument();
     expect(await within(ioSection).findByTestId('io-export-plan-preview')).toBeInTheDocument();
   });
+
+  it('typing a long macOS path character-by-character into io-import-source-input does not hit React nested update limit (#185)', async () => {
+    installMockTauriInvoke((cmd) => {
+      if (cmd === 'io_list_capabilities') {
+        return { importers: ALL_19_IMPORTERS, exporters: ALL_12_EXPORTERS };
+      }
+      return undefined;
+    });
+
+    const client = new BrulionClient(createSpyPlatformTransport('macos'));
+    render(<App client={client} />);
+    const ioSection = await openSettingsIoSection();
+    const importCard = await within(ioSection).findByTestId('io-import-card');
+    const sourceInput = within(importCard).getByTestId(
+      'io-import-source-input',
+    ) as HTMLInputElement;
+
+    const errors: string[] = [];
+    const onError = (ev: ErrorEvent) => {
+      ev.preventDefault();
+      errors.push(ev.error instanceof Error ? ev.error.message : ev.message);
+    };
+    window.addEventListener('error', onError);
+    const consoleSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+
+    // 79-character macOS path with Polish diacritics, typed character-by-character without act()
+    // flushing passive effects in between (matching WKWebView rapid discrete input events).
+    const longPath =
+      '/var/folders/q5/xlpmsm3s0x30clpb_kxky0lr0000gn/T/brl-io-GQ2Oqu/Skarbiec żółwia';
+    const setValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
+    expect(setValue).toBeTypeOf('function');
+
+    try {
+      let current = '';
+      for (const ch of Array.from(longPath)) {
+        current += ch;
+        setValue!.call(sourceInput, current);
+        sourceInput.dispatchEvent(new Event('input', { bubbles: true }));
+      }
+    } finally {
+      window.removeEventListener('error', onError);
+    }
+
+    const consoleErrors = consoleSpy.mock.calls.map((args) => args.map(String).join(' '));
+    expect(errors).toEqual([]);
+    expect(
+      consoleErrors.filter((msg) => /Maximum update depth|Minified React error #185/i.test(msg)),
+    ).toEqual([]);
+    expect(sourceInput.value).toBe(longPath);
+  });
 });

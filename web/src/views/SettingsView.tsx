@@ -3447,31 +3447,41 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
     }
   }, [hasParity, nativeTauri, effectiveSection, loadIoCapabilities, loadSyncKeychainStatus]);
 
-  // Debounced CSV auto-analysis for both native Tauri files and WASM memory files
+  const csvAutoAnalyzeActive =
+    effectiveSection === 'io' && importMode === 'files' && selectedImporterId === 'csv';
+  const csvSourcePath = csvAutoAnalyzeActive ? importSourcePath.trim() : '';
+  const csvWasmFiles = csvAutoAnalyzeActive ? wasmImportFiles : null;
+  const csvStateDirtyRef = useRef(false);
+
+  // Debounced CSV auto-analysis for both native Tauri files and WASM memory files.
+  // Only depend on `importSourcePath` while the CSV importer is active and skip redundant null
+  // resets so rapid typing of long paths never triggers React 19's nested-update limit (#185).
   useEffect(() => {
-    if (effectiveSection !== 'io' || importMode !== 'files' || selectedImporterId !== 'csv') {
+    const clearCsvStateIfDirty = () => {
+      if (!csvStateDirtyRef.current) return;
+      csvStateDirtyRef.current = false;
       setCsvAnalysis(null);
       setCsvAnalysisError(null);
       setCsvAnalyzing(false);
+    };
+
+    if (!csvAutoAnalyzeActive) {
+      clearCsvStateIfDirty();
       return;
     }
 
-    const trimmedPath = importSourcePath.trim();
-    if (nativeTauri && !trimmedPath) {
-      setCsvAnalysis(null);
-      setCsvAnalysisError(null);
-      setCsvAnalyzing(false);
+    if (nativeTauri && !csvSourcePath) {
+      clearCsvStateIfDirty();
       return;
     }
-    if (!nativeTauri && wasmImportFiles.length === 0) {
-      setCsvAnalysis(null);
-      setCsvAnalysisError(null);
-      setCsvAnalyzing(false);
+    if (!nativeTauri && (!csvWasmFiles || csvWasmFiles.length === 0)) {
+      clearCsvStateIfDirty();
       return;
     }
 
     let cancelled = false;
     const timer = window.setTimeout(() => {
+      csvStateDirtyRef.current = true;
       setCsvAnalyzing(true);
       setCsvAnalysisError(null);
       const parseOpts: CsvImportOptionsDto | undefined =
@@ -3486,9 +3496,9 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
           : undefined;
 
       const req = nativeTauri
-        ? ioAnalyzeCsvFile({ sourcePath: trimmedPath, options: parseOpts })
+        ? ioAnalyzeCsvFile({ sourcePath: csvSourcePath, options: parseOpts })
         : analyzeCsvMemory({
-            files: wasmImportFiles.map(({ path, contentBase64 }) => ({ path, contentBase64 })),
+            files: (csvWasmFiles ?? []).map(({ path, contentBase64 }) => ({ path, contentBase64 })),
             options: parseOpts,
           });
 
@@ -3514,12 +3524,10 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
       window.clearTimeout(timer);
     };
   }, [
-    effectiveSection,
-    importMode,
-    selectedImporterId,
+    csvAutoAnalyzeActive,
     nativeTauri,
-    importSourcePath,
-    wasmImportFiles,
+    csvSourcePath,
+    csvWasmFiles,
     csvOptions.separator,
     csvOptions.encoding,
     csvOptions.header,
