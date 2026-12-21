@@ -119,7 +119,6 @@ export function AndroidBatteryOptimizationRow({
         <Chip
           kind={chipKind}
           data-testid={`${testIdPrefix}-status`}
-          data-battery-state={batteryState}
         >
           {chipLabel}
         </Chip>

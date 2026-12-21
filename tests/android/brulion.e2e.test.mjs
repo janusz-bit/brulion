@@ -1127,108 +1127,117 @@ e2e('the index cache is written on background and used by the next cold start', 
 
 e2e('Settings shows live Android battery optimisation status and refreshes on focus', async () => {
   await app.launch();
-  await app.waitForSelector(tid('journal-day-today'), { timeoutMs: 60_000 });
-
-  const initialNative = await app.evaluate(() =>
-    window.__TAURI_INTERNALS__.invoke('plugin:brulion-android|is_ignoring_battery_optimizations'),
-  );
-  assert.equal(
-    typeof initialNative?.granted,
-    'boolean',
-    `is_ignoring_battery_optimizations returned { granted: boolean }, got ${JSON.stringify(initialNative)}`,
-  );
-  const initialState = initialNative.granted ? 'exempt' : 'optimized';
-
-  // Open Settings -> section list (backing out if Settings opens directly on a section).
-  await app.tap(tid('mobile-avatar-btn'));
-  await app.waitForSelector(tid('mobile-drawer'));
-  await app.tap(tid('mobile-drawer-settings-btn'));
-  await app.waitForGone(tid('mobile-drawer'), { timeoutMs: 10_000 }).catch(() => {});
-  await app.waitForSelector(tid('settings-view'), { timeoutMs: 15_000 });
-  if (!(await app.exists(tid('settings-nav-reminders')))) {
-    if (await app.exists(tid('mobile-back-btn'))) {
-      await app.tap(tid('mobile-back-btn'));
-    } else if (await app.exists(tid('mobile-settings-back-crumb'))) {
-      await app.tap(tid('mobile-settings-back-crumb'));
-    }
-    await app.waitForSelector(tid('settings-nav-reminders'), { timeoutMs: 15_000 });
-  }
-  await app.tap(tid('settings-nav-reminders'));
-  await app.waitForSelector(tid('settings-reminders-battery'), { timeoutMs: 15_000 });
-
-  await app.waitFor(
-    (sel, expected) => document.querySelector(sel)?.getAttribute('data-battery-state') === expected,
-    {
-      args: [tid('settings-reminders-battery-status'), initialState],
-      timeoutMs: 15_000,
-      message: `reminders battery optimisation row to settle to ${initialState}`,
-    },
-  );
-  const btnDisabled = await app.evaluate(
-    (sel) => Boolean(document.querySelector(sel)?.hasAttribute('disabled')),
-    tid('settings-reminders-battery-btn'),
-  );
-  assert.equal(btnDisabled, false, 'battery optimisation settings button is enabled');
-  const remOverflow = await hasNoHorizontalOverflow();
-  assert.ok(
-    remOverflow.scrollWidth <= remOverflow.clientWidth,
-    `Settings -> Reminders overflows with battery row: ${JSON.stringify(remOverflow)}`,
-  );
-  await app.screenshot('settings-reminders-battery');
-
-  // Toggle Doze whitelist via adb and assert live refresh on focus.
-  const toggledTarget = !initialNative.granted;
-  const toggleFlag = toggledTarget ? `+${PACKAGE}` : `-${PACKAGE}`;
-  const restoreFlag = initialNative.granted ? `+${PACKAGE}` : `-${PACKAGE}`;
   try {
-    await adb.shell(`dumpsys deviceidle whitelist ${toggleFlag}`);
-    const afterNative = await app.evaluate(() =>
+    await app.waitForSelector(tid('journal-day-today'), { timeoutMs: 60_000 });
+
+    const initialNative = await app.evaluate(() =>
       window.__TAURI_INTERNALS__.invoke('plugin:brulion-android|is_ignoring_battery_optimizations'),
     );
     assert.equal(
-      afterNative?.granted,
-      toggledTarget,
-      `dumpsys deviceidle whitelist ${toggleFlag} must flip PowerManager.isIgnoringBatteryOptimizations to ${toggledTarget} (got ${JSON.stringify(afterNative)})`,
+      typeof initialNative?.granted,
+      'boolean',
+      `is_ignoring_battery_optimizations returned { granted: boolean }, got ${JSON.stringify(initialNative)}`,
     );
-    await app.evaluate(() => window.dispatchEvent(new Event('focus')));
+    const initialState = initialNative.granted ? 'exempt' : 'optimized';
+
+    // Open Settings -> section list (backing out if Settings opens directly on a section).
+    await app.tap(tid('mobile-avatar-btn'));
+    await app.waitForSelector(tid('mobile-drawer'));
+    await app.tap(tid('mobile-drawer-settings-btn'));
+    await app.waitForGone(tid('mobile-drawer'), { timeoutMs: 10_000 }).catch(() => {});
+    await app.waitForSelector(tid('settings-view'), { timeoutMs: 15_000 });
+    if (!(await app.exists(tid('settings-nav-reminders')))) {
+      if (await app.exists(tid('mobile-back-btn'))) {
+        await app.tap(tid('mobile-back-btn'));
+      } else if (await app.exists(tid('mobile-settings-back-crumb'))) {
+        await app.tap(tid('mobile-settings-back-crumb'));
+      }
+      await app.waitForSelector(tid('settings-nav-reminders'), { timeoutMs: 15_000 });
+    }
+    await app.tap(tid('settings-nav-reminders'));
+    await app.waitForSelector(tid('settings-reminders-battery'), { timeoutMs: 15_000 });
+
     await app.waitFor(
-      (sel, expected) =>
-        document.querySelector(sel)?.getAttribute('data-battery-state') === expected,
+      (sel, expected) => document.querySelector(sel)?.getAttribute('data-battery-state') === expected,
       {
-        args: [tid('settings-reminders-battery-status'), toggledTarget ? 'exempt' : 'optimized'],
+        args: [tid('settings-reminders-battery'), initialState],
         timeoutMs: 15_000,
-        message: `reminders battery row to refresh to ${toggledTarget ? 'exempt' : 'optimized'} on focus`,
+        message: `reminders battery optimisation row to settle to ${initialState}`,
       },
     );
-    await app.screenshot('settings-reminders-battery-toggled');
+    const chipText = await app.evaluate(
+      (sel) => (document.querySelector(sel)?.textContent ?? '').trim(),
+      tid('settings-reminders-battery-status'),
+    );
+    assert.ok(chipText.length > 0, 'battery optimisation status chip renders non-empty text');
+    const btnDisabled = await app.evaluate(
+      (sel) => Boolean(document.querySelector(sel)?.hasAttribute('disabled')),
+      tid('settings-reminders-battery-btn'),
+    );
+    assert.equal(btnDisabled, false, 'battery optimisation settings button is enabled');
+    const remOverflow = await hasNoHorizontalOverflow();
+    assert.ok(
+      remOverflow.scrollWidth <= remOverflow.clientWidth,
+      `Settings -> Reminders overflows with battery row: ${JSON.stringify(remOverflow)}`,
+    );
+    await app.screenshot('settings-reminders-battery');
+
+    // Toggle Doze whitelist via adb and assert live refresh on focus.
+    const toggledTarget = !initialNative.granted;
+    const toggleFlag = toggledTarget ? `+${PACKAGE}` : `-${PACKAGE}`;
+    const restoreFlag = initialNative.granted ? `+${PACKAGE}` : `-${PACKAGE}`;
+    try {
+      await adb.shell(`dumpsys deviceidle whitelist ${toggleFlag}`);
+      const afterNative = await app.evaluate(() =>
+        window.__TAURI_INTERNALS__.invoke('plugin:brulion-android|is_ignoring_battery_optimizations'),
+      );
+      assert.equal(
+        afterNative?.granted,
+        toggledTarget,
+        `dumpsys deviceidle whitelist ${toggleFlag} must flip PowerManager.isIgnoringBatteryOptimizations to ${toggledTarget} (got ${JSON.stringify(afterNative)})`,
+      );
+      await app.evaluate(() => window.dispatchEvent(new Event('focus')));
+      await app.waitFor(
+        (sel, expected) =>
+          document.querySelector(sel)?.getAttribute('data-battery-state') === expected,
+        {
+          args: [tid('settings-reminders-battery'), toggledTarget ? 'exempt' : 'optimized'],
+          timeoutMs: 15_000,
+          message: `reminders battery row to refresh to ${toggledTarget ? 'exempt' : 'optimized'} on focus`,
+        },
+      );
+      await app.screenshot('settings-reminders-battery-toggled');
+    } finally {
+      await adb.shell(`dumpsys deviceidle whitelist ${restoreFlag}`).catch(() => {});
+    }
+
+    // Also check Settings -> Android -> Background services shows the matching live row.
+    await app.tap(tid('mobile-back-btn'));
+    await app.waitForSelector(tid('settings-nav-android'), { timeoutMs: 15_000 });
+    await app.tap(tid('settings-nav-android'));
+    await app.waitForSelector(tid('settings-android-battery'), { timeoutMs: 15_000 });
+    await app.waitFor(
+      (sel, expected) => document.querySelector(sel)?.getAttribute('data-battery-state') === expected,
+      {
+        args: [tid('settings-android-battery'), initialState],
+        timeoutMs: 15_000,
+        message: `Android section battery row to settle to ${initialState}`,
+      },
+    );
+    const androidOverflow = await hasNoHorizontalOverflow();
+    assert.ok(
+      androidOverflow.scrollWidth <= androidOverflow.clientWidth,
+      `Settings -> Android overflows with battery row: ${JSON.stringify(androidOverflow)}`,
+    );
+
+    // Return cleanly to root Journal for subsequent tests.
+    await app.tap(tid('mobile-back-btn'));
+    await app.waitForSelector(tid('settings-nav-reminders'), { timeoutMs: 15_000 });
+    await app.tap(tid('mobile-back-btn'));
+    await app.waitForSelector(tid('journal-day-today'), { timeoutMs: 15_000 });
   } finally {
-    await adb.shell(`dumpsys deviceidle whitelist ${restoreFlag}`).catch(() => {});
+    await app.forceStop().catch(() => {});
   }
-
-  // Also check Settings -> Android -> Background services shows the matching live row.
-  await app.tap(tid('mobile-back-btn'));
-  await app.waitForSelector(tid('settings-nav-android'), { timeoutMs: 15_000 });
-  await app.tap(tid('settings-nav-android'));
-  await app.waitForSelector(tid('settings-android-battery'), { timeoutMs: 15_000 });
-  await app.waitFor(
-    (sel, expected) => document.querySelector(sel)?.getAttribute('data-battery-state') === expected,
-    {
-      args: [tid('settings-android-battery-status'), initialState],
-      timeoutMs: 15_000,
-      message: `Android section battery row to settle to ${initialState}`,
-    },
-  );
-  const androidOverflow = await hasNoHorizontalOverflow();
-  assert.ok(
-    androidOverflow.scrollWidth <= androidOverflow.clientWidth,
-    `Settings -> Android overflows with battery row: ${JSON.stringify(androidOverflow)}`,
-  );
-
-  // Return cleanly to root Journal for subsequent tests.
-  await app.tap(tid('mobile-back-btn'));
-  await app.waitForSelector(tid('settings-nav-reminders'), { timeoutMs: 15_000 });
-  await app.tap(tid('mobile-back-btn'));
-  await app.waitForSelector(tid('journal-day-today'), { timeoutMs: 15_000 });
 });
 
 e2e('mobile QA sweep covers all reachable views, all 20 Android Settings sections, and pairwise options', async (t) => {
