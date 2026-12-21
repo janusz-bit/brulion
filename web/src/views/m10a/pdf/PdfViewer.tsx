@@ -198,7 +198,7 @@ function PdfPageCard({
     return synthesizeTextSpans(fileName, pageNumber, excerpt, rendered?.plainText);
   }, [rendered, fileName, pageNumber, excerpt]);
 
-  const heightPx = Math.round(widthPx * ratio);
+  const heightPx = Math.max(1, Math.round(widthPx * ratio));
 
   // Render high-DPI bitmap or vector fallback page onto <canvas> using CSS custom property tokens
   useEffect(() => {

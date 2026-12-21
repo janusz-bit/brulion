@@ -433,4 +433,31 @@ describe('AttachmentsView (Media, Images & PDF Gallery)', () => {
       );
     });
   });
+
+  it('does not trap Tab back into the drawer while the fullscreen ImageLightbox is open on top', async () => {
+    setViewportWidth(1280);
+    const client = new BrulionClient(createMockTransport());
+    render(<App client={client} />);
+    await screen.findByTestId('journal-view');
+
+    fireEvent.click(
+      within(screen.getByTestId('desktop-rail')).getByRole('button', { name: 'Załączniki' }),
+    );
+    const view = await screen.findByTestId('attachments-view');
+    const imgCard = within(view).getByTestId('attachment-card-att-nocny2-layers');
+    fireEvent.click(within(imgCard).getByRole('button', { name: 'nocny2-layers-diagram.svg' }));
+
+    const drawer = await screen.findByTestId('attachment-preview-drawer');
+    fireEvent.click(within(drawer).getByTestId('attachment-image-open'));
+
+    const lightbox = await screen.findByTestId('ofm-image-lightbox');
+    const closeLightboxBtn = within(lightbox).getByRole('button', { name: 'Zamknij' });
+    closeLightboxBtn.focus();
+    expect(document.activeElement).toBe(closeLightboxBtn);
+
+    const tabEvent = new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true });
+    window.dispatchEvent(tabEvent);
+    expect(tabEvent.defaultPrevented).toBe(false);
+    expect(drawer.contains(document.activeElement)).toBe(false);
+  });
 });

@@ -500,12 +500,15 @@ export function AttachmentsView() {
   }, []);
   useOverlay(drawerOpen, {
     blocking: true,
-    // The fullscreen picture viewer is on top and takes Escape for itself.
+    // The fullscreen picture viewer is on top and takes Escape and Tab for itself.
     onEscape: () => {
       if (imageViewerOpen) return false;
       setSelectedId(null);
     },
-    onTab: handleDrawerTab,
+    onTab: (event) => {
+      if (imageViewerOpen) return;
+      handleDrawerTab(event);
+    },
   });
   useFocusReturn(drawerOpen, drawerRef);
   useEffect(() => {
