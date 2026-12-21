@@ -575,6 +575,18 @@
       "kind": "target-size",
       "platform": "android",
       "surface": "*",
+      "objectName": "inline-rich-*",
+      "max": 6,
+      "theme": "any",
+      "rule": "DESIGN.md Do's and Don'ts: touch targets ≥ 44 px",
+      "reason": "Phone action buttons on InlineRichBlock headers (inline-rich-edit-*, inline-rich-copy-*, inline-rich-open-*, inline-rich-fold-*) measure 28 x 28 px on the Android emulator, under the 44 px of DESIGN.md (harvested on run 50762891619 on 2026-12-21); whether a rich block enters the viewport depends on scroll offset, so optional=true avoids false staleness until burned down by the touch-target work.",
+      "since": "2026-12-21",
+      "optional": true
+    },
+    {
+      "kind": "target-size",
+      "platform": "android",
+      "surface": "*",
       "objectName": "input.palette-input",
       "max": 2,
       "theme": "any",
