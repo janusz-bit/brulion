@@ -325,17 +325,17 @@ describe('players outside a note never load a file the WebView cannot play', () 
       fireEvent.click(
         within(within(view).getByTestId(`attachment-card-${id}`)).getByRole('button', { name }),
       );
-      const drawer = await within(view).findByTestId('attachment-preview-drawer');
+      const drawer = await screen.findByTestId('attachment-preview-drawer');
       return within(drawer).getByTestId('media-player-panel');
     }
 
-    function closePreview(view: HTMLElement) {
+    function closePreview() {
       fireEvent.click(
-        within(within(view).getByTestId('attachment-preview-drawer')).getByRole('button', {
+        within(screen.getByTestId('attachment-preview-drawer')).getByRole('button', {
           name: 'Zamknij',
         }),
       );
-      expect(within(view).queryByTestId('attachment-preview-drawer')).toBeNull();
+      expect(screen.queryByTestId('attachment-preview-drawer')).toBeNull();
     }
 
     it('makes no <audio> or <video> for a recording and says the file cannot be played', async () => {
@@ -352,7 +352,7 @@ describe('players outside a note never load a file the WebView cannot play', () 
         const error = within(panel).getByRole('alert');
         expect(error).toHaveTextContent(CANNOT_PLAY);
         expect(error).toHaveClass('rich-error-inline');
-        closePreview(view);
+        closePreview();
       }
     });
 
@@ -363,14 +363,14 @@ describe('players outside a note never load a file the WebView cannot play', () 
       let panel = await openPreview(view, 'att-voice-standup', 'notatka-glosowa-2026-12-07.m4a');
       expect(within(panel).getByTestId('media-audio-player').tagName).toBe('AUDIO');
       expect(within(panel).queryByRole('alert')).toBeNull();
-      closePreview(view);
+      closePreview();
 
       panel = await openPreview(view, VIDEO_ITEM.id, VIDEO_ITEM.name);
       const video = within(panel).getByTestId('media-video-player');
       expect(video.tagName).toBe('VIDEO');
       expect(video).toHaveAttribute('src', assetUrl(VIDEO_ITEM.path));
       expect(within(panel).getByTestId('media-open-fullscreen-btn')).toBeInTheDocument();
-      closePreview(view);
+      closePreview();
 
       // The app's own voice note is a sound although its file is a `.webm`.
       panel = await openPreview(view, VOICE_ITEM.id, VOICE_ITEM.name);

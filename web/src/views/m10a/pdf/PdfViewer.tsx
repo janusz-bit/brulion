@@ -198,7 +198,7 @@ function PdfPageCard({
     return synthesizeTextSpans(fileName, pageNumber, excerpt, rendered?.plainText);
   }, [rendered, fileName, pageNumber, excerpt]);
 
-  const heightPx = Math.round(widthPx * ratio);
+  const heightPx = Math.max(1, Math.round(widthPx * ratio));
 
   // Render high-DPI bitmap or vector fallback page onto <canvas> using CSS custom property tokens
   useEffect(() => {
@@ -318,7 +318,9 @@ function PdfPageCard({
       style={
         {
           '--m10a-page-w': `${widthPx}px`,
-          '--m10a-page-ratio': String(ratio),
+          // CSS `aspect-ratio` is width / height, while `ratio` (and so the bitmap) is height / width:
+          // handing `ratio` over unchanged squashed every portrait page into a landscape box.
+          '--m10a-page-ratio': String(widthPx / heightPx),
         } as CSSProperties
       }
       onMouseUp={handleMouseUp}

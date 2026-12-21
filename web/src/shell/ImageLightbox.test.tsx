@@ -950,7 +950,7 @@ describe('the views that open the lightbox', () => {
     const view = await screen.findByTestId('attachments-view');
     const card = within(view).getByTestId('attachment-card-att-nocny2-layers');
     fireEvent.click(within(card).getByRole('button', { name: 'nocny2-layers-diagram.svg' }));
-    const drawer = await within(view).findByTestId('attachment-preview-drawer');
+    const drawer = await screen.findByTestId('attachment-preview-drawer');
     const preview = within(drawer).getByTestId('attachment-image-preview');
     expect(screen.queryByTestId('ofm-image-lightbox')).not.toBeInTheDocument();
 
@@ -970,7 +970,7 @@ describe('the views that open the lightbox', () => {
     // Escape closes the viewer and leaves the drawer; the next one closes the drawer.
     fireEvent.keyDown(dialog, { key: 'Escape' });
     expect(screen.queryByTestId('ofm-image-lightbox')).not.toBeInTheDocument();
-    expect(within(view).getByTestId('attachment-preview-drawer')).toBeInTheDocument();
+    expect(screen.getByTestId('attachment-preview-drawer')).toBeInTheDocument();
     expect(open).toHaveFocus();
 
     // Android Back: the viewer first, then the drawer.
@@ -980,9 +980,9 @@ describe('the views that open the lightbox', () => {
       expect(handleAndroidBack()).toBe(true);
     });
     expect(screen.queryByTestId('ofm-image-lightbox')).not.toBeInTheDocument();
-    expect(within(view).getByTestId('attachment-preview-drawer')).toBeInTheDocument();
+    expect(screen.getByTestId('attachment-preview-drawer')).toBeInTheDocument();
 
     fireEvent.keyDown(window, { key: 'Escape' });
-    expect(within(view).queryByTestId('attachment-preview-drawer')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('attachment-preview-drawer')).not.toBeInTheDocument();
   }, 20_000); // The whole app is rendered and the attachments' view loaded: slow on a loaded runner.
 });

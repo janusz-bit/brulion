@@ -292,3 +292,46 @@ describe('PdfViewer canvas drops late bitmap loads', () => {
     expect(drawImage).toHaveBeenCalledTimes(1);
   });
 });
+
+describe('PdfViewer page proportions', () => {
+  beforeEach(() => {
+    rpcMocks.isTauriRuntime.mockReturnValue(true);
+    rpcMocks.pdfRenderPage.mockReset();
+  });
+
+  /** CSS `aspect-ratio` is width / height: a portrait page must give a value below 1. */
+  function pageRatioOf(testId: string): number {
+    const style = screen.getByTestId(testId).getAttribute('style') ?? '';
+    const match = /--m10a-page-ratio:\s*([0-9.]+)/.exec(style);
+    expect(match, style).not.toBeNull();
+    return Number(match![1]);
+  }
+
+  it('gives a portrait US Letter page (612×792) a CSS aspect-ratio below 1 and a portrait bitmap', async () => {
+    rpcMocks.pdfRenderPage.mockResolvedValue({ ...PAGE_A, width: 612, height: 792 });
+    render(<PdfViewer {...baseProps(FILE_A)} />);
+    await waitFor(() => expect(screen.getByTestId('pdf-page-canvas-1')).toBeInTheDocument());
+    await waitFor(() => expect(pageRatioOf('pdf-page-1')).toBeCloseTo(612 / 792, 2));
+
+    const canvas = screen.getByTestId('pdf-page-canvas-1') as HTMLCanvasElement;
+    expect(canvas.height).toBeGreaterThan(canvas.width);
+    // The CSS box has the bitmap's proportions, so the bitmap is never stretched.
+    expect(pageRatioOf('pdf-page-1')).toBeCloseTo(canvas.width / canvas.height, 2);
+  });
+
+  it('gives a landscape page (792×612) a CSS aspect-ratio above 1', async () => {
+    rpcMocks.pdfRenderPage.mockResolvedValue({ ...PAGE_A, width: 792, height: 612 });
+    render(<PdfViewer {...baseProps(FILE_A)} />);
+    await waitFor(() => expect(pageRatioOf('pdf-page-1')).toBeCloseTo(792 / 612, 2));
+    const canvas = screen.getByTestId('pdf-page-canvas-1') as HTMLCanvasElement;
+    expect(canvas.width).toBeGreaterThan(canvas.height);
+  });
+
+  it('keeps the A4 proportions before the first render arrives', () => {
+    rpcMocks.pdfRenderPage.mockReturnValue(new Promise(() => {}));
+    render(<PdfViewer {...baseProps(FILE_A)} />);
+    expect(pageRatioOf('pdf-page-1')).toBeCloseTo(1 / 1.414, 2);
+    const canvas = screen.getByTestId('pdf-page-canvas-1') as HTMLCanvasElement;
+    expect(canvas.height).toBeGreaterThan(canvas.width);
+  });
+});
