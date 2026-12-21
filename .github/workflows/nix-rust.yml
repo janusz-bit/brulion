@@ -26,6 +26,8 @@ on:
       - scripts/update-nix-npm-hash.sh
       - tests/scripts/tst_android_sign.sh
       - tests/scripts/fdroid-fixture-apk.py
+      # The stand-in build nix/packages/ci-app.nix is evaluated on.
+      - tests/scripts/fixtures/ci-app/**
       # The agent checks.x86_64-linux.acp-vm runs (nix/tests/acp-vm.nix).
       - scripts/ux-bench/fake-agent.mjs
       - .github/workflows/nix-rust.yml
@@ -42,6 +44,8 @@ on:
       - scripts/update-nix-npm-hash.sh
       - tests/scripts/tst_android_sign.sh
       - tests/scripts/fdroid-fixture-apk.py
+      # The stand-in build nix/packages/ci-app.nix is evaluated on.
+      - tests/scripts/fixtures/ci-app/**
       # The agent checks.x86_64-linux.acp-vm runs (nix/tests/acp-vm.nix).
       - scripts/ux-bench/fake-agent.mjs
       - .github/workflows/nix-rust.yml
@@ -78,6 +82,12 @@ jobs:
 
       - name: Check flake evaluation
         run: nix flake check -L --no-build
+
+      # The wrapper that runs a CI-built desktop binary on NixOS without compiling (scripts/ci-build.sh
+      # fetch --wrap yes): evaluated on a stand-in build. Its library list is the release package's
+      # (nix/packages/desktop-runtime-inputs.nix); the aarch64 job of desktop-e2e.yml builds it for real.
+      - name: Evaluate the CI-build wrapper (nix/packages/ci-app.nix)
+        run: nix-instantiate nix/packages/ci-app.nix --arg src ./tests/scripts/fixtures/ci-app
 
       # Builds .#brulion-android-sign and signs fixture APKs/AABs with throwaway keys: the signing
       # variables of scripts/tauri-android-build.sh in its order, --help against that script.

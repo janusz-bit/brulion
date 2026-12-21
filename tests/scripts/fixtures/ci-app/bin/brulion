@@ -1,0 +1,2 @@
+#!/bin/sh
+echo "brulion (a stand-in for the CI-built app)"

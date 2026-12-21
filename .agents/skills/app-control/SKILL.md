@@ -85,11 +85,54 @@ scripts/app-control.sh down                     # stop and remove the instance (
   | insets, the keyboard, the back gesture, native reminders, sharing | Android (`e2e-android`, `tests/android/`), else MANUAL | `Android emulator`, `Android device` |
 
 - Action-and-proof recipes: `.agents/skills/app-control/references/feature-map.md`. Running a CI
-  desktop build on a host that cannot compile: `.agents/skills/app-control/references/real-app-without-compiling.md`.
+  desktop build on a host that cannot compile (`up --pr N`):
+  `.agents/skills/app-control/references/real-app-without-compiling.md`.
+
+## Scenes: named pictures in both themes, labelled, compared by name
+
+`scenes` takes the pictures of a list of named scenes in dark and light at the desktop and the
+phone size, one window size after another (one instance at a time), and writes a label beside each.
+`scripts/app-control-scenes/core.json` is the shipped list (journal, page, tasks, calendar, search,
+all-pages, command-palette-open at both sizes, settings at the desktop's).
+
+```bash
+scripts/app-control.sh scenes scripts/app-control-scenes/core.json --out /tmp/after    # your build
+scripts/app-control.sh scenes scripts/app-control-scenes/core.json --out /tmp/before --branch main
+scripts/app-control.sh diff /tmp/before /tmp/after --out /tmp/diff                      # diff.md, diff.json
+scripts/app-control.sh label shot.png --source browser-build --theme dark               # a picture made otherwise
+```
+
+- **Files:** `<scene>--<theme>--<WxH>.png`, its label `….png.json` and `manifest.json`. The label
+  says the source (`real-app` is only ever written by `scenes`; `browser-build` and `mock` only by
+  `label`), the commit, the real pixel size and `devicePixelRatio`, the theme, the language, the
+  runtime (OS, CPU, distribution, Nix-wrapped or not) and when it was taken. `commit.from` is
+  `ci-build` for a CI build (the build's own `build.json`: the pull request's head and the merge
+  commit CI built) and `checkout` for your own build: that is the checkout's `HEAD` and whether it is
+  dirty, *not proven* to be the binary's (a binary carries no build stamp); a binary from elsewhere
+  has `commit: null`. `settled: false` means the page was still changing when the picture was taken.
+- **Your own list:** a JSON file of `{schema: 1, sizes, themes?, lang?, seed?, scenes: [{name, steps,
+  sizes?, themes?}]}`. A step is one `brulion-cli` command as a list of words
+  (`["app", "navigate", "tasks"]`); `["app", "wait", "--route", "tasks"]` makes it wait for the
+  result. Names are lowercase ASCII with single hyphens (they become file names; `--` separates the
+  parts of a picture's key). The runner owns the theme, the picture and the instance: `app set theme`,
+  `app screenshot`, `app quit`, `--vault`, `--profile` and `--socket` are refused, and so is any
+  unknown key, with the JSON path of the problem (`node scripts/app-control-scenes.mjs validate
+  <file>` checks a list and prints its shots). `seed` is `"qa-vault"` (the QA notebook of the
+  sweeps) or a folder of `.md` files beside the list.
+- **`diff` pairs by name**, never by order: `identical`, `changed` (with the count, the share, the
+  box and `<key>.diff.png`: the before picture dimmed, changed pixels red), `size-changed`, `added`,
+  `removed`. A missing or false label is exit 2. It warns when the two sets differ in source
+  (`mock` against `real-app` is not a before/after of the app), distribution, CPU, Nix wrapping,
+  language or day, when both are the same commit, or when a picture was not settled.
+  `--tolerance N` lets a channel differ by N; `--fail-on-change` makes a difference exit 1.
+- **A pull request's evidence:** `scenes … --out before` with the base build and `--out after` with
+  yours, `diff`, then paste `diff.md` and the pictures the change is about (Read them first). Say
+  which label each picture has (`real-app`, `browser-build`, `mock`) and its commit.
 
 ## Before/after screenshots for a pull request
 
-A UI change needs pictures of the desktop and the phone width, before and after (CLAUDE.md).
+A UI change needs pictures of the desktop and the phone width, before and after (CLAUDE.md). With
+`scenes` above that is two commands and a `diff`; by hand:
 
 1. **Before, first.** With the base built, take the pictures you will change:
    `up`, go to the view, `shot before-desktop.png`; `up --name phone --size 412x915`, the same,
@@ -109,6 +152,24 @@ A UI change needs pictures of the desktop and the phone width, before and after 
    git push origin "$(git commit-tree "$tree" -m 'PR screenshots'):refs/heads/pr-shots/<topic>"
    # ![before](https://raw.githubusercontent.com/janusz-bit/brulion/pr-shots/<topic>/before-desktop.png)
    ```
+
+## A pull request's build, without compiling
+
+CI publishes the Linux desktop binary of every pull request that touches the app (the
+`brulion-desktop-linux-x86_64` and `-aarch64` artifacts of `desktop-e2e.yml`, with `brulion-cli`, the
+dictionaries and a `build.json`). One command fetches it, checks it and runs it:
+
+```bash
+scripts/app-control.sh up --pr 942 [--size 412x915]     # gh login needed; also --run ID, --commit SHA, --branch main
+scripts/app-control.sh scenes scripts/app-control-scenes/core.json --pr 942 --out /tmp/after
+```
+
+On NixOS it is wrapped with its libraries from the nixpkgs `flake.lock` pins (fetched, nothing
+compiled; `nix/packages/ci-app.nix`), so this works on a Raspberry Pi 4 too. Exit codes of
+`scripts/ci-build.sh fetch`: 3 when there is no build (the pull request touched none of the paths that
+start the workflow, the artifact expired after 7 days, the run is still building), 1 when the
+download fails its checksums or is for another CPU, 2 for a missing `gh` login. The build is a
+debug build of the pull request's merge commit; `up` prints its commit and CI run.
 
 ## When something is off
 

@@ -15,6 +15,11 @@
 #     --object-name testid named in the skills;
 #   - tests/scripts/tst_design_tokens.py: DESIGN.md, web/src/styles/tokens.css and the palette of
 #     rust/crates/brulion-app-ui agree, and DESIGN.md names only carriers that exist;
+#   - tests/scripts/tst_ci_build.sh: scripts/ci-build.sh (pack, fetch) and `scripts/app-control.sh up --pr`
+#     against stand-ins for gh, the app and brulion-cli, and the Nix wrapper's shared list of libraries;
+#   - tests/scripts/tst_app_control_scenes.mjs (the `app-control-unit` job): the scene list, labels and
+#     by-name picture comparison of `scripts/app-control.sh scenes | diff | label`, and `scenes` against
+#     stand-ins for the app;
 #   - tests/scripts/tst_recursion_audit.py: scripts/recursion-audit.py static recursion/stack-budget
 #     audit for untrusted-input parser crates and scripts/recursion-audit-allowlist.txt;
 #   - tests/scripts/tst_devloop.sh: scripts/devloop.sh isolated verification gate;
@@ -32,6 +37,16 @@ on:
       - scripts/recursion-audit.py
       - scripts/recursion-audit-allowlist.txt
       - scripts/devloop.sh
+      - scripts/app-control.sh
+      - scripts/app-control-scenes.mjs
+      - scripts/app-control-scenes/**
+      - scripts/ci-build.sh
+      - tests/desktop/lib/png.mjs
+      - tests/desktop/lib/scenes.mjs
+      - tests/scripts/fixtures/**
+      - nix/packages/tauri.nix
+      - nix/packages/ci-app-wrap.nix
+      - nix/packages/desktop-runtime-inputs.nix
       - docs/PRIVACY.md
       - rust/crates/brulion-markdown/src/**
       - rust/crates/brulion-calc/src/**
@@ -82,6 +97,16 @@ on:
       - scripts/recursion-audit.py
       - scripts/recursion-audit-allowlist.txt
       - scripts/devloop.sh
+      - scripts/app-control.sh
+      - scripts/app-control-scenes.mjs
+      - scripts/app-control-scenes/**
+      - scripts/ci-build.sh
+      - tests/desktop/lib/png.mjs
+      - tests/desktop/lib/scenes.mjs
+      - tests/scripts/fixtures/**
+      - nix/packages/tauri.nix
+      - nix/packages/ci-app-wrap.nix
+      - nix/packages/desktop-runtime-inputs.nix
       - docs/PRIVACY.md
       - rust/crates/brulion-markdown/src/**
       - rust/crates/brulion-calc/src/**
@@ -177,6 +202,11 @@ jobs:
       - name: Devloop gate script (tst_devloop.sh)
         run: bash tests/scripts/tst_devloop.sh
 
+      - name: CI desktop build, pack and fetch (tst_ci_build.sh)
+        run: |
+          bash -n scripts/ci-build.sh scripts/app-control.sh
+          bash tests/scripts/tst_ci_build.sh
+
   android-unit:
     name: Android E2E helpers' unit tests (node --test)
     runs-on: ubuntu-24.04
@@ -191,3 +221,20 @@ jobs:
       # The files are named: Node 22 no longer takes a folder for the tests in it.
       - name: Unit tests
         run: node --test tests/android/unit/*.test.mjs
+
+  app-control-unit:
+    name: app-control scenes, labels and picture comparison (node --test)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+
+      - name: Syntax
+        run: node --check scripts/app-control-scenes.mjs tests/desktop/lib/scenes.mjs tests/desktop/lib/png.mjs
+
+      - name: Unit tests
+        run: node --test tests/scripts/tst_app_control_scenes.mjs

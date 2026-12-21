@@ -2,119 +2,62 @@
 
 On a memory-constrained host (such as the Raspberry Pi 4, `aarch64`, 3.7 GB RAM), never compile
 Rust, Tauri, or Nix packages locally (`CLAUDE.md` "Resource limits on constrained dev machines").
-Fetch a prebuilt Linux `.deb` from GitHub Actions or a release and wrap it on NixOS without
-compiling anything.
+CI builds the Linux desktop binary of every pull request that touches the app, and one command
+fetches and runs it:
 
-Measured on **2026-12-13** (Raspberry Pi 4, Brulion `0.47.0`) and again on **2026-12-20**
-(Raspberry Pi 4, Brulion `0.53.0`: 242 store paths fetched, 200.6 MiB download, 739.7 MiB
-unpacked, zero compilation, exit 0; the wrapped app started and answered remote-control commands).
+```bash
+scripts/app-control.sh up --pr 942 [--size 412x915]
+scripts/app-control.sh cli app state
+scripts/app-control.sh shot /tmp/shot.png
+scripts/app-control.sh down
+```
 
-## Steps
+`--pr N` (or `--run ID`, `--commit SHA`, `--branch main` for the newest build that still exists,
+`--local TARBALL`) calls `scripts/ci-build.sh fetch`. `scenes … --pr N` takes the labelled pictures
+of a build (SKILL.md "Scenes").
 
-1. **Dispatch or pick a desktop build.**
-   `tauri-desktop.yml` builds all four targets (`include_arm64` defaults to `true`) and uploads
-   `dist-desktop/` for 14 days:
-   - `brulion-tauri-linux-x86_64`
-   - `brulion-tauri-linux-aarch64`
-   - `brulion-tauri-windows-x86_64`
-   - `brulion-tauri-macos-aarch64`
+## What it does
 
-   ```bash
-   gh workflow run tauri-desktop.yml --ref <branch>
-   gh run watch <run-id>
-   ```
+1. **Finds the build.** `gh` (logged in: `gh auth login`; on NixOS `nix shell nixpkgs#gh`) resolves
+   the pull request's head commit, finds its newest `desktop-e2e.yml` run and downloads the artifact
+   `brulion-desktop-linux-<arch>` of this machine's CPU (`x86_64` or `aarch64`). The tarball holds
+   `bin/brulion`, `bin/brulion-cli-rs`, `bin/dictionaries/`, `build.json` and `SHA256SUMS`; it is
+   kept in `${XDG_CACHE_HOME:-~/.cache}/brulion-ci-builds/<commit>-<arch>/` (a second call is served
+   from there).
+2. **Checks it.** Every file against `SHA256SUMS` (a truncated or changed download is exit 1 and
+   removed), `build.json`'s CPU against this machine, and the tarball's member paths. `SHA256SUMS`
+   travels inside the artifact: it finds corruption, not a deliberate swap — the trust is `gh`'s
+   login to this repository's Actions.
+3. **Wraps it on NixOS** (`--wrap auto` when `/etc/NIXOS` exists; `--wrap yes|no` to force):
+   `nix-build nix/packages/ci-app.nix` takes the runtime libraries of the release package
+   (`nix/packages/desktop-runtime-inputs.nix`: WebKitGTK, GTK, libsoup, GStreamer's plugins, the
+   tray library) from the nixpkgs revision `flake.lock` pins, so they come from the binary cache
+   and nothing is compiled, patches the binary to them (`autoPatchelfHook` fails the build for any
+   library it cannot find) and wraps it with the GSettings, GIO and GStreamer environment. It needs
+   neither nix-ld nor the host's libraries. Without Nix, a binary built on Ubuntu 24.04 needs glibc
+   2.39 or newer.
+4. **Starts it** the way `up` always does: its own profile, notebook, Xvfb display and session bus
+   (`Xvfb`, `dbus-run-session` and `setsid` on `PATH`; on a bare NixOS host
+   `nix shell nixpkgs#xorg-server nixpkgs#dbus nixpkgs#nodejs_22`). The instance keeps driving with
+   the `brulion-cli` of the same build.
 
-   Timing observed in runs of 2026-12-16..20: `Package (linux-aarch64)` took 7–13 minutes; whole
-   runs took 15–82 minutes depending on queue and other targets.
+## Measured
 
-2. **Download the `.deb` artifact (or a release `.deb`).**
+- 2026-12-13 (Raspberry Pi 4, Brulion `0.47.0`) and 2026-12-20 (`0.53.0`): a hand-made wrapper of
+  a CI `.deb` fetched 242 store paths (200.6 MiB download, 739.7 MiB unpacked), compiled nothing,
+  and the app started and answered remote-control commands. That wrapper had no GStreamer plugins
+  and no tray library; `ci-app-wrap.nix` has both.
+- Timing of 2026-12-16..20: `Package (linux-aarch64)` took 7–13 minutes warm in `tauri-desktop.yml`
+  (a release build; the pull request artifact is the debug build `desktop-e2e.yml` makes anyway).
 
-   ```bash
-   # From a workflow run (use brulion-tauri-linux-x86_64 on x86_64):
-   gh run download <run-id> -n brulion-tauri-linux-aarch64 -D /tmp/brulion-ci
-   # Or from a published release:
-   gh release download v<version> -p 'Brulion_<version>_arm64.deb' -D /tmp/brulion-ci
-   ```
+## Traps
 
-3. **Download `brulion-cli` from the nearest release.**
-   The `tauri-desktop.yml` artifact contains no `brulion-cli`, and `scripts/app-control.sh up`
-   refuses to start without one (`--cli FILE`, else `rust/target/{release,debug}/brulion-cli-rs`,
-   else `brulion-cli` on `PATH`). No workflow uploads a per-branch CLI on green runs.
-
-   ```bash
-   gh release download v<version> -p 'brulion-cli-<version>-linux-aarch64.tar.gz' -D /tmp/brulion-ci
-   tar -xzf /tmp/brulion-ci/brulion-cli-<version>-linux-aarch64.tar.gz -C /tmp/brulion-ci
-   ```
-
-   A released `brulion-cli` can drive a branch's app as long as the branch did not change the
-   remote-control protocol.
-
-4. **Wrap the `.deb` on NixOS using `flake.lock`'s nixpkgs (zero compilation).**
-   Use the nixpkgs commit pinned in `flake.lock` (`d4f25a3e562008648d45bcf2d70bcc7422cad84e`) so
-   every runtime library hits the binary cache. `mkdir -p $out` is required before `cp -r usr/* $out/`:
-
-   ```nix
-   # /tmp/brulion-ci/wrap-deb.nix
-   { debPath }:
-   let
-     pkgs = import (builtins.fetchTarball
-       "https://github.com/NixOS/nixpkgs/archive/d4f25a3e562008648d45bcf2d70bcc7422cad84e.tar.gz") {};
-   in
-   pkgs.stdenv.mkDerivation {
-     pname = "brulion-prebuilt";
-     version = "ci";
-     src = debPath;
-     dontUnpack = true;
-     nativeBuildInputs = [ pkgs.dpkg pkgs.autoPatchelfHook pkgs.wrapGAppsHook3 ];
-     buildInputs = [
-       pkgs.webkitgtk_4_1
-       pkgs.gtk3
-       pkgs.libsoup_3
-       pkgs.glib
-       pkgs.glib-networking
-       pkgs.gsettings-desktop-schemas
-       pkgs.librsvg
-       pkgs.openssl
-     ];
-     installPhase = ''
-       runHook preInstall
-       dpkg-deb -x "$src" unpacked
-       mkdir -p "$out"
-       cp -r unpacked/usr/* "$out/"
-       runHook postInstall
-     '';
-   }
-   ```
-
-   Build the wrapper (fetches binary cache paths only; outputs `$out/bin/brulion`):
-
-   ```bash
-   nix-build /tmp/brulion-ci/wrap-deb.nix --arg debPath /tmp/brulion-ci/Brulion_<version>_arm64.deb -o /tmp/brulion-ci/out
-   ```
-
-   **Known limits of this minimal wrapper** (compared to `nix/packages/tauri.nix`): it omits
-   GStreamer plugins (audio/video embeds in notes will not play and can terminate the WebKitGTK
-   page process) and `libayatana-appindicator` (system tray). Do not use this wrapper as evidence
-   for media playback or the tray.
-
-5. **Check Linux runtime prerequisites.**
-   `scripts/app-control.sh` works on Linux and macOS only. On Linux, `up` requires `Xvfb`,
-   `dbus-run-session`, and `setsid` on `PATH` (not `Xvfb` alone).
-
-6. **Start, drive, screenshot, and stop.**
-
-   ```bash
-   scripts/app-control.sh up \
-     --app /tmp/brulion-ci/out/bin/brulion \
-     --cli /tmp/brulion-ci/brulion-cli \
-     [--size 412x915]
-   scripts/app-control.sh cli app state
-   scripts/app-control.sh shot /tmp/shot.png
-   scripts/app-control.sh down
-   ```
-
-   **Trap:** never run `eval "$(scripts/app-control.sh env)"` in the same shell where you invoke
-   `scripts/app-control.sh` later. `env` exports the instance's private `XDG_RUNTIME_DIR`, which
-   changes where `scripts/app-control.sh` computes its instance directory and breaks subsequent calls.
-
-A script that does these steps arrives with a later change.
+- Never run `eval "$(scripts/app-control.sh env)"` in the shell where you invoke
+  `scripts/app-control.sh` later: `env` exports the instance's private `XDG_RUNTIME_DIR`, which
+  changes where the script computes its instance folder.
+- A pull request that touches none of the paths of `desktop-e2e.yml` (`src-tauri/`, `rust/crates/`,
+  `web/src/`, `tests/desktop/` and the other paths the workflow names) has no build: exit 3.
+  Artifacts are kept for 7 days (14 on `main`): re-run the workflow (`gh run rerun <id>`) for an old
+  one. A run still building has no artifact before its pack step: exit 3 says so.
+- The build is the pull request's merge commit with `main`, not the branch's head: `build.json` and
+  the pictures' labels record both.

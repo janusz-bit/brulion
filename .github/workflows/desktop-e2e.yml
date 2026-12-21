@@ -8,6 +8,14 @@
 #   - Windows (windows-2022): WebView2; the app serves general remote control on its Windows named
 #     pipe (`WindowsPipeControl`, exercised by `brulion-cli app …` in `cli.test.mjs` and unit tests)
 #     while the Node harness (`tests/desktop/lib/app.mjs`) reaches the `e2e` loopback port
+# The Linux build is also published, so a pull request's UI can be looked at without compiling
+# (docs/TAURI.md "Driving the app as an agent", scripts/ci-build.sh, `scripts/app-control.sh up --pr N`):
+#   - brulion-desktop-linux-x86_64 / -aarch64: bin/brulion, bin/brulion-cli-rs, bin/dictionaries,
+#     build.json and SHA256SUMS in a tarball (7 days; 14 on main), packed before the tests run;
+#   - desktop-qa-sweep-linux: the sweep's pictures of a green run (the failure upload keeps all of them);
+#   - desktop-scenes-linux-x86_64 / -aarch64: the pictures of scripts/app-control-scenes/core.json,
+#     both themes at the desktop and the phone size, each with its label. The aarch64 build is
+#     wrapped with Nix (nix/packages/ci-app.nix) and run: what the Raspberry Pi does.
 name: Desktop E2E
 
 on:
@@ -28,6 +36,12 @@ on:
       # (tests/desktop/ux-bench-smoke.test.mjs and ux-bench-chat-start.test.mjs run the UX benchmark driver and its scripted agent.)
       - scripts/ux-bench/**
       - scripts/app-control.sh
+      - scripts/app-control-scenes.mjs
+      - scripts/app-control-scenes/**
+      - scripts/ci-build.sh
+      - nix/packages/ci-app.nix
+      - nix/packages/ci-app-wrap.nix
+      - nix/packages/desktop-runtime-inputs.nix
       - scripts/desktop-test.sh
       - scripts/rust-setup.sh
       - rust/rust-toolchain.toml
@@ -48,6 +62,12 @@ on:
       # (tests/desktop/ux-bench-smoke.test.mjs and ux-bench-chat-start.test.mjs run the UX benchmark driver and its scripted agent.)
       - scripts/ux-bench/**
       - scripts/app-control.sh
+      - scripts/app-control-scenes.mjs
+      - scripts/app-control-scenes/**
+      - scripts/ci-build.sh
+      - nix/packages/ci-app.nix
+      - nix/packages/ci-app-wrap.nix
+      - nix/packages/desktop-runtime-inputs.nix
       - scripts/desktop-test.sh
       - scripts/rust-setup.sh
       - rust/rust-toolchain.toml
@@ -197,6 +217,43 @@ jobs:
         working-directory: rust
         run: cargo build --locked -p brulion-cli
 
+      # What a person (or an agent without a compiler) fetches to look at this change in the real
+      # app: `scripts/app-control.sh up --pr N`. Packed before the tests, so a pull request whose
+      # tests fail still has its binary. On a pull request CI builds the merge commit; build.json
+      # records that commit and the branch's head.
+      - name: Pack the desktop build
+        id: pack
+        if: runner.os == 'Linux'
+        shell: bash
+        env:
+          CI_HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+          CI_PR_NUMBER: ${{ github.event.pull_request.number }}
+          BRULION_CI_FEATURES: ${{ matrix.features }}
+        run: |
+          tarball=$(scripts/ci-build.sh pack \
+            --app src-tauri/target/debug/brulion \
+            --cli rust/target/debug/brulion-cli-rs \
+            --dictionaries src-tauri/resources/dictionaries \
+            --out ci-build)
+          {
+            echo "### Desktop build (linux-x86_64)"
+            echo
+            echo "- \`$(basename "$tarball")\`: $(du -h "$tarball" | cut -f1), sha256 \`$(sha256sum "$tarball" | cut -d' ' -f1)\`"
+            echo "- commit \`$CI_HEAD_SHA\` (CI built \`$GITHUB_SHA\`)"
+            echo "- run it: \`scripts/app-control.sh up --pr ${CI_PR_NUMBER:-N}\` (or \`--run $GITHUB_RUN_ID\`)"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload the desktop build
+        if: ${{ steps.pack.outcome == 'success' }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: brulion-desktop-linux-x86_64
+          path: ci-build/brulion-desktop-linux-x86_64.tar.gz
+          if-no-files-found: error
+          # The tarball is gzipped already.
+          compression-level: 0
+          retention-days: ${{ github.event_name == 'push' && 14 || 7 }}
+
       - name: Run the desktop tests
         id: tests
         shell: bash
@@ -212,6 +269,38 @@ jobs:
           path: e2e-artifacts/
           if-no-files-found: ignore
           retention-days: 7
+
+      # A green run keeps the pictures it took too (Linux is where the app takes them).
+      - name: Upload the sweep's pictures
+        if: ${{ !cancelled() && runner.os == 'Linux' && steps.tests.outcome == 'success' }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: desktop-qa-sweep-linux
+          path: e2e-artifacts/desktop-qa-sweep/
+          if-no-files-found: warn
+          retention-days: ${{ github.event_name == 'push' && 14 || 7 }}
+
+      # The scenes of scripts/app-control-scenes/core.json in both themes at the desktop and the
+      # phone size, each picture with its label (real app, commit, size, theme): the pictures a
+      # UI pull request shows, taken by the tool agents use. Compare two runs with
+      # `scripts/app-control.sh diff <before> <after> --out DIR`.
+      - name: Take the scenes' pictures
+        id: scenes
+        if: ${{ !cancelled() && steps.pack.outcome == 'success' }}
+        shell: bash
+        timeout-minutes: 15
+        run: |
+          scripts/app-control.sh scenes scripts/app-control-scenes/core.json --out e2e-scenes \
+            --local ci-build/brulion-desktop-linux-x86_64.tar.gz --wrap no
+
+      - name: Upload the scenes' pictures
+        if: ${{ !cancelled() && steps.pack.outcome == 'success' }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: desktop-scenes-linux-x86_64
+          path: e2e-scenes/
+          if-no-files-found: warn
+          retention-days: ${{ github.event_name == 'push' && 14 || 7 }}
 
       - name: Prune Cargo cache before saving
         if: >-
@@ -238,3 +327,139 @@ jobs:
             src-tauri/target
             rust/target
           key: desktop-e2e-${{ matrix.name }}-${{ hashFiles('src-tauri/Cargo.lock', 'rust/Cargo.lock', 'src-tauri/rust-toolchain.toml') }}
+
+  # The same build for aarch64 (a Raspberry Pi 4 with 3.7 GB cannot compile it), made on a native
+  # runner and proved the way the Pi runs it: wrapped with Nix (nix/packages/ci-app.nix: every
+  # library from flake.lock's nixpkgs, nothing compiled) and started to take the scenes' pictures.
+  # The test suite is not run here: the x86_64 job does that.
+  linux-aarch64:
+    name: Desktop build (Linux aarch64)
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install Linux Tauri dependencies, Xvfb and a session bus
+        shell: bash
+        run: |
+          sudo find /etc/apt/sources.list.d -maxdepth 1 -type f -exec grep -q 'packages\.microsoft\.com' {} \; -delete
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libwebkit2gtk-4.1-dev libsoup-3.0-dev libayatana-appindicator3-dev \
+            librsvg2-dev libssl-dev build-essential pkg-config \
+            xvfb dbus-daemon
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
+      - name: Set up Rust
+        shell: bash
+        run: scripts/rust-setup.sh
+
+      - name: Restore Cargo cache
+        id: restore
+        uses: actions/cache/restore@v6
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            src-tauri/target
+            rust/target
+          key: desktop-e2e-linux-aarch64-${{ hashFiles('src-tauri/Cargo.lock', 'rust/Cargo.lock', 'src-tauri/rust-toolchain.toml') }}
+          restore-keys: desktop-e2e-linux-aarch64-
+
+      - name: Cargo.lock up to date
+        id: lock
+        run: cargo metadata --manifest-path src-tauri/Cargo.toml --format-version 1 --locked > /dev/null
+
+      - name: Build web frontend (web/dist)
+        shell: bash
+        run: |
+          npm --prefix web ci
+          npm --prefix web run build
+          test -f web/dist/index.html
+
+      - name: Build the desktop app and brulion-cli
+        shell: bash
+        run: |
+          (cd src-tauri && cargo build --locked --bin brulion --features tauri/custom-protocol)
+          (cd rust && cargo build --locked -p brulion-cli)
+
+      - name: Pack the desktop build
+        id: pack
+        shell: bash
+        env:
+          CI_HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+          CI_PR_NUMBER: ${{ github.event.pull_request.number }}
+          BRULION_CI_FEATURES: tauri/custom-protocol
+        run: |
+          tarball=$(scripts/ci-build.sh pack \
+            --app src-tauri/target/debug/brulion \
+            --cli rust/target/debug/brulion-cli-rs \
+            --dictionaries src-tauri/resources/dictionaries \
+            --out ci-build)
+          {
+            echo "### Desktop build (linux-aarch64)"
+            echo
+            echo "- \`$(basename "$tarball")\`: $(du -h "$tarball" | cut -f1), sha256 \`$(sha256sum "$tarball" | cut -d' ' -f1)\`"
+            echo "- commit \`$CI_HEAD_SHA\` (CI built \`$GITHUB_SHA\`)"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload the desktop build
+        uses: actions/upload-artifact@v7
+        with:
+          name: brulion-desktop-linux-aarch64
+          path: ci-build/brulion-desktop-linux-aarch64.tar.gz
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: ${{ github.event_name == 'push' && 14 || 7 }}
+
+      - uses: DeterminateSystems/nix-installer-action@v23
+
+      # `--wrap yes`: ci-build.sh runs nix-build of nix/packages/ci-app.nix, which fails for any
+      # library the binary needs and nixpkgs does not give it. Then the app starts and draws.
+      - name: Take the scenes' pictures with the Nix-wrapped build
+        id: scenes
+        shell: bash
+        timeout-minutes: 25
+        run: |
+          scripts/app-control.sh scenes scripts/app-control-scenes/core.json --out e2e-scenes \
+            --local ci-build/brulion-desktop-linux-aarch64.tar.gz --wrap yes
+
+      - name: Upload the scenes' pictures
+        if: ${{ !cancelled() && steps.pack.outcome == 'success' }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: desktop-scenes-linux-aarch64
+          path: e2e-scenes/
+          if-no-files-found: warn
+          retention-days: ${{ github.event_name == 'push' && 14 || 7 }}
+
+      - name: Prune Cargo cache before saving
+        if: >-
+          ${{ !cancelled() && steps.lock.outcome == 'success' && steps.restore.outputs.cache-hit != 'true' &&
+          (github.ref == 'refs/heads/main' || steps.restore.outputs.cache-matched-key == '') }}
+        shell: bash
+        run: |
+          rm -rf src-tauri/target/debug/incremental rust/target/debug/incremental \
+            src-tauri/target/debug/brulion rust/target/debug/brulion-cli-rs \
+            src-tauri/target/debug/deps/brulion-* src-tauri/target/debug/deps/libbrulion_lib* \
+            rust/target/debug/deps/brulion_cli*
+          du -sh src-tauri/target rust/target 2> /dev/null || true
+
+      - name: Save Cargo cache
+        if: >-
+          ${{ !cancelled() && steps.lock.outcome == 'success' && steps.restore.outputs.cache-hit != 'true' &&
+          (github.ref == 'refs/heads/main' || steps.restore.outputs.cache-matched-key == '') }}
+        uses: actions/cache/save@v6
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            src-tauri/target
+            rust/target
+          key: desktop-e2e-linux-aarch64-${{ hashFiles('src-tauri/Cargo.lock', 'rust/Cargo.lock', 'src-tauri/rust-toolchain.toml') }}

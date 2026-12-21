@@ -1,0 +1,15 @@
+{
+  "schema": 1,
+  "head": "0123456789abcdef0123456789abcdef01234567",
+  "merge": "89abcdef0123456789abcdef0123456789abcdef",
+  "pr": 1,
+  "ciRun": 1,
+  "runAttempt": 1,
+  "arch": "x86_64",
+  "profile": "debug",
+  "features": "tauri/custom-protocol",
+  "runner": "ubuntu24",
+  "glibc": "ldd (Ubuntu GLIBC 2.39-0ubuntu8) 2.39",
+  "webkitgtk": "2.46.0",
+  "needed": []
+}

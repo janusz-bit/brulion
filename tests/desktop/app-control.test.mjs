@@ -10,6 +10,7 @@ import { after, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { appBinary, canScreenshot, usesPort } from './lib/app.mjs';
 import { readPng } from './lib/png.mjs';
+import { diffSets, readLabel } from './lib/scenes.mjs';
 
 const root = path.resolve(fileURLToPath(new URL('.', import.meta.url)), '../..');
 const script = path.join(root, 'scripts', 'app-control.sh');
@@ -20,13 +21,16 @@ const skip =
 const name = `t${process.pid}`;
 
 function run(...args) {
-  const done = spawnSync('bash', [script, ...args], { encoding: 'utf8', timeout: 180_000 });
+  const done = spawnSync('bash', [script, ...args], { encoding: 'utf8', timeout: 600_000 });
   return { status: done.status, out: `${done.stdout}${done.stderr}` };
 }
 
 after(() => {
   if (!skip) {
     run('down', '--name', name);
+    for (const size of ['1200x800', '412x915']) {
+      run('down', '--name', `sc-${size}`);
+    }
   }
 });
 
@@ -82,6 +86,79 @@ test('an instance comes up at a phone\'s size, is driven, pictured and removed',
   const status = run('status', '--name', name);
   assert.equal(status.status, 1, status.out);
 });
+
+// `scenes`: the same scenes in both themes at the desktop and the phone size, one instance per size,
+// a label beside each picture, and `diff` pairing two sets by name (docs/TAURI.md "Scenes, labelled
+// pictures and a pull request's build"). The pictures are the app's own, so Linux only.
+test(
+  'scenes take every picture in both themes at both sizes, labelled, and leave no instance behind',
+  { skip: skip || (!canScreenshot && 'pictures are taken on Linux only for now') },
+  () => {
+    const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'brl-sceny-żółw-'));
+    try {
+      const list = path.join(folder, 'sceny.json');
+      fs.writeFileSync(
+        list,
+        JSON.stringify({
+          schema: 1,
+          sizes: ['1200x800', '412x915'],
+          lang: 'pl',
+          scenes: [
+            { name: 'dziennik', steps: [['app', 'navigate', 'journal'], ['app', 'wait', '--route', 'journal']] },
+            { name: 'zadania', steps: [['app', 'navigate', 'tasks'], ['app', 'wait', '--route', 'tasks']] },
+          ],
+        }),
+      );
+      const out = path.join(folder, 'wynik');
+      const done = run('scenes', list, '--out', out, '--app', appBinary(), '--cli', cli);
+      assert.equal(done.status, 0, done.out);
+      const keys = [];
+      for (const size of ['1200x800', '412x915']) {
+        for (const scene of ['dziennik', 'zadania']) {
+          for (const theme of ['dark', 'light']) {
+            keys.push(`${scene}--${theme}--${size}`);
+          }
+        }
+      }
+      assert.deepEqual(
+        fs.readdirSync(out).filter((file) => file.endsWith('.png')).sort(),
+        keys.map((key) => `${key}.png`).sort(),
+      );
+      for (const key of keys) {
+        const file = path.join(out, `${key}.png`);
+        const [, theme, size] = key.split('--');
+        const picture = readPng(fs.readFileSync(file));
+        assert.equal(`${picture.width}x${picture.height}`, size, key);
+        assert.ok(picture.colors > 8, `${key} is not blank`);
+        const label = readLabel(file);
+        assert.equal(label.source, 'real-app');
+        assert.equal(label.theme, theme);
+        assert.equal(label.size.pixels, size);
+        assert.equal(label.lang, 'pl');
+      }
+      assert.equal(JSON.parse(fs.readFileSync(path.join(out, 'manifest.json'), 'utf8')).keys.length, 8);
+      // Both themes were really on screen: for every scene and size dark and light differ.
+      for (const size of ['1200x800', '412x915']) {
+        for (const scene of ['dziennik', 'zadania']) {
+          const dark = fs.readFileSync(path.join(out, `${scene}--dark--${size}.png`));
+          const light = fs.readFileSync(path.join(out, `${scene}--light--${size}.png`));
+          assert.ok(!dark.equals(light), `${scene} ${size}: dark and light are the same picture`);
+        }
+      }
+      // A set compared with itself: every picture identical.
+      const same = diffSets(out, out, { outDir: path.join(folder, 'diff') });
+      assert.deepEqual(same.errors, []);
+      assert.equal(same.counts.identical, 8);
+      const compared = run('diff', out, out, '--out', path.join(folder, 'diff2'), '--fail-on-change');
+      assert.equal(compared.status, 0, compared.out);
+      for (const size of ['1200x800', '412x915']) {
+        assert.equal(run('status', '--name', `sc-${size}`).status, 1, `instance sc-${size} is gone`);
+      }
+    } finally {
+      fs.rmSync(folder, { recursive: true, force: true });
+    }
+  },
+);
 
 // `up` waits for the app's window by reading `app state`. That answer can be far bigger than a
 // pipe's buffer (every element on screen): it must not be cut off and taken for a failure (under
