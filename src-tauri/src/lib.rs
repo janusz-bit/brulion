@@ -110,9 +110,9 @@ pub fn run() {
         let mut window_state = tauri_plugin_window_state::Builder::new()
             .with_state_flags(StateFlags::all().difference(StateFlags::VISIBLE));
         if tray::should_skip_window_state_for_start(&cli_args) {
-            // `--size WxH` asks for a one-off size for this run; skip both restoring saved state
-            // (whose `maximize()` runs asynchronously on macOS and would race `--size` while the
-            // main window waits for first paint) and overwriting the saved geometry on exit.
+            // `--size WxH` asks for a one-off size for this run; skip restoring saved main-window
+            // state on startup (whose `maximize()` runs asynchronously on macOS and would race
+            // `--size` while the main window waits for first paint).
             window_state = window_state.with_denylist(&[tray::MAIN_WINDOW]);
         }
         builder = builder

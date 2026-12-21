@@ -355,7 +355,7 @@ pub fn start_size<S: AsRef<str>>(args: &[S]) -> Option<(f64, f64)> {
 }
 
 /// Whether `--size WxH` was passed on the command line, so `tauri-plugin-window-state` skips
-/// restoring or overwriting saved main-window geometry for this run.
+/// restoring saved main-window geometry on startup for this run.
 #[cfg(any(desktop, test))]
 pub fn should_skip_window_state_for_start<S: AsRef<str>>(args: &[S]) -> bool {
     start_size(args).is_some()
