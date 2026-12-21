@@ -41,12 +41,6 @@ without their author running the real app, and that DESIGN.md names no CSS token
 component. The program binds UI/UX quality by tests and shared code first and by agent skills
 second. The last three items carry decisions the owner may still change.
 
-- [ ] **P1: Runtime truth: uncaught JS errors in app state, a shared latest-wins guard, IPC and event parity checks**
-  - **Scope:** `web/src/shell/ipcDomBridge.ts:1535-1559` (`app state`), `web/src/main.tsx`, the 18 files with hand-rolled request counters, `web/src/rpc/nativeBridge.ts`, `src-tauri/src/lib.rs:191` (`generate_handler!`), `tests/desktop/lib/`, new `tests/scripts/tst_ipc_parity.py`, `docs/TAURI.md`, `docs/CLI.md`, `docs/PRIVACY.md`.
-  - **Problem:** Nothing sees an uncaught exception or unhandled rejection in the real desktop WebView. Stale state comes from races guarded by 45 hand-written sequence counters. Web and Rust can disagree on a command's name or arguments without any check (#888: an argument Tauri dropped silently). 272 empty `.catch` handlers and 200 empty `catch` blocks.
-  - **Acceptance criteria:** `app state` carries `jsErrors` (bounded, in memory only, never sent); every desktop end-to-end test fails when an uncaught error occurred; one guard replaces the hand-written counters; a script fails on an unregistered command, an undeclared argument, or a `brulion:*` event without a listener; the number of swallowed errors per file can only fall.
-  - **Test plan:** Vitest for the log (real `ErrorEvent` and `PromiseRejectionEvent`), the guard (out-of-order resolution, unmount) and the ratchet; a desktop test that the channel is live; `tests/scripts/tst_ipc_parity.py` with broken fixtures in `script-tests.yml`.
-
 - [ ] **P1: Overlay primitives (Popover, Menu, Tooltip, Switch, Field) with a component gallery and usage ratchets**
   - **Scope:** `web/src/components/`, `web/src/shell/overlayStack.ts:102` (`useOverlay`), `useAndroidBackHandler`, `useViewportClampedPopover`, the hand-written overlays in `web/src/shell` and `web/src/views`, `tests/android/mobile-surface-manifest.json`.
   - **Problem:** Ten shared components exist and none is a popover, menu, tooltip, switch or field, so the code holds 32 hand-written dialogs, 21 menus, 20 listboxes, 47 switches and about 480 native `title` tooltips; the fix classes focus and keyboard (19 of 110), desktop and phone differences (19), overflow (16) and popups (13) recur per feature.
@@ -58,12 +52,6 @@ second. The last three items carry decisions the owner may still change.
   - **Problem:** Desktop and Android measure layout health with two separate probes, and neither measures what the Qt-era lint did (contrast, target size; removed on 2026-12-07 with no successor). The nightly Android sweep visits 46 of 81 surfaces.
   - **Acceptance criteria:** One probe in the web layer serves both transports and reports text contrast against DESIGN.md's thresholds, interactive targets under the touch-target token at phone width, focus that does not return after an overlay closes, controls reachable only by hover at phone width, and text with an unresolved `{placeholder}`; the sweeps fail on new findings against a reviewed allow-list with reasons; the QA skills judge by DESIGN.md's rules, named.
   - **Test plan:** Vitest for each measurement on fixture DOM (a failing and a passing case each); the desktop sweep in `desktop-e2e.yml` on three systems and the Android sweep under the `e2e-android` label.
-
-- [ ] **P2: No unpainted first frame on desktop start**
-  - **Scope:** `src-tauri/tauri.conf.json` (`app.windows[0]`: `visible: false`, no `backgroundColor`), `src-tauri/src/platform_desktop.rs:1166` (`win.show()`).
-  - **Problem (confirm in the running app first):** The window may show before the interface has painted, with the WebView's default background instead of the theme's.
-  - **Acceptance criteria:** The window appears only after the first paint, or with the active theme's background colour, in both themes on Linux, Windows and macOS.
-  - **Test plan:** A desktop end-to-end test that reads the first screenshot after the window maps and fails on a frame without the theme's background; what cannot be observed by a test goes to `docs/MANUAL_CHECKS.md`.
 
 - [ ] **P2: Context menus on right-click where the app has actions**
   - **Scope:** `onContextMenu` exists in `web/src/shell/BlockItem.tsx`, `InlineMarkdown.tsx`, `PageTree.tsx` and `web/src/views/TasksView.tsx` only.

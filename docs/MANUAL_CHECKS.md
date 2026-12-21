@@ -212,6 +212,20 @@ third-party accounts. Delete an entry once verified by hand.
   published `brulion-desktop-linux-aarch64` and confirm `scripts/ci-build.sh fetch` verifies
   `SHA256SUMS`, wraps the binary via `nix/packages/ci-app.nix`, and captures settled screenshots
   cleanly.
+* **Uncaught JS error channel across native WebViews** — in a debug build on Linux (WebKitGTK),
+  macOS (WKWebView), Windows (WebView2), and Android (`chrome://inspect`) (PR #945), run
+  `setTimeout(() => { throw new Error('probe') })` and `Promise.reject(new Error('probe'))` in the
+  WebView console and verify both appear in `brulion-cli app state` (`jsErrors.count === 2`) /
+  `window.__BRULION_JS_ERRORS__.snapshot()`.
+* **Desktop first frame on macOS (WKWebView) — dark & light themes** — launch the signed/built
+  Brulion macOS app in Nocny 2 (dark) and Papier 2 (light) themes (PR #948); confirm the window
+  appears without an unpainted white flash in dark mode or a dark flash in light mode, and that
+  auxiliary windows (`Quick Capture`, `Tray Calendar`, detached note window) match the active theme
+  background.
+* **Desktop first frame on Windows (WebView2) — dark & light themes** — launch Brulion on Windows
+  in Nocny 2 (dark) and Papier 2 (light) themes (PR #948); confirm the window appears without an
+  unpainted white WebView2 flash in dark mode or a dark flash in light mode, and still appears
+  within ~1.5 s via the safety fallback if WebView script loading is delayed.
 * **iOS / iPadOS / macOS native apps** — product scope (alarms, folder access, Syncthing on iOS).
 * **More interface languages** — beyond English, Polish, and German (`CLAUDE.md`, `web/src/i18n/`).
 * **Real-hardware performance measurements** — indexing, list refresh, undo, no-change sync,
