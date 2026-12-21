@@ -38,9 +38,9 @@ colors:
   paper-ink-faint: "#5b616e"
   paper-coral: "#b8461c"
   paper-coral-text: "#a63f19"
-  paper-amber: "#8a5900"
+  paper-amber: "#7d5000"
   paper-crimson: "#c01f43"
-  paper-violet: "#6a4bd6"
+  paper-violet: "#5f3fc9"
   paper-link-blue: "#2a5fc0"
   paper-green: "#1b7046"
   paper-focus-blue: "#2f6fd0"
@@ -245,7 +245,7 @@ every role on cool paper.
   `#b8461c`, 5.3:1), drop targets. Never a warning, never destructive.
 
 ### Secondary
-- **Alarm Amber** (`#f2b33d`; on paper `#8a5900`): reminders and alarms only — their chips (amber
+- **Alarm Amber** (`#f2b33d`; on paper `#7d5000`): reminders and alarms only — their chips (amber
   at 13 %, paper 14 %), the margin's amber tick, the status bar's next alarm.
 - **Overdue Crimson** (`#ff5d7a`, as text `#ff6e88` — 4.5:1 on a hovered row of Layer 4, a menu's
   "Delete" —; on paper `#c01f43`): overdue tasks, errors, destructive actions —
@@ -253,7 +253,7 @@ every role on cool paper.
   buttons also carry their word and a trash/x icon: colour is never the only cue.
 
 ### Tertiary
-- **Agent Violet** (`#b9a2ff`; on paper `#6a4bd6`): AI agents (running, changed this, waiting for
+- **Agent Violet** (`#b9a2ff`; on paper `#5f3fc9`): AI agents (running, changed this, waiting for
   you), tags (as pills at 13 %), the margin's agent tick.
 - **Link Blue** (`#86b7ff`; on paper `#2a5fc0`): links, underlined at 35 % with a 3-px offset; a
   missing page's link dashed.
@@ -285,7 +285,7 @@ every role on cool paper.
   `--brulion-scrim-strong` under the image lightbox).
 - **Found words** (the find bar, the search results): amber `--brulion-mark` (30 %, paper 38 %) under ink; the
   find bar's **current match** stronger — `--brulion-mark-strong` (44 %, paper 90 %, ink on it ≥ 4.5:1), a
-  table cell holding it framed 2 px in amber (`--brulion-warning-text`; paper `#8a5900`). Not the selection's
+  table cell holding it framed 2 px in amber (`--brulion-warning-text`; paper `#7d5000`). Not the selection's
   blue: round 7 of the UX benchmark read the current hit in a table cell as "a thin outline plus a
   low-contrast blue tint, easy to miss" (`search`).
 

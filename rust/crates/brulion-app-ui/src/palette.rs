@@ -567,13 +567,13 @@ pub fn text_colors(dark: bool, surface_name: &str) -> TextColors {
             fg_faint: Rgb::from_hex(0x5b616e),
             link: Rgb::from_hex(0x2a5fc0),
             link_missing: Rgb::from_hex(0x4c5361),
-            tag_fg: Rgb::from_hex(0x6a4bd6),
+            tag_fg: Rgb::from_hex(0x5f3fc9),
             danger_text: Rgb::from_hex(0xc01f43),
-            warning_text: Rgb::from_hex(0x8a5900),
+            warning_text: Rgb::from_hex(0x7d5000),
             success_text: Rgb::from_hex(0x1b7046),
             chip_due_fg: Rgb::from_hex(0x4c5361),
             chip_scheduled_fg: Rgb::from_hex(0x4c5361),
-            chip_reminder_fg: Rgb::from_hex(0x8a5900),
+            chip_reminder_fg: Rgb::from_hex(0x7d5000),
             chip_recurrence_fg: Rgb::from_hex(0x4c5361),
         };
     }
@@ -650,13 +650,13 @@ pub fn roles(dark: bool, surface_name: &str, a: &Accent, t: &TextColors) -> Role
         let agent = if dark {
             Rgb::from_hex(0xb9a2ff)
         } else {
-            Rgb::from_hex(0x6a4bd6)
+            Rgb::from_hex(0x5f3fc9)
         };
         return Roles {
             tick_reminder: if dark {
                 Rgb::from_hex(0xf2b33d)
             } else {
-                Rgb::from_hex(0x8a5900)
+                Rgb::from_hex(0x7d5000)
             },
             tick_overdue: if dark {
                 Rgb::from_hex(0xff5d7a)
@@ -778,7 +778,7 @@ pub fn new_look_tokens(dark: bool) -> BTreeMap<String, String> {
     let ink = Rgb::from_hex(0x1f2430);
     let coral = Rgb::from_hex(0xb8461c);
     let crimson = Rgb::from_hex(0xc01f43);
-    let violet = Rgb::from_hex(0x6a4bd6);
+    let violet = Rgb::from_hex(0x5f3fc9);
     let blue = Rgb::from_hex(0x2a5fc0);
     let green = Rgb::from_hex(0x1b7046);
     let layer3 = Rgb::from_hex(0xe3e7ec);

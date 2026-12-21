@@ -354,6 +354,61 @@ function textParents(root: Node): Element[] {
   return Array.from(parents);
 }
 
+/** Whether a single element itself applies the `.sr-only` visual-clipping recipe. */
+function isSelfVisuallyHidden(el: Element): boolean {
+  const style = window.getComputedStyle(el);
+  const clip = style.getPropertyValue('clip').trim();
+  const clipPath = style.getPropertyValue('clip-path').replace(/\s+/g, '');
+  const clipsAll =
+    /^rect\(\s*0(?:px)?(?:\s*,\s*|\s+)0(?:px)?(?:\s*,\s*|\s+)0(?:px)?(?:\s*,\s*|\s+)0(?:px)?\s*\)$/.test(
+      clip,
+    ) || /^inset\((?:50|100)%\)$/.test(clipPath);
+  const clipped = style.overflow === 'hidden' || style.overflowX === 'hidden';
+  if (hasLayout()) {
+    const rect = el.getBoundingClientRect();
+    if (rect.width <= 1 && rect.height <= 1 && (clipsAll || clipped)) {
+      return true;
+    }
+  }
+  return clipsAll && style.position === 'absolute';
+}
+
+/**
+ * Whether an element (or any ancestor, e.g. `<table class="sr-only">` wrapping `<th>`/`<td>`) is
+ * only there for a screen reader: the `.sr-only` recipe (a 1×1 box that clips its content with
+ * `clip: rect(0, 0, 0, 0)` / `rect(0 0 0 0)` or `clip-path: inset(50%)`, or that is merely 1×1 with
+ * `overflow: hidden`). Nobody sees its text, so no colour or size of it can be a finding.
+ */
+function isVisuallyHidden(el: Element, memo: Map<Element, boolean>): boolean {
+  const chain: Element[] = [];
+  let hidden = false;
+  for (
+    let node: Element | null = el;
+    node && node !== document.documentElement;
+    node = node.parentElement
+  ) {
+    const known = memo.get(node);
+    if (known !== undefined) {
+      hidden = known;
+      break;
+    }
+    chain.push(node);
+    if (isSelfVisuallyHidden(node)) {
+      hidden = true;
+      break;
+    }
+  }
+  for (const node of chain) {
+    memo.set(node, hidden);
+  }
+  return hidden;
+}
+
+/** `isShown`, and not inside screen-reader-only content (`isVisuallyHidden`). */
+function isSeen(el: Element, visuallyHidden: Map<Element, boolean>): boolean {
+  return isShown(el) && !isVisuallyHidden(el, visuallyHidden);
+}
+
 function inWindow(el: Element): boolean {
   if (!hasLayout()) {
     return true;
@@ -392,13 +447,14 @@ function checkContrast(
   };
   const backdrops = new Map<Element, Backdrop>();
   const opacities = new Map<Element, number>();
+  const visuallyHidden = new Map<Element, boolean>();
   const animating = animatingTargets();
   const unmeasured = (reason: string): void => {
     result.unmeasured += 1;
     result.unmeasuredReasons[reason] = (result.unmeasuredReasons[reason] ?? 0) + 1;
   };
   for (const el of textParents(document.body)) {
-    if (el.closest(NOT_ENABLED_SELECTOR) !== null || !isShown(el) || !inWindow(el)) {
+    if (el.closest(NOT_ENABLED_SELECTOR) !== null || !isSeen(el, visuallyHidden) || !inWindow(el)) {
       continue;
     }
     if (result.scanned >= maxElements || (result.scanned % 25 === 0 && now() - startedAt > budgetMs)) {
@@ -522,11 +578,12 @@ function targetBox(el: Element): DOMRect {
 
 function checkTargets(ctx: Context): { scanned: number } {
   const { px } = touchTargetPx();
+  const visuallyHidden = new Map<Element, boolean>();
   let scanned = 0;
   for (const el of document.querySelectorAll(INTERACTIVE_SELECTOR)) {
     if (
       el.closest(NOT_ENABLED_SELECTOR) !== null ||
-      !isShown(el) ||
+      !isSeen(el, visuallyHidden) ||
       !onScreen(el) ||
       window.getComputedStyle(el).pointerEvents === 'none' ||
       isInlineLink(el)

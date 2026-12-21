@@ -118,6 +118,33 @@ describe('ipcDomBridge layoutHealth popup & hover-toolbar diagnostics', () => {
     expect(result.layoutHealth.clippedPopups[0]?.obscuredItems).toEqual(['page-insert-image-btn']);
   });
 
+  it('leaves a static data-placement="inline" gallery preview out of clippedPopups, but still flags a real clipped menu', async () => {
+    document.body.innerHTML = `
+      <div role="menu" data-testid="gallery-menu-preview" data-placement="inline" aria-label="Podgląd menu żółć">
+        <button type="button" role="menuitem" data-testid="gallery-menu-item">Pozycja</button>
+      </div>
+      <span role="tooltip" class="b-tooltip b-tooltip--inline" data-testid="gallery-tooltip-preview">Podpowiedź żółć</span>
+      <div role="menu" data-testid="real-menu" data-placement="below" aria-label="Prawdziwe menu">
+        <button type="button" role="menuitem" data-testid="real-menu-item">Pozycja</button>
+      </div>
+    `;
+    const preview = document.querySelector('[data-testid="gallery-menu-preview"]')!;
+    const previewItem = document.querySelector('[data-testid="gallery-menu-item"]')!;
+    const real = document.querySelector('[data-testid="real-menu"]')!;
+    const realItem = document.querySelector('[data-testid="real-menu-item"]')!;
+    setRect(preview, 300, 700, 400, 400); // hangs off the window like a preview in a scrolled gallery
+    setRect(previewItem, 308, 710, 384, 32);
+    setRect(document.querySelector('[data-testid="gallery-tooltip-preview"]')!, 1100, 790, 200, 24);
+    setRect(real, 300, 700, 400, 400);
+    setRect(realItem, 308, 710, 384, 32);
+    document.elementFromPoint = vi.fn(() => previewItem);
+
+    const reply = await executeIpcUiRequest({ reqId: 7, method: 'uiState', params: {} });
+    const result = reply.result as { layoutHealth: LayoutHealthResult };
+    expect(result.layoutHealth.popups.map((p) => p.objectName)).toEqual(['real-menu']);
+    expect(result.layoutHealth.clippedPopups.map((p) => p.objectName)).toEqual(['real-menu']);
+  });
+
   it('tracks open image-embed toolbar (.met-img[data-bar-open="true"] .met-img__bar) in layoutHealth.popups', async () => {
     document.body.innerHTML = `
       <figure class="met-img" data-testid="image-embed-0" data-bar-open="true">
