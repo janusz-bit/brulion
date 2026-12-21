@@ -4031,6 +4031,8 @@ export const pl = {
   allPagesMetaLinks: 'Linków: {count}',
   allPagesMetaWords: 'Słów: {count}',
   allPagesSelectRow: 'Zaznacz: {title}',
+  allPagesSelectMode: 'Zaznacz',
+  allPagesSelectModeDone: 'Gotowe',
   allPagesBulkAria: 'Akcje dla zaznaczonych stron',
   allPagesBulkCount: 'Zaznaczono: {count}',
   allPagesBulkAddTag: 'Dodaj tag',

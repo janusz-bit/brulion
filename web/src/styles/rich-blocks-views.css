@@ -1790,6 +1790,12 @@
   background: var(--brulion-bg-selected);
 }
 
+.ap-row__check-wrap {
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+}
+
 .ap-row__check {
   accent-color: var(--brulion-accent-solid);
   opacity: 0;
@@ -2324,7 +2330,19 @@
 }
 
 :root[data-mobile-shell='true'] .ap-row {
+  grid-template-columns: var(--brulion-touch-target) 1fr auto;
   min-height: var(--brulion-touch-target-comfortable);
+}
+
+/* The checkbox stays 16-px small; its label is the 44-px target (a hover never happens on touch,
+   the Select toggle turns the checkboxes on). */
+:root[data-mobile-shell='true'] .ap-row__check-wrap {
+  inline-size: var(--brulion-touch-target);
+  block-size: var(--brulion-touch-target);
+}
+
+:root[data-mobile-shell='true'] .ap-select-toggle {
+  min-block-size: var(--brulion-touch-target);
 }
 
 :root[data-mobile-shell='true'] .ap-bulk {

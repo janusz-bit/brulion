@@ -120,6 +120,72 @@ describe('Wave 10: Live Luau Extensions VM, Gym Log, ViewRenderer & Console UI',
     expect(gymCard).not.toHaveFocus();
   });
 
+  it('runs the real VM command from the Gym quick-log button, not the shell\'s advertised id (BUG-D3)', async () => {
+    const invoke = installMockTauriInvoke((cmd) => {
+      switch (cmd) {
+        case 'ext_vm_list':
+          return {
+            available: true,
+            vmVersion: 'Luau 0.748',
+            activeVaultPath: '/vault',
+            extensions: [
+              {
+                id: 'silownia',
+                name: 'Siłownia',
+                description: 'Dziennik siłowni',
+                builtin: true,
+                enabled: true,
+                permissions: ['write'],
+                // The WASM plugin's manifest has no `log-workout`: `start` is its quick action.
+                commands: [
+                  { id: 'add-set', label: 'Dodaj serię' },
+                  { id: 'start', label: 'Siłownia: zacznij trening' },
+                ],
+                views: [{ id: 'today', title: 'Dziś' }],
+                errors: [],
+              },
+            ],
+          };
+        case 'ext_vm_run_command':
+          return {
+            ok: true,
+            output: '',
+            value: null,
+            logs: [],
+            toast: 'Zaczęto trening',
+            mutatedPaths: [],
+            elapsedMs: 2,
+          };
+        default:
+          return undefined;
+      }
+    });
+
+    const client = new BrulionClient(createPlatformTransport('linux'));
+    render(<App client={client} />);
+    const view = await openExtensionsView();
+    await waitFor(() => {
+      expect(within(view).getByText('VM: Luau 0.748')).toBeInTheDocument();
+    });
+
+    const btn = within(view).getByTestId('gym-quick-log-btn');
+    await waitFor(() => expect(btn).toHaveAttribute('title', 'Siłownia: zacznij trening'));
+    fireEvent.click(btn);
+
+    await waitFor(() => {
+      expect(invoke).toHaveBeenCalledWith(
+        'ext_vm_run_command',
+        expect.objectContaining({ extensionId: 'silownia', commandId: 'start' }),
+        undefined,
+      );
+    });
+    expect(invoke).not.toHaveBeenCalledWith(
+      'ext_vm_run_command',
+      expect.objectContaining({ commandId: expect.stringMatching(/log-workout|silownia\//) }),
+      undefined,
+    );
+  });
+
   it('opens Gym Log Live View, dispatches actions, searches offline Exercise Encyclopedia, and runs Luau Console', async () => {
     let setsCount = 3;
 

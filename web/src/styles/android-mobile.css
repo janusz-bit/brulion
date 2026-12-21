@@ -1155,8 +1155,8 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 42px;
-  height: 42px;
+  width: var(--brulion-touch-target);
+  height: var(--brulion-touch-target);
   border-radius: var(--brulion-radius-sm);
   background: transparent;
   color: var(--brulion-fg-muted);

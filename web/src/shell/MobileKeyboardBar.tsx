@@ -151,6 +151,22 @@ function insertAtCaret(field: EditableField, snippet: string): void {
   }
 }
 
+/**
+ * A single space when the caret follows a non-whitespace character, else nothing. A `/` or `#`
+ * only opens the editor's menus at the start of a line or after whitespace
+ * (`detectAutocompleteTrigger`), so a tap right after a word or a `)` needs the space first.
+ */
+function spaceBeforeCaret(field: EditableField): string {
+  const start = field.selectionStart ?? field.value.length;
+  const prevChar = start > 0 ? field.value[start - 1] : '';
+  return prevChar && !/\s/.test(prevChar) ? ' ' : '';
+}
+
+/** Inserts a menu trigger (`/`, `#`) the editor's autocomplete will recognise. */
+function insertTrigger(field: EditableField, trigger: '/' | '#'): void {
+  insertAtCaret(field, `${spaceBeforeCaret(field)}${trigger}`);
+}
+
 /** The next 09:00 on the wall clock, as a reminder writes it: today's while it is still ahead. */
 function nextReminderStamp(now: Date): string {
   const daysAhead = now.getHours() < 9 ? 0 : 1;
@@ -576,19 +592,19 @@ export function MobileKeyboardBar() {
     const field = getActiveField();
     if (!field) return;
     const iso = isoDay(new Date());
-    const start = field.selectionStart ?? field.value.length;
-    const prevChar = start > 0 ? field.value[start - 1] : '';
-    const prefix = prevChar && !/\s/.test(prevChar) ? ' ' : '';
-    insertAtCaret(field, `${prefix}📅 ${iso} `);
+    insertAtCaret(field, `${spaceBeforeCaret(field)}📅 ${iso} `);
   };
 
   const handleInsertReminder = () => {
     const field = getActiveField();
     if (!field) return;
-    const start = field.selectionStart ?? field.value.length;
-    const prevChar = start > 0 ? field.value[start - 1] : '';
-    const prefix = prevChar && !/\s/.test(prevChar) ? ' ' : '';
-    insertAtCaret(field, `${prefix}⏰ ${nextReminderStamp(new Date())} `);
+    insertAtCaret(field, `${spaceBeforeCaret(field)}⏰ ${nextReminderStamp(new Date())} `);
+  };
+
+  const handleInsertTrigger = (trigger: '/' | '#') => {
+    const field = getActiveField();
+    if (!field) return;
+    insertTrigger(field, trigger);
   };
 
   const handleInsertSnippet = (snippet: string) => {
@@ -960,7 +976,7 @@ export function MobileKeyboardBar() {
             aria-label={t('mobileKbTag')}
             title={t('mobileKbTag')}
             onMouseDown={keepFocus}
-            onClick={() => handleInsertSnippet('#')}
+            onClick={() => handleInsertTrigger('#')}
           >
             <BrulionIcon name="hash" size={18} />
           </button>
@@ -984,7 +1000,7 @@ export function MobileKeyboardBar() {
             aria-label={t('mobileKbSlash')}
             title={t('mobileKbSlash')}
             onMouseDown={keepFocus}
-            onClick={() => handleInsertSnippet('/')}
+            onClick={() => handleInsertTrigger('/')}
           >
             <BrulionIcon name="slash" size={18} />
           </button>
