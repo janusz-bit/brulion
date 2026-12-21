@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { flushSync } from 'react-dom';
 import { useI18n } from '@/i18n/useI18n';
 import { normalizeRpcError, rpcConflictOf } from '@/rpc';
 import { useAppStore } from '@/store/appStore';
@@ -31,6 +32,7 @@ export function JournalDaySource({ pageId, heading, revision }: JournalDaySource
   const pushToast = useAppStore((s) => s.pushToast);
   const [draft, setDraft] = useState('');
   const [loaded, setLoaded] = useState(false);
+  const loadedRef = useRef(false);
   const draftRef = useRef('');
   // The day's text as it was last read or written here: what `draft` is made from.
   const savedRef = useRef('');
@@ -38,6 +40,7 @@ export function JournalDaySource({ pageId, heading, revision }: JournalDaySource
   const queueRef = useRef<Promise<void>>(Promise.resolve());
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const mountedRef = useRef(true);
+  const fieldRef = useRef<HTMLTextAreaElement>(null);
   const pageIdRef = useRef(pageId);
   pageIdRef.current = pageId;
   const tRef = useRef(t);
@@ -74,23 +77,39 @@ export function JournalDaySource({ pageId, heading, revision }: JournalDaySource
           } catch (err) {
             const conflict = rpcConflictOf(err);
             if (!conflict || attempt >= DAY_SOURCE_MERGE_ATTEMPTS) throw err;
-            const merged = mergeSourceDraft(savedRef.current, draftRef.current, conflict.currentContent);
+            const before = draftRef.current;
+            const merged = mergeSourceDraft(savedRef.current, before, conflict.currentContent);
             savedRef.current = conflict.currentContent;
             toWrite = merged.text;
-            showDraft(merged.text);
-            pushToast(
-              merged.keptBoth
-                ? {
-                    id: 'source-draft-kept-beside',
-                    message: tRef.current('sourceDraftKeptBesideToast'),
-                    tone: 'warning',
-                    durationMs: 0,
-                  }
-                : {
-                    id: 'source-draft-merged',
-                    message: tRef.current('sourceDraftMergedToast'),
-                  },
-            );
+            draftRef.current = merged.text;
+            if (mountedRef.current && merged.text !== before) {
+              const el = fieldRef.current;
+              const caret =
+                el && document.activeElement === el && el.value === before
+                  ? {
+                      start: merged.mapOffset(el.selectionStart ?? before.length),
+                      end: merged.mapOffset(el.selectionEnd ?? before.length),
+                    }
+                  : null;
+              flushSync(() => setDraft(merged.text));
+              const shown = fieldRef.current;
+              if (caret && shown && shown.value === merged.text) {
+                shown.setSelectionRange(caret.start, caret.end);
+              }
+            }
+            if (merged.keptBoth) {
+              pushToast({
+                id: 'source-draft-kept-beside',
+                message: tRef.current('sourceDraftKeptBesideToast'),
+                tone: 'warning',
+                durationMs: 0,
+              });
+            } else if (merged.text !== before) {
+              pushToast({
+                id: 'source-draft-merged',
+                message: tRef.current('sourceDraftMergedToast'),
+              });
+            }
           }
         }
       } catch (err) {
@@ -107,28 +126,33 @@ export function JournalDaySource({ pageId, heading, revision }: JournalDaySource
     const next = queueRef.current.then(run);
     queueRef.current = next;
     return next;
-  }, [clearTimer, pushToast, savePageContent, showDraft]);
+  }, [clearTimer, pushToast, savePageContent]);
 
-  // Reads the day's text: first, and again when the day's blocks changed under the editor. The
-  // text being typed is never replaced: an outside change is merged into it.
+  // Reads the day's text: first, and again when the day's blocks changed under a clean editor.
+  // While the user has unsaved edits or a save is in flight, leave `savedRef` untouched so the
+  // compare-and-swap save resolves genuine outside changes cleanly without racing our own writes.
   useEffect(() => {
     const { client } = useAppStore.getState();
     if (!client) return;
+    if (loadedRef.current && (inFlightRef.current > 0 || draftRef.current !== savedRef.current)) {
+      return;
+    }
     let cancelled = false;
     void client
       .call('page.read', { pageId })
       .then((page) => {
         if (cancelled || !mountedRef.current) return;
         const outside = page.content ?? '';
-        if (outside === savedRef.current && loaded) return;
-        if (draftRef.current === savedRef.current || !loaded) {
-          savedRef.current = outside;
-          showDraft(outside);
-        } else {
-          const merged = mergeSourceDraft(savedRef.current, draftRef.current, outside);
-          savedRef.current = outside;
-          showDraft(merged.text);
+        if (loadedRef.current && (inFlightRef.current > 0 || draftRef.current !== savedRef.current)) {
+          if (inFlightRef.current === 0 && outside === draftRef.current) {
+            savedRef.current = outside;
+          }
+          return;
         }
+        if (outside === savedRef.current && loadedRef.current) return;
+        savedRef.current = outside;
+        showDraft(outside);
+        loadedRef.current = true;
         setLoaded(true);
       })
       .catch((err) => {
@@ -142,8 +166,6 @@ export function JournalDaySource({ pageId, heading, revision }: JournalDaySource
     return () => {
       cancelled = true;
     };
-    // `loaded` only tells the first read from a later one.
-    // oxlint-disable-next-line react-hooks/exhaustive-deps
   }, [pageId, revision, pushToast, showDraft]);
 
   // Leaving the stream (another view, Source mode turned off) writes what was typed last.
@@ -156,7 +178,6 @@ export function JournalDaySource({ pageId, heading, revision }: JournalDaySource
   }, [save]);
 
   // As tall as the text wraps to at this width (the stream scrolls, not each day's editor).
-  const fieldRef = useRef<HTMLTextAreaElement>(null);
   const fitHeight = useCallback(() => {
     const el = fieldRef.current;
     if (!el) return;

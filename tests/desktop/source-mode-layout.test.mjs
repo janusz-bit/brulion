@@ -9,7 +9,6 @@
 // - a block's ⋯ button sat on top of the last glyphs of a wrapped first line: the text keeps
 //   clear of it now.
 import assert from 'node:assert/strict';
-import fs from 'node:fs';
 import { after, afterEach, test } from 'node:test';
 import { until, useApp } from './lib/app.mjs';
 

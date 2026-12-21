@@ -194,4 +194,113 @@ describe('Source mode setting in the journal', () => {
     await setSourceMode(true);
     expect(screen.queryByTestId('journal-today-insert-image-btn')).toBeNull();
   });
+
+  it('reflects a JournalDaySource edit immediately in blocks when Source mode is turned off', async () => {
+    await startApp();
+    await setSourceMode(true);
+    const pageId = 'journal-2026-12-04';
+    const source = (await screen.findByTestId(`journal-day-source-${pageId}`)) as HTMLTextAreaElement;
+    await waitFor(() => expect(source).not.toBeDisabled());
+    const onDisk = (await useAppStore.getState().client!.call('page.read', { pageId })).content;
+
+    const marker = 'Po powrocie do bloków ąćęłńóśźż';
+    fireEvent.change(source, { target: { value: `${onDisk}\n- ${marker}` } });
+    fireEvent.blur(source);
+    await waitFor(async () => {
+      const saved = await useAppStore.getState().client!.call('page.read', { pageId });
+      expect(saved.content).toContain(marker);
+    });
+
+    await setSourceMode(false);
+    const section = await screen.findByTestId('journal-day-2026-12-04');
+    await waitFor(() => expect(within(section).getByText(marker)).toBeInTheDocument());
+  });
+
+  it('does not duplicate lines when revision updates while a JournalDaySource save is in flight', async () => {
+    const base = createMockTransport({ language: 'en' });
+    let startFirstWriteOnServer: (() => void) | null = null;
+    let releaseFirstWriteResponse: (() => void) | null = null;
+    let firstWriteIntercepted = false;
+    const transport: RpcTransport = {
+      kind: base.kind,
+      async call<M extends RpcMethodName>(method: M, params: RpcParams<M>): Promise<RpcResult<M>> {
+        if (method === 'page.write' && !firstWriteIntercepted) {
+          firstWriteIntercepted = true;
+          await new Promise<void>((resolve) => {
+            startFirstWriteOnServer = resolve;
+          });
+          const result = await base.call(method, params);
+          await new Promise<void>((resolve) => {
+            releaseFirstWriteResponse = resolve;
+          });
+          return result;
+        }
+        return base.call(method, params);
+      },
+      subscribe: (listener) => base.subscribe(listener),
+    };
+
+    render(<App client={new BrulionClient(transport)} />);
+    await screen.findByTestId('journal-view');
+    await setSourceMode(true);
+
+    const pageId = 'journal-2026-12-04';
+    const source = (await screen.findByTestId(`journal-day-source-${pageId}`)) as HTMLTextAreaElement;
+    await waitFor(() => expect(source).not.toBeDisabled());
+    const onDisk = source.value;
+    const firstEdit = `${onDisk}\n- wiersz pierwszy`;
+    const secondEdit = `${onDisk}\n- wiersz pierwszy i drugi`;
+
+    // Start save #1 (request leaves the renderer; not yet applied on backend).
+    fireEvent.change(source, { target: { value: firstEdit } });
+    fireEvent.blur(source);
+    await waitFor(() => expect(startFirstWriteOnServer).not.toBeNull());
+
+    // User keeps typing on the same line while save #1 is in flight.
+    fireEvent.change(source, { target: { value: secondEdit } });
+
+    // Now backend applies save #1 (disk has `firstEdit` and vault/journal revision updates)
+    // BEFORE save #1's response finishes returning to `JournalDaySource`.
+    act(() => {
+      startFirstWriteOnServer?.();
+    });
+    await waitFor(() => expect(releaseFirstWriteResponse).not.toBeNull());
+    act(() => {
+      useAppStore.setState((state) => ({
+        journalDays: state.journalDays.map((day) =>
+          day.pageId === pageId
+            ? {
+                ...day,
+                blocks: [...day.blocks, { id: 'rev-bump', text: 'wiersz pierwszy', indent: 0 }],
+              }
+            : day,
+        ),
+      }));
+    });
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 25));
+    });
+
+    // Must NOT merge our own in-flight save #1 back into `secondEdit` and duplicate the line!
+    expect(source.value).toBe(secondEdit);
+
+    act(() => {
+      releaseFirstWriteResponse?.();
+    });
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 25));
+    });
+
+    fireEvent.blur(source);
+    await waitFor(async () => {
+      const saved = await useAppStore.getState().client!.call('page.read', { pageId });
+      expect(saved.content).toBe(secondEdit);
+    });
+    expect(source.value).toBe(secondEdit);
+    expect(
+      useAppStore
+        .getState()
+        .toasts.filter((toast) => toast.id.startsWith('source-draft-')),
+    ).toEqual([]);
+  });
 });
