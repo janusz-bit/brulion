@@ -197,9 +197,12 @@ test('phone width 412×915: DateChipMenu spans full width (>= 400 px), meets 44 
     `focus-lost findings after Done on phone width: ${JSON.stringify(afterDone.layoutHealth.findings)}`,
   );
 
+  // Core canonicalizes Polish recurrence input ("co 2 tygodnie w środę") to Obsidian-Tasks English
+  // on disk (`written_rule` in brulion-markdown/src/tokenedit.rs) and displays it localized in UI.
+  await app.waitFor({ text: 'co 2 tygodnie w środę' }, 10_000);
   const saved = await until(async () => {
     const text = await app.read(NOTE_FILE);
-    return text.includes('2026-12-28') && text.includes('co 2 tygodnie w środę') ? text : null;
-  }, 'the Polish recurrence rule "co 2 tygodnie w środę" is saved to the note on disk');
-  assert.match(saved, /🔁\s*co 2 tygodnie w środę/);
+    return text.includes('2026-12-28') && text.includes('every 2 weeks on Wednesday') ? text : null;
+  }, 'the canonical recurrence rule for "co 2 tygodnie w środę" is saved to the note on disk');
+  assert.match(saved, /🔁\s*every 2 weeks on Wednesday/);
 });
