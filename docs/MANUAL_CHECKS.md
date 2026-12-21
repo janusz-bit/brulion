@@ -73,6 +73,10 @@ third-party accounts. Delete an entry once verified by hand.
   (PR #951), confirm the floating pill (`Dziennik | Zadania | Szukaj | Agenci`) stays visible on
   Agents and Projects without overlapping the bottom composer chips, honors Android navigation-bar
   safe-area insets, and hides cleanly when the real soft keyboard opens (and returns on dismiss).
+* **Context-menu long-press on a real Android device/WebView** — on a real Android device/emulator
+  (PR #967), verify long-press on a search result, a link, a thread row, and a calendar event opens
+  the action sheet without also activating/opening the item, and confirm OS text-selection handles
+  still win over a long-press inside note text.
 
 ## Editor, media, drawings, PDF, spell check, Vim
 
