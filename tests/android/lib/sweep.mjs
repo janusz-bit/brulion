@@ -898,8 +898,9 @@ export async function runAndroidQaSweep(
           // Phone uses the touch-first Select toggle so row checkboxes become visible 44 px targets.
           await app.waitForSelector(tid('allpages-select-toggle'), { timeoutMs: 10_000 });
           await app.tap(tid('allpages-select-toggle'));
-          await app.waitForSelector('[data-testid^="allpages-row-check-"]', { timeoutMs: 10_000 });
-          await app.tap('[data-testid^="allpages-row-check-"]');
+          const selectingRowCheckSel = '.ap-list[data-selecting="true"] [data-testid^="allpages-row-check-"]';
+          await app.waitForSelector(selectingRowCheckSel, { timeoutMs: 10_000 });
+          await app.tap(selectingRowCheckSel);
           await app.waitForSelector(tid('allpages-bulk-bar'), { timeoutMs: 10_000 });
           await app.tap(tid('allpages-bulk-tag'));
         },
