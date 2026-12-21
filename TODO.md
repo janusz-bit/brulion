@@ -31,18 +31,4 @@ orchestrator runs.
 
 ## Backlog
 
-### UI/UX quality program (approved by the owner on 2026-12-20)
-
-One coordinating thread works these items in order and merges them one pull request at a time; do
-not pick them up in a parallel loop. Background: a study of the 110 UI fix pull requests merged
-since the React frontend replaced Qt (2026-12-07) found that the two largest classes are state
-shown wrong or stale (39) and dead or unwired controls (29), that 12 of 14 sampled fixes were merged
-without their author running the real app, and that DESIGN.md names no CSS token, file or React
-component. The program binds UI/UX quality by tests and shared code first and by agent skills
-second. The last three items carry decisions the owner may still change.
-
-- [ ] **P2: UX benchmark round 9 on the React app**
-  - **Scope:** `scripts/ux-bench/`, `docs/UX-BENCHMARK.md`.
-  - **Problem:** The React app has never been measured against Obsidian and T3 Code; of round 8's seven gaps three persist by reading the code.
-  - **Acceptance criteria:** Round 9 is run on the current release with the blind judges and its results and ranked gaps are in `docs/UX-BENCHMARK.md`.
-  - **Test plan:** The round's own manifest, votes and aggregate, as `docs/UX-BENCHMARK.md` describes.
+*(Empty — all scheduled backlog items completed.)*
