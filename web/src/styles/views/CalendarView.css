@@ -697,6 +697,10 @@
 .calendar-event-dialog {
   display: flex;
   flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
+  max-height: 100%;
+  overflow: hidden;
 }
 .calendar-event-dialog__header {
   display: flex;
@@ -704,6 +708,7 @@
   justify-content: space-between;
   gap: var(--brulion-space-2);
   padding: var(--brulion-space-3) var(--brulion-space-4);
+  flex-shrink: 0;
 }
 .calendar-event-dialog__head-left {
   display: flex;
@@ -721,6 +726,10 @@
 .calendar-event-dialog__body {
   display: flex;
   flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
   gap: var(--brulion-space-3);
   padding: 0 var(--brulion-space-4) var(--brulion-space-4);
 }

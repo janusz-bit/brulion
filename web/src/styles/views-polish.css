@@ -2603,7 +2603,7 @@
   max-width: 560px;
   width: calc(100vw - 32px);
   max-height: 88vh;
-  overflow-y: auto;
+  overflow: hidden;
   border-radius: var(--brulion-radius-xl);
 }
 

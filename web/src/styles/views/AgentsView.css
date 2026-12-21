@@ -3096,16 +3096,18 @@
   display: none;
 }
 :root[data-mobile-shell='true'] .agents-acp-setup-strip__actions .b-btn {
-  min-height: 36px;
-  height: 36px;
+  min-height: var(--brulion-touch-target);
+  height: auto;
   padding: 0 10px;
   font-size: var(--brulion-text-label);
   white-space: nowrap;
 }
 :root[data-mobile-shell='true'] .agents-acp-setup-strip__dismiss {
   margin-left: auto;
-  min-width: 36px;
-  min-height: 36px;
+  width: var(--brulion-touch-target);
+  height: var(--brulion-touch-target);
+  min-width: var(--brulion-touch-target);
+  min-height: var(--brulion-touch-target);
 }
 :root[data-mobile-shell='true'].mobile-keyboard-open .agents-acp-setup-strip,
 :root[data-mobile-shell='true'][data-android-ime='open'] .agents-acp-setup-strip {

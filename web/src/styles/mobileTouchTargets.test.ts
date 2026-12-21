@@ -235,6 +235,67 @@ describe('Mobile touch-target CSS & layoutProbe floor (>= 44 px)', () => {
     ).toContain('flex-wrap: nowrap');
   });
 
+  it('meets 44 px targets and viewport/pill bounds on Android page title, keyboard edge-more, ACP setup strip, tasks filter panel, and calendar modal', () => {
+    const tokens = readStylesheet('tokens.css');
+    const mobile = readStylesheet('android-mobile.css');
+    const agents = readStylesheet('views/AgentsView.css');
+    const calendar = readStylesheet('views/CalendarView.css');
+    const polish = readStylesheet('views-polish.css');
+    const touchPx = resolveTokenPx(tokens, '--brulion-touch-target');
+    const comfortablePx = resolveTokenPx(tokens, '--brulion-touch-target-comfortable');
+
+    // Page title input reaches >= 44 px regardless of Android Roboto line metrics.
+    expect(
+      resolveDimensionPx(
+        matchingBlocks(mobile, '.note-canvas--mobile .page-title-input'),
+        'min-height',
+        touchPx,
+        comfortablePx,
+      ),
+    ).toBeGreaterThanOrEqual(44);
+
+    // Mobile keyboard bar edge-more button reaches >= 44 px width.
+    expect(
+      resolveDimensionPx(
+        matchingBlocks(mobile, '.mobile-keyboard-bar__edge-more'),
+        'width',
+        touchPx,
+        comfortablePx,
+      ),
+    ).toBeGreaterThanOrEqual(44);
+
+    // Agents ACP setup banner buttons and dismiss control reach >= 44 px on mobile.
+    expect(
+      resolveDimensionPx(
+        matchingBlocks(agents, ":root[data-mobile-shell='true'] .agents-acp-setup-strip__actions .b-btn"),
+        'min-height',
+        touchPx,
+        comfortablePx,
+      ),
+    ).toBeGreaterThanOrEqual(44);
+    const acpDismiss = matchingBlocks(
+      agents,
+      ":root[data-mobile-shell='true'] .agents-acp-setup-strip__dismiss",
+    );
+    expect(resolveDimensionPx(acpDismiss, 'min-width', touchPx, comfortablePx)).toBeGreaterThanOrEqual(44);
+    expect(resolveDimensionPx(acpDismiss, 'min-height', touchPx, comfortablePx)).toBeGreaterThanOrEqual(44);
+
+    // Tasks filter panel stacks its four selects in a 2-column grid on mobile so Sort stays above mobile-pill.
+    const tasksPanel = matchingBlocks(mobile, ":root[data-mobile-shell='true'] .tasks-filter-panel").join(';');
+    expect(tasksPanel).toContain('repeat(2, minmax(0, 1fr))');
+
+    // Calendar modals clip at the modal frame and scroll inside .calendar-event-dialog__body so the dialog
+    // itself never overflows the Android IME-reduced viewport or gets clipped by .b-modal.
+    const calModal = matchingBlocks(polish, '.b-modal--calendar-add').join(';');
+    expect(calModal).not.toContain('overflow-y: auto');
+    const calDialog = matchingBlocks(calendar, '.calendar-event-dialog').join(';');
+    expect(calDialog).toContain('min-height: 0');
+    expect(calDialog).toContain('overflow: hidden');
+    const calBody = matchingBlocks(calendar, '.calendar-event-dialog__body').join(';');
+    expect(calBody).toContain('overflow-y: auto');
+    expect(calBody).toContain('min-height: 0');
+  });
+
   it('flags controls under 44 px via collectLayoutHealth() when phone touch-target sizing is absent', () => {
     document.body.innerHTML =
       '<button type="button" data-testid="undersized-phone-chip" style="background:#141418;color:#ececf0">Tag</button>';
