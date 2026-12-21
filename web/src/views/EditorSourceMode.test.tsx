@@ -129,6 +129,32 @@ describe('Source mode setting on a note', () => {
       ]),
     );
   });
+
+  it('syncs the measured classic scrollbar width into --source-scrollbar-w on the highlight backdrop', async () => {
+    await startApp();
+    await setSourceMode(true);
+    const page = await openPage('page-nocny2');
+    const source = (await within(page).findByTestId('source-editor')) as HTMLTextAreaElement;
+    const highlight = within(page).getByTestId('source-highlight');
+
+    // Simulate a 15 px classic vertical scrollbar (offsetWidth 600, clientWidth 583, 1 px borders).
+    Object.defineProperty(source, 'offsetWidth', { configurable: true, value: 600 });
+    Object.defineProperty(source, 'clientWidth', { configurable: true, value: 583 });
+    source.style.borderLeftWidth = '1px';
+    source.style.borderRightWidth = '1px';
+    fireEvent.change(source, { target: { value: `${source.value}\nnowy wiersz` } });
+
+    await waitFor(() =>
+      expect(highlight.style.getPropertyValue('--source-scrollbar-w')).toBe('15px'),
+    );
+
+    // Back to overlay/no scrollbar (offsetWidth 600, clientWidth 598, 1 px borders).
+    Object.defineProperty(source, 'clientWidth', { configurable: true, value: 598 });
+    fireEvent.change(source, { target: { value: `${source.value}\nkrótki` } });
+    await waitFor(() =>
+      expect(highlight.style.getPropertyValue('--source-scrollbar-w')).toBe('0px'),
+    );
+  });
 });
 
 describe('Source mode setting in the journal', () => {
@@ -302,5 +328,75 @@ describe('Source mode setting in the journal', () => {
         .getState()
         .toasts.filter((toast) => toast.id.startsWith('source-draft-')),
     ).toEqual([]);
+  });
+
+  it('replays a skipped external revision once an in-flight JournalDaySource save settles', async () => {
+    const base = createMockTransport({ language: 'en' });
+    let startFirstWriteOnServer: (() => void) | null = null;
+    let releaseFirstWriteResponse: (() => void) | null = null;
+    let firstWriteIntercepted = false;
+    const transport: RpcTransport = {
+      kind: base.kind,
+      async call<M extends RpcMethodName>(method: M, params: RpcParams<M>): Promise<RpcResult<M>> {
+        if (method === 'page.write' && !firstWriteIntercepted) {
+          firstWriteIntercepted = true;
+          await new Promise<void>((resolve) => {
+            startFirstWriteOnServer = resolve;
+          });
+          const result = await base.call(method, params);
+          await new Promise<void>((resolve) => {
+            releaseFirstWriteResponse = resolve;
+          });
+          return result;
+        }
+        return base.call(method, params);
+      },
+      subscribe: (listener) => base.subscribe(listener),
+    };
+
+    render(<App client={new BrulionClient(transport)} />);
+    await screen.findByTestId('journal-view');
+    await setSourceMode(true);
+
+    const pageId = 'journal-2026-12-04';
+    const source = (await screen.findByTestId(`journal-day-source-${pageId}`)) as HTMLTextAreaElement;
+    await waitFor(() => expect(source).not.toBeDisabled());
+    const onDisk = source.value;
+    const myEdit = `${onDisk}\n- mój wpis ąćęłńóśźż`;
+    const externalEdit = `${myEdit}\n- dopisane przez synchronizację`;
+
+    fireEvent.change(source, { target: { value: myEdit } });
+    fireEvent.blur(source);
+    await waitFor(() => expect(startFirstWriteOnServer).not.toBeNull());
+
+    // Apply our save on the backend, then an external actor writes `externalEdit` and bumps
+    // `revision` while our save response is still in flight.
+    act(() => {
+      startFirstWriteOnServer?.();
+    });
+    await waitFor(() => expect(releaseFirstWriteResponse).not.toBeNull());
+    await base.call('page.write', { pageId, content: externalEdit });
+    act(() => {
+      useAppStore.setState((state) => ({
+        journalDays: state.journalDays.map((day) =>
+          day.pageId === pageId
+            ? {
+                ...day,
+                blocks: [...day.blocks, { id: 'ext-sync', text: 'dopisane przez synchronizację', indent: 0 }],
+              }
+            : day,
+        ),
+      }));
+    });
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    });
+
+    // Release our save response: editor is now clean (`draft === saved`), so the skipped external
+    // revision must be replayed automatically and show `externalEdit`.
+    act(() => {
+      releaseFirstWriteResponse?.();
+    });
+    await waitFor(() => expect(source.value).toBe(externalEdit));
   });
 });

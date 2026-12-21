@@ -43,15 +43,13 @@ describe('Source editor: backdrop and textarea never part ways', () => {
       'white-space',
       'overflow-wrap',
       'tab-size',
-      'overflow-x',
-      'overflow-y',
       'box-sizing',
     ]) {
       expect(declaration(body, prop), prop).toBeTruthy();
     }
     expect(declaration(body, 'font-size')).toBe('var(--brulion-text-body)');
-    expect(declaration(body, 'overflow-x')).toBe('hidden');
-    expect(declaration(body, 'overflow-y')).toBe('scroll');
+    expect(declaration(body, 'scrollbar-gutter')).toBeUndefined();
+    expect(declaration(body, 'overflow-y')).toBeUndefined();
   });
 
   it('does not make the wrap taller than the textarea (the ghost text below it)', () => {
@@ -61,13 +59,13 @@ describe('Source editor: backdrop and textarea never part ways', () => {
     expect(declaration(wrap[0]!, 'height')).toBeUndefined();
   });
 
-  it('keeps the highlight inside the wrap with a matching hidden-paint scroll gutter and block textarea', () => {
+  it('keeps the highlight inside the wrap with dynamic scrollbar padding and no custom WebKit scrollbar', () => {
     const highlight = bodiesOf(outliner, ['.source-highlight']).join('\n');
     expect(declaration(highlight, 'position')).toBe('absolute');
     expect(declaration(highlight, 'inset')).toBe('0');
-    // Must not revert `overflow` to `hidden`, which would drop the classic scrollbar gutter.
-    expect(declaration(highlight, 'overflow')).toBeUndefined();
-    expect(declaration(highlight, 'scrollbar-color')).toBe('transparent transparent');
+    expect(declaration(highlight, 'overflow')).toBe('hidden');
+    expect(declaration(highlight, 'padding-right')).toBe('calc(18px + var(--source-scrollbar-w, 0px))');
+    expect(stripComments(outliner)).not.toContain('.source-highlight::-webkit-scrollbar');
     expect(declaration(shared[0]!, 'display')).toBe('block');
     expect(declaration(shared[0]!, 'width')).toBe('100%');
   });

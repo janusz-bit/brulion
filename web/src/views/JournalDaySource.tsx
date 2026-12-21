@@ -32,7 +32,9 @@ export function JournalDaySource({ pageId, heading, revision }: JournalDaySource
   const pushToast = useAppStore((s) => s.pushToast);
   const [draft, setDraft] = useState('');
   const [loaded, setLoaded] = useState(false);
+  const [reloadTick, setReloadTick] = useState(0);
   const loadedRef = useRef(false);
+  const reloadPendingRef = useRef(false);
   const draftRef = useRef('');
   // The day's text as it was last read or written here: what `draft` is made from.
   const savedRef = useRef('');
@@ -120,6 +122,15 @@ export function JournalDaySource({ pageId, heading, revision }: JournalDaySource
         });
       } finally {
         inFlightRef.current = Math.max(0, inFlightRef.current - 1);
+        if (
+          inFlightRef.current === 0 &&
+          reloadPendingRef.current &&
+          mountedRef.current &&
+          draftRef.current === savedRef.current
+        ) {
+          reloadPendingRef.current = false;
+          setReloadTick((n) => n + 1);
+        }
       }
     };
     // `run` answers every failure itself (a toast), so the queue never holds a rejection.
@@ -129,14 +140,16 @@ export function JournalDaySource({ pageId, heading, revision }: JournalDaySource
   }, [clearTimer, pushToast, savePageContent]);
 
   // Reads the day's text: first, and again when the day's blocks changed under a clean editor.
-  // While the user has unsaved edits or a save is in flight, leave `savedRef` untouched so the
-  // compare-and-swap save resolves genuine outside changes cleanly without racing our own writes.
+  // While the user has unsaved edits or a save is in flight, remember the skipped revision and
+  // replay it once the save settles cleanly, leaving `savedRef` untouched so CAS handles conflicts.
   useEffect(() => {
     const { client } = useAppStore.getState();
     if (!client) return;
     if (loadedRef.current && (inFlightRef.current > 0 || draftRef.current !== savedRef.current)) {
+      reloadPendingRef.current = true;
       return;
     }
+    reloadPendingRef.current = false;
     let cancelled = false;
     void client
       .call('page.read', { pageId })
@@ -146,6 +159,8 @@ export function JournalDaySource({ pageId, heading, revision }: JournalDaySource
         if (loadedRef.current && (inFlightRef.current > 0 || draftRef.current !== savedRef.current)) {
           if (inFlightRef.current === 0 && outside === draftRef.current) {
             savedRef.current = outside;
+          } else {
+            reloadPendingRef.current = true;
           }
           return;
         }
@@ -166,7 +181,7 @@ export function JournalDaySource({ pageId, heading, revision }: JournalDaySource
     return () => {
       cancelled = true;
     };
-  }, [pageId, revision, pushToast, showDraft]);
+  }, [pageId, revision, reloadTick, pushToast, showDraft]);
 
   // Leaving the stream (another view, Source mode turned off) writes what was typed last.
   useEffect(() => {

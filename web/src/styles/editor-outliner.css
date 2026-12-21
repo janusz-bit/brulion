@@ -1667,9 +1667,7 @@
 .source-highlight,
 .page-source-editor.source-editor--highlighted {
   /* One set of metrics for the backdrop and the textarea over it, so every glyph and wrap point
-     of the highlight sits under the caret and selection of the real text. Both are vertical scroll
-     containers so classic and custom scrollbars reserve the exact same width in each (unlike
-     `scrollbar-gutter: stable`, which is ignored on `overflow: hidden`). */
+     of the highlight sits under the caret and selection of the real text. */
   display: block;
   box-sizing: border-box;
   width: 100%;
@@ -1684,23 +1682,19 @@
   white-space: pre-wrap;
   overflow-wrap: break-word;
   tab-size: 2;
-  overflow-x: hidden;
-  overflow-y: scroll;
 }
 
 .source-highlight {
   position: absolute;
   inset: 0;
   height: 100%;
+  /* Compensate for classic/custom scrollbars measured from the textarea (`--source-scrollbar-w`),
+     so wrap widths stay pixel-identical on WebKit overlay scrollbars and WebView2 classic bars
+     alike without drawing a permanent scrollbar on short notes. */
+  padding-right: calc(18px + var(--source-scrollbar-w, 0px));
   pointer-events: none;
+  overflow: hidden;
   color: var(--brulion-fg);
-  scrollbar-color: transparent transparent;
-}
-
-.source-highlight::-webkit-scrollbar,
-.source-highlight::-webkit-scrollbar-track,
-.source-highlight::-webkit-scrollbar-thumb {
-  background: transparent;
 }
 
 .page-source-editor.source-editor--highlighted {

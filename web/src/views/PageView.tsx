@@ -43,6 +43,7 @@ import {
   isValidElement,
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -1460,6 +1461,28 @@ export function PageView({
     seenEditorSourceModeRef.current = editorSourceMode;
     applyEditorSourceModeRef.current?.(editorSourceMode);
   }, [editorSourceMode]);
+
+  // Keep `.source-highlight` text wrap width identical to the textarea when a classic/custom
+  // vertical scrollbar appears or disappears (without forcing a permanent scrollbar on short notes).
+  useLayoutEffect(() => {
+    if (editorView !== 'source') return;
+    const ta = sourceTextareaRef.current;
+    const hi = sourceHighlightRef.current;
+    if (!ta || !hi) return;
+    const syncScrollbarGutter = () => {
+      const cs = window.getComputedStyle(ta);
+      const borders =
+        (Number.parseFloat(cs.borderLeftWidth) || 0) +
+        (Number.parseFloat(cs.borderRightWidth) || 0);
+      const scrollbarWidth = Math.max(0, Math.round(ta.offsetWidth - ta.clientWidth - borders));
+      hi.style.setProperty('--source-scrollbar-w', `${scrollbarWidth}px`);
+    };
+    syncScrollbarGutter();
+    if (typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(syncScrollbarGutter);
+    observer.observe(ta);
+    return () => observer.disconnect();
+  }, [editorView, sourceDraft, page?.id]);
 
   useEffect(() => {
     if (!mobileActionsOpen) return;
