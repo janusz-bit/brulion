@@ -2,9 +2,11 @@
 // window, and what is there again after the app was closed and opened.
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { after, afterEach, test } from 'node:test';
-import { App, Profile, until, useApp } from './lib/app.mjs';
+import { App, Profile, canScreenshot, until, useApp } from './lib/app.mjs';
+import { readPng } from './lib/png.mjs';
 
 const session = useApp({ after, afterEach });
 
@@ -168,4 +170,29 @@ test('--size gives the window a phone\'s size, and the app its phone layout', as
   assert.equal(await app.exists({ objectName: 'rail-vault-btn' }), false);
   // The notes are the same ones, whatever the window's size.
   await app.waitFor({ text: 'Zakupy na sobotę', exact: true });
+});
+
+test('--size allows a landscape phone height down to 360 px (844x390)', async () => {
+  const app = await session.restart(['--size', '844x390']);
+  const { window } = await app.state();
+  if (process.platform === 'linux') {
+    assert.equal(window.width, 844, JSON.stringify(window));
+    assert.equal(window.height, 390, JSON.stringify(window));
+  } else {
+    assert.ok(Math.abs(window.width - 844) <= 2, JSON.stringify(window));
+    assert.ok(Math.abs(window.height - 390) <= 2, JSON.stringify(window));
+  }
+  await app.waitFor({ objectName: 'mobile-pill' });
+  assert.equal(await app.exists({ objectName: 'rail-vault-btn' }), false);
+  await app.waitFor({ text: 'Zakupy na sobotę', exact: true });
+  if (canScreenshot) {
+    const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'brl-size-'));
+    try {
+      const shot = await app.screenshot(path.join(folder, 'landscape.png'));
+      const picture = readPng(fs.readFileSync(shot));
+      assert.deepEqual([picture.width, picture.height], [844, 390]);
+    } finally {
+      fs.rmSync(folder, { recursive: true, force: true });
+    }
+  }
 });
