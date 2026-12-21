@@ -22,6 +22,7 @@ import {
 } from 'react';
 import { Button, Chip, EmptyState, SegmentedControl, Spinner } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
+import { type LatestTicket, useLatestWins } from '@/utils/latestWins';
 import {
   isTauriRuntime,
   normalizeRpcError,
@@ -236,28 +237,27 @@ export function CalendarView() {
   // land out of order (the store writes whatever arrives); when an older request finishes after
   // the newest one already did, its range overwrote the shown one, so the shown range is asked
   // for again.
-  const loadGenRef = useRef(0);
-  const doneGenRef = useRef(0);
+  const rangeLoads = useLatestWins({ keepAfterUnmount: true });
+  const doneTicketRef = useRef<LatestTicket | null>(null);
   const shownRangeRef = useRef({ start: '', end: '', mode });
   useEffect(() => {
     if (!vaultPath || !activeRange.start || !activeRange.end) return;
     shownRangeRef.current = { start: activeRange.start, end: activeRange.end, mode };
     const request = () => {
-      loadGenRef.current += 1;
-      const gen = loadGenRef.current;
+      const ticket = rangeLoads.begin();
       const range = shownRangeRef.current;
       void loadCalendar(range.start, range.end, range.mode)
         .catch(() => undefined)
         .then(() => {
-          if (gen === loadGenRef.current) {
-            doneGenRef.current = gen;
-          } else if (doneGenRef.current === loadGenRef.current) {
+          if (ticket.isCurrent()) {
+            doneTicketRef.current = ticket;
+          } else if (doneTicketRef.current?.isCurrent()) {
             request();
           }
         });
     };
     request();
-  }, [vaultPath, activeRange.start, activeRange.end, mode, loadCalendar]);
+  }, [vaultPath, activeRange.start, activeRange.end, mode, loadCalendar, rangeLoads]);
 
   // Keep activeEvent in sync when externalEvents refreshes (e.g. after RSVP).
   useEffect(() => {

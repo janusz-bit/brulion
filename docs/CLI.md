@@ -366,7 +366,7 @@ Never compute a hash yourself.
 | `app open <target>` | a ref, `today` or `capture`; `[--line N] [--block-id ID] [--heading H] [--side]` | show the running app there (exit 5 when none runs); with its remote control on the app resolves the ref and says what it opened | |
 | `app today` | | the running app at today's note | |
 | `app capture [<text>]` | `[--stdin]` | no text: open quick capture in the running app; a text: save it as quick capture does (remote control) | yes |
-| `app state` | | what the app shows: status, notebook, routes, focused item, the edited block, pages with a conflict waiting for the user, open popups, last toasts, window, theme, language (remote control, below) | |
+| `app state` | | what the app shows: status, notebook, routes, focused item, the edited block, pages with a conflict waiting for the user, open popups, last toasts, uncaught errors, window, theme, language (remote control, below) | |
 | `app navigate <route>` | a view or `{"view": …}`; `[--side]` | show a view | |
 | `app commands` | | the command palette's commands `{id, title, subtitle, shortcut, enabled}` | |
 | `app command <id>` | | run one (`go.calendar`, `page.source`, `theme.toggle` …) | yes |
@@ -1666,7 +1666,7 @@ talks only to a socket of its own user (another user's socket at that name: exit
 `app_not_reached`, nothing sent).
 But while it is on, **any program of this user can drive the UI and read the notes it shows** (and
 type into them): turn it on only while an agent needs it. `state` holds nothing secret (no
-passwords, no tokens), and the text of a password field (or of anything inside an element marked
+passwords, no tokens; the messages of `jsErrors` pass through the event log's redaction), and the text of a password field (or of anything inside an element marked
 `data-secret`) never leaves the app (`find`, `state`, `inspect` and the input commands describe it
 as `"secret": true` with no text, a text selector never matches it); a screenshot is written only
 to the path asked for (an absolute `.png` in a folder that exists — any such path the user can
@@ -1677,7 +1677,7 @@ client).
 
 ```sh
 brulion --remote-control &                       # or the switch in the settings
-brulion-cli app state                            # status, notebook, route, focus, popups, toasts, window
+brulion-cli app state                            # status, notebook, route, focus, popups, toasts, uncaught errors, window
 brulion-cli app open "Projekty/Dom" --heading Zakupy
 brulion-cli app find Zadania --exact             # items with handles and window coordinates
 brulion-cli app click h12                        # or: app click --text Zadania, app click 120,340
@@ -1792,7 +1792,7 @@ mistyped parameters `bad_params` (with `param`) before the app runs anything.
 | Method | Parameters | Result |
 |---|---|---|
 | `hello` | `client` (a name for the live changes), `token` (a grant's) | `{protocol, app, version, platform, methods, client, granted}`; a token that is no grant: `unauthorized` |
-| `state` | | `{status, ready, vault: {path, name, documentation}, currentRoute, canGoBack, focusedItem, openPopups: [{type, objectName, handle, text}], lastToasts: [{text, kind, at}], window: {width, height, visible, active, devicePixelRatio}, theme: {dark, accent}, touchUi, language, version, platform}` — an item is `{handle, type, tag, objectName, text, geometry: {x, y, width, height}, visible, enabled, focus, onScreen, obscured?, checked?, secret?, selection?: {start, end}}` (`selection`: a text field's, in UTF-16 units); what the window shows (from `currentRoute` to `touchUi`) is left out while the page is still loading |
+| `state` | | `{status, ready, vault: {path, name, documentation}, currentRoute, canGoBack, focusedItem, openPopups: [{type, objectName, handle, text}], lastToasts: [{text, kind, at}], window: {width, height, visible, active, devicePixelRatio}, theme: {dark, accent}, touchUi, jsErrors: {since, count, entries: [{kind, message, source, line, column, at}], ignored}, language, version, platform}` — an item is `{handle, type, tag, objectName, text, geometry: {x, y, width, height}, visible, enabled, focus, onScreen, obscured?, checked?, secret?, selection?: {start, end}}` (`selection`: a text field's, in UTF-16 units); what the window shows (from `currentRoute` to `touchUi`, and `jsErrors`) is left out while the page is still loading; `jsErrors` holds the uncaught errors and unhandled promise rejections of the main window's page since it loaded (`since`) — `count` of all, `entries` the newest 20, `message` at most 300 characters and passed through the event log's redaction, `source` the script's file name without its folder, `ignored` the browser's ResizeObserver loop notifications, kept in the page's memory only, gone with a reload, never written or sent (an error thrown while React renders is not here but in the event log, docs/TAURI.md "When a view fails to render") |
 | `navigate` | `route` (a view name or a route object, docs/UI.md "Navigation"), `side` | `{route, sidePanelRoute}` |
 | `open` | `ref`, `line` (0-based), `blockId`, `heading`, `side` | `{route, currentRoute}` |
 | `commands` / `command` | — / `id` | `{commands}` / `{id, route}` |
@@ -2183,7 +2183,8 @@ No socket there: on Android the app has no local remote-control socket; it is dr
 testing over `adb` and the WebView's Chrome DevTools Protocol using the Node 22 driver in
 `tests/android/` (`docs/TAURI.md` "Android end-to-end tests"). In the browser (`src-wasm/`,
 `docs/WASM.md`), the standalone WASM app exposes `window.__BRULION_WASM__` and is driven with
-Playwright by `tests/web/wasm-app.e2e.mjs` (`scripts/web-test.sh`).
+Playwright by `tests/web/wasm-app.e2e.mjs` (`scripts/web-test.sh`). On both platforms the same
+in-memory uncaught-error log is readable via `window.__BRULION_JS_ERRORS__.snapshot()`.
 
 ### Development
 

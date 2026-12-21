@@ -4,6 +4,7 @@ import { Badge, Button, Kbd, Modal, Spinner } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
 import { normalizeRpcError, type ReplacePreviewResult } from '@/rpc';
 import { useAppStore } from '@/store/appStore';
+import { useLatestWins } from '@/utils/latestWins';
 import '@/styles/views/GlobalReplaceModal.css';
 import { useViewport } from './useViewport';
 
@@ -30,7 +31,7 @@ export function GlobalReplaceModal() {
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   const findInputRef = useRef<HTMLInputElement>(null);
-  const requestSeqRef = useRef(0);
+  const previews = useLatestWins();
 
   useEffect(() => {
     if (!open) return;
@@ -43,7 +44,7 @@ export function GlobalReplaceModal() {
     if (!open) return;
 
     if (find.length === 0) {
-      requestSeqRef.current += 1;
+      previews.invalidate();
       setPreview(EMPTY_PREVIEW);
       setExcludedIds(new Set());
       setErrorMsg(null);
@@ -51,14 +52,14 @@ export function GlobalReplaceModal() {
       return;
     }
 
-    const seq = ++requestSeqRef.current;
+    const ticket = previews.begin();
     setLoading(true);
     setErrorMsg(null);
 
     const timer = window.setTimeout(() => {
       void previewReplace({ find, replace, caseSensitive, regex })
         .then((res) => {
-          if (seq !== requestSeqRef.current) return;
+          if (!ticket.isCurrent()) return;
           setPreview(res);
           setExcludedIds((prev) => {
             const validIds = new Set(res.files.map((f) => f.pageId));
@@ -71,7 +72,7 @@ export function GlobalReplaceModal() {
           setLoading(false);
         })
         .catch((err: unknown) => {
-          if (seq !== requestSeqRef.current) return;
+          if (!ticket.isCurrent()) return;
           setPreview(EMPTY_PREVIEW);
           setErrorMsg(normalizeRpcError(err).message);
           setLoading(false);
@@ -81,7 +82,7 @@ export function GlobalReplaceModal() {
     return () => {
       window.clearTimeout(timer);
     };
-  }, [open, find, replace, caseSensitive, regex, previewReplace]);
+  }, [open, find, replace, caseSensitive, regex, previewReplace, previews]);
 
   const selectedPageIds = useMemo(
     () => preview.files.filter((f) => !excludedIds.has(f.pageId)).map((f) => f.pageId),

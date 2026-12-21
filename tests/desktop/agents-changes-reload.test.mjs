@@ -12,7 +12,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { after, afterEach, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { App, Profile, until } from './lib/app.mjs';
+import { App, appAfterEach, Profile, until } from './lib/app.mjs';
 
 const IDENTIFIER = 'io.github.januszbit.brulion';
 const benchDir = path.resolve(
@@ -53,28 +53,14 @@ let profile;
 let app;
 let repoDir;
 
-afterEach(async (t) => {
-  const folder = process.env.BRULION_E2E_ARTIFACTS;
-  if (!folder || t.passed !== false || !app) {
-    return;
-  }
-  fs.mkdirSync(folder, { recursive: true });
-  const name = `agents-changes-reload-${t.name}`.replace(/[^\p{L}\p{N}]+/gu, '-');
-  fs.writeFileSync(path.join(folder, `${name}.log`), app.log());
-  try {
-    fs.writeFileSync(
-      path.join(folder, `${name}.state.json`),
-      JSON.stringify(await app.state(), null, 2),
-    );
-    await app.screenshot(path.join(path.resolve(folder), `${name}.png`));
-  } catch {
-    // Ignore screenshot failures if the app exited.
-  }
-});
+afterEach(appAfterEach(() => app));
 
 after(async () => {
-  await app?.stop();
-  profile?.remove();
+  try {
+    await app?.stop();
+  } finally {
+    profile?.remove();
+  }
 });
 
 async function ensureApp() {

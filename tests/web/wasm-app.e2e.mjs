@@ -5204,3 +5204,43 @@ test('rich-text paste: HTML from the clipboard becomes Markdown blocks, a javasc
 
   errors.assertClean();
 });
+
+// Intentionally omits attachErrorCollectors: this test raises a real uncaught error and unhandled
+// rejection in Chromium to verify window.__BRULION_JS_ERRORS__.snapshot() captures both.
+test('window.__BRULION_JS_ERRORS__ captures real uncaught errors and unhandled rejections', async ({
+  page,
+}) => {
+  await page.goto(`${baseUrl}/`, { waitUntil: 'domcontentloaded' });
+  await waitForWasmAppBoot(page);
+
+  const before = await page.evaluate(() => window.__BRULION_JS_ERRORS__?.snapshot() ?? null);
+  expect(before).not.toBeNull();
+  expect(typeof before.since).toBe('string');
+  expect(before.count, JSON.stringify(before.entries)).toBe(0);
+
+  await page.evaluate(() => {
+    setTimeout(() => {
+      throw new TypeError('Zażółć gęślą jaźń');
+    }, 0);
+    void Promise.reject(new RangeError('odrzucona obietnica: żółw'));
+  });
+
+  await expect
+    .poll(() => page.evaluate(() => window.__BRULION_JS_ERRORS__.snapshot().count), {
+      timeout: 5_000,
+    })
+    .toBe(2);
+
+  const after = await page.evaluate(() => window.__BRULION_JS_ERRORS__.snapshot());
+  expect(after.entries).toHaveLength(2);
+  const errEntry = after.entries.find((e) => e.kind === 'error');
+  const rejEntry = after.entries.find((e) => e.kind === 'unhandledrejection');
+  expect(errEntry).toBeDefined();
+  expect(rejEntry).toBeDefined();
+  expect(errEntry.message).toBe('TypeError: Zażółć gęślą jaźń');
+  expect(rejEntry.message).toBe('RangeError: odrzucona obietnica: żółw');
+  for (const entry of after.entries) {
+    expect(entry.source).not.toMatch(/[/\\]/);
+    expect(Number.isNaN(Date.parse(entry.at))).toBe(false);
+  }
+});

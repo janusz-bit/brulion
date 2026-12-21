@@ -18,6 +18,7 @@ import {
 import { type FormEvent, type KeyboardEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { BrulionIcon, Button, Chip, EmptyState, SegmentedControl, Spinner } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
+import { useLatestWins } from '@/utils/latestWins';
 import {
   codeFileHighlight,
   codeFileRead,
@@ -428,24 +429,20 @@ export function useCodeWorkspace() {
     }
   }, []);
 
-  const gitStatusSeqRef = useRef(0);
+  const gitStatusLoads = useLatestWins();
   const activeProjectIdRef = useRef(activeProjectId);
   activeProjectIdRef.current = activeProjectId;
   const selectedDiffTargetRef = useRef(selectedDiffTarget);
   selectedDiffTargetRef.current = selectedDiffTarget;
   const baseBranchRef = useRef(baseBranch);
   baseBranchRef.current = baseBranch;
-  const fileSearchSeqRef = useRef(0);
-  const diffReqSeqRef = useRef(0);
-  const fileOpenSeqRef = useRef(0);
+  const fileSearches = useLatestWins();
+  const diffLoads = useLatestWins();
+  const fileOpens = useLatestWins();
   const fileSearchTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
     return () => {
-      gitStatusSeqRef.current += 1;
-      fileSearchSeqRef.current += 1;
-      diffReqSeqRef.current += 1;
-      fileOpenSeqRef.current += 1;
       if (fileSearchTimerRef.current) {
         clearTimeout(fileSearchTimerRef.current);
         fileSearchTimerRef.current = null;
@@ -491,12 +488,12 @@ export function useCodeWorkspace() {
   const commitDirectGitStatus = useCallback(
     (projectId: string, status: GitStatusDto) => {
       if (activeProjectIdRef.current !== projectId) return;
-      gitStatusSeqRef.current += 1;
+      gitStatusLoads.invalidate();
       setGitStatus(status);
       setGitLoading(false);
       syncProjectSummaryFromGitStatus(projectId, status);
     },
-    [syncProjectSummaryFromGitStatus],
+    [gitStatusLoads, syncProjectSummaryFromGitStatus],
   );
 
   const syncSelectedDiffAfterGitStatus = useCallback(
@@ -510,7 +507,7 @@ export function useCodeWorkspace() {
           : status.unstaged.some((e) => e.path === target.filePath) ||
             status.untracked.some((e) => e.path === target.filePath));
       if (!stillDirty) {
-        diffReqSeqRef.current += 1;
+        diffLoads.invalidate();
         setSelectedDiffTarget(null);
         setActiveDiff(null);
         setDiffBaseDto(null);
@@ -518,10 +515,10 @@ export function useCodeWorkspace() {
         return;
       }
       if (!refreshExisting) return;
-      const diffSeq = ++diffReqSeqRef.current;
+      const diffTicket = diffLoads.begin();
       void codeGitDiff(projectId, target.filePath, target.staged)
         .then((diff) => {
-          if (diffReqSeqRef.current !== diffSeq || activeProjectIdRef.current !== projectId) {
+          if (!diffTicket.isCurrent() || activeProjectIdRef.current !== projectId) {
             return;
           }
           setActiveDiff(diff);
@@ -532,12 +529,12 @@ export function useCodeWorkspace() {
             staged: target.staged,
           })
             .then((res) => {
-              if (diffReqSeqRef.current === diffSeq && activeProjectIdRef.current === projectId) {
+              if (diffTicket.isCurrent() && activeProjectIdRef.current === projectId) {
                 setDiffBaseDto(res);
               }
             })
             .catch(() => {
-              if (diffReqSeqRef.current === diffSeq && activeProjectIdRef.current === projectId) {
+              if (diffTicket.isCurrent() && activeProjectIdRef.current === projectId) {
                 setDiffBaseDto(null);
               }
             });
@@ -546,7 +543,7 @@ export function useCodeWorkspace() {
           // Keep the previously loaded diff on transient background refresh errors.
         });
     },
-    [],
+    [diffLoads],
   );
 
   const loadProjectGitAndCheckpoints = useCallback(
@@ -559,7 +556,7 @@ export function useCodeWorkspace() {
         preserveOnError?: boolean;
       },
     ) => {
-      const seq = ++gitStatusSeqRef.current;
+      const ticket = gitStatusLoads.begin();
       if (!projectId) {
         setGitStatus(DEFAULT_GIT_STATUS);
         setCheckpoints([]);
@@ -577,7 +574,7 @@ export function useCodeWorkspace() {
       setGitError('');
       try {
         const status = await codeGitStatus(projectId);
-        if (gitStatusSeqRef.current !== seq || activeProjectIdRef.current !== projectId) {
+        if (!ticket.isCurrent() || activeProjectIdRef.current !== projectId) {
           return;
         }
         setGitStatus(status);
@@ -588,7 +585,7 @@ export function useCodeWorkspace() {
           if (status.isGitRepo) {
             try {
               const cp = await codeGitCheckpoint(projectId, { action: 'list' });
-              if (gitStatusSeqRef.current !== seq || activeProjectIdRef.current !== projectId) {
+              if (!ticket.isCurrent() || activeProjectIdRef.current !== projectId) {
                 return;
               }
               setCheckpoints(cp.checkpoints);
@@ -600,7 +597,7 @@ export function useCodeWorkspace() {
           }
         }
       } catch (err) {
-        if (gitStatusSeqRef.current !== seq || activeProjectIdRef.current !== projectId) {
+        if (!ticket.isCurrent() || activeProjectIdRef.current !== projectId) {
           return;
         }
         if (!preserveOnError) {
@@ -608,12 +605,12 @@ export function useCodeWorkspace() {
         }
         setGitError(formatError(err));
       } finally {
-        if (gitStatusSeqRef.current === seq) {
+        if (ticket.isCurrent()) {
           setGitLoading(false);
         }
       }
     },
-    [syncProjectSummaryFromGitStatus, syncSelectedDiffAfterGitStatus],
+    [gitStatusLoads, syncProjectSummaryFromGitStatus, syncSelectedDiffAfterGitStatus],
   );
 
   const refreshGitStatus = useCallback(
@@ -631,7 +628,7 @@ export function useCodeWorkspace() {
   );
 
   const loadProjectFiles = useCallback(async (projectId: string, query: string) => {
-    const seq = ++fileSearchSeqRef.current;
+    const ticket = fileSearches.begin();
     if (!projectId) {
       setFileList([]);
       setFileTotalCount(0);
@@ -640,19 +637,19 @@ export function useCodeWorkspace() {
     setFilesLoading(true);
     try {
       const res = await codeFilesList(projectId, { query, limit: 200 });
-      if (seq !== fileSearchSeqRef.current) return;
+      if (!ticket.isCurrent()) return;
       setFileList(res.files);
       setFileTotalCount(res.totalCount);
     } catch (err) {
-      if (seq === fileSearchSeqRef.current) {
+      if (ticket.isCurrent()) {
         notify(formatError(err), 'danger');
       }
     } finally {
-      if (seq === fileSearchSeqRef.current) {
+      if (ticket.isCurrent()) {
         setFilesLoading(false);
       }
     }
-  }, [notify]);
+  }, [fileSearches, notify]);
 
   useEffect(() => {
     void loadProjects();
@@ -661,15 +658,14 @@ export function useCodeWorkspace() {
   // Only the newest scripts load for the still-active project may land: a slow
   // answer for a project switched away from would show (and run) its scripts
   // under the new one.
-  const scriptsSeqRef = useRef(0);
+  const scriptLoads = useLatestWins();
   const loadProjectScripts = useCallback(async (projectId: string) => {
-    const seq = ++scriptsSeqRef.current;
+    const ticket = scriptLoads.begin();
     if (!projectId) {
       setProjectScripts([]);
       return;
     }
-    const isCurrent = () =>
-      scriptsSeqRef.current === seq && activeProjectIdRef.current === projectId;
+    const isCurrent = () => ticket.isCurrent() && activeProjectIdRef.current === projectId;
     try {
       const res = await codeScriptsLoad(projectId);
       if (!isCurrent()) return;
@@ -678,14 +674,7 @@ export function useCodeWorkspace() {
       if (!isCurrent()) return;
       setProjectScripts([]);
     }
-  }, []);
-  useEffect(
-    () => () => {
-      // Unmounted: no answer still in flight may land.
-      scriptsSeqRef.current += 1;
-    },
-    [],
-  );
+  }, [scriptLoads]);
 
   const handleOpenScriptPreview = useCallback(
     async (script: Pick<CodeScriptEntryDto, 'name' | 'previewUrl'>) => {
@@ -708,7 +697,7 @@ export function useCodeWorkspace() {
       clearTimeout(fileSearchTimerRef.current);
       fileSearchTimerRef.current = null;
     }
-    diffReqSeqRef.current += 1;
+    diffLoads.invalidate();
     setSelectedDiffTarget(null);
     setActiveDiff(null);
     setDiffBaseDto(null);
@@ -717,14 +706,14 @@ export function useCodeWorkspace() {
     setFileQuery('');
     setTermEntries([]);
     if (!activeProjectId) {
-      gitStatusSeqRef.current += 1;
+      gitStatusLoads.invalidate();
       setGitStatus(DEFAULT_GIT_STATUS);
       setGitLoading(false);
       setGitError('');
       setCheckpoints([]);
       setFileList([]);
       setFileTotalCount(0);
-      scriptsSeqRef.current += 1;
+      scriptLoads.invalidate();
       setProjectScripts([]);
       setPendingScript(null);
       return;
@@ -735,7 +724,15 @@ export function useCodeWorkspace() {
     void loadProjectGitAndCheckpoints(activeProjectId);
     void loadProjectFiles(activeProjectId, '');
     void loadProjectScripts(activeProjectId);
-  }, [activeProjectId, loadProjectGitAndCheckpoints, loadProjectFiles, loadProjectScripts]);
+  }, [
+    activeProjectId,
+    diffLoads,
+    gitStatusLoads,
+    loadProjectGitAndCheckpoints,
+    loadProjectFiles,
+    loadProjectScripts,
+    scriptLoads,
+  ]);
 
   const prevActiveTabRef = useRef<CodeTabId>(activeTab);
   useEffect(() => {
@@ -783,12 +780,12 @@ export function useCodeWorkspace() {
   const handleOpenDiff = useCallback(
     async (filePath: string, staged: boolean) => {
       if (!activeProjectId) return;
-      const seq = ++diffReqSeqRef.current;
+      const ticket = diffLoads.begin();
       setSelectedDiffTarget({ filePath, staged });
       setDiffLoading(true);
       try {
         const diff = await codeGitDiff(activeProjectId, filePath, staged);
-        if (diffReqSeqRef.current !== seq) return;
+        if (!ticket.isCurrent()) return;
         setActiveDiff(diff);
         void codeGitDiffBase({
           projectId: activeProjectId,
@@ -797,27 +794,27 @@ export function useCodeWorkspace() {
           staged,
         })
           .then((res) => {
-            if (diffReqSeqRef.current === seq) {
+            if (ticket.isCurrent()) {
               setDiffBaseDto(res);
             }
           })
           .catch(() => {
-            if (diffReqSeqRef.current === seq) {
+            if (ticket.isCurrent()) {
               setDiffBaseDto(null);
             }
           });
       } catch (err) {
-        if (diffReqSeqRef.current !== seq) return;
+        if (!ticket.isCurrent()) return;
         setActiveDiff(null);
         setDiffBaseDto(null);
         notify(formatError(err), 'danger');
       } finally {
-        if (diffReqSeqRef.current === seq) {
+        if (ticket.isCurrent()) {
           setDiffLoading(false);
         }
       }
     },
-    [activeProjectId, baseBranch, notify],
+    [activeProjectId, baseBranch, diffLoads, notify],
   );
 
   const loadThreads = useCallback(async () => {
@@ -1135,31 +1132,31 @@ export function useCodeWorkspace() {
   ) => {
     const targetProjectId = projectIdOverride ?? activeProjectId;
     if (!targetProjectId) return;
-    const seq = ++fileOpenSeqRef.current;
+    const ticket = fileOpens.begin();
     setFileReadLoading(true);
     setTargetLine(line ?? null);
     setRecentFiles((prev) => [relativePath, ...prev.filter((p) => p !== relativePath)].slice(0, 12));
     try {
       const content = await codeFileRead(targetProjectId, relativePath);
-      if (fileOpenSeqRef.current !== seq) return;
+      if (!ticket.isCurrent()) return;
       setOpenedFile(content);
       setHighlightedFile(null);
       void codeFileHighlight(targetProjectId, relativePath)
         .then((hl) => {
-          if (fileOpenSeqRef.current === seq) {
+          if (ticket.isCurrent()) {
             setHighlightedFile(hl);
           }
         })
         .catch(() => {
-          if (fileOpenSeqRef.current === seq) {
+          if (ticket.isCurrent()) {
             setHighlightedFile(null);
           }
         });
     } catch (err) {
-      if (fileOpenSeqRef.current !== seq) return;
+      if (!ticket.isCurrent()) return;
       notify(formatError(err), 'danger');
     } finally {
-      if (fileOpenSeqRef.current === seq) {
+      if (ticket.isCurrent()) {
         setFileReadLoading(false);
       }
     }

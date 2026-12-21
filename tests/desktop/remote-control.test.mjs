@@ -8,6 +8,7 @@ import path from 'node:path';
 import { after, afterEach, test } from 'node:test';
 import { canScreenshot, until, useApp, usesPort } from './lib/app.mjs';
 import { ControlError } from './lib/control.mjs';
+import { assertJsErrorsShape } from './lib/js-errors.mjs';
 import { readPng } from './lib/png.mjs';
 
 const session = useApp({ after, afterEach }, { setup: true });
@@ -74,6 +75,22 @@ test('state tells what the window shows', async () => {
   assert.equal(open.focusedItem.type, 'textbox');
   await app.key('Escape');
   await until(async () => (await app.state()).openPopups.length === 0, 'the palette closes');
+});
+
+test('state carries the page\'s uncaught errors, and there are none', async () => {
+  const app = await session.app();
+  const state = await app.state();
+  const readAt = Date.now();
+  assertJsErrorsShape(state.jsErrors);
+  assert.equal(state.jsErrors.count, 0, JSON.stringify(state.jsErrors.entries));
+  assert.deepEqual(state.jsErrors.entries, [], JSON.stringify(state.jsErrors.entries));
+  assert.equal(typeof state.jsErrors.since, 'string', 'main.tsx must install jsErrorLog');
+  const sinceMs = Date.parse(state.jsErrors.since);
+  // Allow 1 s of floor slack around performance.timeOrigin for clock granularity across platforms.
+  assert.ok(
+    sinceMs >= Math.floor(performance.timeOrigin) - 1_000 && sinceMs <= readAt + 1_000,
+    `jsErrors.since (${state.jsErrors.since}) outside [${new Date(performance.timeOrigin).toISOString()}, ${new Date(readAt).toISOString()}]`,
+  );
 });
 
 test('the palette runs a command typed with the keyboard', async () => {

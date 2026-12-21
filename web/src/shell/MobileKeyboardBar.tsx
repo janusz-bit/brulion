@@ -744,7 +744,6 @@ export function MobileKeyboardBar() {
     } else {
       startDictation('editor');
     }
-    window.dispatchEvent(new CustomEvent('brulion:mobile-toggle-voice'));
   };
 
   const handleOpenAi = () => {

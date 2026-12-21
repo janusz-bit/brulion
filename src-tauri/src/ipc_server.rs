@@ -4263,7 +4263,31 @@ pub fn merge_window_state(
             base[key] = value.clone();
         }
     }
+    if let Some(errors) = shown.get("jsErrors") {
+        base["jsErrors"] = redact_js_errors(errors);
+    }
     base
+}
+
+/// The page's uncaught errors (`jsErrors`) with the event log's redaction applied to every
+/// message: an error's text can quote an address or a header, and `state` holds nothing secret.
+fn redact_js_errors(errors: &serde_json::Value) -> serde_json::Value {
+    let mut errors = errors.clone();
+    if let Some(entries) = errors
+        .get_mut("entries")
+        .and_then(serde_json::Value::as_array_mut)
+    {
+        for entry in entries {
+            let redacted = entry
+                .get("message")
+                .and_then(serde_json::Value::as_str)
+                .map(brulion_log::redact);
+            if let Some(message) = redacted {
+                entry["message"] = message.into();
+            }
+        }
+    }
+    errors
 }
 
 /// The file a screenshot goes to: the path asked for (absolute, `.png`, in a folder that
@@ -8587,6 +8611,55 @@ done
         assert_eq!(merged["qaCoverage"]["destinations"], expected);
         assert_eq!(merged["layoutHealth"]["overflow"], false);
         assert!(merged.get("ignoredExtra").is_none());
+    }
+
+    #[test]
+    fn merge_window_state_forwards_js_errors_with_secrets_masked() {
+        let base = serde_json::json!({ "status": "ready" });
+        let window = serde_json::json!({
+            "jsErrors": {
+                "since": "2026-12-21T00:00:00.000Z",
+                "count": 2,
+                "ignored": 0,
+                "entries": [
+                    {
+                        "kind": "unhandledrejection",
+                        "message": "Error: PROPFIND https://anna:tajne-haslo@chmura.example/dav/Zażółć nie powiodło się",
+                        "source": "index.js",
+                        "line": 12,
+                        "column": 34,
+                        "at": "2026-12-21T00:00:01.000Z"
+                    },
+                    {
+                        "kind": "error",
+                        "message": "TypeError: żółw is undefined",
+                        "source": "index.js",
+                        "line": 56,
+                        "column": 7,
+                        "at": "2026-12-21T00:00:02.000Z"
+                    },
+                    "not an entry"
+                ]
+            }
+        });
+        let merged = merge_window_state(base, Some(&window));
+        assert_eq!(merged["jsErrors"]["count"], 2);
+        let first_message = merged["jsErrors"]["entries"][0]["message"]
+            .as_str()
+            .expect("first message string");
+        assert!(!first_message.contains("tajne-haslo"));
+        assert!(first_message.contains("https://***@chmura.example/dav/Zażółć"));
+        assert_eq!(
+            merged["jsErrors"]["entries"][1]["message"],
+            "TypeError: żółw is undefined"
+        );
+        assert_eq!(merged["jsErrors"]["entries"][2], "not an entry");
+
+        let malformed = merge_window_state(
+            serde_json::json!({}),
+            Some(&serde_json::json!({ "jsErrors": 7 })),
+        );
+        assert_eq!(malformed["jsErrors"], 7);
     }
 
     fn ask_as(

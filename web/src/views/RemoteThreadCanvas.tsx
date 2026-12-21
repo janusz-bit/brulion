@@ -72,6 +72,7 @@ import {
   type RemoteThreadSummaryDto,
   type RemoteThreadToolDto,
 } from '@/rpc';
+import { type LatestTicket, useLatestWins } from '@/utils/latestWins';
 import '@/styles/views/RemoteThreadCanvas.css';
 import {
   computeTerminalGrid,
@@ -494,7 +495,7 @@ function RemoteTerminalDock({
   const [commandDraft, setCommandDraft] = useState('');
 
   const sessionIdRef = useRef<string | null>(null);
-  const openGenRef = useRef(0);
+  const sessionOpenings = useLatestWins();
   const mountedRef = useRef(true);
   const screenRef = useRef<HTMLDivElement | null>(null);
   const pinnedBottomRef = useRef(true);
@@ -507,7 +508,7 @@ function RemoteTerminalDock({
     );
 
   const closeCurrentSession = useCallback(() => {
-    openGenRef.current += 1;
+    sessionOpenings.invalidate();
     const sid = sessionIdRef.current;
     sessionIdRef.current = null;
     lastSizeRef.current = null;
@@ -515,11 +516,11 @@ function RemoteTerminalDock({
       dropRemoteInput(sid);
       void acpRemoteTerminalClose(sid).catch(() => {});
     }
-  }, [dropRemoteInput]);
+  }, [dropRemoteInput, sessionOpenings]);
 
   const openSession = useCallback(async () => {
     closeCurrentSession();
-    const gen = openGenRef.current;
+    const opening = sessionOpenings.watch();
     setTermState('starting');
     setExitCode(null);
     setReconnectAttempt(0);
@@ -543,7 +544,7 @@ function RemoteTerminalDock({
         rows: dims.rows,
         title: `${host.name} · ${project}`,
       });
-      if (!mountedRef.current || openGenRef.current !== gen) {
+      if (!mountedRef.current || !opening.isCurrent()) {
         if (opened?.sessionId) {
           void acpRemoteTerminalClose(opened.sessionId).catch(() => {});
         }
@@ -564,7 +565,7 @@ function RemoteTerminalDock({
       setErrorText(opened.error);
       setErrorCode(opened.errorCode);
     } catch (err) {
-      if (!mountedRef.current || openGenRef.current !== gen) return;
+      if (!mountedRef.current || !opening.isCurrent()) return;
       const msg = err instanceof Error ? err.message : String(err);
       const colonIdx = msg.indexOf(':');
       const inferredCode = colonIdx > 0 && colonIdx <= 24 ? msg.slice(0, colonIdx).trim() : undefined;
@@ -572,7 +573,7 @@ function RemoteTerminalDock({
       setErrorText(msg);
       setErrorCode(inferredCode);
     }
-  }, [closeCurrentSession, compact, fontSize, host.deviceId, host.name, project, worktree]);
+  }, [closeCurrentSession, compact, fontSize, host.deviceId, host.name, project, sessionOpenings, worktree]);
 
   // Open on mount / target change and ALWAYS close the host terminal when leaving!
   useEffect(() => {
@@ -1023,7 +1024,7 @@ function RemoteTerminalDock({
 
 interface ThreadTicket {
   key: string;
-  generation: number;
+  opening: LatestTicket;
 }
 
 /**
@@ -1076,8 +1077,8 @@ export function RemoteThreadCanvas({
   const threadKey = `${host.deviceId}\0${path}`;
   const threadKeyRef = useRef(threadKey);
   threadKeyRef.current = threadKey;
-  // Bumped each time a thread is opened (again): a ticket of an earlier opening is stale.
-  const generationRef = useRef(0);
+  // Invalidated each time a thread is opened (again): a ticket of an earlier opening is stale.
+  const threadOpenings = useLatestWins();
   const mountedRef = useRef(true);
   const initialSummaryRef = useRef(initialSummary);
   initialSummaryRef.current = initialSummary;
@@ -1102,8 +1103,8 @@ export function RemoteThreadCanvas({
 
   /** A ticket for the thread open now, to check once an answer comes back. */
   const currentTicket = useCallback(
-    (): ThreadTicket => ({ key: threadKeyRef.current, generation: generationRef.current }),
-    [],
+    (): ThreadTicket => ({ key: threadKeyRef.current, opening: threadOpenings.watch() }),
+    [threadOpenings],
   );
 
   /** Whether the thread `ticket` was taken for is still the one open (and shown at all). */
@@ -1111,7 +1112,7 @@ export function RemoteThreadCanvas({
     (ticket: ThreadTicket): boolean =>
       mountedRef.current &&
       threadKeyRef.current === ticket.key &&
-      generationRef.current === ticket.generation,
+      ticket.opening.isCurrent(),
     [],
   );
 
@@ -1121,7 +1122,7 @@ export function RemoteThreadCanvas({
       const waitSecs = opts?.waitSecs ?? 0;
       const key = `${host.deviceId}\0${path}`;
       // (The thread this callback was made for, which may already be closed.)
-      const ticket: ThreadTicket = { key, generation: generationRef.current };
+      const ticket: ThreadTicket = { key, opening: threadOpenings.watch() };
       const stale = () => !isCurrent(ticket);
       if (stale()) return;
       const last = lastRevisionRef.current;
@@ -1194,7 +1195,7 @@ export function RemoteThreadCanvas({
         if (!stale()) setLoading(false);
       }
     },
-    [host.deviceId, path, isCurrent],
+    [host.deviceId, path, isCurrent, threadOpenings],
   );
 
   // Initial load + responsive long-poll loop while open
@@ -1203,7 +1204,7 @@ export function RemoteThreadCanvas({
   useEffect(() => {
     let cancelled = false;
     // Whatever the thread opened before still has in flight is dropped when it answers.
-    generationRef.current += 1;
+    threadOpenings.invalidate();
     lastRevisionRef.current = { key: `${host.deviceId}\0${path}`, revision: -1 };
     lastMsgCountRef.current = -1;
     prevActiveRef.current = false;

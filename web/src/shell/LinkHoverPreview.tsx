@@ -3,6 +3,7 @@ import { BrulionIcon } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
 import type { PageDetail, TreeListResult } from '@/rpc';
 import { useAppStore } from '@/store/appStore';
+import { useLatestWins } from '@/utils/latestWins';
 import { NON_NOTE_FILE_RE, resolvePageByWikilink, wikiLinkPagePart } from './fuzzy';
 
 export interface LinkPreviewData {
@@ -92,7 +93,7 @@ export function LinkHoverPreview({
   const openTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const closeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const mountedRef = useRef(true);
-  const requestSeqRef = useRef(0);
+  const previews = useLatestWins();
 
   const clearTimers = useCallback(() => {
     if (openTimerRef.current !== null) {
@@ -106,17 +107,16 @@ export function LinkHoverPreview({
   }, []);
 
   const closeImmediately = useCallback(() => {
-    requestSeqRef.current += 1;
+    previews.invalidate();
     clearTimers();
     setOpen(false);
     setLoading(false);
-  }, [clearTimers]);
+  }, [clearTimers, previews]);
 
   useEffect(() => {
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
-      requestSeqRef.current += 1;
       clearTimers();
     };
   }, [clearTimers]);
@@ -144,12 +144,12 @@ export function LinkHoverPreview({
     const pageId = resolvePageId();
     if (!pageId) return;
 
-    const seq = ++requestSeqRef.current;
+    const ticket = previews.begin();
 
     const cacheKey = `${vaultPath}::${pageId}`;
     const cached = previewCache.get(cacheKey);
     if (cached && Date.now() - cached.fetchedAt < CACHE_TTL_MS) {
-      if (mountedRef.current && seq === requestSeqRef.current) {
+      if (mountedRef.current && ticket.isCurrent()) {
         setPreview(cached.data);
         setLoading(false);
         setOpen(true);
@@ -157,7 +157,7 @@ export function LinkHoverPreview({
       return;
     }
 
-    if (mountedRef.current && seq === requestSeqRef.current) {
+    if (mountedRef.current && ticket.isCurrent()) {
       setLoading(true);
       setOpen(true);
     }
@@ -175,17 +175,17 @@ export function LinkHoverPreview({
         lines: extractPreviewLines(page),
       };
       previewCache.set(cacheKey, { data, fetchedAt: Date.now() });
-      if (mountedRef.current && seq === requestSeqRef.current) {
+      if (mountedRef.current && ticket.isCurrent()) {
         setPreview(data);
         setLoading(false);
       }
     } catch {
-      if (mountedRef.current && seq === requestSeqRef.current) {
+      if (mountedRef.current && ticket.isCurrent()) {
         setLoading(false);
         setOpen(false);
       }
     }
-  }, [client, resolvePageId, vaultPath]);
+  }, [client, previews, resolvePageId, vaultPath]);
 
   const handleMouseEnter = () => {
     if (closeTimerRef.current !== null) {

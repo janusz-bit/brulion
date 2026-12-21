@@ -56,6 +56,7 @@ import pkg from '../../package.json';
 import { Badge, Button, Chip, EmptyState, SegmentedControl } from '@/components';
 import { SUPPORTED_LANGUAGES, type TranslationKey } from '@/i18n';
 import { useI18n } from '@/i18n/useI18n';
+import { useLatestWins } from '@/utils/latestWins';
 import {
   cloudAirtableImport,
   cloudMsTodoImport,
@@ -711,15 +712,15 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
     };
   }, [isAndroid]);
 
-  // Each config load carries a request id: a reply to a superseded request or one that lands
-  // after the section was left (or the view unmounted) is dropped. A failed load leaves the
+  // Each config load carries a latest-wins ticket: a reply to a superseded request or one that
+  // lands after the section was left (or the view unmounted) is dropped. A failed load leaves the
   // section's error set — and its Save blocked — until a later load succeeds, so the defaults
   // shown in its fields can never overwrite the real configuration.
-  const syncConfigRequestRef = useRef(0);
-  const githubConfigRequestRef = useRef(0);
-  const githubLocalChangesRequestRef = useRef(0);
-  const syncthingConfigRequestRef = useRef(0);
-  const aiConfigRequestRef = useRef(0);
+  const syncConfigLoads = useLatestWins();
+  const githubConfigLoads = useLatestWins();
+  const githubLocalChangesLoads = useLatestWins();
+  const syncthingConfigLoads = useLatestWins();
+  const aiConfigLoads = useLatestWins();
   const navButtonRefs = useRef<Partial<Record<SettingsSection, HTMLButtonElement | null>>>({});
   const [navScrollSeq, setNavScrollSeq] = useState(0);
   const [syncConfigLoadError, setSyncConfigLoadError] = useState<string | null>(null);
@@ -729,10 +730,10 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
   const [aiConfigLoadError, setAiConfigLoadError] = useState<string | null>(null);
 
   const loadSyncConfigState = useCallback(async () => {
-    const request = ++syncConfigRequestRef.current;
+    const ticket = syncConfigLoads.begin();
     try {
       const cfg = await getSyncConfig();
-      if (request !== syncConfigRequestRef.current) return;
+      if (!ticket.isCurrent()) return;
       setSyncProvider(cfg.provider);
       setSyncServerUrl(cfg.serverUrl);
       setSyncRemoteFolder(cfg.remoteFolder || 'Brulion');
@@ -750,29 +751,29 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
       setSyncTestResult(null);
       setSyncConfigLoadError(null);
     } catch (err) {
-      if (request !== syncConfigRequestRef.current) return;
+      if (!ticket.isCurrent()) return;
       setSyncConfigLoadError(normalizeRpcError(err).message);
     }
-  }, []);
+  }, [syncConfigLoads]);
 
   const loadGithubLocalChangesState = useCallback(async () => {
-    const request = ++githubLocalChangesRequestRef.current;
+    const ticket = githubLocalChangesLoads.begin();
     try {
       const res = await githubLocalChanges();
-      if (request !== githubLocalChangesRequestRef.current) return;
+      if (!ticket.isCurrent()) return;
       setGhLocalChangesCount(res.changes.length);
       setGhLocalChangesError(null);
     } catch (err) {
-      if (request !== githubLocalChangesRequestRef.current) return;
+      if (!ticket.isCurrent()) return;
       setGhLocalChangesError(normalizeRpcError(err).message);
     }
-  }, []);
+  }, [githubLocalChangesLoads]);
 
   const loadGithubConfigState = useCallback(async () => {
-    const request = ++githubConfigRequestRef.current;
+    const ticket = githubConfigLoads.begin();
     try {
       const cfg = await githubGetConfig();
-      if (request !== githubConfigRequestRef.current) return;
+      if (!ticket.isCurrent()) return;
       setGhHostKind(cfg.hostKind);
       setGhApiBaseUrl(cfg.apiBaseUrl);
       setGhOwner(cfg.owner);
@@ -790,21 +791,21 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
       if (nativeTauri && cfg.owner && cfg.repo) {
         void loadGithubLocalChangesState();
       } else {
-        githubLocalChangesRequestRef.current += 1;
+        githubLocalChangesLoads.invalidate();
         setGhLocalChangesCount(0);
         setGhLocalChangesError(null);
       }
     } catch (err) {
-      if (request !== githubConfigRequestRef.current) return;
+      if (!ticket.isCurrent()) return;
       setGhConfigLoadError(normalizeRpcError(err).message);
     }
-  }, [nativeTauri, loadGithubLocalChangesState]);
+  }, [githubConfigLoads, githubLocalChangesLoads, nativeTauri, loadGithubLocalChangesState]);
 
   const loadSyncthingConfigState = useCallback(async () => {
-    const request = ++syncthingConfigRequestRef.current;
+    const ticket = syncthingConfigLoads.begin();
     try {
       const cfg = await syncthingGetConfig();
-      if (request !== syncthingConfigRequestRef.current) return;
+      if (!ticket.isCurrent()) return;
       setStApiUrl(cfg.apiUrl || 'http://127.0.0.1:8384');
       setStFolderId(cfg.folderId);
       setStHasApiKey(cfg.hasApiKey);
@@ -814,16 +815,16 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
       setStStatusResult(null);
       setStConfigLoadError(null);
     } catch (err) {
-      if (request !== syncthingConfigRequestRef.current) return;
+      if (!ticket.isCurrent()) return;
       setStConfigLoadError(normalizeRpcError(err).message);
     }
-  }, []);
+  }, [syncthingConfigLoads]);
 
   const loadAiConfigState = useCallback(async () => {
-    const request = ++aiConfigRequestRef.current;
+    const ticket = aiConfigLoads.begin();
     try {
       const cfg = await getAiConfig();
-      if (request !== aiConfigRequestRef.current) return;
+      if (!ticket.isCurrent()) return;
       setAiProvider(cfg.provider);
       setAiConfigLoaded(true);
       setAiModel(cfg.model);
@@ -839,10 +840,10 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
       setAiConfigLoadError(null);
       setAiConfigStore(cfg);
     } catch (err) {
-      if (request !== aiConfigRequestRef.current) return;
+      if (!ticket.isCurrent()) return;
       setAiConfigLoadError(normalizeRpcError(err).message);
     }
-  }, [setAiConfigStore]);
+  }, [aiConfigLoads, setAiConfigStore]);
 
   useEffect(() => {
     if (preferredSettingsSection) {
@@ -3376,10 +3377,10 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
     }
     return () => {
       // Invalidate whatever is still in flight.
-      syncConfigRequestRef.current += 1;
-      githubConfigRequestRef.current += 1;
-      githubLocalChangesRequestRef.current += 1;
-      syncthingConfigRequestRef.current += 1;
+      syncConfigLoads.invalidate();
+      githubConfigLoads.invalidate();
+      githubLocalChangesLoads.invalidate();
+      syncthingConfigLoads.invalidate();
     };
   }, [
     hasParity,
@@ -3391,6 +3392,10 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
     loadSyncConfigState,
     loadGithubConfigState,
     loadSyncthingConfigState,
+    syncConfigLoads,
+    githubConfigLoads,
+    githubLocalChangesLoads,
+    syncthingConfigLoads,
   ]);
 
   useEffect(() => {
@@ -3421,13 +3426,14 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
     }
     return () => {
       active = false;
-      aiConfigRequestRef.current += 1;
+      aiConfigLoads.invalidate();
     };
   }, [
     hasParity,
     nativeTauri,
     effectiveSection,
     loadAiConfigState,
+    aiConfigLoads,
     setScheduledListStore,
     setWebhookStateStore,
   ]);
@@ -3441,31 +3447,41 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
     }
   }, [hasParity, nativeTauri, effectiveSection, loadIoCapabilities, loadSyncKeychainStatus]);
 
-  // Debounced CSV auto-analysis for both native Tauri files and WASM memory files
+  const csvAutoAnalyzeActive =
+    effectiveSection === 'io' && importMode === 'files' && selectedImporterId === 'csv';
+  const csvSourcePath = csvAutoAnalyzeActive ? importSourcePath.trim() : '';
+  const csvWasmFiles = csvAutoAnalyzeActive ? wasmImportFiles : null;
+  const csvStateDirtyRef = useRef(false);
+
+  // Debounced CSV auto-analysis for both native Tauri files and WASM memory files.
+  // Only depend on `importSourcePath` while the CSV importer is active and skip redundant null
+  // resets so rapid typing of long paths never triggers React 19's nested-update limit (error 185).
   useEffect(() => {
-    if (effectiveSection !== 'io' || importMode !== 'files' || selectedImporterId !== 'csv') {
+    const clearCsvStateIfDirty = () => {
+      if (!csvStateDirtyRef.current) return;
+      csvStateDirtyRef.current = false;
       setCsvAnalysis(null);
       setCsvAnalysisError(null);
       setCsvAnalyzing(false);
+    };
+
+    if (!csvAutoAnalyzeActive) {
+      clearCsvStateIfDirty();
       return;
     }
 
-    const trimmedPath = importSourcePath.trim();
-    if (nativeTauri && !trimmedPath) {
-      setCsvAnalysis(null);
-      setCsvAnalysisError(null);
-      setCsvAnalyzing(false);
+    if (nativeTauri && !csvSourcePath) {
+      clearCsvStateIfDirty();
       return;
     }
-    if (!nativeTauri && wasmImportFiles.length === 0) {
-      setCsvAnalysis(null);
-      setCsvAnalysisError(null);
-      setCsvAnalyzing(false);
+    if (!nativeTauri && (!csvWasmFiles || csvWasmFiles.length === 0)) {
+      clearCsvStateIfDirty();
       return;
     }
 
     let cancelled = false;
     const timer = window.setTimeout(() => {
+      csvStateDirtyRef.current = true;
       setCsvAnalyzing(true);
       setCsvAnalysisError(null);
       const parseOpts: CsvImportOptionsDto | undefined =
@@ -3480,9 +3496,9 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
           : undefined;
 
       const req = nativeTauri
-        ? ioAnalyzeCsvFile({ sourcePath: trimmedPath, options: parseOpts })
+        ? ioAnalyzeCsvFile({ sourcePath: csvSourcePath, options: parseOpts })
         : analyzeCsvMemory({
-            files: wasmImportFiles.map(({ path, contentBase64 }) => ({ path, contentBase64 })),
+            files: (csvWasmFiles ?? []).map(({ path, contentBase64 }) => ({ path, contentBase64 })),
             options: parseOpts,
           });
 
@@ -3508,12 +3524,10 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
       window.clearTimeout(timer);
     };
   }, [
-    effectiveSection,
-    importMode,
-    selectedImporterId,
+    csvAutoAnalyzeActive,
     nativeTauri,
-    importSourcePath,
-    wasmImportFiles,
+    csvSourcePath,
+    csvWasmFiles,
     csvOptions.separator,
     csvOptions.encoding,
     csvOptions.header,

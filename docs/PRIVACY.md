@@ -10,7 +10,7 @@
 
 # Brulion — privacy policy
 
-Effective date: 15 December 2026. [Polska wersja poniżej.](#polityka-prywatnosci)
+Effective date: 21 December 2026. [Polska wersja poniżej.](#polityka-prywatnosci)
 
 Brulion is a notes app that works offline: your notes are plain Markdown files on your device. It
 is free software (MIT License) made by an individual developer, janusz-bit
@@ -116,6 +116,11 @@ which stays on your device.
 * Brulion keeps an event log on the device to help you understand problems (for example a sync
   error). It may contain server addresses, user names and note names, never passwords, tokens or
   the text of notes. It leaves the device only when you share or save it yourself.
+* Brulion also keeps the last uncaught errors of its own interface (an error's message, which
+  may quote a name or a few characters of what was being processed, the script file's name with
+  line and column, and the time) in memory while it runs: they are never written to disk and
+  never sent anywhere, and can be read only on the device, through the desktop app's remote
+  control (off unless you turn it on) or a debugger attached to the app.
 * Encrypted notes and the app lock (a PIN or the phone's own lock) are available if you want
   them; the PIN is stored only as a hash in the app's private storage on the device, outside your
   notes, and is left out of sync, Android's backup and device-to-device transfer.
@@ -166,7 +171,7 @@ address shown on Brulion's page in Google Play.
 
 # Polityka prywatności
 
-Obowiązuje od 15 grudnia 2026 r.
+Obowiązuje od 21 grudnia 2026 r.
 
 Brulion to aplikacja do notatek, która działa offline: notatki są zwykłymi plikami Markdown na
 Twoim urządzeniu. To wolne oprogramowanie (licencja MIT) tworzone przez jedną osobę, janusz-bit
@@ -273,6 +278,12 @@ Odpowiedź możesz też oznaczyć albo ukryć w aplikacji, co zostaje na Twoim u
 * Brulion prowadzi na urządzeniu rejestr zdarzeń, który pomaga zrozumieć problemy (np. błąd
   synchronizacji). Może zawierać adresy serwerów, nazwy użytkowników i nazwy notatek, nigdy hasła,
   tokeny ani treść notatek. Opuszcza urządzenie tylko wtedy, gdy go udostępnisz albo zapiszesz.
+* Brulion przechowuje też w pamięci, dopóki działa, ostatnie nieobsłużone błędy własnego
+  interfejsu (komunikat błędu, który może przytaczać nazwę albo kilka znaków przetwarzanej
+  treści, nazwę pliku skryptu z wierszem i kolumną oraz czas): nigdy nie są zapisywane na dysku
+  ani nigdzie wysyłane, a odczytać je można tylko na urządzeniu — przez zdalne sterowanie
+  aplikacją na komputerze (wyłączone, dopóki go nie włączysz) albo debuger podłączony do
+  aplikacji.
 * Szyfrowane notatki i blokada aplikacji (PIN albo blokada ekranu telefonu) są dostępne, jeśli ich
   chcesz; PIN jest przechowywany wyłącznie jako skrót (hash) w prywatnej pamięci aplikacji na
   urządzeniu, poza notatkami, i jest pomijany przy synchronizacji, w kopii zapasowej Androida oraz

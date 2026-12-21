@@ -41,11 +41,13 @@ const NOTE = CLIPS.map(({ file }) => `- Nagranie ${file}: ![[assets/${file}]] [0
 async function withApp(name, env, body) {
   const profile = new Profile({ env });
   let app;
+  let firstErr = null;
   try {
     app = await App.start(profile);
     await app.finishSetup();
     await body(app);
   } catch (err) {
+    firstErr = err;
     const folder = process.env.BRULION_E2E_ARTIFACTS;
     if (folder && app) {
       fs.mkdirSync(folder, { recursive: true });
@@ -56,10 +58,19 @@ async function withApp(name, env, body) {
         // The app is gone or stuck: its output is what there is.
       }
     }
-    throw err;
   } finally {
-    await app?.stop();
-    profile.remove();
+    try {
+      await app?.stop();
+    } catch (stopErr) {
+      if (!firstErr) {
+        firstErr = stopErr;
+      }
+    } finally {
+      profile.remove();
+    }
+  }
+  if (firstErr) {
+    throw firstErr;
   }
 }
 

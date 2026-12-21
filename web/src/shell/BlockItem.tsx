@@ -848,7 +848,6 @@ export function BlockItem({
     isoDate: string;
     time: string | null;
   } | null>(null);
-  const parseSeqRef = useRef(0);
 
   useAndroidBackHandler(slashSubPicker !== null, BACK_PRIORITY.POPOVER, () =>
     setSlashSubPicker(null),
@@ -1128,10 +1127,8 @@ export function BlockItem({
       activeTriggerQuery.trim().length >= 2
     ) {
       const phrase = activeTriggerQuery.trim();
-      parseSeqRef.current += 1;
-      const seq = parseSeqRef.current;
       void parseNaturalDate(phrase).then((res) => {
-        if (cancelled || seq !== parseSeqRef.current) return;
+        if (cancelled) return;
         setParsedDate(
           res?.matched && res.isoDate
             ? { query: phrase, isoDate: res.isoDate, time: res.time ?? null }
@@ -1139,7 +1136,6 @@ export function BlockItem({
         );
       });
     } else {
-      parseSeqRef.current += 1;
       setParsedDate((prev) => (prev === null ? prev : null));
     }
     return () => {

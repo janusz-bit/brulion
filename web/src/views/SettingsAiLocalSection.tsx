@@ -20,6 +20,7 @@ import {
   type LocalModelProgressDto,
 } from '@/rpc';
 import { useAppStore } from '@/store/appStore';
+import { useLatestWins } from '@/utils/latestWins';
 import { InlineConfirm, SettingsCard } from './SettingsM7Primitives';
 
 type ContextOption = '4096' | '8192' | '16384' | '32768';
@@ -74,21 +75,21 @@ export function SettingsAiLocalSection({
   const [unloading, setUnloading] = useState(false);
   const native = isTauriRuntime() && !isAndroid;
   const radioRefs = useRef<Map<string, HTMLButtonElement | null>>(new Map());
-  const refreshSeqRef = useRef(0);
+  const refreshes = useLatestWins();
 
   const refresh = useCallback(async () => {
     if (isAndroid) return;
-    const req = ++refreshSeqRef.current;
+    const ticket = refreshes.begin();
     try {
       const next = await aiLocalModelsStatus(runtimePath);
-      if (req !== refreshSeqRef.current) return;
+      if (!ticket.isCurrent()) return;
       setStatus(next);
       setRuntimeError(null);
     } catch (err) {
-      if (req !== refreshSeqRef.current) return;
+      if (!ticket.isCurrent()) return;
       setRuntimeError(err instanceof Error ? err.message : String(err));
     }
-  }, [isAndroid, runtimePath]);
+  }, [isAndroid, refreshes, runtimePath]);
 
   useEffect(() => {
     if (isAndroid) return;

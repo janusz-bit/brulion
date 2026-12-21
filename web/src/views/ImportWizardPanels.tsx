@@ -19,6 +19,7 @@ import {
 } from 'react';
 import { Badge, Button, Chip, EmptyState, SegmentedControl, Spinner } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
+import { type LatestTicket, useLatestWins } from '@/utils/latestWins';
 import type {
   CsvFileAnalysisDto,
   CsvImportOptionsDto,
@@ -116,13 +117,13 @@ export function CloudImportPanel({
     valueRef.current = value;
     onChangeRef.current = onChange;
   });
-  // Bumped whenever a Microsoft sign-in stops (new start, cancel, service
-  // change, unmount): a poll or start result from an older generation is dropped.
-  const msAuthGenRef = useRef(0);
-  // Bumped by every Airtable base/table request and by anything that makes
-  // an in-flight one obsolete (token edit, service change).
-  const airtableSeqRef = useRef(0);
-  const todoistSeqRef = useRef(0);
+  // Invalidated whenever a Microsoft sign-in stops (new start, cancel, service
+  // change, unmount): a poll or start result from an older run is dropped.
+  const msAuthRuns = useLatestWins();
+  // Invalidated by every Airtable/Todoist request and by anything that makes
+  // an in-flight one obsolete (token edit, service change, unmount).
+  const airtableRequests = useLatestWins();
+  const todoistRequests = useLatestWins();
 
   const mergeValue = (patch: Partial<CloudImportSelection>) => {
     const next = { ...valueRef.current, ...patch };
@@ -143,7 +144,7 @@ export function CloudImportPanel({
 
   const stopMsAuth = () => {
     clearTimers();
-    msAuthGenRef.current += 1;
+    msAuthRuns.invalidate();
   };
 
   useEffect(() => {
@@ -151,8 +152,6 @@ export function CloudImportPanel({
     return () => {
       mountedRef.current = false;
       stopMsAuth();
-      airtableSeqRef.current += 1;
-      todoistSeqRef.current += 1;
       const pendingId = pendingSessionIdRef.current;
       if (pendingId) {
         pendingSessionIdRef.current = null;
@@ -161,8 +160,8 @@ export function CloudImportPanel({
     };
   }, []);
 
-  const loadOneNoteNotebooks = async (sessionId: string, gen: number) => {
-    const current = () => mountedRef.current && gen === msAuthGenRef.current;
+  const loadOneNoteNotebooks = async (sessionId: string, ticket: LatestTicket) => {
+    const current = () => mountedRef.current && ticket.isCurrent();
     setLoadingNotebooks(true);
     try {
       const list = await cloudOneNoteListNotebooks(sessionId);
@@ -186,8 +185,8 @@ export function CloudImportPanel({
   const handleStartMsAuth = async () => {
     if (!nativeTauri || disabled) return;
     stopMsAuth();
-    const gen = msAuthGenRef.current;
-    const current = () => mountedRef.current && gen === msAuthGenRef.current;
+    const ticket = msAuthRuns.watch();
+    const current = () => mountedRef.current && ticket.isCurrent();
     if (pendingSessionIdRef.current) {
       const prevId = pendingSessionIdRef.current;
       pendingSessionIdRef.current = null;
@@ -238,7 +237,7 @@ export function CloudImportPanel({
               setAccountLabel(res.account ?? 'Microsoft Account');
               setOauthState('success');
               if (valueRef.current.service === 'onenote') {
-                void loadOneNoteNotebooks(started.sessionId, gen);
+                void loadOneNoteNotebooks(started.sessionId, ticket);
               } else {
                 mergeValue({ msSessionId: started.sessionId, msSignedIn: true });
               }
@@ -271,7 +270,7 @@ export function CloudImportPanel({
 
   const handleCancelMsAuth = async () => {
     stopMsAuth();
-    const gen = msAuthGenRef.current;
+    const ticket = msAuthRuns.watch();
     const sessionToCancel = pendingSessionIdRef.current ?? value.msSessionId;
     pendingSessionIdRef.current = null;
     if (sessionToCancel) {
@@ -281,7 +280,7 @@ export function CloudImportPanel({
         // ignore cancellation failure when resetting local auth state
       }
     }
-    if (!mountedRef.current || gen !== msAuthGenRef.current) return;
+    if (!mountedRef.current || !ticket.isCurrent()) return;
     setOauthState('idle');
     setUserCode('');
     setAccountLabel('');
@@ -304,13 +303,12 @@ export function CloudImportPanel({
   };
 
   const handleVerifyTodoist = async () => {
-    todoistSeqRef.current += 1;
-    const seq = todoistSeqRef.current;
+    const ticket = todoistRequests.begin();
     const token = value.todoistToken;
     // Only the latest verification of the token still in the field counts.
     const current = () =>
       mountedRef.current &&
-      seq === todoistSeqRef.current &&
+      ticket.isCurrent() &&
       valueRef.current.service === 'todoist' &&
       valueRef.current.todoistToken === token;
     setVerifyingTodoist(true);
@@ -331,23 +329,22 @@ export function CloudImportPanel({
       });
       mergeValue({ todoistVerified: false });
     } finally {
-      if (mountedRef.current && seq === todoistSeqRef.current) {
+      if (mountedRef.current && ticket.isCurrent()) {
         setVerifyingTodoist(false);
       }
     }
   };
 
-  const isCurrentAirtableRequest = (seq: number, token: string) =>
+  const isCurrentAirtableRequest = (ticket: LatestTicket, token: string) =>
     mountedRef.current &&
-    seq === airtableSeqRef.current &&
+    ticket.isCurrent() &&
     valueRef.current.service === 'airtable' &&
     valueRef.current.airtableToken === token;
 
   const handleLoadAirtableBases = async () => {
-    airtableSeqRef.current += 1;
-    const seq = airtableSeqRef.current;
+    const ticket = airtableRequests.begin();
     const token = value.airtableToken;
-    const current = () => isCurrentAirtableRequest(seq, token);
+    const current = () => isCurrentAirtableRequest(ticket, token);
     setLoadingBases(true);
     setAirtableError(null);
     try {
@@ -369,7 +366,7 @@ export function CloudImportPanel({
       if (!current()) return;
       setAirtableError(err instanceof Error ? err.message : String(err));
     } finally {
-      if (mountedRef.current && seq === airtableSeqRef.current) {
+      if (mountedRef.current && ticket.isCurrent()) {
         setLoadingBases(false);
       }
     }
@@ -378,8 +375,7 @@ export function CloudImportPanel({
   const handleSelectBase = async (baseId: string) => {
     // A newer pick (or a base reload) supersedes this one: its tables, or its
     // error, arriving late must not bring this base back.
-    airtableSeqRef.current += 1;
-    const seq = airtableSeqRef.current;
+    const ticket = airtableRequests.begin();
     const token = value.airtableToken;
     const base = bases.find((b) => b.id === baseId);
     const baseName = base?.name ?? baseId;
@@ -390,7 +386,7 @@ export function CloudImportPanel({
     if (!baseId) return;
     try {
       const tbls = await cloudAirtableListTables(token, baseId);
-      if (!isCurrentAirtableRequest(seq, token)) return;
+      if (!isCurrentAirtableRequest(ticket, token)) return;
       setTables(tbls);
       mergeValue({
         airtableBaseId: baseId,
@@ -398,7 +394,7 @@ export function CloudImportPanel({
         airtableTableId: tbls[0]?.id ?? '',
       });
     } catch (err) {
-      if (!isCurrentAirtableRequest(seq, token)) return;
+      if (!isCurrentAirtableRequest(ticket, token)) return;
       setAirtableError(err instanceof Error ? err.message : String(err));
     }
   };
@@ -418,8 +414,8 @@ export function CloudImportPanel({
           value={value.service}
           onChange={(service) => {
             stopMsAuth();
-            airtableSeqRef.current += 1;
-            todoistSeqRef.current += 1;
+            airtableRequests.invalidate();
+            todoistRequests.invalidate();
             setLoadingBases(false);
             setVerifyingTodoist(false);
             const sessionToCancel = pendingSessionIdRef.current ?? value.msSessionId;
@@ -695,7 +691,7 @@ export function CloudImportPanel({
                 data-testid="io-import-todoist-token-input"
                 value={value.todoistToken}
                 onChange={(e) => {
-                  todoistSeqRef.current += 1;
+                  todoistRequests.invalidate();
                   setVerifyingTodoist(false);
                   setTodoistStatus(null);
                   mergeValue({ todoistToken: e.target.value, todoistVerified: false });
@@ -748,7 +744,7 @@ export function CloudImportPanel({
                 data-testid="io-import-airtable-token-input"
                 value={value.airtableToken}
                 onChange={(e) => {
-                  airtableSeqRef.current += 1;
+                  airtableRequests.invalidate();
                   setLoadingBases(false);
                   setAirtableError(null);
                   mergeValue({ airtableToken: e.target.value });

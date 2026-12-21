@@ -12,7 +12,7 @@ import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
 import { after, afterEach, test } from 'node:test';
-import { App, Profile, until } from './lib/app.mjs';
+import { App, appAfterEach, Profile, until } from './lib/app.mjs';
 
 const IDENTIFIER = 'io.github.januszbit.brulion';
 
@@ -78,35 +78,21 @@ let server;
 let profile;
 let app;
 
-afterEach(async (t) => {
-  const folder = process.env.BRULION_E2E_ARTIFACTS;
-  if (!folder || t.passed !== false || !app) {
-    return;
-  }
-  fs.mkdirSync(folder, { recursive: true });
-  const name = `code-preview-${t.name}`.replace(/[^\p{L}\p{N}]+/gu, '-');
-  fs.writeFileSync(path.join(folder, `${name}.log`), app.log());
-  try {
-    fs.writeFileSync(
-      path.join(folder, `${name}.state.json`),
-      JSON.stringify(await app.state(), null, 2),
-    );
-    await app.screenshot(path.join(path.resolve(folder), `${name}.png`));
-  } catch {
-    // Ignore screenshot failures if the app exited.
-  }
-});
+afterEach(appAfterEach(() => app));
 
 after(async () => {
-  await app?.stop();
-  await new Promise((resolve) => {
-    if (!server) {
-      resolve();
-      return;
-    }
-    server.close(() => resolve());
-  });
-  profile?.remove();
+  try {
+    await app?.stop();
+  } finally {
+    await new Promise((resolve) => {
+      if (!server) {
+        resolve();
+        return;
+      }
+      server.close(() => resolve());
+    });
+    profile?.remove();
+  }
 });
 
 test('Code mode opens script previewUrl in an IPC-isolated in-app desktop WebviewWindow', async () => {

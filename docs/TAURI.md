@@ -509,6 +509,13 @@ The Rust types are the contract; the frontend's TypeScript is generated from the
   the same.
 * **The mock backend** — `createMockTransport` answers each method with `reply<'method'>(…)`, so
   tsc checks every mock result against the generated result type.
+* **Native commands and window events** — the typed table covers `rpc` alone;
+  `tests/scripts/tst_ipc_parity.py` (`script-tests.yml`) reads the sources without compiling and
+  fails when a command the frontend invokes is not registered (`generate_handler!`, the Android
+  plugin's `COMMANDS` and default permissions), when a call site can send a key the command does
+  not declare (Tauri drops it without an error) or cannot send one it requires, and when a
+  `brulion:*` window event lacks a dispatcher or a listener; what it cannot read is in its
+  allow-lists with reasons.
 
 ## Android plugin `brulion-android`
 
@@ -1074,12 +1081,15 @@ Each file starts the app with a new profile and notebook and stops it at its end
   leaves nothing behind.
 
 A failed test leaves the window's picture (Linux), the app's `state` and its output in the
-artifacts folder.
+artifacts folder. Every test also ends with a check of `state.jsErrors`: a test whose body passed
+fails if the page recorded an uncaught JS error or unhandled promise rejection meanwhile, with the
+collected entries as its failure message.
 
 ### How the tests reach the app
 
 `tests/desktop/lib/` holds the driver: `control.mjs` (the protocol's JSON lines), `app.mjs` (the
-profile, starting and stopping the app, `find` / `click` / `type` / `key` / `waitFor`), `png.mjs`
+profile, starting and stopping the app, `find` / `click` / `type` / `key` / `waitFor`), `js-errors.mjs`
+(validates and formats `state.jsErrors` for teardown checks), `png.mjs`
 (reads a screenshot far enough to tell its size and that it is not blank).
 
 - **Linux, macOS** — the binary as shipped, started with `--remote-control`: the tests connect to

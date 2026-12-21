@@ -9,7 +9,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { after, afterEach, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { App, Profile, until } from './lib/app.mjs';
+import { App, appAfterEach, Profile, until } from './lib/app.mjs';
 
 const IDENTIFIER = 'io.github.januszbit.brulion';
 const benchDir = path.resolve(
@@ -50,43 +50,34 @@ let profile;
 let app;
 let repoDir;
 
-afterEach(async (t) => {
-  const folder = process.env.BRULION_E2E_ARTIFACTS;
-  if (!folder || t.passed !== false || !app) {
-    return;
-  }
-  fs.mkdirSync(folder, { recursive: true });
-  const name = `agents-thread-composer-acp-${t.name}`.replace(/[^\p{L}\p{N}]+/gu, '-');
-  fs.writeFileSync(path.join(folder, `${name}.log`), app.log());
-  try {
-    fs.writeFileSync(
-      path.join(folder, `${name}.state.json`),
-      JSON.stringify(await app.state(), null, 2),
-    );
-    const live = await app.control.call('chatLive', {}).catch(() => null);
-    if (live) {
-      fs.writeFileSync(path.join(folder, `${name}.chatLive.json`), JSON.stringify(live, null, 2));
-    }
-    const acpDiag = {};
-    for (const objectName of [
-      'acp-session-error',
-      'acp-start-session-btn',
-      'acp-stop-session-btn',
-      'acp-working-dir-input',
-      'acp-prompt-input',
-    ]) {
-      acpDiag[objectName] = await app.find({ objectName }).catch(() => []);
-    }
-    fs.writeFileSync(path.join(folder, `${name}.acp.json`), JSON.stringify(acpDiag, null, 2));
-    await app.screenshot(path.join(path.resolve(folder), `${name}.png`));
-  } catch {
-    // Ignore screenshot failures if the app exited.
-  }
-});
+afterEach(
+  appAfterEach(() => app, {
+    async extraArtifacts(runningApp, folder, name) {
+      const live = await runningApp.control.call('chatLive', {}).catch(() => null);
+      if (live) {
+        fs.writeFileSync(path.join(folder, `${name}.chatLive.json`), JSON.stringify(live, null, 2));
+      }
+      const acpDiag = {};
+      for (const objectName of [
+        'acp-session-error',
+        'acp-start-session-btn',
+        'acp-stop-session-btn',
+        'acp-working-dir-input',
+        'acp-prompt-input',
+      ]) {
+        acpDiag[objectName] = await runningApp.find({ objectName }).catch(() => []);
+      }
+      fs.writeFileSync(path.join(folder, `${name}.acp.json`), JSON.stringify(acpDiag, null, 2));
+    },
+  }),
+);
 
 after(async () => {
-  await app?.stop();
-  profile?.remove();
+  try {
+    await app?.stop();
+  } finally {
+    profile?.remove();
+  }
 });
 
 async function ensureApp() {
