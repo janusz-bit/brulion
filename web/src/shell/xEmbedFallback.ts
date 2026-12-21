@@ -973,14 +973,31 @@ export function parseXEmbedFallback(rawText: string, index = 0): RichXEmbedBlock
   return null;
 }
 
+/**
+ * Sanitizes an X widget `embedId` to match `platform.twitter.com/embed/Tweet.html`'s
+ * strict `/^[a-zA-Z0-9-]+$/` validator (no underscores — React 19 `useId()` emits `_r_0_`,
+ * which otherwise causes `Tweet.html` to fall back to `"embed-0"` and breaks `id`-based
+ * resize matching).
+ */
+export function sanitizeXWidgetEmbedId(rawEmbedId: string, statusId: string): string {
+  const cleaned = rawEmbedId
+    .replace(/[^A-Za-z0-9-]+/g, '-')
+    .replace(/-{2,}/g, '-')
+    .replace(/^-+|-+$/g, '');
+  if (cleaned) return cleaned;
+  const cleanStatus = statusId.replace(/[^0-9]+/g, '') || '0';
+  return `brulion-x-${cleanStatus}`;
+}
+
 /** Builds a clean `https://platform.twitter.com/embed/Tweet.html` URL for the opt-in live iframe. */
 export function buildXWidgetIframeUrl(
   embed: RichXEmbedBlock,
   options: { dark: boolean; language: string; embedId: string },
 ): string {
+  const embedId = sanitizeXWidgetEmbedId(options.embedId, embed.statusId);
   const params = new URLSearchParams({
     dnt: 'true',
-    embedId: options.embedId,
+    embedId,
     frame: 'false',
     hideCard: embed.hideCards ? 'true' : 'false',
     hideThread: embed.hideThread ? 'true' : 'false',

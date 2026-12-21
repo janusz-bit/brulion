@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createMockTransport, type EditorBlock, type PageRichBlocksResult } from '@/rpc';
@@ -17,6 +19,7 @@ import {
   extractAuthorMonogram,
   parseXEmbedFallback,
   parseXPostUrl,
+  sanitizeXWidgetEmbedId,
 } from './xEmbedFallback';
 
 const OFFICIAL_SNIPPET = `<blockquote class="twitter-tweet" data-theme="dark"><p lang="en" dir="ltr">RCO (Riemannian Constrained Optimization) has been accepted to ICLR 2027.
@@ -96,14 +99,17 @@ describe('xEmbedFallback parser & helpers', () => {
 
     const embed = parseXEmbedFallback(OFFICIAL_SNIPPET)!;
     const url = new URL(
-      buildXWidgetIframeUrl(embed, { dark: true, language: 'pl', embedId: 'brulion-x-test' }),
+      buildXWidgetIframeUrl(embed, { dark: true, language: 'pl', embedId: 'brulion-x-_r_0_-test' }),
     );
     expect(url.origin).toBe('https://platform.twitter.com');
     expect(url.pathname).toBe('/embed/Tweet.html');
     expect(url.searchParams.get('dnt')).toBe('true');
     expect(url.searchParams.get('id')).toBe('2134274180698808668');
     expect(url.searchParams.get('theme')).toBe('dark');
-    expect(url.searchParams.get('embedId')).toBe('brulion-x-test');
+    // Tweet.html validates embedId against /^[a-zA-Z0-9-]+$/ (underscores fall back to "embed-0").
+    expect(url.searchParams.get('embedId')).toBe('brulion-x-r-0-test');
+    expect(url.searchParams.get('embedId')).toMatch(/^[A-Za-z0-9-]+$/);
+    expect(sanitizeXWidgetEmbedId('___:::___', '20')).toBe('brulion-x-20');
   });
 });
 
@@ -153,35 +159,137 @@ describe('XPostEmbedCard — Variant A offline-first card & opt-in live widget',
       'allow-scripts allow-same-origin allow-popups allow-popups-to-escape-sandbox',
     );
     expect(iframe.getAttribute('referrerpolicy')).toBe('no-referrer');
+    expect(iframe.getAttribute('scrolling')).toBe('no');
 
     const embedId = new URL(iframe.src).searchParams.get('embedId')!;
+    expect(embedId).toMatch(/^[A-Za-z0-9-]+$/);
+    expect(embedId).not.toContain('_');
 
-    // Untrusted origin resize message must be ignored
+    // Untrusted origin resize message must be ignored even with matching contentWindow & embedId
     act(() => {
       window.dispatchEvent(
         new MessageEvent('message', {
           origin: 'https://evil.example',
+          source: iframe.contentWindow,
           data: { 'twttr.embed': { method: 'twttr.private.resize', id: embedId, params: [{ height: 999 }] } },
         }),
       );
     });
-    expect(iframe.style.height).toBe('420px');
+    expect(iframe.style.height).toBe('240px');
 
-    // Trusted platform.twitter.com resize message updates height cleanly
+    // Trusted platform.twitter.com resize message updates height cleanly (grow & shrink)
     act(() => {
       window.dispatchEvent(
         new MessageEvent('message', {
           origin: 'https://platform.twitter.com',
+          source: iframe.contentWindow,
           data: { 'twttr.embed': { method: 'twttr.private.resize', id: embedId, params: [{ height: 612 }] } },
         }),
       );
     });
     expect(iframe.style.height).toBe('612px');
+    expect(screen.queryByTestId('x-embed-widget-loading')).toBeNull();
+
+    // Resizes down cleanly below initial height, including when Twitter falls back to "embed-0"
+    // or serializes the payload as JSON string, as long as event.source matches our iframe.
+    act(() => {
+      window.dispatchEvent(
+        new MessageEvent('message', {
+          origin: 'https://platform.twitter.com',
+          source: iframe.contentWindow,
+          data: JSON.stringify({
+            'twttr.embed': { method: 'twttr.private.resize', id: 'embed-0', params: [{ height: 196.2 }] },
+          }),
+        }),
+      );
+    });
+    expect(iframe.style.height).toBe('197px');
+
+    // Clamps very small heights to MIN_IFRAME_HEIGHT (120px) and ignores malformed JSON strings
+    act(() => {
+      window.dispatchEvent(
+        new MessageEvent('message', {
+          origin: 'https://platform.twitter.com',
+          source: iframe.contentWindow,
+          data: '{not-valid-json',
+        }),
+      );
+      window.dispatchEvent(
+        new MessageEvent('message', {
+          origin: 'https://platform.twitter.com',
+          source: iframe.contentWindow,
+          data: { 'twttr.embed': { method: 'twttr.private.resize', id: embedId, params: [{ height: 42 }] } },
+        }),
+      );
+    });
+    expect(iframe.style.height).toBe('120px');
 
     // Switch back to offline card -> unmounts iframe
     fireEvent.click(toggleBtn);
     expect(screen.queryByTestId('x-embed-iframe')).toBeNull();
     expect(card).toHaveAttribute('data-live', 'false');
+  });
+
+  it('isolates resize messages between multiple live X embeds via event.source and rejects mismatched synthetic ids', () => {
+    const first = parseXEmbedFallback(OFFICIAL_SNIPPET, 0)!;
+    const second = parseXEmbedFallback('![Second](https://x.com/jack/status/20)', 1)!;
+
+    render(
+      <>
+        <XPostEmbedCard embed={first} testId="x-card-1" />
+        <XPostEmbedCard embed={second} testId="x-card-2" />
+      </>,
+    );
+
+    const toggles = screen.getAllByTestId('x-embed-toggle-widget');
+    fireEvent.click(toggles[0]!);
+    fireEvent.click(toggles[1]!);
+
+    const iframes = screen.getAllByTestId('x-embed-iframe') as HTMLIFrameElement[];
+    const iframe1 = iframes[0]!;
+    const iframe2 = iframes[1]!;
+    const embedId1 = new URL(iframe1.src).searchParams.get('embedId')!;
+
+    // A message coming from iframe2's contentWindow must NOT resize iframe1, even if it claims embedId1.
+    act(() => {
+      window.dispatchEvent(
+        new MessageEvent('message', {
+          origin: 'https://platform.twitter.com',
+          source: iframe2.contentWindow,
+          data: { 'twttr.embed': { method: 'twttr.private.resize', id: embedId1, params: [{ height: 310 }] } },
+        }),
+      );
+    });
+    expect(iframe1.style.height).toBe('240px');
+    expect(iframe2.style.height).toBe('310px');
+
+    // Synthetic message with source: null and mismatched id ("embed-0") must be ignored by both.
+    act(() => {
+      window.dispatchEvent(
+        new MessageEvent('message', {
+          origin: 'https://platform.twitter.com',
+          data: { 'twttr.embed': { method: 'twttr.private.resize', id: 'embed-0', params: [{ height: 500 }] } },
+        }),
+      );
+    });
+    expect(iframe1.style.height).toBe('240px');
+    expect(iframe2.style.height).toBe('310px');
+  });
+
+  it('pins iframe color-scheme: light and transparent background in CSS to prevent dark-mode white canvas mismatch', () => {
+    const css = readFileSync(resolve(__dirname, '../styles/rich-blocks-views.css'), 'utf8').replace(
+      /\/\*[\s\S]*?\*\//g,
+      '',
+    );
+    const iframeRule = css.match(/\.x-embed-card__iframe\s*\{([^}]*)\}/);
+    expect(iframeRule).not.toBeNull();
+    expect(iframeRule![1]).toMatch(/color-scheme:\s*light\s*;/);
+    expect(iframeRule![1]).toMatch(/background:\s*transparent\s*;/);
+    expect(iframeRule![1]).toMatch(/overflow:\s*hidden\s*;/);
+
+    const wrapRule = css.match(/\.x-embed-card__widget-wrap\s*\{([^}]*)\}/);
+    expect(wrapRule).not.toBeNull();
+    expect(wrapRule![1]).toMatch(/overflow:\s*hidden\s*;/);
   });
 
   it('renders Obsidian URL-only X embed with caption and hint instead of a broken image', () => {

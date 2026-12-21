@@ -3495,6 +3495,9 @@
   flex-direction: column;
   gap: var(--brulion-space-2);
   min-width: 0;
+  max-width: 550px;
+  border-radius: var(--brulion-radius-md);
+  overflow: hidden;
 }
 
 .x-embed-card__loading {
@@ -3504,11 +3507,22 @@
 }
 
 .x-embed-card__iframe {
+  /*
+   * `platform.twitter.com/embed/Tweet.html` does not declare a `color-scheme`, so its
+   * document root defaults to `light`. Under Nocny 2 (`:root { color-scheme: dark }` +
+   * `<meta name="color-scheme" content="light dark">`), inheriting `color-scheme: dark`
+   * creates a cross-origin scheme mismatch that forces Chromium, Android WebView, and
+   * WebKit to paint an opaque white canvas behind the entire iframe. Pinning
+   * `color-scheme: light` matches `Tweet.html` so the iframe stays transparent in both
+   * dark and light themes.
+   */
+  color-scheme: light;
   width: 100%;
   max-width: 550px;
   border: 0;
-  border-radius: var(--brulion-radius-sm);
-  background: var(--brulion-bg-elevated);
+  border-radius: var(--brulion-radius-md);
+  background: transparent;
+  overflow: hidden;
   display: block;
 }
 
