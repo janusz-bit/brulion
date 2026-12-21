@@ -178,6 +178,11 @@ test('--size allows a landscape phone height down to 360 px (844x390)', async ()
   if (process.platform === 'linux') {
     assert.equal(window.width, 844, JSON.stringify(window));
     assert.equal(window.height, 390, JSON.stringify(window));
+  } else if (process.platform === 'darwin') {
+    // Tauri's macOS TitleBarStyle::Visible uses FullSizeContentView, so WKWebView's innerHeight
+    // excludes the native ~28 pt title bar (390 -> ~362 px, still well below the old 480-28=452 px clamp).
+    assert.ok(Math.abs(window.width - 844) <= 2, JSON.stringify(window));
+    assert.ok(window.height >= 340 && window.height <= 392, JSON.stringify(window));
   } else {
     assert.ok(Math.abs(window.width - 844) <= 2, JSON.stringify(window));
     assert.ok(Math.abs(window.height - 390) <= 2, JSON.stringify(window));
