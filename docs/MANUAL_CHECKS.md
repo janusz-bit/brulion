@@ -69,6 +69,10 @@ third-party accounts. Delete an entry once verified by hand.
 * **Start screen on real devices** — on an Android phone: recent notebook on shared storage without
   "All files access" (shown as available, opening asks) and row `×` touch targets; in the browser
   build: single notebook without folder field.
+* **Floating bottom pill on Agents and Projects screens on a real phone** — on a real Android phone
+  (PR #951), confirm the floating pill (`Dziennik | Zadania | Szukaj | Agenci`) stays visible on
+  Agents and Projects without overlapping the bottom composer chips, honors Android navigation-bar
+  safe-area insets, and hides cleanly when the real soft keyboard opens (and returns on dismiss).
 
 ## Editor, media, drawings, PDF, spell check, Vim
 
@@ -190,6 +194,13 @@ third-party accounts. Delete an entry once verified by hand.
 * **Signed Windows builds & tester feedback** — code-signing certificate for installer/binaries to
   remove SmartScreen warning and "(test version)" label (`docs/WINDOWS.md`); collect desktop
   feedback from tester.
+* **WebView2 browser accelerator keys on Windows** — on a real Windows desktop build (PR #944),
+  verify `F5`, `Ctrl+R`, `Ctrl+Shift+R`, `Ctrl+P`, `F3`, and `F12` do not trigger WebView2's
+  built-in reload, browser print dialog, browser find bar, or DevTools; confirm clipboard
+  (`Ctrl+C`/`Ctrl+V`/`Ctrl+X`), undo/redo (`Ctrl+Z`/`Ctrl+Y`), caret movement/selection keys, and
+  Brulion's own shortcuts (in-page find `Ctrl+F`, global search `Ctrl+Shift+F`, print from
+  page/PDF actions, and diagram/canvas/UI zoom) continue to work normally (synthetic DOM events do
+  not reach WebView2 browser accelerators).
 * **iOS / iPadOS / macOS native apps** — product scope (alarms, folder access, Syncthing on iOS).
 * **More interface languages** — beyond English, Polish, and German (`CLAUDE.md`, `web/src/i18n/`).
 * **Real-hardware performance measurements** — indexing, list refresh, undo, no-change sync,
