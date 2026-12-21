@@ -972,8 +972,9 @@ nothing).
   a card or a block (two marks of place, not state, are the exceptions: the current thread's coral
   bar in a list of threads, and a diff's added / removed line's bar in its sign's colour).
 - **Do** give every colour one job; **don't** use coral for a warning or a delete.
-- **Do** keep the phone's bottom to one bar (the pill, or the keyboard's toolbar, or the composer);
-  **don't** stack bars.
+- **Do** keep the phone's bottom to one bar (the pill — on Agents too, the composer standing above
+  it —, or, with the keyboard up, the keyboard's toolbar or the composer in its place); **don't**
+  stack bars.
 - **Do** let chip rows scroll sideways; **don't** let them wrap or cut a name with "…".
 - **Do** use Literata for what the user wrote; **don't** use it for buttons or labels.
 - **Do** keep text ≥ 4.5:1, large text and marks ≥ 3:1, touch targets ≥ 44 px (`--brulion-touch-target`; rows 48 on phones, `--brulion-touch-target-comfortable`),

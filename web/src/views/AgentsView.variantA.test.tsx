@@ -599,7 +599,7 @@ describe('Variant A: Unified Right Dock, Live ACP Tools/Approvals, Shortcuts, Of
     expect(await screen.findByText('Cached message while sleeping.')).toBeInTheDocument();
   });
 
-  it('hides note-only Inspector button and bottom mobile-pill on phone Agents view inside AppShell', async () => {
+  it('hides the note-only Inspector button but keeps the bottom mobile-pill on phone Agents view inside AppShell', async () => {
     setViewport(412, 915);
     const client = new BrulionClient(createMockTransport({ language: 'en' }));
     render(<App client={client} />);
@@ -609,18 +609,25 @@ describe('Variant A: Unified Right Dock, Live ACP Tools/Approvals, Shortcuts, Of
     expect(screen.getByTestId('mobile-inspector-btn')).toBeInTheDocument();
     const pill = screen.getByTestId('mobile-pill');
 
-    // Navigate to Agents -> hides both note-only Inspector and bottom floating pill (One bar at the bottom)
+    // Navigate to Agents -> hides the note-only Inspector, keeps the floating pill (Agents current)
     fireEvent.click(within(pill).getByRole('button', { name: /Agents/ }));
     await screen.findByTestId('agents-view', {}, { timeout: 5000 });
     expect(screen.queryByTestId('mobile-inspector-btn')).toBeNull();
-    expect(screen.queryByTestId('mobile-pill')).toBeNull();
+    const agentsPill = screen.getByTestId('mobile-pill');
+    expect(within(agentsPill).getByRole('button', { name: /Agents/ })).toHaveAttribute(
+      'aria-current',
+      'page',
+    );
+    expect(within(agentsPill).getByRole('button', { name: /Journal/ })).toBeInTheDocument();
+    expect(within(agentsPill).getByRole('button', { name: /Tasks/ })).toBeInTheDocument();
+    expect(within(agentsPill).getByRole('button', { name: /Search/ })).toBeInTheDocument();
 
-    // Opening mobile drawer exposes Journal/Tasks/Search so navigation stays one tap away
+    // Journal / Tasks / Search stay one tap away on the pill, so the drawer does not repeat them
     fireEvent.click(screen.getByTestId('mobile-avatar-btn'));
     const drawer = await screen.findByTestId('mobile-drawer');
-    expect(within(drawer).getByRole('button', { name: /Journal/ })).toBeInTheDocument();
-    expect(within(drawer).getByRole('button', { name: /Tasks/ })).toBeInTheDocument();
-    expect(within(drawer).getByRole('button', { name: /Search/ })).toBeInTheDocument();
+    for (const destination of ['journal', 'tasks', 'search']) {
+      expect(drawer.querySelector(`[data-destination="${destination}"]`)).toBeNull();
+    }
   });
 
   it('computes hasRemote honestly (false on local-only branches) and requires inline confirmation before removing a CodeView project', async () => {

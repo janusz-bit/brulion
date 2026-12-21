@@ -428,7 +428,7 @@ async function navigateViaChrome(page, isMobile, dest) {
       await expect(page.getByTestId(dest.viewTestId)).toBeVisible();
       return;
     }
-    // Agents hides the bottom mobile-pill to avoid stacking two bottom bars; fall through to the drawer.
+    // No pill (e.g. a soft keyboard is up, or the destination is not one of its tabs): use the drawer.
   }
 
   const appbar = page.getByTestId('mobile-appbar');

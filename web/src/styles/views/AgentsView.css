@@ -2746,10 +2746,14 @@
   flex-shrink: 0;
   padding: 0 12px;
 }
-/* One bar at the bottom (DESIGN.md:850): the floating pill is hidden on Agents/Projects,
-   so the composer sits flush against the system safe-area inset instead of a dead 82px gap */
+/* The floating pill stays on Agents/Projects like on every root screen, so the composer and the
+   docks under it clear it (--mobile-pill-clearance + the safe-area inset). One bar at the bottom
+   (DESIGN.md "Keyboard up"): while the soft keyboard is up the pill hides and the composer sits
+   flush against the inset instead of a dead gap. */
 :root[data-mobile-shell='true'] .agents-unified {
-  --agents-pill-clearance: max(10px, env(safe-area-inset-bottom, 0px), var(--brulion-safe-bottom));
+  --agents-pill-clearance: calc(
+    var(--mobile-pill-clearance) + max(env(safe-area-inset-bottom, 0px), var(--brulion-safe-bottom))
+  );
 }
 :root[data-mobile-shell='true'].mobile-keyboard-open .agents-unified {
   --agents-pill-clearance: max(10px, env(safe-area-inset-bottom, 0px), var(--brulion-safe-bottom));
@@ -2760,9 +2764,13 @@
 :root[data-mobile-shell='true'] .agents-layout--mobile .t3-composer-shell {
   padding: 6px 10px var(--agents-pill-clearance);
 }
-/* The draft hero keeps its own clearance around the composer it holds */
+/* The draft hero keeps its own clearance around the composer it holds, and ends above the pill (on a
+   short screen or a phone on its side it scrolls instead of running under it) */
 :root[data-mobile-shell='true'] .agents-layout--mobile .t3-draft-hero .t3-composer-shell {
   padding: 0;
+}
+:root[data-mobile-shell='true'] .agents-layout--mobile .t3-draft-hero {
+  padding-bottom: var(--agents-pill-clearance);
 }
 :root[data-mobile-shell='true'] .agents-unified .agents-unified-terminal {
   height: calc(clamp(180px, 34%, 360px) + var(--agents-pill-clearance));

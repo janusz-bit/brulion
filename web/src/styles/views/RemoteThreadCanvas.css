@@ -1051,9 +1051,11 @@ button.rtc-worklog-row:focus-visible {
   padding: 4px 10px calc(10px + max(env(safe-area-inset-bottom, 0px), var(--brulion-safe-bottom)));
 }
 
-/* On phone the composer replaces the floating navigation pill (DESIGN.md:850), so clearance is 0px */
+/* On phone the floating navigation pill stays under the thread, so the composer and the docks clear
+   it (the dock's own padding adds the safe-area inset); while the soft keyboard is up the pill
+   hides ("one bar at the bottom") and the clearance is 0px */
 :root[data-mobile-shell='true'] .rtc-canvas {
-  --rtc-pill-clearance: 0px;
+  --rtc-pill-clearance: var(--mobile-pill-clearance);
 }
 
 :root[data-mobile-shell='true'].mobile-keyboard-open .rtc-canvas {
@@ -2364,7 +2366,7 @@ button.rtc-worklog-row:focus-visible {
     border-top: 1px solid var(--brulion-border-subtle);
   }
 
-  /* On mobile the composer replaces the floating pill so no extra pill gap is needed */
+  /* The composer sits above the changes panel here (which clears the pill itself): no pill gap */
   :root[data-mobile-shell='true'] .rtc-workspace--with-changes .rtc-center {
     --rtc-pill-clearance: 0px;
   }
