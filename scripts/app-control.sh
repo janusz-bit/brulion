@@ -5,7 +5,7 @@
 # and a notebook of its own, on Linux a display nobody sees (Xvfb) and a session bus of its own,
 # and the remote control on (docs/CLI.md "Remote control"). It never opens on your screen, never
 # meets a Brulion you are running and never touches your notes. The skill
-# .claude/skills/app-control/SKILL.md tells an agent how to use it.
+# .agents/skills/app-control/SKILL.md tells an agent how to use it.
 #
 # Usage:
 #   scripts/app-control.sh up [--name N] [--size WxH] [--lang pl|en|de] [--no-setup]

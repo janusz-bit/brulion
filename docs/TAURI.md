@@ -1105,13 +1105,13 @@ scripts/app-control.sh down
 `--size <width>x<height>` is also an option of the app itself (`brulion --size 412x915`: the main
 window's size for that run, never below its minimum of 360×480), so a desktop shows the phone's
 layout. Instances are per checkout and name, so agents in different worktrees do not meet.
-`.claude/skills/app-control/SKILL.md` is the agents' recipe (finding items, waiting instead of
+`.agents/skills/app-control/SKILL.md` is the agents' recipe (finding items, waiting instead of
 sleeping, notes for the picture, before/after screenshots for a pull request). The UX benchmark
 (docs/UX-BENCHMARK.md, `scripts/ux-bench/`) starts its Brulion runs the same way, one instance per
 scenario run.
 
 For full-surface desktop QA without skipping views, Settings sections, overlays, or option
-combinations (`.claude/skills/desktop-qa/SKILL.md`), `app state` exposes live `qaCoverage` and
+combinations (`.agents/skills/desktop-qa/SKILL.md`), `app state` exposes live `qaCoverage` and
 `layoutHealth`, and `scripts/desktop-qa-sweep.mjs` drives the same shared sweep engine as
 `tests/desktop/desktop-qa-sweep.test.mjs`:
 
@@ -1235,7 +1235,7 @@ the whole `logcat.txt`.
   `DestinationKind`, `SettingsSectionId`, and `AppShell.tsx` overlays by
   `tests/scripts/tst_mobile_qa_manifest.py`), deterministic 2-way pairwise option-matrix generator,
   kitchen-sink QA vault seeder, runtime coverage evaluator (`window.__BRULION_QA_COVERAGE__`), and
-  the shared sweep runner used by `scripts/mobile-qa-sweep.mjs` and `.claude/skills/mobile-qa/`.
+  the shared sweep runner used by `scripts/mobile-qa-sweep.mjs` and `.agents/skills/mobile-qa/`.
 
 ### Running it locally
 
@@ -1280,7 +1280,7 @@ await app.disconnect();
 Chrome's `chrome://inspect` on the host shows the same WebView once its port is forwarded.
 
 For full-surface mobile QA without skipping views, settings, or option combinations, run the
-partially-automated sweep CLI (`.claude/skills/mobile-qa/SKILL.md`):
+partially-automated sweep CLI (`.agents/skills/mobile-qa/SKILL.md`):
 
 ```bash
 node scripts/mobile-qa-sweep.mjs --plan                                  # surface plan + 9-profile pairwise matrix

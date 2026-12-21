@@ -1,4 +1,16 @@
-# Brulion — UI (Qt Quick / QML)
+# Brulion — UI of the Qt Quick / QML interface (historical record)
+
+**Historical record.** This document specifies the Qt Quick / QML interface, which was removed on
+2026-12-07 (#167) when Brulion moved to Rust, Tauri v2 and React. It is kept for the reasoning
+behind decisions, and because code and other documents cite its sections by their titles. What it
+names as carriers — `.qml` files, `Theme.*`, `AppController` and other C++ classes, `tst_*` tests,
+golden screenshots, the Qt app's command-line flags — no longer exists, and a behaviour described
+here holds today only where the Rust and React code implements it. A few sections (Comments,
+Flashcards, Gym, Publishing) were extended after the removal. The interface today: `DESIGN.md` (the
+visual system), `docs/REDESIGN.md` (screens and flows), `docs/TAURI.md` (the shell and its RPC),
+`docs/CODE.md` (Code mode), `web/src` (the code).
+
+---
 
 One QML UI for desktop (wide window, keyboard + mouse), Android (phone, touch, soft keyboard)
 and the browser (Qt for WebAssembly). Layout adapts to the window width, not the platform.

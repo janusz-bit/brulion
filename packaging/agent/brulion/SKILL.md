@@ -6,7 +6,7 @@ description: Read and change the user's Brulion notes (a folder of Markdown file
 # Brulion notes (brulion-cli)
 
 Brulion is an offline-first Markdown notes app (Obsidian-style files, Logseq-style journals and
-outlines; English and Polish). `brulion-cli` changes the notebook exactly as the app does. Full reference:
+outlines; English, Polish and German). `brulion-cli` changes the notebook exactly as the app does. Full reference:
 `docs/CLI.md` of the Brulion sources, or `brulion-cli help` and `brulion-cli help --json`.
 
 ## Safety first

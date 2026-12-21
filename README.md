@@ -354,7 +354,8 @@ Vite frontend (`web/`), packaged via **Tauri v2** (`src-tauri/` for desktop & An
 
 Developer docs: [architecture](docs/ARCHITECTURE.md), [Rust architecture](docs/RUST.md),
 [Tauri v2 shell](docs/TAURI.md), [WebAssembly shell](docs/WASM.md),
-[Markdown dialect](docs/SYNTAX.md), [UI](docs/UI.md),
+[Markdown dialect](docs/SYNTAX.md), [design system](DESIGN.md), [screens and flows](docs/REDESIGN.md),
+[the Qt interface's record](docs/UI.md),
 [extensions (Luau scripting)](docs/EXTENSIONS.md), [releases](docs/RELEASE_TAURI.md). License:
 MIT; icons Lucide (ISC), ZIP `miniz_oxide` (MIT/Apache-2.0), QR codes Nayuki's
 `qrcodegen` (MIT, © Project Nayuki), the stroke outline of drawings ported from perfect-freehand
@@ -829,7 +830,7 @@ a pasek leży tuż nad nią), a okna wysuwane od dołu, menu i
 pola formularzy nigdy nie trafiają pod klawiaturę (także w przeglądarce na telefonie). Widoki
 bez własnego przycisku (centrum synchronizacji, import i eksport, kosz, sprzątanie, ustawienia) są w menu
 *Więcej* (⋮).
-Wszystkie skróty: [docs/UI.md](docs/UI.md#keyboard-shortcuts-desktop).
+Wszystkie skróty: [Skróty klawiszowe](<docs/guide/pl/Skróty klawiszowe.md>).
 
 ## Dla programistów
 
@@ -857,7 +858,8 @@ Wiersz poleceń (`nix build .#brulion-cli` albo
 
 Dokumentacja: [architektura](docs/ARCHITECTURE.md) · [Rust](docs/RUST.md) ·
 [Tauri v2](docs/TAURI.md) · [WebAssembly](docs/WASM.md) · [składnia](docs/SYNTAX.md) ·
-[szablony](docs/TEMPLATES.md) · [interfejs](docs/UI.md) ·
+[szablony](docs/TEMPLATES.md) · [system wizualny](DESIGN.md) · [ekrany](docs/REDESIGN.md) ·
+[zapis interfejsu Qt](docs/UI.md) ·
 [rozszerzenia (skrypty Luau)](docs/EXTENSIONS.md) · [Android](docs/ANDROID.md) ·
 [przeglądarka](docs/WASM.md) · [NixOS](docs/NIXOS.md) ·
 [wydania](docs/RELEASE_TAURI.md). Historyczny prototyp (TypeScript + Tauri) jest zachowany na

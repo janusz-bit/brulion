@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 //
 // Partially-automated desktop QA helper & sweep runner for Brulion (docs/TAURI.md,
-// .claude/skills/desktop-qa/SKILL.md).
+// .agents/skills/desktop-qa/SKILL.md).
 //
 // Usage:
 //   node scripts/desktop-qa-sweep.mjs --plan [--domain <id>] [--format md|json]

@@ -1,89 +1,91 @@
-# Brulion — architecture (C++20 / Qt 6)
+# Brulion — architecture
 
 Brulion is an offline-first Markdown notes app: Obsidian-style plain files, a Logseq-style
 block outliner with daily journals, calendar, reminders and alarms, calculations and tables,
 live queries, sync through Syncthing (plain folder) or Nextcloud (WebDAV), import/export from
 other apps.
 
-One C++/QML code base, four targets, all built against **Qt 6.12.0** (CMake accepts ≥ 6.12 for the app — its QML uses `Item.mutabilityGroup` —, ≥ 6.8 for brulion-cli alone):
+One pure-Rust core and application backend (`rust/crates/brulion-*`) and one thin React 19 /
+TypeScript / Vite frontend (`web/`) serve five targets:
 
-| Target | How | Vault storage | Reminders |
+| Target | Shell & packaging | Vault storage | Reminders & host integration |
 |---|---|---|---|
-| **NixOS / Linux desktop** | Qt from nixpkgs: flake package + NixOS module; AppImage (Qt from aqt) for other distributions | a folder (e.g. a Syncthing folder) | `org.freedesktop.Notifications` over D-Bus, tray as fallback; timed in-app (`ReminderScheduler`), the app can live hidden in the tray (`--hidden`, autostart); the tray calendar from the icon's click (a setting) or menu, under Wayland a layer-shell surface (LayerShellQt, `src/platform/traywindow.h`) |
-| **Windows** 10/11 x86_64 (test version, docs/WINDOWS.md) | MSVC 2022 + Qt from aqt, `windeployqt`; portable ZIP and a per-user Inno Setup installer from GitHub Actions | a folder (default `Documents\Brulion`) | toast notifications through C++/WinRT (`WindowsToastBus`: Snooze/Done/OK, alarms on screen with a looping sound; the tray icon's messages when toasts are off), timed in-app (`ReminderScheduler`) while the app runs, also hidden in the tray; optional start at sign-in (the Run key, `Autostart`); a click on the tray icon opens the tray calendar (a setting; the system clock's flyout cannot be replaced) |
-| **Android** (9+, API 28–36) | Qt for Android (aqt) + `androiddeployqt`, signed APK from GitHub Actions | a folder on shared storage (Syncthing-Fork; "All files access") or app storage + Nextcloud, or app storage kept in sync with a folder picked in the system's dialog (the app for Google Play: `sync::FolderDavTransport` over the Storage Access Framework, docs/ANDROID.md) | native `AlarmManager` alarms (Kotlin via JNI) — fire while the app is closed and after a reboot; while it is closed a periodic system job reads the notebook (after one Nextcloud sync) in a process of its own and arms what it finds (`src/app/background`, docs/ANDROID.md "Checking notes in the background"); "Done" taps queued natively (`DoneQueue.kt`) and written by C++ at once while the app is in front, else when it returns to the front or starts (Qt's event loop is paused in the background); home-screen widgets drawn by Kotlin from a snapshot the app publishes (their quick add writes today's journal itself, see below) |
-| **Browser** | Qt for WebAssembly (single-threaded) + emsdk, offline PWA shell (`wasm/`) for any web server, and the same in one HTML file opened from disk | Emscripten IDBFS (IndexedDB) + import/export, Nextcloud sync | web Notification API (service worker where needed) while the page is open |
+| **NixOS / Linux desktop** | Tauri v2 (`src-tauri/`, WebKitGTK); Nix flake (`.#brulion`, NixOS module), `.AppImage`, `.deb`, `.rpm` (`docs/RELEASE_TAURI.md`) | plain folder (e.g. Syncthing folder) | desktop notifications, system tray, recursive filesystem watcher, IPC remote-control socket (`docs/TAURI.md`) |
+| **Windows** | Tauri v2 (`src-tauri/`, WebView2); NSIS/MSI installers and portable ZIP (`docs/RELEASE_TAURI.md`) | plain folder | desktop notifications, system tray, recursive filesystem watcher, named-pipe remote control (`docs/TAURI.md`) |
+| **macOS** | Tauri v2 (`src-tauri/`, WKWebView); signed `.dmg` (`docs/RELEASE_TAURI.md`) | plain folder | desktop notifications, system tray, recursive filesystem watcher, IPC remote-control socket (`docs/TAURI.md`) |
+| **Android** | Tauri v2 (`src-tauri/`) with the `brulion-android` Kotlin plugin (`src-tauri/plugins/brulion-android/`); APK, AAB, and F-Droid repo (`docs/ANDROID.md`) | shared folder, Storage Access Framework folder sync, or app storage + Nextcloud | native `AlarmManager` reminders/alarms, background sync worker, home-screen widgets, share intent (`docs/ANDROID.md`, `docs/TAURI.md`) |
+| **Browser** | WebAssembly (`src-wasm/`, `brulion-wasm`, `wasm-bindgen`) + `web/` static PWA bundle (`docs/WASM.md`) | in-memory `MemFs` persisted as IndexedDB snapshots, import/export, Nextcloud sync | browser Notification API while open (`docs/WASM.md`) |
 
-On the desktop (Linux, Windows) a command line for scripts and AI agents comes with it:
-`brulion-cli` (also `brulion cli …`), with an MCP server (`brulion-cli mcp`; over HTTPS with sign-in for
-claude.ai and ChatGPT: `brulion-cli mcp serve`, which the desktop app also runs itself from its
-settings), AI agents of the computer for the app on a phone (`brulion-cli acp serve`) and the AI
-assistant as an agent for editors such as Zed (`brulion-cli acp agent`) — see "Command line" below
-and docs/CLI.md.
+On the desktop, `brulion-cli` (`rust/crates/brulion-cli`, binary `brulion-cli-rs`, installed as
+`brulion-cli`) provides scripts and AI agents with note commands, an MCP server
+(`brulion-cli mcp` / `mcp serve`), ACP agent relay (`brulion-cli acp serve` / `acp agent`), and
+live desktop remote control (`brulion-cli app …`) — see `docs/CLI.md`.
 
 ## Layers
 
 ```
-┌──── src/app  (executable "brulion", QML module "Brulion") ─────────────────────────────────┐
-│ QML: qml/theme, qml/components (B* design system), qml/shell, qml/views, qml/editor,       │
-│      qml/content, qml/planning, qml/io, qml/drawing, qml/canvas, qml/dev (gallery, …)      │
-│ C++ area libraries: brulion_ui_helpers · brulion_ui_touch · brulion_ui_scroll · …_files ·  │
-│      brulion_editor (+ brulion_editorhost) · brulion_shell · brulion_notify ·              │
-│      brulion_content · brulion_planning · brulion_ioviews · brulion_diag · brulion_drawing │
-│      · brulion_canvasview                                                                  │
-├──── src/cli  (executable "brulion-cli", library brulion_cli; desktop) ─────────────────────┤
-│ the command registry → argv parser, help, JSON Schema, MCP tools; `brulion cli …` from the │
-│ app's binary; built on core/notebook only (never on the app's shell)                       │
-├──── src/ipc  (library brulion_ipc; desktop) ───────────────────────────────────────────────┤
-│ SingleInstance (one app per session) and the messages of its socket (app open …); the      │
-│ remote control's protocol, socket (ControlServer, owner-only) and client                  │
-├──── src/platform  (library brulion_platform) ──────────────────────────────────────────────┤
-│ Android: AndroidBridge (JNI ↔ android/src/…/BrulionAndroid.kt, ImeInsets.kt)               │
-│ WebAssembly: WasmStorage (IDBFS), WasmNotifier, WasmShare (shares from another tab),       │
-│      wasmshell (loading screen, visualViewport), self-tests                                │
-├──── src/core  (brulion_core_<module> libraries; QtCore + QtNetwork, io_paper also QtGui) ────────┤
-│ log · util · text · dates · markdown · calc · vault · index · sync · reminders · notebook  │
-│ · io · mstodo · webpicture · drawing · canvas · appupdate · backup · stats · github        │
-│ · dataview · views (database views, Obsidian Bases) · chart · diagram · periodic · qr      │
-│ · spell · ai · chat · writing (the editor's AI assistant) · semantic (search by meaning)   │
-│ · aireport (a report of an AI answer: its text and the GitHub issue's or email's link)     │
-│ · syntax · caldav (CalDAV, ICS) · clipper (the Web Clipper's host) · media · speech        │
-│ · cloudimport (OneNote, Todoist and Airtable downloads for the import)                     │
-│ · attachments (the text of PDFs, documents and pictures for the search) · vim (Vim keys' engine)      │
-│ · publish (a site on GitHub Pages, WebDAV, Nextcloud with a public link, a folder)         │
-│ · extensions (Luau: 3rdparty/luau; built in: gym, habits, flashcards, the AI assistant)    │
-│ · automation (brulion:// addresses: read, checked, carried out)                            │
-│ · acp (the Agent Client Protocol: AI agents of the user's own in the AI chat)              │
-│ · crypto (BearSSL's AES-GCM, HMAC; SHA-2 in Rust) · encryption (Meld Encrypt)              │
-│ · applock (the app lock's state machine, the PIN's hash)                                   │
-│ · bridge (C++ ↔ Rust: the toolkit, the host's I/O for Rust; rust/, docs/RUST.md)           │
+┌──── web/ (React 19, TypeScript, Vite) ─────────────────────────────────────────────────────┐
+│ components · views · shell · rpc · store · styles (Nocny 2 tokens) · i18n/{en,pl,de}.ts    │
+├──── Typed JSON-RPC & ShellEvent contract (brulion-app-shell) ──────────────────────────────┤
+│ 224 RPC methods & events; TypeScript generated into web/src/rpc/protocol.generated.ts      │
+├──── Platform hosts ────────────────────────────────────────────────────────────────────────┤
+│ src-tauri/ (Linux, Windows, macOS, Android + plugins/brulion-android Kotlin plugin)        │
+│ src-wasm/  (brulion-wasm: MemFs + BrowserClock over wasm-bindgen)                          │
+│ rust/crates/brulion-cli (standalone CLI, MCP, ACP, remote-control client)                  │
+├──── Application layer (rust/crates/brulion-app-*, 32 crates) ──────────────────────────────┤
+│ brulion-app-shell · editor · ui · workspace · sync · calendars · chat · acp · ...          │
+├──── Core crates (rust/crates/brulion-*, 108 crates total) & plugins/ ──────────────────────┤
+│ markdown · dates · calc · vault · index · search · sync · reminders · crypto · encryption  │
+│ · drawing · canvas · dataview · views · extensions (Luau) · wasm-plugins (wasmi) · ...     │
+│ plugins/ (wasm32-unknown-unknown guest SDK + built-in WASM plugins: nawyki, silownia, ...) │
 └────────────────────────────────────────────────────────────────────────────────────────────┘
 ```
+
+Five Cargo workspaces live in the repository: `rust/` (core, application crates, `brulion-app-shell`,
+`brulion-cli`), `src-tauri/` (desktop and Android shell), `src-wasm/` (browser WASM shell),
+`plugins/` (`wasm32-unknown-unknown` WASM plugins), and `rust/atrament/` (superseded GPU UI crates
+kept as a historical record, `docs/DECISIONS.md`).
 
 ### Principles
 
 1. **Files are the truth.** Notes are `.md` files in a folder; indexes are rebuilt from them.
-   Device-local state (sync bookkeeping + merge bases, version history, settings, caches) lives
-   in `QStandardPaths::AppDataLocation`, never inside the vault (so Syncthing never syncs it).
-2. **Offline first.** Everything works without network. Sync is background and opportunistic,
-   never blocks editing and never loses data (3-way merge, else keep both versions + merge UI).
-3. **Compatible with Obsidian (+Tasks plugin) and readable by Logseq** — see docs/SYNTAX.md.
-4. **Core is GUI-free and fully unit-tested** (QtTest). It compiles unchanged for Linux,
-   Android and WebAssembly. No `#ifdef` platform code in `src/core`.
-5. **English first, other languages too.** Source strings in English with `tr()`/`qsTr()`; English
-   is the default UI language (also in the browser and on a Polish system); the Polish and German
-   translations (`i18n/brulion_pl.ts`, `brulion_de.ts`) are chosen in the intro's first step or the
-   settings. The languages are one list, `dates/languages.h` (`uiLocales()`: codes, own names, Qt
-   locales, decimal commas); a code is read in one place (`uiLocaleFor` / `uiLocaleOr`: "pl-PL" is
-   Polish, any language not on the list English) and code keeps a `dates::UiLocale`, never a flag.
-   Words of notes (dates, recurrence rules, the calculator) are read in every language of the
-   list, except the natural-language dates: Polish and English with those two UIs, German and
-   English with the German one (`detail::parserLangs`).
-6. **Round-trip fidelity.** Editing one block never rewrites other bytes of the file
-   (line endings, indentation, BOM, unknown syntax preserved).
-7. **Deterministic.** Core code never reads the clock itself (callers pass `now`/`today`);
-   the app takes `--now` for reproducible screenshots and tests.
-8. **Threads are injected.** Core is single-threaded by contract (a `Vault`, a `VaultIndex` are
+   Device-local state (sync bookkeeping, merge bases, version history, settings, caches) lives in
+   platform app-data storage, never inside the synced vault.
+2. **Offline first.** Everything works without network. Sync runs opportunistically in the
+   background, never blocks editing, and never discards edits (3-way merge or conflict copy +
+   resolver UI).
+3. **Compatible with Obsidian (+Tasks plugin) and readable by Logseq** — see `docs/SYNTAX.md`.
+4. **Core is GUI-free, safe Rust, and unit-tested.** Every `rust/crates/brulion-*` crate enforces
+   `#![forbid(unsafe_code)]` and `[lints] workspace = true` (verified by
+   `scripts/rust-bridge-check.py`), compiles across desktop, Android, and `wasm32-unknown-unknown`,
+   and is tested with `cargo test --workspace`.
+5. **Trilingual interface (English, Polish, German).** Web strings live in
+   `web/src/i18n/{en,pl,de}.ts`; Rust strings use `tr!` with translations in
+   `rust/crates/brulion-tr/src/catalog.rs`; Android strings live in
+   `src-tauri/plugins/brulion-android/android/src/main/res/values*/strings.xml`. See
+   `docs/UI-COPY.md` for copy rules and parity checks.
+6. **Round-trip fidelity.** Editing one block preserves untouched bytes of the file (line endings,
+   indentation, BOM, unknown syntax).
+7. **Deterministic time.** Core logic receives timestamps from its host clock rather than reading
+   global state directly; `brulion-cli --now` pins time for reproducible commands and tests.
+
+Current build, test, and packaging commands live in `CLAUDE.md` ("Commands & verification") and
+`docs/RELEASE_TAURI.md`; the Tauri v2 desktop/Android shell and RPC contract in `docs/TAURI.md`;
+the browser WebAssembly shell in `docs/WASM.md`; the CLI/MCP/ACP and remote control in
+`docs/CLI.md`; and the Rust migration decisions (R1–R13, P1–P18) in `docs/RUST.md`.
+
+---
+
+**Historical C++20 / Qt 6 architecture record below.** Everything from here to the end of this file
+was written for the C++20 / Qt 6 implementation removed on 2026-12-07 (#167) and has not been
+re-checked against the Rust code. Rust source comments and other documents still cite these
+sections by their titles (`Logging`, `Vault threading`, `Data safety`, `Security`, `Build, test,
+packaging`, and the `Process memory`, `Sync guards`, and `The model on the device` items). The
+carriers named below — `src/…` paths, `.h` / `.cpp` files, `Q…` classes, CMake targets, `tst_*`
+C++ tests — no longer exist; in the module table below, each module `x` corresponds to the Rust
+crate `rust/crates/brulion-x` (all except `bridge`, which was removed with C++).
+
+8. **Threads are injected (Qt-era note, unverified against Rust).** Core is single-threaded by contract (a `Vault`, a `VaultIndex` are
    used from their owner's thread), except pure functions that run on any thread: `parseNote`,
    `VaultIndex::prepare`, `SearchIndex::prepare`, `Vault::readDetached`, the index cache's
    decoder and its encoder of a snapshot. `notebook::IndexLoader` / `IndexCacheKeeper` run them on

@@ -1,32 +1,25 @@
-# Redesign "Nocny 2": the UX specification and the rollout
+# Redesign "Nocny 2": the UX specification
 
 The remake of Brulion's look and UX chosen on 2026-11-30. `DESIGN.md` (repo root) holds the
 visual system — tokens, type, layout, components and their states — and is normative for every
 value; `PRODUCT.md` holds who uses Brulion and why. This file says what each screen and each flow
-does in the new design, and how the work reaches the app through the Atrament streams.
+does in the new design and how the design is carried in the current React / Tauri v2 app.
 
-The evidence behind it stays on the branch `t3/design-remake` under `design/remake/`: the audit
-(84 screenshots of the old UI, the critique scoring 26/40, the neighbours' conventions), the three
-directions offered (A Nocny 2 — chosen; B Linie — its tram lines kept as an option; C Kartka) and
-the detailed mockups of the key screens (`design/remake/detail/`).
+The original research evidence (the 84-screenshot audit, the 26/40 critique, the three directions
+offered — A Nocny 2, B Linie, C Kartka — and the detailed mockups under `design/remake/`) lived on
+branch `t3/design-remake`, which is no longer present on the remote.
 
-## The setting and the order of work
+## The setting
 
-* **"Nowy wygląd" / "New look" / "Neues Aussehen"** (Settings → Appearance, near the end, after Reduce motion — Theme and Text size lead: UX
-  benchmark round 7, `settings`, the switch first was "internal jargon a user does not need first";
-  `AppSettings.newLook`, key `ui/newLook`, this device's, off by default; `--new-look` for one run,
-  as `--atrament-views`): on, `ThemePalette` gives the looks `nocny2` (dark) and `papier2` (light)
-  and the backgrounds' rows hide, `Theme` the new roles, the editor's default font is serif, the
-  shell and the views their new layout as each lands. Off, everything stays as it is. It becomes the default — and the old looks go — once every view in the
-  default journey follows it on the desktop and the phone (the same rule as Atrament's
-  `viewsAtrament`).
-* **No second QML layer.** A view already drawn by Atrament gets the new look through its
-  `viewLook` (the tokens) and its stream's changes; a view still in QML changes in place, behind
-  the setting, with the smallest edit; a structural change to a view that an Atrament stream is
-  about to move is made by that stream, in Atrament, not first in QML.
-* **Order:** the foundation (tokens, the setting, the margin in the editor, "Linie", golden
-  screenshots — "Stage 5" below) first; then each stream moves its views straight to the new
-  design ("The streams" below).
+* **"Nowy wygląd" / "New look" / "Neues Aussehen"** (`settingsNewLook`, row `appearance-newlook` in
+  Settings → Appearance, placed after `appearance-outline`, `appearance-borderless`, and
+  `appearance-motion` in `web/src/views/SettingsView.tsx`): backed by `newLook` in
+  `rust/crates/brulion-app-shell/src/protocol.rs`, **on by default**. When on,
+  `rust/crates/brulion-app-shell/src/theme.rs` selects the `papier2` (light) and `nocny2` (dark)
+  surfaces; when off, it selects `paper` and `graphite` — all computed by
+  `brulion_app_ui::palette::ThemeColors` (`rust/crates/brulion-app-ui/src/palette.rs`) and emitted
+  as `--brulion-*` CSS custom properties. A legacy Qt profile's `ui/newLook` preference is imported
+  by `src-tauri/src/legacy_qt.rs`. There is no `--new-look` command-line flag in `src-tauri/src`.
 
 ## The shell
 
@@ -99,8 +92,8 @@ below 720 px wide the phone's pill replaces the rail.
 
 ## Screens
 
-Each: what it is for, what it shows, what changed against the critique (`design/remake/audit/
-critique.md`, its P-tags).
+Each: what it is for, what it shows, and which critique items (P-tags from the original audit on
+the now-removed `t3/design-remake` branch) it addressed.
 
 ### Journal (home)
 
@@ -211,9 +204,9 @@ The stream laid out as in v0.38 (the user's choice, 2026-12-11):
 
 ### Agents (the AI chat and Code mode, one place)
 
-(Built, 2026-12-04: the AI chat's conversations are Agenci's "Notes", a new conversation's "Where"
-chooses Notes — a helper with the notebook — or a project — an agent without it; docs/UI.md "Code
-mode" → "Notes in Agenci".)
+(Built in the Qt interface on 2026-12-04: the AI chat's conversations are Agenci's "Notes", a new
+conversation's "Where" chooses Notes — a helper with the notebook — or a project — an agent without
+it; recorded in `docs/UI.md` "Code mode" → "Notes in Agenci".)
 
 * **One destination, one thread layout** (P1 "AI has no place"): the list (the tree's place on the
   desktop, the Agenci screen on the phone) — "Czeka na Ciebie" first (approvals, questions), then
@@ -243,8 +236,8 @@ mode" → "Notes in Agenci".)
   or the branch — never wrapping (the author's bug).
 * **The model chooser:** a sheet (phone) or a menu as wide as its longest name (desktop): models by
   provider, full names, one line of what each is for, the current checked, a search field.
-* **A Code thread as T3 Code shows one** (the author's request, 2026-12-03; built: docs/UI.md "Code
-  mode" → "A thread in Agenci"): the header the breadcrumb "project / thread" with its actions and
+* **A Code thread as T3 Code shows one** (the author's request, 2026-12-03; built in the Qt
+  interface, recorded in `docs/UI.md` "Code mode" → "A thread in Agenci"): the header the breadcrumb "project / thread" with its actions and
   a "⋯", the transcript and the composer in one centred column, the composer a card whose foot holds
   who answers and its model (the model chooser: agents on the left, models by provider with a search
   — OpenCode's many), the approvals and options, attach, mic and send; under it Local / worktree and
@@ -455,63 +448,53 @@ Each flow names its taps; the target is fewer than today, with no dead end.
 ## Accessibility thresholds
 
 * Text ≥ 4.5:1, large text ≥ 3:1, marks and icons ≥ 3:1 on every layer, both looks, every accent
-  (`tst_ui_themepalette` extended to `nocny2` / `papier2` and the job colours).
+  (`rust/crates/brulion-app-ui/tests/palette.rs`: verifies `nocny2` / `papier2` token values,
+  contrast on every surface and secondary-text layer, modal scrim luminance, and CSS variable export).
 * Never colour alone: the margin's ticks carry labels (desktop) and accessible descriptions, the
   overdue chip its icon and word, destructive buttons their word and icon.
 * Touch targets ≥ 44 px, list rows 48 px on phones, the task box's target 44 px.
 * The focus ring (Focus Blue, 2 px) on every control, visible in both looks.
 * Reduce motion (the setting and the system's) → no motion; the tick's landing becomes an instant
   change.
-* Android's font scale respected up to 1.3× without cut text (the audit could not show it today:
-  a golden at 1.3×).
-* The accessibility tree: the roles of today's QML and Atrament elements kept; the margin's ticks
-  and the inspector's segments added with their roles.
+* Android's font scale respected up to 1.3× without cut text.
+* The accessibility tree: semantic HTML and ARIA roles in the React components (`PRODUCT.md`
+  "Accessibility & Inclusion"), including roles and labels on the margin's ticks and the
+  inspector's segments.
 
-## Stage 5: the foundation (the remake's own work)
+## The foundation
 
-1. **Tokens:** `ThemePalette` gets the looks `nocny2` / `papier2` and the new roles (`bgPane`,
-   `marginRule`, `marginTick*`, `agent`, `agentBg`, the crimson `danger*`, Focus Blue); `Theme.qml`
-   exposes them and switches `fontEditor` to Literata as the new look's default; the Atrament looks
-   (`src/app/views/atrament/lookmap.h` and each view's `*Look::fromMap`) read the new fields —
-   **additions only**, agreed with the Atrament lead, who owns `lookmap`.
-2. **The setting** "Nowy wygląd" with `--new-look`, Settings → Appearance's first row, i18n en/pl/de.
-3. **The margin** in the editor (QML `BlockEditor` and the Atrament `PageView` both, as the editor
-   is the one view in both today): the rule, the ticks from the block's state (reminder, overdue,
-   agent-changed, conflict), the edited dot, labels on the desktop, clicks, the accessibility
-   descriptions. Built (docs/UI.md "The margin and Linie": `BlockListModel`'s `marginTicks`); the
-   agent and conflict ticks wait for their sources (the Agenci and sync streams).
-4. **Linie** as Settings → Appearance → "Styl konspektu" (`AppSettings.outlineStyle`, key
-   `ui/outlineStyle`, `dots` | `lines`, `--outline-style`; `Theme.outlineLines`, only in the new
-   look): bullets as rings, guide lines, capsule stations, in both editors. Built.
-5. **Tests:** golden screenshots of the journal, a page (also in Linie) and Settings → Appearance
-   in both looks on the desktop and the phone, and of views drawn by Atrament
-   (`tests/app/shell/tst_newlook_goldens.cpp`, goldens in `tests/data/goldens/newlook`, shrunk to an
-   eighth and compared within a tolerance), `tst_ui_themepalette` for the looks' contrast,
-   `tst_editor_margin` and the editors' margin self-tests (`tst_editor_qml_margin*`). Built.
-6. **Docs:** `docs/UI.md` "Look & feel" (the new look beside the old until it is the default), the
-   guide notebooks' "Wygląd" pages (pl, en, de), this file kept current.
+1. **Tokens:** `rust/crates/brulion-app-ui/src/palette.rs` defines the `nocny2` / `papier2`
+   palettes and roles (`ThemeColors`), `rust/crates/brulion-app-shell/src/theme.rs` resolves the
+   active look, and `web/src/styles/tokens.css` binds the `--brulion-*` CSS variables.
+2. **The setting:** `settingsNewLook` (`appearance-newlook` in `web/src/views/SettingsView.tsx`),
+   backed by `newLook` (default `true`) in `rust/crates/brulion-app-shell/src/protocol.rs`.
+3. **The margin:** `rust/crates/brulion-app-editor/src/blockmargin.rs` computes `MarginTickKind`
+   (overdue, conflict, agent, reminder), rendered by `web/src/shell/BlockItem.tsx` and
+   `web/src/shell/BlockOutliner.tsx`.
+4. **Linie:** `OutlineStyle = 'dots' | 'lines'` (`web/src/rpc/protocol.generated.ts`, default
+   `dots` in `rust/crates/brulion-app-shell/src/protocol.rs`, `settingsOutlineStyle` in Settings →
+   Appearance).
+5. **Tests:** `rust/crates/brulion-app-ui/tests/palette.rs` tests palette tokens and contrast
+   ratios. No automated golden screenshot comparison exists (the Qt golden test
+   `tests/app/shell/tst_newlook_goldens.cpp` and `tests/data/goldens/newlook/` were removed).
+6. **Docs:** there are no separate "Wygląd" guide pages; the new look is described in
+   `docs/guide/en/Getting started.md` and `docs/guide/pl/Pierwsze kroki.md`.
 
-## The streams
+## Views and the remake's part
 
-Each stream, when it moves a view to Atrament, builds it in the new design (behind both
-`viewsAtrament` and "Nowy wygląd" until each becomes the default) from DESIGN.md, this file and the
-detailed mockups in `design/remake/detail/`, and adds the view's goldens in both looks.
+The Atrament streams that originally planned the rollout were superseded by Tauri v2 on 2026-12-07
+(`docs/DECISIONS.md`); the views below are React components in `web/src/views/` and `web/src/shell/`.
 
-| Stream | Views | The remake's part |
-|---|---|---|
-| Editor and journal (M2) | page, journal stream | the margin and Linie (Stage 5), today's head with its state line, the day headings' type, older days quieter |
-| Tasks · Search · Calendar (M3 first part) | Tasks, Search, Calendar | Zaległe first, chips that never cut, priority not red, swipe actions; results drawn like the note; month cells with dots and counts, the day panel in the inspector's place |
-| Code mode files and diff | file viewer, diff, terminal | the paper and night code palettes, the diff's green and crimson, the terminal docked under the thread |
-| The chat | AI chat, Code threads' transcript and composer | one thread layout for both, the work-log line, approval and change cards, selectable messages, the composer above the gesture inset with one row of chips, the model chooser |
-| Settings | Settings | two columns, the menu-sheet rows, Wygląd's new rows |
-| The shell | rail, page tree, tabs, inspector, status bar, pill, drawers, palette, toasts | Agenci as a destination, counters and the Agenci section in the tree, the inspector's segments, the status bar's items, the phone's pill with names, one bar at the bottom |
-| Stream 7 views | All pages, Tags, Graph, media, Bases, canvas, drawings, file viewers | the system folders' names, one-row filters, the graph's labels inside the view |
-| Extension views (stream 8) | `brulion.view` / `brulion.ui` pages | the elements in the new tokens (they read the same looks), the gym, flashcards and habits as their pages move |
-
-The shell is Atrament's last stream; until it lands, the shell's structural changes that the
-phone needs most (the pill with names, one bar at the bottom, Agenci as a
-destination) change the QML shell in place behind "Nowy wygląd", the smallest edits that give the
-behaviour, and move with the shell stream later.
+| Views | The remake's part |
+|---|---|
+| page, journal stream | the margin and Linie, today's head with its state line, the day headings' type, older days quieter |
+| Tasks, Search, Calendar | Zaległe first, chips that never cut, priority not red, swipe actions; results drawn like the note; month cells with dots and counts, the day panel in the inspector's place |
+| file viewer, diff, terminal | the paper and night code palettes, the diff's green and crimson, the terminal docked under the thread |
+| AI chat, Code threads' transcript and composer | one thread layout for both, the work-log line, approval and change cards, selectable messages, the composer above the gesture inset with one row of chips, the model chooser |
+| Settings | two columns, the menu-sheet rows, Wygląd's new rows |
+| rail, page tree, tabs, inspector, status bar, pill, drawers, palette, toasts | Agenci as a destination, counters and the Agenci section in the tree, the inspector's segments, the status bar's items, the phone's pill with names, one bar at the bottom |
+| All pages, Tags, Graph, media, Bases, canvas, drawings, file viewers | the system folders' names, one-row filters, the graph's labels inside the view |
+| `brulion.view` / `brulion.ui` pages | the elements in the new tokens (they read the same looks), the gym, flashcards and habits views |
 
 ## Decided with the author (2026-11-30, the detailed mockups' approval)
 
