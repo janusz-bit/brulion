@@ -2911,6 +2911,9 @@ async function reloadVaultSecondaryData(
   // its way from the previous notebook; a board read or save started after this one wins.
   const canvasTicket = canvasLoadGuard.begin();
   set({ canvasRequestedId: null });
+  // The day on show when this load starts. The notebook just opened starts on its today (below),
+  // unless the user picked another day in the calendar while the calls were still on their way.
+  const selectedDayAtStart = get().selectedCalendarDate;
   const [
     cmdList,
     habitsRes,
@@ -2988,7 +2991,9 @@ async function reloadVaultSecondaryData(
     ...(canvasRes && canvasTicket.isCurrent() ? { activeCanvas: canvasRes } : {}),
     ...(periodicRes ? { periodicNotes: periodicRes } : {}),
     ...(templatesRes ? { templates: templatesRes.templates } : {}),
-    selectedCalendarDate: state.calendarToday || state.selectedCalendarDate,
+    ...(state.selectedCalendarDate === selectedDayAtStart
+      ? { selectedCalendarDate: state.calendarToday || state.selectedCalendarDate }
+      : {}),
   }));
   if (extensionsRes) {
     const afterVaultReload = get();

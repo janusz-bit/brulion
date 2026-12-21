@@ -3812,6 +3812,7 @@ export const pl = {
   taskDepsWillCreateId: 'To zadanie dostanie identyfikator',
   taskDepsHint: 'Zapisywane w notatce jako after::',
   taskDepsDone: 'Gotowe',
+  taskDepsTaskMissing: 'Nie znaleziono tego zadania w jego notatce — odśwież listę i spróbuj ponownie',
   dateChipAria: '{kind}: {value}. Zmień',
   dateChipMenuAria: 'Zmień: {kind}',
   dateChipKindDue: 'Termin',

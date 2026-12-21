@@ -1011,6 +1011,11 @@ Each file starts the app with a new profile and notebook and stops it at its end
 - `tasks.test.mjs` — a task ticked in the journal and in the Tasks view writes `[x]` and the done
   date into its line and nothing else, a CRLF file stays CRLF, unticking gives the file back byte
   for byte.
+- `tasks-detail-dependencies.test.mjs` — at 1200×800 with the page tree and the inspector open, a
+  selected task's detail card goes below the list (a container query of the workspace) and no row's
+  text overlaps its actions; the status menu's "Dependencies…" shows the real blocker count and opens
+  `TaskDependencyDialog` in place, adding and removing a blocker is written into the task's line
+  (`🆔` / `⛔`), and closing gives the focus back to the task's checkbox.
 - `wiki-links.test.mjs` — `[[a link]]` typed into a block is a link that makes and opens an empty
   page, whose side panel lists the block; a rename in the page's title renames the file and
   rewrites the links elsewhere (aliases, headings and every other byte kept).

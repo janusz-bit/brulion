@@ -32,6 +32,7 @@ import {
   type TouchEvent,
 } from 'react';
 import { Badge, Button, Chip, EmptyState, useLongPress } from '@/components';
+import { TaskDependencyDialog } from '@/shell/TaskDependencyDialog';
 import {
   TaskStatusMenu,
   type TaskMenuAnchor,
@@ -60,6 +61,7 @@ import { markdownToPreviewText } from '@/shell/plainText';
 import { useAppStore } from '@/store/appStore';
 import { TasksQueryDialog } from './TasksQueryDialog';
 import { TasksTimeDialog } from './TasksTimeDialog';
+import { useTaskDependencies } from './useTaskDependencies';
 
 const SWIPE_OPEN_OFFSET = -156;
 const SWIPE_THRESHOLD = -52;
@@ -765,6 +767,20 @@ export function TasksView() {
     ? (allDisplayedTasks.find((task) => task.id === statusMenu.taskId) ?? null)
     : null;
 
+  // The status menu's "Dependencies…" edits the task's blockers in `TaskDependencyDialog`. The
+  // dialog gives the focus back to where it was when it opened, and the menu that opened it is
+  // gone by then, so the task's checkbox takes it first.
+  const focusTaskCheckbox = useCallback((task: TaskItem) => {
+    const boxes = document.querySelectorAll<HTMLElement>('.task-check-btn[data-task-id]');
+    for (const box of boxes) {
+      if (box.dataset.taskId === task.id) {
+        box.focus();
+        return;
+      }
+    }
+  }, []);
+  const taskDependencies = useTaskDependencies(statusMenuTask, focusTaskCheckbox);
+
   useAndroidBackHandler(activePopover !== null, BACK_PRIORITY.POPOVER, () => {
     setActivePopover(null);
   });
@@ -1258,689 +1274,694 @@ export function TasksView() {
         </div>
       ) : null}
 
-      <div
-        className={`tasks-workspace ${selectedTask ? 'tasks-workspace--with-detail' : ''}`.trim()}
-      >
-        <div className="tasks-list-col">
-          {taskSections.length === 0 ? (
-            activeFilterPills.length > 0 ? (
-              <div className="habits-empty-wrap">
-                <EmptyState message={t('tasksEmptyFiltered')} />
-                <Button variant="ghost" size="sm" onClick={handleResetFilters}>
-                  {t('tasksFiltersReset')}
-                </Button>
-              </div>
+      <div className="tasks-workspace-host" data-testid="tasks-workspace-host">
+        <div
+          className={`tasks-workspace ${selectedTask ? 'tasks-workspace--with-detail' : ''}`.trim()}
+        >
+          <div className="tasks-list-col">
+            {taskSections.length === 0 ? (
+              activeFilterPills.length > 0 ? (
+                <div className="habits-empty-wrap">
+                  <EmptyState message={t('tasksEmptyFiltered')} />
+                  <Button variant="ghost" size="sm" onClick={handleResetFilters}>
+                    {t('tasksFiltersReset')}
+                  </Button>
+                </div>
+              ) : (
+                <EmptyState message={t('tasksEmpty')} />
+              )
             ) : (
-              <EmptyState message={t('tasksEmpty')} />
-            )
-          ) : (
-            taskSections.map((section, secIdx) => {
-              const secId = section.label ? `${section.key}-${section.label}-${secIdx}` : section.key;
-              const isCollapsed = Boolean(collapsed[secId]);
-              const isOverdue = !section.label && section.key === 'overdue';
-              const isUndatedOnly =
-                !section.label &&
-                section.key === 'later' &&
-                section.items.every((item) => !item.dueLabel);
-              return (
-                <section key={secId} className="task-section">
-                  <button
-                    type="button"
-                    className={`task-section__head ${isOverdue ? 'task-section__head--overdue' : ''}`.trim()}
-                    aria-expanded={!isCollapsed}
-                    onClick={() =>
-                      setCollapsed((prev) => ({ ...prev, [secId]: !prev[secId] }))
-                    }
-                  >
-                    {isCollapsed ? <ChevronRight size={15} /> : <ChevronDown size={15} />}
-                    <span>
-                      {isUndatedOnly
-                        ? t('tasksSectionNoDue')
-                        : sectionLabel(section.key, section.label)}
-                    </span>
-                    <Badge kind={isOverdue ? 'danger' : 'neutral'}>{section.items.length}</Badge>
-                    {section.dateRange && !isUndatedOnly ? (
-                      <span
-                        className="voice-meta"
-                        style={{ fontSize: 11, color: 'var(--brulion-fg-faint)', marginLeft: 4 }}
-                      >
-                        {section.dateRange}
+              taskSections.map((section, secIdx) => {
+                const secId = section.label ? `${section.key}-${section.label}-${secIdx}` : section.key;
+                const isCollapsed = Boolean(collapsed[secId]);
+                const isOverdue = !section.label && section.key === 'overdue';
+                const isUndatedOnly =
+                  !section.label &&
+                  section.key === 'later' &&
+                  section.items.every((item) => !item.dueLabel);
+                return (
+                  <section key={secId} className="task-section">
+                    <button
+                      type="button"
+                      className={`task-section__head ${isOverdue ? 'task-section__head--overdue' : ''}`.trim()}
+                      aria-expanded={!isCollapsed}
+                      onClick={() =>
+                        setCollapsed((prev) => ({ ...prev, [secId]: !prev[secId] }))
+                      }
+                    >
+                      {isCollapsed ? <ChevronRight size={15} /> : <ChevronDown size={15} />}
+                      <span>
+                        {isUndatedOnly
+                          ? t('tasksSectionNoDue')
+                          : sectionLabel(section.key, section.label)}
                       </span>
-                    ) : null}
-                  </button>
+                      <Badge kind={isOverdue ? 'danger' : 'neutral'}>{section.items.length}</Badge>
+                      {section.dateRange && !isUndatedOnly ? (
+                        <span
+                          className="voice-meta"
+                          style={{ fontSize: 11, color: 'var(--brulion-fg-faint)', marginLeft: 4 }}
+                        >
+                          {section.dateRange}
+                        </span>
+                      ) : null}
+                    </button>
 
-                  {!isCollapsed
-                    ? section.items.map((item) => {
-                        const isSelected = selectedTaskId === item.id;
-                        const isSwiped = swipedTaskId === item.id;
-                        const translateX =
-                          draggingSwipe && draggingSwipe.taskId === item.id
-                            ? draggingSwipe.offset
-                            : isSwiped
-                              ? SWIPE_OPEN_OFFSET
-                              : 0;
-                        const displayClockSec = getDisplayClockSeconds(item);
+                    {!isCollapsed
+                      ? section.items.map((item) => {
+                          const isSelected = selectedTaskId === item.id;
+                          const isSwiped = swipedTaskId === item.id;
+                          const translateX =
+                            draggingSwipe && draggingSwipe.taskId === item.id
+                              ? draggingSwipe.offset
+                              : isSwiped
+                                ? SWIPE_OPEN_OFFSET
+                                : 0;
+                          const displayClockSec = getDisplayClockSeconds(item);
 
-                        return (
-                          <div
-                            key={item.id}
-                            className="task-swipe-wrap"
-                            data-testid={`task-swipe-${item.id}`}
-                            data-swiped={isSwiped ? 'true' : 'false'}
-                            data-swiping={translateX !== 0 ? 'true' : 'false'}
-                          >
+                          return (
                             <div
-                              className="task-swipe-actions"
-                              aria-hidden={!isSwiped}
-                              data-testid={`task-swipe-actions-${item.id}`}
+                              key={item.id}
+                              className="task-swipe-wrap"
+                              data-testid={`task-swipe-${item.id}`}
+                              data-swiped={isSwiped ? 'true' : 'false'}
+                              data-swiping={translateX !== 0 ? 'true' : 'false'}
                             >
-                              <button
-                                type="button"
-                                className="task-swipe-btn task-swipe-btn--tomorrow"
-                                data-testid={`task-swipe-tomorrow-${item.id}`}
-                                tabIndex={isSwiped ? 0 : -1}
-                                onClick={() => void handleMoveToTomorrow(item)}
+                              <div
+                                className="task-swipe-actions"
+                                aria-hidden={!isSwiped}
+                                data-testid={`task-swipe-actions-${item.id}`}
                               >
-                                <Calendar size={13} aria-hidden="true" />
-                                <span>{t('tasksActionTomorrow')}</span>
-                              </button>
-                              <button
-                                type="button"
-                                className="task-swipe-btn task-swipe-btn--danger"
-                                data-testid={`task-swipe-complete-${item.id}`}
-                                tabIndex={isSwiped ? 0 : -1}
-                                onClick={() => handleSwipeComplete(item)}
-                              >
-                                <Trash2 size={13} aria-hidden="true" />
-                                <span>{t('tasksSwipeComplete')}</span>
-                              </button>
-                            </div>
-
-                            <div
-                              role="presentation"
-                              className={`task-row task-row--swipeable ${isSelected ? 'task-row--selected' : ''}`.trim()}
-                              data-testid={`task-row-${item.id}`}
-                              data-selected={isSelected ? 'true' : 'false'}
-                              style={
-                                translateX !== 0
-                                  ? { transform: `translateX(${translateX}px)` }
-                                  : undefined
-                              }
-                              onClick={() => {
-                                if (swipedTaskId) {
-                                  setSwipedTaskId(null);
-                                  return;
-                                }
-                                setSelectedTaskId((prev) => (prev === item.id ? null : item.id));
-                                setActivePopover(null);
-                              }}
-                              onTouchStart={(e) => handleRowTouchStart(item.id, e)}
-                              onTouchMove={(e) => handleRowTouchMove(item.id, e)}
-                              onTouchEnd={(e) => handleRowTouchEnd(item.id, e)}
-                            >
-                              <button
-                                type="button"
-                                className="task-check-btn"
-                                role="checkbox"
-                                aria-checked={item.done}
-                                aria-label={markdownToPreviewText(item.text)}
-                                data-task-status={item.status ?? (item.done ? 'done' : 'todo')}
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  void handleToggleTask(item.id);
-                                }}
-                                {...statusLongPress.bind(item.id)}
-                                onContextMenu={(e) => {
-                                  e.preventDefault();
-                                  e.stopPropagation();
-                                  if (statusLongPress.justFired()) return;
-                                  setStatusMenu({
-                                    taskId: item.id,
-                                    anchor: { x: e.clientX, y: e.clientY },
-                                  });
-                                }}
-                              >
-                                <span
-                                  className={`task-box ${
-                                    item.done
-                                      ? 'task-box--done'
-                                      : item.status === 'doing' ||
-                                          item.status === 'waiting' ||
-                                          item.status === 'cancelled'
-                                        ? `task-state--${item.status}`
-                                        : ''
-                                  }`.trim()}
+                                <button
+                                  type="button"
+                                  className="task-swipe-btn task-swipe-btn--tomorrow"
+                                  data-testid={`task-swipe-tomorrow-${item.id}`}
+                                  tabIndex={isSwiped ? 0 : -1}
+                                  onClick={() => void handleMoveToTomorrow(item)}
                                 >
-                                  {item.done ? <Check size={12} strokeWidth={2.5} /> : null}
-                                </span>
-                              </button>
-
-                              <div className="task-row__main">
-                                <div
-                                  className={`task-row__text ${item.done ? 'task-row__text--done' : ''}`.trim()}
+                                  <Calendar size={13} aria-hidden="true" />
+                                  <span>{t('tasksActionTomorrow')}</span>
+                                </button>
+                                <button
+                                  type="button"
+                                  className="task-swipe-btn task-swipe-btn--danger"
+                                  data-testid={`task-swipe-complete-${item.id}`}
+                                  tabIndex={isSwiped ? 0 : -1}
+                                  onClick={() => handleSwipeComplete(item)}
                                 >
-                                  <InlineMarkdown
-                                    text={stripRenderedTags(item.text, item.tags)}
-                                    onOpenLink={(title) =>
-                                      void followLink(title, { fromPageId: item.pageId })
-                                    }
-                                    onClickTag={(tag) => void navigate({ destination: 'tags', tag })}
-                                  />
-                                </div>
-
-                                <div className="task-row__chips">
-                                  {item.clockRunning ? (
-                                    <Chip
-                                      kind="accent"
-                                      className="task-clock-chip voice-meta"
-                                      icon={<Timer size={12} />}
-                                      data-testid={`task-clock-badge-${item.id}`}
-                                      aria-label={t('tasksClockRunningAria', {
-                                        elapsed: formatDurationShort(displayClockSec),
-                                      })}
-                                    >
-                                      {formatDurationShort(displayClockSec)}
-                                    </Chip>
-                                  ) : null}
-
-                                  {item.dueLabel ? (
-                                    <Chip
-                                      kind={
-                                        item.overdue && !item.done
-                                          ? 'overdue'
-                                          : item.done
-                                            ? 'done'
-                                            : 'due'
-                                      }
-                                      icon={
-                                        item.overdue && !item.done ? (
-                                          <AlertCircle size={12} />
-                                        ) : (
-                                          <Calendar size={12} />
-                                        )
-                                      }
-                                    >
-                                      {item.dueLabel}
-                                    </Chip>
-                                  ) : null}
-
-                                  {item.reminderLabel ? (
-                                    <Chip kind="reminder" icon={<AlarmClock size={12} />}>
-                                      <span className="voice-meta">
-                                        {item.reminderAlarm
-                                          ? `! ${item.reminderLabel}`
-                                          : item.reminderLabel}
-                                      </span>
-                                    </Chip>
-                                  ) : null}
-
-                                  {item.recurrenceLabel ? (
-                                    <Chip kind="recurrence" icon={<Repeat size={12} />}>
-                                      {item.recurrenceLabel}
-                                    </Chip>
-                                  ) : null}
-
-                                  {item.priority ? renderPriorityChip(item.priority) : null}
-
-                                  {item.tags.map((tag) => (
-                                    <span role="presentation" key={tag} onClick={(e) => e.stopPropagation()}>
-                                      <Chip
-                                        kind="tag"
-                                        onClick={() => void navigate({ destination: 'tags', tag })}
-                                      >
-                                        #{tag}
-                                      </Chip>
-                                    </span>
-                                  ))}
-
-                                  <button
-                                    type="button"
-                                    className="voice-meta"
-                                    style={{ fontSize: 11, color: 'var(--brulion-fg-faint)' }}
-                                    onClick={(e) => {
-                                      e.stopPropagation();
-                                      void openPage(item.pageId);
-                                    }}
-                                  >
-                                    {item.pageTitle}
-                                  </button>
-                                </div>
+                                  <Trash2 size={13} aria-hidden="true" />
+                                  <span>{t('tasksSwipeComplete')}</span>
+                                </button>
                               </div>
 
                               <div
                                 role="presentation"
-                                className="task-row__actions"
-                                onClick={(e) => e.stopPropagation()}
+                                className={`task-row task-row--swipeable ${isSelected ? 'task-row--selected' : ''}`.trim()}
+                                data-testid={`task-row-${item.id}`}
+                                data-selected={isSelected ? 'true' : 'false'}
+                                style={
+                                  translateX !== 0
+                                    ? { transform: `translateX(${translateX}px)` }
+                                    : undefined
+                                }
+                                onClick={() => {
+                                  if (swipedTaskId) {
+                                    setSwipedTaskId(null);
+                                    return;
+                                  }
+                                  setSelectedTaskId((prev) => (prev === item.id ? null : item.id));
+                                  setActivePopover(null);
+                                }}
+                                onTouchStart={(e) => handleRowTouchStart(item.id, e)}
+                                onTouchMove={(e) => handleRowTouchMove(item.id, e)}
+                                onTouchEnd={(e) => handleRowTouchEnd(item.id, e)}
                               >
-                                {!item.done && item.section !== 'tomorrow' ? (
+                                <button
+                                  type="button"
+                                  className="task-check-btn"
+                                  data-task-id={item.id}
+                                  role="checkbox"
+                                  aria-checked={item.done}
+                                  aria-label={markdownToPreviewText(item.text)}
+                                  data-task-status={item.status ?? (item.done ? 'done' : 'todo')}
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    void handleToggleTask(item.id);
+                                  }}
+                                  {...statusLongPress.bind(item.id)}
+                                  onContextMenu={(e) => {
+                                    e.preventDefault();
+                                    e.stopPropagation();
+                                    if (statusLongPress.justFired()) return;
+                                    setStatusMenu({
+                                      taskId: item.id,
+                                      anchor: { x: e.clientX, y: e.clientY },
+                                    });
+                                  }}
+                                >
+                                  <span
+                                    className={`task-box ${
+                                      item.done
+                                        ? 'task-box--done'
+                                        : item.status === 'doing' ||
+                                            item.status === 'waiting' ||
+                                            item.status === 'cancelled'
+                                          ? `task-state--${item.status}`
+                                          : ''
+                                    }`.trim()}
+                                  >
+                                    {item.done ? <Check size={12} strokeWidth={2.5} /> : null}
+                                  </span>
+                                </button>
+
+                                <div className="task-row__main">
+                                  <div
+                                    className={`task-row__text ${item.done ? 'task-row__text--done' : ''}`.trim()}
+                                    data-testid={`task-row-text-${item.id}`}
+                                  >
+                                    <InlineMarkdown
+                                      text={stripRenderedTags(item.text, item.tags)}
+                                      onOpenLink={(title) =>
+                                        void followLink(title, { fromPageId: item.pageId })
+                                      }
+                                      onClickTag={(tag) => void navigate({ destination: 'tags', tag })}
+                                    />
+                                  </div>
+
+                                  <div className="task-row__chips">
+                                    {item.clockRunning ? (
+                                      <Chip
+                                        kind="accent"
+                                        className="task-clock-chip voice-meta"
+                                        icon={<Timer size={12} />}
+                                        data-testid={`task-clock-badge-${item.id}`}
+                                        aria-label={t('tasksClockRunningAria', {
+                                          elapsed: formatDurationShort(displayClockSec),
+                                        })}
+                                      >
+                                        {formatDurationShort(displayClockSec)}
+                                      </Chip>
+                                    ) : null}
+
+                                    {item.dueLabel ? (
+                                      <Chip
+                                        kind={
+                                          item.overdue && !item.done
+                                            ? 'overdue'
+                                            : item.done
+                                              ? 'done'
+                                              : 'due'
+                                        }
+                                        icon={
+                                          item.overdue && !item.done ? (
+                                            <AlertCircle size={12} />
+                                          ) : (
+                                            <Calendar size={12} />
+                                          )
+                                        }
+                                      >
+                                        {item.dueLabel}
+                                      </Chip>
+                                    ) : null}
+
+                                    {item.reminderLabel ? (
+                                      <Chip kind="reminder" icon={<AlarmClock size={12} />}>
+                                        <span className="voice-meta">
+                                          {item.reminderAlarm
+                                            ? `! ${item.reminderLabel}`
+                                            : item.reminderLabel}
+                                        </span>
+                                      </Chip>
+                                    ) : null}
+
+                                    {item.recurrenceLabel ? (
+                                      <Chip kind="recurrence" icon={<Repeat size={12} />}>
+                                        {item.recurrenceLabel}
+                                      </Chip>
+                                    ) : null}
+
+                                    {item.priority ? renderPriorityChip(item.priority) : null}
+
+                                    {item.tags.map((tag) => (
+                                      <span role="presentation" key={tag} onClick={(e) => e.stopPropagation()}>
+                                        <Chip
+                                          kind="tag"
+                                          onClick={() => void navigate({ destination: 'tags', tag })}
+                                        >
+                                          #{tag}
+                                        </Chip>
+                                      </span>
+                                    ))}
+
+                                    <button
+                                      type="button"
+                                      className="voice-meta"
+                                      style={{ fontSize: 11, color: 'var(--brulion-fg-faint)' }}
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        void openPage(item.pageId);
+                                      }}
+                                    >
+                                      {item.pageTitle}
+                                    </button>
+                                  </div>
+                                </div>
+
+                                <div
+                                  role="presentation"
+                                  className="task-row__actions"
+                                  data-testid={`task-row-actions-${item.id}`}
+                                  onClick={(e) => e.stopPropagation()}
+                                >
+                                  {!item.done && item.section !== 'tomorrow' ? (
+                                    <button
+                                      type="button"
+                                      className="task-row__action"
+                                      title={t('tasksActionTomorrow')}
+                                      aria-label={t('tasksActionTomorrow')}
+                                      data-testid={`task-row-tomorrow-${item.id}`}
+                                      onClick={() => void handleMoveToTomorrow(item)}
+                                    >
+                                      <Calendar size={14} />
+                                    </button>
+                                  ) : null}
                                   <button
                                     type="button"
                                     className="task-row__action"
-                                    title={t('tasksActionTomorrow')}
-                                    aria-label={t('tasksActionTomorrow')}
-                                    data-testid={`task-row-tomorrow-${item.id}`}
-                                    onClick={() => void handleMoveToTomorrow(item)}
+                                    title={t('tasksActionSchedule')}
+                                    aria-label={t('tasksActionSchedule')}
+                                    data-testid={`task-row-schedule-${item.id}`}
+                                    onClick={() => {
+                                      setSelectedTaskId(item.id);
+                                      setPopoverDateInput(item.dueDate ?? getIsoDateOffset(0));
+                                      setActivePopover('due');
+                                    }}
                                   >
-                                    <Calendar size={14} />
+                                    <CalendarClock size={14} />
                                   </button>
-                                ) : null}
-                                <button
-                                  type="button"
-                                  className="task-row__action"
-                                  title={t('tasksActionSchedule')}
-                                  aria-label={t('tasksActionSchedule')}
-                                  data-testid={`task-row-schedule-${item.id}`}
-                                  onClick={() => {
-                                    setSelectedTaskId(item.id);
-                                    setPopoverDateInput(item.dueDate ?? getIsoDateOffset(0));
-                                    setActivePopover('due');
-                                  }}
-                                >
-                                  <CalendarClock size={14} />
-                                </button>
-                                <button
-                                  type="button"
-                                  className={`task-row__action ${item.clockRunning ? 'task-row__action--running' : ''}`.trim()}
-                                  title={
-                                    item.clockRunning ? t('tasksClockStop') : t('tasksClockStart')
-                                  }
-                                  aria-label={
-                                    item.clockRunning ? t('tasksClockStop') : t('tasksClockStart')
-                                  }
-                                  data-testid={`task-row-clock-${item.id}`}
-                                  onClick={() => void handleToggleClock(item)}
-                                >
-                                  {item.clockRunning ? <Square size={13} /> : <Play size={13} />}
-                                </button>
+                                  <button
+                                    type="button"
+                                    className={`task-row__action ${item.clockRunning ? 'task-row__action--running' : ''}`.trim()}
+                                    title={
+                                      item.clockRunning ? t('tasksClockStop') : t('tasksClockStart')
+                                    }
+                                    aria-label={
+                                      item.clockRunning ? t('tasksClockStop') : t('tasksClockStart')
+                                    }
+                                    data-testid={`task-row-clock-${item.id}`}
+                                    onClick={() => void handleToggleClock(item)}
+                                  >
+                                    {item.clockRunning ? <Square size={13} /> : <Play size={13} />}
+                                  </button>
+                                </div>
                               </div>
                             </div>
-                          </div>
-                        );
-                      })
-                    : null}
-                </section>
-              );
-            })
-          )}
-        </div>
+                          );
+                        })
+                      : null}
+                  </section>
+                );
+              })
+            )}
+          </div>
 
-        {selectedTask ? (
-          <aside
-            className="task-detail-card"
-            data-testid="task-detail-card"
-            aria-label={t('tasksDetailTitle')}
-          >
-            <div className="task-detail-card__head">
-              <span className="task-detail-card__eyebrow">{t('tasksDetailTitle')}</span>
-              <Button
-                type="button"
-                variant="icon"
-                size="sm"
-                aria-label={t('close')}
-                data-testid="task-detail-close"
-                icon={<X size={15} />}
-                onClick={() => {
-                  setSelectedTaskId(null);
-                  setActivePopover(null);
-                }}
-              />
-            </div>
-
-            <p className="task-detail-card__text" data-testid="task-detail-text">
-              {markdownToPreviewText(selectedTask.text)}
-            </p>
-
-            <div className="task-detail-card__meta">
-              <div className="task-detail-card__row">
-                <span className="task-detail-card__key">{t('tasksDetailSource')}</span>
-                <button
+          {selectedTask ? (
+            <aside
+              className="task-detail-card"
+              data-testid="task-detail-card"
+              aria-label={t('tasksDetailTitle')}
+            >
+              <div className="task-detail-card__head">
+                <span className="task-detail-card__eyebrow">{t('tasksDetailTitle')}</span>
+                <Button
                   type="button"
-                  className="task-detail-card__source-btn"
-                  data-testid="task-detail-source-link"
-                  onClick={() => void openPage(selectedTask.pageId)}
-                >
-                  {selectedTask.pageTitle}
-                </button>
+                  variant="icon"
+                  size="sm"
+                  aria-label={t('close')}
+                  data-testid="task-detail-close"
+                  icon={<X size={15} />}
+                  onClick={() => {
+                    setSelectedTaskId(null);
+                    setActivePopover(null);
+                  }}
+                />
               </div>
 
-              <div className="task-detail-card__row task-detail-card__value-wrap">
-                <span className="task-detail-card__key">{t('tasksDetailDue')}</span>
-                <button
-                  type="button"
-                  className="task-detail-card__value-btn"
-                  data-testid="task-detail-due-btn"
-                  onClick={() => {
-                    setPopoverDateInput(selectedTask.dueDate ?? getIsoDateOffset(0));
-                    setActivePopover((prev) => (prev === 'due' ? null : 'due'));
-                  }}
-                >
-                  <Calendar size={12} />
-                  <span>{selectedTask.dueLabel ?? t('tasksDetailNone')}</span>
-                </button>
+              <p className="task-detail-card__text" data-testid="task-detail-text">
+                {markdownToPreviewText(selectedTask.text)}
+              </p>
 
-                {activePopover === 'due' ? (
-                  <div className="suite-popover task-date-popover" data-testid="task-date-popover">
-                    <div className="task-date-popover__presets">
-                      <Chip
-                        kind="due"
-                        data-testid="task-date-preset-today"
-                        onClick={() => void applyDetailDate('due', 'today')}
-                      >
-                        {t('tasksDueToday')}
-                      </Chip>
-                      <Chip
-                        kind="due"
-                        data-testid="task-date-preset-tomorrow"
-                        onClick={() => void applyDetailDate('due', 'tomorrow')}
-                      >
-                        {t('tasksDueTomorrow')}
-                      </Chip>
-                      <Chip
-                        kind="due"
-                        data-testid="task-date-preset-next-week"
-                        onClick={() => void applyDetailDate('due', getIsoDateOffset(7))}
-                      >
-                        {t('tasksDatePresetNextWeek')}
-                      </Chip>
-                    </div>
-                    <input
-                      type="date"
-                      className="b-field voice-meta"
-                      data-testid="task-date-input"
-                      value={popoverDateInput}
-                      onChange={(e) => setPopoverDateInput(e.target.value)}
-                      onKeyDown={(e) => {
-                        if (e.key === 'Enter' && popoverDateInput) {
-                          e.preventDefault();
-                          void applyDetailDate('due', popoverDateInput);
-                        }
-                      }}
-                    />
-                    <div className="task-date-popover__footer">
-                      <Button
-                        variant="ghost"
-                        size="sm"
-                        data-testid="task-date-preset-clear"
-                        onClick={() => void applyDetailDate('due', '')}
-                      >
-                        {t('tasksDateClear')}
-                      </Button>
-                      <Button
-                        variant="primary"
-                        size="sm"
-                        data-testid="task-date-apply-btn"
-                        disabled={!popoverDateInput}
-                        onClick={() => {
-                          if (popoverDateInput) void applyDetailDate('due', popoverDateInput);
-                        }}
-                      >
-                        {t('save')}
-                      </Button>
-                    </div>
-                  </div>
-                ) : null}
-              </div>
+              <div className="task-detail-card__meta">
+                <div className="task-detail-card__row">
+                  <span className="task-detail-card__key">{t('tasksDetailSource')}</span>
+                  <button
+                    type="button"
+                    className="task-detail-card__source-btn"
+                    data-testid="task-detail-source-link"
+                    onClick={() => void openPage(selectedTask.pageId)}
+                  >
+                    {selectedTask.pageTitle}
+                  </button>
+                </div>
 
-              <div className="task-detail-card__row task-detail-card__value-wrap">
-                <span className="task-detail-card__key">{t('tasksDetailScheduled')}</span>
-                <button
-                  type="button"
-                  className="task-detail-card__value-btn"
-                  data-testid="task-detail-scheduled-btn"
-                  onClick={() => {
-                    setPopoverDateInput(selectedTask.scheduledDate ?? getIsoDateOffset(0));
-                    setActivePopover((prev) => (prev === 'scheduled' ? null : 'scheduled'));
-                  }}
-                >
-                  <CalendarClock size={12} />
-                  <span>{selectedTask.scheduledDate ?? t('tasksDetailNone')}</span>
-                </button>
+                <div className="task-detail-card__row task-detail-card__value-wrap">
+                  <span className="task-detail-card__key">{t('tasksDetailDue')}</span>
+                  <button
+                    type="button"
+                    className="task-detail-card__value-btn"
+                    data-testid="task-detail-due-btn"
+                    onClick={() => {
+                      setPopoverDateInput(selectedTask.dueDate ?? getIsoDateOffset(0));
+                      setActivePopover((prev) => (prev === 'due' ? null : 'due'));
+                    }}
+                  >
+                    <Calendar size={12} />
+                    <span>{selectedTask.dueLabel ?? t('tasksDetailNone')}</span>
+                  </button>
 
-                {activePopover === 'scheduled' ? (
-                  <div className="suite-popover task-date-popover" data-testid="task-date-popover">
-                    <div className="task-date-popover__presets">
-                      <Chip
-                        kind="due"
-                        onClick={() => void applyDetailDate('scheduled', getIsoDateOffset(0))}
-                      >
-                        {t('tasksDueToday')}
-                      </Chip>
-                      <Chip
-                        kind="due"
-                        onClick={() => void applyDetailDate('scheduled', getIsoDateOffset(1))}
-                      >
-                        {t('tasksDueTomorrow')}
-                      </Chip>
-                    </div>
-                    <input
-                      type="date"
-                      className="b-field voice-meta"
-                      data-testid="task-scheduled-date-input"
-                      value={popoverDateInput}
-                      onChange={(e) => setPopoverDateInput(e.target.value)}
-                      onKeyDown={(e) => {
-                        if (e.key === 'Enter' && popoverDateInput) {
-                          e.preventDefault();
-                          void applyDetailDate('scheduled', popoverDateInput);
-                        }
-                      }}
-                    />
-                    <div className="task-date-popover__footer">
-                      <Button
-                        variant="ghost"
-                        size="sm"
-                        onClick={() => void applyDetailDate('scheduled', '')}
-                      >
-                        {t('tasksDateClear')}
-                      </Button>
-                      <Button
-                        variant="primary"
-                        size="sm"
-                        disabled={!popoverDateInput}
-                        onClick={() => {
-                          if (popoverDateInput) void applyDetailDate('scheduled', popoverDateInput);
-                        }}
-                      >
-                        {t('save')}
-                      </Button>
-                    </div>
-                  </div>
-                ) : null}
-              </div>
-
-              <div className="task-detail-card__row task-detail-card__value-wrap">
-                <span className="task-detail-card__key">{t('tasksDetailReminder')}</span>
-                <button
-                  type="button"
-                  className="task-detail-card__value-btn"
-                  data-testid="task-detail-reminder-btn"
-                  onClick={() => {
-                    setPopoverReminderDate(
-                      selectedTask.reminderDate ??
-                        selectedTask.dueDate ??
-                        selectedTask.scheduledDate ??
-                        getIsoDateOffset(0),
-                    );
-                    setPopoverTimeInput(selectedTask.reminderTime ?? '09:00');
-                    setPopoverReminderAlarm(Boolean(selectedTask.reminderAlarm));
-                    setActivePopover((prev) => (prev === 'reminder' ? null : 'reminder'));
-                  }}
-                >
-                  <AlarmClock size={12} />
-                  <span className="voice-meta">
-                    {selectedTask.reminderLabel
-                      ? selectedTask.reminderAlarm
-                        ? `! ${selectedTask.reminderLabel}`
-                        : selectedTask.reminderLabel
-                      : t('tasksDetailNone')}
-                  </span>
-                </button>
-
-                {activePopover === 'reminder' ? (
-                  <div className="suite-popover task-date-popover" data-testid="task-date-popover">
-                    <div className="task-date-popover__presets">
-                      {QUICK_REMINDER_PRESETS.map((preset) => (
+                  {activePopover === 'due' ? (
+                    <div className="suite-popover task-date-popover" data-testid="task-date-popover">
+                      <div className="task-date-popover__presets">
                         <Chip
-                          key={preset}
-                          kind="reminder"
-                          onClick={() => {
-                            const spec = popoverReminderDate
-                              ? `${popoverReminderDate} ${preset}`
-                              : preset;
-                            void applyDetailReminder(spec, popoverReminderAlarm);
-                          }}
+                          kind="due"
+                          data-testid="task-date-preset-today"
+                          onClick={() => void applyDetailDate('due', 'today')}
                         >
-                          <span className="voice-meta">{preset}</span>
+                          {t('tasksDueToday')}
                         </Chip>
-                      ))}
-                      <Chip
-                        kind="reminder"
-                        onClick={() =>
-                          void applyDetailReminder(computeOneHourAheadSpec(), popoverReminderAlarm)
-                        }
-                      >
-                        {t('tasksReminderIn1h')}
-                      </Chip>
-                    </div>
-                    <div className="task-date-popover__fields">
+                        <Chip
+                          kind="due"
+                          data-testid="task-date-preset-tomorrow"
+                          onClick={() => void applyDetailDate('due', 'tomorrow')}
+                        >
+                          {t('tasksDueTomorrow')}
+                        </Chip>
+                        <Chip
+                          kind="due"
+                          data-testid="task-date-preset-next-week"
+                          onClick={() => void applyDetailDate('due', getIsoDateOffset(7))}
+                        >
+                          {t('tasksDatePresetNextWeek')}
+                        </Chip>
+                      </div>
                       <input
                         type="date"
                         className="b-field voice-meta"
-                        aria-label={t('dateChipDateLabel')}
-                        data-testid="task-reminder-date-input"
-                        value={popoverReminderDate}
-                        onChange={(e) => setPopoverReminderDate(e.target.value)}
-                      />
-                      <input
-                        type="time"
-                        className="b-field voice-meta"
-                        aria-label={t('dateChipTimeLabel')}
-                        data-testid="task-time-input"
-                        value={popoverTimeInput}
-                        onChange={(e) => setPopoverTimeInput(e.target.value)}
+                        data-testid="task-date-input"
+                        value={popoverDateInput}
+                        onChange={(e) => setPopoverDateInput(e.target.value)}
                         onKeyDown={(e) => {
-                          if (e.key === 'Enter' && (popoverReminderDate || popoverTimeInput)) {
+                          if (e.key === 'Enter' && popoverDateInput) {
                             e.preventDefault();
+                            void applyDetailDate('due', popoverDateInput);
+                          }
+                        }}
+                      />
+                      <div className="task-date-popover__footer">
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          data-testid="task-date-preset-clear"
+                          onClick={() => void applyDetailDate('due', '')}
+                        >
+                          {t('tasksDateClear')}
+                        </Button>
+                        <Button
+                          variant="primary"
+                          size="sm"
+                          data-testid="task-date-apply-btn"
+                          disabled={!popoverDateInput}
+                          onClick={() => {
+                            if (popoverDateInput) void applyDetailDate('due', popoverDateInput);
+                          }}
+                        >
+                          {t('save')}
+                        </Button>
+                      </div>
+                    </div>
+                  ) : null}
+                </div>
+
+                <div className="task-detail-card__row task-detail-card__value-wrap">
+                  <span className="task-detail-card__key">{t('tasksDetailScheduled')}</span>
+                  <button
+                    type="button"
+                    className="task-detail-card__value-btn"
+                    data-testid="task-detail-scheduled-btn"
+                    onClick={() => {
+                      setPopoverDateInput(selectedTask.scheduledDate ?? getIsoDateOffset(0));
+                      setActivePopover((prev) => (prev === 'scheduled' ? null : 'scheduled'));
+                    }}
+                  >
+                    <CalendarClock size={12} />
+                    <span>{selectedTask.scheduledDate ?? t('tasksDetailNone')}</span>
+                  </button>
+
+                  {activePopover === 'scheduled' ? (
+                    <div className="suite-popover task-date-popover" data-testid="task-date-popover">
+                      <div className="task-date-popover__presets">
+                        <Chip
+                          kind="due"
+                          onClick={() => void applyDetailDate('scheduled', getIsoDateOffset(0))}
+                        >
+                          {t('tasksDueToday')}
+                        </Chip>
+                        <Chip
+                          kind="due"
+                          onClick={() => void applyDetailDate('scheduled', getIsoDateOffset(1))}
+                        >
+                          {t('tasksDueTomorrow')}
+                        </Chip>
+                      </div>
+                      <input
+                        type="date"
+                        className="b-field voice-meta"
+                        data-testid="task-scheduled-date-input"
+                        value={popoverDateInput}
+                        onChange={(e) => setPopoverDateInput(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter' && popoverDateInput) {
+                            e.preventDefault();
+                            void applyDetailDate('scheduled', popoverDateInput);
+                          }
+                        }}
+                      />
+                      <div className="task-date-popover__footer">
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          onClick={() => void applyDetailDate('scheduled', '')}
+                        >
+                          {t('tasksDateClear')}
+                        </Button>
+                        <Button
+                          variant="primary"
+                          size="sm"
+                          disabled={!popoverDateInput}
+                          onClick={() => {
+                            if (popoverDateInput) void applyDetailDate('scheduled', popoverDateInput);
+                          }}
+                        >
+                          {t('save')}
+                        </Button>
+                      </div>
+                    </div>
+                  ) : null}
+                </div>
+
+                <div className="task-detail-card__row task-detail-card__value-wrap">
+                  <span className="task-detail-card__key">{t('tasksDetailReminder')}</span>
+                  <button
+                    type="button"
+                    className="task-detail-card__value-btn"
+                    data-testid="task-detail-reminder-btn"
+                    onClick={() => {
+                      setPopoverReminderDate(
+                        selectedTask.reminderDate ??
+                          selectedTask.dueDate ??
+                          selectedTask.scheduledDate ??
+                          getIsoDateOffset(0),
+                      );
+                      setPopoverTimeInput(selectedTask.reminderTime ?? '09:00');
+                      setPopoverReminderAlarm(Boolean(selectedTask.reminderAlarm));
+                      setActivePopover((prev) => (prev === 'reminder' ? null : 'reminder'));
+                    }}
+                  >
+                    <AlarmClock size={12} />
+                    <span className="voice-meta">
+                      {selectedTask.reminderLabel
+                        ? selectedTask.reminderAlarm
+                          ? `! ${selectedTask.reminderLabel}`
+                          : selectedTask.reminderLabel
+                        : t('tasksDetailNone')}
+                    </span>
+                  </button>
+
+                  {activePopover === 'reminder' ? (
+                    <div className="suite-popover task-date-popover" data-testid="task-date-popover">
+                      <div className="task-date-popover__presets">
+                        {QUICK_REMINDER_PRESETS.map((preset) => (
+                          <Chip
+                            key={preset}
+                            kind="reminder"
+                            onClick={() => {
+                              const spec = popoverReminderDate
+                                ? `${popoverReminderDate} ${preset}`
+                                : preset;
+                              void applyDetailReminder(spec, popoverReminderAlarm);
+                            }}
+                          >
+                            <span className="voice-meta">{preset}</span>
+                          </Chip>
+                        ))}
+                        <Chip
+                          kind="reminder"
+                          onClick={() =>
+                            void applyDetailReminder(computeOneHourAheadSpec(), popoverReminderAlarm)
+                          }
+                        >
+                          {t('tasksReminderIn1h')}
+                        </Chip>
+                      </div>
+                      <div className="task-date-popover__fields">
+                        <input
+                          type="date"
+                          className="b-field voice-meta"
+                          aria-label={t('dateChipDateLabel')}
+                          data-testid="task-reminder-date-input"
+                          value={popoverReminderDate}
+                          onChange={(e) => setPopoverReminderDate(e.target.value)}
+                        />
+                        <input
+                          type="time"
+                          className="b-field voice-meta"
+                          aria-label={t('dateChipTimeLabel')}
+                          data-testid="task-time-input"
+                          value={popoverTimeInput}
+                          onChange={(e) => setPopoverTimeInput(e.target.value)}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter' && (popoverReminderDate || popoverTimeInput)) {
+                              e.preventDefault();
+                              const spec = [popoverReminderDate, popoverTimeInput]
+                                .filter(Boolean)
+                                .join(' ');
+                              if (spec) void applyDetailReminder(spec, popoverReminderAlarm);
+                            }
+                          }}
+                        />
+                      </div>
+                      <label className="task-date-popover__toggle">
+                        <input
+                          type="checkbox"
+                          data-testid="task-reminder-alarm-toggle"
+                          checked={popoverReminderAlarm}
+                          onChange={(e) => setPopoverReminderAlarm(e.target.checked)}
+                        />
+                        <span>{t('dateChipAlarmLabel')}</span>
+                      </label>
+                      <div className="task-date-popover__footer">
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          data-testid="task-reminder-clear-btn"
+                          onClick={() => void applyDetailReminder('')}
+                        >
+                          {t('tasksReminderNone')}
+                        </Button>
+                        <Button
+                          variant="primary"
+                          size="sm"
+                          data-testid="task-reminder-apply-btn"
+                          disabled={!popoverReminderDate && !popoverTimeInput}
+                          onClick={() => {
                             const spec = [popoverReminderDate, popoverTimeInput]
                               .filter(Boolean)
                               .join(' ');
                             if (spec) void applyDetailReminder(spec, popoverReminderAlarm);
-                          }
-                        }}
-                      />
+                          }}
+                        >
+                          {t('save')}
+                        </Button>
+                      </div>
                     </div>
-                    <label className="task-date-popover__toggle">
-                      <input
-                        type="checkbox"
-                        data-testid="task-reminder-alarm-toggle"
-                        checked={popoverReminderAlarm}
-                        onChange={(e) => setPopoverReminderAlarm(e.target.checked)}
-                      />
-                      <span>{t('dateChipAlarmLabel')}</span>
-                    </label>
-                    <div className="task-date-popover__footer">
-                      <Button
-                        variant="ghost"
-                        size="sm"
-                        data-testid="task-reminder-clear-btn"
-                        onClick={() => void applyDetailReminder('')}
-                      >
-                        {t('tasksReminderNone')}
-                      </Button>
-                      <Button
-                        variant="primary"
-                        size="sm"
-                        data-testid="task-reminder-apply-btn"
-                        disabled={!popoverReminderDate && !popoverTimeInput}
-                        onClick={() => {
-                          const spec = [popoverReminderDate, popoverTimeInput]
-                            .filter(Boolean)
-                            .join(' ');
-                          if (spec) void applyDetailReminder(spec, popoverReminderAlarm);
-                        }}
-                      >
-                        {t('save')}
-                      </Button>
-                    </div>
+                  ) : null}
+                </div>
+
+                <div className="task-detail-card__row">
+                  <span className="task-detail-card__key">{t('tasksDetailPriority')}</span>
+                  {selectedTask.priority ? (
+                    renderPriorityChip(selectedTask.priority)
+                  ) : (
+                    <span className="settings-field-desc">{t('tasksDetailNone')}</span>
+                  )}
+                </div>
+
+                <div className="task-detail-card__row">
+                  <span className="task-detail-card__key">{t('tasksDetailTime')}</span>
+                  <div className="tasks-header-actions">
+                    <span className="voice-meta" data-testid="task-detail-time-total">
+                      {formatDurationShort(getDisplayClockSeconds(selectedTask))}
+                    </span>
+                    <Button
+                      type="button"
+                      variant="secondary"
+                      size="sm"
+                      icon={selectedTask.clockRunning ? <Square size={12} /> : <Play size={12} />}
+                      data-testid="task-detail-clock-btn"
+                      onClick={() => void handleToggleClock(selectedTask)}
+                    >
+                      {selectedTask.clockRunning ? t('tasksClockStop') : t('tasksClockStart')}
+                    </Button>
                   </div>
-                ) : null}
-              </div>
+                </div>
 
-              <div className="task-detail-card__row">
-                <span className="task-detail-card__key">{t('tasksDetailPriority')}</span>
-                {selectedTask.priority ? (
-                  renderPriorityChip(selectedTask.priority)
-                ) : (
-                  <span className="settings-field-desc">{t('tasksDetailNone')}</span>
-                )}
-              </div>
-
-              <div className="task-detail-card__row">
-                <span className="task-detail-card__key">{t('tasksDetailTime')}</span>
-                <div className="tasks-header-actions">
-                  <span className="voice-meta" data-testid="task-detail-time-total">
-                    {formatDurationShort(getDisplayClockSeconds(selectedTask))}
-                  </span>
-                  <Button
-                    type="button"
-                    variant="secondary"
-                    size="sm"
-                    icon={selectedTask.clockRunning ? <Square size={12} /> : <Play size={12} />}
-                    data-testid="task-detail-clock-btn"
-                    onClick={() => void handleToggleClock(selectedTask)}
-                  >
-                    {selectedTask.clockRunning ? t('tasksClockStop') : t('tasksClockStart')}
-                  </Button>
+                <div className="task-detail-card__row">
+                  <span className="task-detail-card__key">{t('tasksDetailRecurrence')}</span>
+                  {selectedTask.recurrenceLabel ? (
+                    <Chip kind="recurrence" icon={<Repeat size={12} />}>
+                      {selectedTask.recurrenceLabel}
+                    </Chip>
+                  ) : (
+                    <span className="settings-field-desc">{t('tasksDetailNone')}</span>
+                  )}
                 </div>
               </div>
 
-              <div className="task-detail-card__row">
-                <span className="task-detail-card__key">{t('tasksDetailRecurrence')}</span>
-                {selectedTask.recurrenceLabel ? (
-                  <Chip kind="recurrence" icon={<Repeat size={12} />}>
-                    {selectedTask.recurrenceLabel}
-                  </Chip>
-                ) : (
-                  <span className="settings-field-desc">{t('tasksDetailNone')}</span>
-                )}
+              <div className="task-detail-card__actions">
+                <Button
+                  type="button"
+                  variant="secondary"
+                  size="sm"
+                  icon={<Calendar size={13} />}
+                  data-testid="task-detail-tomorrow-btn"
+                  disabled={selectedTask.done || selectedTask.section === 'tomorrow'}
+                  onClick={() => void handleMoveToTomorrow(selectedTask)}
+                >
+                  {t('tasksActionTomorrow')}
+                </Button>
+                <Button
+                  type="button"
+                  variant="secondary"
+                  size="sm"
+                  icon={<ExternalLink size={13} />}
+                  data-testid="task-detail-open-note-btn"
+                  onClick={() => void openPage(selectedTask.pageId)}
+                >
+                  {t('tasksActionOpenNote')}
+                </Button>
+                <Button
+                  type="button"
+                  variant="secondary"
+                  size="sm"
+                  icon={<Check size={13} />}
+                  data-testid="task-detail-toggle-btn"
+                  onClick={() => void handleToggleTask(selectedTask.id)}
+                >
+                  {selectedTask.done ? t('tasksActionToggleOpen') : t('tasksActionToggleDone')}
+                </Button>
               </div>
-            </div>
-
-            <div className="task-detail-card__actions">
-              <Button
-                type="button"
-                variant="secondary"
-                size="sm"
-                icon={<Calendar size={13} />}
-                data-testid="task-detail-tomorrow-btn"
-                disabled={selectedTask.done || selectedTask.section === 'tomorrow'}
-                onClick={() => void handleMoveToTomorrow(selectedTask)}
-              >
-                {t('tasksActionTomorrow')}
-              </Button>
-              <Button
-                type="button"
-                variant="secondary"
-                size="sm"
-                icon={<ExternalLink size={13} />}
-                data-testid="task-detail-open-note-btn"
-                onClick={() => void openPage(selectedTask.pageId)}
-              >
-                {t('tasksActionOpenNote')}
-              </Button>
-              <Button
-                type="button"
-                variant="secondary"
-                size="sm"
-                icon={<Check size={13} />}
-                data-testid="task-detail-toggle-btn"
-                onClick={() => void handleToggleTask(selectedTask.id)}
-              >
-                {selectedTask.done ? t('tasksActionToggleOpen') : t('tasksActionToggleDone')}
-              </Button>
-            </div>
-          </aside>
-        ) : null}
+            </aside>
+          ) : null}
+        </div>
       </div>
 
       <TasksQueryDialog
@@ -1974,7 +1995,7 @@ export function TasksView() {
         currentPriority={
           statusMenuTask?.priority ? PRIORITY_TO_MENU[statusMenuTask.priority] : 'none'
         }
-        dependencyCount={0}
+        dependencyCount={taskDependencies.menuDependencyCount}
         onSelectStatus={(status) => {
           if (!statusMenuTask) return;
           void updateTask({
@@ -2001,12 +2022,11 @@ export function TasksView() {
             });
           });
         }}
-        onOpenDependencies={() => {
-          // Dependencies are edited on the task's own block: open its page.
-          if (statusMenuTask) void openPage(statusMenuTask.pageId);
-        }}
+        onOpenDependencies={() => void taskDependencies.openDependencies()}
         onClose={() => setStatusMenu(null)}
       />
+
+      <TaskDependencyDialog {...taskDependencies.dialogProps} />
 
       <TasksTimeDialog
         open={timeDialogOpen}

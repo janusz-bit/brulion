@@ -120,6 +120,12 @@
   max-width: 1040px;
 }
 
+/* The list and its detail card share the width of the centre column, which the page tree and the
+   inspector take from the window: the layout follows this box, not the window (@container below). */
+.tasks-workspace-host {
+  container: tasks-workspace / inline-size;
+}
+
 .tasks-workspace {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
@@ -270,7 +276,9 @@
   border-top: 1px solid var(--brulion-border-subtle);
 }
 
-@media (max-width: 860px) {
+/* Narrower than 760 px the list would get less than ~430 px beside the 310 px card: the card goes
+   below the list, as one column. */
+@container tasks-workspace (max-width: 759.98px) {
   .tasks-workspace--with-detail {
     grid-template-columns: minmax(0, 1fr);
   }

@@ -78,15 +78,17 @@ import { resolvePageByWikilink } from './fuzzy';
 import { findMatchesInText, type FindMatchOptions } from './sourceHighlight';
 import { SplitKeystrokeBuffer, type BlockSplitCapture } from './splitKeystrokeBuffer';
 import { SpellPopover } from './SpellPopover';
+import { TaskDependencyDialog } from './TaskDependencyDialog';
 import {
-  TaskDependencyDialog,
-  type DependencyCandidateTask,
-} from './TaskDependencyDialog';
+  addBlockerCommand,
+  buildDependencyCandidates,
+  normalizeTaskStatus,
+  removeBlockerCommand,
+} from './taskDependencies';
 import {
   TaskStatusMenu,
   type TaskMenuAnchor,
   type TaskPriorityValue,
-  type TaskStateValue,
 } from './TaskStatusMenu';
 import { useViewport } from './useViewport';
 import { mapKeyboardEventToVimKey } from './vimHelpers';
@@ -178,22 +180,6 @@ function subtreeEndIndex(blocks: EditorBlock[], startIdx: number): number {
     end += 1;
   }
   return end;
-}
-
-function normalizeTaskStatus(block: EditorBlock): TaskStateValue {
-  const raw = (block.taskStatus ?? '').toLowerCase();
-  if (
-    raw === 'todo' ||
-    raw === 'doing' ||
-    raw === 'now' ||
-    raw === 'done' ||
-    raw === 'waiting' ||
-    raw === 'later' ||
-    raw === 'cancelled'
-  ) {
-    return raw;
-  }
-  return block.done ? 'done' : 'todo';
 }
 
 function normalizePriority(block: EditorBlock): TaskPriorityValue {
@@ -3428,19 +3414,10 @@ export function BlockOutliner({
   );
 
   // Build dependency candidate list from task blocks on the current page
-  const dependencyCandidates = useMemo<DependencyCandidateTask[]>(() => {
-    return blocks
-      .filter((b) => b.isTask)
-      .map((b) => ({
-        blockId: b.id,
-        taskId: b.taskId ?? '',
-        title: b.text || t('emptyBlockPlaceholder'),
-        pageTitle,
-        status: normalizeTaskStatus(b),
-        dependsOn: b.dependsOn ?? [],
-        blocked: b.blocked,
-      }));
-  }, [blocks, pageTitle, t]);
+  const dependencyCandidates = useMemo(
+    () => buildDependencyCandidates(blocks, pageTitle, t('emptyBlockPlaceholder')),
+    [blocks, pageTitle, t],
+  );
 
   const activeBlockMenuBlock = blockMenuState
     ? blocks.find((b) => b.id === blockMenuState.blockId) ?? null
@@ -4708,24 +4685,13 @@ export function BlockOutliner({
         onAddBlocker={(candidate) => {
           if (!activeTaskDepsBlock) return;
           runSafely(
-            runEditorCommand(pageId, {
-              type: 'setBlockDependency',
-              blockId: activeTaskDepsBlock.id,
-              action: 'add',
-              dependencyId: candidate.taskId,
-              targetBlockId: candidate.blockId,
-            }),
+            runEditorCommand(pageId, addBlockerCommand(activeTaskDepsBlock.id, candidate)),
           );
         }}
         onRemoveBlocker={(depId) => {
           if (!activeTaskDepsBlock) return;
           runSafely(
-            runEditorCommand(pageId, {
-              type: 'setBlockDependency',
-              blockId: activeTaskDepsBlock.id,
-              action: 'remove',
-              dependencyId: depId,
-            }),
+            runEditorCommand(pageId, removeBlockerCommand(activeTaskDepsBlock.id, depId)),
           );
         }}
         onClose={() => setTaskDepsBlockId(null)}

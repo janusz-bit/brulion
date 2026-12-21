@@ -3790,6 +3790,7 @@ export const de: TranslationDict = {
   taskDepsWillCreateId: 'Diese Aufgabe erhält eine ID',
   taskDepsHint: 'Wird in der Notiz als after:: gespeichert',
   taskDepsDone: 'Fertig',
+  taskDepsTaskMissing: 'Diese Aufgabe wurde in ihrer Notiz nicht gefunden — Liste neu laden und erneut versuchen',
   dateChipAria: '{kind}: {value}. Ändern',
   dateChipMenuAria: '{kind} ändern',
   dateChipKindDue: 'Fälligkeit',
