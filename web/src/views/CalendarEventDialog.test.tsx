@@ -1,3 +1,4 @@
+import { StrictMode } from 'react';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
@@ -641,5 +642,105 @@ describe('CalendarEventDialog hydration and dirty tracking', () => {
     });
     fireEvent.click(footerCancel());
     expect(within(dialog()).getByRole('alertdialog')).toBeInTheDocument();
+  });
+});
+
+describe('CalendarEventDialog initial mode (the calendar context menu)', () => {
+  it('opens as the inspect view by default', () => {
+    renderDialog(makeEvent());
+    expect(within(dialog()).getByTestId('calendar-event-edit-btn')).toBeInTheDocument();
+    expect(within(dialog()).queryByTestId('calendar-delete-confirm')).toBeNull();
+    expect(within(dialog()).queryByTestId('calendar-edit-title-input')).toBeNull();
+  });
+
+  it('opens straight in the edit form with the event’s own values', () => {
+    render(<CalendarEventDialog event={makeEvent()} initialMode="edit" onClose={vi.fn()} />);
+    const title = within(dialog()).getByTestId('calendar-edit-title-input') as HTMLInputElement;
+    expect(title.value).toBe('Spotkanie z Żółwiem — Łódź');
+  });
+
+  it('opens with the delete confirmation asked, and deletes nothing until it is confirmed', () => {
+    render(<CalendarEventDialog event={makeEvent()} initialMode="confirm-delete" onClose={vi.fn()} />);
+    expect(within(dialog()).getByTestId('calendar-delete-confirm')).toBeInTheDocument();
+    expect(rpcMocks.caldavDeleteEvent).not.toHaveBeenCalled();
+  });
+
+  it('keeps a series’ scope chooser on the confirmation of a recurring occurrence', () => {
+    render(<CalendarEventDialog event={makeEvent()} initialMode="confirm-delete" onClose={vi.fn()} />);
+    const confirm = within(dialog()).getByTestId('calendar-delete-confirm');
+    expect(within(confirm).getByText('This occurrence')).toBeInTheDocument();
+    expect(within(confirm).getByText('Entire series')).toBeInTheDocument();
+  });
+
+  it('opens a read-only event as inspect whatever the mode, as it has no Edit or Delete', () => {
+    const readOnly = makeEvent({ readOnly: true });
+    render(<CalendarEventDialog event={readOnly} initialMode="edit" onClose={vi.fn()} />);
+    expect(within(dialog()).queryByTestId('calendar-edit-title-input')).toBeNull();
+    expect(within(dialog()).queryByTestId('calendar-event-edit-btn')).toBeNull();
+  });
+
+  it('exports the predicate the menu and the dialog share', async () => {
+    const { isCalendarEventWritable } = await import('./CalendarEventDialog');
+    expect(isCalendarEventWritable(makeEvent())).toBe(true);
+    expect(isCalendarEventWritable(makeEvent({ readOnly: true }))).toBe(false);
+    expect(isCalendarEventWritable(makeEvent({ uid: undefined }))).toBe(false);
+    expect(isCalendarEventWritable(makeEvent({ calendarId: undefined }))).toBe(false);
+  });
+
+  it('focuses the title input on repeated initialMode="edit" opens while kept mounted', async () => {
+    const onClose = vi.fn();
+    const { rerender } = render(
+      <CalendarEventDialog event={makeEvent({ id: 'e1' })} initialMode="edit" onClose={onClose} />,
+    );
+    await waitFor(() =>
+      expect(within(dialog()).getByTestId('calendar-edit-title-input')).toHaveFocus(),
+    );
+
+    rerender(<CalendarEventDialog event={null} initialMode="edit" onClose={onClose} />);
+    rerender(
+      <CalendarEventDialog event={makeEvent({ id: 'e2' })} initialMode="edit" onClose={onClose} />,
+    );
+    await waitFor(() =>
+      expect(within(dialog()).getByTestId('calendar-edit-title-input')).toHaveFocus(),
+    );
+  });
+
+  it('focuses the delete cancel button on repeated initialMode="confirm-delete" opens while kept mounted', async () => {
+    const onClose = vi.fn();
+    const { rerender } = render(
+      <CalendarEventDialog
+        event={makeEvent({ id: 'e1' })}
+        initialMode="confirm-delete"
+        onClose={onClose}
+      />,
+    );
+    await waitFor(() => {
+      const confirm = within(dialog()).getByTestId('calendar-delete-confirm');
+      expect(within(confirm).getByRole('button', { name: 'Cancel' })).toHaveFocus();
+    });
+
+    rerender(<CalendarEventDialog event={null} initialMode="confirm-delete" onClose={onClose} />);
+    rerender(
+      <CalendarEventDialog
+        event={makeEvent({ id: 'e2' })}
+        initialMode="confirm-delete"
+        onClose={onClose}
+      />,
+    );
+    await waitFor(() => {
+      const confirm = within(dialog()).getByTestId('calendar-delete-confirm');
+      expect(within(confirm).getByRole('button', { name: 'Cancel' })).toHaveFocus();
+    });
+  });
+
+  it('focuses the close button in inspect mode under StrictMode', async () => {
+    render(
+      <StrictMode>
+        <CalendarEventDialog event={makeEvent({ id: 'e-strict' })} onClose={vi.fn()} />
+      </StrictMode>,
+    );
+    await waitFor(() =>
+      expect(within(dialog()).getByRole('button', { name: 'Close' })).toHaveFocus(),
+    );
   });
 });

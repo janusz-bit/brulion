@@ -1040,6 +1040,156 @@
       ]
     },
     {
+      "id": "tab-context-menu",
+      "domain": "menus",
+      "kind": "context-menu",
+      "automated": "auto",
+      "platforms": [
+        "desktop"
+      ],
+      "requiresSeed": [
+        "pages"
+      ],
+      "triggerTestid": "tab-strip",
+      "testid": "tab-context-menu",
+      "dismissible": [
+        "escape",
+        "outside-click"
+      ],
+      "howToReach": "Desktop: right-click a tab in tab-strip, or focus it and press the ContextMenu key or Shift+F10",
+      "optionsToCheck": [
+        "Pin or Unpin and Close match the tab's inline buttons (a pinned tab and the only tab have no Close)",
+        "right-click does not select the tab; menu stays inside the viewport",
+        "Escape and outside click dismiss it and give the focus back to the tab"
+      ]
+    },
+    {
+      "id": "search-result-context-menu",
+      "domain": "menus",
+      "kind": "context-menu",
+      "automated": "agent",
+      "platforms": [
+        "desktop",
+        "android"
+      ],
+      "requiresSeed": [
+        "pages"
+      ],
+      "triggerTestid": "search-view",
+      "testid": "search-result-context-menu",
+      "dismissible": [
+        "escape",
+        "outside-click",
+        "back"
+      ],
+      "howToReach": "SearchView -> right-click (desktop), press ContextMenu or Shift+F10, or long-press (mobile sheet) a page result card (not an attachment result)",
+      "optionsToCheck": [
+        "Open at the hit's line, Open in side panel, Open in split view and Copy link match the page tree and modifier clicks",
+        "Copy link writes [[title]] with Polish diacritics and shows a toast",
+        "an attachment result has no menu; the sheet on phone width is not obscured"
+      ]
+    },
+    {
+      "id": "calendar-event-context-menu",
+      "domain": "menus",
+      "kind": "context-menu",
+      "automated": "agent",
+      "platforms": [
+        "desktop",
+        "android"
+      ],
+      "requiresSeed": [],
+      "triggerTestid": "calendar-view",
+      "testid": "calendar-event-context-menu",
+      "dismissible": [
+        "escape",
+        "outside-click",
+        "back"
+      ],
+      "howToReach": "CalendarView (week, day, month list or agenda) -> right-click or long-press a writable CalDAV event",
+      "optionsToCheck": [
+        "Open, Edit and Delete for a writable event; a read-only event has no menu",
+        "Edit opens the dialog in the edit form, Delete opens its confirmation (scope chooser for a series) and deletes nothing by itself",
+        "menu stays inside the viewport; sheet on phone width"
+      ]
+    },
+    {
+      "id": "agents-thread-context-menu",
+      "domain": "menus",
+      "kind": "context-menu",
+      "automated": "agent",
+      "platforms": [
+        "desktop",
+        "android"
+      ],
+      "requiresSeed": [],
+      "triggerTestid": "agents-view",
+      "testid": "agents-thread-context-menu",
+      "dismissible": [
+        "escape",
+        "outside-click",
+        "back"
+      ],
+      "howToReach": "AgentsView -> right-click, ContextMenu or Shift+F10, or long-press a local thread row in the sidebar or the mobile threads sheet",
+      "optionsToCheck": [
+        "Open, Rename thread and Delete thread match the row's inline buttons; Delete asks the row's own confirmation",
+        "a row in rename mode has no menu (its field keeps the system menu)",
+        "Escape returns the focus to the row; sheet on phone width is not obscured"
+      ]
+    },
+    {
+      "id": "link-context-menu",
+      "domain": "menus",
+      "kind": "context-menu",
+      "automated": "agent",
+      "platforms": [
+        "desktop",
+        "android"
+      ],
+      "requiresSeed": [
+        "pages"
+      ],
+      "triggerTestid": "journal-view",
+      "testid": "link-context-menu",
+      "dismissible": [
+        "escape",
+        "outside-click",
+        "back"
+      ],
+      "howToReach": "PageView or JournalView -> right-click or long-press a [[wiki link]] to an existing page in a block",
+      "optionsToCheck": [
+        "Open, Open in side panel, Open in split view and Copy link for the linked page; a link to a missing page falls through to the block menu",
+        "the block menu does not open at the same time",
+        "Escape returns the focus to the link; sheet on phone width is not obscured"
+      ]
+    },
+    {
+      "id": "external-link-context-menu",
+      "domain": "menus",
+      "kind": "context-menu",
+      "automated": "agent",
+      "platforms": [
+        "desktop",
+        "android"
+      ],
+      "requiresSeed": [
+        "pages"
+      ],
+      "triggerTestid": "journal-view",
+      "testid": "external-link-context-menu",
+      "dismissible": [
+        "escape",
+        "outside-click",
+        "back"
+      ],
+      "howToReach": "PageView or JournalView -> right-click or long-press an external link (https address, www. or e-mail) in a block",
+      "optionsToCheck": [
+        "Open and Copy link address; the address copied is the link's own, with a toast",
+        "the block menu does not open at the same time",
+        "Escape returns the focus to the link; sheet on phone width is not obscured"
+      ]
+    },
+    {
       "id": "table-column-popover",
       "domain": "menus",
       "kind": "popover",

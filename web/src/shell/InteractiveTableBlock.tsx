@@ -27,11 +27,18 @@ import {
   type KeyboardEvent,
 } from 'react';
 import { createPortal } from 'react-dom';
-import { Chip } from '@/components';
+import { Chip, useLongPress } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
 import type { RichTableBlock, TableOp } from '@/rpc';
 import { useAppStore } from '@/store/appStore';
 import { InlineMarkdown } from './InlineMarkdown';
+import {
+  hasTextSelection,
+  isContextMenuKey,
+  isLongPressEventClaimed,
+  isPointerDragActive,
+  keepsSystemContextMenu,
+} from './itemContextMenu';
 import { recordQaMenu } from './qaCoverage';
 import { useViewport } from './useViewport';
 
@@ -89,6 +96,11 @@ export function InteractiveTableBlock({
   const [sortState, setSortState] = useState<{ col: number; asc: boolean } | null>(null);
   const [filters, setFilters] = useState<Record<number, string>>({});
   const [openColMenu, setOpenColMenu] = useState<number | null>(null);
+  // A right-click, the ContextMenu key or a finger held on a column header opens its sort and
+  // filter popover: the one the header's "more" button opens.
+  const headerLongPress = useLongPress<number>((hIdx) => {
+    if (!isPointerDragActive() && !hasTextSelection()) setOpenColMenu(hIdx);
+  });
   const [colMenuPos, setColMenuPos] = useState<{
     top?: number;
     bottom?: number;
@@ -782,6 +794,7 @@ export function InteractiveTableBlock({
               {table.headers.map((header, hIdx) => {
                 const isSorted = sortState?.col === hIdx;
                 const hasFilter = Boolean(filters[hIdx]?.trim());
+                const press = headerLongPress.bind(hIdx);
                 return (
                   <th
                     key={hIdx}
@@ -793,6 +806,30 @@ export function InteractiveTableBlock({
                       isSorted ? (sortState.asc ? 'ascending' : 'descending') : 'none'
                     }
                     data-testid={`itable-header-${hIdx}`}
+                    {...press}
+                    onPointerDown={(e) => {
+                      if (isPointerDragActive() || isLongPressEventClaimed(e.nativeEvent)) return;
+                      press.onPointerDown(e);
+                    }}
+                    onContextMenu={(e) => {
+                      if (isPointerDragActive()) {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        return;
+                      }
+                      if (keepsSystemContextMenu(e.target)) return;
+                      e.preventDefault();
+                      e.stopPropagation();
+                      if (headerLongPress.justFired()) return;
+                      setOpenColMenu(hIdx);
+                    }}
+                    onKeyDown={(e) => {
+                      if (!isContextMenuKey(e) || keepsSystemContextMenu(e.target)) return;
+                      e.preventDefault();
+                      e.stopPropagation();
+                      if (isPointerDragActive()) return;
+                      setOpenColMenu(hIdx);
+                    }}
                   >
                     <span className="itb__th-inner">
                       <span className="itb__th-label">

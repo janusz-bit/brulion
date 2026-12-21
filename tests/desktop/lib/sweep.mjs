@@ -1181,6 +1181,27 @@ export async function runDesktopQaSweep(
       });
     }
 
+    if (autoMenus.has('tab-context-menu')) {
+      await runMenuProbe('tab-context-menu', async () => {
+        await onJournal();
+        const [strip] = await app.find({ objectName: 'tab-strip' });
+        const tabs = strip ? await app.find({ type: 'tab', within: strip.handle }) : [];
+        if (!tabs[0]) {
+          return { ok: false, issues: ['no tab found in tab-strip'], shotFile: null, health: null };
+        }
+        return verifyDesktopPopup(app, {
+          id: 'tab-context-menu',
+          openFn: async () => {
+            await app.click({ handle: tabs[0].handle, button: 'right' });
+          },
+          popupSelector: { objectName: 'tab-context-menu' },
+          dismissMode: 'escape',
+          takeShot,
+          shotName: 'qa-desktop-menu-tab-context',
+        });
+      });
+    }
+
     // 5. Native desktop checks (Focus Mode F8 + keyboard shortcuts).
     const autoNative = new Set(
       filtered.nativeDesktop.filter((n) => n.automated === 'auto').map((n) => n.id),

@@ -1,12 +1,31 @@
 import { ChevronLeft, ChevronRight, Columns2, Layers, Pin, PinOff, Rows2 } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { BrulionIcon, Button } from '@/components';
+import { BrulionIcon, Button, Menu, type MenuItemEntry } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
 import type { DestinationKind, TabItem } from '@/rpc';
 import { useAppStore } from '@/store/appStore';
+import { useItemContextMenu } from './itemContextMenu';
 
 /** Room kept beside the active tab for the ‹ › buttons that lie over the list's ends. */
 const SCROLL_BUTTON_CLEARANCE = 28;
+
+/** The tab's pin button and the tab menu's Pin/Unpin both end here. */
+function toggleTabPin(
+  client: ReturnType<typeof useAppStore.getState>['client'],
+  tab: TabItem,
+): void {
+  if (!client) return;
+  void client
+    .call('tabs.pin', { tabId: tab.id, pinned: !tab.pinned })
+    .then((next) => useAppStore.setState({ tabs: next.tabs, activeTabId: next.activeTabId }))
+    .catch((err) => {
+      useAppStore.getState().pushToast({
+        id: `tab-pin-err-${Date.now()}`,
+        message: err instanceof Error ? err.message : String(err),
+        tone: 'danger',
+      });
+    });
+}
 
 export function TabStrip() {
   const { t } = useI18n();
@@ -31,6 +50,7 @@ export function TabStrip() {
   const toggleStackedTabs = useAppStore((s) => s.toggleStackedTabs);
   const toggleSplitDirection = useAppStore((s) => s.toggleSplitDirection);
 
+  const tabMenu = useItemContextMenu<string>();
   const listRef = useRef<HTMLDivElement | null>(null);
   const [overflow, setOverflow] = useState({ left: false, right: false });
 
@@ -122,6 +142,39 @@ export function TabStrip() {
     return map[tab.target.destination] ?? tab.title;
   };
 
+  const menuTab = tabMenu.menuState
+    ? (tabs.find((tab) => tab.id === tabMenu.menuState?.payload) ?? null)
+    : null;
+  const closeTabMenu = tabMenu.close;
+  const menuTabId = tabMenu.menuState?.payload ?? null;
+  useEffect(() => {
+    if (menuTabId !== null && !tabs.some((tab) => tab.id === menuTabId)) {
+      closeTabMenu();
+    }
+  }, [menuTabId, tabs, closeTabMenu]);
+  const menuTabTitle = menuTab ? labelForTab(menuTab) : '';
+  const menuEntries: MenuItemEntry[] = menuTab
+    ? [
+        {
+          id: 'pin',
+          label: menuTab.pinned ? t('unpinTab') : t('pinTab'),
+          icon: menuTab.pinned ? <PinOff size={15} /> : <Pin size={15} />,
+          run: () => toggleTabPin(client, menuTab),
+        },
+        // The close button is drawn for the same tabs only.
+        ...(tabs.length > 1 && !menuTab.pinned
+          ? [
+              {
+                id: 'close',
+                label: t('closeTab'),
+                icon: <BrulionIcon name="x" size={15} />,
+                run: () => void closeTab(menuTab.id),
+              },
+            ]
+          : []),
+      ]
+    : [];
+
   return (
     <header
       className={`shell-tabs ${stackedTabs ? 'shell-tabs--stacked' : ''}`.trim()}
@@ -170,6 +223,7 @@ export function TabStrip() {
                 role="tab"
                 aria-selected={active}
                 data-tab-id={tab.id}
+                {...tabMenu.bind(tab.id)}
               >
                 <button
                   type="button"
@@ -186,19 +240,7 @@ export function TabStrip() {
                   title={tab.pinned ? t('unpinTab') : t('pinTab')}
                   onClick={(e) => {
                     e.stopPropagation();
-                    if (!client) return;
-                    void client
-                      .call('tabs.pin', { tabId: tab.id, pinned: !tab.pinned })
-                      .then((next) =>
-                        useAppStore.setState({ tabs: next.tabs, activeTabId: next.activeTabId }),
-                      )
-                      .catch((err) => {
-                        useAppStore.getState().pushToast({
-                          id: `tab-pin-err-${Date.now()}`,
-                          message: err instanceof Error ? err.message : String(err),
-                          tone: 'danger',
-                        });
-                      });
+                    toggleTabPin(client, tab);
                   }}
                 >
                   {tab.pinned ? <PinOff size={11} /> : <Pin size={11} />}
@@ -293,6 +335,19 @@ export function TabStrip() {
           icon={<BrulionIcon name="maximize" size={15} />}
         />
       </div>
+
+      <Menu
+        open={menuTab !== null}
+        onClose={tabMenu.close}
+        anchor={tabMenu.menuState ? { x: tabMenu.menuState.x, y: tabMenu.menuState.y } : null}
+        returnFocusTo={tabMenu.menuState?.returnFocusTo ?? null}
+        closeOnWindowChange
+        aria-label={t('ctxTabMenuAria', { title: menuTabTitle })}
+        entries={menuEntries}
+        itemTestIdPrefix="tab-ctx-"
+        testId="tab-context-menu"
+        qaName="tab-context-menu"
+      />
     </header>
   );
 }

@@ -36,6 +36,7 @@ Skróty na komputerze — te z tabeli „Ogólne” możesz zmienić: zobacz [[#
 | Delete | w drzewku stron: przenieś stronę, plik albo folder do kosza (po potwierdzeniu; „Cofnij” w powiadomieniu przywraca) |
 | Ctrl+Enter | w oknach: zatwierdź |
 | Ctrl+/ | wszystkie skróty w jednym miejscu (pisanie zawęża listę; „Zmień skróty…” otwiera ustawienia) |
+| Klawisz Menu / Shift+F10 | otwórz menu kontekstowe wybranej karty, wyniku wyszukiwania, wydarzenia w kalendarzu, wątku agenta, linku albo nagłówka kolumny tabeli (to samo robi kliknięcie prawym przyciskiem, a na telefonie długie przytrzymanie) |
 
 Klawiatura nigdy nie utyka: **Ctrl+J** stawia kursor na końcu dzisiejszego dziennika, nowa strona otwiera się z kursorem w środku, a na pustej notatce **Enter** daje jej pierwszy wiersz.
 
