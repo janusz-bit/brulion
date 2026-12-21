@@ -7,12 +7,23 @@ import {
   PlaneTakeoff,
   Trash2,
 } from 'lucide-react';
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
+import {
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type KeyboardEvent,
+} from 'react';
+import { createPortal } from 'react-dom';
 import { Button, Chip } from '@/components';
+import { portalTarget } from '@/components/overlay/portalTarget';
+import { useViewportClampedPopover } from '@/components/overlay/useAnchoredPosition';
+import { useFocusReturn } from '@/components/overlay/useFocusReturn';
 import { useI18n } from '@/i18n/useI18n';
 import { BACK_PRIORITY, useAndroidBackHandler } from './androidBack';
+import { useOverlay } from './overlayStack';
 import { recordQaMenu } from './qaCoverage';
-import { useViewportClampedPopover } from '@/components/overlay/useAnchoredPosition';
 import { useViewport } from './useViewport';
 
 export type DateChipKind = 'due' | 'scheduled' | 'start' | 'reminder' | 'alarm';
@@ -33,6 +44,32 @@ export interface DateChipMenuProps {
   onChange: (next: DateChipMenuValue) => void;
   onRemove: () => void;
   onClose: () => void;
+}
+
+const CONTAINED_KEYS = new Set([
+  'ArrowUp',
+  'ArrowDown',
+  'ArrowLeft',
+  'ArrowRight',
+  'Home',
+  'End',
+  'PageUp',
+  'PageDown',
+  'Enter',
+  'Backspace',
+  'Delete',
+]);
+
+function focusFallbackInBlock(blockRow: HTMLElement | null): boolean {
+  if (!blockRow || !blockRow.isConnected) return false;
+  const fallback = blockRow.querySelector<HTMLElement>(
+    '.task-check-btn:not([disabled]), .block-bullet-btn:not([disabled]), .block-actions-btn:not([disabled]), button:not([disabled]), [tabindex]:not([tabindex="-1"])',
+  );
+  if (fallback) {
+    fallback.focus({ preventScroll: true });
+    return true;
+  }
+  return false;
 }
 
 function addLocalDays(iso: string, days: number): string {
@@ -109,8 +146,13 @@ export function DateChipMenu({
 }: DateChipMenuProps) {
   const { t } = useI18n();
   const viewport = useViewport();
-  const isMobile = viewport.mode === 'phone';
+  const isMobile = viewport.usesPill;
   const dialogRef = useRef<HTMLDivElement | null>(null);
+  const openerRef = useRef<HTMLElement | null>(null);
+  const openerBlockRowRef = useRef<HTMLElement | null>(null);
+  const removedRef = useRef(false);
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
 
   const [date, setDate] = useState(value.date || todayIso);
   const [time, setTime] = useState(value.time || '');
@@ -125,11 +167,90 @@ export function DateChipMenu({
     height: 420,
   });
 
-  useAndroidBackHandler(open && isMobile, BACK_PRIORITY.MODAL, onClose);
+  useOverlay(open, {
+    blocking: false,
+    onEscape: () => {
+      onCloseRef.current();
+      return true;
+    },
+  });
+
+  useAndroidBackHandler(open, BACK_PRIORITY.POPOVER, () => {
+    onCloseRef.current();
+    return true;
+  });
+
+  // Record the focused trigger BEFORE moving focus inside the dialog so closing restores it.
+  useFocusReturn(open, dialogRef);
+
+  useLayoutEffect(() => {
+    if (!open || typeof document === 'undefined') return;
+    recordQaMenu('date-chip-menu');
+    removedRef.current = false;
+    const surface = dialogRef.current;
+    const active = document.activeElement;
+    const opener =
+      active instanceof HTMLElement && active !== document.body && !surface?.contains(active)
+        ? active
+        : null;
+    openerRef.current = opener;
+    openerBlockRowRef.current = opener?.closest<HTMLElement>('[data-block-id]') ?? null;
+
+    if (surface && !surface.contains(active)) {
+      const first = surface.querySelector<HTMLElement>(
+        'button:not([disabled]), input:not([disabled]):not([type="hidden"])',
+      );
+      if (first) {
+        first.focus({ preventScroll: true });
+      } else {
+        surface.focus({ preventScroll: true });
+      }
+    }
+
+    return () => {
+      const savedOpener = openerRef.current;
+      const savedBlockRow = openerBlockRowRef.current;
+      const wasRemoved = removedRef.current;
+      openerRef.current = null;
+      openerBlockRowRef.current = null;
+      removedRef.current = false;
+
+      if (!wasRemoved || !savedBlockRow) return;
+      if (!savedOpener || !savedOpener.isConnected) {
+        const current = document.activeElement;
+        if (
+          current === null ||
+          current === document.body ||
+          (current instanceof HTMLElement && !current.isConnected)
+        ) {
+          focusFallbackInBlock(savedBlockRow);
+        }
+        return;
+      }
+      if (typeof MutationObserver !== 'undefined') {
+        let timer = 0;
+        const observer = new MutationObserver(() => {
+          if (!savedOpener.isConnected) {
+            observer.disconnect();
+            window.clearTimeout(timer);
+            const current = document.activeElement;
+            if (
+              current === null ||
+              current === document.body ||
+              (current instanceof HTMLElement && !current.isConnected)
+            ) {
+              focusFallbackInBlock(savedBlockRow);
+            }
+          }
+        });
+        observer.observe(savedBlockRow, { childList: true, subtree: true });
+        timer = window.setTimeout(() => observer.disconnect(), 600);
+      }
+    };
+  }, [open]);
 
   useEffect(() => {
     if (!open) return;
-    recordQaMenu('date-chip-menu');
     setDate(value.date || todayIso);
     setTime(value.time || '');
     setAlarm(value.alarm || kind === 'alarm');
@@ -139,18 +260,40 @@ export function DateChipMenu({
 
   useEffect(() => {
     if (!open) return;
-    const onPointerDown = (event: PointerEvent) => {
-      if (dialogRef.current && !dialogRef.current.contains(event.target as Node)) {
-        // A click outside keeps what the fields hold, as Done does.
-        commitDraftsRef.current();
-        onClose();
+    let dismissed = false;
+    const dismissWithDrafts = () => {
+      if (dismissed) return;
+      dismissed = true;
+      commitDraftsRef.current();
+      onCloseRef.current();
+    };
+    const onOutsidePress = (event: Event) => {
+      const target = event.target;
+      if (target instanceof Node && dialogRef.current && !dialogRef.current.contains(target)) {
+        // A press outside keeps what the fields hold, as Done does.
+        dismissWithDrafts();
       }
     };
-    window.addEventListener('pointerdown', onPointerDown, true);
-    return () => {
-      window.removeEventListener('pointerdown', onPointerDown, true);
+    const onFocusIn = (event: FocusEvent) => {
+      const target = event.target;
+      if (
+        target instanceof Node &&
+        target !== document.body &&
+        dialogRef.current &&
+        !dialogRef.current.contains(target)
+      ) {
+        dismissWithDrafts();
+      }
     };
-  }, [open, onClose]);
+    window.addEventListener('pointerdown', onOutsidePress, true);
+    window.addEventListener('mousedown', onOutsidePress, true);
+    document.addEventListener('focusin', onFocusIn, true);
+    return () => {
+      window.removeEventListener('pointerdown', onOutsidePress, true);
+      window.removeEventListener('mousedown', onOutsidePress, true);
+      document.removeEventListener('focusin', onFocusIn, true);
+    };
+  }, [open]);
 
   const tomorrowIso = useMemo(() => addLocalDays(todayIso, 1), [todayIso]);
   const nextWeekIso = useMemo(() => addLocalDays(todayIso, 7), [todayIso]);
@@ -261,6 +404,11 @@ export function DateChipMenu({
       event.preventDefault();
       event.stopPropagation();
       onClose();
+      return;
+    }
+    if (event.ctrlKey || event.metaKey || event.altKey) return;
+    if (CONTAINED_KEYS.has(event.key) || event.key.length === 1) {
+      event.stopPropagation();
     }
   };
 
@@ -271,6 +419,7 @@ export function DateChipMenu({
       className={isMobile ? 'eo-sheet date-chip-menu' : 'eo-popover date-chip-menu'}
       role="dialog"
       aria-label={t('dateChipMenuAria', { kind: kindLabel() })}
+      tabIndex={-1}
       data-testid="date-chip-menu"
       data-kind={kind}
       style={style}
@@ -434,6 +583,7 @@ export function DateChipMenu({
           style={{ width: 'auto' }}
           data-testid="date-chip-remove"
           onClick={() => {
+            removedRef.current = true;
             onRemove();
             onClose();
           }}
@@ -459,19 +609,25 @@ export function DateChipMenu({
     </div>
   );
 
-  if (isMobile) {
-    return (
-      <div
-        role="presentation"
-        className="eo-sheet-backdrop"
-        onClick={(e) => {
-          if (e.target === e.currentTarget) onClose();
-        }}
-      >
-        {content}
-      </div>
-    );
-  }
+  const node = isMobile ? (
+    <div
+      role="presentation"
+      className="eo-sheet-backdrop"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) {
+          commitDrafts();
+          onClose();
+        }
+      }}
+    >
+      {content}
+    </div>
+  ) : (
+    content
+  );
 
-  return content;
+  const target = portalTarget(
+    openerRef.current ?? (typeof document !== 'undefined' ? document.activeElement : null),
+  );
+  return target ? createPortal(node, target) : node;
 }
