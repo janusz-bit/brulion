@@ -38,7 +38,7 @@
     },
     "editor-outliner.css": {
       "fontSizePx": 0,
-      "zIndex": 10,
+      "zIndex": 9,
       "touchTargetPx": 1
     },
     "io-publish-qr-clipper.css": {

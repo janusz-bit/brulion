@@ -222,7 +222,7 @@
 .eo-sheet-backdrop {
   position: fixed;
   inset: 0;
-  z-index: 68;
+  z-index: var(--brulion-z-overlay);
   background: var(--brulion-scrim-modal);
   display: flex;
   flex-direction: column;
@@ -1253,6 +1253,31 @@
   display: flex;
   flex-direction: column;
   gap: var(--brulion-space-3);
+}
+
+.eo-sheet.date-chip-menu {
+  width: 100%;
+  padding: 0 var(--brulion-space-2)
+    calc(var(--brulion-space-4) + max(env(safe-area-inset-bottom, 0px), var(--brulion-safe-bottom)));
+}
+
+:root[data-mobile-shell='true'] .date-chip-menu__quick-btn,
+:root[data-mobile-shell='true'] .date-chip-menu__alarm,
+:root[data-mobile-shell='true'] .date-chip-menu__time-clear,
+:root[data-mobile-shell='true'] .date-chip-menu__recur-chips .b-chip {
+  min-width: var(--brulion-touch-target);
+  min-height: var(--brulion-touch-target);
+}
+
+:root[data-mobile-shell='true'] .date-chip-menu__quick-btn {
+  justify-content: center;
+}
+
+:root[data-mobile-shell='true'] .date-chip-menu__time-clear {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0 var(--brulion-space-2);
 }
 
 .date-chip-menu__head {

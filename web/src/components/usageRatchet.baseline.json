@@ -123,7 +123,7 @@
     },
     "shell/DateChipMenu.tsx": {
       "buttons": 6,
-      "dialogs": 1,
+      "dialogs": 0,
       "menus": 0,
       "listboxes": 0,
       "switches": 1,
