@@ -61,7 +61,9 @@ use crate::automation::{
     current_now_ms, run_webhook_trigger_pipeline, to_brulion_schedule,
 };
 use crate::backend::AppBackend;
-use crate::extensions_vm::{ExtensionsVmRuntime, LiveExtensionSnapshot, parse_luau_error_line};
+use crate::extensions_vm::{
+    ExtensionsVmRuntime, LiveExtensionSnapshot, VmNotebook, parse_luau_error_line,
+};
 use crate::paths::{
     AutomationTargetMode, ScheduleCadenceKind, load_desktop_config, save_desktop_config,
     vault_state_path,
@@ -5032,22 +5034,22 @@ fn execute_revert<R: Runtime>(
                 reverted_ids.push(rec.id);
             }
             "load" => {
-                let (vault_root, dark) = app
+                let (notebook, dark) = app
                     .try_state::<Mutex<AppBackend>>()
                     .map(|state| {
                         let backend = state.lock().unwrap_or_else(|e| e.into_inner());
                         (
-                            backend.active_vault_path().map(str::to_owned),
+                            VmNotebook::of_backend(&backend),
                             backend.settings_snapshot().dark,
                         )
                     })
                     .unwrap_or((None, true));
-                match (app.try_state::<ExtensionsVmRuntime>(), vault_root) {
-                    (Some(vm), Some(root)) => {
+                match (app.try_state::<ExtensionsVmRuntime>(), notebook) {
+                    (Some(vm), Some(notebook)) => {
                         if let Ok(prev_spec) =
                             serde_json::from_value::<LiveExtensionSnapshot>(rec.before.clone())
                         {
-                            match vm.load_live_blocking(&root, dark, prev_spec) {
+                            match vm.load_live_blocking(&notebook, dark, prev_spec) {
                                 Ok(outcome) if outcome.result.ok => {
                                     push_overlay_to_backend(app, outcome.overlay);
                                     undone += 1;
@@ -5070,7 +5072,7 @@ fn execute_revert<R: Runtime>(
                         } else if let Some(ext_id) =
                             rec.after.get("id").and_then(serde_json::Value::as_str)
                         {
-                            match vm.unload_live_blocking(&root, dark, ext_id) {
+                            match vm.unload_live_blocking(&notebook, dark, ext_id) {
                                 Ok((_, overlay)) => {
                                     push_overlay_to_backend(app, overlay);
                                     undone += 1;
@@ -5819,15 +5821,15 @@ fn dispatch_sync_method<R: Runtime>(
                     "Extensions VM runtime is not ready",
                 ));
             };
-            let (vault_root, dark) = {
+            let (notebook, dark) = {
                 let state = app.state::<Mutex<AppBackend>>();
                 let backend = state.lock().unwrap_or_else(|e| e.into_inner());
                 (
-                    backend.active_vault_path().map(str::to_owned),
+                    VmNotebook::of_backend(&backend),
                     backend.settings_snapshot().dark,
                 )
             };
-            let Some(root) = vault_root else {
+            let Some(notebook) = notebook else {
                 return Err(MethodFailure::new(
                     control_error::NOT_READY,
                     "Open a notebook before loading a live extension",
@@ -5842,7 +5844,7 @@ fn dispatch_sync_method<R: Runtime>(
                 who: effective_who(client),
             };
             let outcome = vm
-                .load_live_blocking(&root, dark, spec)
+                .load_live_blocking(&notebook, dark, spec)
                 .map_err(|e| MethodFailure::new(control_error::FAILED, e))?;
             push_overlay_to_backend(app, outcome.overlay);
 
@@ -5902,22 +5904,22 @@ fn dispatch_sync_method<R: Runtime>(
                     "Extensions VM runtime is not ready",
                 ));
             };
-            let (vault_root, dark) = {
+            let (notebook, dark) = {
                 let state = app.state::<Mutex<AppBackend>>();
                 let backend = state.lock().unwrap_or_else(|e| e.into_inner());
                 (
-                    backend.active_vault_path().map(str::to_owned),
+                    VmNotebook::of_backend(&backend),
                     backend.settings_snapshot().dark,
                 )
             };
-            let Some(root) = vault_root else {
+            let Some(notebook) = notebook else {
                 return Err(MethodFailure::new(
                     control_error::NOT_READY,
                     "Open a notebook before unloading a live extension",
                 ));
             };
             let (res, overlay) = vm
-                .unload_live_blocking(&root, dark, id)
+                .unload_live_blocking(&notebook, dark, id)
                 .map_err(|e| MethodFailure::new(control_error::FAILED, e))?;
             if !res.unloaded {
                 return Err(MethodFailure::new(
@@ -5946,22 +5948,22 @@ fn dispatch_sync_method<R: Runtime>(
                     "Extensions VM runtime is not ready",
                 ));
             };
-            let (vault_root, dark) = {
+            let (notebook, dark) = {
                 let state = app.state::<Mutex<AppBackend>>();
                 let backend = state.lock().unwrap_or_else(|e| e.into_inner());
                 (
-                    backend.active_vault_path().map(str::to_owned),
+                    VmNotebook::of_backend(&backend),
                     backend.settings_snapshot().dark,
                 )
             };
-            let Some(root) = vault_root else {
+            let Some(notebook) = notebook else {
                 return Err(MethodFailure::new(
                     control_error::NOT_READY,
                     "Open a notebook before reloading extensions",
                 ));
             };
             let (res, overlay) = vm
-                .reload_blocking(&root, dark)
+                .reload_blocking(&notebook, dark)
                 .map_err(|e| MethodFailure::new(control_error::FAILED, e))?;
             push_overlay_to_backend(app, overlay);
             shared.record_event(
@@ -6019,19 +6021,15 @@ fn dispatch_sync_method<R: Runtime>(
                     "Extensions VM runtime is not ready",
                 ));
             };
-            let vault_root = {
+            let notebook = {
                 let backend = app.state::<Mutex<AppBackend>>();
-                backend
-                    .lock()
-                    .unwrap_or_else(|e| e.into_inner())
-                    .active_vault_path()
-                    .map(str::to_owned)
+                VmNotebook::of_backend(&backend.lock().unwrap_or_else(|e| e.into_inner()))
             };
-            let res =
-                vm.eval_console_blocking(vault_root.as_deref(), code, extension_id.as_deref());
+            let res = vm.eval_console_blocking(notebook.as_ref(), code, extension_id.as_deref());
             if !res.mutated_paths.is_empty()
-                && let Some(root) = vault_root.as_deref()
+                && let Some(notebook) = notebook.as_ref()
             {
+                let root = notebook.root.as_str();
                 let events = {
                     let state = app.state::<Mutex<AppBackend>>();
                     let mut backend = state.lock().unwrap_or_else(|e| e.into_inner());
