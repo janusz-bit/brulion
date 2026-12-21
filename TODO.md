@@ -41,12 +41,6 @@ without their author running the real app, and that DESIGN.md names no CSS token
 component. The program binds UI/UX quality by tests and shared code first and by agent skills
 second. The last three items carry decisions the owner may still change.
 
-- [ ] **P1: Overlay primitives (Popover, Menu, Tooltip, Switch, Field) with a component gallery and usage ratchets**
-  - **Scope:** `web/src/components/`, `web/src/shell/overlayStack.ts:102` (`useOverlay`), `useAndroidBackHandler`, `useViewportClampedPopover`, the hand-written overlays in `web/src/shell` and `web/src/views`, `tests/android/mobile-surface-manifest.json`.
-  - **Problem:** Ten shared components exist and none is a popover, menu, tooltip, switch or field, so the code holds 32 hand-written dialogs, 21 menus, 20 listboxes, 47 switches and about 480 native `title` tooltips; the fix classes focus and keyboard (19 of 110), desktop and phone differences (19), overflow (16) and popups (13) recur per feature.
-  - **Acceptance criteria:** The five components exist on `useOverlay` with Escape, focus trap and return, Android back and viewport clamping, and look like today's hand-written ones; a gallery page shows every shared component in every state in both themes and is reachable through the remote control and in the browser build; the first hand-written instances are replaced with no visible change; per-file ratchets stop new hand-written ones.
-  - **Test plan:** Vitest per component (keyboard, focus return, roles, phone width); before/after pictures of every replaced instance from the real app; the gallery in the desktop and Android QA sweeps.
-
 - [ ] **P1: One layout-health probe for desktop and Android with contrast, target size, focus return, hover-only controls and unresolved placeholders**
   - **Scope:** `web/src/shell/ipcDomBridge.ts:1535-1559` (`layoutHealth`), `tests/android/lib/sweep.mjs:28-64`, `scripts/desktop-qa-sweep.mjs`, `scripts/mobile-qa-sweep.mjs`, `.agents/skills/{desktop-qa,mobile-qa}/`.
   - **Problem:** Desktop and Android measure layout health with two separate probes, and neither measures what the Qt-era lint did (contrast, target size; removed on 2026-12-07 with no successor). The nightly Android sweep visits 46 of 81 surfaces.
@@ -58,12 +52,6 @@ second. The last three items carry decisions the owner may still change.
   - **Problem (confirm in the running app first):** A right-click on a tab, a search result, a calendar event, an agent thread or a link does nothing, although each has actions reachable elsewhere.
   - **Acceptance criteria:** Every surface that already has a menu of actions (a "more" button or a long-press sheet) opens the same actions on right-click through the shared Menu component; no new actions are invented.
   - **Test plan:** Vitest per surface (the menu opens at the pointer with the same items as the existing trigger); the desktop QA sweep opens each.
-
-- [ ] **P2: Android settings row for battery optimisation and late reminders**
-  - **Scope:** `src-tauri/plugins/brulion-android/android/src/main/`, `web/src/views/` (Settings, reminders), `web/src/i18n/{en,pl,de}.ts:androidSetBgHint`, `docs/ANDROID.md:269-276`.
-  - **Problem (confirm in code first):** When Android's battery optimisation delays reminders, the app only shows a hint; the user cannot see whether Brulion is exempt or reach the system screen from the app.
-  - **Acceptance criteria:** Settings shows whether battery optimisation applies to Brulion (`PowerManager.isIgnoringBatteryOptimizations`) and opens the system's battery-optimisation list (`ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS`); no new manifest permission (`docs/GOOGLE_PLAY.md`).
-  - **Test plan:** Kotlin unit tests of the plugin command; Vitest of the row in both states; the Android end-to-end lane reads the row on the emulator.
 
 - [ ] **P2: Sentence case for every English label**
   - **Scope:** `web/src/i18n/en.ts` (about 80 to 130 Title-Case labels), tests that pin them, `docs/UI-COPY.md`.
