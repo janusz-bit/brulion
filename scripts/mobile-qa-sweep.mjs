@@ -19,6 +19,7 @@ import { Adb, resolveSerial } from '../tests/android/lib/adb.mjs';
 import { BrulionApp, tid } from '../tests/android/lib/app.mjs';
 import {
   generatePairwiseMatrix,
+  layoutGateFailures,
   loadSurfaceManifest,
   optionMatrixForPlatform,
   renderQaPlanMarkdown,
@@ -149,6 +150,7 @@ async function main() {
     if (opts.strictAuto && report.totals.autoMissing > 0) {
       failures.push(`${report.totals.autoMissing} automated surface(s) missing`);
     }
+    failures.push(...layoutGateFailures(report));
     if (opts.requirePairwise && !report.pairwise?.ok) {
       failures.push(
         `pairwise coverage incomplete (${report.pairwise?.coveredPairs ?? 0}/${report.pairwise?.totalPairs ?? 0})`,
@@ -193,7 +195,11 @@ async function main() {
           `Agent checklist left: ${report.totals.agentMissing} | ` +
           `Pairwise: ${report.pairwise.coveredPairs}/${report.pairwise.totalPairs}`,
       );
-      if (report.totals.bugs > 0 || (opts.strictAuto && report.totals.autoMissing > 0)) {
+      if (
+        report.totals.bugs > 0 ||
+        layoutGateFailures(report).length > 0 ||
+        (opts.strictAuto && report.totals.autoMissing > 0)
+      ) {
         process.exitCode = 1;
       }
     } finally {

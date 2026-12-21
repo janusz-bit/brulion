@@ -1,0 +1,583 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { stopFocusTracking } from './focusReturnTracker';
+import {
+  collectLayoutHealth,
+  FINDING_RULES,
+  inspectPopup,
+  type FindingKind,
+  type LayoutFinding,
+} from './layoutProbe';
+
+// Vitest runs jsdom, which lays nothing out: sizes are mocked per element where a check reads them,
+// as `ipcDomBridge.popups.test.tsx` does. Every fixture text is Polish with diacritics.
+
+const ZAZOLC = 'Zażółć gęślą jaźń';
+
+function setRect(el: Element, left: number, top: number, width: number, height: number): void {
+  vi.spyOn(el, 'getBoundingClientRect').mockReturnValue({
+    left,
+    top,
+    right: left + width,
+    bottom: top + height,
+    width,
+    height,
+    x: left,
+    y: top,
+    toJSON: () => ({}),
+  } as DOMRect);
+}
+
+function mockViewport(width: number, height: number): void {
+  Object.defineProperty(window, 'innerWidth', { value: width, configurable: true });
+  Object.defineProperty(window, 'innerHeight', { value: height, configurable: true });
+  for (const [key, value] of [
+    ['clientWidth', width],
+    ['clientHeight', height],
+    ['scrollWidth', width],
+  ] as const) {
+    Object.defineProperty(document.documentElement, key, { value, configurable: true });
+  }
+  setRect(document.documentElement, 0, 0, width, height);
+  setRect(document.body, 0, 0, width, height);
+}
+
+function mockMedia(matching: (query: string) => boolean): void {
+  window.matchMedia = ((query: string) => ({
+    matches: matching(query),
+    media: query,
+    addEventListener: () => {},
+    removeEventListener: () => {},
+    addListener: () => {},
+    removeListener: () => {},
+    onchange: null,
+    dispatchEvent: () => false,
+  })) as unknown as typeof window.matchMedia;
+}
+
+function mount(html: string): void {
+  document.body.innerHTML = html;
+}
+
+function ofKind(findings: LayoutFinding[], kind: FindingKind): LayoutFinding[] {
+  return findings.filter((finding) => finding.kind === kind);
+}
+
+const WHITE_PAGE = 'background-color: #ffffff;';
+
+beforeEach(() => {
+  delete (window as { matchMedia?: unknown }).matchMedia;
+  document.documentElement.removeAttribute('data-mobile-shell');
+  document.documentElement.removeAttribute('data-theme');
+  document.documentElement.style.cssText = '';
+  document.head.innerHTML = '';
+});
+
+afterEach(() => {
+  stopFocusTracking();
+  document.body.innerHTML = '';
+  document.head.innerHTML = '';
+  vi.restoreAllMocks();
+});
+
+describe('contrast', () => {
+  it('flags light grey text on white (2.32:1) with the numbers that make it a finding', () => {
+    document.documentElement.dataset.theme = 'light';
+    document.documentElement.lang = 'pl';
+    mount(`<div style="${WHITE_PAGE}"><p data-testid="faded" style="color: #aaaaaa; font-size: 16px">${ZAZOLC}</p></div>`);
+    const health = collectLayoutHealth();
+    const [finding] = ofKind(health.findings, 'contrast');
+    expect(ofKind(health.findings, 'contrast')).toHaveLength(1);
+    expect(finding).toMatchObject({
+      kind: 'contrast',
+      rule: FINDING_RULES.contrast,
+      objectName: 'faded',
+      text: ZAZOLC,
+      theme: 'light',
+      language: 'pl',
+    });
+    expect(finding!.detail).toMatchObject({ threshold: 4.5, large: false, ratio: 2.32 });
+    expect(health.thresholds).toMatchObject({ textContrast: 4.5, largeTextContrast: 3 });
+    expect(health.checks.contrast).toMatchObject({ scanned: 1, unmeasured: 0, truncated: false });
+  });
+
+  it('names an element without a test id by where it is, which is stable where its text is not', () => {
+    mount(`<div data-testid="calendar-view" style="${WHITE_PAGE}"><span class="cal-out cal-day" style="color: #aaaaaa">30</span><p style="color: #aaaaaa">Bez klasy</p></div>`);
+    const found = ofKind(collectLayoutHealth().findings, 'contrast');
+    expect(found.map((f) => f.objectName)).toEqual(['calendar-view > span.cal-out', 'calendar-view > p']);
+    expect(found.map((f) => f.text)).toEqual(['30', 'Bez klasy']);
+  });
+
+  it('passes dark text on white', () => {
+    mount(`<div style="${WHITE_PAGE}"><p style="color: #1f2430">${ZAZOLC}</p></div>`);
+    const health = collectLayoutHealth();
+    expect(ofKind(health.findings, 'contrast')).toEqual([]);
+    expect(health.checks.contrast.scanned).toBe(1);
+  });
+
+  it('passes text just over 4.5:1 and flags text just under it', () => {
+    mount(`<div style="${WHITE_PAGE}">
+      <p data-testid="over" style="color: #767676">Wystarczy</p>
+      <p data-testid="under" style="color: #7f7f7f">Za mało</p></div>`);
+    const found = ofKind(collectLayoutHealth().findings, 'contrast');
+    expect(found.map((f) => f.objectName)).toEqual(['under']);
+  });
+
+  it('judges large text by 3:1: 3.03:1 passes at 24 px and fails at 16 px', () => {
+    mount(`<div style="${WHITE_PAGE}">
+      <h1 data-testid="big" style="color: #949494; font-size: 24px">Nagłówek żółć</h1>
+      <p data-testid="small" style="color: #949494; font-size: 16px">Tekst żółć</p></div>`);
+    const found = ofKind(collectLayoutHealth().findings, 'contrast');
+    expect(found.map((f) => f.objectName)).toEqual(['small']);
+  });
+
+  it('judges 18.66 px bold text as large and 18 px bold as not', () => {
+    mount(`<div style="${WHITE_PAGE}">
+      <p data-testid="bold-large" style="color: #949494; font-size: 18.66px; font-weight: 700">Pogrubiony</p>
+      <p data-testid="bold-small" style="color: #949494; font-size: 18px; font-weight: 700">Pogrubiony</p></div>`);
+    const found = ofKind(collectLayoutHealth().findings, 'contrast');
+    expect(found.map((f) => f.objectName)).toEqual(['bold-small']);
+  });
+
+  it('resolves the background through transparent ancestors', () => {
+    mount(`<div style="background-color: #202020"><section><div><p data-testid="on-dark" style="color: #262626">Ciemne na ciemnym</p></div></section></div>`);
+    expect(ofKind(collectLayoutHealth().findings, 'contrast').map((f) => f.objectName)).toEqual([
+      'on-dark',
+    ]);
+  });
+
+  it('composites a translucent background over the opaque one under it', () => {
+    // Half-black over white is mid grey (3.95:1 against white text): too little for 16 px text.
+    mount(`<div style="${WHITE_PAGE}"><div style="background-color: rgba(0, 0, 0, 0.5)"><p data-testid="on-grey" style="color: #ffffff">${ZAZOLC}</p></div></div>`);
+    const [finding] = ofKind(collectLayoutHealth().findings, 'contrast');
+    expect(finding!.objectName).toBe('on-grey');
+    expect(finding!.detail.ratio).toBeCloseTo(3.95, 1);
+  });
+
+  it('multiplies in the opacity of the ancestors', () => {
+    mount(`<div style="${WHITE_PAGE}"><div style="opacity: 0.4"><p data-testid="faded" style="color: #000000">${ZAZOLC}</p></div></div>`);
+    expect(ofKind(collectLayoutHealth().findings, 'contrast').map((f) => f.objectName)).toEqual([
+      'faded',
+    ]);
+  });
+
+  it('skips disabled controls, as WCAG 1.4.3 does', () => {
+    mount(`<div style="${WHITE_PAGE}"><button disabled style="color: #aaaaaa"><span>Usuń żółć</span></button>
+      <button aria-disabled="true" style="color: #aaaaaa">Zapisz</button></div>`);
+    const health = collectLayoutHealth();
+    expect(ofKind(health.findings, 'contrast')).toEqual([]);
+    expect(health.checks.contrast.scanned).toBe(0);
+  });
+
+  it('counts a background it cannot measure and never passes it', () => {
+    mount(`<div style="${WHITE_PAGE}"><div style="background-image: linear-gradient(red, blue)"><p style="color: #ffffff">${ZAZOLC}</p></div></div>`);
+    const health = collectLayoutHealth();
+    expect(ofKind(health.findings, 'contrast')).toEqual([]);
+    expect(health.checks.contrast.unmeasured).toBe(1);
+    expect(health.checks.contrast.unmeasuredReasons).toEqual({ 'background image': 1 });
+  });
+
+  it('counts text under a running animation (a menu fading in) as unmeasured, not as a finding', () => {
+    mount(`<div style="${WHITE_PAGE}"><div data-testid="menu" role="menu"><p style="color: #aaaaaa">${ZAZOLC}</p></div><p style="color: #aaaaaa">Poza animacją</p></div>`);
+    const menu = document.querySelector('[data-testid="menu"]')!;
+    document.getAnimations = (() => [
+      { playState: 'running', effect: { target: menu } },
+      { playState: 'finished', effect: { target: document.body } },
+    ]) as unknown as typeof document.getAnimations;
+    try {
+      const health = collectLayoutHealth();
+      expect(health.checks.contrast.unmeasuredReasons).toEqual({ animating: 1 });
+      expect(ofKind(health.findings, 'contrast').map((f) => f.text)).toEqual(['Poza animacją']);
+    } finally {
+      delete (document as { getAnimations?: unknown }).getAnimations;
+    }
+  });
+
+  it('counts a page with no opaque background at all as unmeasured', () => {
+    mount(`<p style="color: #aaaaaa">${ZAZOLC}</p>`);
+    const health = collectLayoutHealth();
+    expect(ofKind(health.findings, 'contrast')).toEqual([]);
+    expect(health.checks.contrast.unmeasuredReasons).toEqual({ 'no opaque background': 1 });
+  });
+
+  it('counts text in a colour it cannot read, and invisible text, as unmeasured', () => {
+    mount(`<div style="${WHITE_PAGE}"><p style="color: transparent">Ukryty</p>
+      <p style="color: #aaaaaa; background-image: url(x.png)">Obraz</p></div>`);
+    const health = collectLayoutHealth();
+    expect(ofKind(health.findings, 'contrast')).toEqual([]);
+    expect(health.checks.contrast.unmeasuredReasons).toEqual({
+      'transparent text': 1,
+      'background image': 1,
+    });
+  });
+
+  it('never prints a secret field’s text', () => {
+    mount(`<div style="${WHITE_PAGE}"><p data-secret="true" style="color: #aaaaaa">hasło-żółć</p></div>`);
+    const [finding] = ofKind(collectLayoutHealth().findings, 'contrast');
+    expect(finding!.text).toBe('•••');
+  });
+
+  it('cuts long text to 60 characters', () => {
+    mount(`<div style="${WHITE_PAGE}"><p style="color: #aaaaaa">${'ż'.repeat(100)}</p></div>`);
+    const [finding] = ofKind(collectLayoutHealth().findings, 'contrast');
+    expect(finding!.text).toHaveLength(60);
+    expect(finding!.text.endsWith('…')).toBe(true);
+  });
+
+  it('stops at the element limit and says so', () => {
+    const spans = Array.from({ length: 300 }, (_, i) => `<span>zażółć ${i}</span>`).join('');
+    mount(`<div style="${WHITE_PAGE}; color: #000000">${spans}</div>`);
+    const health = collectLayoutHealth({ maxTextElements: 100 });
+    expect(health.checks.contrast.scanned).toBe(100);
+    expect(health.checks.contrast.truncated).toBe(true);
+  });
+
+  it('keeps at most the asked number of findings per kind', () => {
+    const spans = Array.from({ length: 30 }, (_, i) => `<span style="color: #aaaaaa">zażółć ${i}</span>`).join('');
+    mount(`<div style="${WHITE_PAGE}">${spans}</div>`);
+    expect(ofKind(collectLayoutHealth({ maxFindingsPerKind: 5 }).findings, 'contrast')).toHaveLength(5);
+  });
+});
+
+describe('target size', () => {
+  function phoneButtons(): void {
+    document.documentElement.setAttribute('data-mobile-shell', 'true');
+    mount(`<div>
+      <button data-testid="small">Usuń</button>
+      <button data-testid="big">Zapisz żółć</button></div>`);
+    setRect(document.querySelector('[data-testid="small"]')!, 0, 0, 32, 32);
+    setRect(document.querySelector('[data-testid="big"]')!, 0, 50, 120, 48);
+  }
+
+  it('flags an interactive target under 44 px at phone width', () => {
+    phoneButtons();
+    const health = collectLayoutHealth();
+    const found = ofKind(health.findings, 'target-size');
+    expect(found).toHaveLength(1);
+    expect(found[0]).toMatchObject({ objectName: 'small', text: 'Usuń', rule: FINDING_RULES['target-size'] });
+    expect(found[0]!.detail).toEqual({ width: 32, height: 32, min: 44 });
+    expect(health.checks.targets).toEqual({ scanned: 2 });
+    expect(health.thresholds).toMatchObject({ touchTargetPx: 44, touchTargetSource: 'design-md' });
+  });
+
+  it('measures nothing outside the phone layout, and says so', () => {
+    phoneButtons();
+    document.documentElement.setAttribute('data-mobile-shell', 'false');
+    const health = collectLayoutHealth();
+    expect(ofKind(health.findings, 'target-size')).toEqual([]);
+    expect(health.checks.targets).toEqual({ skipped: 'not the phone layout' });
+  });
+
+  it('measures a checkbox by its label, not by the box inside it', () => {
+    document.documentElement.setAttribute('data-mobile-shell', 'true');
+    mount(`<label data-testid="row"><input type="checkbox" data-testid="box" /> Zażółć</label>`);
+    setRect(document.querySelector('[data-testid="box"]')!, 8, 17, 13, 13);
+    setRect(document.querySelector('[data-testid="row"]')!, 0, 0, 200, 48);
+    expect(ofKind(collectLayoutHealth().findings, 'target-size')).toEqual([]);
+  });
+
+  it('flags a checkbox with no label around it', () => {
+    document.documentElement.setAttribute('data-mobile-shell', 'true');
+    mount(`<input type="checkbox" data-testid="bare" aria-label="Zaznacz" />`);
+    setRect(document.querySelector('[data-testid="bare"]')!, 0, 0, 13, 13);
+    expect(ofKind(collectLayoutHealth().findings, 'target-size').map((f) => f.objectName)).toEqual(['bare']);
+  });
+
+  it('exempts a link inside a sentence and measures a link on its own', () => {
+    document.documentElement.setAttribute('data-mobile-shell', 'true');
+    mount(`<p>Zobacz <a href="#x" data-testid="inline">dokumentację</a> aby dowiedzieć się więcej.</p>
+      <nav><a href="#y" data-testid="alone">Strona główna</a></nav>`);
+    setRect(document.querySelector('[data-testid="inline"]')!, 0, 0, 90, 18);
+    setRect(document.querySelector('[data-testid="alone"]')!, 0, 40, 90, 20);
+    expect(ofKind(collectLayoutHealth().findings, 'target-size').map((f) => f.objectName)).toEqual(['alone']);
+  });
+
+  it('skips disabled controls, controls that take no pointer and hidden ones', () => {
+    document.documentElement.setAttribute('data-mobile-shell', 'true');
+    mount(`<button disabled data-testid="a">A</button>
+      <button style="pointer-events: none" data-testid="b">B</button>
+      <button hidden data-testid="c">C</button>`);
+    for (const id of ['a', 'b', 'c']) {
+      setRect(document.querySelector(`[data-testid="${id}"]`)!, 0, 0, 20, 20);
+    }
+    const health = collectLayoutHealth();
+    expect(ofKind(health.findings, 'target-size')).toEqual([]);
+    expect(health.checks.targets).toEqual({ scanned: 0 });
+  });
+
+  it('measures elements that act as controls through their role', () => {
+    document.documentElement.setAttribute('data-mobile-shell', 'true');
+    mount(`<div role="menuitem" data-testid="item">Kopiuj</div>`);
+    setRect(document.querySelector('[data-testid="item"]')!, 0, 0, 200, 30);
+    expect(ofKind(collectLayoutHealth().findings, 'target-size').map((f) => f.objectName)).toEqual(['item']);
+  });
+
+  it('follows --brulion-touch-target when the stylesheet defines it: 44 px no longer passes 48', () => {
+    document.documentElement.setAttribute('data-mobile-shell', 'true');
+    document.documentElement.style.setProperty('--brulion-touch-target', '48px');
+    mount(`<button data-testid="b44">Zapisz</button>`);
+    setRect(document.querySelector('[data-testid="b44"]')!, 0, 0, 44, 44);
+    const health = collectLayoutHealth();
+    expect(ofKind(health.findings, 'target-size')).toHaveLength(1);
+    expect(health.thresholds).toMatchObject({ touchTargetPx: 48, touchTargetSource: 'token' });
+  });
+
+  it('passes 44 px exactly and 43.6 px, and fails 43.4 px', () => {
+    document.documentElement.setAttribute('data-mobile-shell', 'true');
+    mount(`<button data-testid="a">A</button><button data-testid="b">B</button><button data-testid="c">C</button>`);
+    setRect(document.querySelector('[data-testid="a"]')!, 0, 0, 44, 44);
+    setRect(document.querySelector('[data-testid="b"]')!, 0, 0, 43.6, 44);
+    setRect(document.querySelector('[data-testid="c"]')!, 0, 0, 44, 43.4);
+    expect(ofKind(collectLayoutHealth().findings, 'target-size').map((f) => f.objectName)).toEqual(['c']);
+  });
+});
+
+describe('controls reachable only by hover', () => {
+  const REVEAL = `.row:hover .act { opacity: 1; }`;
+
+  function row(extra = ''): void {
+    document.head.innerHTML = `<style>${REVEAL}${extra}</style>`;
+    mount(`<div class="row" style="opacity: 1">Wiersz żółć
+      <button class="act" data-testid="row-check" style="opacity: 0">Zaznacz</button></div>`);
+  }
+
+  it('flags a control a stylesheet shows on :hover alone, where there is no hover', () => {
+    mockMedia((query) => query.includes('hover: none'));
+    row();
+    const health = collectLayoutHealth();
+    const found = ofKind(health.findings, 'hover-only');
+    expect(found).toHaveLength(1);
+    expect(found[0]).toMatchObject({ objectName: 'row-check', rule: FINDING_RULES['hover-only'] });
+    expect(found[0]!.detail).toEqual({ hiddenBy: 'opacity', revealedBy: '.row:hover .act' });
+    expect(health.checks.hoverOnly).toMatchObject({ mode: 'touch-device', unreadableSheets: 0 });
+  });
+
+  it('judges a desktop window at phone width as the phone would (the shell is the phone’s)', () => {
+    mockMedia((query) => query.includes('hover: hover'));
+    document.documentElement.setAttribute('data-mobile-shell', 'true');
+    row();
+    const health = collectLayoutHealth();
+    expect(ofKind(health.findings, 'hover-only')).toHaveLength(1);
+    expect(health.checks.hoverOnly).toMatchObject({ mode: 'phone-shell' });
+  });
+
+  it('does nothing where a pointer can hover, and says so', () => {
+    mockMedia((query) => query.includes('hover: hover'));
+    row();
+    const health = collectLayoutHealth();
+    expect(ofKind(health.findings, 'hover-only')).toEqual([]);
+    expect(health.checks.hoverOnly).toEqual({ skipped: 'pointer can hover' });
+  });
+
+  it('ignores a reveal that only applies under (hover: hover)', () => {
+    mockMedia((query) => query.includes('hover: none'));
+    document.head.innerHTML = `<style>@media (hover: hover) { ${REVEAL} }</style>`;
+    mount(`<div class="row">Wiersz<button class="act" style="opacity: 0">Zaznacz</button></div>`);
+    expect(ofKind(collectLayoutHealth().findings, 'hover-only')).toEqual([]);
+  });
+
+  it('flags a reveal inside an @media block that does apply, and into an @supports block', () => {
+    mockMedia((query) => query.includes('hover: none') || query === '(min-width: 1px)');
+    document.head.innerHTML = `<style>@media (min-width: 1px) { @supports (display: grid) { ${REVEAL} } }</style>`;
+    mount(`<div class="row">Wiersz<button class="act" style="opacity: 0">Zaznacz</button></div>`);
+    expect(ofKind(collectLayoutHealth().findings, 'hover-only')).toHaveLength(1);
+  });
+
+  it('does not flag a control that is visible at rest', () => {
+    mockMedia((query) => query.includes('hover: none'));
+    document.head.innerHTML = `<style>${REVEAL}</style>`;
+    mount(`<div class="row">Wiersz<button class="act" data-testid="shown">Zaznacz</button></div>`);
+    expect(ofKind(collectLayoutHealth().findings, 'hover-only')).toEqual([]);
+  });
+
+  it('does not flag a control hidden by a closed container', () => {
+    mockMedia((query) => query.includes('hover: none'));
+    document.head.innerHTML = `<style>${REVEAL}</style>`;
+    mount(`<div class="closed" style="display: none"><div class="row"><button class="act" style="opacity: 0">Zaznacz</button></div></div>`);
+    expect(ofKind(collectLayoutHealth().findings, 'hover-only')).toEqual([]);
+  });
+
+  it('does not read a :not(:hover) rule as a reveal', () => {
+    mockMedia((query) => query.includes('hover: none'));
+    document.head.innerHTML = `<style>.row:not(:hover) .act { opacity: 1; }</style>`;
+    mount(`<div class="row"><button class="act" style="opacity: 0">Zaznacz</button></div>`);
+    expect(ofKind(collectLayoutHealth().findings, 'hover-only')).toEqual([]);
+  });
+
+  it('flags the controls inside a hidden group once each', () => {
+    mockMedia((query) => query.includes('hover: none'));
+    document.head.innerHTML = `<style>.msg:hover .tools { opacity: 1; } .msg:focus-within .tools { opacity: 1; }</style>`;
+    mount(`<div class="msg">Wiadomość żółć
+      <div class="tools" style="opacity: 0"><button data-testid="copy">Kopiuj</button><button data-testid="edit">Edytuj</button></div></div>`);
+    const found = ofKind(collectLayoutHealth().findings, 'hover-only');
+    expect(found.map((f) => f.objectName)).toEqual(['copy', 'edit']);
+    expect(found[0]!.detail.revealedBy).toBe('.msg:hover .tools');
+  });
+
+  it('skips a disabled control', () => {
+    mockMedia((query) => query.includes('hover: none'));
+    document.head.innerHTML = `<style>${REVEAL}</style>`;
+    mount(`<div class="row"><button class="act" disabled style="opacity: 0">Zaznacz</button></div>`);
+    expect(ofKind(collectLayoutHealth().findings, 'hover-only')).toEqual([]);
+  });
+});
+
+describe('unresolved placeholders', () => {
+  it('flags an aria-label that still holds {name}', () => {
+    mount(`<button aria-label="Usuń {name}" data-testid="del">x</button>`);
+    const health = collectLayoutHealth();
+    const found = ofKind(health.findings, 'placeholder');
+    expect(found).toHaveLength(1);
+    expect(found[0]).toMatchObject({ objectName: 'del', text: 'Usuń {name}', rule: FINDING_RULES.placeholder });
+    expect(found[0]!.detail).toEqual({ placeholder: 'name', in: 'aria-label' });
+  });
+
+  it('flags visible text with a placeholder, and the title, placeholder and alt attributes', () => {
+    mount(`<p data-testid="msg">Zamieniono {count} wystąpień</p>
+      <span title="Zażółć {date}">a</span><input placeholder="Szukaj w {folder}" /><img alt="Okładka {title}" />`);
+    const found = ofKind(collectLayoutHealth().findings, 'placeholder');
+    expect(found.map((f) => f.detail.placeholder)).toEqual(['count', 'date', 'folder', 'title']);
+    expect(found.map((f) => f.detail.in)).toEqual(['text', 'title', 'placeholder', 'alt']);
+  });
+
+  it('ignores a note template’s {{date}}, braces with spaces and a number', () => {
+    mount(`<p>Szablon {{date}}</p><p>{ count }</p><p>{1}</p>`);
+    expect(ofKind(collectLayoutHealth().findings, 'placeholder')).toEqual([]);
+  });
+
+  it('ignores what the user wrote: blocks, editable text, code and preformatted text', () => {
+    mount(`<div data-block-id="b1"><span class="block-text">Wstaw {count}</span></div>
+      <div contenteditable="true">Edytuj {name}</div>
+      <pre>{literal}</pre><code>{code}</code><kbd>{key}</kbd>
+      <div data-user-text="true"><p>{agent}</p></div><textarea>{typed}</textarea>`);
+    expect(ofKind(collectLayoutHealth().findings, 'placeholder')).toEqual([]);
+  });
+
+  it('ignores a placeholder in text that is not shown', () => {
+    mount(`<p hidden>{count}</p>`);
+    expect(ofKind(collectLayoutHealth().findings, 'placeholder')).toEqual([]);
+  });
+});
+
+describe('the probe as a whole', () => {
+  it('keeps the geometry the older probes reported', () => {
+    mockViewport(1200, 800);
+    mount(`<div role="menu" data-testid="block-menu" data-placement="above">
+      <button role="menuitem" data-testid="copy">Kopiuj</button></div>`);
+    const menu = document.querySelector('[data-testid="block-menu"]')!;
+    const copy = document.querySelector('[data-testid="copy"]')!;
+    setRect(menu, 120, 200, 220, 140);
+    setRect(copy, 128, 210, 204, 32);
+    document.elementFromPoint = vi.fn(() => copy);
+    const health = collectLayoutHealth();
+    expect(health).toMatchObject({
+      scrollWidth: 1200,
+      clientWidth: 1200,
+      overflow: false,
+      renderError: null,
+      overflowing: [],
+      clippedPopups: [],
+    });
+    expect(health.popups[0]).toMatchObject({
+      objectName: 'block-menu',
+      role: 'menu',
+      placement: 'above',
+      clippedEdges: [],
+      obscuredItems: [],
+      coveredBy: [],
+      clippedByAncestors: [],
+    });
+    expect(health.bodyLength).toBeGreaterThan(0);
+    expect(health.probeMs).toBeGreaterThanOrEqual(0);
+  });
+
+  it('lists the elements that make the page overflow sideways', () => {
+    mockViewport(400, 800);
+    Object.defineProperty(document.documentElement, 'scrollWidth', { value: 640, configurable: true });
+    mount(`<div class="wide card" data-testid="wide">Szeroki żółć</div><div data-testid="narrow">Wąski</div>`);
+    setRect(document.querySelector('[data-testid="wide"]')!, 0, 0, 640, 40);
+    setRect(document.querySelector('[data-testid="narrow"]')!, 0, 50, 300, 40);
+    const health = collectLayoutHealth();
+    expect(health.overflow).toBe(true);
+    expect(health.overflowing).toEqual([
+      { tag: 'div', testid: 'wide', cls: 'wide.card', right: 640, width: 640 },
+    ]);
+  });
+
+  it('reports a render error', () => {
+    mount(`<div data-testid="render-error">Błąd renderowania: żółć</div>`);
+    expect(collectLayoutHealth().renderError).toBe('Błąd renderowania: żółć');
+  });
+});
+
+describe('popups', () => {
+  function popup(): { menu: Element; item: Element } {
+    mockViewport(412, 915);
+    mount(`<div data-testid="host"><div role="menu" data-testid="zoom-menu">
+      <button role="menuitem" data-testid="zoom-100">100%</button></div></div>
+      <div data-testid="mobile-pill"></div>`);
+    const menu = document.querySelector('[data-testid="zoom-menu"]')!;
+    const item = document.querySelector('[data-testid="zoom-100"]')!;
+    setRect(menu, 100, 700, 200, 120);
+    setRect(item, 108, 710, 180, 40);
+    setRect(document.querySelector('[data-testid="host"]')!, 0, 0, 412, 915);
+    setRect(document.querySelector('[data-testid="mobile-pill"]')!, 8, 800, 396, 60);
+    return { menu, item };
+  }
+
+  it('flags a popup the phone’s pill is drawn over (the safe area is the window minus fixed chrome)', () => {
+    const { item } = popup();
+    const pill = document.querySelector('[data-testid="mobile-pill"]')!;
+    document.elementFromPoint = vi.fn((_x: number, y: number) => (y >= 800 ? pill : item));
+    const health = collectLayoutHealth();
+    expect(health.popups[0]!.coveredBy).toEqual(['mobile-pill']);
+    expect(health.clippedPopups).toHaveLength(1);
+  });
+
+  it('lets a popup that is above the pill cover it', () => {
+    const { menu, item } = popup();
+    document.elementFromPoint = vi.fn(() => menu.contains(item) ? item : menu);
+    const health = collectLayoutHealth();
+    expect(health.popups[0]!.coveredBy).toEqual([]);
+    expect(health.clippedPopups).toEqual([]);
+  });
+
+  it('flags a popup cut off by a scrolling ancestor (the PDF zoom menu in its toolbar)', () => {
+    const { item } = popup();
+    const host = document.querySelector('[data-testid="host"]') as HTMLElement;
+    host.style.overflow = 'auto';
+    setRect(host, 0, 0, 412, 740);
+    document.elementFromPoint = vi.fn(() => item);
+    const health = collectLayoutHealth();
+    expect(health.popups[0]!.clippedByAncestors).toEqual(['host:bottom']);
+    expect(health.clippedPopups).toHaveLength(1);
+  });
+
+  it('does not blame a clipping ancestor for a fixed popup', () => {
+    const { menu, item } = popup();
+    const host = document.querySelector('[data-testid="host"]') as HTMLElement;
+    host.style.overflow = 'hidden';
+    (menu as HTMLElement).style.position = 'fixed';
+    setRect(host, 0, 0, 412, 300);
+    document.elementFromPoint = vi.fn(() => item);
+    expect(collectLayoutHealth().popups[0]!.clippedByAncestors).toEqual([]);
+  });
+
+  it('inspectPopup measures one popup for the Node-side judge, with the same two new signals', () => {
+    const { item } = popup();
+    const pill = document.querySelector('[data-testid="mobile-pill"]')!;
+    const host = document.querySelector('[data-testid="host"]') as HTMLElement;
+    host.style.overflow = 'auto';
+    setRect(host, 0, 0, 412, 740);
+    document.elementFromPoint = vi.fn((_x: number, y: number) => (y >= 800 ? pill : item));
+    const raw = inspectPopup('[data-testid="zoom-menu"]')!;
+    expect(raw.objectName).toBe('zoom-menu');
+    expect(raw.viewport).toEqual({ width: 412, height: 915 });
+    expect(raw.rect).toMatchObject({ left: 100, top: 700, width: 200, height: 120 });
+    expect(raw.items).toEqual([
+      { objectName: 'zoom-100', text: '100%', visible: true, enabled: true, onScreen: true, obscured: false },
+    ]);
+    expect(raw.coveredBy).toEqual(['mobile-pill']);
+    expect(raw.clippedByAncestors).toEqual(['host:bottom']);
+    expect(inspectPopup('[data-testid="missing"]')).toBeNull();
+  });
+});

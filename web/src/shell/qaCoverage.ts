@@ -35,6 +35,11 @@ export interface QaCoverageHandle {
   recordSurface: (name: string) => void;
   recordMenu: (name: string) => void;
   recordAppearance: (profile: QaAppearanceProfile) => void;
+  /**
+   * The layout-health probe (`layoutProbe.ts`), loaded on the first call: one module serves the
+   * desktop remote control and the Android sweep over CDP, and the start-up bundle does not carry it.
+   */
+  layoutProbe: () => Promise<typeof import('./layoutProbe')>;
 }
 
 const destinations = new Set<string>();
@@ -165,6 +170,7 @@ function attachWindowHandle(): void {
     recordSurface: recordQaSurface,
     recordMenu: recordQaMenu,
     recordAppearance: recordQaAppearance,
+    layoutProbe: () => import('./layoutProbe'),
   };
 }
 

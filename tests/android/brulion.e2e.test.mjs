@@ -1291,6 +1291,20 @@ e2e('mobile QA sweep covers all reachable views, all 20 Android Settings section
     `automated mobile menus/sheets/popovers failed or missed: ${JSON.stringify(menuFails)}`,
   );
 
+  // DESIGN.md's rules (contrast, 44 px targets, focus return, hover-only controls, placeholders):
+  // every finding is in the reviewed allow-list (tests/android/layout-health-allow.json), and
+  // every entry of it still matches something.
+  assert.deepEqual(
+    report.layout.newFindings,
+    [],
+    `layout findings no allow-list entry excuses: ${JSON.stringify(report.layout.newFindings)}`,
+  );
+  assert.deepEqual(
+    report.layout.staleAllowEntries,
+    [],
+    `stale layout allow-list entries (delete them): ${JSON.stringify(report.layout.staleAllowEntries)}`,
+  );
+
   // Pairwise option matrix (theme x language x density x borderlessSheet x editorMode x viewport)
   // must achieve 100% 2-way coverage with zero runtime or layout anomalies.
   assert.equal(

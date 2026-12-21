@@ -311,6 +311,8 @@ export function evaluatePopupHealth({
   tolerancePx = 2,
   requireActionableItems = true,
   checkVerticalBounds = true,
+  coveredBy = [],
+  clippedByAncestors = [],
 } = {}) {
   const box = normalizeRect(rect);
   const vw = Number(viewport?.width ?? 0);
@@ -326,6 +328,8 @@ export function evaluatePopupHealth({
       placement,
       clippedEdges,
       obscuredItems: [],
+      coveredBy: [],
+      clippedByAncestors: [],
       actionableCount: 0,
       flippedVertical: false,
       shiftedHorizontal: false,
@@ -369,6 +373,15 @@ export function evaluatePopupHealth({
     }
   }
 
+  // Fixed chrome (the status bar, the phone's pill) drawn over the popup, and scrolling or clipping
+  // ancestors that cut it off: the popup is inside the window and still not all there to touch.
+  if (coveredBy.length > 0) {
+    issues.push(`${objectName}: covered by fixed chrome (${coveredBy.join(', ')})`);
+  }
+  if (clippedByAncestors.length > 0) {
+    issues.push(`${objectName}: clipped by an ancestor (${clippedByAncestors.join(', ')})`);
+  }
+
   const obscuredItems = [];
   let actionableCount = 0;
   for (const item of items ?? []) {
@@ -394,6 +407,8 @@ export function evaluatePopupHealth({
     placement,
     clippedEdges,
     obscuredItems,
+    coveredBy,
+    clippedByAncestors,
     actionableCount,
     flippedVertical,
     shiftedHorizontal,
@@ -414,6 +429,8 @@ export function evaluatePopupHealth({
  * @param {Array<{ bucket: string, id: string, status: 'PASS' | 'BUG' | 'BLOCKED', note?: string, screenshot?: string }>} [extra.probeResults]
  * @param {Array<Record<string, unknown>>} [extra.observedMatrixRows]
  * @param {Array<{ where: string, message: string }>} [extra.anomalies]
+ * @param {{ findings: object[], newFindings: object[], allowed: object[], staleAllowEntries: object[] } | null} [extra.layout]
+ *   the layout-health tracker's report (`createLayoutTracker(...).report()`), kept in the report
  */
 export function evaluateCoverage(manifest, runtimeSnapshot, extra = {}) {
   const {
@@ -422,6 +439,7 @@ export function evaluateCoverage(manifest, runtimeSnapshot, extra = {}) {
     probeResults = [],
     observedMatrixRows = [],
     anomalies = [],
+    layout = null,
   } = extra;
 
   const filtered = filterSurfaceEntries(manifest, { domain, platform });
@@ -529,7 +547,25 @@ export function evaluateCoverage(manifest, runtimeSnapshot, extra = {}) {
     pairwise,
     buckets,
     anomalies,
+    layout: layout ?? { findings: [], newFindings: [], allowed: [], staleAllowEntries: [] },
   };
+}
+
+/**
+ * Whether a coverage report fails the layout gate: findings no allow-list entry excuses, or
+ * entries nothing matched on a full run. Returns the reasons (empty when it passes).
+ */
+export function layoutGateFailures(report) {
+  const failures = [];
+  const fresh = report?.layout?.newFindings ?? [];
+  const stale = report?.layout?.staleAllowEntries ?? [];
+  if (fresh.length > 0) {
+    failures.push(`${fresh.length} new layout finding(s) not in the reviewed allow-list`);
+  }
+  if (stale.length > 0) {
+    failures.push(`${stale.length} stale layout allow-list entr${stale.length === 1 ? 'y' : 'ies'}`);
+  }
+  return failures;
 }
 
 // --- Markdown renderers -----------------------------------------------------------------------
@@ -642,6 +678,38 @@ export function renderCoverageReportMarkdown(report) {
     lines.push('', '## Anomalies & runtime errors', '');
     for (const a of anomalies) {
       lines.push(`- **${escapeCell(a.where)}**: ${escapeCell(a.message)}`);
+    }
+  }
+
+  const layout = report.layout ?? { findings: [], newFindings: [], allowed: [], staleAllowEntries: [] };
+  lines.push(
+    '',
+    '## Layout findings (DESIGN.md)',
+    '',
+    `${layout.findings.length} finding(s): ${layout.newFindings.length} new, ${layout.allowed.length} allowed by ` +
+      `\`tests/android/layout-health-allow.json\`, ${layout.staleAllowEntries.length} stale allow-list entr` +
+      `${layout.staleAllowEntries.length === 1 ? 'y' : 'ies'}.`,
+  );
+  const shown = [
+    ...layout.newFindings.map((f) => ({ ...f, status: '**NEW**' })),
+    ...layout.allowed.map((f) => ({ ...f, status: 'allowed' })),
+  ];
+  if (shown.length > 0) {
+    lines.push('', '| Surface | Kind | Status | Element | Detail | Rule |', '|---|---|---|---|---|---|');
+    for (const f of shown.slice(0, 200)) {
+      const detail = Object.entries(f.detail ?? {})
+        .map(([k, v]) => `${k}=${v}`)
+        .join(' ');
+      lines.push(
+        `| \`${escapeCell(f.surface)}\` | ${f.kind} | ${f.status} | ${escapeCell(f.objectName || f.text || '–')} | ${escapeCell(detail || f.text || '')} | ${escapeCell(f.rule ?? '')} |`,
+      );
+    }
+    if (shown.length > 200) lines.push('', `… and ${shown.length - 200} more (see qa-report.json)`);
+  }
+  if (layout.staleAllowEntries.length > 0) {
+    lines.push('', '### Stale allow-list entries (delete them)', '');
+    for (const e of layout.staleAllowEntries) {
+      lines.push(`- #${e.index} \`${e.kind}\` on \`${escapeCell(e.surface)}\`: \`${escapeCell(e.pattern)}\``);
     }
   }
 

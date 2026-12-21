@@ -94,6 +94,19 @@ test('desktop QA sweep covers all automated views, all 19 desktop Settings secti
     `automated desktop native checks failed: ${JSON.stringify(nativeFails)}`,
   );
 
+  // DESIGN.md's rules (contrast, target size, focus return, hover-only controls, placeholders):
+  // every finding is in the reviewed allow-list, and every entry of it still matches something.
+  assert.deepEqual(
+    report.layout.newFindings,
+    [],
+    `layout findings no allow-list entry excuses: ${JSON.stringify(report.layout.newFindings)}`,
+  );
+  assert.deepEqual(
+    report.layout.staleAllowEntries,
+    [],
+    `stale layout allow-list entries (delete them): ${JSON.stringify(report.layout.staleAllowEntries)}`,
+  );
+
   assert.equal(
     report.pairwise.ok,
     true,

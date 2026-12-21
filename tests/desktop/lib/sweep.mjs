@@ -6,7 +6,8 @@
 // loopback TCP port on Windows), seeds the kitchen-sink QA vault, sweeps every automated desktop
 // destination, all 19 desktop Settings sections, desktop chrome surfaces, automated overlays,
 // Focus Mode, and the 8-profile 2-way pairwise option matrix, checking `layoutHealth` (zero
-// `render-error`, zero horizontal overflow) and `qaCoverage`, and writing `qa-report.{md,json}`.
+// `render-error`, zero horizontal overflow, the DESIGN.md findings against the reviewed allow-list
+// of `tests/android/layout-health-allow.json`) and `qaCoverage`, and writing `qa-report.{md,json}`.
 //
 // Zero external dependencies (Node 22 stdlib only).
 
@@ -21,6 +22,12 @@ import {
   optionMatrixForPlatform,
   renderCoverageReportMarkdown,
 } from '../../android/lib/mobile-qa.mjs';
+import {
+  applyLayoutIssues,
+  createLayoutTracker,
+  loadLayoutAllowList,
+  validateLayoutAllowList,
+} from '../../android/lib/layout-health.mjs';
 import { buildQaVaultSpec, writeQaVaultToDir } from '../../android/lib/qa-vault.mjs';
 import { canScreenshot, sleep, until } from './app.mjs';
 
@@ -169,6 +176,14 @@ export async function verifyDesktopPopup(
           `${bad.objectName || id}: layoutHealth reported obscured ${bad.obscuredItems.join(', ')}`,
         );
       }
+      if (Array.isArray(bad.coveredBy) && bad.coveredBy.length > 0) {
+        issues.push(`${bad.objectName || id}: covered by fixed chrome (${bad.coveredBy.join(', ')})`);
+      }
+      if (Array.isArray(bad.clippedByAncestors) && bad.clippedByAncestors.length > 0) {
+        issues.push(
+          `${bad.objectName || id}: clipped by an ancestor (${bad.clippedByAncestors.join(', ')})`,
+        );
+      }
     }
   }
 
@@ -206,6 +221,8 @@ export async function verifyDesktopPopup(
     issues,
     shotFile,
     health: healthSummary,
+    // The page's whole reading while the popup was open: the sweep judges its DESIGN.md findings.
+    layoutHealth: st.layoutHealth ?? null,
   };
 }
 
@@ -345,10 +362,19 @@ export async function runDesktopQaSweep(
     screenshots = true,
     maxMatrixProfiles = null,
     manifestPath,
+    layoutAllowList = null,
   } = {},
 ) {
   const manifest = await loadSurfaceManifest(manifestPath);
   const filtered = filterSurfaceEntries(manifest, { domain, platform: 'desktop' });
+  // The reviewed allow-list of layout findings (tests/android/layout-health-allow.json): only a
+  // run of everything can say that an entry went stale.
+  const allowList = validateLayoutAllowList(layoutAllowList ?? (await loadLayoutAllowList()), manifest);
+  const layout = createLayoutTracker({
+    list: allowList,
+    platform: 'desktop',
+    fullRun: domain === null && includeMatrix && !maxMatrixProfiles,
+  });
   const probeResults = [];
   const anomalies = [];
   const observedMatrixRows = [];
@@ -396,6 +422,22 @@ export async function runDesktopQaSweep(
     await app.idle();
   }
 
+  // An app that ran before this sweep may hold focus findings of its own: they are not the sweep's.
+  layout.baseline(initialState.layoutHealth);
+
+  /**
+   * After an overlay was closed: did the focus come back? The probe judges it once the page has
+   * settled; what it finds is an issue of the surface that was just closed.
+   */
+  const checkFocusAfterClose = async (bucket, id) => {
+    await sleep(350);
+    const st = await app.state().catch(() => null);
+    return layout.read(`${bucket}/${id}`, st?.layoutHealth, { kinds: ['focus-lost'] });
+  };
+  const applyFocusAfterClose = async (bucket, id) => {
+    applyLayoutIssues(probeResults, anomalies, bucket, id, await checkFocusAfterClose(bucket, id));
+  };
+
   const recordHealth = async (bucket, id, shotName) => {
     await app.idle().catch(() => {});
     const st = await app.state();
@@ -413,6 +455,7 @@ export async function runDesktopQaSweep(
       issues.push(`horizontal overflow ${health.scrollWidth} > ${health.clientWidth}`);
     }
     if (health.bodyLength === 0) issues.push('empty rendered document body');
+    issues.push(...layout.read(`${bucket}/${id}`, st.layoutHealth));
 
     if (issues.length > 0) {
       for (const msg of issues) anomalies.push({ where: `${bucket}/${id}`, message: msg });
@@ -551,6 +594,7 @@ export async function runDesktopQaSweep(
         }
         await recordHealth('overlays', overlayId, `qa-desktop-overlay-${overlayId}`);
         await closeAllPopups(app);
+        await applyFocusAfterClose('overlays', overlayId);
       } catch (err) {
         anomalies.push({ where: `overlays/${overlayId}`, message: err.message });
         probeResults.push({
@@ -641,6 +685,11 @@ export async function runDesktopQaSweep(
       (filtered.menus ?? []).filter((m) => m.automated === 'auto').map((m) => m.id),
     );
     const recordMenuResult = (id, res) => {
+      // What the page showed with the menu open is judged by DESIGN.md's rules too.
+      const layoutIssues = layout.read(`menus/${id}`, res.layoutHealth);
+      if (layoutIssues.length > 0) {
+        res = { ...res, ok: false, issues: [...res.issues, ...layoutIssues] };
+      }
       if (res.ok) {
         const meta = [
           res.health?.placement ? `placement=${res.health.placement}` : null,
@@ -673,7 +722,14 @@ export async function runDesktopQaSweep(
       try {
         await closeAllPopups(app);
         const res = await fn();
-        recordMenuResult(id, res);
+        await app.idle().catch(() => {});
+        const focusIssues = await checkFocusAfterClose('menus', id);
+        recordMenuResult(
+          id,
+          focusIssues.length > 0
+            ? { ...res, ok: false, issues: [...res.issues, ...focusIssues] }
+            : res,
+        );
       } catch (err) {
         const shotFile = await takeShot(`qa-desktop-menu-${id}-ERR`);
         anomalies.push({ where: `menus/${id}`, message: err.message });
@@ -692,6 +748,21 @@ export async function runDesktopQaSweep(
       await navigateDesktopDestination(app, { id: 'page' });
       await app.waitFor({ objectName: 'page-view' }, 20_000);
       await app.idle();
+    };
+
+    // Bring an in-page element comfortably into the upper viewport before opening an in-flow
+    // toolbar or popover so short CI runner displays (e.g. 1024x656 macOS, 1028x749 Windows) do
+    // not leave the trigger perched right above the bottom status bar before the probe opens it.
+    const scrollIntoUpperViewport = async (objectName, minClearanceBelow = 280) => {
+      for (let attempt = 0; attempt < 4; attempt += 1) {
+        const [el] = await app.find({ objectName }).catch(() => []);
+        const st = await app.state().catch(() => null);
+        const vh = st?.window?.height ?? 800;
+        if (!el?.geometry || vh - el.geometry.y >= minClearanceBelow) return;
+        const delta = Math.max(120, Math.round(minClearanceBelow - (vh - el.geometry.y) + 60));
+        await app.control.call('scroll', { objectName: 'page-view', dy: delta }).catch(() => {});
+        await app.idle().catch(() => {});
+      }
     };
 
     const pointInsideRect = (x, y, rect, pad = 12) =>
@@ -730,6 +801,7 @@ export async function runDesktopQaSweep(
         await openSeededOverviewPage();
         await app.waitFor({ objectName: 'image-embed-0' }, 15_000);
         await app.waitFor({ objectName: 'image-toolbar-toggle-0' }, 15_000);
+        await scrollIntoUpperViewport('image-embed-0', 220);
         return verifyDesktopPopup(app, {
           id: 'image-embed-toolbar',
           openFn: async () => {
@@ -921,6 +993,7 @@ export async function runDesktopQaSweep(
           id: 'table-column-popover',
           openFn: async () => {
             await app.waitFor({ objectName: 'itable-cell-0-0' }, 15_000);
+            await scrollIntoUpperViewport('itable-cell-0-0', 360);
             await app.click({ objectName: 'itable-cell-0-0' });
             await app.waitFor({ objectName: 'itable-col-menu-0' }, 10_000);
             await app.click({ objectName: 'itable-col-menu-0' });
@@ -1164,6 +1237,7 @@ export async function runDesktopQaSweep(
           status: 'PASS',
           note: 'Ctrl+K, Ctrl+O, and Escape round-tripped cleanly',
         });
+        await applyFocusAfterClose('nativeDesktop', 'desktop-keyboard-shortcuts');
       } catch (err) {
         anomalies.push({ where: 'nativeDesktop/desktop-keyboard-shortcuts', message: err.message });
         probeResults.push({
@@ -1204,6 +1278,11 @@ export async function runDesktopQaSweep(
           await navigateDesktopDestination(app, dest);
           const st = await app.state();
           const health = st.layoutHealth ?? { overflow: false, renderError: null };
+          // Findings do not cost the profile its pairwise coverage: the report's layout gate
+          // fails on any that no allow-list entry excuses.
+          for (const message of layout.read(`matrix/${dest.id}`, st.layoutHealth)) {
+            anomalies.push({ where: `matrix[${tag}]/${dest.id}`, message });
+          }
           if (health.renderError || health.overflow) {
             profileOk = false;
             anomalies.push({
@@ -1245,6 +1324,7 @@ export async function runDesktopQaSweep(
     probeResults,
     observedMatrixRows,
     anomalies,
+    layout: layout.report(),
   });
 
   const markdown = renderCoverageReportMarkdown(report);

@@ -14,6 +14,7 @@ import {
   type UiItem,
 } from './ipcDomBridge';
 import { ViewErrorBoundary } from './ErrorBoundary';
+import { stopFocusTracking } from './focusReturnTracker';
 import { inputTimings, parseKeySequence, strokesForText } from './ipcDomInput';
 import { startIpcToastLog } from './ipcToastLog';
 import { installJsErrorLog, type JsErrorSnapshot } from './jsErrorLog';
@@ -84,6 +85,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  stopFocusTracking();
   document.body.innerHTML = '';
   vi.restoreAllMocks();
 });
@@ -400,6 +402,21 @@ describe('a laid-out window', () => {
     expect(refused.errorDetails).toMatchObject({ window: { width: 800, height: 600 } });
     expect(heardLost).toEqual([]);
     expect((await ask('click', { x: 900, y: 10 })).errorCode).toBe('bad_params');
+  });
+
+  it('scrolls an item out from under a fixed bar (the phone’s pill) before it touches it', async () => {
+    mount(`<button data-testid="low">Nisko żółć</button><div data-testid="pill"></div>`);
+    const low = byId('low');
+    const pill = byId('pill');
+    const rects = new Map<Element, DOMRect>([[low, new DOMRect(10, 560, 100, 30)]]);
+    layOut(rects, (_x, y) => (y >= 540 ? pill : low));
+    low.scrollIntoView = vi.fn(() => {
+      rects.set(low, new DOMRect(10, 285, 100, 30));
+    });
+
+    const reached = await ok<{ y: number }>('click', { objectName: 'low' });
+    expect(low.scrollIntoView).toHaveBeenCalledTimes(1);
+    expect(reached.y).toBe(300);
   });
 });
 
@@ -1182,6 +1199,23 @@ describe('what the window shows (state)', () => {
     } finally {
       stop();
     }
+  });
+
+  it('serves the layout probe through uiState.layoutHealth and starts watching the focus', async () => {
+    mount(`<div style="background-color: #ffffff"><p data-testid="faded" style="color: #aaaaaa">Zażółć {name}</p></div>`);
+    const state = await ok<{
+      layoutHealth: {
+        findings: { kind: string; objectName: string }[];
+        thresholds: { touchTargetPx: number; textContrast: number };
+        checks: { focusReturn: { tracking: boolean }; contrast: { scanned: number } };
+        probeMs: number;
+      };
+    }>('uiState');
+    expect(state.layoutHealth.thresholds).toMatchObject({ touchTargetPx: 44, textContrast: 4.5 });
+    expect(state.layoutHealth.checks.focusReturn.tracking).toBe(true);
+    expect(state.layoutHealth.checks.contrast.scanned).toBeGreaterThan(0);
+    expect(state.layoutHealth.findings.map((f) => f.kind)).toEqual(['contrast', 'placeholder']);
+    expect(state.layoutHealth.probeMs).toBeGreaterThanOrEqual(0);
   });
 
   it('reports a render-error banner through uiState.layoutHealth', async () => {

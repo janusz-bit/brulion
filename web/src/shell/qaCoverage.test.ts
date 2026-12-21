@@ -129,4 +129,16 @@ describe('qaCoverage', () => {
       wrap.remove();
     }
   });
+
+  it('lets a driver load the layout probe on demand through the window handle', async () => {
+    const handle = window.__BRULION_QA_COVERAGE__!;
+    const probe = await handle.layoutProbe();
+    expect(typeof probe.collectLayoutHealth).toBe('function');
+    expect(typeof probe.inspectPopup).toBe('function');
+    expect(typeof probe.startFocusTracking).toBe('function');
+    expect(typeof probe.focusFindingsSince).toBe('function');
+    const health = probe.collectLayoutHealth();
+    expect(health.thresholds.touchTargetPx).toBe(44);
+    expect(Array.isArray(health.findings)).toBe(true);
+  });
 });
