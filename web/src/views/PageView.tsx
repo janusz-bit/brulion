@@ -1462,26 +1462,47 @@ export function PageView({
     applyEditorSourceModeRef.current?.(editorSourceMode);
   }, [editorSourceMode]);
 
-  // Keep `.source-highlight` text wrap width identical to the textarea when a classic/custom
+  // Keep `.source-highlight` text wrap width aligned with the textarea when a classic/custom
   // vertical scrollbar appears or disappears (without forcing a permanent scrollbar on short notes).
-  useLayoutEffect(() => {
-    if (editorView !== 'source') return;
+  // Note: `offsetWidth`/`clientWidth` are integer-rounded, so fractional zoom (e.g. 125%) can still
+  // differ by a subpixel on lines sitting right on the wrap edge.
+  const syncSourceScrollbarRef = useRef<(() => void) | null>(null);
+  useEffect(() => {
+    if (editorView !== 'source') {
+      syncSourceScrollbarRef.current = null;
+      return;
+    }
     const ta = sourceTextareaRef.current;
     const hi = sourceHighlightRef.current;
-    if (!ta || !hi) return;
+    if (!ta || !hi) {
+      syncSourceScrollbarRef.current = null;
+      return;
+    }
+    const cs = window.getComputedStyle(ta);
+    const borders =
+      (Number.parseFloat(cs.borderLeftWidth) || 0) +
+      (Number.parseFloat(cs.borderRightWidth) || 0);
     const syncScrollbarGutter = () => {
-      const cs = window.getComputedStyle(ta);
-      const borders =
-        (Number.parseFloat(cs.borderLeftWidth) || 0) +
-        (Number.parseFloat(cs.borderRightWidth) || 0);
       const scrollbarWidth = Math.max(0, Math.round(ta.offsetWidth - ta.clientWidth - borders));
       hi.style.setProperty('--source-scrollbar-w', `${scrollbarWidth}px`);
     };
+    syncSourceScrollbarRef.current = syncScrollbarGutter;
     syncScrollbarGutter();
-    if (typeof ResizeObserver === 'undefined') return;
+    if (typeof ResizeObserver === 'undefined') {
+      return () => {
+        syncSourceScrollbarRef.current = null;
+      };
+    }
     const observer = new ResizeObserver(syncScrollbarGutter);
     observer.observe(ta);
-    return () => observer.disconnect();
+    return () => {
+      observer.disconnect();
+      syncSourceScrollbarRef.current = null;
+    };
+  }, [editorView, page?.id]);
+  useLayoutEffect(() => {
+    if (editorView !== 'source') return;
+    syncSourceScrollbarRef.current?.();
   }, [editorView, sourceDraft, page?.id]);
 
   useEffect(() => {

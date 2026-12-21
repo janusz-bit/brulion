@@ -399,4 +399,87 @@ describe('Source mode setting in the journal', () => {
     });
     await waitFor(() => expect(source.value).toBe(externalEdit));
   });
+
+  it('savePageContent keeps newer journalDays blocks for the saved day while still updating if another day changed during followUps', async () => {
+    const base = createMockTransport({ language: 'en' });
+    let releaseBacklinks: (() => void) | null = null;
+    let interceptBacklinks = false;
+    const transport: RpcTransport = {
+      kind: base.kind,
+      async call<M extends RpcMethodName>(method: M, params: RpcParams<M>): Promise<RpcResult<M>> {
+        if (method === 'page.backlinks' && interceptBacklinks) {
+          interceptBacklinks = false;
+          const result = await base.call(method, params);
+          await new Promise<void>((resolve) => {
+            releaseBacklinks = resolve;
+          });
+          return result;
+        }
+        return base.call(method, params);
+      },
+      // Disable background vault-changed events so the test directly verifies `savePageContent`'s
+      // own `journalDays` patch rather than an async `refreshCoreData()` reload masking it.
+      subscribe: () => () => {},
+    };
+
+    render(<App client={new BrulionClient(transport)} />);
+    await screen.findByTestId('journal-view');
+
+    const savedDayId = 'journal-2026-12-04';
+    const otherDayId = useAppStore
+      .getState()
+      .journalDays.find((d) => d.pageId !== savedDayId)!.pageId;
+
+    // Open the journal day as activePage so `savePageContent` takes the `stillMain()` followUps path.
+    await openPage(savedDayId);
+
+    // Case 1: another day changes in `journalDays` during `followUps` -> saved day must STILL update.
+    interceptBacklinks = true;
+    const save1 = useAppStore
+      .getState()
+      .savePageContent(savedDayId, '- Zaktualizowany wpis ąćęłńóśźż');
+    await waitFor(() => expect(releaseBacklinks).not.toBeNull());
+    act(() => {
+      useAppStore.setState((state) => ({
+        journalDays: state.journalDays.map((day) =>
+          day.pageId === otherDayId
+            ? { ...day, blocks: [...day.blocks, { id: 'other-day-edit', text: 'inny dzień', indent: 0 }] }
+            : day,
+        ),
+      }));
+    });
+    act(() => {
+      releaseBacklinks?.();
+      releaseBacklinks = null;
+    });
+    await save1;
+    const dayAfterCase1 = useAppStore
+      .getState()
+      .journalDays.find((d) => d.pageId === savedDayId)!;
+    expect(dayAfterCase1.blocks.some((b) => b.text.includes('Zaktualizowany wpis ąćęłńóśźż'))).toBe(
+      true,
+    );
+
+    // Case 2: the saved day itself gets newer blocks in `journalDays` during `followUps` -> must NOT overwrite.
+    interceptBacklinks = true;
+    const save2 = useAppStore.getState().savePageContent(savedDayId, '- Starsza odpowiedź');
+    await waitFor(() => expect(releaseBacklinks).not.toBeNull());
+    const newerBlocks = [{ id: 'newer-event-block', text: 'Nowszy blok ze zdarzenia', indent: 0 }];
+    act(() => {
+      useAppStore.setState((state) => ({
+        journalDays: state.journalDays.map((day) =>
+          day.pageId === savedDayId ? { ...day, blocks: newerBlocks } : day,
+        ),
+      }));
+    });
+    act(() => {
+      releaseBacklinks?.();
+      releaseBacklinks = null;
+    });
+    await save2;
+    const dayAfterCase2 = useAppStore
+      .getState()
+      .journalDays.find((d) => d.pageId === savedDayId)!;
+    expect(dayAfterCase2.blocks).toEqual(newerBlocks);
+  });
 });

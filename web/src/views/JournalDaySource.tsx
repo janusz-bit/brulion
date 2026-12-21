@@ -63,7 +63,13 @@ export function JournalDaySource({ pageId, heading, revision }: JournalDaySource
   const save = useCallback((): Promise<void> => {
     clearTimer();
     const targetPageId = pageIdRef.current;
-    if (draftRef.current === savedRef.current) return queueRef.current;
+    if (draftRef.current === savedRef.current) {
+      if (inFlightRef.current === 0 && reloadPendingRef.current && mountedRef.current) {
+        reloadPendingRef.current = false;
+        setReloadTick((n) => n + 1);
+      }
+      return queueRef.current;
+    }
     inFlightRef.current += 1;
     const run = async () => {
       try {
