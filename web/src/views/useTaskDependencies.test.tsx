@@ -2,13 +2,13 @@ import { act, cleanup, renderHook, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { BrulionClient, EditorBlock, EditorCommand, TaskItem } from '@/rpc';
 import { useAppStore } from '@/store/appStore';
-import { findTaskBlock, lineSaysTask, useTaskDependencies } from './useTaskDependencies';
+import { findTaskBlock, useTaskDependencies } from './useTaskDependencies';
 
 const PAGE = 'Projekty/Żółw.md';
 const OTHER_PAGE = 'Zakupy.md';
 
 function block(line: number, text: string, extra: Partial<EditorBlock> = {}): EditorBlock {
-  return { id: `blk-${line}`, indent: 0, text, isTask: true, line, ...extra };
+  return { id: `blk-${line}`, indent: 0, text, isTask: true, taskText: text, line, ...extra };
 }
 
 function task(pageId: string, line: number, text: string): TaskItem {
@@ -180,31 +180,33 @@ describe('useTaskDependencies', () => {
   });
 });
 
-describe('lineSaysTask', () => {
-  it.each([
-    ['Zażółcić gęślą jaźń', 'Zażółcić gęślą jaźń'],
-    ['Raport — łódź ⛔ zazolc,zolw 📅 2099-12-30 #raport', 'Raport — łódź #raport'],
-    ['[#A] Podlać kwiaty 🔁 every week on Monday 📅 2026-12-28', 'Podlać kwiaty'],
-    ['Zadzwonić %%numer w notatkach%% do mamy ⏰ 2026-10-15 09:00', 'Zadzwonić do mamy'],
-    ['**Ważne** `📅 2026-10-15` [[Link]] 📅 2026-10-16', '**Ważne** `📅 2026-10-15` [[Link]]'],
-    ['Kupić mąkę\n  opis pod zadaniem', 'Kupić mąkę'],
-  ])('is true for the line %j of the task %j', (line, text) => {
-    expect(lineSaysTask(line, text)).toBe(true);
-  });
-
-  it.each([
-    ['Kupić mąkę i cukier', 'Kupić mąkę'],
-    ['Kupić', 'Kupić mąkę'],
-    ['mąkę Kupić', 'Kupić mąkę'],
-    ['Nie kupić mąkę', 'kupić mąkę'],
-    ['', 'Kupić mąkę'],
-  ])('is false for the line %j of the task %j', (line, text) => {
-    expect(lineSaysTask(line, text)).toBe(false);
-  });
-
-  it('finds the block by its line and its words', () => {
+describe('findTaskBlock', () => {
+  it('finds the block by its line and the words the parser read on it', () => {
     expect(findTaskBlock(REPORT_BLOCKS, REPORT)?.id).toBe('blk-0');
     expect(findTaskBlock(REPORT_BLOCKS, task(PAGE, 1, 'Przygotować raport'))).toBeNull();
     expect(findTaskBlock(REPORT_BLOCKS, { ...REPORT, id: 'bez-linii' })).toBeNull();
+  });
+
+  it.each([
+    ['Podlać kwiaty SCHEDULED: <2026-10-15 Thu>', 'Podlać kwiaty'],
+    ['Napisać %%o tym w mailu%% w poniedziałek', 'Napisać w poniedziałek'],
+    ['Zadzwonić📅 2026-10-15', 'Zadzwonić'],
+    ['📅 2026-12-24', ''],
+  ])('finds the task of the line %j, whatever its metadata looks like', (text, taskText) => {
+    const blocks = [block(0, text, { taskText })];
+    expect(findTaskBlock(blocks, task(PAGE, 0, taskText))?.id).toBe('blk-0');
+  });
+
+  it.each([
+    'Napisać — nowy artykuł o ogrodzie',
+    'Napisać (pilne) sprawozdanie',
+    'Napisać **inny** list',
+  ])('is not taken in by another task that begins with the same word: %j', (text) => {
+    expect(findTaskBlock([block(0, text)], task(PAGE, 0, 'Napisać'))).toBeNull();
+  });
+
+  it('knows no task on a line that is none', () => {
+    const plain: EditorBlock = { id: 'blk-0', indent: 0, text: 'Kupić mąkę', line: 0 };
+    expect(findTaskBlock([plain], task(PAGE, 0, 'Kupić mąkę'))).toBeNull();
   });
 });

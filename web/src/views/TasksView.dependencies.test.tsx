@@ -29,6 +29,7 @@ function taskBlock(line: number, text: string, extra: Partial<EditorBlock> = {})
     isTask: true,
     done: false,
     taskStatus: 'todo',
+    taskText: text,
     line,
     ...extra,
   };

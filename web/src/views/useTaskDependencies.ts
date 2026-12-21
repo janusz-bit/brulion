@@ -18,38 +18,16 @@ export function taskLineFromId(taskId: string): number | null {
 }
 
 /**
- * Whether a block's line still says the listed task: the task's words in order, and besides them
- * only what the parser takes out of a task's text (`📅 …`, `⛔ …`, `[#A]`, `%%…%%`), which never
- * begins with a letter or a digit.
- */
-export function lineSaysTask(blockText: string, taskText: string): boolean {
-  const wordsOf = (text: string) => text.split(/\s+/).filter(Boolean);
-  const words = wordsOf(taskText);
-  let next = 0;
-  let inMetadata = false;
-  for (const token of wordsOf(blockText.split('\n', 1)[0] ?? '')) {
-    if (next < words.length && token === words[next]) {
-      next += 1;
-      inMetadata = false;
-    } else if (inMetadata || !/^[\p{L}\p{N}]/u.test(token)) {
-      inMetadata = true;
-    } else {
-      return false;
-    }
-  }
-  return next === words.length;
-}
-
-/**
  * The task block of `blocks` that the list's `task` stands for, if the page still has it there. The
  * list can be older than the page: after a line was added or removed above, the same line number is
- * another task, whose blockers must not be edited in this one's name.
+ * another task, whose blockers must not be edited in this one's name. Both texts come from the
+ * Markdown parser (`taskText`), so they are the same words or another task.
  */
 export function findTaskBlock(blocks: readonly EditorBlock[], task: TaskItem): EditorBlock | null {
   const line = taskLineFromId(task.id);
   if (line === null) return null;
   const block = blocks.find((candidate) => candidate.isTask === true && candidate.line === line);
-  return block && lineSaysTask(block.text, task.text) ? block : null;
+  return block?.taskText === task.text ? block : null;
 }
 
 interface PageBlocks {

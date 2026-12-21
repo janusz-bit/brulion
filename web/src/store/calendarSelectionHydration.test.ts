@@ -29,7 +29,7 @@ function gate() {
  * says it has been asked), so that a day picked while the load is on its way is not a matter of
  * timing.
  */
-function shellHolding(held: RpcMethodName) {
+function shellHolding(held: RpcMethodName, options: { journalToday?: string } = {}) {
   const base = createMockTransport({ language: 'pl' });
   const hold = gate();
   const askedGate = gate();
@@ -42,7 +42,15 @@ function shellHolding(held: RpcMethodName) {
         askedGate.release();
         await hold.opened;
       }
-      return base.call(method, params);
+      const answer = await base.call(method, params);
+      if (method === 'journal.list' && options.journalToday) {
+        const journal = answer as RpcResult<'journal.list'>;
+        return {
+          ...journal,
+          todaySummary: { ...journal.todaySummary, date: options.journalToday },
+        } as RpcResult<M>;
+      }
+      return answer;
     },
     subscribe: (listener) => base.subscribe(listener),
   };
@@ -101,6 +109,22 @@ describe('the day picked in the calendar while a notebook is still loading', () 
     expect(store().selectedCalendarDate).toBe('2026-12-24');
   });
 
+  it('stays selected when it was picked before the second half of the load began', async () => {
+    // Read with the pages and the journal of the opened notebook, before `templates.list` above.
+    const shell = shellHolding('calendar.range');
+    await store().bootstrap(shell.client);
+    shell.startHolding();
+    const opening = store().openVault('/tmp/zażółć-gęślą-jaźń');
+    await shell.reached;
+    expect(store().vaultPath).toBe('/tmp/zażółć-gęślą-jaźń');
+
+    store().setSelectedCalendarDate('2026-12-24');
+    shell.release();
+    await opening;
+
+    expect(store().selectedCalendarDate).toBe('2026-12-24');
+  });
+
   it('moves an untouched selection to the opened notebook’s today, which is the shell’s', async () => {
     const shell = shellHolding('templates.list');
     await store().bootstrap(shell.client);
@@ -129,5 +153,21 @@ describe('the day picked in the calendar while a notebook is still loading', () 
     await starting;
     await vi.waitFor(() => expect(store().calendarToday).toBe(SHELL_TODAY));
     expect(store().selectedCalendarDate).toBe('2026-12-09');
+  });
+
+  it('keeps the day on show at the first start when the user picks that very day', async () => {
+    // The day changed between the two answers: the journal's today is not the calendar's yet.
+    const shell = shellHolding('calendar.range', { journalToday: BROWSER_TODAY });
+    shell.startHolding();
+    const starting = store().bootstrap(shell.client);
+    await shell.reached;
+    expect(store().selectedCalendarDate).toBe(BROWSER_TODAY);
+
+    store().setSelectedCalendarDate(BROWSER_TODAY);
+    shell.release();
+    await starting;
+
+    await vi.waitFor(() => expect(store().calendarToday).toBe(SHELL_TODAY));
+    expect(store().selectedCalendarDate).toBe(BROWSER_TODAY);
   });
 });

@@ -2727,6 +2727,7 @@ async function hydrateBootstrapData(args: {
   bootstrap: LatestTicket;
   vaultPath: string;
   todayIso: string;
+  dayTicket: LatestTicket;
   extensionsKnown: boolean;
   pageStarts: boolean;
   hasAiConfigStore: boolean;
@@ -2738,6 +2739,7 @@ async function hydrateBootstrapData(args: {
     bootstrap,
     vaultPath,
     todayIso,
+    dayTicket,
     extensionsKnown,
     pageStarts,
     hasAiConfigStore,
@@ -2865,7 +2867,7 @@ async function hydrateBootstrapData(args: {
       ({ res, range }) => {
         set((state) => ({
           calendarToday: res.today,
-          ...(state.selectedCalendarDate === todayIso ? { selectedCalendarDate: res.today } : {}),
+          ...(dayTicket.isCurrent() ? { selectedCalendarDate: res.today } : {}),
           ...(state.habitsToday === todayIso ? { habitsToday: res.today } : {}),
           ...(calendarTicket.isCurrent()
             ? {
@@ -2912,14 +2914,12 @@ async function reloadVaultSecondaryData(
       | Partial<AppState>
       | ((state: AppState) => AppState | Partial<AppState>),
   ) => void,
+  dayTicket: LatestTicket,
 ): Promise<void> {
   // Reading `canvas-main` of the notebook just opened supersedes any board read or save still on
   // its way from the previous notebook; a board read or save started after this one wins.
   const canvasTicket = canvasLoadGuard.begin();
   set({ canvasRequestedId: null });
-  // The notebook just opened starts on its today (below), unless the user picks a day in the
-  // calendar while the calls are still on their way.
-  const dayTicket = calendarPickGuard.begin();
   const [
     cmdList,
     habitsRes,
@@ -3865,6 +3865,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         return;
       }
       const todayIso = journal.todaySummary.date || currentIsoDate();
+      const dayTicket = calendarPickGuard.begin();
 
       const nativeCleanups: Array<() => void> = [subscribeSystemColorScheme()];
       if (isDesktopTauri(boot.platform)) {
@@ -3994,6 +3995,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         bootstrap: myBootstrap,
         vaultPath: boot.vaultPath,
         todayIso,
+        dayTicket,
         extensionsKnown: extensionsRes !== null,
         pageStarts,
         hasAiConfigStore,
@@ -8145,6 +8147,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     if (!client) return;
     const needsFullHydration = get().settings === null;
     const status = await client.call('vault.open', { path });
+    const dayTicket = calendarPickGuard.begin();
     set({
       ...createVaultScopedResetState(),
       vaultPath: status.path,
@@ -8159,7 +8162,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       await get().bootstrap(client);
     } else {
       await get().refreshCoreData();
-      await reloadVaultSecondaryData(client, status.path, get, set);
+      await reloadVaultSecondaryData(client, status.path, get, set, dayTicket);
       if (get().activeDestination === 'page') {
         await get().navigate({ destination: 'journal' });
       }
@@ -8171,6 +8174,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     if (!client) return;
     const needsFullHydration = get().settings === null;
     const status = await client.call('vault.create', { name, path });
+    const dayTicket = calendarPickGuard.begin();
     set({
       ...createVaultScopedResetState(),
       vaultPath: status.path,
@@ -8185,7 +8189,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       await get().bootstrap(client);
     } else {
       await get().refreshCoreData();
-      await reloadVaultSecondaryData(client, status.path, get, set);
+      await reloadVaultSecondaryData(client, status.path, get, set, dayTicket);
       await get().navigate({ destination: 'journal' });
     }
   },
@@ -8220,11 +8224,12 @@ export const useAppStore = create<AppState>((set, get) => ({
       previousVaultPath: status.previousVaultPath ?? null,
     });
     if (activeChanged) {
+      const dayTicket = calendarPickGuard.begin();
       if (needsFullHydration) {
         await get().bootstrap(client);
       } else {
         await get().refreshCoreData();
-        await reloadVaultSecondaryData(client, status.path, get, set);
+        await reloadVaultSecondaryData(client, status.path, get, set, dayTicket);
         if (get().activeDestination === 'page') {
           await get().navigate({ destination: 'journal' });
         }
@@ -8267,6 +8272,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       }
 
       resetCoreRefreshCoordination();
+      const dayTicket = calendarPickGuard.begin();
       set({
         ...createVaultScopedResetState(),
         vaultPath: status.path,
@@ -8284,7 +8290,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         await get().bootstrap(client);
       } else {
         await get().refreshCoreData();
-        await reloadVaultSecondaryData(client, status.path, get, set);
+        await reloadVaultSecondaryData(client, status.path, get, set, dayTicket);
       }
 
       if (res.isDocsVault && res.welcomePageId) {

@@ -752,6 +752,7 @@ impl PageEditorSession {
         language: UiLanguage,
     ) -> Vec<EditorBlock> {
         let locale = language.to_dates_locale();
+        let source_lines: Vec<&str> = self.last_synced_source.lines().collect();
         let mut out = Vec::with_capacity(self.doc.count());
         for i in 0..self.doc.count() {
             let entry = self.doc.at(i);
@@ -856,6 +857,7 @@ impl PageEditorSession {
             let mut reminder_iso = None;
             let mut reminder_time = None;
             let mut reminder_alarm = None;
+            let mut task_text = None;
             let mut task_id = None;
             let mut depends_on = None;
             let mut blocked = None;
@@ -863,6 +865,12 @@ impl PageEditorSession {
 
             if let Some(b) = parsed_block {
                 if let Some(task) = &b.task {
+                    // `parsed` is the index's, which can be older than the text (a file changed
+                    // outside and not yet indexed): its words are then those of another line.
+                    let line_as_parsed = b.raw.lines().next().map(str::trim);
+                    if source_lines.get(entry.line).map(|line| line.trim()) == line_as_parsed {
+                        task_text = Some(task.text.clone());
+                    }
                     if let Some(due_spec) = task.due {
                         let due_text = format_human(&due_spec, locale, Some(today));
                         let is_overdue =
@@ -971,6 +979,7 @@ impl PageEditorSession {
                 ticks: (!ticks.is_empty()).then_some(ticks),
                 block_id: (!entry.block_id.is_empty()).then(|| entry.block_id.clone()),
                 task_status,
+                task_text,
                 priority,
                 due_iso,
                 scheduled,
