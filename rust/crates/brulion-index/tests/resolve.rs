@@ -445,3 +445,35 @@ fn frontmatter_links_count() {
     index.update("B.md", "---\nrelated: \"[[Ania]]\"\n---\ntext");
     assert_eq!(backlink_sources(&index, "Ania.md"), ["B.md"]);
 }
+
+/// A standalone Obsidian Base (`.base`) is not Markdown, so the index knows it by name alongside
+/// the attachments: that is what resolves `[[QA-Tablica.base]]` and `![[…base]]` embeds, and what
+/// Bases' file queries, relocation and exports read. Telling a database view from a real
+/// attachment is the job of the Attachments and Cleanup views (`paths::is_base_path`), never of
+/// the index — dropping `.base` here would break those links.
+#[test]
+fn base_files_stay_resolvable_by_name() {
+    let mut index = VaultIndex::default();
+    index.update("Żółć/QA-Tablica.base", "views:\n  - type: table\n");
+    index.update("Duże/Projekty.BASE", "views: []\n");
+    index.update(
+        "Notatka.md",
+        "[[QA-Tablica.base]] i ![[Żółć/QA-Tablica.base#Widok]] oraz [[projekty.base]]",
+    );
+    assert_eq!(
+        resolved(&index, "QA-Tablica.base", "Notatka.md"),
+        "Żółć/QA-Tablica.base"
+    );
+    assert_eq!(
+        resolved(&index, "Projekty.BASE", "Notatka.md"),
+        "Duże/Projekty.BASE"
+    );
+    assert_eq!(
+        backlink_sources(&index, "Żółć/QA-Tablica.base"),
+        ["Notatka.md", "Notatka.md"]
+    );
+    assert_eq!(
+        strings(&index.attachments()),
+        ["Duże/Projekty.BASE", "Żółć/QA-Tablica.base"]
+    );
+}

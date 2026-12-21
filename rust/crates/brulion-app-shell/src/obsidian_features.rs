@@ -152,10 +152,6 @@ fn sanitize_snippet_name(raw: &str) -> Result<String, RpcError> {
 
 // ---- Obsidian Bases (`.base` files & ```base blocks) -------------------------------------------
 
-fn is_base_path(path: &str) -> bool {
-    path.to_ascii_lowercase().ends_with(".base")
-}
-
 /// Evaluate YAML of an Obsidian Base into a [`RichBaseBlock`] DTO.
 #[allow(clippy::too_many_arguments)]
 pub fn evaluate_base_yaml(
@@ -383,7 +379,7 @@ pub fn list_bases(vault: &mut Vault, ctx: &ViewContext) -> BasesListResult {
     let mut files: Vec<_> = vault
         .files()
         .into_iter()
-        .filter(|f| is_base_path(&f.path))
+        .filter(|f| paths::is_base_path(&f.path))
         .collect();
     files.sort_by(|a, b| a.path.cmp(&b.path));
 
@@ -429,7 +425,7 @@ pub fn evaluate_base_request(
         .filter(|s| !s.is_empty())
     {
         let norm = paths::normalize(path);
-        let full = if is_base_path(&norm) {
+        let full = if paths::is_base_path(&norm) {
             norm
         } else {
             format!("{norm}.base")
@@ -566,7 +562,7 @@ pub fn save_base_or_row_edit(
     if norm.is_empty() || paths::is_ignored(&norm) {
         return Err(RpcError::invalid_params("Invalid base path"));
     }
-    let full = if is_base_path(&norm) {
+    let full = if paths::is_base_path(&norm) {
         norm
     } else {
         format!("{norm}.base")

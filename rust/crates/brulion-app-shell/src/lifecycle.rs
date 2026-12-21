@@ -1334,7 +1334,12 @@ where
         .filter(|t| t.task.status == TaskStatus::Done)
         .count();
     let total_tags = index.tags().len();
-    let total_attachments = index.attachments().len();
+    // Standalone Bases are database views, not attachments (as in `attachments.list`).
+    let total_attachments = index
+        .attachments()
+        .iter()
+        .filter(|p| !paths::is_base_path(p))
+        .count();
 
     let journal_dates: BTreeSet<Date> = index.journals().iter().map(|j| j.date).collect();
     let total_journal_days = journal_dates.len();

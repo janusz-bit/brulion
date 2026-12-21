@@ -1809,6 +1809,7 @@ pub fn list_attachments(
     for path in candidate_paths {
         if paths::is_markdown(&path)
             || is_canvas_path(&path)
+            || paths::is_base_path(&path)
             || is_encrypted_note_path(&path)
             || is_any_conflict_copy(&path)
         {
