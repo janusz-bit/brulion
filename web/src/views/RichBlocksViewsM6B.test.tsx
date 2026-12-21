@@ -188,6 +188,8 @@ describe('Milestone 6B — Rich Inline Blocks, Tables, Bases, Properties, Media,
       // Must portal to document.body so scrolling ancestors and lower stacking contexts never clip it
       expect(popover.parentElement).toBe(document.body);
       expect(container.contains(popover)).toBe(false);
+      // Opening a portaled dialog must move keyboard focus inside the popover immediately
+      expect(popover.contains(document.activeElement)).toBe(true);
       // Must flip above the anchor and stay clear of the status bar at y=572
       expect(popover).toHaveAttribute('data-placement', 'above');
       const bottomPx = Number.parseFloat(popover.style.bottom);

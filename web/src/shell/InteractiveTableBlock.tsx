@@ -227,6 +227,16 @@ export function InteractiveTableBlock({
     };
   }, [openColMenu, viewport.usesPill]);
 
+  useLayoutEffect(() => {
+    if (openColMenu === null) return;
+    const pop = popoverRef.current;
+    if (!pop || pop.contains(document.activeElement)) return;
+    const firstFocusable = pop.querySelector<HTMLElement>(
+      '.eo-menu__item:not(:disabled), button:not(:disabled), input:not(:disabled), [tabindex]:not([tabindex="-1"])',
+    );
+    (firstFocusable ?? pop).focus({ preventScroll: true });
+  }, [openColMenu]);
+
   useEffect(() => {
     if (!selectedCell && openColMenu === null) return;
     const isInsideTableOrPopover = (target: Node | null): boolean =>
@@ -965,6 +975,7 @@ export function InteractiveTableBlock({
         ? createPortal(
             <div
               ref={popoverRef}
+              tabIndex={-1}
               className="rbv-popover eo-popover itb__col-popover"
               role="dialog"
               aria-label={t('itableColumnMenuAria', {
