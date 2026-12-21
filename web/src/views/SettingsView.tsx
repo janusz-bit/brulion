@@ -3455,7 +3455,7 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
 
   // Debounced CSV auto-analysis for both native Tauri files and WASM memory files.
   // Only depend on `importSourcePath` while the CSV importer is active and skip redundant null
-  // resets so rapid typing of long paths never triggers React 19's nested-update limit (#185).
+  // resets so rapid typing of long paths never triggers React 19's nested-update limit (error 185).
   useEffect(() => {
     const clearCsvStateIfDirty = () => {
       if (!csvStateDirtyRef.current) return;
