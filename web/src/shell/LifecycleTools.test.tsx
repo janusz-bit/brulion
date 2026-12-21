@@ -139,7 +139,7 @@ describe('Wave 7A: Vault Lifecycle, Periodic Notes, Templates, Stats & QR', () =
     expect(screen.queryByTestId('periodic-notes-strip')).not.toBeInTheDocument();
     fireEvent.keyDown(window, { key: 'k', ctrlKey: true });
     const input = await screen.findByLabelText('Type a command or page name…');
-    fireEvent.change(input, { target: { value: 'This Week' } });
+    fireEvent.change(input, { target: { value: 'This week' } });
     fireEvent.keyDown(input, { key: 'Enter' });
     await screen.findByTestId('page-view');
     expect(useAppStore.getState().activePageId).toBe('journals/2026-W50.md');

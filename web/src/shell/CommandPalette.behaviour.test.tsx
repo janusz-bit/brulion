@@ -363,7 +363,7 @@ describe('Command palette: executeOption routing', () => {
   });
 
   it.each([
-    ['This Week', 'openPeriodicNote', ['weekly']],
+    ['This week', 'openPeriodicNote', ['weekly']],
     ['Trash', 'openMaintenanceTab', ['trash']],
     ['Statistics', 'openMaintenanceTab', ['stats']],
     ['New from template', 'setTemplatePickerOpen', [true]],
@@ -393,7 +393,7 @@ describe('Command palette: executeOption routing', () => {
     const { input } = setup({
       openPeriodicNote: vi.fn(deferredRejection(new Error('Dysk pełny: zapis nieudany'))),
     } as never);
-    type(input, 'This Week');
+    type(input, 'This week');
     key(input, 'Enter');
     await vi.waitFor(() => expect(actions.pushToast).toHaveBeenCalledTimes(1));
     expect(actions.pushToast).toHaveBeenCalledWith(
@@ -419,7 +419,7 @@ describe('Command palette: executeOption routing', () => {
 
   it('an action that succeeds shows no toast', async () => {
     const { input } = setup();
-    type(input, 'This Week');
+    type(input, 'This week');
     key(input, 'Enter');
     await Promise.resolve();
     await Promise.resolve();

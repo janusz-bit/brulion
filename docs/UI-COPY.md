@@ -42,14 +42,23 @@ Use **sentence case** for every label, title, button, menu item, tab, and sectio
 
 - `DESIGN.md` ("The Sentence Case Rule"): *"No uppercase tracked labels and no eyebrows above
   headings; a section is named in sentence case at Label size."*
-- Measured in `web/src/i18n/en.ts` (labels ≤ 40 characters without end punctuation or placeholders):
-  2,362 multi-word labels use sentence case vs. 155 in Title Case (~94% sentence case).
-- Proper nouns, product names, and acronyms keep their normal capitalisation (`JSON Canvas`,
-  `Nextcloud`, `CalDAV`, `Syncthing`, `GitHub`, `PDF`, `AI`).
-- German capitalises nouns as usual.
-- Existing Title-Case outliers (such as `conflictsKeepLocal` "Keep Local",
-  `settingsIoImportRunBtn` "Run Import", `lifecycleHistoryTitle` "Version History") are left for a
-  later clean-up task; never introduce new Title-Case labels.
+- Every English string of `web/src/i18n/en.ts` follows it, and `web/src/i18n/sentenceCase.test.ts`
+  keeps it so: the first word of a sentence (or of a clause that stands alone: after `. ` `? `
+  `! ` `: `, ` · `, `→` or an opening quote) is capitalised, every other word is lower case
+  unless it is on the reviewed allow-list. "Keep local", "Run import", "Version history" — never
+  "Keep Local", "Run Import", "Version History".
+- Proper nouns, product names, acronyms and key names keep their normal capitalisation
+  (`Nextcloud`, `CalDAV`, `Syncthing`, `GitHub`, `PDF`, `AI`, `Ctrl`, `Enter`, `JSON Canvas`, days
+  and months). Acronyms, codes of capitals and digits (`A4`, `BRL1`), names with a capital inside
+  (`CalDAV`, `KiB`, `PDFs`), single letters and anything that is not a word of the sentence (paths,
+  URLs, `key:value` queries, `#tags`, `[[wikilinks]]`, `` `code` ``, `{placeholders}`) need no entry.
+- Any other capitalised word is added to `ALLOWED_WORDS` (one proper noun, used anywhere) or
+  `ALLOWED_PHRASES` (a fixed phrase, such as `Claude Code` or `Microsoft To Do`, allowing its common
+  words only there) in `web/src/i18n/sentenceCase.ts`, each with a reason. An entry nothing in the
+  dictionary needs any more fails the test, so the lists stay tight. Prefer rewording to a new entry.
+- A reference to a screen is written as the screen's own name ("Settings → Sync", "Back to
+  Journal"); a button or tab in a message is quoted as it is labelled ("click “Start session”").
+- German capitalises nouns as usual; Polish and German are not checked by this rule.
 
 ## 4. Terms
 
@@ -178,13 +187,16 @@ Whenever a noun's form depends on `{count}`, define a **triple** of keys — `<k
   - `web/src/i18n/hardcodedLiterals.test.ts` (+ `web/src/i18n/literalAllowList.ts`): flags
     user-visible literal strings in non-test `.tsx` files (`placeholder`, `title`, `aria-label`,
     `alt`, text nodes, expression children).
+  - `web/src/i18n/sentenceCase.test.ts` (+ the detector and allow-list in
+    `web/src/i18n/sentenceCase.ts`): fails on a Title-Case English label, on an allow-list entry
+    nothing needs, and checks the detector itself (`Keep Local`, `Run Import`, `Version History`
+    caught; sentence case, prose, proper nouns, acronyms passed).
   - `web/.oxlintrc.json` + `web/src/test/oxlintConfig.test.ts`: runs oxlint's `jsx-a11y` plugin
     alongside default plugins with zero blanket disables and a ratcheted next-line disable ceiling.
   - `rust/crates/brulion-tr/tests/catalog.rs`: every Rust `tr!` row translated with matching `%`
     markers.
   - `tests/scripts/tst_android_resources.py`: Android `strings.xml` parity across `en`/`pl`/`de`.
 - **Not checked automatically yet** (tracked in `TODO.md`):
-  - Sentence case across every English label (about 80–130 Title-Case labels remain).
   - User-visible literals inside non-TSX `.ts` files (store toasts, thrown errors).
 
 ## Appendix A — Not consistent yet (historical snapshot at `590711d04`, 2026-12-20)

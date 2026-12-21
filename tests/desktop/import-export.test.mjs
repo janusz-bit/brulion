@@ -2,7 +2,7 @@
 // end-to-end tests"): an Obsidian vault with Polish folder and file names, CRLF line endings,
 // YAML front matter, a [[wiki-link]] to a note one folder deeper, an embedded picture
 // `![[zdjęcie ż.png]]` and an inline `<script>` payload (tests/data/import-export-polish/vault)
-// is imported through Settings → Import / Export from its folder on disk; the note, its link, the
+// is imported through Settings → Import / export from its folder on disk; the note, its link, the
 // link's backlink and the picture work in the window; the page's Export dialog then writes it as
 // Markdown (a ZIP holding the note byte for byte) and as one HTML file with the payload escaped.
 // Malformed input — an empty note, a Windows-1250 note, a ZIP that is no archive — never takes the
@@ -78,7 +78,7 @@ function readZip(zip) {
   return files;
 }
 
-/** Shows Settings → Import / Export. */
+/** Shows Settings → Import / export. */
 async function openImportExport(app) {
   await app.control.call('navigate', { route: 'settings' });
   await app.waitFor({ objectName: 'settings-view' });

@@ -1,6 +1,6 @@
 # UI copy bound by checks
 
-Three checks keep the words of the web UI right in Polish, English and German. They run in
+Four checks keep the words of the web UI right in Polish, English and German. They run in
 `npm --prefix web run check` (Vitest and oxlint) and in `web.yml`; none needs a build.
 
 ## Counts and plurals
@@ -47,6 +47,25 @@ and fails on one that is not exempt.
   A stale entry fails the test.
 * Out of scope: user-visible strings in `.ts` files (store toasts, thrown errors shown in the UI)
   and text that comes from Rust.
+
+## Sentence case
+
+Every English label, title, button, menu item, tab and section name is in sentence case
+(`docs/UI-COPY.md` §3). `web/src/i18n/sentenceCase.test.ts` scans every value of `en.ts` with the
+detector in `web/src/i18n/sentenceCase.ts` and fails on a capitalised word that is not the first
+word of a sentence or of a clause that stands alone (after `. ` `? ` `! ` `: `, ` · `, `→`, a new
+line or an opening quote) and is not exempt.
+
+* Exempt by shape, with no entry: single letters, acronyms and codes of capitals and digits (`PDF`,
+  `A4`, `BRL1`), names with a capital inside (`CalDAV`, `KiB`, `PDFs`), paths, URLs, `key:value`
+  queries, `#tags`, `[[wikilinks]]`, `` `code` `` and `{placeholders}`.
+* Everything else that is capitalised on purpose is in `sentenceCase.ts` with its reason:
+  `ALLOWED_WORDS` for a proper noun, a key or a day/month name (allowed wherever it stands) and
+  `ALLOWED_PHRASES` for a fixed phrase (`Claude Code`, `Microsoft To Do`, `Back to Journal`) that
+  allows its common words only inside it. An entry nothing in the dictionary needs any more fails
+  the test.
+* The test also runs the detector on its own examples ("Keep Local", "Run Import", "Version
+  History" caught; sentence case, prose, proper nouns and acronyms passed).
 
 ## Accessibility lint
 
