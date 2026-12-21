@@ -60,7 +60,7 @@ describe('latest-wins component races', () => {
         files: [
           {
             pageId: 'nowa.md',
-            title: 'Nowa notatka: zażółć gęślą jaźń',
+            pageTitle: 'Nowa notatka: zażółć gęślą jaźń',
             count: 2,
             samples: [],
           },
@@ -76,7 +76,7 @@ describe('latest-wins component races', () => {
         files: [
           {
             pageId: 'stara.md',
-            title: 'Stary wynik nie może nadpisać',
+            pageTitle: 'Stary wynik nie może nadpisać',
             count: 9,
             samples: [],
           },
@@ -116,6 +116,7 @@ describe('latest-wins component races', () => {
       aiConfig: {
         provider: 'openai',
         model: 'gpt-4o-mini',
+        effectiveModel: 'gpt-4o-mini',
         baseUrl: '',
         hasApiKey: true,
         systemPrompt: '',
@@ -137,7 +138,7 @@ describe('latest-wins component races', () => {
     expect(runWritingAssistant).toHaveBeenCalledTimes(1);
 
     // Stop invalidates the in-flight generation; clicking another preset begins a fresh ticket.
-    fireEvent.click(screen.getByTestId('writing-stop'));
+    fireEvent.click(screen.getByTestId('writing-cancel'));
     fireEvent.click(screen.getByTestId('writing-preset-clearer'));
     expect(runWritingAssistant).toHaveBeenCalledTimes(2);
 
@@ -145,17 +146,20 @@ describe('latest-wins component races', () => {
       second.resolve({
         ok: true,
         configured: true,
+        model: 'gpt-4o-mini',
         result: 'Nowszy wynik: łąka',
         diff: [],
       });
       await Promise.resolve();
     });
+    fireEvent.click(screen.getByTestId('writing-diff-toggle-result'));
     expect(screen.getByText(/Nowszy wynik: łąka/)).toBeTruthy();
 
     await act(async () => {
       first.resolve({
         ok: true,
         configured: true,
+        model: 'gpt-4o-mini',
         result: 'Stary wynik nie może wrócić',
         diff: [],
       });

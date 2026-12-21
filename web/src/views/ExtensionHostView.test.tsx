@@ -20,7 +20,7 @@ function makeView(viewId: string, title: string, text: string): ExtViewResultDto
     extensionId: 'demo-ext',
     viewId,
     title,
-    root: { type: 'text', text },
+    root: { type: 'text', text, icon: '', tone: '', muted: false },
     logs: [],
     elapsedMs: 1,
   };
