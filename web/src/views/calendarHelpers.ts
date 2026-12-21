@@ -239,6 +239,19 @@ export function shiftTimeString(timeStr: string, deltaMinutes: number): string {
   return formatMinutesToTime(mins + deltaMinutes);
 }
 
+export interface TimedLayoutOptions {
+  /** No block counts as shorter than this: what is drawn taller than its time needs the room. */
+  minMinutes?: number;
+  /** "+N" gets the last lane for itself, instead of lying over the blocks in it. */
+  overflowLane?: boolean;
+}
+
+/**
+ * The phone's Week and Day timelines: every block and "+N" is a 44 px touch target, which is 55
+ * minutes of the 48 px hour (`--cal-hour`), so none may lie over another.
+ */
+export const PHONE_TIMED_LAYOUT: TimedLayoutOptions = { minMinutes: 55, overflowLane: true };
+
 /**
  * Greedy lane layout for overlapping timed events on a single day column.
  * Expands blocks rightward into adjacent free lanes and collapses excess beyond `maxLanes`
@@ -247,6 +260,7 @@ export function shiftTimeString(timeStr: string, deltaMinutes: number): string {
 export function layoutTimedBlocks<T>(
   inputs: Array<TimedBlockInput<T>>,
   maxLanes: number,
+  { minMinutes = 25, overflowLane = false }: TimedLayoutOptions = {},
 ): {
   visible: Array<PositionedTimedBlock<T>>;
   overflow: TimedOverflowPill[];
@@ -256,7 +270,7 @@ export function layoutTimedBlocks<T>(
   const sorted = [...inputs]
     .map((item) => ({
       ...item,
-      endMinutes: Math.max(item.startMinutes + 25, item.endMinutes),
+      endMinutes: Math.max(item.startMinutes + minMinutes, item.endMinutes),
     }))
     .sort((a, b) => a.startMinutes - b.startMinutes || b.endMinutes - a.endMinutes);
 
@@ -280,7 +294,7 @@ export function layoutTimedBlocks<T>(
   const visible: Array<PositionedTimedBlock<T>> = [];
   const overflow: TimedOverflowPill[] = [];
 
-  for (const cluster of clusters) {
+  const place = (cluster: typeof sorted, lanes: number) => {
     const laneEnds: number[] = [];
     const placed: Array<{ item: (typeof sorted)[number]; lane: number }> = [];
     const hidden: Array<(typeof sorted)[number]> = [];
@@ -294,7 +308,7 @@ export function layoutTimedBlocks<T>(
         }
       }
       if (assigned === -1) {
-        if (laneEnds.length < maxLanes) {
+        if (laneEnds.length < lanes) {
           assigned = laneEnds.length;
           laneEnds.push(item.endMinutes);
         } else {
@@ -306,11 +320,19 @@ export function layoutTimedBlocks<T>(
       }
       placed.push({ item, lane: assigned });
     }
+    return { placed, hidden, usedLanes: Math.max(1, laneEnds.length) };
+  };
 
-    const totalLanes = Math.max(1, laneEnds.length);
+  for (const cluster of clusters) {
+    let { placed, hidden, usedLanes } = place(cluster, maxLanes);
+    let totalLanes = usedLanes;
+    if (overflowLane && hidden.length > 0 && maxLanes > 1) {
+      ({ placed, hidden, usedLanes } = place(cluster, maxLanes - 1));
+      totalLanes = usedLanes + 1;
+    }
     for (const entry of placed) {
       let span = 1;
-      while (entry.lane + span < totalLanes) {
+      while (entry.lane + span < usedLanes) {
         const nextLane = entry.lane + span;
         const collides = placed.some(
           (other) =>

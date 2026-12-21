@@ -3971,6 +3971,8 @@
   height: var(--brulion-touch-target);
   min-width: var(--brulion-touch-target);
   min-height: var(--brulion-touch-target);
+  /* 44 px to touch in a chip 32 px high: the rest lies over the chip's transparent border. */
+  margin-block: calc((32px - var(--brulion-touch-target)) / 2);
   flex-shrink: 0;
 }
 

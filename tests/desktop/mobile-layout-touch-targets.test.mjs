@@ -82,7 +82,11 @@ async function seedMobileQaFixture(app) {
     [
       `- [ ] Kupić żółty ser i źdźbło trawy 📅 ${today} ⏰ ${today} 09:00`,
       `- [ ] Przegląd łódzkiego modułu ćmy 📅 ${today}`,
+      `- Telefon do Łucji ⏰ ${today} 09:00`,
+      `- Odebrać paczkę z Łodzi ⏰ ${today} 09:00`,
       `- Spotkanie zespołu o 11:00 ⏰ ${today} 11:00`,
+      `- Podlać źdźbła ⏰ ${today} 14:00`,
+      `- Zadzwonić do Żanety ⏰ ${today} 14:30`,
       '',
     ].join('\n'),
   );
@@ -204,6 +208,29 @@ async function verifyPhoneGeometryAndTargets(app, expectedWidth) {
   await app.click({ text: 'Tydzień', exact: true, type: 'tab' });
   await app.waitFor({ objectName: 'calendar-week-grid' });
   await assertZeroTargetFindings(app, `${expectedWidth}px Calendar Week`);
+  // Three reminders at 09:00 and one each at 14:00 and 14:30: blocks 44 px high side by side, and
+  // "+N" beside them, nothing over anything else.
+  const [week] = await app.find({ objectName: 'calendar-week-grid' });
+  const timed = (
+    await app.find({ type: 'button', within: week.handle, limit: 1000, visibleOnly: false })
+  ).filter(
+    (item) =>
+      item.objectName === 'calendar-week-overflow-chip' ||
+      (/^calendar-(day|merged)-entry$/.test(item.objectName) && /\b(09:00|11:00|14:00|14:30)\b/.test(item.text)),
+  );
+  assert.ok(
+    timed.some((item) => item.objectName === 'calendar-week-overflow-chip') && timed.length >= 5,
+    `${expectedWidth}px Calendar Week: the seeded reminders and "+N" are drawn: ${JSON.stringify(timed.map((i) => i.text))}`,
+  );
+  for (let i = 0; i < timed.length; i += 1) {
+    for (let j = i + 1; j < timed.length; j += 1) {
+      assert.equal(
+        boxesOverlap(timed[i].geometry, timed[j].geometry, 1),
+        false,
+        `${expectedWidth}px Calendar Week: "${timed[i].text}" and "${timed[j].text}" overlap: ${JSON.stringify(timed[i].geometry)} vs ${JSON.stringify(timed[j].geometry)}`,
+      );
+    }
+  }
 
   // Calendar Day view
   await app.click({ text: 'Dzień', exact: true, type: 'tab' });

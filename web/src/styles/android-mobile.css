@@ -2715,12 +2715,12 @@ input[type='search']::-webkit-search-decoration {
   padding: var(--brulion-space-2);
 }
 
-:root[data-mobile-shell='true'] .drawing-board--m10a {
+:root[data-mobile-shell='true'] .m10a-modal--stage .drawing-board--m10a {
   gap: var(--brulion-space-2);
   overflow-y: auto;
 }
 
-:root[data-mobile-shell='true'] .drawing-board--m10a .ink-workspace {
+:root[data-mobile-shell='true'] .m10a-modal--stage .drawing-board--m10a .ink-workspace {
   min-height: 200px;
 }
 
@@ -2823,9 +2823,10 @@ input[type='search']::-webkit-search-decoration {
   min-height: var(--brulion-touch-target);
 }
 
-:root[data-mobile-shell='true'] .prop-inline-form input[type='checkbox'] {
-  width: var(--brulion-touch-target);
-  height: var(--brulion-touch-target);
+:root[data-mobile-shell='true'] .prop-inline-check {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   min-width: var(--brulion-touch-target);
   min-height: var(--brulion-touch-target);
 }

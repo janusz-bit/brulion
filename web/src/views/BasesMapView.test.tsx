@@ -10,7 +10,7 @@ import {
   type RpcTransport,
 } from '@/rpc';
 import { useAppStore } from '@/store/appStore';
-import { formatCoordinates, projectLatLon } from './BasesMapView';
+import { BasesMapView, formatCoordinates, projectLatLon } from './BasesMapView';
 import { BaseBlockRenderer, BasesView } from './BasesView';
 
 function cellOf(text: string, pageId?: string) {
@@ -224,5 +224,90 @@ describe('Bases offline map view', () => {
       expect(screen.getByTestId('base-map-view')).toBeInTheDocument();
     });
     expect(screen.getByTestId('base-map-pin-Miejsca/Warszawa.md')).toBeInTheDocument();
+  });
+});
+
+describe('BasesMapView touch areas of pins close together', () => {
+  /** Warszawa's and Łódź's markers 17 px apart, as at 360 px; Gdańsk's farther away. */
+  const MARKERS: Record<string, { left: number; top: number }> = {
+    'Miejsca/Warszawa.md': { left: 117, top: 100 },
+    'Miejsca/Łódź.md': { left: 100, top: 100 },
+    'Miejsca/Gdańsk.md': { left: 100, top: 20 },
+  };
+
+  beforeEach(() => {
+    vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
+      const pin = this.closest('.base-map__pin')?.getAttribute('data-pin-path');
+      const at = pin ? MARKERS[pin] : undefined;
+      return at ? new DOMRect(at.left - 5, at.top - 5, 10, 10) : new DOMRect(0, 0, 320, 310);
+    });
+  });
+
+  afterEach(() => {
+    cleanup();
+    vi.restoreAllMocks();
+  });
+
+  const block = makeMapBaseBlock();
+  const show = () =>
+    render(
+      <BasesMapView
+        columns={block.columns}
+        rows={block.rows}
+        localizeColumnLabel={(column) => column.label}
+      />,
+    );
+  const pin = (path: string) => screen.getByTestId(`base-map-pin-${path}`);
+  const hitArea = (path: string) => pin(path).querySelector('.base-map__pin-hit')!;
+  /** jsdom has no PointerEvent: a MouseEvent carries the coordinates. */
+  const point = (what: 'down' | 'move' | 'up', el: Element, clientX: number, clientY: number) =>
+    fireEvent(el, new MouseEvent(`pointer${what}`, { bubbles: true, button: 0, clientX, clientY }));
+  const selected = () =>
+    screen
+      .getAllByRole('button')
+      .filter((el) => el.classList.contains('base-map__pin') && el.dataset.selected === 'true')
+      .map((el) => el.dataset.pinPath);
+
+  it('selects the pin whose marker was tapped, though a neighbour’s touch area lies over it', () => {
+    show();
+    // Łódź is drawn after Warszawa: a finger on Warszawa's marker meets Łódź's circle.
+    fireEvent.click(hitArea('Miejsca/Łódź.md'), { clientX: 117, clientY: 100, detail: 1 });
+    expect(selected()).toEqual(['Miejsca/Warszawa.md']);
+
+    // The selected pin is drawn last; its circle does not take the neighbour's tap either.
+    fireEvent.click(hitArea('Miejsca/Warszawa.md'), { clientX: 100, clientY: 100, detail: 1 });
+    expect(selected()).toEqual(['Miejsca/Łódź.md']);
+  });
+
+  it('takes a tap on a marker itself, and a key, for that pin', () => {
+    show();
+    fireEvent.click(pin('Miejsca/Łódź.md').querySelector('.base-map__pin-drop')!, {
+      clientX: 117,
+      clientY: 100,
+      detail: 1,
+    });
+    expect(selected()).toEqual(['Miejsca/Łódź.md']);
+    fireEvent.keyDown(pin('Miejsca/Gdańsk.md'), { key: 'Enter' });
+    expect(selected()).toEqual(['Miejsca/Gdańsk.md']);
+  });
+
+  it('moves the map when a drag starts on a touch area, and selects nothing after it', () => {
+    show();
+    const viewBox = () => screen.getByTestId('base-map-svg').getAttribute('viewBox');
+    const before = viewBox();
+    const area = hitArea('Miejsca/Łódź.md');
+    point('down', area, 100, 100);
+    point('move', area, 140, 120);
+    point('up', area, 140, 120);
+    fireEvent.click(area, { clientX: 140, clientY: 120, detail: 1 });
+    expect(viewBox()).not.toBe(before);
+    expect(selected()).toEqual([]);
+
+    // The next tap counts again, a finger's small slip included.
+    point('down', area, 100, 100);
+    point('move', area, 104, 101);
+    point('up', area, 104, 101);
+    fireEvent.click(area, { clientX: 104, clientY: 101, detail: 1 });
+    expect(selected()).toEqual(['Miejsca/Łódź.md']);
   });
 });

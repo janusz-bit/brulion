@@ -17,6 +17,7 @@ import {
   buildMonthGrid,
   getIsoWeekNumber,
   layoutTimedBlocks,
+  PHONE_TIMED_LAYOUT,
   safeCalendarColor,
 } from './calendarHelpers';
 
@@ -245,6 +246,43 @@ describe('calendarHelpers pure calculations', () => {
     expect(byId.get('c')?.totalLanes).toBe(2);
     expect(byId.get('d')?.lane).toBe(0);
     expect(byId.get('d')?.totalLanes).toBe(1);
+  });
+
+  it('gives phone blocks 09:00 and 09:30 a lane each: 44 px of the first would cover the second', () => {
+    const inputs = [
+      { id: 'mleko', startMinutes: 540, endMinutes: 570, data: 'Kupić mleko' },
+      { id: 'łódź', startMinutes: 570, endMinutes: 600, data: 'Pociąg do Łodzi' },
+    ];
+    const lanes = (options?: typeof PHONE_TIMED_LAYOUT) =>
+      layoutTimedBlocks(inputs, 2, options).visible.map((b) => [b.id, b.lane, b.totalLanes]);
+
+    expect(lanes(PHONE_TIMED_LAYOUT)).toEqual([
+      ['mleko', 0, 2],
+      ['łódź', 1, 2],
+    ]);
+    // With the mouse blocks keep the height of their time and the whole width.
+    expect(lanes()).toEqual([
+      ['mleko', 0, 1],
+      ['łódź', 0, 1],
+    ]);
+  });
+
+  it('keeps the last phone lane free for "+N", also of a block that could span into it', () => {
+    const { visible, overflow } = layoutTimedBlocks(
+      [
+        { id: 'a', startMinutes: 540, endMinutes: 570, data: 'a' },
+        { id: 'b', startMinutes: 540, endMinutes: 570, data: 'b' },
+        { id: 'c', startMinutes: 540, endMinutes: 570, data: 'c' },
+        { id: 'd', startMinutes: 590, endMinutes: 620, data: 'd' },
+      ],
+      2,
+      PHONE_TIMED_LAYOUT,
+    );
+    expect(visible.map((b) => [b.id, b.lane, b.laneSpan, b.totalLanes])).toEqual([['a', 0, 1, 2]]);
+    expect(overflow).toHaveLength(1);
+    expect(overflow[0]?.count).toBe(3);
+    // Everything of the day is either drawn or counted.
+    expect(visible.length + (overflow[0]?.count ?? 0)).toBe(4);
   });
 
   it('validates server calendar colors strictly to #rrggbb', () => {

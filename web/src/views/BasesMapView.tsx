@@ -16,6 +16,7 @@ import {
   useState,
   type CSSProperties,
   type KeyboardEvent as ReactKeyboardEvent,
+  type MouseEvent as ReactMouseEvent,
   type PointerEvent as ReactPointerEvent,
   type WheelEvent as ReactWheelEvent,
 } from 'react';
@@ -271,6 +272,37 @@ export interface BasesMapViewProps {
   onOpenPage?: (pageId: string) => void;
 }
 
+/** How far a finger may move between press and release and still tap a pin. */
+const TAP_SLOP_PX = 10;
+
+/**
+ * The pin a click on a pin's `<g>` means. Its invisible touch area (44 px, on the phone) can lie
+ * over the markers of pins next to it, so a tap there means the pin whose marker is the nearest;
+ * a tap on a marker or a label means that pin.
+ */
+function tappedPinPath(e: ReactMouseEvent<SVGGElement>, ownPath: string): string {
+  const target = e.target instanceof Element ? e.target : null;
+  if (!target?.classList.contains('base-map__pin-hit')) return ownPath;
+  const distanceTo = (pin: Element): number => {
+    const box = pin.querySelector('.base-map__pin-drop')?.getBoundingClientRect();
+    if (!box) return Number.POSITIVE_INFINITY;
+    return Math.hypot(
+      e.clientX - (box.left + box.width / 2),
+      e.clientY - (box.top + box.height / 2),
+    );
+  };
+  let nearest = ownPath;
+  let nearestDistance = distanceTo(e.currentTarget);
+  for (const pin of e.currentTarget.parentElement?.querySelectorAll('.base-map__pin') ?? []) {
+    const distance = distanceTo(pin);
+    if (distance < nearestDistance) {
+      nearest = pin.getAttribute('data-pin-path') ?? ownPath;
+      nearestDistance = distance;
+    }
+  }
+  return nearest;
+}
+
 export function BasesMapView({
   rows,
   columns,
@@ -334,6 +366,8 @@ export function BasesMapView({
     return () => ro.disconnect();
   }, []);
 
+  // A press that moved the map: the click the browser sends after it selects no pin.
+  const pannedRef = useRef(false);
   const dragRef = useRef<{
     startClientX: number;
     startClientY: number;
@@ -392,8 +426,15 @@ export function BasesMapView({
   };
 
   const handlePointerDown = (e: ReactPointerEvent<HTMLDivElement>) => {
+    pannedRef.current = false;
     const target = e.target instanceof Element ? e.target : null;
-    if (target?.closest('.base-map__popup, .base-map__pin, button')) return;
+    // A pin's invisible touch area is map as well: with pins close together it covers much of it.
+    if (
+      target?.closest('.base-map__popup, .base-map__pin, button') &&
+      !target.classList.contains('base-map__pin-hit')
+    ) {
+      return;
+    }
     if (e.button !== 0 && e.pointerType === 'mouse') return;
     dragRef.current = {
       startClientX: e.clientX,
@@ -410,7 +451,7 @@ export function BasesMapView({
     if (!active) return;
     const dxPx = e.clientX - active.startClientX;
     const dyPx = e.clientY - active.startClientY;
-    if (Math.abs(dxPx) > 2 || Math.abs(dyPx) > 2) {
+    if (Math.hypot(dxPx, dyPx) > TAP_SLOP_PX) {
       active.moved = true;
     }
     const rect = stageRef.current?.getBoundingClientRect();
@@ -430,6 +471,7 @@ export function BasesMapView({
   };
 
   const handlePointerUp = () => {
+    if (dragRef.current?.moved) pannedRef.current = true;
     dragRef.current = null;
     setDragging(false);
   };
@@ -678,6 +720,7 @@ export function BasesMapView({
                   tabIndex={0}
                   className="base-map__pin"
                   data-testid={`base-map-pin-${pin.row.path}`}
+                  data-pin-path={pin.row.path}
                   data-selected={isSelected ? 'true' : 'false'}
                   data-lat={pin.lat}
                   data-lon={pin.lon}
@@ -693,7 +736,12 @@ export function BasesMapView({
                   transform={`translate(${pin.x.toFixed(2)}, ${pin.y.toFixed(2)}) scale(${pinScale.toFixed(4)})`}
                   onClick={(e) => {
                     e.stopPropagation();
-                    setSelectedPath((prev) => (prev === pin.row.path ? null : pin.row.path));
+                    if (pannedRef.current && e.detail > 0) {
+                      pannedRef.current = false;
+                      return;
+                    }
+                    const path = tappedPinPath(e, pin.row.path);
+                    setSelectedPath((prev) => (prev === path ? null : path));
                   }}
                   onKeyDown={(e) => {
                     if (e.key === 'Enter' || e.key === ' ') {

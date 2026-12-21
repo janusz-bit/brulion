@@ -193,6 +193,7 @@ describe('Mobile layout & remaining < 44 px touch targets (360×800 & 412×915)'
       ":root[data-mobile-shell='true'] button.tray-row__title",
       ":root[data-mobile-shell='true'] .tray-month .tray-day",
       ":root[data-mobile-shell='true'] .prop-inline-input",
+      ":root[data-mobile-shell='true'] .prop-inline-check",
     ]) {
       expectTouchTarget(mobile, selector, touchPx, comfortablePx);
     }
