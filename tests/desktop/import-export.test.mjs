@@ -140,10 +140,10 @@ test('import: a Polish Obsidian vault from its folder keeps its bytes, links, ba
 
   const since = await runImport(app, source, TARGET);
   await app.waitFor({ objectName: 'io-import-result' }, 30_000);
-  await app.waitFor({ text: 'Zaimportowano 2 stron i 1 załączników' });
+  await app.waitFor({ text: 'Zaimportowano: 2 strony i 1 załącznik' });
   const toasts = await until(async () => {
     const shown = await toastsSince(app, since);
-    return shown.some((toast) => toast.text.includes('Import zakończony: 2 stron, 1 załączników')) ? shown : null;
+    return shown.some((toast) => toast.text.includes('Import zakończony: 2 strony, 1 załącznik')) ? shown : null;
   }, 'the success toast');
   assert.deepEqual(
     toasts.filter((toast) => toast.kind === 'danger' || toast.kind === 'error'),
@@ -275,7 +275,7 @@ test('import of malformed files: an empty and a Windows-1250 note are taken, a b
   const broken = path.join(work, 'uszkodzony żółw.zip');
   fs.writeFileSync(broken, 'PK\u0003\u0004 to nie jest archiwum — żółć');
   await runImport(app, broken, 'Uszkodzone');
-  await app.waitFor({ text: 'Zaimportowano 0 stron i 1 załączników' }, 30_000);
+  await app.waitFor({ text: 'Zaimportowano: 0 stron i 1 załącznik' }, 30_000);
   await app.waitFor({ objectName: 'io-import-warnings' });
   await app.waitFor({ text: 'The file is not a valid ZIP archive.' });
 
@@ -311,7 +311,7 @@ test(
       app = await App.start(profile);
       await app.finishSetup();
       await runImport(app, copyFixture('vault', 'Skarbiec żółwia 2'), TARGET);
-      await app.waitFor({ text: 'Zaimportowano 2 stron i 1 załączników' }, 30_000);
+      await app.waitFor({ text: 'Zaimportowano: 2 strony i 1 załącznik' }, 30_000);
       await openNote(app, `${TARGET}/Notatki/Żółw — łąka`, 'Zażółć gęślą jaźń: ąćęłńóśźż ĄĆĘŁŃÓŚŹŻ');
       const embed = await until(async () => (await app.find({ objectName: 'ofm-embed-image' }))[0], 'the picture is embedded');
       await until(async () => {
