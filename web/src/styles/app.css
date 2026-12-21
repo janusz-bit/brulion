@@ -9640,8 +9640,8 @@ input[type='checkbox'].b-switch:focus-visible {
   flex-wrap: wrap;
 }
 
-.note-canvas--split:not(.note-canvas--focus) .block-row,
-.note-canvas--split:not(.note-canvas--focus) .block-append-row {
+.note-canvas--split .block-row,
+.note-canvas--split .block-append-row {
   grid-template-columns: 16px minmax(0, 1fr);
 }
 

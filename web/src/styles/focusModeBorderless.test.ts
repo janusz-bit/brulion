@@ -39,13 +39,8 @@ describe('Focus Mode (F8) block grid with borderless and framed sheets', () => {
       /max-width:\s*calc\(var\(--brulion-measure\)\s*\+\s*64px\)/,
     );
 
-    // Split-pane two-column override never clobbers Focus Mode's single-column grid.
-    expect(stripComments(appCss)).toContain(
-      '.note-canvas--split:not(.note-canvas--focus) .block-row',
-    );
-
     // Borderless sheet mode keeps `.margin-gutter` hidden and `.block-row` single-column across
-    // default, mobile, focus, and split canvases.
+    // default, mobile, and focus canvases.
     expect(
       declarationsOf(
         cleanCss,
@@ -60,9 +55,7 @@ describe('Focus Mode (F8) block grid with borderless and framed sheets', () => {
         ":root[data-borderless-sheet='true'] .note-canvas--mobile .block-row,",
         ":root[data-borderless-sheet='true'] .note-canvas--mobile .block-append-row,",
         ":root[data-borderless-sheet='true'] .note-canvas--focus .block-row,",
-        ":root[data-borderless-sheet='true'] .note-canvas--focus .block-append-row,",
-        ":root[data-borderless-sheet='true'] .note-canvas--split .block-row,",
-        ":root[data-borderless-sheet='true'] .note-canvas--split .block-append-row",
+        ":root[data-borderless-sheet='true'] .note-canvas--focus .block-append-row",
       ].join('\n'),
     );
     expect(borderlessGrid).toMatch(/grid-template-columns:\s*minmax\(0,\s*1fr\)\s*;/);

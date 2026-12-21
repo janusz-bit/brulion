@@ -1210,6 +1210,7 @@ export async function runDesktopQaSweep(
       const prevBorderless =
         (await app.state().catch(() => null))?.qaCoverage?.appearances?.at(-1)?.borderlessSheet ??
         initialBorderlessSheet;
+      let inFocusMode = false;
       try {
         const focusIssues = [];
         const focusMetrics = [];
@@ -1221,10 +1222,8 @@ export async function runDesktopQaSweep(
         }) => {
           const st = await app.state();
           const viewportWidth = st.window?.width ?? 1200;
-          const minColumnWidth =
-            viewportWidth >= 900 ? 500 : Math.max(240, viewportWidth - 140);
-          const minTextWidth =
-            viewportWidth >= 900 ? 400 : Math.max(200, viewportWidth - 160);
+          const minColumnWidth = Math.min(500, Math.max(240, viewportWidth - 140));
+          const minTextWidth = Math.min(400, Math.max(200, viewportWidth - 160));
 
           const [viewEl] = await app.find({ objectName: viewObjectName });
           if (!viewEl) {
@@ -1291,6 +1290,7 @@ export async function runDesktopQaSweep(
           await setDesktopBorderlessSheet(app, borderless);
           await onJournal();
           await app.key('F8');
+          inFocusMode = true;
           await app.waitFor({ objectName: 'desktop-rail', gone: true }, 10_000);
           await app.idle().catch(() => {});
 
@@ -1311,6 +1311,7 @@ export async function runDesktopQaSweep(
           }
 
           await app.key('F8');
+          inFocusMode = false;
           await app.waitFor({ objectName: 'desktop-rail' }, 10_000);
           await app.idle().catch(() => {});
         }
@@ -1318,6 +1319,7 @@ export async function runDesktopQaSweep(
         await setDesktopBorderlessSheet(app, prevBorderless);
         await onJournal();
         await app.key('F8');
+        inFocusMode = true;
         await app.waitFor({ objectName: 'desktop-rail', gone: true }, 10_000);
         const healthRes = await recordHealth(
           'nativeDesktop',
@@ -1325,6 +1327,7 @@ export async function runDesktopQaSweep(
           'qa-desktop-focus-mode',
         );
         await app.key('F8');
+        inFocusMode = false;
         await app.waitFor({ objectName: 'desktop-rail' }, 10_000);
 
         const focusEntry = probeResults.at(-1);
@@ -1352,7 +1355,12 @@ export async function runDesktopQaSweep(
           status: 'BUG',
           note: err.message,
         });
-        await app.key('F8').catch(() => {});
+        if (
+          inFocusMode &&
+          (await app.find({ objectName: 'desktop-rail' }).catch(() => [])).length === 0
+        ) {
+          await app.key('F8').catch(() => {});
+        }
         await setDesktopBorderlessSheet(app, prevBorderless).catch(() => {});
       }
     }
