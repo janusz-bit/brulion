@@ -281,6 +281,40 @@ describe('Wave 7B: Real Native Import, Export & Static Site Publishing UI', () =
     });
   });
 
+  it('keeps the platform from rewriting a typed path: no autocorrect, capitals or spell check on the path fields', async () => {
+    // macOS WebKit autocorrected `brl-io-x` into `brlio-x` in the desktop end-to-end test: a field
+    // that holds a path must reach the backend as typed.
+    installMockTauriInvoke((cmd) =>
+      cmd === 'io_list_capabilities'
+        ? { importers: ALL_19_IMPORTERS, exporters: ALL_12_EXPORTERS }
+        : undefined,
+    );
+
+    const client = new BrulionClient(createSpyPlatformTransport('linux'));
+    render(<App client={client} />);
+    const ioSection = await openSettingsIoSection();
+
+    const expectLiteralText = (field: HTMLElement) => {
+      expect(field).toHaveAttribute('autocorrect', 'off');
+      expect(field).toHaveAttribute('autocapitalize', 'off');
+      expect(field).toHaveAttribute('autocomplete', 'off');
+      expect(field).toHaveAttribute('spellcheck', 'false');
+    };
+
+    const importCard = await within(ioSection).findByTestId('io-import-card');
+    expectLiteralText(within(importCard).getByTestId('io-import-source-input'));
+    expectLiteralText(within(importCard).getByTestId('io-import-target-input'));
+
+    const exportCard = await within(ioSection).findByTestId('io-export-card');
+    const exporterSelect = within(exportCard).getByTestId('io-exporter-select');
+    await waitFor(() => {
+      expect(within(exporterSelect).getAllByRole('option')).toHaveLength(12);
+    });
+    fireEvent.change(exporterSelect, { target: { value: 'paper-html' } });
+    fireEvent.click(within(exportCard).getByRole('tab', { name: 'Jedna strona' }));
+    expectLiteralText(within(exportCard).getByTestId('io-export-dest-input'));
+  });
+
   it('previews and publishes a password-protected static site (PBKDF2 + AES-256-GCM) and opens index.html', async () => {
     const invoke = installMockTauriInvoke((cmd) => {
       switch (cmd) {
