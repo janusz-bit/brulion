@@ -942,7 +942,7 @@ test('PR1 regressions: Source mode auto-save on mode switch (B1), Import/Export 
   await switchPageMode('Czytanie');
   await expect(page.getByTestId('page-reading-view')).toContainText(markerReading);
 
-  // B2: Open Settings -> Import / Export and verify no uncaught pageerror (`Unknown export format`)
+  // B2: Open Settings -> Import / export and verify no uncaught pageerror (`Unknown export format`)
   const settingsDest = CORE_DESTINATIONS.find((d) => d.id === 'settings');
   await navigateViaChrome(page, isMobile, settingsDest);
   const settingsView = page.getByTestId('settings-view');
@@ -1299,7 +1299,7 @@ test('PR4 regressions: Rail hover 0px shift (M2), Sketch toolbar non-overlapping
     expect(box.height).toBeGreaterThan(42);
   }
 
-  // M5: Canvas -> Sketch / Drawing toolbar sits below header with zero vertical overlap, and zoom pill is within viewport.
+  // M5: Canvas -> Sketch / drawing toolbar sits below header with zero vertical overlap, and zoom pill is within viewport.
   const canvasDest = CORE_DESTINATIONS.find((d) => d.id === 'canvas');
   await navigateViaChrome(page, isMobile, canvasDest);
   const canvasView = page.getByTestId('canvas-view');

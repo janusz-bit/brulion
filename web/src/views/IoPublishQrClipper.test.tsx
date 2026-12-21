@@ -126,7 +126,7 @@ async function openSettingsSection(sectionId: 'io' | 'publish' | 'integrations')
   const settings = await screen.findByTestId('settings-view');
   const label =
     sectionId === 'io'
-      ? 'Import / Export'
+      ? 'Import / export'
       : sectionId === 'publish'
         ? 'Publish'
         : 'Integrations';

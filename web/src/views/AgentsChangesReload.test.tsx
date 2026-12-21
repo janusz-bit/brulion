@@ -771,7 +771,7 @@ describe('AgentsView & CodeView Changes panel git status reloads', () => {
 
     // Switch to Files tab and back to Changes tab -> triggers a fresh git status call for project B.
     fireEvent.click(screen.getByRole('tab', { name: 'Files & @file' }));
-    fireEvent.click(screen.getByRole('tab', { name: 'Changes & Diff' }));
+    fireEvent.click(screen.getByRole('tab', { name: 'Changes & diff' }));
     await waitFor(() => {
       expect(pendingByProject.get('proj-b')?.length).toBe(2);
     });

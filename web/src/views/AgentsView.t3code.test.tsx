@@ -194,7 +194,7 @@ describe('T3 Code v0.1.14 AgentsView redesign', () => {
     );
     expect(within(utilityFooter).getByTestId('agents-utility-tab-security')).toHaveTextContent('Devices');
     expect(within(utilityFooter).getByTestId('agents-utility-tab-usage')).toHaveTextContent('Usage');
-    expect(within(utilityFooter).queryByRole('tab', { name: 'ACP Agents' })).toBeNull();
+    expect(within(utilityFooter).queryByRole('tab', { name: 'ACP agents' })).toBeNull();
 
     // Double-clicking the thread title in the header opens inline rename and commits on Enter
     const crumbs = within(head).getByTestId('agents-breadcrumb');
@@ -249,7 +249,7 @@ describe('T3 Code v0.1.14 AgentsView redesign', () => {
     fireEvent.click(envToggle);
     expect(envToggle).toHaveTextContent('New worktree');
     fireEvent.click(envToggle);
-    expect(envToggle).toHaveTextContent('No project (Scratch)');
+    expect(envToggle).toHaveTextContent('No project (scratch)');
     fireEvent.click(envToggle);
     expect(envToggle).toHaveTextContent('Local folder');
 

@@ -296,7 +296,7 @@ describe('v0.44 walkthrough polish (PR 6)', () => {
     });
 
     it.each([
-      ['en', 'Extensions', 'Luau Console', 'brulion.search("workout")'],
+      ['en', 'Extensions', 'Luau console', 'brulion.search("workout")'],
       ['de', 'Erweiterungen', 'Luau-Konsole', 'brulion.search("training")'],
       ['pl', 'Rozszerzenia', 'Konsola Luau', 'brulion.search("trening")'],
     ] as const)(

@@ -128,7 +128,7 @@ async function openSettingsIoSection() {
     within(screen.getByTestId('desktop-rail')).getByRole('button', { name: 'Settings' }),
   );
   const settings = await screen.findByTestId('settings-view');
-  fireEvent.click(within(settings).getByRole('button', { name: 'Import / Export' }));
+  fireEvent.click(within(settings).getByRole('button', { name: 'Import / export' }));
   return within(settings).findByTestId('settings-io-section');
 }
 

@@ -720,7 +720,7 @@ describe('AgentsView ACP-first T3Code & Notes integration', () => {
         'scratch',
       );
     });
-    expect(screen.getByTestId('agents-env-mode-toggle')).toHaveTextContent('No project (Scratch)');
+    expect(screen.getByTestId('agents-env-mode-toggle')).toHaveTextContent('No project (scratch)');
     expect(screen.queryByTestId('agents-scratch-label')).toBeNull();
 
     const scratchPrompt = 'Szybki skrypt bez repozytorium ąćęłńóśźż';
