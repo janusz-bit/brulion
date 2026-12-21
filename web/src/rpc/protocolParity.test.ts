@@ -1615,9 +1615,9 @@ const RPC_CONTRACT_MATRIX: RpcContractMatrix = {
     },
   },
   'extensions.setSetting': {
-    params: { extensionId: 'silownia', key: 'restSeconds', value: 120 },
+    params: { extensionId: 'silownia', key: 'rest', value: 90 },
     validate: (res) => {
-      expect(res.rows.find((r) => r.key === 'restSeconds')?.value).toBe(120);
+      expect(res.rows.find((r) => r.key === 'rest')?.value).toBe(90);
     },
   },
   'extensions.resetSettings': {

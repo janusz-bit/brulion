@@ -775,7 +775,9 @@ export function ExtensionsView() {
     }
   };
 
-  // Merge RPC extensions list with any extra vault extensions discovered by the Luau VM.
+  // Merge RPC extensions list with any extra vault extensions discovered by the Luau VM. An
+  // extra without a notebook path was loaded for this run (`brulion-cli app load`): it runs
+  // without the notebook's approval and has nothing there to approve.
   const mergedInstalled = useMemo(() => {
     const rpcIds = new Set(extensions.map((ext) => ext.id));
     const extras = (vmList?.extensions ?? [])
@@ -787,6 +789,7 @@ export function ExtensionsView() {
         enabled: vmExt.enabled,
         builtIn: false,
         trusted: false,
+        loadedForRun: !vmExt.path,
         commands: vmExt.commands.map((c) => ({ id: c.id, title: c.label })),
       }));
     return [...extensions, ...extras];
@@ -1090,7 +1093,7 @@ export function ExtensionsView() {
                         </div>
 
                         <div className="extension-row__controls">
-                          {!ext.trusted && !ext.builtIn ? (
+                          {!ext.trusted && !ext.builtIn && !('loadedForRun' in ext && ext.loadedForRun) ? (
                             <button
                               type="button"
                               className="m9b-approve-btn"
@@ -1113,16 +1116,20 @@ export function ExtensionsView() {
                               {t('extensionsVmOpenLiveViewBtn')}
                             </Button>
                           ) : null}
-                          <Button
-                            variant="icon"
-                            size="sm"
-                            aria-label={t('extPrefsOpenAria', { name: ext.name })}
-                            title={t('extPrefsOpenAria', { name: ext.name })}
-                            onClick={() => openExtensionSettings(vmExt?.id ?? ext.id, ext.name)}
-                            data-testid={`ext-settings-btn-${ext.id}`}
-                          >
-                            <Settings2 size={15} />
-                          </Button>
+                          {ext.builtIn ? (
+                            // Only the built-ins' declared settings are served
+                            // (`extensions.getSettings`); another extension's would be an error.
+                            <Button
+                              variant="icon"
+                              size="sm"
+                              aria-label={t('extPrefsOpenAria', { name: ext.name })}
+                              title={t('extPrefsOpenAria', { name: ext.name })}
+                              onClick={() => openExtensionSettings(vmExt?.id ?? ext.id, ext.name)}
+                              data-testid={`ext-settings-btn-${ext.id}`}
+                            >
+                              <Settings2 size={15} />
+                            </Button>
+                          ) : null}
                           <button
                             type="button"
                             role="switch"

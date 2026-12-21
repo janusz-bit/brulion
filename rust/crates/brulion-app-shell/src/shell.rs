@@ -2595,52 +2595,43 @@ impl AppShell {
             "extensions.getSettings" => {
                 let p: crate::protocol::ExtensionSettingsParams =
                     parse_params::<rpc_method::ExtensionsGetSettings>(method, params)?;
-                let root = self.open.as_ref().map(|o| o.vault.root_path().to_owned());
-                reply::<rpc_method::ExtensionsGetSettings>(
-                    method,
-                    crate::extensions_m9b::extensions_get_settings(
-                        self.fs.as_ref(),
-                        root.as_deref(),
-                        &p,
-                        self.settings.language,
-                    ),
-                )
+                let vault = self.open.as_mut().map(|o| &mut o.vault);
+                let res = crate::extensions_m9b::extensions_get_settings(
+                    &mut self.ext_runtime,
+                    vault,
+                    &p,
+                    self.settings.language,
+                )?;
+                reply::<rpc_method::ExtensionsGetSettings>(method, res)
             }
             "extensions.setSetting" => {
                 let p: crate::protocol::ExtensionSetSettingParams =
                     parse_params::<rpc_method::ExtensionsSetSetting>(method, params)?;
-                let root = self
-                    .open
-                    .as_ref()
-                    .map(|o| o.vault.root_path().to_owned())
-                    .ok_or_else(RpcError::vault_not_open)?;
-                reply::<rpc_method::ExtensionsSetSetting>(
-                    method,
-                    crate::extensions_m9b::extensions_set_setting(
-                        self.fs.as_ref(),
-                        &root,
-                        &p,
-                        self.settings.language,
-                    )?,
-                )
+                let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
+                let res = crate::extensions_m9b::extensions_set_setting(
+                    &mut self.ext_runtime,
+                    &mut open.vault,
+                    &p,
+                    self.settings.language,
+                )?;
+                // Views and commands read the setting anew (`brulion.setting`).
+                let rev = self.ext_runtime.bump_revision();
+                self.emit(ShellEvent::ExtensionsChanged { revision: rev });
+                reply::<rpc_method::ExtensionsSetSetting>(method, res)
             }
             "extensions.resetSettings" => {
                 let p: crate::protocol::ExtensionSettingsParams =
                     parse_params::<rpc_method::ExtensionsResetSettings>(method, params)?;
-                let root = self
-                    .open
-                    .as_ref()
-                    .map(|o| o.vault.root_path().to_owned())
-                    .ok_or_else(RpcError::vault_not_open)?;
-                reply::<rpc_method::ExtensionsResetSettings>(
-                    method,
-                    crate::extensions_m9b::extensions_reset_settings(
-                        self.fs.as_ref(),
-                        &root,
-                        &p,
-                        self.settings.language,
-                    )?,
-                )
+                let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
+                let res = crate::extensions_m9b::extensions_reset_settings(
+                    &mut self.ext_runtime,
+                    &mut open.vault,
+                    &p,
+                    self.settings.language,
+                )?;
+                let rev = self.ext_runtime.bump_revision();
+                self.emit(ShellEvent::ExtensionsChanged { revision: rev });
+                reply::<rpc_method::ExtensionsResetSettings>(method, res)
             }
             "extensions.contributions" => {
                 let p: crate::protocol::ExtensionContributionsParams =

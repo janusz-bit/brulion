@@ -186,6 +186,10 @@ export function ExtensionSettingsFields({
   );
 }
 
+function errorText(err: unknown): string {
+  return err instanceof Error ? err.message : String(err);
+}
+
 export function ShellExtensionSettings() {
   const { t } = useI18n();
   const target = useAppStore((s) => s.extensionSettingsTarget);
@@ -196,20 +200,24 @@ export function ShellExtensionSettings() {
   const [rows, setRows] = useState<ExtensionSettingRowDto[] | null>(null);
   const [saveStatus, setSaveStatus] = useState<SaveStatusState>('idle');
   const [confirmReset, setConfirmReset] = useState(false);
+  // What the backend refused (a value that does not fit, settings it cannot serve), in its words.
+  const [error, setError] = useState<string | null>(null);
 
   const loadSettings = useCallback(async () => {
     if (!client || !target) return;
     setRows(null);
     setConfirmReset(false);
     setSaveStatus('idle');
+    setError(null);
     try {
       const res = await client.call('extensions.getSettings', {
         extensionId: target.extensionId,
       });
       setTitle(target.extensionName || res.title || target.extensionId);
       setRows(res.rows);
-    } catch {
+    } catch (err) {
       setTitle(target.extensionName || target.extensionId);
+      setError(errorText(err));
       setRows([]);
     }
   }, [client, target]);
@@ -220,6 +228,20 @@ export function ShellExtensionSettings() {
   }, [target, loadSettings]);
 
   if (!target) return null;
+
+  // A refused value is not kept: the rows go back to what is stored. Should they not load, both
+  // reasons stay shown.
+  const reloadRows = async (refusal: string) => {
+    if (!client) return;
+    try {
+      const res = await client.call('extensions.getSettings', {
+        extensionId: target.extensionId,
+      });
+      setRows(res.rows);
+    } catch (err) {
+      setError(`${refusal} ${errorText(err)}`);
+    }
+  };
 
   const handleChange = async (key: string, value: unknown) => {
     if (!client) return;
@@ -234,9 +256,13 @@ export function ShellExtensionSettings() {
         value,
       });
       setRows(res.rows);
+      setError(null);
       setSaveStatus('saved');
-    } catch {
+    } catch (err) {
+      const refusal = errorText(err);
+      setError(refusal);
       setSaveStatus('error');
+      await reloadRows(refusal);
     }
   };
 
@@ -249,8 +275,10 @@ export function ShellExtensionSettings() {
       });
       setRows(res.rows);
       setConfirmReset(false);
+      setError(null);
       setSaveStatus('saved');
-    } catch {
+    } catch (err) {
+      setError(errorText(err));
       setSaveStatus('error');
     }
   };
@@ -286,14 +314,21 @@ export function ShellExtensionSettings() {
         </div>
 
         <div className="m9b-ext-settings__body">
+          {error ? (
+            <p className="b-field-error" role="alert" data-testid="ext-settings-error">
+              {error}
+            </p>
+          ) : null}
           {rows === null ? (
             <div className="m9b-diff__loading">
               <Spinner size={18} />
             </div>
           ) : rows.length === 0 ? (
+            error ? null : (
             <div data-testid="ext-settings-empty">
               <EmptyState message={t('extPrefsEmpty')} />
             </div>
+            )
           ) : (
             <ExtensionSettingsFields
               rows={rows}

@@ -1601,57 +1601,83 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
     }
     return `mock-${(h >>> 0).toString(16).padStart(8, '0')}`;
   };
-  const mockSettingRowsFor = (extId: string) => {
-    const cid = extId === 'ext-gym' ? 'silownia' : extId === 'ext-habits' ? 'nawyki' : extId === 'ext-flashcards' ? 'fiszki' : extId === 'ext-assistant' ? 'asystent' : extId;
-    const saved = mockExtSettings.get(cid) ?? {};
-    const apply = (rows: Array<{
-      key: string;
-      kind: 'heading' | 'toggle' | 'number' | 'text' | 'choice' | 'button';
-      label: string;
-      description: string;
-      placeholder: string;
-      unit: string;
-      value: unknown;
-      defaultValue: unknown;
-      min?: number;
-      max?: number;
-      step?: number;
-      choices: Array<{ value: string; label: string }>;
-    }>) => rows.map((r) => ({ ...r, value: r.key in saved ? saved[r.key] : r.defaultValue }));
+  // Mirrors `extensions_m9b.rs`: the rows are what each built-in plugin's manifest declares
+  // (`settings`), the only keys its `brulion.setting` reads; other extensions are refused.
+  type MockSettingRow = {
+    key: string;
+    kind: 'heading' | 'toggle' | 'number' | 'text' | 'choice';
+    label: string;
+    description: string;
+    placeholder: string;
+    unit: string;
+    value: unknown;
+    defaultValue: unknown;
+    min?: number;
+    max?: number;
+    step?: number;
+    choices: Array<{ value: string; label: string }>;
+  };
+  const mockSettingsCid = (extId: string) =>
+    extId === 'ext-gym' || extId === 'gym'
+      ? 'silownia'
+      : extId === 'ext-habits'
+        ? 'nawyki'
+        : extId === 'ext-flashcards'
+          ? 'fiszki'
+          : extId === 'ext-assistant'
+            ? 'asystent'
+            : extId;
+  const mockDeclaredSettings = (cid: string): { title: string; rows: MockSettingRow[] } => {
     if (cid === 'silownia') {
       return {
-        extensionId: cid,
         title: 'Gym',
-        rows: apply([
-          { key: 'h-units', kind: 'heading', label: 'Training preferences', description: '', placeholder: '', unit: '', value: null, defaultValue: null, choices: [] },
-          { key: 'weightUnit', kind: 'choice', label: 'Weight unit', description: 'Used for workout sets and personal records.', placeholder: '', unit: '', value: 'kg', defaultValue: 'kg', choices: [{ value: 'kg', label: 'kg' }, { value: 'lb', label: 'lb' }] },
-          { key: 'restSeconds', kind: 'number', label: 'Default rest timer', description: 'Countdown started after logging a set.', placeholder: '', unit: 's', value: 90, defaultValue: 90, min: 15, max: 600, step: 15, choices: [] },
-          { key: 'trackRpe', kind: 'toggle', label: 'Show RPE / RIR column', description: 'Display effort rating next to weight and reps.', placeholder: '', unit: '', value: true, defaultValue: true, choices: [] },
-          { key: 'workoutFolder', kind: 'text', label: 'Workout notes folder', description: 'Relative folder for workout logs.', placeholder: 'Gym', unit: '', value: 'Gym', defaultValue: 'Gym', choices: [] },
-        ]),
+        rows: [
+          { key: 'rest', kind: 'number', label: 'Rest between sets', description: 'When neither the exercise, the workout nor the plan gives one in a rest:: property.', placeholder: '', unit: 's', value: 120, defaultValue: 120, step: 15, choices: [] },
+          { key: 'unit', kind: 'choice', label: 'Weight unit', description: 'Body weight and volume in this unit; the weight of a line that names no unit too.', placeholder: '', unit: '', value: 'kg', defaultValue: 'kg', choices: [{ value: 'kg', label: 'kg' }, { value: 'lb', label: 'lb' }] },
+        ],
       };
     }
-    if (cid === 'nawyki') {
+    if (cid === 'asystent') {
       return {
-        extensionId: cid,
-        title: 'Habits',
-        rows: apply([
-          { key: 'showStreaks', kind: 'toggle', label: 'Highlight active streaks', description: 'Show current streaks on the dashboard.', placeholder: '', unit: '', value: true, defaultValue: true, choices: [] },
-          { key: 'weeklyTarget', kind: 'number', label: 'Default weekly target', description: 'Days per week for new habits.', placeholder: '', unit: 'd/wk', value: 5, defaultValue: 5, min: 1, max: 7, step: 1, choices: [] },
-        ]),
+        title: 'AI assistant',
+        rows: [
+          { key: 'fewerTools', kind: 'toggle', label: 'Fewer tools for small models', description: '', placeholder: '', unit: '', value: false, defaultValue: false, choices: [] },
+        ],
       };
     }
-    if (cid === 'fiszki') {
-      return {
-        extensionId: cid,
-        title: 'Flashcards',
-        rows: apply([
-          { key: 'dailyNewLimit', kind: 'number', label: 'New cards per day', description: 'Maximum unseen cards per day.', placeholder: '', unit: 'cards', value: 20, defaultValue: 20, min: 0, max: 200, step: 5, choices: [] },
-          { key: 'targetRetention', kind: 'number', label: 'Target retention', description: 'Desired recall probability.', placeholder: '', unit: '%', value: 90, defaultValue: 90, min: 75, max: 98, step: 1, choices: [] },
-        ]),
-      };
-    }
-    return { extensionId: cid, title: cid, rows: [] };
+    if (cid === 'nawyki') return { title: 'Habits', rows: [] };
+    if (cid === 'fiszki') return { title: 'Flashcards', rows: [] };
+    throw new RpcCallError(
+      `Only the built-in extensions’ settings can be changed here, not those of “${cid}”.`,
+      'unsupported',
+    );
+  };
+  const mockSettingRowsFor = (extId: string) => {
+    const cid = mockSettingsCid(extId);
+    const { title, rows } = mockDeclaredSettings(cid);
+    const saved = mockExtSettings.get(cid) ?? {};
+    return {
+      extensionId: cid,
+      title,
+      rows: rows.map((r) => ({ ...r, value: r.key in saved ? saved[r.key] : r.defaultValue })),
+    };
+  };
+  const mockCheckSetting = (extId: string, key: string, value: unknown) => {
+    const cid = mockSettingsCid(extId);
+    const { title, rows } = mockDeclaredSettings(cid);
+    const row = rows.find((r) => r.key === key && r.kind !== 'heading');
+    if (!row) throw new RpcCallError(`“${key}” is not a setting of ${title}.`, 'invalid_params');
+    if (value === null) return;
+    const fits =
+      row.kind === 'number'
+        ? typeof value === 'number' && Number.isFinite(value)
+          && (row.min === undefined || value >= row.min) && (row.max === undefined || value <= row.max)
+        : row.kind === 'toggle'
+          ? typeof value === 'boolean'
+          : row.kind === 'choice'
+            ? row.choices.some((c) => c.value === value)
+            : typeof value === 'string';
+    if (!fits) throw new RpcCallError(`${row.label}: the value does not fit this setting.`, 'invalid_params');
   };
   const mockInstalledSemantic = new Set<string>();
   const mockInstalledWhisper = new Set<string>();
@@ -11132,15 +11158,19 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
 
       case 'extensions.setSetting': {
         const p = params as RpcParams<'extensions.setSetting'>;
-        const cid = p.extensionId === 'ext-gym' ? 'silownia' : p.extensionId === 'ext-habits' ? 'nawyki' : p.extensionId === 'ext-flashcards' ? 'fiszki' : p.extensionId;
-        const prev = mockExtSettings.get(cid) ?? {};
-        mockExtSettings.set(cid, { ...prev, [p.key]: p.value });
+        const cid = mockSettingsCid(p.extensionId);
+        mockCheckSetting(cid, p.key, p.value);
+        const prev = { ...mockExtSettings.get(cid) };
+        if (p.value === null) delete prev[p.key];
+        else prev[p.key] = p.value;
+        mockExtSettings.set(cid, prev);
         return reply<'extensions.setSetting'>(mockSettingRowsFor(cid));
       }
 
       case 'extensions.resetSettings': {
         const p = params as RpcParams<'extensions.resetSettings'>;
-        const cid = p.extensionId === 'ext-gym' ? 'silownia' : p.extensionId === 'ext-habits' ? 'nawyki' : p.extensionId === 'ext-flashcards' ? 'fiszki' : p.extensionId;
+        const cid = mockSettingsCid(p.extensionId);
+        mockDeclaredSettings(cid);
         mockExtSettings.delete(cid);
         return reply<'extensions.resetSettings'>(mockSettingRowsFor(cid));
       }

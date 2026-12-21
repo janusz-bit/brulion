@@ -256,6 +256,9 @@ pub struct WasmInspectSummary {
     pub input_rules: Vec<InputRule>,
     pub tag_styles: Vec<TagStyle>,
     pub view_replacements: Vec<ViewReplacement>,
+    /// The settings its manifest declares (`settings`), as written there: what
+    /// `brulion.setting` reads with these defaults (docs/EXTENSIONS.md "Settings").
+    pub settings: Vec<Variant>,
 }
 
 struct ManifestProbeHost {
@@ -356,5 +359,6 @@ pub fn inspect_wasm_compiled(
         input_rules: engine.input_rules(),
         tag_styles: engine.tag_styles(),
         view_replacements: engine.view_replacements(),
+        settings: engine.settings_of(id),
     })
 }

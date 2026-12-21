@@ -182,8 +182,8 @@ impl ExtensionRuntimeState {
         Ok(summary)
     }
 
-    /// Inspect commands & views for a built-in WASM plugin (cached by plugin ID + language).
-    #[cfg(test)]
+    /// Inspect commands, views & declared settings of a built-in WASM plugin (cached by plugin
+    /// ID + language).
     pub fn inspect_builtin_wasm(
         &mut self,
         builtin_id: &str,
