@@ -178,11 +178,13 @@ jobs:
           npm --prefix web run build
           test -f web/dist/index.html
 
-      - name: Run Windows named-pipe IPC integration tests
+      - name: Run Windows named-pipe IPC and WebView2 hardening tests
         if: runner.os == 'Windows'
         shell: bash
         working-directory: src-tauri
-        run: cargo test --locked --features "${{ matrix.features }}" --test windows_pipe_ipc
+        run: |
+          cargo test --locked --features "${{ matrix.features }}" --test windows_pipe_ipc
+          cargo test --locked --features "${{ matrix.features }}" --test webview2_hardening
 
       - name: Build the desktop app (${{ matrix.features }})
         shell: bash

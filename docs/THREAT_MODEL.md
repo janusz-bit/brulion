@@ -28,11 +28,11 @@ The following components are trusted to enforce Brulion's security boundaries:
 
 Outside third-party dependencies, `unsafe` exists in only **two** places in the entire repository:
 
-1. **Tauri host OS/FFI boundaries (4 files, 9 sites, every block annotated with `SAFETY:`):**
+1. **Tauri host OS/FFI boundaries (4 files, 10 `unsafe` blocks and 3 `unsafe fn`s, every block annotated with `SAFETY:`):**
    * `src-tauri/src/main.rs` — pins `LC_NUMERIC=C` once at process start before GTK3 or any worker threads spawn so non-English comma-decimal locales (`pl_PL.UTF-8`) do not break Luau's `strtod` numeric lexer.
    * `src-tauri/src/media_linux.rs` — sets `GST_PLUGIN_PATH` (only for packaged `.deb`/`.rpm` installs via `is_packaged()`, never untrusted temporary directories) and `WEBKIT_GST_ALLOWED_PROTOCOLS` once at startup before threads/WebView start so `asset://` media works in WebKitGTK.
    * `src-tauri/src/tray.rs` — probes `libayatana-appindicator3` / `libappindicator3` with `libloading::Library::new` on Linux before constructing the tray icon so missing system tray libraries fail gracefully instead of panicking inside `libappindicator-sys`.
-   * `src-tauri/src/webview_privacy.rs` — calls Windows WebView2 COM interfaces (`ICoreWebView2Settings4`, `ICoreWebView2Profile2`) on the main WebView thread to disable general autofill and password autosave and purge stored form data.
+   * `src-tauri/src/webview_privacy.rs` — calls Windows WebView2 COM interfaces (`ICoreWebView2Settings3`, `ICoreWebView2Settings4`, `ICoreWebView2Profile2`) on the main WebView thread to disable general autofill, password autosave, and browser accelerator keys and purge stored form data.
 2. **Untrusted WASM guest SDK (`plugins/brulion-plugin-sdk/src/ffi.rs`, `plugins/brulion-plugin-sdk/src/lib.rs`, `plugins/Cargo.toml`):**
    * Exports raw linear-memory ABI shims (`extern "C"`, `#[unsafe(no_mangle)]`, `read_guest_slice`) **inside guest `.wasm` modules**, not in the host. Guest memory is strictly isolated inside the pure-Rust `wasmi` interpreter (`rust/crates/brulion-wasm-plugins/src/engine.rs`, `#![forbid(unsafe_code)]`), so guest `unsafe` bugs cannot corrupt host memory or escape the sandbox.
 
