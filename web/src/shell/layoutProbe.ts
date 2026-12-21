@@ -460,21 +460,51 @@ function touchTargetPx(): { px: number; source: 'token' | 'design-md' } {
     : { px: DESIGN_TOUCH_TARGET_PX, source: 'design-md' };
 }
 
-/** A link in a sentence is exempt from the target size (WCAG 2.5.8 "inline"). */
-function isInlineLink(el: Element): boolean {
-  if (el.localName !== 'a') {
-    return false;
-  }
-  const parent = el.parentElement;
-  if (!parent) {
-    return false;
-  }
-  for (const node of parent.childNodes) {
-    if (node.nodeType === Node.TEXT_NODE && (node.nodeValue ?? '').trim() !== '') {
+const INLINE_PROSE_CONTROL_SELECTOR =
+  'button.inline-link, button.inline-tag, button.inline-footnote-ref, .block-chip, .task-priority, .m9b-macro-chip';
+const PROSE_HOST_SELECTOR =
+  '.block-text, .block-render, .task-row__text, p, li, blockquote, td, th, h1, h2, h3, h4, h5, h6';
+
+function hasSurroundingText(container: Element, target: Element): boolean {
+  const walker = document.createTreeWalker(container, NodeFilter.SHOW_TEXT);
+  let node: Node | null = walker.nextNode();
+  while (node) {
+    if (!target.contains(node) && (node.nodeValue ?? '').trim() !== '') {
       return true;
     }
+    node = walker.nextNode();
   }
   return false;
+}
+
+/** A link or inline Markdown control in prose is exempt from the target size (WCAG 2.5.8 "inline"). */
+function isInlineLink(el: Element): boolean {
+  if (el.localName === 'a') {
+    const parent = el.parentElement;
+    if (!parent) {
+      return false;
+    }
+    for (const node of parent.childNodes) {
+      if (node.nodeType === Node.TEXT_NODE && (node.nodeValue ?? '').trim() !== '') {
+        return true;
+      }
+    }
+    const proseHost = el.closest(PROSE_HOST_SELECTOR);
+    return proseHost !== null && hasSurroundingText(proseHost, el);
+  }
+  if (!el.matches(INLINE_PROSE_CONTROL_SELECTOR)) {
+    return false;
+  }
+  const proseHost = el.closest(PROSE_HOST_SELECTOR);
+  if (!proseHost) {
+    return false;
+  }
+  // Inside an outliner block or task text, inline links/tags/chips are constrained by the prose
+  // line-height (WCAG 2.5.8 "inline"); in generic prose containers require surrounding text.
+  if (proseHost.matches('.block-text, .block-render, .task-row__text')) {
+    return true;
+  }
+  return hasSurroundingText(proseHost, el);
 }
 
 /** The box a finger meets: a checkbox's label, not the box inside it. */

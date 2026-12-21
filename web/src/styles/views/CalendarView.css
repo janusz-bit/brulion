@@ -985,9 +985,14 @@
   background: var(--brulion-agent);
 }
 :root[data-mobile-shell='true'] .calendar-grid {
-  grid-template-columns: var(--brulion-touch-target) repeat(7, minmax(0, 1fr));
+  grid-template-columns: var(--brulion-touch-target) repeat(7, minmax(var(--brulion-touch-target), 1fr));
   gap: 0;
-  margin-inline: -12px;
+  max-width: 100%;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+:root[data-mobile-shell='true'] .calendar-grid::-webkit-scrollbar {
+  display: none;
 }
 :root[data-mobile-shell='true'] .calendar-weeknum {
   min-width: var(--brulion-touch-target);

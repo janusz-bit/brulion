@@ -291,6 +291,25 @@ describe('target size', () => {
     expect(ofKind(collectLayoutHealth().findings, 'target-size').map((f) => f.objectName)).toEqual(['alone']);
   });
 
+  it('exempts inline wiki-link, tag, footnote, and block-chip controls inside prose while flagging standalone ones', () => {
+    document.documentElement.setAttribute('data-mobile-shell', 'true');
+    mount(`<p>Zobacz <span class="inline-wiki-link-wrap"><button type="button" class="inline-link wiki-link" data-testid="wiki-in-p">Zażółć</button></span> dziś.</p>
+      <div class="block-text">Notatka <button type="button" class="inline-tag" data-testid="tag-in-block">#pilne</button> <button type="button" class="inline-footnote-ref" data-testid="fn-in-block">1</button> <button type="button" class="b-chip block-chip" data-testid="chip-in-block">2026-12-21</button></div>
+      <div class="toolbar"><button type="button" class="inline-link" data-testid="standalone-inline-btn">Poza tekstem</button></div>`);
+    for (const [id, y] of [
+      ['wiki-in-p', 0],
+      ['tag-in-block', 30],
+      ['fn-in-block', 30],
+      ['chip-in-block', 30],
+      ['standalone-inline-btn', 80],
+    ] as const) {
+      setRect(document.querySelector(`[data-testid="${id}"]`)!, 0, y, 60, 20);
+    }
+    expect(ofKind(collectLayoutHealth().findings, 'target-size').map((f) => f.objectName)).toEqual([
+      'standalone-inline-btn',
+    ]);
+  });
+
   it('skips disabled controls, controls that take no pointer and hidden ones', () => {
     document.documentElement.setAttribute('data-mobile-shell', 'true');
     mount(`<button disabled data-testid="a">A</button>

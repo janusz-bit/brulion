@@ -386,7 +386,7 @@
   border-style: dashed;
 }
 
-:root[data-mobile-shell='true'] .canvas-edge-label-pill,
+:root[data-mobile-shell='true'] button.canvas-edge-label-pill,
 :root[data-mobile-shell='true'] .canvas-portal__title-btn,
 :root[data-mobile-shell='true'] .canvas-portal__closed-btn,
 :root[data-mobile-shell='true'] .canvas-color-dot {
@@ -397,7 +397,13 @@
   min-height: var(--brulion-touch-target);
 }
 
-:root[data-mobile-shell='true'] .canvas-edge-label-pill {
+:root[data-mobile-shell='true'] button.canvas-edge-label-pill {
   transform: translate(-50%, -50%) scale(calc(1 / min(1, var(--canvas-zoom, 1))));
+}
+
+:root[data-mobile-shell='true'] button.canvas-edge-label-pill:hover,
+:root[data-mobile-shell='true'] button.canvas-edge-label-pill.canvas-edge-label-pill--hovered,
+:root[data-mobile-shell='true'] button.canvas-edge-label-pill.canvas-edge-label-pill--selected {
+  transform: translate(-50%, -50%) scale(calc(1.03 / min(1, var(--canvas-zoom, 1))));
 }
 

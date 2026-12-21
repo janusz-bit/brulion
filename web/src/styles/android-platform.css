@@ -66,6 +66,7 @@
 }
 
 :root[data-mobile-shell='true'] .sa-stack .sheet-row > .b-segmented {
+  flex-wrap: nowrap;
   max-width: 100%;
   overflow-x: auto;
   scrollbar-width: none;
