@@ -3071,6 +3071,37 @@
   display: flex;
   justify-content: flex-start;
 }
+/* The sheet takes the focus itself when it opens (like a Modal): no ring on the container. */
+:root[data-mobile-shell='true'] .agents-mobile-threads-sheet:focus {
+  outline: none;
+}
+/* A finger's controls inside the sheet: the search field, its clear button, every "+ New …" row,
+   the project and thread rows and the folder buttons reach the touch target. */
+:root[data-mobile-shell='true'] .agents-mobile-threads-sheet .t3-sidebar-search {
+  height: auto;
+  min-height: var(--brulion-touch-target);
+}
+:root[data-mobile-shell='true'] .agents-mobile-threads-sheet .t3-sidebar-search__input {
+  min-height: var(--brulion-touch-target);
+}
+:root[data-mobile-shell='true'] .agents-mobile-threads-sheet .t3-sidebar-search__clear {
+  min-width: var(--brulion-touch-target);
+  min-height: var(--brulion-touch-target);
+}
+:root[data-mobile-shell='true'] .agents-mobile-threads-sheet .agents-unified-new-row {
+  min-height: var(--brulion-touch-target);
+}
+:root[data-mobile-shell='true'] .agents-mobile-threads-sheet .agents-unified-project-row {
+  min-height: var(--brulion-touch-target);
+}
+:root[data-mobile-shell='true'] .agents-mobile-threads-sheet .agents-thread-row {
+  min-height: var(--brulion-touch-target);
+}
+:root[data-mobile-shell='true'] .agents-mobile-threads-sheet .t3-project-folder__chevron-btn,
+:root[data-mobile-shell='true'] .agents-mobile-threads-sheet .t3-project-folder__add {
+  min-width: var(--brulion-touch-target);
+  min-height: var(--brulion-touch-target);
+}
 :root[data-mobile-shell='true'] .agents-acp-setup-strip {
   padding: 6px 10px;
   gap: 4px 8px;
