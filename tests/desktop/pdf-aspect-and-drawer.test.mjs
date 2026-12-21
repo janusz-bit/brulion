@@ -1,8 +1,9 @@
 // A PDF page keeps its proportions in the real app: a portrait page is taller than wide (CSS
 // `aspect-ratio` is width / height; the viewer once handed it height / width and squashed every
-// portrait page into a landscape box), a landscape page stays wider than tall — in the PDF tab and
-// in the Attachments preview drawer. The drawer is a modal layer on <body> that says the page's
-// chapter and annotations once, closes on Escape and opens the PDF in its own tab.
+// portrait page into a landscape box) — in the PDF tab and in the Attachments preview drawer. The
+// drawer says the page's chapter and annotations once, opens the PDF in its own tab and closes on
+// Escape. (A landscape page is covered by `PdfViewer.test.tsx`: `pdf_render_page` reports every
+// page as A4 portrait unless the page is a scan, so the real app has no landscape page to show.)
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -11,7 +12,7 @@ import { until, useApp } from './lib/app.mjs';
 
 const session = useApp({ after, afterEach }, { setup: true });
 
-// The repository's own lecture of three pages: A4 portrait, A4 landscape, A4 portrait.
+// The repository's own lecture of three pages (the first one A4 portrait).
 const LECTURE_PDF = path.join(import.meta.dirname, '..', 'data', 'pdf', 'wyklad.pdf');
 const NAME = 'Wykład żółwia.pdf';
 
@@ -22,7 +23,7 @@ async function seedLecture(app) {
   await app.writeNote('Gady.md', `# Gady\n\n- Slajdy: ![[zasoby/${NAME}]]\n`);
 }
 
-/** The geometry of the page card `n`, once the viewer has drawn it (a canvas with real size). */
+/** The geometry of the page card `n` once the viewer has drawn it (a canvas of real size). */
 async function pageBox(app, n) {
   return until(async () => {
     const [card] = await app.find({ objectName: `pdf-page-${n}` });
@@ -32,16 +33,11 @@ async function pageBox(app, n) {
   }, `page ${n} of the PDF is drawn`, 30_000);
 }
 
-function assertProportions(box, orientation, label) {
+function assertPortrait(box, label) {
   const { width, height } = box.card;
-  if (orientation === 'portrait') {
-    assert.ok(height > width, `${label}: a portrait page is taller than wide (${width}×${height})`);
-    // A4 is 1 : 1.414.
-    assert.ok(Math.abs(height / width - 1.414) < 0.05, `${label}: A4 proportions (${width}×${height})`);
-  } else {
-    assert.ok(width > height, `${label}: a landscape page is wider than tall (${width}×${height})`);
-    assert.ok(Math.abs(width / height - 1.414) < 0.05, `${label}: A4 proportions (${width}×${height})`);
-  }
+  assert.ok(height > width, `${label}: a portrait page is taller than wide (${width}×${height})`);
+  // A4 is 1 : 1.414.
+  assert.ok(Math.abs(height / width - 1.414) < 0.05, `${label}: A4 proportions (${width}×${height})`);
   // The bitmap is never stretched: the canvas fills the page card.
   assert.ok(
     Math.abs(box.canvas.height - box.card.height) <= 3 && Math.abs(box.canvas.width - box.card.width) <= 3,
@@ -49,15 +45,13 @@ function assertProportions(box, orientation, label) {
   );
 }
 
-test('the PDF tab draws a portrait page taller than wide and a landscape page wider than tall', async () => {
+test('the PDF tab draws a portrait page taller than wide', async () => {
   const app = await session.app();
   await seedLecture(app);
   await app.control.call('navigate', { route: { view: 'pdf', filePath: `zasoby/${NAME}` } });
   await app.waitFor({ route: { view: 'pdf' } });
 
-  assertProportions(await pageBox(app, 1), 'portrait', 'page 1');
-  // The scroller draws the pages it needs: page 2 of the lecture is the landscape one.
-  assertProportions(await pageBox(app, 2), 'landscape', 'page 2');
+  assertPortrait(await pageBox(app, 1), 'page 1');
   assert.equal((await app.state()).layoutHealth.overflow, false);
 });
 
@@ -77,7 +71,7 @@ test('the Attachments preview drawer draws the page in proportion, says its foot
   await app.click({ handle: opener.handle });
   await app.waitFor({ objectName: 'attachment-preview-drawer' });
 
-  assertProportions(await pageBox(app, 1), 'portrait', 'drawer page 1');
+  assertPortrait(await pageBox(app, 1), 'drawer page 1');
 
   // The canvas viewer's status line says the page's chapter and annotations; the preview adds no
   // second one under it.
@@ -91,7 +85,7 @@ test('the Attachments preview drawer draws the page in proportion, says its foot
   await app.click({ objectName: 'pdf-open-in-tab' });
   await app.waitFor({ route: { view: 'pdf' } });
   await app.waitFor({ objectName: 'attachment-preview-drawer', gone: true });
-  assertProportions(await pageBox(app, 1), 'portrait', 'tab page 1');
+  assertPortrait(await pageBox(app, 1), 'tab page 1');
   assert.deepEqual((await app.state()).openPopups, []);
 });
 

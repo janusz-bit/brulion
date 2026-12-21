@@ -289,7 +289,8 @@ export function AttachmentsView() {
   // whole window (`PdfTabView`).
   const handleOpenPdfInTab = () => {
     if (!selectedItem) return;
-    const target = activePdfPage > 1 ? `${selectedItem.path}#page=${activePdfPage}` : selectedItem.path;
+    const target =
+      activePdfPage > 1 ? `${selectedItem.path}#page=${activePdfPage}` : selectedItem.path;
     setSelectedId(null);
     void navigate({ destination: 'pdf', filePath: target });
   };
