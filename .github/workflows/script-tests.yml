@@ -43,9 +43,15 @@ on:
       - web/src/store/appStore.ts
       - web/src/shell/AppShell.tsx
       - DESIGN.md
+      - docs/REDESIGN.md
       - web/src/styles/tokens.css
       - web/src/styles/theme.ts
+      - web/src/styles/views-polish.css
+      - web/src/styles/views/AgentsView.css
+      - web/src/styles/tokenHygiene.test.ts
+      - web/src/styles/scaleRatchet.baseline.json
       - web/src/shell/useViewport.ts
+      - web/src/shell/nativeFeel.ts
       - web/src/components/**
       - rust/crates/brulion-app-ui/**
       - rust/crates/brulion-app-terminal/tests/view.rs
@@ -87,9 +93,15 @@ on:
       - web/src/store/appStore.ts
       - web/src/shell/AppShell.tsx
       - DESIGN.md
+      - docs/REDESIGN.md
       - web/src/styles/tokens.css
       - web/src/styles/theme.ts
+      - web/src/styles/views-polish.css
+      - web/src/styles/views/AgentsView.css
+      - web/src/styles/tokenHygiene.test.ts
+      - web/src/styles/scaleRatchet.baseline.json
       - web/src/shell/useViewport.ts
+      - web/src/shell/nativeFeel.ts
       - web/src/components/**
       - rust/crates/brulion-app-ui/**
       - rust/crates/brulion-app-terminal/tests/view.rs

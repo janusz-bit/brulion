@@ -36,9 +36,15 @@ PALETTE = "rust/crates/brulion-app-ui/src/palette.rs"
 # Every file this script opens (each is listed in .github/workflows/script-tests.yml paths).
 WATCHED_PATHS = (
     "DESIGN.md",
+    "docs/REDESIGN.md",
     "web/src/styles/tokens.css",
     "web/src/styles/theme.ts",
+    "web/src/styles/views-polish.css",
+    "web/src/styles/views/AgentsView.css",
+    "web/src/styles/tokenHygiene.test.ts",
+    "web/src/styles/scaleRatchet.baseline.json",
     "web/src/shell/useViewport.ts",
+    "web/src/shell/nativeFeel.ts",
     "web/src/rpc/protocol.generated.ts",
     "web/src/components/**",
     "rust/crates/brulion-app-ui/src/palette.rs",
@@ -273,8 +279,6 @@ REPO_TABLES = Tables(
         "--brulion-duration": "motion",
         "--brulion-ease-": "motion",
         "--brulion-press-scale": "motion",
-        "--brulion-z-": "stacking",
-        "--brulion-touch-target": "touch targets",
     },
     document_only={
         "name": "the system's name",
@@ -1048,18 +1052,20 @@ def check_tokens(
 
     mapped_props = {p for p, _, _ in tables.color_map} | {p for p, _, _ in tables.tint_map}
     type_mapped_props = {p for p, _ in tables.type_map}
+    value_row_props = set(tables.value_row_tokens)
     for prop in base:
         if (
             prop in mapped_props
             or prop in tables.code_only
             or prop in type_mapped_props
             or prop in tables.type_code_only
+            or prop in value_row_props
         ):
             continue
         if any(prop.startswith(prefix) for prefix in tables.other_families):
             continue
         errors.append(
-            f"{prop}: declared in {TOKENS} [base] but neither mapped nor listed (COLOR_MAP, TINT_MAP, CODE_ONLY, OTHER_FAMILIES)"
+            f"{prop}: declared in {TOKENS} [base] but neither mapped nor listed (COLOR_MAP, TINT_MAP, CODE_ONLY, VALUE_ROW_TOKENS, OTHER_FAMILIES)"
         )
 
     for prop in light:
@@ -1817,7 +1823,6 @@ def _build_fixture(
             "--brulion-text-": "typography",
             "--brulion-radius-": "rounded",
             "--brulion-space-": "spacing",
-            "--brulion-z-": "stacking",
             "--brulion-duration": "motion",
             "--brulion-press-scale": "motion",
         },
@@ -1909,6 +1914,14 @@ def run_self_tests() -> None:
     expect(
         "self-test: unmapped new token in stylesheet fails",
         len(e) == 1 and "--brulion-new-thing" in e[0],
+        "\n".join(e),
+    )
+
+    doc2, css2, pal2, t2 = _build_fixture(extra_css_base="  --brulion-z-bogus: 77;\n")
+    e = check_tokens(parse_front_matter(doc2)[0], parse_css_blocks(css2), evaluate_palette(pal2), t2)
+    expect(
+        "self-test: undeclared --brulion-z-* token in stylesheet fails",
+        len(e) == 1 and "--brulion-z-bogus" in e[0],
         "\n".join(e),
     )
 
