@@ -637,4 +637,21 @@ describe('visually hidden text', () => {
     setRect(document.querySelector('[data-testid="dot"]')!, 10, 10, 1, 1);
     expect(ofKind(collectLayoutHealth().findings, 'contrast').map((f) => f.objectName)).toEqual(['dot']);
   });
+
+  it('skips text and controls nested inside a visually hidden .sr-only ancestor (such as <table class="sr-only">)', () => {
+    mockViewport(412, 915);
+    mount(`<div style="${WHITE_PAGE}">
+      <table data-testid="sr-table" style="position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0);">
+        <tbody><tr><td data-testid="sr-cell" style="color: #cccccc">Ukryta komórka żółć</td></tr></tbody>
+      </table>
+      <span data-testid="sr-space" style="position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); color: #cccccc">Spacje</span>
+      <p data-testid="visible" style="color: #cccccc">Widoczny tekst</p>
+    </div>`);
+    setRect(document.querySelector('[data-testid="sr-table"]')!, 10, 10, 1, 1);
+    setRect(document.querySelector('[data-testid="sr-cell"]')!, 10, 10, 80, 18);
+    setRect(document.querySelector('[data-testid="sr-space"]')!, 10, 10, 1, 1);
+    setRect(document.querySelector('[data-testid="visible"]')!, 10, 40, 200, 20);
+    const health = collectLayoutHealth();
+    expect(ofKind(health.findings, 'contrast').map((f) => f.objectName)).toEqual(['visible']);
+  });
 });
