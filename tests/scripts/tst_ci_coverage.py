@@ -463,6 +463,17 @@ scripts = check_triggers(
         "tests/scripts/tst_store_manifests.sh",
         "tests/scripts/tst_ci_coverage.py",
         "tests/scripts/tst_android_resources.py",
+        "scripts/app-control.sh",
+        "scripts/app-control-scenes.mjs",
+        "scripts/app-control-scenes/core.json",
+        "scripts/ci-build.sh",
+        "tests/desktop/lib/png.mjs",
+        "tests/desktop/lib/scenes.mjs",
+        "tests/scripts/fixtures/ci-app/build.json",
+        "tests/scripts/tst_app_control_scenes.mjs",
+        "tests/scripts/tst_ci_build.sh",
+        "nix/packages/ci-app-wrap.nix",
+        "nix/packages/desktop-runtime-inputs.nix",
         ".agents/skills/app-control/SKILL.md",
         ".claude/skills/app-control",
         "packaging/agent/brulion/SKILL.md",
@@ -509,6 +520,8 @@ for suite in (
     "tests/scripts/tst_android_resources.py",
     "tests/scripts/tst_agent_skills.py",
     "tests/scripts/tst_design_tokens.py",
+    "tests/scripts/tst_ci_build.sh",
+    "tests/scripts/tst_app_control_scenes.mjs",
 ):
     check_runs_unconditionally("script-tests.yml", scripts, suite)
 if scripts is not None:

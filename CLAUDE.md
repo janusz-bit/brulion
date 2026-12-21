@@ -119,7 +119,7 @@ work it covers:
   pre-commit hooks (`gitleaks`, `nixfmt`, `statix`, `deadnix` via `git-hooks-nix`), and Nix checks
   (`nix/tests/{fake-web-build,module-eval,web-vm,acp-vm}.nix`).
 * `scripts/` — build, packaging, and check helpers (`wasm-web-pack.sh`, `tauri-android-build.sh`,
-  `web-test.sh`, `desktop-test.sh`, `app-control.sh`, `bench-notebook.py`, `rust-setup.sh`, `rust-bridge-check.py`, `sync-versions.py`,
+  `web-test.sh`, `desktop-test.sh`, `app-control.sh`, `bench-notebook.py`, `ci-build.sh`, `rust-setup.sh`, `rust-bridge-check.py`, `sync-versions.py`,
   `update-nix-npm-hash.sh`, `release.sh`, `clipper-pack.sh`, `fdroid-repo.sh`).
 * `tests/android/` — Android E2E lane: a zero-dependency Node 22 driver (adb + the WebView's Chrome
   DevTools Protocol) and tests of the real Tauri Android app (docs/TAURI.md "Android end-to-end
@@ -264,7 +264,8 @@ a full x86_64 workstation) run compilations and test suites.
   tests, Android `aarch64-linux-android` `libbrulion_lib.so` & Clippy).
 * `desktop-e2e.yml` — the real desktop app on Linux (Xvfb), macOS and Windows: builds the binary
   with `web/dist` and runs `tests/desktop/` against it through the remote control (Windows: the
-  `e2e` feature's loopback port).
+  `e2e` feature's loopback port). Linux also publishes the build (`brulion-desktop-linux-{x86_64,aarch64}`),
+  its sweep pictures and the `app-control.sh scenes` pictures for UI pull requests (`up --pr N`).
 * `wasm-shell.yml` — `src-wasm/` (`cargo-deny` checking `advisories licenses bans sources` via
   `../rust/deny.toml`, native Clippy & tests, `wasm32-unknown-unknown` Clippy & cdylib).
 * `plugins.yml` — the `plugins/` workspace (`Cargo.lock`, `rustfmt`, `cargo-deny` checking

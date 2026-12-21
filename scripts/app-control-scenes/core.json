@@ -1,0 +1,71 @@
+{
+  "schema": 1,
+  "sizes": ["1200x800", "412x915"],
+  "themes": ["dark", "light"],
+  "lang": "pl",
+  "seed": "qa-vault",
+  "scenes": [
+    {
+      "name": "journal",
+      "steps": [
+        ["app", "navigate", "journal"],
+        ["app", "wait", "--route", "journal"]
+      ]
+    },
+    {
+      "name": "page",
+      "steps": [
+        ["app", "open", "Projekty/Brulion QA Przegląd"],
+        ["app", "wait", "--route", "{\"view\":\"page\"}"]
+      ]
+    },
+    {
+      "name": "tasks",
+      "steps": [
+        ["app", "navigate", "tasks"],
+        ["app", "wait", "--route", "tasks"]
+      ]
+    },
+    {
+      "name": "calendar",
+      "steps": [
+        ["app", "navigate", "calendar"],
+        ["app", "wait", "--route", "calendar"]
+      ]
+    },
+    {
+      "name": "search",
+      "steps": [
+        ["app", "navigate", "search"],
+        ["app", "wait", "--route", "search"],
+        ["app", "click", "--type", "searchbox"],
+        ["app", "key", "Ctrl+A"],
+        ["app", "type", "zażółć gęślą jaźń"]
+      ]
+    },
+    {
+      "name": "all-pages",
+      "steps": [
+        ["app", "navigate", "allPages"],
+        ["app", "wait", "--route", "allPages"]
+      ]
+    },
+    {
+      "name": "settings",
+      "sizes": ["1200x800"],
+      "steps": [
+        ["app", "navigate", "settings"],
+        ["app", "wait", "--route", "settings"]
+      ]
+    },
+    {
+      "name": "command-palette-open",
+      "steps": [
+        ["app", "navigate", "journal"],
+        ["app", "wait", "--route", "journal"],
+        ["app", "key", "Ctrl+K"],
+        ["app", "wait", "--type", "dialog"]
+      ]
+    }
+  ]
+}

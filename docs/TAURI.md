@@ -1110,6 +1110,46 @@ sleeping, notes for the picture, before/after screenshots for a pull request). T
 (docs/UX-BENCHMARK.md, `scripts/ux-bench/`) starts its Brulion runs the same way, one instance per
 scenario run.
 
+#### Scenes, labelled pictures and a pull request's build
+
+`scripts/app-control.sh scenes <scenes.json> --out DIR` takes the pictures of a named list of
+scenes in dark and light at the sizes the list names (`scripts/app-control-scenes/core.json`:
+journal, page, tasks, calendar, search, all pages, command palette at 1200×800 and 412×915,
+settings at 1200×800), one window size after another (the size is fixed when the app starts, so one
+instance per size, one at a time), and writes `DIR/<scene>--<theme>--<WxH>.png`, a label
+`<picture>.png.json` beside each and `manifest.json`. The list is validated first (format 1, in
+`tests/desktop/lib/scenes.mjs`: names, sizes, themes, steps that are `brulion-cli app …` commands;
+the runner owns the theme, the picture and the instance); each theme is set with `app set theme`
+and proved with `app settings`; the PNG's size must equal the requested size times the
+`devicePixelRatio`, or the run fails — a label never states a size that is not true.
+
+A label records the scene, theme and language; the requested and real size and the pixel ratio;
+the **source** (`real-app` — written by `scenes` alone —, `browser-build` or `mock`, the last two by
+`scripts/app-control.sh label` for pictures made some other way); the **commit** (`from: ci-build`,
+with the pull request's head and the merge commit CI built, when the binary came with its
+`build.json`; `from: checkout`, the checkout's `HEAD` and its dirtiness — not proven to be the
+binary's, as a binary carries no build stamp —; or `null` for a binary of elsewhere); the build
+(CI run, CPU, profile, the binary's SHA-256); the runtime (OS, CPU, distribution, whether Nix wrapped
+the binary); whether the page had settled; and when it was taken.
+
+`scripts/app-control.sh diff <before> <after> --out DIR` pairs two such folders **by name** and
+writes `diff.json`, a `diff.md` table for a pull request and a `<key>.diff.png` per changed picture
+(`tests/desktop/lib/png.mjs`'s `decodePng` and `encodePng`: no image library). It reports
+`identical`, `changed` (pixels, share, bounding box), `size-changed`, `added` and `removed`, warns
+when the sets differ in source, distribution, CPU, wrapping, language or day, and exits 2 when a
+label is missing or contradicts its file name.
+
+`desktop-e2e.yml` publishes the Linux build of every pull request that touches the app: the
+`brulion-desktop-linux-x86_64` and `-aarch64` artifacts (`scripts/ci-build.sh pack`: `bin/brulion`,
+`bin/brulion-cli-rs`, `bin/dictionaries/`, `build.json`, `SHA256SUMS` in a tarball, because an
+artifact's zip loses the executable bit), the sweep's pictures of a green run (`desktop-qa-sweep-linux`)
+and the scenes' pictures (`desktop-scenes-linux-x86_64`, `-aarch64`). `scripts/app-control.sh up --pr N`
+(also `--run`, `--commit`, `--branch`, `--local`, `--wrap auto|yes|no`) fetches that build with `gh`
+(`scripts/ci-build.sh fetch`: checksums, the CPU, the tarball's paths; exit 3 when no build exists),
+and on NixOS wraps it for the nixpkgs revision `flake.lock` pins (`nix/packages/ci-app.nix`, with the
+release package's list of runtime libraries, `nix/packages/desktop-runtime-inputs.nix`) — nothing is
+compiled, which is how a Raspberry Pi 4 looks at a change in the real app.
+
 For full-surface desktop QA without skipping views, Settings sections, overlays, or option
 combinations (`.agents/skills/desktop-qa/SKILL.md`), `app state` exposes live `qaCoverage` and
 `layoutHealth`, and `scripts/desktop-qa-sweep.mjs` drives the same shared sweep engine as
@@ -1128,7 +1168,11 @@ scripts/app-control.sh down --name qa
 `.github/workflows/desktop-e2e.yml` builds the app and runs the tests on `ubuntu-24.04`,
 `macos-15` and `windows-2022` (there with `--features tauri/custom-protocol,e2e`) for every pull
 request and push to `main` that touches the app, the frontend or the tests; a failed job uploads
-what the tests left as `desktop-e2e-<system>`. `tauri.yml` lints and tests the `e2e` feature on
+what the tests left as `desktop-e2e-<system>`; the Linux job also uploads the build
+(`brulion-desktop-linux-x86_64`), the sweep's pictures of a green run (`desktop-qa-sweep-linux`) and
+the scenes' pictures (`desktop-scenes-linux-x86_64`), and a `linux-aarch64` job builds the same on a
+native runner, wraps it with Nix and takes the scenes' pictures with it (the proof that the build
+starts under the wrapper the Pi uses). `tauri.yml` lints and tests the `e2e` feature on
 Linux (its port lets nobody in without the token). The Linux job installs
 `gstreamer1.0-plugins-base`, `-good` and `gstreamer1.0-libav` and fetches `libgsttauriasset.so`
 (the release and checksum the Tauri CLI pins) into `GST_PLUGIN_PATH` for `video-embed.test.mjs`.
