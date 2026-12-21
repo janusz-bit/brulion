@@ -92,7 +92,8 @@ export async function waitForPage(userDataDir, child, match, timeoutMs = 60000) 
 
 // The caller's desktop session and Electron host hooks stay out of every child: no Wayland or X
 // display of the user's (the programs run headless or on Xvfb), no session bus or keyring, and no
-// ELECTRON_RUN_AS_NODE=1 that would make Obsidian's Electron binary launch in plain Node mode.
+// host Electron/browser hooks (ELECTRON_RUN_AS_NODE=1 would launch Obsidian's Electron binary in
+// plain Node mode; CHROME_DEVEL_SANDBOX, T3_ACP_MCP_NODE and BROWSER come from the caller's shell).
 export const SESSION_VARS = ['WAYLAND_DISPLAY', 'WAYLAND_SOCKET', 'DISPLAY', 'DBUS_SESSION_BUS_ADDRESS',
   'XDG_SESSION_TYPE', 'XDG_CURRENT_DESKTOP', 'DESKTOP_SESSION', 'GNOME_KEYRING_CONTROL', 'SSH_AUTH_SOCK',
   'XDG_RUNTIME_DIR', 'ELECTRON_RUN_AS_NODE', 'CHROME_DEVEL_SANDBOX', 'T3_ACP_MCP_NODE', 'BROWSER'];

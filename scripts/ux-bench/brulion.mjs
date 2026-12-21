@@ -574,7 +574,7 @@ async function agents(scenarios) {
         phone ? '"New project thread" in the header' : '"+ New project thread" under pantry',
         { objectName: phone ? 'agents-mobile-new-thread-btn' : 'agents-new-project-thread-btn' },
       );
-      app.waitFor({ text: 'What should we build' }, 15000);
+      app.waitFor({ objectName: 'agents-draft-hero' }, 15000);
       app.waitFor({ objectName: 'chat-composer-input' }, 15000);
       app.idle();
       const composerFocused = app.state().focusedItem?.objectName === 'chat-composer-input';

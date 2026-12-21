@@ -2244,17 +2244,18 @@ commits), built as a debug binary (`web/dist`, `src-tauri/target/debug/brulion` 
 and `rust/target/debug/brulion-cli-rs`), Nocny 2 (dark) and Papier 2 (light). Competitors: Obsidian 1.15.0
 (nixpkgs, core plugins only), T3 Code 0.1.14 (updated from 0.1.13 in round 8; Chrome for Testing headless
 shell, build 1248). 19 scenarios, 9 blind judges (Claude Opus 5.5, packets `j01`–`j09` with the same seed
-as rounds 1–8): every scenario's score is the median of three independent judges. All 99 runs across
-`desktop-dark-new` (18), `desktop-light-new` (18), `phone-dark-new` (8), `phone-light-new` (8) for Brulion,
-all 26 Obsidian runs and all 21 T3 Code runs finished with `status: "ok"`. Across all 213 consecutive
-screenshot pairs, `magick compare -metric AE` found 0 identical pairs (`AE > 0` everywhere; `answer-streaming`
-captures the mid-stream state distinct from `working` and `answer-done`). Two harness issues were fixed
-before judging: `scripts/ux-bench/lib/cdp.mjs` strips `ELECTRON_RUN_AS_NODE`, `CHROME_DEVEL_SANDBOX`,
-`T3_ACP_MCP_NODE` and `BROWSER` in `isolatedEnv()` so Obsidian's Electron binary does not launch in Node
-mode when run from an Electron host (`tests/scripts/tst_ux_bench.sh` guards this), and
-`scripts/ux-bench/brulion.mjs` waits for the new-thread heading and filters `agents-model-search` for
-`"Bench Agent"` in `ensureBenchAgent()` so host ACP agents listed above it on `412×915` phone width do not
-push it behind the picker footer. Every problem the judges named for Brulion was checked against its
+as rounds 1–8): every scenario's score is the median of three independent judges. All 52 Brulion runs
+(`desktop-dark-new` 18, `desktop-light-new` 18, `phone-dark-new` 8, `phone-light-new` 8), all 26 Obsidian
+runs and all 21 T3 Code runs (99 in total) finished with `status: "ok"`. Across all 213 consecutive
+screenshot pairs in `~/.cache/brulion-ux-bench/round-9/runs` (95 pairs in the exported judged variants under
+`tests/ux-bench/round-9/`), `magick compare -metric AE` found 0 identical pairs (`AE > 0` everywhere;
+`answer-streaming` captures the mid-stream state distinct from `working` and `answer-done`). Two harness
+issues were fixed before judging: `scripts/ux-bench/lib/cdp.mjs` strips `ELECTRON_RUN_AS_NODE`,
+`CHROME_DEVEL_SANDBOX`, `T3_ACP_MCP_NODE` and `BROWSER` in `isolatedEnv()` so Obsidian's Electron binary
+does not launch in Node mode when run from an Electron host (`tests/scripts/tst_ux_bench.sh` guards this),
+and `scripts/ux-bench/brulion.mjs` waits for the new-thread hero (`agents-draft-hero`) and filters
+`agents-model-search` for `"Bench Agent"` in `ensureBenchAgent()` so host ACP agents listed above it on
+`412×915` phone width do not push it behind the picker footer. Every problem the judges named for Brulion was checked against its
 screenshots and is real product behaviour (no harness artefacts required re-judging). Every votes file
 (`j01.json`–`j09.json`) parses cleanly. Data: `tests/ux-bench/round-9/` (`manifest.json`, `results.json`,
 `results.md`, `judging/key.json`, `judging/votes/` and WebP exports of the judged variants).
@@ -2305,9 +2306,10 @@ now **behind in 39 cells** (0 in rounds 6–8): 31 across the six agent scenario
 categories in `agent-approve`, six in `agent-terminal`, five each in `agent-start` and `agent-switch`, four
 in `agent-diff`, three in `agent-stream`), three in `keyboard` vs Obsidian (consistency 7 vs 8, clarity 6
 vs 7, efficiency 5 vs 9), plus one each in `open-edit` (accessibility 6 vs 7), `search` (consistency 7 vs
-8), `settings` (feedback 7 vs 8), `theme` (aesthetics 8 vs 9) and `phone` (efficiency 6 vs 7). Another **39
-cells are level**. Accessibility remains Brulion's lowest category (**6.21**, down from 7.16: 6 in fourteen
-scenarios, 7 in `outline`, `settings`, `theme`, `tasks` and `phone`, and 5 in `agent-approve`).
+8), `settings` (feedback 7 vs 8), `theme` (aesthetics 8 vs 9) and `phone` (efficiency 6 vs 7). Another **36
+cells are level** (counting each scenario × category once against the best competitor, as in round 8).
+Accessibility remains Brulion's lowest category (**6.21**, down from 7.16: 6 in thirteen scenarios, 7 in
+`settings`, `theme`, `agent-diff`, `agent-terminal` and `phone`, and 5 in `agent-approve`).
 
 **Change from round 8** (round 8 Qt → round 9 React; ±0.5 or more marked):
 
@@ -2357,8 +2359,9 @@ already expanded in the sidebar tree).
 
 **Time to first paint** (medians of the dark desktop runs): Brulion's remote control ready 4.27 s after
 process start (`firstReadyMs`: 4.32 s, `idleMs`: 7.01 s — debug Tauri + WebKitGTK build vs round 8's 0.56 s
-native Qt start); Obsidian's window 3.62 s (`firstReadyMs`: 3.84 s, `readyMs`: 5.09 s, `vaultReadyMs`:
-5.06 s); T3 Code's server 2.01 s (`firstContentfulPaintMs`: 44 ms after navigation, `settledMs`: 1.89 s).
+native Qt start); Obsidian's window 3.61 s (3614.5 ms median; `firstReadyMs`: 3.84 s, `readyMs`: 5.09 s;
+`vaultReadyMs` in `first-run`: 5.06 s); T3 Code's server 2.01 s (`firstContentfulPaintMs`: 44 ms after
+navigation, `settledMs`: 1.89 s).
 
 **What moved, and why** (the judges' words):
 
@@ -2431,9 +2434,10 @@ native Qt start); Obsidian's window 3.62 s (`firstReadyMs`: 3.84 s, `readyMs`: 5
     `Interface scale` sits at the bottom fold with `Density` cut off and 5% steps feel subtle (j01, j06,
     j08).
   * `first-run` (8.11 → 7.56, +1.45 over Obsidian): guided 4-step wizard with live preview beats both
-    competitors, but opens in Polish even under `LANG=en_US.UTF-8` before English is selected (j03, j06,
-    j08), step 4 prints a raw `/run/user/…` path (j06), and landing in today's journal needs a mouse click
-    on `"Add a block…"` (j03, j06, j08).
+    competitors, but opens in Polish before English is selected (the Rust backend hardcodes `UiLanguage::Pl`
+    on a fresh profile, overriding `detectInitialLanguage()`, and this host also had `LANG=pl_PL.UTF-8`;
+    j03, j06, j08), step 4 prints a raw `/run/user/…` path (j06), and landing in today's journal needs a
+    mouse click on `"Add a block…"` (j03, j06, j08).
   * `phone` (8.00 → 7.22, +0.78 over T3 Code): labelled bottom pill, breadcrumb with back arrow and full-text
     search beat Obsidian and T3 Code, but the cost table clips its `Total` column (`1,`, `4,`, `6,`) without
     a horizontal-scroll cue (j03, j04, j07), `MobileKeyboardBar` replaces `mobile-pill` so searching requires
@@ -2529,14 +2533,16 @@ visual obstruction. React paths under `web/src/` unless noted.
    `theme`, `daily`, `outline`, `settings`, `first-run`; j01–j09). Light-theme sidebar meta text and
    calendar `+1 more` / adjacent-month labels read faint (j02, j03, j07); calendar month chips truncate to
    8–10 characters (j02, j04, j09); `Settings → Appearance` pushes `Interface scale` to the bottom fold with
-   small 5% steps (j01, j06, j08); `first-run` opens in Polish despite `LANG=en_US.UTF-8` and shows a raw
-   `/run/user/…` folder path on step 4 (j03, j06, j08); and the block `⋯` menu overlaps wrapped lines in
-   `daily` (j05).
+   small 5% steps (j01, j06, j08); `first-run` opens in Polish (backend hardcodes `UiLanguage::Pl` for fresh
+   profiles in `src-tauri/src/backend.rs:480-483` and `rust/crates/brulion-app-shell/src/shell.rs:285`,
+   overriding `web/src/i18n/index.ts`'s `detectInitialLanguage()`) and shows a raw `/run/user/…` folder path
+   on step 4 (j03, j06, j08); and the block `⋯` menu overlaps wrapped lines in `daily` (j05).
    * Fix: `web/src/styles/tokens.css`, `web/src/views/CalendarView.tsx`, `web/src/views/SettingsAppearanceLook.tsx`,
-     `web/src/views/IntroView.tsx`, `web/src/shell/BlockItem.tsx` — raise light-theme muted-text contrast
-     to AA, widen/wrap calendar chips with full hover titles, move `Interface scale` higher with 10% steps,
-     detect locale on first run with a friendly folder label, and anchor the `⋯` block menu in the outer
-     gutter.
+     `web/src/views/IntroView.tsx`, `src-tauri/src/backend.rs`, `web/src/shell/BlockItem.tsx` — raise
+     light-theme muted-text contrast to AA, widen/wrap calendar chips with full hover titles, move
+     `Interface scale` higher with 10% steps, detect system locale in the backend when no saved language
+     exists (so it does not override `detectInitialLanguage()` with `Pl`) with a friendly folder label, and
+     anchor the `⋯` block menu in the outer gutter.
 
 Where Brulion wins cleanly on React (named by judges across all 19 scenarios): the 4-step guided onboarding
 with live preview, Settings opening straight on Appearance with one-click live scaling, 3-step `Ctrl+K →
