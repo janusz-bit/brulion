@@ -1992,6 +1992,12 @@ const androidReminderSyncGuard = createLatestWins();
 let docsVaultTransitionInFlight = false;
 const canvasLoadGuard = createLatestWins();
 /**
+ * Whether the day selected in the calendar is still the opened notebook's to set: a notebook that
+ * loads starts on its today, unless the user picked a day meanwhile (the one on show included) or
+ * another notebook began to load.
+ */
+const calendarPickGuard = createLatestWins();
+/**
  * Which task list request is the latest one. `loadTasks` and the lists taken again after a task
  * changes begin a new ticket; an answer (or a failure) that finds a newer request in charge is
  * dropped, so the filter, its params and the sections shown always come from the same, latest
@@ -2911,9 +2917,9 @@ async function reloadVaultSecondaryData(
   // its way from the previous notebook; a board read or save started after this one wins.
   const canvasTicket = canvasLoadGuard.begin();
   set({ canvasRequestedId: null });
-  // The day on show when this load starts. The notebook just opened starts on its today (below),
-  // unless the user picked another day in the calendar while the calls were still on their way.
-  const selectedDayAtStart = get().selectedCalendarDate;
+  // The notebook just opened starts on its today (below), unless the user picks a day in the
+  // calendar while the calls are still on their way.
+  const dayTicket = calendarPickGuard.begin();
   const [
     cmdList,
     habitsRes,
@@ -2991,7 +2997,7 @@ async function reloadVaultSecondaryData(
     ...(canvasRes && canvasTicket.isCurrent() ? { activeCanvas: canvasRes } : {}),
     ...(periodicRes ? { periodicNotes: periodicRes } : {}),
     ...(templatesRes ? { templates: templatesRes.templates } : {}),
-    ...(state.selectedCalendarDate === selectedDayAtStart
+    ...(dayTicket.isCurrent()
       ? { selectedCalendarDate: state.calendarToday || state.selectedCalendarDate }
       : {}),
   }));
@@ -4402,6 +4408,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     const keepSettingsMobileDetail =
       target.destination === 'settings' && state.preferredSettingsSection !== null;
 
+    if (target.date) calendarPickGuard.invalidate();
     set({
       activeDestination: target.destination,
       activePageId: target.pageId ?? null,
@@ -5628,7 +5635,10 @@ export const useAppStore = create<AppState>((set, get) => ({
     return result;
   },
 
-  setSelectedCalendarDate: (date) => set({ selectedCalendarDate: date }),
+  setSelectedCalendarDate: (date) => {
+    calendarPickGuard.invalidate();
+    set({ selectedCalendarDate: date });
+  },
 
   runSearch: async (query, semantic, opts) => {
     const { client, searchSemantic } = get();

@@ -9,6 +9,7 @@ import {
 } from '@/shell/taskDependencies';
 import { markdownToPreviewText } from '@/shell/plainText';
 import { useAppStore } from '@/store/appStore';
+import { useLatestWins } from '@/utils/latestWins';
 
 /** The line a task of the list is written on: its id is `<page>#L<0-based line>`. */
 export function taskLineFromId(taskId: string): number | null {
@@ -16,11 +17,39 @@ export function taskLineFromId(taskId: string): number | null {
   return match ? Number(match[1]) : null;
 }
 
-/** The task block of `blocks` that the list's `task` stands for, if the page still has it. */
+/**
+ * Whether a block's line still says the listed task: the task's words in order, and besides them
+ * only what the parser takes out of a task's text (`📅 …`, `⛔ …`, `[#A]`, `%%…%%`), which never
+ * begins with a letter or a digit.
+ */
+export function lineSaysTask(blockText: string, taskText: string): boolean {
+  const wordsOf = (text: string) => text.split(/\s+/).filter(Boolean);
+  const words = wordsOf(taskText);
+  let next = 0;
+  let inMetadata = false;
+  for (const token of wordsOf(blockText.split('\n', 1)[0] ?? '')) {
+    if (next < words.length && token === words[next]) {
+      next += 1;
+      inMetadata = false;
+    } else if (inMetadata || !/^[\p{L}\p{N}]/u.test(token)) {
+      inMetadata = true;
+    } else {
+      return false;
+    }
+  }
+  return next === words.length;
+}
+
+/**
+ * The task block of `blocks` that the list's `task` stands for, if the page still has it there. The
+ * list can be older than the page: after a line was added or removed above, the same line number is
+ * another task, whose blockers must not be edited in this one's name.
+ */
 export function findTaskBlock(blocks: readonly EditorBlock[], task: TaskItem): EditorBlock | null {
   const line = taskLineFromId(task.id);
   if (line === null) return null;
-  return blocks.find((block) => block.isTask === true && block.line === line) ?? null;
+  const block = blocks.find((candidate) => candidate.isTask === true && candidate.line === line);
+  return block && lineSaysTask(block.text, task.text) ? block : null;
 }
 
 interface PageBlocks {
@@ -56,9 +85,12 @@ export function useTaskDependencies(
   const runEditorCommand = useAppStore((s) => s.runEditorCommand);
   const pushToast = useAppStore((s) => s.pushToast);
 
-  const [page, setPage] = useState<PageBlocks | null>(null);
-  const [subjectBlockId, setSubjectBlockId] = useState<string | null>(null);
-  const requestRef = useRef(0);
+  const [menuPage, setMenuPage] = useState<PageBlocks | null>(null);
+  const [dialog, setDialog] = useState<{ page: PageBlocks; subjectBlockId: string } | null>(null);
+  // The dialog asked for last: another task's menu, closing the dialog and leaving the view end it.
+  const dialogGuard = useLatestWins();
+  // The dialog's edits, one after another, so that an older answer never replaces a newer one.
+  const editsRef = useRef<Promise<void>>(Promise.resolve());
 
   const menuTaskId = menuTask?.id ?? null;
   const menuPageId = menuTask?.pageId ?? null;
@@ -76,34 +108,35 @@ export function useTaskDependencies(
   // The menu shows how many blockers its task has: read the page when the menu opens.
   useEffect(() => {
     if (!menuTaskId || !menuPageId) return;
+    dialogGuard.invalidate();
     let cancelled = false;
     void readPage(menuPageId, menuPageTitle)
       .then((next) => {
-        if (!cancelled && next) setPage(next);
+        if (!cancelled && next) setMenuPage(next);
       })
       .catch(() => {
         // No count rather than another page's: asking for the dialog reads the page again and
         // reports the error then.
-        if (!cancelled) setPage(null);
+        if (!cancelled) setMenuPage(null);
       });
     return () => {
       cancelled = true;
     };
-  }, [menuTaskId, menuPageId, menuPageTitle, readPage]);
+  }, [menuTaskId, menuPageId, menuPageTitle, readPage, dialogGuard]);
 
   const menuDependencyCount = useMemo(() => {
-    if (!menuTask || !page || page.pageId !== menuTask.pageId) return 0;
-    return findTaskBlock(page.blocks, menuTask)?.dependsOn?.length ?? 0;
-  }, [menuTask, page]);
+    if (!menuTask || !menuPage || menuPage.pageId !== menuTask.pageId) return 0;
+    return findTaskBlock(menuPage.blocks, menuTask)?.dependsOn?.length ?? 0;
+  }, [menuTask, menuPage]);
 
   const openDependencies = useCallback(async () => {
     if (!menuTask) return;
     const task = menuTask;
     onFocusTarget(task);
-    const ticket = ++requestRef.current;
+    const ticket = dialogGuard.begin();
     try {
       const fresh = await readPage(task.pageId, task.pageTitle);
-      if (ticket !== requestRef.current) return;
+      if (!ticket.isCurrent()) return;
       const block = fresh ? findTaskBlock(fresh.blocks, task) : null;
       if (!fresh || !block) {
         pushToast({
@@ -113,21 +146,21 @@ export function useTaskDependencies(
         });
         return;
       }
-      setPage(fresh);
-      setSubjectBlockId(block.id);
+      setDialog({ page: fresh, subjectBlockId: block.id });
     } catch (err) {
-      if (ticket !== requestRef.current) return;
+      if (!ticket.isCurrent()) return;
       pushToast({
         id: `task-deps-err-${Date.now()}`,
         message: normalizeRpcError(err).message,
         tone: 'danger',
       });
     }
-  }, [menuTask, onFocusTarget, pushToast, readPage, t]);
+  }, [dialogGuard, menuTask, onFocusTarget, pushToast, readPage, t]);
 
+  const page = dialog?.page ?? null;
   const subject = useMemo(
-    () => (subjectBlockId && page ? (page.blocks.find((b) => b.id === subjectBlockId) ?? null) : null),
-    [page, subjectBlockId],
+    () => dialog?.page.blocks.find((b) => b.id === dialog.subjectBlockId) ?? null,
+    [dialog],
   );
 
   const candidates = useMemo(
@@ -143,22 +176,26 @@ export function useTaskDependencies(
   );
 
   const runCommand = useCallback(
-    async (command: EditorCommand) => {
+    (command: EditorCommand) => {
       if (!page) return;
       const pageId = page.pageId;
-      try {
-        const res = await runEditorCommand(pageId, command);
-        if (!res) return;
-        setPage((prev) => (prev && prev.pageId === pageId ? { ...prev, blocks: res.blocks } : prev));
-      } catch (err) {
-        pushToast({
-          id: `task-deps-err-${Date.now()}`,
-          message: normalizeRpcError(err).message,
-          tone: 'danger',
-        });
-      }
+      const ticket = dialogGuard.watch();
+      editsRef.current = editsRef.current.then(async () => {
+        try {
+          const res = await runEditorCommand(pageId, command);
+          if (!res || !ticket.isCurrent()) return;
+          setDialog((prev) => (prev ? { ...prev, page: { ...prev.page, blocks: res.blocks } } : prev));
+        } catch (err) {
+          // Said also after the dialog closed: the edit is not in the note.
+          pushToast({
+            id: `task-deps-err-${Date.now()}`,
+            message: normalizeRpcError(err).message,
+            tone: 'danger',
+          });
+        }
+      });
     },
-    [page, pushToast, runEditorCommand],
+    [dialogGuard, page, pushToast, runEditorCommand],
   );
 
   const dialogProps: TaskDependencyDialogProps = {
@@ -169,14 +206,14 @@ export function useTaskDependencies(
     currentBlockerIds: subject?.dependsOn ?? [],
     candidates,
     onAddBlocker: (candidate) => {
-      if (subject) void runCommand(addBlockerCommand(subject.id, candidate));
+      if (subject) runCommand(addBlockerCommand(subject.id, candidate));
     },
     onRemoveBlocker: (dependencyId) => {
-      if (subject) void runCommand(removeBlockerCommand(subject.id, dependencyId));
+      if (subject) runCommand(removeBlockerCommand(subject.id, dependencyId));
     },
     onClose: () => {
-      requestRef.current += 1;
-      setSubjectBlockId(null);
+      dialogGuard.invalidate();
+      setDialog(null);
     },
   };
 

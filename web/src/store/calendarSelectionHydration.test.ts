@@ -86,6 +86,21 @@ describe('the day picked in the calendar while a notebook is still loading', () 
     expect(store().selectedCalendarDate).toBe('2026-12-24');
   });
 
+  it('stays selected when the day picked is the one already on show', async () => {
+    const shell = shellHolding('templates.list');
+    await store().bootstrap(shell.client);
+    store().setSelectedCalendarDate('2026-12-24');
+    shell.startHolding();
+    const opening = store().openVault('/tmp/zażółć-gęślą-jaźń');
+    await shell.reached;
+
+    store().setSelectedCalendarDate('2026-12-24');
+    shell.release();
+    await opening;
+
+    expect(store().selectedCalendarDate).toBe('2026-12-24');
+  });
+
   it('moves an untouched selection to the opened notebook’s today, which is the shell’s', async () => {
     const shell = shellHolding('templates.list');
     await store().bootstrap(shell.client);
