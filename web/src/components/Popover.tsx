@@ -142,14 +142,18 @@ export function Popover({
   const live = open && !inline;
   const asSheet = !inline && phone === 'sheet' && viewport.usesPill;
 
+  const effectiveAnchor: PopoverAnchor | null =
+    anchor && 'element' in anchor && !anchor.element && triggerRef ? { ref: triggerRef } : anchor;
+
   const order = useDismissable(live, surfaceRef, onClose, {
     triggerRef,
     closeOnWindowChange,
+    closeOnScroll: !asSheet,
   });
   useFocusReturn(live, surfaceRef, returnFocusTo);
   const position = useAnchoredPosition(
     surfaceRef,
-    anchor,
+    effectiveAnchor,
     live && !asSheet,
     estimatedSize,
     placement,
@@ -186,7 +190,12 @@ export function Popover({
   // A trigger that went away while open (a row scrolled out of a virtual list, a view switched):
   // close, and never refocus the detached node (useFocusReturn checks `isConnected`).
   const hadAnchorRef = useRef(false);
-  const anchorEl = anchor !== null && 'element' in anchor ? anchor.element : undefined;
+  const anchorEl =
+    effectiveAnchor !== null && 'ref' in effectiveAnchor
+      ? effectiveAnchor.ref.current
+      : effectiveAnchor !== null && 'element' in effectiveAnchor
+        ? effectiveAnchor.element
+        : undefined;
   useLayoutEffect(() => {
     if (!live || anchorEl === undefined) {
       hadAnchorRef.current = false;
@@ -221,7 +230,12 @@ export function Popover({
 
   if (!open) return null;
 
-  const anchorElement = anchor && 'element' in anchor ? anchor.element : (triggerRef?.current ?? null);
+  const anchorElement =
+    effectiveAnchor && 'ref' in effectiveAnchor
+      ? effectiveAnchor.ref.current
+      : effectiveAnchor && 'element' in effectiveAnchor
+        ? effectiveAnchor.element
+        : (triggerRef?.current ?? null);
   const lookClass = SURFACE_CLASS[look];
   const surfaceClass = asSheet
     ? `eo-sheet b-popover-sheet ${className}`

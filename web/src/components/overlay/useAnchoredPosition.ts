@@ -20,6 +20,7 @@ export const FIXED_CHROME_SELECTORS = [
  */
 export type PopoverAnchor =
   | { element: HTMLElement | null }
+  | { ref: RefObject<HTMLElement | null> }
   | { rect: AnchorRect }
   | { x: number; y: number };
 
@@ -78,8 +79,8 @@ export function safeArea(
 /** The rectangle a popover keeps clear of: an element's box, or a zero-size box at a point. */
 export function anchorRectOf(anchor: PopoverAnchor | null): AnchorRect | null {
   if (!anchor) return null;
-  if ('element' in anchor) {
-    const el = anchor.element;
+  if ('element' in anchor || 'ref' in anchor) {
+    const el = 'ref' in anchor ? anchor.ref.current : anchor.element;
     if (!el || !el.isConnected) return null;
     const rect = el.getBoundingClientRect();
     return { left: rect.left, top: rect.top, right: rect.right, bottom: rect.bottom };
@@ -177,15 +178,21 @@ export function useAnchoredPosition(
     width: typeof window !== 'undefined' ? window.innerWidth : 1200,
     height: typeof window !== 'undefined' ? window.innerHeight : 800,
   }));
+  const [, setRepositionTick] = useState(0);
+  const isElementAnchor = anchor !== null && ('element' in anchor || 'ref' in anchor);
+  const rect = enabled ? anchorRectOf(anchor) : null;
 
   useLayoutEffect(() => {
     if (!enabled) return;
+    if (!rect && anchor && 'ref' in anchor && anchor.ref.current?.isConnected) {
+      setRepositionTick((n) => n + 1);
+    }
     const el = ref.current;
     if (!el) return;
-    const rect = el.getBoundingClientRect();
-    const width = rect.width || el.offsetWidth;
+    const measured = el.getBoundingClientRect();
+    const width = measured.width || el.offsetWidth;
     // `scrollHeight`: the full height even while capped by a `maxHeight` set from an earlier size.
-    const height = Math.max(rect.height || el.offsetHeight, el.scrollHeight || 0);
+    const height = Math.max(measured.height || el.offsetHeight, el.scrollHeight || 0);
     if (width <= 0 || height <= 0) return;
     setSize((prev) =>
       prev && Math.abs(prev.width - width) < 1 && Math.abs(prev.height - height) < 1
@@ -198,13 +205,19 @@ export function useAnchoredPosition(
     if (!enabled) return;
     const onResize = () =>
       setViewportSize({ width: window.innerWidth, height: window.innerHeight });
+    const onScroll = (event: Event) => {
+      if (ref.current && event.target instanceof Node && ref.current.contains(event.target)) return;
+      setRepositionTick((n) => n + 1);
+    };
     window.addEventListener('resize', onResize);
-    return () => window.removeEventListener('resize', onResize);
-  }, [enabled]);
+    if (isElementAnchor) window.addEventListener('scroll', onScroll, true);
+    return () => {
+      window.removeEventListener('resize', onResize);
+      if (isElementAnchor) window.removeEventListener('scroll', onScroll, true);
+    };
+  }, [enabled, isElementAnchor, ref]);
 
-  if (!enabled) return undefined;
-  const rect = anchorRectOf(anchor);
-  if (!rect) return undefined;
+  if (!enabled || !rect) return undefined;
   return computeAnchoredPosition(
     rect,
     { width: size?.width ?? fallback.width, height: size?.height ?? fallback.height },

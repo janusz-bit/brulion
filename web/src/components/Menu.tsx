@@ -138,6 +138,7 @@ export function Menu({
   const actions = flattenActions(entries);
   const [activeId, setActiveId] = useState<string | null>(null);
   const classes = CLASSES[look];
+  const inline = popoverProps.strategy === 'inline';
 
   // The roving stop starts on the checked item (a radio menu), else the first enabled one; it is
   // forgotten when the menu closes.
@@ -250,8 +251,15 @@ export function Menu({
         data-testid={itemTestIdPrefix ? `${itemTestIdPrefix}${entry.id}` : undefined}
         data-active={look === 'm10a' && entry.id === currentId ? 'true' : undefined}
         className={cls}
-        onMouseEnter={() => {
+        onFocus={() => {
           if (!entry.disabled) setActiveId(entry.id);
+        }}
+        onMouseEnter={() => {
+          if (entry.disabled) return;
+          setActiveId(entry.id);
+          if (!inline) {
+            itemRefs.current.get(entry.id)?.focus({ preventScroll: true });
+          }
         }}
         onClick={() => activate(entry)}
       >
@@ -348,6 +356,7 @@ export function useLongPress<T>(
   const timerRef = useRef<number | null>(null);
   const startRef = useRef<{ x: number; y: number; id: number } | null>(null);
   const firedAtRef = useRef(Number.NEGATIVE_INFINITY);
+  const pendingReleaseRef = useRef(false);
 
   const cancel = useCallback(() => {
     if (timerRef.current !== null) {
@@ -357,13 +366,26 @@ export function useLongPress<T>(
     startRef.current = null;
   }, []);
 
+  const finishPress = useCallback(() => {
+    cancel();
+    if (pendingReleaseRef.current) {
+      pendingReleaseRef.current = false;
+      firedAtRef.current = Date.now();
+    }
+  }, [cancel]);
+
   useEffect(() => cancel, [cancel]);
 
-  const justFired = useCallback(() => Date.now() - firedAtRef.current < LONG_PRESS_SETTLE_MS, []);
+  const justFired = useCallback(
+    () => pendingReleaseRef.current || Date.now() - firedAtRef.current < LONG_PRESS_SETTLE_MS,
+    [],
+  );
 
   const bind = useCallback(
     (payload: T): LongPressHandlers => ({
       onPointerDown: (event) => {
+        pendingReleaseRef.current = false;
+        firedAtRef.current = Number.NEGATIVE_INFINITY;
         if (disabled || event.pointerType !== 'touch') return;
         cancel();
         const target = event.currentTarget;
@@ -373,6 +395,7 @@ export function useLongPress<T>(
           timerRef.current = null;
           startRef.current = null;
           firedAtRef.current = Date.now();
+          pendingReleaseRef.current = true;
           onLongPressRef.current(payload, { x: start.x, y: start.y }, target);
         }, longPressMs);
       },
@@ -383,9 +406,9 @@ export function useLongPress<T>(
           cancel();
         }
       },
-      onPointerUp: cancel,
-      onPointerCancel: cancel,
-      onPointerLeave: cancel,
+      onPointerUp: finishPress,
+      onPointerCancel: finishPress,
+      onPointerLeave: finishPress,
       onClickCapture: (event) => {
         if (justFired()) {
           event.preventDefault();
@@ -393,7 +416,7 @@ export function useLongPress<T>(
         }
       },
     }),
-    [cancel, disabled, justFired, longPressMs],
+    [cancel, disabled, finishPress, justFired, longPressMs],
   );
 
   return { bind, justFired, cancel };

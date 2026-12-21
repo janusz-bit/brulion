@@ -11,6 +11,7 @@ import {
   type ReactElement,
 } from 'react';
 import { createPortal } from 'react-dom';
+import { useOverlay } from '@/shell/overlayStack';
 import { portalTarget } from './overlay/portalTarget';
 import { useAnchoredPosition, type PopoverPlacement } from './overlay/useAnchoredPosition';
 
@@ -146,6 +147,18 @@ export function Tooltip({
   }, [clearTimer]);
 
   useEffect(() => clearTimer, [clearTimer]);
+
+  useEffect(() => {
+    if (disabled) hide();
+  }, [disabled, hide]);
+
+  useOverlay(shown, {
+    blocking: false,
+    onEscape: () => {
+      hide();
+      return true;
+    },
+  });
 
   useEffect(() => {
     if (!shown) return;

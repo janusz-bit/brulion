@@ -45,8 +45,16 @@ function handleWindowKeyDown(event: KeyboardEvent): void {
     return;
   }
 
-  if (event.key === 'Tab' && top.onTab) {
-    top.onTab(event);
+  if (event.key === 'Tab') {
+    for (let i = stack.length - 1; i >= 0; i -= 1) {
+      const entry = stack[i];
+      if (!entry) continue;
+      if (entry.onTab) {
+        entry.onTab(event);
+        return;
+      }
+      if (entry.blocking) return;
+    }
   }
 }
 
@@ -113,6 +121,7 @@ export function useOverlay(
   onEscapeRef.current = options.onEscape;
   onTabRef.current = options.onTab;
   const blocking = options.blocking ?? true;
+  const hasOnTab = options.onTab !== undefined;
 
   useEffect(() => {
     if (!open) return;
@@ -123,11 +132,13 @@ export function useOverlay(
         if (!onEscapeRef.current) return false;
         return onEscapeRef.current();
       },
-      onTab: (event) => {
-        onTabRef.current?.(event);
-      },
+      onTab: hasOnTab
+        ? (event) => {
+            onTabRef.current?.(event);
+          }
+        : undefined,
     });
-  }, [open, id, blocking]);
+  }, [open, id, blocking, hasOnTab]);
 
   return id;
 }

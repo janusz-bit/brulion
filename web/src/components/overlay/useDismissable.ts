@@ -47,7 +47,11 @@ export function useDismissable(
   onClose: () => void,
   options: DismissableOptions = {},
 ): number {
-  const [order] = useState(() => nextOrder++);
+  const [orderState, setOrderState] = useState(() => ({ open, order: nextOrder++ }));
+  if (open !== orderState.open) {
+    setOrderState({ open, order: open ? nextOrder++ : orderState.order });
+  }
+  const order = orderState.order;
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
   const { triggerRef, closeOnWindowChange = false, closeOnScroll = true } = options;

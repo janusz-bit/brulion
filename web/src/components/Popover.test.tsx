@@ -233,4 +233,106 @@ describe('Popover', () => {
     expect(surface.getAttribute('style')).toBeNull();
     expect(hasBlockingOverlay()).toBe(false);
   });
+
+  it("keeps Modal's Tab focus trap working while a Popover is open inside the Modal", () => {
+    function InModal() {
+      const [modalOpen, setModalOpen] = useState(true);
+      return (
+        <Modal open={modalOpen} onClose={() => setModalOpen(false)} ariaLabel="Okno z pułapką">
+          <button type="button" data-testid="modal-first">
+            Pierwszy
+          </button>
+          <Harness />
+        </Modal>
+      );
+    }
+    render(<InModal />);
+    fireEvent.click(screen.getByTestId('trigger'));
+    const dialog = screen.getByRole('dialog', { name: 'Okno z pułapką' });
+    const modalFirst = screen.getByTestId('modal-first');
+    const insideSecond = screen.getByTestId('inside-second');
+    for (const el of Array.from(dialog.querySelectorAll<HTMLElement>('button'))) {
+      Object.defineProperty(el, 'offsetParent', { configurable: true, get: () => dialog });
+    }
+    act(() => insideSecond.focus());
+    expect(insideSecond).toHaveFocus();
+
+    const tabEvent = new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true });
+    act(() => {
+      window.dispatchEvent(tabEvent);
+    });
+    expect(tabEvent.defaultPrevented).toBe(true);
+    expect(modalFirst).toHaveFocus();
+  });
+
+  it('assigns a fresh data-overlay-order when an always-mounted Popover reopens after another', () => {
+    function TwoAlwaysMounted() {
+      const [openA, setOpenA] = useState(false);
+      const [openB, setOpenB] = useState(false);
+      return (
+        <>
+          <button type="button" data-testid="open-a" onClick={() => setOpenA(true)}>
+            A
+          </button>
+          <button type="button" data-testid="open-b" onClick={() => setOpenB(true)}>
+            B
+          </button>
+          <Popover open={openA} onClose={() => setOpenA(false)} anchor={{ x: 10, y: 10 }} aria-label="A" testId="pop-a">
+            <button type="button" data-testid="btn-a">
+              Akcja A
+            </button>
+          </Popover>
+          <Popover open={openB} onClose={() => setOpenB(false)} anchor={{ x: 40, y: 40 }} aria-label="B" testId="pop-b">
+            <button type="button" data-testid="btn-b">
+              Akcja B
+            </button>
+          </Popover>
+        </>
+      );
+    }
+    render(<TwoAlwaysMounted />);
+    // Open B first (mounted second), then open A second (mounted first).
+    fireEvent.click(screen.getByTestId('open-b'));
+    fireEvent.click(screen.getByTestId('open-a'));
+    const orderA = Number(screen.getByTestId('pop-a').getAttribute('data-overlay-order'));
+    const orderB = Number(screen.getByTestId('pop-b').getAttribute('data-overlay-order'));
+    expect(orderA).toBeGreaterThan(orderB);
+    // Pressing inside the later-opened A must not dismiss B underneath it.
+    fireEvent.pointerDown(screen.getByTestId('btn-a'));
+    expect(screen.getByTestId('pop-b')).toBeInTheDocument();
+  });
+
+  it('does not close a phone bottom sheet when something behind it scrolls', () => {
+    setViewport(412, 915);
+    render(
+      <div>
+        <div data-testid="bg-scroller" />
+        <Harness />
+      </div>,
+    );
+    fireEvent.click(screen.getByTestId('trigger'));
+    expect(screen.getByTestId('popover')).toHaveAttribute('data-placement', 'sheet');
+    fireEvent.scroll(screen.getByTestId('bg-scroller'));
+    expect(screen.getByTestId('popover')).toBeInTheDocument();
+  });
+
+  it('positions an element-anchored Popover mounted with open={true} on initial render', () => {
+    const spy = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (
+      this: HTMLElement,
+    ) {
+      if (this.dataset.testid === 'trigger') {
+        return { left: 100, top: 80, right: 160, bottom: 112, width: 60, height: 32, x: 100, y: 80, toJSON: () => {} };
+      }
+      return { left: 0, top: 0, right: 0, bottom: 0, width: 0, height: 0, x: 0, y: 0, toJSON: () => {} };
+    });
+    try {
+      render(<Harness initiallyOpen />);
+      const surface = screen.getByTestId('popover');
+      expect(surface.style.visibility).not.toBe('hidden');
+      expect(surface.style.left).toBe('100px');
+      expect(surface.style.top).toBe('116px');
+    } finally {
+      spy.mockRestore();
+    }
+  });
 });

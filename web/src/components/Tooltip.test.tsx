@@ -108,4 +108,49 @@ describe('Tooltip', () => {
     fireEvent.pointerDown(document.body);
     expect(screen.queryByRole('tooltip')).toBeNull();
   });
+
+  it('dismisses a mouse-hovered Tooltip on Escape without closing a Modal under it', () => {
+    function InModal() {
+      const [open, setOpen] = useState(true);
+      return (
+        <Modal open={open} onClose={() => setOpen(false)} ariaLabel="Okno z podpowiedzią">
+          <Icon delayMs={0} />
+        </Modal>
+      );
+    }
+    render(<InModal />);
+    // Hover without focusing the trigger (focus stays on the Modal itself).
+    pointerEnter(screen.getByTestId('icon'), 'mouse');
+    expect(screen.getByRole('tooltip')).toBeInTheDocument();
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(screen.queryByRole('tooltip')).toBeNull();
+    expect(screen.getByRole('dialog', { name: 'Okno z podpowiedzią' })).toBeInTheDocument();
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(screen.queryByRole('dialog', { name: 'Okno z podpowiedzią' })).toBeNull();
+  });
+
+  it('clears a shown Tooltip when disabled becomes true and does not resurface on re-enable', () => {
+    function Toggleable() {
+      const [disabled, setDisabled] = useState(false);
+      return (
+        <>
+          <button type="button" data-testid="toggle-disabled" onClick={() => setDisabled((v) => !v)}>
+            Przełącz
+          </button>
+          <Tooltip label="Podpowiedź" delayMs={0} disabled={disabled}>
+            <Button variant="icon" aria-label="Ikona" data-testid="icon">
+              I
+            </Button>
+          </Tooltip>
+        </>
+      );
+    }
+    render(<Toggleable />);
+    pointerEnter(screen.getByTestId('icon'), 'mouse');
+    expect(screen.getByRole('tooltip')).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId('toggle-disabled'));
+    expect(screen.queryByRole('tooltip')).toBeNull();
+    fireEvent.click(screen.getByTestId('toggle-disabled'));
+    expect(screen.queryByRole('tooltip')).toBeNull();
+  });
 });

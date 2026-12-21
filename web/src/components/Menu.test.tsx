@@ -219,6 +219,17 @@ describe('Menu', () => {
     expect(menu).toHaveClass('eo-sheet', 'b-popover-sheet');
     expect(menu).not.toHaveClass('m10a-popover');
   });
+
+  it('syncs DOM focus with hover so pressing Enter/Space runs the highlighted item', () => {
+    render(<MenuHarness />);
+    openMenu();
+    expect(screen.getByTestId('m-rename')).toHaveFocus();
+    const zazolc = screen.getByTestId('m-zazolc');
+    fireEvent.mouseEnter(zazolc);
+    expect(zazolc).toHaveFocus();
+    expect(zazolc).toHaveAttribute('tabindex', '0');
+    expect(screen.getByTestId('m-rename')).toHaveAttribute('tabindex', '-1');
+  });
 });
 
 function ContextHarness({ onToggle }: { onToggle: () => void }) {
@@ -304,5 +315,26 @@ describe('useContextMenu', () => {
       vi.advanceTimersByTime(LONG_PRESS_MS * 2);
     });
     expect(screen.queryByTestId('ctx')).toBeNull();
+  });
+
+  it('still swallows the release click and contextmenu when the finger is held past the settle window', () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+    const onToggle = vi.fn();
+    render(<ContextHarness onToggle={onToggle} />);
+    const row = screen.getByTestId('row');
+    pointer('pointerdown', row, { pointerType: 'touch', pointerId: 9, clientX: 50, clientY: 60 });
+    act(() => {
+      vi.advanceTimersByTime(LONG_PRESS_MS);
+    });
+    expect(screen.getByTestId('ctx')).toBeInTheDocument();
+    // Hold the finger down for another 2 seconds before lifting it.
+    act(() => {
+      vi.advanceTimersByTime(2000);
+    });
+    fireEvent.contextMenu(row, { clientX: 300, clientY: 300 });
+    expect(screen.getByTestId('ctx').style.left).toBe('50px');
+    pointer('pointerup', row, { pointerType: 'touch', pointerId: 9 });
+    fireEvent.click(row);
+    expect(onToggle).not.toHaveBeenCalled();
   });
 });

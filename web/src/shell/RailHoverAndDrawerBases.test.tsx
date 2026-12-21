@@ -295,6 +295,45 @@ describe('Desktop Rail focus tooltip, footer divider & extension slot regression
 
     expect(screen.queryByRole('tooltip')).toBeNull();
   });
+
+  it('repositions the rail tooltip as .shell-rail__nav scrolls', async () => {
+    setViewportWidth(1280);
+    cleanupNativeFeel = installNativeAppFeel({ nativeApp: true });
+    render(<App client={new BrulionClient(createMockTransport({ language: 'pl' }))} />);
+    await screen.findByTestId('journal-view');
+
+    const rail = screen.getByTestId('desktop-rail');
+    const navEl = screen.getByTestId('desktop-rail-nav');
+    const habitsBtn = within(rail).getByRole('button', { name: 'Nawyki' });
+
+    let itemTop = 200;
+    navEl.getBoundingClientRect = () =>
+      ({ top: 48, bottom: 500, left: 0, right: 56, width: 56, height: 452, x: 0, y: 48, toJSON: () => {} }) as DOMRect;
+    habitsBtn.getBoundingClientRect = () =>
+      ({
+        top: itemTop,
+        bottom: itemTop + 36,
+        left: 8,
+        right: 48,
+        width: 40,
+        height: 36,
+        x: 8,
+        y: itemTop,
+        toJSON: () => {},
+      }) as DOMRect;
+
+    fireEvent.keyDown(window, { key: 'Tab' });
+    act(() => {
+      habitsBtn.focus();
+    });
+
+    const tip = screen.getByRole('tooltip');
+    expect(tip.style.top).toBe('240px');
+
+    itemTop = 140;
+    fireEvent.scroll(navEl);
+    expect(screen.getByRole('tooltip').style.top).toBe('180px');
+  });
 });
 
 describe('Phone navigation drawer: Bases (M14)', () => {
