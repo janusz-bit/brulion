@@ -269,11 +269,19 @@ opens the corresponding system prompt or settings screen.
 ### Battery saving
 
 Some device manufacturers aggressively freeze apps in the background, delaying exact alarms or
-stopping `AgentService` while the screen is off. If reminders arrive late or remote agent sessions
-drop when locked:
+stopping `AgentService` while the screen is off.
 
-* set Brulion's battery mode to **Unrestricted** (or exclude it from battery optimization in
-  Android *Settings → Apps → Brulion → Battery*),
+*Settings → Reminders* (under *Delivery*) and *Settings → Android → Background services* display
+Brulion's live **Battery optimisation** status (`is_ignoring_battery_optimizations` →
+`PowerManager.isIgnoringBatteryOptimizations`) — **Unrestricted** or **Optimised** — and provide a
+**Battery settings** button (`open_battery_optimization_settings` →
+`Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS`, with fallback to app details; requires no
+extra Android manifest permission). The status refreshes automatically when you return to Brulion.
+
+If reminders arrive late or remote agent sessions drop when locked:
+
+* open **Battery settings** from Brulion and set Brulion's battery mode to **Unrestricted** (or
+  exclude it from battery optimization in Android *Settings → Apps → Brulion → Battery*),
 * ensure **Notifications** and **Alarms & reminders** / **Full-screen notifications** are allowed.
 
 ## Importing notes (Obsidian, Logseq, Notion…)

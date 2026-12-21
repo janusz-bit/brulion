@@ -12,6 +12,8 @@ pub const COMMANDS: &[&str] = &[
     "request_exact_alarms",
     "can_use_full_screen_intent",
     "request_full_screen_intent",
+    "is_ignoring_battery_optimizations",
+    "open_battery_optimization_settings",
     "schedule_reminders",
     "open_notification_channel",
     "take_activation",

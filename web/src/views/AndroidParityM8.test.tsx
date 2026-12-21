@@ -41,6 +41,7 @@ describe('Milestone 8: Android Platform Parity UI', () => {
       }
       expect(screen.queryByTestId('settings-android-permissions')).not.toBeInTheDocument();
       expect(screen.queryByTestId('settings-android-bgcheck-switch')).not.toBeInTheDocument();
+      expect(screen.queryByTestId('settings-android-battery')).not.toBeInTheDocument();
     });
 
     it('renders all 5 Android cards, handles SAF unlink confirm, widgets refresh, copy feedback, background check, and ringtones', async () => {
@@ -68,6 +69,10 @@ describe('Milestone 8: Android Platform Parity UI', () => {
         ranAt: '2026-12-10T10:00:00Z',
         summary: 'ok',
       });
+      vi.spyOn(rpc, 'isAndroidIgnoringBatteryOptimizations').mockResolvedValue(false);
+      const batterySettingsSpy = vi
+        .spyOn(rpc, 'openAndroidBatteryOptimizationSettings')
+        .mockResolvedValue(true);
       const pickRingtoneSpy = vi.spyOn(rpc, 'pickAndroidRingtone').mockResolvedValue({
         mode: 'custom',
         uri: 'content://media/ring/42',
@@ -140,10 +145,20 @@ describe('Milestone 8: Android Platform Parity UI', () => {
         expect(copyTodayBtn).toHaveAttribute('data-copied', 'true');
       });
 
-      // Background check Run now
+      // Background check Run now & Battery optimisation row
       fireEvent.click(screen.getByTestId('settings-android-bgcheck-run-btn'));
       await waitFor(() => {
         expect(bgRunSpy).toHaveBeenCalledTimes(1);
+      });
+      await waitFor(() => {
+        expect(screen.getByTestId('settings-android-battery')).toHaveAttribute(
+          'data-battery-state',
+          'optimized',
+        );
+      });
+      fireEvent.click(screen.getByTestId('settings-android-battery-btn'));
+      await waitFor(() => {
+        expect(batterySettingsSpy).toHaveBeenCalledTimes(1);
       });
 
       // Ringtone picker & Default reset

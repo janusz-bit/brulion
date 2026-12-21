@@ -104,6 +104,18 @@ pub(crate) async fn request_full_screen_intent<R: Runtime>(
     call(app, "requestFullScreenIntent", ()).await
 }
 
+pub(crate) async fn is_ignoring_battery_optimizations<R: Runtime>(
+    app: &AppHandle<R>,
+) -> Result<Granted, String> {
+    call(app, "isIgnoringBatteryOptimizations", ()).await
+}
+
+pub(crate) async fn open_battery_optimization_settings<R: Runtime>(
+    app: &AppHandle<R>,
+) -> Result<(), String> {
+    call(app, "openBatteryOptimizationSettings", ()).await
+}
+
 pub(crate) async fn schedule_reminders<R: Runtime>(
     app: &AppHandle<R>,
     items: Vec<AndroidReminder>,

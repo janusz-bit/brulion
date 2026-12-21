@@ -1907,6 +1907,16 @@ export const pl = {
   settingsRemindersChannelReminders: 'Przypomnienia',
   settingsRemindersChannelAlarms: 'Alarmy',
   settingsRemindersChannelMissedAlarms: 'Przegapione alarmy',
+  settingsRemindersBatteryTitle: 'Optymalizacja baterii',
+  settingsRemindersBatteryExempt: 'Bez ograniczeń',
+  settingsRemindersBatteryOptimized: 'Optymalizowana',
+  settingsRemindersBatteryChecking: 'Sprawdzanie…',
+  settingsRemindersBatteryExemptDesc:
+    'Bez ograniczeń — Android nie będzie opóźniać przypomnień ani alarmów, żeby oszczędzać baterię.',
+  settingsRemindersBatteryOptimizedDesc:
+    'Android może opóźniać przypomnienia, alarmy i sprawdzanie w tle, żeby oszczędzać baterię.',
+  settingsRemindersBatteryCheckingDesc: 'Sprawdzanie stanu optymalizacji baterii Androida…',
+  settingsRemindersBatteryOpenBtn: 'Ustawienia baterii',
   settingsRemindersTestGroup: 'Test',
   settingsRemindersTestTitle: 'Wyślij test',
   settingsRemindersTestDesc: 'Sprawdza, czy urządzenie potrafi pokazać przypomnienie i zadzwonić alarmem.',

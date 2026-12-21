@@ -43,8 +43,10 @@ import {
   ioListCapabilities,
   ioRunExport,
   ioRunImport,
+  isAndroidIgnoringBatteryOptimizations,
   isAndroidTauri,
   isDesktopTauri,
+  openAndroidBatteryOptimizationSettings,
   openAndroidNotificationChannel,
   openExternalPath,
   openExternalUrl,
@@ -524,6 +526,8 @@ describe('nativeBridge runtime helpers', () => {
       });
       expect(await requestAndroidPermission('allFiles')).toBeNull();
       expect(await requestAndroidPermission('notifications')).toBeNull();
+      expect(await isAndroidIgnoringBatteryOptimizations()).toBe(true);
+      expect(await openAndroidBatteryOptimizationSettings()).toBe(false);
       expect(await scheduleAndroidReminders([])).toEqual({ scheduled: 0, exact: false });
       expect(await takeAndroidActivation()).toBeNull();
       expect(typeof subscribeAndroidActivation(() => {})).toBe('function');
@@ -578,6 +582,30 @@ describe('nativeBridge runtime helpers', () => {
       expect(await requestAndroidPermission('fullScreenIntent')).toBeNull();
       expect(harness.invoke).toHaveBeenCalledWith(
         `plugin:${ANDROID_PLUGIN_NAME}|request_full_screen_intent`,
+        {},
+        undefined,
+      );
+    });
+
+    it('queries battery optimisation exemption and opens Android battery settings via plugin:brulion-android|*', async () => {
+      let ignoring = false;
+      const harness = installMockTauri((cmd) => {
+        switch (cmd) {
+          case `plugin:${ANDROID_PLUGIN_NAME}|is_ignoring_battery_optimizations`:
+            return { granted: ignoring };
+          case `plugin:${ANDROID_PLUGIN_NAME}|open_battery_optimization_settings`:
+            return null;
+          default:
+            return null;
+        }
+      });
+
+      expect(await isAndroidIgnoringBatteryOptimizations()).toBe(false);
+      ignoring = true;
+      expect(await isAndroidIgnoringBatteryOptimizations()).toBe(true);
+      expect(await openAndroidBatteryOptimizationSettings()).toBe(true);
+      expect(harness.invoke).toHaveBeenCalledWith(
+        `plugin:${ANDROID_PLUGIN_NAME}|open_battery_optimization_settings`,
         {},
         undefined,
       );

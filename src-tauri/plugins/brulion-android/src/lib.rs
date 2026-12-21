@@ -87,6 +87,8 @@ pub fn init<R: Runtime>() -> TauriPlugin<R> {
         commands::request_exact_alarms,
         commands::can_use_full_screen_intent,
         commands::request_full_screen_intent,
+        commands::is_ignoring_battery_optimizations,
+        commands::open_battery_optimization_settings,
         commands::schedule_reminders,
         commands::open_notification_channel,
         commands::take_activation,
@@ -130,6 +132,8 @@ pub fn init<R: Runtime>() -> TauriPlugin<R> {
         commands::request_exact_alarms,
         commands::can_use_full_screen_intent,
         commands::request_full_screen_intent,
+        commands::is_ignoring_battery_optimizations,
+        commands::open_battery_optimization_settings,
         commands::schedule_reminders,
         commands::open_notification_channel,
         commands::take_activation,
@@ -218,6 +222,9 @@ mod contract_tests {
         include_str!("../android/src/main/java/io/github/januszbit/brulion/android/DoneQueue.kt");
     const KOTLIN_RING_TIMEOUT: &str =
         include_str!("../android/src/main/java/io/github/januszbit/brulion/android/RingTimeout.kt");
+    const KOTLIN_BATTERY_OPT: &str = include_str!(
+        "../android/src/main/java/io/github/januszbit/brulion/android/BatteryOptimization.kt"
+    );
     const MANIFEST: &str = include_str!("../android/src/main/AndroidManifest.xml");
     const PRIVACY_DOC: &str = include_str!("../../../../docs/PRIVACY.md");
     /// Where the app keeps secrets, downloaded models, and per-notebook device state
@@ -784,6 +791,7 @@ mod contract_tests {
             "MODIFY_AUDIO_SETTINGS",
             "CAMERA",
             "ACCESS_NETWORK_STATE",
+            "REQUEST_IGNORE_BATTERY_OPTIMIZATIONS",
         ] {
             assert!(
                 !shipped.contains(absent),
@@ -793,5 +801,21 @@ mod contract_tests {
         for text in ["All files access", "Dostęp do wszystkich plików"] {
             assert!(PRIVACY_DOC.contains(text), "docs/PRIVACY.md lacks {text}");
         }
+    }
+
+    #[test]
+    fn battery_optimization_helper_opens_system_list_without_restricted_action() {
+        assert!(
+            KOTLIN_BATTERY_OPT.contains("android.settings.IGNORE_BATTERY_OPTIMIZATION_SETTINGS")
+        );
+        assert!(KOTLIN_BATTERY_OPT.contains("isIgnoringBatteryOptimizations"));
+        assert!(
+            !KOTLIN_BATTERY_OPT.contains("ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS"),
+            "BatteryOptimization.kt must not use ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS"
+        );
+        assert!(
+            !KOTLIN_PLUGIN.contains("ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS"),
+            "BrulionAndroidPlugin.kt must not use ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS"
+        );
     }
 }

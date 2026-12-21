@@ -1655,6 +1655,33 @@ export async function requestAndroidPermission(
   }
 }
 
+/**
+ * Queries Android's `PowerManager.isIgnoringBatteryOptimizations` via `brulion-android`.
+ * Returns `true` outside Tauri (neutral default on desktop/browser).
+ */
+export async function isAndroidIgnoringBatteryOptimizations(): Promise<boolean> {
+  if (!isTauriRuntime()) {
+    return true;
+  }
+  return checkAndroidPermissionCommand('is_ignoring_battery_optimizations');
+}
+
+/**
+ * Opens Android's system battery-optimisation list (`ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS`,
+ * with fallback to app details) via `brulion-android`. Requires no extra Android manifest permission.
+ */
+export async function openAndroidBatteryOptimizationSettings(): Promise<boolean> {
+  if (!isTauriRuntime()) {
+    return false;
+  }
+  try {
+    await invoke<null>(`plugin:${ANDROID_PLUGIN_NAME}|open_battery_optimization_settings`);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 const ANDROID_SOUND_MODES: readonly ReminderSoundMode[] = ['default', 'custom', 'vibrate', 'silent'];
 
 /**

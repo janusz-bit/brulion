@@ -18,6 +18,8 @@ permissions = [
   "allow-request-exact-alarms",
   "allow-can-use-full-screen-intent",
   "allow-request-full-screen-intent",
+  "allow-is-ignoring-battery-optimizations",
+  "allow-open-battery-optimization-settings",
   "allow-schedule-reminders",
   "allow-open-notification-channel",
   "allow-take-activation",

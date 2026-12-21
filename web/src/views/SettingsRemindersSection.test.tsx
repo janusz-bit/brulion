@@ -15,6 +15,8 @@ const bridgeMocks = vi.hoisted(() => ({
   dismissMissedReminder: vi.fn(),
   pickReminderSoundFile: vi.fn(),
   openAndroidNotificationChannel: vi.fn(),
+  isAndroidIgnoringBatteryOptimizations: vi.fn(),
+  openAndroidBatteryOptimizationSettings: vi.fn(),
   getBrowserNotificationState: vi.fn(),
   requestBrowserNotificationPermission: vi.fn(),
   isTauriRuntime: vi.fn(),
@@ -30,6 +32,8 @@ vi.mock('@/rpc', async (importOriginal) => {
     dismissMissedReminder: bridgeMocks.dismissMissedReminder,
     pickReminderSoundFile: bridgeMocks.pickReminderSoundFile,
     openAndroidNotificationChannel: bridgeMocks.openAndroidNotificationChannel,
+    isAndroidIgnoringBatteryOptimizations: bridgeMocks.isAndroidIgnoringBatteryOptimizations,
+    openAndroidBatteryOptimizationSettings: bridgeMocks.openAndroidBatteryOptimizationSettings,
     getBrowserNotificationState: bridgeMocks.getBrowserNotificationState,
     requestBrowserNotificationPermission: bridgeMocks.requestBrowserNotificationPermission,
     isTauriRuntime: bridgeMocks.isTauriRuntime,
@@ -133,6 +137,8 @@ describe('SettingsRemindersSection', () => {
     });
     bridgeMocks.pickReminderSoundFile.mockResolvedValue('/usr/share/sounds/dzwonek-łagodny.oga');
     bridgeMocks.openAndroidNotificationChannel.mockResolvedValue(true);
+    bridgeMocks.isAndroidIgnoringBatteryOptimizations.mockResolvedValue(false);
+    bridgeMocks.openAndroidBatteryOptimizationSettings.mockResolvedValue(true);
   });
 
   it('renders desktop D-Bus controls, toggles settings, handles sound file picker, test notification, and missed clear-all', async () => {
@@ -166,9 +172,11 @@ describe('SettingsRemindersSection', () => {
       />,
     );
 
-    // Delivery shows D-Bus Ready badge and no coral primary button anywhere in the section.
+    // Delivery shows D-Bus Ready badge, hides Android-only battery row, and uses no coral primary button.
     const section = screen.getByTestId('settings-reminders-section');
     expect(within(screen.getByTestId('settings-reminders-delivery')).getByText('Ready')).toBeTruthy();
+    expect(screen.queryByTestId('settings-reminders-battery')).toBeNull();
+    expect(bridgeMocks.isAndroidIgnoringBatteryOptimizations).not.toHaveBeenCalled();
     expect(section.querySelector('.b-btn--primary')).toBeNull();
 
     // Master switch toggles remindersEnabled.
@@ -320,5 +328,127 @@ describe('SettingsRemindersSection', () => {
     await waitFor(() => {
       expect(bridgeMocks.openAndroidNotificationChannel).toHaveBeenCalledWith('alarms');
     });
+  });
+
+  it('shows Android battery optimisation status in both states, opens system settings, and refreshes on focus', async () => {
+    const androidStatus = makeLinuxStatus({
+      backend: 'android',
+      canShow: true,
+      offeredSoundModes: ['default', 'custom', 'vibrate', 'silent'],
+      supportsSoundFiles: false,
+      themeSounds: [],
+      hasSystemSoundSettings: true,
+      missed: [],
+    });
+    bridgeMocks.getRemindersStatus.mockResolvedValue(androidStatus);
+    bridgeMocks.isAndroidIgnoringBatteryOptimizations
+      .mockResolvedValueOnce(false)
+      .mockResolvedValueOnce(true);
+
+    render(
+      <SettingsRemindersSection
+        settings={DEFAULT_SETTINGS}
+        upcomingReminder={null}
+        calendarItems={[]}
+        compact={true}
+        isAndroid={true}
+        androidPermissions={ALL_ANDROID_PERMS}
+        requestingPermission={null}
+        onRequestAndroidPermission={vi.fn().mockResolvedValue(undefined)}
+        onUpdateSettings={vi.fn().mockResolvedValue(undefined)}
+        onOpenNote={vi.fn()}
+        onOpenCalendar={vi.fn()}
+        onOpenTasks={vi.fn()}
+        onShowToast={vi.fn()}
+        shouldShowRow={() => true}
+        isRowHighlighted={() => false}
+        status={androidStatus}
+        onStatusChange={vi.fn()}
+      />,
+    );
+
+    const row = screen.getByTestId('settings-reminders-battery');
+    await waitFor(() => {
+      expect(row.getAttribute('data-battery-state')).toBe('optimized');
+      expect(screen.getByTestId('settings-reminders-battery-status').textContent).toBe('Optimised');
+    });
+    expect(row.textContent).toContain('may delay reminders');
+
+    fireEvent.click(screen.getByTestId('settings-reminders-battery-btn'));
+    await waitFor(() => {
+      expect(bridgeMocks.openAndroidBatteryOptimizationSettings).toHaveBeenCalledTimes(1);
+    });
+
+    // Returning from Android battery settings triggers window focus and refreshes live status.
+    fireEvent(window, new Event('focus'));
+    await waitFor(() => {
+      expect(row.getAttribute('data-battery-state')).toBe('exempt');
+      expect(screen.getByTestId('settings-reminders-battery-status').textContent).toBe(
+        'Unrestricted',
+      );
+    });
+    expect(row.textContent).toContain('will not delay reminders');
+    expect(screen.getByTestId('settings-reminders-section').querySelector('.b-btn--primary')).toBeNull();
+  });
+
+  it('renders Polish battery optimisation copy with diacritics in both states', async () => {
+    useAppStore.setState({ language: 'pl' });
+    const androidStatus = makeLinuxStatus({
+      backend: 'android',
+      canShow: true,
+      hasSystemSoundSettings: true,
+      missed: [],
+    });
+    bridgeMocks.getRemindersStatus.mockResolvedValue(androidStatus);
+    bridgeMocks.isAndroidIgnoringBatteryOptimizations
+      .mockResolvedValueOnce(false)
+      .mockResolvedValueOnce(true);
+
+    render(
+      <SettingsRemindersSection
+        settings={{ ...DEFAULT_SETTINGS, language: 'pl' }}
+        upcomingReminder={null}
+        calendarItems={[]}
+        compact={true}
+        isAndroid={true}
+        androidPermissions={ALL_ANDROID_PERMS}
+        requestingPermission={null}
+        onRequestAndroidPermission={vi.fn().mockResolvedValue(undefined)}
+        onUpdateSettings={vi.fn().mockResolvedValue(undefined)}
+        onOpenNote={vi.fn()}
+        onOpenCalendar={vi.fn()}
+        onOpenTasks={vi.fn()}
+        onShowToast={vi.fn()}
+        shouldShowRow={() => true}
+        isRowHighlighted={() => false}
+        status={androidStatus}
+        onStatusChange={vi.fn()}
+      />,
+    );
+
+    const row = screen.getByTestId('settings-reminders-battery');
+    await waitFor(() => {
+      expect(screen.getByTestId('settings-reminders-battery-status').textContent).toBe(
+        'Optymalizowana',
+      );
+    });
+    expect(row.className).toContain('settings-row--stack-mobile');
+    expect(row.textContent).toContain('Optymalizacja baterii');
+    expect(row.textContent).toContain('może opóźniać przypomnienia');
+    const batteryBtn = screen.getByTestId('settings-reminders-battery-btn');
+    expect(batteryBtn.textContent).toContain('Ustawienia baterii');
+    expect(batteryBtn.className).toContain('sa-battery-btn');
+
+    Object.defineProperty(document, 'visibilityState', {
+      configurable: true,
+      value: 'visible',
+    });
+    fireEvent(document, new Event('visibilitychange'));
+    await waitFor(() => {
+      expect(screen.getByTestId('settings-reminders-battery-status').textContent).toBe(
+        'Bez ograniczeń',
+      );
+    });
+    expect(row.textContent).toContain('nie będzie opóźniać przypomnień');
   });
 });
