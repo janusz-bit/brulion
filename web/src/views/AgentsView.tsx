@@ -37,6 +37,7 @@ import {
   type ReactNode,
 } from 'react';
 import { Badge, BrulionIcon, Button, Chip, Kbd, Menu, Spinner, type MenuItemEntry } from '@/components';
+import { useFocusReturn } from '@/components/overlay/useFocusReturn';
 import { useItemContextMenu } from '@/shell/itemContextMenu';
 import { useI18n } from '@/i18n/useI18n';
 import {
@@ -82,7 +83,7 @@ import { reportRemoteHosts, watchRemoteRuns } from '@/shell/agentActivity';
 import { BACK_PRIORITY, useAndroidBackHandler } from '@/shell/androidBack';
 import { InlineMarkdown, type ParsedFileLink } from '@/shell/InlineMarkdown';
 import { resolveProjectFileLink } from '@/shell/markdownLinks';
-import { hasBlockingOverlay } from '@/shell/overlayStack';
+import { hasBlockingOverlay, useOverlay } from '@/shell/overlayStack';
 import { useAppStore } from '@/store/appStore';
 import {
   AgentsAcpOptionsBar,
@@ -560,6 +561,12 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
   const [draft, setDraft] = useState('');
   const [quickRunningId, setQuickRunningId] = useState<string | null>(null);
   const [mobileThreadsOpen, setMobileThreadsOpen] = useState(false);
+  // The control that opened the phone's threads sheet: the focus goes back to it on close, also in
+  // WebKit, where a click does not focus a button.
+  const mobileThreadsTriggerRef = useRef<HTMLElement | null>(null);
+  const mobileThreadsSheetRef = useRef<HTMLDivElement>(null);
+  // Bumped when a thread has just been created: the composer takes the focus (see the effect).
+  const [composerFocusRequest, setComposerFocusRequest] = useState(0);
   const nativeTauri = isTauriRuntime();
   const composerControlsRef = useRef<HTMLDivElement>(null);
   const [popoverPlacement, setPopoverPlacement] = useState<ComposerPopoverPlacement | null>(null);
@@ -580,21 +587,75 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
     return () => window.removeEventListener('resize', onResize);
   }, [updatePopoverPlacement]);
 
-  useAndroidBackHandler(Boolean(compact && mobileThreadsOpen), BACK_PRIORITY.MODAL, () => {
+  const mobileThreadsSheetOpen = Boolean(compact && mobileThreadsOpen);
+
+  const openMobileThreads = useCallback((trigger?: HTMLElement | null) => {
+    const active = document.activeElement;
+    mobileThreadsTriggerRef.current =
+      trigger ?? (active instanceof HTMLElement && active !== document.body ? active : null);
+    setMobileThreadsOpen(true);
+  }, []);
+
+  useAndroidBackHandler(mobileThreadsSheetOpen, BACK_PRIORITY.MODAL, () => {
     setMobileThreadsOpen(false);
   });
-
-  useEffect(() => {
-    if (!compact || !mobileThreadsOpen) return;
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
+  // Esc closes the sheet (only the topmost overlay hears it), background shortcuts stand still and
+  // Tab stays inside, as in a `Modal`.
+  useOverlay(mobileThreadsSheetOpen, {
+    blocking: true,
+    onEscape: () => {
+      setMobileThreadsOpen(false);
+    },
+    onTab: (event) => {
+      const sheet = mobileThreadsSheetRef.current;
+      if (!sheet) return;
+      const focusables = Array.from(
+        sheet.querySelectorAll<HTMLElement>(
+          'a[href], button:not([disabled]), input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
+        ),
+      ).filter((el) => el.offsetParent !== null || el === document.activeElement);
+      const first = focusables[0];
+      const last = focusables[focusables.length - 1];
+      if (!first || !last) {
         event.preventDefault();
-        setMobileThreadsOpen(false);
+        sheet.focus();
+        return;
       }
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [compact, mobileThreadsOpen]);
+      const current = document.activeElement;
+      if (event.shiftKey) {
+        if (current === first || !(current && sheet.contains(current))) {
+          event.preventDefault();
+          last.focus();
+        }
+      } else if (current === last || !(current && sheet.contains(current))) {
+        event.preventDefault();
+        first.focus();
+      }
+    },
+  });
+  // Closing the sheet gives the focus back to the control that opened it (recorded before the
+  // focus moves inside below).
+  useFocusReturn(mobileThreadsSheetOpen, mobileThreadsSheetRef, mobileThreadsTriggerRef.current);
+  useEffect(() => {
+    if (!mobileThreadsSheetOpen) return;
+    const sheet = mobileThreadsSheetRef.current;
+    if (sheet && !sheet.contains(document.activeElement)) sheet.focus();
+  }, [mobileThreadsSheetOpen]);
+
+  // A thread has just been created: its composer takes the focus, unless a dialog or the threads
+  // sheet has opened meanwhile (the focus is theirs then).
+  useEffect(() => {
+    if (composerFocusRequest === 0 || hasBlockingOverlay()) return;
+    composerTextareaRef.current?.focus();
+  }, [composerFocusRequest]);
+
+  // An inline rename field: focused with its whole text selected, so typing replaces the title
+  // (a stable callback: it runs when the field mounts, not on every keystroke's render).
+  const focusAndSelectField = useCallback((el: HTMLInputElement | null) => {
+    if (!el) return;
+    el.focus();
+    el.select();
+  }, []);
 
   // ACP-first Coding & Notes Agents state
   const [acpAgents, setAcpAgents] = useState<AcpAgentInfoDto[]>([]);
@@ -1950,6 +2011,7 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
     });
     setScope('notes');
     setActiveTab('chat');
+    setComposerFocusRequest((n) => n + 1);
   };
 
   const startNewScratchThread = async () => {
@@ -1969,6 +2031,7 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
     });
     setScope('projects');
     setActiveTab('chat');
+    setComposerFocusRequest((n) => n + 1);
   };
 
   // Wave 12B secret drop handlers
@@ -2376,8 +2439,6 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
   };
 
   const startNewProjectThread = async (projectNameOverride?: string) => {
-    setActiveRemoteThread(null);
-    setNewRemoteDraft(null);
     const activeThreadProjectName =
       activeThread && !isNotesThread(activeThread) && !isScratchThread(activeThread)
         ? activeThread.project
@@ -2387,14 +2448,23 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
       activeThreadProjectName ??
       activeSidebarProject?.name ??
       activeProjectFilter ??
-      t('agentsUnifiedSectionNotes');
+      null;
+    // The desktop app with no project to continue in: a thread would land under a pseudo-project
+    // "Notes" while Changes and Terminal say "Select a project…". Add the project first (the
+    // sidebar's Add project flow); the thread follows from the project's own "+".
+    if (chosenProject === null && nativeTauri) {
+      await codeWs.handlePickFolder();
+      return;
+    }
+    setActiveRemoteThread(null);
+    setNewRemoteDraft(null);
     const nextEnvMode = envMode === 'scratch' ? 'local' : envMode;
     setEnvMode(nextEnvMode);
     setDraftNotesAccess(false);
     setComposerModeOverride('t3code');
     await sendAgentMessage({
       message: '',
-      project: chosenProject,
+      project: chosenProject ?? t('agentsUnifiedSectionNotes'),
       ...(newThreadModel ? { model: newThreadModel } : {}),
       ...(newThreadAgentId ? { agentId: newThreadAgentId } : {}),
       mode: 'build',
@@ -2403,6 +2473,7 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
     });
     setScope('projects');
     setActiveTab('chat');
+    setComposerFocusRequest((n) => n + 1);
   };
 
   const handleModelOptionChange = (option: ModelOption) => {
@@ -2910,8 +2981,7 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
               aria-label={t('aiChatThreadRenameAria')}
               data-testid="thread-rename-input"
               value={renameDraft}
-              // oxlint-disable-next-line jsx-a11y/no-autofocus -- an inline editor the user has just opened: focus moves into it (WAI-ARIA APG)
-              autoFocus
+              ref={focusAndSelectField}
               onClick={(e) => e.stopPropagation()}
               onChange={(e) => setRenameDraft(e.target.value)}
               onBlur={() => {
@@ -4362,7 +4432,7 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
                 className="agents-mobile-bar__thread-btn t3-mobile-bar__thread-btn"
                 data-testid="agents-mobile-threads-btn"
                 aria-label={t('agentsMobileThreadsTitle')}
-                onClick={() => setMobileThreadsOpen(true)}
+                onClick={(e) => openMobileThreads(e.currentTarget)}
               >
                 <BrulionIcon name="panel-left" size={16} />
                 <span className="agents-mobile-bar__thread-title">
@@ -4477,8 +4547,7 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
                 data-testid="agents-header-rename-input"
                 aria-label={t('agentsHeaderRenameAria')}
                 value={headerRenameDraft}
-                // oxlint-disable-next-line jsx-a11y/no-autofocus -- an inline editor the user has just opened: focus moves into it (WAI-ARIA APG)
-                autoFocus
+                ref={focusAndSelectField}
                 onChange={(e) => setHeaderRenameDraft(e.target.value)}
                 onBlur={commitHeaderRename}
                 onKeyDown={(e) => {
@@ -4665,7 +4734,7 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
           <RemoteNewThreadComposer
             host={newRemoteHost}
             initialProject={newRemoteDraft.project}
-            onOpenMobileThreads={compact ? () => setMobileThreadsOpen(true) : undefined}
+            onOpenMobileThreads={compact ? () => openMobileThreads() : undefined}
             onCancel={() => setNewRemoteDraft(null)}
             onStarted={(deviceId, path) => {
               setNewRemoteDraft(null);
@@ -4687,7 +4756,7 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
             path={activeRemoteThread.path}
             initialSummary={openedRemoteSummary}
             compact={compact}
-            onOpenMobileThreads={compact ? () => setMobileThreadsOpen(true) : undefined}
+            onOpenMobileThreads={compact ? () => openMobileThreads() : undefined}
             onBack={() => setActiveRemoteThread(null)}
             onRefreshOverview={() => void refreshRemoteOverview()}
             onNotify={(message, tone) =>
@@ -5841,10 +5910,12 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
           }}
         >
           <div
+            ref={mobileThreadsSheetRef}
             className="agents-mobile-threads-sheet"
             role="dialog"
             aria-modal="true"
             aria-label={t('agentsMobileThreadsTitle')}
+            tabIndex={-1}
             data-testid="agents-mobile-threads-sheet"
           >
             <div className="mobile-sheet-handle" aria-hidden="true" />
@@ -5906,6 +5977,7 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
                   <button
                     type="button"
                     className="agents-unified-new-row"
+                    data-testid="agents-mobile-new-project-thread-btn"
                     onClick={() => {
                       setMobileThreadsOpen(false);
                       void startNewProjectThread();
