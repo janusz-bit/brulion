@@ -1225,10 +1225,18 @@ values stay.
   use `brulion-cli extension settings` for those. An extension loaded for a run has no
   **Approve** button either: it runs without the notebook's approval and nothing of it is in the
   notebook to approve.
-* Known gap: the desktop app's Luau/WASM VM worker (`src-tauri/src/extensions_vm.rs`) opens the
-  notebook with an in-memory device state, so commands and views it runs read the declared
-  defaults, not the values stored here; commands and views run by `brulion-app-shell` (the
-  browser build, `extensions.runCommand`, WASM views) read the stored values.
+* Every host reads and writes the same values. The desktop app's Luau/WASM VM worker
+  (`src-tauri/src/extensions_vm.rs`, the commands and views of the Extensions view and of a
+  built-in's page) opens the notebook on the device state folder `AppShell` resolved for it
+  (`VmNotebook`: `<app data>/vaults/<id>`, the one `brulion-cli` uses), reads `store.json` again
+  before each request — so a value saved in the dialog or by `brulion-cli extension settings` is
+  read by the next command or view even while the VM keeps the notebook open — and saves a
+  plugin's `brulion.setSetting` at once, which `extensions.getSettings` then shows. A save merges
+  with the keys others saved since it last read the file and replaces the file atomically; two
+  saves at the same moment (the shell's and the VM's, or the app's and `brulion-cli`'s) are not
+  locked against each other, so in that instant the later one can miss a key the other just
+  wrote. Notes an extension run by the VM changes get their earlier version in the notebook's
+  version history, as the shell's own changes do.
 
 ```luau
 local settings = brulion.settings({

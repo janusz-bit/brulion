@@ -1720,8 +1720,48 @@ struct LiveRegistryState {
     contributions: Vec<ExtensionContributionDto>,
 }
 
+/// The notebook a request runs in: its folder and the device state folder `AppShell` keeps for
+/// it (`<app data>/vaults/<vault id>`, or the notebook's own `.brulion/state` without one — see
+/// `brulion_app_shell::AppShell::device_state_dir`). The VM opens the notebook on that same
+/// folder, so it reads and writes the one `store.json` the shell and `brulion-cli` use: the
+/// extensions' settings (`extensions/settings/<id>`) among its keys.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VmNotebook {
+    /// The notebook's folder (absolute).
+    pub root: String,
+    /// The notebook's device state folder, as `AppShell` resolved it (absolute).
+    pub device_state: String,
+}
+
+impl VmNotebook {
+    /// The notebook open in `backend` with its device state folder; `None` without one.
+    pub fn of_backend(backend: &AppBackend) -> Option<Self> {
+        let root = backend.active_vault_path()?;
+        // `AppShell` has a device state folder for every notebook it opened: without one the
+        // notebook is not open there, and the VM must not run on a store of its own instead.
+        let device_state = backend
+            .device_state_dir()
+            .filter(|dir| !dir.trim().is_empty())?;
+        Some(Self {
+            root: root.to_owned(),
+            device_state: device_state.to_owned(),
+        })
+    }
+
+    /// The notebook at `root` with its device state in its own `.brulion/state`, where
+    /// `AppShell` keeps it without a data folder of its own (tests that do not look at it).
+    #[cfg(test)]
+    fn in_notebook_state(root: &str) -> Self {
+        let root = normalize_root_str(root);
+        let device_state = format!("{}/.brulion/state", root.trim_end_matches('/'));
+        Self { root, device_state }
+    }
+}
+
 struct VmSession {
     vault_root: String,
+    /// The notebook's device state folder ([`VmNotebook::device_state`]).
+    device_state: String,
     locale: String,
     vault: Rc<RefCell<Vault>>,
     index: Rc<RefCell<VaultIndex>>,
@@ -2037,8 +2077,21 @@ impl VmSession {
 
     #[cfg(test)]
     fn open_with(vault_root: &str, locale: &str, enabled_map: EnabledMap) -> Result<Self, String> {
+        Self::open_notebook_with(
+            &VmNotebook::in_notebook_state(vault_root),
+            locale,
+            enabled_map,
+        )
+    }
+
+    #[cfg(test)]
+    fn open_notebook_with(
+        notebook: &VmNotebook,
+        locale: &str,
+        enabled_map: EnabledMap,
+    ) -> Result<Self, String> {
         Self::open_with_shared(
-            vault_root,
+            notebook,
             locale,
             enabled_map,
             Arc::new(Mutex::new(ConsoleLogBuffer::default())),
@@ -2048,20 +2101,32 @@ impl VmSession {
     }
 
     fn open_with_shared(
-        vault_root: &str,
+        notebook: &VmNotebook,
         locale: &str,
         enabled_map: EnabledMap,
         console_log: Arc<Mutex<ConsoleLogBuffer>>,
         live_registry: Arc<Mutex<LiveRegistryState>>,
         live_overrides: BTreeMap<String, LiveOverride>,
     ) -> Result<Self, String> {
-        let root_path = validate_root(vault_root)?;
+        let root_path = validate_root(&notebook.root)?;
         let root_norm = normalize_root_str(&root_path.to_string_lossy());
+        let device_state = notebook.device_state.trim();
+        if device_state.is_empty() || !Path::new(device_state).is_absolute() {
+            return Err(format!(
+                "Cannot open vault for Luau VM: no device state folder for {root_norm}"
+            ));
+        }
         let lang = normalize_locale(Some(locale));
 
         let fs: Arc<dyn VaultFs> = Arc::new(StdFs::new());
         let clock: Arc<dyn VaultClock> = Arc::new(SystemClock);
-        let mut vault_raw = Vault::new(&root_norm, "", fs, clock);
+        // The device state `AppShell` uses for this notebook: one `store.json` (the extensions'
+        // settings among its keys) and one version history for the shell, the VM and
+        // `brulion-cli`.
+        let mut vault_raw = Vault::new(&root_norm, device_state, fs, clock);
+        // Whatever an extension stores (`brulion.setSetting`) is saved at once — merged with
+        // the keys others saved in the meantime — so the shell and the next run read it.
+        vault_raw.store().set_flush_delay(0);
         vault_raw
             .open()
             .map_err(|e| format!("Cannot open vault for Luau VM: {e}"))?;
@@ -2250,6 +2315,7 @@ impl VmSession {
 
         let mut session = Self {
             vault_root: root_norm,
+            device_state: device_state.to_owned(),
             locale: lang,
             vault,
             index,
@@ -2291,6 +2357,38 @@ impl VmSession {
         }
     }
 
+    /// Reads the notebook's `store.json` again: what the shell (the settings dialog) or
+    /// `brulion-cli` saved since the last request is what the extensions read now. This
+    /// session's own changes not saved yet stay on top.
+    fn reload_device_state(&mut self) {
+        let mut vault = self.vault.borrow_mut();
+        let store = vault.store();
+        if !store.reload() {
+            log::warn!(
+                "Luau VM: cannot read the device state again: {}",
+                store.error_string()
+            );
+        }
+        for warning in store.take_warnings() {
+            log::warn!("Luau VM: {warning}");
+        }
+    }
+
+    /// Saves what this session changed in `store.json` (an extension's `brulion.setSetting`),
+    /// merged with the keys others saved since: the shell and the next request read it. A save
+    /// that fails is logged and tried again after the next request.
+    fn persist_device_state(&mut self) {
+        let mut vault = self.vault.borrow_mut();
+        let store = vault.store();
+        store.flush();
+        for failure in store.take_save_failures() {
+            log::warn!("Luau VM: {failure}");
+        }
+        for warning in store.take_warnings() {
+            log::warn!("Luau VM: {warning}");
+        }
+    }
+
     /// Follows the files on disk, then loads and unloads what changed with them.
     #[cfg(test)]
     fn sync_and_refresh(&mut self) {
@@ -2306,6 +2404,7 @@ impl VmSession {
     /// Brings the session up to this request: the files on disk and, when the request has
     /// them, the switches — then loads and unloads, once, what changed with either.
     fn follow(&mut self, enabled_map: Option<&EnabledMap>) {
+        self.reload_device_state();
         let mut changed = self.sync_from_disk();
         if let Some(map) = enabled_map
             && self.enabled_map != *map
@@ -4409,14 +4508,14 @@ type LiveLoadReply = Result<LiveLoadOutcome, String>;
 
 enum WorkerCommand {
     List {
-        vault_root: Option<String>,
+        notebook: Option<VmNotebook>,
         locale: String,
         enabled_map: EnabledMap,
         dark: bool,
         reply: mpsc::Sender<Result<(ExtVmListDto, Option<ExtensionAppOverlayDto>), String>>,
     },
     RenderView {
-        vault_root: String,
+        notebook: VmNotebook,
         locale: String,
         enabled_map: EnabledMap,
         extension_id: String,
@@ -4425,7 +4524,7 @@ enum WorkerCommand {
         reply: mpsc::Sender<Result<ExtViewResultDto, String>>,
     },
     DispatchAction {
-        vault_root: String,
+        notebook: VmNotebook,
         locale: String,
         enabled_map: EnabledMap,
         extension_id: String,
@@ -4436,7 +4535,7 @@ enum WorkerCommand {
         reply: mpsc::Sender<Result<ExtActionResultDto, String>>,
     },
     RunCommand {
-        vault_root: String,
+        notebook: VmNotebook,
         locale: String,
         enabled_map: EnabledMap,
         extension_id: String,
@@ -4445,7 +4544,7 @@ enum WorkerCommand {
         reply: mpsc::Sender<Result<ExtCommandResultDto, String>>,
     },
     EvalConsole {
-        vault_root: String,
+        notebook: VmNotebook,
         /// `None`: whatever language the session already runs in.
         locale: Option<String>,
         /// `None`: the switches the session already has (the built-ins on and the notebook's
@@ -4456,7 +4555,7 @@ enum WorkerCommand {
         reply: mpsc::Sender<Result<ExtConsoleResultDto, String>>,
     },
     EvalMacro {
-        vault_root: String,
+        notebook: VmNotebook,
         locale: String,
         enabled_map: EnabledMap,
         extension_id: String,
@@ -4466,7 +4565,7 @@ enum WorkerCommand {
         reply: mpsc::Sender<Result<ExtMacroEvalResultDto, String>>,
     },
     AnswerQuestion {
-        vault_root: String,
+        notebook: VmNotebook,
         locale: String,
         enabled_map: EnabledMap,
         call_id: i64,
@@ -4476,7 +4575,7 @@ enum WorkerCommand {
         reply: mpsc::Sender<Result<ExtCommandResultDto, String>>,
     },
     LoadLive {
-        vault_root: String,
+        notebook: VmNotebook,
         locale: Option<String>,
         enabled_map: Option<EnabledMap>,
         dark: bool,
@@ -4484,7 +4583,7 @@ enum WorkerCommand {
         reply: mpsc::Sender<LiveLoadReply>,
     },
     UnloadLive {
-        vault_root: String,
+        notebook: VmNotebook,
         locale: Option<String>,
         enabled_map: Option<EnabledMap>,
         dark: bool,
@@ -4492,7 +4591,7 @@ enum WorkerCommand {
         reply: mpsc::Sender<Result<(LiveUnloadResultDto, ExtensionAppOverlayDto), String>>,
     },
     ReloadAll {
-        vault_root: String,
+        notebook: VmNotebook,
         locale: Option<String>,
         enabled_map: Option<EnabledMap>,
         dark: bool,
@@ -4500,26 +4599,29 @@ enum WorkerCommand {
     },
 }
 
-/// The session of `vault_root`, following the files on disk and the switches of this request:
-/// a new one only for another notebook or language; otherwise the one that is there, where only
-/// the extensions whose code or state changed are loaded or unloaded.
+/// The session of `notebook`, following the files on disk, the notebook's device state and the
+/// switches of this request: a new one only for another notebook, device state folder or
+/// language; otherwise the one that is there, where only the extensions whose code or state
+/// changed are loaded or unloaded.
 fn ensure_session<'a>(
     slot: &'a mut Option<VmSession>,
-    vault_root: &str,
+    notebook: &VmNotebook,
     locale: Option<&str>,
     enabled_map: Option<&EnabledMap>,
     console_log: &Arc<Mutex<ConsoleLogBuffer>>,
     live_registry: &Arc<Mutex<LiveRegistryState>>,
 ) -> Result<&'a mut VmSession, String> {
-    let norm_root = normalize_root_str(vault_root);
+    let norm_root = normalize_root_str(&notebook.root);
     let norm_locale = match (locale, slot.as_ref()) {
         (Some(wanted), _) => normalize_locale(Some(wanted)),
         (None, Some(existing)) => existing.locale.clone(),
         (None, None) => normalize_locale(None),
     };
-    let reusable = slot
-        .as_ref()
-        .is_some_and(|s| s.vault_root == norm_root && s.locale == norm_locale);
+    let reusable = slot.as_ref().is_some_and(|s| {
+        s.vault_root == norm_root
+            && s.device_state == notebook.device_state
+            && s.locale == norm_locale
+    });
     if reusable {
         if let Some(existing) = slot.as_mut() {
             existing.follow(enabled_map);
@@ -4545,7 +4647,10 @@ fn ensure_session<'a>(
         };
         *slot = None;
         *slot = Some(VmSession::open_with_shared(
-            &norm_root,
+            &VmNotebook {
+                root: norm_root,
+                device_state: notebook.device_state.clone(),
+            },
             &norm_locale,
             map,
             Arc::clone(console_log),
@@ -4597,16 +4702,16 @@ fn vm_worker_loop(
     while let Ok(cmd) = rx.recv() {
         match cmd {
             WorkerCommand::List {
-                vault_root,
+                notebook,
                 locale,
                 enabled_map,
                 dark,
                 reply,
             } => {
-                let res = match vault_root {
-                    Some(root) => ensure_session(
+                let res = match notebook {
+                    Some(notebook) => ensure_session(
                         &mut session,
-                        &root,
+                        &notebook,
                         Some(&locale),
                         Some(&enabled_map),
                         &console_log,
@@ -4624,7 +4729,7 @@ fn vm_worker_loop(
                 let _ = reply.send(res);
             }
             WorkerCommand::RenderView {
-                vault_root,
+                notebook,
                 locale,
                 enabled_map,
                 extension_id,
@@ -4634,7 +4739,7 @@ fn vm_worker_loop(
             } => {
                 let res = ensure_session(
                     &mut session,
-                    &vault_root,
+                    &notebook,
                     Some(&locale),
                     Some(&enabled_map),
                     &console_log,
@@ -4644,7 +4749,7 @@ fn vm_worker_loop(
                 let _ = reply.send(res);
             }
             WorkerCommand::DispatchAction {
-                vault_root,
+                notebook,
                 locale,
                 enabled_map,
                 extension_id,
@@ -4656,7 +4761,7 @@ fn vm_worker_loop(
             } => {
                 let res = ensure_session(
                     &mut session,
-                    &vault_root,
+                    &notebook,
                     Some(&locale),
                     Some(&enabled_map),
                     &console_log,
@@ -4674,7 +4779,7 @@ fn vm_worker_loop(
                 let _ = reply.send(res);
             }
             WorkerCommand::RunCommand {
-                vault_root,
+                notebook,
                 locale,
                 enabled_map,
                 extension_id,
@@ -4684,7 +4789,7 @@ fn vm_worker_loop(
             } => {
                 let res = ensure_session(
                     &mut session,
-                    &vault_root,
+                    &notebook,
                     Some(&locale),
                     Some(&enabled_map),
                     &console_log,
@@ -4694,7 +4799,7 @@ fn vm_worker_loop(
                 let _ = reply.send(res);
             }
             WorkerCommand::EvalConsole {
-                vault_root,
+                notebook,
                 locale,
                 enabled_map,
                 code,
@@ -4703,7 +4808,7 @@ fn vm_worker_loop(
             } => {
                 let res = ensure_session(
                     &mut session,
-                    &vault_root,
+                    &notebook,
                     locale.as_deref(),
                     enabled_map.as_ref(),
                     &console_log,
@@ -4713,7 +4818,7 @@ fn vm_worker_loop(
                 let _ = reply.send(res);
             }
             WorkerCommand::EvalMacro {
-                vault_root,
+                notebook,
                 locale,
                 enabled_map,
                 extension_id,
@@ -4724,7 +4829,7 @@ fn vm_worker_loop(
             } => {
                 let res = ensure_session(
                     &mut session,
-                    &vault_root,
+                    &notebook,
                     Some(&locale),
                     Some(&enabled_map),
                     &console_log,
@@ -4736,7 +4841,7 @@ fn vm_worker_loop(
                 let _ = reply.send(res);
             }
             WorkerCommand::AnswerQuestion {
-                vault_root,
+                notebook,
                 locale,
                 enabled_map,
                 call_id,
@@ -4747,7 +4852,7 @@ fn vm_worker_loop(
             } => {
                 let res = ensure_session(
                     &mut session,
-                    &vault_root,
+                    &notebook,
                     Some(&locale),
                     Some(&enabled_map),
                     &console_log,
@@ -4757,7 +4862,7 @@ fn vm_worker_loop(
                 let _ = reply.send(res);
             }
             WorkerCommand::LoadLive {
-                vault_root,
+                notebook,
                 locale,
                 enabled_map,
                 dark,
@@ -4766,7 +4871,7 @@ fn vm_worker_loop(
             } => {
                 let res = ensure_session(
                     &mut session,
-                    &vault_root,
+                    &notebook,
                     locale.as_deref(),
                     enabled_map.as_ref(),
                     &console_log,
@@ -4776,7 +4881,7 @@ fn vm_worker_loop(
                 let _ = reply.send(res);
             }
             WorkerCommand::UnloadLive {
-                vault_root,
+                notebook,
                 locale,
                 enabled_map,
                 dark,
@@ -4785,7 +4890,7 @@ fn vm_worker_loop(
             } => {
                 let res = ensure_session(
                     &mut session,
-                    &vault_root,
+                    &notebook,
                     locale.as_deref(),
                     enabled_map.as_ref(),
                     &console_log,
@@ -4795,7 +4900,7 @@ fn vm_worker_loop(
                 let _ = reply.send(res);
             }
             WorkerCommand::ReloadAll {
-                vault_root,
+                notebook,
                 locale,
                 enabled_map,
                 dark,
@@ -4803,7 +4908,7 @@ fn vm_worker_loop(
             } => {
                 let res = ensure_session(
                     &mut session,
-                    &vault_root,
+                    &notebook,
                     locale.as_deref(),
                     enabled_map.as_ref(),
                     &console_log,
@@ -4812,6 +4917,10 @@ fn vm_worker_loop(
                 .map(|s| s.reload_all(enabled_map.as_ref(), dark));
                 let _ = reply.send(res);
             }
+        }
+        // (Each change is saved as it is made; this retries one that failed.)
+        if let Some(open) = session.as_mut() {
+            open.persist_device_state();
         }
     }
 }
@@ -4913,7 +5022,7 @@ pub fn search_exercises(
 // ---------------------------------------------------------------------------
 
 struct BackendContextSnapshot {
-    vault_root: Option<String>,
+    notebook: Option<VmNotebook>,
     locale: String,
     enabled_map: EnabledMap,
     dark: bool,
@@ -4943,7 +5052,7 @@ fn read_backend_context<R: Runtime>(
 ) -> BackendContextSnapshot {
     let state = app.state::<Mutex<AppBackend>>();
     let mut backend = state.lock().unwrap_or_else(|e| e.into_inner());
-    let vault_root = backend.active_vault_path().map(str::to_owned);
+    let notebook = VmNotebook::of_backend(&backend);
 
     let settings_val = backend.dispatch("settings.get", JsonValue::Null).ok();
     let locale = if let Some(loc) = requested_locale.map(str::trim).filter(|s| !s.is_empty()) {
@@ -4965,7 +5074,7 @@ fn read_backend_context<R: Runtime>(
     let enabled_map = enabled_map_of(&mut backend);
 
     BackendContextSnapshot {
-        vault_root,
+        notebook,
         locale,
         enabled_map,
         dark,
@@ -5044,7 +5153,7 @@ pub async fn ext_vm_list<R: Runtime>(
         let runtime = app.state::<ExtensionsVmRuntime>();
         let (tx, rx) = mpsc::channel();
         runtime.send(WorkerCommand::List {
-            vault_root: ctx.vault_root,
+            notebook: ctx.notebook,
             locale: ctx.locale,
             enabled_map: ctx.enabled_map,
             dark: ctx.dark,
@@ -5073,13 +5182,13 @@ pub async fn ext_vm_render_view<R: Runtime>(
     let _ = theme;
     tauri::async_runtime::spawn_blocking(move || {
         let ctx = read_backend_context(&app, locale.as_deref());
-        let vault_root = ctx
-            .vault_root
+        let notebook = ctx
+            .notebook
             .ok_or_else(|| "No active vault is open.".to_owned())?;
         let runtime = app.state::<ExtensionsVmRuntime>();
         let (tx, rx) = mpsc::channel();
         runtime.send(WorkerCommand::RenderView {
-            vault_root,
+            notebook,
             locale: ctx.locale,
             enabled_map: ctx.enabled_map,
             extension_id,
@@ -5109,13 +5218,13 @@ pub async fn ext_vm_dispatch_action<R: Runtime>(
     let app_for_work = app.clone();
     let (vault_root, result) = tauri::async_runtime::spawn_blocking(move || {
         let ctx = read_backend_context(&app_for_work, None);
-        let vault_root = ctx
-            .vault_root
+        let notebook = ctx
+            .notebook
             .ok_or_else(|| "No active vault is open.".to_owned())?;
         let runtime = app_for_work.state::<ExtensionsVmRuntime>();
         let (tx, rx) = mpsc::channel();
         runtime.send(WorkerCommand::DispatchAction {
-            vault_root: vault_root.clone(),
+            notebook: notebook.clone(),
             locale: ctx.locale,
             enabled_map: ctx.enabled_map,
             extension_id,
@@ -5128,7 +5237,7 @@ pub async fn ext_vm_dispatch_action<R: Runtime>(
         let res = rx
             .recv()
             .map_err(|_| "Luau VM worker disconnected".to_owned())??;
-        Ok::<_, String>((vault_root, res))
+        Ok::<_, String>((notebook.root, res))
     })
     .await
     .map_err(|e| format!("ext_vm_dispatch_action worker failed: {e}"))??;
@@ -5149,13 +5258,13 @@ pub async fn ext_vm_run_command<R: Runtime>(
     let app_for_work = app.clone();
     let (vault_root, result) = tauri::async_runtime::spawn_blocking(move || {
         let ctx = read_backend_context(&app_for_work, None);
-        let vault_root = ctx
-            .vault_root
+        let notebook = ctx
+            .notebook
             .ok_or_else(|| "No active vault is open.".to_owned())?;
         let runtime = app_for_work.state::<ExtensionsVmRuntime>();
         let (tx, rx) = mpsc::channel();
         runtime.send(WorkerCommand::RunCommand {
-            vault_root: vault_root.clone(),
+            notebook: notebook.clone(),
             locale: ctx.locale,
             enabled_map: ctx.enabled_map,
             extension_id,
@@ -5166,7 +5275,7 @@ pub async fn ext_vm_run_command<R: Runtime>(
         let res = rx
             .recv()
             .map_err(|_| "Luau VM worker disconnected".to_owned())??;
-        Ok::<_, String>((vault_root, res))
+        Ok::<_, String>((notebook.root, res))
     })
     .await
     .map_err(|e| format!("ext_vm_run_command worker failed: {e}"))??;
@@ -5179,11 +5288,11 @@ pub async fn ext_vm_run_command<R: Runtime>(
 impl ExtensionsVmRuntime {
     pub fn eval_console_blocking(
         &self,
-        vault_root: Option<&str>,
+        notebook: Option<&VmNotebook>,
         code: &str,
         extension_id: Option<&str>,
     ) -> ExtConsoleResultDto {
-        let Some(root) = vault_root else {
+        let Some(notebook) = notebook else {
             return ExtConsoleResultDto {
                 ok: false,
                 status: "error".to_owned(),
@@ -5199,7 +5308,7 @@ impl ExtensionsVmRuntime {
         // The remote control names no language and has no switches at hand: the session keeps
         // its own (a new one runs the built-ins only).
         if let Err(e) = self.send(WorkerCommand::EvalConsole {
-            vault_root: root.to_owned(),
+            notebook: notebook.clone(),
             locale: None,
             enabled_map: None,
             code: code.to_owned(),
@@ -5283,13 +5392,13 @@ impl ExtensionsVmRuntime {
     /// Loads or replaces a live Luau extension in the active VM session (`app load`).
     pub fn load_live_blocking(
         &self,
-        vault_root: &str,
+        notebook: &VmNotebook,
         dark: bool,
         spec: LiveExtensionSnapshot,
     ) -> Result<LiveLoadOutcome, String> {
         let (tx, rx) = mpsc::channel();
         self.send(WorkerCommand::LoadLive {
-            vault_root: vault_root.to_owned(),
+            notebook: notebook.clone(),
             locale: None,
             enabled_map: None,
             dark,
@@ -5303,13 +5412,13 @@ impl ExtensionsVmRuntime {
     /// Unloads a live Luau extension and restores any shadowed page/built-in (`app unload`).
     pub fn unload_live_blocking(
         &self,
-        vault_root: &str,
+        notebook: &VmNotebook,
         dark: bool,
         id: &str,
     ) -> Result<(LiveUnloadResultDto, ExtensionAppOverlayDto), String> {
         let (tx, rx) = mpsc::channel();
         self.send(WorkerCommand::UnloadLive {
-            vault_root: vault_root.to_owned(),
+            notebook: notebook.clone(),
             locale: None,
             enabled_map: None,
             dark,
@@ -5323,12 +5432,12 @@ impl ExtensionsVmRuntime {
     /// Reloads all vault and built-in extensions from disk while keeping live extensions (`app reload`).
     pub fn reload_blocking(
         &self,
-        vault_root: &str,
+        notebook: &VmNotebook,
         dark: bool,
     ) -> Result<(LiveReloadResultDto, ExtensionAppOverlayDto), String> {
         let (tx, rx) = mpsc::channel();
         self.send(WorkerCommand::ReloadAll {
-            vault_root: vault_root.to_owned(),
+            notebook: notebook.clone(),
             locale: None,
             enabled_map: None,
             dark,
@@ -5350,13 +5459,13 @@ pub async fn ext_vm_eval_console<R: Runtime>(
     let app_for_work = app.clone();
     let (vault_root, result) = tauri::async_runtime::spawn_blocking(move || {
         let ctx = read_backend_context(&app_for_work, None);
-        let vault_root = ctx
-            .vault_root
+        let notebook = ctx
+            .notebook
             .ok_or_else(|| "No active vault is open.".to_owned())?;
         let runtime = app_for_work.state::<ExtensionsVmRuntime>();
         let (tx, rx) = mpsc::channel();
         runtime.send(WorkerCommand::EvalConsole {
-            vault_root: vault_root.clone(),
+            notebook: notebook.clone(),
             locale: Some(ctx.locale),
             enabled_map: Some(ctx.enabled_map),
             code,
@@ -5366,7 +5475,7 @@ pub async fn ext_vm_eval_console<R: Runtime>(
         let res = rx
             .recv()
             .map_err(|_| "Luau VM worker disconnected".to_owned())??;
-        Ok::<_, String>((vault_root, res))
+        Ok::<_, String>((notebook.root, res))
     })
     .await
     .map_err(|e| format!("ext_vm_eval_console worker failed: {e}"))??;
@@ -5387,13 +5496,13 @@ pub async fn ext_vm_eval_macro<R: Runtime>(
     let app_for_work = app.clone();
     tauri::async_runtime::spawn_blocking(move || {
         let ctx = read_backend_context(&app_for_work, None);
-        let vault_root = ctx
-            .vault_root
+        let notebook = ctx
+            .notebook
             .ok_or_else(|| "No active vault is open.".to_owned())?;
         let runtime = app_for_work.state::<ExtensionsVmRuntime>();
         let (tx, rx) = mpsc::channel();
         runtime.send(WorkerCommand::EvalMacro {
-            vault_root,
+            notebook,
             locale: ctx.locale,
             enabled_map: ctx.enabled_map,
             extension_id,
@@ -5421,13 +5530,13 @@ pub async fn ext_vm_answer_question<R: Runtime>(
     let app_for_work = app.clone();
     let (vault_root, result) = tauri::async_runtime::spawn_blocking(move || {
         let ctx = read_backend_context(&app_for_work, None);
-        let vault_root = ctx
-            .vault_root
+        let notebook = ctx
+            .notebook
             .ok_or_else(|| "No active vault is open.".to_owned())?;
         let runtime = app_for_work.state::<ExtensionsVmRuntime>();
         let (tx, rx) = mpsc::channel();
         runtime.send(WorkerCommand::AnswerQuestion {
-            vault_root: vault_root.clone(),
+            notebook: notebook.clone(),
             locale: ctx.locale,
             enabled_map: ctx.enabled_map,
             call_id,
@@ -5439,7 +5548,7 @@ pub async fn ext_vm_answer_question<R: Runtime>(
         let res = rx
             .recv()
             .map_err(|_| "Luau VM worker disconnected".to_owned())??;
-        Ok::<_, String>((vault_root, res))
+        Ok::<_, String>((notebook.root, res))
     })
     .await
     .map_err(|e| format!("ext_vm_answer_question worker failed: {e}"))??;
@@ -5801,6 +5910,169 @@ mod tests {
         assert!(en_search.total >= 1);
         let bench_en = en_search.items.first().expect("bench press result present");
         assert!(!bench_en.instructions.is_empty());
+    }
+
+    /// The notebook's device state as `AppShell` keeps it in the app's data folder
+    /// (`<app data>/vaults/<id>/store.json`), read straight from the disk.
+    fn stored_device_state(notebook: &VmNotebook) -> JsonValue {
+        let file = Path::new(&notebook.device_state).join("store.json");
+        let bytes = fs::read(&file).unwrap_or_else(|e| panic!("read {}: {e}", file.display()));
+        serde_json::from_slice(&bytes).expect("store.json is JSON")
+    }
+
+    /// The gym's own reading of its settings: the weight unit its `weights` command shows in.
+    fn gym_weights(session: &mut VmSession) -> JsonValue {
+        let res = session.run_command("silownia", "weights", None);
+        assert!(res.ok, "{:?}", res.error);
+        res.value
+    }
+
+    fn set_gym_setting(backend: &mut AppBackend, key: &str, value: JsonValue) {
+        backend
+            .dispatch(
+                "extensions.setSetting",
+                json!({ "extensionId": "silownia", "key": key, "value": value }),
+            )
+            .unwrap_or_else(|e| panic!("extensions.setSetting {key}: {e:?}"));
+    }
+
+    fn gym_setting_in_shell(backend: &mut AppBackend, key: &str) -> JsonValue {
+        let res = backend
+            .dispatch(
+                "extensions.getSettings",
+                json!({ "extensionId": "silownia" }),
+            )
+            .expect("extensions.getSettings");
+        res["rows"]
+            .as_array()
+            .and_then(|rows| rows.iter().find(|row| row["key"] == key))
+            .map(|row| row["value"].clone())
+            .unwrap_or_else(|| panic!("no row {key}: {res}"))
+    }
+
+    /// The desktop VM runs the extensions on the device state `AppShell` keeps for the notebook:
+    /// what the settings dialog saves is what a plugin reads — also when the VM was already open —
+    /// and what a plugin saves with `brulion.setSetting` is on disk at once, next to the keys
+    /// the shell keeps there.
+    #[test]
+    fn vm_reads_and_saves_extension_settings_in_the_shells_device_state() {
+        let base = tempdir().expect("temp dir");
+        let vault = base.path().join("zażółć notatnik");
+        fs::create_dir_all(vault.join("journals")).expect("notebook");
+        fs::write(
+            vault.join("journals").join("2026-12-01.md"),
+            "- 80 kg #waga ąćęłńóśźż\n",
+        )
+        .expect("weigh-in");
+        let app_data = base.path().join("dane aplikacji ąę");
+        let app_data_str = app_data.to_string_lossy().replace('\\', "/");
+        let mut backend = AppBackend::with_persisted_and_legacy(
+            None,
+            crate::paths::PersistedVaultState::default(),
+            Some(vault.clone()),
+            Some(base.path().join("docs")),
+            None,
+            Some(brulion_app_shell::DeviceStateConfig::in_app_data(
+                app_data_str.clone(),
+            )),
+        );
+        let notebook = VmNotebook::of_backend(&backend).expect("the notebook is open");
+        assert_eq!(
+            Some(notebook.device_state.as_str()),
+            backend.device_state_dir()
+        );
+        assert!(
+            notebook
+                .device_state
+                .starts_with(&format!("{app_data_str}/vaults/")),
+            "{notebook:?}"
+        );
+
+        // Saved in the settings dialog before the VM opens the notebook.
+        set_gym_setting(&mut backend, "unit", json!("lb"));
+        set_gym_setting(&mut backend, "rest", json!(90));
+        let console_log = Arc::new(Mutex::new(ConsoleLogBuffer::default()));
+        let live_registry = Arc::new(Mutex::new(LiveRegistryState::default()));
+        let mut slot: Option<VmSession> = None;
+        let request = |slot: &mut Option<VmSession>| -> JsonValue {
+            let session = ensure_session(
+                slot,
+                &notebook,
+                Some("pl"),
+                None,
+                &console_log,
+                &live_registry,
+            )
+            .expect("session");
+            gym_weights(session)
+        };
+        let weights = request(&mut slot);
+        assert_eq!(weights["unit"], "lb", "{weights}");
+        let latest = weights["latest"].as_f64().expect("latest weigh-in");
+        assert!((latest - 176.37).abs() < 0.01, "80 kg in lb: {weights}");
+
+        // Changed in the dialog while the VM holds the notebook open: the next request reads it.
+        set_gym_setting(&mut backend, "unit", json!("kg"));
+        assert_eq!(request(&mut slot)["unit"], "kg");
+        set_gym_setting(&mut backend, "unit", json!("lb"));
+        assert_eq!(request(&mut slot)["unit"], "lb");
+
+        // A plugin's own `brulion.setSetting` is on disk at once, the shell's keys kept.
+        let session = slot.as_mut().expect("open session");
+        let saved = session.eval_console(r#"brulion.setSetting("ulubione", "zażółć")"#, None);
+        assert!(saved.ok, "{:?}", saved.error);
+        let stored = stored_device_state(&notebook);
+        assert_eq!(
+            stored[format!("extensions/settings/{CONSOLE_EXT_ID}")],
+            json!({ "ulubione": "zażółć" }),
+            "{stored}"
+        );
+        assert_eq!(
+            stored["extensions/settings/silownia"],
+            json!({ "unit": "lb", "rest": 90 }),
+            "{stored}"
+        );
+        assert_eq!(gym_setting_in_shell(&mut backend, "rest"), json!(90));
+        // The shell saving after it keeps the plugin's key too.
+        set_gym_setting(&mut backend, "rest", json!(105));
+        let stored = stored_device_state(&notebook);
+        assert_eq!(
+            stored[format!("extensions/settings/{CONSOLE_EXT_ID}")],
+            json!({ "ulubione": "zażółć" }),
+            "{stored}"
+        );
+
+        // The next VM (the app started again) reads what the plugin saved.
+        drop(slot.take());
+        let session = ensure_session(
+            &mut slot,
+            &notebook,
+            Some("pl"),
+            None,
+            &console_log,
+            &live_registry,
+        )
+        .expect("session");
+        let read = session.eval_console(r#"return brulion.setting("ulubione")"#, None);
+        assert!(read.ok, "{:?}", read.error);
+        assert_eq!(read.value, json!("zażółć"));
+        assert_eq!(gym_weights(session)["unit"], "lb");
+    }
+
+    /// A notebook without its device state folder is not opened on a store of the VM's own.
+    #[test]
+    fn vm_refuses_a_notebook_without_its_device_state() {
+        let dir = tempdir().expect("temp vault");
+        let root = normalize_root_str(&dir.path().to_string_lossy());
+        for device_state in ["", "  ", "relative/state"] {
+            let notebook = VmNotebook {
+                root: root.clone(),
+                device_state: device_state.to_owned(),
+            };
+            let opened = VmSession::open_notebook_with(&notebook, "pl", EnabledMap::new());
+            let error = opened.err().expect("refused");
+            assert!(error.contains("no device state folder"), "{error}");
+        }
     }
 
     #[test]
@@ -6327,7 +6599,7 @@ mod tests {
     #[test]
     fn session_keeps_loaded_extensions_until_their_code_or_switch_changes() {
         let dir = tempdir().expect("temp vault");
-        let root = dir.path().to_string_lossy().into_owned();
+        let root = VmNotebook::in_notebook_state(&dir.path().to_string_lossy());
         let counter = |greeting: &str| {
             format!(
                 "---\ntags: [extension]\n---\n\n```luau\nlocal renders = 0\nbrulion.view(\"main\", function()\n  renders = renders + 1\n  return brulion.ui.column({{ brulion.ui.heading(\"{greeting} \" .. renders) }})\nend)\n```\n"
