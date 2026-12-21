@@ -24,7 +24,9 @@
 :root[data-borderless-sheet='true'] .note-canvas--mobile .block-row,
 :root[data-borderless-sheet='true'] .note-canvas--mobile .block-append-row,
 :root[data-borderless-sheet='true'] .note-canvas--focus .block-row,
-:root[data-borderless-sheet='true'] .note-canvas--focus .block-append-row {
+:root[data-borderless-sheet='true'] .note-canvas--focus .block-append-row,
+:root[data-borderless-sheet='true'] .note-canvas--split .block-row,
+:root[data-borderless-sheet='true'] .note-canvas--split .block-append-row {
   grid-template-columns: minmax(0, 1fr);
 }
 
@@ -115,6 +117,12 @@
 :root[data-borderless-sheet='true'] .shell-sheet-wrap--focus .shell-sheet,
 :root[data-borderless-sheet='true'] .shell-sheet-wrap--mobile .shell-sheet {
   border-radius: 0;
+}
+
+:root[data-borderless-sheet='false'] .shell-sheet-wrap--focus .shell-sheet,
+:root[data-borderless-sheet='false'] .shell-sheet-wrap--mobile .shell-sheet {
+  border-left: none;
+  border-right: none;
 }
 
 /* ==========================================================================
