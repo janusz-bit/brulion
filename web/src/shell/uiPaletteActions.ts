@@ -4,7 +4,7 @@ import { useAppStore } from '@/store/appStore';
 import { requestPageTitleFocus } from '@/views/PageView';
 import uiCommandsCatalog from './ipcUiCommands.json';
 
-/** All 50 frontend lifecycle/palette actions exposed in `CommandPalette.tsx`. */
+/** All 51 frontend lifecycle/palette actions exposed in `CommandPalette.tsx`. */
 export type LifecycleActionId =
   | 'new-from-template'
   | 'open-weekly'
@@ -25,6 +25,7 @@ export type LifecycleActionId =
   | 'tray-calendar-preview'
   | 'page-open-window'
   | 'intro-open'
+  | 'component-gallery-open'
   | 'start-screen-open'
   | 'system-check-updates'
   | 'manage-macros'
@@ -197,6 +198,9 @@ export function executeUiPaletteAction(
     }
     case 'intro-open':
       store.setIntroOpen(true, true);
+      return true;
+    case 'component-gallery-open':
+      store.setComponentGalleryOpen(true);
       return true;
     case 'start-screen-open':
       store.setStartScreenOpen(true, 'switch');

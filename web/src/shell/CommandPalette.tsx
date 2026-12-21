@@ -21,6 +21,7 @@ import {
   GitCompare,
   Globe,
   Keyboard,
+  LayoutGrid,
   ListTree,
   Lock,
   Palette,
@@ -353,6 +354,14 @@ export function CommandPalette() {
         group: t('paletteGroupActions'),
         keywords: ['welcome', 'onboarding', 'intro', 'wizard', 'kreator', 'powitalny', 'assistent'],
         lifecycleAction: 'intro-open',
+      },
+      {
+        id: 'component-gallery-open',
+        title: t('paletteComponentGallery'),
+        description: t('paletteComponentGalleryDesc'),
+        group: t('paletteGroupActions'),
+        keywords: ['components', 'gallery', 'design', 'komponenty', 'galeria', 'komponenten'],
+        lifecycleAction: 'component-gallery-open',
       },
       {
         id: 'start-screen-open',
@@ -1009,7 +1018,9 @@ export function CommandPalette() {
                           ? 'cmd-open-gym'
                           : option.lifecycleAction === 'toggle-chat-pane'
                             ? 'cmd-toggle-chat-pane'
-                            : undefined
+                            : option.lifecycleAction === 'component-gallery-open'
+                              ? 'cmd-component-gallery'
+                              : undefined
                       }
                       onMouseEnter={() => setSelectedIndex(index)}
                       onClick={() => executeOption(option)}
@@ -1058,6 +1069,8 @@ export function CommandPalette() {
                             <AppWindow size={16} style={{ color: 'var(--brulion-fg)', flexShrink: 0 }} />
                           ) : option.lifecycleAction === 'intro-open' ? (
                             <Sparkles size={16} style={{ color: 'var(--brulion-fg)', flexShrink: 0 }} />
+                          ) : option.lifecycleAction === 'component-gallery-open' ? (
+                            <LayoutGrid size={16} style={{ color: 'var(--brulion-fg)', flexShrink: 0 }} />
                           ) : option.lifecycleAction === 'start-screen-open' ? (
                             <FolderOpen size={16} style={{ color: 'var(--brulion-fg)', flexShrink: 0 }} />
                           ) : option.lifecycleAction === 'system-check-updates' ? (

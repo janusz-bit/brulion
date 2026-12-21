@@ -1,497 +1,1465 @@
 {
-  "_rule": "Counts per TSX file of web/src outside components/: raw <button elements and dialog roles on an element other than Modal. A count may only fall: lower the entry in the change that replaces the element with Button or Modal (the test prints the entry), delete an entry whose counts are both 0, never raise one and never add one. When a change moves code from one file to another, the count moves with it and the totals do not rise.",
+  "_rule": "Counts per TSX file of web/src outside components/: raw <button elements; dialog roles on an element other than Modal; menu, listbox, switch and tooltip roles on an element other than a shared component (Menu, Popover, Tooltip, Switch, Field, Modal); title= attributes of lower-case (HTML) elements; and b-field class tokens. A count may only fall: lower the entry in the change that replaces the element with its shared component (the test prints the entry), delete an entry whose counts are all 0, never raise one and never add one. When a change moves code from one file to another, the count moves with it and the totals do not rise.",
   "files": {
     "shell/AndroidShareSheet.tsx": {
       "buttons": 1,
-      "dialogs": 1
+      "dialogs": 1,
+      "menus": 0,
+      "listboxes": 0,
+      "switches": 0,
+      "tooltips": 0,
+      "titles": 0,
+      "fieldClasses": 2
+    },
+    "shell/AppLockModal.tsx": {
+      "buttons": 0,
+      "dialogs": 0,
+      "menus": 0,
+      "listboxes": 0,
+      "switches": 0,
+      "tooltips": 0,
+      "titles": 0,
+      "fieldClasses": 5
     },
     "shell/AppShell.tsx": {
       "buttons": 1,
-      "dialogs": 1
+      "dialogs": 1,
+      "menus": 0,
+      "listboxes": 0,
+      "switches": 0,
+      "tooltips": 0,
+      "titles": 1,
+      "fieldClasses": 0
     },
     "shell/BMergeView.tsx": {
       "buttons": 6,
-      "dialogs": 0
+      "dialogs": 0,
+      "menus": 0,
+      "listboxes": 0,
+      "switches": 0,
+      "tooltips": 0,
+      "titles": 1,
+      "fieldClasses": 0
     },
     "shell/BlockItem.tsx": {
       "buttons": 16,
-      "dialogs": 0
+      "dialogs": 0,
+      "menus": 0,
+      "listboxes": 0,
+      "switches": 0,
+      "tooltips": 0,
+      "titles": 17,
+      "fieldClasses": 0
     },
     "shell/BlockMenu.tsx": {
       "buttons": 1,
-      "dialogs": 0
+      "dialogs": 0,
+      "menus": 1,
+      "listboxes": 0,
+      "switches": 0,
+      "tooltips": 0,
+      "titles": 1,
+      "fieldClasses": 0
     },
     "shell/BlockOutliner.tsx": {
       "buttons": 10,
-      "dialogs": 0
+      "dialogs": 0,
+      "menus": 0,
+      "listboxes": 0,
+      "switches": 0,
+      "tooltips": 0,
+      "titles": 7,
+      "fieldClasses": 0
     },
     "shell/BrowserPwaSettingsCard.tsx": {
       "buttons": 1,
-      "dialogs": 0
+      "dialogs": 0,
+      "menus": 0,
+      "listboxes": 0,
+      "switches": 1,
+      "tooltips": 0,
+      "titles": 0,
+      "fieldClasses": 0
     },
     "shell/ChatSidePane.tsx": {
       "buttons": 6,
-      "dialogs": 1
+      "dialogs": 1,
+      "menus": 0,
+      "listboxes": 0,
+      "switches": 0,
+      "tooltips": 0,
+      "titles": 6,
+      "fieldClasses": 1
     },
     "shell/CommandPalette.tsx": {
       "buttons": 2,
-      "dialogs": 0
+      "dialogs": 0,
+      "menus": 0,
+      "listboxes": 1,
+      "switches": 0,
+      "tooltips": 0,
+      "titles": 0,
+      "fieldClasses": 0
     },
     "shell/CommentsPanel.tsx": {
       "buttons": 8,
-      "dialogs": 0
+      "dialogs": 0,
+      "menus": 0,
+      "listboxes": 0,
+      "switches": 0,
+      "tooltips": 0,
+      "titles": 4,
+      "fieldClasses": 4
     },
     "shell/ConflictResolverModal.tsx": {
       "buttons": 1,
-      "dialogs": 0
+      "dialogs": 0,
+      "menus": 0,
+      "listboxes": 0,
+      "switches": 0,
+      "tooltips": 0,
+      "titles": 0,
+      "fieldClasses": 0
     },
     "shell/DateChipMenu.tsx": {
       "buttons": 6,
-      "dialogs": 1
+      "dialogs": 1,
+      "menus": 0,
+      "listboxes": 0,
+      "switches": 1,
+      "tooltips": 0,
+      "titles": 0,
+      "fieldClasses": 3
     },
     "shell/DrawingBoardModal.tsx": {
       "buttons": 3,
-      "dialogs": 0
+      "dialogs": 0,
+      "menus": 0,
+      "listboxes": 0,
+      "switches": 0,
+      "tooltips": 0,
+      "titles": 1,
+      "fieldClasses": 2
     },
     "shell/EditorAutocomplete.tsx": {
       "buttons": 2,
-      "dialogs": 0
+      "dialogs": 0,
+      "menus": 0,
+      "listboxes": 1,
+      "switches": 0,
+      "tooltips": 0,
+      "titles": 0,
+      "fieldClasses": 0
     },
     "shell/ExtensionViewRenderer.tsx": {
       "buttons": 7,
-      "dialogs": 0
+      "dialogs": 0,
+      "menus": 1,
+      "listboxes": 0,
+      "switches": 1,
+      "tooltips": 0,
+      "titles": 2,
+      "fieldClasses": 0
     },
     "shell/FindBar.tsx": {
       "buttons": 3,
-      "dialogs": 0
+      "dialogs": 0,
+      "menus": 0,
+      "listboxes": 0,
+      "switches": 0,
+      "tooltips": 0,
+      "titles": 3,
+      "fieldClasses": 2
     },
     "shell/FolderActionModal.tsx": {
       "buttons": 2,
-      "dialogs": 0
+      "dialogs": 0,
+      "menus": 0,
+      "listboxes": 1,
+      "switches": 0,
+      "tooltips": 0,
+      "titles": 0,
+      "fieldClasses": 0
+    },
+    "shell/GlobalReplaceModal.tsx": {
+      "buttons": 0,
+      "dialogs": 0,
+      "menus": 0,
+      "listboxes": 0,
+      "switches": 0,
+      "tooltips": 0,
+      "titles": 0,
+      "fieldClasses": 2
     },
     "shell/InlineMarkdown.tsx": {
       "buttons": 15,
-      "dialogs": 0
+      "dialogs": 0,
+      "menus": 0,
+      "listboxes": 0,
+      "switches": 0,
+      "tooltips": 0,
+      "titles": 18,
+      "fieldClasses": 0
     },
     "shell/InlineRichBlock.tsx": {
       "buttons": 7,
-      "dialogs": 0
+      "dialogs": 0,
+      "menus": 0,
+      "listboxes": 0,
+      "switches": 0,
+      "tooltips": 0,
+      "titles": 3,
+      "fieldClasses": 0
     },
     "shell/Inspector.tsx": {
       "buttons": 17,
-      "dialogs": 0
+      "dialogs": 0,
+      "menus": 0,
+      "listboxes": 0,
+      "switches": 0,
+      "tooltips": 0,
+      "titles": 6,
+      "fieldClasses": 0
     },
     "shell/InteractiveTableBlock.tsx": {
       "buttons": 25,
-      "dialogs": 1
+      "dialogs": 1,
+      "menus": 0,
+      "listboxes": 0,
+      "switches": 0,
+      "tooltips": 0,
+      "titles": 10,
+      "fieldClasses": 1
     },
     "shell/LinkHoverPreview.tsx": {
       "buttons": 1,
-      "dialogs": 0
+      "dialogs": 0,
+      "menus": 0,
+      "listboxes": 0,
+      "switches": 0,
+      "tooltips": 1,
+      "titles": 0,
+      "fieldClasses": 0
     },
     "shell/LiveDictationBar.tsx": {
       "buttons": 2,
-      "dialogs": 0
+      "dialogs": 0,
+      "menus": 0,
+      "listboxes": 0,
+      "switches": 0,
+      "tooltips": 0,
+      "titles": 1,
+      "fieldClasses": 0
     },
     "shell/LockScreenOverlay.tsx": {
       "buttons": 0,
-      "dialogs": 1
+      "dialogs": 1,
+      "menus": 0,
+      "listboxes": 0,
+      "switches": 0,
+      "tooltips": 0,
+      "titles": 0,
+      "fieldClasses": 1
     },
     "shell/MediaEmbedTiles.tsx": {
       "buttons": 15,
-      "dialogs": 0
+      "dialogs": 0,
+      "menus": 0,
+      "listboxes": 0,
+      "switches": 0,
+      "tooltips": 0,
+      "titles": 11,
+      "fieldClasses": 0
     },
     "shell/MediaFullscreen.tsx": {
       "buttons": 10,
-      "dialogs": 1
+      "dialogs": 1,
+      "menus": 0,
+      "listboxes": 0,
+      "switches": 0,
+      "tooltips": 0,
+      "titles": 0,
+      "fieldClasses": 0
     },
     "shell/MediaNowPlaying.tsx": {
       "buttons": 7,
-      "dialogs": 0
+      "dialogs": 0,
+      "menus": 0,
+      "listboxes": 0,
+      "switches": 0,
+      "tooltips": 0,
+      "titles": 3,
+      "fieldClasses": 0
     },
     "shell/MobileChrome.tsx": {
       "buttons": 31,
-      "dialogs": 2
+      "dialogs": 2,
+      "menus": 1,
+      "listboxes": 0,
+      "switches": 0,
+      "tooltips": 0,
+      "titles": 2,
+      "fieldClasses": 0
     },
     "shell/MobileKeyboardBar.tsx": {
       "buttons": 23,
-      "dialogs": 0
+      "dialogs": 0,
+      "menus": 0,
+      "listboxes": 0,
+      "switches": 0,
+      "tooltips": 0,
+      "titles": 22,
+      "fieldClasses": 0
+    },
+    "shell/NoteEncryptionModal.tsx": {
+      "buttons": 0,
+      "dialogs": 0,
+      "menus": 0,
+      "listboxes": 0,
+      "switches": 0,
+      "tooltips": 0,
+      "titles": 0,
+      "fieldClasses": 4
     },
     "shell/NotificationCenterPopover.tsx": {
       "buttons": 1,
-      "dialogs": 1
+      "dialogs": 1,
+      "menus": 0,
+      "listboxes": 0,
+      "switches": 0,
+      "tooltips": 0,
+      "titles": 0,
+      "fieldClasses": 0
+    },
+    "shell/ObsidianSettingsPanels.tsx": {
+      "buttons": 0,
+      "dialogs": 0,
+      "menus": 0,
+      "listboxes": 0,
+      "switches": 0,
+      "tooltips": 0,
+      "titles": 0,
+      "fieldClasses": 6
     },
     "shell/OfmBlocks.tsx": {
       "buttons": 16,
-      "dialogs": 1
+      "dialogs": 1,
+      "menus": 0,
+      "listboxes": 0,
+      "switches": 0,
+      "tooltips": 0,
+      "titles": 6,
+      "fieldClasses": 0
     },
     "shell/PageHistoryModal.tsx": {
       "buttons": 1,
-      "dialogs": 0
+      "dialogs": 0,
+      "menus": 0,
+      "listboxes": 0,
+      "switches": 0,
+      "tooltips": 0,
+      "titles": 0,
+      "fieldClasses": 0
+    },
+    "shell/PageQrModal.tsx": {
+      "buttons": 0,
+      "dialogs": 0,
+      "menus": 0,
+      "listboxes": 0,
+      "switches": 0,
+      "tooltips": 0,
+      "titles": 0,
+      "fieldClasses": 5
     },
     "shell/PageTree.tsx": {
-      "buttons": 14,
-      "dialogs": 0
+      "buttons": 13,
+      "dialogs": 0,
+      "menus": 0,
+      "listboxes": 0,
+      "switches": 0,
+      "tooltips": 0,
+      "titles": 6,
+      "fieldClasses": 0
     },
     "shell/PropertiesModal.tsx": {
       "buttons": 1,
-      "dialogs": 0
+      "dialogs": 0,
+      "menus": 0,
+      "listboxes": 0,
+      "switches": 0,
+      "tooltips": 0,
+      "titles": 0,
+      "fieldClasses": 0
     },
     "shell/QuickCaptureWindow.tsx": {
       "buttons": 3,
-      "dialogs": 1
+      "dialogs": 1,
+      "menus": 0,
+      "listboxes": 0,
+      "switches": 0,
+      "tooltips": 0,
+      "titles": 0,
+      "fieldClasses": 1
     },
     "shell/QuickSwitcher.tsx": {
       "buttons": 3,
-      "dialogs": 0
+      "dialogs": 0,
+      "menus": 0,
+      "listboxes": 1,
+      "switches": 0,
+      "tooltips": 0,
+      "titles": 0,
+      "fieldClasses": 0
     },
     "shell/Rail.tsx": {
       "buttons": 8,
-      "dialogs": 0
+      "dialogs": 0,
+      "menus": 0,
+      "listboxes": 0,
+      "switches": 0,
+      "tooltips": 0,
+      "titles": 3,
+      "fieldClasses": 0
     },
     "shell/RichPageBlocks.tsx": {
       "buttons": 7,
-      "dialogs": 0
+      "dialogs": 0,
+      "menus": 0,
+      "listboxes": 0,
+      "switches": 0,
+      "tooltips": 0,
+      "titles": 3,
+      "fieldClasses": 0
     },
     "shell/RootErrorBoundary.tsx": {
       "buttons": 2,
-      "dialogs": 0
+      "dialogs": 0,
+      "menus": 0,
+      "listboxes": 0,
+      "switches": 0,
+      "tooltips": 0,
+      "titles": 0,
+      "fieldClasses": 0
     },
     "shell/SelectionToolbar.tsx": {
       "buttons": 9,
-      "dialogs": 0
+      "dialogs": 0,
+      "menus": 0,
+      "listboxes": 0,
+      "switches": 0,
+      "tooltips": 0,
+      "titles": 9,
+      "fieldClasses": 0
+    },
+    "shell/ShellAiReportDialog.tsx": {
+      "buttons": 0,
+      "dialogs": 0,
+      "menus": 0,
+      "listboxes": 0,
+      "switches": 0,
+      "tooltips": 0,
+      "titles": 0,
+      "fieldClasses": 1
     },
     "shell/ShellContributionItems.tsx": {
       "buttons": 8,
-      "dialogs": 0
+      "dialogs": 0,
+      "menus": 0,
+      "listboxes": 0,
+      "switches": 0,
+      "tooltips": 0,
+      "titles": 2,
+      "fieldClasses": 0
     },
     "shell/ShellExtensionQuestion.tsx": {
       "buttons": 3,
-      "dialogs": 0
+      "dialogs": 0,
+      "menus": 0,
+      "listboxes": 1,
+      "switches": 0,
+      "tooltips": 0,
+      "titles": 0,
+      "fieldClasses": 3
     },
     "shell/ShellExtensionSettings.tsx": {
       "buttons": 2,
-      "dialogs": 0
+      "dialogs": 0,
+      "menus": 0,
+      "listboxes": 0,
+      "switches": 0,
+      "tooltips": 0,
+      "titles": 0,
+      "fieldClasses": 3
     },
     "shell/ShellMacroDialog.tsx": {
       "buttons": 3,
-      "dialogs": 0
+      "dialogs": 0,
+      "menus": 0,
+      "listboxes": 1,
+      "switches": 0,
+      "tooltips": 0,
+      "titles": 1,
+      "fieldClasses": 4
     },
     "shell/ShellTimerBanner.tsx": {
       "buttons": 2,
-      "dialogs": 0
+      "dialogs": 0,
+      "menus": 0,
+      "listboxes": 0,
+      "switches": 0,
+      "tooltips": 0,
+      "titles": 0,
+      "fieldClasses": 0
     },
     "shell/ShortcutField.tsx": {
       "buttons": 1,
-      "dialogs": 0
+      "dialogs": 0,
+      "menus": 0,
+      "listboxes": 0,
+      "switches": 0,
+      "tooltips": 0,
+      "titles": 0,
+      "fieldClasses": 0
     },
     "shell/SlashMenu.tsx": {
       "buttons": 6,
-      "dialogs": 3
+      "dialogs": 3,
+      "menus": 0,
+      "listboxes": 1,
+      "switches": 0,
+      "tooltips": 0,
+      "titles": 0,
+      "fieldClasses": 5
     },
     "shell/SlidesModal.tsx": {
       "buttons": 3,
-      "dialogs": 1
+      "dialogs": 1,
+      "menus": 0,
+      "listboxes": 0,
+      "switches": 0,
+      "tooltips": 0,
+      "titles": 0,
+      "fieldClasses": 0
     },
     "shell/SpellPopover.tsx": {
       "buttons": 4,
-      "dialogs": 0
+      "dialogs": 0,
+      "menus": 1,
+      "listboxes": 0,
+      "switches": 0,
+      "tooltips": 0,
+      "titles": 0,
+      "fieldClasses": 0
     },
     "shell/StatusBar.tsx": {
       "buttons": 16,
-      "dialogs": 0
+      "dialogs": 0,
+      "menus": 0,
+      "listboxes": 0,
+      "switches": 0,
+      "tooltips": 0,
+      "titles": 9,
+      "fieldClasses": 0
+    },
+    "shell/SyncDeletionGuardModal.tsx": {
+      "buttons": 0,
+      "dialogs": 0,
+      "menus": 0,
+      "listboxes": 0,
+      "switches": 0,
+      "tooltips": 0,
+      "titles": 1,
+      "fieldClasses": 1
     },
     "shell/TabStrip.tsx": {
       "buttons": 5,
-      "dialogs": 0
+      "dialogs": 0,
+      "menus": 0,
+      "listboxes": 0,
+      "switches": 0,
+      "tooltips": 0,
+      "titles": 3,
+      "fieldClasses": 0
     },
     "shell/TableEditorModal.tsx": {
       "buttons": 2,
-      "dialogs": 0
+      "dialogs": 0,
+      "menus": 0,
+      "listboxes": 0,
+      "switches": 0,
+      "tooltips": 0,
+      "titles": 0,
+      "fieldClasses": 0
     },
     "shell/TaskDependencyDialog.tsx": {
       "buttons": 1,
-      "dialogs": 0
+      "dialogs": 0,
+      "menus": 0,
+      "listboxes": 1,
+      "switches": 0,
+      "tooltips": 0,
+      "titles": 0,
+      "fieldClasses": 1
     },
     "shell/TaskStatusMenu.tsx": {
       "buttons": 3,
-      "dialogs": 0
+      "dialogs": 0,
+      "menus": 0,
+      "listboxes": 0,
+      "switches": 0,
+      "tooltips": 0,
+      "titles": 0,
+      "fieldClasses": 0
     },
     "shell/TemplatePickerModal.tsx": {
       "buttons": 1,
-      "dialogs": 0
+      "dialogs": 0,
+      "menus": 0,
+      "listboxes": 1,
+      "switches": 0,
+      "tooltips": 0,
+      "titles": 0,
+      "fieldClasses": 1
     },
     "shell/TrayCalendarPopup.tsx": {
       "buttons": 4,
-      "dialogs": 0
+      "dialogs": 0,
+      "menus": 0,
+      "listboxes": 0,
+      "switches": 0,
+      "tooltips": 0,
+      "titles": 0,
+      "fieldClasses": 1
     },
     "shell/TypedPropertyRow.tsx": {
       "buttons": 9,
-      "dialogs": 0
+      "dialogs": 0,
+      "menus": 1,
+      "listboxes": 1,
+      "switches": 1,
+      "tooltips": 0,
+      "titles": 2,
+      "fieldClasses": 0
     },
     "shell/VaultSwitcherModal.tsx": {
       "buttons": 2,
-      "dialogs": 1
+      "dialogs": 1,
+      "menus": 0,
+      "listboxes": 0,
+      "switches": 0,
+      "tooltips": 0,
+      "titles": 2,
+      "fieldClasses": 2
+    },
+    "shell/VoiceNoteStrip.tsx": {
+      "buttons": 0,
+      "dialogs": 0,
+      "menus": 0,
+      "listboxes": 0,
+      "switches": 0,
+      "tooltips": 0,
+      "titles": 1,
+      "fieldClasses": 0
+    },
+    "shell/WritingDialog.tsx": {
+      "buttons": 0,
+      "dialogs": 0,
+      "menus": 0,
+      "listboxes": 0,
+      "switches": 0,
+      "tooltips": 0,
+      "titles": 0,
+      "fieldClasses": 2
     },
     "shell/XPostEmbedCard.tsx": {
       "buttons": 2,
-      "dialogs": 0
+      "dialogs": 0,
+      "menus": 0,
+      "listboxes": 0,
+      "switches": 0,
+      "tooltips": 0,
+      "titles": 2,
+      "fieldClasses": 0
     },
     "shell/YouTubeEmbedCard.tsx": {
       "buttons": 3,
-      "dialogs": 0
+      "dialogs": 0,
+      "menus": 0,
+      "listboxes": 0,
+      "switches": 0,
+      "tooltips": 0,
+      "titles": 2,
+      "fieldClasses": 0
     },
     "views/AcpAgentsManagerModal.tsx": {
       "buttons": 0,
-      "dialogs": 1
+      "dialogs": 1,
+      "menus": 0,
+      "listboxes": 0,
+      "switches": 0,
+      "tooltips": 0,
+      "titles": 0,
+      "fieldClasses": 3
     },
     "views/AcpDelegateModal.tsx": {
       "buttons": 3,
-      "dialogs": 1
+      "dialogs": 1,
+      "menus": 0,
+      "listboxes": 0,
+      "switches": 0,
+      "tooltips": 0,
+      "titles": 0,
+      "fieldClasses": 2
     },
     "views/AcpSharePanel.tsx": {
       "buttons": 6,
-      "dialogs": 0
+      "dialogs": 0,
+      "menus": 0,
+      "listboxes": 1,
+      "switches": 2,
+      "tooltips": 0,
+      "titles": 0,
+      "fieldClasses": 1
     },
     "views/AgentMarkdown.tsx": {
       "buttons": 1,
-      "dialogs": 0
+      "dialogs": 0,
+      "menus": 0,
+      "listboxes": 0,
+      "switches": 0,
+      "tooltips": 0,
+      "titles": 1,
+      "fieldClasses": 0
     },
     "views/AgentsView.tsx": {
       "buttons": 63,
-      "dialogs": 1
+      "dialogs": 1,
+      "menus": 1,
+      "listboxes": 0,
+      "switches": 0,
+      "tooltips": 0,
+      "titles": 36,
+      "fieldClasses": 2
     },
     "views/AllPagesView.tsx": {
       "buttons": 4,
-      "dialogs": 1
+      "dialogs": 1,
+      "menus": 0,
+      "listboxes": 1,
+      "switches": 0,
+      "tooltips": 0,
+      "titles": 1,
+      "fieldClasses": 2
     },
     "views/AttachmentsView.tsx": {
       "buttons": 7,
-      "dialogs": 1
+      "dialogs": 1,
+      "menus": 0,
+      "listboxes": 0,
+      "switches": 0,
+      "tooltips": 0,
+      "titles": 0,
+      "fieldClasses": 14
     },
     "views/BackupsView.tsx": {
       "buttons": 2,
-      "dialogs": 0
+      "dialogs": 0,
+      "menus": 0,
+      "listboxes": 0,
+      "switches": 2,
+      "tooltips": 0,
+      "titles": 0,
+      "fieldClasses": 1
     },
     "views/BasesMapView.tsx": {
       "buttons": 8,
-      "dialogs": 1
+      "dialogs": 1,
+      "menus": 0,
+      "listboxes": 0,
+      "switches": 0,
+      "tooltips": 0,
+      "titles": 2,
+      "fieldClasses": 0
     },
     "views/BasesView.tsx": {
       "buttons": 36,
-      "dialogs": 1
+      "dialogs": 1,
+      "menus": 0,
+      "listboxes": 0,
+      "switches": 0,
+      "tooltips": 0,
+      "titles": 7,
+      "fieldClasses": 4
     },
     "views/CalendarAddDialog.tsx": {
       "buttons": 3,
-      "dialogs": 0
+      "dialogs": 0,
+      "menus": 0,
+      "listboxes": 0,
+      "switches": 1,
+      "tooltips": 0,
+      "titles": 0,
+      "fieldClasses": 15
     },
     "views/CalendarDayView.tsx": {
       "buttons": 7,
-      "dialogs": 0
+      "dialogs": 0,
+      "menus": 0,
+      "listboxes": 0,
+      "switches": 0,
+      "tooltips": 0,
+      "titles": 0,
+      "fieldClasses": 0
     },
     "views/CalendarEventDialog.tsx": {
       "buttons": 4,
-      "dialogs": 2
+      "dialogs": 2,
+      "menus": 0,
+      "listboxes": 0,
+      "switches": 1,
+      "tooltips": 0,
+      "titles": 0,
+      "fieldClasses": 11
     },
     "views/CalendarView.tsx": {
       "buttons": 11,
-      "dialogs": 0
+      "dialogs": 0,
+      "menus": 0,
+      "listboxes": 0,
+      "switches": 0,
+      "tooltips": 0,
+      "titles": 8,
+      "fieldClasses": 0
     },
     "views/CalendarWeekGrid.tsx": {
       "buttons": 10,
-      "dialogs": 0
+      "dialogs": 0,
+      "menus": 0,
+      "listboxes": 0,
+      "switches": 0,
+      "tooltips": 0,
+      "titles": 0,
+      "fieldClasses": 0
     },
     "views/CanvasPortalCard.tsx": {
       "buttons": 2,
-      "dialogs": 0
+      "dialogs": 0,
+      "menus": 0,
+      "listboxes": 0,
+      "switches": 0,
+      "tooltips": 0,
+      "titles": 1,
+      "fieldClasses": 0
     },
     "views/CanvasView.tsx": {
       "buttons": 19,
-      "dialogs": 0
+      "dialogs": 0,
+      "menus": 1,
+      "listboxes": 0,
+      "switches": 0,
+      "tooltips": 0,
+      "titles": 14,
+      "fieldClasses": 0
     },
     "views/ChatRichCards.tsx": {
       "buttons": 3,
-      "dialogs": 1
+      "dialogs": 1,
+      "menus": 0,
+      "listboxes": 0,
+      "switches": 0,
+      "tooltips": 0,
+      "titles": 0,
+      "fieldClasses": 1
     },
     "views/CodeView.tsx": {
       "buttons": 18,
-      "dialogs": 0
+      "dialogs": 0,
+      "menus": 1,
+      "listboxes": 0,
+      "switches": 0,
+      "tooltips": 0,
+      "titles": 14,
+      "fieldClasses": 0
     },
     "views/ContentExportDialog.tsx": {
       "buttons": 1,
-      "dialogs": 0
+      "dialogs": 0,
+      "menus": 0,
+      "listboxes": 0,
+      "switches": 0,
+      "tooltips": 0,
+      "titles": 0,
+      "fieldClasses": 1
+    },
+    "views/DrawingBoard.tsx": {
+      "buttons": 0,
+      "dialogs": 0,
+      "menus": 0,
+      "listboxes": 0,
+      "switches": 0,
+      "tooltips": 0,
+      "titles": 0,
+      "fieldClasses": 1
     },
     "views/ExtensionsView.tsx": {
       "buttons": 3,
-      "dialogs": 0
+      "dialogs": 0,
+      "menus": 0,
+      "listboxes": 0,
+      "switches": 1,
+      "tooltips": 0,
+      "titles": 1,
+      "fieldClasses": 0
     },
     "views/FlashcardsOcclusion.tsx": {
       "buttons": 3,
-      "dialogs": 0
+      "dialogs": 0,
+      "menus": 0,
+      "listboxes": 0,
+      "switches": 0,
+      "tooltips": 0,
+      "titles": 0,
+      "fieldClasses": 3
     },
     "views/FlashcardsSettingsModal.tsx": {
       "buttons": 3,
-      "dialogs": 0
+      "dialogs": 0,
+      "menus": 0,
+      "listboxes": 0,
+      "switches": 0,
+      "tooltips": 0,
+      "titles": 0,
+      "fieldClasses": 4
     },
     "views/FlashcardsView.tsx": {
       "buttons": 4,
-      "dialogs": 0
+      "dialogs": 0,
+      "menus": 0,
+      "listboxes": 0,
+      "switches": 0,
+      "tooltips": 0,
+      "titles": 0,
+      "fieldClasses": 2
+    },
+    "views/GitHubCommitDialog.tsx": {
+      "buttons": 0,
+      "dialogs": 0,
+      "menus": 0,
+      "listboxes": 1,
+      "switches": 0,
+      "tooltips": 0,
+      "titles": 2,
+      "fieldClasses": 4
+    },
+    "views/GitHubOpenDialog.tsx": {
+      "buttons": 0,
+      "dialogs": 0,
+      "menus": 0,
+      "listboxes": 0,
+      "switches": 0,
+      "tooltips": 0,
+      "titles": 0,
+      "fieldClasses": 8
     },
     "views/GraphView.tsx": {
       "buttons": 4,
-      "dialogs": 0
+      "dialogs": 0,
+      "menus": 0,
+      "listboxes": 0,
+      "switches": 0,
+      "tooltips": 0,
+      "titles": 0,
+      "fieldClasses": 4
     },
     "views/GymExerciseMedia.tsx": {
       "buttons": 3,
-      "dialogs": 0
+      "dialogs": 0,
+      "menus": 0,
+      "listboxes": 0,
+      "switches": 0,
+      "tooltips": 0,
+      "titles": 0,
+      "fieldClasses": 0
     },
     "views/GymView.tsx": {
       "buttons": 14,
-      "dialogs": 0
+      "dialogs": 0,
+      "menus": 0,
+      "listboxes": 0,
+      "switches": 0,
+      "tooltips": 0,
+      "titles": 4,
+      "fieldClasses": 13
     },
     "views/HabitFormModal.tsx": {
       "buttons": 3,
-      "dialogs": 0
+      "dialogs": 0,
+      "menus": 0,
+      "listboxes": 0,
+      "switches": 0,
+      "tooltips": 0,
+      "titles": 0,
+      "fieldClasses": 3
     },
     "views/HabitsView.tsx": {
       "buttons": 11,
-      "dialogs": 1
+      "dialogs": 1,
+      "menus": 0,
+      "listboxes": 0,
+      "switches": 0,
+      "tooltips": 0,
+      "titles": 4,
+      "fieldClasses": 2
     },
     "views/ImportWizardPanels.tsx": {
       "buttons": 5,
-      "dialogs": 0
+      "dialogs": 0,
+      "menus": 0,
+      "listboxes": 0,
+      "switches": 2,
+      "tooltips": 0,
+      "titles": 1,
+      "fieldClasses": 14
     },
     "views/IntroView.tsx": {
       "buttons": 9,
-      "dialogs": 1
+      "dialogs": 1,
+      "menus": 0,
+      "listboxes": 0,
+      "switches": 4,
+      "tooltips": 0,
+      "titles": 2,
+      "fieldClasses": 0
     },
     "views/JournalView.tsx": {
       "buttons": 11,
-      "dialogs": 0
+      "dialogs": 0,
+      "menus": 0,
+      "listboxes": 0,
+      "switches": 0,
+      "tooltips": 0,
+      "titles": 2,
+      "fieldClasses": 2
     },
     "views/LogsView.tsx": {
       "buttons": 4,
-      "dialogs": 0
+      "dialogs": 0,
+      "menus": 0,
+      "listboxes": 0,
+      "switches": 3,
+      "tooltips": 0,
+      "titles": 1,
+      "fieldClasses": 1
     },
     "views/PageView.tsx": {
       "buttons": 35,
-      "dialogs": 0
+      "dialogs": 0,
+      "menus": 2,
+      "listboxes": 1,
+      "switches": 0,
+      "tooltips": 0,
+      "titles": 8,
+      "fieldClasses": 4
     },
     "views/PaperOptionsPanel.tsx": {
       "buttons": 4,
-      "dialogs": 0
+      "dialogs": 0,
+      "menus": 0,
+      "listboxes": 0,
+      "switches": 3,
+      "tooltips": 0,
+      "titles": 0,
+      "fieldClasses": 2
+    },
+    "views/PdfTabView.tsx": {
+      "buttons": 0,
+      "dialogs": 0,
+      "menus": 0,
+      "listboxes": 0,
+      "switches": 0,
+      "tooltips": 0,
+      "titles": 0,
+      "fieldClasses": 1
     },
     "views/PdfVisualPreview.tsx": {
       "buttons": 1,
-      "dialogs": 0
+      "dialogs": 0,
+      "menus": 0,
+      "listboxes": 0,
+      "switches": 0,
+      "tooltips": 0,
+      "titles": 2,
+      "fieldClasses": 0
     },
     "views/RemotePublishPanel.tsx": {
       "buttons": 4,
-      "dialogs": 0
+      "dialogs": 0,
+      "menus": 0,
+      "listboxes": 0,
+      "switches": 1,
+      "tooltips": 0,
+      "titles": 0,
+      "fieldClasses": 14
     },
     "views/RemoteThreadCanvas.tsx": {
       "buttons": 26,
-      "dialogs": 0
+      "dialogs": 0,
+      "menus": 0,
+      "listboxes": 0,
+      "switches": 0,
+      "tooltips": 0,
+      "titles": 25,
+      "fieldClasses": 0
     },
     "views/RemoteThreadPictures.tsx": {
       "buttons": 1,
-      "dialogs": 0
+      "dialogs": 0,
+      "menus": 0,
+      "listboxes": 0,
+      "switches": 0,
+      "tooltips": 0,
+      "titles": 3,
+      "fieldClasses": 0
     },
     "views/SearchView.tsx": {
       "buttons": 21,
-      "dialogs": 0
+      "dialogs": 0,
+      "menus": 1,
+      "listboxes": 0,
+      "switches": 1,
+      "tooltips": 0,
+      "titles": 1,
+      "fieldClasses": 3
     },
     "views/SettingsAiLocalSection.tsx": {
       "buttons": 2,
-      "dialogs": 0
+      "dialogs": 0,
+      "menus": 0,
+      "listboxes": 0,
+      "switches": 0,
+      "tooltips": 0,
+      "titles": 0,
+      "fieldClasses": 0
+    },
+    "views/SettingsAndroidSection.tsx": {
+      "buttons": 0,
+      "dialogs": 0,
+      "menus": 0,
+      "listboxes": 0,
+      "switches": 0,
+      "tooltips": 0,
+      "titles": 1,
+      "fieldClasses": 0
     },
     "views/SettingsAppearanceLook.tsx": {
       "buttons": 3,
-      "dialogs": 0
+      "dialogs": 0,
+      "menus": 0,
+      "listboxes": 0,
+      "switches": 0,
+      "tooltips": 0,
+      "titles": 0,
+      "fieldClasses": 0
     },
     "views/SettingsAutomationM9b.tsx": {
       "buttons": 5,
-      "dialogs": 0
+      "dialogs": 0,
+      "menus": 0,
+      "listboxes": 0,
+      "switches": 2,
+      "tooltips": 0,
+      "titles": 2,
+      "fieldClasses": 16
     },
     "views/SettingsCalDavCard.tsx": {
       "buttons": 3,
-      "dialogs": 1
+      "dialogs": 1,
+      "menus": 0,
+      "listboxes": 0,
+      "switches": 2,
+      "tooltips": 0,
+      "titles": 1,
+      "fieldClasses": 8
+    },
+    "views/SettingsEditorSection.tsx": {
+      "buttons": 0,
+      "dialogs": 0,
+      "menus": 0,
+      "listboxes": 0,
+      "switches": 0,
+      "tooltips": 0,
+      "titles": 0,
+      "fieldClasses": 2
+    },
+    "views/SettingsFlashcardsCard.tsx": {
+      "buttons": 0,
+      "dialogs": 0,
+      "menus": 0,
+      "listboxes": 0,
+      "switches": 0,
+      "tooltips": 0,
+      "titles": 0,
+      "fieldClasses": 8
+    },
+    "views/SettingsM7Dialogs.tsx": {
+      "buttons": 0,
+      "dialogs": 0,
+      "menus": 0,
+      "listboxes": 1,
+      "switches": 0,
+      "tooltips": 0,
+      "titles": 0,
+      "fieldClasses": 1
     },
     "views/SettingsM7Primitives.tsx": {
-      "buttons": 3,
-      "dialogs": 0
+      "buttons": 2,
+      "dialogs": 0,
+      "menus": 0,
+      "listboxes": 0,
+      "switches": 1,
+      "tooltips": 0,
+      "titles": 0,
+      "fieldClasses": 1
     },
     "views/SettingsMcpSupervisorCard.tsx": {
       "buttons": 1,
-      "dialogs": 0
+      "dialogs": 0,
+      "menus": 0,
+      "listboxes": 0,
+      "switches": 1,
+      "tooltips": 0,
+      "titles": 0,
+      "fieldClasses": 3
+    },
+    "views/SettingsMediaSection.tsx": {
+      "buttons": 0,
+      "dialogs": 0,
+      "menus": 0,
+      "listboxes": 0,
+      "switches": 0,
+      "tooltips": 0,
+      "titles": 0,
+      "fieldClasses": 2
     },
     "views/SettingsRemindersSection.tsx": {
       "buttons": 6,
-      "dialogs": 0
+      "dialogs": 0,
+      "menus": 0,
+      "listboxes": 0,
+      "switches": 2,
+      "tooltips": 0,
+      "titles": 1,
+      "fieldClasses": 3
+    },
+    "views/SettingsSecurityPrivacy.tsx": {
+      "buttons": 0,
+      "dialogs": 0,
+      "menus": 0,
+      "listboxes": 0,
+      "switches": 0,
+      "tooltips": 0,
+      "titles": 0,
+      "fieldClasses": 2
     },
     "views/SettingsShortcutsSection.tsx": {
       "buttons": 3,
-      "dialogs": 0
+      "dialogs": 0,
+      "menus": 0,
+      "listboxes": 0,
+      "switches": 1,
+      "tooltips": 0,
+      "titles": 0,
+      "fieldClasses": 1
     },
     "views/SettingsSystemSection.tsx": {
       "buttons": 5,
-      "dialogs": 0
+      "dialogs": 0,
+      "menus": 0,
+      "listboxes": 0,
+      "switches": 5,
+      "tooltips": 0,
+      "titles": 1,
+      "fieldClasses": 0
+    },
+    "views/SettingsVaultStructure.tsx": {
+      "buttons": 0,
+      "dialogs": 0,
+      "menus": 0,
+      "listboxes": 0,
+      "switches": 0,
+      "tooltips": 0,
+      "titles": 0,
+      "fieldClasses": 4
     },
     "views/SettingsView.tsx": {
       "buttons": 14,
-      "dialogs": 1
+      "dialogs": 1,
+      "menus": 0,
+      "listboxes": 0,
+      "switches": 8,
+      "tooltips": 0,
+      "titles": 2,
+      "fieldClasses": 47
     },
     "views/StartView.tsx": {
       "buttons": 5,
-      "dialogs": 1
+      "dialogs": 1,
+      "menus": 0,
+      "listboxes": 1,
+      "switches": 0,
+      "tooltips": 0,
+      "titles": 2,
+      "fieldClasses": 1
     },
     "views/SyncPanels.tsx": {
       "buttons": 1,
-      "dialogs": 0
+      "dialogs": 0,
+      "menus": 0,
+      "listboxes": 0,
+      "switches": 0,
+      "tooltips": 0,
+      "titles": 6,
+      "fieldClasses": 0
     },
     "views/TagsView.tsx": {
       "buttons": 7,
-      "dialogs": 0
+      "dialogs": 0,
+      "menus": 0,
+      "listboxes": 0,
+      "switches": 0,
+      "tooltips": 0,
+      "titles": 5,
+      "fieldClasses": 2
+    },
+    "views/TasksQueryDialog.tsx": {
+      "buttons": 0,
+      "dialogs": 0,
+      "menus": 0,
+      "listboxes": 0,
+      "switches": 0,
+      "tooltips": 0,
+      "titles": 0,
+      "fieldClasses": 1
     },
     "views/TasksTimeDialog.tsx": {
       "buttons": 1,
-      "dialogs": 0
+      "dialogs": 0,
+      "menus": 0,
+      "listboxes": 0,
+      "switches": 0,
+      "tooltips": 0,
+      "titles": 0,
+      "fieldClasses": 0
     },
     "views/TasksView.tsx": {
       "buttons": 16,
-      "dialogs": 0
+      "dialogs": 0,
+      "menus": 0,
+      "listboxes": 0,
+      "switches": 0,
+      "tooltips": 0,
+      "titles": 3,
+      "fieldClasses": 11
     },
     "views/WebClipperCard.tsx": {
       "buttons": 1,
-      "dialogs": 0
+      "dialogs": 0,
+      "menus": 0,
+      "listboxes": 0,
+      "switches": 1,
+      "tooltips": 0,
+      "titles": 0,
+      "fieldClasses": 4
+    },
+    "views/WebViewerView.tsx": {
+      "buttons": 0,
+      "dialogs": 0,
+      "menus": 0,
+      "listboxes": 0,
+      "switches": 0,
+      "tooltips": 0,
+      "titles": 1,
+      "fieldClasses": 0
     },
     "views/agentsUnified.tsx": {
       "buttons": 20,
-      "dialogs": 0
+      "dialogs": 0,
+      "menus": 2,
+      "listboxes": 2,
+      "switches": 0,
+      "tooltips": 0,
+      "titles": 13,
+      "fieldClasses": 0
     },
     "views/m10a/code/CodeModals.tsx": {
       "buttons": 37,
-      "dialogs": 3
+      "dialogs": 3,
+      "menus": 5,
+      "listboxes": 1,
+      "switches": 0,
+      "tooltips": 0,
+      "titles": 13,
+      "fieldClasses": 0
     },
     "views/m10a/code/CodeTerminalPanel.tsx": {
       "buttons": 9,
-      "dialogs": 1
+      "dialogs": 1,
+      "menus": 0,
+      "listboxes": 0,
+      "switches": 0,
+      "tooltips": 0,
+      "titles": 8,
+      "fieldClasses": 0
+    },
+    "views/m10a/code/terminalShared.tsx": {
+      "buttons": 0,
+      "dialogs": 0,
+      "menus": 0,
+      "listboxes": 0,
+      "switches": 0,
+      "tooltips": 0,
+      "titles": 1,
+      "fieldClasses": 0
     },
     "views/m10a/ink/InkControls.tsx": {
       "buttons": 25,
-      "dialogs": 2
+      "dialogs": 2,
+      "menus": 0,
+      "listboxes": 0,
+      "switches": 0,
+      "tooltips": 0,
+      "titles": 17,
+      "fieldClasses": 0
     },
     "views/m10a/pdf/PdfViewer.tsx": {
-      "buttons": 22,
-      "dialogs": 1
+      "buttons": 20,
+      "dialogs": 1,
+      "menus": 0,
+      "listboxes": 0,
+      "switches": 0,
+      "tooltips": 0,
+      "titles": 10,
+      "fieldClasses": 0
     },
     "views/m10a/scan/ScanView.tsx": {
       "buttons": 16,
-      "dialogs": 0
+      "dialogs": 0,
+      "menus": 0,
+      "listboxes": 0,
+      "switches": 0,
+      "tooltips": 0,
+      "titles": 3,
+      "fieldClasses": 0
     },
     "views/m10a/shared/M10aPrimitives.tsx": {
       "buttons": 5,
-      "dialogs": 0
+      "dialogs": 0,
+      "menus": 0,
+      "listboxes": 0,
+      "switches": 0,
+      "tooltips": 0,
+      "titles": 5,
+      "fieldClasses": 0
     }
   }
 }

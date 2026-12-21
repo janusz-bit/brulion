@@ -265,11 +265,11 @@ describe('IPC remote-control parity (settings.changed language, navigate extensi
     });
   });
 
-  it('catalogs all 50 CommandPalette lifecycle actions plus 5 store UI-only commands without duplicates', () => {
+  it('catalogs all 51 CommandPalette lifecycle actions plus 5 store UI-only commands without duplicates', () => {
     const ids = ipcUiCommands.commands.map((c) => c.id);
     const uniqueIds = new Set(ids);
     expect(uniqueIds.size).toBe(ids.length);
-    expect(ids.length).toBe(55);
+    expect(ids.length).toBe(56);
 
     const allAliases = ipcUiCommands.commands.flatMap((c) => c.aliases);
     expect(new Set(allAliases).size).toBe(allAliases.length);
@@ -297,6 +297,7 @@ describe('IPC remote-control parity (settings.changed language, navigate extensi
       'tray-calendar-preview',
       'page-open-window',
       'intro-open',
+      'component-gallery-open',
       'start-screen-open',
       'system-check-updates',
       'manage-macros',

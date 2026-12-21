@@ -1,0 +1,190 @@
+/* The component gallery (web/src/components/gallery/ComponentGallery.tsx): a developer page in a
+   wide dialog that shows every shared component in each of its states. */
+
+.b-modal.component-gallery {
+  max-width: min(1120px, calc(100vw - 2 * var(--brulion-space-4)));
+  height: 84vh;
+  max-height: 84vh;
+}
+
+.cg {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  height: 100%;
+}
+
+.cg-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: var(--brulion-space-3);
+  padding: var(--brulion-space-4);
+  border-bottom: 1px solid var(--brulion-border-subtle);
+}
+
+.cg-head__text {
+  flex: 1 1 280px;
+  min-width: 0;
+}
+
+.cg-head__title {
+  margin: 0;
+  font-family: var(--brulion-font-ui);
+  font-size: var(--brulion-text-title);
+  font-weight: 600;
+  color: var(--brulion-fg);
+}
+
+.cg-head__intro {
+  margin: var(--brulion-space-1) 0 0;
+  font-size: var(--brulion-text-label);
+  color: var(--brulion-fg-muted);
+}
+
+.cg-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: var(--brulion-space-4);
+  display: flex;
+  flex-direction: column;
+  gap: var(--brulion-space-6);
+}
+
+.cg-section__title {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--brulion-space-2);
+  margin: 0 0 var(--brulion-space-3);
+  font-family: var(--brulion-font-ui);
+  font-size: var(--brulion-text-label);
+  font-weight: 600;
+  color: var(--brulion-fg-muted);
+}
+
+.cg-section__title code {
+  font-family: var(--brulion-font-mono);
+  color: var(--brulion-fg);
+}
+
+.cg-section__body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--brulion-space-3);
+}
+
+.cg-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: var(--brulion-space-4);
+}
+
+.cg-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+  gap: var(--brulion-space-4);
+}
+
+.cg-state {
+  display: flex;
+  flex-direction: column;
+  gap: var(--brulion-space-1);
+  margin: 0;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.cg-state__sample {
+  display: flex;
+  align-items: center;
+  min-height: 32px;
+  min-width: 0;
+}
+
+.cg-state__label {
+  font-family: var(--brulion-font-mono);
+  font-size: var(--brulion-text-meta);
+  color: var(--brulion-fg-faint);
+}
+
+.cg-narrow-box {
+  width: 320px;
+  max-width: 100%;
+}
+
+.cg-narrow {
+  display: flex;
+  flex-direction: column;
+  gap: var(--brulion-space-3);
+  width: 360px;
+  max-width: 100%;
+  padding: var(--brulion-space-3);
+  border: 1px dashed var(--brulion-border);
+  border-radius: var(--brulion-radius-md);
+}
+
+.cg-popover-text {
+  margin: 0 0 var(--brulion-space-2);
+  padding: var(--brulion-space-2);
+  max-width: 260px;
+  font-size: var(--brulion-text-body);
+}
+
+.cg-tooltip-demo {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--brulion-space-1);
+}
+
+.cg-keys {
+  display: inline-flex;
+  gap: var(--brulion-space-1);
+}
+
+/* The toasts are drawn in the flow here, not at the window's corner. */
+.cg-toasts .b-toast-stack {
+  position: static;
+  pointer-events: auto;
+}
+
+.cg-icons {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(120px, 1fr));
+  gap: var(--brulion-space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.cg-icons__item {
+  display: flex;
+  align-items: center;
+  gap: var(--brulion-space-2);
+  min-width: 0;
+  color: var(--brulion-fg);
+}
+
+.cg-icons__name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--brulion-font-mono);
+  font-size: var(--brulion-text-meta);
+  color: var(--brulion-fg-muted);
+}
+
+.cg-sample-modal__body {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--brulion-space-3);
+  padding: var(--brulion-space-4);
+}
+
+:root[data-mobile-shell='true'] .b-modal.component-gallery {
+  height: 100dvh;
+  max-height: 100dvh;
+}

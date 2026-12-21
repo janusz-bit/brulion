@@ -85,9 +85,12 @@ rule ends with the test that enforces it (`path :: test title`) or says that not
   or a `Button` with `loading`. Icons are `lucide-react` or, for the app's own set, `BrulionIcon`,
   in `currentColor`; never an emoji.
   Not enforced yet.
-- Fields, menus, popovers, switches and tooltips have no shared component yet. Reuse the classes of
-  the nearest existing one (`.b-field` for a field) and do not add a new look. A class a TSX file
-  writes must have a rule: for `m10a-banner--<modifier>` a test checks it.
+- A menu is `Menu` (`useContextMenu`: right-click, long press), a popover `Popover`, a switch
+  `Switch`, a field `Field`, a control's name `Tooltip` (palette → Component gallery); hand-written
+  `role` menu, listbox, switch, tooltip, `title=` and `b-field` only go down.
+  Enforced by: `web/src/components/usageRatchet.test.ts :: holds every file outside components at its baseline of hand-written menus`;
+  `web/src/components/gallery/ComponentGallery.test.tsx :: has a section for every component web/src/components exports`
+- A class a TSX file writes must have a rule: for `m10a-banner--<modifier>` a test checks it.
   Enforced by: `web/src/styles/m10aBanner.test.ts :: gives every m10a-banner modifier used in TSX a CSS rule`
 
 ## Layout: three bands
@@ -125,18 +128,15 @@ rule ends with the test that enforces it (`path :: test title`) or says that not
 
 ## Overlays
 
-- An overlay that is not a `Modal` (a popover, a menu, a sheet, a drawer) registers with
-  `useOverlay(open, { onEscape })` (`web/src/shell/overlayStack.ts`), so that Esc closes the top one
-  only, and with `useAndroidBackHandler(open, BACK_PRIORITY.POPOVER, close)`
-  (`web/src/shell/androidBack.ts`), so that Android's Back closes it before it leaves the view.
-  Enforced by: `web/src/shell/AndroidMobileUi.test.tsx :: handles Android system Back in strict priority order: popover -> modal -> drawer -> navigation -> root exit`;
-  `web/src/shell/ResponsiveAndA11y.test.tsx :: keeps Focus Mode active when Escape closes an open modal layered on top of Focus Mode`
-- Closing an overlay returns the focus to the control that opened it. `Modal` does; an overlay of
-  your own has to.
-  Enforced by: `web/src/shell/deepAuditShellRegression.test.tsx :: Modal moves focus inside on open and preserves focus restoration across inline onClose re-renders`
-- A popover stacks at `--brulion-z-popover`, a sheet, a drawer and their scrim at
-  `--brulion-z-overlay`, a dialog at `--brulion-z-modal`. Under a dialog the scrim is
-  `--brulion-scrim-modal`, under the phone's drawers `--brulion-scrim-drawer`.
+- A popover or a menu is `Popover` or `Menu`: Esc closes the top one only, Android's Back closes it
+  before a dialog; portalled out of clipping parents, off the status bar and the pill, a bottom sheet
+  in the phone's shell. A drawer of your own registers with `useOverlay` and `useAndroidBackHandler`.
+  Enforced by: `web/src/components/Popover.test.tsx :: closes on Android's Back before a Modal under it, and Escape closes it alone`
+- Closing an overlay returns the focus to the control that opened it (`useFocusReturn`).
+  Enforced by: `web/src/shell/deepAuditShellRegression.test.tsx :: Modal moves focus inside on open and preserves focus restoration across inline onClose re-renders`;
+  `web/src/components/Popover.test.tsx :: portals out of its parent, moves the focus to its first control and gives it back to the trigger on Escape`
+- A popover stacks at `--brulion-z-popover`; a sheet, a drawer and their scrim at `--brulion-z-overlay`;
+  a dialog at `--brulion-z-modal` over `--brulion-scrim-modal`; the phone's drawers over `--brulion-scrim-drawer`.
   Not enforced yet.
 
 ## Text

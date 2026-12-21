@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import { BACK_PRIORITY, useAndroidBackHandler } from '@/shell/androidBack';
 import { ViewErrorBoundary } from '@/shell/ErrorBoundary';
 import { useOverlay } from '@/shell/overlayStack';
+import { useFocusReturn } from './overlay/useFocusReturn';
 
 const FOCUSABLE_SELECTOR = [
   'a[href]',
@@ -35,7 +36,6 @@ export function Modal({
   children,
   className = '',
 }: ModalProps) {
-  const previouslyFocusedRef = useRef<HTMLElement | null>(null);
   const dialogRef = useRef<HTMLDivElement | null>(null);
   const onCloseRef = useRef(onClose);
   const onEscapeRef = useRef(onEscape);
@@ -93,13 +93,14 @@ export function Modal({
     };
   }, [open]);
 
+  // The focus goes back where it was when the dialog opened (`useFocusReturn`, shared with
+  // `Popover`); it is recorded before the dialog moves the focus inside below.
+  useFocusReturn(open, dialogRef);
+
   useEffect(() => {
     if (!open) return;
     const dialog = dialogRef.current;
     const active = document.activeElement;
-    previouslyFocusedRef.current =
-      active instanceof HTMLElement && (!dialog || !dialog.contains(active)) ? active : null;
-
     if (dialog && (!active || !dialog.contains(active))) {
       const autoFocusTarget = dialog.querySelector<HTMLElement>('[autofocus]');
       if (autoFocusTarget && typeof autoFocusTarget.focus === 'function') {
@@ -108,21 +109,6 @@ export function Modal({
         dialog.focus();
       }
     }
-
-    return () => {
-      const prev = previouslyFocusedRef.current;
-      previouslyFocusedRef.current = null;
-      const currentActive = document.activeElement;
-      if (
-        prev &&
-        prev.isConnected &&
-        (currentActive === null ||
-          currentActive === document.body ||
-          (dialog && dialog.contains(currentActive)))
-      ) {
-        prev.focus();
-      }
-    };
   }, [open]);
 
   if (!open) {

@@ -1049,6 +1049,8 @@ export interface AppState {
   scanViewOpen: boolean;
   scanInsertTargetPageId: string | null;
   introOpen: boolean;
+  /** The component gallery (palette → Component gallery; `app command component-gallery-open`). */
+  componentGalleryOpen: boolean;
   introRerun: boolean;
   startScreenOpen: boolean;
   startScreenReason: StartScreenReason;
@@ -1662,6 +1664,7 @@ export interface AppState {
   setGlobalReplaceOpen: (open: boolean) => void;
   setNotificationsOpen: (open: boolean) => void;
   setIntroOpen: (open: boolean, rerun?: boolean) => void;
+  setComponentGalleryOpen: (open: boolean) => void;
   setStartScreenOpen: (open: boolean, reason?: StartScreenReason) => void;
   setPendingNotebookStyle: (mode: 'outline' | 'document') => void;
   refreshRecentVaults: () => Promise<void>;
@@ -3260,6 +3263,7 @@ const INITIAL_DATA_STATE = {
   scanInsertTargetPageId: null as string | null,
   introOpen: false,
   introRerun: false,
+  componentGalleryOpen: false,
   startScreenOpen: false,
   startScreenReason: 'first-run' as StartScreenReason,
   pendingNotebookStyle: 'outline' as 'outline' | 'document',
@@ -4425,6 +4429,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       paletteOpen: false,
       switcherOpen: false,
       shortcutsOpen: false,
+      componentGalleryOpen: false,
       conflictModalOpen: false,
       vaultSwitcherOpen: false,
       globalReplaceOpen: false,
@@ -5750,6 +5755,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         paletteOpen: false,
         switcherOpen: false,
         shortcutsOpen: false,
+        componentGalleryOpen: false,
         conflictModalOpen: false,
         vaultSwitcherOpen: false,
         globalReplaceOpen: false,
@@ -8361,6 +8367,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       paletteOpen: false,
       switcherOpen: false,
       shortcutsOpen: false,
+      componentGalleryOpen: false,
       conflictModalOpen: false,
       vaultSwitcherOpen: false,
       globalReplaceOpen: false,
@@ -9000,6 +9007,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       paletteOpen: false,
       switcherOpen: false,
       shortcutsOpen: false,
+      componentGalleryOpen: false,
       conflictModalOpen: false,
       vaultSwitcherOpen: false,
       globalReplaceOpen: false,
@@ -9367,6 +9375,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       paletteOpen: false,
       switcherOpen: false,
       shortcutsOpen: false,
+      componentGalleryOpen: false,
       conflictModalOpen: false,
       vaultSwitcherOpen: false,
       globalReplaceOpen: false,
@@ -9393,6 +9402,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       paletteOpen: false,
       switcherOpen: false,
       shortcutsOpen: false,
+      componentGalleryOpen: false,
     })),
 
   closeScanView: () =>
@@ -9400,6 +9410,12 @@ export const useAppStore = create<AppState>((set, get) => ({
       scanViewOpen: false,
       scanInsertTargetPageId: null,
     }),
+
+  setComponentGalleryOpen: (open) =>
+    set((s) => ({
+      componentGalleryOpen: open,
+      paletteOpen: open ? false : s.paletteOpen,
+    })),
 
   setIntroOpen: (open, rerun = false) =>
     set((s) => ({

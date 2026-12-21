@@ -18,6 +18,7 @@ import './styles/ai-speech-media.css';
 import './styles/automation-macros-plugins.css';
 import './styles/views-parity-m10a.css';
 import './styles/pwa-web-m10b.css';
+import './styles/components.css';
 
 import { initPwaRuntime, initWebRuntime, installWasmAutoBoot, isTauriRuntime } from '@/rpc';
 import { revealDesktopWindowAfterFirstPaint } from '@/shell/desktopFirstPaint';

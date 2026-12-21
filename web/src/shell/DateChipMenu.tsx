@@ -12,7 +12,7 @@ import { Button, Chip } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
 import { BACK_PRIORITY, useAndroidBackHandler } from './androidBack';
 import { recordQaMenu } from './qaCoverage';
-import { useViewportClampedPopover } from './TaskStatusMenu';
+import { useViewportClampedPopover } from '@/components/overlay/useAnchoredPosition';
 import { useViewport } from './useViewport';
 
 export type DateChipKind = 'due' | 'scheduled' | 'start' | 'reminder' | 'alarm';

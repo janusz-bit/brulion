@@ -589,6 +589,14 @@ export async function runDesktopQaSweep(
       }, 'global-replace-modal');
     }
 
+    if (autoOverlays.has('component-gallery')) {
+      // A UI-only command (ipcUiCommands.json), the way `brulion-cli app command` runs it.
+      await probeOverlay('component-gallery', async () => {
+        await onJournal();
+        await app.control.call('command', { id: 'component-gallery-open' });
+      }, 'component-gallery');
+    }
+
     const clickOverlayTriggers = [
       ['vault-switcher', 'pagetree-vault-btn', 'vault-switcher-modal'],
       ['template-picker', 'pagetree-new-from-template-btn', null],

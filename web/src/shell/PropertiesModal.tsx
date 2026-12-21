@@ -1,5 +1,5 @@
 import { Edit2, ListFilter, Trash2, X } from 'lucide-react';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Badge, Button, Modal } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
 import type { VaultPropertySummaryDto } from '@/rpc';
@@ -34,7 +34,12 @@ export function PropertiesModal({ open, onClose }: PropertiesModalProps) {
   const [filter, setFilter] = useState('');
   const [renamingKey, setRenamingKey] = useState<string | null>(null);
   const [renameDraft, setRenameDraft] = useState('');
+  const renameInputRef = useRef<HTMLInputElement | null>(null);
   const [displayMode, setDisplayMode] = useState<'properties' | 'frontmatter'>('properties');
+
+  useEffect(() => {
+    if (renamingKey) renameInputRef.current?.focus();
+  }, [renamingKey]);
 
   const refresh = useCallback(async () => {
     if (!client) return;
@@ -170,10 +175,9 @@ export function PropertiesModal({ open, onClose }: PropertiesModalProps) {
                 {renamingKey === prop.key ? (
                   <div className="obsidian-inline-row">
                     <input
+                      ref={renameInputRef}
                       type="text"
                       className="bases-input"
-                      // oxlint-disable-next-line jsx-a11y/no-autofocus -- the first control of a dialog the user has just opened: focus moves into it (WAI-ARIA APG dialog)
-                      autoFocus
                       value={renameDraft}
                       onChange={(e) => setRenameDraft(e.target.value)}
                       onKeyDown={(e) => {

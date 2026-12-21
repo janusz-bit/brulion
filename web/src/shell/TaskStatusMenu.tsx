@@ -1,83 +1,8 @@
 import { Check, GitBranch, Hourglass, X } from 'lucide-react';
-import {
-  useEffect,
-  useLayoutEffect,
-  useRef,
-  useState,
-  type CSSProperties,
-  type KeyboardEvent,
-  type RefObject,
-} from 'react';
+import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
+import { Popover } from '@/components';
+import type { AnchorRect } from '@/components/overlay/useAnchoredPosition';
 import { useI18n } from '@/i18n/useI18n';
-import { BACK_PRIORITY, useAndroidBackHandler } from './androidBack';
-import { recordQaMenu } from './qaCoverage';
-import { useViewport } from './useViewport';
-
-const POPOVER_MARGIN = 8;
-
-/**
- * Where a popover opened at `anchor` goes so that all of it stays in the window: its real size is
- * measured once it is drawn (`fallback` until then, and where nothing is laid out), it opens
- * below the anchor when it fits, above it when it fits there, else as low as the window allows;
- * one taller than the window is capped to it and scrolls.
- */
-export function useViewportClampedPopover(
-  ref: RefObject<HTMLElement | null>,
-  anchor: { x: number; y: number } | null,
-  enabled: boolean,
-  fallback: { width: number; height: number },
-): CSSProperties | undefined {
-  const [size, setSize] = useState<{ width: number; height: number } | null>(null);
-  const [viewportSize, setViewportSize] = useState(() => ({
-    width: typeof window !== 'undefined' ? window.innerWidth : 1200,
-    height: typeof window !== 'undefined' ? window.innerHeight : 800,
-  }));
-
-  useLayoutEffect(() => {
-    if (!enabled) return;
-    const el = ref.current;
-    if (!el) return;
-    const rect = el.getBoundingClientRect();
-    const width = rect.width || el.offsetWidth;
-    // `scrollHeight`: the full height even while capped by a `maxHeight` set from an earlier size.
-    const height = Math.max(rect.height || el.offsetHeight, el.scrollHeight || 0);
-    if (width <= 0 || height <= 0) return;
-    setSize((prev) =>
-      prev && Math.abs(prev.width - width) < 1 && Math.abs(prev.height - height) < 1
-        ? prev
-        : { width, height },
-    );
-  });
-
-  useEffect(() => {
-    if (!enabled) return;
-    const onResize = () =>
-      setViewportSize({ width: window.innerWidth, height: window.innerHeight });
-    window.addEventListener('resize', onResize);
-    return () => window.removeEventListener('resize', onResize);
-  }, [enabled]);
-
-  if (!enabled || !anchor) return undefined;
-  const width = size?.width ?? fallback.width;
-  const height = size?.height ?? fallback.height;
-  const vw = viewportSize.width;
-  const vh = viewportSize.height;
-  const left = Math.max(POPOVER_MARGIN, Math.min(anchor.x, vw - width - POPOVER_MARGIN));
-  const room = vh - 2 * POPOVER_MARGIN;
-  if (height >= room) {
-    return { left, top: POPOVER_MARGIN, maxHeight: room, overflowY: 'auto' };
-  }
-  let top: number;
-  if (anchor.y + height + POPOVER_MARGIN <= vh) {
-    top = anchor.y;
-  } else if (anchor.y - height - POPOVER_MARGIN >= POPOVER_MARGIN) {
-    // Flipped above the anchor (the anchor sits just under what was clicked).
-    top = anchor.y - height - POPOVER_MARGIN;
-  } else {
-    top = vh - height - POPOVER_MARGIN;
-  }
-  return { left, top: Math.max(POPOVER_MARGIN, top) };
-}
 
 export type TaskStateValue =
   | 'todo'
@@ -90,9 +15,19 @@ export type TaskStateValue =
 
 export type TaskPriorityValue = 'a' | 'b' | 'c' | 'none';
 
+/**
+ * Where the task status menu opens: at a point (a right-click), or beside a row's rectangle
+ * (`rect`, from the keyboard or the state badge), which it then never covers.
+ */
+export interface TaskMenuAnchor {
+  x: number;
+  y: number;
+  rect?: AnchorRect;
+}
+
 export interface TaskStatusMenuProps {
   open: boolean;
-  anchor: { x: number; y: number } | null;
+  anchor: TaskMenuAnchor | null;
   currentStatus: TaskStateValue;
   currentPriority: TaskPriorityValue;
   dependencyCount: number;
@@ -166,26 +101,16 @@ export function TaskStatusMenu({
   onClose,
 }: TaskStatusMenuProps) {
   const { t } = useI18n();
-  const viewport = useViewport();
-  const isMobile = viewport.mode === 'phone';
-  const menuRef = useRef<HTMLDivElement | null>(null);
   const rowRefs = useRef<Array<HTMLButtonElement | null>>([]);
   const prioRefs = useRef<Array<HTMLButtonElement | null>>([]);
   const [focusStop, setFocusStop] = useState(0);
   const [prioIndex, setPrioIndex] = useState(0);
-  const style = useViewportClampedPopover(menuRef, anchor, open && !isMobile, {
-    width: 262,
-    height: 380,
-  });
 
   // Stops: 0..6 = states, 7 = priority row, 8 = dependencies
   const totalStops = STATE_ITEMS.length + 2;
 
-  useAndroidBackHandler(open && isMobile, BACK_PRIORITY.MODAL, onClose);
-
   useEffect(() => {
     if (!open) return;
-    recordQaMenu('task-status-menu');
     const activeStateIdx = Math.max(
       0,
       STATE_ITEMS.findIndex((s) => s.value === currentStatus),
@@ -196,29 +121,8 @@ export function TaskStatusMenu({
     );
     setFocusStop(activeStateIdx);
     setPrioIndex(activePrioIdx);
-    window.requestAnimationFrame(() => {
-      rowRefs.current[activeStateIdx]?.focus();
-    });
+    rowRefs.current[activeStateIdx]?.focus();
   }, [open, currentStatus, currentPriority]);
-
-  useEffect(() => {
-    if (!open) return;
-    const onPointerDown = (event: PointerEvent) => {
-      if (menuRef.current && !menuRef.current.contains(event.target as Node)) {
-        onClose();
-      }
-    };
-    const onScroll = (event: Event) => {
-      if (menuRef.current && menuRef.current.contains(event.target as Node)) return;
-      onClose();
-    };
-    window.addEventListener('pointerdown', onPointerDown, true);
-    window.addEventListener('scroll', onScroll, true);
-    return () => {
-      window.removeEventListener('pointerdown', onPointerDown, true);
-      window.removeEventListener('scroll', onScroll, true);
-    };
-  }, [open, onClose]);
 
   if (!open) return null;
 
@@ -252,9 +156,9 @@ export function TaskStatusMenu({
   };
 
   const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
-    if (event.key === 'Escape' || event.key === 'Tab') {
-      event.preventDefault();
-      event.stopPropagation();
+    // Escape and Android's Back close it through the overlay stack (`Popover`); Tab closes it and
+    // the focus moves on from the control that opened it.
+    if (event.key === 'Tab') {
       onClose();
       return;
     }
@@ -281,18 +185,20 @@ export function TaskStatusMenu({
     }
   };
 
-  const content = (
-    <div
-      tabIndex={-1}
-      ref={menuRef}
-      className={isMobile ? 'eo-sheet task-status-menu' : 'eo-popover task-status-menu'}
+  return (
+    <Popover
+      open={open}
+      onClose={onClose}
+      anchor={anchor ? (anchor.rect ? { rect: anchor.rect } : { x: anchor.x, y: anchor.y }) : null}
       role="menu"
       aria-label={t('taskStatusMenuAria')}
-      data-testid="task-status-menu"
-      style={style}
+      className="task-status-menu"
+      testId="task-status-menu"
+      qaName="task-status-menu"
+      initialFocus="none"
+      estimatedSize={{ width: 262, height: 380 }}
       onKeyDown={handleKeyDown}
     >
-      {isMobile ? <div className="eo-sheet__grabber" aria-hidden="true" /> : null}
 
       <div className="eo-menu__group" role="group" aria-label={t('taskStatusGroupState')}>
         <div className="eo-menu__label" aria-hidden="true">
@@ -396,22 +302,6 @@ export function TaskStatusMenu({
           <span className="task-status-menu__count">{dependencyCount}</span>
         ) : null}
       </button>
-    </div>
+    </Popover>
   );
-
-  if (isMobile) {
-    return (
-      <div
-        role="presentation"
-        className="eo-sheet-backdrop"
-        onClick={(e) => {
-          if (e.target === e.currentTarget) onClose();
-        }}
-      >
-        {content}
-      </div>
-    );
-  }
-
-  return content;
 }

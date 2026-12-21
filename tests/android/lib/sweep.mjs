@@ -676,6 +676,26 @@ export async function runAndroidQaSweep(
     if (autoOverlays.has('global-replace')) {
       await openOverflowItem('mobile-overflow-replace-btn', 'global-replace-modal', 'global-replace', null);
     }
+    if (autoOverlays.has('component-gallery')) {
+      // Reached as a user reaches it: overflow menu -> Command Palette -> "Component gallery".
+      try {
+        await settleToRootPill(app, adb, 'journal');
+        await app.tap(tid('mobile-overflow-btn'));
+        await app.waitForSelector(tid('mobile-overflow-palette-btn'), { timeoutMs: 10_000 });
+        await app.tap(tid('mobile-overflow-palette-btn'));
+        await app.waitForSelector(tid('palette-close-btn'), { timeoutMs: 15_000 });
+        await app.insertText('gallery');
+        await app.tap(tid('cmd-component-gallery'));
+        await app.waitForSelector(tid('component-gallery'), { timeoutMs: 15_000 });
+        await recordHealth('overlays', 'component-gallery', 'qa-overlay-component-gallery');
+        await app.tap(tid('component-gallery-close'));
+        await app.waitForGone(tid('component-gallery')).catch(() => {});
+      } catch (err) {
+        anomalies.push({ where: 'overlays/component-gallery', message: err.message });
+        probeResults.push({ bucket: 'overlays', id: 'component-gallery', status: 'BUG', note: err.message });
+        await settleToRootPill(app, adb, 'journal').catch(() => {});
+      }
+    }
     if (autoOverlays.has('vault-switcher')) {
       try {
         await openMobileDrawer(app, adb);

@@ -511,6 +511,18 @@
       "optionsToCheck": ["search commands in PL/EN/DE", "execute navigation command", "dismiss via Back or Escape"]
     },
     {
+      "id": "component-gallery",
+      "domain": "knowledge",
+      "automated": "auto",
+      "howToReach": "Command Palette -> Component gallery (cmd-component-gallery); desktop: brulion-cli app command component-gallery-open",
+      "optionsToCheck": [
+        "every shared component section renders in the current theme (switch Dark/Light at the top)",
+        "inline Popover, Menu and Tooltip are drawn open; their Open it triggers open the real overlays inside the window",
+        "narrow 360 px column wraps long Polish labels without horizontal scroll",
+        "dismiss via Close, Escape or Back"
+      ]
+    },
+    {
       "id": "switcher",
       "domain": "knowledge",
       "automated": "auto",
@@ -1019,7 +1031,7 @@
       "requiresSeed": ["pages"],
       "triggerTestid": "page-tree",
       "testid": "pagetree-context-menu",
-      "dismissible": ["escape", "outside-click"],
+      "dismissible": ["escape", "outside-click", "back"],
       "howToReach": "Desktop PageTree -> right-click a folder or page row (e.g. Brulion QA Przegląd)",
       "optionsToCheck": [
         "menu clamps inside viewport edges even for rows near bottom of sidebar",
@@ -1128,11 +1140,27 @@
       "requiresSeed": ["pdf"],
       "triggerTestid": "pdf-zoom-menu-btn",
       "testid": "pdf-zoom-menu",
-      "dismissible": ["escape", "outside-click"],
+      "dismissible": ["escape", "outside-click", "back"],
       "howToReach": "PdfTabView (qa-sample.pdf) -> click/tap pdf-zoom-menu-btn",
       "optionsToCheck": [
-        "zoom presets and fit modes stay inside viewport and are not obscured",
+        "zoom presets and fit modes stay inside viewport and are not obscured (portalled out of the toolbar; bottom sheet on mobile)",
         "Escape and outside click close dropdown cleanly"
+      ]
+    },
+    {
+      "id": "component-gallery-menu",
+      "domain": "menus",
+      "kind": "dropdown",
+      "automated": "agent",
+      "platforms": ["desktop", "android"],
+      "requiresSeed": [],
+      "triggerTestid": "component-gallery-menu-trigger",
+      "testid": "component-gallery-menu",
+      "dismissible": ["escape", "outside-click", "back"],
+      "howToReach": "Component gallery -> Menu section -> Open it",
+      "optionsToCheck": [
+        "arrows, Home, End and a letter move the focus; a disabled item is skipped",
+        "bottom sheet over a scrim above the pill on mobile; focus returns to the trigger on close"
       ]
     }
   ],
