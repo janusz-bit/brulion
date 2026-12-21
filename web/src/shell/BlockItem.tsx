@@ -1100,6 +1100,23 @@ export function BlockItem({
   const activeTrigger =
     rawTrigger && triggerKey !== dismissedTriggerKey ? rawTrigger : null;
 
+  useAndroidBackHandler(activeTrigger !== null && slashSubPicker === null, BACK_PRIORITY.POPOVER, () =>
+    setDismissedTriggerKey(triggerKey),
+  );
+
+  useEffect(() => {
+    if (!activeTrigger || slashSubPicker !== null) return;
+    const onWindowKeyDown = (event: globalThis.KeyboardEvent) => {
+      if (event.key !== 'Escape' || event.defaultPrevented) return;
+      event.preventDefault();
+      event.stopPropagation();
+      setDismissedTriggerKey(triggerKey);
+      textareaRef.current?.focus();
+    };
+    window.addEventListener('keydown', onWindowKeyDown);
+    return () => window.removeEventListener('keydown', onWindowKeyDown);
+  }, [activeTrigger, slashSubPicker, triggerKey]);
+
   // Fetch async autocomplete data for `((`, `[[Page#`, `[[` aliases, `@`, and inline date triggers
   const activeTriggerKind = activeTrigger?.kind ?? null;
   const activeTriggerQuery = activeTrigger?.query ?? '';
@@ -1735,6 +1752,20 @@ export function BlockItem({
   };
 
   const handleKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
+    // Escape dismisses open slash sub-pickers and autocomplete popovers even if an Android IME
+    // (Gboard) still reports `isComposing` on the word before the trigger.
+    if (event.key === 'Escape' && slashSubPicker !== null) {
+      event.preventDefault();
+      event.stopPropagation();
+      setSlashSubPicker(null);
+      return;
+    }
+    if (event.key === 'Escape' && activeTrigger && slashSubPicker === null) {
+      event.preventDefault();
+      event.stopPropagation();
+      setDismissedTriggerKey(triggerKey);
+      return;
+    }
     // An IME composition (Polish/German dead keys, CJK, Gboard's suggestions) owns its keys:
     // Enter there confirms the composed text, it does not split the block. (`keyCode` 229 alone
     // is no composition: Android WebView reports it for ordinary typing.)
@@ -1798,13 +1829,6 @@ export function BlockItem({
       }
     }
 
-    if (slashSubPicker !== null && event.key === 'Escape') {
-      event.preventDefault();
-      event.stopPropagation();
-      setSlashSubPicker(null);
-      return;
-    }
-
     // Autocomplete navigation takes priority while popover is open
     if (activeTrigger && slashSubPicker === null) {
       if (event.key === 'ArrowDown' && autocompleteOptions.length > 0) {
@@ -1833,12 +1857,6 @@ export function BlockItem({
         if (chosen) {
           void applyAutocompleteOption(chosen);
         }
-        return;
-      }
-      if (event.key === 'Escape') {
-        event.preventDefault();
-        event.stopPropagation();
-        setDismissedTriggerKey(triggerKey);
         return;
       }
     }
@@ -3157,8 +3175,14 @@ export function BlockItem({
             aria-haspopup="menu"
             aria-expanded={isMenuOpen}
             aria-label={t('blockActionsAria')}
+            onMouseDown={(e) => {
+              // Keep the block focused until click runs; on touch viewports `.block-actions-btn`
+              // is hidden when `data-focused` flips false, so a mousedown blur would swallow the tap.
+              e.preventDefault();
+            }}
             onClick={(e) => {
               e.stopPropagation();
+              e.currentTarget.focus();
               const rect = e.currentTarget.getBoundingClientRect();
               onOpenBlockMenu(block.id, { x: rect.right - 220, y: rect.bottom + 4 });
             }}

@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { createEvent, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 import { App } from '@/App';
 import { BrulionClient, createMockTransport } from '@/rpc';
@@ -268,6 +268,58 @@ describe('Wave 9 Editor Extras & Interactive SVG Drawing UI', () => {
     fireEvent.click(within(modal).getByTestId('drawing-import-excalidraw-0'));
     await waitFor(() => {
       expect(canvas.querySelectorAll('ellipse').length).toBeGreaterThanOrEqual(1);
+    });
+  });
+
+  it('prevents premature blur when pressing block-actions so mobile tap opens BlockMenu instead of hiding the button', async () => {
+    const { pageView } = await openNocnyPage();
+
+    const row = pageView.querySelector<HTMLElement>('[data-block-id="p-n2-3"]')!;
+    fireEvent.click(row.querySelector<HTMLElement>('.block-content')!);
+    expect(row).toHaveAttribute('data-focused', 'true');
+
+    const actionsBtn = within(row).getByTestId('block-actions-p-n2-3');
+    const down = createEvent.mouseDown(actionsBtn, { button: 0 });
+    fireEvent(actionsBtn, down);
+    expect(down.defaultPrevented).toBe(true);
+    expect(row).toHaveAttribute('data-focused', 'true');
+
+    fireEvent.click(actionsBtn);
+    expect(await screen.findByTestId('block-menu')).toBeInTheDocument();
+  });
+
+  it('dismisses SlashMenu on Escape even during Android IME composition or when Escape fires on window', async () => {
+    const { pageView } = await openNocnyPage();
+
+    const row = pageView.querySelector<HTMLElement>('[data-block-id="p-n2-3"]')!;
+    fireEvent.click(row.querySelector<HTMLElement>('.block-content')!);
+    const input = row.querySelector<HTMLTextAreaElement>('textarea[data-block-input="p-n2-3"]')!;
+
+    const value = 'Test /';
+    fireEvent.change(input, { target: { value, selectionStart: value.length } });
+    expect(await screen.findByTestId('editor-autocomplete')).toBeInTheDocument();
+
+    // Case 1: IME composition active (Android Gboard) on textarea keydown
+    const composingEsc = new KeyboardEvent('keydown', {
+      key: 'Escape',
+      bubbles: true,
+      cancelable: true,
+      isComposing: true,
+    });
+    input.dispatchEvent(composingEsc);
+    await waitFor(() => {
+      expect(screen.queryByTestId('editor-autocomplete')).toBeNull();
+    });
+
+    // Re-open slash menu with a fresh trigger
+    const value2 = 'Test /h';
+    fireEvent.change(input, { target: { value: value2, selectionStart: value2.length } });
+    expect(await screen.findByTestId('editor-autocomplete')).toBeInTheDocument();
+
+    // Case 2: Escape dispatched on window (e.g. hardware key / CDP after toolbar tap)
+    fireEvent.keyDown(window, { key: 'Escape' });
+    await waitFor(() => {
+      expect(screen.queryByTestId('editor-autocomplete')).toBeNull();
     });
   });
 });
