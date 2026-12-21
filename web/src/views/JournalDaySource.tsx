@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useI18n } from '@/i18n/useI18n';
 import { normalizeRpcError, rpcConflictOf } from '@/rpc';
 import { useAppStore } from '@/store/appStore';
@@ -155,14 +155,35 @@ export function JournalDaySource({ pageId, heading, revision }: JournalDaySource
     };
   }, [save]);
 
-  const rows = Math.max(4, draft.split('\n').length + 1);
+  // As tall as the text wraps to at this width (the stream scrolls, not each day's editor).
+  const fieldRef = useRef<HTMLTextAreaElement>(null);
+  const fitHeight = useCallback(() => {
+    const el = fieldRef.current;
+    if (!el) return;
+    el.style.height = 'auto';
+    el.style.height = `${el.scrollHeight}px`;
+  }, []);
+  useLayoutEffect(fitHeight, [draft, loaded, fitHeight]);
+  useEffect(() => {
+    const el = fieldRef.current;
+    if (!el || typeof ResizeObserver === 'undefined') return;
+    let width = el.clientWidth;
+    const observer = new ResizeObserver(() => {
+      if (el.clientWidth === width) return;
+      width = el.clientWidth;
+      fitHeight();
+    });
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [fitHeight]);
 
   return (
     <textarea
       className="page-source-editor journal-day__source"
       data-testid={`journal-day-source-${pageId}`}
       aria-label={`${t('pageSourceAria')}: ${heading}`}
-      rows={rows}
+      ref={fieldRef}
+      rows={2}
       value={draft}
       disabled={!loaded}
       spellCheck={false}
