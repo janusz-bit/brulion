@@ -188,3 +188,19 @@
   height: 100dvh;
   max-height: 100dvh;
 }
+
+:root[data-mobile-shell='true'] .cg-body {
+  overflow-x: hidden;
+}
+
+:root[data-mobile-shell='true'] .cg-state__sample {
+  min-height: var(--brulion-touch-target);
+  max-width: 100%;
+}
+
+:root[data-mobile-shell='true'] .cg-state__sample .b-btn {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+

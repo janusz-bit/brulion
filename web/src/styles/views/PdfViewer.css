@@ -201,3 +201,24 @@
   .pdfv-scroll { display: block; height: auto; overflow: visible; background: transparent; padding: 0; }
   .pdfv-page { width: 100%; border: 0; break-after: page; }
 }
+
+:root[data-mobile-shell='true'] .pdfv-hl-dot,
+:root[data-mobile-shell='true'] .pdfv-pin {
+  width: var(--brulion-touch-target);
+  height: var(--brulion-touch-target);
+  min-width: var(--brulion-touch-target);
+  min-height: var(--brulion-touch-target);
+}
+
+:root[data-mobile-shell='true'] .pdfv-pin {
+  margin: -22px 0 0 -22px;
+}
+
+:root[data-mobile-shell='true'] .pdfv-annrow,
+:root[data-mobile-shell='true'] .pdfv-outline__row,
+:root[data-mobile-shell='true'] [data-testid='pdf-cite-input'],
+:root[data-mobile-shell='true'] [data-testid='pdf-page-jump-input'] {
+  min-width: var(--brulion-touch-target);
+  min-height: var(--brulion-touch-target);
+}
+

@@ -623,3 +623,18 @@
     max-height: none;
   }
 }
+
+:root[data-mobile-shell='true'] .flashcard-source-link,
+:root[data-mobile-shell='true'] .flashcards-type-toggle,
+:root[data-mobile-shell='true'] .occlusion-pictures__item,
+:root[data-mobile-shell='true'] .occlusion-list__select,
+:root[data-mobile-shell='true'] .occlusion-stepper button {
+  min-width: var(--brulion-touch-target);
+  min-height: var(--brulion-touch-target);
+}
+
+:root[data-mobile-shell='true'] .occlusion-list__select {
+  display: inline-flex;
+  align-items: center;
+}
+

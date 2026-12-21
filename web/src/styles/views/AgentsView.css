@@ -3742,3 +3742,37 @@
   background: var(--brulion-bg-hover);
   color: var(--brulion-fg);
 }
+
+:root[data-mobile-shell='true'] .t3-starter-chip,
+:root[data-mobile-shell='true'] .t3-composer-control,
+:root[data-mobile-shell='true'] .t3-composer-popover__item,
+:root[data-mobile-shell='true'] .t3-branch-popover__item,
+:root[data-mobile-shell='true'] .t3-context-pill,
+:root[data-mobile-shell='true'] .t3-context-provider-btn,
+:root[data-mobile-shell='true'] .t3-context-branch--interactive,
+:root[data-mobile-shell='true'] .t3-context-select,
+:root[data-mobile-shell='true'] .t3-dock-tool-btn,
+:root[data-mobile-shell='true'] .agents-live-tools__summary-btn,
+:root[data-mobile-shell='true'] .acp-tool-call__summary,
+:root[data-mobile-shell='true'] .acp-tool-call__path-link,
+:root[data-mobile-shell='true'] .acp-tool-call__expand-btn,
+:root[data-mobile-shell='true'] [data-testid='agents-model-picker-btn'],
+:root[data-mobile-shell='true'] [data-testid='agents-mode-picker-btn'] {
+  min-width: var(--brulion-touch-target);
+  min-height: var(--brulion-touch-target);
+  height: auto;
+}
+
+:root[data-mobile-shell='true'] .t3-composer-icon-btn,
+:root[data-mobile-shell='true'] .t3-composer-circle-btn {
+  width: var(--brulion-touch-target);
+  height: var(--brulion-touch-target);
+  min-width: var(--brulion-touch-target);
+  min-height: var(--brulion-touch-target);
+}
+
+:root[data-mobile-shell='true'] .agents-unified .t3-composer__input,
+:root[data-mobile-shell='true'] [data-testid='chat-composer-input'] {
+  min-height: var(--brulion-touch-target);
+}
+

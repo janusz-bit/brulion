@@ -1525,6 +1525,13 @@ export function GraphView() {
                               }
                               strokeWidth={2}
                             />
+                            <circle
+                              className="graph-node-hit"
+                              cx={node.px}
+                              cy={node.py}
+                              r={0}
+                              fill="transparent"
+                            />
                             <text
                               x={safeX}
                               y={safeY}

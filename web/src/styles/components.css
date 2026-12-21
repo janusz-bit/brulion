@@ -156,3 +156,93 @@
 .b-field-group--error .b-field {
   box-shadow: inset 0 0 0 1px var(--brulion-danger);
 }
+
+/* Phone shell touch-target floor (DESIGN.md: interactive controls >= 44 px on mobile). */
+:root[data-mobile-shell='true'] .b-btn,
+:root[data-mobile-shell='true'] .b-btn--sm {
+  min-width: var(--brulion-touch-target);
+  min-height: var(--brulion-touch-target);
+  height: auto;
+}
+
+:root[data-mobile-shell='true'] .b-btn--icon,
+:root[data-mobile-shell='true'] .b-btn--icon.b-btn--sm {
+  width: var(--brulion-touch-target);
+  height: var(--brulion-touch-target);
+  min-width: var(--brulion-touch-target);
+  min-height: var(--brulion-touch-target);
+}
+
+:root[data-mobile-shell='true'] button.b-chip,
+:root[data-mobile-shell='true'] a.b-chip,
+:root[data-mobile-shell='true'] [role='button'].b-chip,
+:root[data-mobile-shell='true'] .b-chip--interactive {
+  box-sizing: border-box;
+  justify-content: center;
+  min-width: var(--brulion-touch-target);
+  min-height: var(--brulion-touch-target);
+  border-block: 9px solid transparent;
+  background-clip: padding-box;
+}
+
+:root[data-mobile-shell='true'] .b-chip.block-chip {
+  box-sizing: border-box;
+  justify-content: center;
+  min-width: var(--brulion-touch-target);
+  min-height: var(--brulion-touch-target);
+  border-block: 10px solid transparent;
+  background-clip: padding-box;
+  margin-block: -6px;
+}
+
+:root[data-mobile-shell='true'] .b-field,
+:root[data-mobile-shell='true'] select.bases-select,
+:root[data-mobile-shell='true'] input[type='range'] {
+  min-width: var(--brulion-touch-target);
+  min-height: var(--brulion-touch-target);
+}
+
+:root[data-mobile-shell='true'] .b-field:not(textarea) {
+  height: auto;
+}
+
+:root[data-mobile-shell='true'] .b-segmented {
+  flex-wrap: wrap;
+  max-width: 100%;
+}
+
+:root[data-mobile-shell='true'] .b-segmented__item,
+:root[data-mobile-shell='true'] .b-segmented__btn,
+:root[data-mobile-shell='true'] .b-seg__btn {
+  min-width: var(--brulion-touch-target);
+  min-height: var(--brulion-touch-target);
+  height: auto;
+}
+
+:root[data-mobile-shell='true'] button.b-switch {
+  min-width: var(--brulion-touch-target);
+  min-height: var(--brulion-touch-target);
+  justify-content: center;
+}
+
+:root[data-mobile-shell='true'] .rbv-icon-btn {
+  width: var(--brulion-touch-target);
+  height: var(--brulion-touch-target);
+  min-width: var(--brulion-touch-target);
+  min-height: var(--brulion-touch-target);
+}
+
+:root[data-mobile-shell='true'] .rbv-quiet-pill,
+:root[data-mobile-shell='true'] .suite-stepper__btn,
+:root[data-mobile-shell='true'] .search-op-chip {
+  min-width: var(--brulion-touch-target);
+  min-height: var(--brulion-touch-target);
+}
+
+:root[data-mobile-shell='true'] .m10a-iconbtn {
+  --m10a-btn: var(--brulion-touch-target);
+  min-width: var(--brulion-touch-target);
+  min-height: var(--brulion-touch-target);
+  height: auto;
+}
+

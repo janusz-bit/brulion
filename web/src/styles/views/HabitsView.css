@@ -379,3 +379,80 @@
 .suite-danger-text-btn {
   color: var(--brulion-danger-text);
 }
+
+:root[data-mobile-shell='true'] .habit-row.habit-row--with-edit {
+  grid-template-columns: minmax(0, 1fr) var(--brulion-touch-target);
+  padding-inline: var(--brulion-space-2);
+}
+
+:root[data-mobile-shell='true'] .habit-row__edit {
+  flex-shrink: 0;
+  width: var(--brulion-touch-target);
+  height: var(--brulion-touch-target);
+  min-width: var(--brulion-touch-target);
+  min-height: var(--brulion-touch-target);
+}
+
+:root[data-mobile-shell='true'] .habit-row__title,
+:root[data-mobile-shell='true'] [data-testid^='habit-numeric-value-'] {
+  display: inline-flex;
+  align-items: center;
+  min-width: var(--brulion-touch-target);
+  min-height: var(--brulion-touch-target);
+}
+
+:root[data-mobile-shell='true'] .habit-heatmap {
+  grid-column: 1 / -1;
+  display: grid;
+  grid-template-columns: repeat(7, var(--brulion-touch-target));
+  gap: 0;
+  max-width: 100%;
+  overflow-x: auto;
+}
+
+:root[data-mobile-shell='true'] .habit-heatmap__dot {
+  box-sizing: border-box;
+  width: var(--brulion-touch-target);
+  height: var(--brulion-touch-target);
+  border: 4px solid transparent;
+  background-clip: padding-box;
+  border-radius: var(--brulion-radius-sm);
+}
+
+:root[data-mobile-shell='true'] .habit-heatmap__dot--skipped {
+  outline: 1px dashed var(--brulion-border-strong);
+  outline-offset: -5px;
+}
+
+:root[data-mobile-shell='true'] .habit-month-card {
+  padding: var(--brulion-space-2);
+}
+
+:root[data-mobile-shell='true'] .habit-month {
+  gap: 0;
+}
+
+:root[data-mobile-shell='true'] .habit-month__cell {
+  box-sizing: border-box;
+  min-width: var(--brulion-touch-target);
+  min-height: var(--brulion-touch-target);
+  border: 1.5px solid transparent;
+  background-clip: padding-box;
+}
+
+:root[data-mobile-shell='true'] .habit-year__grid {
+  grid-template-rows: repeat(7, var(--brulion-touch-target));
+  gap: 2px;
+}
+
+:root[data-mobile-shell='true'] .habit-year__cell {
+  width: var(--brulion-touch-target);
+  height: var(--brulion-touch-target);
+  border-radius: var(--brulion-radius-sm);
+}
+
+:root[data-mobile-shell='true'] .habit-form__weekday {
+  width: var(--brulion-touch-target);
+  height: var(--brulion-touch-target);
+}
+

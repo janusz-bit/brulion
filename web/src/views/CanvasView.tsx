@@ -2075,9 +2075,12 @@ export function CanvasView() {
 
             <div
               className="canvas-stage"
-              style={{
-                transform: `translate(${pan.x}px, ${pan.y}px) scale(${zoom})`,
-              }}
+              style={
+                {
+                  transform: `translate(${pan.x}px, ${pan.y}px) scale(${zoom})`,
+                  '--canvas-zoom': zoom,
+                } as React.CSSProperties
+              }
             >
               {/* Layer 1: Group frames behind edges and cards */}
               {groupNodes.map((node) => {

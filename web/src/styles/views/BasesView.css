@@ -59,3 +59,40 @@
 :root[data-mobile-shell='true'] .base-card .base-card__tabs.b-segmented .base-card__tab {
   flex: 0 0 auto;
 }
+
+:root[data-mobile-shell='true'] .base-table__sort,
+:root[data-mobile-shell='true'] .base-table__cell-btn,
+:root[data-mobile-shell='true'] .base-list__link,
+:root[data-mobile-shell='true'] .base-board__card-title,
+:root[data-mobile-shell='true'] .base-board__move-btn,
+:root[data-mobile-shell='true'] .base-gallery__title,
+:root[data-mobile-shell='true'] [data-testid^='base-board-add-'],
+:root[data-mobile-shell='true'] [data-testid='base-cal-today'],
+:root[data-mobile-shell='true'] [data-testid='base-quick-search'],
+:root[data-mobile-shell='true'] [data-testid='base-sort-select'],
+:root[data-mobile-shell='true'] [data-testid='base-group-select'],
+:root[data-mobile-shell='true'] [data-testid='base-new-row-btn'] {
+  min-width: var(--brulion-touch-target);
+  min-height: var(--brulion-touch-target);
+}
+
+:root[data-mobile-shell='true'] .base-table__sort,
+:root[data-mobile-shell='true'] .base-table__cell-btn,
+:root[data-mobile-shell='true'] .base-list__link,
+:root[data-mobile-shell='true'] .base-board__card-title,
+:root[data-mobile-shell='true'] .base-board__move-btn,
+:root[data-mobile-shell='true'] .base-gallery__title {
+  display: inline-flex;
+  align-items: center;
+}
+
+:root[data-mobile-shell='true'] label:has(> [data-testid^='base-column-toggle-']),
+:root[data-mobile-shell='true'] [data-testid^='base-column-toggle-'] {
+  min-height: var(--brulion-touch-target);
+}
+
+:root[data-mobile-shell='true'] label:has(> [data-testid^='base-column-toggle-']) {
+  display: flex;
+  align-items: center;
+}
+
