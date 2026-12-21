@@ -697,6 +697,10 @@
 .calendar-event-dialog {
   display: flex;
   flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
+  max-height: 100%;
+  overflow: hidden;
 }
 .calendar-event-dialog__header {
   display: flex;
@@ -704,6 +708,7 @@
   justify-content: space-between;
   gap: var(--brulion-space-2);
   padding: var(--brulion-space-3) var(--brulion-space-4);
+  flex-shrink: 0;
 }
 .calendar-event-dialog__head-left {
   display: flex;
@@ -721,6 +726,10 @@
 .calendar-event-dialog__body {
   display: flex;
   flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
   gap: var(--brulion-space-3);
   padding: 0 var(--brulion-space-4) var(--brulion-space-4);
 }
@@ -985,15 +994,37 @@
   background: var(--brulion-agent);
 }
 :root[data-mobile-shell='true'] .calendar-grid {
-  grid-template-columns: 22px repeat(7, minmax(0, 1fr));
-  gap: 3px;
+  grid-template-columns: var(--brulion-touch-target) repeat(7, minmax(var(--brulion-touch-target), 1fr));
+  gap: 0;
+  max-width: 100%;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+:root[data-mobile-shell='true'] .calendar-grid::-webkit-scrollbar {
+  display: none;
+}
+:root[data-mobile-shell='true'] .calendar-weeknum {
+  min-width: var(--brulion-touch-target);
+  min-height: var(--brulion-touch-target);
+  align-items: center;
 }
 :root[data-mobile-shell='true'] .calendar-cell {
+  box-sizing: border-box;
+  min-width: var(--brulion-touch-target);
   min-height: 52px;
   padding: 5px 2px;
+  border: 1.5px solid transparent;
+  background-clip: padding-box;
   align-items: center;
   justify-content: flex-start;
   gap: 3px;
+}
+:root[data-mobile-shell='true'] .calendar-header__period-btn,
+:root[data-mobile-shell='true'] .calendar-add__hint-link {
+  display: inline-flex;
+  align-items: center;
+  min-width: var(--brulion-touch-target);
+  min-height: var(--brulion-touch-target);
 }
 :root[data-mobile-shell='true'] .calendar-cell .calendar-pill,
 :root[data-mobile-shell='true'] .calendar-cell__more {

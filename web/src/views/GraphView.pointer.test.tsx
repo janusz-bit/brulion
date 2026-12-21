@@ -157,6 +157,31 @@ describe('GraphView pointer, wheel and accessibility', () => {
     );
   });
 
+  it('renders visible node dots above the transparent hit-target layer so dense neighbors never steal direct dot taps', async () => {
+    await renderGraph();
+    const svg = screen.getByTestId('graph-svg');
+    const hitLayer = svg.querySelector('.graph-nodes-hit-layer');
+    const visualLayer = svg.querySelector('.graph-nodes-visual-layer');
+    expect(hitLayer).not.toBeNull();
+    expect(visualLayer).not.toBeNull();
+    // Visual dots layer follows hit layer in SVG paint order (so dots sit above hit circles).
+    expect(hitLayer!.compareDocumentPosition(visualLayer!) & Node.DOCUMENT_POSITION_FOLLOWING).toBe(
+      Node.DOCUMENT_POSITION_FOLLOWING,
+    );
+
+    const dot2 = screen.getByTestId('graph-node-dot-n2');
+    fireEvent.pointerDown(dot2, { pointerId: 3, button: 0, clientX: 320, clientY: 220 });
+    fireEvent.pointerUp(svg, { pointerId: 3, clientX: 320, clientY: 220 });
+    expect(screen.getByTestId('graph-node-n2')).toHaveAttribute('data-selected', 'true');
+
+    // Focusing the role="button" node shows a visible focus ring in the visual layer.
+    const node1 = screen.getByTestId('graph-node-n1');
+    act(() => {
+      node1.focus();
+    });
+    expect(screen.getByTestId('graph-node-focus-ring-n1')).toBeInTheDocument();
+  });
+
   it('exposes the nodes to screen readers as named buttons inside a labelled group', async () => {
     await renderGraph();
     const svg = screen.getByTestId('graph-svg');

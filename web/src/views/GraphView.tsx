@@ -328,6 +328,7 @@ export function GraphView() {
   const { usesPill: compact } = useViewport();
 
   const [hoveredId, setHoveredId] = useState<string | null>(null);
+  const [focusedNodeId, setFocusedNodeId] = useState<string | null>(null);
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedTag, setSelectedTag] = useState('');
@@ -977,7 +978,7 @@ export function GraphView() {
   };
 
   const handleNodePointerDown = (
-    event: PointerEvent<SVGGElement>,
+    event: PointerEvent<SVGElement>,
     nodeId: string,
     px: number,
     py: number,
@@ -1036,11 +1037,14 @@ export function GraphView() {
     } catch {
       // Ignore synthetic PointerEvents without active capture.
     }
-    if (drag.kind === 'node' && drag.moved) {
-      const draggedId = drag.nodeId;
-      suppressClickNodeIdRef.current = draggedId;
+    if (drag.kind === 'node') {
+      const targetId = drag.nodeId;
+      if (!drag.moved) {
+        setSelectedNodeId(targetId);
+      }
+      suppressClickNodeIdRef.current = targetId;
       window.setTimeout(() => {
-        if (suppressClickNodeIdRef.current === draggedId) {
+        if (suppressClickNodeIdRef.current === targetId) {
           suppressClickNodeIdRef.current = null;
         }
       }, 0);
@@ -1456,95 +1460,152 @@ export function GraphView() {
                         );
                       })}
 
-                      {[...positionedNodes]
-                        .sort((a, b) => {
+                      {(() => {
+                        const sortedNodes = [...positionedNodes].sort((a, b) => {
                           const aTop = a.id === activeFocusId ? 2 : neighborIds.has(a.id) ? 1 : 0;
                           const bTop = b.id === activeFocusId ? 2 : neighborIds.has(b.id) ? 1 : 0;
                           return aTop - bTop;
-                        })
-                        .map((node) => {
-                        const isSelected = selectedNodeId === node.id;
-                        const isHovered = hoveredId === node.id;
-                        const lit = !activeFocusId || neighborIds.has(node.id);
-                        const nodeRadius = node.isToday ? 8 : isSelected || isHovered ? 7 : 6;
-                        const safeX = Math.min(VIEWBOX_W - 52, Math.max(52, node.px));
-                        const safeY = Math.min(
-                          VIEWBOX_H - 10,
-                          Math.max(22, node.py + nodeRadius + 15),
-                        );
-                        const shortLabel =
-                          node.title.length > 26 ? `${node.title.slice(0, 25)}…` : node.title;
-                        const customFill =
-                          node.groupColor ??
-                          (node.kind === 'tag'
-                            ? 'var(--brulion-warning-text)'
-                            : node.kind === 'attachment'
-                              ? 'var(--brulion-link)'
-                              : undefined);
+                        });
                         return (
-                          <g
-                            key={node.id}
-                            data-graph-node={node.id}
-                            data-testid={`graph-node-${node.id}`}
-                            data-selected={isSelected ? 'true' : 'false'}
-                            role="button"
-                            tabIndex={0}
-                            aria-label={node.title}
-                            style={{ cursor: 'pointer', opacity: lit ? 1 : 0.25 }}
-                            onMouseEnter={() => setHoveredId(node.id)}
-                            onMouseLeave={() => setHoveredId(null)}
-                            onPointerDown={(e) => handleNodePointerDown(e, node.id, node.px, node.py)}
-                            onClick={() => handleSelectNode(node.id)}
-                            onKeyDown={(e) => handleNodeKeyDown(e, node.id)}
-                          >
-                            {isSelected ? (
-                              <circle
-                                cx={node.px}
-                                cy={node.py}
-                                r={node.isToday ? 13 : 11}
-                                fill="var(--brulion-accent-bg)"
-                                stroke="var(--brulion-accent)"
-                                strokeWidth={1.5}
-                              />
-                            ) : null}
-                            <circle
-                              cx={node.px}
-                              cy={node.py}
-                              r={nodeRadius}
-                              fill={
-                                customFill ??
-                                (node.isToday || isSelected
-                                  ? 'var(--brulion-accent)'
-                                  : 'var(--brulion-bg-canvas)')
-                              }
-                              stroke={
-                                customFill ??
-                                (node.isToday || isSelected
-                                  ? 'var(--brulion-accent)'
-                                  : 'var(--brulion-fg)')
-                              }
-                              strokeWidth={2}
-                            />
-                            <text
-                              x={safeX}
-                              y={safeY}
-                              textAnchor="middle"
-                              className="graph-node-label"
-                              data-testid={`graph-node-label-${node.id}`}
-                              fill="var(--brulion-fg)"
-                              stroke="var(--brulion-bg-canvas)"
-                              strokeWidth={4}
-                              strokeLinejoin="round"
-                              paintOrder="stroke"
-                              fontSize="10.5"
-                              fontWeight={isSelected || isHovered ? 600 : 500}
-                              style={{ paintOrder: 'stroke' }}
-                            >
-                              {shortLabel}
-                            </text>
-                          </g>
+                          <>
+                            <g className="graph-nodes-hit-layer">
+                              {sortedNodes.map((node) => {
+                                const isSelected = selectedNodeId === node.id;
+                                return (
+                                  <g
+                                    key={node.id}
+                                    data-graph-node={node.id}
+                                    data-testid={`graph-node-${node.id}`}
+                                    data-selected={isSelected ? 'true' : 'false'}
+                                    role="button"
+                                    tabIndex={0}
+                                    aria-label={node.title}
+                                    style={{ cursor: 'pointer' }}
+                                    onMouseEnter={() => setHoveredId(node.id)}
+                                    onMouseLeave={() => setHoveredId(null)}
+                                    onFocus={() => setFocusedNodeId(node.id)}
+                                    onBlur={() =>
+                                      setFocusedNodeId((cur) => (cur === node.id ? null : cur))
+                                    }
+                                    onPointerDown={(e) =>
+                                      handleNodePointerDown(e, node.id, node.px, node.py)
+                                    }
+                                    onClick={() => handleSelectNode(node.id)}
+                                    onKeyDown={(e) => handleNodeKeyDown(e, node.id)}
+                                  >
+                                    <circle
+                                      className="graph-node-hit"
+                                      cx={node.px}
+                                      cy={node.py}
+                                      r={0}
+                                      fill="transparent"
+                                    />
+                                  </g>
+                                );
+                              })}
+                            </g>
+                            <g className="graph-nodes-visual-layer" aria-hidden="true">
+                              {sortedNodes.map((node) => {
+                                const isSelected = selectedNodeId === node.id;
+                                const isHovered = hoveredId === node.id;
+                                const isFocused = focusedNodeId === node.id;
+                                const lit = !activeFocusId || neighborIds.has(node.id);
+                                const nodeRadius = node.isToday
+                                  ? 8
+                                  : isSelected || isHovered
+                                    ? 7
+                                    : 6;
+                                const safeX = Math.min(VIEWBOX_W - 52, Math.max(52, node.px));
+                                const safeY = Math.min(
+                                  VIEWBOX_H - 10,
+                                  Math.max(22, node.py + nodeRadius + 15),
+                                );
+                                const shortLabel =
+                                  node.title.length > 26
+                                    ? `${node.title.slice(0, 25)}…`
+                                    : node.title;
+                                const customFill =
+                                  node.groupColor ??
+                                  (node.kind === 'tag'
+                                    ? 'var(--brulion-warning-text)'
+                                    : node.kind === 'attachment'
+                                      ? 'var(--brulion-link)'
+                                      : undefined);
+                                return (
+                                  <g key={node.id} style={{ opacity: lit ? 1 : 0.25 }}>
+                                    {isSelected ? (
+                                      <circle
+                                        cx={node.px}
+                                        cy={node.py}
+                                        r={node.isToday ? 13 : 11}
+                                        fill="var(--brulion-accent-bg)"
+                                        stroke="var(--brulion-accent)"
+                                        strokeWidth={1.5}
+                                        pointerEvents="none"
+                                      />
+                                    ) : null}
+                                    {isFocused ? (
+                                      <circle
+                                        data-testid={`graph-node-focus-ring-${node.id}`}
+                                        cx={node.px}
+                                        cy={node.py}
+                                        r={nodeRadius + 5}
+                                        fill="none"
+                                        stroke="var(--brulion-focus-ring)"
+                                        strokeWidth={2}
+                                        pointerEvents="none"
+                                      />
+                                    ) : null}
+                                    <circle
+                                      data-testid={`graph-node-dot-${node.id}`}
+                                      cx={node.px}
+                                      cy={node.py}
+                                      r={nodeRadius}
+                                      fill={
+                                        customFill ??
+                                        (node.isToday || isSelected
+                                          ? 'var(--brulion-accent)'
+                                          : 'var(--brulion-bg-canvas)')
+                                      }
+                                      stroke={
+                                        customFill ??
+                                        (node.isToday || isSelected
+                                          ? 'var(--brulion-accent)'
+                                          : 'var(--brulion-fg)')
+                                      }
+                                      strokeWidth={2}
+                                      style={{ cursor: 'pointer' }}
+                                      onMouseEnter={() => setHoveredId(node.id)}
+                                      onMouseLeave={() => setHoveredId(null)}
+                                      onPointerDown={(e) =>
+                                        handleNodePointerDown(e, node.id, node.px, node.py)
+                                      }
+                                    />
+                                    <text
+                                      x={safeX}
+                                      y={safeY}
+                                      textAnchor="middle"
+                                      className="graph-node-label"
+                                      data-testid={`graph-node-label-${node.id}`}
+                                      fill="var(--brulion-fg)"
+                                      stroke="var(--brulion-bg-canvas)"
+                                      strokeWidth={4}
+                                      strokeLinejoin="round"
+                                      paintOrder="stroke"
+                                      fontSize="10.5"
+                                      fontWeight={isSelected || isHovered ? 600 : 500}
+                                      pointerEvents="none"
+                                      style={{ paintOrder: 'stroke' }}
+                                    >
+                                      {shortLabel}
+                                    </text>
+                                  </g>
+                                );
+                              })}
+                            </g>
+                          </>
                         );
-                      })}
+                      })()}
                     </g>
                   </g>
                 </svg>

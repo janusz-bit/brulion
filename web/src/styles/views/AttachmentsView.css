@@ -155,3 +155,12 @@
   align-items: center;
   gap: var(--brulion-space-2);
 }
+
+:root[data-mobile-shell='true'] .attachment-card__name,
+:root[data-mobile-shell='true'] .attachment-ref-link {
+  display: inline-flex;
+  align-items: center;
+  min-width: var(--brulion-touch-target);
+  min-height: var(--brulion-touch-target);
+}
+

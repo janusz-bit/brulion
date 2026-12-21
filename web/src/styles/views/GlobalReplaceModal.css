@@ -175,3 +175,9 @@
   align-items: center;
   gap: var(--brulion-space-2);
 }
+
+:root[data-mobile-shell='true'] .replace-file-card__head,
+:root[data-mobile-shell='true'] .replace-file-card__left {
+  min-height: var(--brulion-touch-target);
+}
+

@@ -147,4 +147,10 @@
   background: color-mix(in srgb, var(--brulion-warning-text) 22%, transparent);
 }
 .m9b-approve-btn:active { transform: scale(var(--brulion-press-scale)); }
-:root[data-mobile-shell='true'] .m9b-approve-btn { width: 100%; justify-content: center; }
+:root[data-mobile-shell='true'] .m9b-approve-btn { width: 100%; justify-content: center; min-height: var(--brulion-touch-target); }
+
+:root[data-mobile-shell='true'] [data-testid='extensions-restricted-mode-toggle'] {
+  min-width: var(--brulion-touch-target);
+  min-height: var(--brulion-touch-target);
+}
+

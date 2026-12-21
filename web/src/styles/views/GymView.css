@@ -513,3 +513,18 @@
     grid-template-columns: 1fr;
   }
 }
+
+:root[data-mobile-shell='true'] [data-testid^='gym-exercise-toggle-'],
+:root[data-mobile-shell='true'] [data-testid='gym-auto-rest-toggle'],
+:root[data-mobile-shell='true'] [data-testid='gym-volume-week-prev'],
+:root[data-mobile-shell='true'] [data-testid='gym-volume-week-next'] {
+  display: inline-flex;
+  align-items: center;
+  min-width: var(--brulion-touch-target);
+  min-height: var(--brulion-touch-target);
+}
+
+:root[data-mobile-shell='true'] .gym-progress__item {
+  min-height: var(--brulion-touch-target);
+}
+

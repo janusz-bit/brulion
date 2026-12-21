@@ -2807,3 +2807,30 @@
 :root[data-modal-open='true'] .settings-nav::-webkit-scrollbar {
   display: none;
 }
+
+:root[data-mobile-shell='true'] .accent-swatch {
+  min-width: var(--brulion-touch-target);
+  min-height: var(--brulion-touch-target);
+}
+
+:root[data-mobile-shell='true'] .settings-search-input,
+:root[data-mobile-shell='true'] [data-testid='settings-shortcuts-search'] {
+  min-height: var(--brulion-touch-target);
+}
+
+:root[data-mobile-shell='true'] .settings-search-clear {
+  right: 2px;
+  width: var(--brulion-touch-target);
+  height: var(--brulion-touch-target);
+}
+
+:root[data-mobile-shell='true'] [data-testid='settings-license-link'],
+:root[data-mobile-shell='true'] [data-testid='settings-source-link'],
+:root[data-mobile-shell='true'] [data-testid='settings-capture-shortcut-field'],
+:root[data-mobile-shell='true'] [data-testid='snippets-new-btn'] {
+  display: inline-flex;
+  align-items: center;
+  min-width: var(--brulion-touch-target);
+  min-height: var(--brulion-touch-target);
+}
+

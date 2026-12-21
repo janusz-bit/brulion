@@ -350,3 +350,23 @@
   min-height: 0;
   overflow-wrap: anywhere;
 }
+
+.graph-node-hit {
+  r: 0;
+}
+
+:root[data-mobile-shell='true'] .graph-node-hit {
+  r: 30px;
+}
+
+:root[data-mobile-shell='true'] .graph-cockpit-depth__step,
+:root[data-mobile-shell='true'] .graph-preview-pane__link-btn,
+:root[data-mobile-shell='true'] .graph-obsidian-check,
+:root[data-mobile-shell='true'] .graph-group-del {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: var(--brulion-touch-target);
+  min-height: var(--brulion-touch-target);
+}
+

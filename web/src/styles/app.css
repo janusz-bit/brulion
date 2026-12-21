@@ -3761,7 +3761,7 @@ input[type='checkbox'].b-switch:focus-visible {
 .settings-layout--mobile .settings-content-pane .b-btn:not(.b-btn--icon) {
   max-width: 100%;
   height: auto;
-  min-height: 34px;
+  min-height: var(--brulion-touch-target);
   padding-top: 6px;
   padding-bottom: 6px;
   line-height: 1.25;
@@ -3770,7 +3770,7 @@ input[type='checkbox'].b-switch:focus-visible {
 }
 
 .settings-layout--mobile .settings-content-pane .b-btn--sm:not(.b-btn--icon) {
-  min-height: 30px;
+  min-height: var(--brulion-touch-target);
   padding-top: 5px;
   padding-bottom: 5px;
 }
