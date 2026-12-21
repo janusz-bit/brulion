@@ -7,6 +7,9 @@
 use std::collections::HashSet;
 
 use brulion_app_editor::blockmove::{BlockPlace, apply_move_step, plan_block_move};
+use brulion_app_editor::blocktext::{
+    BlockView, missing_closing_fence, shape_of, snap_to_character, without_task_marker,
+};
 use brulion_app_editor::model::{block_sources, match_blocks};
 use brulion_dates::{
     Date, DateSpec, clock_time, format_human, format_recurrence, iso_date, parse_recurrence,
@@ -25,10 +28,10 @@ use brulion_markdown::{
 };
 
 use crate::protocol::{
-    EditorBlock, EditorBlockKind, EditorCommand, MarginTick, MarginTickKind, MoveDirection,
-    NoteMode, OutlineHeading, RpcError, UiLanguage,
+    EditorBlock, EditorBlockKind, EditorCommand, EditorFocus, MarginTick, MarginTickKind,
+    MoveDirection, NoteMode, OutlineHeading, RpcError, UiLanguage,
 };
-use crate::utf16::utf16_to_byte_offset;
+use crate::utf16::{byte_to_utf16_offset, utf16_to_byte_offset};
 
 /// Maximum undo deltas retained per open page editor session.
 const MAX_UNDO_HISTORY: usize = 200;
@@ -54,6 +57,8 @@ pub struct CommandOutcome {
     /// `updateBlock` found its block changed under the typing: the id of the new block that
     /// holds what was typed (`EditorStateResult::draft_kept_as`).
     pub draft_kept_as: Option<String>,
+    /// `pasteMarkdown`: the block and caret to edit next (`EditorStateResult::focus`).
+    pub focus: Option<EditorFocus>,
 }
 
 impl PageEditorSession {
@@ -255,6 +260,7 @@ impl PageEditorSession {
                     source_changed: false,
                     source: self.last_synced_source.clone(),
                     draft_kept_as: None,
+                    focus: None,
                 })
             }
             EditorCommand::ToggleBlockTask { block_id } => {
@@ -284,6 +290,14 @@ impl PageEditorSession {
                 let changed = self.record_delta(&before);
                 Ok(self.finish_outcome(changed))
             }
+            EditorCommand::PasteMarkdown {
+                block_id,
+                base_text,
+                text,
+                from,
+                to,
+                markdown,
+            } => self.paste_markdown(block_id, base_text.as_deref(), text, (*from, *to), markdown),
             EditorCommand::SplitBlock { block_id, offset } => {
                 let idx = self
                     .resolve_block_index(block_id)
@@ -311,6 +325,7 @@ impl PageEditorSession {
                         source_changed: false,
                         source: self.last_synced_source.clone(),
                         draft_kept_as: None,
+                        focus: None,
                     });
                 }
                 let before = self.doc.version();
@@ -401,6 +416,7 @@ impl PageEditorSession {
                         source_changed: false,
                         source: self.last_synced_source.clone(),
                         draft_kept_as: None,
+                        focus: None,
                     })
                 }
             }
@@ -436,6 +452,7 @@ impl PageEditorSession {
                         source_changed: false,
                         source: self.last_synced_source.clone(),
                         draft_kept_as: None,
+                        focus: None,
                     })
                 }
             }
@@ -704,6 +721,7 @@ impl PageEditorSession {
                     source_changed: false,
                     source: self.last_synced_source.clone(),
                     draft_kept_as: None,
+                    focus: None,
                 })
             }
             EditorCommand::Redo => {
@@ -719,6 +737,7 @@ impl PageEditorSession {
                     source_changed: false,
                     source: self.last_synced_source.clone(),
                     draft_kept_as: None,
+                    focus: None,
                 })
             }
         }
@@ -1017,6 +1036,195 @@ impl PageEditorSession {
         headings
     }
 
+    /// `pasteMarkdown` (see [`EditorCommand::PasteMarkdown`]): the rules of the editor
+    /// controller's `paste_text`, on the text the editor shows (after a task marker). `range` is
+    /// in UTF-16 code units of `text`.
+    fn paste_markdown(
+        &mut self,
+        block_id: &str,
+        base_text: Option<&str>,
+        text: &str,
+        range: (usize, usize),
+        markdown: &str,
+    ) -> Result<CommandOutcome, RpcError> {
+        let target = self
+            .resolve_block_index(block_id)
+            .ok_or_else(|| RpcError::not_found(format!("Block not found: {block_id}")))?;
+        let before = self.doc.version();
+        // The draft goes in first, as `updateBlock` puts it: a block changed meanwhile keeps its
+        // text, and the draft, with the paste, becomes a block of its own below it.
+        let (marker, shown) = split_task_marker(&self.doc.at(target).body);
+        let (marker, shown) = (marker.to_owned(), shown.to_owned());
+        let mut kept_as = None;
+        let idx = match base_text {
+            Some(base) if shown != base && shown != text => {
+                let entry = self.doc.at(target);
+                let (depth, list_item) = (entry.depth, entry.kind == BlockKind::ListItem);
+                let body = format_new_block_body(text, !marker.is_empty());
+                let placed = self.doc.insert_after(Some(target), &body, depth, list_item);
+                let Some(new) = placed.focus.filter(|&i| i < self.doc.count()) else {
+                    return Err(RpcError::internal("The pasted block could not be placed"));
+                };
+                kept_as = Some(format!("blk-{}", self.doc.at(new).uid));
+                new
+            }
+            _ => {
+                if shown != text {
+                    let body = if !marker.is_empty() && match_task_marker(text, 0).is_none() {
+                        format!("{marker}{text}")
+                    } else {
+                        text.to_owned()
+                    };
+                    self.doc.set_body(target, &body);
+                }
+                target
+            }
+        };
+        let from = utf16_to_byte_offset(text, range.0);
+        let to = utf16_to_byte_offset(text, range.1.max(range.0));
+        let (row, caret) = self.paste_into(idx, from, to, markdown);
+        let focus = EditorFocus {
+            block_id: format!("blk-{}", self.doc.at(row).uid),
+            offset: caret,
+        };
+        let changed = self.record_delta(&before);
+        let mut outcome = self.finish_outcome(changed);
+        outcome.draft_kept_as = kept_as;
+        outcome.focus = Some(focus);
+        Ok(outcome)
+    }
+
+    /// Paste `markdown` over `from..to` (bytes, snapped to characters) of the shown text of block
+    /// `idx`. The block and caret (UTF-16 code units of its shown text) to edit next.
+    fn paste_into(&mut self, idx: usize, from: usize, to: usize, markdown: &str) -> (usize, usize) {
+        let entry = self.doc.at(idx).clone();
+        let (marker, shown) = split_task_marker(&entry.body);
+        let (marker, shown) = (marker.to_owned(), shown.to_owned());
+        let from = snap_to_character(&shown, from.min(shown.len()));
+        let to = from.max(snap_to_character(&shown, to.min(shown.len())));
+        let whole = from == 0 && to == shown.len();
+        let view = shape_of(&entry).view;
+        // Between the fence lines of code written in a text block the text goes in as code.
+        let text_block = matches!(view, BlockView::Text | BlockView::Heading)
+            && !inside_own_fence(&entry.body, marker.len() + from, marker.len() + to);
+        let mut markdown = markdown
+            .replace("\r\n", "\n")
+            .replace('\r', "\n")
+            .trim_end_matches('\n')
+            .to_owned();
+        // One list item brings its text, not its marker ("- - one"). Pasted over the whole text
+        // of a list item, a task or a code, table… item becomes that block; over the whole text
+        // of a paragraph, the paragraph becomes that list item. A numbered item stays text:
+        // "2025. rok" is more often text than a list.
+        if text_block {
+            let probe = BlockDocument::new(&markdown);
+            if probe.count() == 1
+                && probe.at(0).kind == BlockKind::ListItem
+                && !probe
+                    .at(0)
+                    .prefix
+                    .trim()
+                    .starts_with(|c: char| c.is_ascii_digit())
+            {
+                let item = probe.at(0);
+                let item_text = is_plain_text(item);
+                if whole
+                    && entry.kind == BlockKind::ListItem
+                    && (item.task_status.is_some() || !item_text)
+                {
+                    self.doc.set_body(idx, &with_closed_fence(&item.body));
+                    let row = self.doc.index_of_uid(entry.uid).unwrap_or(idx);
+                    return (row, shown_len(self.doc.at(row)));
+                }
+                let becomes_item =
+                    whole && entry.kind == BlockKind::Paragraph && view == BlockView::Text;
+                if !becomes_item && (item_text || !markdown.contains('\n')) {
+                    markdown = without_task_marker(item);
+                }
+            }
+        }
+        let paste_doc = BlockDocument::new(&markdown);
+        // One block goes in as text — unless it is a code block, table… pasted between other text.
+        let one_text_block = paste_doc.count() < 2
+            && (paste_doc.is_empty() || is_plain_text(paste_doc.at(0)) || whole);
+        if !markdown.contains('\n') || !text_block || one_text_block {
+            let pasted = format!("{}{markdown}{}", &shown[..from], &shown[to..]);
+            self.doc.set_body(idx, &format!("{marker}{pasted}"));
+            let row = self.doc.index_of_uid(entry.uid).unwrap_or(idx);
+            let now_shown = split_task_marker(&self.doc.at(row).body).1;
+            // The caret after the paste; at the end when the block's text took another shape (a
+            // paragraph that became a list item).
+            let caret = if now_shown == pasted {
+                byte_to_utf16_offset(now_shown, from + markdown.len())
+            } else {
+                shown_len(self.doc.at(row))
+            };
+            return (row, caret);
+        }
+        let prefix = &shown[..from];
+        let suffix = shown[to..].to_owned();
+        let first = paste_doc.at(0);
+        // Only plain text joins the text around the caret: a code block, table, quote… glued to it
+        // ("a```js", "```bc") would no longer be one.
+        let join_first = prefix.is_empty() || is_plain_text(first);
+        let first_text = if !join_first {
+            prefix.to_owned()
+        } else if prefix.is_empty()
+            && marker.is_empty()
+            && entry.kind == BlockKind::Paragraph
+            && view == BlockView::Text
+            && first.kind == BlockKind::ListItem
+            && first.depth == 0
+        {
+            // A list pasted at the start of a paragraph: the paragraph becomes its first item.
+            paste_doc.block_source(0).to_owned()
+        } else if !marker.is_empty() && prefix.is_empty() {
+            format!("{marker}{}", without_task_marker(first))
+        } else {
+            format!("{marker}{prefix}{}", first.body)
+        };
+        self.doc.set_body(idx, &first_text);
+        let current = self.doc.index_of_uid(entry.uid).unwrap_or(idx);
+        let anchor = self.doc.at(current);
+        let base_depth = anchor.depth;
+        let into_list = anchor.kind == BlockKind::ListItem;
+        let first_depth = paste_doc.at(0).depth;
+        let mut last = current;
+        for k in usize::from(join_first)..paste_doc.count() {
+            let e = paste_doc.at(k);
+            let depth = base_depth + e.depth.saturating_sub(first_depth);
+            let list_item = into_list || e.kind == BlockKind::ListItem;
+            let body = with_closed_fence(&e.body);
+            if let Some(f) = self
+                .doc
+                .insert_after(Some(last), &body, depth, list_item)
+                .focus
+                .filter(|&f| f < self.doc.count())
+            {
+                last = f;
+            }
+        }
+        let mut caret = shown_len(self.doc.at(last));
+        if !suffix.is_empty() {
+            if is_plain_text(self.doc.at(last)) {
+                let joined = format!("{}{suffix}", self.doc.at(last).body);
+                self.doc.set_body(last, &joined);
+            } else {
+                let depth = self.doc.at(last).depth;
+                if let Some(f) = self
+                    .doc
+                    .insert_after(Some(last), &suffix, depth, into_list)
+                    .focus
+                    .filter(|&f| f < self.doc.count())
+                {
+                    last = f;
+                    caret = 0;
+                }
+            }
+        }
+        (last, caret)
+    }
+
     fn record_delta(&mut self, before: &brulion_markdown::Version) -> bool {
         let delta = self.doc.diff_from(before);
         if delta.is_empty() {
@@ -1038,6 +1246,7 @@ impl PageEditorSession {
             source_changed: changed,
             source,
             draft_kept_as: None,
+            focus: None,
         }
     }
 
@@ -1129,6 +1338,42 @@ fn strip_completion_tokens(text: &str) -> String {
         }
     }
     out
+}
+
+/// A block's body split into its task marker (`[ ] `, `TODO `; empty when none) and the text the
+/// editor shows after it.
+fn split_task_marker(body: &str) -> (&str, &str) {
+    let at = match_task_marker(body, 0).map_or(0, |m| m.content_start);
+    body.split_at(at)
+}
+
+/// The length of a block's shown text in UTF-16 code units.
+fn shown_len(entry: &brulion_markdown::BlockEntry) -> usize {
+    let shown = split_task_marker(&entry.body).1;
+    byte_to_utf16_offset(shown, shown.len())
+}
+
+fn is_plain_text(entry: &brulion_markdown::BlockEntry) -> bool {
+    shape_of(entry).view == BlockView::Text
+}
+
+/// The body with its closing fence when a fence in it is not closed.
+fn with_closed_fence(body: &str) -> String {
+    let closing = missing_closing_fence(body);
+    if closing.is_empty() {
+        body.to_owned()
+    } else {
+        format!("{body}\n{closing}")
+    }
+}
+
+/// Whether `from..to` (bytes) of `body` lies between the fence lines of code written in it.
+fn inside_own_fence(body: &str, from: usize, to: usize) -> bool {
+    let from = snap_to_character(body, from.min(body.len()));
+    let to = snap_to_character(body, to.clamp(from, body.len())).max(from);
+    missing_closing_fence(body).is_empty()
+        && (!missing_closing_fence(&body[..from]).is_empty()
+            || !missing_closing_fence(&body[to..]).is_empty())
 }
 
 fn format_new_block_body(text: &str, is_task: bool) -> String {

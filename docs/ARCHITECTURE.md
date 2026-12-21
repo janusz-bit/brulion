@@ -27,7 +27,7 @@ live desktop remote control (`brulion-cli app …`) — see `docs/CLI.md`.
 ┌──── web/ (React 19, TypeScript, Vite) ─────────────────────────────────────────────────────┐
 │ components · views · shell · rpc · store · styles (Nocny 2 tokens) · i18n/{en,pl,de}.ts    │
 ├──── Typed JSON-RPC & ShellEvent contract (brulion-app-shell) ──────────────────────────────┤
-│ 224 RPC methods & events; TypeScript generated into web/src/rpc/protocol.generated.ts      │
+│ 225 RPC methods & events; TypeScript generated into web/src/rpc/protocol.generated.ts      │
 ├──── Platform hosts ────────────────────────────────────────────────────────────────────────┤
 │ src-tauri/ (Linux, Windows, macOS, Android + plugins/brulion-android Kotlin plugin)        │
 │ src-wasm/  (brulion-wasm: MemFs + BrowserClock over wasm-bindgen)                          │

@@ -197,6 +197,7 @@ pub fn find_handler(id: &str) -> Option<Handler> {
         "app.drag" => app::app_drag,
         "app.scroll" => app::app_scroll,
         "app.type" => app::app_type,
+        "app.paste" => app::app_paste,
         "app.key" => app::app_key,
         "app.wait" => app::app_wait,
         "app.quit" => app::app_quit,

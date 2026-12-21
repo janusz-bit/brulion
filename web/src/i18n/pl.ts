@@ -679,6 +679,7 @@ export const pl = {
   shortcutToggleTask: 'Przełącz zadanie bloku',
   shortcutToggleFold: 'Zwiń lub rozwiń poddrzewo',
   shortcutUndoRedo: 'Cofnij / ponów w edytorze',
+  shortcutPastePlain: 'Wklej jako zwykły tekst',
   shortcutFlipCard: 'Odwróć kartę fiszki',
   shortcutRateCard: 'Oceń fiszkę: Ponownie / Trudna / Dobra / Łatwa',
   // The Bases table as a keyboard grid: the shortcuts list's group (BasesView.tsx has the keys).
@@ -5930,6 +5931,10 @@ export const pl = {
   persistenceSaveErrorBody: "Pamięć przeglądarki może być pełna lub niedostępna. Zmiany pozostają otwarte w tej karcie, dopóki zapis nie zadziała ponownie; wyeksportuj migawkę JSON, aby zachować kopię.",
   webviewRecoveredToast: "Widok przestał działać i został wczytany ponownie. To, co było właśnie wpisywane, mogło przepaść.",
   webviewRecoveredMemoryToast: "Widok zajął za dużo pamięci i został wczytany ponownie. To, co było właśnie wpisywane, mogło przepaść.",
+  pasteHtmlFailed: "Nie udało się przekształcić wklejonego tekstu — wklejono zwykły tekst.",
+  pasteHtmlTooLarge: "Schowek jest za duży do przekształcenia (ponad 4 MB) — wklejono zwykły tekst.",
+  pasteHtmlImagesDropped: "Pominięto obrazy ze schowka: {count} (zostają tylko adresy z sieci).",
+  pastePlainUnavailable: "Ten system nie wkleja zwykłego tekstu tym skrótem — użyj zwykłego wklejania.",
   draftKeptBesideToast: "Ten blok zmienił się w pliku, kiedy w nim pisano. To, co wpisano, jest w osobnym bloku pod nim.",
   draftKeptAfterRemovalToast: "Blok, w którym pisano, zniknął z pliku. To, co wpisano, zostało jako nowy blok.",
   sourceDraftMergedToast: "Ta notatka zmieniła się w pliku, kiedy w niej pisano. Są w niej teraz obie zmiany.",

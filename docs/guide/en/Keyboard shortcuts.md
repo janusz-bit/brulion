@@ -74,7 +74,8 @@ A new shortcut works right away across the whole app: the palette and the button
 | Ctrl+Shift+A | AI: rewrite the selected text or the block (with the AI assistant on: [[AI#AI in the editor]]) |
 | Ctrl+Z, Ctrl+Y | undo / redo |
 | Ctrl+C / Ctrl+X | copy / cut the selected text of the block (exactly, with non-breaking spaces) |
-| Ctrl+V | paste: Markdown with several blocks becomes blocks, a copied list item is pasted without a second marker, text from a web page arrives with its lists and headings; a picture or files as attachments |
+| Ctrl+V | paste: text copied from a web page, a word processor or an email arrives as Markdown — its lists become blocks (a single list item without a second marker), with its headings, links and bold; a picture or files as attachments; plain text goes in as it is |
+| Ctrl+Shift+V | paste as plain text (no conversion) |
 | Ctrl+A | select the block's text; a second time: all blocks of the page |
 | Shift+↑ / Shift+↓ | select text; on the first / last line, once the selection reaches the edge of the block: select this block and the previous / next one |
 | Esc | close the suggestions, then stop editing and select the block |

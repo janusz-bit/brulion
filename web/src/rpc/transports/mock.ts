@@ -5403,6 +5403,7 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
         let mode = page.mode;
         let content = page.content;
         let draftKeptAs: string | undefined;
+        let pasteFocus: { blockId: string; offset: number } | undefined;
         const cmd = p.command;
 
         if (cmd.type === 'undo') {
@@ -5441,8 +5442,10 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
 
           switch (cmd.type) {
             case 'appendBlock': {
+              // As the shell: an empty text appends an empty block (a rich-text paste into the
+              // add-a-block row pastes into it).
               const text = cmd.text.trim();
-              if (text.length > 0) {
+              {
                 pushUndoSnapshot(page);
                 blocks.push({
                   id: nextId('blk'),
@@ -5820,6 +5823,53 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
               }
               break;
             }
+            case 'pasteMarkdown': {
+              // Mock only: the common shapes of Rust's `PasteMarkdown` (`editor.rs`). Lines of
+              // the Markdown are blocks ("- " / "  - " list markers dropped, relative depth
+              // kept); one line goes in as text; the first joins the text before the caret, the
+              // text after it goes to the end of the last.
+              const idx = blocks.findIndex((b) => b.id === cmd.blockId);
+              if (idx < 0) throw new Error(`Block not found: ${cmd.blockId}`);
+              pushUndoSnapshot(page);
+              const anchor = blocks[idx]!;
+              const from = Math.max(0, Math.min(cmd.text.length, cmd.from));
+              const to = Math.max(from, Math.min(cmd.text.length, cmd.to));
+              const items = cmd.markdown
+                .replace(/\r\n?/g, '\n')
+                .split('\n')
+                .filter((line) => line.trim().length > 0)
+                .map((line) => {
+                  const m = /^(\s*)(?:[-*+]|\d{1,9}[.)])\s+(.*)$/.exec(line);
+                  return m
+                    ? { depth: Math.floor(m[1]!.replace(/\t/g, '  ').length / 2), text: m[2]! }
+                    : { depth: 0, text: line };
+                });
+              const before = cmd.text.slice(0, from);
+              const after = cmd.text.slice(to);
+              if (items.length <= 1) {
+                const inserted = items[0]?.text ?? '';
+                blocks[idx] = { ...anchor, text: `${before}${inserted}${after}` };
+                pasteFocus = { blockId: anchor.id, offset: before.length + inserted.length };
+              } else {
+                blocks[idx] = { ...anchor, text: `${before}${items[0]!.text}` };
+                let at = idx;
+                for (const item of items.slice(1)) {
+                  at += 1;
+                  blocks.splice(at, 0, {
+                    id: nextId('blk'),
+                    indent: Math.min(6, anchor.indent + item.depth - items[0]!.depth),
+                    text: item.text,
+                    isTask: false,
+                    done: false,
+                  });
+                }
+                const last = blocks[at]!;
+                pasteFocus = { blockId: last.id, offset: last.text.length };
+                blocks[at] = { ...last, text: `${last.text}${after}` };
+              }
+              mutated = true;
+              break;
+            }
             case 'toggleBlockFold': {
               blocks = blocks.map((b) =>
                 b.id === cmd.blockId ? { ...b, collapsed: !b.collapsed } : b,
@@ -5885,6 +5935,7 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
           blocks,
           source: content,
           ...(draftKeptAs ? { draftKeptAs } : {}),
+          ...(pasteFocus ? { focus: pasteFocus } : {}),
         });
       }
 
@@ -9951,6 +10002,121 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
           }
         }
         return reply<'editor.headings'>({ items: items.slice(0, 40) });
+      }
+
+      case 'editor.pasteHtml': {
+        // Mock only: a small DOMParser subset of Rust's `pasted_html_to_markdown` (paragraphs,
+        // headings, lists, bold, italic, links to http(s)/mailto, absolute http(s) pictures) so
+        // the editor's paste paths can be exercised without the shell. The real converter and its
+        // sanitising are `brulion-io` (tested there).
+        const p = params as RpcParams<'editor.pasteHtml'>;
+        const text = p.text ?? '';
+        const limit = 4 * 1024 * 1024;
+        const bytes = (value: string) => new TextEncoder().encode(value).length;
+        if (bytes(p.html) > limit || bytes(text) > limit) {
+          return reply<'editor.pasteHtml'>({ outcome: 'tooLarge', droppedImages: 0 });
+        }
+        if (p.html.includes('<meta name="generator" content="Brulion">')) {
+          return reply<'editor.pasteHtml'>({ outcome: 'ownCopy', droppedImages: 0 });
+        }
+        if (/(^|\n)[ \t]*([-*+] |\d{1,9}[.)] |#{1,6} |>|```)|\[\[|\]\(|\*\*|`/.test(text)) {
+          return reply<'editor.pasteHtml'>({ outcome: 'textIsMarkdown', droppedImages: 0 });
+        }
+        let droppedImages = 0;
+        const escape = (value: string) =>
+          value.replace(/\s+/g, ' ').replace(/([\\`*_[\]])/g, '\\$1').replace(/<(?=[A-Za-z/!?])/g, '\\<');
+        const inline = (node: Node): string => {
+          if (node.nodeType === Node.TEXT_NODE) return escape(node.textContent ?? '');
+          if (!(node instanceof Element)) return '';
+          const inner = () => Array.from(node.childNodes).map(inline).join('');
+          switch (node.tagName.toLowerCase()) {
+            case 'script':
+            case 'style':
+              return '';
+            case 'b':
+            case 'strong':
+              return `**${inner()}**`;
+            case 'i':
+            case 'em':
+              return `*${inner()}*`;
+            case 'br':
+              return '\n';
+            case 'a': {
+              const href = (node.getAttribute('href') ?? '').trim();
+              return /^(https?:\/\/[^\s]+|mailto:[^\s]+)$/i.test(href) ? `[${inner()}](${href})` : inner();
+            }
+            case 'img': {
+              const src = (node.getAttribute('src') ?? '').trim();
+              if (/^https?:\/\/[^\s]+$/i.test(src)) return `![${escape(node.getAttribute('alt') ?? '')}](${src})`;
+              droppedImages += 1;
+              return '';
+            }
+            default:
+              return inner();
+          }
+        };
+        const blocks: string[] = [];
+        const walk = (node: Node, depth: number) => {
+          if (!(node instanceof Element)) {
+            const t = inline(node).trim();
+            if (t) blocks.push(t);
+            return;
+          }
+          const tag = node.tagName.toLowerCase();
+          if (tag === 'ul' || tag === 'ol') {
+            let n = 0;
+            for (const li of Array.from(node.children)) {
+              n += 1;
+              const own = Array.from(li.childNodes)
+                .filter((c) => !(c instanceof Element && /^(ul|ol)$/i.test(c.tagName)))
+                .map(inline)
+                .join('')
+                .trim();
+              blocks.push(`${'  '.repeat(depth)}${tag === 'ol' ? `${n}.` : '-'} ${own}`);
+              for (const sub of Array.from(li.children)) {
+                if (/^(ul|ol)$/i.test(sub.tagName)) walk(sub, depth + 1);
+              }
+            }
+          } else if (/^h[1-6]$/.test(tag)) {
+            blocks.push(`${'#'.repeat(Number(tag[1]))} ${inline(node).trim()}`);
+          } else if (tag === 'p' || tag === 'div' || tag === 'li') {
+            const hasBlocks = Array.from(node.children).some((c) =>
+              /^(p|div|ul|ol|h[1-6])$/i.test(c.tagName),
+            );
+            if (hasBlocks) {
+              for (const child of Array.from(node.childNodes)) walk(child, depth);
+            } else {
+              const t = inline(node).trim();
+              if (t) blocks.push(t);
+            }
+          } else if (tag !== 'script' && tag !== 'style') {
+            const t = inline(node).trim();
+            if (t) blocks.push(t);
+          }
+        };
+        const doc = new DOMParser().parseFromString(p.html, 'text/html');
+        // Inline nodes side by side are one paragraph.
+        let line = '';
+        const endLine = () => {
+          if (line.trim()) blocks.push(line.trim());
+          line = '';
+        };
+        for (const child of Array.from(doc.body.childNodes)) {
+          if (child instanceof Element && /^(p|div|ul|ol|li|h[1-6])$/i.test(child.tagName)) {
+            endLine();
+            walk(child, 0);
+          } else {
+            line += inline(child);
+          }
+        }
+        endLine();
+        const markdown = blocks.join('\n').trim();
+        if (!markdown) return reply<'editor.pasteHtml'>({ outcome: 'empty', droppedImages });
+        const words = (value: string) => value.replace(/\\([!-/:-@[-`{-~])/g, '$1').split(/\s+/).filter(Boolean).join(' ');
+        if (words(markdown) === words(text)) {
+          return reply<'editor.pasteHtml'>({ outcome: 'noStructure', droppedImages });
+        }
+        return reply<'editor.pasteHtml'>({ outcome: 'converted', markdown, droppedImages });
       }
 
       case 'editor.inputRule': {

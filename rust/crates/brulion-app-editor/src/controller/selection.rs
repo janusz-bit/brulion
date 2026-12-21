@@ -570,7 +570,7 @@ fn add_run(runs: &mut Vec<RowRange>, range: RowRange) {
 /// other app — Obsidian, a code editor, this app — meant)? Also what only this dialect writes and
 /// an HTML rendering loses: block ids, `key:: value` properties, task and reminder signifiers,
 /// display formulas, footnotes. (PCRE2's `\d` and `\s` were ASCII: written out here.)
-pub(crate) fn looks_like_markdown(text: &str) -> bool {
+pub fn looks_like_markdown(text: &str) -> bool {
     static BLOCK: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(r"(^|\n)[ \t]*([-*+][ \t]|[0-9]{1,9}[.)][ \t]|#{1,6}[ \t]|>|```|~~~|\||[A-Za-z0-9_-]+::)").unwrap()
     });
@@ -585,7 +585,7 @@ pub(crate) fn looks_like_markdown(text: &str) -> bool {
 
 /// HTML this app put on the clipboard (io::clipboardHtml marks it with its generator): its text
 /// is the Markdown it was made from — also after a restart, when the last copy is not known.
-pub(crate) fn is_own_html(html: &str) -> bool {
+pub fn is_own_html(html: &str) -> bool {
     html.contains("<meta name=\"generator\" content=\"Brulion\">")
 }
 

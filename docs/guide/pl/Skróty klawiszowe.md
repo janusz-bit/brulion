@@ -74,7 +74,8 @@ Nowy skrót działa od razu w całej aplikacji: paleta i podpowiedzi przy przyci
 | Ctrl+Shift+A | AI: przepisz zaznaczony tekst albo blok (z włączonym Asystentem AI: [[AI#AI w edytorze]]) |
 | Ctrl+Z, Ctrl+Y | cofnij / ponów |
 | Ctrl+C / Ctrl+X | kopiuj / wytnij zaznaczony tekst bloku (dokładnie, z twardymi spacjami) |
-| Ctrl+V | wklej: Markdown z kilkoma blokami staje się blokami, skopiowany punkt listy wkleja się bez drugiego znacznika, tekst ze strony WWW przychodzi z listami i nagłówkami; obraz lub pliki jako załączniki |
+| Ctrl+V | wklej: tekst skopiowany ze strony WWW, edytora dokumentów albo poczty przychodzi jako Markdown — jego listy stają się blokami (jeden punkt listy bez drugiego znacznika), z nagłówkami, linkami i pogrubieniami; obraz lub pliki jako załączniki; zwykły tekst wkleja się tak, jak jest |
+| Ctrl+Shift+V | wklej jako zwykły tekst (bez przekształcania) |
 | Ctrl+A | zaznacz tekst bloku; drugi raz: wszystkie bloki strony |
 | Shift+↑ / Shift+↓ | zaznacz tekst; na pierwszej / ostatniej linii, gdy zaznaczenie dojdzie do brzegu bloku: zaznacz ten blok i poprzedni / następny |
 | Esc | zamknij podpowiedzi, potem zakończ edycję i zaznacz blok |

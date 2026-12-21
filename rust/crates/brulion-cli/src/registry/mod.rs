@@ -2,7 +2,7 @@
 //! argv parser ([`crate::args`]), the generated help, `schema` (JSON Schema) and the MCP server's
 //! `tools/list` all come from it.
 //!
-//! The descriptors are [`defs::COMMANDS`] (200 commands, in help order); the handlers
+//! The descriptors are [`defs::COMMANDS`] (201 commands, in help order); the handlers
 //! are [`crate::commands::handler_for`]'s.
 
 mod defs;

@@ -53,6 +53,7 @@ const SHORTCUT_CATEGORIES: ShortcutCategory[] = [
       { id: 'task', keys: ['Ctrl', 'Enter'], labelKey: 'shortcutToggleTask' },
       { id: 'fold', keys: ['Ctrl', '.'], labelKey: 'shortcutToggleFold' },
       { id: 'undo', keys: ['Ctrl', 'Z'], labelKey: 'shortcutUndoRedo' },
+      { id: 'paste-plain', keys: ['Ctrl', 'Shift', 'V'], labelKey: 'shortcutPastePlain' },
     ],
   },
   {

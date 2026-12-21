@@ -149,6 +149,7 @@ import {
   type EditorCommand,
   type EditorHeadingRefDto,
   type EditorInputRuleResult,
+  type EditorPasteHtmlResult,
   type EditorStateResult,
   type EncryptionDecryptInlineResult,
   type EncryptionEncryptInlineResult,
@@ -1757,6 +1758,11 @@ export interface AppState {
     cursor: number,
     sourceMode?: boolean,
   ) => Promise<EditorInputRuleResult | null>;
+  /**
+   * `editor.pasteHtml`: the Markdown of HTML pasted from the clipboard (`htmlPaste.ts`). Throws
+   * when the shell cannot be asked or fails, so the editor can say it kept the plain text.
+   */
+  pasteHtml: (html: string, text: string) => Promise<EditorPasteHtmlResult>;
   mutateTable: (
     pageId: string,
     tableIndex: number,
@@ -9906,6 +9912,12 @@ export const useAppStore = create<AppState>((set, get) => ({
     } catch {
       return null;
     }
+  },
+
+  pasteHtml: async (html, text) => {
+    const { client } = get();
+    if (!client) throw new Error('No connection to the app shell');
+    return client.call('editor.pasteHtml', { html, text });
   },
 
   mutateTable: async (pageId, tableIndex, op) => {

@@ -402,6 +402,87 @@ describe('a laid-out window', () => {
   });
 });
 
+describe('paste', () => {
+  /** jsdom has neither: the engines the app runs in have both. */
+  class FakeDataTransfer {
+    private readonly data = new Map<string, string>();
+    readonly files: File[] = [];
+    readonly items: DataTransferItem[] = [];
+    setData(type: string, value: string) {
+      this.data.set(type, value);
+    }
+    getData(type: string) {
+      return this.data.get(type) ?? '';
+    }
+    get types() {
+      return [...this.data.keys()];
+    }
+  }
+  class FakeClipboardEvent extends Event {
+    readonly clipboardData: FakeDataTransfer | null;
+    constructor(type: string, init: EventInit & { clipboardData?: FakeDataTransfer }) {
+      super(type, init);
+      this.clipboardData = init.clipboardData ?? null;
+    }
+  }
+
+  beforeEach(() => {
+    vi.stubGlobal('DataTransfer', FakeDataTransfer);
+    vi.stubGlobal('ClipboardEvent', FakeClipboardEvent);
+  });
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it('hands the page a paste event with the HTML and text; a page that takes it inserts itself', async () => {
+    mount(`<textarea data-testid="note">ab</textarea>`);
+    const note = byId<HTMLTextAreaElement>('note');
+    const seen: Array<{ html: string; text: string }> = [];
+    note.addEventListener('paste', (event) => {
+      const data = (event as ClipboardEvent).clipboardData!;
+      seen.push({ html: data.getData('text/html'), text: data.getData('text/plain') });
+      event.preventDefault();
+    });
+    note.focus();
+    note.setSelectionRange(1, 1);
+    const pasted = await ok<{ prevented: boolean; inserted: boolean }>('paste', {
+      html: '<b>Zażółć</b>',
+      text: 'Zażółć',
+    });
+    expect(pasted).toMatchObject({ prevented: true, inserted: false });
+    expect(seen).toEqual([{ html: '<b>Zażółć</b>', text: 'Zażółć' }]);
+    expect(note.value).toBe('ab');
+  });
+
+  it('pastes the text where the page leaves the paste to the browser; plain carries no HTML', async () => {
+    mount(`<textarea data-testid="note">ab</textarea>`);
+    const note = byId<HTMLTextAreaElement>('note');
+    const types: string[][] = [];
+    note.addEventListener('paste', (event) => {
+      types.push([...((event as ClipboardEvent).clipboardData?.types ?? [])]);
+    });
+    note.focus();
+    note.setSelectionRange(1, 1);
+    const pasted = await ok<{ prevented: boolean; inserted: boolean }>('paste', {
+      html: '<b>gęś</b>',
+      text: 'gęś',
+      plain: true,
+    });
+    expect(pasted).toMatchObject({ prevented: false, inserted: true });
+    expect(types).toEqual([['text/plain']]);
+    expect(note.value).toBe('agęśb');
+  });
+
+  it('refuses a paste of nothing, and a plain paste without text', async () => {
+    const empty = await ask('paste', {});
+    expect(empty.ok).toBe(false);
+    expect(empty.errorCode).toBe('bad_params');
+    const plain = await ask('paste', { html: '<b>ą</b>', plain: true });
+    expect(plain.ok).toBe(false);
+    expect(plain.errorCode).toBe('bad_params');
+  });
+});
+
 describe('type', () => {
   it('types into a React field so that the app sees every character', async () => {
     const changes: string[] = [];

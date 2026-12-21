@@ -645,6 +645,15 @@ fn build_methods() -> Vec<MethodSpec> {
             vec![param("text", T::String, true)],
         ),
         method(
+            "paste",
+            "Paste into the focused item as from the clipboard: html (text/html, converted to Markdown in a note) and text (text/plain); plain: the text alone, as Ctrl+Shift+V",
+            vec![
+                param("html", T::String, false),
+                param("text", T::String, false),
+                param("plain", T::Bool, false),
+            ],
+        ),
+        method(
             "key",
             "Press keys: \"Ctrl+K\", \"Escape\", \"Shift+Tab, Return\"",
             vec![
@@ -1286,6 +1295,24 @@ pub fn check_request(request: &ControlRequest) -> Option<ControlFailure> {
             "theme takes tokens or clear, not both".to_owned(),
             "clear",
         ));
+    }
+    if spec.name == "paste" {
+        let html = text("html");
+        let plain_text = text("text");
+        if html.is_empty() && plain_text.is_empty() {
+            return Some(bad_params(
+                request,
+                "paste needs html or text: what the clipboard holds".to_owned(),
+                "text",
+            ));
+        }
+        if params.value("plain").to_bool() && plain_text.is_empty() {
+            return Some(bad_params(
+                request,
+                "a plain paste pastes text: give text".to_owned(),
+                "text",
+            ));
+        }
     }
     if spec.name == "setProperty" && text("name").trim().is_empty() {
         return Some(bad_params(

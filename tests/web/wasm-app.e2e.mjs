@@ -5129,3 +5129,78 @@ test('import: a picture of an imported vault is drawn in the browser edition', a
   await assertNoObjectObjectText(page);
   errors.assertClean();
 });
+
+test('rich-text paste: HTML from the clipboard becomes Markdown blocks, a javascript: link keeps only its label, Ctrl+Shift+V pastes plain text', async ({
+  page,
+  context,
+}, testInfo) => {
+  test.skip(testInfo.project.name === 'mobile', 'the clipboard is driven with a hardware keyboard');
+  await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+  const errors = attachErrorCollectors(page);
+
+  await page.goto(`${baseUrl}/`, { waitUntil: 'domcontentloaded' });
+  await waitForWasmAppBoot(page);
+  const created = await wasmRpc(page, 'page.create', { title: 'Wklejanie' });
+  await wasmRpc(page, 'page.write', { pageId: created.id, content: '- Początek\n' });
+  const source = async () => (await wasmRpc(page, 'page.read', { pageId: created.id })).content;
+  const writeClipboard = (html, text) =>
+    page.evaluate(
+      async ({ h, t }) => {
+        await navigator.clipboard.write([
+          new ClipboardItem({
+            'text/html': new Blob([h], { type: 'text/html' }),
+            'text/plain': new Blob([t], { type: 'text/plain' }),
+          }),
+        ]);
+      },
+      { h: html, t: text },
+    );
+
+  const pageView = await openPageFromAllPages(page, false, 'Wklejanie');
+  await pageView.getByText('Początek').first().click();
+  const editor = pageView.locator('textarea.block-input').first();
+  await expect(editor).toBeVisible();
+  await editor.press('End');
+  await editor.press('Enter');
+
+  // A real, trusted paste of a web list with a link: two blocks, no "- - ".
+  await writeClipboard(
+    '<ul><li><a href="https://example.pl/zolw">Zażółć</a></li><li>gęślą <b>jaźń</b></li></ul>',
+    'Zażółć\ngęślą jaźń',
+  );
+  await page.keyboard.press('Control+v');
+  await expect
+    .poll(source)
+    .toBe('- Początek\n- [Zażółć](https://example.pl/zolw)\n- gęślą **jaźń**\n');
+
+  // A paste event with a javascript: link (what a hostile page could put on the clipboard): the
+  // label stays, the address does not.
+  await page.evaluate(() => {
+    const data = new DataTransfer();
+    data.setData('text/html', ' <a href="javascript:alert(1)">kliknij</a> <b>tu</b>');
+    data.setData('text/plain', ' kliknij tu');
+    document.activeElement.dispatchEvent(
+      new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }),
+    );
+  });
+  const active = pageView.locator('textarea.block-input').first();
+  await expect(active).toHaveValue('gęślą **jaźń** kliknij **tu**');
+  await page.keyboard.press('Escape');
+  await expect.poll(source).toContain('- gęślą **jaźń** kliknij **tu**\n');
+  expect(await source()).not.toContain('javascript');
+
+  // Ctrl+Shift+V: plain text, never converted.
+  await pageView.getByText('Początek').first().click();
+  await expect(editor).toBeVisible();
+  await editor.press('End');
+  await writeClipboard(' <b>gruby</b> <i>pochyły</i>', ' gruby pochyły');
+  await page.keyboard.press('Control+Shift+v');
+  await expect(pageView.locator('textarea.block-input').first()).toHaveValue(
+    'Początek gruby pochyły',
+  );
+  await page.keyboard.press('Escape');
+  await expect.poll(source).toContain('- Początek gruby pochyły\n');
+  expect(await source()).not.toContain('**gruby**');
+
+  errors.assertClean();
+});

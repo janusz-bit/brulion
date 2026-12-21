@@ -19,7 +19,7 @@
 //! | [`htmldom`] | `htmldom.h` | the own HTML parser: [`htmldom::Document`], [`htmldom::decode_character_references`] |
 //! | [`htmlutil`] | `htmlutil_p.h` | [`htmlutil::remove_elements`], [`htmlutil::limit_nesting`], [`htmlutil::html_attribute`], [`htmlutil::decode_html_entities`], [`htmlutil::escape_text_formulas`], [`htmlutil::code_fence_for`] |
 //! | [`htmlmath`] | `htmlmath_p.h` | the formulas of web pages (KaTeX, MathJax, Wikipedia, MathML → TeX): [`htmlmath::extract_math`], [`htmlmath::mathml_to_tex`] |
-//! | [`htmlmarkdown`] | `htmlmarkdown.h` | HTML → Markdown: [`htmlmarkdown::html_to_markdown`], [`htmlmarkdown::html_to_plain_text`], [`htmlmarkdown::escape_markdown_text`] |
+//! | [`htmlmarkdown`] | `htmlmarkdown.h` | HTML → Markdown: [`htmlmarkdown::html_to_markdown`], [`htmlmarkdown::pasted_html_to_markdown`], [`htmlmarkdown::html_to_plain_text`], [`htmlmarkdown::escape_markdown_text`] |
 //! | [`importer`] | `importer.h`, `importer.cpp` | the importers' interface ([`importer::Importer`], [`importer::Registry`]), what an import takes and produces, [`importer::prepare_import_files`], [`importer::run_import`] (the path rules), [`importer::append_imported`] |
 //! | [`importutil`] | `importutil_p.h` | what the importers share: [`importutil::ImportContext`], [`importutil::PathClaims`], [`importutil::SourceTree`], [`importutil::import_tree`], names, tags, titles, data URIs |
 //! | [`csvimport`] | `csvimport.h` | the types of the CSV import ([`csvimport::CsvImportOptions`], the analysis) and its public functions (re-exported from [`csvmap`]) |

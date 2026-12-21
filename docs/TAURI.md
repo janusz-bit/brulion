@@ -1,7 +1,7 @@
 # Brulion Tauri v2 Shell & IPC Contract
 
 `src-tauri/` is Brulion's standalone Tauri v2 desktop (Linux, Windows, macOS) and Android shell.
-It delegates the full 224-method typed JSON-RPC and `ShellEvent` contract directly to the shared
+It delegates the full 225-method typed JSON-RPC and `ShellEvent` contract directly to the shared
 pure-Rust `brulion-app-shell` crate (`../rust/crates/brulion-app-shell`), layering native desktop
 and Android host capabilities beside it (OS filesystem `StdFs`, system clock, persisted
 `recentVaults` / `lastVault`, recursive filesystem watching, asset-protocol scoping, desktop tray,
@@ -289,7 +289,7 @@ and the `brulion-android` plugin).
   `quit_app` (forced exit after 3 s grace period).
 * `brulion://deep-link` — parsed `brulion://` deep-link action `{ rawUrl, kind, path?, page?, title?, folder?, content?, text?, target?, code?, host?, destination?, seq }`. `seq` is the number of a link the shell also keeps for `desktop_take_pending_deep_links` (1, 2, …), so that the page acts once on a link it both hears and takes; 0 for an action that is only emitted (the control socket's `open`, a window handing a page back to the main one).
 * `brulion://tray-action` — system tray menu action `{ action: "sync" }`.
-* `brulion://ipc-ui-request` — a request for the window `{ reqId, method, params }`, answered via `ipc_ui_reply` by the main window's `web/src/shell/ipcDomBridge.ts` — a chunk of its own, loaded with the first request (`web/src/shell/ipcUiRequests.ts`: requests that come while it loads wait and are answered in order; a failed load is answered `failed`, not left to time out; the toasts `state` reports are noted from the start by `ipcToastLog.ts`). `method` is the control protocol's own name: one of `find`, `click`, `longPress`, `doubleClick`, `drag`, `scroll`, `type`, `key`, `waitFor`, `inspect`, `setProperty` from a `brulion-cli app ...` client (parameters as docs/CLI.md "Remote control" lists them; a `waitFor` route arrives as a `NavigateTarget`), or one the shell asks for itself — `uiState` (what the window shows, for `state`), `settle` (wait until the page stopped changing, before a screenshot) and `cancel` (`{ reqId }`: that request's client left). Both sides read the list from `web/src/shell/ipcUiMethods.json`'s tests. `screenshot` is not passed on: the shell reads the WebView's own picture (`src-tauri/src/webview_capture.rs`: WebKitGTK's snapshot on Linux).
+* `brulion://ipc-ui-request` — a request for the window `{ reqId, method, params }`, answered via `ipc_ui_reply` by the main window's `web/src/shell/ipcDomBridge.ts` — a chunk of its own, loaded with the first request (`web/src/shell/ipcUiRequests.ts`: requests that come while it loads wait and are answered in order; a failed load is answered `failed`, not left to time out; the toasts `state` reports are noted from the start by `ipcToastLog.ts`). `method` is the control protocol's own name: one of `find`, `click`, `longPress`, `doubleClick`, `drag`, `scroll`, `type`, `paste`, `key`, `waitFor`, `inspect`, `setProperty` from a `brulion-cli app ...` client (parameters as docs/CLI.md "Remote control" lists them; a `waitFor` route arrives as a `NavigateTarget`), or one the shell asks for itself — `uiState` (what the window shows, for `state`), `settle` (wait until the page stopped changing, before a screenshot) and `cancel` (`{ reqId }`: that request's client left). Both sides read the list from `web/src/shell/ipcUiMethods.json`'s tests. `screenshot` is not passed on: the shell reads the WebView's own picture (`src-tauri/src/webview_capture.rs`: WebKitGTK's snapshot on Linux).
 * `brulion://ipc-action` — remote navigation/command/chat action `{ action, ... }` dispatched from a `brulion-cli app ...` client. An `open` or `navigate` carries `seq`, the number it is kept under for `ipc_take_pending_actions`.
 
   The main window subscribes to `brulion://deep-link`, `brulion://tray-action`,
@@ -312,7 +312,7 @@ and the `brulion-android` plugin).
 
 ## Typed RPC Methods (`invoke('rpc', { method, params })`)
 
-All 224 methods are served by `brulion-app-shell` (`AppShell::handle_rpc`), shared identically with
+All 225 methods are served by `brulion-app-shell` (`AppShell::handle_rpc`), shared identically with
 `brulion-wasm`. Every text position exchanged over this JSON-RPC contract (offsets, cursors,
 columns, and ranges) is measured in **UTF-16 code units** (JavaScript string indices) of the string
 the web frontend holds; `brulion-app-shell` converts to and from internal UTF-8 byte offsets at the

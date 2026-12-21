@@ -1975,3 +1975,105 @@ pub fn html_to_markdown(html: &str, options: &HtmlToMarkdownOptions) -> HtmlMark
         title: tree.title(),
     }
 }
+
+// --- rich-text paste ------------------------------------------------------------------------------
+
+/// What [`pasted_html_to_markdown`] gives.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct PastedMarkdown {
+    /// The Markdown; ends with "\n" unless empty.
+    pub markdown: String,
+    /// Pictures left out: anything but an absolute http(s) address (`data:`, `file:`, relative,
+    /// `cid:`…).
+    pub dropped_images: usize,
+}
+
+static START_TAG: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"<[A-Za-z][^>]*>").expect("valid"));
+static BACKGROUND_DECLARATION: LazyLock<Regex> =
+    LazyLock::new(|| ci(r#"(?-u:\b)background(?:-color)?\s*:[^;"'>]*;?"#));
+
+/// `html` with the `background` and `background-color` declarations taken out of its start tags.
+fn without_background_styles(html: &str) -> String {
+    START_TAG
+        .replace_all(html, |m: &regex::Captures<'_>| {
+            BACKGROUND_DECLARATION.replace_all(&m[0], "").into_owned()
+        })
+        .into_owned()
+}
+
+/// Whether `destination` (from [`encode_destination`]) is an absolute address with a scheme in
+/// `allowed` and, unless it is `mailto:`, a host.
+fn allowed_paste_address(destination: &str, allowed: &[&str]) -> bool {
+    let url = Url::new(destination);
+    let scheme = url.scheme();
+    if !url.is_valid() || !allowed.contains(&scheme) {
+        return false;
+    }
+    scheme == "mailto" || !url.host().is_empty()
+}
+
+/// A link of pasted HTML: only http, https and mailto keep their target; any other link
+/// (`javascript:`, `data:`, `file:`, relative, `#fragment`, `obsidian:`, `tel:`…) keeps its label.
+fn paste_link_markdown(href: &str, label: &str) -> String {
+    let trimmed_href = href.trim();
+    let destination = encode_destination(trimmed_href);
+    if !allowed_paste_address(&destination, &["http", "https", "mailto"]) {
+        return label.to_owned();
+    }
+    let mailto = Url::new(&destination).scheme() == "mailto";
+    let plain_label: String = label.chars().filter(|&c| c != '\\').collect();
+    if label.trim().is_empty() {
+        return if mailto {
+            String::new()
+        } else {
+            format!("<{destination}>")
+        };
+    }
+    if plain_label == trimmed_href || (mailto && format!("mailto:{plain_label}") == trimmed_href) {
+        return format!("<{destination}>");
+    }
+    format!("[{label}]({destination})")
+}
+
+/// Convert HTML from the clipboard (text copied from a browser, an office suite, a mail client) to
+/// Markdown for the editor. The HTML is untrusted: it is parsed like [`html_to_markdown`] (nothing
+/// is ever loaded, scripts and styles are dropped, text is escaped so `<script>` stays text), with
+/// a stricter policy than an import has, since a paste has no page or folder its addresses could be
+/// relative to:
+///
+/// * links keep their target only for http, https and mailto (the Web Clipper's policy);
+/// * pictures stay only with an absolute http(s) address; the others are dropped and counted;
+/// * embedded players become links, math formulas `$…$` (as in the Web Clipper);
+/// * CSS background colours are not highlights: browsers write the page's computed background
+///   (white, a dark theme's grey, a code editor's) on what they copy, so all of it would read as
+///   `==…==`. `<mark>` stays a highlight.
+pub fn pasted_html_to_markdown(html: &str) -> PastedMarkdown {
+    let html = without_background_styles(html);
+    let dropped = Rc::new(std::cell::Cell::new(0usize));
+    let counter = Rc::clone(&dropped);
+    let options = HtmlToMarkdownOptions {
+        image: Some(Rc::new(move |image: &HtmlImage| -> String {
+            let destination = encode_destination(image.src.trim());
+            if !allowed_paste_address(&destination, &["http", "https"]) {
+                counter.set(counter.get() + 1);
+                return String::new();
+            }
+            format!(
+                "![{}]({destination})",
+                escape_markdown_text(&image.alt, false, true)
+            )
+        })),
+        link: Some(Rc::new(|href: &str, label: &str| {
+            Some(paste_link_markdown(href, label))
+        })),
+        embeds_as_links: true,
+        math_formulas: true,
+    };
+    let markdown = html_to_markdown(&html, &options).markdown;
+    drop(options);
+    PastedMarkdown {
+        markdown,
+        dropped_images: dropped.get(),
+    }
+}

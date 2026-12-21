@@ -16,7 +16,8 @@
 //!      `chatScheduleRemove`, `chatScheduleRun`, `chatRequestSecret`, `chatNotify`, `chatAnswer`,
 //!      `chatHook`).
 //!    - The window's commands ([`UI_CONTROL_METHODS`]: `find`, `click`, `longPress`,
-//!      `doubleClick`, `drag`, `scroll`, `type`, `key`, `waitFor`, `inspect`, `setProperty`),
+//!      `doubleClick`, `drag`, `scroll`, `type`, `paste`, `key`, `waitFor`, `inspect`,
+//!      `setProperty`),
 //!      passed to the frontend under the same names as an [`IPC_UI_REQUEST_EVENT`]
 //!      (`web/src/shell/ipcDomBridge.ts`) and answered when its `ipc_ui_reply` comes — the socket
 //!      keeps serving meanwhile (a long `waitFor` does not hold up a `state`).
@@ -84,6 +85,7 @@ pub const UI_CONTROL_METHODS: &[&str] = &[
     "drag",
     "scroll",
     "type",
+    "paste",
     "key",
     "waitFor",
     "inspect",
@@ -7385,6 +7387,7 @@ mod tests {
         for method in UI_CONTROL_METHODS {
             let params = match *method {
                 "type" => serde_json::json!({ "text": "ąę" }),
+                "paste" => serde_json::json!({ "html": "<b>ąę</b>", "text": "ąę" }),
                 "key" => serde_json::json!({ "sequence": "Ctrl+K" }),
                 "drag" => {
                     serde_json::json!({ "from": { "x": 1, "y": 1 }, "to": { "x": 9, "y": 9 } })
