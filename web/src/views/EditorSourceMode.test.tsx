@@ -1,0 +1,197 @@
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { App } from '@/App';
+import {
+  BrulionClient,
+  createMockTransport,
+  type RpcMethodName,
+  type RpcParams,
+  type RpcResult,
+  type RpcTransport,
+} from '@/rpc';
+import { useAppStore } from '@/store/appStore';
+
+/** Settings → Editor → Source mode (`editorSourceMode`) in the screens it is about. */
+
+function setViewportWidth(width: number) {
+  Object.defineProperty(window, 'innerWidth', { writable: true, configurable: true, value: width });
+  window.dispatchEvent(new Event('resize'));
+}
+
+function recordingTransport() {
+  const base = createMockTransport({ language: 'en' });
+  const calls: Array<[RpcMethodName, unknown]> = [];
+  const transport: RpcTransport = {
+    kind: base.kind,
+    call<M extends RpcMethodName>(method: M, params: RpcParams<M>): Promise<RpcResult<M>> {
+      calls.push([method, params]);
+      return base.call(method, params);
+    },
+    subscribe: (listener) => base.subscribe(listener),
+  };
+  return { transport, calls };
+}
+
+async function startApp() {
+  const { transport, calls } = recordingTransport();
+  render(<App client={new BrulionClient(transport)} />);
+  await screen.findByTestId('journal-view');
+  return calls;
+}
+
+async function setSourceMode(on: boolean) {
+  await act(async () => {
+    await useAppStore.getState().updateSettings({ editorSourceMode: on });
+  });
+  expect(useAppStore.getState().settings?.editorSourceMode).toBe(on);
+}
+
+async function openPage(pageId: string) {
+  await act(async () => {
+    await useAppStore.getState().openPage(pageId);
+  });
+  return screen.findByTestId('page-view');
+}
+
+beforeEach(() => {
+  window.localStorage.clear();
+  useAppStore.getState().dispose();
+  setViewportWidth(1280);
+});
+
+afterEach(() => {
+  useAppStore.getState().dispose();
+});
+
+describe('Source mode setting on a note', () => {
+  it('opens a note as its Markdown when the setting is on, and as blocks when it is off', async () => {
+    await startApp();
+    await setSourceMode(true);
+    const page = await openPage('page-nocny2');
+    const source = await within(page).findByLabelText('Page Markdown source');
+    expect(source.tagName).toBe('TEXTAREA');
+    expect(source).toHaveValue(useAppStore.getState().activePage!.content);
+    expect(within(page).queryByTestId('outliner-append-trigger')).toBeNull();
+
+    await setSourceMode(false);
+    await waitFor(() => expect(within(page).queryByLabelText('Page Markdown source')).toBeNull());
+    expect(within(page).getByTestId('outliner-append-trigger')).toBeInTheDocument();
+  });
+
+  it('opens the next note in Source too, and the mode switch still leaves it', async () => {
+    await startApp();
+    await setSourceMode(true);
+    await openPage('page-nocny2');
+    await screen.findByLabelText('Page Markdown source');
+
+    const page = await openPage('page-tauri');
+    expect(await within(page).findByLabelText('Page Markdown source')).toBeInTheDocument();
+
+    // An explicit choice in the note is still free.
+    fireEvent.click(within(page).getByRole('tab', { name: 'Reading' }));
+    await within(page).findByTestId('page-reading-view');
+    expect(within(page).queryByLabelText('Page Markdown source')).toBeNull();
+  });
+
+  it('turns an open note into Source when the setting is switched on, keeping its text', async () => {
+    await startApp();
+    const page = await openPage('page-nocny2');
+    expect(await within(page).findByTestId('outliner-append-trigger')).toBeInTheDocument();
+
+    await setSourceMode(true);
+    const source = await within(page).findByLabelText('Page Markdown source');
+    expect(source).toHaveValue(useAppStore.getState().activePage!.content);
+  });
+
+  it('leaves Reading alone when the setting changes', async () => {
+    await startApp();
+    const page = await openPage('page-nocny2');
+    fireEvent.click(within(page).getByRole('tab', { name: 'Reading' }));
+    await within(page).findByTestId('page-reading-view');
+
+    await setSourceMode(true);
+    expect(within(page).getByTestId('page-reading-view')).toBeInTheDocument();
+    expect(within(page).queryByLabelText('Page Markdown source')).toBeNull();
+  });
+
+  it('writes what is typed into a note that opened as Source', async () => {
+    const calls = await startApp();
+    await setSourceMode(true);
+    const page = await openPage('page-nocny2');
+    const source = await within(page).findByLabelText('Page Markdown source');
+    const typed = `${(source as HTMLTextAreaElement).value}\nZażółć gęślą jaźń: ąćęłńóśźż`;
+    fireEvent.change(source, { target: { value: typed } });
+    fireEvent.click(within(page).getByRole('button', { name: 'Save' }));
+    await waitFor(() =>
+      expect(calls).toContainEqual([
+        'page.write',
+        expect.objectContaining({ pageId: 'page-nocny2', content: typed }),
+      ]),
+    );
+  });
+});
+
+describe('Source mode setting in the journal', () => {
+  it('shows each day as the Markdown written in its file instead of blocks', async () => {
+    await startApp();
+    const day = await screen.findByTestId('journal-day-today');
+    expect(within(day).queryByLabelText(/Page Markdown source/)).toBeNull();
+
+    await setSourceMode(true);
+    const days = useAppStore.getState().journalDays;
+    expect(days.length).toBeGreaterThan(1);
+    for (const d of days) {
+      const section = await screen.findByTestId(
+        d.isToday ? 'journal-day-today' : `journal-day-${d.date}`,
+      );
+      const source = await within(section).findByLabelText(/Page Markdown source/);
+      expect(source.tagName).toBe('TEXTAREA');
+      expect(within(section).queryByTestId('outliner-append-trigger')).toBeNull();
+    }
+
+    await setSourceMode(false);
+    await waitFor(() => expect(screen.queryAllByLabelText(/Page Markdown source/)).toHaveLength(0));
+    expect(
+      within(screen.getByTestId('journal-day-today')).getByTestId('outliner-append-trigger'),
+    ).toBeInTheDocument();
+  });
+
+  it('shows the file text of a day with a note and writes an edit back to that note', async () => {
+    const calls = await startApp();
+    await setSourceMode(true);
+    const pageId = 'journal-2026-12-04';
+    const source = (await screen.findByTestId(`journal-day-source-${pageId}`)) as HTMLTextAreaElement;
+    await waitFor(() => expect(source).not.toBeDisabled());
+    const onDisk = (await useAppStore.getState().client!.call('page.read', { pageId })).content;
+    expect(source.value).toBe(onDisk);
+
+    const typed = `${onDisk}\n- Zażółć gęślą jaźń ąćęłńóśźż`;
+    fireEvent.change(source, { target: { value: typed } });
+    fireEvent.blur(source);
+    await waitFor(() =>
+      expect(calls).toContainEqual([
+        'page.write',
+        expect.objectContaining({ pageId, content: typed, baseContent: onDisk }),
+      ]),
+    );
+    const after = await useAppStore.getState().client!.call('page.read', { pageId });
+    expect(after.content).toBe(typed);
+  });
+
+  it('writes nothing for a day that was only looked at', async () => {
+    const calls = await startApp();
+    await setSourceMode(true);
+    const source = await screen.findByTestId('journal-day-source-journal-2026-12-04');
+    await waitFor(() => expect(source).not.toBeDisabled());
+    fireEvent.focus(source);
+    fireEvent.blur(source);
+    expect(calls.filter(([m]) => m === 'page.write')).toEqual([]);
+  });
+
+  it('offers no image button for a day that has no blocks to put an image in', async () => {
+    await startApp();
+    expect(screen.getByTestId('journal-today-insert-image-btn')).toBeInTheDocument();
+    await setSourceMode(true);
+    expect(screen.queryByTestId('journal-today-insert-image-btn')).toBeNull();
+  });
+});
