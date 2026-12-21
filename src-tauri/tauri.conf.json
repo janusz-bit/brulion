@@ -117,7 +117,7 @@
       }
     },
     "macOS": {
-      "minimumSystemVersion": "11.0"
+      "minimumSystemVersion": "13.3"
     },
     "android": {
       "minSdkVersion": 24

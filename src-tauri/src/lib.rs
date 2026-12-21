@@ -1420,7 +1420,7 @@ mod config_tests {
             "downloadBootstrapper"
         );
         assert_eq!(c["bundle"]["windows"]["nsis"]["installMode"], "currentUser");
-        assert_eq!(c["bundle"]["macOS"]["minimumSystemVersion"], "11.0");
+        assert_eq!(c["bundle"]["macOS"]["minimumSystemVersion"], "13.3");
         assert_eq!(c["app"]["security"]["assetProtocol"]["enable"], true);
     }
 
