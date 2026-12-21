@@ -1214,6 +1214,21 @@ values stay.
 * The built-ins use them too: the gym's **Rest between sets** (used where no `rest::` says
   otherwise) and **Weight unit** (kg or lb: body weight and volume shown in it).
 * `brulion-cli extension settings <extension>` lists them, `--set key=value` changes one.
+* In the app, the settings button of a built-in's row in **Extensions** opens a dialog of exactly
+  the rows its WASM manifest declares (`extensions.getSettings` / `setSetting` / `resetSettings`
+  in `brulion-app-shell`), with the values of the same `extensions/settings/<id>` key, saved at
+  once so the next command or view reads them. A key the manifest does not declare, and a value
+  that does not fit its kind (a number out of its range, an option it does not have, a text with
+  control characters or over 4000 characters), is refused with the reason, and nothing is stored.
+  Only the built-ins are served there: for a notebook's extension or one loaded for a run
+  (`brulion-cli app load`) the RPC says so (`unsupported`) and the row has no settings button —
+  use `brulion-cli extension settings` for those. An extension loaded for a run has no
+  **Approve** button either: it runs without the notebook's approval and nothing of it is in the
+  notebook to approve.
+* Known gap: the desktop app's Luau/WASM VM worker (`src-tauri/src/extensions_vm.rs`) opens the
+  notebook with an in-memory device state, so commands and views it runs read the declared
+  defaults, not the values stored here; commands and views run by `brulion-app-shell` (the
+  browser build, `extensions.runCommand`, WASM views) read the stored values.
 
 ```luau
 local settings = brulion.settings({

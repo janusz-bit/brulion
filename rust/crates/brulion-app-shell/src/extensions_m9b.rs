@@ -11,6 +11,8 @@ use std::io::Write;
 
 use brulion_dates::iso_date;
 use brulion_extensions::builtin::{builtin_extension, builtin_extensions};
+use brulion_extensions::notebookhost::{MAX_SETTINGS_BYTES, settings_store_key};
+use brulion_extensions::text::QuestionLimits;
 use brulion_index::VaultIndex;
 use brulion_markdown::macro_arguments;
 use brulion_util::paths;
@@ -20,6 +22,7 @@ use jiff::civil::{Date, Time};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value as JsonValue, json};
 
+use crate::ext_overlay::ExtensionRuntimeState;
 use crate::ext_registry::builtin_extension_title;
 use crate::protocol::{
     ExtensionActivateContributionParams, ExtensionActivateContributionResult,
@@ -37,7 +40,6 @@ use crate::protocol::{
 
 const MACROS_FILE_PATH: &str = ".brulion/macros.json";
 const EXT_APPROVALS_PATH: &str = ".brulion/ext-approvals.json";
-const EXT_SETTINGS_PATH: &str = ".brulion/ext-settings.json";
 const EXTENSIONS_OVERRIDE_DIR: &str = ".brulion/extensions";
 
 // ---- VaultFs JSON helpers ----------------------------------------------------------------------
@@ -1226,14 +1228,13 @@ pub fn extensions_approve_version(
     })
 }
 
-// ---- 3. Declarative Extension Settings (`extensions.getSettings/setSetting/resetSettings`) -----
-
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct PersistedExtSettingsFile {
-    #[serde(default)]
-    values: BTreeMap<String, BTreeMap<String, JsonValue>>,
-}
+// ---- 3. Extension settings (`extensions.getSettings/setSetting/resetSettings`) -----------------
+//
+// The rows are the settings a built-in extension's own manifest declares (`settings` in its WASM
+// plugin's manifest; docs/EXTENSIONS.md "Settings") and the values are the ones its host reads
+// with `brulion.setting`: the notebook's device state, `LocalStore` key `extensions/settings/<id>`
+// (`brulion_extensions::notebookhost::settings_store_key`). A key the manifest does not declare
+// is refused, so the dialog never offers a row the plugin would not read.
 
 fn canonical_ext_id(raw: &str) -> &str {
     crate::ext_registry::canonical_extension_id(raw)
@@ -1261,446 +1262,484 @@ fn extension_disabled_message(ext_id: &str, lang: UiLanguage) -> String {
     }
 }
 
-fn loc_setting(lang: UiLanguage, en: &'static str, pl: &'static str, de: &'static str) -> String {
+/// A setting as an extension's manifest declares it (`{ key, kind?, label, value, … }`).
+#[derive(Debug, Clone, PartialEq)]
+struct DeclaredSetting {
+    key: String,
+    /// `"heading" | "number" | "toggle" | "choice" | "text"` (a `"button"` is not offered here).
+    kind: String,
+    label: String,
+    description: String,
+    placeholder: String,
+    unit: String,
+    default_value: JsonValue,
+    min: Option<f64>,
+    max: Option<f64>,
+    step: Option<f64>,
+    options: Vec<String>,
+}
+
+fn is_setting_key(key: &str) -> bool {
+    (1..=64).contains(&key.len())
+        && key
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+}
+
+/// The kind of a declared setting, inferred as the plugin host infers it when it is not written
+/// out (`brulion-wasm-plugins` `declared_setting_kind`).
+fn declared_kind(field: &Map<String, JsonValue>) -> String {
+    let explicit = field.get("kind").and_then(JsonValue::as_str).unwrap_or("");
+    if !explicit.is_empty() {
+        return explicit.to_owned();
+    }
+    let initial = field.get("value").unwrap_or(&JsonValue::Null);
+    if field.contains_key("options") {
+        "choice"
+    } else if initial.is_boolean() {
+        "toggle"
+    } else if initial.is_number()
+        || (initial.is_null() && (field.contains_key("min") || field.contains_key("max")))
+    {
+        "number"
+    } else {
+        "text"
+    }
+    .to_owned()
+}
+
+fn json_text(field: &Map<String, JsonValue>, name: &str) -> String {
+    field
+        .get(name)
+        .and_then(JsonValue::as_str)
+        .unwrap_or("")
+        .trim()
+        .to_owned()
+}
+
+/// The settings `raw` (a manifest's `settings`) declares that the dialog can show: headings and
+/// values. Buttons (which run a command) and malformed entries are left out.
+fn parse_declared_settings(raw: &[JsonValue]) -> Vec<DeclaredSetting> {
+    let mut out = Vec::new();
+    for entry in raw {
+        let Some(field) = entry.as_object() else {
+            continue;
+        };
+        let key = json_text(field, "key");
+        if !is_setting_key(&key) || out.iter().any(|d: &DeclaredSetting| d.key == key) {
+            continue;
+        }
+        let kind = declared_kind(field);
+        if !matches!(
+            kind.as_str(),
+            "heading" | "number" | "toggle" | "choice" | "text"
+        ) {
+            continue;
+        }
+        let options: Vec<String> = field
+            .get("options")
+            .and_then(JsonValue::as_array)
+            .map(|items| {
+                items
+                    .iter()
+                    .filter_map(JsonValue::as_str)
+                    .map(str::to_owned)
+                    .collect()
+            })
+            .unwrap_or_default();
+        let declared_default = field.get("value").cloned().unwrap_or(JsonValue::Null);
+        let default_value = match kind.as_str() {
+            "heading" => JsonValue::Null,
+            "choice"
+                if !declared_default
+                    .as_str()
+                    .is_some_and(|v| options.iter().any(|o| o == v)) =>
+            {
+                options.first().map_or(JsonValue::Null, |o| json!(o))
+            }
+            "toggle" if !declared_default.is_boolean() => json!(false),
+            "text" if !declared_default.is_string() => json!(""),
+            _ => declared_default,
+        };
+        let number = |name: &str| field.get(name).and_then(JsonValue::as_f64);
+        let label = json_text(field, "label");
+        out.push(DeclaredSetting {
+            label: if label.is_empty() { key.clone() } else { label },
+            key,
+            kind,
+            description: json_text(field, "description"),
+            placeholder: json_text(field, "placeholder"),
+            unit: json_text(field, "unit"),
+            default_value,
+            min: number("min"),
+            max: number("max"),
+            step: number("step"),
+            options,
+        });
+    }
+    out
+}
+
+fn settings_text(lang: UiLanguage, en: String, pl: String, de: String) -> String {
     match lang {
         UiLanguage::En => en,
         UiLanguage::Pl => pl,
         UiLanguage::De => de,
     }
-    .to_owned()
 }
 
-fn declared_settings_schema(
-    ext_id: &str,
-    lang: UiLanguage,
-) -> (String, Vec<ExtensionSettingRowDto>) {
-    let cid = canonical_ext_id(ext_id);
-    let builtin = builtin_extension(cid);
-    let title = if !builtin.id.is_empty() {
-        builtin_extension_title(&builtin.id, lang)
+fn number_text(n: f64) -> String {
+    if n == n.trunc() && n.abs() < 1e15 {
+        format!("{}", n as i64)
     } else {
-        cid.to_owned()
-    };
-
-    let rows = match cid {
-        "silownia" => vec![
-            ExtensionSettingRowDto {
-                key: "h-units".into(),
-                kind: "heading".into(),
-                label: loc_setting(
-                    lang,
-                    "Training preferences",
-                    "Preferencje treningowe",
-                    "Trainingseinstellungen",
-                ),
-                description: String::new(),
-                placeholder: String::new(),
-                unit: String::new(),
-                value: JsonValue::Null,
-                default_value: JsonValue::Null,
-                min: None,
-                max: None,
-                step: None,
-                choices: Vec::new(),
-            },
-            ExtensionSettingRowDto {
-                key: "weightUnit".into(),
-                kind: "choice".into(),
-                label: loc_setting(lang, "Weight unit", "Jednostka ciężaru", "Gewichtseinheit"),
-                description: loc_setting(
-                    lang,
-                    "Used for workout sets, personal records, and body weight logs.",
-                    "Używana dla serii treningowych, rekordów życiowych i zapisów wagi.",
-                    "Wird für Trainingssätze, persönliche Rekorde und Körpergewichts-Einträge verwendet.",
-                ),
-                placeholder: String::new(),
-                unit: String::new(),
-                value: json!("kg"),
-                default_value: json!("kg"),
-                min: None,
-                max: None,
-                step: None,
-                choices: vec![
-                    ExtensionSettingChoiceDto {
-                        value: "kg".into(),
-                        label: loc_setting(lang, "kg", "kg", "kg"),
-                    },
-                    ExtensionSettingChoiceDto {
-                        value: "lb".into(),
-                        label: loc_setting(lang, "lb", "lb", "lb"),
-                    },
-                ],
-            },
-            ExtensionSettingRowDto {
-                key: "restSeconds".into(),
-                kind: "number".into(),
-                label: loc_setting(
-                    lang,
-                    "Default rest timer",
-                    "Domyślny timer przerwy",
-                    "Standard-Pausentimer",
-                ),
-                description: loc_setting(
-                    lang,
-                    "Countdown started after logging a working set.",
-                    "Odliczanie uruchamiane po zapisaniu serii roboczej.",
-                    "Countdown, der nach dem Eintragen eines Arbeitssatzes startet.",
-                ),
-                placeholder: String::new(),
-                unit: "s".into(),
-                value: json!(90),
-                default_value: json!(90),
-                min: Some(15.0),
-                max: Some(600.0),
-                step: Some(15.0),
-                choices: Vec::new(),
-            },
-            ExtensionSettingRowDto {
-                key: "trackRpe".into(),
-                kind: "toggle".into(),
-                label: loc_setting(
-                    lang,
-                    "Show RPE / RIR column",
-                    "Pokaż kolumnę RPE / RIR",
-                    "RPE- / RIR-Spalte anzeigen",
-                ),
-                description: loc_setting(
-                    lang,
-                    "Display effort rating next to weight and reps.",
-                    "Wyświetlaj ocenę wysiłku obok ciężaru i powtórzeń.",
-                    "Belastungsbewertung neben Gewicht und Wiederholungen anzeigen.",
-                ),
-                placeholder: String::new(),
-                unit: String::new(),
-                value: json!(true),
-                default_value: json!(true),
-                min: None,
-                max: None,
-                step: None,
-                choices: Vec::new(),
-            },
-            ExtensionSettingRowDto {
-                key: "workoutFolder".into(),
-                kind: "text".into(),
-                label: loc_setting(
-                    lang,
-                    "Workout notes folder",
-                    "Folder notatek treningowych",
-                    "Ordner für Trainingsnotizen",
-                ),
-                description: loc_setting(
-                    lang,
-                    "Relative folder inside your notebook for workout logs.",
-                    "Względny folder w notatniku na dzienniki treningowe.",
-                    "Relativer Ordner im Notizbuch für Trainingsprotokolle.",
-                ),
-                placeholder: loc_setting(lang, "Gym", "Siłownia", "Training"),
-                unit: String::new(),
-                value: json!("Gym"),
-                default_value: json!("Gym"),
-                min: None,
-                max: None,
-                step: None,
-                choices: Vec::new(),
-            },
-        ],
-        "nawyki" => vec![
-            ExtensionSettingRowDto {
-                key: "h-habits".into(),
-                kind: "heading".into(),
-                label: loc_setting(
-                    lang,
-                    "Habit tracker",
-                    "Śledzenie nawyków",
-                    "Gewohnheitstracker",
-                ),
-                description: String::new(),
-                placeholder: String::new(),
-                unit: String::new(),
-                value: JsonValue::Null,
-                default_value: JsonValue::Null,
-                min: None,
-                max: None,
-                step: None,
-                choices: Vec::new(),
-            },
-            ExtensionSettingRowDto {
-                key: "showStreaks".into(),
-                kind: "toggle".into(),
-                label: loc_setting(
-                    lang,
-                    "Highlight active streaks",
-                    "Wyróżniaj aktywne serie",
-                    "Aktive Serien hervorheben",
-                ),
-                description: loc_setting(
-                    lang,
-                    "Show current and longest streaks on the dashboard.",
-                    "Pokazuj bieżącą i najdłuższą serię na ekranie głównym.",
-                    "Aktuelle und längste Serien in der Übersicht anzeigen.",
-                ),
-                placeholder: String::new(),
-                unit: String::new(),
-                value: json!(true),
-                default_value: json!(true),
-                min: None,
-                max: None,
-                step: None,
-                choices: Vec::new(),
-            },
-            ExtensionSettingRowDto {
-                key: "weeklyTarget".into(),
-                kind: "number".into(),
-                label: loc_setting(
-                    lang,
-                    "Default weekly target",
-                    "Domyślny cel tygodniowy",
-                    "Standard-Wochenziel",
-                ),
-                description: loc_setting(
-                    lang,
-                    "Default number of days per week for newly created habits.",
-                    "Domyślna liczba dni w tygodniu dla nowo tworzonych nawyków.",
-                    "Standardanzahl der Tage pro Woche für neue Gewohnheiten.",
-                ),
-                placeholder: String::new(),
-                unit: loc_setting(lang, "d/wk", "dni/tydz.", "T./W."),
-                value: json!(5),
-                default_value: json!(5),
-                min: Some(1.0),
-                max: Some(7.0),
-                step: Some(1.0),
-                choices: Vec::new(),
-            },
-        ],
-        "fiszki" => vec![
-            ExtensionSettingRowDto {
-                key: "h-fsrs".into(),
-                kind: "heading".into(),
-                label: loc_setting(
-                    lang,
-                    "Spaced repetition",
-                    "Powtórki rozłożone w czasie",
-                    "Verteiltes Wiederholen",
-                ),
-                description: String::new(),
-                placeholder: String::new(),
-                unit: String::new(),
-                value: JsonValue::Null,
-                default_value: JsonValue::Null,
-                min: None,
-                max: None,
-                step: None,
-                choices: Vec::new(),
-            },
-            ExtensionSettingRowDto {
-                key: "dailyNewLimit".into(),
-                kind: "number".into(),
-                label: loc_setting(
-                    lang,
-                    "New cards per day",
-                    "Nowe fiszki dziennie",
-                    "Neue Lernkarten pro Tag",
-                ),
-                description: loc_setting(
-                    lang,
-                    "Maximum unseen cards introduced each day.",
-                    "Maksymalna liczba nowych fiszek wprowadzanych każdego dnia.",
-                    "Maximale Anzahl neuer Lernkarten pro Tag.",
-                ),
-                placeholder: String::new(),
-                unit: loc_setting(lang, "cards", "fiszek", "Karten"),
-                value: json!(20),
-                default_value: json!(20),
-                min: Some(0.0),
-                max: Some(200.0),
-                step: Some(5.0),
-                choices: Vec::new(),
-            },
-            ExtensionSettingRowDto {
-                key: "targetRetention".into(),
-                kind: "number".into(),
-                label: loc_setting(
-                    lang,
-                    "Target retention",
-                    "Docelowa zapamiętywalność",
-                    "Ziel-Erinnerungsrate",
-                ),
-                description: loc_setting(
-                    lang,
-                    "Desired recall probability for FSRS scheduling.",
-                    "Docelowe prawdopodobieństwo przypomnienia dla harmonogramu FSRS.",
-                    "Gewünschte Erinnerungswahrscheinlichkeit für die FSRS-Planung.",
-                ),
-                placeholder: String::new(),
-                unit: "%".into(),
-                value: json!(90),
-                default_value: json!(90),
-                min: Some(75.0),
-                max: Some(98.0),
-                step: Some(1.0),
-                choices: Vec::new(),
-            },
-            ExtensionSettingRowDto {
-                key: "showTimer".into(),
-                kind: "toggle".into(),
-                label: loc_setting(
-                    lang,
-                    "Show card response timer",
-                    "Pokaż stoper odpowiedzi",
-                    "Antwortzeit-Timer anzeigen",
-                ),
-                description: loc_setting(
-                    lang,
-                    "Display elapsed seconds while reviewing a flashcard.",
-                    "Wyświetlaj upływające sekundy podczas powtórki fiszki.",
-                    "Verstrichene Sekunden beim Wiederholen einer Lernkarte anzeigen.",
-                ),
-                placeholder: String::new(),
-                unit: String::new(),
-                value: json!(false),
-                default_value: json!(false),
-                min: None,
-                max: None,
-                step: None,
-                choices: Vec::new(),
-            },
-        ],
-        "asystent" => vec![
-            ExtensionSettingRowDto {
-                key: "h-ai".into(),
-                kind: "heading".into(),
-                label: loc_setting(
-                    lang,
-                    "Notebook assistant",
-                    "Asystent notatnika",
-                    "Notizbuch-Assistent",
-                ),
-                description: String::new(),
-                placeholder: String::new(),
-                unit: String::new(),
-                value: JsonValue::Null,
-                default_value: JsonValue::Null,
-                min: None,
-                max: None,
-                step: None,
-                choices: Vec::new(),
-            },
-            ExtensionSettingRowDto {
-                key: "contextNotes".into(),
-                kind: "number".into(),
-                label: loc_setting(
-                    lang,
-                    "Context notes per query",
-                    "Notatki kontekstowe na zapytanie",
-                    "Kontextnotizen pro Anfrage",
-                ),
-                description: loc_setting(
-                    lang,
-                    "How many top-matching notes are attached automatically.",
-                    "Ile najlepiej dopasowanych notatek jest dołączanych automatycznie.",
-                    "Wie viele am besten passende Notizen automatisch angehängt werden.",
-                ),
-                placeholder: String::new(),
-                unit: loc_setting(lang, "notes", "notatek", "Notizen"),
-                value: json!(6),
-                default_value: json!(6),
-                min: Some(1.0),
-                max: Some(20.0),
-                step: Some(1.0),
-                choices: Vec::new(),
-            },
-            ExtensionSettingRowDto {
-                key: "confirmEdits".into(),
-                kind: "toggle".into(),
-                label: loc_setting(
-                    lang,
-                    "Always review proposed edits",
-                    "Zawsze przeglądaj proponowane zmiany",
-                    "Vorgeschlagene Änderungen immer prüfen",
-                ),
-                description: loc_setting(
-                    lang,
-                    "Show diff cards before applying AI edits to notebook pages.",
-                    "Pokazuj karty różnic przed zastosowaniem zmian AI na stronach notatnika.",
-                    "Diff-Karten vor dem Anwenden von KI-Änderungen auf Notizbuchseiten anzeigen.",
-                ),
-                placeholder: String::new(),
-                unit: String::new(),
-                value: json!(true),
-                default_value: json!(true),
-                min: None,
-                max: None,
-                step: None,
-                choices: Vec::new(),
-            },
-        ],
-        _ => Vec::new(),
-    };
-    (title, rows)
+        format!("{n}")
+    }
 }
 
-pub fn extensions_get_settings(
-    fs: &dyn VaultFs,
-    vault_root: Option<&str>,
-    params: &ExtensionSettingsParams,
+/// Whether `value` fits `decl`, normalized; the reason (for the user) when it does not.
+fn check_setting_value(
+    decl: &DeclaredSetting,
+    value: &JsonValue,
     lang: UiLanguage,
-) -> ExtensionSettingsResult {
-    let cid = canonical_ext_id(&params.extension_id);
-    let (title, mut rows) = declared_settings_schema(cid, lang);
-    let saved = vault_root
-        .and_then(|root| read_vault_json::<PersistedExtSettingsFile>(fs, root, EXT_SETTINGS_PATH))
-        .unwrap_or_default();
-    if let Some(ext_vals) = saved.values.get(cid) {
-        for row in &mut rows {
-            if let Some(v) = ext_vals.get(&row.key) {
-                row.value = v.clone();
+) -> Result<JsonValue, String> {
+    let label = &decl.label;
+    match decl.kind.as_str() {
+        "number" => {
+            let n = value.as_f64().filter(|n| n.is_finite());
+            let in_range =
+                |n: f64| decl.min.is_none_or(|min| n >= min) && decl.max.is_none_or(|max| n <= max);
+            match n {
+                Some(n) if in_range(n) => Ok(value.clone()),
+                _ => Err(match (decl.min, decl.max) {
+                    (Some(min), Some(max)) => {
+                        let (min, max) = (number_text(min), number_text(max));
+                        settings_text(
+                            lang,
+                            format!("{label}: enter a number from {min} to {max}."),
+                            format!("{label}: wpisz liczbę od {min} do {max}."),
+                            format!("{label}: Gib eine Zahl von {min} bis {max} ein."),
+                        )
+                    }
+                    (Some(min), None) => {
+                        let min = number_text(min);
+                        settings_text(
+                            lang,
+                            format!("{label}: enter a number of at least {min}."),
+                            format!("{label}: wpisz liczbę nie mniejszą niż {min}."),
+                            format!("{label}: Gib eine Zahl ab {min} ein."),
+                        )
+                    }
+                    (None, Some(max)) => {
+                        let max = number_text(max);
+                        settings_text(
+                            lang,
+                            format!("{label}: enter a number of at most {max}."),
+                            format!("{label}: wpisz liczbę nie większą niż {max}."),
+                            format!("{label}: Gib eine Zahl bis {max} ein."),
+                        )
+                    }
+                    (None, None) => settings_text(
+                        lang,
+                        format!("{label}: enter a number."),
+                        format!("{label}: wpisz liczbę."),
+                        format!("{label}: Gib eine Zahl ein."),
+                    ),
+                }),
             }
         }
-    }
-    ExtensionSettingsResult {
-        extension_id: cid.to_owned(),
-        title,
-        rows,
+        "toggle" => {
+            if value.is_boolean() {
+                Ok(value.clone())
+            } else {
+                Err(settings_text(
+                    lang,
+                    format!("{label}: the value is on or off."),
+                    format!("{label}: wartość to włączone lub wyłączone."),
+                    format!("{label}: Der Wert ist ein oder aus."),
+                ))
+            }
+        }
+        "choice" => {
+            if value
+                .as_str()
+                .is_some_and(|v| decl.options.iter().any(|o| o == v))
+            {
+                Ok(value.clone())
+            } else {
+                let options = decl.options.join(", ");
+                Err(settings_text(
+                    lang,
+                    format!("{label}: choose one of: {options}."),
+                    format!("{label}: wybierz jedną z opcji: {options}."),
+                    format!("{label}: Wähle eine der Optionen: {options}."),
+                ))
+            }
+        }
+        "text" => {
+            let Some(text) = value.as_str() else {
+                return Err(settings_text(
+                    lang,
+                    format!("{label}: enter a text."),
+                    format!("{label}: wpisz tekst."),
+                    format!("{label}: Gib einen Text ein."),
+                ));
+            };
+            if text
+                .chars()
+                .any(|c| c.is_control() && !matches!(c, '\n' | '\t'))
+            {
+                return Err(settings_text(
+                    lang,
+                    format!("{label}: control characters are not allowed."),
+                    format!("{label}: znaki sterujące są niedozwolone."),
+                    format!("{label}: Steuerzeichen sind nicht erlaubt."),
+                ));
+            }
+            let limit = QuestionLimits::SETTING_TEXT;
+            if brulion_util::strings::utf16_len(text) > limit {
+                return Err(settings_text(
+                    lang,
+                    format!("{label}: at most {limit} characters."),
+                    format!("{label}: najwyżej {limit} znaków."),
+                    format!("{label}: höchstens {limit} Zeichen."),
+                ));
+            }
+            Ok(value.clone())
+        }
+        _ => Err(unknown_setting_message(&decl.key, "", lang)),
     }
 }
 
-pub fn extensions_set_setting(
-    fs: &dyn VaultFs,
-    vault_root: &str,
-    params: &ExtensionSetSettingParams,
-    lang: UiLanguage,
-) -> Result<ExtensionSettingsResult, RpcError> {
-    let cid = canonical_ext_id(&params.extension_id);
-    let mut file = read_vault_json::<PersistedExtSettingsFile>(fs, vault_root, EXT_SETTINGS_PATH)
-        .unwrap_or_default();
-    file.values
-        .entry(cid.to_owned())
-        .or_default()
-        .insert(params.key.trim().to_owned(), params.value.clone());
-    write_vault_json(fs, vault_root, EXT_SETTINGS_PATH, &file)?;
-    Ok(extensions_get_settings(
-        fs,
-        Some(vault_root),
-        &ExtensionSettingsParams {
-            extension_id: cid.to_owned(),
-        },
+fn unknown_setting_message(key: &str, title: &str, lang: UiLanguage) -> String {
+    if title.is_empty() {
+        return settings_text(
+            lang,
+            format!("“{key}” is not a setting."),
+            format!("„{key}” nie jest ustawieniem."),
+            format!("„{key}“ ist keine Einstellung."),
+        );
+    }
+    settings_text(
         lang,
+        format!("“{key}” is not a setting of {title}."),
+        format!("„{key}” nie jest ustawieniem rozszerzenia {title}."),
+        format!("„{key}“ ist keine Einstellung von {title}."),
+    )
+}
+
+/// The title and declared settings of the extension `cid`: those its WASM manifest declares.
+/// Only the built-in extensions' settings are offered here; another extension's are an error
+/// (never an empty list that would say it has none).
+fn extension_settings_schema(
+    ext_runtime: &mut ExtensionRuntimeState,
+    raw_id: &str,
+    lang: UiLanguage,
+) -> Result<(String, String, Vec<DeclaredSetting>), RpcError> {
+    let raw = raw_id.trim();
+    let cid = canonical_ext_id(raw);
+    if !crate::ext_registry::is_builtin_extension_id(cid) {
+        return Err(RpcError::new(
+            "unsupported",
+            settings_text(
+                lang,
+                format!(
+                    "Only the built-in extensions’ settings can be changed here, not those of “{raw}”."
+                ),
+                format!("Tu można zmienić tylko ustawienia wbudowanych rozszerzeń, nie „{raw}”."),
+                format!(
+                    "Hier lassen sich nur die Einstellungen der integrierten Erweiterungen ändern, nicht die von „{raw}“."
+                ),
+            ),
+        ));
+    }
+    let title = builtin_extension_title(cid, lang);
+    let summary = ext_runtime.inspect_builtin_wasm(cid, lang).ok_or_else(|| {
+        RpcError::internal(settings_text(
+            lang,
+            format!("Could not load the settings of {title}."),
+            format!("Nie udało się wczytać ustawień rozszerzenia {title}."),
+            format!("Die Einstellungen von {title} konnten nicht geladen werden."),
+        ))
+    })?;
+    let raw_settings: Vec<JsonValue> = summary
+        .settings
+        .iter()
+        .map(brulion_wasm_plugins::variant_to_json)
+        .collect();
+    Ok((
+        cid.to_owned(),
+        title,
+        parse_declared_settings(&raw_settings),
     ))
 }
 
-pub fn extensions_reset_settings(
-    fs: &dyn VaultFs,
-    vault_root: &str,
+/// The values stored for `cid` on this device (`LocalStore` `extensions/settings/<id>`), read
+/// again from disk first: a plugin may have changed them with `brulion.setSetting`.
+fn stored_extension_settings(vault: &mut Vault, cid: &str) -> Map<String, JsonValue> {
+    let store = vault.store();
+    store.reload();
+    let value = store.get(&settings_store_key(cid));
+    if !value.is_object() {
+        return Map::new();
+    }
+    let text = brulion_qtjson::to_json(&value, brulion_qtjson::JsonFormat::Compact);
+    serde_json::from_str(&text).unwrap_or_default()
+}
+
+/// Stores `values` as the settings of `cid` and saves the device state now, so a plugin host
+/// opened next (a command, a view) reads them.
+fn store_extension_settings(
+    vault: &mut Vault,
+    cid: &str,
+    values: &Map<String, JsonValue>,
+    title: &str,
+    lang: UiLanguage,
+) -> Result<(), RpcError> {
+    let key = settings_store_key(cid);
+    let text = serde_json::to_string(values)
+        .map_err(|e| RpcError::internal(format!("Cannot serialize settings: {e}")))?;
+    if text.len() > MAX_SETTINGS_BYTES {
+        let kb = MAX_SETTINGS_BYTES / 1024;
+        return Err(RpcError::invalid_params(settings_text(
+            lang,
+            format!("The settings of {title} are full ({kb} KB)."),
+            format!("Ustawienia rozszerzenia {title} są pełne ({kb} KB)."),
+            format!("Die Einstellungen von {title} sind voll ({kb} KB)."),
+        )));
+    }
+    let store = vault.store();
+    if values.is_empty() {
+        store.remove(&key);
+    } else {
+        let stored = brulion_qtjson::parse(text.as_bytes())
+            .map_err(|e| RpcError::internal(e.error_string().to_string()))?;
+        store.set(&key, stored);
+    }
+    if !store.flush() {
+        return Err(RpcError::io(settings_text(
+            lang,
+            format!(
+                "Could not save the settings of {title}: {}",
+                store.error_string()
+            ),
+            format!(
+                "Nie udało się zapisać ustawień rozszerzenia {title}: {}",
+                store.error_string()
+            ),
+            format!(
+                "Die Einstellungen von {title} konnten nicht gespeichert werden: {}",
+                store.error_string()
+            ),
+        )));
+    }
+    Ok(())
+}
+
+fn settings_rows(
+    declared: &[DeclaredSetting],
+    stored: &Map<String, JsonValue>,
+    lang: UiLanguage,
+) -> Vec<ExtensionSettingRowDto> {
+    declared
+        .iter()
+        .map(|decl| {
+            // A stored value that no longer fits (another kind, an option gone, a hand edit)
+            // reads as the default, as `brulion.setting` does (docs/EXTENSIONS.md "Settings").
+            let value = if decl.kind == "heading" {
+                JsonValue::Null
+            } else {
+                stored
+                    .get(&decl.key)
+                    .and_then(|v| check_setting_value(decl, v, lang).ok())
+                    .unwrap_or_else(|| decl.default_value.clone())
+            };
+            ExtensionSettingRowDto {
+                key: decl.key.clone(),
+                kind: decl.kind.clone(),
+                label: decl.label.clone(),
+                description: decl.description.clone(),
+                placeholder: decl.placeholder.clone(),
+                unit: decl.unit.clone(),
+                value,
+                default_value: decl.default_value.clone(),
+                min: decl.min,
+                max: decl.max,
+                step: decl.step,
+                choices: decl
+                    .options
+                    .iter()
+                    .map(|o| ExtensionSettingChoiceDto {
+                        value: o.clone(),
+                        label: o.clone(),
+                    })
+                    .collect(),
+            }
+        })
+        .collect()
+}
+
+pub fn extensions_get_settings(
+    ext_runtime: &mut ExtensionRuntimeState,
+    vault: Option<&mut Vault>,
     params: &ExtensionSettingsParams,
     lang: UiLanguage,
 ) -> Result<ExtensionSettingsResult, RpcError> {
-    let cid = canonical_ext_id(&params.extension_id);
-    let mut file = read_vault_json::<PersistedExtSettingsFile>(fs, vault_root, EXT_SETTINGS_PATH)
-        .unwrap_or_default();
-    file.values.remove(cid);
-    write_vault_json(fs, vault_root, EXT_SETTINGS_PATH, &file)?;
-    Ok(extensions_get_settings(fs, Some(vault_root), params, lang))
+    let vault = vault.ok_or_else(RpcError::vault_not_open)?;
+    let (cid, title, declared) =
+        extension_settings_schema(ext_runtime, &params.extension_id, lang)?;
+    let stored = stored_extension_settings(vault, &cid);
+    Ok(ExtensionSettingsResult {
+        rows: settings_rows(&declared, &stored, lang),
+        extension_id: cid,
+        title,
+    })
+}
+
+pub fn extensions_set_setting(
+    ext_runtime: &mut ExtensionRuntimeState,
+    vault: &mut Vault,
+    params: &ExtensionSetSettingParams,
+    lang: UiLanguage,
+) -> Result<ExtensionSettingsResult, RpcError> {
+    let (cid, title, declared) =
+        extension_settings_schema(ext_runtime, &params.extension_id, lang)?;
+    let key = params.key.trim();
+    let decl = declared
+        .iter()
+        .find(|d| d.key == key && d.kind != "heading")
+        .ok_or_else(|| RpcError::invalid_params(unknown_setting_message(key, &title, lang)))?;
+    let mut stored = stored_extension_settings(vault, &cid);
+    if params.value.is_null() {
+        // `null` puts the setting back to its default, as `brulion.setSetting(key, nil)` does.
+        stored.remove(key);
+    } else {
+        let value =
+            check_setting_value(decl, &params.value, lang).map_err(RpcError::invalid_params)?;
+        stored.insert(key.to_owned(), value);
+    }
+    store_extension_settings(vault, &cid, &stored, &title, lang)?;
+    Ok(ExtensionSettingsResult {
+        rows: settings_rows(&declared, &stored, lang),
+        extension_id: cid,
+        title,
+    })
+}
+
+pub fn extensions_reset_settings(
+    ext_runtime: &mut ExtensionRuntimeState,
+    vault: &mut Vault,
+    params: &ExtensionSettingsParams,
+    lang: UiLanguage,
+) -> Result<ExtensionSettingsResult, RpcError> {
+    let (cid, title, declared) =
+        extension_settings_schema(ext_runtime, &params.extension_id, lang)?;
+    let stored = Map::new();
+    store_extension_settings(vault, &cid, &stored, &title, lang)?;
+    Ok(ExtensionSettingsResult {
+        rows: settings_rows(&declared, &stored, lang),
+        extension_id: cid,
+        title,
+    })
 }
 
 // ---- 4. Extension UI Contributions & Interactive Questions -------------------------------------
@@ -3343,6 +3382,7 @@ mod tests {
         // AI" like the sidebar and the settings do, never a shorter name of their own.
         let date = Date::constant(2026, 12, 10);
         let enabled = HashMap::new();
+        let mut runtime = ExtensionRuntimeState::new();
         for lang in [UiLanguage::En, UiLanguage::Pl, UiLanguage::De] {
             for id in ["silownia", "nawyki", "fiszki", "asystent"] {
                 let registry = builtin_extension_title(id, lang);
@@ -3363,7 +3403,9 @@ mod tests {
                 assert!(view.ok, "{id} ({lang:?})");
                 assert_eq!(view.title, registry, "{id} ({lang:?})");
                 assert_eq!(
-                    declared_settings_schema(id, lang).0,
+                    extension_settings_schema(&mut runtime, id, lang)
+                        .expect("built-in settings schema")
+                        .1,
                     registry,
                     "{id} ({lang:?})"
                 );
@@ -3548,80 +3590,422 @@ mod tests {
         );
     }
 
+    /// A notebook over `fs` whose device state (`LocalStore`) is saved in the notebook.
+    fn settings_vault(fs: &std::sync::Arc<brulion_vault::MemFs>) -> Vault {
+        fs.mkdir_p("/vault");
+        let mut vault = Vault::new(
+            "/vault",
+            "/vault/.brulion/state",
+            std::sync::Arc::clone(fs) as std::sync::Arc<dyn VaultFs>,
+            std::sync::Arc::new(brulion_vault::SystemClock),
+        );
+        vault.open().expect("open vault");
+        vault
+    }
+
+    /// What `brulion.setting` gives the built-in plugin `id` in a host opened now over the
+    /// notebook's device state, as a command or a view opens one.
+    fn plugin_reads_settings(
+        fs: &std::sync::Arc<brulion_vault::MemFs>,
+        id: &str,
+    ) -> brulion_extensions::VariantMap {
+        use std::cell::RefCell;
+        use std::rc::Rc;
+        let mut vault = settings_vault(fs);
+        let index = brulion_notebook::build_index(&mut vault);
+        let host = Rc::new(RefCell::new(
+            brulion_extensions::notebookhost::NotebookHost::new(
+                Rc::new(RefCell::new(vault)),
+                Rc::new(RefCell::new(index)),
+                brulion_extensions::notebookhost::Options::default(),
+            ),
+        ));
+        let engine = brulion_wasm_plugins::WasmEngine::new();
+        engine
+            .start_with_engine(
+                brulion_wasm_plugins::new_wasmi_engine(),
+                host,
+                brulion_wasm_plugins::WasmLimits::default(),
+            )
+            .expect("start the WASM engine");
+        let plugin = brulion_wasm_plugins::builtin_wasm_plugin(id).expect("built-in plugin");
+        let loaded = engine.load(&plugin);
+        assert!(loaded.ok(), "{id} loads: {}", loaded.error);
+        engine.setting_values(id)
+    }
+
+    const LEGACY_FAKE_SETTING_KEYS: &[&str] = &[
+        "weightUnit",
+        "restSeconds",
+        "trackRpe",
+        "workoutFolder",
+        "showStreaks",
+        "weeklyTarget",
+        "dailyNewLimit",
+        "targetRetention",
+        "showTimer",
+        "contextNotes",
+        "confirmEdits",
+    ];
+
     #[test]
-    fn declared_settings_schema_localizes_all_builtins_for_pl_de_and_en() {
-        let builtins = ["silownia", "nawyki", "fiszki", "asystent"];
-        for ext_id in builtins {
-            let (title_en, rows_en) = declared_settings_schema(ext_id, UiLanguage::En);
-            let (title_pl, rows_pl) = declared_settings_schema(ext_id, UiLanguage::Pl);
-            let (title_de, rows_de) = declared_settings_schema(ext_id, UiLanguage::De);
-
-            assert!(!rows_en.is_empty(), "{ext_id} should declare settings rows");
-            assert_eq!(rows_en.len(), rows_pl.len(), "{ext_id} PL row count");
-            assert_eq!(rows_en.len(), rows_de.len(), "{ext_id} DE row count");
-            assert_ne!(title_en, title_pl, "{ext_id} title should differ in PL");
-            assert_ne!(title_en, title_de, "{ext_id} title should differ in DE");
-
-            for ((en, pl), de) in rows_en.iter().zip(rows_pl.iter()).zip(rows_de.iter()) {
-                assert_eq!(en.key, pl.key);
-                assert_eq!(en.key, de.key);
-                assert_ne!(
-                    en.label, pl.label,
-                    "{ext_id}.{} label not localized for PL: {}",
-                    en.key, pl.label
-                );
-                assert_ne!(
-                    en.label, de.label,
-                    "{ext_id}.{} label not localized for DE: {}",
-                    en.key, de.label
-                );
-                if !en.description.is_empty() {
-                    assert_ne!(
-                        en.description, pl.description,
-                        "{ext_id}.{} description not localized for PL",
-                        en.key
+    fn settings_rows_are_exactly_what_the_builtin_manifests_declare() {
+        // Every row the dialog offers is one the plugin reads with `brulion.setting`: the gym's
+        // rest and unit, the assistant's fewer tools; the habits and the flashcards declare none
+        // (the flashcards' own settings are in Settings → Flashcards).
+        let fs = std::sync::Arc::new(brulion_vault::MemFs::new());
+        let mut vault = settings_vault(&fs);
+        let mut runtime = ExtensionRuntimeState::new();
+        let expected: [(&str, &[&str]); 4] = [
+            ("silownia", &["rest", "unit"]),
+            ("asystent", &["fewerTools"]),
+            ("nawyki", &[]),
+            ("fiszki", &[]),
+        ];
+        for lang in [UiLanguage::En, UiLanguage::Pl, UiLanguage::De] {
+            for (id, keys) in expected {
+                let res = extensions_get_settings(
+                    &mut runtime,
+                    Some(&mut vault),
+                    &ExtensionSettingsParams {
+                        extension_id: id.into(),
+                    },
+                    lang,
+                )
+                .expect("settings of a built-in");
+                assert_eq!(res.extension_id, id);
+                assert_eq!(res.title, builtin_extension_title(id, lang));
+                let got: Vec<&str> = res.rows.iter().map(|r| r.key.as_str()).collect();
+                assert_eq!(got, keys, "{id} ({lang:?})");
+                for row in &res.rows {
+                    assert!(
+                        !LEGACY_FAKE_SETTING_KEYS.contains(&row.key.as_str()),
+                        "{id}.{} is a key no plugin reads",
+                        row.key
                     );
-                    assert_ne!(
-                        en.description, de.description,
-                        "{ext_id}.{} description not localized for DE",
-                        en.key
-                    );
+                    assert!(!row.label.is_empty());
                 }
-                if !en.placeholder.is_empty() {
-                    assert_ne!(
-                        en.placeholder, pl.placeholder,
-                        "{ext_id}.{} placeholder not localized for PL",
-                        en.key
-                    );
-                    assert_ne!(
-                        en.placeholder, de.placeholder,
-                        "{ext_id}.{} placeholder not localized for DE",
-                        en.key
-                    );
-                }
-                assert!(
-                    !de.label.contains("Karteikarte") && !de.description.contains("Karteikarte"),
-                    "DE schema for {ext_id}.{} must use Lernkarte(n), not Karteikarte",
-                    en.key
-                );
             }
         }
 
-        // Exact spot checks for EN preservation plus PL / DE copy.
-        let (_, gym_en) = declared_settings_schema("silownia", UiLanguage::En);
-        assert_eq!(gym_en[0].label, "Training preferences");
-        assert_eq!(gym_en[1].label, "Weight unit");
-        assert_eq!(gym_en[4].placeholder, "Gym");
+        // The gym's rows carry the manifest's kinds, defaults and options, in the UI language.
+        let mut gym = |lang| {
+            extensions_get_settings(
+                &mut runtime,
+                Some(&mut vault),
+                &ExtensionSettingsParams {
+                    extension_id: "gym".into(),
+                },
+                lang,
+            )
+            .expect("gym settings")
+        };
+        let en = gym(UiLanguage::En);
+        assert_eq!(
+            en.extension_id, "silownia",
+            "aliases resolve to the plugin's id"
+        );
+        let rest = &en.rows[0];
+        assert_eq!(
+            (rest.kind.as_str(), rest.label.as_str(), rest.unit.as_str()),
+            ("number", "Rest between sets", "s")
+        );
+        assert_eq!((rest.value.clone(), rest.step), (json!(120), Some(15.0)));
+        let unit = &en.rows[1];
+        assert_eq!(
+            (unit.kind.as_str(), unit.value.clone()),
+            ("choice", json!("kg"))
+        );
+        let choices: Vec<&str> = unit.choices.iter().map(|c| c.value.as_str()).collect();
+        assert_eq!(choices, ["kg", "lb"]);
+        assert_eq!(gym(UiLanguage::Pl).rows[0].label, "Przerwa między seriami");
+        assert_eq!(gym(UiLanguage::De).rows[1].label, "Gewichtseinheit");
+    }
 
-        let (_, gym_pl) = declared_settings_schema("silownia", UiLanguage::Pl);
-        assert_eq!(gym_pl[0].label, "Preferencje treningowe");
-        assert_eq!(gym_pl[1].label, "Jednostka ciężaru");
-        assert_eq!(gym_pl[4].placeholder, "Siłownia");
+    #[test]
+    fn a_saved_setting_is_what_the_plugin_reads() {
+        let fs = std::sync::Arc::new(brulion_vault::MemFs::new());
+        let mut vault = settings_vault(&fs);
+        let mut runtime = ExtensionRuntimeState::new();
+        let before = plugin_reads_settings(&fs, "silownia");
+        assert_eq!(
+            before.get("unit").map(|v| v.to_qstring()),
+            Some("kg".into())
+        );
 
-        let (_, gym_de) = declared_settings_schema("silownia", UiLanguage::De);
-        assert_eq!(gym_de[0].label, "Trainingseinstellungen");
-        assert_eq!(gym_de[1].label, "Gewichtseinheit");
-        assert_eq!(gym_de[4].placeholder, "Training");
+        for (key, value) in [("unit", json!("lb")), ("rest", json!(90))] {
+            let res = extensions_set_setting(
+                &mut runtime,
+                &mut vault,
+                &ExtensionSetSettingParams {
+                    extension_id: "silownia".into(),
+                    key: key.into(),
+                    value,
+                },
+                UiLanguage::Pl,
+            )
+            .expect("save a declared setting");
+            assert!(res.rows.iter().any(|r| r.key == key));
+        }
+
+        // Saved to the device state at once, under the key the plugin's host reads...
+        let stored = vault.store_ref().get("extensions/settings/silownia");
+        assert_eq!(
+            brulion_qtjson::to_json(&stored, brulion_qtjson::JsonFormat::Compact),
+            r#"{"rest":90,"unit":"lb"}"#
+        );
+        // ...and nothing goes to the old file no plugin read.
+        assert!(
+            fs.read("/vault/.brulion/ext-settings.json", 1 << 20)
+                .ok()
+                .flatten()
+                .is_none()
+        );
+        // A plugin host opened now (a command, a view) reads the new values.
+        let after = plugin_reads_settings(&fs, "silownia");
+        assert_eq!(after.get("unit").map(|v| v.to_qstring()), Some("lb".into()));
+        assert_eq!(
+            after
+                .get("rest")
+                .map(brulion_extensions::VariantExt::to_f64),
+            Some(90.0)
+        );
+
+        // The dialog reads them back, and a value the plugin itself stored too.
+        let res = extensions_get_settings(
+            &mut runtime,
+            Some(&mut vault),
+            &ExtensionSettingsParams {
+                extension_id: "silownia".into(),
+            },
+            UiLanguage::En,
+        )
+        .expect("get");
+        let values: Vec<JsonValue> = res.rows.iter().map(|r| r.value.clone()).collect();
+        assert_eq!(values, [json!(90), json!("lb")]);
+
+        // `null` puts one back to its default; reset puts back all and empties the key.
+        let res = extensions_set_setting(
+            &mut runtime,
+            &mut vault,
+            &ExtensionSetSettingParams {
+                extension_id: "silownia".into(),
+                key: "rest".into(),
+                value: JsonValue::Null,
+            },
+            UiLanguage::En,
+        )
+        .expect("default again");
+        assert_eq!(res.rows[0].value, json!(120));
+        let res = extensions_reset_settings(
+            &mut runtime,
+            &mut vault,
+            &ExtensionSettingsParams {
+                extension_id: "silownia".into(),
+            },
+            UiLanguage::En,
+        )
+        .expect("reset");
+        assert_eq!(res.rows[1].value, json!("kg"));
+        assert!(
+            vault
+                .store_ref()
+                .get("extensions/settings/silownia")
+                .is_undefined()
+        );
+        let reset = plugin_reads_settings(&fs, "silownia");
+        assert_eq!(reset.get("unit").map(|v| v.to_qstring()), Some("kg".into()));
+    }
+
+    #[test]
+    fn a_value_written_by_the_plugin_shows_in_the_dialog() {
+        // `brulion.setSetting` in another host saves the same key: the dialog reads it again.
+        let fs = std::sync::Arc::new(brulion_vault::MemFs::new());
+        let mut vault = settings_vault(&fs);
+        let mut runtime = ExtensionRuntimeState::new();
+        let _ = extensions_get_settings(
+            &mut runtime,
+            Some(&mut vault),
+            &ExtensionSettingsParams {
+                extension_id: "asystent".into(),
+            },
+            UiLanguage::En,
+        )
+        .expect("get");
+        {
+            let mut other = settings_vault(&fs);
+            let mut value = brulion_qtjson::Object::new();
+            value.insert("fewerTools", brulion_qtjson::Value::Bool(true));
+            other.store().set(
+                "extensions/settings/asystent",
+                brulion_qtjson::Value::Object(value),
+            );
+            assert!(other.store().flush());
+        }
+        let res = extensions_get_settings(
+            &mut runtime,
+            Some(&mut vault),
+            &ExtensionSettingsParams {
+                extension_id: "asystent".into(),
+            },
+            UiLanguage::En,
+        )
+        .expect("get");
+        assert_eq!(res.rows[0].value, json!(true));
+    }
+
+    #[test]
+    fn undeclared_keys_paths_and_bad_values_are_refused_and_nothing_is_written() {
+        let fs = std::sync::Arc::new(brulion_vault::MemFs::new());
+        let mut vault = settings_vault(&fs);
+        let mut runtime = ExtensionRuntimeState::new();
+        let mut set = |key: &str, value: JsonValue, lang| {
+            extensions_set_setting(
+                &mut runtime,
+                &mut vault,
+                &ExtensionSetSettingParams {
+                    extension_id: "silownia".into(),
+                    key: key.into(),
+                    value,
+                },
+                lang,
+            )
+        };
+        // The fake folder row is gone: no key, no traversal, no absolute path is stored.
+        for value in [
+            "../../etc/zażółć",
+            "/etc/passwd",
+            "a/../b",
+            "C:\\Windows",
+            "Gym\0x",
+        ] {
+            let err = set("workoutFolder", json!(value), UiLanguage::En).expect_err(value);
+            assert_eq!(err.code, "invalid_params", "{value}");
+            assert_eq!(
+                err.message, "“workoutFolder” is not a setting of Gym.",
+                "{value}"
+            );
+        }
+        let err = set("../../etc/zażółć", json!("x"), UiLanguage::Pl).expect_err("path as key");
+        assert_eq!(
+            err.message,
+            "„../../etc/zażółć” nie jest ustawieniem rozszerzenia Siłownia."
+        );
+        for key in LEGACY_FAKE_SETTING_KEYS {
+            assert!(set(key, json!(1), UiLanguage::En).is_err(), "{key}");
+        }
+
+        // Declared keys take only what fits their kind.
+        let err = set("unit", json!("stone"), UiLanguage::De).expect_err("not an option");
+        assert_eq!(
+            err.message,
+            "Gewichtseinheit: Wähle eine der Optionen: kg, lb."
+        );
+        let err = set("unit", json!("../lb"), UiLanguage::En).expect_err("not an option");
+        assert_eq!(err.code, "invalid_params");
+        let err = set("rest", json!("90"), UiLanguage::En).expect_err("not a number");
+        assert_eq!(err.message, "Rest between sets: enter a number.");
+        assert!(set("rest", json!(true), UiLanguage::En).is_err());
+        assert!(set("rest", json!([90]), UiLanguage::En).is_err());
+
+        assert!(
+            vault
+                .store_ref()
+                .get("extensions/settings/silownia")
+                .is_undefined(),
+            "a refused value is never stored"
+        );
+        assert!(
+            fs.read("/vault/.brulion/ext-settings.json", 1 << 20)
+                .ok()
+                .flatten()
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn declared_values_are_checked_by_kind() {
+        let declared = parse_declared_settings(&[
+            json!({ "key": "about", "kind": "heading", "label": "Reading" }),
+            json!({ "key": "goal", "label": "Goal", "value": 12, "min": 1, "max": 50 }),
+            json!({ "key": "token", "label": "Token", "value": "" }),
+            json!({ "key": "on", "label": "On", "value": false }),
+            json!({ "key": "period", "label": "Period", "options": ["month", "week"] }),
+            json!({ "key": "run", "kind": "button", "label": "Run", "command": "x" }),
+            json!({ "key": "bad key", "label": "Bad" }),
+            json!({ "key": "goal", "label": "Twice" }),
+            json!("not a table"),
+        ]);
+        let keys: Vec<&str> = declared.iter().map(|d| d.key.as_str()).collect();
+        assert_eq!(keys, ["about", "goal", "token", "on", "period"]);
+        assert_eq!(
+            declared[4].default_value,
+            json!("month"),
+            "the first option"
+        );
+        let check = |i: usize, v: JsonValue| check_setting_value(&declared[i], &v, UiLanguage::En);
+        assert!(check(1, json!(50)).is_ok());
+        assert_eq!(
+            check(1, json!(51)).unwrap_err(),
+            "Goal: enter a number from 1 to 50."
+        );
+        assert!(check(1, json!(f64::MAX)).is_err());
+        assert!(check(2, json!("zażółć gęślą jaźń")).is_ok());
+        assert_eq!(
+            check(2, json!("a\u{0}b")).unwrap_err(),
+            "Token: control characters are not allowed."
+        );
+        assert!(check(2, json!("x".repeat(QuestionLimits::SETTING_TEXT + 1))).is_err());
+        assert!(check(3, json!(true)).is_ok());
+        assert!(check(3, json!("true")).is_err());
+        assert!(check(4, json!("week")).is_ok());
+        assert!(check(4, json!("day")).is_err());
+        assert!(check(0, json!("x")).is_err(), "a heading has no value");
+    }
+
+    #[test]
+    fn settings_of_extensions_other_than_the_builtins_are_an_explicit_error() {
+        // A live extension (`app load qa-live`), a notebook page or a WASM plugin note: their
+        // settings are not served here, which says so instead of claiming they have none.
+        let fs = std::sync::Arc::new(brulion_vault::MemFs::new());
+        let mut vault = settings_vault(&fs);
+        let mut runtime = ExtensionRuntimeState::new();
+        for id in ["qa-live", "page:Ext.md", "wasm:Plugins/Hello.md"] {
+            let err = extensions_get_settings(
+                &mut runtime,
+                Some(&mut vault),
+                &ExtensionSettingsParams {
+                    extension_id: id.into(),
+                },
+                UiLanguage::En,
+            )
+            .expect_err(id);
+            assert_eq!(err.code, "unsupported", "{id}");
+            assert!(err.message.contains(id), "{}", err.message);
+            assert!(!err.message.contains("not found"), "{}", err.message);
+            let err = extensions_set_setting(
+                &mut runtime,
+                &mut vault,
+                &ExtensionSetSettingParams {
+                    extension_id: id.into(),
+                    key: "x".into(),
+                    value: json!(1),
+                },
+                UiLanguage::En,
+            )
+            .expect_err(id);
+            assert_eq!(err.code, "unsupported", "{id}");
+        }
+        let err = extensions_get_settings(
+            &mut runtime,
+            None,
+            &ExtensionSettingsParams {
+                extension_id: "silownia".into(),
+            },
+            UiLanguage::En,
+        )
+        .expect_err("no notebook");
+        assert_eq!(err.code, "vault_not_open");
     }
 
     #[test]
