@@ -54,6 +54,39 @@ scripts/app-control.sh down                     # stop and remove the instance (
 - Input is played as DOM events: `:hover` styles, the clipboard's keys and the system's file
   dialogs are out of reach (docs/CLI.md lists what is done instead).
 
+## Proving a change in the running app
+
+- **The second-observation rule.** A command's reply says the request was accepted, not that the
+  app did it. Prove every state change with an independent observation made *after* the action: a
+  window-reported field of `app state` (`currentRoute`, `openPopups`, `lastToasts`, `focusedItem`,
+  `layoutHealth`), an element found on screen (`app find`, `app wait --text`), the note file on
+  disk, an entry in `app settings`, or a screenshot.
+- **Traps to avoid:** `app navigate` answers from the shell before the window has drawn anything;
+  `destination`, `pageId`, `theme`, and `language` in `app state` are the shell's values (prove the
+  look with a picture or `app find`, not `theme.dark`). Wait with `app wait`, never a shell sleep.
+  `app find` of something absent returns exit `0` with `total: 0`, not an error.
+- **Verdicts.** Record one verdict per claim in the pull request description, always with what was
+  observed ("works" is not a verdict):
+  - **PASS** — observed as claimed (name the command and the independent observation).
+  - **FAIL** — observed otherwise (state what was actually seen).
+  - **MANUAL** — cannot be observed from here (physical device, real account, human judgment;
+    propose for `docs/MANUAL_CHECKS.md`).
+  - **NOT RUN** — could be observed and was not (state the exact reason).
+- **Which evidence counts** (every screenshot caption names the label and build — commit, CI run,
+  or release; the desktop app at 412×915 is not Android):
+
+  | The change | Evidence that counts | Label |
+  |---|---|---|
+  | logic of a Rust crate, a pure TypeScript function | its unit test (`cargo test` in CI, Vitest on the named file) | — |
+  | a React component's logic over the mock transport | Vitest; it says nothing about the running app | `mock transport (Vitest)` |
+  | layout and behaviour that need no host | the WASM build in Chromium (`scripts/web-test.sh`, `tests/web/`) | `WASM build in Chromium` |
+  | files on disk, the watcher, windows, the remote control, settings, the tray | the real desktop app (`scripts/desktop-test.sh`, this skill) | `real desktop app` |
+  | the look, desktop and phone width | pictures from the real desktop app, before and after | `real desktop app`, `desktop app at phone width (412x915)` |
+  | insets, the keyboard, the back gesture, native reminders, sharing | Android (`e2e-android`, `tests/android/`), else MANUAL | `Android emulator`, `Android device` |
+
+- Action-and-proof recipes: `.agents/skills/app-control/references/feature-map.md`. Running a CI
+  desktop build on a host that cannot compile: `.agents/skills/app-control/references/real-app-without-compiling.md`.
+
 ## Before/after screenshots for a pull request
 
 A UI change needs pictures of the desktop and the phone width, before and after (CLAUDE.md).

@@ -85,6 +85,7 @@ work it covers:
 * When running, driving, checking or screenshotting the app, load `app-control`.
 * When doing a desktop QA pass, load `desktop-qa`.
 * When doing a mobile QA pass, load `mobile-qa`.
+* When adding or changing user-visible text, load `ui-copy` (`docs/UI-COPY.md`).
 
 ## Repository layout
 

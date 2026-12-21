@@ -33,6 +33,11 @@ project, add a line here in the same commit.
 
 ## Chosen
 
+* **2026-12-20 — UI/UX quality is bound by tests and shared primitives first, by skills second.**
+  The owner approved the UI/UX quality program of that day (`TODO.md`): what a test can check or a
+  shared primitive can hold is bound there; a skill covers what neither can. Project skills live in
+  `.agents/skills/<name>/` with a relative symlink `.claude/skills/<name>` each, so that every agent
+  harness finds the same files (`tests/scripts/tst_agent_skills.py`).
 * **2026-12-20 — AI chats and Code/Agent threads sync exclusively via live Tailscale/ACP (never via regular vault sync).**
   All AI conversations and Code/Agent threads (both Code and Notes chats) remain device-local on disk
   (`.brulion/chats/*.json`) and synchronize across devices exclusively over live Tailscale/ACP
