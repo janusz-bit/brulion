@@ -36,6 +36,7 @@ Shortcuts on a computer — you can change the ones in the “General” table: 
 | Delete | in the page tree: move the page, file or folder to the trash (after confirming; “Undo” in the notification brings it back) |
 | Ctrl+Enter | in dialogs: confirm |
 | Ctrl+/ | all shortcuts at a glance (type to filter; “Change shortcuts…” opens the settings) |
+| Menu key / Shift+F10 | open the context menu of the focused tab, search result, calendar event, agent thread, link or table column header (a right-click does the same, a long press on a phone) |
 
 The keyboard never leaves you stuck: **Ctrl+J** puts the caret at the end of today's journal, a new page opens with the caret in it, and on an empty note **Enter** gives it its first line.
 

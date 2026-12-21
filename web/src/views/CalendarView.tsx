@@ -699,7 +699,6 @@ export function CalendarView() {
     return null;
   };
 
-
   const menuEvent = eventMenu.menuState?.payload ?? null;
   const eventMenuEntries: MenuItemEntry[] = menuEvent
     ? [

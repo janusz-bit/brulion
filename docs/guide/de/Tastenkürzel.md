@@ -36,6 +36,7 @@ Tastenkürzel auf einem Computer — die aus der Tabelle „Allgemein“ kannst 
 | Delete | im Seitenbaum: Seite, Datei oder Ordner in den Papierkorb verschieben (nach einer Bestätigung; „Rückgängig“ in der Benachrichtigung holt sie zurück) |
 | Ctrl+Enter | in Dialogen: bestätigen |
 | Ctrl+/ | alle Tastenkürzel auf einen Blick (Tippen filtert; „Tastenkürzel ändern…“ öffnet die Einstellungen) |
+| Menütaste / Shift+F10 | öffnet das Kontextmenü des fokussierten Tabs, Suchergebnisses, Kalendertermins, Agenten-Threads, Links oder Tabellenspaltenkopfs (ein Rechtsklick tut dasselbe, auf dem Telefon ein langes Drücken) |
 
 Die Tastatur bleibt nie hängen: **Ctrl+J** setzt den Cursor ans Ende des heutigen Journals, eine neue Seite öffnet sich mit dem Cursor darin, und auf einer leeren Notiz gibt **Enter** ihr die erste Zeile.
 
