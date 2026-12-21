@@ -4008,6 +4008,8 @@ export const de: TranslationDict = {
   allPagesMetaLinks: '{count} Links',
   allPagesMetaWords: '{count} Wörter',
   allPagesSelectRow: '{title} auswählen',
+  allPagesSelectMode: 'Auswählen',
+  allPagesSelectModeDone: 'Fertig',
   allPagesBulkAria: 'Aktionen für ausgewählte Seiten',
   allPagesBulkCount: '{count} ausgewählt',
   allPagesBulkAddTag: 'Tag hinzufügen',

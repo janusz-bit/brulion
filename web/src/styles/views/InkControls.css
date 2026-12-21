@@ -215,6 +215,18 @@
 }
 @media (max-width: 599px) {
   .ink-dock { left: var(--brulion-space-2); right: var(--brulion-space-2); transform: none; top: var(--brulion-space-2); }
+  /* The floating dock holds ~14 buttons: wider than a phone, so it wraps into rows rather than
+     scrolling out of sight, where its last tools (arrow, text) were cut mid-glyph with no cue. */
+  .ink-dock:not(.ink-dock--inline) {
+    flex-wrap: wrap;
+    justify-content: center;
+    overflow: visible;
+    max-width: none;
+  }
+  /* The groups dissolve so all the buttons fill the rows together (no row with one lone button). */
+  .ink-dock:not(.ink-dock--inline) .ink-dock__tools,
+  .ink-dock:not(.ink-dock--inline) .ink-dock__trailing { display: contents; }
+  .ink-dock:not(.ink-dock--inline) .ink-dock__sep { display: none; }
 }
 @media (pointer: coarse) {
   .m10a-swatch { width: 30px; height: 30px; }

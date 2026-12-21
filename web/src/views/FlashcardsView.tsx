@@ -635,7 +635,11 @@ export function FlashcardsView() {
             </div>
           </div>
 
-          <div className="filter-row" role="group" aria-label={t('flashcardsDeckAll')}>
+          <div
+            className="filter-row flashcards-filter-row"
+            role="group"
+            aria-label={t('flashcardsDeckAll')}
+          >
             <Chip
               kind="neutral"
               active={selectedDeck === 'all'}

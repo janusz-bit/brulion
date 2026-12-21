@@ -27,6 +27,7 @@ import {
 } from '@/rpc';
 import { ExtensionViewRenderer } from '@/shell/ExtensionViewRenderer';
 import { useAppStore } from '@/store/appStore';
+import { bareVmCommandId } from './extensionCommandId';
 import '@/styles/views/ExtensionsView.css';
 
 type ExtensionFilter = 'all' | 'enabled' | 'builtIn';
@@ -66,6 +67,8 @@ const BUILTIN_VM_ID_ALIASES: Record<string, string> = {
 /** Known identifiers of the Gym / workout tracker extension (`silownia.luau`). */
 const GYM_EXTENSION_IDS = ['silownia', 'ext-gym', 'gym'];
 const GYM_VM_ID = 'silownia';
+/** The Gym plugin's own command the quick-log button runs (`plugins/silownia`: "start a workout"). */
+const GYM_QUICK_VM_COMMAND = 'start';
 
 function isGymExtension(ext: { id: string; name: string }): boolean {
   if (GYM_EXTENSION_IDS.includes(ext.id)) return true;
@@ -571,7 +574,10 @@ export function ExtensionsView() {
           await runExtensionCommand(extensionId, commandId);
           return;
         }
-        const res = await extVmRunCommand({ extensionId: resolvedVmId, commandId });
+        const res = await extVmRunCommand({
+          extensionId: resolvedVmId,
+          commandId: bareVmCommandId(resolvedVmId, commandId),
+        });
         if (res.mutatedPaths.length > 0) {
           void refreshCoreData();
         }
@@ -809,7 +815,16 @@ export function ExtensionsView() {
   const gymCanLaunchLive = Boolean(
     isNative && vmAvailable && gymVmExt && gymLiveViewId && (gymExtension?.enabled ?? gymVmExt.enabled),
   );
-  const gymQuickCommand = gymExtension?.commands[0] ?? null;
+  // The shell's extension list advertises commands the real plugin may not have (`log-workout`),
+  // so with the native VM the button runs the plugin's own command; the browser sandbox keeps the
+  // list's first one.
+  const gymQuickCommand = useMemo(() => {
+    if (isNative && vmAvailable && gymVmExt) {
+      const vmCommand = gymVmExt.commands.find((c) => c.id === GYM_QUICK_VM_COMMAND);
+      return vmCommand ? { id: vmCommand.id, title: vmCommand.label } : null;
+    }
+    return gymExtension?.commands[0] ?? null;
+  }, [gymExtension, gymVmExt, isNative, vmAvailable]);
 
   const focusGymCard = useCallback(() => {
     setGymFocused(true);

@@ -4001,6 +4001,8 @@ export const en: TranslationDict = {
   allPagesMetaLinks: '{count} links',
   allPagesMetaWords: '{count} words',
   allPagesSelectRow: 'Select {title}',
+  allPagesSelectMode: 'Select',
+  allPagesSelectModeDone: 'Done',
   allPagesBulkAria: 'Actions for selected pages',
   allPagesBulkCount: '{count} selected',
   allPagesBulkAddTag: 'Add tag',

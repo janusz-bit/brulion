@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { App } from '@/App';
 import {
@@ -11,6 +11,8 @@ import {
   type RpcTransport,
 } from '@/rpc';
 import { useAppStore } from '@/store/appStore';
+import { readStylesheet } from '@/test/stylesheets';
+import { detectAutocompleteTrigger } from './EditorAutocomplete';
 import { MobileKeyboardBar } from './MobileKeyboardBar';
 
 function setViewportWidth(width: number) {
@@ -245,6 +247,82 @@ describe('MobileKeyboardBar', () => {
       expect(source.value).toBe('# Zakupy\n- [ ] Kupić żółty ser ąę\n1. mleko');
       fireEvent.click(bullet);
       expect(source.value).toBe('# Zakupy\n- [ ] Kupić żółty ser ąę\nmleko');
+    });
+  });
+
+  describe('slash and tag buttons (BUG-M4)', () => {
+    /** Taps the button with the caret at the end of `text`, as a phone user would after typing. */
+    function tapAtEnd(testId: 'mkb-slash' | 'mkb-tag', text: string): HTMLTextAreaElement {
+      setViewportWidth(390);
+      render(
+        <div>
+          <textarea className="block-input" defaultValue={text} />
+          <MobileKeyboardBar />
+        </div>,
+      );
+      const input = document.querySelector<HTMLTextAreaElement>('textarea.block-input')!;
+      act(() => {
+        input.focus();
+      });
+      fireEvent.focusIn(input);
+      input.setSelectionRange(text.length, text.length);
+      fireEvent.click(screen.getByTestId(testId));
+      return input;
+    }
+
+    it.each([
+      ['mkb-slash', '/', 'slash'],
+      ['mkb-tag', '#', 'tag'],
+    ] as const)(
+      '%s opens its menu after a word or a closing bracket by putting a space first',
+      (testId, char, kind) => {
+        const input = tapAtEnd(testId, 'Spacer (ąćęłńóśźż)');
+        expect(input.value).toBe(`Spacer (ąćęłńóśźż) ${char}`);
+        expect(detectAutocompleteTrigger(input.value, input.selectionStart!)?.kind).toBe(kind);
+      },
+    );
+
+    it.each([
+      ['mkb-slash', '/', 'slash'],
+      ['mkb-tag', '#', 'tag'],
+    ] as const)(
+      '%s adds no space at the start, after a space or after a line break',
+      (testId, char, kind) => {
+        for (const text of ['', 'Zażółć gęślą ', 'pierwsza linia\n']) {
+          const input = tapAtEnd(testId, text);
+          expect(input.value).toBe(`${text}${char}`);
+          expect(detectAutocompleteTrigger(input.value, input.selectionStart!)?.kind).toBe(kind);
+          cleanup();
+        }
+      },
+    );
+
+    it('puts the space before the caret after a word and leaves the text behind the caret alone', () => {
+      setViewportWidth(390);
+      render(
+        <div>
+          <textarea className="block-input" defaultValue="łódź żółw" />
+          <MobileKeyboardBar />
+        </div>,
+      );
+      const input = document.querySelector<HTMLTextAreaElement>('textarea.block-input')!;
+      act(() => {
+        input.focus();
+      });
+      fireEvent.focusIn(input);
+      input.setSelectionRange(4, 4);
+      fireEvent.click(screen.getByTestId('mkb-tag'));
+      expect(input.value).toBe('łódź # żółw');
+      expect(input.selectionStart).toBe('łódź #'.length);
+    });
+
+    it('keeps every button of the bar at least 44px square on touch', () => {
+      const css = readStylesheet('android-mobile.css');
+      const tokens = readStylesheet('tokens.css');
+      expect(tokens).toMatch(/--brulion-touch-target:\s*44px/);
+      const rule = css.match(/\.mobile-keyboard-bar__icon-btn\s*\{([^}]*)\}/);
+      expect(rule?.[1]).toMatch(/width:\s*(?:44px|var\(--brulion-touch-target\))/);
+      expect(rule?.[1]).toMatch(/height:\s*(?:44px|var\(--brulion-touch-target\))/);
     });
   });
 

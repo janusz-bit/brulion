@@ -1,6 +1,7 @@
 import {
   ArrowDown,
   ArrowUp,
+  CheckSquare,
   FilePlus2,
   FileText,
   FolderPlus,
@@ -62,6 +63,8 @@ export function AllPagesView() {
   const [sortAsc, setSortAsc] = useState(true);
   const [filter, setFilter] = useState<AllPagesFilter>('all');
   const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
+  // Select mode shows the row checkboxes without a hover, which touch screens never produce.
+  const [selectMode, setSelectMode] = useState(false);
   const [bulkTagOpen, setBulkTagOpen] = useState(false);
   const [bulkTagDraft, setBulkTagDraft] = useState('');
   const [bulkDeleteConfirmOpen, setBulkDeleteConfirmOpen] = useState(false);
@@ -189,6 +192,8 @@ export function AllPagesView() {
           setBulkTagOpen(false);
         } else if (selectedIds.size > 0) {
           setSelectedIds(new Set());
+        } else if (selectMode) {
+          setSelectMode(false);
         } else if (query) {
           setQuery('');
         }
@@ -196,7 +201,13 @@ export function AllPagesView() {
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [filtered, bulkTagOpen, selectedIds.size, query]);
+  }, [filtered, bulkTagOpen, selectedIds.size, selectMode, query]);
+
+  const toggleSelectMode = () => {
+    // Leaving the mode ends the selection with it: nothing stays selected out of sight.
+    if (selectMode) setSelectedIds(new Set());
+    setSelectMode((v) => !v);
+  };
 
   const toggleSelect = (id: string) => {
     setSelectedIds((prev) => {
@@ -351,6 +362,18 @@ export function AllPagesView() {
             {sortAsc ? <ArrowUp size={14} aria-hidden="true" /> : <ArrowDown size={14} aria-hidden="true" />}
           </button>
         </div>
+        <Button
+          type="button"
+          variant={selectMode ? 'primary' : 'secondary'}
+          size="sm"
+          className="ap-select-toggle"
+          data-testid="allpages-select-toggle"
+          aria-pressed={selectMode}
+          icon={<CheckSquare size={14} aria-hidden="true" />}
+          onClick={toggleSelectMode}
+        >
+          {selectMode ? t('allPagesSelectModeDone') : t('allPagesSelectMode')}
+        </Button>
       </div>
 
       <div
@@ -388,7 +411,7 @@ export function AllPagesView() {
           className="sheet-list ap-list"
           role="listbox"
           aria-multiselectable="true"
-          data-selecting={selectedIds.size > 0 ? 'true' : 'false'}
+          data-selecting={selectMode || selectedIds.size > 0 ? 'true' : 'false'}
         >
           {filtered.map((page) => {
             const selected = selectedIds.has(page.id);
@@ -406,14 +429,16 @@ export function AllPagesView() {
                 className="sheet-row sheet-row--interactive ap-row"
                 data-testid={`allpages-row-${page.id}`}
               >
-                <input
-                  type="checkbox"
-                  className="ap-row__check"
-                  data-testid={`allpages-row-check-${page.id}`}
-                  aria-label={t('allPagesSelectRow', { title: page.title })}
-                  checked={selected}
-                  onChange={() => toggleSelect(page.id)}
-                />
+                <label className="ap-row__check-wrap">
+                  <input
+                    type="checkbox"
+                    className="ap-row__check"
+                    data-testid={`allpages-row-check-${page.id}`}
+                    aria-label={t('allPagesSelectRow', { title: page.title })}
+                    checked={selected}
+                    onChange={() => toggleSelect(page.id)}
+                  />
+                </label>
                 <button
                   type="button"
                   className="ap-row__main"
