@@ -59,12 +59,6 @@ second. The last three items carry decisions the owner may still change.
   - **Acceptance criteria:** One probe in the web layer serves both transports and reports text contrast against DESIGN.md's thresholds, interactive targets under the touch-target token at phone width, focus that does not return after an overlay closes, controls reachable only by hover at phone width, and text with an unresolved `{placeholder}`; the sweeps fail on new findings against a reviewed allow-list with reasons; the QA skills judge by DESIGN.md's rules, named.
   - **Test plan:** Vitest for each measurement on fixture DOM (a failing and a passing case each); the desktop sweep in `desktop-e2e.yml` on three systems and the Android sweep under the `e2e-android` label.
 
-- [ ] **P2: UI copy bound by checks: plural forms, hard-coded strings, accessibility lint**
-  - **Scope:** `web/src/i18n/{en,pl,de}.ts`, `web/src/i18n/index.ts:130-175` (`translatePlural`), `web/src/i18n/i18n.test.ts:224`, non-test TSX with literals in `aria-label`, `placeholder` and `title`, `web/package.json` (`lint`), a new oxlint configuration.
-  - **Problem:** 191 of 212 strings with `{count}` have no plural forms and in about 30 the noun stands in one fixed form; a test pins "Zamieniono 4 wystąpień"; at least 10 English literals are hard-coded; oxlint runs with its accessibility rules off.
-  - **Acceptance criteria:** Every string whose noun depends on `{count}` has One/Few/Many forms in the three languages; no user-visible literal outside the dictionaries; oxlint's `jsx-a11y` rules are on and the code passes them without blanket disables.
-  - **Test plan:** A dictionary test that flags a `{count}` followed by a noun outside a plural triple (reviewed allow-list); Vitest of the corrected strings with Polish counts 1, 2, 5, 22; the lint in `web.yml`.
-
 - [ ] **P2: No unpainted first frame on desktop start**
   - **Scope:** `src-tauri/tauri.conf.json` (`app.windows[0]`: `visible: false`, no `backgroundColor`), `src-tauri/src/platform_desktop.rs:1166` (`win.show()`).
   - **Problem (confirm in the running app first):** The window may show before the interface has painted, with the WebView's default background instead of the theme's.
