@@ -1218,6 +1218,42 @@ node scripts/desktop-qa-sweep.mjs --check-coverage /tmp/brulion-qa/qa-report.jso
 scripts/app-control.sh down --name qa
 ```
 
+#### Layout-health probe
+
+Desktop and Android read the screen through **one probe** in the web layer,
+`web/src/shell/layoutProbe.ts` (with `layoutMetrics.ts`, the pure maths, `focusReturnTracker.ts`
+and `domItems.ts`, the DOM vocabulary it shares with the remote control's bridge). On the desktop
+it is `app state` → `layoutHealth` (the bridge calls it; no Rust or generated-type change: the shell
+copies the object whole); on Android the sweep loads it over CDP with
+`await window.__BRULION_QA_COVERAGE__.layoutProbe()`, so it is a lazy chunk the start bundle does
+not carry. Besides the older geometry (`overflow`, `overflowing`, `renderError`, `popups`,
+`clippedPopups`) it reports `findings`, each naming the rule of DESIGN.md's "Do's and Don'ts"
+(`rule`), the `theme` and `language` it was seen in, and a `detail`:
+
+| Kind | Rule | Runs |
+|---|---|---|
+| `contrast` | text ≥ 4.5:1, large text (24 px, or 18.66 px bold) ≥ 3:1; the background is resolved through transparent ancestors, a gradient/image/filter is counted as `unmeasured`, never passed | always |
+| `target-size` | an interactive target ≥ 44 px (`--brulion-touch-target` when the stylesheet defines it) | phone shell (`data-mobile-shell="true"`) |
+| `focus-lost` | the focus did not return when an overlay closed (a `focusin` + `MutationObserver` tracker started by the first remote-control request or the Android sweep; it hooks nothing in `overlayStack.ts`) | always, once tracking runs |
+| `hover-only` | a control a stylesheet reveals on `:hover` alone | phone shell, or where `(hover: none)` |
+| `placeholder` | visible text, `aria-label`, `title`, `placeholder` or `alt` still holding `{name}` | always |
+
+`thresholds` and `checks` say what was measured and what was not (`targets: {skipped}`,
+`contrast.unmeasuredReasons`, `focusReturn: {tracking, closes, unjudged}`); `probeMs` is its cost
+(capped at 250 ms for the contrast scan). Popups are also judged against the fixed chrome (the
+status bar, the phone's pill) drawn over them and against the scrolling ancestors that cut them off
+(`coveredBy`, `clippedByAncestors`).
+
+The sweeps (`tests/desktop/lib/sweep.mjs`, `tests/android/lib/sweep.mjs`) turn findings into issues
+of the surface they were read on (so a **BUG**) unless the reviewed allow-list
+`tests/android/layout-health-allow.json` excuses them: each entry names the `kind`, `platform`,
+`surface` (`<bucket>/<id>`, `matrix/<destination>` or `*`), one `objectName` glob or exact `text`,
+a `max` count per read, the `rule` of DESIGN.md it breaks and a `reason`
+(`tests/android/lib/layout-health.mjs` validates all of it against the manifest). The list only
+shrinks: on a full run (no `--domain`, matrix on) an entry nothing matched is a **stale** entry,
+and `--check-coverage` fails on new findings and on stale entries. `report.layout` and the
+"Layout findings (DESIGN.md)" table of `qa-report.md` carry the result.
+
 ### In CI
 
 `.github/workflows/desktop-e2e.yml` builds the app and runs the tests on `ubuntu-24.04`,
@@ -1329,6 +1365,10 @@ the whole `logcat.txt`.
   `window.__TAURI_INTERNALS__.invoke('rpc', { method, params })` (present although
   `withGlobalTauri` is `false`). Elements are found by `data-testid` (`tid('journal-day-today')`) or
   by visible text (`{ text, within }`).
+- `layout-health.mjs` and `layout-health-allow.json` — the Node side of the layout-health probe
+  (see "Layout-health probe" above): the reviewed allow-list, its validation and matching, and the
+  tracker both sweeps use; the sweep reads the page's probe through
+  `window.__BRULION_QA_COVERAGE__.layoutProbe()`.
 - `mobile-qa.mjs`, `qa-vault.mjs`, `sweep.mjs` — the partially-automated mobile QA helpers:
   canonical surface manifest (`tests/android/mobile-surface-manifest.json`, kept in 1:1 sync with
   `DestinationKind`, `SettingsSectionId`, and `AppShell.tsx` overlays by

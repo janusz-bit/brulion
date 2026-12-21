@@ -64,15 +64,43 @@ by `tests/scripts/tst_mobile_qa_manifest.py`).
 
 3. **Read `/tmp/brulion-desktop-qa/qa-report.md`** — it summarizes automated `PASS`/`BUG`/`BLOCKED`
    results (including the `Hover controls, dropdowns, popovers & context menus` table), any
-   `layoutHealth` overflow/render-error/clipped-popup anomalies, screenshot filenames, and the exact
+   `layoutHealth` overflow/render-error/clipped-popup anomalies, the `Layout findings (DESIGN.md)`
+   table (new, allowed and stale), screenshot filenames, and the exact
    **Remaining checklist for AI agent**.
+
+## What the layout probe judges, by DESIGN.md's rule
+
+Both sweeps read the screen through one probe, `web/src/shell/layoutProbe.ts` (desktop: `app state` →
+`layoutHealth`; Android: `window.__BRULION_QA_COVERAGE__.layoutProbe()` over CDP). Each finding names
+the rule it breaks; a surface with a finding that no allow-list entry excuses is a **BUG**. Judge by
+these rules, named — never by "looks fine":
+
+| Rule (DESIGN.md "Do's and Don'ts" unless noted) | Finding kind | Where it runs |
+|---|---|---|
+| text ≥ 4.5:1 | `contrast` | both |
+| large text (24 px, or 18.66 px bold) ≥ 3:1 | `contrast` | both |
+| touch targets ≥ 44 px (rows 48 on phones) | `target-size` | phone shell (`data-mobile-shell="true"`) |
+| the focus ring visible on every control: the focus comes back when an overlay closes | `focus-lost` | both |
+| "Folds": a control shown on hover alone is undiscoverable by sight; touch has no hover | `hover-only` | phone shell or a screen without hover |
+| `docs/UI-COPY.md`: every `{placeholder}` is filled before the text is shown | `placeholder` | both |
+
+Background it cannot resolve (a gradient, an image, a filter) is counted in
+`layoutHealth.checks.contrast.unmeasured` and never passed: look at those frames yourself. Popups are
+also judged against the fixed chrome (status bar, the phone's pill) drawn over them and against the
+scrolling or clipping ancestors that cut them off.
+
+**Excuse a finding only in `tests/android/layout-health-allow.json`**, with the rule it breaks and a
+reason that says why it is accepted (the file's loader refuses a short or repeated reason); never by
+changing the probe, its thresholds or the sweep. The list only shrinks: an entry that nothing matched
+fails a full run (`--check-coverage`), so delete it when the finding is fixed.
 
 ## Stage 2: Visual Review & Interactive Agent QA
 
 1. **Inspect captured screenshots** from `/tmp/brulion-desktop-qa/*.png` (Read them directly) —
    including open-menu frames (`qa-desktop-menu-*.png`) — to catch visual defects automated checks
-   miss: clipped labels, colliding toolbar controls, broken icons/images, poor contrast in light vs
-   dark mode, cramped compact density layouts, or menus overlapping their own anchor.
+   miss: clipped labels, colliding toolbar controls, broken icons/images, cramped compact density
+   layouts, or menus overlapping their own anchor. Contrast is measured by the probe
+   (`contrast` findings, both themes): look at the frames it counted as `unmeasured`.
 
 2. **Mandatory hover-toolbar, dropdown, popover, and context-menu review:**
    Work through the remaining `agent`-tagged `menus/*` items in `qa-report.md` (using

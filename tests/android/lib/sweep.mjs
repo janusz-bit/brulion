@@ -21,111 +21,86 @@ import {
   renderCoverageReportMarkdown,
 } from './mobile-qa.mjs';
 import { buildQaVaultSpec, seedQaVaultViaRpc } from './qa-vault.mjs';
+import {
+  applyLayoutIssues,
+  createLayoutTracker,
+  loadLayoutAllowList,
+  validateLayoutAllowList,
+} from './layout-health.mjs';
 
 const PILL_DESTINATIONS = new Set(['journal', 'tasks', 'search', 'agents']);
 
 /**
- * Inspects the active document for horizontal overflow, visible render errors, and empty body.
- * When overflow occurs, lists up to 5 offending DOM elements to make bug triage immediate.
+ * Reads the screen through the app's layout probe (`web/src/shell/layoutProbe.ts`, loaded on demand
+ * by `window.__BRULION_QA_COVERAGE__.layoutProbe()`): horizontal overflow with its offenders, the
+ * render error, the empty body, the popups, and the DESIGN.md findings (contrast, target size,
+ * focus return, hover-only controls, unresolved placeholders). Desktop reads the same function
+ * through `app state`. A build without the probe is reported as `probeMissing`: a bug, not a pass.
  */
 export function inspectScreenHealth(app) {
-  return app.evaluate(() => {
-    const docEl = document.documentElement;
-    const scrollWidth = docEl.scrollWidth;
-    const clientWidth = docEl.clientWidth;
-    const innerWidth = window.innerWidth;
-    const renderErrorEl = document.querySelector('[data-testid="render-error"]');
-    const renderErrorText = renderErrorEl ? renderErrorEl.innerText.trim().slice(0, 300) : null;
-    const overflowing = [];
-    if (scrollWidth > clientWidth + 1) {
-      const limit = clientWidth + 1;
-      for (const el of document.querySelectorAll('body *')) {
-        const rect = el.getBoundingClientRect();
-        if (rect.width <= 0 || rect.height <= 0) continue;
-        if (rect.right > limit) {
-          const testid = el.getAttribute('data-testid');
-          const cls = typeof el.className === 'string' ? el.className.trim().split(/\s+/).slice(0, 2).join('.') : '';
-          overflowing.push({
-            tag: el.tagName.toLowerCase(),
-            testid,
-            cls,
-            right: Math.round(rect.right),
-            width: Math.round(rect.width),
-          });
-          if (overflowing.length >= 5) break;
-        }
-      }
+  return app.evaluate(async () => {
+    const probe = await window.__BRULION_QA_COVERAGE__?.layoutProbe?.();
+    if (!probe) {
+      return { probeMissing: true, innerWidth: window.innerWidth };
     }
-    return {
-      scrollWidth,
-      clientWidth,
-      innerWidth,
-      overflow: scrollWidth > clientWidth + 1,
-      overflowing,
-      renderError: renderErrorText,
-      bodyLength: (document.body?.innerText ?? '').trim().length,
-    };
+    probe.startFocusTracking();
+    return { ...probe.collectLayoutHealth(), innerWidth: window.innerWidth };
   });
 }
 
+/** Starts the probe's focus-return watch (idempotent; the page forgets it when it reloads). */
+export function startLayoutFocusTracking(app) {
+  return app
+    .evaluate(async () => {
+      const probe = await window.__BRULION_QA_COVERAGE__?.layoutProbe?.();
+      probe?.startFocusTracking();
+      return Boolean(probe);
+    })
+    .catch(() => false);
+}
+
+/** The focus findings the probe saw after `after` (a `seq`), for the surface just closed. */
+function readFocusFindings(app, after) {
+  return app.evaluate(async (since) => {
+    const probe = await window.__BRULION_QA_COVERAGE__?.layoutProbe?.();
+    return probe ? { findings: probe.collectFocusFindings(since) } : { probeMissing: true };
+  }, after);
+}
+
 /**
- * Inspects an open mobile popup, dropdown, popover, or bottom sheet via WebView CDP:
- * measures bounding rect vs viewport, placement attribute, and checks `elementFromPoint` on
- * visible interactive controls inside the popup to catch obscured options.
+ * Inspects an open mobile popup, dropdown, popover, or bottom sheet via WebView CDP: the probe
+ * measures the bounding rect against the viewport, the placement attribute, fixed chrome drawn
+ * over the popup, clipping ancestors, and `elementFromPoint` on every interactive control inside
+ * to catch obscured options; `evaluatePopupHealth` judges it here.
  */
 export async function inspectPopupHealth(
   app,
   selector,
   { id = selector, requireActionableItems = true, checkVerticalBounds = true } = {},
 ) {
-  const raw = await app.evaluate((sel) => {
-    const el = document.querySelector(sel);
-    if (!el) return null;
-    const r = el.getBoundingClientRect();
-    const vw = window.innerWidth || document.documentElement.clientWidth;
-    const vh = window.innerHeight || document.documentElement.clientHeight;
-    const actionSel =
-      'button:not([disabled]), [role="menuitem"]:not([aria-disabled="true"]), [role="option"]:not([aria-disabled="true"]), a[href], input:not([disabled]), select:not([disabled])';
-    const items = [];
-    for (const item of el.querySelectorAll(actionSel)) {
-      const ir = item.getBoundingClientRect();
-      if (ir.width <= 0 || ir.height <= 0) continue;
-      const cx = ir.left + ir.width / 2;
-      const cy = ir.top + ir.height / 2;
-      const inPopup = cx >= r.left && cx <= r.right && cy >= r.top && cy <= r.bottom;
-      const onScreen = inPopup && cx >= 0 && cx < vw && cy >= 0 && cy < vh;
-      let obscured = false;
-      if (onScreen && typeof document.elementFromPoint === 'function') {
-        const hit = document.elementFromPoint(cx, cy);
-        obscured = !(hit && (hit === item || item.contains(hit) || hit.contains(item)));
-      }
-      items.push({
-        objectName: item.getAttribute('data-testid') || item.id || '',
-        text: (item.innerText || item.getAttribute('aria-label') || '').trim().slice(0, 80),
-        visible: true,
-        enabled: true,
-        onScreen,
-        obscured,
-      });
-    }
-    return {
-      objectName: el.getAttribute('data-testid') || el.id || sel,
-      placement: el.getAttribute('data-placement') || null,
-      rect: { left: r.left, top: r.top, right: r.right, bottom: r.bottom, width: r.width, height: r.height },
-      viewport: { width: vw, height: vh },
-      items,
-    };
+  const raw = await app.evaluate(async (sel) => {
+    const probe = await window.__BRULION_QA_COVERAGE__?.layoutProbe?.();
+    return probe ? { popup: probe.inspectPopup(sel) } : { probeMissing: true };
   }, selector);
 
-  if (!raw) {
+  if (raw.probeMissing) {
+    return {
+      ...evaluatePopupHealth({ objectName: id, rect: null, viewport: { width: 0, height: 0 }, items: [] }),
+      issues: [`${id}: the app has no layout probe (window.__BRULION_QA_COVERAGE__.layoutProbe)`],
+    };
+  }
+  const popup = raw.popup;
+  if (!popup) {
     return evaluatePopupHealth({ objectName: id, rect: null, viewport: { width: 0, height: 0 }, items: [] });
   }
   return evaluatePopupHealth({
-    objectName: raw.objectName || id,
-    rect: raw.rect,
-    viewport: raw.viewport,
-    placement: raw.placement,
-    items: raw.items,
+    objectName: popup.objectName || id,
+    rect: popup.rect,
+    viewport: popup.viewport,
+    placement: popup.placement,
+    items: popup.items,
+    coveredBy: popup.coveredBy,
+    clippedByAncestors: popup.clippedByAncestors,
     requireActionableItems,
     checkVerticalBounds,
   });
@@ -460,10 +435,19 @@ export async function runAndroidQaSweep(
     screenshots = true,
     maxMatrixProfiles = null,
     manifestPath,
+    layoutAllowList = null,
   } = {},
 ) {
   const manifest = await loadSurfaceManifest(manifestPath);
   const filtered = filterSurfaceEntries(manifest, { domain, platform: 'android' });
+  // The reviewed allow-list of layout findings (tests/android/layout-health-allow.json): only a
+  // run of everything can say that an entry went stale.
+  const allowList = validateLayoutAllowList(layoutAllowList ?? (await loadLayoutAllowList()), manifest);
+  const layout = createLayoutTracker({
+    list: allowList,
+    platform: 'android',
+    fullRun: domain === null && includeMatrix && !maxMatrixProfiles,
+  });
   const probeResults = [];
   const anomalies = [];
   const observedMatrixRows = [];
@@ -480,6 +464,21 @@ export async function runAndroidQaSweep(
 
   // Reset in-app coverage tracker for a clean measurement of this sweep.
   await app.evaluate(() => window.__BRULION_QA_COVERAGE__?.reset()).catch(() => {});
+  await startLayoutFocusTracking(app);
+  layout.baseline(await readFocusFindings(app, 0).catch(() => null));
+
+  /**
+   * After an overlay was closed: did the focus come back? The probe judges it once the page has
+   * settled; what it finds is an issue of the surface that was just closed.
+   */
+  const checkFocusAfterClose = async (bucket, id) => {
+    await sleep(350);
+    const read = await readFocusFindings(app, layout.lastSeq).catch(() => null);
+    return layout.read(`${bucket}/${id}`, read, { kinds: ['focus-lost'] });
+  };
+  const applyFocusAfterClose = async (bucket, id) => {
+    applyLayoutIssues(probeResults, anomalies, bucket, id, await checkFocusAfterClose(bucket, id));
+  };
 
   let seeded = null;
   if (seed) {
@@ -504,6 +503,7 @@ export async function runAndroidQaSweep(
       );
     }
     if (health.bodyLength === 0) issues.push('empty rendered document body');
+    issues.push(...layout.read(`${bucket}/${id}`, health));
     for (const err of newErrors) {
       issues.push(`${err.kind}: ${err.message}`);
     }
@@ -608,6 +608,7 @@ export async function runAndroidQaSweep(
         await recordHealth('surfaces', 'mobile-drawer', 'qa-surface-mobile-drawer');
         await app.press('Escape');
         await app.waitForGone(tid('mobile-drawer')).catch(() => {});
+        await applyFocusAfterClose('surfaces', 'mobile-drawer');
       } catch (err) {
         anomalies.push({ where: 'surfaces/mobile-drawer', message: err.message });
         probeResults.push({ bucket: 'surfaces', id: 'mobile-drawer', status: 'BUG', note: err.message });
@@ -622,6 +623,7 @@ export async function runAndroidQaSweep(
         await recordHealth('surfaces', 'mobile-inspector', 'qa-surface-mobile-inspector');
         await app.tap(tid('mobile-inspector-close'));
         await app.waitForGone(tid('mobile-inspector')).catch(() => {});
+        await applyFocusAfterClose('surfaces', 'mobile-inspector');
       } catch (err) {
         anomalies.push({ where: 'surfaces/mobile-inspector', message: err.message });
         probeResults.push({ bucket: 'surfaces', id: 'mobile-inspector', status: 'BUG', note: err.message });
@@ -636,6 +638,7 @@ export async function runAndroidQaSweep(
         await recordHealth('surfaces', 'mobile-overflow-menu', 'qa-surface-mobile-overflow');
         await app.press('Escape');
         await app.waitForGone(tid('mobile-overflow-menu')).catch(() => {});
+        await applyFocusAfterClose('surfaces', 'mobile-overflow-menu');
       } catch (err) {
         anomalies.push({ where: 'surfaces/mobile-overflow-menu', message: err.message });
         probeResults.push({ bucket: 'surfaces', id: 'mobile-overflow-menu', status: 'BUG', note: err.message });
@@ -657,6 +660,7 @@ export async function runAndroidQaSweep(
           await app.press('Escape');
         }
         await sleep(200);
+        await applyFocusAfterClose('overlays', overlayId);
       } catch (err) {
         anomalies.push({ where: `overlays/${overlayId}`, message: err.message });
         probeResults.push({ bucket: 'overlays', id: overlayId, status: 'BUG', note: err.message });
@@ -704,6 +708,7 @@ export async function runAndroidQaSweep(
         await recordHealth('overlays', 'vault-switcher', 'qa-overlay-vault-switcher');
         await app.press('Escape');
         await app.waitForGone(tid('vault-switcher-modal')).catch(() => {});
+        await applyFocusAfterClose('overlays', 'vault-switcher');
       } catch (err) {
         anomalies.push({ where: 'overlays/vault-switcher', message: err.message });
         probeResults.push({ bucket: 'overlays', id: 'vault-switcher', status: 'BUG', note: err.message });
@@ -739,6 +744,7 @@ export async function runAndroidQaSweep(
             `horizontal overflow ${screenHealth.scrollWidth} > ${screenHealth.clientWidth}`,
           );
         }
+        issues.push(...layout.read(`menus/${id}`, screenHealth));
         for (const err of newErrors) issues.push(`${err.kind}: ${err.message}`);
 
         try {
@@ -748,6 +754,7 @@ export async function runAndroidQaSweep(
             await app.press('Escape');
           }
           await app.waitForGone(popupSelector, { timeoutMs: 10_000 });
+          issues.push(...(await checkFocusAfterClose('menus', id)));
         } catch (err) {
           issues.push(`${id}: failed to dismiss (${err.message})`);
         }
@@ -972,6 +979,11 @@ export async function runAndroidQaSweep(
             });
             if (screenshots) await app.screenshot(`qa-matrix-${tag}-${dest.id}-ERR`).catch(() => {});
           }
+          // Findings do not cost the profile its pairwise coverage: the report's layout gate
+          // fails on any that no allow-list entry excuses.
+          for (const message of layout.read(`matrix/${dest.id}`, health)) {
+            anomalies.push({ where: `matrix[${tag}]/${dest.id}`, message });
+          }
         }
         if (screenshots) {
           await navigateMobileDestination(app, probeDests[0], { adb });
@@ -1022,6 +1034,7 @@ export async function runAndroidQaSweep(
     probeResults,
     observedMatrixRows,
     anomalies,
+    layout: layout.report(),
   });
 
   const markdown = renderCoverageReportMarkdown(report);
