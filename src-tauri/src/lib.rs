@@ -13,7 +13,7 @@
 
 use std::sync::Mutex;
 
-use tauri::Manager;
+use tauri::{Listener, Manager};
 
 pub mod acp_agents;
 pub mod ai;
@@ -484,6 +484,29 @@ pub fn run() {
             // Configure the hidden main window with the persisted theme's ground colour and arm
             // the bounded safety fallback timer so the window reveals only after first paint.
             tray::prepare_main_window_at_start(app.handle(), startup_state.vault.settings.as_ref());
+            // Keep native window backgrounds synced whenever `ThemeChanged` is emitted from any
+            // path (RPC, remote control `brulion-cli app set`, extensions, or automation).
+            let theme_sync_handle = app.handle().clone();
+            app.listen_any(rpc::SHELL_EVENT, move |event| {
+                if let Ok(rpc::ShellEvent::ThemeChanged {
+                    dark,
+                    new_look,
+                    theme_mode,
+                    light_surface,
+                    dark_surface,
+                    ..
+                }) = serde_json::from_str::<rpc::ShellEvent>(event.payload())
+                {
+                    tray::apply_theme_background_to_app_windows(
+                        &theme_sync_handle,
+                        dark,
+                        new_look,
+                        theme_mode,
+                        &light_surface,
+                        &dark_surface,
+                    );
+                }
+            });
             let desktop_cfg = startup_state.desktop.clone();
             let log_dir = app
                 .path()

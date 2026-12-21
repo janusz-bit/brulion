@@ -715,16 +715,20 @@ pub fn desktop_get_startup_theme(state: State<'_, StartupWindowState>) -> Startu
     state.startup_theme()
 }
 
-/// `desktop_mark_first_paint` — called by the frontend after applying the startup theme and
-/// committing its first painted frame. Updates the native window background colour if `system`
-/// theme resolution differed in the WebView, then reveals the main window once (unless started
-/// with `--hidden`). Bypasses `StartupGate`.
+/// `desktop_mark_first_paint` — called by the main window's frontend after applying the startup
+/// theme and committing its first painted frame. Updates the native window background colour if
+/// `system` theme resolution differed in the WebView, then reveals the main window once (unless
+/// started with `--hidden`). Ignored when invoked from auxiliary windows. Bypasses `StartupGate`.
 #[tauri::command]
 pub fn desktop_mark_first_paint<R: Runtime>(
     app: AppHandle<R>,
+    window: tauri::WebviewWindow<R>,
     state: State<'_, StartupWindowState>,
     dark: Option<bool>,
 ) -> Result<(), String> {
+    if window.label() != MAIN_WINDOW {
+        return Ok(());
+    }
     if let Some(resolved_dark) = dark {
         let current = state.startup_theme();
         if resolved_dark != current.dark {
@@ -736,7 +740,7 @@ pub fn desktop_mark_first_paint<R: Runtime>(
                 &current.dark_surface,
             );
             #[cfg(desktop)]
-            if let Some(window) = app.get_webview_window(MAIN_WINDOW) {
+            {
                 let _ = window.set_background_color(Some(color));
             }
             #[cfg(not(desktop))]

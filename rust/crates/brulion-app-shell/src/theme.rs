@@ -47,32 +47,19 @@ pub fn normalize_dark_surface(raw: &str) -> String {
 /// Returns the sRGB `(r, g, b)` of the shell/window ground (`--brulion-bg-rail`, matching
 /// `html, body, #root, .app-shell` in `web/src/styles/app.css`) for the given appearance settings.
 ///
-/// Single source of truth for native desktop shells (`src-tauri/`) so the OS window and WebView
-/// backing store use the active theme's ground colour from the very first frame.
+/// Matches [`compute_css_variables_full`]'s surface resolution directly (never remapping
+/// `"nocny2"` / `"papier2"` when `new_look == false`) so the native OS window and WebView
+/// backing store always match `--brulion-bg-rail` from the very first frame.
 pub fn shell_background_rgb(
     dark: bool,
-    new_look: bool,
+    _new_look: bool,
     light_surface: &str,
     dark_surface: &str,
 ) -> (u8, u8, u8) {
     let surface_name = if dark {
-        let s = normalize_dark_surface(dark_surface);
-        if new_look && s == "nocny2" {
-            "nocny2".to_owned()
-        } else if s == "nocny2" {
-            "graphite".to_owned()
-        } else {
-            s
-        }
+        normalize_dark_surface(dark_surface)
     } else {
-        let s = normalize_light_surface(light_surface);
-        if new_look && s == "papier2" {
-            "papier2".to_owned()
-        } else if s == "papier2" {
-            "paper".to_owned()
-        } else {
-            s
-        }
+        normalize_light_surface(light_surface)
     };
     let s = brulion_app_ui::palette::surface(&surface_name, dark);
     (s.bg_rail.r, s.bg_rail.g, s.bg_rail.b)
@@ -290,31 +277,52 @@ mod tests {
     use super::*;
 
     #[test]
-    fn shell_background_rgb_matches_nocny2_and_papier2_rail_grounds() {
+    fn shell_background_rgb_matches_compute_css_variables_full_for_every_combination() {
+        let light_surfaces = ["papier2", "paper", "white", "unknown"];
+        let dark_surfaces = ["nocny2", "graphite", "ink", "black", "slate", "unknown"];
+        for dark in [false, true] {
+            for new_look in [false, true] {
+                for light_surface in light_surfaces {
+                    for dark_surface in dark_surfaces {
+                        let (r, g, b) =
+                            shell_background_rgb(dark, new_look, light_surface, dark_surface);
+                        let actual_hex = format!("#{r:02x}{g:02x}{b:02x}");
+                        let vars = compute_css_variables_full(
+                            dark,
+                            new_look,
+                            light_surface,
+                            dark_surface,
+                            AccentName::Coral,
+                            "",
+                            None,
+                        );
+                        let expected_hex = vars
+                            .get("--brulion-bg-rail")
+                            .expect("--brulion-bg-rail must be emitted");
+                        assert_eq!(
+                            &actual_hex, expected_hex,
+                            "mismatch for dark={dark}, new_look={new_look}, light={light_surface}, dark={dark_surface}"
+                        );
+                    }
+                }
+            }
+        }
+        // Spot-check canonical Nocny 2 & Papier 2 grounds (including when new_look == false).
         assert_eq!(
             shell_background_rgb(true, true, "papier2", "nocny2"),
+            (0x08, 0x08, 0x0a)
+        );
+        assert_eq!(
+            shell_background_rgb(true, false, "paper", "nocny2"),
             (0x08, 0x08, 0x0a)
         );
         assert_eq!(
             shell_background_rgb(false, true, "papier2", "nocny2"),
             (0xe9, 0xec, 0xf0)
         );
-        // Classic surfaces & new_look = false fallback.
         assert_eq!(
-            shell_background_rgb(true, false, "papier2", "nocny2"),
-            (0x16, 0x17, 0x1b)
-        );
-        assert_eq!(
-            shell_background_rgb(false, false, "papier2", "nocny2"),
-            (0xf3, 0xee, 0xe2)
-        );
-        assert_eq!(
-            shell_background_rgb(true, true, "papier2", "slate"),
-            (0x17, 0x1b, 0x28)
-        );
-        assert_eq!(
-            shell_background_rgb(false, true, "white", "nocny2"),
-            (0xf4, 0xf5, 0xf7)
+            shell_background_rgb(false, false, "papier2", "graphite"),
+            (0xe9, 0xec, 0xf0)
         );
     }
 }

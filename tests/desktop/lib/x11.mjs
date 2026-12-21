@@ -190,14 +190,18 @@ export class X11Client {
     this.height = info.height;
     this.depth = info.depth;
     this.seq = 0;
-    this.buffer = Buffer.alloc(0);
+    this.chunks = [];
+    this.bufferedBytes = 0;
     this.pendingReplies = new Map();
     this.mapListeners = [];
     this.closed = false;
 
     this.socket.on('data', (chunk) => {
-      this.buffer = this.buffer.length === 0 ? chunk : Buffer.concat([this.buffer, chunk]);
-      this.#drain();
+      if (chunk.length > 0) {
+        this.chunks.push(chunk);
+        this.bufferedBytes += chunk.length;
+        this.#drain();
+      }
     });
     this.socket.on('close', () => {
       this.closed = true;
@@ -219,7 +223,9 @@ export class X11Client {
     const socketPath = `/tmp/.X11-unix/X${num}`;
     return new Promise((resolve, reject) => {
       const socket = net.createConnection(socketPath);
-      let initBuf = Buffer.alloc(0);
+      const initChunks = [];
+      let initLen = 0;
+      let expectedInitLen = 0;
 
       const onError = (err) => {
         socket.destroy();
@@ -236,19 +242,34 @@ export class X11Client {
       });
 
       const onData = (chunk) => {
-        initBuf = Buffer.concat([initBuf, chunk]);
-        if (initBuf.length < 8) {
+        if (chunk.length === 0) {
           return;
         }
-        const status = initBuf[0];
-        const extraWords = initBuf.readUInt16LE(6);
-        const totalLen = 8 + extraWords * 4;
-        if (initBuf.length < totalLen) {
+        initChunks.push(chunk);
+        initLen += chunk.length;
+        if (initLen < 8) {
           return;
         }
+        if (expectedInitLen === 0) {
+          const header =
+            initChunks.length === 1 ? initChunks[0] : Buffer.concat(initChunks, initLen);
+          const extraWords = header.readUInt16LE(6);
+          expectedInitLen = 8 + extraWords * 4;
+          if (initChunks.length > 1) {
+            initChunks.length = 0;
+            initChunks.push(header);
+          }
+        }
+        if (initLen < expectedInitLen) {
+          return;
+        }
+        const initBuf =
+          initChunks.length === 1 ? initChunks[0] : Buffer.concat(initChunks, initLen);
+        const totalLen = expectedInitLen;
         socket.removeListener('data', onData);
         socket.removeListener('error', onError);
-        if (status !== 1) {
+        if (initBuf[0] !== 1) {
+          const status = initBuf[0];
           const reasonLen = initBuf[1];
           const reason = initBuf.subarray(8, 8 + reasonLen).toString('utf8');
           socket.destroy();
@@ -265,7 +286,9 @@ export class X11Client {
 
         const client = new X11Client(socket, { root, width, height, depth });
         if (initBuf.length > totalLen) {
-          client.buffer = initBuf.subarray(totalLen);
+          const rest = initBuf.subarray(totalLen);
+          client.chunks.push(rest);
+          client.bufferedBytes = rest.length;
           client.#drain();
         }
         resolve(client);
@@ -274,18 +297,62 @@ export class X11Client {
     });
   }
 
+  #peekHeader() {
+    if (this.chunks.length === 1) {
+      return this.chunks[0];
+    }
+    const header = Buffer.allocUnsafe(32);
+    let copied = 0;
+    for (const chunk of this.chunks) {
+      const take = Math.min(chunk.length, 32 - copied);
+      chunk.copy(header, copied, 0, take);
+      copied += take;
+      if (copied === 32) break;
+    }
+    return header;
+  }
+
+  #consume(length) {
+    this.bufferedBytes -= length;
+    if (this.chunks.length === 1) {
+      const only = this.chunks[0];
+      if (only.length === length) {
+        this.chunks.length = 0;
+        return only;
+      }
+      const packet = only.subarray(0, length);
+      this.chunks[0] = only.subarray(length);
+      return packet;
+    }
+    const taken = [];
+    let remaining = length;
+    while (remaining > 0) {
+      const head = this.chunks[0];
+      if (head.length <= remaining) {
+        taken.push(head);
+        this.chunks.shift();
+        remaining -= head.length;
+      } else {
+        taken.push(head.subarray(0, remaining));
+        this.chunks[0] = head.subarray(remaining);
+        remaining = 0;
+      }
+    }
+    return taken.length === 1 ? taken[0] : Buffer.concat(taken, length);
+  }
+
   #drain() {
-    while (this.buffer.length >= 32) {
-      const code = this.buffer[0] & 0x7f;
+    while (this.bufferedBytes >= 32) {
+      const head = this.#peekHeader();
+      const code = head[0] & 0x7f;
       if (code === 1) {
         // Reply
-        const extraWords = this.buffer.readUInt32LE(4);
+        const extraWords = head.readUInt32LE(4);
         const totalLen = 32 + extraWords * 4;
-        if (this.buffer.length < totalLen) {
+        if (this.bufferedBytes < totalLen) {
           return;
         }
-        const packet = this.buffer.subarray(0, totalLen);
-        this.buffer = this.buffer.subarray(totalLen);
+        const packet = this.#consume(totalLen);
         const seq = packet.readUInt16LE(2);
         const pending = this.pendingReplies.get(seq);
         if (pending) {
@@ -294,8 +361,7 @@ export class X11Client {
         }
       } else if (code === 0) {
         // Error (always 32 bytes)
-        const packet = this.buffer.subarray(0, 32);
-        this.buffer = this.buffer.subarray(32);
+        const packet = this.#consume(32);
         const errCode = packet[1];
         const seq = packet.readUInt16LE(2);
         const majorOp = packet[10];
@@ -306,8 +372,7 @@ export class X11Client {
         }
       } else {
         // Event (always 32 bytes)
-        const packet = this.buffer.subarray(0, 32);
-        this.buffer = this.buffer.subarray(32);
+        const packet = this.#consume(32);
         if (code === EVENT_MAP_NOTIFY) {
           const windowId = packet.readUInt32LE(8);
           const overrideRedirect = packet[12] !== 0;
