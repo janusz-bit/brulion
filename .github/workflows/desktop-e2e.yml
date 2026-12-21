@@ -261,8 +261,8 @@ jobs:
       - name: Run the desktop tests
         id: tests
         shell: bash
-        # 40+ sequential desktop E2E test files take ~20-21 min on macos-15 (job timeout is 75 min).
-        timeout-minutes: 35
+        # 56+ sequential desktop E2E test files take ~35+ min on macos-15 (job timeout is 75 min).
+        timeout-minutes: 55
         run: scripts/desktop-test.sh --artifacts e2e-artifacts
 
       - name: Upload what the failed tests left
