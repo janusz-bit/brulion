@@ -801,8 +801,9 @@ export async function runAndroidQaSweep(
             { text: 'Zwykły blok QA do menu kontekstowego i slash (ąćęłńóśźż)', within: 'main.shell-sheet' },
             { timeoutMs: 10_000 },
           );
-          await app.waitForSelector('[data-testid^="block-actions-"]', { timeoutMs: 10_000 });
-          await app.tap('[data-testid^="block-actions-"]');
+          const focusedActionSel = '.block-row[data-focused="true"] [data-testid^="block-actions-"]';
+          await app.waitForSelector(focusedActionSel, { timeoutMs: 10_000 });
+          await app.tap(focusedActionSel);
         },
         popupSelector: tid('block-menu'),
         shotName: 'qa-menu-block-context',
@@ -894,10 +895,12 @@ export async function runAndroidQaSweep(
             { adb },
           );
           await app.waitForSelector(tid('allpages-sort-select'), { timeoutMs: 15_000 });
-          await app.evaluate(() => {
-            const cb = document.querySelector('[data-testid^="allpages-row-check-"]');
-            if (cb instanceof HTMLInputElement && !cb.checked) cb.click();
-          });
+          // Phone uses the touch-first Select toggle so row checkboxes become visible 44 px targets.
+          await app.waitForSelector(tid('allpages-select-toggle'), { timeoutMs: 10_000 });
+          await app.tap(tid('allpages-select-toggle'));
+          const selectingRowCheckSel = '.ap-list[data-selecting="true"] [data-testid^="allpages-row-check-"]';
+          await app.waitForSelector(selectingRowCheckSel, { timeoutMs: 10_000 });
+          await app.tap(selectingRowCheckSel);
           await app.waitForSelector(tid('allpages-bulk-bar'), { timeoutMs: 10_000 });
           await app.tap(tid('allpages-bulk-tag'));
         },
@@ -906,6 +909,9 @@ export async function runAndroidQaSweep(
       });
       if (await app.exists(tid('allpages-bulk-clear'))) {
         await app.tap(tid('allpages-bulk-clear')).catch(() => {});
+      }
+      if (await app.exists('[data-testid="allpages-select-toggle"][aria-pressed="true"]')) {
+        await app.tap(tid('allpages-select-toggle')).catch(() => {});
       }
     }
 

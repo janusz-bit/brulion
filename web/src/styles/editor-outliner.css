@@ -1932,6 +1932,7 @@
   }
 
   .block-row[data-focused='true'] .block-actions-btn,
+  .block-actions-btn:focus-visible,
   .block-actions-btn[aria-expanded='true'] {
     display: inline-flex;
     opacity: 1;

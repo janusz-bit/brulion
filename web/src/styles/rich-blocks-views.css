@@ -2349,9 +2349,42 @@
   position: fixed;
   left: var(--brulion-space-3);
   right: var(--brulion-space-3);
-  bottom: calc(var(--brulion-space-3) + var(--brulion-safe-bottom));
+  bottom: calc(
+    var(--mobile-pill-clearance, 86px) +
+      max(env(safe-area-inset-bottom, 0px), var(--brulion-safe-bottom))
+  );
   width: auto;
   justify-content: space-between;
+  z-index: var(--brulion-z-popover);
+}
+
+/* While the soft keyboard is open the bottom pill hides, so the bulk bar rides above the IME inset. */
+:root[data-mobile-shell='true'].mobile-keyboard-open .ap-bulk {
+  bottom: calc(
+    var(--brulion-space-2) +
+      max(
+        env(safe-area-inset-bottom, 0px),
+        var(--brulion-safe-bottom),
+        var(--brulion-ime-bottom, 0px)
+      )
+  );
+}
+
+:root[data-mobile-shell='true'][data-android-ime='open'] .ap-bulk {
+  bottom: calc(var(--brulion-space-2) + var(--brulion-ime-bottom, 0px));
+}
+
+/* Reserve room below the page list whenever the fixed bulk bar is visible above the pill (~86px + ~62px)
+   so the last page row and its 44px checkbox can scroll completely clear of the bulk bar. */
+:root[data-mobile-shell='true'] [data-testid='all-pages-view']:has(.ap-bulk) .ap-list {
+  padding-bottom: calc(76px + var(--brulion-space-3));
+}
+
+:root[data-mobile-shell='true'] .shell-sheet:has(.ap-bulk) {
+  scroll-padding-bottom: calc(
+    var(--mobile-pill-clearance, 86px) + 76px +
+      max(env(safe-area-inset-bottom, 0px), var(--brulion-safe-bottom))
+  );
 }
 
 :root[data-mobile-shell='true'] .tg-node__row {
