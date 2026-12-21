@@ -18,16 +18,14 @@ import {
   Trash2,
 } from 'lucide-react';
 import {
+  useCallback,
   useEffect,
-  useLayoutEffect,
   useMemo,
   useRef,
   useState,
-  type CSSProperties,
   type KeyboardEvent,
 } from 'react';
-import { createPortal } from 'react-dom';
-import { Chip, useLongPress } from '@/components';
+import { Chip, Popover, useLongPress } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
 import type { RichTableBlock, TableOp } from '@/rpc';
 import { useAppStore } from '@/store/appStore';
@@ -39,8 +37,6 @@ import {
   isPointerDragActive,
   keepsSystemContextMenu,
 } from './itemContextMenu';
-import { recordQaMenu } from './qaCoverage';
-import { useViewport } from './useViewport';
 
 export interface InteractiveTableBlockProps {
   table: RichTableBlock;
@@ -72,7 +68,6 @@ export function InteractiveTableBlock({
   onOpenLink,
 }: InteractiveTableBlockProps) {
   const { t } = useI18n();
-  const viewport = useViewport();
   const mutateTable = useAppStore((s) => s.mutateTable);
   const exportTableCsv = useAppStore((s) => s.exportTableCsv);
   const followLink = useAppStore((s) => s.followLink);
@@ -101,21 +96,18 @@ export function InteractiveTableBlock({
   const headerLongPress = useLongPress<number>((hIdx) => {
     if (!isPointerDragActive() && !hasTextSelection()) setOpenColMenu(hIdx);
   });
-  const [colMenuPos, setColMenuPos] = useState<{
-    top?: number;
-    bottom?: number;
-    left: number;
-    maxHeight: number;
-    placement: 'above' | 'below';
-  } | null>(null);
   const [dragRowIdx, setDragRowIdx] = useState<number | null>(null);
   const [dropRowIdx, setDropRowIdx] = useState<number | null>(null);
 
   const cellInputRef = useRef<HTMLInputElement>(null);
   const cellRefs = useRef<Map<string, HTMLTableCellElement>>(new Map());
   const colMenuBtnRefs = useRef<Map<number, HTMLButtonElement>>(new Map());
+  const activeColTriggerRef = useRef<HTMLElement | null>(null);
+  activeColTriggerRef.current =
+    openColMenu !== null ? (colMenuBtnRefs.current.get(openColMenu) ?? null) : null;
   const popoverRef = useRef<HTMLDivElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
+  const closeColMenu = useCallback(() => setOpenColMenu(null), []);
 
   const alignments: Array<'left' | 'center' | 'right'> = useMemo(() => {
     return Array.from({ length: colCount }, (_, ci) => {
@@ -164,103 +156,12 @@ export function InteractiveTableBlock({
   }, [editing, selectedCell?.row, selectedCell?.col]);
 
   useEffect(() => {
-    if (openColMenu !== null) {
-      recordQaMenu('table-column-popover');
-    }
-  }, [openColMenu]);
-
-  useLayoutEffect(() => {
-    if (openColMenu === null || viewport.usesPill || typeof window === 'undefined') {
-      setColMenuPos(null);
-      return;
-    }
-    const updatePos = () => {
-      const trigger = colMenuBtnRefs.current.get(openColMenu);
-      const anchor = trigger?.getBoundingClientRect();
-      if (!anchor || (anchor.width === 0 && anchor.height === 0)) {
-        setColMenuPos({ top: 36, left: 8, maxHeight: 360, placement: 'below' });
-        return;
-      }
-      const vw = window.innerWidth || 1200;
-      const vh = window.innerHeight || 800;
-      const edge = 8;
-      const topLimit = 10;
-      let bottomLimit = vh - 10;
-      for (const chrome of document.querySelectorAll<HTMLElement>(
-        '[data-testid="status-bar"], [data-testid="mobile-pill"], .mobile-pill-wrap',
-      )) {
-        const cr = chrome.getBoundingClientRect();
-        if (cr.width > 0 && cr.height > 0 && cr.top > 0 && cr.top < bottomLimit) {
-          bottomLimit = Math.min(bottomLimit, cr.top - edge);
-        }
-      }
-      const pop = popoverRef.current;
-      const width = Math.max(pop?.offsetWidth || 236, 230);
-      const naturalHeight = Math.max(pop?.scrollHeight || 0, pop?.offsetHeight || 0) || 340;
-      const left = Math.max(edge, Math.min(anchor.right - width, vw - width - edge));
-      const spaceBelow = Math.max(0, bottomLimit - (anchor.bottom + 4));
-      const spaceAbove = Math.max(0, anchor.top - 4 - topLimit);
-
-      let placement: 'above' | 'below' = 'below';
-      let top: number | undefined;
-      let bottom: number | undefined;
-      let maxHeight: number;
-      if (naturalHeight <= spaceBelow || spaceBelow >= spaceAbove) {
-        placement = 'below';
-        top = Math.max(topLimit, Math.min(anchor.bottom + 4, bottomLimit - 120));
-        maxHeight = Math.max(120, Math.floor(bottomLimit - top));
-      } else {
-        placement = 'above';
-        const bottomAnchorY = Math.max(topLimit + 120, Math.min(anchor.top - 4, bottomLimit));
-        bottom = Math.max(edge, vh - bottomAnchorY);
-        maxHeight = Math.max(120, Math.floor(bottomAnchorY - topLimit));
-      }
-      setColMenuPos((prev) =>
-        prev &&
-        prev.top === top &&
-        prev.bottom === bottom &&
-        Math.abs(prev.left - left) < 1 &&
-        Math.abs(prev.maxHeight - maxHeight) < 1 &&
-        prev.placement === placement
-          ? prev
-          : { top, bottom, left, maxHeight, placement },
-      );
-    };
-    updatePos();
-    const onScroll = (ev: Event) => {
-      if (popoverRef.current?.contains(ev.target as Node)) return;
-      updatePos();
-    };
-    window.addEventListener('resize', updatePos);
-    window.addEventListener('scroll', onScroll, true);
-    return () => {
-      window.removeEventListener('resize', updatePos);
-      window.removeEventListener('scroll', onScroll, true);
-    };
-  }, [openColMenu, viewport.usesPill]);
-
-  useLayoutEffect(() => {
-    if (openColMenu === null) return;
-    const pop = popoverRef.current;
-    if (!pop || pop.contains(document.activeElement)) return;
-    const firstFocusable = pop.querySelector<HTMLElement>(
-      '.eo-menu__item:not(:disabled), button:not(:disabled), input:not(:disabled), [tabindex]:not([tabindex="-1"])',
-    );
-    (firstFocusable ?? pop).focus({ preventScroll: true });
-  }, [openColMenu]);
-
-  useEffect(() => {
-    if (!selectedCell && openColMenu === null) return;
+    if (!selectedCell) return;
     const isInsideTableOrPopover = (target: Node | null): boolean =>
       Boolean(
         target &&
           (containerRef.current?.contains(target) || popoverRef.current?.contains(target)),
       );
-    const onDocDown = (ev: MouseEvent) => {
-      if (!isInsideTableOrPopover(ev.target as Node | null)) {
-        setOpenColMenu(null);
-      }
-    };
     const onDocClick = (ev: MouseEvent) => {
       const target = ev.target as HTMLElement | null;
       if (target?.closest('.mobile-keyboard-bar')) return;
@@ -269,24 +170,11 @@ export function InteractiveTableBlock({
         setEditing(false);
       }
     };
-    const onKeyDown = (ev: globalThis.KeyboardEvent) => {
-      if (ev.key === 'Escape' && openColMenu !== null) {
-        ev.preventDefault();
-        ev.stopPropagation();
-        const colToFocus = openColMenu;
-        setOpenColMenu(null);
-        colMenuBtnRefs.current.get(colToFocus)?.focus();
-      }
-    };
-    document.addEventListener('mousedown', onDocDown);
     document.addEventListener('click', onDocClick);
-    window.addEventListener('keydown', onKeyDown, true);
     return () => {
-      document.removeEventListener('mousedown', onDocDown);
       document.removeEventListener('click', onDocClick);
-      window.removeEventListener('keydown', onKeyDown, true);
     };
-  }, [selectedCell, openColMenu]);
+  }, [selectedCell]);
 
   const runOp = async (op: TableOp) => {
     if (!pageId || readOnly) return;
@@ -535,6 +423,171 @@ export function InteractiveTableBlock({
     : '';
 
   const isTableActive = Boolean(selectedCell || editing || openColMenu !== null);
+
+  const colPopover = (
+    <Popover
+      open={openColMenu !== null}
+      onClose={closeColMenu}
+      anchor={openColMenu !== null ? { ref: activeColTriggerRef } : null}
+      placement="bottom-end"
+      aria-label={
+        openColMenu !== null
+          ? t('itableColumnMenuAria', {
+              column: table.headers[openColMenu] || String(openColMenu + 1),
+            })
+          : t('itableAria')
+      }
+      returnFocusTo={activeColTriggerRef.current}
+      triggerRef={activeColTriggerRef}
+      surfaceRef={popoverRef}
+      className="itb__col-popover"
+      testId="itable-sort-filter-popover"
+      qaName="table-column-popover"
+      estimatedSize={{ width: 236, height: 340 }}
+      onKeyDown={(event) => {
+        if (event.getModifierState?.('AltGraph')) event.stopPropagation();
+      }}
+    >
+      {openColMenu !== null ? (
+        <>
+          <button
+            type="button"
+            className="eo-menu__item"
+            data-testid="itable-sort-asc"
+            onClick={() => {
+              setSortState({ col: openColMenu, asc: true });
+              setOpenColMenu(null);
+            }}
+          >
+            <SortAsc size={13} aria-hidden="true" />
+            <span>{t('itableSortAsc')}</span>
+          </button>
+          <button
+            type="button"
+            className="eo-menu__item"
+            data-testid="itable-sort-desc"
+            onClick={() => {
+              setSortState({ col: openColMenu, asc: false });
+              setOpenColMenu(null);
+            }}
+          >
+            <SortDesc size={13} aria-hidden="true" />
+            <span>{t('itableSortDesc')}</span>
+          </button>
+          <button
+            type="button"
+            className="eo-menu__item"
+            data-testid="itable-sort-clear"
+            onClick={() => {
+              setSortState(null);
+              setOpenColMenu(null);
+            }}
+          >
+            <span>{t('itableSortClear')}</span>
+          </button>
+          {canEdit ? (
+            <button
+              type="button"
+              className="eo-menu__item"
+              data-testid="itable-sort-apply-source"
+              onClick={() => {
+                const asc = sortState?.col === openColMenu ? sortState.asc : true;
+                void runOp({ type: 'sortByColumn', col: openColMenu, ascending: asc });
+                setSortState(null);
+                setOpenColMenu(null);
+              }}
+            >
+              <span>{t('itableSortApplySource')}</span>
+            </button>
+          ) : null}
+          <div className="eo-menu__sep" aria-hidden="true" />
+          <input
+            type="text"
+            className="b-field"
+            data-testid="itable-filter-input"
+            placeholder={t('itableFilterPlaceholder')}
+            aria-label={t('itableFilterPlaceholder')}
+            value={filters[openColMenu] ?? ''}
+            onChange={(e) =>
+              setFilters((prev) => ({ ...prev, [openColMenu]: e.target.value }))
+            }
+          />
+          <button
+            type="button"
+            className="eo-menu__item"
+            data-testid="itable-filter-clear"
+            onClick={() => {
+              setFilters((prev) => {
+                const next = { ...prev };
+                delete next[openColMenu];
+                return next;
+              });
+            }}
+          >
+            <span>{t('itableFilterClear')}</span>
+          </button>
+          {canEdit ? (
+            <>
+              <div className="eo-menu__sep" aria-hidden="true" />
+              <button
+                type="button"
+                className="eo-menu__item"
+                disabled={openColMenu <= 0}
+                onClick={() => {
+                  void runOp({ type: 'moveColumn', from: openColMenu, to: openColMenu - 1 });
+                  setOpenColMenu(null);
+                }}
+              >
+                <span>{t('itableColumnLeft')}</span>
+              </button>
+              <button
+                type="button"
+                className="eo-menu__item"
+                disabled={openColMenu + 1 >= colCount}
+                onClick={() => {
+                  void runOp({ type: 'moveColumn', from: openColMenu, to: openColMenu + 1 });
+                  setOpenColMenu(null);
+                }}
+              >
+                <span>{t('itableColumnRight')}</span>
+              </button>
+              <button
+                type="button"
+                className="eo-menu__item"
+                onClick={() => {
+                  void runOp({ type: 'addColumn', at: openColMenu });
+                  setOpenColMenu(null);
+                }}
+              >
+                <span>{t('itableInsertColumnLeft')}</span>
+              </button>
+              <button
+                type="button"
+                className="eo-menu__item"
+                onClick={() => {
+                  void runOp({ type: 'addColumn', at: openColMenu + 1 });
+                  setOpenColMenu(null);
+                }}
+              >
+                <span>{t('itableInsertColumnRight')}</span>
+              </button>
+              <button
+                type="button"
+                className="eo-menu__item eo-menu__item--danger"
+                disabled={colCount <= 1}
+                onClick={() => {
+                  void runOp({ type: 'deleteColumn', col: openColMenu });
+                  setOpenColMenu(null);
+                }}
+              >
+                <span>{t('itableDeleteColumn')}</span>
+              </button>
+            </>
+          ) : null}
+        </>
+      ) : null}
+    </Popover>
+  );
 
   const innerContent = (
     // oxlint-disable-next-line jsx-a11y/click-events-have-key-events, jsx-a11y/no-noninteractive-element-interactions -- the handler only keeps the click from reaching the editor line or card under it; it is not an action
@@ -1008,167 +1061,7 @@ export function InteractiveTableBlock({
         </button>
       ) : null}
 
-      {openColMenu !== null
-        ? createPortal(
-            <div
-              ref={popoverRef}
-              tabIndex={-1}
-              className="rbv-popover eo-popover itb__col-popover"
-              role="dialog"
-              aria-label={t('itableColumnMenuAria', {
-                column: table.headers[openColMenu] || String(openColMenu + 1),
-              })}
-              data-testid="itable-sort-filter-popover"
-              data-placement={viewport.usesPill ? 'sheet' : (colMenuPos?.placement ?? 'below')}
-              style={
-                viewport.usesPill || !colMenuPos
-                  ? undefined
-                  : ({
-                      top: colMenuPos.top !== undefined ? colMenuPos.top : 'auto',
-                      bottom: colMenuPos.bottom,
-                      left: colMenuPos.left,
-                      maxHeight: colMenuPos.maxHeight,
-                    } as CSSProperties)
-              }
-            >
-          <button
-            type="button"
-            className="eo-menu__item"
-            data-testid="itable-sort-asc"
-            onClick={() => {
-              setSortState({ col: openColMenu, asc: true });
-              setOpenColMenu(null);
-            }}
-          >
-            <SortAsc size={13} aria-hidden="true" />
-            <span>{t('itableSortAsc')}</span>
-          </button>
-          <button
-            type="button"
-            className="eo-menu__item"
-            data-testid="itable-sort-desc"
-            onClick={() => {
-              setSortState({ col: openColMenu, asc: false });
-              setOpenColMenu(null);
-            }}
-          >
-            <SortDesc size={13} aria-hidden="true" />
-            <span>{t('itableSortDesc')}</span>
-          </button>
-          <button
-            type="button"
-            className="eo-menu__item"
-            data-testid="itable-sort-clear"
-            onClick={() => {
-              setSortState(null);
-              setOpenColMenu(null);
-            }}
-          >
-            <span>{t('itableSortClear')}</span>
-          </button>
-          {canEdit ? (
-            <button
-              type="button"
-              className="eo-menu__item"
-              data-testid="itable-sort-apply-source"
-              onClick={() => {
-                const asc = sortState?.col === openColMenu ? sortState.asc : true;
-                void runOp({ type: 'sortByColumn', col: openColMenu, ascending: asc });
-                setSortState(null);
-                setOpenColMenu(null);
-              }}
-            >
-              <span>{t('itableSortApplySource')}</span>
-            </button>
-          ) : null}
-          <div className="eo-menu__sep" aria-hidden="true" />
-          <input
-            type="text"
-            className="b-field"
-            data-testid="itable-filter-input"
-            placeholder={t('itableFilterPlaceholder')}
-            aria-label={t('itableFilterPlaceholder')}
-            value={filters[openColMenu] ?? ''}
-            onChange={(e) =>
-              setFilters((prev) => ({ ...prev, [openColMenu]: e.target.value }))
-            }
-          />
-          <button
-            type="button"
-            className="eo-menu__item"
-            data-testid="itable-filter-clear"
-            onClick={() => {
-              setFilters((prev) => {
-                const next = { ...prev };
-                delete next[openColMenu];
-                return next;
-              });
-            }}
-          >
-            <span>{t('itableFilterClear')}</span>
-          </button>
-          {canEdit ? (
-            <>
-              <div className="eo-menu__sep" aria-hidden="true" />
-              <button
-                type="button"
-                className="eo-menu__item"
-                disabled={openColMenu <= 0}
-                onClick={() => {
-                  void runOp({ type: 'moveColumn', from: openColMenu, to: openColMenu - 1 });
-                  setOpenColMenu(null);
-                }}
-              >
-                <span>{t('itableColumnLeft')}</span>
-              </button>
-              <button
-                type="button"
-                className="eo-menu__item"
-                disabled={openColMenu + 1 >= colCount}
-                onClick={() => {
-                  void runOp({ type: 'moveColumn', from: openColMenu, to: openColMenu + 1 });
-                  setOpenColMenu(null);
-                }}
-              >
-                <span>{t('itableColumnRight')}</span>
-              </button>
-              <button
-                type="button"
-                className="eo-menu__item"
-                onClick={() => {
-                  void runOp({ type: 'addColumn', at: openColMenu });
-                  setOpenColMenu(null);
-                }}
-              >
-                <span>{t('itableInsertColumnLeft')}</span>
-              </button>
-              <button
-                type="button"
-                className="eo-menu__item"
-                onClick={() => {
-                  void runOp({ type: 'addColumn', at: openColMenu + 1 });
-                  setOpenColMenu(null);
-                }}
-              >
-                <span>{t('itableInsertColumnRight')}</span>
-              </button>
-              <button
-                type="button"
-                className="eo-menu__item eo-menu__item--danger"
-                disabled={colCount <= 1}
-                onClick={() => {
-                  void runOp({ type: 'deleteColumn', col: openColMenu });
-                  setOpenColMenu(null);
-                }}
-              >
-                <span>{t('itableDeleteColumn')}</span>
-              </button>
-            </>
-          ) : null}
-            </div>,
-            document.body,
-          )
-        : null}
+      {colPopover}
     </div>
   );
 

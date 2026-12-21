@@ -223,7 +223,7 @@
     },
     "shell/InteractiveTableBlock.tsx": {
       "buttons": 25,
-      "dialogs": 1,
+      "dialogs": 0,
       "menus": 0,
       "listboxes": 0,
       "switches": 0,
@@ -632,9 +632,9 @@
       "fieldClasses": 1
     },
     "shell/TypedPropertyRow.tsx": {
-      "buttons": 9,
+      "buttons": 8,
       "dialogs": 0,
-      "menus": 1,
+      "menus": 0,
       "listboxes": 1,
       "switches": 1,
       "tooltips": 0,
