@@ -1,5 +1,7 @@
 import { act, fireEvent, render, screen } from '@testing-library/react';
+import { useState } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { ImageLightbox } from '@/shell/OfmBlocks';
 import {
   ImageEmbed,
   MediaEmbedTile,
@@ -468,5 +470,64 @@ describe('ImageEmbed: keyboard focus & clickable toolbar toggle without pure :ho
     expect(css).toMatch(
       /:root\[data-mobile-shell='true'\]\s+\.met-img\[data-bar-open='true'\]\s+\.met-img__bar\s*\{[^}]*pointer-events:\s*auto/,
     );
+  });
+});
+
+describe('ImageEmbed: the viewer opened from the toolbar closes with one Escape', () => {
+  function Harness() {
+    const [open, setOpen] = useState(false);
+    return (
+      <div>
+        <ImageEmbed
+          index={0}
+          src="asset://localhost/vault/assets/wykres-żółw.png"
+          alt="Wykres żółw ąćęłńóśźż"
+          vaultPath="assets/wykres-żółw.png"
+          onOpenLightbox={() => setOpen(true)}
+        />
+        {open ? (
+          <ImageLightbox
+            images={[{ src: 'asset://localhost/vault/assets/wykres-żółw.png', alt: 'Wykres' }]}
+            initialIndex={0}
+            onClose={() => setOpen(false)}
+          />
+        ) : null}
+      </div>
+    );
+  }
+
+  it('closes the toolbar when the viewer opens, so the first Escape reaches the viewer', () => {
+    render(<Harness />);
+    const figure = screen.getByTestId('image-embed-0');
+    fireEvent.click(screen.getByTestId('image-toolbar-toggle-0'));
+    expect(figure).toHaveAttribute('data-bar-open', 'true');
+
+    fireEvent.click(screen.getByTestId('image-open-0'));
+    expect(screen.getByTestId('ofm-image-lightbox')).toBeInTheDocument();
+    expect(figure).toHaveAttribute('data-bar-open', 'false');
+    expect(screen.getByTestId('image-toolbar-toggle-0')).toHaveAttribute('aria-expanded', 'false');
+
+    fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' });
+    expect(screen.queryByTestId('ofm-image-lightbox')).toBeNull();
+  });
+
+  it('closes the toolbar when a click on the picture opens the viewer', () => {
+    render(<Harness />);
+    const figure = screen.getByTestId('image-embed-0');
+    fireEvent.click(screen.getByTestId('image-toolbar-toggle-0'));
+    expect(figure).toHaveAttribute('data-bar-open', 'true');
+
+    fireEvent.click(figure.querySelector('img')!);
+    expect(screen.getByTestId('ofm-image-lightbox')).toBeInTheDocument();
+    expect(figure).toHaveAttribute('data-bar-open', 'false');
+  });
+
+  it('still lets Escape close the open toolbar when no viewer is open', () => {
+    render(<Harness />);
+    const figure = screen.getByTestId('image-embed-0');
+    fireEvent.click(screen.getByTestId('image-toolbar-toggle-0'));
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(figure).toHaveAttribute('data-bar-open', 'false');
+    expect(screen.queryByTestId('ofm-image-lightbox')).toBeNull();
   });
 });
