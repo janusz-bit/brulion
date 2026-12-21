@@ -259,7 +259,7 @@ describe('BasesMapView touch areas of pins close together', () => {
     );
   const pin = (path: string) => screen.getByTestId(`base-map-pin-${path}`);
   const hitArea = (path: string) => pin(path).querySelector('.base-map__pin-hit')!;
-  /** jsdom has no PointerEvent: a MouseEvent carries the coordinates and the finger. */
+  /** jsdom has no PointerEvent: a MouseEvent carries the coordinates and the finger (1 is the first). */
   const point = (
     what: 'down' | 'move' | 'up' | 'cancel',
     el: Element,
@@ -271,7 +271,7 @@ describe('BasesMapView touch areas of pins close together', () => {
       el,
       Object.assign(
         new MouseEvent(`pointer${what}`, { bubbles: true, button: 0, clientX, clientY }),
-        { pointerId },
+        { pointerId, isPrimary: pointerId === 1 },
       ),
     );
   const selected = () =>
@@ -323,16 +323,54 @@ describe('BasesMapView touch areas of pins close together', () => {
     expect(selected()).toEqual(['Miejsca/Łódź.md']);
   });
 
-  it('takes the tap of a second finger on a marker while the first one drags the map', () => {
+  it('takes the tap of a second finger on a marker, and the first one keeps dragging the map', () => {
     show();
+    const viewBox = () => screen.getByTestId('base-map-svg').getAttribute('viewBox');
     const area = hitArea('Miejsca/Łódź.md');
     point('down', area, 100, 100, 1);
     point('move', area, 140, 120, 1);
     const marker = pin('Miejsca/Gdańsk.md').querySelector('.base-map__pin-drop')!;
     point('down', marker, 100, 20, 2);
-    point('up', marker, 100, 20, 2);
+    const dragged = viewBox();
+    point('move', marker, 130, 60, 2);
+    point('up', marker, 130, 60, 2);
+    expect(viewBox()).toBe(dragged);
     fireEvent.click(marker, { clientX: 100, clientY: 20, detail: 1 });
     expect(selected()).toEqual(['Miejsca/Gdańsk.md']);
+
+    point('move', area, 180, 160, 1);
+    expect(viewBox()).not.toBe(dragged);
+    point('up', area, 180, 160, 1);
+    fireEvent.click(area, { clientX: 180, clientY: 160, detail: 1 });
+    expect(selected()).toEqual(['Miejsca/Gdańsk.md']);
+  });
+
+  it('takes the tap of the first finger on a marker after the second one dragged the map', () => {
+    show();
+    const marker = pin('Miejsca/Gdańsk.md').querySelector('.base-map__pin-drop')!;
+    const area = hitArea('Miejsca/Łódź.md');
+    point('down', marker, 100, 20, 1);
+    point('down', area, 100, 100, 2);
+    point('move', area, 140, 120, 2);
+    point('up', area, 140, 120, 2);
+    point('up', marker, 100, 20, 1);
+    fireEvent.click(marker, { clientX: 100, clientY: 20, detail: 1 });
+    expect(selected()).toEqual(['Miejsca/Gdańsk.md']);
+  });
+
+  it('forgets a drag whose end never came when the next press begins', () => {
+    show();
+    const stage = screen.getByTestId('base-map-stage');
+    point('down', hitArea('Miejsca/Łódź.md'), 100, 100);
+    point('move', hitArea('Miejsca/Łódź.md'), 140, 120);
+    expect(stage).toHaveAttribute('data-dragging', 'true');
+
+    const marker = pin('Miejsca/Łódź.md').querySelector('.base-map__pin-drop')!;
+    point('down', marker, 100, 100);
+    expect(stage).not.toHaveAttribute('data-dragging');
+    point('up', marker, 100, 100);
+    fireEvent.click(marker, { clientX: 100, clientY: 100, detail: 1 });
+    expect(selected()).toEqual(['Miejsca/Łódź.md']);
   });
 
   it('ends a drag the system takes over, and the next click selects', () => {
@@ -356,12 +394,12 @@ describe('BasesMapView touch areas of pins close together', () => {
   it('takes a click without a press of its own some time after a drag (a screen reader)', () => {
     const now = vi.spyOn(performance, 'now').mockReturnValue(1_000);
     show();
-    const stage = screen.getByTestId('base-map-stage');
-    point('down', stage, 200, 200);
-    point('move', stage, 240, 220);
-    point('up', stage, 240, 220);
+    const area = hitArea('Miejsca/Łódź.md');
+    point('down', area, 100, 100);
+    point('move', area, 140, 120);
+    point('up', area, 140, 120);
     now.mockReturnValue(1_500);
-    fireEvent.click(hitArea('Miejsca/Łódź.md'), { clientX: 100, clientY: 100, detail: 1 });
+    fireEvent.click(area, { clientX: 100, clientY: 100, detail: 1 });
     expect(selected()).toEqual(['Miejsca/Łódź.md']);
   });
 

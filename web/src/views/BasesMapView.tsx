@@ -370,11 +370,13 @@ export function BasesMapView({
     return () => ro.disconnect();
   }, []);
 
-  // When a press that moved the map ended: the click the browser sends right after it selects no
-  // pin. A later click without a press of its own (a screen reader's) does.
-  const draggedAtRef = useRef<number | null>(null);
+  // The pin whose touch area a drag of the map began on, and when that drag ended: the click the
+  // browser sends to it right after selects nothing. A click on another pin, or a later one without
+  // a press of its own (a screen reader's), does.
+  const draggedPinRef = useRef<{ path: string; at: number } | null>(null);
   const dragRef = useRef<{
     pointerId: number;
+    pinPath: string | null;
     startClientX: number;
     startClientY: number;
     startCenterX: number;
@@ -432,7 +434,9 @@ export function BasesMapView({
   };
 
   const handlePointerDown = (e: ReactPointerEvent<HTMLDivElement>) => {
-    draggedAtRef.current = null;
+    // A second finger does not take the map from the one that drags it.
+    if (dragRef.current && e.isPrimary === false) return;
+    draggedPinRef.current = null;
     dragRef.current = null;
     setDragging(false);
     const target = e.target instanceof Element ? e.target : null;
@@ -446,6 +450,7 @@ export function BasesMapView({
     if (e.button !== 0 && e.pointerType === 'mouse') return;
     dragRef.current = {
       pointerId: e.pointerId,
+      pinPath: target?.closest('.base-map__pin')?.getAttribute('data-pin-path') ?? null,
       startClientX: e.clientX,
       startClientY: e.clientY,
       startCenterX: viewport.centerX,
@@ -482,8 +487,10 @@ export function BasesMapView({
   const handlePointerUp = (e: ReactPointerEvent<HTMLDivElement>) => {
     const active = dragRef.current;
     if (!active || active.pointerId !== e.pointerId) return;
-    // No click follows a cancelled gesture.
-    if (active.moved && e.type !== 'pointercancel') draggedAtRef.current = performance.now();
+    // No click follows a cancelled gesture, nor a pointer that left the map.
+    if (active.moved && active.pinPath !== null && e.type === 'pointerup') {
+      draggedPinRef.current = { path: active.pinPath, at: performance.now() };
+    }
     dragRef.current = null;
     setDragging(false);
   };
@@ -749,14 +756,10 @@ export function BasesMapView({
                   transform={`translate(${pin.x.toFixed(2)}, ${pin.y.toFixed(2)}) scale(${pinScale.toFixed(4)})`}
                   onClick={(e) => {
                     e.stopPropagation();
-                    const draggedAt = draggedAtRef.current;
-                    draggedAtRef.current = null;
-                    if (
-                      e.detail > 0 &&
-                      draggedAt !== null &&
-                      performance.now() - draggedAt < DRAG_CLICK_MS
-                    ) {
-                      return;
+                    const dragged = draggedPinRef.current;
+                    if (dragged?.path === pin.row.path) {
+                      draggedPinRef.current = null;
+                      if (e.detail > 0 && performance.now() - dragged.at < DRAG_CLICK_MS) return;
                     }
                     const path = tappedPinPath(e, pin.row.path);
                     setSelectedPath((prev) => (prev === path ? null : path));
