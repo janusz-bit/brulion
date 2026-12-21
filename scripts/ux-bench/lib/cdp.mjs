@@ -90,11 +90,12 @@ export async function waitForPage(userDataDir, child, match, timeoutMs = 60000) 
   throw new Error(`no page in ${timeoutMs} ms (${last})`);
 }
 
-// The caller's desktop session stays out of every child: no Wayland or X display of the user's
-// (the programs run headless or on Xvfb), no session bus or keyring.
+// The caller's desktop session and Electron host hooks stay out of every child: no Wayland or X
+// display of the user's (the programs run headless or on Xvfb), no session bus or keyring, and no
+// ELECTRON_RUN_AS_NODE=1 that would make Obsidian's Electron binary launch in plain Node mode.
 export const SESSION_VARS = ['WAYLAND_DISPLAY', 'WAYLAND_SOCKET', 'DISPLAY', 'DBUS_SESSION_BUS_ADDRESS',
   'XDG_SESSION_TYPE', 'XDG_CURRENT_DESKTOP', 'DESKTOP_SESSION', 'GNOME_KEYRING_CONTROL', 'SSH_AUTH_SOCK',
-  'XDG_RUNTIME_DIR'];
+  'XDG_RUNTIME_DIR', 'ELECTRON_RUN_AS_NODE', 'CHROME_DEVEL_SANDBOX', 'T3_ACP_MCP_NODE', 'BROWSER'];
 
 // `minimal` keeps nothing of the caller's environment but what is given (and the locale): for
 // programs that would otherwise find the caller's agents, credentials or settings through it.
