@@ -117,12 +117,12 @@ describe('Mobile touch-target CSS & layoutProbe floor (>= 44 px)', () => {
     expect(resolveDimensionPx(matchingBlocks(app, '.b-segmented__item'), 'height', touchPx, comfortablePx)).toBe(26);
     expect(resolveDimensionPx(matchingBlocks(app, '.b-field'), 'height', touchPx, comfortablePx)).toBe(34);
 
-    // Phone shell overrides lift shared interactive primitives to >= 44 px (keeping inline prose .block-chip untouched)
+    // Phone shell overrides lift shared interactive primitives to >= 44 px (including interactive block-chips)
     const phonePrimitiveSelectors = [
       ":root[data-mobile-shell='true'] .b-btn",
       ":root[data-mobile-shell='true'] .b-btn--sm",
       ":root[data-mobile-shell='true'] .b-btn--icon",
-      ":root[data-mobile-shell='true'] button.b-chip:not(.block-chip)",
+      ":root[data-mobile-shell='true'] button.b-chip",
       ":root[data-mobile-shell='true'] .b-field",
       ":root[data-mobile-shell='true'] select.bases-select",
       ":root[data-mobile-shell='true'] input[type='range']",
@@ -179,6 +179,12 @@ describe('Mobile touch-target CSS & layoutProbe floor (>= 44 px)', () => {
       ":root[data-mobile-shell='true'] .block-bullet-btn:not(.block-bullet-btn--ghost)",
     ).join(';');
     expect(bulletRule).toContain('margin: calc((26px - var(--brulion-touch-target)) / 2) 0;');
+    const priorityRule = matchingBlocks(
+      mobile,
+      ":root[data-mobile-shell='true'] .task-priority",
+    ).join(';');
+    expect(priorityRule).toContain('min-height: var(--brulion-touch-target)');
+    expect(priorityRule).toContain('background-clip: padding-box');
 
     // List rows reach comfortable 48 px target height.
     const apRow = matchingBlocks(mobile, ":root[data-mobile-shell='true'] .ap-row").join(';');

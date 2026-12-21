@@ -173,16 +173,22 @@
   min-height: var(--brulion-touch-target);
 }
 
-:root[data-mobile-shell='true'] button.b-chip:not(.block-chip),
-:root[data-mobile-shell='true'] a.b-chip:not(.block-chip),
-:root[data-mobile-shell='true'] [role='button'].b-chip:not(.block-chip),
-:root[data-mobile-shell='true'] .b-chip--interactive:not(.block-chip) {
+:root[data-mobile-shell='true'] button.b-chip,
+:root[data-mobile-shell='true'] a.b-chip,
+:root[data-mobile-shell='true'] [role='button'].b-chip,
+:root[data-mobile-shell='true'] .b-chip--interactive {
   box-sizing: border-box;
   justify-content: center;
   min-width: var(--brulion-touch-target);
   min-height: var(--brulion-touch-target);
   border-block: calc((var(--brulion-touch-target) - 26px) / 2) solid transparent;
   background-clip: padding-box;
+}
+
+:root[data-mobile-shell='true'] button.b-chip.block-chip,
+:root[data-mobile-shell='true'] .b-chip--interactive.block-chip {
+  border-block: calc((var(--brulion-touch-target) - 24px) / 2) solid transparent;
+  margin-block: calc((24px - var(--brulion-touch-target)) / 2);
 }
 
 :root[data-mobile-shell='true'] .b-field,

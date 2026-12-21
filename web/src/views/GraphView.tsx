@@ -328,6 +328,7 @@ export function GraphView() {
   const { usesPill: compact } = useViewport();
 
   const [hoveredId, setHoveredId] = useState<string | null>(null);
+  const [focusedNodeId, setFocusedNodeId] = useState<string | null>(null);
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedTag, setSelectedTag] = useState('');
@@ -1482,6 +1483,10 @@ export function GraphView() {
                                     style={{ cursor: 'pointer' }}
                                     onMouseEnter={() => setHoveredId(node.id)}
                                     onMouseLeave={() => setHoveredId(null)}
+                                    onFocus={() => setFocusedNodeId(node.id)}
+                                    onBlur={() =>
+                                      setFocusedNodeId((cur) => (cur === node.id ? null : cur))
+                                    }
                                     onPointerDown={(e) =>
                                       handleNodePointerDown(e, node.id, node.px, node.py)
                                     }
@@ -1503,6 +1508,7 @@ export function GraphView() {
                               {sortedNodes.map((node) => {
                                 const isSelected = selectedNodeId === node.id;
                                 const isHovered = hoveredId === node.id;
+                                const isFocused = focusedNodeId === node.id;
                                 const lit = !activeFocusId || neighborIds.has(node.id);
                                 const nodeRadius = node.isToday
                                   ? 8
@@ -1535,6 +1541,18 @@ export function GraphView() {
                                         fill="var(--brulion-accent-bg)"
                                         stroke="var(--brulion-accent)"
                                         strokeWidth={1.5}
+                                        pointerEvents="none"
+                                      />
+                                    ) : null}
+                                    {isFocused ? (
+                                      <circle
+                                        data-testid={`graph-node-focus-ring-${node.id}`}
+                                        cx={node.px}
+                                        cy={node.py}
+                                        r={nodeRadius + 5}
+                                        fill="none"
+                                        stroke="var(--brulion-focus-ring)"
+                                        strokeWidth={2}
                                         pointerEvents="none"
                                       />
                                     ) : null}

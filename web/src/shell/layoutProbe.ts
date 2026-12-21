@@ -461,9 +461,8 @@ function touchTargetPx(): { px: number; source: 'token' | 'design-md' } {
 }
 
 const INLINE_PROSE_CONTROL_SELECTOR =
-  'button.inline-link, button.inline-tag, button.inline-footnote-ref, .block-chip, .task-priority, .m9b-macro-chip';
-const PROSE_HOST_SELECTOR =
-  '.block-text, .block-render, .task-row__text, p, li, blockquote, td, th, h1, h2, h3, h4, h5, h6';
+  'button.inline-link, button.inline-tag, button.inline-footnote-ref, .m9b-macro-chip';
+const PROSE_HOST_SELECTOR = '.block-text, .task-row__text, p, li, blockquote, td, th, h1, h2, h3, h4, h5, h6';
 
 function hasSurroundingText(container: Element, target: Element): boolean {
   const walker = document.createTreeWalker(container, NodeFilter.SHOW_TEXT);
@@ -489,8 +488,7 @@ function isInlineLink(el: Element): boolean {
         return true;
       }
     }
-    const proseHost = el.closest(PROSE_HOST_SELECTOR);
-    return proseHost !== null && hasSurroundingText(proseHost, el);
+    return false;
   }
   if (!el.matches(INLINE_PROSE_CONTROL_SELECTOR)) {
     return false;
@@ -499,9 +497,9 @@ function isInlineLink(el: Element): boolean {
   if (!proseHost) {
     return false;
   }
-  // Inside an outliner block or task text, inline links/tags/chips are constrained by the prose
-  // line-height (WCAG 2.5.8 "inline"); in generic prose containers require surrounding text.
-  if (proseHost.matches('.block-text, .block-render, .task-row__text')) {
+  // Inside an outliner block or task text, inline links/tags/footnotes/macros are constrained by
+  // the prose line-height (WCAG 2.5.8 "inline"); in generic containers require surrounding text.
+  if (proseHost.matches('.block-text, .task-row__text')) {
     return true;
   }
   return hasSurroundingText(proseHost, el);

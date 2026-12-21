@@ -2559,7 +2559,7 @@ input[type='search']::-webkit-search-decoration {
 
 :root[data-mobile-shell='true'] .block-fold-btn {
   left: -14px;
-  top: calc((24px - var(--brulion-touch-target)) / 2);
+  top: calc(3px + (24px - var(--brulion-touch-target)) / 2);
   width: var(--brulion-touch-target);
   height: var(--brulion-touch-target);
 }
@@ -2570,6 +2570,18 @@ input[type='search']::-webkit-search-decoration {
   min-width: var(--brulion-touch-target);
   min-height: var(--brulion-touch-target);
   justify-content: center;
+}
+
+:root[data-mobile-shell='true'] .task-priority {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  min-width: var(--brulion-touch-target);
+  min-height: var(--brulion-touch-target);
+  border-block: calc((var(--brulion-touch-target) - 24px) / 2) solid transparent;
+  background-clip: padding-box;
+  margin-block: calc((24px - var(--brulion-touch-target)) / 2);
 }
 
 :root[data-mobile-shell='true'] .itb__add-row {

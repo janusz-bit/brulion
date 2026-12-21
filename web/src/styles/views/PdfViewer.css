@@ -216,7 +216,7 @@
 :root[data-mobile-shell='true'] .pdfv-hl-dot[aria-pressed='true'] {
   box-shadow: none;
   outline: 2px solid var(--brulion-fg);
-  outline-offset: calc((var(--brulion-touch-target) - 28px) / -2);
+  outline-offset: calc((var(--brulion-touch-target) - 26px) / -2);
 }
 
 :root[data-mobile-shell='true'] .pdfv-pin {

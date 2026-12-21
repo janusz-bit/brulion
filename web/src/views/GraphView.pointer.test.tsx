@@ -173,6 +173,13 @@ describe('GraphView pointer, wheel and accessibility', () => {
     fireEvent.pointerDown(dot2, { pointerId: 3, button: 0, clientX: 320, clientY: 220 });
     fireEvent.pointerUp(svg, { pointerId: 3, clientX: 320, clientY: 220 });
     expect(screen.getByTestId('graph-node-n2')).toHaveAttribute('data-selected', 'true');
+
+    // Focusing the role="button" node shows a visible focus ring in the visual layer.
+    const node1 = screen.getByTestId('graph-node-n1');
+    act(() => {
+      node1.focus();
+    });
+    expect(screen.getByTestId('graph-node-focus-ring-n1')).toBeInTheDocument();
   });
 
   it('exposes the nodes to screen readers as named buttons inside a labelled group', async () => {
