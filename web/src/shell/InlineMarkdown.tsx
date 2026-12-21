@@ -1,5 +1,5 @@
 import { Lock, Power } from 'lucide-react';
-import { useEffect, useMemo, type MouseEvent, type ReactNode } from 'react';
+import { Fragment, useEffect, useMemo, type MouseEvent, type ReactNode } from 'react';
 import { BrulionIcon, Menu } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
 import { isSafeExternalUrl, isTauriRuntime, openExternalUrl, type SpellMarkDto } from '@/rpc';
@@ -650,6 +650,59 @@ function parseFlashcardLine(text: string): ParsedFlashcard | null {
     i += 1;
   }
   return null;
+}
+
+/** One run of a deck block's lines, drawn on its own: see {@link splitDeckLines}. */
+type DeckSegment =
+  | { kind: 'text'; text: string }
+  | { kind: 'property'; text: string }
+  | { kind: 'card'; card: ParsedFlashcard };
+
+/** The start of a fenced code block (` ``` ` or `~~~`, up to three spaces in), as §15 skips it. */
+const FENCE_RE = /^ {0,3}(`{3,}|~{3,})/;
+
+/**
+ * Splits the text of a deck note's block into the segments it is drawn as. A `question::answer`
+ * (or `:::`) card is **one line** (docs/SYNTAX.md §15: "a single-line card is its line alone"), so
+ * each line is tried on its own: consecutive cards are distinct cards, not one garbled one. A run
+ * of other lines stays one `text` segment, a run of property lines (`id:: 64a1`) a `property`
+ * one (no clozes there), and a fenced code block is text whatever `::` it holds.
+ */
+function splitDeckLines(body: string): DeckSegment[] {
+  const segments: DeckSegment[] = [];
+  const push = (kind: 'text' | 'property', line: string) => {
+    const last = segments[segments.length - 1];
+    if (last && last.kind === kind) {
+      last.text += `\n${line}`;
+    } else {
+      segments.push({ kind, text: line });
+    }
+  };
+  let fence: string | null = null;
+  for (const line of body.split('\n')) {
+    const marker = FENCE_RE.exec(line)?.[1];
+    if (fence !== null) {
+      push('text', line);
+      if (marker && marker[0] === fence[0] && marker.length >= fence.length) fence = null;
+      continue;
+    }
+    if (marker) {
+      fence = marker;
+      push('text', line);
+      continue;
+    }
+    if (PROPERTY_LINE_RE.test(line)) {
+      push('property', line);
+      continue;
+    }
+    const card = parseFlashcardLine(line);
+    if (card) {
+      segments.push({ kind: 'card', card });
+    } else {
+      push('text', line);
+    }
+  }
+  return segments;
 }
 
 const CODE_NAMESPACES = new Set(['std', 'core', 'alloc', 'crate', 'self', 'super', 'boost']);
@@ -1668,8 +1721,10 @@ export function InlineMarkdown({
   const tree = useAppStore((s) => s.tree);
   const cleaned = stripCommentsOutsideCode(text);
   const { body, blockId } = extractTrailingBlockId(cleaned);
-  const flashcard = flashcardDeck ? parseFlashcardLine(body) : null;
-  const lineClozes = lineHoldsClozes(body, flashcardDeck, flashcard) ? clozeKinds : undefined;
+  // Outside a deck note the block is plain text; inside one, each line may be a card (§15).
+  const segments: DeckSegment[] = flashcardDeck
+    ? splitDeckLines(body)
+    : [{ kind: 'text', text: body }];
   const spellMap =
     spellMarks && spellMarks.length > 0
       ? new Map(spellMarks.map((m) => [m.word.toLowerCase(), m]))
@@ -1707,7 +1762,6 @@ export function InlineMarkdown({
     findOptions,
     activeFindLocalIndex,
     calcMap,
-    clozes: lineClozes,
     findCounter: { count: 0 },
     embedCounter: { count: 0 },
     inlineFootnoteCounter: { count: 0 },
@@ -1716,31 +1770,48 @@ export function InlineMarkdown({
 
   return (
     <>
-      {flashcard ? (
-        <span
-          className="inline-flashcard"
-          data-testid="inline-flashcard"
-          data-flashcard-kind={flashcard.bidirectional ? 'bidirectional' : 'basic'}
-        >
-          <BrulionIcon
-            name="layers"
-            size={13}
-            strokeWidth={1.9}
-            className="inline-flashcard__icon"
-          />
-          <span className="inline-flashcard__q">
-            {parseInlineNodes(flashcard.question, ctx, 0, 'fc-q')}
-          </span>
-          <span className="inline-flashcard__arrow" aria-hidden="true">
-            {flashcard.bidirectional ? '↔' : '→'}
-          </span>
-          <span className="inline-flashcard__a">
-            {parseInlineNodes(flashcard.answer, ctx, 0, 'fc-a')}
-          </span>
-        </span>
-      ) : (
-        parseInlineNodes(body, ctx, 0, 'md')
-      )}
+      {segments.map((segment, index) => (
+        <Fragment key={index}>
+          {index > 0 ? '\n' : null}
+          {/* A drawn text folds a "\n" into a space: a card keeps its own line. */}
+          {index > 0 && (segment.kind === 'card' || segments[index - 1]!.kind === 'card') ? (
+            <br />
+          ) : null}
+          {segment.kind === 'card' ? (
+            <span
+              className="inline-flashcard"
+              data-testid="inline-flashcard"
+              data-flashcard-kind={segment.card.bidirectional ? 'bidirectional' : 'basic'}
+            >
+              <BrulionIcon
+                name="layers"
+                size={13}
+                strokeWidth={1.9}
+                className="inline-flashcard__icon"
+              />
+              <span className="inline-flashcard__q">
+                {parseInlineNodes(segment.card.question, ctx, 0, `fc${index}-q`)}
+              </span>
+              <span className="inline-flashcard__arrow" aria-hidden="true">
+                {segment.card.bidirectional ? '↔' : '→'}
+              </span>
+              <span className="inline-flashcard__a">
+                {parseInlineNodes(segment.card.answer, ctx, 0, `fc${index}-a`)}
+              </span>
+            </span>
+          ) : (
+            parseInlineNodes(
+              segment.text,
+              {
+                ...ctx,
+                clozes: flashcardDeck && segment.kind === 'text' ? clozeKinds : undefined,
+              },
+              0,
+              index === 0 ? 'md' : `md${index}`,
+            )
+          )}
+        </Fragment>
+      ))}
       {blockId ? (
         <span
           className="inline-block-id"

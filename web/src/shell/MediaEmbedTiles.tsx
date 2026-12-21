@@ -262,6 +262,13 @@ export function ImageEmbed({
   const currentWidthVal = liveWidth ?? 320;
   const toolbarId = `image-toolbar-${index}`;
 
+  // The viewer takes the Escape key, so the toolbar behind it must not hold a capture listener
+  // (it would swallow the first Escape) nor stay drawn under the viewer.
+  const openLightbox = () => {
+    setBarOpen(false);
+    onOpenLightbox?.(src, alt, vaultPath);
+  };
+
   const closeBarAndBlur = useCallback(() => {
     setBarOpen(false);
     const active = document.activeElement;
@@ -352,7 +359,7 @@ export function ImageEmbed({
           onClick={(e) => {
             e.stopPropagation();
             if (onOpenLightbox) {
-              onOpenLightbox(src, alt, vaultPath);
+              openLightbox();
             } else {
               setBarOpen((v) => !v);
             }
@@ -393,7 +400,7 @@ export function ImageEmbed({
             data-testid={`image-open-${index}`}
             aria-label={t('mediaImageOpen')}
             title={t('mediaImageOpen')}
-            onClick={() => onOpenLightbox(src, alt, vaultPath)}
+            onClick={openLightbox}
           >
             <Maximize2 size={14} aria-hidden="true" />
           </Button>
