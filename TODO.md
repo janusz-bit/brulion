@@ -41,23 +41,17 @@ without their author running the real app, and that DESIGN.md names no CSS token
 component. The program binds UI/UX quality by tests and shared code first and by agent skills
 second. The last three items carry decisions the owner may still change.
 
-- [ ] **P1: One layout-health probe for desktop and Android with contrast, target size, focus return, hover-only controls and unresolved placeholders**
-  - **Scope:** `web/src/shell/ipcDomBridge.ts:1535-1559` (`layoutHealth`), `tests/android/lib/sweep.mjs:28-64`, `scripts/desktop-qa-sweep.mjs`, `scripts/mobile-qa-sweep.mjs`, `.agents/skills/{desktop-qa,mobile-qa}/`.
-  - **Problem:** Desktop and Android measure layout health with two separate probes, and neither measures what the Qt-era lint did (contrast, target size; removed on 2026-12-07 with no successor). The nightly Android sweep visits 46 of 81 surfaces.
-  - **Acceptance criteria:** One probe in the web layer serves both transports and reports text contrast against DESIGN.md's thresholds, interactive targets under the touch-target token at phone width, focus that does not return after an overlay closes, controls reachable only by hover at phone width, and text with an unresolved `{placeholder}`; the sweeps fail on new findings against a reviewed allow-list with reasons; the QA skills judge by DESIGN.md's rules, named.
-  - **Test plan:** Vitest for each measurement on fixture DOM (a failing and a passing case each); the desktop sweep in `desktop-e2e.yml` on three systems and the Android sweep under the `e2e-android` label.
-
 - [ ] **P2: Context menus on right-click where the app has actions**
   - **Scope:** `onContextMenu` exists in `web/src/shell/BlockItem.tsx`, `InlineMarkdown.tsx`, `PageTree.tsx` and `web/src/views/TasksView.tsx` only.
   - **Problem (confirm in the running app first):** A right-click on a tab, a search result, a calendar event, an agent thread or a link does nothing, although each has actions reachable elsewhere.
   - **Acceptance criteria:** Every surface that already has a menu of actions (a "more" button or a long-press sheet) opens the same actions on right-click through the shared Menu component; no new actions are invented.
   - **Test plan:** Vitest per surface (the menu opens at the pointer with the same items as the existing trigger); the desktop QA sweep opens each.
 
-- [ ] **P2: Sentence case for every English label**
-  - **Scope:** `web/src/i18n/en.ts` (about 80 to 130 Title-Case labels), tests that pin them, `docs/UI-COPY.md`.
-  - **Problem:** DESIGN.md rules sentence case for section names and about 1,700 labels follow it, the rest do not.
-  - **Acceptance criteria:** Every English label is in sentence case except proper nouns and product names; the pull request lists every changed string; a dictionary test keeps it so.
-  - **Test plan:** A dictionary test with an explicit list of allowed capitalised words; the end-to-end suites that select by text still pass.
+- [ ] **P1: Phone touch targets under 44 px in 50 allow-listed families on mobile**
+  - **Scope:** `web/src/styles/android-mobile.css`, `web/src/styles/components.css`, `web/src/styles/rich-blocks-views.css`, `web/src/styles/app.css`, `web/src/styles/views/*.css` (CSS scoped to `[data-mobile-shell="true"]` / phone breakpoints using `--brulion-touch-target`), and `tests/android/layout-health-allow.json` (`target-size` entries).
+  - **Problem:** Harvested from PR #954's unified layout-health probe and confirmed on the API 34 Android emulator: 50 `target-size` families in `tests/android/layout-health-allow.json` (phone chrome `mobile-*`, chips, segmented controls, form fields, per-view buttons, `allpages-*`, `calendar-*`, `tasks-*`, `settings-*`, etc.) currently render under DESIGN.md's 44 px minimum touch-target threshold (`--brulion-touch-target`).
+  - **Acceptance criteria:** Raise interactive touch targets across the phone shell to `>= 44 px` (`--brulion-touch-target`, rows `>= 48 px` where applicable) without causing horizontal overflow or layout collisions on 412×915 / 360×800, and delete the resolved `target-size` entries from `tests/android/layout-health-allow.json` in the same PR so the layout-health stale-entry gate proves each fix.
+  - **Test plan:** Vitest CSS/layout regression tests for touch-target sizing at phone width; real-app before/after screenshots at 412×915 (`app-control.sh`); Android emulator E2E (`e2e-android` label) passing with 0 new and 0 stale allow-list entries.
 
 - [ ] **P2: UX benchmark round 9 on the React app**
   - **Scope:** `scripts/ux-bench/`, `docs/UX-BENCHMARK.md`.
