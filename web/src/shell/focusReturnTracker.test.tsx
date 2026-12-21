@@ -298,4 +298,38 @@ describe('focus return tracking', () => {
     expect(collectFocusFindings(0)).toHaveLength(1);
     expect(collectFocusFindings(1)).toEqual([]);
   });
+
+  it('stops cleanly without throwing when a pending scan timer fires after document teardown', async () => {
+    startFocusTracking();
+    document.body.append(dialog());
+    // Flush the MutationObserver microtask so scheduleScan() queues the coalesced scan timer.
+    await Promise.resolve();
+    vi.stubGlobal('document', undefined);
+    try {
+      await vi.advanceTimersByTimeAsync(focusTrackerTimings.coalesce + 10);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+    expect(focusTrackingStats().tracking).toBe(false);
+  });
+
+  it('stops cleanly without throwing when a pending judge timer fires after document teardown', async () => {
+    const opener = openerButton();
+    startFocusTracking();
+    opener.focus();
+    const el = dialog();
+    await open(el);
+    el.remove();
+    // Advance past coalesce so scan() queues the settle judge timer.
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(focusTrackerTimings.coalesce + 5);
+    });
+    vi.stubGlobal('document', undefined);
+    try {
+      await vi.advanceTimersByTimeAsync(focusTrackerTimings.settle + 10);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+    expect(focusTrackingStats().tracking).toBe(false);
+  });
 });

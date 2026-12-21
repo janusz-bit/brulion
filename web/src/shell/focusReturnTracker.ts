@@ -96,6 +96,10 @@ function judge(): void {
     return;
   }
   tracker.judgeTimer = null;
+  if (typeof document === 'undefined') {
+    stopFocusTracking();
+    return;
+  }
   const ended = session;
   if (!ended || shownOverlays().length > 0) {
     return;
@@ -139,6 +143,10 @@ function scan(): void {
     return;
   }
   tracker.scanTimer = null;
+  if (typeof document === 'undefined' || typeof window === 'undefined') {
+    stopFocusTracking();
+    return;
+  }
   const open = shownOverlays();
   if (open.length > 0) {
     if (tracker.judgeTimer !== null) {
@@ -162,7 +170,12 @@ function scan(): void {
 }
 
 function scheduleScan(): void {
-  if (tracker && tracker.scanTimer === null) {
+  if (
+    tracker &&
+    tracker.scanTimer === null &&
+    typeof window !== 'undefined' &&
+    typeof document !== 'undefined'
+  ) {
     tracker.scanTimer = window.setTimeout(scan, focusTrackerTimings.coalesce);
   }
 }
@@ -214,15 +227,17 @@ export function stopFocusTracking(): void {
     return;
   }
   tracker.observer.disconnect();
-  document.removeEventListener('focusin', tracker.onFocusIn, true);
-  document.removeEventListener('pointerdown', tracker.onPress, true);
-  document.removeEventListener('mousedown', tracker.onPress, true);
-  document.removeEventListener('touchstart', tracker.onPress, true);
+  if (typeof document !== 'undefined') {
+    document.removeEventListener('focusin', tracker.onFocusIn, true);
+    document.removeEventListener('pointerdown', tracker.onPress, true);
+    document.removeEventListener('mousedown', tracker.onPress, true);
+    document.removeEventListener('touchstart', tracker.onPress, true);
+  }
   if (tracker.scanTimer !== null) {
-    window.clearTimeout(tracker.scanTimer);
+    globalThis.clearTimeout(tracker.scanTimer);
   }
   if (tracker.judgeTimer !== null) {
-    window.clearTimeout(tracker.judgeTimer);
+    globalThis.clearTimeout(tracker.judgeTimer);
   }
   tracker = null;
   lastOutside = null;

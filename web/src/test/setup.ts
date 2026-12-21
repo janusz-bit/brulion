@@ -5,6 +5,7 @@ import { registerDictionary } from '@/i18n';
 import { de } from '@/i18n/de';
 import { en } from '@/i18n/en';
 import { pl } from '@/i18n/pl';
+import { stopFocusTracking } from '@/shell/focusReturnTracker';
 import { useAppStore } from '@/store/appStore';
 
 // The app loads one dictionary at a time (`loadLanguage`); tests render in every language
@@ -29,4 +30,5 @@ afterEach(() => {
   document.documentElement.dataset.theme = 'dark';
   document.documentElement.removeAttribute('data-outline-style');
   document.documentElement.removeAttribute('data-reduce-motion');
+  stopFocusTracking();
 });
