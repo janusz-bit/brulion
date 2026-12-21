@@ -406,6 +406,49 @@ function replaceSelection(el: HTMLElement, text: string, inputType: string): voi
   el.dispatchEvent(inputEvent('input', inputType, text));
 }
 
+/** What `paste` gives the focused item: the clipboard's HTML and plain text. */
+export interface PasteContent {
+  html: string;
+  text: string;
+  /** The text alone, as Chromium's Ctrl+Shift+V carries it. */
+  plain: boolean;
+}
+
+/**
+ * Pastes into the focused item as a paste from the clipboard does: a `paste` event carrying
+ * `text/plain` (and `text/html`, unless plain) goes to it; when nothing took the event (it was
+ * not cancelled), the text replaces the selection of a text field as the browser's own paste
+ * would. `prevented`: the page took the paste itself.
+ */
+export function pasteContent(content: PasteContent): { prevented: boolean; inserted: boolean } {
+  const target = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+  if (!target || target === document.body) {
+    return { prevented: false, inserted: false };
+  }
+  const data = new DataTransfer();
+  if (content.text !== '') data.setData('text/plain', content.text);
+  if (content.html !== '' && !content.plain) data.setData('text/html', content.html);
+  const event = new ClipboardEvent('paste', {
+    clipboardData: data,
+    bubbles: true,
+    cancelable: true,
+    composed: true,
+  });
+  // An engine that does not take `clipboardData` from the event's init still hands this one on.
+  if (!event.clipboardData) {
+    Object.defineProperty(event, 'clipboardData', { value: data });
+  }
+  const notTaken = target.dispatchEvent(event);
+  if (!notTaken) {
+    return { prevented: true, inserted: false };
+  }
+  if (content.text === '' || !(isTextField(target) || target.isContentEditable)) {
+    return { prevented: false, inserted: false };
+  }
+  replaceSelection(target, content.text, 'insertFromPaste');
+  return { prevented: false, inserted: true };
+}
+
 const graphemeSegmenter =
   typeof Intl !== 'undefined' && 'Segmenter' in Intl
     ? new Intl.Segmenter(undefined, { granularity: 'grapheme' })

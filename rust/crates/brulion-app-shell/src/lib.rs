@@ -41,6 +41,7 @@ pub mod external_changes;
 mod gym;
 mod gym_catalog;
 mod gym_media;
+pub mod html_paste;
 mod index_cache;
 pub mod io_bridge;
 mod lifecycle;

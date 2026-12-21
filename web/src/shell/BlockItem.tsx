@@ -63,7 +63,16 @@ import {
 import { sourceOffsetAtPoint, type RenderedSource } from './clickCaretOffset';
 import { resolvePageByWikilink } from './fuzzy';
 import { InlineMarkdown } from './InlineMarkdown';
-import { DraftEditLog, replaceSpan, type EditMark } from './inputRuleRebase';
+import {
+  isPlainPasteKey,
+  needsBlockPaste,
+  PlainPasteArm,
+  plainEdges,
+  readHtmlPaste,
+  requestHtmlPaste,
+  type HtmlPasteAnswer,
+} from './htmlPaste';
+import { DraftEditLog, replaceSpan, type EditMark, type TextEdit } from './inputRuleRebase';
 import { extractImageFilesFromDataTransfer } from './insertVaultImage';
 import { isFlashcardDeckTags, textHasFlashcardTag } from './plainText';
 import { detectInlineRichBlock, InlineRichBlock } from './InlineRichBlock';
@@ -330,6 +339,19 @@ export interface BlockItemProps {
     caretEnd: number,
     currentDraft: string,
   ) => void;
+  /**
+   * Converted Markdown of a rich-text paste that needs the editor's block rules (several blocks,
+   * a list item's marker; `editor.command` `pasteMarkdown`): `text` is the draft without the
+   * pasted plain text, `from`..`to` where the Markdown goes. Resolves to the block's text as saved
+   * (the draft becomes it), or null when nothing was saved.
+   */
+  onPasteMarkdown?: (
+    blockId: string,
+    text: string,
+    from: number,
+    to: number,
+    markdown: string,
+  ) => Promise<string | null>;
   onEncryptSelection?: (text: string) => void;
   /** "Comment on selection": the selected text and the block (its editor id) it was selected in. */
   onCommentSelection?: (text: string, blockId: string) => void;
@@ -733,6 +755,7 @@ export function BlockItem({
   onOpenDrawingBoard,
   onRequestInsertImage,
   onPasteImageFiles,
+  onPasteMarkdown,
   onEncryptSelection,
   onCommentSelection,
   commentCount,
@@ -794,6 +817,10 @@ export function BlockItem({
   const listPageHeadings = useAppStore((s) => s.listPageHeadings);
   const parseNaturalDate = useAppStore((s) => s.parseNaturalDate);
   const evaluateInputRule = useAppStore((s) => s.evaluateInputRule);
+  const pasteHtml = useAppStore((s) => s.pasteHtml);
+  const pushToast = useAppStore((s) => s.pushToast);
+  // Ctrl/Cmd+Shift+V: the paste event that follows pastes plain text (`htmlPaste.ts`).
+  const [plainPasteArm] = useState(() => new PlainPasteArm());
   const userMacros = useAppStore((s) => s.userMacros);
   // `question::answer` is a card only in a flashcard deck note, or a block carrying a deck tag
   // itself (docs/SYNTAX.md §15); elsewhere `key::value` stays text.
@@ -1180,7 +1207,7 @@ export function BlockItem({
     nextText: string,
     nextStart: number,
     nextEnd: number = nextStart,
-    options?: { focus?: boolean },
+    options?: { focus?: boolean; edit?: TextEdit },
   ) => {
     const clampedStart = Math.max(0, Math.min(nextText.length, nextStart));
     const clampedEnd = Math.max(clampedStart, Math.min(nextText.length, nextEnd));
@@ -1190,7 +1217,7 @@ export function BlockItem({
       end: clampedEnd,
       focus: options?.focus,
     };
-    editLog.note(draftRef.current, nextText);
+    editLog.note(draftRef.current, nextText, null, options?.edit);
     setDraft(nextText);
     setCaret(clampedStart);
     onCaretPositionChangeRef.current?.(block.id, clampedStart);
@@ -1528,6 +1555,134 @@ export function BlockItem({
     applyInputRule(mark, hit);
   };
 
+  /** Ctrl/Cmd+Shift+V where the engine pasted nothing: the clipboard's text, read through its API. */
+  const pastePlainFromClipboard = (el: HTMLTextAreaElement) => {
+    const sayUnavailable = () =>
+      pushToast({
+        id: 'paste-plain-unavailable',
+        message: t('pastePlainUnavailable'),
+        tone: 'warning',
+      });
+    const read = typeof navigator !== 'undefined' ? navigator.clipboard?.readText : undefined;
+    if (!read) {
+      sayUnavailable();
+      return;
+    }
+    void read
+      .call(navigator.clipboard)
+      .then((raw) => {
+        if (textareaRef.current !== el || !raw) return;
+        const text = raw.replace(/\r\n?/g, '\n');
+        const current = el.value;
+        const start = el.selectionStart ?? current.length;
+        const end = Math.max(start, el.selectionEnd ?? start);
+        const caretAfter = start + text.length;
+        const next = `${current.slice(0, start)}${text}${current.slice(end)}`;
+        commitProgrammaticDraft(next, caretAfter, caretAfter, {
+          focus: true,
+          edit: { start, removed: end - start, inserted: text.length },
+        });
+      })
+      .catch(sayUnavailable);
+  };
+
+  /**
+   * A paste with `text/html` (copied from a browser, an office suite, a mail client): its plain
+   * text goes in at once, as a plain paste's would, and the shell's Markdown of the HTML takes its
+   * place when it comes (`htmlPaste.ts`) — unless the plain text was edited meanwhile. One line of
+   * inline Markdown replaces the span here (as an input rule's answer does, IME compositions
+   * respected); Markdown with blocks goes to the outliner's `pasteMarkdown`. Any other answer
+   * leaves the plain text, and a failure says so. Not into a code or HTML block (its text is
+   * source), while a split is pending, during an IME composition or in Vim's normal mode: the
+   * browser's own paste goes on there.
+   */
+  const pasteRichText = (event: ClipboardEvent<HTMLTextAreaElement>) => {
+    if (
+      block.kind === 'code' ||
+      block.kind === 'html' ||
+      splitCapture?.isCapturing(block.id) ||
+      composingRef.current ||
+      (vimModeEnabled && vimMode === 'normal')
+    ) {
+      return;
+    }
+    const paste = readHtmlPaste(event.clipboardData);
+    if (!paste) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const el = event.currentTarget;
+    const current = el.value;
+    const start = el.selectionStart ?? current.length;
+    const end = Math.max(start, el.selectionEnd ?? start);
+    const next = `${current.slice(0, start)}${paste.text}${current.slice(end)}`;
+    const caretAfter = start + paste.text.length;
+    skipBlurCommitRef.current = false;
+    lastCommittedRef.current = null;
+    commitProgrammaticDraft(next, caretAfter, caretAfter, {
+      focus: true,
+      edit: { start, removed: end - start, inserted: paste.text.length },
+    });
+    const mark = editLog.open();
+    const edges = plainEdges(paste.text);
+    void requestHtmlPaste(pasteHtml, paste.html, paste.text).then((answer) =>
+      settleHtmlPaste(mark, { from: start + edges.lead, to: caretAfter - edges.trail }, answer),
+    );
+  };
+
+  const settleHtmlPaste = (
+    mark: EditMark,
+    span: { from: number; to: number },
+    answer: HtmlPasteAnswer,
+  ) => {
+    if (answer.kind !== 'result') {
+      editLog.close(mark);
+      pushToast({
+        id: `paste-html-${answer.kind}`,
+        message: t(answer.kind === 'tooLarge' ? 'pasteHtmlTooLarge' : 'pasteHtmlFailed'),
+        tone: 'warning',
+      });
+      return;
+    }
+    const { result } = answer;
+    if (result.droppedImages > 0) {
+      pushToast({
+        id: 'paste-html-images-dropped',
+        message: t('pasteHtmlImagesDropped', { count: result.droppedImages }),
+        tone: 'neutral',
+      });
+    }
+    const markdown = result.markdown;
+    if (result.outcome !== 'converted' || markdown === undefined) {
+      editLog.close(mark);
+      return;
+    }
+    if (!needsBlockPaste(markdown)) {
+      settleInputRule(mark, { matched: true, from: span.from, to: span.to, replace: markdown });
+      return;
+    }
+    const el = textareaRef.current;
+    const current = el ? el.value : null;
+    const located = current !== null ? editLog.locate(mark, span, current) : null;
+    editLog.close(mark);
+    if (!el || current === null || !located || !onPasteMarkdown || composingRef.current) return;
+    const rest = `${current.slice(0, located.from)}${current.slice(located.to)}`;
+    // The block is saved with the paste by the outliner: a blur meanwhile saves nothing over it.
+    skipBlurCommitRef.current = true;
+    void onPasteMarkdown(block.id, rest, located.from, located.from, markdown)
+      .then((saved) => {
+        if (saved === null) return;
+        baseRef.current = saved;
+        lastCommittedRef.current = saved;
+        onDraftBaseRef.current?.(block.id, saved);
+        flushSync(() => {
+          setDraft(saved);
+        });
+      })
+      .finally(() => {
+        skipBlurCommitRef.current = false;
+      });
+  };
+
   const handleCompositionStart = () => {
     composingRef.current = true;
     if (splitCapture?.isCapturing(block.id)) {
@@ -1586,6 +1741,23 @@ export function BlockItem({
     if (event.nativeEvent.isComposing) return;
     const mod = event.ctrlKey || event.metaKey;
     const lower = event.key.toLowerCase();
+
+    // Ctrl/Cmd+Shift+V: the paste that follows is plain text. The engine pastes while handling
+    // this very key; one that does not (no such shortcut) gets the text from the clipboard API.
+    if (
+      editable &&
+      isPlainPasteKey(event) &&
+      !(vimModeEnabled && vimMode === 'normal') &&
+      !splitCapture?.isCapturing(block.id)
+    ) {
+      plainPasteArm.arm();
+      const el = event.currentTarget;
+      const before = el.value;
+      window.setTimeout(() => {
+        if (!plainPasteArm.consume() || textareaRef.current !== el || el.value !== before) return;
+        pastePlainFromClipboard(el);
+      }, 0);
+    }
 
     // While a `splitBlock` RPC is in flight on this block, divert typing/editing keys into the
     // outliner's pending split buffer so they land in the newly created block instead of
@@ -2516,14 +2688,21 @@ export function BlockItem({
                 value={draft}
                 onChange={(e) => handleDraftChange(e.target.value, e.target)}
                 onPaste={(e: ClipboardEvent<HTMLTextAreaElement>) => {
-                  if (!editable || !onPasteImageFiles) return;
-                  const imageFiles = extractImageFilesFromDataTransfer(e.clipboardData);
-                  if (imageFiles.length === 0) return;
-                  e.preventDefault();
-                  e.stopPropagation();
-                  const start = e.currentTarget.selectionStart ?? draft.length;
-                  const end = e.currentTarget.selectionEnd ?? start;
-                  onPasteImageFiles(block.id, imageFiles, start, end, draft);
+                  if (!editable) return;
+                  // Ctrl/Cmd+Shift+V: plain text, as the engine pastes it.
+                  const plain = plainPasteArm.consume();
+                  const imageFiles = onPasteImageFiles
+                    ? extractImageFilesFromDataTransfer(e.clipboardData)
+                    : [];
+                  if (onPasteImageFiles && imageFiles.length > 0) {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    const start = e.currentTarget.selectionStart ?? draft.length;
+                    const end = e.currentTarget.selectionEnd ?? start;
+                    onPasteImageFiles(block.id, imageFiles, start, end, draft);
+                    return;
+                  }
+                  if (!plain) pasteRichText(e);
                 }}
                 onCompositionStart={handleCompositionStart}
                 onCompositionEnd={handleCompositionEnd}

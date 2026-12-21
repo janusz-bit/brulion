@@ -28,6 +28,7 @@ import type {
   EditorBlock,
   EditorBlockRefDto,
   EditorHeadingRefDto,
+  EditorStateResult,
   MarginTick,
   PageRichBlocksResult,
   RichInlineCalc,
@@ -36,6 +37,14 @@ import type {
 import { useAppStore } from '@/store/appStore';
 import { BACK_PRIORITY, useAndroidBackHandler } from './androidBack';
 import { BlockItem, findWikiLinkAtCaret, type BlockCommentCount } from './BlockItem';
+import {
+  isPlainPasteKey,
+  needsBlockPaste,
+  PlainPasteArm,
+  plainEdges,
+  readHtmlPaste,
+  requestHtmlPaste,
+} from './htmlPaste';
 import { detectInlineRichBlock } from './InlineRichBlock';
 import {
   VAULT_IMAGE_ACCEPT,
@@ -382,6 +391,9 @@ export function BlockOutliner({
   const pageComments = useAppStore((s) => s.activePageComments);
   const setPendingAgentPrompt = useAppStore((s) => s.setPendingAgentPrompt);
   const pushToast = useAppStore((s) => s.pushToast);
+  const pasteHtml = useAppStore((s) => s.pasteHtml);
+  // Ctrl/Cmd+Shift+V in the add-a-block row (`htmlPaste.ts`).
+  const [appendPlainPasteArm] = useState(() => new PlainPasteArm());
   /**
    * Says in a danger toast that a command run without waiting on it failed, as
    * `CommandPalette.safeRun` does: `runEditorCommand` throws when `editor.command` fails, and
@@ -506,6 +518,8 @@ export function BlockOutliner({
   const appendTextareaRef = useRef<HTMLTextAreaElement>(null);
   const bulkBtnRefs = useRef<Array<HTMLButtonElement | null>>([]);
   const skipAppendBlurCommitRef = useRef(false);
+  // The row's text while a rich-text paste turns it into blocks (`pasteMarkdownFromAppendRow`).
+  const appendPastingRef = useRef<string | null>(null);
   // A caret/selection the append row's textarea must take once React has written the matching
   // draft (autocomplete completion, date token), applied in a layout effect. While it is pending,
   // `keyup`/`select` events still carry the old DOM caret and must not overwrite `appendCaret`
@@ -903,6 +917,52 @@ export function BlockOutliner({
       return false;
     },
     [blocks, pageId, runEditorCommand, sayDraftKeptBeside],
+  );
+
+  /**
+   * The Markdown of a rich-text paste with blocks (`BlockItem`'s `onPasteMarkdown`): the block's
+   * draft and the paste are saved by one `pasteMarkdown` (one undo step), and the caret goes where
+   * the shell says. The block's text as saved, or null when the command failed (said in a toast;
+   * the plain text stays in the editor).
+   */
+  const handlePasteMarkdown = useCallback(
+    async (
+      blockId: string,
+      text: string,
+      from: number,
+      to: number,
+      markdown: string,
+    ): Promise<string | null> => {
+      const base = draftBasesRef.current.get(blockId);
+      let res: EditorStateResult | null;
+      try {
+        res = await runEditorCommand(pageId, {
+          type: 'pasteMarkdown',
+          blockId,
+          text,
+          from,
+          to,
+          markdown,
+          ...(base !== undefined ? { baseText: base } : {}),
+        });
+      } catch (err) {
+        reportCommandError(err);
+        return null;
+      }
+      if (!res) return null;
+      const saved = res.blocks.find((b) => b.id === blockId)?.text ?? null;
+      if (saved !== null) {
+        draftBasesRef.current.set(blockId, saved);
+        lastFlushedRef.current.set(blockId, saved);
+      }
+      if (res.draftKeptAs) sayDraftKeptBeside();
+      if (res.focus) {
+        setFocusedBlockId(res.focus.blockId);
+        setPendingCaret({ blockId: res.focus.blockId, offset: res.focus.offset });
+      }
+      return saved;
+    },
+    [pageId, reportCommandError, runEditorCommand, sayDraftKeptBeside],
   );
 
   // What the outliner shows now, for the clean-ups of block editors that are going away
@@ -3027,6 +3087,46 @@ export function BlockOutliner({
     if (event.nativeEvent.isComposing) return;
     const mod = event.ctrlKey || event.metaKey;
 
+    // Ctrl/Cmd+Shift+V: plain text (`BlockItem` does the same).
+    if (isPlainPasteKey(event)) {
+      appendPlainPasteArm.arm();
+      const el = event.currentTarget;
+      const before = el.value;
+      window.setTimeout(() => {
+        if (
+          !appendPlainPasteArm.consume() ||
+          appendTextareaRef.current !== el ||
+          el.value !== before
+        ) {
+          return;
+        }
+        const read = typeof navigator !== 'undefined' ? navigator.clipboard?.readText : undefined;
+        const sayUnavailable = () =>
+          pushToast({
+            id: 'paste-plain-unavailable',
+            message: t('pastePlainUnavailable'),
+            tone: 'warning',
+          });
+        if (!read) {
+          sayUnavailable();
+          return;
+        }
+        void read
+          .call(navigator.clipboard)
+          .then((raw) => {
+            if (appendTextareaRef.current !== el || !raw) return;
+            const text = raw.replace(/\r\n?/g, '\n');
+            const current = el.value;
+            const start = el.selectionStart ?? current.length;
+            const end = Math.max(start, el.selectionEnd ?? start);
+            const caret = start + text.length;
+            const next = `${current.slice(0, start)}${text}${current.slice(end)}`;
+            commitAppendProgrammaticDraft(next, caret, caret, { focus: true });
+          })
+          .catch(sayUnavailable);
+      }, 0);
+    }
+
     if (appendSlashSubPicker !== null && event.key === 'Escape') {
       event.preventDefault();
       event.stopPropagation();
@@ -3234,6 +3334,10 @@ export function BlockOutliner({
     if (heldBlockRef.current === APPEND_BLOCK_INPUT) return;
     if (skipAppendBlurCommitRef.current) {
       skipAppendBlurCommitRef.current = false;
+      return;
+    }
+    if (appendPastingRef.current !== null && appendPastingRef.current === appendDraft) {
+      // Its text is being pasted into a block (`pasteMarkdownFromAppendRow`), which empties it.
       return;
     }
     const text = appendDraft;
@@ -3725,9 +3829,140 @@ export function BlockOutliner({
     );
   };
 
+  /**
+   * Converted Markdown with blocks pasted into the add-a-block row: the row's text becomes a block
+   * (`appendBlock`, or after the zoomed block's last child) and the Markdown is pasted into it
+   * (`pasteMarkdown`); the row empties and the caret goes where the shell says. Until then the row
+   * keeps its plain text: when no block could be added it stays there, and when the paste into the
+   * block fails the plain text goes into the block instead (and the failure is said).
+   */
+  const pasteMarkdownFromAppendRow = async (
+    rowText: string,
+    rest: string,
+    at: number,
+    markdown: string,
+  ) => {
+    const indent = Math.max(minAppendIndent, Math.min(maxAppendIndent, appendIndent));
+    const known = new Set(shownRef.current.blocks.map((b) => b.id));
+    // A blur meanwhile must not save the row's plain text as a block of its own as well.
+    appendPastingRef.current = rowText;
+    try {
+      const created = await runEditorCommand(
+        pageId,
+        zoomBlockId && lastVisibleEntry
+          ? {
+              type: 'insertBlockAfter',
+              afterBlockId: lastVisibleEntry.block.id,
+              text: rest,
+              indent,
+              isTask: appendIsTask,
+            }
+          : { type: 'appendBlock', text: rest, indent, isTask: appendIsTask },
+      );
+      const block = created?.blocks.find((b) => !known.has(b.id));
+      if (!block) {
+        // Nothing was added: the row keeps its plain text.
+        return;
+      }
+      let focus = { blockId: block.id, offset: block.text.length };
+      try {
+        const res = await runEditorCommand(pageId, {
+          type: 'pasteMarkdown',
+          blockId: block.id,
+          text: block.text,
+          from: Math.min(at, block.text.length),
+          to: Math.min(at, block.text.length),
+          markdown,
+        });
+        if (res?.focus) focus = res.focus;
+      } catch (err) {
+        // The block holds the row's text without the paste: the plain text goes in instead.
+        await runEditorCommand(pageId, { type: 'updateBlock', blockId: block.id, text: rowText });
+        focus = { blockId: block.id, offset: rowText.length };
+        reportCommandError(err);
+      }
+      if (appendDraftRef.current === rowText || !appendActiveRef.current) {
+        if (document.activeElement === appendTextareaRef.current) {
+          skipAppendBlurCommitRef.current = true;
+          appendTextareaRef.current?.blur();
+        }
+        setAppendDraft('');
+        setAppendCaret(0);
+        setAppendIsTask(false);
+        setAppendActive(false);
+      }
+      setFocusedBlockId(focus.blockId);
+      setPendingCaret(focus);
+    } finally {
+      appendPastingRef.current = null;
+    }
+  };
+
+  /** A rich-text paste into the add-a-block row (`htmlPaste.ts`, as `BlockItem` does it). */
+  const pasteRichTextIntoAppendRow = (event: ClipboardEvent<HTMLTextAreaElement>) => {
+    const paste = readHtmlPaste(event.clipboardData);
+    if (!paste) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const el = event.currentTarget;
+    const current = el.value;
+    const start = el.selectionStart ?? current.length;
+    const end = Math.max(start, el.selectionEnd ?? start);
+    const rowText = `${current.slice(0, start)}${paste.text}${current.slice(end)}`;
+    const caretAfter = start + paste.text.length;
+    commitAppendProgrammaticDraft(rowText, caretAfter, caretAfter, { focus: true });
+    void requestHtmlPaste(pasteHtml, paste.html, paste.text).then((answer) => {
+      if (answer.kind !== 'result') {
+        pushToast({
+          id: `paste-html-${answer.kind}`,
+          message: t(answer.kind === 'tooLarge' ? 'pasteHtmlTooLarge' : 'pasteHtmlFailed'),
+          tone: 'warning',
+        });
+        return;
+      }
+      const { result } = answer;
+      if (result.droppedImages > 0) {
+        pushToast({
+          id: 'paste-html-images-dropped',
+          message: t('pasteHtmlImagesDropped', { count: result.droppedImages }),
+          tone: 'neutral',
+        });
+      }
+      const markdown = result.markdown;
+      // Only over the plain text as it went in: what was typed since stays as typed.
+      if (
+        result.outcome !== 'converted' ||
+        markdown === undefined ||
+        appendDraftRef.current !== rowText
+      ) {
+        return;
+      }
+      // The plain text's spaces at its edges stay around the Markdown (`plainEdges`).
+      const edges = plainEdges(paste.text);
+      const from = start + edges.lead;
+      const to = caretAfter - edges.trail;
+      const rest = `${rowText.slice(0, from)}${rowText.slice(to)}`;
+      if (needsBlockPaste(markdown)) {
+        runSafely(pasteMarkdownFromAppendRow(rowText, rest, from, markdown));
+        return;
+      }
+      const caret = from + markdown.length + edges.trail;
+      commitAppendProgrammaticDraft(
+        `${rowText.slice(0, from)}${markdown}${rowText.slice(to)}`,
+        caret,
+        caret,
+        { focus: true },
+      );
+    });
+  };
+
   const handleAppendPaste = (event: ClipboardEvent<HTMLTextAreaElement>) => {
+    const plain = appendPlainPasteArm.consume();
     const imageFiles = extractImageFilesFromDataTransfer(event.clipboardData);
-    if (imageFiles.length === 0) return;
+    if (imageFiles.length === 0) {
+      if (!plain) pasteRichTextIntoAppendRow(event);
+      return;
+    }
     event.preventDefault();
     event.stopPropagation();
     const start = event.currentTarget.selectionStart ?? appendDraft.length;
@@ -3995,6 +4230,7 @@ export function BlockOutliner({
               onOpenDrawingBoard={() => openDrawingBoard({ insertIntoPageId: pageId })}
               onRequestInsertImage={handleRequestBlockInsertImage}
               onPasteImageFiles={handleBlockPasteImageFiles}
+              onPasteMarkdown={handlePasteMarkdown}
               onEncryptSelection={handleEncryptSelection}
               onCommentSelection={handleCommentSelection}
               commentCount={

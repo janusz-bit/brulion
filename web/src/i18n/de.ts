@@ -658,6 +658,7 @@ export const de: TranslationDict = {
   shortcutToggleTask: 'Aufgabe im Block umschalten',
   shortcutToggleFold: 'Unterblöcke auf-/zuklappen',
   shortcutUndoRedo: 'Rückgängig / Wiederholen',
+  shortcutPastePlain: 'Als reinen Text einfügen',
   shortcutFlipCard: 'Lernkarte umdrehen',
   shortcutRateCard: 'Bewerten: Nochmal / Schwer / Gut / Leicht',
   // The Bases table as a keyboard grid: the shortcuts list's group (BasesView.tsx has the keys).
@@ -5911,6 +5912,10 @@ export const de: TranslationDict = {
   persistenceSaveErrorBody: "Der Browser-Speicher ist möglicherweise voll oder nicht verfügbar. Deine Änderungen bleiben in diesem Tab geöffnet, bis das Speichern wieder klappt; exportiere einen JSON-Snapshot, um eine Kopie zu behalten.",
   webviewRecoveredToast: "Die Ansicht funktionierte nicht mehr und wurde neu geladen. Was gerade eingegeben wurde, ist möglicherweise verloren.",
   webviewRecoveredMemoryToast: "Die Ansicht belegte zu viel Speicher und wurde neu geladen. Was gerade eingegeben wurde, ist möglicherweise verloren.",
+  pasteHtmlFailed: "Der eingefügte Text konnte nicht umgewandelt werden: Er wurde als reiner Text eingefügt.",
+  pasteHtmlTooLarge: "Die Zwischenablage ist zu groß zum Umwandeln (über 4 MB): Sie wurde als reiner Text eingefügt.",
+  pasteHtmlImagesDropped: "Bilder aus der Zwischenablage ausgelassen: {count} (nur Webadressen bleiben).",
+  pastePlainUnavailable: "Dieses System fügt mit diesem Kürzel keinen reinen Text ein: Verwende das normale Einfügen.",
   draftKeptBesideToast: "Dieser Block wurde in der Datei geändert, während du darin geschrieben hast. Dein Text steht in einem eigenen Block darunter.",
   draftKeptAfterRemovalToast: "Der Block, in dem du geschrieben hast, ist aus der Datei verschwunden. Dein Text bleibt als neuer Block erhalten.",
   sourceDraftMergedToast: "Diese Notiz wurde in der Datei geändert, während du darin geschrieben hast. Beide Änderungen stehen jetzt darin.",

@@ -19,6 +19,7 @@ import {
   inputTimings,
   NO_MODIFIERS,
   parseKeySequence,
+  pasteContent,
   playKeyStrokes,
   pressAt,
   pressKey,
@@ -1109,6 +1110,21 @@ async function typeText(params: Params, reqId: number): Promise<Json> {
   return settled(() => ({ keys, focusedItem: describeFocus() }));
 }
 
+async function paste(params: Params): Promise<Json> {
+  const html = str(params.html);
+  const text = str(params.text);
+  const plain = params.plain === true;
+  if (html === '' && text === '') {
+    fail('bad_params', 'Nothing to paste: give html or text', { param: 'text' });
+  }
+  if (plain && text === '') {
+    fail('bad_params', 'A plain paste pastes text', { param: 'text' });
+  }
+  const { prevented, inserted } = pasteContent({ html, text, plain });
+  // The page answers a converted paste later (`editor.pasteHtml`): let it settle first.
+  return settled(() => ({ prevented, inserted, focusedItem: describeFocus() }));
+}
+
 async function pressKeys(params: Params, reqId: number): Promise<Json> {
   let parsed;
   try {
@@ -1623,6 +1639,8 @@ async function run(req: IpcUiRequestPayload): Promise<unknown> {
       return queueInput(req.reqId, () => drag(params));
     case 'type':
       return queueInput(req.reqId, () => typeText(params, req.reqId));
+    case 'paste':
+      return queueInput(req.reqId, () => paste(params));
     case 'key':
       return queueInput(req.reqId, () => pressKeys(params, req.reqId));
     case 'setProperty':

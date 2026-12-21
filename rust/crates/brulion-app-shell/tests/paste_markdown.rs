@@ -1,0 +1,397 @@
+//! `editor.command` `pasteMarkdown`: converted Markdown pasted into a block being edited. One
+//! list item brings its text ("- - a" never happens), several blocks become blocks with their
+//! nesting, the text after the caret moves to the last one, unclosed fences are closed, the paste
+//! is one undo step, offsets are UTF-16, and a block changed meanwhile is not written over.
+
+use std::sync::Arc;
+
+use brulion_app_shell::{AppShell, EditorFocus, EditorStateResult, ShellConfig};
+use brulion_host::testing::FixedClock;
+use brulion_vault::MemFs;
+use serde_json::{Value, json};
+
+fn shell_with(file: &str, content: &str) -> (AppShell, MemFs) {
+    let fs = MemFs::new();
+    fs.mkdir_p("/vault");
+    fs.write_file(&format!("/vault/{file}"), content.as_bytes(), None);
+    let dt = jiff::civil::date(2026, 12, 21).at(9, 0, 0, 0);
+    let shell = AppShell::new(
+        Arc::new(fs.clone()),
+        Arc::new(FixedClock::new(dt, 1_797_843_600_000)),
+        ShellConfig {
+            vault_path: Some("/vault".to_string()),
+            ..ShellConfig::default()
+        },
+    );
+    (shell, fs)
+}
+
+fn open(shell: &mut AppShell, page: &str) -> EditorStateResult {
+    serde_json::from_value(
+        shell
+            .handle_rpc("editor.open", json!({ "pageId": page }))
+            .unwrap(),
+    )
+    .unwrap()
+}
+
+fn command(shell: &mut AppShell, page: &str, command: Value) -> EditorStateResult {
+    serde_json::from_value(
+        shell
+            .handle_rpc(
+                "editor.command",
+                json!({ "pageId": page, "command": command }),
+            )
+            .unwrap(),
+    )
+    .unwrap()
+}
+
+fn paste(
+    shell: &mut AppShell,
+    page: &str,
+    block_id: &str,
+    text: &str,
+    range: (usize, usize),
+    markdown: &str,
+) -> EditorStateResult {
+    command(
+        shell,
+        page,
+        json!({
+            "type": "pasteMarkdown",
+            "blockId": block_id,
+            "text": text,
+            "from": range.0,
+            "to": range.1,
+            "markdown": markdown,
+        }),
+    )
+}
+
+fn read(fs: &MemFs, file: &str) -> String {
+    String::from_utf8(fs.file(&format!("/vault/{file}")).unwrap()).unwrap()
+}
+
+fn utf16(s: &str) -> usize {
+    s.encode_utf16().count()
+}
+
+/// The block the result focuses and its text.
+fn focused(state: &EditorStateResult) -> (String, usize) {
+    let EditorFocus { block_id, offset } = state.focus.clone().expect("a focus");
+    let block = state
+        .blocks
+        .iter()
+        .find(|b| b.id == block_id)
+        .expect("the focused block is listed");
+    (block.text.clone(), offset)
+}
+
+#[test]
+fn a_web_list_pasted_into_an_empty_outline_item_becomes_items_not_a_nested_double_marker() {
+    let (mut shell, fs) = shell_with("Plan.md", "- Pierwszy punkt\n- \n");
+    let state = open(&mut shell, "Plan.md");
+    let empty = state.blocks[1].id.clone();
+    let after = paste(
+        &mut shell,
+        "Plan.md",
+        &empty,
+        "",
+        (0, 0),
+        "- [Zażółć](https://example.pl)\n- gęślą **jaźń**",
+    );
+    assert_eq!(
+        read(&fs, "Plan.md"),
+        "- Pierwszy punkt\n- [Zażółć](https://example.pl)\n- gęślą **jaźń**\n"
+    );
+    assert!(!after.source.contains("- - "));
+    assert_eq!(
+        focused(&after),
+        ("gęślą **jaźń**".to_string(), utf16("gęślą **jaźń**"))
+    );
+    // One undo step takes the whole paste back.
+    let undone = command(&mut shell, "Plan.md", json!({ "type": "undo" }));
+    assert_eq!(undone.source, "- Pierwszy punkt\n- \n");
+}
+
+#[test]
+fn one_list_item_pasted_inside_text_brings_its_text_only() {
+    let (mut shell, fs) = shell_with("Plan.md", "- Drugi punkt\n");
+    let id = open(&mut shell, "Plan.md").blocks[0].id.clone();
+    let after = paste(
+        &mut shell,
+        "Plan.md",
+        &id,
+        "Drugi punkt",
+        (6, 6),
+        "- **ważny** ",
+    );
+    assert_eq!(read(&fs, "Plan.md"), "- Drugi **ważny** punkt\n");
+    assert_eq!(
+        focused(&after),
+        (
+            "Drugi **ważny** punkt".to_string(),
+            utf16("Drugi **ważny** ")
+        )
+    );
+}
+
+#[test]
+fn one_list_item_into_an_empty_item_is_its_text() {
+    let (mut shell, fs) = shell_with("Plan.md", "- a\n- \n");
+    let id = open(&mut shell, "Plan.md").blocks[1].id.clone();
+    paste(&mut shell, "Plan.md", &id, "", (0, 0), "- źdźbło");
+    assert_eq!(read(&fs, "Plan.md"), "- a\n- źdźbło\n");
+}
+
+#[test]
+fn a_task_pasted_over_a_whole_item_makes_it_that_task() {
+    let (mut shell, fs) = shell_with("Plan.md", "- stary tekst\n");
+    let id = open(&mut shell, "Plan.md").blocks[0].id.clone();
+    let after = paste(
+        &mut shell,
+        "Plan.md",
+        &id,
+        "stary tekst",
+        (0, utf16("stary tekst")),
+        "- [ ] zadzwoń do Łucji",
+    );
+    assert_eq!(read(&fs, "Plan.md"), "- [ ] zadzwoń do Łucji\n");
+    assert_eq!(
+        focused(&after),
+        ("zadzwoń do Łucji".to_string(), utf16("zadzwoń do Łucji"))
+    );
+}
+
+#[test]
+fn a_list_item_pasted_over_a_whole_paragraph_turns_it_into_that_item() {
+    let (mut shell, fs) = shell_with("Dok.md", "Akapit pierwszy\n\nAkapit drugi\n");
+    let state = open(&mut shell, "Dok.md");
+    let id = state.blocks[1].id.clone();
+    paste(
+        &mut shell,
+        "Dok.md",
+        &id,
+        "Akapit drugi",
+        (0, utf16("Akapit drugi")),
+        "- jeden",
+    );
+    assert_eq!(read(&fs, "Dok.md"), "Akapit pierwszy\n\n- jeden\n");
+}
+
+#[test]
+fn a_list_pasted_into_an_empty_paragraph_makes_it_the_first_item() {
+    let (mut shell, fs) = shell_with("Dok.md", "Wstęp\n\n");
+    let state = open(&mut shell, "Dok.md");
+    let id = state.blocks[0].id.clone();
+    // The paragraph's text is cleared in the draft, then the list goes in.
+    paste(&mut shell, "Dok.md", &id, "", (0, 0), "- ą\n- ę");
+    let source = read(&fs, "Dok.md");
+    assert!(source.starts_with("- ą\n- ę\n"), "{source:?}");
+}
+
+#[test]
+fn several_blocks_keep_their_nesting_and_the_text_after_the_caret_moves_to_the_last() {
+    let (mut shell, fs) = shell_with("Plan.md", "- Pierwszy punkt\n- Drugi\n");
+    let id = open(&mut shell, "Plan.md").blocks[0].id.clone();
+    let after = paste(
+        &mut shell,
+        "Plan.md",
+        &id,
+        "Pierwszy punkt",
+        (9, 9),
+        "- ą\n- ę\n  - ł",
+    );
+    assert_eq!(
+        read(&fs, "Plan.md"),
+        "- Pierwszy ą\n- ę\n\t- łpunkt\n- Drugi\n"
+    );
+    // The caret goes before the moved text.
+    assert_eq!(focused(&after), ("łpunkt".to_string(), 1));
+}
+
+#[test]
+fn a_selection_is_replaced() {
+    let (mut shell, fs) = shell_with("Plan.md", "- usuń TO zostaw\n");
+    let id = open(&mut shell, "Plan.md").blocks[0].id.clone();
+    paste(
+        &mut shell,
+        "Plan.md",
+        &id,
+        "usuń TO zostaw",
+        (5, 7),
+        "- *żółw*\n- gęś",
+    );
+    assert_eq!(read(&fs, "Plan.md"), "- usuń *żółw*\n- gęś zostaw\n");
+}
+
+#[test]
+fn an_unclosed_fence_is_closed_and_text_after_code_gets_a_block_of_its_own() {
+    let (mut shell, fs) = shell_with("Plan.md", "- Drugi punkt\n");
+    let id = open(&mut shell, "Plan.md").blocks[0].id.clone();
+    let after = paste(
+        &mut shell,
+        "Plan.md",
+        &id,
+        "Drugi punkt",
+        (6, 6),
+        "tekst\n\n```rust\nfn żółw() {}",
+    );
+    let source = read(&fs, "Plan.md");
+    assert!(source.starts_with("- Drugi tekst\n"), "{source:?}");
+    assert!(source.contains("```rust\n"), "{source:?}");
+    assert!(source.contains("fn żółw() {}\n"), "{source:?}");
+    assert_eq!(source.matches("```").count(), 2, "{source:?}");
+    assert!(source.ends_with("- punkt\n"), "{source:?}");
+    assert_eq!(focused(&after), ("punkt".to_string(), 0));
+}
+
+#[test]
+fn offsets_are_utf16_code_units() {
+    let (mut shell, fs) = shell_with("Plan.md", "- żółw 😀 koniec\n");
+    let id = open(&mut shell, "Plan.md").blocks[0].id.clone();
+    let text = "żółw 😀 koniec";
+    let at = utf16("żółw 😀 ");
+    assert_eq!(at, 8);
+    let after = paste(&mut shell, "Plan.md", &id, text, (at, at), "- **gruby** ");
+    assert_eq!(read(&fs, "Plan.md"), "- żółw 😀 **gruby** koniec\n");
+    assert_eq!(
+        focused(&after),
+        (
+            "żółw 😀 **gruby** koniec".to_string(),
+            utf16("żółw 😀 **gruby** ")
+        )
+    );
+}
+
+#[test]
+fn the_draft_typed_before_the_paste_is_saved_with_it() {
+    let (mut shell, fs) = shell_with("Plan.md", "- stare\n");
+    let id = open(&mut shell, "Plan.md").blocks[0].id.clone();
+    paste(
+        &mut shell,
+        "Plan.md",
+        &id,
+        "nowe: ",
+        (utf16("nowe: "), utf16("nowe: ")),
+        "- [link](https://example.pl)\n- dalej",
+    );
+    assert_eq!(
+        read(&fs, "Plan.md"),
+        "- nowe: [link](https://example.pl)\n- dalej\n"
+    );
+}
+
+#[test]
+fn a_task_keeps_its_marker_when_a_list_is_pasted_after_its_text() {
+    let (mut shell, fs) = shell_with("Plan.md", "- [ ] zadanie\n");
+    let state = open(&mut shell, "Plan.md");
+    let id = state.blocks[0].id.clone();
+    assert_eq!(state.blocks[0].text, "zadanie");
+    paste(&mut shell, "Plan.md", &id, "zadanie", (7, 7), "- ą\n- ę");
+    assert_eq!(read(&fs, "Plan.md"), "- [ ] zadanieą\n- ę\n");
+}
+
+#[test]
+fn a_block_changed_meanwhile_is_kept_and_the_paste_goes_below_it() {
+    let (mut shell, fs) = shell_with("Plan.md", "- Pierwszy\n");
+    let id = open(&mut shell, "Plan.md").blocks[0].id.clone();
+    // Another program rewrites the block while it is being edited.
+    fs.write_file("/vault/Plan.md", b"- Pierwszy (z synchronizacji)\n", None);
+    let after = command(
+        &mut shell,
+        "Plan.md",
+        json!({
+            "type": "pasteMarkdown",
+            "blockId": id,
+            "baseText": "Pierwszy",
+            "text": "Pierwszy i mój",
+            "from": 14,
+            "to": 14,
+            "markdown": "- ą\n- ę",
+        }),
+    );
+    assert_eq!(
+        read(&fs, "Plan.md"),
+        "- Pierwszy (z synchronizacji)\n- Pierwszy i móją\n- ę\n"
+    );
+    assert!(after.draft_kept_as.is_some());
+    assert_eq!(focused(&after), ("ę".to_string(), 1));
+}
+
+#[test]
+fn an_unknown_block_is_not_found() {
+    let (mut shell, _fs) = shell_with("Plan.md", "- a\n");
+    open(&mut shell, "Plan.md");
+    let err = shell
+        .handle_rpc(
+            "editor.command",
+            json!({
+                "pageId": "Plan.md",
+                "command": {
+                    "type": "pasteMarkdown",
+                    "blockId": "blk-999999",
+                    "text": "",
+                    "from": 0,
+                    "to": 0,
+                    "markdown": "- a",
+                },
+            }),
+        )
+        .expect_err("no such block");
+    assert_eq!(err.code, "not_found");
+}
+
+#[test]
+fn offsets_past_the_end_and_inside_a_surrogate_pair_are_clamped_not_panicking() {
+    let (mut shell, fs) = shell_with("Plan.md", "- a😀\n");
+    let id = open(&mut shell, "Plan.md").blocks[0].id.clone();
+    paste(&mut shell, "Plan.md", &id, "a😀", (2, 99), "- b");
+    let source = read(&fs, "Plan.md");
+    assert!(source.starts_with("- a"), "{source:?}");
+    assert!(source.contains('b'), "{source:?}");
+    assert!(std::str::from_utf8(source.as_bytes()).is_ok());
+}
+
+/// The add-a-block row's path: an empty block is appended (`appendBlock` with no text) and the
+/// paste goes into it — in an outline and in a document.
+#[test]
+fn a_list_pasted_into_an_appended_empty_block_becomes_blocks() {
+    for (file, content, expected) in [
+        (
+            "Plan.md",
+            "- Pierwszy\n",
+            "- Pierwszy\n- [Zażółć](https://example.pl)\n- gęślą\n",
+        ),
+        (
+            "Dok.md",
+            "Wstęp akapitu.\n",
+            "Wstęp akapitu.\n\n- [Zażółć](https://example.pl)\n- gęślą\n",
+        ),
+    ] {
+        let (mut shell, fs) = shell_with(file, content);
+        let before = open(&mut shell, file).blocks.len();
+        let appended = command(
+            &mut shell,
+            file,
+            json!({ "type": "appendBlock", "text": "" }),
+        );
+        assert_eq!(
+            appended.blocks.len(),
+            before + 1,
+            "{file}: {:?}",
+            appended.source
+        );
+        let id = appended.blocks.last().unwrap().id.clone();
+        paste(
+            &mut shell,
+            file,
+            &id,
+            "",
+            (0, 0),
+            "- [Zażółć](https://example.pl)\n- gęślą",
+        );
+        assert_eq!(read(&fs, file), expected, "{file}");
+    }
+}

@@ -1462,6 +1462,24 @@ pub enum EditorCommand {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         is_task: Option<bool>,
     },
+    /// Markdown pasted into a block being edited (a converted `text/html` paste): `text` is the
+    /// block's text as the editor holds it (its draft, as for `updateBlock`) and `markdown` goes
+    /// over `from..to` of it (UTF-16 code units, after any task marker). One list item brings its
+    /// text, not a second marker; several blocks become blocks after this one (the first joins
+    /// the text before the caret, relative nesting kept, the text after the caret goes to the end
+    /// of the last one). One undo step; the result's `focus` says where the caret goes.
+    #[serde(rename_all = "camelCase")]
+    PasteMarkdown {
+        block_id: String,
+        /// As `updateBlock`'s `baseText`: a block changed meanwhile is not written over, the
+        /// paste goes into a new block below it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        base_text: Option<String>,
+        text: String,
+        from: usize,
+        to: usize,
+        markdown: String,
+    },
     #[serde(rename_all = "camelCase")]
     SplitBlock {
         block_id: String,
@@ -1587,6 +1605,19 @@ pub struct EditorStateResult {
     /// the new block that holds what was typed, right below the block left as it was.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub draft_kept_as: Option<String>,
+    /// After a `pasteMarkdown`: the block and caret (UTF-16 code units of its text) to edit next.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub focus: Option<EditorFocus>,
+}
+
+/// A caret in a block's text as the editor shows it (after any task marker).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct EditorFocus {
+    pub block_id: String,
+    /// UTF-16 code units.
+    pub offset: usize,
 }
 
 // ---- Tasks --------------------------------------------------------------------------------------
@@ -7014,6 +7045,48 @@ pub struct EditorInputRuleResult {
     pub from: usize,
     pub to: usize,
     pub replace: String,
+}
+
+/// `editor.pasteHtml`: HTML from the clipboard (`text/html`) and its `text/plain`, to Markdown.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct EditorPasteHtmlParams {
+    pub html: String,
+    /// The clipboard's `text/plain` (empty when it had none).
+    #[serde(default)]
+    pub text: String,
+}
+
+/// What `editor.pasteHtml` made of a paste.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub enum PasteHtmlOutcome {
+    /// `markdown` holds the converted text.
+    Converted,
+    /// Brulion's own copy: its text is the Markdown it was made from.
+    OwnCopy,
+    /// The plain text already reads as Markdown (Obsidian, a code editor): it is what was meant.
+    TextIsMarkdown,
+    /// The HTML carries nothing the plain text lacks (a code editor's coloured spans).
+    NoStructure,
+    /// The HTML holds no text.
+    Empty,
+    /// Over `MAX_PASTE_HTML_BYTES`: not converted.
+    TooLarge,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct EditorPasteHtmlResult {
+    pub outcome: PasteHtmlOutcome,
+    /// The Markdown to paste (only with `converted`), without a trailing line break.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub markdown: Option<String>,
+    /// Pictures left out: only absolute http(s) addresses stay.
+    pub dropped_images: u32,
 }
 
 // ---- Reactive Shell Events ----------------------------------------------------------------------

@@ -657,6 +657,7 @@ export const en: TranslationDict = {
   shortcutToggleTask: 'Toggle block task',
   shortcutToggleFold: 'Collapse or expand children',
   shortcutUndoRedo: 'Undo / redo in editor',
+  shortcutPastePlain: 'Paste as plain text',
   shortcutFlipCard: 'Flip flashcard',
   shortcutRateCard: 'Rate card: Again / Hard / Good / Easy',
   // The Bases table as a keyboard grid: the shortcuts list's group (BasesView.tsx has the keys).
@@ -5900,6 +5901,10 @@ export const en: TranslationDict = {
   persistenceSaveErrorBody: "Browser storage may be full or unavailable. Your changes stay open in this tab until saving works again; export a JSON snapshot to keep a copy.",
   webviewRecoveredToast: "The view stopped working and was loaded again. What you were typing at that moment may be lost.",
   webviewRecoveredMemoryToast: "The view used too much memory and was loaded again. What you were typing at that moment may be lost.",
+  pasteHtmlFailed: "Could not convert the pasted text: it was pasted as plain text.",
+  pasteHtmlTooLarge: "The clipboard is too large to convert (over 4 MB): it was pasted as plain text.",
+  pasteHtmlImagesDropped: "Pictures on the clipboard left out: {count} (only web addresses are kept).",
+  pastePlainUnavailable: "This system does not paste plain text with this shortcut: use the ordinary paste.",
   draftKeptBesideToast: "This block changed in the file while you were typing in it. What you typed is in a block of its own below it.",
   draftKeptAfterRemovalToast: "The block you were typing in is gone from the file. What you typed is kept as a new block.",
   sourceDraftMergedToast: "This note changed in its file while you were typing. Both changes are in it now.",

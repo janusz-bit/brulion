@@ -275,6 +275,7 @@ rpc_methods! {
     "editor.blockRefs" => EditorBlockRefs(EditorBlocksParams) -> EditorBlocksResult;
     "editor.headings" => EditorHeadings(EditorHeadingsParams) -> EditorHeadingsResult;
     "editor.inputRule" => EditorInputRule(EditorInputRuleParams) -> EditorInputRuleResult;
+    "editor.pasteHtml" => EditorPasteHtml(EditorPasteHtmlParams) -> EditorPasteHtmlResult;
     "table.mutate" => TableMutate(TableMutateParams) -> TableMutateResult;
     "table.exportCsv" => TableExportCsv(TableExportCsvParams) -> TableExportCsvResult;
     "journal.dayContext" => JournalDayContext(JournalDayContextParams) -> JournalDayContextResult;

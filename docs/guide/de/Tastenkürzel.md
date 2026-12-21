@@ -74,7 +74,8 @@ Ein neues Tastenkürzel gilt sofort in der ganzen App: Die Palette und die Toolt
 | Ctrl+Shift+A | KI: den ausgewählten Text oder den Block umschreiben (bei eingeschaltetem KI-Assistenten: [[KI#KI im Editor]]) |
 | Ctrl+Z, Ctrl+Y | rückgängig / wiederherstellen |
 | Ctrl+C / Ctrl+X | den ausgewählten Text des Blocks kopieren / ausschneiden (exakt, mit geschützten Leerzeichen) |
-| Ctrl+V | einfügen: Markdown mit mehreren Blöcken wird zu Blöcken, ein kopierter Listeneintrag wird ohne zweites Aufzählungszeichen eingefügt, Text von einer Webseite kommt mit seinen Listen und Überschriften an; ein Bild oder Dateien als Anhänge |
+| Ctrl+V | einfügen: Text, der von einer Webseite, aus einer Textverarbeitung oder einer E-Mail kopiert wurde, kommt als Markdown an — seine Listen werden zu Blöcken (ein einzelner Listeneintrag ohne zweites Aufzählungszeichen), mit Überschriften, Links und Fettdruck; ein Bild oder Dateien als Anhänge; reiner Text wird so eingefügt, wie er ist |
+| Ctrl+Shift+V | als reinen Text einfügen (ohne Umwandlung) |
 | Ctrl+A | den Text des Blocks auswählen; beim zweiten Mal: alle Blöcke der Seite |
 | Shift+↑ / Shift+↓ | Text auswählen; in der ersten / letzten Zeile, sobald die Auswahl den Rand des Blocks erreicht: diesen Block und den vorherigen / nächsten auswählen |
 | Esc | die Vorschläge schließen, dann die Bearbeitung beenden und den Block auswählen |

@@ -1054,6 +1054,44 @@ pub(super) fn app_type(call: &mut Call<'_>) -> CommandResult {
     app_result(call, "type", &params, timeout_ms)
 }
 
+/// `app paste`: what a paste from the clipboard gives the focused item (`--html` and `--text`, or
+/// the HTML from standard input with `--stdin`; `--plain`: the text alone, as Ctrl+Shift+V).
+pub(super) fn app_paste(call: &mut Call<'_>) -> CommandResult {
+    let html = call.text("html");
+    let text = call.str("text");
+    let plain = call.flag("plain");
+    if html.is_empty() && text.is_empty() {
+        return call.fail(
+            EXIT_USAGE,
+            "missing_argument",
+            &tr!(
+                "brulion::cli",
+                "Nothing to paste: give --html (or --stdin) and/or --text"
+            ),
+            Object::new(),
+        );
+    }
+    if plain && text.is_empty() {
+        return call.fail(
+            EXIT_USAGE,
+            "missing_argument",
+            &tr!("brulion::cli", "A plain paste pastes --text"),
+            Object::new(),
+        );
+    }
+    let mut params = Object::new();
+    if !html.is_empty() {
+        params.insert("html", html);
+    }
+    if !text.is_empty() {
+        params.insert("text", text);
+    }
+    if plain {
+        params.insert("plain", true);
+    }
+    app_result(call, "paste", &params, 20_000)
+}
+
 /// `app key`.
 pub(super) fn app_key(call: &mut Call<'_>) -> CommandResult {
     let mut params = Object::new();

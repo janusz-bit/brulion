@@ -1706,6 +1706,42 @@ fn app_local_refusals_dry_run_and_hooks_serve() {
     assert_eq!(r.result("params").get("handle").to_qstring(), "h3");
     assert_eq!(r.result("params").get("button").to_qstring(), "right");
     assert_eq!(sandbox.cli(&["--read-only", "app", "type", "żółw"]).code, 7);
+    let r = sandbox.cli(&[
+        "--dry-run",
+        "app",
+        "paste",
+        "--html",
+        "<ul><li>żółw</li></ul>",
+        "--text",
+        "żółw",
+    ]);
+    assert_eq!(r.code, 0, "{}", r.describe());
+    assert_eq!(r.text("method"), "paste");
+    assert_eq!(
+        r.result("params").get("html").to_qstring(),
+        "<ul><li>żółw</li></ul>"
+    );
+    assert_eq!(r.result("params").get("text").to_qstring(), "żółw");
+    assert!(r.result("params").get("plain").is_undefined());
+    let r = sandbox.cli(&["--dry-run", "app", "paste", "--text", "ą", "--plain"]);
+    assert_eq!(r.code, 0, "{}", r.describe());
+    assert!(r.result("params").get("plain").to_bool());
+    assert_eq!(
+        sandbox.cli(&["app", "paste"]).error_code(),
+        "missing_argument"
+    );
+    assert_eq!(
+        sandbox
+            .cli(&["app", "paste", "--html", "<b>ą</b>", "--plain"])
+            .error_code(),
+        "missing_argument"
+    );
+    assert_eq!(
+        sandbox
+            .cli(&["--read-only", "app", "paste", "--text", "żółw"])
+            .code,
+        7
+    );
     let shot = sandbox
         .root
         .join("zdjęcie.png")

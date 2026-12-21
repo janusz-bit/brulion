@@ -55,6 +55,7 @@ const PARSE_ROWS: &[(&str, &[&str], &str, &str)] = &[
         ("app drag", &["app", "drag", "h1", "10,20", "--hold-ms", "300"], "app.drag", "{\"from\":\"h1\",\"holdMs\":\"300\",\"to\":\"10,20\"}"),
         ("app scroll up", &["app", "scroll", "--dy", "-200"], "app.scroll", "{\"dy\":\"-200\"}"),
         ("app type", &["app", "type", "zażółć", "gęślą", "jaźń"], "app.type", "{\"text\":\"zażółć gęślą jaźń\"}"),
+        ("app paste", &["app", "paste", "--html", "<b>Zażółć</b>", "--text", "Zażółć", "--plain"], "app.paste", "{\"html\":\"<b>Zażółć</b>\",\"plain\":true,\"text\":\"Zażółć\"}"),
         ("app key", &["app", "key", "Ctrl+K"], "app.key", "{\"sequence\":\"Ctrl+K\"}"),
         ("app keys", &["app", "key", "Down,", "Return", "--count", "2"], "app.key", "{\"count\":\"2\",\"sequence\":\"Down, Return\"}"),
         ("app wait", &["app", "wait", "--route", "tasks", "--idle"], "app.wait", "{\"idle\":true,\"route\":\"tasks\"}"),
@@ -79,7 +80,7 @@ const PARSE_ROWS: &[(&str, &[&str], &str, &str)] = &[
 
 #[test]
 fn parse_rows() {
-    assert_eq!(PARSE_ROWS.len(), 44);
+    assert_eq!(PARSE_ROWS.len(), 45);
     for &(name, words, id, args) in PARSE_ROWS {
         let inv = parse_arguments(&argv(words));
         if id.is_empty() {

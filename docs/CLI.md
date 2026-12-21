@@ -378,6 +378,7 @@ Never compute a hash yourself.
 | `app drag <from> <to>` | `[--hold-ms N] [--button] [--modifiers] [--device]` | drag between two targets | yes |
 | `app scroll [<target>]` | `--dy N [--dx N] [--device]` | scroll by pixels (positive: down / right) at a target, else the window's middle; says how far the content moved (`scrolled`) | |
 | `app type <text>` | `[--stdin]` | type into the focused item, key by key (Polish letters; a real line break in the text is Return and a tab Tab — the two characters `\n` are typed as they are: pass a line break itself, e.g. `$'a\nb'` in bash or with `--stdin`) | yes |
+| `app paste` | `[--html H \| --stdin] [--text T] [--plain]` | paste into the focused item as from the clipboard: `text/html` (a note's editor converts it to Markdown, `editor.pasteHtml`) and `text/plain`; `--plain` carries the text alone, as Ctrl+Shift+V does. Answers `{prevented, inserted, focusedItem}`: `prevented` when the page took the paste, `inserted` when the text went in as the browser's own paste | yes |
 | `app key <keys>` | `[--count N]` | press keys: `Ctrl+K`, `Escape`, `"Down, Down, Return"` | yes |
 | `app wait` | `[--route R] [--text T --object-name N --type T --exact \| --handle H] [--gone] [--idle] [--timeout MS]` | until a route shows, an item is shown (or gone), the app is idle; exit 3 `timeout` | |
 | `app quit` | | quit the running app | yes |
@@ -1803,6 +1804,7 @@ mistyped parameters `bad_params` (with `param`) before the app runs anything.
 | `drag` | `from`, `to` (target objects), `holdMs`, `button`, `modifiers`, `device` | `{from, to, device}`; `off_screen` with `param` |
 | `scroll` | a target (optional), `dx`, `dy`, `device` | the same as click and `scrolled: {dx, dy}`; with a finger `touched` |
 | `type` | `text` (at most 20000 characters) | `{keys, focusedItem}` |
+| `paste` | `html`, `text` (one of them), `plain` (text only, needs `text`) | `{prevented, inserted, focusedItem}` |
 | `key` | `sequence`, `count` (at most 1000 keys in all) | `{keys, handled: [bool…], focusedItem}` |
 | `waitFor` | `route`, `text` / `objectName` / `type` / `exact` or `handle`, `gone`, `idle`, `ms` (5000, at most 120000) | `{waitedMs, route, item?}`; `timeout` with `{route, ready, idle, conflicts?}` |
 | `quit` | | `{quitting: true}`, then the app quits |
@@ -1838,9 +1840,9 @@ mistyped parameters `bad_params` (with `param`) before the app runs anything.
 | `chatNotify` | `text`, `title`, `page`, `path` (a script's; an agent's grant: its own conversation) | `{sent, conversation?, opens?}`; `refused` (`reason`: off — the user's setting —, limit with `retryAfterMs`; another conversation of an agent), `not_found` (the page), `bad_params` (no text) |
 | `chatHook` | `token`, `text`, `kind` (empty \| text \| json \| form), `bytes`, `cut` | `{status: started \| unknown \| busy \| unavailable, conversation?, retryAfterMs?}` — only for the webhooks' grant (`unauthorized` for every other connection) |
 
-> **Current Tauri server status (`src-tauri/src/ipc_server.rs`):** All 52 methods above are defined
+> **Current Tauri server status (`src-tauri/src/ipc_server.rs`):** All 55 methods above are defined
 > and validated in `rust/crates/brulion-ipc/src/protocol.rs`. In the current desktop shell,
-> core navigation, DOM control (`find`, `click`, `type`, `key`, `waitFor`, `inspect`,
+> core navigation, DOM control (`find`, `click`, `type`, `paste`, `key`, `waitFor`, `inspect`,
 > `setProperty`, `screenshot`), `state`, `eval`, `theme`, `settings`/`set`, and primary `chats` /
 > `chatRead` / `chatStart` / `chatSend` / `chatStop` / `chatWait` / `chatPartners` / `chatLive` /
 > `chatAnswer` / `chatOption` / `chatResume` are active, while `console`, `load`, `unload`,
@@ -2186,7 +2188,7 @@ Playwright by `tests/web/wasm-app.e2e.mjs` (`scripts/web-test.sh`).
 ### Development
 
 `rust/crates/brulion-ipc/` holds the protocol (`rust/crates/brulion-ipc/src/protocol.rs`: parsing,
-the 52 methods and their parameters, targets, routes), the single-instance message codec
+the 55 methods and their parameters, targets, routes), the single-instance message codec
 (`rust/crates/brulion-ipc/src/appmessage.rs`), the server state machine and grants
 (`rust/crates/brulion-ipc/src/server.rs`), the Unix owner-only socket and `SO_PEERCRED` transport
 (`rust/crates/brulion-ipc/src/transport.rs`), the Windows named-pipe client

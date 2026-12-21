@@ -111,27 +111,27 @@ use crate::protocol::{
     CommentsResolveParams, ConflictResolutionChoice, ConflictsResolveParams,
     ConflictsResolveResult, DatesParseParams, DestinationKind, DrawingImportExcalidrawParams,
     DrawingReadParams, DrawingSaveParams, EditorBlocksParams, EditorCommandParams,
-    EditorHeadingsParams, EditorInputRuleParams, EditorOpenParams, EditorStateResult,
-    EncryptionDecryptInlineParams, EncryptionDecryptInlineResult, EncryptionDecryptNoteParams,
-    EncryptionEncryptInlineParams, EncryptionEncryptInlineResult, EncryptionEncryptNoteParams,
-    EncryptionLockNoteParams, EncryptionLockNoteResult, EncryptionNoteTransformResult,
-    EncryptionStatusResult, EncryptionUnlockNoteParams, EncryptionUnlockNoteResult,
-    ExtensionAppOverlayDto, ExtensionIdParams, ExtensionSaveSourceParams, ExtensionsListResult,
-    ExtensionsRunCommandParams, ExtensionsRunCommandResult, ExtensionsToggleParams,
-    ExtensionsToggleResult, FlashcardReviewParams, FlashcardsFitParams,
-    FlashcardsSaveOcclusionParams, FlashcardsSaveOcclusionResult, FlashcardsSaveSettingsParams,
-    FolderCreateParams, FolderCreateResult, FormatConvertParams, GraphDataParams,
-    GraphSaveConfigParams, GymExercisesParams, GymLogSetParams, GymLogWeightParams,
-    GymStartPlanParams, GymSummaryParams, GymToggleExerciseParams, HabitsCreateParams,
-    HabitsDeleteParams, HabitsLogParams, HabitsToggleParams, HabitsUpdateParams,
-    HistorySnapshotParams, HotkeysSetParams, IoAnalyzeCsvParams, IoExportPageParams,
-    IoExportPlanParams, IoImportFilesParams, JournalCaptureParams, JournalDayContextParams,
-    JournalDayPageParams, JournalDayPageResult, JournalListParams, LinkedDevice,
-    LockActivityParams, LockConfigureParams, LockLockResult, LockStatus, LockUnlockParams,
-    LockUnlockResult, MAX_ALARM_RING_MINUTES, MAX_SNOOZE_MINUTES, MIN_ALARM_RING_MINUTES,
-    MIN_SNOOZE_MINUTES, MediaModelActionParams, NavigateTarget, NoteMode, NotificationItem,
-    NotificationKind, NotificationsListResult, NotificationsMarkAllReadResult, PageAppendParams,
-    PageAppendResult, PageAppendSeparator, PageAppendUndo, PageCreateParams,
+    EditorHeadingsParams, EditorInputRuleParams, EditorOpenParams, EditorPasteHtmlParams,
+    EditorStateResult, EncryptionDecryptInlineParams, EncryptionDecryptInlineResult,
+    EncryptionDecryptNoteParams, EncryptionEncryptInlineParams, EncryptionEncryptInlineResult,
+    EncryptionEncryptNoteParams, EncryptionLockNoteParams, EncryptionLockNoteResult,
+    EncryptionNoteTransformResult, EncryptionStatusResult, EncryptionUnlockNoteParams,
+    EncryptionUnlockNoteResult, ExtensionAppOverlayDto, ExtensionIdParams,
+    ExtensionSaveSourceParams, ExtensionsListResult, ExtensionsRunCommandParams,
+    ExtensionsRunCommandResult, ExtensionsToggleParams, ExtensionsToggleResult,
+    FlashcardReviewParams, FlashcardsFitParams, FlashcardsSaveOcclusionParams,
+    FlashcardsSaveOcclusionResult, FlashcardsSaveSettingsParams, FolderCreateParams,
+    FolderCreateResult, FormatConvertParams, GraphDataParams, GraphSaveConfigParams,
+    GymExercisesParams, GymLogSetParams, GymLogWeightParams, GymStartPlanParams, GymSummaryParams,
+    GymToggleExerciseParams, HabitsCreateParams, HabitsDeleteParams, HabitsLogParams,
+    HabitsToggleParams, HabitsUpdateParams, HistorySnapshotParams, HotkeysSetParams,
+    IoAnalyzeCsvParams, IoExportPageParams, IoExportPlanParams, IoImportFilesParams,
+    JournalCaptureParams, JournalDayContextParams, JournalDayPageParams, JournalDayPageResult,
+    JournalListParams, LinkedDevice, LockActivityParams, LockConfigureParams, LockLockResult,
+    LockStatus, LockUnlockParams, LockUnlockResult, MAX_ALARM_RING_MINUTES, MAX_SNOOZE_MINUTES,
+    MIN_ALARM_RING_MINUTES, MIN_SNOOZE_MINUTES, MediaModelActionParams, NavigateTarget, NoteMode,
+    NotificationItem, NotificationKind, NotificationsListResult, NotificationsMarkAllReadResult,
+    PageAppendParams, PageAppendResult, PageAppendSeparator, PageAppendUndo, PageCreateParams,
     PageCreateUniqueParams, PageDeletePropertyParams, PageDeleteResult, PageDetail,
     PageExtractParams, PageExtractResult, PageFollowLinkParams, PageFollowLinkResult, PageIdParams,
     PageLinkMentionParams, PageMergeParams, PageMergeResult, PageMoveParams, PageOutlineResult,
@@ -3931,6 +3931,11 @@ impl AppShell {
                     crate::spell_writing::evaluate_input_rule(&p),
                 )
             }
+            "editor.pasteHtml" => {
+                let p: EditorPasteHtmlParams =
+                    parse_params::<rpc_method::EditorPasteHtml>(method, params)?;
+                reply::<rpc_method::EditorPasteHtml>(method, crate::html_paste::paste_html(&p))
+            }
             "table.mutate" => {
                 let p: TableMutateParams = parse_params::<rpc_method::TableMutate>(method, params)?;
                 let locale = self.settings.language.to_dates_locale();
@@ -5837,6 +5842,7 @@ impl AppShell {
                     blocks: Vec::new(),
                     source: String::new(),
                     draft_kept_as: None,
+                    focus: None,
                 });
             };
             let dialect = dialect_config(self.require_vault()?.vault.config());
@@ -5864,6 +5870,7 @@ impl AppShell {
                 blocks,
                 source: content,
                 draft_kept_as: None,
+                focus: None,
             });
         }
 
@@ -5917,6 +5924,7 @@ impl AppShell {
             blocks,
             source: content,
             draft_kept_as: None,
+            focus: None,
         })
     }
 
@@ -5933,6 +5941,7 @@ impl AppShell {
                     blocks: Vec::new(),
                     source: String::new(),
                     draft_kept_as: None,
+                    focus: None,
                 });
             };
             let dialect = dialect_config(self.require_vault()?.vault.config());
@@ -5949,6 +5958,7 @@ impl AppShell {
                 blocks,
                 source: content,
                 draft_kept_as: None,
+                focus: None,
             });
         }
 
@@ -5977,6 +5987,7 @@ impl AppShell {
             blocks,
             source: content,
             draft_kept_as: None,
+            focus: None,
         })
     }
 
@@ -6028,6 +6039,7 @@ impl AppShell {
                 mode: new_mode,
                 blocks,
                 draft_kept_as: outcome.draft_kept_as,
+                focus: outcome.focus,
                 source: outcome.source,
             });
         }
@@ -6089,6 +6101,7 @@ impl AppShell {
             mode: new_mode,
             blocks,
             draft_kept_as: outcome.draft_kept_as,
+            focus: outcome.focus,
             source: outcome.source,
         })
     }

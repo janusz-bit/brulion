@@ -1348,6 +1348,19 @@ export type EditorCommand =
       text?: string;
     }
   | {
+      type: 'pasteMarkdown';
+      /**
+       * As `updateBlock`'s `baseText`: a block changed meanwhile is not written over, the
+       * paste goes into a new block below it.
+       */
+      baseText?: string;
+      blockId: string;
+      from: number;
+      markdown: string;
+      text: string;
+      to: number;
+    }
+  | {
       type: 'splitBlock';
       blockId: string;
       /** Split position in UTF-16 code units relative to the block's display text (after any task marker). */
@@ -1446,6 +1459,13 @@ export interface EditorCommandParams {
   pageId: string;
 }
 
+/** A caret in a block's text as the editor shows it (after any task marker). */
+export interface EditorFocus {
+  blockId: string;
+  /** UTF-16 code units. */
+  offset: number;
+}
+
 export interface EditorHeadingRefDto {
   alias?: string;
   heading: string;
@@ -1482,6 +1502,21 @@ export interface EditorOpenParams {
   pageId: string;
 }
 
+/** `editor.pasteHtml`: HTML from the clipboard (`text/html`) and its `text/plain`, to Markdown. */
+export interface EditorPasteHtmlParams {
+  html: string;
+  /** The clipboard's `text/plain` (empty when it had none). */
+  text?: string;
+}
+
+export interface EditorPasteHtmlResult {
+  /** Pictures left out: only absolute http(s) addresses stay. */
+  droppedImages: number;
+  /** The Markdown to paste (only with `converted`), without a trailing line break. */
+  markdown?: string;
+  outcome: PasteHtmlOutcome;
+}
+
 export interface EditorStateResult {
   blocks: EditorBlock[];
   /**
@@ -1489,6 +1524,8 @@ export interface EditorStateResult {
    * the new block that holds what was typed, right below the block left as it was.
    */
   draftKeptAs?: string;
+  /** After a `pasteMarkdown`: the block and caret (UTF-16 code units of its text) to edit next. */
+  focus?: EditorFocus;
   mode: NoteMode;
   pageId: string;
   source: string;
@@ -3346,6 +3383,15 @@ export interface PagesListMetaResult {
   pages: PageMetaEntry[];
 }
 
+/** What `editor.pasteHtml` made of a paste. */
+export type PasteHtmlOutcome =
+  | 'converted'
+  | 'ownCopy'
+  | 'textIsMarkdown'
+  | 'noStructure'
+  | 'empty'
+  | 'tooLarge';
+
 export type PeriodicKind = 'weekly' | 'monthly';
 
 export interface PeriodicListParams {
@@ -4807,6 +4853,7 @@ export interface RpcMethods {
   'editor.headings': { params: EditorHeadingsParams; result: EditorHeadingsResult };
   'editor.inputRule': { params: EditorInputRuleParams; result: EditorInputRuleResult };
   'editor.open': { params: EditorOpenParams; result: EditorStateResult };
+  'editor.pasteHtml': { params: EditorPasteHtmlParams; result: EditorPasteHtmlResult };
   'encryption.decryptInline': { params: EncryptionDecryptInlineParams; result: EncryptionDecryptInlineResult };
   'encryption.decryptNotePermanently': { params: EncryptionDecryptNoteParams; result: EncryptionNoteTransformResult };
   'encryption.encryptInline': { params: EncryptionEncryptInlineParams; result: EncryptionEncryptInlineResult };
@@ -5035,6 +5082,7 @@ export const RPC_METHOD_NAMES = [
   'editor.headings',
   'editor.inputRule',
   'editor.open',
+  'editor.pasteHtml',
   'encryption.decryptInline',
   'encryption.decryptNotePermanently',
   'encryption.encryptInline',
