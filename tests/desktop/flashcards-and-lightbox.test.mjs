@@ -120,7 +120,8 @@ test('the image lightbox opened from the toolbar closes with one Escape, no popu
     await app.key('Enter');
   }
   await until(
-    async () => (await app.state()).openPopups.some((p) => p.objectName === 'image-toolbar-0'),
+    async () =>
+      (await app.state()).layoutHealth.popups.some((p) => p.objectName === 'image-toolbar-0'),
     'image toolbar is explicitly open (data-bar-open=true) before opening the lightbox',
     15_000,
   );
