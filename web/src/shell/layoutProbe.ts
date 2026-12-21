@@ -354,6 +354,33 @@ function textParents(root: Node): Element[] {
   return Array.from(parents);
 }
 
+/**
+ * Whether an element is only there for a screen reader: the `.sr-only` recipe (a 1×1 box that clips
+ * its content with `clip: rect(0, 0, 0, 0)` or `clip-path: inset(50%)`, or that is merely 1×1 with
+ * `overflow: hidden`). Nobody sees its text, so no colour or size of it can be a finding.
+ */
+function isVisuallyHidden(el: Element): boolean {
+  const style = window.getComputedStyle(el);
+  const clip = style.getPropertyValue('clip').replace(/\s+/g, '');
+  const clipPath = style.getPropertyValue('clip-path').replace(/\s+/g, '');
+  const clipsAll =
+    /^rect\(0(px)?,0(px)?,0(px)?,0(px)?\)$/.test(clip) ||
+    /^inset\(50%\)$/.test(clipPath);
+  const clipped = style.overflow === 'hidden' || style.overflowX === 'hidden';
+  if (hasLayout()) {
+    const rect = el.getBoundingClientRect();
+    if (rect.width <= 1 && rect.height <= 1 && (clipsAll || clipped)) {
+      return true;
+    }
+  }
+  return clipsAll && style.position === 'absolute';
+}
+
+/** `isShown`, and not the screen-reader-only text of a page (`isVisuallyHidden`). */
+function isSeen(el: Element): boolean {
+  return isShown(el) && !isVisuallyHidden(el);
+}
+
 function inWindow(el: Element): boolean {
   if (!hasLayout()) {
     return true;
@@ -398,7 +425,7 @@ function checkContrast(
     result.unmeasuredReasons[reason] = (result.unmeasuredReasons[reason] ?? 0) + 1;
   };
   for (const el of textParents(document.body)) {
-    if (el.closest(NOT_ENABLED_SELECTOR) !== null || !isShown(el) || !inWindow(el)) {
+    if (el.closest(NOT_ENABLED_SELECTOR) !== null || !isSeen(el) || !inWindow(el)) {
       continue;
     }
     if (result.scanned >= maxElements || (result.scanned % 25 === 0 && now() - startedAt > budgetMs)) {
@@ -526,7 +553,7 @@ function checkTargets(ctx: Context): { scanned: number } {
   for (const el of document.querySelectorAll(INTERACTIVE_SELECTOR)) {
     if (
       el.closest(NOT_ENABLED_SELECTOR) !== null ||
-      !isShown(el) ||
+      !isSeen(el) ||
       !onScreen(el) ||
       window.getComputedStyle(el).pointerEvents === 'none' ||
       isInlineLink(el)

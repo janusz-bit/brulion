@@ -608,3 +608,33 @@ describe('popups', () => {
     expect(inspectPopup('[data-testid="missing"]')).toBeNull();
   });
 });
+
+describe('visually hidden text', () => {
+  afterEach(() => {
+    for (const key of ['clientWidth', 'clientHeight', 'scrollWidth'] as const) {
+      Object.defineProperty(document.documentElement, key, { value: 0, configurable: true });
+    }
+  });
+
+  it('skips visually hidden .sr-only text (1×1, clipped) that is never drawn', () => {
+    mockViewport(412, 915);
+    mount(`<div style="${WHITE_PAGE}">
+      <span data-testid="sr-clip" style="position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0, 0, 0, 0); color: #cccccc">Krok 2 z 4 żółć</span>
+      <span data-testid="sr-path" style="position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); color: #cccccc">Krok 3 z 4</span>
+      <p data-testid="visible" style="color: #cccccc">Widoczny tekst</p></div>`);
+    for (const id of ['sr-clip', 'sr-path']) {
+      setRect(document.querySelector(`[data-testid="${id}"]`)!, 10, 10, 1, 1);
+    }
+    setRect(document.querySelector('[data-testid="visible"]')!, 10, 40, 200, 20);
+    const health = collectLayoutHealth();
+    expect(ofKind(health.findings, 'contrast').map((f) => f.objectName)).toEqual(['visible']);
+    expect(health.checks.contrast.scanned).toBe(1);
+  });
+
+  it('still probes a small visible element that is not clipped', () => {
+    mockViewport(412, 915);
+    mount(`<div style="${WHITE_PAGE}"><span data-testid="dot" style="color: #cccccc">1</span></div>`);
+    setRect(document.querySelector('[data-testid="dot"]')!, 10, 10, 1, 1);
+    expect(ofKind(collectLayoutHealth().findings, 'contrast').map((f) => f.objectName)).toEqual(['dot']);
+  });
+});

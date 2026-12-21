@@ -39,6 +39,13 @@
   min-height: var(--brulion-touch-target);
 }
 
+/* The phone's shell has no hover and a thumb: its menu items reach the touch target wherever the menu
+   is drawn (a sheet above, or in place as the component gallery shows it), not only under
+   `@media (pointer: coarse)`. */
+:root[data-mobile-shell='true'] .m10a-menu__item {
+  min-height: var(--brulion-touch-target);
+}
+
 /* A disabled item stays focusable for screen readers (`aria-disabled`), so `:disabled` does not
    match it: the m10a look dims it the way it dims a disabled button. */
 .m10a-menu__item[aria-disabled='true'] {
