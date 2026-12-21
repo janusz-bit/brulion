@@ -199,8 +199,10 @@ export function PdfVisualPreview({
         </div>
       )}
 
-      {mode === 'native' ? (
-        <footer className="pdf-visual-preview__meta voice-meta">
+      {renderer === 'canvas' ? null : mode === 'native' ? (
+        // The canvas viewer has its own status line (chapter and annotations on the page): a
+        // second one here said the same twice. This one is for the iframe, which has none.
+        <footer className="pdf-visual-preview__meta voice-meta" data-testid="pdf-preview-meta">
           {activeChapter ? (
             <span className="pdf-visual-preview__chapter" data-testid="pdf-preview-active-chapter">
               {activeChapter.title}

@@ -1,6 +1,7 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { App } from '@/App';
+import { useAppStore } from '@/store/appStore';
 import {
   BrulionClient,
   createMockTransport,
@@ -131,7 +132,7 @@ describe('AttachmentsView (Media, Images & PDF Gallery)', () => {
     const imgCard = within(view).getByTestId('attachment-card-att-nocny2-layers');
     fireEvent.click(within(imgCard).getByRole('button', { name: 'nocny2-layers-diagram.svg' }));
 
-    const drawer = await within(view).findByTestId('attachment-preview-drawer');
+    const drawer = await screen.findByTestId('attachment-preview-drawer');
     const imgPreview = within(drawer).getByTestId('attachment-image-preview');
     expect(within(imgPreview).getByRole('img', { name: 'nocny2-layers-diagram.svg' })).toHaveAttribute(
       'src',
@@ -139,7 +140,7 @@ describe('AttachmentsView (Media, Images & PDF Gallery)', () => {
     );
 
     fireEvent.keyDown(window, { key: 'Escape' });
-    expect(within(view).queryByTestId('attachment-preview-drawer')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('attachment-preview-drawer')).not.toBeInTheDocument();
   });
 
   it('opens PDF preview drawer with OCR snippet and interactive simulated page pager', async () => {
@@ -156,7 +157,7 @@ describe('AttachmentsView (Media, Images & PDF Gallery)', () => {
     const pdfCard = within(view).getByTestId('attachment-card-att-redesign-spec-pdf');
     fireEvent.click(within(pdfCard).getByRole('button', { name: 'brulion-nocny2-spec.pdf' }));
 
-    const drawer = await within(view).findByTestId('attachment-preview-drawer');
+    const drawer = await screen.findByTestId('attachment-preview-drawer');
     expect(within(drawer).getByTestId('attachment-pdf-preview')).toBeInTheDocument();
     expect(within(drawer).getByTestId('attachment-pdf-page-indicator')).toHaveTextContent(
       'Strona 1 z 12',
@@ -179,6 +180,97 @@ describe('AttachmentsView (Media, Images & PDF Gallery)', () => {
     expect(within(drawer).getByTestId('attachment-pdf-page-indicator')).toHaveTextContent(
       'Strona 2 z 12',
     );
+  });
+
+  it('draws the preview drawer outside the scrolled view and gives the focus back on Escape', async () => {
+    setViewportWidth(1280);
+    const client = new BrulionClient(createMockTransport());
+    render(<App client={client} />);
+    await screen.findByTestId('journal-view');
+
+    fireEvent.click(
+      within(screen.getByTestId('desktop-rail')).getByRole('button', { name: 'Załączniki' }),
+    );
+    const view = await screen.findByTestId('attachments-view');
+    const pdfCard = within(view).getByTestId('attachment-card-att-redesign-spec-pdf');
+    const opener = within(pdfCard).getByRole('button', { name: 'brulion-nocny2-spec.pdf' });
+    opener.focus();
+    fireEvent.click(opener);
+
+    // A fixed layer inside the view's scroller let the view's overlay scrollbar paint across the
+    // page of the PDF (WebKitGTK): the drawer sits in a portal on <body> instead.
+    const drawer = await screen.findByTestId('attachment-preview-drawer');
+    const backdrop = drawer.closest('.attachment-drawer-backdrop');
+    expect(backdrop).not.toBeNull();
+    expect(backdrop!.parentElement).toBe(document.body);
+    expect(view.contains(drawer)).toBe(false);
+    expect(drawer).toHaveAttribute('aria-modal', 'true');
+    await waitFor(() => expect(drawer).toHaveFocus());
+
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(screen.queryByTestId('attachment-preview-drawer')).not.toBeInTheDocument();
+    expect(opener).toHaveFocus();
+  });
+
+  it('keeps Tab inside the preview drawer', async () => {
+    setViewportWidth(1280);
+    const client = new BrulionClient(createMockTransport());
+    render(<App client={client} />);
+    await screen.findByTestId('journal-view');
+
+    fireEvent.click(
+      within(screen.getByTestId('desktop-rail')).getByRole('button', { name: 'Załączniki' }),
+    );
+    const view = await screen.findByTestId('attachments-view');
+    const pdfCard = within(view).getByTestId('attachment-card-att-redesign-spec-pdf');
+    fireEvent.click(within(pdfCard).getByRole('button', { name: 'brulion-nocny2-spec.pdf' }));
+    const drawer = await screen.findByTestId('attachment-preview-drawer');
+
+    // jsdom has no layout: every element reports a null `offsetParent`, i.e. "not rendered".
+    const offsetParent = vi
+      .spyOn(HTMLElement.prototype, 'offsetParent', 'get')
+      .mockImplementation(function (this: HTMLElement) {
+        return this.parentElement;
+      });
+    try {
+      const focusables = Array.from(
+        drawer.querySelectorAll<HTMLElement>('button:not([disabled]), input:not([disabled])'),
+      );
+      expect(focusables.length).toBeGreaterThan(2);
+      const last = focusables[focusables.length - 1]!;
+      last.focus();
+      fireEvent.keyDown(window, { key: 'Tab' });
+      expect(document.activeElement).toBe(focusables[0]);
+      fireEvent.keyDown(window, { key: 'Tab', shiftKey: true });
+      expect(document.activeElement).toBe(last);
+    } finally {
+      offsetParent.mockRestore();
+    }
+  });
+
+  it("opens the PDF in Brulion's own PDF tab from the preview drawer, at the page being viewed", async () => {
+    setViewportWidth(1280);
+    const client = new BrulionClient(createMockTransport());
+    render(<App client={client} />);
+    await screen.findByTestId('journal-view');
+
+    fireEvent.click(
+      within(screen.getByTestId('desktop-rail')).getByRole('button', { name: 'Załączniki' }),
+    );
+    const view = await screen.findByTestId('attachments-view');
+    const pdfCard = within(view).getByTestId('attachment-card-att-redesign-spec-pdf');
+    fireEvent.click(within(pdfCard).getByRole('button', { name: 'brulion-nocny2-spec.pdf' }));
+    const drawer = await screen.findByTestId('attachment-preview-drawer');
+
+    fireEvent.click(within(drawer).getByRole('button', { name: 'Następna strona' }));
+    fireEvent.click(within(drawer).getByTestId('pdf-open-in-tab'));
+
+    await screen.findByTestId('pdf-view');
+    expect(screen.queryByTestId('attachment-preview-drawer')).not.toBeInTheDocument();
+    expect(useAppStore.getState().tabs.find((tab) => tab.id === useAppStore.getState().activeTabId)?.target).toMatchObject({
+      destination: 'pdf',
+      filePath: expect.stringMatching(/brulion-nocny2-spec\.pdf#page=2$/),
+    });
   });
 
   it('jumps directly to a referencing note when clicking a backlink chip on an attachment', async () => {
@@ -238,7 +330,7 @@ describe('AttachmentsView (Media, Images & PDF Gallery)', () => {
     const audioCard = within(view).getByTestId('attachment-card-att-voice-standup');
     fireEvent.click(within(audioCard).getByRole('button', { name: 'notatka-glosowa-2026-12-07.m4a' }));
 
-    const drawer = await within(view).findByTestId('attachment-preview-drawer');
+    const drawer = await screen.findByTestId('attachment-preview-drawer');
     expect(within(drawer).getByText('Transkrypcja')).toBeInTheDocument();
     expect(within(drawer).getByTestId('attachment-ocr-snippet')).toHaveTextContent('Ctrl+Shift+H');
 
@@ -307,7 +399,7 @@ describe('AttachmentsView (Media, Images & PDF Gallery)', () => {
     );
 
     fireEvent.click(within(imgCard).getByRole('button', { name: 'nocny2-layers-diagram.svg' }));
-    const drawer = await within(view).findByTestId('attachment-preview-drawer');
+    const drawer = await screen.findByTestId('attachment-preview-drawer');
     const lightbox = within(drawer).getByTestId('attachment-image-preview');
     expect(within(lightbox).getByRole('img', { name: 'nocny2-layers-diagram.svg' })).toHaveAttribute(
       'src',

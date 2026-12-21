@@ -147,7 +147,7 @@ describe('Wave 12C: PDF Inspector, Media #t=, Web Picture, DocScan & Hybrid Sema
     const pdfCard = within(view).getByTestId('attachment-card-att-redesign-spec-pdf');
     fireEvent.click(within(pdfCard).getByRole('button', { name: 'brulion-nocny2-spec.pdf' }));
 
-    const drawer = await within(view).findByTestId('attachment-preview-drawer');
+    const drawer = await screen.findByTestId('attachment-preview-drawer');
     const inspector = await within(drawer).findByTestId('pdf-inspector-panel');
 
     const outlineList = await within(inspector).findByTestId('pdf-outline-list');
@@ -220,7 +220,7 @@ describe('Wave 12C: PDF Inspector, Media #t=, Web Picture, DocScan & Hybrid Sema
     const audioCard = within(view).getByTestId('attachment-card-att-voice-standup');
     fireEvent.click(within(audioCard).getByRole('button', { name: 'notatka-glosowa-2026-12-07.m4a' }));
 
-    const drawer = await within(view).findByTestId('attachment-preview-drawer');
+    const drawer = await screen.findByTestId('attachment-preview-drawer');
     const mediaPanel = await within(drawer).findByTestId('media-player-panel');
     expect(within(mediaPanel).getByTestId('media-audio-player')).toBeInTheDocument();
 

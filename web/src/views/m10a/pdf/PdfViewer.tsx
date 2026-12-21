@@ -318,7 +318,9 @@ function PdfPageCard({
       style={
         {
           '--m10a-page-w': `${widthPx}px`,
-          '--m10a-page-ratio': String(ratio),
+          // CSS `aspect-ratio` is width / height, while `ratio` (and so the bitmap) is height / width:
+          // handing `ratio` over unchanged squashed every portrait page into a landscape box.
+          '--m10a-page-ratio': String(widthPx / heightPx),
         } as CSSProperties
       }
       onMouseUp={handleMouseUp}

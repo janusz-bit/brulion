@@ -1,5 +1,6 @@
 import { ScanLine } from 'lucide-react';
-import { type FormEvent, useEffect, useMemo, useRef, useState } from 'react';
+import { type FormEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   Badge,
   BrulionIcon,
@@ -43,10 +44,21 @@ import {
 } from '@/shell/imageActions';
 import { canPlayEmbeddedMedia, embeddedMediaKind } from '@/shell/MediaEmbedTiles';
 import { ImageLightbox } from '@/shell/OfmBlocks';
+import { useFocusReturn } from '@/components/overlay/useFocusReturn';
+import { useOverlay } from '@/shell/overlayStack';
 import { InlineConfirm } from './SettingsM7Primitives';
 import { PdfVisualPreview, PDF_ZOOM_LEVELS, type PdfZoomLevel } from './PdfVisualPreview';
 import { useAppStore } from '@/store/appStore';
 import '@/styles/views/AttachmentsView.css';
+
+const DRAWER_FOCUSABLE_SELECTOR = [
+  'a[href]',
+  'button:not([disabled])',
+  'input:not([disabled]):not([type="hidden"])',
+  'select:not([disabled])',
+  'textarea:not([disabled])',
+  '[tabindex]:not([tabindex="-1"])',
+].join(', ');
 
 const EMPTY_PDF_OUTLINE: PdfOutlineEntryDto[] = [];
 const EMPTY_PDF_ANNOTATIONS: PdfAnnotationDto[] = [];
@@ -144,6 +156,7 @@ export function AttachmentsView() {
   const openSettingsSection = useAppStore((s) => s.openSettingsSection);
   const playGlobalMedia = useAppStore((s) => s.playGlobalMedia);
   const openScanView = useAppStore((s) => s.openScanView);
+  const navigate = useAppStore((s) => s.navigate);
   const settings = useAppStore((s) => s.settings);
   const platform = useAppStore((s) => s.platform);
   const pushToast = useAppStore((s) => s.pushToast);
@@ -270,6 +283,15 @@ export function AttachmentsView() {
       const next = PDF_ZOOM_LEVELS[Math.min(PDF_ZOOM_LEVELS.length - 1, Math.max(0, idx + direction))];
       return next ?? current;
     });
+  };
+
+  // The drawer's page is a preview; the PDF's own tab has the outline, search, notes and the
+  // whole window (`PdfTabView`).
+  const handleOpenPdfInTab = () => {
+    if (!selectedItem) return;
+    const target = activePdfPage > 1 ? `${selectedItem.path}#page=${activePdfPage}` : selectedItem.path;
+    setSelectedId(null);
+    void navigate({ destination: 'pdf', filePath: target });
   };
 
   const handleOpenPdfExternally = () => {
@@ -445,6 +467,52 @@ export function AttachmentsView() {
     setSelectedId(null);
   });
 
+  // The preview drawer is a modal sheet: it is drawn in a portal on `document.body` (a fixed
+  // layer inside the scrolled view let the view's overlay scrollbar paint across the page), takes
+  // Escape and Tab as the top of the overlay stack, and gives the focus back to the card that
+  // opened it.
+  const drawerRef = useRef<HTMLElement | null>(null);
+  const drawerOpen = Boolean(selectedItem);
+  const handleDrawerTab = useCallback((event: KeyboardEvent) => {
+    const drawer = drawerRef.current;
+    if (!drawer) return;
+    const focusables = Array.from(
+      drawer.querySelectorAll<HTMLElement>(DRAWER_FOCUSABLE_SELECTOR),
+    ).filter((el) => el.offsetParent !== null || el === document.activeElement);
+    if (focusables.length === 0) {
+      event.preventDefault();
+      drawer.focus();
+      return;
+    }
+    const first = focusables[0]!;
+    const last = focusables[focusables.length - 1]!;
+    const current = document.activeElement as HTMLElement | null;
+    if (event.shiftKey) {
+      if (!current || current === first || !drawer.contains(current)) {
+        event.preventDefault();
+        last.focus();
+      }
+    } else if (!current || current === last || !drawer.contains(current)) {
+      event.preventDefault();
+      first.focus();
+    }
+  }, []);
+  useOverlay(drawerOpen, {
+    blocking: true,
+    // The fullscreen picture viewer is on top and takes Escape for itself.
+    onEscape: () => {
+      if (imageViewerOpen) return false;
+      setSelectedId(null);
+    },
+    onTab: handleDrawerTab,
+  });
+  useFocusReturn(drawerOpen, drawerRef);
+  useEffect(() => {
+    if (!drawerOpen) return;
+    const drawer = drawerRef.current;
+    if (drawer && !drawer.contains(document.activeElement)) drawer.focus();
+  }, [drawerOpen]);
+
   // The viewer belongs to the attachment it was opened for.
   useEffect(() => {
     setImageViewerOpen(false);
@@ -564,12 +632,8 @@ export function AttachmentsView() {
     if (!selectedItem) return;
     const onKeyDown = (event: KeyboardEvent) => {
       // The fullscreen viewer is on top and has its own keys (Escape closes it, not the drawer).
+      // Escape for the drawer itself is the overlay stack's (`useOverlay` above).
       if (imageViewerOpen) return;
-      if (event.key === 'Escape') {
-        event.preventDefault();
-        setSelectedId(null);
-        return;
-      }
       const target = event.target as HTMLElement | null;
       const isEditable =
         target instanceof HTMLInputElement ||
@@ -1280,406 +1344,737 @@ export function AttachmentsView() {
         </div>
       )}
 
-      {selectedItem ? (
-        <div
-          className="attachment-drawer-backdrop"
-          role="presentation"
-          onMouseDown={(event) => {
-            if (event.target === event.currentTarget) {
-              setSelectedId(null);
-            }
-          }}
-        >
-          <aside
-            className={`attachment-drawer ${selectedItem.kind === 'pdf' ? 'attachment-drawer--pdf' : ''}`.trim()}
-            role="dialog"
-            aria-modal="true"
-            aria-label={selectedItem.name}
-            data-testid="attachment-preview-drawer"
-          >
-            <header className="modal-header">
-              <div className="modal-header__title-group">
-                <BrulionIcon name="paperclip" size={17} className="modal-header__icon" />
-                <h2 className="modal-header__title attachment-drawer__title">
-                  {selectedItem.name}
-                </h2>
-              </div>
-              <Button
-                variant="icon"
-                aria-label={t('close')}
-                icon={<BrulionIcon name="x" size={16} />}
-                onClick={() => setSelectedId(null)}
-              />
-            </header>
-
-            <div className="attachment-drawer__body">
-              {selectedItem.kind === 'image' && selectedPreviewUrl ? (
-                <>
-                  <div className="attachment-lightbox__frame" data-testid="attachment-image-preview">
-                    <button
-                      type="button"
-                      className="attachment-lightbox__open"
-                      data-testid="attachment-image-open"
-                      aria-label={`${t('mediaImageOpen')}: ${selectedItem.name}`}
-                      onClick={() => setImageViewerOpen(true)}
-                    >
-                      <img
-                        ref={previewImgRef}
-                        src={selectedPreviewUrl}
-                        alt={selectedItem.name}
-                        className="attachment-lightbox__img"
-                      />
-                    </button>
+      {selectedItem
+        ? createPortal(
+            <div
+              className="attachment-drawer-backdrop"
+              role="presentation"
+              onMouseDown={(event) => {
+                if (event.target === event.currentTarget) {
+                  setSelectedId(null);
+                }
+              }}
+            >
+              <aside
+                ref={drawerRef}
+                tabIndex={-1}
+                className={`attachment-drawer ${selectedItem.kind === 'pdf' ? 'attachment-drawer--pdf' : ''}`.trim()}
+                role="dialog"
+                aria-modal="true"
+                aria-label={selectedItem.name}
+                data-testid="attachment-preview-drawer"
+              >
+                <header className="modal-header">
+                  <div className="modal-header__title-group">
+                    <BrulionIcon name="paperclip" size={17} className="modal-header__icon" />
+                    <h2 className="modal-header__title attachment-drawer__title">
+                      {selectedItem.name}
+                    </h2>
                   </div>
-                  <div
-                    className="attachment-image-actions"
-                    data-testid="attachment-image-actions"
-                    role="toolbar"
-                    aria-label={selectedItem.name}
-                  >
-                    {selectedImageCaps.canCopy ? (
-                      <Button
-                        variant="secondary"
-                        size="sm"
-                        data-testid="attachment-image-copy"
-                        disabled={imageActionBusy !== null}
-                        icon={<BrulionIcon name={imageCopied ? 'check' : 'copy'} size={14} />}
-                        onClick={() => void handleCopySelectedImage()}
-                      >
-                        {imageCopied ? t('mediaImageCopiedShort') : t('mediaImageCopy')}
-                      </Button>
-                    ) : null}
-                    {selectedImageCaps.canShare ? (
-                      <Button
-                        variant="primary"
-                        size="sm"
-                        data-testid="attachment-image-share"
-                        disabled={imageActionBusy !== null}
-                        icon={<BrulionIcon name="share" size={14} />}
-                        onClick={() => void handleShareSelectedImage()}
-                      >
-                        {t('mediaImageShare')}
-                      </Button>
-                    ) : null}
-                    {selectedImageCaps.canSaveCopy ? (
-                      <Button
-                        variant="secondary"
-                        size="sm"
-                        data-testid="attachment-image-save"
-                        disabled={imageActionBusy !== null}
-                        icon={<BrulionIcon name="download" size={14} />}
-                        onClick={() => void handleSaveSelectedImage()}
-                      >
-                        {t('mediaImageSaveCopy')}
-                      </Button>
-                    ) : null}
-                    {selectedImageCaps.canReveal ? (
-                      <Button
-                        variant="ghost"
-                        size="sm"
-                        data-testid="attachment-image-reveal"
-                        aria-label={t('mediaImageReveal')}
-                        title={t('mediaImageReveal')}
-                        icon={<BrulionIcon name="folder-open" size={14} />}
-                        onClick={() => void handleRevealSelectedImage()}
-                      >
-                        {t('mediaImageReveal')}
-                      </Button>
-                    ) : null}
-                  </div>
-                </>
-              ) : null}
-              {imageViewerOpen && selectedItem.kind === 'image' && selectedPreviewUrl ? (
-                <ImageLightbox
-                  images={[
-                    {
-                      src: selectedPreviewUrl,
-                      alt: selectedItem.name,
-                      vaultPath: selectedItem.path,
-                    },
-                  ]}
-                  initialIndex={0}
-                  onClose={() => setImageViewerOpen(false)}
-                />
-              ) : null}
+                  <Button
+                    variant="icon"
+                    aria-label={t('close')}
+                    icon={<BrulionIcon name="x" size={16} />}
+                    onClick={() => setSelectedId(null)}
+                  />
+                </header>
 
-              {selectedItem.kind === 'pdf' ? (
-                <div className="attachment-pdf-preview" data-testid="attachment-pdf-preview">
-                  <div
-                    className="pdf-preview-toolbar attachment-pdf-pager"
-                    role="toolbar"
-                    aria-label={t('pdfPreviewToolbarAria')}
-                    data-testid="pdf-preview-toolbar"
-                  >
-                    <Button
-                      variant={pdfPreviewVisible ? 'primary' : 'secondary'}
-                      size="sm"
-                      data-testid="pdf-preview-toggle"
-                      aria-pressed={pdfPreviewVisible}
-                      icon={<BrulionIcon name={pdfPreviewVisible ? 'eye' : 'eye-off'} size={14} />}
-                      onClick={() => setPdfPreviewVisible((prev) => !prev)}
-                    >
-                      {pdfPreviewVisible ? t('pdfPreviewHide') : t('pdfPreviewShow')}
-                    </Button>
-
-                    <div className="pdf-preview-toolbar__pager">
-                      <Button
-                        variant="secondary"
-                        size="sm"
-                        data-testid="pdf-page-prev"
-                        disabled={activePdfPage <= 1}
-                        aria-label={t('attachmentsPdfPrevPage')}
-                        icon={<BrulionIcon name="chevron-left" size={14} />}
-                        onClick={() => setActivePdfPage((prev) => Math.max(1, prev - 1))}
-                      />
-                      <span
-                        className="voice-meta attachment-pdf-pager__label pdf-preview-toolbar__indicator"
-                        data-testid="pdf-page-indicator"
-                        aria-live="polite"
-                      >
-                        <span data-testid="attachment-pdf-page-indicator">
-                          {t('attachmentsPdfPageIndicator', {
-                            current: activePdfPage,
-                            total: pdfTotalPages,
-                          })}
-                        </span>
-                      </span>
-                      <Button
-                        variant="secondary"
-                        size="sm"
-                        data-testid="pdf-page-next"
-                        disabled={activePdfPage >= pdfTotalPages}
-                        aria-label={t('attachmentsPdfNextPage')}
-                        icon={<BrulionIcon name="chevron-right" size={14} />}
-                        onClick={() =>
-                          setActivePdfPage((prev) => Math.min(pdfTotalPages, prev + 1))
-                        }
-                      />
-                    </div>
-
-                    <div
-                      className="pdf-preview-toolbar__zoom"
-                      role="group"
-                      aria-label={t('pdfPreviewZoomAria')}
-                    >
-                      <Button
-                        variant="icon"
-                        size="sm"
-                        data-testid="pdf-zoom-out"
-                        disabled={pdfZoom <= PDF_ZOOM_LEVELS[0]}
-                        aria-label={t('pdfPreviewZoomOut')}
-                        icon={<BrulionIcon name="zoom-out" size={14} />}
-                        onClick={() => stepPdfZoom(-1)}
-                      />
-                      {PDF_ZOOM_LEVELS.map((level) => (
+                <div className="attachment-drawer__body">
+                  {selectedItem.kind === 'image' && selectedPreviewUrl ? (
+                    <>
+                      <div className="attachment-lightbox__frame" data-testid="attachment-image-preview">
                         <button
-                          key={level}
                           type="button"
-                          className={`pdf-preview-zoom-chip ${pdfZoom === level ? 'pdf-preview-zoom-chip--active' : ''}`.trim()}
-                          aria-pressed={pdfZoom === level}
-                          data-testid={`pdf-zoom-${level}`}
-                          onClick={() => setPdfZoom(level)}
+                          className="attachment-lightbox__open"
+                          data-testid="attachment-image-open"
+                          aria-label={`${t('mediaImageOpen')}: ${selectedItem.name}`}
+                          onClick={() => setImageViewerOpen(true)}
                         >
-                          {level}%
+                          <img
+                            ref={previewImgRef}
+                            src={selectedPreviewUrl}
+                            alt={selectedItem.name}
+                            className="attachment-lightbox__img"
+                          />
                         </button>
-                      ))}
-                      <Button
-                        variant="icon"
-                        size="sm"
-                        data-testid="pdf-zoom-in"
-                        disabled={pdfZoom >= PDF_ZOOM_LEVELS[PDF_ZOOM_LEVELS.length - 1]!}
-                        aria-label={t('pdfPreviewZoomIn')}
-                        icon={<BrulionIcon name="zoom-in" size={14} />}
-                        onClick={() => stepPdfZoom(1)}
-                      />
-                    </div>
-
-                    {isNative ? (
-                      <Button
-                        variant="ghost"
-                        size="sm"
-                        data-testid="pdf-open-external"
-                        icon={<BrulionIcon name="external-link" size={14} />}
-                        onClick={handleOpenPdfExternally}
+                      </div>
+                      <div
+                        className="attachment-image-actions"
+                        data-testid="attachment-image-actions"
+                        role="toolbar"
+                        aria-label={selectedItem.name}
                       >
-                        {t('pdfPreviewOpenExternal')}
-                      </Button>
-                    ) : null}
-                  </div>
-
-                  {pdfPreviewVisible ? (
-                    <PdfVisualPreview
-                      fileName={selectedItem.name}
-                      filePath={selectedItem.path}
-                      pdfSrc={selectedPdfUrl}
-                      activePage={activePdfPage}
-                      totalPages={pdfTotalPages}
-                      zoom={pdfZoom}
-                      outline={pdfInfo?.outline ?? EMPTY_PDF_OUTLINE}
-                      annotations={pdfInfo?.annotations ?? EMPTY_PDF_ANNOTATIONS}
-                      excerpt={selectedItem.ocrSnippet}
-                      onJumpToPage={jumpToPdfPage}
-                      onAnnotationPersisted={() => {
-                        if (isNative && selectedItem) {
-                          void pdfInspect(selectedItem.path)
-                            .then((res) => setPdfInfo(res))
-                            .catch(() => {});
-                        }
-                      }}
+                        {selectedImageCaps.canCopy ? (
+                          <Button
+                            variant="secondary"
+                            size="sm"
+                            data-testid="attachment-image-copy"
+                            disabled={imageActionBusy !== null}
+                            icon={<BrulionIcon name={imageCopied ? 'check' : 'copy'} size={14} />}
+                            onClick={() => void handleCopySelectedImage()}
+                          >
+                            {imageCopied ? t('mediaImageCopiedShort') : t('mediaImageCopy')}
+                          </Button>
+                        ) : null}
+                        {selectedImageCaps.canShare ? (
+                          <Button
+                            variant="primary"
+                            size="sm"
+                            data-testid="attachment-image-share"
+                            disabled={imageActionBusy !== null}
+                            icon={<BrulionIcon name="share" size={14} />}
+                            onClick={() => void handleShareSelectedImage()}
+                          >
+                            {t('mediaImageShare')}
+                          </Button>
+                        ) : null}
+                        {selectedImageCaps.canSaveCopy ? (
+                          <Button
+                            variant="secondary"
+                            size="sm"
+                            data-testid="attachment-image-save"
+                            disabled={imageActionBusy !== null}
+                            icon={<BrulionIcon name="download" size={14} />}
+                            onClick={() => void handleSaveSelectedImage()}
+                          >
+                            {t('mediaImageSaveCopy')}
+                          </Button>
+                        ) : null}
+                        {selectedImageCaps.canReveal ? (
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            data-testid="attachment-image-reveal"
+                            aria-label={t('mediaImageReveal')}
+                            title={t('mediaImageReveal')}
+                            icon={<BrulionIcon name="folder-open" size={14} />}
+                            onClick={() => void handleRevealSelectedImage()}
+                          >
+                            {t('mediaImageReveal')}
+                          </Button>
+                        ) : null}
+                      </div>
+                    </>
+                  ) : null}
+                  {imageViewerOpen && selectedItem.kind === 'image' && selectedPreviewUrl ? (
+                    <ImageLightbox
+                      images={[
+                        {
+                          src: selectedPreviewUrl,
+                          alt: selectedItem.name,
+                          vaultPath: selectedItem.path,
+                        },
+                      ]}
+                      initialIndex={0}
+                      onClose={() => setImageViewerOpen(false)}
                     />
                   ) : null}
 
-                  {isNative ? (
-                    <section className="pdf-inspector-panel" data-testid="pdf-inspector-panel">
-                      <h3 className="attachment-drawer__section-title">
-                        {t('pdfInspectorHeading')}
-                      </h3>
-                      {pdfLoading ? (
-                        <p className="attachments-tool-notice">{t('pdfInspectLoading')}</p>
-                      ) : (
-                        <>
-                          <div>
-                            <h4 className="attachments-tool-form__label">
-                              {t('pdfOutlineHeading')}
-                            </h4>
-                            {pdfInfo && pdfInfo.outline.length > 0 ? (
-                              <ul className="pdf-outline-list" data-testid="pdf-outline-list">
-                                {pdfInfo.outline.map((entry, idx) => (
-                                  <li key={`${entry.title}-${entry.page}-${idx}`}>
-                                    <button
-                                      type="button"
-                                      className="pdf-outline-item"
-                                      style={{ paddingLeft: `${8 + Math.min(entry.level, 5) * 14}px` }}
-                                      data-active={
-                                        entry.page > 0 && entry.page === activePdfPage
-                                          ? 'true'
-                                          : undefined
-                                      }
-                                      onClick={() => {
-                                        if (entry.page > 0) {
-                                          jumpToPdfPage(entry.page);
-                                        }
-                                      }}
-                                    >
-                                      <span>{entry.title}</span>
-                                      {entry.page > 0 ? (
-                                        <Badge kind="neutral">
-                                          {t('pdfOutlinePageLabel', { page: entry.page })}
-                                        </Badge>
-                                      ) : null}
-                                    </button>
-                                  </li>
-                                ))}
-                              </ul>
-                            ) : (
-                              <p className="attachment-card__refs-empty">{t('pdfOutlineEmpty')}</p>
-                            )}
-                          </div>
+                  {selectedItem.kind === 'pdf' ? (
+                    <div className="attachment-pdf-preview" data-testid="attachment-pdf-preview">
+                      <div
+                        className="pdf-preview-toolbar attachment-pdf-pager"
+                        role="toolbar"
+                        aria-label={t('pdfPreviewToolbarAria')}
+                        data-testid="pdf-preview-toolbar"
+                      >
+                        <Button
+                          variant={pdfPreviewVisible ? 'primary' : 'secondary'}
+                          size="sm"
+                          data-testid="pdf-preview-toggle"
+                          aria-pressed={pdfPreviewVisible}
+                          icon={<BrulionIcon name={pdfPreviewVisible ? 'eye' : 'eye-off'} size={14} />}
+                          onClick={() => setPdfPreviewVisible((prev) => !prev)}
+                        >
+                          {pdfPreviewVisible ? t('pdfPreviewHide') : t('pdfPreviewShow')}
+                        </Button>
 
-                          <div>
-                            <h4 className="attachments-tool-form__label">
-                              {t('pdfAnnotationsHeading', {
-                                count: pdfInfo?.annotations.length ?? 0,
+                        <div className="pdf-preview-toolbar__pager">
+                          <Button
+                            variant="secondary"
+                            size="sm"
+                            data-testid="pdf-page-prev"
+                            disabled={activePdfPage <= 1}
+                            aria-label={t('attachmentsPdfPrevPage')}
+                            icon={<BrulionIcon name="chevron-left" size={14} />}
+                            onClick={() => setActivePdfPage((prev) => Math.max(1, prev - 1))}
+                          />
+                          <span
+                            className="voice-meta attachment-pdf-pager__label pdf-preview-toolbar__indicator"
+                            data-testid="pdf-page-indicator"
+                            aria-live="polite"
+                          >
+                            <span data-testid="attachment-pdf-page-indicator">
+                              {t('attachmentsPdfPageIndicator', {
+                                current: activePdfPage,
+                                total: pdfTotalPages,
                               })}
-                            </h4>
-                            {pdfInfo && pdfInfo.annotations.length > 0 ? (
-                              <ul
-                                className="pdf-annotations-list"
-                                data-testid="pdf-annotations-list"
-                              >
-                                {pdfInfo.annotations.map((ann) => (
-                                  <li
-                                    key={`${ann.page}-${ann.index}`}
-                                    className="pdf-annotation-card"
-                                  >
-                                    <div className="pdf-annotation-card__meta voice-meta">
-                                      <Badge kind="accent">
-                                        {t('pdfOutlinePageLabel', { page: ann.page })}
-                                      </Badge>
-                                      <span>{ann.kind}</span>
-                                      {ann.author ? <span>· {ann.author}</span> : null}
-                                      <button
-                                        type="button"
-                                        className="pdf-annotation-jump"
-                                        data-testid={`pdf-annotation-jump-${ann.page}-${ann.index}`}
-                                        aria-label={t('pdfPreviewJumpToAnnotation', { page: ann.page })}
-                                        onClick={() => jumpToPdfPage(ann.page)}
-                                      >
-                                        <BrulionIcon name="eye" size={13} />
-                                        <span>{t('pdfPreviewJumpShort')}</span>
-                                      </button>
-                                    </div>
-                                    <p className="pdf-annotation-card__text">{ann.text}</p>
-                                  </li>
-                                ))}
-                              </ul>
-                            ) : (
-                              <p className="attachment-card__refs-empty">
-                                {t('pdfAnnotationsEmpty')}
-                              </p>
-                            )}
-                          </div>
+                            </span>
+                          </span>
+                          <Button
+                            variant="secondary"
+                            size="sm"
+                            data-testid="pdf-page-next"
+                            disabled={activePdfPage >= pdfTotalPages}
+                            aria-label={t('attachmentsPdfNextPage')}
+                            icon={<BrulionIcon name="chevron-right" size={14} />}
+                            onClick={() =>
+                              setActivePdfPage((prev) => Math.min(pdfTotalPages, prev + 1))
+                            }
+                          />
+                        </div>
 
+                        <div
+                          className="pdf-preview-toolbar__zoom"
+                          role="group"
+                          aria-label={t('pdfPreviewZoomAria')}
+                        >
+                          <Button
+                            variant="icon"
+                            size="sm"
+                            data-testid="pdf-zoom-out"
+                            disabled={pdfZoom <= PDF_ZOOM_LEVELS[0]}
+                            aria-label={t('pdfPreviewZoomOut')}
+                            icon={<BrulionIcon name="zoom-out" size={14} />}
+                            onClick={() => stepPdfZoom(-1)}
+                          />
+                          {PDF_ZOOM_LEVELS.map((level) => (
+                            <button
+                              key={level}
+                              type="button"
+                              className={`pdf-preview-zoom-chip ${pdfZoom === level ? 'pdf-preview-zoom-chip--active' : ''}`.trim()}
+                              aria-pressed={pdfZoom === level}
+                              data-testid={`pdf-zoom-${level}`}
+                              onClick={() => setPdfZoom(level)}
+                            >
+                              {level}%
+                            </button>
+                          ))}
+                          <Button
+                            variant="icon"
+                            size="sm"
+                            data-testid="pdf-zoom-in"
+                            disabled={pdfZoom >= PDF_ZOOM_LEVELS[PDF_ZOOM_LEVELS.length - 1]!}
+                            aria-label={t('pdfPreviewZoomIn')}
+                            icon={<BrulionIcon name="zoom-in" size={14} />}
+                            onClick={() => stepPdfZoom(1)}
+                          />
+                        </div>
+
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          data-testid="pdf-open-in-tab"
+                          icon={<BrulionIcon name="file-text" size={14} />}
+                          onClick={handleOpenPdfInTab}
+                        >
+                          {t('mediaPdfOpen')}
+                        </Button>
+
+                        {isNative ? (
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            data-testid="pdf-open-external"
+                            icon={<BrulionIcon name="external-link" size={14} />}
+                            onClick={handleOpenPdfExternally}
+                          >
+                            {t('pdfPreviewOpenExternal')}
+                          </Button>
+                        ) : null}
+                      </div>
+
+                      {pdfPreviewVisible ? (
+                        <PdfVisualPreview
+                          fileName={selectedItem.name}
+                          filePath={selectedItem.path}
+                          pdfSrc={selectedPdfUrl}
+                          activePage={activePdfPage}
+                          totalPages={pdfTotalPages}
+                          zoom={pdfZoom}
+                          outline={pdfInfo?.outline ?? EMPTY_PDF_OUTLINE}
+                          annotations={pdfInfo?.annotations ?? EMPTY_PDF_ANNOTATIONS}
+                          excerpt={selectedItem.ocrSnippet}
+                          onJumpToPage={jumpToPdfPage}
+                          onAnnotationPersisted={() => {
+                            if (isNative && selectedItem) {
+                              void pdfInspect(selectedItem.path)
+                                .then((res) => setPdfInfo(res))
+                                .catch(() => {});
+                            }
+                          }}
+                        />
+                      ) : null}
+
+                      {isNative ? (
+                        <section className="pdf-inspector-panel" data-testid="pdf-inspector-panel">
+                          <h3 className="attachment-drawer__section-title">
+                            {t('pdfInspectorHeading')}
+                          </h3>
+                          {pdfLoading ? (
+                            <p className="attachments-tool-notice">{t('pdfInspectLoading')}</p>
+                          ) : (
+                            <>
+                              <div>
+                                <h4 className="attachments-tool-form__label">
+                                  {t('pdfOutlineHeading')}
+                                </h4>
+                                {pdfInfo && pdfInfo.outline.length > 0 ? (
+                                  <ul className="pdf-outline-list" data-testid="pdf-outline-list">
+                                    {pdfInfo.outline.map((entry, idx) => (
+                                      <li key={`${entry.title}-${entry.page}-${idx}`}>
+                                        <button
+                                          type="button"
+                                          className="pdf-outline-item"
+                                          style={{ paddingLeft: `${8 + Math.min(entry.level, 5) * 14}px` }}
+                                          data-active={
+                                            entry.page > 0 && entry.page === activePdfPage
+                                              ? 'true'
+                                              : undefined
+                                          }
+                                          onClick={() => {
+                                            if (entry.page > 0) {
+                                              jumpToPdfPage(entry.page);
+                                            }
+                                          }}
+                                        >
+                                          <span>{entry.title}</span>
+                                          {entry.page > 0 ? (
+                                            <Badge kind="neutral">
+                                              {t('pdfOutlinePageLabel', { page: entry.page })}
+                                            </Badge>
+                                          ) : null}
+                                        </button>
+                                      </li>
+                                    ))}
+                                  </ul>
+                                ) : (
+                                  <p className="attachment-card__refs-empty">{t('pdfOutlineEmpty')}</p>
+                                )}
+                              </div>
+
+                              <div>
+                                <h4 className="attachments-tool-form__label">
+                                  {t('pdfAnnotationsHeading', {
+                                    count: pdfInfo?.annotations.length ?? 0,
+                                  })}
+                                </h4>
+                                {pdfInfo && pdfInfo.annotations.length > 0 ? (
+                                  <ul
+                                    className="pdf-annotations-list"
+                                    data-testid="pdf-annotations-list"
+                                  >
+                                    {pdfInfo.annotations.map((ann) => (
+                                      <li
+                                        key={`${ann.page}-${ann.index}`}
+                                        className="pdf-annotation-card"
+                                      >
+                                        <div className="pdf-annotation-card__meta voice-meta">
+                                          <Badge kind="accent">
+                                            {t('pdfOutlinePageLabel', { page: ann.page })}
+                                          </Badge>
+                                          <span>{ann.kind}</span>
+                                          {ann.author ? <span>· {ann.author}</span> : null}
+                                          <button
+                                            type="button"
+                                            className="pdf-annotation-jump"
+                                            data-testid={`pdf-annotation-jump-${ann.page}-${ann.index}`}
+                                            aria-label={t('pdfPreviewJumpToAnnotation', { page: ann.page })}
+                                            onClick={() => jumpToPdfPage(ann.page)}
+                                          >
+                                            <BrulionIcon name="eye" size={13} />
+                                            <span>{t('pdfPreviewJumpShort')}</span>
+                                          </button>
+                                        </div>
+                                        <p className="pdf-annotation-card__text">{ann.text}</p>
+                                      </li>
+                                    ))}
+                                  </ul>
+                                ) : (
+                                  <p className="attachment-card__refs-empty">
+                                    {t('pdfAnnotationsEmpty')}
+                                  </p>
+                                )}
+                              </div>
+
+                              <form
+                                className="attachments-tool-form"
+                                data-testid="pdf-add-annotation-form"
+                                onSubmit={(e) => void handleAddPdfAnnotation(e)}
+                              >
+                                <h4 className="attachments-tool-form__label">
+                                  {t('pdfAddAnnotationHeading')}
+                                </h4>
+                                <div className="attachments-tool-form__row">
+                                  <div className="attachments-tool-form__field">
+                                    <label
+                                      className="attachments-tool-form__label"
+                                      htmlFor="pdf-ann-page"
+                                    >
+                                      {t('pdfAnnotationPageLabel')}
+                                    </label>
+                                    <input
+                                      id="pdf-ann-page"
+                                      type="number"
+                                      min={1}
+                                      max={selectedItem.pageCount ?? 9999}
+                                      className="b-field"
+                                      value={activePdfPage}
+                                      onChange={(e) =>
+                                        setActivePdfPage(Math.max(1, Number(e.target.value) || 1))
+                                      }
+                                    />
+                                  </div>
+                                  <div className="attachments-tool-form__field">
+                                    <label
+                                      className="attachments-tool-form__label"
+                                      htmlFor="pdf-ann-author"
+                                    >
+                                      {t('pdfAnnotationAuthorLabel')}
+                                    </label>
+                                    <input
+                                      id="pdf-ann-author"
+                                      type="text"
+                                      className="b-field"
+                                      placeholder={t('pdfAnnotationAuthorPlaceholder')}
+                                      value={annAuthor}
+                                      onChange={(e) => setAnnAuthor(e.target.value)}
+                                    />
+                                  </div>
+                                </div>
+                                <div className="attachments-tool-form__field">
+                                  <label
+                                    className="attachments-tool-form__label"
+                                    htmlFor="pdf-ann-text"
+                                  >
+                                    {t('pdfAnnotationTextLabel')}
+                                  </label>
+                                  <textarea
+                                    id="pdf-ann-text"
+                                    rows={2}
+                                    className="b-field"
+                                    data-testid="pdf-ann-text-input"
+                                    placeholder={t('pdfAnnotationTextPlaceholder')}
+                                    value={annText}
+                                    onChange={(e) => setAnnText(e.target.value)}
+                                  />
+                                </div>
+                                <div className="attachments-tool-form__actions">
+                                  <Button
+                                    type="submit"
+                                    variant="primary"
+                                    size="sm"
+                                    data-testid="pdf-ann-submit-btn"
+                                    disabled={annBusy || !annText.trim()}
+                                    icon={<BrulionIcon name="message-square" size={14} />}
+                                  >
+                                    {t('pdfAnnotationSubmitBtn')}
+                                  </Button>
+                                </div>
+                                {annFeedback ? (
+                                  <div
+                                    className={`attachments-tool-feedback ${annFeedback.ok ? '' : 'attachments-tool-feedback--error'}`.trim()}
+                                    data-testid="pdf-ann-feedback"
+                                  >
+                                    <span>{annFeedback.message}</span>
+                                  </div>
+                                ) : null}
+                              </form>
+                            </>
+                          )}
+                        </section>
+                      ) : null}
+                    </div>
+                  ) : null}
+
+                  {selectedIsMedia ? (
+                    <section className="media-player-panel" data-testid="media-player-panel">
+                      <h3 className="attachment-drawer__section-title">{t('mediaPlayerHeading')}</h3>
+                      {!canPlayMedia ? (
+                        <span className="rich-error-inline" role="alert" data-testid="media-player-error">
+                          {t('mediaNpError')}
+                        </span>
+                      ) : selectedIsVideo ? (
+                        // oxlint-disable-next-line jsx-a11y/media-has-caption -- the notebook has no caption track for the user's own recording; a caption feature would have to be built first, an empty track would only silence the rule
+                        <video
+                          ref={(el) => {
+                            mediaRef.current = el;
+                          }}
+                          className="media-player-element"
+                          controls
+                          src={selectedMediaUrl}
+                          data-testid="media-video-player"
+                        />
+                      ) : (
+                        // oxlint-disable-next-line jsx-a11y/media-has-caption -- the notebook has no caption track for the user's own recording; a caption feature would have to be built first, an empty track would only silence the rule
+                        <audio
+                          ref={(el) => {
+                            mediaRef.current = el;
+                          }}
+                          className="media-player-element"
+                          controls
+                          src={selectedMediaUrl}
+                          data-testid="media-audio-player"
+                        />
+                      )}
+
+                      <div className="media-fragment-bar">
+                        <Button
+                          type="button"
+                          variant="secondary"
+                          size="sm"
+                          data-testid="media-play-global-btn"
+                          onClick={() => handleOpenInGlobalPlayer(false)}
+                        >
+                          {t('mediaNpRegion')}
+                        </Button>
+                        {selectedIsVideo ? (
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="sm"
+                            data-testid="media-open-fullscreen-btn"
+                            onClick={() => handleOpenInGlobalPlayer(true)}
+                          >
+                            {t('mediaNpFullscreen')}
+                          </Button>
+                        ) : null}
+                      </div>
+
+                      <div className="media-fragment-bar">
+                        <input
+                          type="text"
+                          className="b-field"
+                          aria-label={t('mediaFragmentLabel')}
+                          placeholder={t('mediaFragmentPlaceholder')}
+                          data-testid="media-fragment-input"
+                          value={mediaFragment}
+                          onChange={(e) => void handleInspectFragmentChange(e.target.value)}
+                          style={{ flex: 1, minWidth: 160 }}
+                        />
+                        <Button
+                          variant="secondary"
+                          size="sm"
+                          data-testid="media-capture-time-btn"
+                          icon={<BrulionIcon name="clock" size={14} />}
+                          onClick={() => void handleCaptureMediaTimestamp()}
+                        >
+                          {t('mediaCaptureTimeBtn')}
+                        </Button>
+                      </div>
+
+                      <div className="media-snippet-box">
+                        <span data-testid="media-markdown-snippet">{effectiveMediaSnippet}</span>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                          {mediaInfo?.formattedTime ? (
+                            <span data-testid="media-formatted-time">
+                              <Badge kind="accent">{mediaInfo.formattedTime}</Badge>
+                            </span>
+                          ) : null}
+                          <Button
+                            variant="secondary"
+                            size="sm"
+                            data-testid="media-copy-snippet-btn"
+                            icon={<BrulionIcon name="copy" size={13} />}
+                            onClick={() => void handleCopyMediaSnippet()}
+                          >
+                            {t('mediaCopySnippetBtn')}
+                          </Button>
+                        </div>
+                      </div>
+
+                      {mediaCopiedNote ? (
+                        <div className="attachments-tool-feedback" data-testid="media-copied-feedback">
+                          <span>{mediaCopiedNote}</span>
+                        </div>
+                      ) : null}
+
+                      {mediaInfo?.existingTranscript ? (
+                        <div className="attachment-drawer__ocr-box voice-reading" data-testid="media-existing-transcript">
+                          {mediaInfo.existingTranscript}
+                        </div>
+                      ) : null}
+
+                      <section
+                        className="att-transcribe"
+                        data-testid="media-transcribe"
+                        data-state={whisperState}
+                      >
+                        {whisperState === 'idle' ? (
+                          confirmRetranscribe ? (
+                            <InlineConfirm
+                              prompt={t('attachTranscribeReplaceConfirm')}
+                              confirmLabel={t('attachTranscribeAgain')}
+                              onConfirm={() => void handleWhisperTranscribe()}
+                              onCancel={() => setConfirmRetranscribe(false)}
+                            />
+                          ) : (
+                            <div className="att-transcribe__row">
+                              <select
+                                className="b-field"
+                                aria-label={t('attachTranscribeLang')}
+                                data-testid="media-transcribe-lang"
+                                value={whisperLang}
+                                onChange={(e) => setWhisperLang(e.target.value)}
+                              >
+                                <option value="auto">{t('mediaSetWhisperLangAuto')}</option>
+                                <option value="pl">PL</option>
+                                <option value="en">EN</option>
+                                <option value="de">DE</option>
+                              </select>
+                              <Button
+                                type="button"
+                                variant="primary"
+                                size="sm"
+                                data-testid="media-transcribe-btn"
+                                onClick={() => {
+                                  if (mediaInfo?.existingTranscript) {
+                                    setConfirmRetranscribe(true);
+                                  } else {
+                                    void handleWhisperTranscribe();
+                                  }
+                                }}
+                              >
+                                {mediaInfo?.existingTranscript
+                                  ? t('attachTranscribeAgain')
+                                  : t('attachTranscribe')}
+                              </Button>
+                            </div>
+                          )
+                        ) : null}
+
+                        {whisperState === 'needs-model' ? (
+                          <div className="att-transcribe__row">
+                            <span className="sp-hint">{t('attachTranscribeNeedsModel')}</span>
+                            <Button
+                              type="button"
+                              variant="secondary"
+                              size="sm"
+                              data-testid="media-transcribe-open-settings"
+                              onClick={() => {
+                                setSelectedId(null);
+                                void openSettingsSection('media');
+                              }}
+                            >
+                              {t('attachTranscribeOpenSettings')}
+                            </Button>
+                          </div>
+                        ) : null}
+
+                        {whisperState === 'running' ? (
+                          <>
+                            <div
+                              className="sp-progress"
+                              role="progressbar"
+                              aria-valuemin={0}
+                              aria-valuemax={100}
+                              aria-valuenow={whisperPercent}
+                              data-testid="media-transcribe-progress"
+                            >
+                              <div
+                                className="sp-progress__bar"
+                                style={{ width: `${whisperPercent}%` }}
+                              />
+                            </div>
+                            <div className="att-transcribe__meta">
+                              <span>
+                                {t('attachTranscribeProgress', { percent: whisperPercent })}
+                              </span>
+                              <Button
+                                type="button"
+                                variant="ghost"
+                                size="sm"
+                                data-testid="media-transcribe-cancel"
+                                onClick={() => setWhisperState('idle')}
+                              >
+                                {t('attachTranscribeCancel')}
+                              </Button>
+                            </div>
+                          </>
+                        ) : null}
+
+                        {whisperState === 'done' ? (
+                          <div className="att-transcribe__done" role="status">
+                            <span>{t('attachTranscribeDone')}</span>
+                            <Button
+                              type="button"
+                              variant="ghost"
+                              size="sm"
+                              data-testid="media-transcribe-again"
+                              onClick={() => setWhisperState('idle')}
+                            >
+                              {t('attachTranscribeAgain')}
+                            </Button>
+                          </div>
+                        ) : null}
+
+                        {whisperState === 'failed' ? (
+                          <div
+                            className="sp-inline-error"
+                            role="alert"
+                            data-testid="media-transcribe-error"
+                          >
+                            <span>
+                              {t('attachTranscribeFailed', { error: whisperError ?? '' })}
+                            </span>
+                            <Button
+                              type="button"
+                              variant="ghost"
+                              size="sm"
+                              onClick={() => void handleWhisperTranscribe()}
+                            >
+                              {t('commonRetry')}
+                            </Button>
+                          </div>
+                        ) : null}
+
+                        <details
+                          className="att-transcribe__manual"
+                          open={whisperState === 'needs-model' || !isNative}
+                          data-testid="media-transcript-manual"
+                        >
+                          <summary>{t('attachTranscribeManual')}</summary>
                           <form
                             className="attachments-tool-form"
-                            data-testid="pdf-add-annotation-form"
-                            onSubmit={(e) => void handleAddPdfAnnotation(e)}
+                            data-testid="media-transcript-form"
+                            onSubmit={(e) => void handleSaveTranscript(e)}
                           >
                             <h4 className="attachments-tool-form__label">
-                              {t('pdfAddAnnotationHeading')}
+                              {t('mediaSaveTranscriptHeading')}
                             </h4>
-                            <div className="attachments-tool-form__row">
-                              <div className="attachments-tool-form__field">
-                                <label
-                                  className="attachments-tool-form__label"
-                                  htmlFor="pdf-ann-page"
-                                >
-                                  {t('pdfAnnotationPageLabel')}
-                                </label>
-                                <input
-                                  id="pdf-ann-page"
-                                  type="number"
-                                  min={1}
-                                  max={selectedItem.pageCount ?? 9999}
-                                  className="b-field"
-                                  value={activePdfPage}
-                                  onChange={(e) =>
-                                    setActivePdfPage(Math.max(1, Number(e.target.value) || 1))
-                                  }
-                                />
-                              </div>
-                              <div className="attachments-tool-form__field">
-                                <label
-                                  className="attachments-tool-form__label"
-                                  htmlFor="pdf-ann-author"
-                                >
-                                  {t('pdfAnnotationAuthorLabel')}
-                                </label>
-                                <input
-                                  id="pdf-ann-author"
-                                  type="text"
-                                  className="b-field"
-                                  placeholder={t('pdfAnnotationAuthorPlaceholder')}
-                                  value={annAuthor}
-                                  onChange={(e) => setAnnAuthor(e.target.value)}
-                                />
-                              </div>
+                            <div className="attachments-tool-form__field">
+                              <label
+                                className="attachments-tool-form__label"
+                                htmlFor="media-transcript-page"
+                              >
+                                {t('mediaTranscriptPageLabel')}
+                              </label>
+                              <input
+                                id="media-transcript-page"
+                                type="text"
+                                className="b-field"
+                                list="attachments-vault-pages-list"
+                                data-testid="media-transcript-page-input"
+                                placeholder={t('mediaTranscriptPagePlaceholder')}
+                                value={transcriptPageId}
+                                onChange={(e) => setTranscriptPageId(e.target.value)}
+                              />
                             </div>
                             <div className="attachments-tool-form__field">
                               <label
                                 className="attachments-tool-form__label"
-                                htmlFor="pdf-ann-text"
+                                htmlFor="media-transcript-text"
                               >
-                                {t('pdfAnnotationTextLabel')}
+                                {t('mediaTranscriptTextLabel')}
                               </label>
                               <textarea
-                                id="pdf-ann-text"
-                                rows={2}
+                                id="media-transcript-text"
+                                rows={3}
                                 className="b-field"
-                                data-testid="pdf-ann-text-input"
-                                placeholder={t('pdfAnnotationTextPlaceholder')}
-                                value={annText}
-                                onChange={(e) => setAnnText(e.target.value)}
+                                data-testid="media-transcript-text-input"
+                                placeholder={t('mediaTranscriptTextPlaceholder')}
+                                value={transcriptBody}
+                                onChange={(e) => setTranscriptBody(e.target.value)}
                               />
                             </div>
                             <div className="attachments-tool-form__actions">
@@ -1687,411 +2082,95 @@ export function AttachmentsView() {
                                 type="submit"
                                 variant="primary"
                                 size="sm"
-                                data-testid="pdf-ann-submit-btn"
-                                disabled={annBusy || !annText.trim()}
-                                icon={<BrulionIcon name="message-square" size={14} />}
+                                data-testid="media-transcript-submit-btn"
+                                disabled={
+                                  transcriptBusy || !transcriptBody.trim() || !transcriptPageId.trim()
+                                }
                               >
-                                {t('pdfAnnotationSubmitBtn')}
+                                {t('mediaTranscriptSaveBtn')}
                               </Button>
                             </div>
-                            {annFeedback ? (
+                            {transcriptFeedback ? (
                               <div
-                                className={`attachments-tool-feedback ${annFeedback.ok ? '' : 'attachments-tool-feedback--error'}`.trim()}
-                                data-testid="pdf-ann-feedback"
+                                className={`attachments-tool-feedback ${transcriptFeedback.ok ? '' : 'attachments-tool-feedback--error'}`.trim()}
+                                data-testid="media-transcript-feedback"
                               >
-                                <span>{annFeedback.message}</span>
+                                <span>{transcriptFeedback.message}</span>
                               </div>
                             ) : null}
                           </form>
-                        </>
-                      )}
+                        </details>
+                      </section>
                     </section>
                   ) : null}
-                </div>
-              ) : null}
 
-              {selectedIsMedia ? (
-                <section className="media-player-panel" data-testid="media-player-panel">
-                  <h3 className="attachment-drawer__section-title">{t('mediaPlayerHeading')}</h3>
-                  {!canPlayMedia ? (
-                    <span className="rich-error-inline" role="alert" data-testid="media-player-error">
-                      {t('mediaNpError')}
-                    </span>
-                  ) : selectedIsVideo ? (
-                    // oxlint-disable-next-line jsx-a11y/media-has-caption -- the notebook has no caption track for the user's own recording; a caption feature would have to be built first, an empty track would only silence the rule
-                    <video
-                      ref={(el) => {
-                        mediaRef.current = el;
-                      }}
-                      className="media-player-element"
-                      controls
-                      src={selectedMediaUrl}
-                      data-testid="media-video-player"
-                    />
-                  ) : (
-                    // oxlint-disable-next-line jsx-a11y/media-has-caption -- the notebook has no caption track for the user's own recording; a caption feature would have to be built first, an empty track would only silence the rule
-                    <audio
-                      ref={(el) => {
-                        mediaRef.current = el;
-                      }}
-                      className="media-player-element"
-                      controls
-                      src={selectedMediaUrl}
-                      data-testid="media-audio-player"
-                    />
-                  )}
+                  {selectedItem.ocrSnippet ? (
+                    <section className="attachment-drawer__section" data-testid="attachment-ocr-snippet">
+                      <h3 className="attachment-drawer__section-title">
+                        {selectedItem.kind === 'audio'
+                          ? t('attachmentsTranscriptHeading')
+                          : t('attachmentsOcrHeading')}
+                      </h3>
+                      <p className="attachment-drawer__ocr-box voice-reading">
+                        {selectedItem.ocrSnippet}
+                      </p>
+                    </section>
+                  ) : null}
 
-                  <div className="media-fragment-bar">
-                    <Button
-                      type="button"
-                      variant="secondary"
-                      size="sm"
-                      data-testid="media-play-global-btn"
-                      onClick={() => handleOpenInGlobalPlayer(false)}
-                    >
-                      {t('mediaNpRegion')}
-                    </Button>
-                    {selectedIsVideo ? (
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        size="sm"
-                        data-testid="media-open-fullscreen-btn"
-                        onClick={() => handleOpenInGlobalPlayer(true)}
-                      >
-                        {t('mediaNpFullscreen')}
-                      </Button>
-                    ) : null}
-                  </div>
-
-                  <div className="media-fragment-bar">
-                    <input
-                      type="text"
-                      className="b-field"
-                      aria-label={t('mediaFragmentLabel')}
-                      placeholder={t('mediaFragmentPlaceholder')}
-                      data-testid="media-fragment-input"
-                      value={mediaFragment}
-                      onChange={(e) => void handleInspectFragmentChange(e.target.value)}
-                      style={{ flex: 1, minWidth: 160 }}
-                    />
-                    <Button
-                      variant="secondary"
-                      size="sm"
-                      data-testid="media-capture-time-btn"
-                      icon={<BrulionIcon name="clock" size={14} />}
-                      onClick={() => void handleCaptureMediaTimestamp()}
-                    >
-                      {t('mediaCaptureTimeBtn')}
-                    </Button>
-                  </div>
-
-                  <div className="media-snippet-box">
-                    <span data-testid="media-markdown-snippet">{effectiveMediaSnippet}</span>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                      {mediaInfo?.formattedTime ? (
-                        <span data-testid="media-formatted-time">
-                          <Badge kind="accent">{mediaInfo.formattedTime}</Badge>
-                        </span>
+                  <section className="attachment-drawer__section">
+                    <h3 className="attachment-drawer__section-title">{t('attachmentsFileDetails')}</h3>
+                    <dl className="attachment-details-list">
+                      <div className="attachment-details-row">
+                        <dt>{t('settingsBackupsColName')}</dt>
+                        <dd className="voice-meta">{selectedItem.path}</dd>
+                      </div>
+                      <div className="attachment-details-row">
+                        <dt>{t('settingsBackupsColSize')}</dt>
+                        <dd className="voice-meta">{formatBytes(selectedItem.sizeBytes)}</dd>
+                      </div>
+                      <div className="attachment-details-row">
+                        <dt>{t('settingsBackupsColDate')}</dt>
+                        <dd className="voice-meta">{selectedItem.updatedAt}</dd>
+                      </div>
+                      {selectedItem.pageCount ? (
+                        <div className="attachment-details-row">
+                          <dt>{t('pages')}</dt>
+                          <dd className="voice-meta">
+                            {tp('attachmentsPagesCount', selectedItem.pageCount)}
+                          </dd>
+                        </div>
                       ) : null}
-                      <Button
-                        variant="secondary"
-                        size="sm"
-                        data-testid="media-copy-snippet-btn"
-                        icon={<BrulionIcon name="copy" size={13} />}
-                        onClick={() => void handleCopyMediaSnippet()}
-                      >
-                        {t('mediaCopySnippetBtn')}
-                      </Button>
-                    </div>
-                  </div>
-
-                  {mediaCopiedNote ? (
-                    <div className="attachments-tool-feedback" data-testid="media-copied-feedback">
-                      <span>{mediaCopiedNote}</span>
-                    </div>
-                  ) : null}
-
-                  {mediaInfo?.existingTranscript ? (
-                    <div className="attachment-drawer__ocr-box voice-reading" data-testid="media-existing-transcript">
-                      {mediaInfo.existingTranscript}
-                    </div>
-                  ) : null}
-
-                  <section
-                    className="att-transcribe"
-                    data-testid="media-transcribe"
-                    data-state={whisperState}
-                  >
-                    {whisperState === 'idle' ? (
-                      confirmRetranscribe ? (
-                        <InlineConfirm
-                          prompt={t('attachTranscribeReplaceConfirm')}
-                          confirmLabel={t('attachTranscribeAgain')}
-                          onConfirm={() => void handleWhisperTranscribe()}
-                          onCancel={() => setConfirmRetranscribe(false)}
-                        />
-                      ) : (
-                        <div className="att-transcribe__row">
-                          <select
-                            className="b-field"
-                            aria-label={t('attachTranscribeLang')}
-                            data-testid="media-transcribe-lang"
-                            value={whisperLang}
-                            onChange={(e) => setWhisperLang(e.target.value)}
-                          >
-                            <option value="auto">{t('mediaSetWhisperLangAuto')}</option>
-                            <option value="pl">PL</option>
-                            <option value="en">EN</option>
-                            <option value="de">DE</option>
-                          </select>
-                          <Button
-                            type="button"
-                            variant="primary"
-                            size="sm"
-                            data-testid="media-transcribe-btn"
-                            onClick={() => {
-                              if (mediaInfo?.existingTranscript) {
-                                setConfirmRetranscribe(true);
-                              } else {
-                                void handleWhisperTranscribe();
-                              }
-                            }}
-                          >
-                            {mediaInfo?.existingTranscript
-                              ? t('attachTranscribeAgain')
-                              : t('attachTranscribe')}
-                          </Button>
-                        </div>
-                      )
-                    ) : null}
-
-                    {whisperState === 'needs-model' ? (
-                      <div className="att-transcribe__row">
-                        <span className="sp-hint">{t('attachTranscribeNeedsModel')}</span>
-                        <Button
-                          type="button"
-                          variant="secondary"
-                          size="sm"
-                          data-testid="media-transcribe-open-settings"
-                          onClick={() => {
-                            setSelectedId(null);
-                            void openSettingsSection('media');
-                          }}
-                        >
-                          {t('attachTranscribeOpenSettings')}
-                        </Button>
-                      </div>
-                    ) : null}
-
-                    {whisperState === 'running' ? (
-                      <>
-                        <div
-                          className="sp-progress"
-                          role="progressbar"
-                          aria-valuemin={0}
-                          aria-valuemax={100}
-                          aria-valuenow={whisperPercent}
-                          data-testid="media-transcribe-progress"
-                        >
-                          <div
-                            className="sp-progress__bar"
-                            style={{ width: `${whisperPercent}%` }}
-                          />
-                        </div>
-                        <div className="att-transcribe__meta">
-                          <span>
-                            {t('attachTranscribeProgress', { percent: whisperPercent })}
-                          </span>
-                          <Button
-                            type="button"
-                            variant="ghost"
-                            size="sm"
-                            data-testid="media-transcribe-cancel"
-                            onClick={() => setWhisperState('idle')}
-                          >
-                            {t('attachTranscribeCancel')}
-                          </Button>
-                        </div>
-                      </>
-                    ) : null}
-
-                    {whisperState === 'done' ? (
-                      <div className="att-transcribe__done" role="status">
-                        <span>{t('attachTranscribeDone')}</span>
-                        <Button
-                          type="button"
-                          variant="ghost"
-                          size="sm"
-                          data-testid="media-transcribe-again"
-                          onClick={() => setWhisperState('idle')}
-                        >
-                          {t('attachTranscribeAgain')}
-                        </Button>
-                      </div>
-                    ) : null}
-
-                    {whisperState === 'failed' ? (
-                      <div
-                        className="sp-inline-error"
-                        role="alert"
-                        data-testid="media-transcribe-error"
-                      >
-                        <span>
-                          {t('attachTranscribeFailed', { error: whisperError ?? '' })}
-                        </span>
-                        <Button
-                          type="button"
-                          variant="ghost"
-                          size="sm"
-                          onClick={() => void handleWhisperTranscribe()}
-                        >
-                          {t('commonRetry')}
-                        </Button>
-                      </div>
-                    ) : null}
-
-                    <details
-                      className="att-transcribe__manual"
-                      open={whisperState === 'needs-model' || !isNative}
-                      data-testid="media-transcript-manual"
-                    >
-                      <summary>{t('attachTranscribeManual')}</summary>
-                      <form
-                        className="attachments-tool-form"
-                        data-testid="media-transcript-form"
-                        onSubmit={(e) => void handleSaveTranscript(e)}
-                      >
-                        <h4 className="attachments-tool-form__label">
-                          {t('mediaSaveTranscriptHeading')}
-                        </h4>
-                        <div className="attachments-tool-form__field">
-                          <label
-                            className="attachments-tool-form__label"
-                            htmlFor="media-transcript-page"
-                          >
-                            {t('mediaTranscriptPageLabel')}
-                          </label>
-                          <input
-                            id="media-transcript-page"
-                            type="text"
-                            className="b-field"
-                            list="attachments-vault-pages-list"
-                            data-testid="media-transcript-page-input"
-                            placeholder={t('mediaTranscriptPagePlaceholder')}
-                            value={transcriptPageId}
-                            onChange={(e) => setTranscriptPageId(e.target.value)}
-                          />
-                        </div>
-                        <div className="attachments-tool-form__field">
-                          <label
-                            className="attachments-tool-form__label"
-                            htmlFor="media-transcript-text"
-                          >
-                            {t('mediaTranscriptTextLabel')}
-                          </label>
-                          <textarea
-                            id="media-transcript-text"
-                            rows={3}
-                            className="b-field"
-                            data-testid="media-transcript-text-input"
-                            placeholder={t('mediaTranscriptTextPlaceholder')}
-                            value={transcriptBody}
-                            onChange={(e) => setTranscriptBody(e.target.value)}
-                          />
-                        </div>
-                        <div className="attachments-tool-form__actions">
-                          <Button
-                            type="submit"
-                            variant="primary"
-                            size="sm"
-                            data-testid="media-transcript-submit-btn"
-                            disabled={
-                              transcriptBusy || !transcriptBody.trim() || !transcriptPageId.trim()
-                            }
-                          >
-                            {t('mediaTranscriptSaveBtn')}
-                          </Button>
-                        </div>
-                        {transcriptFeedback ? (
-                          <div
-                            className={`attachments-tool-feedback ${transcriptFeedback.ok ? '' : 'attachments-tool-feedback--error'}`.trim()}
-                            data-testid="media-transcript-feedback"
-                          >
-                            <span>{transcriptFeedback.message}</span>
-                          </div>
-                        ) : null}
-                      </form>
-                    </details>
+                    </dl>
                   </section>
-                </section>
-              ) : null}
 
-              {selectedItem.ocrSnippet ? (
-                <section className="attachment-drawer__section" data-testid="attachment-ocr-snippet">
-                  <h3 className="attachment-drawer__section-title">
-                    {selectedItem.kind === 'audio'
-                      ? t('attachmentsTranscriptHeading')
-                      : t('attachmentsOcrHeading')}
-                  </h3>
-                  <p className="attachment-drawer__ocr-box voice-reading">
-                    {selectedItem.ocrSnippet}
-                  </p>
-                </section>
-              ) : null}
-
-              <section className="attachment-drawer__section">
-                <h3 className="attachment-drawer__section-title">{t('attachmentsFileDetails')}</h3>
-                <dl className="attachment-details-list">
-                  <div className="attachment-details-row">
-                    <dt>{t('settingsBackupsColName')}</dt>
-                    <dd className="voice-meta">{selectedItem.path}</dd>
-                  </div>
-                  <div className="attachment-details-row">
-                    <dt>{t('settingsBackupsColSize')}</dt>
-                    <dd className="voice-meta">{formatBytes(selectedItem.sizeBytes)}</dd>
-                  </div>
-                  <div className="attachment-details-row">
-                    <dt>{t('settingsBackupsColDate')}</dt>
-                    <dd className="voice-meta">{selectedItem.updatedAt}</dd>
-                  </div>
-                  {selectedItem.pageCount ? (
-                    <div className="attachment-details-row">
-                      <dt>{t('pages')}</dt>
-                      <dd className="voice-meta">
-                        {tp('attachmentsPagesCount', selectedItem.pageCount)}
-                      </dd>
-                    </div>
-                  ) : null}
-                </dl>
-              </section>
-
-              <section className="attachment-drawer__section">
-                <h3 className="attachment-drawer__section-title">
-                  {t('attachmentsReferencedIn')}
-                </h3>
-                {selectedItem.referencedBy.length === 0 ? (
-                  <p className="attachment-card__refs-empty">{t('attachmentsNoBacklinks')}</p>
-                ) : (
-                  <div className="attachment-drawer__refs">
-                    {selectedItem.referencedBy.map((ref) => (
-                      <Button
-                        key={`drawer-${selectedItem.id}-${ref.pageId}`}
-                        variant="secondary"
-                        size="sm"
-                        icon={<BrulionIcon name="link" size={13} />}
-                        onClick={() => handleJumpToPage(ref.pageId)}
-                      >
-                        {ref.pageTitle}
-                      </Button>
-                    ))}
-                  </div>
-                )}
-              </section>
-            </div>
-          </aside>
-        </div>
-      ) : null}
+                  <section className="attachment-drawer__section">
+                    <h3 className="attachment-drawer__section-title">
+                      {t('attachmentsReferencedIn')}
+                    </h3>
+                    {selectedItem.referencedBy.length === 0 ? (
+                      <p className="attachment-card__refs-empty">{t('attachmentsNoBacklinks')}</p>
+                    ) : (
+                      <div className="attachment-drawer__refs">
+                        {selectedItem.referencedBy.map((ref) => (
+                          <Button
+                            key={`drawer-${selectedItem.id}-${ref.pageId}`}
+                            variant="secondary"
+                            size="sm"
+                            icon={<BrulionIcon name="link" size={13} />}
+                            onClick={() => handleJumpToPage(ref.pageId)}
+                          >
+                            {ref.pageTitle}
+                          </Button>
+                        ))}
+                      </div>
+                    )}
+                  </section>
+                </div>
+              </aside>
+            </div>,
+            document.body,
+          )
+        : null}
     </div>
   );
 }

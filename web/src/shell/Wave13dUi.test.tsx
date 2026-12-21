@@ -73,7 +73,7 @@ async function openPdfDrawer() {
   const view = await screen.findByTestId('attachments-view');
   const pdfCard = within(view).getByTestId('attachment-card-att-redesign-spec-pdf');
   fireEvent.click(within(pdfCard).getByRole('button', { name: 'brulion-nocny2-spec.pdf' }));
-  return within(view).findByTestId('attachment-preview-drawer');
+  return screen.findByTestId('attachment-preview-drawer');
 }
 
 beforeEach(() => {
@@ -196,9 +196,9 @@ describe('Wave 13D: Visual PDF preview, Gym quick access & lazy shell chunks', (
     fireEvent.click(within(outlineList).getByRole('button', { name: /Paleta Nocny 2/ }));
     expect(within(drawer).getByTestId('pdf-page-indicator')).toHaveTextContent('Strona 5 z 12');
     expect(within(drawer).getByTestId('pdf-visual-preview')).toHaveAttribute('data-page', '5');
-    expect(within(drawer).getByTestId('pdf-preview-active-chapter')).toHaveTextContent(
-      'Paleta Nocny 2',
-    );
+    // The canvas viewer's own status line names the chapter; the preview adds no second one.
+    expect(within(drawer).getByTestId('pdf-status')).toHaveTextContent('Paleta Nocny 2');
+    expect(within(drawer).queryByTestId('pdf-preview-active-chapter')).not.toBeInTheDocument();
 
     // Annotation jump (also restores a hidden preview)
     fireEvent.click(within(drawer).getByTestId('pdf-preview-toggle'));
@@ -206,9 +206,9 @@ describe('Wave 13D: Visual PDF preview, Gym quick access & lazy shell chunks', (
     fireEvent.click(within(inspector).getByTestId('pdf-annotation-jump-3-0'));
     expect(within(drawer).getByTestId('pdf-page-indicator')).toHaveTextContent('Strona 3 z 12');
     expect(within(drawer).getByTestId('pdf-visual-preview')).toHaveAttribute('data-page', '3');
-    expect(within(drawer).getByTestId('pdf-preview-active-chapter')).toHaveTextContent(
-      'Wprowadzenie',
-    );
+    // The canvas viewer's own status line names the chapter; the preview adds no second one.
+    expect(within(drawer).getByTestId('pdf-status')).toHaveTextContent('Wprowadzenie');
+    expect(within(drawer).queryByTestId('pdf-preview-active-chapter')).not.toBeInTheDocument();
 
     // Zoom flows into the canvas preview
     fireEvent.click(within(drawer).getByTestId('pdf-zoom-150'));
