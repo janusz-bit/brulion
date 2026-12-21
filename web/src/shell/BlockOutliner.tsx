@@ -84,6 +84,7 @@ import {
 } from './TaskDependencyDialog';
 import {
   TaskStatusMenu,
+  type TaskMenuAnchor,
   type TaskPriorityValue,
   type TaskStateValue,
 } from './TaskStatusMenu';
@@ -503,7 +504,7 @@ export function BlockOutliner({
   } | null>(null);
   const [taskMenuState, setTaskMenuState] = useState<{
     blockId: string;
-    anchor: { x: number; y: number };
+    anchor: TaskMenuAnchor;
   } | null>(null);
   const [taskDepsBlockId, setTaskDepsBlockId] = useState<string | null>(null);
   const [dateChipMenuState, setDateChipMenuState] = useState<{

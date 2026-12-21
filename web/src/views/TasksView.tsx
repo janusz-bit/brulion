@@ -31,9 +31,10 @@ import {
   type FormEvent,
   type TouchEvent,
 } from 'react';
-import { Badge, Button, Chip, EmptyState } from '@/components';
+import { Badge, Button, Chip, EmptyState, useLongPress } from '@/components';
 import {
   TaskStatusMenu,
+  type TaskMenuAnchor,
   type TaskPriorityValue,
   type TaskStateValue,
 } from '@/shell/TaskStatusMenu';
@@ -205,7 +206,7 @@ export function TasksView() {
   const [activePopover, setActivePopover] = useState<'due' | 'scheduled' | 'reminder' | null>(null);
   const [statusMenu, setStatusMenu] = useState<{
     taskId: string;
-    anchor: { x: number; y: number };
+    anchor: TaskMenuAnchor;
   } | null>(null);
   const [popoverDateInput, setPopoverDateInput] = useState('');
   const [popoverReminderDate, setPopoverReminderDate] = useState('');
@@ -770,8 +771,9 @@ export function TasksView() {
   useAndroidBackHandler(reminderPickerOpen, BACK_PRIORITY.POPOVER, () => {
     setReminderPickerOpen(false);
   });
-  useAndroidBackHandler(Boolean(statusMenuTask), BACK_PRIORITY.POPOVER, () => {
-    setStatusMenu(null);
+  // A finger held on a task's checkbox opens its status menu, as a right-click does.
+  const statusLongPress = useLongPress<string>((taskId, at) => {
+    setStatusMenu({ taskId, anchor: at });
   });
   useAndroidBackHandler(swipedTaskId !== null, BACK_PRIORITY.POPOVER, () => {
     setSwipedTaskId(null);
@@ -1387,9 +1389,11 @@ export function TasksView() {
                                   e.stopPropagation();
                                   void handleToggleTask(item.id);
                                 }}
+                                {...statusLongPress.bind(item.id)}
                                 onContextMenu={(e) => {
                                   e.preventDefault();
                                   e.stopPropagation();
+                                  if (statusLongPress.justFired()) return;
                                   setStatusMenu({
                                     taskId: item.id,
                                     anchor: { x: e.clientX, y: e.clientY },

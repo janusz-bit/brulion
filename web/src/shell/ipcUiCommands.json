@@ -145,6 +145,14 @@
       "aliases": []
     },
     {
+      "id": "component-gallery-open",
+      "title": "Component gallery",
+      "subtitle": "Every shared component in each of its states",
+      "shortcut": "",
+      "group": "actions",
+      "aliases": []
+    },
+    {
       "id": "intro-open",
       "title": "Open onboarding wizard",
       "subtitle": "Welcome and setup assistant",

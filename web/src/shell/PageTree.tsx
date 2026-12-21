@@ -13,16 +13,13 @@ import {
 } from 'lucide-react';
 import {
   useEffect,
-  useLayoutEffect,
   useMemo,
   useRef,
   useState,
-  type KeyboardEvent as ReactKeyboardEvent,
   type MouseEvent as ReactMouseEvent,
   type ReactNode,
 } from 'react';
-import { createPortal } from 'react-dom';
-import { Badge, BrulionIcon, Button, Kbd, Spinner } from '@/components';
+import { Badge, BrulionIcon, Button, Kbd, Menu, Spinner, type MenuItemEntry } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
 import type { BookmarkItemDto, TreeFolder, TreePageRef } from '@/rpc';
 import { useAppStore } from '@/store/appStore';
@@ -37,7 +34,6 @@ import {
   type FolderTreeNode,
   type TreeSortMode,
 } from './folderTree';
-import { recordQaMenu } from './qaCoverage';
 
 const DESKTOP_EXPANSION_DEFAULTS: FolderExpansionDefaults = {
   defaultExpandSystemPages: true,
@@ -46,131 +42,8 @@ const DESKTOP_EXPANSION_DEFAULTS: FolderExpansionDefaults = {
 };
 
 type TreeMenuTarget =
-  | { kind: 'page'; page: TreePageRef; x: number; y: number }
-  | { kind: 'folder'; folder: TreeFolder; x: number; y: number };
-
-interface TreeMenuEntry {
-  id: string;
-  label: string;
-  icon: ReactNode;
-  danger?: boolean;
-  /** Keeps the menu open after the click (the first click of a two-step action). */
-  keepOpen?: boolean;
-  run: () => void;
-}
-
-const MENU_EDGE_GAP = 8;
-
-/** The right-click menu of a page or folder row: a popover at the pointer, kept inside the window. */
-function TreeContextMenu({
-  x,
-  y,
-  ariaLabel,
-  entries,
-  onClose,
-}: {
-  x: number;
-  y: number;
-  ariaLabel: string;
-  entries: TreeMenuEntry[];
-  onClose: () => void;
-}) {
-  const menuRef = useRef<HTMLDivElement>(null);
-  const [pos, setPos] = useState({ left: x, top: y });
-
-  useLayoutEffect(() => {
-    const menu = menuRef.current;
-    if (!menu) return;
-    const rect = menu.getBoundingClientRect();
-    const maxLeft = Math.max(MENU_EDGE_GAP, window.innerWidth - rect.width - MENU_EDGE_GAP);
-    const maxTop = Math.max(MENU_EDGE_GAP, window.innerHeight - rect.height - MENU_EDGE_GAP);
-    setPos({
-      left: Math.min(Math.max(MENU_EDGE_GAP, x), maxLeft),
-      top: Math.min(Math.max(MENU_EDGE_GAP, y), maxTop),
-    });
-    menu.querySelector<HTMLElement>('[role="menuitem"]')?.focus();
-  }, [x, y]);
-
-  useEffect(() => {
-    recordQaMenu('pagetree-context-menu');
-    const onPointerDown = (event: MouseEvent | TouchEvent) => {
-      if (menuRef.current && event.target instanceof Node && menuRef.current.contains(event.target)) {
-        return;
-      }
-      onClose();
-    };
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
-        event.preventDefault();
-        event.stopPropagation();
-        onClose();
-      }
-    };
-    window.addEventListener('mousedown', onPointerDown, true);
-    window.addEventListener('touchstart', onPointerDown, true);
-    window.addEventListener('keydown', onKeyDown, true);
-    window.addEventListener('resize', onClose);
-    window.addEventListener('blur', onClose);
-    return () => {
-      window.removeEventListener('mousedown', onPointerDown, true);
-      window.removeEventListener('touchstart', onPointerDown, true);
-      window.removeEventListener('keydown', onKeyDown, true);
-      window.removeEventListener('resize', onClose);
-      window.removeEventListener('blur', onClose);
-    };
-  }, [onClose]);
-
-  const onMenuKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
-    const keys = ['ArrowDown', 'ArrowUp', 'Home', 'End'];
-    if (!keys.includes(event.key)) return;
-    const items = Array.from(
-      menuRef.current?.querySelectorAll<HTMLElement>('[role="menuitem"]') ?? [],
-    );
-    if (items.length === 0) return;
-    event.preventDefault();
-    const index = items.indexOf(document.activeElement as HTMLElement);
-    let next = index;
-    if (event.key === 'ArrowDown') next = (index + 1) % items.length;
-    else if (event.key === 'ArrowUp') next = (index - 1 + items.length) % items.length;
-    else if (event.key === 'Home') next = 0;
-    else next = items.length - 1;
-    items[next]?.focus();
-  };
-
-  return createPortal(
-    <div
-      tabIndex={-1}
-      ref={menuRef}
-      className="eo-popover tree-ctx-menu"
-      role="menu"
-      aria-label={ariaLabel}
-      data-testid="pagetree-context-menu"
-      style={{ left: pos.left, top: pos.top }}
-      onKeyDown={onMenuKeyDown}
-      onContextMenu={(event) => event.preventDefault()}
-    >
-      {entries.map((entry) => (
-        <button
-          key={entry.id}
-          type="button"
-          role="menuitem"
-          data-testid={`pagetree-ctx-${entry.id}`}
-          className={`eo-menu__item ${entry.danger ? 'eo-menu__item--danger' : ''}`.trim()}
-          onClick={() => {
-            entry.run();
-            if (!entry.keepOpen) onClose();
-          }}
-        >
-          <span className="eo-menu__icon" aria-hidden="true">
-            {entry.icon}
-          </span>
-          <span className="eo-menu__text">{entry.label}</span>
-        </button>
-      ))}
-    </div>,
-    document.body,
-  );
-}
+  | { kind: 'page'; page: TreePageRef; x: number; y: number; returnFocusTo: HTMLElement | null }
+  | { kind: 'folder'; folder: TreeFolder; x: number; y: number; returnFocusTo: HTMLElement | null };
 
 export function PageTree() {
   const { t } = useI18n();
@@ -220,7 +93,13 @@ export function PageTree() {
   const openPageMenu = (event: ReactMouseEvent, page: TreePageRef) => {
     event.preventDefault();
     setDeleteArmed(false);
-    setMenuTarget({ kind: 'page', page, x: event.clientX, y: event.clientY });
+    setMenuTarget({
+      kind: 'page',
+      page,
+      x: event.clientX,
+      y: event.clientY,
+      returnFocusTo: event.currentTarget instanceof HTMLElement ? event.currentTarget : null,
+    });
   };
 
   const openFolderMenu = (event: ReactMouseEvent, folder: TreeFolder) => {
@@ -228,7 +107,13 @@ export function PageTree() {
     if (folder.systemKind === 'journals') return;
     event.preventDefault();
     setDeleteArmed(false);
-    setMenuTarget({ kind: 'folder', folder, x: event.clientX, y: event.clientY });
+    setMenuTarget({
+      kind: 'folder',
+      folder,
+      x: event.clientX,
+      y: event.clientY,
+      returnFocusTo: event.currentTarget instanceof HTMLElement ? event.currentTarget : null,
+    });
   };
 
   const handleRenamePage = async (page: TreePageRef) => {
@@ -263,7 +148,7 @@ export function PageTree() {
     }
   };
 
-  const menuEntries: TreeMenuEntry[] = !menuTarget
+  const menuEntries: MenuItemEntry[] = !menuTarget
     ? []
     : menuTarget.kind === 'page'
       ? [
@@ -862,19 +747,26 @@ export function PageTree() {
         </div>
       ) : null}
 
-      {menuTarget ? (
-        <TreeContextMenu
-          x={menuTarget.x}
-          y={menuTarget.y}
-          ariaLabel={
-            menuTarget.kind === 'page'
+      <Menu
+        open={menuTarget !== null}
+        onClose={closeMenu}
+        anchor={menuTarget ? { x: menuTarget.x, y: menuTarget.y } : null}
+        returnFocusTo={menuTarget?.returnFocusTo ?? null}
+        closeOnWindowChange
+        phone="popover"
+        aria-label={
+          !menuTarget
+            ? ''
+            : menuTarget.kind === 'page'
               ? t('treeCtxPageMenuAria', { title: menuTarget.page.title })
               : t('treeCtxFolderMenuAria', { name: localizeFolder(menuTarget.folder) })
-          }
-          entries={menuEntries}
-          onClose={closeMenu}
-        />
-      ) : null}
+        }
+        entries={menuEntries}
+        itemTestIdPrefix="pagetree-ctx-"
+        className="tree-ctx-menu"
+        testId="pagetree-context-menu"
+        qaName="pagetree-context-menu"
+      />
     </aside>
   );
 }

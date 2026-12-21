@@ -160,6 +160,9 @@ const AppLockModal = lazyWithPreload(() =>
 const ShortcutsModal = lazyWithPreload(() =>
   import('./ShortcutsModal').then((m) => ({ default: m.ShortcutsModal })),
 );
+const ComponentGallery = lazyWithPreload(() =>
+  import('@/components/gallery/ComponentGallery').then((m) => ({ default: m.ComponentGallery })),
+);
 const IntroView = lazyWithPreload(() =>
   import('@/views/IntroView').then((m) => ({ default: m.IntroView })),
 );
@@ -221,6 +224,7 @@ export function AppShell() {
   const extensionSettingsTarget = useAppStore((s) => s.extensionSettingsTarget);
   const mediaFullscreen = useAppStore((s) => Boolean(s.mediaPlayer?.fullscreenOpen));
   const introOpen = useAppStore((s) => s.introOpen);
+  const componentGalleryOpen = useAppStore((s) => s.componentGalleryOpen);
   const startScreenOpen = useAppStore((s) => s.startScreenOpen);
   const logsOpen = useAppStore((s) => s.logsOpen);
   const quickCaptureOpen = useAppStore((s) => s.quickCaptureOpen);
@@ -1455,6 +1459,12 @@ export function AppShell() {
         <SyncDeletionGuardModal />,
       )}
       {renderLazyModal('shortcuts', shortcutsOpen, () => setShortcutsOpen(false), <ShortcutsModal />)}
+      {renderLazyModal(
+        'component-gallery',
+        componentGalleryOpen,
+        () => store().setComponentGalleryOpen(false),
+        <ComponentGallery />,
+      )}
       {renderLazyModal(
         'maintenance',
         maintenanceModalOpen,

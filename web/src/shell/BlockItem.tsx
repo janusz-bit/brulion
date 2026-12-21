@@ -31,7 +31,7 @@ import {
   type ReactNode,
 } from 'react';
 import { flushSync } from 'react-dom';
-import { BrulionIcon, Chip } from '@/components';
+import { BrulionIcon, Chip, useLongPress } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
 import type {
   EditorBlock,
@@ -89,7 +89,7 @@ import {
   extractSplitChangeOps,
   type BlockSplitCapture,
 } from './splitKeystrokeBuffer';
-import type { TaskStateValue } from './TaskStatusMenu';
+import type { TaskMenuAnchor, TaskStateValue } from './TaskStatusMenu';
 import {
   mapKeyboardEventToVimKey,
   offsetToVimPosition,
@@ -253,6 +253,11 @@ function renderMirrorSpans(
   return out;
 }
 
+/** A row's measured box for a menu that must open beside it, never over it. */
+function toAnchorRect(rect: DOMRect): TaskMenuAnchor['rect'] {
+  return { left: rect.left, top: rect.top, right: rect.right, bottom: rect.bottom };
+}
+
 function normalizeTaskState(block: EditorBlock): TaskStateValue {
   const raw = (block.taskStatus ?? '').toLowerCase();
   if (
@@ -392,7 +397,7 @@ export interface BlockItemProps {
     mark: SpellMarkDto,
     anchor: { x: number; y: number },
   ) => void;
-  onOpenTaskStatusMenu?: (blockId: string, anchor: { x: number; y: number }) => void;
+  onOpenTaskStatusMenu?: (blockId: string, anchor: TaskMenuAnchor) => void;
   onOpenTaskDepsDialog?: (blockId: string) => void;
   onOpenDateChipMenu?: (
     blockId: string,
@@ -813,6 +818,11 @@ export function BlockItem({
   onConsumePendingSplitDraft,
 }: BlockItemProps) {
   const { t, tp } = useI18n();
+  // A finger held on the task's checkbox opens its status menu, as a right-click does.
+  const taskLongPress = useLongPress<null>(
+    (_payload, at) => onOpenTaskStatusMenu?.(block.id, at),
+    { disabled: !onOpenTaskStatusMenu },
+  );
   const listBlockRefs = useAppStore((s) => s.listBlockRefs);
   const listPageHeadings = useAppStore((s) => s.listPageHeadings);
   const parseNaturalDate = useAppStore((s) => s.parseNaturalDate);
@@ -1916,7 +1926,7 @@ export function BlockItem({
       event.preventDefault();
       event.stopPropagation();
       const rect = event.currentTarget.getBoundingClientRect();
-      onOpenTaskStatusMenu(block.id, { x: rect.left, y: rect.bottom + 4 });
+      onOpenTaskStatusMenu(block.id, { x: rect.left, y: rect.bottom + 4, rect: toAnchorRect(rect) });
       return;
     }
 
@@ -2569,11 +2579,13 @@ export function BlockItem({
             role="checkbox"
             aria-checked={Boolean(block.done)}
             aria-label={block.text}
+            {...taskLongPress.bind(null)}
             onClick={() => void onToggleTask?.(block.id, isFocused ? draft : undefined)}
             onContextMenu={(e) => {
               if (!onOpenTaskStatusMenu) return;
               e.preventDefault();
               e.stopPropagation();
+              if (taskLongPress.justFired()) return;
               onOpenTaskStatusMenu(block.id, { x: e.clientX, y: e.clientY });
             }}
           >
@@ -2890,7 +2902,11 @@ export function BlockItem({
                   onClick={(e) => {
                     e.stopPropagation();
                     const rect = e.currentTarget.getBoundingClientRect();
-                    onOpenTaskStatusMenu?.(block.id, { x: rect.left, y: rect.bottom + 4 });
+                    onOpenTaskStatusMenu?.(block.id, {
+                      x: rect.left,
+                      y: rect.bottom + 4,
+                      rect: toAnchorRect(rect),
+                    });
                   }}
                 >
                   {taskStateLabel}
@@ -2907,7 +2923,11 @@ export function BlockItem({
                   onClick={(e) => {
                     e.stopPropagation();
                     const rect = e.currentTarget.getBoundingClientRect();
-                    onOpenTaskStatusMenu?.(block.id, { x: rect.left, y: rect.bottom + 4 });
+                    onOpenTaskStatusMenu?.(block.id, {
+                      x: rect.left,
+                      y: rect.bottom + 4,
+                      rect: toAnchorRect(rect),
+                    });
                   }}
                 >
                   {priorityLower === 'a' ? (

@@ -420,8 +420,14 @@ its readable shades on the look's surfaces); the job colours do not follow the a
 | `Kbd` | `web/src/components/Kbd.tsx` | `.b-kbd` | keyboard shortcut cap |
 | `Spinner` | `web/src/components/Spinner.tsx` | `.b-spinner` | 14 px by default; with a label it is a `status` |
 | `BrulionIcon` | `web/src/components/BrulionIcon.tsx` | | the app's own icons from `assets/icons`, `currentColor` |
+| `Popover` | `web/src/components/Popover.tsx` | `.eo-popover` or `.m10a-popover` with `.b-popover`; `.eo-sheet.b-popover-sheet` over `.eo-sheet-backdrop.b-popover-backdrop` | anchored to a control, a rectangle or a point; kept in the window and off the status bar and the pill; a bottom sheet in the phone's shell; Esc, Android's Back, a press or the focus outside close it; the focus's return; `role` `dialog` (non-modal), `menu` or `listbox`; `strategy="inline"` in the gallery |
+| `Menu` | `web/src/components/Menu.tsx` | `.b-menu` with `.eo-menu__*` (editor look) or `.m10a-menu__*` | items with an icon, a shortcut, danger, disabled; checkbox and radio items; separators; labelled groups; a roving focus (arrows, Home, End, a letter); `useContextMenu` opens it on a right-click and a 500 ms long press |
+| `Tooltip` | `web/src/components/Tooltip.tsx` | `.b-tooltip` | on hover after 500 ms and at once on keyboard focus, never on touch; `aria-describedby` while shown; Esc hides it; sides top, bottom, right; `TooltipBubble` draws one for a control that coordinates several (the rail's, under its icon) |
+| `Switch` | `web/src/components/Switch.tsx` | `.b-switch`, `.b-switch--on` | on, off, disabled, busy (`aria-busy`); named by a label, `aria-label` or `aria-labelledby` |
+| `Field` | `web/src/components/Field.tsx` | `.b-field-group`, the control's `.b-field` | a label, a hint, an error (Crimson text and an icon, `aria-invalid`), required, a hidden label |
 
-A field has a class and no component: `.b-field`.
+Every shared component in each of its states, in the current theme: palette → Component gallery
+(`brulion-cli app command component-gallery-open`).
 
 #### Root attributes
 

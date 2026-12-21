@@ -8,7 +8,7 @@ import {
   type KeyboardEvent,
   type ReactNode,
 } from 'react';
-import { Badge, Button, Chip, Spinner } from '@/components';
+import { Badge, Button, Chip, Spinner, Switch } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
 
 export type SaveStatusState = 'idle' | 'saving' | 'saved' | 'error';
@@ -249,24 +249,14 @@ export function SettingsSwitchRow({
         ) : null}
       </div>
       <div className="sp-row__control">
-        <button
-          type="button"
-          role="switch"
-          aria-checked={checked}
-          aria-label={title}
+        <Switch
+          checked={checked}
+          onChange={onChange}
           aria-labelledby={titleId}
           aria-describedby={description ? descId : undefined}
           disabled={disabled}
-          data-testid={testId}
-          className={`b-switch ${checked ? 'b-switch--on' : ''}`.trim()}
-          onClick={() => {
-            if (!disabled) onChange(!checked);
-          }}
-        >
-          <span className="b-switch__track" aria-hidden="true">
-            <span className="b-switch__thumb" />
-          </span>
-        </button>
+          testId={testId}
+        />
       </div>
     </div>
   );

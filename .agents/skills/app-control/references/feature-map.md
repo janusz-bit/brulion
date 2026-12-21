@@ -24,6 +24,7 @@ view names for `app navigate` live in `src-tauri/src/ipc_server.rs` (`map_view_t
 | 15 | Phone width | `scripts/app-control.sh up --name phone --size 412x915`, `app state`, `scripts/app-control.sh shot --name phone /tmp/phone.png` | `app state` reports `window.width == 412` and `window.height == 915`; the PNG is 412×915 px | `tests/desktop/app-control.test.mjs` |
 | 16 | Agent thread | `app chat partners`, `app chat list`, `app chat read <id>`, `app chat wait <id>` | `app chat list` lists thread ids and states; `app chat read` returns the recorded turns | `tests/desktop/agents-thread-composer-acp.test.mjs`, `tests/desktop/remote-threads.test.mjs` |
 | 17 | Undo live agent changes | `app changes`, `app revert` | `app settings` / `app state` returns to the prior value and `app changes` no longer lists the reverted change | `tests/desktop/remote-control.test.mjs` |
+| 18 | Every shared component in each state | `app command component-gallery-open`, then `app set theme light` / `dark` and `shot` | `app wait --object-name component-gallery` exits 0; `app state` reports `openPopups` containing the gallery's `dialog` and `layoutHealth.clippedPopups: []` | `tests/desktop/desktop-qa-sweep.test.mjs` |
 
 ## Not provable through the remote control
 

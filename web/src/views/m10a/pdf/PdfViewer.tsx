@@ -30,7 +30,7 @@ import {
   type MouseEvent as ReactMouseEvent,
   type ReactNode,
 } from 'react';
-import { Button, SegmentedControl, Spinner } from '@/components';
+import { Button, Menu, SegmentedControl, Spinner, type MenuEntry } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
 import {
   isTauriRuntime,
@@ -469,6 +469,16 @@ export function PdfViewer({
   const [tool, setTool] = useState<PdfTool>('select');
   const [highlightColor, setHighlightColor] = useState<PdfHighlightColor>('yellow');
   const [zoomMenuOpen, setZoomMenuOpen] = useState(false);
+  const zoomMenuBtnRef = useRef<HTMLButtonElement | null>(null);
+  const closeZoomMenu = useCallback(() => setZoomMenuOpen(false), []);
+  const zoomMenuEntries: MenuEntry[] = [
+    ...ZOOM_PRESETS.map((lvl) => ({
+      id: String(lvl),
+      label: `${lvl}%`,
+      run: () => onZoomChange(lvl),
+    })),
+    { id: 'fit-width', label: t('pdfZoomFitWidth'), run: () => onZoomChange('fit-width') },
+  ];
 
   // Each rendered page remembers the scale it was rendered at, so a zoom change re-renders it
   // while the older bitmap stays on screen until the new one arrives.
@@ -519,9 +529,6 @@ export function PdfViewer({
     scrollRef.current?.focus();
   }, []);
 
-  useAndroidBackHandler(zoomMenuOpen, BACK_PRIORITY.POPOVER, () => {
-    setZoomMenuOpen(false);
-  });
   useAndroidBackHandler(selectionDraft !== null, BACK_PRIORITY.POPOVER, () => {
     setSelectionDraft(null);
   });
@@ -1050,43 +1057,28 @@ export function PdfViewer({
                   <ZoomOut size={15} />
                 </button>
                 <button
+                  ref={zoomMenuBtnRef}
                   type="button"
                   className="m10a-iconbtn pdfv-zoom-val"
+                  aria-haspopup="menu"
                   aria-expanded={zoomMenuOpen}
                   data-testid="pdf-zoom-menu-btn"
                   onClick={() => setZoomMenuOpen((v) => !v)}
                 >
                   {zoom === 'fit-width' ? t('pdfZoomFitWidth') : `${numericZoom}%`}
                 </button>
-                {zoomMenuOpen ? (
-                  <div className="m10a-popover m10a-menu" role="menu" data-testid="pdf-zoom-menu">
-                    {ZOOM_PRESETS.map((lvl) => (
-                      <button
-                        key={lvl}
-                        type="button"
-                        role="menuitem"
-                        className="m10a-menu__item"
-                        onClick={() => {
-                          onZoomChange(lvl);
-                          setZoomMenuOpen(false);
-                        }}
-                      >
-                        {lvl}%
-                      </button>
-                    ))}
-                    <button
-                      type="button"
-                      role="menuitem"
-                      className="m10a-menu__item"
-                      onClick={() => {
-                        onZoomChange('fit-width');
-                        setZoomMenuOpen(false);
-                      }}
-                    >
-                      {t('pdfZoomFitWidth')}
-                    </button>
-                  </div>
-                ) : null}
+                <Menu
+                  open={zoomMenuOpen}
+                  onClose={closeZoomMenu}
+                  anchor={{ element: zoomMenuBtnRef.current }}
+                  triggerRef={zoomMenuBtnRef}
+                  look="m10a"
+                  aria-label={t('pdfZoomMenuAria')}
+                  testId="pdf-zoom-menu"
+                  qaName="pdf-zoom-menu"
+                  itemTestIdPrefix="pdf-zoom-preset-"
+                  entries={zoomMenuEntries}
+                />
                 <button
                   type="button"
                   className="m10a-iconbtn"

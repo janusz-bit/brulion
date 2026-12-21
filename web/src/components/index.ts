@@ -8,3 +8,8 @@ export * from './Modal';
 export * from './SegmentedControl';
 export * from './Spinner';
 export * from './ToastStack';
+export * from './Field';
+export * from './Menu';
+export * from './Popover';
+export * from './Switch';
+export * from './Tooltip';

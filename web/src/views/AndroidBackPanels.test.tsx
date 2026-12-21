@@ -410,11 +410,13 @@ describe('Android system Back closes in-view panels/popovers in LIFO order befor
     expect(within(viewer).getByTestId('pdf-note-card')).toBeInTheDocument();
 
     fireEvent.click(within(viewer).getByTestId('pdf-zoom-menu-btn'));
-    expect(within(viewer).getByTestId('pdf-zoom-menu')).toBeInTheDocument();
+    // The menu is portalled out of the toolbar (its overflow clipped it), so it is not inside the viewer.
+    expect(screen.getByTestId('pdf-zoom-menu')).toBeInTheDocument();
+    expect(viewer.querySelector('.pdfv-toolbar')!.contains(screen.getByTestId('pdf-zoom-menu'))).toBe(false);
 
     // 1st Back: closes Zoom menu (most recent POPOVER)
     expect(dispatchAndroidBack()).toBe(true);
-    expect(within(viewer).queryByTestId('pdf-zoom-menu')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('pdf-zoom-menu')).not.toBeInTheDocument();
     expect(within(viewer).getByTestId('pdf-note-card')).toBeInTheDocument();
     expect(within(viewer).getByTestId('pdf-search-bar')).toBeInTheDocument();
     expect(within(viewer).getByTestId('pdf-rail')).toBeInTheDocument();

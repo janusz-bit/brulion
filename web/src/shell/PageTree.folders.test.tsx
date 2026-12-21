@@ -73,6 +73,31 @@ describe('Page tree folders: context menu, New folder and Move page (M10)', () =
     await waitFor(() => expect(screen.queryByTestId('pagetree-context-menu')).not.toBeInTheDocument());
   });
 
+  it("closes on Android's Back and gives the focus back to the right-clicked row", async () => {
+    await startApp();
+    const row = findPageRow('page-nocny2');
+    row.focus();
+    fireEvent.contextMenu(row, { clientX: 40, clientY: 200 });
+    const menu = await screen.findByTestId('pagetree-context-menu');
+    expect(within(menu).getByTestId('pagetree-ctx-rename')).toHaveFocus();
+
+    let consumed = false;
+    act(() => {
+      consumed = window.__BRULION_HANDLE_ANDROID_BACK__!();
+    });
+    expect(consumed).toBe(true);
+    expect(screen.queryByTestId('pagetree-context-menu')).not.toBeInTheDocument();
+    expect(findPageRow('page-nocny2')).toHaveFocus();
+
+    // Escape gives it back too, and arrows wrap through the items.
+    fireEvent.contextMenu(findPageRow('page-nocny2'), { clientX: 40, clientY: 200 });
+    const again = await screen.findByTestId('pagetree-context-menu');
+    fireEvent.keyDown(again, { key: 'ArrowUp' });
+    expect(within(again).getByTestId('pagetree-ctx-delete')).toHaveFocus();
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(findPageRow('page-nocny2')).toHaveFocus();
+  });
+
   it('keeps the menu inside the window when opened at the bottom-right corner', async () => {
     await startApp();
     fireEvent.contextMenu(findPageRow('page-nocny2'), {

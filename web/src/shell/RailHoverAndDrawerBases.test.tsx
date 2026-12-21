@@ -133,8 +133,9 @@ describe('Desktop Rail focus tooltip, footer divider & extension slot regression
   });
 
   it('guards CSS against truncated focus-tip, curved footer border, and empty extension title gap', () => {
+    // The rail's tip is the shared tooltip (`TooltipBubble`, `.b-tooltip` in components.css).
     const focusTipDecls = rules
-      .filter((rule) => rule.selector === '.shell-rail__focus-tip')
+      .filter((rule) => rule.selector === '.b-tooltip')
       .flatMap((rule) => rule.declarations);
     expect(focusTipDecls.find((d) => d.property === 'position')?.value).toBe('fixed');
     expect(focusTipDecls.some((d) => d.property === 'right')).toBe(false);
@@ -197,6 +198,9 @@ describe('Desktop Rail focus tooltip, footer divider & extension slot regression
     expect(tip).toHaveTextContent('Nawyki');
     expect(rail.contains(tip)).toBe(false);
     expect(habitsBtn).toHaveAttribute('aria-describedby', tip.id);
+    // Under its icon, inside the rail's column (DESIGN.md "Layout"), not beside it over the tree.
+    expect(tip).toHaveClass('b-tooltip');
+    expect(tip).toHaveAttribute('data-side', 'bottom');
 
     // Escape dismisses the keyboard tooltip.
     fireEvent.keyDown(window, { key: 'Escape' });

@@ -64,19 +64,29 @@ def extract_app_shell_overlays(source: str) -> set[str]:
     )
 
 
+def extract_testids_from_text(text: str) -> set[str]:
+    """Literal `data-testid`, template-prefix `data-testid`, literal `id` tokens, and the `testId` /
+    `itemTestIdPrefix` props of the shared components (`Popover`, `Menu`, `Switch`, `Field`), which
+    they render as `data-testid`."""
+    found: set[str] = set()
+    found.update(re.findall(r"data-testid\s*=\s*['\"]([A-Za-z0-9_-]+)['\"]", text))
+    found.update(re.findall(r"\btestId\s*=\s*['\"]([A-Za-z0-9_-]+)['\"]", text))
+    found.update(re.findall(r"\bitemTestIdPrefix\s*=\s*['\"]([A-Za-z0-9_-]+)['\"]", text))
+    found.update(re.findall(r"data-testid\s*=\s*\{`([A-Za-z0-9_-]+)\$\{", text))
+    found.update(re.findall(r"\b(?:id|const\s+[A-Z0-9_]+_ID)\s*=\s*['\"]([A-Za-z0-9_-]+)['\"]", text))
+    found.update(re.findall(r"toolbarId\s*=\s*`([A-Za-z0-9_-]+)\$\{", text))
+    return found
+
+
 def extract_frontend_testids(web_src: pathlib.Path) -> set[str]:
-    """Extracts literal `data-testid`, template-prefix `data-testid`, and literal `id` tokens in web/src."""
+    """Every test id `extract_testids_from_text` finds in the non-test TSX files of web/src."""
     found: set[str] = set()
     if not web_src.exists():
         return found
     for path in web_src.rglob("*.tsx"):
         if path.name.endswith(".test.tsx"):
             continue
-        text = path.read_text(encoding="utf-8")
-        found.update(re.findall(r"data-testid\s*=\s*['\"]([A-Za-z0-9_-]+)['\"]", text))
-        found.update(re.findall(r"data-testid\s*=\s*\{`([A-Za-z0-9_-]+)\$\{", text))
-        found.update(re.findall(r"\b(?:id|const\s+[A-Z0-9_]+_ID)\s*=\s*['\"]([A-Za-z0-9_-]+)['\"]", text))
-        found.update(re.findall(r"toolbarId\s*=\s*`([A-Za-z0-9_-]+)\$\{", text))
+        found.update(extract_testids_from_text(path.read_text(encoding="utf-8")))
     return found
 
 
@@ -421,6 +431,21 @@ def run_self_tests() -> None:
         and any("dismissible" in e for e in menu_errs)
         and any("testid='missing-menu-testid'" in e for e in menu_errs),
         str(menu_errs),
+    )
+
+
+    shared = extract_testids_from_text(
+        '<Menu testId="pagetree-context-menu" itemTestIdPrefix="pagetree-ctx-" />\n'
+        "<Switch testId='settings-zażółć' />\n"
+        '<div data-testid="block-menu" data-title="x" />\n'
+        "<Popover qaName=\"not-a-testid\" />\n"
+    )
+    expect(
+        "self-test: reads shared components' testId and itemTestIdPrefix props as test ids",
+        {"pagetree-context-menu", "pagetree-ctx-", "block-menu"} <= shared
+        and "not-a-testid" not in shared
+        and not any("zażółć" in t for t in shared),
+        str(sorted(shared)),
     )
 
 

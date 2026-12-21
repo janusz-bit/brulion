@@ -89,6 +89,12 @@ describe('the entry chunk', () => {
     expect(graph.statics).toContain('shell/WasmPersistenceGate.tsx');
   });
 
+  it('leaves out the component gallery, a developer page loaded when it opens', () => {
+    expect(graph.statics).not.toContain('components/gallery/ComponentGallery.tsx');
+    expect(graph.statics).not.toContain('styles/views/ComponentGallery.css');
+    expect(graph.dynamics).toContain('components/gallery/ComponentGallery.tsx');
+  });
+
   it("leaves out the remote control's DOM bridge, loaded with its first request", () => {
     expect(graph.statics).not.toContain('shell/ipcDomBridge.ts');
     expect(graph.statics).not.toContain('shell/ipcDomInput.ts');

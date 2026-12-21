@@ -1,7 +1,12 @@
 import { Database } from 'lucide-react';
 import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { createPortal } from 'react-dom';
-import { BRULION_ICONS, BrulionIcon, type BrulionIconName } from '@/components';
+import {
+  BRULION_ICONS,
+  BrulionIcon,
+  isKeyboardFocus,
+  TooltipBubble,
+  type BrulionIconName,
+} from '@/components';
 import { useI18n } from '@/i18n/useI18n';
 import {
   getPluginDestinations,
@@ -24,24 +29,9 @@ interface RailTipTarget {
   anchor: HTMLElement;
 }
 
-/**
- * Determine whether a focus event on a rail item came from keyboard navigation rather than a
- * pointer click. Respects `installNativeAppFeel()`'s `data-input-modality` (which guards
- * WebKitGTK mouse clicks) and falls back to `:focus-visible` in headless test environments.
- */
+/** Whether a focus on a rail item came from the keyboard (not a click on it). */
 function isKeyboardRailFocus(target: HTMLElement, pointerDown: boolean): boolean {
-  if (pointerDown) return false;
-  const modality = document.documentElement.dataset.inputModality;
-  if (modality === 'pointer') return false;
-  if (modality === 'keyboard') return true;
-  try {
-    if (document.activeElement === target) {
-      return target.matches(':focus-visible');
-    }
-  } catch {
-    // Selector unsupported in this environment.
-  }
-  return true;
+  return !pointerDown && isKeyboardFocus(target);
 }
 
 function renderDestinationIcon(icon: string, size = 19) {
@@ -84,7 +74,7 @@ export function Rail({ tablet = false }: RailProps) {
   const [hovered, setHovered] = useState(false);
   const [focusedTip, setFocusedTip] = useState<RailTipTarget | null>(null);
   const [hoverTip, setHoverTip] = useState<RailTipTarget | null>(null);
-  const [tipPos, setTipPos] = useState<{ left: number; top: number } | null>(null);
+  const [tipVisible, setTipVisible] = useState(false);
   const railRef = useRef<HTMLElement | null>(null);
   const pointerFocusRef = useRef(false);
 
@@ -214,14 +204,16 @@ export function Rail({ tablet = false }: RailProps) {
     if (!el) return;
     setMoreBelow(el.scrollTop + el.clientHeight < el.scrollHeight - 2);
   }, []);
+  // The tip is drawn by the shared `TooltipBubble` under the item's icon (DESIGN.md "Layout": the
+  // keyboard's focus leaves the rail narrow with the view's name under its icon, not beside it over
+  // the page tree). It is hidden while its item is scrolled out of the rail's nav.
   const updateTipPos = useCallback(() => {
     if (!activeTip || !activeTip.anchor.isConnected) {
-      setTipPos(null);
+      setTipVisible(false);
       return;
     }
     const navEl = navRef.current;
     const itemRect = activeTip.anchor.getBoundingClientRect();
-    // Hide the tooltip if a scrolled nav item has moved outside the visible scroll viewport.
     if (navEl && navEl.contains(activeTip.anchor)) {
       const scrollRect = navEl.getBoundingClientRect();
       if (
@@ -229,16 +221,11 @@ export function Rail({ tablet = false }: RailProps) {
         itemRect.height > 0 &&
         (itemRect.bottom <= scrollRect.top + 2 || itemRect.top >= scrollRect.bottom - 2)
       ) {
-        setTipPos(null);
+        setTipVisible(false);
         return;
       }
     }
-    const railRect = railRef.current?.getBoundingClientRect();
-    const left = Math.round((railRect && railRect.width > 0 ? railRect.right : itemRect.right) + 8);
-    const rawTop = Math.round(itemRect.top + itemRect.height / 2);
-    const maxTop = window.innerHeight > 40 ? window.innerHeight - 20 : rawTop;
-    const top = Math.max(20, Math.min(maxTop, rawTop));
-    setTipPos({ left, top });
+    setTipVisible(true);
   }, [activeTip]);
 
   useLayoutEffect(() => {
@@ -513,19 +500,14 @@ export function Rail({ tablet = false }: RailProps) {
           </button>
         </div>
       </nav>
-      {activeTip && tipPos && typeof document !== 'undefined'
-        ? createPortal(
-            <span
-              id={RAIL_FOCUS_TIP_ID}
-              className="shell-rail__focus-tip"
-              role="tooltip"
-              style={{ left: tipPos.left, top: tipPos.top }}
-            >
-              {activeTip.label}
-            </span>,
-            document.body,
-          )
-        : null}
+      {activeTip && tipVisible ? (
+        <TooltipBubble
+          id={RAIL_FOCUS_TIP_ID}
+          label={activeTip.label}
+          anchor={activeTip.anchor}
+          side="bottom"
+        />
+      ) : null}
     </div>
   );
 }
