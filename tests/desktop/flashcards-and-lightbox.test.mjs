@@ -97,7 +97,33 @@ test('the image lightbox opened from the toolbar closes with one Escape, no popu
   await app.waitFor({ objectName: 'image-embed-0' }, 20_000);
   await app.state(); // starts the focus tracker
 
-  await app.click({ objectName: 'image-toolbar-toggle-0' });
+  // Wait until either the toggle button (normal desktop state) or the toolbar's Open button
+  // (when a CI runner's idle OS cursor happens to hover `.met-img`, hiding `.met-img__bar-toggle`
+  // via `:hover`) is shown, then ensure the toolbar is explicitly toggled open (`barOpen = true`)
+  // so its window-capture Escape listener and `data-bar-open="true"` state are active.
+  await until(
+    async () =>
+      (await app.exists({ objectName: 'image-toolbar-toggle-0' })) ||
+      (await app.exists({ objectName: 'image-open-0' })),
+    'image toolbar toggle or hovered image toolbar is shown',
+    15_000,
+  );
+  if (await app.exists({ objectName: 'image-toolbar-toggle-0' })) {
+    await app.click({ objectName: 'image-toolbar-toggle-0' });
+  } else {
+    let focused = (await app.state()).focusedItem?.objectName ?? null;
+    for (let step = 0; step < 80 && focused !== 'image-embed-0'; step += 1) {
+      const res = await app.key('Shift+Tab');
+      focused = res.focusedItem?.objectName ?? null;
+    }
+    assert.equal(focused, 'image-embed-0', 'Shift+Tab reached the embedded image figure');
+    await app.key('Enter');
+  }
+  await until(
+    async () => (await app.state()).openPopups.some((p) => p.objectName === 'image-toolbar-0'),
+    'image toolbar is explicitly open (data-bar-open=true) before opening the lightbox',
+    15_000,
+  );
   await app.waitFor({ objectName: 'image-open-0' }, 15_000);
   await app.click({ objectName: 'image-open-0' });
   await app.waitFor({ objectName: 'ofm-image-lightbox' }, 15_000);
