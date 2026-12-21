@@ -750,6 +750,21 @@ export async function runDesktopQaSweep(
       await app.idle();
     };
 
+    // Bring an in-page element comfortably into the upper viewport before opening an in-flow
+    // toolbar or popover so short CI runner displays (e.g. 1024x656 macOS, 1028x749 Windows) do
+    // not leave the trigger perched right above the bottom status bar before the probe opens it.
+    const scrollIntoUpperViewport = async (objectName, minClearanceBelow = 280) => {
+      for (let attempt = 0; attempt < 4; attempt += 1) {
+        const [el] = await app.find({ objectName }).catch(() => []);
+        const st = await app.state().catch(() => null);
+        const vh = st?.window?.height ?? 800;
+        if (!el?.geometry || vh - el.geometry.y >= minClearanceBelow) return;
+        const delta = Math.max(120, Math.round(minClearanceBelow - (vh - el.geometry.y) + 60));
+        await app.control.call('scroll', { objectName: 'page-view', dy: delta }).catch(() => {});
+        await app.idle().catch(() => {});
+      }
+    };
+
     const pointInsideRect = (x, y, rect, pad = 12) =>
       Boolean(
         rect &&
@@ -786,6 +801,7 @@ export async function runDesktopQaSweep(
         await openSeededOverviewPage();
         await app.waitFor({ objectName: 'image-embed-0' }, 15_000);
         await app.waitFor({ objectName: 'image-toolbar-toggle-0' }, 15_000);
+        await scrollIntoUpperViewport('image-embed-0', 220);
         return verifyDesktopPopup(app, {
           id: 'image-embed-toolbar',
           openFn: async () => {
@@ -977,6 +993,7 @@ export async function runDesktopQaSweep(
           id: 'table-column-popover',
           openFn: async () => {
             await app.waitFor({ objectName: 'itable-cell-0-0' }, 15_000);
+            await scrollIntoUpperViewport('itable-cell-0-0', 360);
             await app.click({ objectName: 'itable-cell-0-0' });
             await app.waitFor({ objectName: 'itable-col-menu-0' }, 10_000);
             await app.click({ objectName: 'itable-col-menu-0' });

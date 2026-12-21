@@ -28,6 +28,18 @@
       "kind": "contrast",
       "platform": "any",
       "surface": "*",
+      "objectName": "calendar-day-entry > span.voice-meta",
+      "max": 4,
+      "theme": "light",
+      "rule": "DESIGN.md Do's and Don'ts: keep text ≥ 4.5:1, large text ≥ 3:1",
+      "reason": "calendar-day-entry > span.voice-meta measures 4.41:1 against the 4.5:1 of DESIGN.md (text 138 89 0 on 226 221 211 at 12 px in light mode on Android calendar day entries); a first harvest of the probe on 2026-12-21, the fix is a colour token change with before and after pictures in its own pull request. It shows only while an alarm is pending, so it is exempt from the stale check.",
+      "since": "2026-12-21",
+      "optional": true
+    },
+    {
+      "kind": "contrast",
+      "platform": "any",
+      "surface": "*",
       "objectName": "calendar-merged-entry > span.voice-meta",
       "max": 4,
       "theme": "light",
@@ -38,7 +50,7 @@
     },
     {
       "kind": "contrast",
-      "platform": "desktop",
+      "platform": "any",
       "surface": "*",
       "objectName": "inspector > div",
       "max": 4,
@@ -50,7 +62,7 @@
     },
     {
       "kind": "contrast",
-      "platform": "desktop",
+      "platform": "any",
       "surface": "*",
       "objectName": "inspector > span.voice-meta",
       "max": 4,
@@ -75,17 +87,52 @@
       "kind": "contrast",
       "platform": "android",
       "surface": "*",
+      "objectName": "settings-android-perm-* > span",
+      "max": 4,
+      "theme": "light",
+      "rule": "DESIGN.md Do's and Don'ts: keep text ≥ 4.5:1, large text ≥ 3:1",
+      "reason": "settings-android-perm-* > span warning badges (Wymaga zgody) measure 4.41:1 against the 4.5:1 of DESIGN.md (text 138 89 0 on 226 221 211 at 12 px in light mode on Android Settings -> Vault); a first harvest on the API 34 emulator on 2026-12-21, the fix is an amber warning token change in its own PR. Shown only while a permission is ungranted, so it is exempt from the stale check.",
+      "since": "2026-12-21",
+      "optional": true
+    },
+    {
+      "kind": "contrast",
+      "platform": "any",
+      "surface": "*",
       "objectName": "settings-reminders-next > span.voice-meta",
       "max": 1,
       "theme": "light",
       "rule": "DESIGN.md Do's and Don'ts: keep text ≥ 4.5:1, large text ≥ 3:1",
-      "reason": "settings-reminders-next > span.voice-meta measures 4.41:1 against the 4.5:1 of DESIGN.md (text 138 89 0 on 226 221 211 at 12 px in light mode, 1 surface(s)); a first harvest of the probe on 2026-12-21, the fix is a colour token change that needs before and after pictures in its own pull request. It shows only while an alarm is pending, so a run with none leaves this entry unused: it is exempt from the stale check.",
+      "reason": "settings-reminders-next > span.voice-meta measures 4.38 to 4.41:1 against the 4.5:1 of DESIGN.md (text 138 89 0 on 226 220 209..226 221 211 at 12 px in light mode); a first harvest of the probe on 2026-12-21, the fix is a colour token change that needs before and after pictures in its own pull request. It shows only while an alarm is pending, so a run with none leaves this entry unused: it is exempt from the stale check.",
+      "since": "2026-12-21",
+      "optional": true
+    },
+    {
+      "kind": "contrast",
+      "platform": "any",
+      "surface": "*",
+      "objectName": "task-row-* > span.voice-meta",
+      "max": 4,
+      "theme": "light",
+      "rule": "DESIGN.md Do's and Don'ts: keep text ≥ 4.5:1, large text ≥ 3:1",
+      "reason": "task-row-* > span.voice-meta pending alarm chip measures 4.38:1 against the 4.5:1 of DESIGN.md (text 138 89 0 on 226 220 209 at 12 px in light mode on Windows Tasks view); a first harvest of the probe on 2026-12-21, the fix is a colour token change with before and after pictures in its own PR. It shows only while an alarm is pending, so it is exempt from the stale check.",
       "since": "2026-12-21",
       "optional": true
     },
     {
       "kind": "focus-lost",
-      "platform": "desktop",
+      "platform": "android",
+      "surface": "*",
+      "objectName": "allpages-bulk-tag",
+      "max": 1,
+      "theme": "any",
+      "rule": "DESIGN.md Do's and Don'ts: the focus ring visible on every control (the focus comes back)",
+      "reason": "Closing allpages-bulk-tag-popover on Escape unmounts its autoFocused input and drops focus to body instead of returning it to allpages-bulk-tag on Android; harvested on 2026-12-21, the fix belongs in migrating bulk-tag popover onto the shared Popover primitive.",
+      "since": "2026-12-21"
+    },
+    {
+      "kind": "focus-lost",
+      "platform": "any",
       "surface": "*",
       "objectName": "block-actions-*",
       "max": 1,
@@ -96,13 +143,46 @@
     },
     {
       "kind": "focus-lost",
-      "platform": "desktop",
+      "platform": "any",
       "surface": "*",
       "objectName": "journal-jump-btn",
       "max": 1,
       "theme": "any",
       "rule": "DESIGN.md Do's and Don'ts: the focus ring visible on every control (the focus comes back)",
       "reason": "Closing dialog leaves the focus on the page body instead of returning it to its opener journal-jump-btn (a keyboard user is dropped at the page's top); a first harvest of the probe on 2026-12-21, the fix belongs in the overlay primitives work (focus return on useOverlay).",
+      "since": "2026-12-21"
+    },
+    {
+      "kind": "focus-lost",
+      "platform": "android",
+      "surface": "*",
+      "objectName": "mobile-avatar-btn",
+      "max": 4,
+      "theme": "any",
+      "rule": "DESIGN.md Do's and Don'ts: the focus ring visible on every control (the focus comes back)",
+      "reason": "Closing mobile-drawer after navigation or Escape leaves focus on body instead of restoring focus to mobile-avatar-btn on Android; harvested on the API 34 emulator on 2026-12-21, to be fixed when mobile drawer adopts shared focus-return handling.",
+      "since": "2026-12-21"
+    },
+    {
+      "kind": "focus-lost",
+      "platform": "android",
+      "surface": "*",
+      "objectName": "mobile-inspector-btn",
+      "max": 1,
+      "theme": "any",
+      "rule": "DESIGN.md Do's and Don'ts: the focus ring visible on every control (the focus comes back)",
+      "reason": "Closing mobile-inspector sheet leaves focus on body instead of returning it to mobile-inspector-btn on Android; harvested on the API 34 emulator on 2026-12-21, to be fixed when mobile inspector adopts shared focus-return handling.",
+      "since": "2026-12-21"
+    },
+    {
+      "kind": "focus-lost",
+      "platform": "android",
+      "surface": "*",
+      "objectName": "mobile-overflow-btn",
+      "max": 2,
+      "theme": "any",
+      "rule": "DESIGN.md Do's and Don'ts: the focus ring visible on every control (the focus comes back)",
+      "reason": "Closing mobile-overflow-menu leaves focus on body instead of returning it to mobile-overflow-btn on Android; harvested on the API 34 emulator on 2026-12-21, to be fixed when mobile overflow menu adopts the shared Menu primitive.",
       "since": "2026-12-21"
     },
     {
@@ -114,6 +194,17 @@
       "theme": "any",
       "rule": "DESIGN.md Do's and Don'ts: the focus ring visible on every control (the focus comes back)",
       "reason": "Closing page-desktop-more-menu leaves the focus on the page body instead of returning it to its opener page-desktop-more-btn (a keyboard user is dropped at the page's top); a first harvest of the probe on 2026-12-21, the fix belongs in the overlay primitives work (focus return on useOverlay).",
+      "since": "2026-12-21"
+    },
+    {
+      "kind": "focus-lost",
+      "platform": "android",
+      "surface": "*",
+      "objectName": "page-mobile-actions-btn",
+      "max": 1,
+      "theme": "any",
+      "rule": "DESIGN.md Do's and Don'ts: the focus ring visible on every control (the focus comes back)",
+      "reason": "Closing page-mobile-menu sheet leaves focus on body instead of returning it to page-mobile-actions-btn on Android; harvested on the API 34 emulator on 2026-12-21, to be fixed when page actions sheet adopts shared focus-return handling.",
       "since": "2026-12-21"
     },
     {
@@ -143,10 +234,10 @@
       "platform": "android",
       "surface": "*",
       "objectName": "allpages-row-*",
-      "max": 8,
+      "max": 10,
       "theme": "any",
       "rule": "DESIGN.md Folds: a control shown on hover alone is undiscoverable by sight; touch has no hover",
-      "reason": "Controls named allpages-row-* stay at opacity 0 until .ap-row:hover .ap-row__check (seen on 1 surface(s), at most 6 in one read): a phone has no hover, so a user cannot see them before touching blind; first harvest of the probe on 2026-12-21, each fix needs a phone-first way to reach the control and its own pull request with pictures.",
+      "reason": "Controls named allpages-row-* stay at opacity 0 until .ap-row:hover .ap-row__check (seen on 1 surface(s), up to 9 in one read on the Android emulator): a phone has no hover, so outside Select mode the stylesheet still reveals them on hover; first harvest of the probe on 2026-12-21.",
       "since": "2026-12-21"
     },
     {
@@ -187,10 +278,10 @@
       "platform": "android",
       "surface": "*",
       "objectName": "task-row-*",
-      "max": 17,
+      "max": 22,
       "theme": "any",
       "rule": "DESIGN.md Folds: a control shown on hover alone is undiscoverable by sight; touch has no hover",
-      "reason": "Controls named task-row-* stay at opacity 0 until .task-row:hover .task-row__actions (seen on 1 surface(s), at most 13 in one read): a phone has no hover, so a user cannot see them before touching blind; first harvest of the probe on 2026-12-21, each fix needs a phone-first way to reach the control and its own pull request with pictures.",
+      "reason": "Controls named task-row-* stay at opacity 0 until .task-row:hover .task-row__actions (seen on 3 surface(s), up to 19 in one read on the Android emulator): a phone has no hover, so a user cannot see them before touching blind; first harvest of the probe on 2026-12-21, each fix needs a phone-first way to reach the control and its own pull request with pictures.",
       "since": "2026-12-21"
     },
     {
@@ -220,10 +311,10 @@
       "platform": "android",
       "surface": "*",
       "objectName": "agents-*",
-      "max": 8,
+      "max": 10,
       "theme": "any",
       "rule": "DESIGN.md Do's and Don'ts: touch targets ≥ 44 px",
-      "reason": "Phone controls named agents-* measure 92.1 to 193.8 x 28 to 36 px, under the 44 px of DESIGN.md (seen on 1 surface(s), at most 6 in one read); a first harvest of the probe on 2026-12-21, to be burned down by the touch-target token work, each fix its own pull request with before and after pictures.",
+      "reason": "Phone controls named agents-* measure 92.1 to 193.8 x 28 to 36 px, under the 44 px of DESIGN.md (seen on 1 surface(s), up to 9 in one read on the Android emulator); a first harvest of the probe on 2026-12-21, to be burned down by the touch-target token work, each fix its own pull request with before and after pictures.",
       "since": "2026-12-21"
     },
     {
@@ -253,10 +344,10 @@
       "platform": "android",
       "surface": "*",
       "objectName": "allpages-*",
-      "max": 18,
+      "max": 26,
       "theme": "any",
       "rule": "DESIGN.md Do's and Don'ts: touch targets ≥ 44 px",
-      "reason": "Phone controls named allpages-* measure 75 to 380 x 25 to 40 px, under the 44 px of DESIGN.md (seen on 1 surface(s), at most 14 in one read); a first harvest of the probe on 2026-12-21, to be burned down by the touch-target token work, each fix its own pull request with before and after pictures.",
+      "reason": "Phone controls named allpages-* measure 75 to 380 x 25 to 40 px, under the 44 px of DESIGN.md (seen on 2 surface(s), up to 23 in one read with bulk bar and tag popover open on Android); a first harvest of the probe on 2026-12-21, to be burned down by the touch-target token work, each fix its own pull request with before and after pictures.",
       "since": "2026-12-21"
     },
     {
@@ -318,11 +409,22 @@
       "kind": "target-size",
       "platform": "android",
       "surface": "*",
-      "objectName": "calendar-*",
-      "max": 18,
+      "objectName": "cal-add-*",
+      "max": 4,
       "theme": "any",
       "rule": "DESIGN.md Do's and Don'ts: touch targets ≥ 44 px",
-      "reason": "Phone controls named calendar-* measure 22 to 145.4 x 25.3 to 52 px, under the 44 px of DESIGN.md (seen on 1 surface(s), at most 14 in one read); a first harvest of the probe on 2026-12-21, to be burned down by the touch-target token work, each fix its own pull request with before and after pictures.",
+      "reason": "Phone controls named cal-add-* (date and time inputs in calendar-add-dialog) measure 380.2 x 34 px, under the 44 px of DESIGN.md (harvested on the API 34 emulator on 2026-12-21); to be burned down by the touch-target token work.",
+      "since": "2026-12-21"
+    },
+    {
+      "kind": "target-size",
+      "platform": "android",
+      "surface": "*",
+      "objectName": "calendar-*",
+      "max": 24,
+      "theme": "any",
+      "rule": "DESIGN.md Do's and Don'ts: touch targets ≥ 44 px",
+      "reason": "Phone controls named calendar-* measure 22 to 145.4 x 18 to 52 px, under the 44 px of DESIGN.md (seen on 2 surface(s), up to 21 in one read including calendar-add-dialog on Android); a first harvest of the probe on 2026-12-21, to be burned down by the touch-target token work, each fix its own pull request with before and after pictures.",
       "since": "2026-12-21"
     },
     {
@@ -417,11 +519,22 @@
       "kind": "target-size",
       "platform": "android",
       "surface": "*",
-      "objectName": "graph-*",
-      "max": 9,
+      "objectName": "global-replace-*",
+      "max": 6,
       "theme": "any",
       "rule": "DESIGN.md Do's and Don'ts: touch targets ≥ 44 px",
-      "reason": "Phone controls named graph-* measure 41.5 to 122.8 x 25.2 to 28.6 px, under the 44 px of DESIGN.md (seen on 1 surface(s), at most 7 in one read); a first harvest of the probe on 2026-12-21, to be burned down by the touch-target token work, each fix its own pull request with before and after pictures.",
+      "reason": "Phone controls inside global-replace-modal measure 32 x 32 to 304.2 x 34 px, under the 44 px of DESIGN.md (harvested on the API 34 emulator on 2026-12-21); to be burned down by the touch-target token work.",
+      "since": "2026-12-21"
+    },
+    {
+      "kind": "target-size",
+      "platform": "android",
+      "surface": "*",
+      "objectName": "graph-*",
+      "max": 12,
+      "theme": "any",
+      "rule": "DESIGN.md Do's and Don'ts: touch targets ≥ 44 px",
+      "reason": "Phone controls named graph-* measure 41.5 to 122.8 x 25.2 to 28.6 px, under the 44 px of DESIGN.md (seen on 1 surface(s), up to 11 in one read on the Android emulator); a first harvest of the probe on 2026-12-21, to be burned down by the touch-target token work, each fix its own pull request with before and after pictures.",
       "since": "2026-12-21"
     },
     {
@@ -429,10 +542,21 @@
       "platform": "android",
       "surface": "*",
       "objectName": "gym-*",
-      "max": 15,
+      "max": 20,
       "theme": "any",
       "rule": "DESIGN.md Do's and Don'ts: touch targets ≥ 44 px",
-      "reason": "Phone controls named gym-* measure 33 to 348 x 26 to 34 px, under the 44 px of DESIGN.md (seen on 2 surface(s), at most 12 in one read); a first harvest of the probe on 2026-12-21, to be burned down by the touch-target token work, each fix its own pull request with before and after pictures.",
+      "reason": "Phone controls named gym-* measure 33 to 348 x 25 to 34 px, under the 44 px of DESIGN.md (seen on 2 surface(s), up to 18 in one read on the Android emulator); a first harvest of the probe on 2026-12-21, to be burned down by the touch-target token work, each fix its own pull request with before and after pictures.",
+      "since": "2026-12-21"
+    },
+    {
+      "kind": "target-size",
+      "platform": "android",
+      "surface": "*",
+      "objectName": "habit-*",
+      "max": 36,
+      "theme": "any",
+      "rule": "DESIGN.md Do's and Don'ts: touch targets ≥ 44 px",
+      "reason": "Phone controls named habit-* (heatmap dots 14 x 14 px, edit buttons 28 x 28 px, numeric steppers 40 x 40 px) are under the 44 px of DESIGN.md (up to 33 in one read on Android destinations/habits on 2026-12-21); to be burned down by the touch-target token work.",
       "since": "2026-12-21"
     },
     {
@@ -440,10 +564,32 @@
       "platform": "android",
       "surface": "*",
       "objectName": "habits-*",
-      "max": 3,
+      "max": 8,
       "theme": "any",
       "rule": "DESIGN.md Do's and Don'ts: touch targets ≥ 44 px",
-      "reason": "Phone controls named habits-* measure 117 to 256.2 x 28 px, under the 44 px of DESIGN.md (seen on 1 surface(s), at most 2 in one read); a first harvest of the probe on 2026-12-21, to be burned down by the touch-target token work, each fix its own pull request with before and after pictures.",
+      "reason": "Phone controls named habits-* measure 108.8 to 256.2 x 21 to 28 px, under the 44 px of DESIGN.md (seen on 1 surface(s), up to 6 in one read on the Android emulator); a first harvest of the probe on 2026-12-21, to be burned down by the touch-target token work, each fix its own pull request with before and after pictures.",
+      "since": "2026-12-21"
+    },
+    {
+      "kind": "target-size",
+      "platform": "android",
+      "surface": "*",
+      "objectName": "input.palette-input",
+      "max": 2,
+      "theme": "any",
+      "rule": "DESIGN.md Do's and Don'ts: touch targets ≥ 44 px",
+      "reason": "The command palette and quick switcher input (input.palette-input) measures 282.1 x 26 px on the Android emulator, under the 44 px of DESIGN.md (harvested on 2026-12-21); to be burned down by the touch-target token work.",
+      "since": "2026-12-21"
+    },
+    {
+      "kind": "target-size",
+      "platform": "android",
+      "surface": "*",
+      "objectName": "inspector*",
+      "max": 12,
+      "theme": "any",
+      "rule": "DESIGN.md Do's and Don'ts: touch targets ≥ 44 px",
+      "reason": "Phone controls inside mobile inspector (inspector > button.b-btn at 28 px height and inspector-week day cells at 41.7 px width) are under the 44 px of DESIGN.md (up to 9 in one read on Android on 2026-12-21); to be burned down by the touch-target token work.",
       "since": "2026-12-21"
     },
     {
@@ -462,10 +608,10 @@
       "platform": "android",
       "surface": "*",
       "objectName": "journal-*",
-      "max": 7,
+      "max": 28,
       "theme": "any",
       "rule": "DESIGN.md Do's and Don'ts: touch targets ≥ 44 px",
-      "reason": "Phone controls named journal-* measure 34 to 155.8 x 20.3 to 34 px, under the 44 px of DESIGN.md (seen on 1 surface(s), at most 5 in one read); a first harvest of the probe on 2026-12-21, to be burned down by the touch-target token work, each fix its own pull request with before and after pictures.",
+      "reason": "Phone controls named journal-* (inline tags, links, fold buttons, and journal-jump-dialog inputs/shortcuts) measure 1.2 to 380.2 x 3 to 34 px, under the 44 px of DESIGN.md (up to 24 in one read on Android); a first harvest of the probe on 2026-12-21, to be burned down by the touch-target token work.",
       "since": "2026-12-21"
     },
     {
@@ -473,10 +619,32 @@
       "platform": "android",
       "surface": "*",
       "objectName": "mobile-*",
-      "max": 7,
+      "max": 12,
       "theme": "any",
       "rule": "DESIGN.md Do's and Don'ts: touch targets ≥ 44 px",
-      "reason": "Phone controls named mobile-* measure 38 to 83.1 x 29 to 44 px, under the 44 px of DESIGN.md (seen on 37 surface(s), at most 5 in one read); a first harvest of the probe on 2026-12-21, to be burned down by the touch-target token work, each fix its own pull request with before and after pictures.",
+      "reason": "Phone controls named mobile-* (top bar buttons and mobile-pill items at 40 px height) measure 38 to 116.1 x 29 to 44 px, under the 44 px of DESIGN.md (up to 10 in one read on Android); a first harvest of the probe on 2026-12-21, to be burned down by the touch-target token work.",
+      "since": "2026-12-21"
+    },
+    {
+      "kind": "target-size",
+      "platform": "android",
+      "surface": "*",
+      "objectName": "notif-*",
+      "max": 2,
+      "theme": "any",
+      "rule": "DESIGN.md Do's and Don'ts: touch targets ≥ 44 px",
+      "reason": "Phone controls named notif-* (notif-mark-all-read-btn in notification-center-popover) measure 242.1 x 28 px, under the 44 px of DESIGN.md (harvested on the API 34 emulator on 2026-12-21); to be burned down by the touch-target token work.",
+      "since": "2026-12-21"
+    },
+    {
+      "kind": "target-size",
+      "platform": "android",
+      "surface": "*",
+      "objectName": "notification-center-*",
+      "max": 2,
+      "theme": "any",
+      "rule": "DESIGN.md Do's and Don'ts: touch targets ≥ 44 px",
+      "reason": "The close button inside notification-center-popover measures 32 x 32 px on Android, under the 44 px of DESIGN.md (harvested on the API 34 emulator on 2026-12-21); to be burned down by the touch-target token work.",
       "since": "2026-12-21"
     },
     {
@@ -495,10 +663,21 @@
       "platform": "android",
       "surface": "*",
       "objectName": "page-*",
-      "max": 12,
+      "max": 18,
       "theme": "any",
       "rule": "DESIGN.md Do's and Don'ts: touch targets ≥ 44 px",
-      "reason": "Phone controls named page-* measure 30 to 380 x 25 to 38 px, under the 44 px of DESIGN.md (seen on 1 surface(s), at most 9 in one read); a first harvest of the probe on 2026-12-21, to be burned down by the touch-target token work, each fix its own pull request with before and after pictures.",
+      "reason": "Phone controls named page-* measure 30 to 380 x 25 to 38 px, under the 44 px of DESIGN.md (seen on 2 surface(s), up to 15 in one read on Android including inline links inside page-view); a first harvest of the probe on 2026-12-21, to be burned down by the touch-target token work.",
+      "since": "2026-12-21"
+    },
+    {
+      "kind": "target-size",
+      "platform": "android",
+      "surface": "*",
+      "objectName": "palette-*",
+      "max": 2,
+      "theme": "any",
+      "rule": "DESIGN.md Do's and Don'ts: touch targets ≥ 44 px",
+      "reason": "Phone controls named palette-* (palette-close-btn) measure 38 x 38 px on the Android emulator, under the 44 px of DESIGN.md (harvested on 2026-12-21); to be burned down by the touch-target token work.",
       "since": "2026-12-21"
     },
     {
@@ -510,6 +689,17 @@
       "theme": "any",
       "rule": "DESIGN.md Do's and Don'ts: touch targets ≥ 44 px",
       "reason": "Phone controls named pdf-* measure 32 to 297 x 28 to 33 px, under the 44 px of DESIGN.md (seen on 1 surface(s), at most 7 in one read); a first harvest of the probe on 2026-12-21, to be burned down by the touch-target token work, each fix its own pull request with before and after pictures.",
+      "since": "2026-12-21"
+    },
+    {
+      "kind": "target-size",
+      "platform": "android",
+      "surface": "*",
+      "objectName": "replace-toggle-*",
+      "max": 4,
+      "theme": "any",
+      "rule": "DESIGN.md Do's and Don'ts: touch targets ≥ 44 px",
+      "reason": "Phone controls named replace-toggle-* (case/regex buttons in global-replace-modal) measure 32 x 32 px on the Android emulator, under the 44 px of DESIGN.md (harvested on 2026-12-21); to be burned down by the touch-target token work.",
       "since": "2026-12-21"
     },
     {
@@ -549,6 +739,17 @@
       "kind": "target-size",
       "platform": "android",
       "surface": "*",
+      "objectName": "switcher-*",
+      "max": 2,
+      "theme": "any",
+      "rule": "DESIGN.md Do's and Don'ts: touch targets ≥ 44 px",
+      "reason": "Phone controls named switcher-* (switcher-close-btn) measure 38 x 38 px on the Android emulator, under the 44 px of DESIGN.md (harvested on 2026-12-21); to be burned down by the touch-target token work.",
+      "since": "2026-12-21"
+    },
+    {
+      "kind": "target-size",
+      "platform": "android",
+      "surface": "*",
       "objectName": "sync-*",
       "max": 10,
       "theme": "any",
@@ -572,10 +773,10 @@
       "platform": "android",
       "surface": "*",
       "objectName": "task-*",
-      "max": 8,
+      "max": 14,
       "theme": "any",
       "rule": "DESIGN.md Do's and Don'ts: touch targets ≥ 44 px",
-      "reason": "Phone controls named task-* measure 70 to 217 x 16.5 to 22 px, under the 44 px of DESIGN.md (seen on 1 surface(s), at most 6 in one read); a first harvest of the probe on 2026-12-21, to be burned down by the touch-target token work, each fix its own pull request with before and after pictures.",
+      "reason": "Phone controls named task-* measure 52 to 217 x 16.5 to 22 px, under the 44 px of DESIGN.md (seen on 2 surface(s), up to 10 in one read on the Android emulator); a first harvest of the probe on 2026-12-21, to be burned down by the touch-target token work.",
       "since": "2026-12-21"
     },
     {
@@ -583,10 +784,21 @@
       "platform": "android",
       "surface": "*",
       "objectName": "tasks-*",
-      "max": 15,
+      "max": 26,
       "theme": "any",
       "rule": "DESIGN.md Do's and Don'ts: touch targets ≥ 44 px",
-      "reason": "Phone controls named tasks-* measure 40 to 380 x 25 to 42 px, under the 44 px of DESIGN.md (seen on 1 surface(s), at most 12 in one read); a first harvest of the probe on 2026-12-21, to be burned down by the touch-target token work, each fix its own pull request with before and after pictures.",
+      "reason": "Phone controls named tasks-* measure 40 to 380 x 25 to 42 px, under the 44 px of DESIGN.md (seen on 2 surface(s), up to 24 in one read with tasks-filter-panel open on Android); a first harvest of the probe on 2026-12-21, to be burned down by the touch-target token work.",
+      "since": "2026-12-21"
+    },
+    {
+      "kind": "target-size",
+      "platform": "android",
+      "surface": "*",
+      "objectName": "vault-*",
+      "max": 6,
+      "theme": "any",
+      "rule": "DESIGN.md Do's and Don'ts: touch targets ≥ 44 px",
+      "reason": "Phone controls named vault-* (vault-switcher-modal close button and vault-create-form inputs) measure 32 x 32 to 349.1 x 34 px on the Android emulator, under the 44 px of DESIGN.md (harvested on 2026-12-21); to be burned down by the touch-target token work.",
       "since": "2026-12-21"
     },
     {
