@@ -51,6 +51,7 @@ import {
   SettingsSwitchRow,
   useSaveStatus,
 } from './SettingsM7Primitives';
+import { AndroidBatteryOptimizationRow } from './AndroidBatteryOptimizationRow';
 
 export interface AndroidPermissionRowItem {
   kind: AndroidPermissionKind;
@@ -1177,7 +1178,12 @@ export function SettingsAndroidSection({
               </div>
             ) : null}
 
-            <p className="sp-hint">{t('androidSetBgHint')}</p>
+            <div className="sheet-divider" />
+
+            <AndroidBatteryOptimizationRow
+              isAndroid={isAndroid}
+              testIdPrefix="settings-android-battery"
+            />
 
             <div className="sheet-divider" />
 

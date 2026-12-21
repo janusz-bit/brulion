@@ -1882,6 +1882,16 @@ export const de: TranslationDict = {
   settingsRemindersChannelReminders: 'Erinnerungen',
   settingsRemindersChannelAlarms: 'Wecker',
   settingsRemindersChannelMissedAlarms: 'Verpasste Wecker',
+  settingsRemindersBatteryTitle: 'Akkuoptimierung',
+  settingsRemindersBatteryExempt: 'Nicht eingeschränkt',
+  settingsRemindersBatteryOptimized: 'Optimiert',
+  settingsRemindersBatteryChecking: 'Wird geprüft…',
+  settingsRemindersBatteryExemptDesc:
+    'Nicht eingeschränkt — Android verzögert Erinnerungen und Wecker nicht zum Akkusparen.',
+  settingsRemindersBatteryOptimizedDesc:
+    'Android kann Erinnerungen, Wecker und Hintergrundprüfungen verzögern, um Akku zu sparen.',
+  settingsRemindersBatteryCheckingDesc: 'Status der Android-Akkuoptimierung wird geprüft…',
+  settingsRemindersBatteryOpenBtn: 'Akkueinstellungen',
   settingsRemindersTestGroup: 'Test',
   settingsRemindersTestTitle: 'Test senden',
   settingsRemindersTestDesc: 'Prüft, ob dieses Gerät eine Erinnerung anzeigen und einen Wecker auslösen kann.',

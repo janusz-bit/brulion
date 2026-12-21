@@ -70,6 +70,18 @@ pub(crate) async fn request_full_screen_intent<R: Runtime>(
     Ok(())
 }
 
+pub(crate) async fn is_ignoring_battery_optimizations<R: Runtime>(
+    _app: &AppHandle<R>,
+) -> Result<Granted, String> {
+    Ok(GRANTED)
+}
+
+pub(crate) async fn open_battery_optimization_settings<R: Runtime>(
+    _app: &AppHandle<R>,
+) -> Result<(), String> {
+    Ok(())
+}
+
 pub(crate) async fn schedule_reminders<R: Runtime>(
     _app: &AppHandle<R>,
     _items: Vec<AndroidReminder>,

@@ -45,7 +45,7 @@ The bell in the top bar (on a phone it shows while something is unread; else **M
 ## Reminders from other devices
 A reminder added on a computer (or by an AI agent with `brulion-cli`) reaches the phone together with the note, through Syncthing or Nextcloud. On Android it rings even when Brulion is closed: every now and then the phone checks the notes in the background by itself — with Nextcloud it syncs them first — and sets up what it finds. New reminders get added, and the ones deleted or moved on the computer disappear or move.
 - How often is chosen in *Settings → Reminders → Check notes in the background*: every 15 minutes, every 30 minutes (the default), every hour or never. Below this setting you see when the last check happened.
-- Android may postpone the check when the phone has been lying unused for a long time (even by an hour or more), so a reminder “in 10 minutes” may not make it, while one for tomorrow morning will. Setting Brulion's battery usage to “Unrestricted” helps.
+- Android may postpone the check or delay reminders when the phone has been lying unused for a long time (even by an hour or more), so a reminder “in 10 minutes” may not make it, while one for tomorrow morning will. *Settings → Reminders* (under **Delivery**) and *Settings → Android → Background services* show Brulion's **Battery optimisation** status (**Unrestricted** or **Optimised**) and offer a **Battery settings** button that opens Android's battery-optimisation list so you can set Brulion to “Unrestricted”.
 - When the notebook can't be read (e.g. the memory card is removed), the reminders already set stay unchanged.
 
 ## Which notebook reminds you

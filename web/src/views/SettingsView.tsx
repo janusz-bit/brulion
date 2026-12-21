@@ -2979,6 +2979,14 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
       ...(isAndroid
         ? [
             {
+              id: 'reminders-battery-optimization',
+              section: 'reminders' as SettingsSection,
+              title: t('settingsRemindersBatteryTitle'),
+              description: t('settingsRemindersBatteryOptimizedDesc'),
+              keywords:
+                'battery bateria akku optimisation optimization doze late delay opoznione przypomnienia',
+            },
+            {
               id: 'reminders-channels',
               section: 'reminders' as SettingsSection,
               title: t('settingsRemindersChannelsTitle'),

@@ -17,6 +17,8 @@ return neutral values.
 - `allow-request-exact-alarms`
 - `allow-can-use-full-screen-intent`
 - `allow-request-full-screen-intent`
+- `allow-is-ignoring-battery-optimizations`
+- `allow-open-battery-optimization-settings`
 - `allow-schedule-reminders`
 - `allow-open-notification-channel`
 - `allow-take-activation`
@@ -321,6 +323,32 @@ Denies the is_device_secure command without any pre-configured scope.
 <tr>
 <td>
 
+`brulion-android:allow-is-ignoring-battery-optimizations`
+
+</td>
+<td>
+
+Enables the is_ignoring_battery_optimizations command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`brulion-android:deny-is-ignoring-battery-optimizations`
+
+</td>
+<td>
+
+Denies the is_ignoring_battery_optimizations command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
 `brulion-android:allow-is-play-build`
 
 </td>
@@ -392,6 +420,32 @@ Enables the notification_permission command without any pre-configured scope.
 <td>
 
 Denies the notification_permission command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`brulion-android:allow-open-battery-optimization-settings`
+
+</td>
+<td>
+
+Enables the open_battery_optimization_settings command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`brulion-android:deny-open-battery-optimization-settings`
+
+</td>
+<td>
+
+Denies the open_battery_optimization_settings command without any pre-configured scope.
 
 </td>
 </tr>

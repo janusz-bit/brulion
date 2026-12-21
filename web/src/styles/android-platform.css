@@ -39,7 +39,8 @@
 
 @media (max-width: 720px) {
   .sa-card .b-btn--sm,
-  .sa-copy {
+  .sa-copy,
+  .sa-battery-btn {
     min-height: var(--brulion-touch-target);
   }
   .sa-actions > .b-btn {
@@ -58,6 +59,10 @@
     min-height: var(--brulion-touch-target);
     flex-shrink: 0;
   }
+}
+
+:root[data-mobile-shell='true'] .sa-battery-btn {
+  min-height: var(--brulion-touch-target);
 }
 
 :root[data-mobile-shell='true'] .sa-stack .sheet-row > .b-segmented {

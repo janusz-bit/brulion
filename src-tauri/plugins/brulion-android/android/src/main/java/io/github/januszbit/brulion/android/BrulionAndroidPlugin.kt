@@ -607,6 +607,17 @@ class BrulionAndroidPlugin(private val activity: Activity) : Plugin(activity) {
     invoke.resolve()
   }
 
+  @Command
+  fun isIgnoringBatteryOptimizations(invoke: Invoke) {
+    invoke.resolve(granted(BatteryOptimization.isIgnoring(activity)))
+  }
+
+  @Command
+  fun openBatteryOptimizationSettings(invoke: Invoke) {
+    BatteryOptimization.open(activity)
+    invoke.resolve()
+  }
+
   // ---------------------------------------------------------------------------------------------
   // Reminders & Chrome
   // ---------------------------------------------------------------------------------------------

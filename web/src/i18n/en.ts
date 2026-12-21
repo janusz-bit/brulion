@@ -1879,6 +1879,16 @@ export const en: TranslationDict = {
   settingsRemindersChannelReminders: 'Reminders',
   settingsRemindersChannelAlarms: 'Alarms',
   settingsRemindersChannelMissedAlarms: 'Missed alarms',
+  settingsRemindersBatteryTitle: 'Battery optimisation',
+  settingsRemindersBatteryExempt: 'Unrestricted',
+  settingsRemindersBatteryOptimized: 'Optimised',
+  settingsRemindersBatteryChecking: 'Checking…',
+  settingsRemindersBatteryExemptDesc:
+    'Unrestricted — Android will not delay reminders or alarms to save battery.',
+  settingsRemindersBatteryOptimizedDesc:
+    'Android may delay reminders, alarms and background checks to save battery.',
+  settingsRemindersBatteryCheckingDesc: 'Checking Android battery optimisation status…',
+  settingsRemindersBatteryOpenBtn: 'Battery settings',
   settingsRemindersTestGroup: 'Test',
   settingsRemindersTestTitle: 'Send a test',
   settingsRemindersTestDesc: 'Checks that this device can show a reminder and ring an alarm.',

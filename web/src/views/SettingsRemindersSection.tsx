@@ -18,6 +18,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent }
 import { Badge, Button, Chip, SegmentedControl } from '@/components';
 import { normalizePolishCountdown } from '@/i18n';
 import { useI18n } from '@/i18n/useI18n';
+import { AndroidBatteryOptimizationRow } from './AndroidBatteryOptimizationRow';
 import {
   dismissMissedReminder,
   getBrowserNotificationState,
@@ -573,6 +574,7 @@ export function SettingsRemindersSection({
   const showStatusCard =
     shouldShowRow('reminders-enabled') ||
     shouldShowRow('reminders-delivery') ||
+    (isAndroid && shouldShowRow('reminders-battery-optimization')) ||
     shouldShowRow('reminders-upcoming');
   const showTimingCard =
     shouldShowRow('reminders-snooze') ||
@@ -944,6 +946,17 @@ export function SettingsRemindersSection({
                   </Badge>
                 )}
               </div>
+            </>
+          ) : null}
+
+          {isAndroid && shouldShowRow('reminders-battery-optimization') ? (
+            <>
+              <div className="sheet-divider" />
+              <AndroidBatteryOptimizationRow
+                isAndroid={isAndroid}
+                highlighted={isRowHighlighted('reminders-battery-optimization')}
+                testIdPrefix="settings-reminders-battery"
+              />
             </>
           ) : null}
 
