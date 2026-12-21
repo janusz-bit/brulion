@@ -123,6 +123,7 @@ describe('ipcDomBridge layoutHealth popup & hover-toolbar diagnostics', () => {
       <div role="menu" data-testid="gallery-menu-preview" data-placement="inline" aria-label="Podgląd menu żółć">
         <button type="button" role="menuitem" data-testid="gallery-menu-item">Pozycja</button>
       </div>
+      <span role="tooltip" class="b-tooltip b-tooltip--inline" data-testid="gallery-tooltip-preview">Podpowiedź żółć</span>
       <div role="menu" data-testid="real-menu" data-placement="below" aria-label="Prawdziwe menu">
         <button type="button" role="menuitem" data-testid="real-menu-item">Pozycja</button>
       </div>
@@ -133,6 +134,7 @@ describe('ipcDomBridge layoutHealth popup & hover-toolbar diagnostics', () => {
     const realItem = document.querySelector('[data-testid="real-menu-item"]')!;
     setRect(preview, 300, 700, 400, 400); // hangs off the window like a preview in a scrolled gallery
     setRect(previewItem, 308, 710, 384, 32);
+    setRect(document.querySelector('[data-testid="gallery-tooltip-preview"]')!, 1100, 790, 200, 24);
     setRect(real, 300, 700, 400, 400);
     setRect(realItem, 308, 710, 384, 32);
     document.elementFromPoint = vi.fn(() => previewItem);

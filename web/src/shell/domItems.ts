@@ -353,10 +353,12 @@ export const POPUPS =
   '[role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"], dialog[open]';
 
 /**
- * A static preview that opens in place (`Popover`/`Menu` with `strategy="inline"`, as the component
- * gallery draws them) is part of the page's flow, not a window over it: it is no popup to clip.
+ * A static preview that opens in place (`Popover`/`Menu` with `strategy="inline"` carry
+ * `data-placement="inline"`, an inline `TooltipBubble` the class `b-tooltip--inline`, as the
+ * component gallery draws them) is part of the page's flow, not a window over it: it is no popup to
+ * clip.
  */
-const NOT_INLINE_PREVIEW = ':not([data-placement="inline"])';
+const NOT_INLINE_PREVIEW = ':not([data-placement="inline"]):not(.b-tooltip--inline)';
 
 /** The menus, popovers and tooltips whose geometry the layout probe checks. */
 export const POPUP_HEALTH_SELECTOR = [
