@@ -1,0 +1,106 @@
+[
+  {
+    "scenario": "agent-start",
+    "scores": {
+      "A": {"hierarchy": 8, "consistency": 8, "clarity": 8, "navigation": 8, "efficiency": 7, "feedback": 7, "accessibility": 6, "aesthetics": 8, "onboarding": null, "mobile": null},
+      "B": {"hierarchy": 7, "consistency": 5, "clarity": 6, "navigation": 7, "efficiency": 6, "feedback": 6, "accessibility": 6, "aesthetics": 7, "onboarding": null, "mobile": null}
+    },
+    "reasons": {
+      "A": "One click on 'New thread in pantry' gives a calm centred composer with the cursor already in it (A2/A3), and the send button turns blue once text is typed. Weak points: every new thread starts at 'Full access', so a safer mode needs two extra clicks the step count hides, and the small grey footer text (checkout, branch, access) has low contrast.",
+      "B": "Suggestion chips and the project picker in the heading ('What should we build in pantry?') help, and the new thread appears at once in the sidebar (B3). But it takes a trip from the notes screen to Agents plus a click into the field, because the new thread does not focus its composer. The sidebar labels the new thread 'Antigravity' while the composer says 'Bench Agent', and the model picker shown in B2 is missing in B3."
+    },
+    "best": "A",
+    "worst_problems": [
+      {"app": "B", "screen": "agent-start-B-03.png", "problem": "The new thread's sidebar chip says 'Antigravity' but the composer's agent picker says 'Bench Agent', and the model picker shown on the previous screen is gone, so it is unclear which agent will run.", "fix": "Show the composer's actual agent and model in the sidebar chip, and keep the model picker visible in a new thread's composer."},
+      {"app": "B", "screen": "agent-start-B-03.png", "problem": "'+ New project thread' opens a thread whose message field has no keyboard focus, which costs an extra click.", "fix": "Focus the composer automatically when a new thread opens."},
+      {"app": "A", "screen": "agent-start-A-02.png", "problem": "A new thread defaults to 'Full access', shown only as tiny grey footer text, so a user can send an unsupervised task without noticing.", "fix": "Remember the last access mode, or make it a visible control with clear contrast next to the send button."}
+    ]
+  },
+  {
+    "scenario": "theme",
+    "scores": {
+      "A": {"hierarchy": 8, "consistency": 7, "clarity": 7, "navigation": 7, "efficiency": 4, "feedback": 8, "accessibility": 6, "aesthetics": 8, "onboarding": null, "mobile": null},
+      "B": {"hierarchy": 6, "consistency": 6, "clarity": 6, "navigation": 7, "efficiency": 5, "feedback": 7, "accessibility": 6, "aesthetics": 6, "onboarding": null, "mobile": null},
+      "C": {"hierarchy": 8, "consistency": 8, "clarity": 8, "navigation": 8, "efficiency": 10, "feedback": 9, "accessibility": 7, "aesthetics": 8, "onboarding": null, "mobile": null}
+    },
+    "reasons": {
+      "A": "The Appearance page is a well-laid-out set of preview cards for System, Light and Dark, and it applies the change at once (A5). But searching 'theme' in the palette only offers colour themes (T3 Code, T3 Chat, Grove), with no light/dark command, so the user gives up and goes through Settings → Appearance → Light: six steps.",
+      "B": "The result is clean, and the palette has a 'Toggle light/dark mode' command (B3). But it does not match 'theme': the only hit, 'Change theme…', is a different thing, and the user has to guess the word 'dark'. The palette shows only one row per query and gives no hint of the current mode.",
+      "C": "Typing 'theme' puts 'Switch to light theme (Papier 2)' first, under an 'Appearance' group, with 'follow the system' beside it, and Enter switches the whole UI (C2→C3) in three steps. The light screen keeps the same layout and accent colours. One small issue: the long 'Custom theme pages' description is cut off with an ellipsis."
+    },
+    "best": "C",
+    "worst_problems": [
+      {"app": "A", "screen": "theme-A-02.png", "problem": "Searching 'theme' lists colour themes and the theme editor, but no light/dark mode switch, so a common action needs three clicks into Settings.", "fix": "Add 'Switch to light / dark / system colour scheme' palette commands that match 'theme', 'light', 'dark' and 'mode'."},
+      {"app": "B", "screen": "theme-B-02.png", "problem": "The light/dark toggle is not found by 'theme'; the user has to know the word 'dark'.", "fix": "Add 'theme' and 'appearance' as aliases of 'Toggle light/dark mode', and name the target mode in the row (e.g. 'Switch to light mode')."},
+      {"app": "C", "screen": "theme-C-02.png", "problem": "The secondary line of 'Custom theme pages' is cut off with an ellipsis in a wide dialog.", "fix": "Shorten the description or let it wrap to two lines."}
+    ]
+  },
+  {
+    "scenario": "agent-terminal",
+    "scores": {
+      "A": {"hierarchy": 7, "consistency": 8, "clarity": 8, "navigation": 7, "efficiency": 9, "feedback": 8, "accessibility": 6, "aesthetics": 8, "onboarding": null, "mobile": null},
+      "B": {"hierarchy": 6, "consistency": 7, "clarity": 5, "navigation": 8, "efficiency": 7, "feedback": 6, "accessibility": 7, "aesthetics": 6, "onboarding": null, "mobile": null}
+    },
+    "reasons": {
+      "A": "Ctrl+J opens a bare terminal under the chat with the cursor ready, and git status shows its full output with the modified file in red and a new prompt (A2). It is all keyboard. But the terminal has no title or tab label, only four tiny unlabelled icons, so nothing on screen names it, and its controls are hard to discover.",
+      "B": "A labelled 'Terminal' button in the header gets highlighted, and the panel shows a title, the working directory, a 'Terminal 1' tab and labelled actions (New, Split, Find, Maximize, Clear), which helps wayfinding. But the panel is short and gets squeezed under the chat and the Changes panel: the git status output is cut off at the bottom, so the new prompt is never visible (B2). The working directory is shown twice, and 'and/or' in the output is underlined as if it were a link."
+    },
+    "best": "A",
+    "worst_problems": [
+      {"app": "B", "screen": "agent-terminal-B-02.png", "problem": "The terminal is too short: the last lines of git status and the following prompt are cut off, so the user cannot tell whether the command finished.", "fix": "Give the terminal a taller default height and auto-scroll it to the prompt after output; collapse the duplicated working-directory line."},
+      {"app": "B", "screen": "agent-terminal-B-02.png", "problem": "Three panels at once (chat, Changes diff, terminal) leave the diff view a few pixels tall and the composer crowded.", "fix": "When the terminal opens, shrink or collapse the Changes panel, or dock the terminal only under the chat column."},
+      {"app": "A", "screen": "agent-terminal-A-01.png", "problem": "The terminal panel has no title, tab or path; its controls are four tiny unlabelled icons.", "fix": "Add a header with 'Terminal', the working directory and tooltips/labels for split, new and close."}
+    ]
+  },
+  {
+    "scenario": "agent-diff",
+    "scores": {
+      "A": {"hierarchy": 8, "consistency": 8, "clarity": 7, "navigation": 7, "efficiency": 7, "feedback": 7, "accessibility": 5, "aesthetics": 8, "onboarding": null, "mobile": null},
+      "B": {"hierarchy": 6, "consistency": 7, "clarity": 7, "navigation": 7, "efficiency": 9, "feedback": 8, "accessibility": 7, "aesthetics": 6, "onboarding": null, "mobile": null}
+    },
+    "reasons": {
+      "A": "After two clicks the diff gets a wide, clean panel with syntax colours and the changed line highlighted (A3). But the file starts collapsed (A2 is an almost empty panel), the diff has no '+' marker or old/new line numbers, so only a thin green bar and tint mark the added line, and the 'unmodified lines' labels are tiny dark-grey text.",
+      "B": "The Changes panel opens by itself after the turn, and one click shows a proper unified diff with a hunk header, old/new line numbers, a '+' marker and Stage hunk / Revert hunk actions (B2). But the diff gets a small box under a crowded stack of buttons, a commit field and filters, the thread is still titled 'New thread', and the empty state says 'Select a file on the left' when the list is above."
+    },
+    "best": "B",
+    "worst_problems": [
+      {"app": "B", "screen": "agent-diff-B-01.png", "problem": "The empty diff area says 'Select a file on the left to inspect its unified diff', but the file list is above it, not on the left.", "fix": "Say 'Select a file above', or select the only changed file automatically."},
+      {"app": "A", "screen": "agent-diff-A-02.png", "problem": "With a single changed file, the diff panel opens with the file collapsed and the rest of the panel empty, so a second click is needed.", "fix": "Expand the file automatically when the turn changed only one or a few files."},
+      {"app": "A", "screen": "agent-diff-A-03.png", "problem": "The added line has no '+' sign or old/new line numbers; the green tint is the only cue that the line is new, and the context labels are low-contrast.", "fix": "Show +/- markers and both line-number columns, and raise the contrast of the context rows."}
+    ]
+  },
+  {
+    "scenario": "switcher",
+    "scores": {
+      "A": {"hierarchy": 8, "consistency": 8, "clarity": 9, "navigation": 8, "efficiency": 10, "feedback": 8, "accessibility": 7, "aesthetics": 8, "onboarding": null, "mobile": null},
+      "B": {"hierarchy": 6, "consistency": 7, "clarity": 5, "navigation": 8, "efficiency": 10, "feedback": 7, "accessibility": 7, "aesthetics": 6, "onboarding": null, "mobile": null}
+    },
+    "reasons": {
+      "A": "The switcher shows one clear match, 'Spanish', with its folder and time, and offers 'New page \"span\"' and key hints (A1). The opened note renders its flashcards as cards, with an outline beside it (A2). Weak points: the matched letters are not highlighted, and a lone unlabelled '1' sits in the footer.",
+      "B": "Highlighted fuzzy matches and the full path make the right row clear, and Enter opens it with a breadcrumb (B2). But the list adds noisy matches (floor-plan.svg, Home renovation plan.canvas). The opened note shows raw markup: a '#' before the heading, '::' card syntax and '<!--SR:…-->' review comments in the reading flow."
+    },
+    "best": "A",
+    "worst_problems": [
+      {"app": "B", "screen": "switcher-B-02.png", "problem": "The opened note shows raw '<!--SR:!2026-12-21,4,250-->' comments, '::' separators and a heading '#' mark, which is clutter where rendered content is expected.", "fix": "Hide spaced-repetition comments and render flashcard lines (or show them only on the line being edited)."},
+      {"app": "B", "screen": "switcher-B-01.png", "problem": "'span' also matches 'floor-plan.svg' and 'Home renovation plan.canvas' through scattered letters, which adds noise.", "fix": "Rank prefix/word matches clearly above scattered fuzzy matches and drop weak ones below a threshold."},
+      {"app": "A", "screen": "switcher-A-01.png", "problem": "The typed letters are not highlighted in the result, and the footer shows an unexplained '1'.", "fix": "Bold the matched characters and label the count ('1 result')."}
+    ]
+  },
+  {
+    "scenario": "daily",
+    "scores": {
+      "A": {"hierarchy": 8, "consistency": 7, "clarity": 7, "navigation": 8, "efficiency": 8, "feedback": 8, "accessibility": 7, "aesthetics": 8, "onboarding": null, "mobile": null},
+      "B": {"hierarchy": 6, "consistency": 7, "clarity": 7, "navigation": 7, "efficiency": 7, "feedback": 6, "accessibility": 6, "aesthetics": 6, "onboarding": null, "mobile": null}
+    },
+    "reasons": {
+      "A": "Ctrl+J jumps straight to a journal headed 'Monday, December 21, 2026' with a 'Today' badge, a calendar strip and the next alarm beside it (A2). The new block is highlighted while it is being typed (A3), and the Recent list gains today's date. Minor issues: a block's '⋯' menu sits in the middle of a wrapped line, and 'Today 0' beside a full day of notes can confuse.",
+      "B": "Today's note opens cleanly and the new line simply appears (B3), but the way there is a small unlabelled icon in the ribbon. The title is a bare ISO date with no 'today' cue, and the typed line has no focus or saved state visible. The starting note also shows an internal 'brulion: document' property."
+    },
+    "best": "A",
+    "worst_problems": [
+      {"app": "B", "screen": "daily-B-01.png", "problem": "Today's note is reachable only through a tiny unlabelled ribbon icon; nothing on screen says which icon it is.", "fix": "Give it a visible label or tooltip with its shortcut, and offer a default shortcut for today's note."},
+      {"app": "A", "screen": "daily-A-03.png", "problem": "The block's '⋯' menu button sits in the middle of the wrapped 'Quick notes … land right ⋯ here.' line, which looks like part of the text.", "fix": "Put the block menu in the margin outside the text column, aligned with the block's first line."},
+      {"app": "B", "screen": "daily-B-02.png", "problem": "The journal title '2026-12-21' does not say it is today, and nothing shows where the new line will go or that it was saved.", "fix": "Show a readable date with a 'Today' marker, and highlight the block being edited."}
+    ]
+  }
+]

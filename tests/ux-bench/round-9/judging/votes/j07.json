@@ -1,0 +1,406 @@
+[
+  {
+    "scenario": "theme",
+    "scores": {
+      "A": {
+        "hierarchy": 7,
+        "consistency": 8,
+        "clarity": 6,
+        "navigation": 8,
+        "efficiency": 10,
+        "feedback": 8,
+        "accessibility": 6,
+        "aesthetics": 8,
+        "onboarding": null,
+        "mobile": null
+      },
+      "B": {
+        "hierarchy": 8,
+        "consistency": 8,
+        "clarity": 8,
+        "navigation": 7,
+        "efficiency": 4,
+        "feedback": 8,
+        "accessibility": 6,
+        "aesthetics": 9,
+        "onboarding": null,
+        "mobile": null
+      },
+      "C": {
+        "hierarchy": 6,
+        "consistency": 7,
+        "clarity": 7,
+        "navigation": 7,
+        "efficiency": 6,
+        "feedback": 7,
+        "accessibility": 5,
+        "aesthetics": 6,
+        "onboarding": null,
+        "mobile": null
+      }
+    },
+    "reasons": {
+      "A": "The palette answers 'theme' with an 'Appearance' group whose first row is 'Switch to light theme (Papier 2)', so the task takes 3 keystroke steps and the light screen (A3) is a faithful counterpart of the dark one. The main screen is dense, with three columns of small grey sidebar and meta text competing.",
+      "B": "The settings page (B4/B5) is the most polished: visual previews of System/Light/Dark with a clear selected outline. But the palette's 'theme' only offers colour themes (T3 Code, T3 Chat, Grove), not light/dark, so the user has to back out and go through Settings → Appearance: 6 steps.",
+      "C": "A 'Toggle light/dark mode' command exists and the switch is instant (C4), but typing 'theme' only finds 'Change theme…', so the user has to guess 'dark'. Small, low-contrast tree text and a plain layout with a lot of empty space."
+    },
+    "best": "A",
+    "worst_problems": [
+      {
+        "app": "B",
+        "screen": "theme-B-02.png",
+        "problem": "The palette for 'theme' lists colour themes and a theme editor but no light/dark switch, which forces a detour through Settings.",
+        "fix": "Add 'Switch to light/dark color scheme' commands at the top of the palette's results for 'theme', 'light' and 'dark'."
+      },
+      {
+        "app": "C",
+        "screen": "theme-C-02.png",
+        "problem": "'theme' only finds 'Change theme…'; the light/dark toggle sits under a different word.",
+        "fix": "Index the toggle under the synonyms theme/appearance/light, or show it as the second result for 'theme'."
+      },
+      {
+        "app": "A",
+        "screen": "theme-A-03.png",
+        "problem": "In the light theme the sidebar's meta text (counts, 'No bookmarks yet', section headers) is very pale and small, below AA contrast.",
+        "fix": "Darken the secondary-text token in light mode to at least 4.5:1 and enlarge the 11 px meta text."
+      }
+    ]
+  },
+  {
+    "scenario": "agent-switch",
+    "scores": {
+      "A": {
+        "hierarchy": 8,
+        "consistency": 8,
+        "clarity": 8,
+        "navigation": 8,
+        "efficiency": 9,
+        "feedback": 8,
+        "accessibility": 6,
+        "aesthetics": 8,
+        "onboarding": null,
+        "mobile": null
+      },
+      "B": {
+        "hierarchy": 6,
+        "consistency": 6,
+        "clarity": 5,
+        "navigation": 6,
+        "efficiency": 9,
+        "feedback": 7,
+        "accessibility": 6,
+        "aesthetics": 6,
+        "onboarding": null,
+        "mobile": null
+      }
+    },
+    "reasons": {
+      "A": "A calm screen: the selected thread has a soft background, the header 'pantry / Explain the converter' says where one is, and the thread titles are named after their task ('Add tablespoons to the unit co…'). The floating git popover on the right partly covers the conversation's area and the grey meta text is small.",
+      "B": "Switching takes the same two clicks and the breadcrumb is clear, but the first thread is still called 'New thread' after it did its work (B2), so in the sidebar it cannot be found by its subject. The Changes panel takes a third of the width on both threads, and the selected row's red tint and the red-bordered unstaged file look like errors."
+    },
+    "best": "A",
+    "worst_problems": [
+      {
+        "app": "B",
+        "screen": "agent-switch-B-02.png",
+        "problem": "The thread that added tablespoons is still titled 'New thread' in the sidebar and the breadcrumb, so the user has to remember which 'New thread' is which.",
+        "fix": "Name a thread from its first message (or an agent-written summary) as soon as it is sent."
+      },
+      {
+        "app": "B",
+        "screen": "agent-switch-B-01.png",
+        "problem": "The selected thread and the unstaged file row use red tints and a red border, reading as errors rather than selection.",
+        "fix": "Use a neutral or accent selection colour; reserve red for failures and destructive actions."
+      },
+      {
+        "app": "A",
+        "screen": "agent-switch-A-01.png",
+        "problem": "The git/project popover stays open over the top right of the conversation on every thread.",
+        "fix": "Make it a dismissible dropdown or dock it in a side panel so it never overlays content."
+      }
+    ]
+  },
+  {
+    "scenario": "phone",
+    "scores": {
+      "A": {
+        "hierarchy": 6,
+        "consistency": 6,
+        "clarity": 4,
+        "navigation": 5,
+        "efficiency": 7,
+        "feedback": 3,
+        "accessibility": 5,
+        "aesthetics": 5,
+        "onboarding": null,
+        "mobile": 5
+      },
+      "B": {
+        "hierarchy": 8,
+        "consistency": 8,
+        "clarity": 7,
+        "navigation": 8,
+        "efficiency": 6,
+        "feedback": 8,
+        "accessibility": 7,
+        "aesthetics": 7,
+        "onboarding": null,
+        "mobile": 7
+      },
+      "C": {
+        "hierarchy": 7,
+        "consistency": 7,
+        "clarity": 6,
+        "navigation": 6,
+        "efficiency": 6,
+        "feedback": 6,
+        "accessibility": 5,
+        "aesthetics": 7,
+        "onboarding": null,
+        "mobile": 6
+      }
+    },
+    "reasons": {
+      "A": "Large readable text and a floating bottom bar, but the table shows raw formulas '=[Price]*[Qty]' (A3) and the floating bar sits over the table's rows. The search for 'paint' (A5) shows no results at all over a blurred note, only 'Enter to create', with a second input field at the bottom.",
+      "B": "Built for a thumb: a single labelled bottom tab bar, a breadcrumb with a back arrow, a rendered table, and search results with counts ('4 notes · 7 matches') and highlighted matches (B5). The table is cut at the right edge ('1,' '4,' '6,'), the drawer needs a scroll to reach pages, and the editing toolbar replaces the tab bar so the keyboard must be hidden first.",
+      "C": "A clean chat screen with a large composer and readable messages, but the drawer is mostly empty black space with the one thread at the bottom, and picking the thread does not close it (C2→C3 needs the toggle). Top-bar icons are about 24 px, under the 44 px touch size; the task shown is a different flow than the others."
+    },
+    "best": "B",
+    "worst_problems": [
+      {
+        "app": "A",
+        "screen": "phone-A-05.png",
+        "problem": "Searching 'paint' shows no matching notes although several contain the word; only 'Enter to create' and two input fields appear over a blurred page.",
+        "fix": "Show full-text matches (note title, snippet with the match highlighted) under one search field, and the create option as the last row."
+      },
+      {
+        "app": "A",
+        "screen": "phone-A-03.png",
+        "problem": "The table renders raw formulas '=[Price]*[Qty]' and the floating bottom bar covers its rows.",
+        "fix": "Render computed values in reading mode and pad the scroll area by the bar's height."
+      },
+      {
+        "app": "B",
+        "screen": "phone-B-03.png",
+        "problem": "The table's Total column is cut off at the right edge ('1,' '4,' '6,') without a visible scroll cue.",
+        "fix": "Let the table scroll horizontally with a fade/shadow cue, or wrap/condense columns at phone width."
+      }
+    ]
+  },
+  {
+    "scenario": "agent-start",
+    "scores": {
+      "A": {
+        "hierarchy": 7,
+        "consistency": 5,
+        "clarity": 7,
+        "navigation": 7,
+        "efficiency": 6,
+        "feedback": 6,
+        "accessibility": 6,
+        "aesthetics": 7,
+        "onboarding": null,
+        "mobile": null
+      },
+      "B": {
+        "hierarchy": 8,
+        "consistency": 8,
+        "clarity": 8,
+        "navigation": 7,
+        "efficiency": 8,
+        "feedback": 6,
+        "accessibility": 6,
+        "aesthetics": 8,
+        "onboarding": null,
+        "mobile": null
+      }
+    },
+    "reasons": {
+      "A": "The new thread screen asks 'What should we build in pantry?' with helpful suggestion chips and the new thread appears selected in the sidebar at once (A3). But it takes 5 steps (switch to Agents, then a click into the field because focus is not there), and the sidebar row labels the thread 'Antigravity' while the composer says 'Bench Agent'.",
+      "B": "One click on 'New thread in pantry' and the cursor is in the field: 3 steps, and the centred composer is clean and focused (B2/B3). The default 'Full access' had to be changed to 'Supervised' before sending, a risky default shown only as tiny grey text under the composer."
+    },
+    "best": "B",
+    "worst_problems": [
+      {
+        "app": "A",
+        "screen": "agent-start-A-03.png",
+        "problem": "The new thread's sidebar row shows the agent 'Antigravity' while the composer is set to 'Bench Agent', so it is unclear which agent will run.",
+        "fix": "Derive the row's agent chip from the composer's selection and update it live."
+      },
+      {
+        "app": "A",
+        "screen": "agent-start-A-03.png",
+        "problem": "After '+ New project thread' the message field is not focused, which costs an extra click.",
+        "fix": "Focus the composer when a new thread opens."
+      },
+      {
+        "app": "B",
+        "screen": "agent-start-B-02.png",
+        "problem": "New threads start with 'Full access', shown only as small grey text below the composer.",
+        "fix": "Default to a supervised mode or show the access level as a prominent chip in the composer."
+      }
+    ]
+  },
+  {
+    "scenario": "open-edit",
+    "scores": {
+      "A": {
+        "hierarchy": 7,
+        "consistency": 7,
+        "clarity": 7,
+        "navigation": 8,
+        "efficiency": 9,
+        "feedback": 8,
+        "accessibility": 6,
+        "aesthetics": 8,
+        "onboarding": null,
+        "mobile": null
+      },
+      "B": {
+        "hierarchy": 6,
+        "consistency": 7,
+        "clarity": 5,
+        "navigation": 8,
+        "efficiency": 8,
+        "feedback": 6,
+        "accessibility": 6,
+        "aesthetics": 6,
+        "onboarding": null,
+        "mobile": null
+      }
+    },
+    "reasons": {
+      "A": "The note opens in one click from the visible tree, with a computed cost table (270, 1,400 … 6,970), a 'From: Monday, December 21, 2026' back link and the edited block highlighted (A3). The right panel of linked references shows raw '[[Home renovation]]' and '**outline**' markup and the three-column layout is dense.",
+      "B": "A clear breadcrumb and tab, and the edit lands in place (B3), but the table shows raw formulas '=[Price]*[Qty]' and '=sum(above)' instead of numbers, and the page title is repeated as a heading. The folder has to be expanded first (4 steps)."
+    },
+    "best": "A",
+    "worst_problems": [
+      {
+        "app": "B",
+        "screen": "open-edit-B-02.png",
+        "problem": "The cost table shows formulas instead of computed totals.",
+        "fix": "Render calculated cells as values and show the formula on focus or hover."
+      },
+      {
+        "app": "A",
+        "screen": "open-edit-A-03.png",
+        "problem": "Linked-reference snippets show raw wiki-link and bold markup ('[[Home renovation]]', '**outline**').",
+        "fix": "Render snippets as rich text with links styled as in the editor."
+      },
+      {
+        "app": "B",
+        "screen": "open-edit-B-03.png",
+        "problem": "'Home renovation' appears twice: the page title and a '#'-heading right under the properties.",
+        "fix": "Hide a first H1 that equals the file title, or merge it with the title."
+      }
+    ]
+  },
+  {
+    "scenario": "switcher",
+    "scores": {
+      "A": {
+        "hierarchy": 8,
+        "consistency": 8,
+        "clarity": 6,
+        "navigation": 8,
+        "efficiency": 9,
+        "feedback": 8,
+        "accessibility": 6,
+        "aesthetics": 7,
+        "onboarding": null,
+        "mobile": null
+      },
+      "B": {
+        "hierarchy": 6,
+        "consistency": 7,
+        "clarity": 4,
+        "navigation": 8,
+        "efficiency": 9,
+        "feedback": 7,
+        "accessibility": 6,
+        "aesthetics": 5,
+        "onboarding": null,
+        "mobile": null
+      }
+    },
+    "reasons": {
+      "A": "The switcher shows one clear match with its folder and time, plus 'New page \"span\"', and key hints at the bottom (A1); the note opens with an outline panel. In the Document view four flashcard lines are merged into one card ('el perro → dog el gato::cat la tortuga:::turtle…') and red spell-check squiggles run under every Spanish word.",
+      "B": "A compact switcher with match highlighting and modifier hints; the note opens with a 'Learning / Spanish' breadcrumb. The note shows raw '<!--SR:!2026-12-21,4,250-->' comments and '::' markup, and the stray '?' line looks broken."
+    },
+    "best": "A",
+    "worst_problems": [
+      {
+        "app": "B",
+        "screen": "switcher-B-02.png",
+        "problem": "Raw HTML comments of the spaced-repetition data are shown in the note.",
+        "fix": "Hide '<!--SR:…-->' comments in live preview (show them only in source mode)."
+      },
+      {
+        "app": "A",
+        "screen": "switcher-A-02.png",
+        "problem": "Four separate flashcard lines render as a single card, so the content reads as one garbled line.",
+        "fix": "Treat each '::'/':::' line as its own card when lines are joined by soft breaks."
+      },
+      {
+        "app": "A",
+        "screen": "switcher-A-02.png",
+        "problem": "Red spell-check underlines mark every Spanish word, adding noise to a language note.",
+        "fix": "Detect or let the note set its language (e.g. a lang property) and skip spell-check for other-language spans."
+      }
+    ]
+  },
+  {
+    "scenario": "daily",
+    "scores": {
+      "A": {
+        "hierarchy": 5,
+        "consistency": 7,
+        "clarity": 6,
+        "navigation": 7,
+        "efficiency": 7,
+        "feedback": 6,
+        "accessibility": 5,
+        "aesthetics": 5,
+        "onboarding": null,
+        "mobile": null
+      },
+      "B": {
+        "hierarchy": 7,
+        "consistency": 8,
+        "clarity": 7,
+        "navigation": 8,
+        "efficiency": 8,
+        "feedback": 8,
+        "accessibility": 6,
+        "aesthetics": 7,
+        "onboarding": null,
+        "mobile": null
+      }
+    },
+    "reasons": {
+      "A": "One ribbon click opens today's note and the new line lands where expected (A3). But the ribbon icon is tiny and unlabelled, the note is titled only '2026-12-21' with nothing saying it is today, and dates show as raw '📅 2026-12-23' in small grey text over a large empty dark area.",
+      "B": "Ctrl+J lands on 'Monday, December 21, 2026' with a 'Today' badge, the calendar strip highlights the day and the edited block is highlighted (B3). The journal shows yesterday below and a right panel of tasks and alarms, which is dense; the shortcut itself is not visible on screen."
+    },
+    "best": "B",
+    "worst_problems": [
+      {
+        "app": "A",
+        "screen": "daily-A-02.png",
+        "problem": "Today's note is titled only with an ISO date; nothing marks it as today.",
+        "fix": "Show a readable date title with a 'Today' label (and the weekday)."
+      },
+      {
+        "app": "A",
+        "screen": "daily-A-01.png",
+        "problem": "'Open today's daily note' is one of eight tiny unlabelled ribbon icons, hard to find and below a comfortable target size.",
+        "fix": "Give it a tooltip with its shortcut and a larger, labelled entry (e.g. 'Today' in the sidebar)."
+      },
+      {
+        "app": "B",
+        "screen": "daily-B-02.png",
+        "problem": "Ctrl+J is not shown anywhere on the screen, so the fast path relies on prior knowledge.",
+        "fix": "Show the shortcut next to the journal icon's tooltip and in the 'Go to day…' control."
+      }
+    ]
+  }
+]

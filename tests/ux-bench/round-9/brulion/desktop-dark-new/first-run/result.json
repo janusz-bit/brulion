@@ -1,0 +1,107 @@
+{
+  "app": "brulion",
+  "variant": "desktop-dark-new",
+  "scenario": "first-run",
+  "title": "First run: from the first launch to typing the first note (or the first agent thread)",
+  "started": "2026-12-21T12:35:15.546Z",
+  "status": "ok",
+  "steps": [
+    {
+      "n": 1,
+      "kind": "click",
+      "what": "English",
+      "at": 7946
+    },
+    {
+      "n": 2,
+      "kind": "click",
+      "what": "Continue",
+      "at": 8101
+    },
+    {
+      "n": 3,
+      "kind": "click",
+      "what": "Continue",
+      "at": 9049
+    },
+    {
+      "n": 4,
+      "kind": "click",
+      "what": "Continue",
+      "at": 9665
+    },
+    {
+      "n": 5,
+      "kind": "click",
+      "what": "Continue",
+      "at": 10279
+    },
+    {
+      "n": 6,
+      "kind": "click",
+      "what": "Add a block (mouse: no keyboard way)",
+      "at": 11556
+    },
+    {
+      "n": 7,
+      "kind": "type",
+      "what": "My first note",
+      "at": 11798,
+      "chars": 13
+    }
+  ],
+  "shots": [
+    {
+      "file": "01-intro-language.png",
+      "name": "intro-language",
+      "afterStep": 0,
+      "at": 7814
+    },
+    {
+      "file": "02-intro-step-2.png",
+      "name": "intro-step-2",
+      "afterStep": 2,
+      "at": 8894
+    },
+    {
+      "file": "03-intro-step-3.png",
+      "name": "intro-step-3",
+      "afterStep": 3,
+      "at": 9523
+    },
+    {
+      "file": "04-intro-step-4.png",
+      "name": "intro-step-4",
+      "afterStep": 4,
+      "at": 10137
+    },
+    {
+      "file": "05-empty-journal.png",
+      "name": "empty-journal",
+      "afterStep": 5,
+      "at": 11320
+    },
+    {
+      "file": "06-typing.png",
+      "name": "typing",
+      "afterStep": 7,
+      "at": 11950
+    }
+  ],
+  "timings": {
+    "controlMs": 1436,
+    "firstReadyMs": 1498,
+    "idleMs": 7199
+  },
+  "notes": [
+    "keyboard dead end: no key starts writing in today's journal; one click instead"
+  ],
+  "counts": {
+    "clicks": 6,
+    "keys": 0,
+    "typed": 1,
+    "chars": 13,
+    "actions": 7
+  },
+  "durationMs": 12258
+}

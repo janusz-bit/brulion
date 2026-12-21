@@ -1,0 +1,77 @@
+{
+  "app": "brulion",
+  "variant": "desktop-dark-new",
+  "scenario": "agent-start",
+  "title": "Agent thread: in project \"pantry\" start a new thread and send \"Add tablespoons to the unit converter and run the tests\"",
+  "started": "2026-12-21T12:38:41.975Z",
+  "status": "ok",
+  "steps": [
+    {
+      "n": 1,
+      "kind": "click",
+      "what": "Agents in the rail",
+      "at": 18204
+    },
+    {
+      "n": 2,
+      "kind": "click",
+      "what": "\"+ New project thread\" under pantry",
+      "at": 19132
+    },
+    {
+      "n": 3,
+      "kind": "click",
+      "what": "the message field",
+      "at": 20892
+    },
+    {
+      "n": 4,
+      "kind": "type",
+      "what": "Add tablespoons to the unit converter and run the tests",
+      "at": 21076,
+      "chars": 55
+    },
+    {
+      "n": 5,
+      "kind": "key",
+      "what": "Return",
+      "at": 21694
+    }
+  ],
+  "shots": [
+    {
+      "file": "01-start.png",
+      "name": "start",
+      "afterStep": 0,
+      "at": 18074
+    },
+    {
+      "file": "02-agents.png",
+      "name": "agents",
+      "afterStep": 1,
+      "at": 19005
+    },
+    {
+      "file": "03-composer.png",
+      "name": "composer",
+      "afterStep": 4,
+      "at": 21379
+    }
+  ],
+  "timings": {
+    "controlMs": 5717,
+    "firstReadyMs": 5749,
+    "idleMs": 7105
+  },
+  "notes": [
+    "the new thread opens without the keyboard in its field: one more click"
+  ],
+  "counts": {
+    "clicks": 3,
+    "keys": 1,
+    "typed": 1,
+    "chars": 55,
+    "actions": 5
+  },
+  "durationMs": 39420
+}

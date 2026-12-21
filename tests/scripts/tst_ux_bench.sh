@@ -38,6 +38,16 @@ check "run-round.sh builds the Tauri app with the custom protocol" \
   grep -q -- "--bin brulion --features tauri/custom-protocol" "$bench/run-round.sh"
 check "run-round.sh builds brulion-cli" grep -q -- "-p brulion-cli" "$bench/run-round.sh"
 check "run-round.sh stops its app-control instances on exit" grep -q "trap cleanup EXIT" "$bench/run-round.sh"
+check "lib/cdp.mjs strips host Electron/browser env vars in isolatedEnv" \
+  node --input-type=module -e "
+    const vars = ['ELECTRON_RUN_AS_NODE', 'CHROME_DEVEL_SANDBOX', 'T3_ACP_MCP_NODE', 'BROWSER'];
+    for (const v of vars) process.env[v] = '1';
+    const { isolatedEnv } = await import('$bench/lib/cdp.mjs');
+    const env = isolatedEnv('/tmp/uxb-env-check');
+    for (const v of vars) {
+      if (v in env) process.exit(1);
+    }
+  "
 # (As a plain path Nix copies the whole checkout into its store, build directories and all.)
 check "run-round.sh reads the repository's nixpkgs through git, not by copying the checkout" \
   bash -c "grep -q 'inputs=\"git+file://\$repo\"' '$bench/run-round.sh' && ! grep -q -- '--inputs-from \"path:' '$bench/run-round.sh'"

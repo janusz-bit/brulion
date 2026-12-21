@@ -521,17 +521,27 @@ async function agents(scenarios) {
     const ensureBenchAgent = () => {
       if (benchChosen()) return false;
       for (let i = 0; i < 3 && !benchChosen(); ++i) {
-        app.click({ objectName: 'agents-model-picker-btn' });
-        app.waitFor({ objectName: 'agents-model-picker' });
+        if (!app.find({ objectName: 'agents-model-picker' })[0]?.onScreen) {
+          app.click({ objectName: 'agents-model-picker-btn' });
+          try {
+            app.waitFor({ objectName: 'agents-model-picker' }, 4000);
+          } catch {
+            app.idle();
+            continue;
+          }
+          app.idle();
+        }
+        // Filter via the search box first so Bench Agent moves to the top of the sheet (never
+        // scrolled under the footer when several agents are installed on the host).
+        app.click({ objectName: 'agents-model-search' });
+        app.key('Ctrl+A');
+        app.type('Bench Agent');
         app.idle();
         const picker = app.find({ objectName: 'agents-model-picker' })[0]?.handle;
         const opt = picker && app.find({ objectName: 'agents-model-option', text: 'Bench Agent', withinHandle: picker })[0];
         if (opt) {
           app.click({ handle: opt.handle });
         } else {
-          app.click({ objectName: 'agents-model-search' });
-          app.key('Ctrl+A');
-          app.type('Bench Agent');
           app.key('Return');
         }
         app.idle();
@@ -564,6 +574,7 @@ async function agents(scenarios) {
         phone ? '"New project thread" in the header' : '"+ New project thread" under pantry',
         { objectName: phone ? 'agents-mobile-new-thread-btn' : 'agents-new-project-thread-btn' },
       );
+      app.waitFor({ objectName: 'agents-draft-hero' }, 15000);
       app.waitFor({ objectName: 'chat-composer-input' }, 15000);
       app.idle();
       const composerFocused = app.state().focusedItem?.objectName === 'chat-composer-input';

@@ -1,0 +1,353 @@
+[
+  {
+    "scenario": "phone",
+    "scores": {
+      "A": {
+        "hierarchy": 6,
+        "consistency": 6,
+        "clarity": 4,
+        "navigation": 5,
+        "efficiency": 6,
+        "feedback": 3,
+        "accessibility": 5,
+        "aesthetics": 5,
+        "onboarding": null,
+        "mobile": 5
+      },
+      "B": {
+        "hierarchy": 8,
+        "consistency": 7,
+        "clarity": 7,
+        "navigation": 8,
+        "efficiency": 6,
+        "feedback": 9,
+        "accessibility": 7,
+        "aesthetics": 8,
+        "onboarding": null,
+        "mobile": 7
+      },
+      "C": {
+        "hierarchy": 7,
+        "consistency": 6,
+        "clarity": 7,
+        "navigation": 6,
+        "efficiency": 7,
+        "feedback": 6,
+        "accessibility": 5,
+        "aesthetics": 7,
+        "onboarding": null,
+        "mobile": 6
+      }
+    },
+    "reasons": {
+      "A": "The note itself reads well and the floating bottom bar is in thumb reach (A1, A3). But the search (A5) ends on a blurred screen with two 'paint' fields, one at the top and one at the bottom, and no visible results, only 'Enter to create'. The table shows raw formulas such as '=[Price]*[Qty]', and the floating bar overlaps the table (A3).",
+      "B": "The search (B5) is excellent: a match count, highlighted hits with the folder and tags, and mode chips. The note has a breadcrumb and a back arrow (B3), and the bottom tab bar is labelled and built for a thumb. Weak points: reaching the page needs a scroll in a long drawer, the editing toolbar replaces the bottom bar so the user needs an extra 'hide keyboard' tap, and the table's Total column is cut off at the right edge (B4).",
+      "C": "A clean chat screen with a clear breadcrumb, and the composer sits at the bottom (C1, C4). Picking a thread leaves the sidebar open, so the user needs an extra toggle tap. The drawer is mostly empty space with the thread at the very bottom (C2), the header icons are small for touch, and the composer changes shape between C3 and C4."
+    },
+    "best": "B",
+    "worst_problems": [
+      {
+        "app": "A",
+        "screen": "phone-A-05.png",
+        "problem": "Search for 'paint' shows no results list: the background is blurred, a duplicate query field sits at the top with 'Enter to create', and the user cannot tell whether anything matched.",
+        "fix": "Show live results (with highlighted matches and a count) in the sheet as the user types, keep a single input field, and offer 'create page' as the last result rather than the only visible action."
+      },
+      {
+        "app": "B",
+        "screen": "phone-B-04.png",
+        "problem": "The table's Total column is clipped at the right edge ('1,', '4,'), and the editing toolbar covers the bottom navigation, so the user has to hide the keyboard before searching.",
+        "fix": "Make wide tables scroll horizontally with a visible fade or scroll hint. Keep the bottom navigation reachable while editing, or put a search shortcut on the editing toolbar."
+      },
+      {
+        "app": "A",
+        "screen": "phone-A-03.png",
+        "problem": "The cost table renders raw formula text ('=[Price]*[Qty]') instead of computed totals, and the floating bottom bar overlaps the table rows.",
+        "fix": "Render computed values in reading mode (show the formula only while editing), and pad the content so the floating bar never covers it."
+      }
+    ]
+  },
+  {
+    "scenario": "outline",
+    "scores": {
+      "A": {
+        "hierarchy": 7,
+        "consistency": 8,
+        "clarity": 6,
+        "navigation": 8,
+        "efficiency": 9,
+        "feedback": 9,
+        "accessibility": 6,
+        "aesthetics": 7,
+        "onboarding": null,
+        "mobile": null
+      },
+      "B": {
+        "hierarchy": 6,
+        "consistency": 7,
+        "clarity": 7,
+        "navigation": 7,
+        "efficiency": 5,
+        "feedback": 4,
+        "accessibility": 4,
+        "aesthetics": 6,
+        "onboarding": null,
+        "mobile": null
+      }
+    },
+    "reasons": {
+      "A": "Alt+Up moves the item directly, and the edited block is highlighted at every step. After the collapse, Dinner idea shows a '2 hidden' chip and a fold arrow (A4), which is clear feedback. The screen is dense: a left tree, a right calendar panel and a status bar all compete with the journal, and much of the chrome text is very small.",
+      "B": "A calm, readable page with a breadcrumb (B2). But moving a line needs the command palette ('move line up') because there is no default key, and the fold arrow appears only on hover. The editing state is nearly invisible (no current-block highlight), sub-items are barely indented, and the collapsed item shows only a faint '…' (B4)."
+    },
+    "best": "A",
+    "worst_problems": [
+      {
+        "app": "B",
+        "screen": "outline-B-03.png",
+        "problem": "No default shortcut for moving a list item, so a basic outline operation goes through the palette (3 extra steps).",
+        "fix": "Bind Alt+Up/Alt+Down (or Ctrl+Shift+Up/Down) to move line or block by default."
+      },
+      {
+        "app": "B",
+        "screen": "outline-B-04.png",
+        "problem": "The collapsed state is signalled only by a tiny hover-only arrow and a faint '…', so the hidden children are easy to miss.",
+        "fix": "Keep the fold arrow visible on collapsed items and add a count of hidden children (e.g. '2 hidden')."
+      },
+      {
+        "app": "A",
+        "screen": "outline-A-04.png",
+        "problem": "Three panels plus a status bar crowd the journal, and the sidebar, the calendar strip and the status-bar text are small and low-contrast.",
+        "fix": "Collapse the right panel by default on narrower windows and raise secondary text to AA contrast."
+      }
+    ]
+  },
+  {
+    "scenario": "theme",
+    "scores": {
+      "A": {
+        "hierarchy": 6,
+        "consistency": 6,
+        "clarity": 5,
+        "navigation": 6,
+        "efficiency": 5,
+        "feedback": 6,
+        "accessibility": 5,
+        "aesthetics": 6,
+        "onboarding": null,
+        "mobile": null
+      },
+      "B": {
+        "hierarchy": 8,
+        "consistency": 8,
+        "clarity": 9,
+        "navigation": 8,
+        "efficiency": 10,
+        "feedback": 9,
+        "accessibility": 7,
+        "aesthetics": 8,
+        "onboarding": null,
+        "mobile": null
+      },
+      "C": {
+        "hierarchy": 8,
+        "consistency": 8,
+        "clarity": 7,
+        "navigation": 8,
+        "efficiency": 4,
+        "feedback": 8,
+        "accessibility": 6,
+        "aesthetics": 9,
+        "onboarding": null,
+        "mobile": null
+      }
+    },
+    "reasons": {
+      "A": "It ends correctly in a clean light theme (A4). But typing 'theme' offers only 'Change theme…' and no light/dark toggle (A2). The user has to guess the word 'dark' to find 'Toggle light/dark mode' (A3), and the small, grey palette text is hard to read.",
+      "B": "Ctrl+K and 'theme' give an 'Appearance' group whose first item is 'Switch to light theme (Papier 2)' (B2), and Enter switches the whole app at once (B3): the ideal 3 steps. The light theme keeps the layout and accents coherent. The small secondary text in the light theme is somewhat faint.",
+      "C": "Settings → Appearance is beautiful: visual previews of System, Light and Dark, and themed swatches (C4, C5). But the palette lists colour themes and no light/dark switch for 'theme' (C2), so the user has to detour through Settings. The settings sheet's small grey descriptions are low-contrast, and the main screen in light mode is never shown, only the settings sheet."
+    },
+    "best": "B",
+    "worst_problems": [
+      {
+        "app": "A",
+        "screen": "theme-A-02.png",
+        "problem": "Searching 'theme' does not surface the light/dark toggle; it is reachable only by typing 'dark'.",
+        "fix": "Add 'theme', 'light' and 'appearance' as keywords of 'Toggle light/dark mode' so it ranks first for 'theme'."
+      },
+      {
+        "app": "C",
+        "screen": "theme-C-02.png",
+        "problem": "The palette's 'theme' results list colour themes and the theme editor but no light/dark scheme command, forcing a three-click detour through Settings.",
+        "fix": "Add 'Color scheme: Light / Dark / System' commands to the palette under the same Appearance group."
+      },
+      {
+        "app": "C",
+        "screen": "theme-C-03.png",
+        "problem": "The settings descriptions are tiny grey text on near-black, below AA contrast.",
+        "fix": "Raise the description text colour and size to meet 4.5:1."
+      }
+    ]
+  },
+  {
+    "scenario": "agent-terminal",
+    "scores": {
+      "A": {
+        "hierarchy": 6,
+        "consistency": 7,
+        "clarity": 5,
+        "navigation": 8,
+        "efficiency": 8,
+        "feedback": 7,
+        "accessibility": 7,
+        "aesthetics": 6,
+        "onboarding": null,
+        "mobile": null
+      },
+      "B": {
+        "hierarchy": 8,
+        "consistency": 8,
+        "clarity": 8,
+        "navigation": 6,
+        "efficiency": 8,
+        "feedback": 8,
+        "accessibility": 6,
+        "aesthetics": 8,
+        "onboarding": null,
+        "mobile": null
+      }
+    },
+    "reasons": {
+      "A": "A labelled 'Terminal' toggle in the header shows an active state, and the panel has a title, the working directory, tabs and actions (A2), so it is discoverable and clear where you are. But with the Changes panel also open, the conversation, the diff and the terminal all fight for space. The terminal is short, so the output runs off the bottom with no prompt visible after it, and the toolbar adds noise.",
+      "B": "Ctrl+J opens a clean terminal under the conversation. The output is colour-coded (the modified file in red) and the prompt returns (B2), and the layout stays balanced next to the diff. The terminal has no title or visible close control, so it reads as a bare black area, and the only shown way in and out is a shortcut."
+    },
+    "best": "B",
+    "worst_problems": [
+      {
+        "app": "A",
+        "screen": "agent-terminal-A-02.png",
+        "problem": "The terminal panel is too short: the git status output is cut at the bottom edge, and the new prompt is not visible.",
+        "fix": "Auto-scroll to the prompt after output and give the terminal a larger default height (or let it take the room of the composer area)."
+      },
+      {
+        "app": "B",
+        "screen": "agent-terminal-B-01.png",
+        "problem": "The terminal panel has no label, title or close button, and its tiny icons are unlabelled, so a user who does not know Ctrl+J cannot easily find or close it.",
+        "fix": "Add a slim header ('Terminal', cwd, close ×) and a tooltip naming the Ctrl+J shortcut."
+      }
+    ]
+  },
+  {
+    "scenario": "agent-approve",
+    "scores": {
+      "A": {
+        "hierarchy": 8,
+        "consistency": 8,
+        "clarity": 9,
+        "navigation": 8,
+        "efficiency": 10,
+        "feedback": 8,
+        "accessibility": 7,
+        "aesthetics": 8,
+        "onboarding": null,
+        "mobile": null
+      },
+      "B": {
+        "hierarchy": 7,
+        "consistency": 7,
+        "clarity": 6,
+        "navigation": 7,
+        "efficiency": 6,
+        "feedback": 8,
+        "accessibility": 5,
+        "aesthetics": 7,
+        "onboarding": null,
+        "mobile": null
+      }
+    },
+    "reasons": {
+      "A": "The command, 'Waiting for approval' and the Decline/Approve buttons sit inline right under the running step. The sidebar row is marked 'Approval', and the composer's placeholder changes to 'Send a message to decline and redirect the agent'. One click does it. The approve buttons are fairly small, and no after-state is shown.",
+      "B": "A rich approval card (the plan progress, 'Waiting for you', the command, the raw JSON) makes the request very clear. But the composer covers the bottom of the card, so 'Allow once' is not visible and the user has to scroll to reach it."
+    },
+    "best": "A",
+    "worst_problems": [
+      {
+        "app": "B",
+        "screen": "agent-approve-B-01.png",
+        "problem": "The pending approval card's action buttons are hidden behind the composer; the user cannot see how to approve without scrolling.",
+        "fix": "Auto-scroll a new approval request fully into view above the composer, or pin the Allow/Deny actions into the composer area while a request is pending."
+      },
+      {
+        "app": "A",
+        "screen": "agent-approve-A-01.png",
+        "problem": "The Approve/Decline buttons are small (about 28 px tall) and packed next to a tiny orange 'Waiting for approval' label.",
+        "fix": "Give the approval row more weight (a bordered card, larger buttons, a keyboard hint such as Enter to approve)."
+      }
+    ]
+  },
+  {
+    "scenario": "first-run",
+    "scores": {
+      "A": {
+        "hierarchy": 7,
+        "consistency": 7,
+        "clarity": 5,
+        "navigation": 6,
+        "efficiency": 4,
+        "feedback": 5,
+        "accessibility": 5,
+        "aesthetics": 7,
+        "onboarding": 3,
+        "mobile": null
+      },
+      "B": {
+        "hierarchy": 8,
+        "consistency": 8,
+        "clarity": 8,
+        "navigation": 8,
+        "efficiency": 6,
+        "feedback": 8,
+        "accessibility": 6,
+        "aesthetics": 9,
+        "onboarding": 8,
+        "mobile": null
+      },
+      "C": {
+        "hierarchy": 7,
+        "consistency": 7,
+        "clarity": 7,
+        "navigation": 7,
+        "efficiency": 5,
+        "feedback": 5,
+        "accessibility": 6,
+        "aesthetics": 7,
+        "onboarding": 6,
+        "mobile": null
+      }
+    },
+    "reasons": {
+      "A": "A tidy welcome screen (A1), but it leads with signing in to agents, and the user had to type a 94-character path to add a project (A3). It ends where a message cannot be sent at all ('Enable a provider in Settings to send a message', A4/A5), so no useful work is reached. Much of the text is tiny and grey.",
+      "B": "A polished 4-step wizard with progress, a live preview of the look, reminder permissions with a test, and the notebook's layout and folder (B2–B4). It lands in a journal that explains itself (B5). The wizard is long (four Continues), it opened in a language other than English, and no key starts writing in the journal, so one mouse click is needed (B6).",
+      "C": "Clear choices on the first screen and a simple vault form (C1, C2). But it needs the system folder dialog (3 estimated steps). The empty vault is bare with small centred actions (C3), and the first note becomes 'Untitled' with the text in the body rather than the title (C4)."
+    },
+    "best": "B",
+    "worst_problems": [
+      {
+        "app": "A",
+        "screen": "first-run-A-04.png",
+        "problem": "After onboarding without an agent, the main composer cannot send anything ('Enable a provider in Settings…'), so the first-run path dead-ends.",
+        "fix": "During onboarding, require choosing or setting up one provider (or offer a working local option) before landing on a composer that cannot send."
+      },
+      {
+        "app": "A",
+        "screen": "first-run-A-03.png",
+        "problem": "Adding a project means typing a long absolute path into a search-like field.",
+        "fix": "Open a folder picker (or suggest recent and detected repositories) as the default for 'Local folder'."
+      },
+      {
+        "app": "C",
+        "screen": "first-run-C-04.png",
+        "problem": "The new note is named 'Untitled', and the typed text lands in the body, so the note list fills with 'Untitled' entries.",
+        "fix": "Focus the title on a new note (or derive the title from the first line) so 'My first note' becomes its name."
+      }
+    ]
+  }
+]

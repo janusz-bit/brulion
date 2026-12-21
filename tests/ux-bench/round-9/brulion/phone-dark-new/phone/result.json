@@ -1,0 +1,114 @@
+{
+  "app": "brulion",
+  "variant": "phone-dark-new",
+  "scenario": "phone",
+  "title": "Phone (412×915, touch): the home screen, navigation to a note, editing it, and search",
+  "started": "2026-12-21T12:39:56.459Z",
+  "status": "ok",
+  "steps": [
+    {
+      "n": 1,
+      "kind": "tap",
+      "what": "the notebook's mark (opens the drawer)",
+      "at": 11071
+    },
+    {
+      "n": 2,
+      "kind": "scroll",
+      "what": "the drawer down to the pages",
+      "at": 11751
+    },
+    {
+      "n": 3,
+      "kind": "tap",
+      "what": "the folder Projects in the drawer",
+      "at": 12030
+    },
+    {
+      "n": 4,
+      "kind": "tap",
+      "what": "Home renovation",
+      "at": 12537
+    },
+    {
+      "n": 5,
+      "kind": "tap",
+      "what": "the end of the first item",
+      "at": 13304
+    },
+    {
+      "n": 6,
+      "kind": "type",
+      "what": " Paint is ordered.",
+      "at": 13599,
+      "chars": 18
+    },
+    {
+      "n": 7,
+      "kind": "tap",
+      "what": "\"hide keyboard\" in the editing toolbar",
+      "at": 14119
+    },
+    {
+      "n": 8,
+      "kind": "tap",
+      "what": "Search in the bottom bar",
+      "at": 14797
+    },
+    {
+      "n": 9,
+      "kind": "type",
+      "what": "paint",
+      "at": 15328,
+      "chars": 5
+    }
+  ],
+  "shots": [
+    {
+      "file": "01-home.png",
+      "name": "home",
+      "afterStep": 0,
+      "at": 10976
+    },
+    {
+      "file": "02-drawer.png",
+      "name": "drawer",
+      "afterStep": 1,
+      "at": 11530
+    },
+    {
+      "file": "03-note.png",
+      "name": "note",
+      "afterStep": 4,
+      "at": 13210
+    },
+    {
+      "file": "04-editing.png",
+      "name": "editing",
+      "afterStep": 6,
+      "at": 13766
+    },
+    {
+      "file": "05-search.png",
+      "name": "search",
+      "afterStep": 9,
+      "at": 15723
+    }
+  ],
+  "timings": {
+    "controlMs": 5729,
+    "firstReadyMs": 5784,
+    "idleMs": 5813
+  },
+  "notes": [
+    "the editing toolbar covers the bottom bar: \"hide keyboard\" first"
+  ],
+  "counts": {
+    "clicks": 6,
+    "keys": 0,
+    "typed": 2,
+    "chars": 23,
+    "actions": 8
+  },
+  "durationMs": 15816
+}
