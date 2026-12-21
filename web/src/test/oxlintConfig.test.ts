@@ -87,13 +87,23 @@ export interface DisableComment {
   text: string;
 }
 
-const DIRECTIVE = /oxlint-disable[a-z-]*[^\n]*/g;
+const DIRECTIVE = /oxlint-disable(?:-[a-z-]+)?[^\n]*/g;
+
+function isBareRulelessDisable(directive: string): boolean {
+  const afterKeyword = directive.replace(/^oxlint-disable(?:-[a-z-]+)?/, '');
+  const beforeReason = afterKeyword.split('--')[0] ?? '';
+  const cleaned = beforeReason.replace(/\*\/\}?\s*$/, '').trim();
+  return cleaned.length === 0;
+}
 
 export function a11yDisables(file: string, source: string): DisableComment[] {
   const found: DisableComment[] = [];
   source.split('\n').forEach((line, index) => {
     for (const match of line.matchAll(DIRECTIVE)) {
-      if (match[0].includes('jsx-a11y')) found.push({ file, line: index + 1, text: match[0] });
+      const text = match[0];
+      if (text.includes('jsx-a11y') || isBareRulelessDisable(text)) {
+        found.push({ file, line: index + 1, text });
+      }
     }
   });
   return found;
@@ -118,6 +128,27 @@ export function disableProblems(comment: string): string[] {
   return problems;
 }
 
+function parseOxlintJsxA11yRules(output: string): Array<{ name: string; enabled: boolean }> {
+  const rows: Array<{ name: string; enabled: boolean }> = [];
+  for (const rawLine of output.split('\n')) {
+    const line = rawLine.trim();
+    if (line.startsWith('|')) {
+      // Non-TTY / Markdown table output:
+      // | Rule name | Source | Default | Enabled? | Fixable? |
+      const cells = line.split('|').slice(1, -1).map((cell) => cell.trim());
+      if (cells.length >= 4 && cells[1] === 'jsx_a11y' && cells[0]) {
+        rows.push({ name: cells[0], enabled: cells[3]!.includes('✅') });
+      }
+      continue;
+    }
+    const ttyMatch = /jsx_a11y\s+(\S+)/.exec(line);
+    if (ttyMatch?.[1]) {
+      rows.push({ name: ttyMatch[1], enabled: line.startsWith('✅') });
+    }
+  }
+  return rows;
+}
+
 describe('the oxlint configuration', () => {
   it('keeps the plugins oxlint enables by default and adds jsx-a11y (a "plugins" list replaces the defaults)', () => {
     const config = readConfig();
@@ -129,10 +160,7 @@ describe('the oxlint configuration', () => {
       cwd: WEB,
       encoding: 'utf8',
     });
-    const listed = output
-      .split('\n')
-      .map((line) => /jsx_a11y\s+(\S+)/.exec(line)?.[1])
-      .filter((name): name is string => Boolean(name));
+    const listed = parseOxlintJsxA11yRules(output).map((row) => row.name);
     expect(listed.slice().sort()).toEqual([...JSX_A11Y_RULES].sort());
   });
 
@@ -141,10 +169,9 @@ describe('the oxlint configuration', () => {
       cwd: WEB,
       encoding: 'utf8',
     });
-    const off = output
-      .split('\n')
-      .filter((line) => /jsx_a11y\s+\S+/.test(line) && !line.trim().startsWith('✅'))
-      .map((line) => /jsx_a11y\s+(\S+)/.exec(line)?.[1]);
+    const off = parseOxlintJsxA11yRules(output)
+      .filter((row) => !row.enabled)
+      .map((row) => row.name);
     expect(off.sort()).toEqual(Object.keys(DECIDED_OFF).sort());
     for (const [rule, reason] of Object.entries(DECIDED_OFF)) {
       expect(reason.length, `${rule}: the reason is too short`).toBeGreaterThanOrEqual(40);
@@ -211,12 +238,18 @@ describe('the disable check on fixtures (a failing and a passing case each)', ()
     ).toEqual(['react/no-danger: names a rule of another plugin']);
   });
 
-  it('finds the directives of a source, whatever the comment style', () => {
+  it('finds the directives of a source, whatever the comment style, including bare rule-less disables', () => {
     const source = [
       '// oxlint-disable-next-line jsx-a11y/no-autofocus -- a reason that is long enough',
       '{/* oxlint-disable-next-line jsx-a11y/no-autofocus -- a reason that is long enough */}',
       '// oxlint-disable-next-line no-console -- not an accessibility rule',
+      '// oxlint-disable',
+      '{/* oxlint-disable-next-line -- blank rule silently suppresses jsx-a11y */}',
     ].join('\n');
-    expect(a11yDisables('x.tsx', source).map((d) => d.line)).toEqual([1, 2]);
+    expect(a11yDisables('x.tsx', source).map((d) => d.line)).toEqual([1, 2, 4, 5]);
+    expect(disableProblems('oxlint-disable')).toHaveLength(1);
+    expect(
+      disableProblems('oxlint-disable-next-line -- blank rule silently suppresses jsx-a11y */}'),
+    ).toHaveLength(1);
   });
 });

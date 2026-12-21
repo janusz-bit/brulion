@@ -2931,7 +2931,7 @@ export const de: TranslationDict = {
   settingsGithubCommitEmpty: 'Keine lokalen Änderungen zum Committen',
   settingsGithubCommitDiffPick: 'Wähle eine Datei, um die Änderungen zu sehen',
   settingsGithubCommitBinary: 'Binäre oder große Datei ({size}) – keine Vorschau',
-  settingsGithubCommitDiffShowAllOne: 'Alle {count} Zeile anzeigen',
+  settingsGithubCommitDiffShowAllOne: '{count} Zeile anzeigen',
   settingsGithubCommitDiffShowAllFew: 'Alle {count} Zeilen anzeigen',
   settingsGithubCommitDiffShowAllMany: 'Alle {count} Zeilen anzeigen',
   settingsGithubCommitDiffBack: 'Dateien',

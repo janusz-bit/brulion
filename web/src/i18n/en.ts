@@ -2928,7 +2928,7 @@ export const en: TranslationDict = {
   settingsGithubCommitEmpty: 'No local changes to commit',
   settingsGithubCommitDiffPick: 'Pick a file to see what changed',
   settingsGithubCommitBinary: 'Binary or large file ({size}) — no preview',
-  settingsGithubCommitDiffShowAllOne: 'Show all {count} line',
+  settingsGithubCommitDiffShowAllOne: 'Show {count} line',
   settingsGithubCommitDiffShowAllFew: 'Show all {count} lines',
   settingsGithubCommitDiffShowAllMany: 'Show all {count} lines',
   settingsGithubCommitDiffBack: 'Files',

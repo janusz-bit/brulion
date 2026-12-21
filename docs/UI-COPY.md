@@ -166,22 +166,30 @@ Whenever a noun's form depends on `{count}`, define a **triple** of keys — `<k
 
 ## 11. What is checked today and what is not
 
-- **Checked automatically today:**
+- **Checked automatically today** (see also `docs/UI-COPY-CHECKS.md` for rule details and allow-lists):
   - `web/src/i18n/i18n.test.ts`: identical key sets across `en`/`pl`/`de`, no empty string,
     identical `{placeholder}` sets, every parameter filled, German uses *Lernkarten* (never
     *Karteikarten*).
   - `web/src/i18n/plurals.test.ts`: every `PluralKey` triple has expected outputs for Polish,
-    English, and German counts.
+    English, and German counts (1, 2, 5, 22, …).
+  - `web/src/i18n/pluralCoverage.test.ts` (+ `web/src/i18n/pluralAllowList.ts`): flags count
+    strings with a noun outside a `One`/`Few`/`Many` triple, `(s)`/`(en)` hacks, partial triples,
+    and dead `en`/`de` `Few` divergences.
+  - `web/src/i18n/hardcodedLiterals.test.ts` (+ `web/src/i18n/literalAllowList.ts`): flags
+    user-visible literal strings in non-test `.tsx` files (`placeholder`, `title`, `aria-label`,
+    `alt`, text nodes, expression children).
+  - `web/.oxlintrc.json` + `web/src/test/oxlintConfig.test.ts`: runs oxlint's `jsx-a11y` plugin
+    alongside default plugins with zero blanket disables and a ratcheted next-line disable ceiling.
   - `rust/crates/brulion-tr/tests/catalog.rs`: every Rust `tr!` row translated with matching `%`
     markers.
   - `tests/scripts/tst_android_resources.py`: Android `strings.xml` parity across `en`/`pl`/`de`.
 - **Not checked automatically yet** (tracked in `TODO.md`):
-  - Hard-coded literal strings in `.tsx` (`placeholder`, `title`, `aria-label`, text nodes).
-  - `{count}` strings outside a `One`/`Few`/`Many` plural triple.
+  - Sentence case across every English label (about 80–130 Title-Case labels remain).
+  - User-visible literals inside non-TSX `.ts` files (store toasts, thrown errors).
 
-## Appendix A — Not consistent yet (snapshot at `590711d04`, 2026-12-20)
+## Appendix A — Not consistent yet (historical snapshot at `590711d04`, 2026-12-20)
 
-Existing debts left untouched by this document (do not copy these inconsistencies into new text):
+Existing debts captured before the plural/literal check pass (do not copy these inconsistencies into new text; count strings and known TSX literals listed below are now enforced by Section 11's checks):
 
 - **Count strings:** 214 keys contain `{count}`; 21 belong to the 7 plural triples
   (`canvasStatsCards`, `canvasStatsLinks`, `graphConnections`, `projectsOpenThreads`,
