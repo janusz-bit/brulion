@@ -94,5 +94,6 @@ describe('the entry chunk', () => {
     expect(graph.statics).not.toContain('shell/ipcDomInput.ts');
     expect(graph.dynamics).toContain('shell/ipcDomBridge.ts');
     expect(graph.statics).toContain('shell/ipcToastLog.ts');
+    expect(graph.statics).toContain('shell/jsErrorLog.ts');
   });
 });

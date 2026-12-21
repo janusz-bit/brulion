@@ -32,6 +32,7 @@ import {
 } from './ipcDomInput';
 import { lastToasts } from './ipcToastLog';
 import uiMethods from './ipcUiMethods.json';
+import { getJsErrorSnapshot } from './jsErrorLog';
 import { getQaCoverageSnapshot, observeRenderedQaMenus } from './qaCoverage';
 import { applyRenderFaultAttribute, RENDER_FAULT_ATTRIBUTE } from './renderFaults';
 
@@ -1602,6 +1603,7 @@ function uiState(): Json {
     touchUi: typeof window.matchMedia === 'function' && window.matchMedia('(pointer: coarse)').matches,
     qaCoverage: getQaCoverageSnapshot(),
     layoutHealth: layoutHealth(),
+    jsErrors: getJsErrorSnapshot(),
   };
 }
 

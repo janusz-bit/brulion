@@ -20,9 +20,12 @@ import './styles/views-parity-m10a.css';
 import './styles/pwa-web-m10b.css';
 
 import { initPwaRuntime, initWebRuntime, installWasmAutoBoot, isTauriRuntime } from '@/rpc';
+import { installJsErrorLog } from '@/shell/jsErrorLog';
 import { installNativeAppFeel } from '@/shell/nativeFeel';
 import { startApp } from './boot';
 
+// Capture uncaught JS errors and unhandled rejections from the earliest possible point in memory.
+installJsErrorLog();
 installNativeAppFeel();
 
 const rootEl = document.getElementById('root');

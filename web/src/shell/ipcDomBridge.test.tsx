@@ -16,6 +16,7 @@ import {
 import { ViewErrorBoundary } from './ErrorBoundary';
 import { inputTimings, parseKeySequence, strokesForText } from './ipcDomInput';
 import { startIpcToastLog } from './ipcToastLog';
+import { installJsErrorLog, type JsErrorSnapshot } from './jsErrorLog';
 import { clearInjectedRenderFaults } from './renderFaults';
 
 let nextReqId = 1;
@@ -1190,6 +1191,31 @@ describe('what the window shows (state)', () => {
     }>('uiState');
     expect(state.layoutHealth.renderError).toContain('Błąd renderowania: zażółć');
     expect(state.layoutHealth.bodyLength).toBeGreaterThan(0);
+  });
+
+  it('includes the in-memory jsErrors snapshot in uiState', async () => {
+    const initial = await ok<{ jsErrors: JsErrorSnapshot }>('uiState');
+    expect(initial.jsErrors).toEqual({
+      since: null,
+      count: 0,
+      entries: [],
+      ignored: 0,
+    });
+
+    const stop = installJsErrorLog();
+    try {
+      window.dispatchEvent(new ErrorEvent('error', { message: 'Błąd: zażółć' }));
+      const after = await ok<{ jsErrors: JsErrorSnapshot }>('uiState');
+      expect(after.jsErrors.since).not.toBeNull();
+      expect(after.jsErrors.count).toBe(1);
+      expect(after.jsErrors.entries).toHaveLength(1);
+      expect(after.jsErrors.entries[0]).toMatchObject({
+        kind: 'error',
+        message: 'Błąd: zażółć',
+      });
+    } finally {
+      stop();
+    }
   });
 });
 

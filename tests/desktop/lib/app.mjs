@@ -6,7 +6,9 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import assert from 'node:assert/strict';
 import { Control } from './control.mjs';
+import { assertJsErrorsShape, formatJsErrors, freshJsErrors } from './js-errors.mjs';
 
 const root = path.resolve(fileURLToPath(new URL('.', import.meta.url)), '../../..');
 const isWindows = process.platform === 'win32';
@@ -170,6 +172,7 @@ export class App {
     this.child = child;
     this.control = control;
     this.output = output;
+    this.seenJsErrors = null;
   }
 
   /**
@@ -348,8 +351,42 @@ export class App {
     return this.child.exitCode === null && this.child.signalCode === null;
   }
 
+  /**
+   * Checks `state.jsErrors` for any new uncaught errors in the WebView since the last check.
+   * An error that arrives after a test's last request is reported by the next check (the next
+   * test's `afterEach`, or `stop()`).
+   */
+  async assertNoJsErrors() {
+    if (!this.running) {
+      return;
+    }
+    let state;
+    try {
+      state = await this.control.call('state', {}, 5_000);
+    } catch {
+      // The app is going down or stuck: the test itself reports that.
+      return;
+    }
+    if (!state || typeof state !== 'object' || !('currentRoute' in state)) {
+      // The page did not answer `uiState` (still loading or process gone).
+      return;
+    }
+    assertJsErrorsShape(state.jsErrors);
+    const { fresh, missed, seen } = freshJsErrors(state.jsErrors, this.seenJsErrors);
+    this.seenJsErrors = seen;
+    if (fresh.length > 0 || missed > 0) {
+      assert.fail(formatJsErrors(fresh, missed));
+    }
+  }
+
   /** Asks the app to quit and waits until its process is gone (ending it if it stays). */
   async stop() {
+    let jsError = null;
+    try {
+      await this.assertNoJsErrors();
+    } catch (err) {
+      jsError = err;
+    }
     if (this.running) {
       const gone = new Promise((resolve) => this.child.once('exit', resolve));
       try {
@@ -367,7 +404,59 @@ export class App {
       }
     }
     this.control.close();
+    if (jsError) {
+      throw jsError;
+    }
   }
+}
+
+/**
+ * Shared `afterEach` hook for desktop E2E tests: checks `state.jsErrors` first, saves diagnostic
+ * artifacts on failure (or on new uncaught JS errors), and fails a passed test when its page
+ * logged uncaught errors while preserving an already-failed test's original error.
+ * An error that arrives after a test's last request is reported by the next check.
+ */
+export function appAfterEach(getApp, { extraArtifacts } = {}) {
+  return async (t) => {
+    const app = getApp();
+    if (!app) {
+      return;
+    }
+    let jsError = null;
+    try {
+      await app.assertNoJsErrors();
+    } catch (err) {
+      jsError = err;
+    }
+    const bodyFailed = t.passed === false;
+    if (bodyFailed && jsError) {
+      t.diagnostic?.(jsError.message);
+    }
+    const folder = process.env.BRULION_E2E_ARTIFACTS;
+    if (folder && (bodyFailed || jsError)) {
+      fs.mkdirSync(folder, { recursive: true });
+      const name = `${path.basename(t.filePath ?? 'test', '.test.mjs')}-${t.name}`.replace(
+        /[^\p{L}\p{N}]+/gu,
+        '-',
+      );
+      fs.writeFileSync(path.join(folder, `${name}.log`), app.log());
+      try {
+        fs.writeFileSync(
+          path.join(folder, `${name}.state.json`),
+          JSON.stringify(await app.state(), null, 2),
+        );
+        if (extraArtifacts) {
+          await extraArtifacts(app, folder, name);
+        }
+        await app.screenshot(path.join(path.resolve(folder), `${name}.png`));
+      } catch {
+        // The app is gone or stuck: its output is what there is.
+      }
+    }
+    if (!bodyFailed && jsError) {
+      throw jsError;
+    }
+  };
 }
 
 /**
@@ -396,32 +485,29 @@ export function useApp({ after, afterEach }, { setup = false, env = {} } = {}) {
     })();
     return starting;
   };
-  afterEach(async (t) => {
-    const folder = process.env.BRULION_E2E_ARTIFACTS;
-    if (!folder || t.passed !== false || !app) {
-      return;
-    }
-    fs.mkdirSync(folder, { recursive: true });
-    const name = `${path.basename(t.filePath ?? 'test', '.test.mjs')}-${t.name}`.replace(/[^\p{L}\p{N}]+/gu, '-');
-    fs.writeFileSync(path.join(folder, `${name}.log`), app.log());
-    try {
-      fs.writeFileSync(path.join(folder, `${name}.state.json`), JSON.stringify(await app.state(), null, 2));
-      await app.screenshot(path.join(path.resolve(folder), `${name}.png`));
-    } catch {
-      // The app is gone or stuck: its output is what there is.
-    }
-  });
+  afterEach(appAfterEach(() => app));
   after(async () => {
-    await app?.stop();
-    profile?.remove();
+    try {
+      await app?.stop();
+    } finally {
+      profile?.remove();
+    }
   });
   return {
     app: start,
     profile: () => profile,
     async restart(args = []) {
-      await (await start()).stop();
+      let stopErr = null;
+      try {
+        await (await start()).stop();
+      } catch (err) {
+        stopErr = err;
+      }
       app = await App.start(profile, args);
       starting = Promise.resolve(app);
+      if (stopErr) {
+        throw stopErr;
+      }
       return app;
     },
   };
