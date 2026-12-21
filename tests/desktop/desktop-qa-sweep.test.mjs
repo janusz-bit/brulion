@@ -94,6 +94,16 @@ test('desktop QA sweep covers all automated views, all 19 desktop Settings secti
     `automated desktop native checks failed: ${JSON.stringify(nativeFails)}`,
   );
 
+  const focusEntry = report.buckets.nativeDesktop.entries.find(
+    (e) => e.id === 'desktop-focus-mode',
+  );
+  assert.equal(focusEntry?.status, 'PASS', 'desktop-focus-mode must pass');
+  assert.match(
+    focusEntry?.note ?? '',
+    /Focus Mode widths: journal\[borderless\]=\d+px\(text \d+px\), page\[borderless\]=\d+px\(text \d+px\), journal\[framed\]=\d+px\(text \d+px\), page\[framed\]=\d+px\(text \d+px\)/,
+    `expected Focus Mode block-width verification across borderless and framed Journal/Page views: ${focusEntry?.note}`,
+  );
+
   // DESIGN.md's rules (contrast, target size, focus return, hover-only controls, placeholders):
   // every finding is in the reviewed allow-list, and every entry of it still matches something.
   assert.deepEqual(

@@ -1950,6 +1950,10 @@ input[type='radio'] {
   padding: var(--brulion-space-4) var(--brulion-space-4) 110px;
 }
 
+.note-canvas--focus {
+  max-width: calc(var(--brulion-measure) + 64px);
+}
+
 /* The journal stream as in v0.38 (docs/REDESIGN.md "Journal"): "N days with notes" with
  * "Go to day…", then each day — its date lined up with the blocks' text, a Today / Yesterday
  * badge, "Open as page" — and its blocks; a thin line between days. `--journal-text-inset` is
@@ -2125,7 +2129,7 @@ input[type='radio'] {
 
 .note-canvas--focus .block-row,
 .note-canvas--focus .block-append-row {
-  grid-template-columns: 0 minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr);
 }
 
 .block-bullet-btn--ghost {

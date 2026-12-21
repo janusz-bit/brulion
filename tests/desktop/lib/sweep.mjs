@@ -402,7 +402,7 @@ export async function runDesktopQaSweep(
   const initialVimMode = Boolean(settingMap.get('vimMode'));
   const initialLanguage = initialState.language ?? settingMap.get('language') ?? 'pl';
   const initialBorderlessSheet =
-    initialState.qaCoverage?.appearances?.at(-1)?.borderlessSheet ?? false;
+    initialState.qaCoverage?.appearances?.at(-1)?.borderlessSheet ?? true;
 
   let seeded = null;
   if (seed) {
@@ -1207,13 +1207,146 @@ export async function runDesktopQaSweep(
       filtered.nativeDesktop.filter((n) => n.automated === 'auto').map((n) => n.id),
     );
     if (autoNative.has('desktop-focus-mode')) {
+      const prevBorderless =
+        (await app.state().catch(() => null))?.qaCoverage?.appearances?.at(-1)?.borderlessSheet ??
+        initialBorderlessSheet;
+      let inFocusMode = false;
       try {
+        const focusIssues = [];
+        const focusMetrics = [];
+
+        const measureFocusSurface = async ({
+          modeLabel,
+          viewObjectName,
+          sampleText = null,
+        }) => {
+          const st = await app.state();
+          const viewportWidth = st.window?.width ?? 1200;
+          const minColumnWidth = Math.min(500, Math.max(240, viewportWidth - 140));
+          const minTextWidth = Math.min(400, Math.max(200, viewportWidth - 160));
+
+          const [viewEl] = await app.find({ objectName: viewObjectName });
+          if (!viewEl) {
+            focusIssues.push(`${modeLabel}: missing ${viewObjectName} in Focus Mode`);
+            return;
+          }
+
+          const [appendBtn] = await app.find({
+            objectName: 'outliner-append-trigger',
+            within: viewEl.handle,
+          });
+          const blockContents = await app.find({
+            type: 'presentation',
+            within: viewEl.handle,
+            limit: 10,
+          });
+          const colEl = blockContents[0] ?? appendBtn;
+          const colWidth = colEl?.geometry?.width ?? 0;
+          if (!colEl || colWidth < minColumnWidth) {
+            focusIssues.push(
+              `${modeLabel}: block column collapsed to ${colWidth}px (expected >= ${minColumnWidth}px on ${viewportWidth}px viewport)`,
+            );
+          }
+
+          if (sampleText) {
+            const [textEl] = await app.find({
+              text: sampleText,
+              within: viewEl.handle,
+            });
+            const textWidth = textEl?.geometry?.width ?? 0;
+            const textHeight = textEl?.geometry?.height ?? 0;
+            if (!textEl || textWidth < minTextWidth) {
+              focusIssues.push(
+                `${modeLabel}: text block "${sampleText}" collapsed to ${textWidth}x${textHeight}px (expected width >= ${minTextWidth}px)`,
+              );
+            } else {
+              focusMetrics.push(`${modeLabel}=${colWidth}px(text ${textWidth}px)`);
+            }
+          } else if (blockContents[0]) {
+            const spans = await app.find({
+              type: 'span',
+              within: blockContents[0].handle,
+              limit: 5,
+            });
+            const textSpan = spans.find((s) => (s.text ?? '').trim().length >= 20) ?? spans[0];
+            const textWidth = textSpan?.geometry?.width ?? 0;
+            const textHeight = textSpan?.geometry?.height ?? 0;
+            if (textSpan && (textSpan.text ?? '').trim().length >= 30 && textWidth < minTextWidth) {
+              focusIssues.push(
+                `${modeLabel}: first journal text span collapsed to ${textWidth}x${textHeight}px (expected width >= ${minTextWidth}px)`,
+              );
+            } else {
+              focusMetrics.push(
+                textSpan ? `${modeLabel}=${colWidth}px(text ${textWidth}px)` : `${modeLabel}=${colWidth}px`,
+              );
+            }
+          } else if (colEl) {
+            focusMetrics.push(`${modeLabel}=${colWidth}px`);
+          }
+        };
+
+        for (const borderless of [true, false]) {
+          const sheetTag = borderless ? 'borderless' : 'framed';
+          await setDesktopBorderlessSheet(app, borderless);
+          await onJournal();
+          await app.key('F8');
+          inFocusMode = true;
+          await app.waitFor({ objectName: 'desktop-rail', gone: true }, 10_000);
+          await app.idle().catch(() => {});
+
+          await measureFocusSurface({
+            modeLabel: `journal[${sheetTag}]`,
+            viewObjectName: 'journal-view',
+          });
+
+          if (seed) {
+            await app.control.call('open', { ref: 'Projekty/Brulion QA Przegląd' });
+            await app.waitFor({ objectName: 'page-view' }, 20_000);
+            await app.idle().catch(() => {});
+            await measureFocusSurface({
+              modeLabel: `page[${sheetTag}]`,
+              viewObjectName: 'page-view',
+              sampleText: 'Zwykły blok QA',
+            });
+          }
+
+          await app.key('F8');
+          inFocusMode = false;
+          await app.waitFor({ objectName: 'desktop-rail' }, 10_000);
+          await app.idle().catch(() => {});
+        }
+
+        await setDesktopBorderlessSheet(app, prevBorderless);
         await onJournal();
         await app.key('F8');
+        inFocusMode = true;
         await app.waitFor({ objectName: 'desktop-rail', gone: true }, 10_000);
-        await recordHealth('nativeDesktop', 'desktop-focus-mode', 'qa-desktop-focus-mode');
+        const healthRes = await recordHealth(
+          'nativeDesktop',
+          'desktop-focus-mode',
+          'qa-desktop-focus-mode',
+        );
         await app.key('F8');
+        inFocusMode = false;
         await app.waitFor({ objectName: 'desktop-rail' }, 10_000);
+
+        const focusEntry = probeResults.at(-1);
+        if (focusIssues.length > 0) {
+          for (const msg of focusIssues) {
+            anomalies.push({ where: 'nativeDesktop/desktop-focus-mode', message: msg });
+          }
+          if (focusEntry && focusEntry.id === 'desktop-focus-mode') {
+            focusEntry.status = 'BUG';
+            focusEntry.note = [...healthRes.issues, ...focusIssues].join(' | ');
+          }
+        } else if (
+          focusEntry &&
+          focusEntry.id === 'desktop-focus-mode' &&
+          focusEntry.status === 'PASS' &&
+          focusMetrics.length > 0
+        ) {
+          focusEntry.note = `${focusEntry.note}; Focus Mode widths: ${focusMetrics.join(', ')}`;
+        }
       } catch (err) {
         anomalies.push({ where: 'nativeDesktop/desktop-focus-mode', message: err.message });
         probeResults.push({
@@ -1222,7 +1355,13 @@ export async function runDesktopQaSweep(
           status: 'BUG',
           note: err.message,
         });
-        await app.key('F8').catch(() => {});
+        if (
+          inFocusMode &&
+          (await app.find({ objectName: 'desktop-rail' }).catch(() => [])).length === 0
+        ) {
+          await app.key('F8').catch(() => {});
+        }
+        await setDesktopBorderlessSheet(app, prevBorderless).catch(() => {});
       }
     }
     if (autoNative.has('desktop-keyboard-shortcuts')) {
