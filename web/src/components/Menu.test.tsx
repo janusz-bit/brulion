@@ -109,7 +109,7 @@ describe('Menu', () => {
     );
     expect(screen.getByRole('menuitemradio', { name: 'Nazwa' })).toHaveAttribute('aria-checked', 'true');
     expect(screen.getByRole('group', { name: 'Sortuj według' })).toBeInTheDocument();
-    expect(menu.querySelector('.eo-menu__sep[role="separator"]')).not.toBeNull();
+    expect(menu.querySelector('.eo-menu__sep[aria-hidden="true"]')).not.toBeNull();
     expect(screen.getByTestId('m-delete')).toHaveClass('eo-menu__item--danger');
     // A disabled item is announced, not removed.
     expect(screen.getByTestId('m-copy')).toHaveAttribute('aria-disabled', 'true');

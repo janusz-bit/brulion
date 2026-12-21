@@ -282,7 +282,7 @@ export function Menu({
   const renderEntries = (list: MenuEntry[]): ReactNode =>
     list.map((entry) => {
       if (entry.kind === 'separator') {
-        return <div key={entry.id} className={classes.sep} role="separator" />;
+        return <div key={entry.id} className={classes.sep} aria-hidden="true" />;
       }
       if (entry.kind === 'group') {
         return (

@@ -245,6 +245,7 @@ export function Popover({
     : { position: 'fixed', ...(position ?? { left: -9999, top: -9999, visibility: 'hidden' }) };
 
   const surface = (
+    // oxlint-disable-next-line jsx-a11y/no-static-element-interactions -- a dialog/menu/listbox popover contains its own keys so React portal events do not leak to the owner; oxlint does not narrow dynamic role props
     <div
       ref={surfaceRef}
       className={surfaceClass.replace(/\s+/g, ' ').trim()}

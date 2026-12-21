@@ -18,6 +18,16 @@ const EXAMPLE = 'An example value of a field (a path, a template or a list), not
  * addresses are exempt by pattern in the test and are not listed here.
  */
 export const LITERAL_ALLOW_LIST: readonly LiteralAllowEntry[] = [
+  { file: 'components/gallery/ComponentGallery.tsx', text: ' · sm', reason: CODE + ' (Button size="sm" prop value in the component gallery)' },
+  { file: 'components/gallery/ComponentGallery.tsx', text: 'icon · ', reason: CODE + ' (Button variant="icon" prop value in the component gallery)' },
+  { file: 'components/gallery/ComponentGallery.tsx', text: 'onClick · ', reason: CODE + ' (Chip onClick prop name in the component gallery)' },
+  { file: 'components/gallery/ComponentGallery.tsx', text: 'tablist', reason: CODE + ' (SegmentedControl ARIA role="tablist" in the component gallery)' },
+  { file: 'components/gallery/ComponentGallery.tsx', text: 'radiogroup · block', reason: CODE + ' (SegmentedControl role="radiogroup" and block prop in the component gallery)' },
+  { file: 'components/gallery/ComponentGallery.tsx', text: 'label', reason: CODE + ' (Switch/Spinner label prop name in the component gallery)' },
+  { file: 'components/gallery/ComponentGallery.tsx', text: 'editor', reason: CODE + ' (Menu look="editor" prop value in the component gallery)' },
+  { file: 'components/gallery/ComponentGallery.tsx', text: 'action', reason: CODE + ' (EmptyState action prop name in the component gallery)' },
+  { file: 'components/gallery/ComponentGallery.tsx', text: '14 px', reason: UNIT + ' (Spinner size in pixels in the component gallery)' },
+  { file: 'components/gallery/ComponentGallery.tsx', text: '20 px', reason: UNIT + ' (Spinner size in pixels in the component gallery)' },
   { file: 'shell/BootFrame.tsx', text: 'Brulion', reason: BRAND },
   { file: 'views/IntroView.tsx', text: 'Brulion', reason: BRAND },
   { file: 'shell/FindBar.tsx', text: 'Aa', reason: 'The glyph of the case-sensitive search switch, as in every editor' },

@@ -20,7 +20,9 @@ function Harness({ initiallyOpen = false }: { initiallyOpen?: boolean }) {
   return (
     <div>
       {/* Stands for a list that drops the trigger's row while the popover is open. */}
-      <button type="button" hidden data-testid="drop-trigger" onClick={() => setTriggerShown(false)} />
+      <button type="button" hidden data-testid="drop-trigger" onClick={() => setTriggerShown(false)}>
+        Usuń wyzwalacz
+      </button>
       {!triggerShown ? null : (
         <Button ref={triggerRef} data-testid="trigger" onClick={() => setOpen((v) => !v)}>
           Otwórz
@@ -134,7 +136,7 @@ describe('Popover', () => {
       const [modalOpen, setModalOpen] = useState(true);
       return (
         <Modal open={modalOpen} onClose={() => setModalOpen(false)} ariaLabel="Edytor">
-          <div onKeyDown={(event) => outerKeys(event.key)}>
+          <div role="toolbar" tabIndex={-1} onKeyDown={(event) => outerKeys(event.key)}>
             <Harness />
           </div>
         </Modal>
@@ -158,12 +160,12 @@ describe('Popover', () => {
   it('gives the focus back to returnFocusTo when given (the right-clicked row)', () => {
     function RowMenu() {
       const [open, setOpen] = useState(false);
-      const rowRef = useRef<HTMLDivElement | null>(null);
+      const rowRef = useRef<HTMLButtonElement | null>(null);
       return (
         <>
-          <div ref={rowRef} tabIndex={0} data-testid="row" onContextMenu={() => setOpen(true)}>
+          <button type="button" ref={rowRef} data-testid="row" onContextMenu={() => setOpen(true)}>
             Wiersz
-          </div>
+          </button>
           <Popover
             open={open}
             onClose={() => setOpen(false)}
