@@ -560,11 +560,9 @@
 }
 
 .b-popover.itb__col-popover {
-  position: fixed;
   min-width: 230px;
   max-width: min(340px, calc(100vw - 16px));
   overflow-y: auto;
-  z-index: var(--brulion-z-popover);
 }
 
 .eo-sheet.itb__col-popover {

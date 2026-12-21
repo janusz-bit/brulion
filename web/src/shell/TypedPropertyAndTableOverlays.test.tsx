@@ -156,7 +156,14 @@ describe('TypedPropertyRow type menu & InteractiveTableBlock overlays and toolba
     const colTrigger = screen.getByTestId('itable-col-menu-0');
     fireEvent.click(colTrigger);
 
+    const modal = screen.getByRole('dialog', { name: 'Okno właściwości źdźbła' });
     const popover = screen.getByTestId('itable-sort-filter-popover');
+    // Popover must portal inside the enclosing Modal (via `portalTarget`), not outside to `document.body`,
+    // so screen readers see it inside `aria-modal="true"` and Modal's Tab focus trap does not steal focus.
+    expect(modal.contains(popover)).toBe(true);
+    expect(popover.contains(document.activeElement)).toBe(true);
+    fireEvent.keyDown(document.activeElement!, { key: 'Tab' });
+    expect(screen.getByTestId('itable-sort-filter-popover')).toBeInTheDocument();
     expect(popover.contains(document.activeElement)).toBe(true);
 
     // Escape closes only the column popover, leaving the underlying Modal open, and returns focus

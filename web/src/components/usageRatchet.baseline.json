@@ -223,7 +223,7 @@
     },
     "shell/InteractiveTableBlock.tsx": {
       "buttons": 25,
-      "dialogs": 1,
+      "dialogs": 0,
       "menus": 0,
       "listboxes": 0,
       "switches": 0,
