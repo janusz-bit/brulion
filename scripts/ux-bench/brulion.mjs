@@ -48,10 +48,12 @@ const instanceName = `uxb-${form[0]}${theme[0]}`;
 
 // ---- One run --------------------------------------------------------------------------------------
 
+let anyFailed = false;
+
 // `agents`: the Code project "pantry" (a fresh copy of the sample repository in the instance's
 // home) and the scripted agent "Bench Agent" are put into the profile before the measured start;
 // the body gets the repository's folder.
-async function withApp(scenario, { firstRun = false, agents = false } = {}, body) {
+async function withApp(scenario, { firstRun = false, agents = false, finishRecorder = true } = {}, body) {
   const extraPath = process.env.UXB_TOOL_PATH ?? '';
   const app = new BrulionApp({ bin: args.bin, cli: args.cli, name: instanceName, size, lang: 'en', touch: phone, extraPath,
     // The machine's language and time zone stay out of the run: English and Warsaw everywhere.
@@ -88,11 +90,14 @@ async function withApp(scenario, { firstRun = false, agents = false } = {}, body
     await body(app, rec, { repo });
   } catch (e) {
     status = 'failed';
+    anyFailed = true;
     error = e;
-    try { app.screenshot(rec.shotFile('error'), { settle: false }); } catch { /* the app is gone */ }
+    if (finishRecorder) {
+      try { app.screenshot(rec.shotFile('error'), { settle: false }); } catch { /* the app is gone */ }
+    }
     console.error(`brulion ${args.variant} ${scenario.id}: ${e.message}`);
   } finally {
-    rec.finish(status, error);
+    if (finishRecorder && rec.data.status === 'running') rec.finish(status, error);
     const keep = args.keep && scenario.id === lastId;
     if (keep) console.log(`kept running: scripts/app-control.sh status --name ${instanceName} (then down)`);
     else await app.stop();
@@ -112,9 +117,9 @@ function user(app, rec) {
   const pointer = phone ? 'tap' : 'click';
   return {
     click(what, t, o) { rec?.step(pointer, what); return app.click(t, o); },
-    // A click on a block's text opens it for editing; the caret then stands at the start of its
-    // text (the app places no caret at the click: noted, the user goes to the end with Ctrl+End,
-    // counted), and a block with a block id (` ^id`) ends with it: Left past it, counted.
+    // A click at the right end of a block's text opens it for editing; if the caret is not at
+    // the end yet, the user goes to the end with Ctrl+End (counted, noted), and a block with a
+    // block id (` ^id`) ends with it: Left past it, counted.
     clickEnd(what, t) {
       rec?.step(pointer, what);
       const item = app.find(t).find((i) => i.onScreen) ?? app.find(t)[0];
@@ -123,13 +128,19 @@ function user(app, rec) {
       app.click({ x: g.x + g.width - 2, y: g.y + g.height - 9 });
       const f = app.state().focusedItem;
       if (f?.type !== 'textbox') throw new Error(`the click at the end of ${what} opened no block (focus: ${JSON.stringify(f).slice(0, 300)})`);
-      rec?.note(`the click at ${what} leaves the caret at the start of the block: Ctrl+End`);
-      rec?.step('key', 'Ctrl+End');
-      app.key('Ctrl+End');
-      const id = / \^[A-Za-z0-9-]+\s*$/.exec(f.text ?? '');
-      if (id) {
-        rec?.step('key', `Left ×${id[0].trimEnd().length} (before the block id "${id[0].trim()}")`);
-        app.key('Left', id[0].trimEnd().length);
+      const text = f.text ?? '';
+      const id = / \^[A-Za-z0-9-]+\s*$/.exec(text);
+      const want = id ? text.length - id[0].trimEnd().length : text.length;
+      if (f.selection?.start !== want) {
+        if (f.selection?.start !== text.length) {
+          rec?.note(`the click at ${what} leaves the caret before the end of the block: Ctrl+End`);
+          rec?.step('key', 'Ctrl+End');
+          app.key('Ctrl+End');
+        }
+        if (id) {
+          rec?.step('key', `Left ×${id[0].trimEnd().length} (before the block id "${id[0].trim()}")`);
+          app.key('Left', id[0].trimEnd().length);
+        }
       }
     },
     longPress(what, t, ms) { rec?.step('tap', `${what} (long press)`); return app.longPress(t, ms); },
@@ -155,8 +166,6 @@ function user(app, rec) {
 }
 
 const editing = (app) => app.state().focusedItem?.type === 'textbox' && app.state().focusedItem?.tag === 'textarea';
-// (A pause inside a synchronous step.)
-const sleepSync = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 
 // ---- Scenarios ------------------------------------------------------------------------------------
 
@@ -413,12 +422,35 @@ S.phone = (sc) => withApp(sc, {}, async (app, rec) => {
   u.shot('home');
   // The phone layout: the notebook's mark at the top opens the drawer with the pages.
   u.click("the notebook's mark (opens the drawer)", { objectName: 'mobile-avatar-btn' });
+  app.waitFor({ objectName: 'mobile-drawer' });
   app.idle();
   u.shot('drawer');
-  const note = { text: 'Home renovation', exact: true, type: 'button' };
-  const item = app.find(note)[0];
-  if (item && !item.onScreen) rec.step('scroll', 'the drawer down to the pages (scrolled by the remote control)');
-  u.click('Home renovation', note);
+  const drawer = () => app.find({ objectName: 'mobile-drawer' })[0]?.handle;
+  // Scroll an item inside the mobile drawer clear of the drawer's pinned footer before tapping it.
+  const reachInDrawer = (label, findFn) => {
+    for (let i = 0; i < 6; ++i) {
+      const target = findFn();
+      if (!target) return null;
+      if (target.onScreen && !target.obscured && target.geometry.y + target.geometry.height < 830) return target;
+      if (i === 0) rec.step('scroll', `the drawer down to ${label}`);
+      app.run(['scroll', '--object-name', 'mobile-drawer-tree', '--dy', '260', '--device', 'touch']);
+      app.idle();
+    }
+    return findFn();
+  };
+  const findNote = () => app.find({ text: 'Home renovation', exact: true, type: 'button', withinHandle: drawer() })[0];
+  if (!findNote()) {
+    // On a phone, folders in the drawer start collapsed: open Projects first.
+    const findFolder = () => app.find({ text: 'Projects', type: 'button', withinHandle: drawer() })
+      .find((i) => /^Projects(\s+\d+)?$/.test((i.text ?? '').trim()));
+    const folder = reachInDrawer('the pages', findFolder);
+    if (!folder) throw new Error('no folder Projects in the mobile drawer');
+    u.click('the folder Projects in the drawer', { handle: folder.handle });
+    app.idle();
+  }
+  const item = reachInDrawer('Home renovation', findNote);
+  if (!item) throw new Error('no note Home renovation in the mobile drawer');
+  u.click('Home renovation', { handle: item.handle });
   await app.waitRoute({ view: 'page', path: 'Projects/Home renovation.md' });
   app.idle();
   u.shot('note');
@@ -451,117 +483,107 @@ S.phone = (sc) => withApp(sc, {}, async (app, rec) => {
 
 // ---- The agent scenarios --------------------------------------------------------------------------
 
-// The six agent scenarios are one session in the Agents view (docs/UX-BENCHMARK.md "Agent
-// scenarios"): each scenario's recorder takes its part of the flow. The agent is the scripted
-// one, "Bench Agent" — an AI agent of the app, run in the project's folder —, and a conversation
-// with an AI agent is led on the view's tab "ACP Agents": the task, the plan and the tool calls,
-// the approval and the answer are all there. The project's other thread, made first with
-// `brulion-cli app chat start --project`, is a thread of the sidebar.
+// The six agent scenarios are one session in the unified Agents view (docs/UX-BENCHMARK.md "Agent
+// scenarios"): each scenario's recorder takes its part of the flow. Project threads run live ACP
+// sessions directly in the unified thread canvas (with Changes and Terminal docks in the header on
+// both desktop and phone, and every project thread listed in the sidebar / mobile threads sheet).
+// The project's other thread, made first with `brulion-cli app chat start --project`, is in the
+// project's thread list from the start.
 async function agents(scenarios) {
   const sc = scenarios[0];
-  await withApp(sc, { agents: true }, async (app, rec0, { repo }) => {
-    // Setup (not counted): a second thread to switch to, answered already.
-    const second = app.chat(['start', PROMPT2, '--project', 'pantry', '--partner', 'acp:bench', '--wait', '--timeout', '60000']);
-    if (!second.ok || second.result?.state !== 'idle') throw new Error(`the second thread: ${JSON.stringify(second).slice(0, 600)}`);
-    // (Its answer is in the thread the sidebar lists, not only in the agent's session.)
-    for (let t0 = Date.now(); ; await sleep(150)) {
-      const thread = app.chat(['list']).result?.threads?.find((t) => t.title === PROMPT2);
-      if (thread?.messages?.length >= 2) break;
-      if (Date.now() - t0 > 15000) throw new Error(`the second thread has no answer: ${JSON.stringify(thread).slice(0, 600)}`);
-    }
-    const recs = { [sc.id]: rec0 };
-    for (const other of scenarios.slice(1))
-      recs[other.id] = new Recorder({ out: args.out, app: 'brulion', variant: args.variant, scenario: other.id, title: other.title });
+  const agentDelay = Number(process.env.UXB_AGENT_DELAY_MS ?? 220);
+  const recs = {};
+  for (let i = 1; i < scenarios.length; ++i) {
+    const other = scenarios[i];
+    recs[other.id] = new Recorder({ out: args.out, app: 'brulion', variant: args.variant, scenario: other.id, title: other.title });
+  }
+  await withApp(sc, { agents: true, finishRecorder: false }, async (app, rec0) => {
+    recs[sc.id] = rec0;
     const R = (id) => recs[id] ?? null;
     const onScreen = (t) => app.find(t).some((i) => i.onScreen);
-    const acpTab = { text: 'ACP Agents', exact: true };
-    // The scenario being played: its recorder and the user's actions recorded in it.
+    let currentId = sc.id;
     let r = null;
     let u = null;
-    const scene = (id) => { r = R(id); u = user(app, r); };
-    // The item `t` of the tab "ACP Agents", in reach of a click: on the phone the bottom bar lies
-    // over the end of the tab, and what is under it is scrolled up first, as a user does
-    // (recorded, not counted); a toast over it is waited out. (On the desktop the remote control
-    // brings an item into view by itself.)
-    const reach = (what, t, rec = r) => {
-      for (let i = 0; ; ++i) {
+    const scene = (id) => { currentId = id; r = R(id); u = user(app, r); };
+
+    const waitUnobscured = async (t, timeoutMs = 10000) => {
+      for (let t0 = Date.now(); ; await sleep(150)) {
         const item = app.find(t)[0];
-        if (!item) throw new Error(`no ${what}`);
-        if (!phone || (item.onScreen && !item.obscured)) return item;
-        if (i >= 8) throw new Error(`${what} stays out of reach (${JSON.stringify(item.geometry)})`);
-        const g = item.geometry;
-        if (item.onScreen && g.y + g.height < 780) { sleepSync(700); continue; }
-        if (i === 0) rec?.step('scroll', `to ${what}`);
-        app.run(['scroll', '--object-name', 'acp-agents-panel', '--dy', g.y < 200 ? '-300' : '300', '--device', 'touch']);
+        if (item?.onScreen && !item.obscured) return item;
+        if (Date.now() - t0 > timeoutMs) return item;
       }
     };
-    const press = (what, t) => u.click(what, { handle: reach(what, t).handle });
-    // Whether the tile of the scripted agent is the chosen one (its class says so).
-    const benchChosen = () => {
-      const tile = app.find({ objectName: 'acp-agent-tile-bench' })[0];
-      const attrs = tile && app.run(['inspect', tile.handle, '--depth', '0', '--properties']).result.root?.properties?.attributes;
-      return /(^| )acp-agent-tile--selected( |$)/.test(attrs?.class ?? '');
+
+    // Whether the composer's model picker shows Bench Agent as the active agent.
+    const benchChosen = () => (app.find({ objectName: 'agents-model-picker-btn' })[0]?.text ?? '').includes('Bench Agent');
+    // Setup (not counted): choose "Bench Agent" in the model picker when other agents installed on
+    // the machine were picked ahead of it; never start a session of another agent.
+    const ensureBenchAgent = () => {
+      if (benchChosen()) return false;
+      for (let i = 0; i < 3 && !benchChosen(); ++i) {
+        app.click({ objectName: 'agents-model-picker-btn' });
+        app.waitFor({ objectName: 'agents-model-picker' });
+        app.idle();
+        const picker = app.find({ objectName: 'agents-model-picker' })[0]?.handle;
+        const opt = picker && app.find({ objectName: 'agents-model-option', text: 'Bench Agent', withinHandle: picker })[0];
+        if (opt) {
+          app.click({ handle: opt.handle });
+        } else {
+          app.click({ objectName: 'agents-model-search' });
+          app.key('Ctrl+A');
+          app.type('Bench Agent');
+          app.key('Return');
+        }
+        app.idle();
+      }
+      if (!benchChosen()) throw new Error('Bench Agent could not be chosen in the model picker: no session is started');
+      return true;
     };
+
     try {
+      // Setup (not counted): a second thread to switch to, answered already.
+      const second = app.chat(['start', PROMPT2, '--project', 'pantry', '--partner', 'acp:bench', '--wait', '--timeout', '60000']);
+      if (!second.ok || second.result?.state !== 'idle') throw new Error(`the second thread: ${JSON.stringify(second).slice(0, 600)}`);
+      const secondPath = second.result?.path;
+      for (let t0 = Date.now(); ; await sleep(150)) {
+        const page = secondPath ? app.chat(['read', secondPath]) : null;
+        if (page?.ok && /rounds to two decimals/.test(page.result?.text ?? '')) break;
+        if (Date.now() - t0 > 15000) throw new Error(`the second thread has no answer: ${JSON.stringify(page).slice(0, 600)}`);
+      }
+
       scene('agent-start');
       u.shot('start');
       u.click(`Agents in the ${phone ? 'bottom bar' : 'rail'}`, { text: 'Agents', exact: true, type: 'button' });
       await app.waitRoute('agents');
+      app.waitFor({ objectName: phone ? 'agents-mobile-bar' : 'agents-unified-sidebar' }, 20000);
+      app.idle();
       park(app);
       u.shot('agents');
-      // Agents opens on the project's newest thread, in "AI Chat": its field asks "What should the
-      // agent do?", but what is typed there goes to the built-in assistant (none is set up: the
-      // app only records the message), not to the project's agent. A conversation with an AI
-      // agent is started on the tab "ACP Agents".
-      r?.note('the project\'s threads open in "AI Chat", whose field does not reach an AI agent: a thread with one starts on the tab "ACP Agents"');
-      u.click('the tab "ACP Agents"', acpTab);
-      app.waitFor({ objectName: 'acp-agents-panel' });
+
+      u.click(
+        phone ? '"New project thread" in the header' : '"+ New project thread" under pantry',
+        { objectName: phone ? 'agents-mobile-new-thread-btn' : 'agents-new-project-thread-btn' },
+      );
+      app.waitFor({ objectName: 'chat-composer-input' }, 15000);
       app.idle();
-      u.shot('acp-agents');
-      // The tab holds one agent session at a time, and shows the other thread's: a new thread
-      // starts once that one is stopped (its conversation stays in the sidebar).
-      if (onScreen({ objectName: 'acp-stop-session-btn' })) {
-        r?.note('the tab "ACP Agents" shows one agent session, the other thread\'s: "Stop Session" before a new thread can start');
-        press('"Stop Session" (the other thread\'s agent)', { objectName: 'acp-stop-session-btn' });
-        app.waitFor({ objectName: 'acp-start-session-btn' });
-        app.idle();
-      }
-      // Setup (not counted): "Bench Agent" among the agents installed on this machine — with the
-      // scripted agent as the only one installed (a clean machine) it is chosen already. Never a
-      // session of another agent: "Start Session" is pressed only once its tile is the chosen one.
-      for (let i = 0; !benchChosen(); ++i) {
-        if (i >= 3) throw new Error('the tile of Bench Agent cannot be chosen: no session is started');
-        app.click({ handle: reach('the tile of Bench Agent', { objectName: 'acp-agent-tile-bench' }, null).handle });
-        app.idle();
-      }
-      // The working directory is the last session's — the project's folder, since the other
-      // thread ran there; otherwise the notebook's, and the user types the project's.
-      const dir = app.find({ objectName: 'acp-working-dir-input' })[0]?.text ?? '';
-      if (dir !== repo) {
-        r?.note('the working directory is not the project\'s folder: typed (a user would pick it with "Browse folder")');
-        press('the field "Working directory"', { objectName: 'acp-working-dir-input' });
-        u.key('Ctrl+A');
-        u.type(repo);
-      }
-      const start = reach('"Start Session"', { objectName: 'acp-start-session-btn' });
-      park(app);
-      u.shot('new-session');
-      u.click('"Start Session"', { handle: start.handle });
-      app.waitFor({ objectName: 'acp-prompt-input' }, 30000);
-      app.idle();
-      // (Checked again in what started: the session is the scripted agent's, in the project's folder.)
-      const bar = app.find({ objectName: 'acp-active-session-bar' })[0]?.handle;
-      for (const text of ['Bench Agent', repo])
-        if (!bar || !app.find({ text, exact: true, withinHandle: bar }).length) throw new Error(`the session is not Bench Agent's in ${repo} (no "${text}" in its bar)`);
-      if (app.state().focusedItem?.objectName !== 'acp-prompt-input') {
-        r?.note('the new session opens without the keyboard in its field: one more click');
-        press('the message field', { objectName: 'acp-prompt-input' });
+      const composerFocused = app.state().focusedItem?.objectName === 'chat-composer-input';
+      const switchedModel = ensureBenchAgent();
+      await waitUnobscured({ objectName: 'chat-composer-input' });
+      if (!composerFocused) {
+        r?.note('the new thread opens without the keyboard in its field: one more click');
+        u.click('the message field', { objectName: 'chat-composer-input' });
+      } else if (switchedModel && app.state().focusedItem?.objectName !== 'chat-composer-input') {
+        app.click({ objectName: 'chat-composer-input' });
       }
       u.type(PROMPT);
       u.shot('composer');
-      if (phone) press('"Send"', { objectName: 'acp-send-prompt-btn' });
-      else u.key('Return');
-      await sleep(900);
+      if (phone) {
+        await waitUnobscured({ objectName: 'chat-send' });
+        u.click('"Send"', { objectName: 'chat-send' });
+      } else {
+        u.key('Return');
+      }
+      await sleep(Math.min(900, Math.max(150, agentDelay * 4)));
 
       scene('agent-stream');
       u.shotNow('working');
@@ -569,9 +591,11 @@ async function agents(scenarios) {
 
       scene('agent-approve');
       u.shot('approval');
-      if (!phone && !onScreen({ objectName: 'acp-approval-approve-btn' })) r?.step('scroll', 'to the approval card (scrolled by the remote control)');
-      press('"Approve" (allow once)', { objectName: 'acp-approval-approve-btn' });
-      await sleep(1600);
+      if (!onScreen({ objectName: 'acp-approval-approve-btn' })) {
+        r?.step('scroll', 'to the approval card (scrolled by the remote control)');
+      }
+      u.click('"Allow once"', { objectName: 'acp-approval-approve-btn' });
+      await sleep(Math.min(1600, Math.max(250, agentDelay * 7)));
 
       scene('agent-stream');
       u.shotNow('answer-streaming');
@@ -581,79 +605,63 @@ async function agents(scenarios) {
       app.waitFor({ text: 'All tests pass' }, 60000);
       await sleep(800);
       u.shot('answer-done');
-      // The answer is below the plan and the tool calls, in a box that scrolls by itself inside
-      // the tab: the user scrolls the box, then the tab, to the answer's end.
       if (!onScreen({ text: 'All tests pass' })) {
-        u.scroll('down to the end of the answer', { objectName: 'acp-session-transcript' }, 4000);
-        if (!onScreen({ text: 'All tests pass' })) app.run(['scroll', '--object-name', 'acp-agents-panel', '--dy', '4000', ...(phone ? ['--device', 'touch'] : [])]);
+        r?.step('scroll', 'down to the end of the answer');
+        app.run(['scroll', '--dy', '4000', ...(phone ? ['--device', 'touch'] : [])]);
         app.idle();
         u.shot('answer-end');
       }
 
       scene('agent-diff');
-      // The header's "Changes" is where a user looks first (the phone has no such button).
-      let shown = false;
-      if (!phone) {
-        u.click('"Changes" in the header', { objectName: 'agents-toggle-diff' });
-        app.waitFor({ objectName: 'agents-diff-panel' });
+      await sleep(400);
+      app.idle();
+      if (onScreen({ objectName: 'agents-diff-panel' })) {
+        r?.note('the turn edited a file: the Changes panel opens by itself');
+      } else {
+        u.click('"Changes" in the header', { objectName: phone ? 'agents-mobile-diff-btn' : 'agents-toggle-diff' });
+        app.waitFor({ objectName: 'agents-diff-panel' }, 15000);
         app.idle();
-        park(app);
-        u.shot('changes-panel');
-        const file = app.find({ text: 'units.py', withinHandle: app.find({ objectName: 'agents-diff-panel' })[0]?.handle })
-          .find((i) => i.onScreen && i.type === 'button');
-        if (file) {
-          u.click('the changed file units.py in the Changes panel', { handle: file.handle });
-          app.idle();
-          park(app);
-          u.shot('diff');
-          shown = true;
-        } else {
-          r?.note('the Changes panel says the working tree is clean although the turn edited pantry/units.py (it read git when the project was picked): the edit\'s own tool call instead');
-        }
       }
-      if (!shown) {
-        // The turn's edit carries its diff: the tool call "Edit pantry/units.py", closed once done.
-        if (phone) r?.note('the phone\'s thread has no "Changes": the edit\'s own tool call');
-        const edit = { text: 'Edit pantry/units.py', type: 'button' };
-        if (!phone && !onScreen(edit)) r?.step('scroll', 'up to the tool calls (scrolled by the remote control)');
-        press('the tool call "Edit pantry/units.py"', edit);
+      const hasDiffShown = () => {
+        const viewer = app.find({ objectName: 'code-diff-viewer' })[0]?.handle;
+        return Boolean(viewer && app.find({ text: '14.79', withinHandle: viewer }).length);
+      };
+      const changedRow = { objectName: 'code-diff-open-unstaged-pantry/units.py' };
+      for (let t0 = Date.now(); !hasDiffShown() && !app.find(changedRow).length; await sleep(200)) {
+        if (Date.now() - t0 > 15000) break;
+      }
+      park(app);
+      if (hasDiffShown()) {
+        r?.note('the turn changed one file: the panel shows its diff at once');
+        u.shot('changes-panel');
+      } else {
+        u.shot('changes-panel');
+        app.waitFor(changedRow, 15000);
+        if (!onScreen(changedRow)) r?.step('scroll', 'to pantry/units.py in Changes (scrolled by the remote control)');
+        u.click('the changed file pantry/units.py in the Changes panel', changedRow);
+        for (let t0 = Date.now(); !hasDiffShown(); await sleep(150)) {
+          if (Date.now() - t0 > 15000) throw new Error('the Changes diff viewer did not show the added tablespoon entry (14.79)');
+        }
         app.idle();
         park(app);
-        if (!app.find({ text: '"tbsp": 14.79' }).length) throw new Error('the tool call shows no diff with the new unit');
         u.shot('diff');
       }
 
       scene('agent-terminal');
-      if (phone) {
-        // The phone: the project's terminal is a tab of its workspace, behind "Projects".
-        u.click('"Projects" (the project\'s workspace)', { objectName: 'agents-mobile-projects-btn' });
-        app.waitFor({ objectName: 'agents-code-workspace' });
+      if (phone && onScreen({ objectName: 'agents-diff-panel' })) {
+        u.click('"Changes" again (closes it)', { objectName: 'agents-mobile-diff-btn' });
+        app.waitGone({ objectName: 'agents-diff-panel' });
         app.idle();
-        const tab = app.find({ text: 'Terminal', exact: true, type: 'radio' })[0] ?? app.find({ text: 'Terminal', exact: true, type: 'tab' })[0];
-        if (!tab) throw new Error('no Terminal tab in the project\'s workspace');
-        if (!tab.onScreen) r?.step('scroll', 'the tabs to "Terminal" (scrolled by the remote control)');
-        u.click('the tab "Terminal"', { handle: tab.handle });
-      } else {
-        u.click('"Terminal" in the header', { objectName: 'agents-toggle-terminal' });
-        app.waitFor({ objectName: 'agents-terminal-dock' });
       }
+      u.click('"Terminal" in the header', { objectName: phone ? 'agents-mobile-terminal-btn' : 'agents-toggle-terminal' });
+      app.waitFor({ objectName: 'agents-terminal-dock' }, 15000);
       app.waitFor({ objectName: 'code-terminal-output' }, 20000);
       await sleep(1500);
-      const terminal = () => app.find({ objectName: 'code-terminal-output' })[0].geometry;
-      if (phone) {
-        // The phone's workspace is longer and wider than the screen, the terminal at its end
-        // (and the tabs' row moved the page sideways): the user scrolls to it.
-        r?.step('scroll', 'down to the terminal (and the page back to the left)');
-        for (let i = 0, g = terminal(); i < 6 && (g.y > 300 || g.x < 0); ++i, g = terminal())
-          app.run(['scroll', '--object-name', 'agents-code-workspace', '--dy', g.y > 300 ? '300' : '0', '--dx', g.x < 0 ? '-400' : '0', '--device', 'touch']);
-        app.idle();
-      }
       u.shot('terminal');
       if (app.state().focusedItem?.objectName !== 'code-terminal-output') {
         r?.note('the terminal opens without the keyboard in it: one more click');
-        // (A point of its first lines: the phone's bottom bar lies over its end.)
-        const g = terminal();
-        u.click('the terminal', phone ? { x: g.x + 80, y: Math.max(g.y, 120) + 60 } : { objectName: 'code-terminal-output' });
+        const g = app.find({ objectName: 'code-terminal-output' })[0].geometry;
+        u.click('the terminal', phone ? { x: g.x + 80, y: Math.max(g.y, 120) + 40 } : { objectName: 'code-terminal-output' });
       }
       if (app.state().focusedItem?.objectName !== 'code-terminal-output') throw new Error('the terminal did not take the keyboard');
       u.type('git status', { keyByKey: true });
@@ -664,43 +672,64 @@ async function agents(scenarios) {
       await sleep(500);
       if (!modified.some((i) => i.onScreen)) r?.note('the output of git status is below the visible part of the terminal');
       u.shot('git-status');
-      if (phone) {
-        // (Back from the project's workspace to the thread: "Notes" of the switch at the top.)
-        const back = app.find({ text: 'Notes', exact: true }).find((i) => i.onScreen && !i.obscured && i.geometry.y < 140);
-        if (!back) throw new Error('no "Notes" at the top of the project\'s workspace');
-        u.click('"Notes" at the top (back to the thread)', { handle: back.handle });
-        app.waitFor({ objectName: 'agents-tabs-bar' });
-      } else {
-        u.click('"Terminal" again (closes it)', { objectName: 'agents-toggle-terminal' });
-      }
+      u.click('"Terminal" again (closes it)', { objectName: phone ? 'agents-mobile-terminal-btn' : 'agents-toggle-terminal' });
+      app.waitGone({ objectName: 'agents-terminal-dock' });
       app.idle();
 
       scene('agent-switch');
       if (phone) {
-        // (The phone: its threads are a sheet behind the thread's name at the top.)
-        u.click('the thread\'s name at the top (opens the threads)', { objectName: 'agents-mobile-threads-btn' });
+        u.click("the thread's name at the top (opens the threads)", { objectName: 'agents-mobile-threads-btn' });
         app.waitFor({ objectName: 'agents-mobile-threads-sheet' });
         app.idle();
         u.shot('threads');
       }
       const list = app.find({ objectName: phone ? 'agents-mobile-threads-sheet' : 'agents-unified-sidebar' })[0]?.handle;
-      const row = app.find({ text: PROMPT2, exact: true, withinHandle: list }).find((i) => i.onScreen) ?? app.find({ text: PROMPT2, withinHandle: list })[0];
+      const threadRows = app.find({ type: 'button', withinHandle: list }, { limit: 100 })
+        .filter((i) => (i.objectName ?? '').startsWith('agents-thread-row-'));
+      const codingThread = threadRows.find((i) => !(i.text ?? '').includes(PROMPT2));
+      const codingTitle = (codingThread?.text ?? '').includes('Add tablespoons') ? PROMPT : 'New thread';
+      const row = threadRows.find((i) => (i.text ?? '').includes(PROMPT2))
+        ?? app.find({ text: PROMPT2, withinHandle: list }).find((i) => i.onScreen)
+        ?? app.find({ text: PROMPT2, withinHandle: list })[0];
       if (!row) throw new Error(`no thread "${PROMPT2}" in the ${phone ? 'list' : 'sidebar'}`);
       u.click(`the thread "${PROMPT2}" ${phone ? 'in the list' : 'in the sidebar'}`, { handle: row.handle });
       app.waitFor({ text: 'rounds to two decimals' }, 15000);
       park(app);
       u.shot('other-thread');
-      // The agent's thread is not in the sidebar: it is the session of the tab "ACP Agents".
-      r?.note(`the thread started on "ACP Agents" is no thread of the ${phone ? 'list' : 'sidebar'}: back to it through the tab`);
-      u.click('the tab "ACP Agents" (back to the agent\'s thread)', acpTab);
-      app.waitFor({ objectName: 'acp-session-transcript' });
+
+      if (phone) {
+        u.click("the thread's name at the top (opens the threads)", { objectName: 'agents-mobile-threads-btn' });
+        app.waitFor({ objectName: 'agents-mobile-threads-sheet' });
+        app.idle();
+      }
+      const listBack = app.find({ objectName: phone ? 'agents-mobile-threads-sheet' : 'agents-unified-sidebar' })[0]?.handle;
+      const backRow = (codingThread?.objectName && app.find({ objectName: codingThread.objectName, withinHandle: listBack })[0])
+        ?? app.find({ text: codingTitle, withinHandle: listBack }).find((i) => i.onScreen)
+        ?? app.find({ text: codingTitle, withinHandle: listBack })[0];
+      if (!backRow) throw new Error(`no thread "${codingTitle}" in the ${phone ? 'list' : 'sidebar'}`);
+      u.click(`the thread "${codingTitle}" ${phone ? 'in the list' : 'in the sidebar'}`, { handle: backRow.handle });
+      app.waitFor({ text: 'Tablespoons added' }, 15000);
       park(app);
       u.shot('back');
-    } finally {
-      for (const other of scenarios.slice(1)) {
-        const r = recs[other.id];
-        if (r.data.status === 'running') r.finish(r.data.steps.length || r.data.shots.length ? 'ok' : 'failed');
+
+      for (const s of scenarios) {
+        const rec = recs[s.id];
+        if (rec?.data.status === 'running') rec.finish('ok');
       }
+    } catch (e) {
+      anyFailed = true;
+      const failedRec = recs[currentId] ?? rec0;
+      try { app.screenshot(failedRec.shotFile('error'), { settle: false }); } catch { /* the app is gone */ }
+      failedRec.finish('failed', e);
+      let passedFailed = false;
+      for (const s of scenarios) {
+        if (s.id === currentId) { passedFailed = true; continue; }
+        const rec = recs[s.id];
+        if (rec?.data.status === 'running') {
+          rec.finish(!passedFailed && (rec.data.steps.length || rec.data.shots.length) ? 'ok' : 'failed');
+        }
+      }
+      throw e;
     }
   });
 }
@@ -728,3 +757,4 @@ for (const sc of wanted) {
   console.log(`brulion ${args.variant} ${sc.id}: ${Math.round((Date.now() - t) / 1000)} s`);
 }
 if (!existsSync(args.out)) mkdirSync(args.out, { recursive: true });
+if (anyFailed) process.exitCode = 1;

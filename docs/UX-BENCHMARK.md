@@ -44,8 +44,10 @@ versions, the content's hashes), `judging/packets/jNN/` (the judges' packets), `
 The drivers can run alone (each prints its usage in its header): `scripts/ux-bench/brulion.mjs`,
 `obsidian.mjs`, `t3code.mjs`, then `pack.mjs` and `aggregate.mjs`. `tests/scripts/tst_ux_bench.sh`
 checks the harness without an app (every script parses, the sample notebook is written whole, the
-scripted agent answers a session, Brulion's driver plays the six agent scenarios; GitHub Actions
-runs it in `ux-bench.yml`); a smoke run of Brulion alone is
+scripted agent answers a session, Brulion's driver plays the six agent scenarios without retired
+selectors; GitHub Actions runs it in `ux-bench.yml`), and `tests/desktop/ux-bench-smoke.test.mjs`
+runs `run-round.sh --round 0 --skip-build --apps brulion` against the built desktop app in
+`desktop-e2e.yml`. A standalone smoke run of Brulion is
 `run-round.sh --round 0 --out <dir> --apps brulion`.
 
 ## Isolation
@@ -59,7 +61,7 @@ Nothing of a run reaches the user's screen, settings, notes or accounts:
 | Home | `scripts/app-control.sh`'s instance (`uxb-<form><theme>`, under the user's runtime folder): fresh `HOME`, `XDG_*` and `XDG_RUNTIME_DIR` per scenario, removed after it; `LANG` English, `TZ` Europe/Warsaw, no update check | fresh `HOME`, `XDG_*`, `--user-data-dir` per scenario, one vault registered | fresh `HOME`, `--base-dir` per scenario; a minimal environment (`PATH` of git, Python, the shell and coreutils only, so it finds no installed agent and no credentials) |
 | Driven by | its remote control: `brulion-cli app click / key / type / wait / screenshot` with the instance's environment (docs/CLI.md "Remote control"), input played as the page's DOM events | the DevTools protocol on a port read back from its own profile, real input events | the DevTools protocol, real input events |
 | Network | none (the update check off in the profile) | a dead proxy | the loopback server; T3 Code's own provider probes (npm version checks) in the first-run scenario only |
-| AI | the scripted agent, as an AI agent of the profile with a local command (`acpAgents` in `shell-state.json`), run in the project's folder (`codeProjects`); the app also lists the agents installed on the machine (it looks in `PATH` and the system's folders), and the driver starts a session only once the scripted agent's tile is the chosen one | — | the scripted agent, as an "ACP Registry" provider with a local command; Codex and Claude switched off |
+| AI | the scripted agent, as an AI agent of the profile with a local command (`acpAgents` in `shell-state.json`), run in the project's folder (`codeProjects`); the app also lists the agents installed on the machine (it looks in `PATH` and the system's folders), and the driver sends a prompt only once `"Bench Agent"` is selected in the composer's model picker (`agents-model-picker-btn`) | — | the scripted agent, as an "ACP Registry" provider with a local command; Codex and Claude switched off |
 
 The session's desktop variables (`WAYLAND_DISPLAY`, `DISPLAY`, the session bus, the keyring) are
 removed from every child. Terminals inside the apps start `work/bench-shell` (bash without startup
@@ -101,19 +103,22 @@ Qt app's `desktop-dark-old` is gone).
 `lib/primary.mjs` names the judged variants; the others are shot for comparison (and for later
 rounds: a gap in the light look shows there).
 
-**Agent scenarios.** Rounds 1–9 drove the Qt app's Code mode. In the Tauri app the six agent
-scenarios are played in the Agents view (`brulion.mjs`, one session, on the desktop and at the
-phone's size): a conversation with an AI agent is led on the view's tab "ACP Agents" — the task,
-the plan and the tool calls, the approval ("Approve") and the answer —, the turn's diff is the
-edit's tool call (the header's "Changes" is tried first on the desktop), the terminal is the
-header's "Terminal" (the phone: the "Terminal" tab of the project's workspace), and the other
-thread, made first with `brulion-cli app chat start "Explain the converter" --project pantry
---partner acp:bench --wait`, is a thread of the sidebar. What the view makes a user do on the way
-is counted and noted, not worked around: the tab shows one agent session at a time (the other
-thread's is stopped before a new one starts), the thread started there is no thread of the
-sidebar (back to it through the tab), and the Changes panel reads git only when the project is
-picked. Choosing "Bench Agent" among the agents installed on the machine is setup (not counted:
-with the scripted agent as the only one installed it is chosen already).
+**Agent scenarios.** Rounds 1–8 drove the deleted Qt app's Code mode. In the React/Tauri app the six
+agent scenarios are played in the unified Agents view (`brulion.mjs`, one session, on the desktop
+and at the phone's size): project threads run live ACP sessions directly in the thread canvas (no
+separate "ACP Agents" tab). The driver starts a new project thread under `pantry`
+(`agents-new-project-thread-btn` on the desktop, `agents-mobile-new-thread-btn` on the phone),
+sends the task from `chat-composer-input`, captures the live plan and tool calls, approves the
+test command (`acp-approval-approve-btn`, "Allow once"), captures the streamed and completed
+answer, reviews the diff in the header's "Changes" panel (`agents-toggle-diff` /
+`agents-mobile-diff-btn`, auto-opened on desktop when a turn edits files), runs `git status` in the
+header's "Terminal" dock (`agents-toggle-terminal` / `agents-mobile-terminal-btn`), and switches to
+the project's other thread (made first with
+`brulion-cli app chat start "Explain the converter" --project pantry --partner acp:bench --wait`)
+and back through the sidebar (`agents-unified-sidebar`) or mobile threads sheet
+(`agents-mobile-threads-sheet`). Choosing "Bench Agent" in `agents-model-picker-btn` among any
+other agents installed on the machine is setup (not counted: with the scripted agent as the only
+one installed it is chosen already).
 
 ## Scenarios
 

@@ -55,6 +55,14 @@ check "brulion.mjs registers the project in the profile (codeProjects)" grep -q 
 check "brulion.mjs registers the scripted agent in the profile (acpAgents)" grep -q "acpAgents" "$bench/brulion.mjs"
 check "brulion.mjs makes the second thread with chat start --project" \
   grep -qE "'start', PROMPT2, '--project'" "$bench/brulion.mjs"
+retired_ui=$(grep -nE 'ACP Agents|agents-tabs-bar|acp-agents-panel|acp-agent-tile|acp-start-session-btn|acp-stop-session-btn|acp-working-dir-input|acp-prompt-input|acp-active-session-bar|acp-send-prompt-btn|acp-session-transcript|agents-mobile-projects-btn|agents-code-workspace' \
+  "$bench/brulion.mjs" || true)
+check "brulion.mjs names none of the retired ACP Agents tab selectors" test -z "$retired_ui"
+[[ -z $retired_ui ]] || echo "$retired_ui"
+check "brulion.mjs drives the unified React Agents view composer and model picker" \
+  bash -c "grep -q 'agents-new-project-thread-btn' '$bench/brulion.mjs' && grep -q 'chat-composer-input' '$bench/brulion.mjs' && grep -q 'agents-model-picker-btn' '$bench/brulion.mjs'"
+check "tests/desktop/ux-bench-smoke.test.mjs runs run-round.sh --round 0 --apps brulion" \
+  bash -c "test -f '$root/tests/desktop/ux-bench-smoke.test.mjs' && grep -q 'run-round.sh' '$root/tests/desktop/ux-bench-smoke.test.mjs'"
 
 # Every script parses.
 for f in "$bench"/*.sh; do
