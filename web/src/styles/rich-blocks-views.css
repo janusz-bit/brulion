@@ -2358,15 +2358,20 @@
   z-index: var(--brulion-z-popover);
 }
 
-/* While the soft keyboard is open the bottom pill hides, so the bulk bar sits flush above the inset. */
+/* While the soft keyboard is open the bottom pill hides, so the bulk bar rides above the IME inset. */
 :root[data-mobile-shell='true'].mobile-keyboard-open .ap-bulk {
   bottom: calc(
-    var(--brulion-space-3) + max(env(safe-area-inset-bottom, 0px), var(--brulion-safe-bottom))
+    var(--brulion-space-2) +
+      max(
+        env(safe-area-inset-bottom, 0px),
+        var(--brulion-safe-bottom),
+        var(--brulion-ime-bottom, 0px)
+      )
   );
 }
 
 :root[data-mobile-shell='true'][data-android-ime='open'] .ap-bulk {
-  bottom: var(--brulion-space-2);
+  bottom: calc(var(--brulion-space-2) + var(--brulion-ime-bottom, 0px));
 }
 
 /* Reserve room below the page list whenever the fixed bulk bar is visible above the pill (~86px + ~62px)

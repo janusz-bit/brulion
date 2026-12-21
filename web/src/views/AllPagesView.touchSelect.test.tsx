@@ -108,15 +108,15 @@ describe('AllPagesView bulk selection without hover (BUG-M3)', () => {
     expect(Number.isFinite(popoverZ) && Number.isFinite(pillZ)).toBe(true);
     expect(popoverZ).toBeGreaterThan(pillZ);
 
-    // When the soft keyboard hides the pill, the bulk bar drops flush above the inset.
+    // When the soft keyboard hides the pill, the bulk bar must ride above the IME inset (--brulion-ime-bottom).
     const kbOpen = css.match(
       /:root\[data-mobile-shell='true'\]\.mobile-keyboard-open \.ap-bulk\s*\{([^}]*)\}/,
     );
-    expect(kbOpen?.[1]).toMatch(/bottom:\s*calc\(/);
+    expect(kbOpen?.[1]).toMatch(/bottom:\s*calc\([^;]*--brulion-ime-bottom/);
     const imeOpen = css.match(
       /:root\[data-mobile-shell='true'\]\[data-android-ime='open'\] \.ap-bulk\s*\{([^}]*)\}/,
     );
-    expect(imeOpen?.[1]).toMatch(/bottom:/);
+    expect(imeOpen?.[1]).toMatch(/bottom:\s*calc\([^;]*--brulion-ime-bottom/);
 
     // Reserve extra scroll room below the list while the bulk bar is open so the last row stays reachable.
     const listPad = css.match(
