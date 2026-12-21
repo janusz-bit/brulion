@@ -36,6 +36,7 @@ export function isKeyboardFocus(target: HTMLElement): boolean {
     if (document.activeElement === target) return target.matches(':focus-visible');
   } catch {
     // `:focus-visible` is not supported here: count the focus as the keyboard's.
+    return true;
   }
   return true;
 }

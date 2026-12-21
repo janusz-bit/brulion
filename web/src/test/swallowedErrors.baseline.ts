@@ -44,7 +44,6 @@ export const SWALLOWED_ERRORS_BASELINE: Readonly<Record<string, readonly [number
   "shell/PageQrModal.tsx": [0, 3],
   "shell/PageTree.tsx": [0, 1],
   "shell/QuickCaptureWindow.tsx": [3, 0],
-  "shell/Rail.tsx": [1, 0],
   "shell/RichPageBlocks.tsx": [1, 0],
   "shell/RootErrorBoundary.tsx": [1, 1],
   "shell/ShellExtensionQuestion.tsx": [0, 3],
