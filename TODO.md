@@ -41,18 +41,6 @@ without their author running the real app, and that DESIGN.md names no CSS token
 component. The program binds UI/UX quality by tests and shared code first and by agent skills
 second. The last three items carry decisions the owner may still change.
 
-- [ ] **P1: Agent guidance: skills in .agents/skills, change verification in app-control, ui-copy, routing, stale Qt docs marked**
-  - **Scope:** `.claude/skills/{app-control,desktop-qa,mobile-qa}`, new `.agents/skills/`, `CLAUDE.md`, `docs/UI.md`, `docs/ARCHITECTURE.md`, `docs/REDESIGN.md`, `tests/data/goldens/newlook/`, new `docs/UI-COPY.md`, new `tests/scripts/tst_agent_skills.py`, `.github/workflows/script-tests.yml`.
-  - **Problem:** Claude Code reads project skills only from `.claude/skills`; Codex, Gemini CLI and Antigravity read `.agents/skills`. No skill says how to prove a change in the running app or how to write UI text. `docs/UI.md` (10,047 lines) describes the deleted Qt interface in the present tense.
-  - **Acceptance criteria:** The skills live in `.agents/skills/<name>` with per-skill symlinks in `.claude/skills/<name>`; `GEMINI.md` resolves to `CLAUDE.md`; app-control has a feature map (command, observation) and the second-observation rule; a `ui-copy` skill applies `docs/UI-COPY.md`; `CLAUDE.md` routes each kind of UI work to its skill and stays under 30,000 bytes; the Qt-era documents say what they are.
-  - **Test plan:** `tests/scripts/tst_agent_skills.py` in `script-tests.yml`: skill frontmatter, symlinks, the size of `CLAUDE.md`, every path and every `brulion-cli app` command the skills name exists; self-tests on broken fixtures.
-
-- [ ] **P1: Design-system truth: DESIGN.md names the React carriers, cross-check of DESIGN.md, tokens.css and palette.rs, scale tokens and ratchets**
-  - **Scope:** `DESIGN.md:197-199,316-346`, `web/src/styles/tokens.css`, `rust/crates/brulion-app-ui/src/palette.rs`, `web/src/components/SegmentedControl.tsx:34-44,66`, the stylesheet of `m10a-banner`, new `tests/scripts/tst_design_tokens.py`, new `web/src/styles/scaleRatchet.test.ts`, new `.claude/rules/design.md`.
-  - **Problem:** Token values live in three places with no cross-check and already disagree twice (`DESIGN.md:33` `#f3f5f7` against `#f0f2f5`; the day heading 30 px against 25 px). There is no token for stacking levels (132 raw `z-index` values on 42 levels) or the touch target (175 hard-coded 44/48 px). `SegmentedControl`'s arrow keys leave focus on the old option (96 uses). `m10a-banner--danger` is used and has no CSS rule.
-  - **Acceptance criteria:** DESIGN.md names today's carriers and follows the shipped values; one script fails when the three sources disagree or a token appears on one side only; stacking and touch-target tokens exist; per-file ratchets stop new raw font sizes, `z-index` values, target sizes, raw `<button>` and raw dialogs; `SegmentedControl` moves focus with the value; the danger banner is styled; a path-scoped rule file states each rule with the test that enforces it.
-  - **Test plan:** `tests/scripts/tst_design_tokens.py` with broken fixtures; Vitest ratchets with per-file baselines that only go down; `SegmentedControl.test.tsx` (two arrow presses, a disabled option, Home/End, both roles); a test that every `m10a-banner--*` modifier used in TSX has a rule; a test that every test named in the rule file exists.
-
 - [ ] **P1: Runtime truth: uncaught JS errors in app state, a shared latest-wins guard, IPC and event parity checks**
   - **Scope:** `web/src/shell/ipcDomBridge.ts:1535-1559` (`app state`), `web/src/main.tsx`, the 18 files with hand-rolled request counters, `web/src/rpc/nativeBridge.ts`, `src-tauri/src/lib.rs:191` (`generate_handler!`), `tests/desktop/lib/`, new `tests/scripts/tst_ipc_parity.py`, `docs/TAURI.md`, `docs/CLI.md`, `docs/PRIVACY.md`.
   - **Problem:** Nothing sees an uncaught exception or unhandled rejection in the real desktop WebView. Stale state comes from races guarded by 45 hand-written sequence counters. Web and Rust can disagree on a command's name or arguments without any check (#888: an argument Tauri dropped silently). 272 empty `.catch` handlers and 200 empty `catch` blocks.
@@ -82,18 +70,6 @@ second. The last three items carry decisions the owner may still change.
   - **Problem:** 191 of 212 strings with `{count}` have no plural forms and in about 30 the noun stands in one fixed form; a test pins "Zamieniono 4 wystąpień"; at least 10 English literals are hard-coded; oxlint runs with its accessibility rules off.
   - **Acceptance criteria:** Every string whose noun depends on `{count}` has One/Few/Many forms in the three languages; no user-visible literal outside the dictionaries; oxlint's `jsx-a11y` rules are on and the code passes them without blanket disables.
   - **Test plan:** A dictionary test that flags a `{count}` followed by a noun outside a plural triple (reviewed allow-list); Vitest of the corrected strings with Polish counts 1, 2, 5, 22; the lint in `web.yml`.
-
-- [ ] **P2: UX benchmark driver plays against the React app, with a real-app smoke check**
-  - **Scope:** `scripts/ux-bench/brulion.mjs:477,672`, `scripts/ux-bench/run-round.sh`, `tests/scripts/tst_ux_bench.sh`, `tests/desktop/`, `docs/UX-BENCHMARK.md`.
-  - **Problem:** All eight rounds scored the deleted Qt app. On `main` the driver clicks the retired tab "ACP Agents" and waits for the removed test id `agents-tabs-bar`, and no check runs it against the real app.
-  - **Acceptance criteria:** Every scenario of the driver completes against the current desktop app; a smoke run of the driver is part of the desktop end-to-end tests.
-  - **Test plan:** `run-round.sh --round 0 --apps brulion` against the built binary in `desktop-e2e.yml`.
-
-- [ ] **P2: WebView2 browser accelerator keys off on Windows**
-  - **Scope:** `src-tauri/src/webview_privacy.rs` (`harden`).
-  - **Problem (confirm in code first):** WebView2 keeps its browser accelerators (F5 and Ctrl+R reload, Ctrl+P print, Ctrl+F find, F12) while the app's own shortcuts expect to own the keyboard.
-  - **Acceptance criteria:** `AreBrowserAcceleratorKeysEnabled` is off on the live WebView2 settings; clipboard, undo and caret keys keep working; the app's own shortcuts for search, print and zoom still work.
-  - **Test plan:** A Windows unit test of the settings call beside the existing ones; the key presses themselves go to `docs/MANUAL_CHECKS.md` (synthetic DOM events do not reach browser accelerators).
 
 - [ ] **P2: Rich-text paste (text/html) into the editor as Markdown**
   - **Scope:** `web/src/shell/BlockItem.tsx:2518`, `web/src/shell/BlockOutliner.tsx:4179` (`handleAppendPaste`), the HTML-to-Markdown converter of the Web Clipper in `rust/crates/`.
