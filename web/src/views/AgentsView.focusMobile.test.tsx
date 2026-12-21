@@ -199,6 +199,17 @@ describe('AgentsView: composer focus, rename selection and the mobile threads sh
       expect(input.value).toBe('Zażółć gęślą jaźń');
     });
 
+    it('selects the title of the header rename (double-click on the breadcrumb) too', async () => {
+      render(<AgentsView />);
+      fireEvent.doubleClick(await screen.findByText('Mapowanie tokenów Nocny 2 do zmiennych CSS', {
+        selector: '.agents-unified-crumbs__title',
+      }));
+      const input = (await screen.findByTestId('agents-header-rename-input')) as HTMLInputElement;
+      expect(document.activeElement).toBe(input);
+      expect(input.selectionStart).toBe(0);
+      expect(input.selectionEnd).toBe(input.value.length);
+    });
+
     it('selects the title when F2 starts the rename from the keyboard', async () => {
       render(<AgentsView />);
       const row = screen.getAllByTestId(/^agents-thread-row-/)[0]!;
@@ -272,6 +283,32 @@ describe('AgentsView: composer focus, rename selection and the mobile threads sh
         expect(useAppStore.getState().agentThreads.length).toBe(before + 1);
       });
       await waitFor(() => expect(document.activeElement).toBe(composer()));
+    });
+
+    it('keeps Tab inside the sheet: from its last control it wraps to the first', async () => {
+      // jsdom has no layout: every attached element counts as shown (`offsetParent`).
+      const original = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'offsetParent');
+      Object.defineProperty(HTMLElement.prototype, 'offsetParent', {
+        configurable: true,
+        get() {
+          return (this as HTMLElement).parentNode;
+        },
+      });
+      try {
+        const { sheet } = await openSheet();
+        const focusables = Array.from(
+          sheet.querySelectorAll<HTMLElement>('button:not([disabled]), input:not([disabled])'),
+        );
+        const last = focusables[focusables.length - 1]!;
+        last.focus();
+        const event = new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true });
+        window.dispatchEvent(event);
+        expect(event.defaultPrevented).toBe(true);
+        expect(document.activeElement).toBe(focusables[0]);
+      } finally {
+        if (original) Object.defineProperty(HTMLElement.prototype, 'offsetParent', original);
+        else delete (HTMLElement.prototype as { offsetParent?: unknown }).offsetParent;
+      }
     });
 
     it('keeps every control of the sheet at the touch target on the phone shell', () => {

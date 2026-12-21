@@ -70,18 +70,17 @@ test('desktop 1200×800: + New project thread without a project makes no pseudo-
   await untilFocused(app, 'chat-composer-input');
 
   // Rename: the field opens with the title selected, so typing replaces it.
-  const within = await app.handleOf(row.objectName);
-  await app.click({ objectName: 'thread-rename', within });
+  await app.click({ objectName: row.objectName });
+  await app.key('F2');
   await app.waitFor({ objectName: 'thread-rename-input' });
   await app.type(TITLE);
   await app.key('Return');
   await app.waitFor({ objectName: 'thread-rename-input', gone: true });
   const [renamed] = await app.find({ objectName: row.objectName });
   assert.ok(renamed, 'the row is still there');
-  assert.equal(
-    renamed.name,
-    TITLE,
-    `typing replaced the whole title (not "New thread${TITLE}"): ${JSON.stringify(renamed)}`,
+  assert.ok(
+    renamed.text.startsWith(`${TITLE} `) || renamed.text === TITLE,
+    `typing replaced the whole old title (it was not appended to): ${renamed.text}`,
   );
 });
 
@@ -105,9 +104,9 @@ test('phone width 412×915: the threads sheet takes and returns the focus, and e
     `the sheet is an open popup: ${JSON.stringify(opened.openPopups)}`,
   );
   assert.equal(opened.layoutHealth.overflow, false, 'the sheet does not overflow the window');
-  assert.ok(
-    ['agents-mobile-threads-sheet', 'agents-mobile-threads-close'].includes(await focusedName(app)) ||
-      opened.focusedItem !== null,
+  assert.equal(
+    opened.focusedItem?.objectName,
+    'agents-mobile-threads-sheet',
     `the focus moved into the sheet: ${JSON.stringify(opened.focusedItem)}`,
   );
 
